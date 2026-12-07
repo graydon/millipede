@@ -3,7 +3,6 @@ module
 public import Millipede.Compile.LowerSimPath
 public import Millipede.Compile.LowerSimChecked
 public import Millipede.Compile.LowerSimLet
-public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimSwitch
 public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimCall
@@ -31,19 +30,15 @@ open Millipede.Core
 /-- `return` simulates: its code finds the atom and returns words that represent its value, with
 `Inv` kept, so it finishes as Core's `return` does. -/
 theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
-  intro run low chk target st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
-  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := lowered
-  simp only [Exp.eval, Option.map_eq_some_iff] at eval
-  obtain ⟨v, value, rfl⟩ := eval
-  rw [before.inv.runOk.coreWidth] at value
+  intro run low chk st fst out before eval
+  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := by
+    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
+  obtain ⟨v, value, rfl⟩ := by simpa only [Exp.eval, Option.map_eq_some_iff] using eval
   have inv := before.inv.tick 1
   -- the atom's code, then `emitReturn`
-  obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk value
-  have tyEq := atomSrc_typed (t := low.scope.resultTy) before.agrees
+  obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk (before.inv.runOk.coreWidth ▸ value)
+  obtain rfl := atomSrc_typed (t := low.scope.resultTy) before.agrees
     (by rw [← before.agrees.result]; exact typed_ret before.typed) srcOk
-  subst tyEq
   obtain ⟨vals, fst₂, ends, returns, inv₂⟩ := emitReturn_ends
     (found.returnReady inv before.agrees.resultClass (grows_atomSrc _ _ _ _ _ srcOk).slots) retOk
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)

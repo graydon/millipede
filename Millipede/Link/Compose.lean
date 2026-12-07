@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
-public import Millipede.Target.X64.SelCompose
+public import Millipede.Target.X64.SelProof
 public import Millipede.Target.X64.Toolchain
 
 /-!

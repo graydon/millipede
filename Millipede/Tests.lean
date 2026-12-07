@@ -15,7 +15,6 @@ public import Millipede.Tests.SelectExample
 public import Millipede.Tests.Backend
 public import Millipede.Tests.FrontLowerCorrect
 public import Millipede.Tests.AbiCases
-public import Millipede.Tests.SelectSim
 public import Millipede.Tests.CoreExtern
 public import Millipede.Tests.LowerSimCounter
 public import Millipede.Tests.NonVacuous
@@ -37,5 +36,7 @@ public import Millipede.Tests.MachO
 public import Millipede.Tests.Pe
 public import Millipede.Tests.MetaEffect
 public import Millipede.Tests.MetaIndices
+public import Millipede.Tests.MetaCaps
+public import Millipede.Tests.A64Syscall
 public import Millipede.Tests.MetaPlaceA
 public import Millipede.Tests.MetaPlace

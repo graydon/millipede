@@ -3,9 +3,11 @@ module
 public import Millipede.Meta.Quantity
 public import Millipede.Meta.Ops
 public import Millipede.Meta.Place
+public import Millipede.Meta.Capability
 public meta import Lean
 public meta import Millipede.Meta.Place
 public meta import Millipede.Meta.Quantity
+public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Ops
 
 /-!
@@ -110,6 +112,50 @@ def reduceStatic (e : Expr) (own : List FnDecl := []) : MetaM Expr := do
       `{fn}`, which another function sees only through its declaration:{indentExpr e}"
   withTransparency .all <| reduce e
 
+/-- The first tactic block in `stx`: a `by` block, written alone or in `show … by`, an assumption
+`‹t›`, which is one, or a `by_elab` term. -/
+partial def tacticBlock? (stx : Syntax) : Option Syntax :=
+  match stx with
+  | .atom _ v => if v == "by" || v == "‹" || v == "by_elab" then some stx else none
+  | .node _ _ args => args.findSome? tacticBlock?
+  | _ => none
+
+/-- Refuse the command `stx`, which declares a Millipede function or program, when it holds a
+tactic block. A tactic runs while the declaration is elaborated and can unfold any body, as
+`with_unfolding_all decide` does, and choose a term from what it finds, so a type, a length, a
+cost or a contract would depend on a body while the term left names no function, and no check
+of that term could find it. -/
+def refuseTacticBlocks (stx : Syntax) (cmd : String) : CoreM Unit := do
+  if let some t := tacticBlock? stx then
+    throwErrorAt t "a tactic block is not part of `{cmd}`: it runs while the declaration is \
+      elaborated, where it could read the body of another function and leave only what it chose; \
+      write the value as a term"
+
+/-- Run `x` with the bodies of every Millipede function sealed: the elaborator's reduction, even
+under `with_unfolding_all`, does not unfold a constant that holds a normal form or a Core term, so
+a type, a length, a cost or a contract elaborated in `x` does not reach a body by unfolding it.
+The kernel, as `decide +kernel` uses it, and the reduction of a `match` under a tactic that
+unfolds everything still can, which is why `refuseTacticBlocks` refuses every tactic block. -/
+def withSealedBodies {α : Type} (x : TermElabM α) : TermElabM α := do
+  let env ← getEnv
+  let fns := (declExt.getState env).toList.map (·.2)
+  let sealedNames : NameSet := fns.foldl (init := {}) fun s fn =>
+    (bodyConsts env fn).foldl NameSet.insert s
+  withCanUnfoldPred (fun cfg info =>
+    if sealedNames.contains info.name then pure false else canUnfoldDefault cfg info) x
+
+/-- Reduce the index `e` of a user type in the public view, as every module that names the type
+sees it, so that the module that defines a function and its importers compute the same index.
+A definition whose value is not exposed stays as its name. An index that names a constant private
+to this module is refused, because no importer could name it. -/
+def reduceIndex (e : Expr) : MetaM Expr := do
+  let e ← instantiateMVars e
+  let pub := (← getEnv).setExporting true
+  if let some c := e.getUsedConstants.find? (!pub.contains ·) then
+    throwError "the index{indentExpr e}\nnames `{c}`, which is private to this module, but every \
+      module that names the type must see its indices alike"
+  withExporting (reduceStatic e)
+
 /-- Evaluate a `Nat` term known before the program runs, such as a numeral or a `Nat` constant,
 to its value. -/
 def evalStaticNat (stx : Term) : CheckM Nat := do
@@ -160,7 +206,7 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
     let params := (← getConstInfoInduct c).numParams
     unless args.size == params do
       throwError "`{c}` takes {params} indices, but it is given {args.size}"
-    userTyOf (← userHead c e args reduceStatic)
+    userTyOf (← userHead c e args reduceIndex)
   | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
 
 /-- The Millipede type of the user type with head `head`: its fields, or its constructors with
@@ -183,6 +229,9 @@ type that is a Millipede type. -/
 partial def checkType (stx : Term) : CheckM MTy := do
   match stx with
   | `(($t)) => checkType t
+  -- `&Cap c` is `&(Cap c)`, though Lean reads it as `&Cap` applied to `c`
+  | `(&mut $t $args*) => return .ref true (← checkType (← `($t $args*)))
+  | `(&$t $args*) => return .ref false (← checkType (← `($t $args*)))
   | `(&mut $t) => return .ref true (← checkType t)
   | `(&$t) => return .ref false (← checkType t)
   | _ =>
@@ -605,6 +654,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     let some target := expected
       | throwErrorAt stx "the unit that `Q.conv` converts to must be known from its context"
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
+  if (f.getId == `Cap.narrow || f.getId == narrowName) && args.size == 1 then
+    return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
   if let some e ← ctorApp? ctx f args expected then
     return e
   if let some p ← accessorPlace? ctx stx f args then
@@ -613,12 +664,13 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     | throwErrorAt f "`{f.getId}` is not a Millipede function; only functions defined with \
         `mp def` or `mp extern` before this one are called"
   let fnName := info.name
-  if args.size != info.params.length then
-    throwErrorAt stx "`{fnName}` takes {info.params.length} arguments, but {args.size} are given"
+  let params := info.surfaceParams
+  if args.size != params.length then
+    throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
   if !info.generic.isEmpty then
     return ← genericCall stx info args fun a ty => checkExpr ctx a ty
-  let args ← (args.toList.zip info.params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
-  return .call info.name info.callee info.sig args info.result
+  let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
+  return .call info.name info.callee info.sig args info.surfaceResult
 
 end
 

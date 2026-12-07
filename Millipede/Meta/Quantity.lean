@@ -38,7 +38,8 @@ def unitScale (head : TyHead) : MetaM (Expr × Nat) := do
   let some unit := head.indices.getLast? | throwError "a quantity has a unit"
   let args := unit.getAppArgs
   unless unit.isAppOfArity ``Millipede.Measure.mk 3 do
-    throwError "the unit of {head.shown} does not reduce to a `Measure`"
+    throwError "the unit of {head.shown} does not reduce to a `Measure` as every module sees it; \
+      a unit's value is exposed, as an `abbrev` is, so that every module converts alike"
   match args[2]!.nat? <|> args[2]!.rawNatLit? with
   | some n => return (args[1]!, n)
   | none => throwError "the scale of the unit of {head.shown} must be known before the program runs"

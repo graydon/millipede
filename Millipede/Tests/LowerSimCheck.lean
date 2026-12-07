@@ -14,7 +14,7 @@ quantified address restricted to a window that covers the memory in use, and `be
 `finishB` are the parts of `Before` and `Finish` that a run decides.
 
 A run is followed at every Core term it evaluates. `walk` lists those points in the order
-`Core.Exp.eval` reaches them, each with the scope, destination, target, allocation state and
+`Core.Exp.eval` reaches them, each with the scope, destination, allocation state and
 borrow checker's loans that `lower` and the checks gave the term, found by running their own
 steps. `execT` runs the Flat body and records the state at each `tick`, and the code of every
 Core term begins with one, so the points and the ticks pair up in order. At each pair the tests
@@ -155,35 +155,20 @@ def invB (run : Run .w64) (scope : Scope) (alloc : Alloc) (st : Core.State)
 
 /-- `DestOk` as a check. -/
 def destOkB (run : Run .w64) (scope : Scope) (alloc : Alloc) (fst : Flat.State 64) (ty : Ty)
-    (dest : Dest) (target : Target) : Bool :=
+    (dest : Dest) : Bool :=
   let cells := cellsOf run scope
   (destSlots dest).all (fun n => n < alloc.nextSlot && !(hiddenSlots scope).contains n) &&
   destFits ty dest &&
   (match dest with
     | .mem a o => ty.size .w64 == 0 || (fst.frame.slots a).toNat + o < 2 ^ 64
     | _ => true) &&
-  match target with
-  | .fresh =>
-    (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&
-    match (destCell fst ty dest).bind (Cell.span .w64) with
-    | some s => s.len == 0 || run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
-        cells.all fun c => match c.span .w64 with
-          | some t => s.disjoint t
-          | none => true
-    | none => true
-  | .place path =>
-    !Lower.Ty.holdsRef ty &&
-    match dest with
-    | .slot n | .pair n => path.sel.isEmpty &&
-        match cellAt cells path.root with
-        | some c => c.slots.head? == some n && c.ty == ty && c.writable
-        | none => false
-    | .mem a o => homeIn run scope path == some ⟨effectiveAddr (fst.frame.slots a) o, ty, true⟩ &&
-        cells.all fun c => !c.slots.contains a || c.isRef
-    | .none => path.sel.isEmpty &&
-        match cellAt cells path.root with
-        | some c => c.place == .none && c.ty == ty
-        | none => false
+  (destSlots dest).all (fun n => cells.all fun cell => !cell.slots.contains n) &&
+  match (destCell fst ty dest).bind (Cell.span .w64) with
+  | some s => s.len == 0 || run.dataAddr ≤ s.addr && s.addr + s.len ≤ run.dataAddr + alloc.dataTop &&
+      cells.all fun c => match c.span .w64 with
+        | some t => s.disjoint t
+        | none => true
+  | none => true
 
 /-- `Keeps` as a check. -/
 def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (dest : Dest)
@@ -206,7 +191,7 @@ def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (de
 
 /-- `Finish` as a check. -/
 def finishB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (dest : Dest)
-    (target : Target) (fst₀ : Flat.State 64) (out : Core.Outcome) :
+    (fst₀ : Flat.State 64) (out : Core.Outcome) :
     Flat.Outcome 64 → Bool
   | .normal fst =>
     keepsB run scope alloc ty dest fst₀ fst &&
@@ -215,18 +200,12 @@ def finishB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (d
       (match ty with
         | some t => t != .unit || v == .unit
         | none => false) &&
-      match target with
-      | .fresh =>
-        invB run scope alloc out.state fst &&
-          match ty with
-          | some t => match destCell fst t dest with
-            | some cell => holdsB (homeIn run scope) fst cell v
-            | none => true
+      invB run scope alloc out.state fst &&
+        match ty with
+        | some t => match destCell fst t dest with
+          | some cell => holdsB (homeIn run scope) fst cell v
           | none => true
-      | .place path =>
-        match out.state.set path v with
-        | some st' => invB run scope alloc st' fst
-        | none => false
+        | none => true
     | _ => false
   | .branch depth fst =>
     keepsB run scope alloc ty dest fst₀ fst &&
@@ -252,8 +231,6 @@ structure Point where
   scope : Scope
   /-- its destination -/
   dest : Dest
-  /-- what the destination stands for -/
-  target : Target
   /-- the allocation state before it -/
   alloc : Alloc
   /-- the checker's context, loans and live levels -/
@@ -279,10 +256,10 @@ def checkedAt (ctx : Check.Ctx) (loans : List Borrow.Loan) (liveAfter : List Nat
 
 /-- The points of a run of a term from a state, the term's own first, with how `lower` lowered
 each and the checks saw it. Only the constructs of the tests' functions are followed into. -/
-def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Alloc → Core.State →
+def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Alloc → Core.State →
     List Point
-  | e@(.letIn ty bound body), scope, chk, dest, target, a, st =>
-    let here : Point := ⟨e, st, scope, dest, target, a, chk⟩
+  | e@(.letIn ty bound body), scope, chk, dest, a, st =>
+    let here : Point := ⟨e, st, scope, dest, a, chk⟩
     let inner := chk.ctx.push ty .local
     let boundLive := chk.liveAfter ++ Borrow.usedLevels inner body
     let boundChk := checkedAt chk.ctx chk.loans boundLive bound
@@ -295,44 +272,43 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
         let (_, hd) ← homeDest ty home
         pure (home, hd)) a with
     | some ((home, hd), a₁) =>
-      let inBound := walk ctx bound scope boundChk hd .fresh a₁ st.tick
+      let inBound := walk ctx bound scope boundChk hd a₁ st.tick
       match runM (lowerExp scope bound hd) a₁, bound.eval ctx st.tick with
       | some (_, a₂), some ⟨.normal v, st'⟩ =>
-        here :: inBound ++ walk ctx body (scope.push ⟨ty, home, true⟩) bodyChk dest target a₂
+        here :: inBound ++ walk ctx body (scope.push ⟨ty, home, true⟩) bodyChk dest a₂
           (st'.push v)
       | _, _ => here :: inBound
     | none => [here]
-  | e@(.seq first second), scope, chk, dest, target, a, st =>
-    let here : Point := ⟨e, st, scope, dest, target, a, chk⟩
+  | e@(.seq first second), scope, chk, dest, a, st =>
+    let here : Point := ⟨e, st, scope, dest, a, chk⟩
     let firstChk := checkedAt chk.ctx chk.loans
       (chk.liveAfter ++ Borrow.usedLevels chk.ctx second) first
-    let inFirst := walk ctx first scope firstChk .none .fresh a st.tick
+    let inFirst := walk ctx first scope firstChk .none a st.tick
     match runM (lowerExp scope first .none) a, first.eval ctx st.tick with
     | some (_, a₁), some ⟨.normal _, st'⟩ =>
       here :: inFirst ++ walk ctx second scope (checkedAt chk.ctx chk.loans chk.liveAfter second)
-        dest target a₁ st'
+        dest a₁ st'
     | _, _ => here :: inFirst
-  | e@(.ite cond thenBranch elseBranch), scope, chk, dest, target, a, st =>
-    let here : Point := ⟨e, st, scope, dest, target, a, chk⟩
+  | e@(.ite cond thenBranch elseBranch), scope, chk, dest, a, st =>
+    let here : Point := ⟨e, st, scope, dest, a, chk⟩
     let partChk (part : Exp) := checkedAt chk.ctx chk.loans chk.liveAfter part
     match runM (atomOperand scope cond) a with
     | some (_, a₁) =>
       match cond.evalScalar ctx.width st.cells .bool, runM (lowerExp scope thenBranch dest) a₁ with
       | some 1, _ =>
-        here :: walk ctx thenBranch scope (partChk thenBranch) dest target a₁ st.tick
+        here :: walk ctx thenBranch scope (partChk thenBranch) dest a₁ st.tick
       | some 0, some (_, a₂) =>
-        here :: walk ctx elseBranch scope (partChk elseBranch) dest target a₂ st.tick
+        here :: walk ctx elseBranch scope (partChk elseBranch) dest a₂ st.tick
       | _, _ => [here]
     | none => [here]
-  | e@(.assign p rhs), scope, chk, dest, target, a, st =>
-    let here : Point := ⟨e, st, scope, dest, target, a, chk⟩
+  | e@(.assign p rhs), scope, chk, dest, a, st =>
+    let here : Point := ⟨e, st, scope, dest, a, chk⟩
     let rhsChk := checkedAt chk.ctx chk.loans (chk.liveAfter ++ Borrow.placeLevels chk.ctx p) rhs
-    match runM (resolvePlace scope p) a, p.resolve ctx.width st.tick with
-    | some (r, a₁), some path =>
-      here :: walk ctx rhs scope rhsChk r.loc.dest (.place path) a₁ st.tick
-    | _, _ => [here]
-  | e@(.loop ty lo hi _ body), scope, chk, dest, target, a, st =>
-    let here : Point := ⟨e, st, scope, dest, target, a, chk⟩
+    match runM (do tempFor scope.width (← resolvePlace scope p).ty) a with
+    | some ((_, temp, _), a₁) => here :: walk ctx rhs scope rhsChk temp a₁ st.tick
+    | none => [here]
+  | e@(.loop ty lo hi _ body), scope, chk, dest, a, st =>
+    let here : Point := ⟨e, st, scope, dest, a, chk⟩
     let preamble : M Home := do
       let _ ← atomOperand scope lo
       let _ ← atomOperand scope hi
@@ -353,11 +329,11 @@ def walk (ctx : Core.Ctx) : Exp → Scope → Checked → Dest → Target → Al
     | some (home, a₁), some l, some h =>
       let inner : Scope := { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true }
       here :: walkIterate (fun i s =>
-          (walk ctx body inner bodyChk .none .fresh a₁ (s.push (.scalar ty i)),
+          (walk ctx body inner bodyChk .none a₁ (s.push (.scalar ty i)),
             (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop))
         (h - l) l st.tick
     | _, _, _ => [here]
-  | e, scope, chk, dest, target, a, st => [⟨e, st, scope, dest, target, a, chk⟩]
+  | e, scope, chk, dest, a, st => [⟨e, st, scope, dest, a, chk⟩]
 
 /-- Run a Flat statement as `Flat.exec` does, and list the state at each `tick`. -/
 def execT (ctx : Flat.Ctx 64) : Nat → Flat.Stmt → Flat.State 64 →
@@ -448,7 +424,7 @@ def setup (input : CallInput) : Option Call := do
     { frame := Flat.Frame.entry (input.words.map (BitVec.ofNat 64)) input.dataAddr,
       mem := entryMem, world := [], cost := 0 }
   let (_, ticks) := execT input.flat 10000 flatFn.body fst
-  pure ⟨run, walk input.core f.body scope (checkedAt ctx [] [] f.body) dest .fresh a₀ st, ticks⟩
+  pure ⟨run, walk input.core f.body scope (checkedAt ctx [] [] f.body) dest a₀ st, ticks⟩
 
 /-- The scope agrees with the checker's context, as `Agrees` says. -/
 def agreesB (scope : Scope) (ctx : Check.Ctx) : Bool :=
@@ -466,7 +442,7 @@ def beforeB (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
       invB call.run p.scope p.alloc p.st fst &&
       (Borrow.NoAlias.visits call.run.core p.exp p.st).all (·.sound .w64) &&
       (match ty with
-        | some t => destOkB call.run p.scope p.alloc fst t p.dest p.target
+        | some t => destOkB call.run p.scope p.alloc fst t p.dest
         | none => true)
   | _, _ => false
 
@@ -475,7 +451,7 @@ finishes as the Core term does. -/
 def finishAt (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
   match runM (lowerExp p.scope p.exp p.dest) p.alloc, p.exp.eval call.run.core p.st with
   | some (code, _), some out =>
-    finishB call.run p.scope p.alloc p.chk.ty p.dest p.target fst out
+    finishB call.run p.scope p.alloc p.chk.ty p.dest fst out
       (Flat.exec call.run.flat 10000 code fst)
   | _, _ => false
 

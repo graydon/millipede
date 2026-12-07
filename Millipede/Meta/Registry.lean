@@ -28,6 +28,19 @@ namespace Millipede.Meta
 open Lean
 open Millipede.Core
 
+/-- What a function's callers check of its capabilities, which neither the compile nor the
+proofs read: the capability parameters and result, which the elaborator erases before the Core
+signature and the normal form, and for an extern whether a caller must hold a capability of each
+of its classes. This is data. -/
+structure CapSig where
+  /-- the capability parameters, each with its position among all the parameters as written -/
+  params : List (Nat × Name × MTy) := []
+  /-- the result as written, when it is a capability, which the Core signature gives as `Unit` -/
+  result : Option MTy := none
+  /-- for an extern, whether a caller must hold a capability of each of its classes -/
+  gated : Bool := false
+  deriving Inhabited
+
 /-- The declaration record of a Millipede function or extern: what a caller's check, its normal
 form and its proofs read of the function. This is data, published to importing modules, and it
 holds no body. -/
@@ -48,9 +61,11 @@ structure FnDecl where
   costBound : Nat := 0
   /-- for an extern, what Core calls: a C function or a system call -/
   extern? : Option Callee := none
-  /-- whether the function calls an extern, directly or through its callees; such a function
-  has no normal form, because its meaning depends on the world -/
-  effectful : Bool := false
+  /-- the function's effect set, the classes of the externs it calls directly or through its
+  callees, which is empty exactly when it calls none; for an extern, its classes -/
+  effects : List Name := []
+  /-- the capability parameters and result, which the Core signature leaves out -/
+  caps : CapSig := {}
   /-- whether the function is marked `inline`, so that its module's interface publishes its
   body -/
   inline : Bool := false
@@ -65,6 +80,17 @@ structure FnDecl where
   whether the accessor has a `requires` clause, which each use then tests -/
   accessor? : Option (Pl × Bool) := none
   deriving Inhabited
+
+/-- Whether the function calls an extern, directly or through its callees; such a function has
+no normal form unless it states a trace contract, because its meaning depends on the world. -/
+def FnDecl.effectful (info : FnDecl) : Bool := !info.effects.isEmpty
+
+/-- The parameters as a caller writes them, the capabilities among them. -/
+def FnDecl.surfaceParams (info : FnDecl) : List (Name × MTy) :=
+  info.caps.params.foldl (fun ps (k, x, ty) => ps.insertIdx k (x, ty)) info.params
+
+/-- The result as a caller sees it, which may be a capability. -/
+def FnDecl.surfaceResult (info : FnDecl) : MTy := info.caps.result.getD info.result
 
 /-- An argument of an instance as the checks see it. -/
 inductive MArg where
@@ -208,31 +234,48 @@ def moduleFns (env : Environment) : List LocalFn :=
   let names := ((localExt.getEntries env).reverse.map (·.name)).eraseDups
   names.filterMap (findLocal? env)
 
-/-- The name of the Core term `f.core` of the function `f`, which is private to its module, so
-that no importer can name it or evaluate it. -/
-def coreName (env : Environment) (name : Name) : Name := mkPrivateName env (name ++ `core)
+/-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is
+private to that module, so that no importer can name it or evaluate it. -/
+def coreNameIn (m : Name) (name : Name) : Name := mkPrivateNameCore m (name ++ `core)
+
+/-- The name of the Core term `f.core` of the current module's function `f`. -/
+def coreName (env : Environment) (name : Name) : Name := coreNameIn env.mainModule name
 
 /-- The Core term `f.core` of the function `f` as an identifier. -/
 def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
 
-/-- The hygienic part of the name of the private definition that holds the body of `name`, which
-no source text can write. -/
-def hiddenShort (env : Environment) (name : Name) : Name :=
-  addMacroScope env.mainModule (.mkSimple s!"{name.getString!}_body") 1
+/-- The hygienic part of the name of the private definition that holds the body of `name` in the
+module `m`, which no source text can write. -/
+def hiddenShortIn (m : Name) (name : Name) : Name :=
+  addMacroScope m (.mkSimple s!"{name.getString!}_body") 1
 
-/-- The name of the private definition that holds the body of `name`, the normal form `f` or the
-Core term `f.core`, of which `name` is an alias. -/
-def hiddenName (env : Environment) (name : Name) : Name :=
+/-- The same in the current module. -/
+def hiddenShort (env : Environment) (name : Name) : Name := hiddenShortIn env.mainModule name
+
+/-- The name of the private definition that holds the body of `name` in the module `m`, the normal
+form `f` or the Core term `f.core`, of which `name` is an alias. -/
+def hiddenNameIn (m : Name) (name : Name) : Name :=
   let name := privateToUserName name
-  mkPrivateName env (name.getPrefix ++ hiddenShort env name)
+  mkPrivateNameCore m (name.getPrefix ++ hiddenShortIn m name)
+
+/-- The same in the current module. -/
+def hiddenName (env : Environment) (name : Name) : Name := hiddenNameIn env.mainModule name
+
+/-- The module that defines the function `name`: the one that defines `name.sig`, or the current
+one. -/
+def fnModule (env : Environment) (name : Name) : Name :=
+  match env.getModuleIdxFor? (name ++ `sig) with
+  | some i => env.header.moduleNames[i.toNat]!
+  | none => env.mainModule
 
 /-- The constants that hold the function `f`'s bodies: its Core term and its normal form, each with
-the definition that holds it, whichever of them exist. The answer depends only on which constants
-the environment holds, not on any field of the record, so rewriting the record cannot unseal a
-body. -/
+the definition that holds it, whichever of them exist, named after the module that defines `f`.
+The answer depends only on which constants the environment holds, not on any field of the record,
+so rewriting the record cannot unseal a body. -/
 def bodyConsts (env : Environment) (info : FnDecl) : List Name :=
-  let core := coreName env info.name
-  [core, hiddenName env core, info.name, hiddenName env info.name].filter env.contains
+  let m := fnModule env info.name
+  let core := coreNameIn m info.name
+  [core, hiddenNameIn m core, info.name, hiddenNameIn m info.name].filter env.contains
 
 /-- Whether `c` comes from a module of Lean itself, which no Millipede function precedes. -/
 def isLeanConst (env : Environment) (c : Name) : Bool :=

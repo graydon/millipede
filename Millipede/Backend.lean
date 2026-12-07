@@ -16,3 +16,8 @@ public import Millipede.Backend.ParallelMove
 public import Millipede.Backend.Realise
 public import Millipede.Backend.Encoding
 public import Millipede.Backend.LinuxSyscall
+public import Millipede.Backend.SelectKit
+public import Millipede.Backend.SelEntry
+public import Millipede.Backend.SelStep
+public import Millipede.Backend.SelReturn
+public import Millipede.Backend.SelCompose

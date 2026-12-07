@@ -130,6 +130,39 @@ do what a C compiler would do, and preserve modularity.
   reach a function's normal form or Core term, through the values of the definitions they use,
   because the declaration that holds the value would otherwise depend on that body. This is
   conservative: a value that only mentions a function, as a proof inside it might, is refused too.
+- No tactic block is part of `mp def`, `mp extern` or `mp program`: `by`, `show … by`, `‹t›` and
+  `by_elab` are refused anywhere in the command. The hourly audit showed that a tactic block in a
+  parameter's type, an array's length, a cost or a contract runs while the declaration is
+  elaborated, unfolds an earlier function's body (`with_unfolding_all decide`), and leaves only the
+  numeral it chose, so the declaration depended on that body while the term left named no function
+  and `reduceStatic` saw nothing. The terms of these commands are also elaborated with every
+  function's normal form and Core term sealed, by a predicate on unfolding that holds at every
+  transparency (`withSealedBodies`). The seal alone does not suffice, which is why the refusal
+  stays: it stops `with_unfolding_all decide` and `rfl`, but `decide +kernel` reduces in the kernel,
+  which no predicate of the elaborator reaches. Elaborating in the public view instead would seal
+  the module's own bodies too, but would refuse the private definitions that sizes and costs may
+  name. Lean's own term elaborators still run fixed tactics, such as the bound proof of `a[i]`,
+  which only prove a side condition and choose no value.
+- A type's linearity and layout are its own module's. A type is linear when the module that
+  defines it declares `T.instLinear` (`deriving Linear` makes it), read by name and module rather
+  than by instance search, so an orphan instance in another module neither makes a plain type
+  linear nor, erased with `attribute [-instance]`, makes a linear one plain. The `Data` instance
+  that instance search finds for a type must be declared in the type's module, or the type is
+  refused where it is used, so a higher-priority orphan cannot change the layout that importers'
+  statements read. `deriving Data` and `deriving Linear` are refused outside the type's module, the
+  scanners refuse `[-instance]` outside `Millipede/Meta/`, and the code audit refuses an instance
+  of `Linear` or `Data` declared outside its type's module. The instances and rewrite rules that
+  `deriving` makes are named from the root (`T.instData`, not `N.N.T.instData` inside `namespace
+  N`), as `T.instLinear` must be for the name to be read.
+- A type's indices are reduced in the public view, as every module sees them, so the module that
+  defines a function and its importers compute the same index: a unit defined by a `def` whose
+  value is not exposed stays its name in both, and an index naming a constant private to its
+  module is refused. A unit whose value is not exposed then has no scale anywhere, so `Q.conv` from
+  it is refused in its own module too; a unit is declared with `abbrev`. Array lengths, costs and
+  constants used as literals are numbers, compared as numbers, and are still evaluated in the
+  module's private view, where they may name its private definitions.
+- The constants that hold a function's bodies are named after the module that defines it, so a
+  check run in a file that sees an imported module's private part finds them.
 - A command that `mp` generates is checked as it is made, and the `mp` command that generated it
   fails when it logs an error or leaves its constant undeclared. A failed `mp def`, `mp prove` or
   `mp program` then restores the environment, so it records no function, contract or program, and
@@ -461,6 +494,77 @@ do what a C compiler would do, and preserve modularity.
   meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
   form too.
 
+- `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
+  symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
+  thousands of lines a module should hold. Synthetic modules of functions over two words, written by
+  `scripts/bench/gen.py` and timed by `scripts/bench/elaborate.sh` with the plugin loaded as
+  `lake build` elaborates a module, give these costs for one `mp def`:
+
+  | body | `mp def` | `denote_eq` tactic | `denote_eq` kernel check in `checkSealed` |
+  |---|---|---|---|
+  | 5 wrapping statements | 6.2 s | 1.0 s | 3.2 s |
+  | 10 wrapping statements | 7.7 s | 1.7 s | 3.7 s |
+  | 20 wrapping statements | 10 s | fails: the last step cannot close the encodings | |
+  | 1 `if` with assignments | 4.8 s | 0.8 s | 2.2 s |
+  | 2 sequential `if`s | 7.3 s | 3.0 s | 2.2 s |
+  | 5 sequential `if`s | 69 s | out of heartbeats | |
+  | loop of 8 iterations, 3 statements | 66 s | out of heartbeats | |
+
+  The evaluation splits each `if` into both paths for the rest of the body, so its cost doubles
+  with every `if` in sequence, and its proofs are large enough that the kernel's check costs more
+  than the tactic. A module of 100 lines, eight functions of which two loop, took 145 s, and the
+  two loops failed; at that rate a module of 1,000 lines takes about 25 minutes. Beside `denote_eq`, the
+  kernel's check of `f.safe`, which reduces the interval analysis with `decide`, costs 1 to 3 s,
+  and `f.cost_le` 0.5 s.
+- The translation follows the design's own account of the normal form, which is derived by
+  partially evaluating a denotation. A typed term of the body, an inductive in Lean outside the
+  elaborator, gets two meanings: its erasure, which is the Core term `f.core`, and a typed
+  denotation into Lean values in the `Option` monad, whose partial evaluation is the normal form
+  `f`. One theorem, proved once by induction on typed terms, says that where the denotation gives a
+  result, the Core meaning of the erasure gives its encoding, for every environment in which each
+  callee agrees with its own normal form. A call is a node that names the callee's normal form as
+  a constant and reads it only through the callee's recorded `g.Agrees`, so the theorem's premises
+  are the function's own callees' agreements, as `f.DenoteEq` has them now. `f.denote_eq` is that
+  theorem at the function's typed term, with `f.core` equal to the erasure and `f` equal to the
+  denotation by `rfl`, which the kernel checks by unfolding the definitions of the translation
+  alone. The statements of `f.DenoteEq`, `f.Agrees`, `f.coreSpec` and everything that reads them
+  keep their meaning, and `checkSealed` judges the new proofs as it judges the old.
+- The denotation is written in continuation-passing style, and a statement after an `if` runs
+  once, on the state the `if` leaves, through a bind. Monad laws hold only up to propositional
+  equality, so a denotation written directly gives left-nested binds that no `rfl` equates with the
+  right-nested normal form, and a continuation copied into both branches doubles the normal form
+  with each `if`. The normal form therefore changes shape: after an `if` that assigns, the
+  assigned variables are bound once from the `if`'s result, which `vcgen` reads as it reads a
+  `do` block. A prototype, `scripts/bench/proto.py`, writes a denotation of straight-line code
+  and `if`s over words with normal forms in that shape, and its modules check the equation of
+  each `f` with the denotation by a kernel `rfl` in these times per function:
+
+  | body | straight-line | with an `if` every fourth statement |
+  |---|---|---|
+  | 10 statements | 0.03 s | 0.1 s |
+  | 40 statements | 0.15 s | 0.3 s |
+  | 160 statements | 0.7 s | 1.3 s |
+  | 640 statements | 3.6 s | 9 s |
+
+  The elaborator's own `rfl` timed out on the version with `if`s, because its unifier unfolds
+  decidability instances where the kernel does not, so the translation assigns `Eq.refl` and
+  leaves the check to the kernel, as `checkSealed` and the declaration do in any case. The theorem
+  itself was not built in the prototype, so these times leave out its instantiation, which is one
+  application and two such checks.
+- The expected gain is that `denote_eq` costs about as much as elaborating the normal form, under
+  a second for a function of 40 lines with `if`s and linear in its length, against 4 to 70 s now
+  and failure past about 15 statements or 5 `if`s. Loops reuse `Loop.run` and
+  `Loop.eval_agrees`, and effectful calls reuse `Effect.call` and `Effect.call_some`, as nodes of
+  the typed term. The risks are these: the values of user structures, enums, arrays, references,
+  ghost data, type indices and generic parameters need nodes that carry the Lean projection or
+  constructor and the lemma relating it to its Core value, which `deriving Data` would generate;
+  the typed denotation computes Lean types from type codes, which `simp` must never be asked to see
+  through, so no proof about a program unfolds it; the changed shape of the normal form may break
+  the hand proofs of `mp prove` in the examples; and `f.safe` and `f.cost_le` keep their own
+  kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
+  reflective check of the same analysis would cut. Until the translation covers a construct,
+  `mp_eval` stays its proof.
+
 ## Effects and traces
 
 - `Millipede/Meta/Effect.lean` and `Millipede/Meta/Trace.lean` are listed in
@@ -610,13 +714,13 @@ do what a C compiler would do, and preserve modularity.
 ## Type indices, linearity and units
 
 - An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
-  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
-  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
+  two types are equal when their indices reduce to the same term. A field's type may not depend on an index, so every index
   has one Core type and `deriving Data` gives one instance for all of them. An index that names a
   variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
-- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
-  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+- A type is declared linear by `deriving Linear, Data` in its own module, an instance
+  `T.instLinear` of the class `Linear` that the `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
   in the order written and the `Data` instance cannot be changed once made; the handler refuses
   the other order with a message. An attribute would have needed a registry outside the list of
   extensions the code audit allows.
@@ -644,6 +748,36 @@ do what a C compiler would do, and preserve modularity.
   1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
   is not found; the tests use factors of a thousand.
 
+## Effect sets and capabilities
+
+- `Millipede/Meta/Cap.lean` and `Millipede/Meta/Capability.lean` are the elaborator's part for
+  effect sets and capability tokens, listed in `scripts/lib/meta-files.txt`.
+- A class is a dotted name, and a class covers each class whose name it begins, so `stdio`
+  covers `stdio.out`. The index of `Cap c` is a string, `Cap "stdio.out"`, because a string
+  literal reduces to itself and a `Name` literal does not reduce to a form the elaborator can
+  read reliably.
+- An extern that declares no classes has the class of its own name and needs no capability, so
+  the programs written before tokens keep working. Only an extern that declares its classes is
+  gated.
+- A function holds the capabilities it takes as parameters, `Cap c` or `&Cap c`. Tokens are not
+  kept in structures, arrays, pairs or enums, or behind `&mut`, and `mp program` grants `init`
+  and `step` the tokens they take. Because tokens are erased, a token parameter does not change
+  the reactor's signature, so `step` can hold a token that `init` does not.
+- Tokens are erased on the typed body, after the linearity check and before the Core term and
+  the normal form are built, so the linearity of tokens is checked as for any declared linear
+  type and nothing after the elaborator sees a token. A declaration publishes its token
+  parameters and token result in `FnDecl.caps` for callers' checks only.
+- A function's published effect set is its declared one when it reaches the world, or else the
+  union of its callees'. A function that reaches no extern has the empty set whatever it
+  declares, because the empty set is what keeps it a pure function with a normal form.
+- `Core.Exp.eval_world` is now the instance of `Core.Exp.eval_keeps`, which holds for any
+  reflexive and transitive relation of worlds that each call keeps, and
+  `Core.Fn.meaning_appendsOnly` is the meaning of an effect set. No theorem per function states
+  its effect set yet, because a class names externs across modules, and a statement local to one
+  module would need a classification of extern names that its callees' statements share.
+- The set of classes a program grants is not written to the ledger yet, because `mp build` does
+  not write the ledger.
+
 ## Place aliases
 
 - An accessor is written as an `mp def inline` whose result type is a reference, which the
@@ -651,7 +785,7 @@ do what a C compiler would do, and preserve modularity.
   `mp def` syntax, in `Millipede/Meta/Accessor.lean`, takes exactly these and leaves every other
   `mp def` to `elabMpDef`, so `Command.lean` is unchanged. `inline` is required, because the
   accessor's place crosses the module boundary as an inline body does (DECISIONS 16), and
-  `ensures` and `cost` are refused, because an accessor has no call.
+  `effects`, `ensures` and `cost` are refused, because an accessor has no call.
 - An accessor is an `inline` function whose published inline body is its place. Its declaration
   record, the `FnDecl` that `declExt` publishes and the module defining `f.sig` owns, holds the
   typed place over the parameters in `accessor?`, rather than a `Core.Place`, because the caller's
@@ -747,8 +881,10 @@ do what a C compiler would do, and preserve modularity.
 - AArch64 Linux (`A64.linuxToolchain`) is the second target. The selector keeps `x16` and `x17`,
   the registers AAPCS64 leaves to code between a call and its callee, as its scratch registers,
   and uses `x30` as a third inside one pattern, since every frame record saves it. `x18`, the
-  platform register, is never allocated. A system call keeps every register it overwrites in a
-  save slot, without consulting liveness, which costs a few stores and keeps the pattern simple.
+  platform register, is never allocated. A system call keeps in a save slot each register it
+  overwrites that is live after it, as on x86-64. Saving every such register without consulting
+  liveness gets stuck: the model is stuck on a store of an undefined register, and the convention
+  leaves the argument registers undefined at entry and after a call.
 - On AArch64 every word of a frame is addressed from `sp` with the scaled 12-bit offset of `ldr`
   and `str`, so a frame larger than 32760 bytes is refused, and `sp` moves in steps of 4080
   bytes, the largest multiple of 16 that `add` and `sub` take. A function longer than the reach
@@ -768,7 +904,26 @@ do what a C compiler would do, and preserve modularity.
   (`Backend.FormTable.find?_eq`, `Backend/Encoding.lean`), the frame of a target whose save slots
   serve only system calls (`Backend.Frame.layout`), the system-call model, and the bytes of a
   function patched as the linker patches them (`Backend.patchedBytes`). AArch64 and RISC-V use
-  them, and x86-64, whose proofs read its own copies, keeps those.
+  them all; x86-64 uses the frame and keeps its own patching of a 32-bit relative field.
+- Selection is written once, `Backend.SelKit.select`, and every target gives it a `SelKit`: its
+  moves, its frame convention, the code of a binary operation, an address, a load, a store, a
+  conditional jump, the setup of a system call, the head of the prologue and the epilogue. The
+  moves, calls, system calls, returns, labels and the liveness that says which borrowed registers
+  to give back are shared. x86-64 selects through it with the bytes its own selector gave.
+- What selection is to achieve is stated once, `Backend.SelTarget.SelectCorrect`, over a target's
+  machine model, kit and assembler. A call leaves its return address on the stack, `retBytes`
+  bytes of it, or in a link register, and the code of a function sits at an address aligned as the
+  machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
+  `SelTarget.Laws` and `SelTarget.Patterns`, and `Backend.select_correct` proves the rest once.
+  x86-64 keeps its own spelling of the statement, `X64.SelectCorrect`, which the linker's proofs
+  read, and `X64.realises_iff` translates it.
+- Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
+  caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
+  the moves of the parameters would write before they read them.
+  `Millipede.Tests.RV64` checks the refusal.
+- An AArch64 load or store whose address is not in a register brings it into `x16` and builds an
+  offset that the scaled field cannot hold in `x17`, then adds the two. Building the offset in
+  `x16` overwrote the address. `Millipede.Tests.A64Syscall` runs such a load on the model.
 - RISC-V 64 Linux (`RV64.linuxToolchain`, `riscv64-linux`) is the third target: RV64IM without
   compressed instructions, the LP64 integer convention and ELF objects for `EM_RISCV` whose
   `e_flags` are 0, the soft-float ABI. The selector keeps `t5` and `t6` as its scratch registers

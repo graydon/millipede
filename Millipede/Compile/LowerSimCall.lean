@@ -33,30 +33,22 @@ theorem freshSlots_ok {α : Type} : ∀ (l : List α) {a a' : Alloc} {ds : List 
     simp only [List.mapM_cons, M.bind_ok, freshSlot_ok, M.pure_ok] at h
     obtain ⟨d, a₁, ⟨rfl, rfl⟩, ds', a₂, rest, rfl, rfl⟩ := h
     obtain ⟨rfl, rfl⟩ := freshSlots_ok l rest
-    refine ⟨?_, by simp; omega⟩
-    simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero, List.map_map]
-    congr 1; apply List.map_congr_left; intro i _; simp; omega
+    simp [List.range_succ_eq_map, Function.comp_def]; grind
 
 /-- Setting slots to a list of words changes only those slots. -/
 theorem setAll_slots {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w))
     (k : Nat), k ∉ ns → (frame.setAll ns vs).slots k = frame.slots k
   | _, [], _, _, _ | _, _ :: _, [], _, _ => rfl
-  | frame, n :: ns, v :: vs, k, h => by
-    simp only [List.mem_cons, not_or] at h
-    rw [Flat.Frame.setAll, setAll_slots _ ns vs k h.2, Frame.set_slots]; simp [h.1]
+  | frame, n :: ns, v :: vs, k, h => by simp_all [Flat.Frame.setAll, setAll_slots _ ns vs k]
 
-/-- Setting distinct slots to a list of words puts each word in its slot. -/
-theorem setAll_slots_at {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w))
-    (i d : Nat) (v : Word w), ns.Nodup → ns[i]? = some d → vs[i]? = some v →
-      (frame.setAll ns vs).slots d = v
-  | _, [], _, _, _, _, _, h, _ | _, _ :: _, [], _, _, _, _, _, h => by simp at h
-  | frame, n :: ns, v :: vs, 0, d, v', nd, hd, hv => by
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at hd hv; subst hd hv
-    rw [Flat.Frame.setAll, setAll_slots _ ns vs _ (List.nodup_cons.1 nd).1, Frame.set_slots]
-    simp
-  | frame, n :: ns, v :: vs, i + 1, d, v', nd, hd, hv => by
-    simp only [List.getElem?_cons_succ] at hd hv
-    exact setAll_slots_at _ ns vs i d v' (List.nodup_cons.1 nd).2 hd hv
+/-- Setting distinct slots to as many words puts each word in its slot. -/
+theorem setAll_map {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)),
+    ns.Nodup → ns.length = vs.length → ns.map (frame.setAll ns vs).slots = vs
+  | _, [], [], _, _ => rfl
+  | frame, n :: ns, v :: vs, nd, len => by
+    rw [List.nodup_cons] at nd
+    simp [Flat.Frame.setAll, setAll_slots _ ns vs n nd.1, setAll_map _ ns vs nd.2 (by simpa using len)]
+  | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by simp at h
 
 @[simp] theorem setAll_dataAddr' {w : Nat} : ∀ (frame : Flat.Frame w) (ns : List Nat)
     (vs : List (Word w)), (frame.setAll ns vs).dataAddr = frame.dataAddr
@@ -79,9 +71,8 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
         fun s hs a ha => bytes a (.inr ⟨cell, List.mem_of_getElem? hc, s, hs, ha⟩)⟩
       spans := by simpa only [SpansOk, Memory.readable, Memory.writable, regions] using inv.spans
       hiddenBuf := by simpa only [HiddenOk, Memory.writable, regions] using inv.hiddenBuf
-      regions := regions.trans inv.regions
-      untouched := fun a free notSpans => (bytes a (.inl free)).trans (inv.untouched a free notSpans)
-      world := rfl }
+      regions := regions.trans inv.regions, world := rfl
+      untouched := fun a free notSpans => (bytes a (.inl free)).trans (inv.untouched a free notSpans) }
   exact inv'.frame (fun n mem => slots n (mem.elim (inv.allocated.slots n · |>.1)
     (inv.allocated.hidden n))) rfl rfl dataAddr
 
@@ -105,9 +96,8 @@ theorem callee_outcome {width : Width} {run : Run width} {callee : Callee} {sig 
       raw.world = out.world → CutTo width sig raw.results out.results →
       raw.results.length = conv.resultWords ∧ Answers run sig conv passed words mem r raw out :=
     @fun raw out rep same world cut => by
-      have len := resultRepresents_length rep.result
-      simp only [List.length_map] at len
-      have rawLen : raw.results.length = conv.resultWords := cut.1.trans len
+      have rawLen : raw.results.length = conv.resultWords :=
+        cut.1.trans ((List.length_map ..).symm.trans (resultRepresents_length rep.result))
       exact ⟨rawLen, rep, same, world, by rw [List.take_of_length_le (Nat.le_of_eq rawLen)]; exact cut⟩
   rcases hsym with rfl | rfl
   · obtain ⟨out, env, rep⟩ := callees.fns sym sig (by simp [callSites]) conv convOk passed world r
@@ -153,17 +143,14 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
     (lowered : hiddenOf scope sig cls dest a₁ = .ok (hidden, a₂))
     (fits : a₂.dataMax ≤ run.dataBytes) :
     ∃ fst', Reaches run.flat hidden.code fst fst' ∧ OnlyFresh a₁ fst fst' ∧
-      (∀ op ∈ hidden.words, ∀ n, op = .slot n → n < a₂.nextSlot) ∧
       HiddenWords run scope fst'.mem cls (hidden.words.map fun op => (op.eval fst'.frame).toNat) ∧
       HiddenAfter run scope sig a₁ a₂ fst' cls dest hidden := by
   obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
   have growsH := (by grows : Grows (hiddenOf scope sig cls dest)) _ _ _ lowered
   cases cls with
   | hidden bytes =>
-    have bits := inv.runOk.bits
-    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
+    have bits := inv.runOk.bits; rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
     subst h
-    have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
     simp only [hiddenOf, M.bind_ok, M.pure_ok] at lowered
     obtain ⟨⟨c, d, src⟩, a₃, tempOk, ⟨b, o⟩, a₄, memOk, t, a₅, tOk, out, a₆, copyOk, ⟨rfl⟩, rfl⟩ :=
       lowered
@@ -175,16 +162,12 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
         return (.frameAddr t off, .mem t 0, .mem t 0)) := by
       cases hty : sig.result <;> rw [hty] at big noRef <;>
         simp_all [tempFor, Lower.Ty.holdsRef, Ty.size, Ty.shape]
-      rename_i s; cases s <;> simp [Scalar.bytes, bytes8] at big
-    rw [tempEq] at tempOk
-    simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at tempOk
+      have := Scalar.bytes_le bits ‹_›; omega
+    rw [tempEq] at tempOk; simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at tempOk
     obtain ⟨off, a', offOk, _, _, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := tempOk
-    simp only [memDest, M.pure_ok, Prod.mk.injEq] at memOk
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := memOk
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk
-    obtain ⟨lo, top, slotsEq⟩ := allocData_ok offOk
-    dsimp only at copyOk
-    have growsCopy := grows_copy _ _ _ _ _ _ _ copyOk
+    simp only [memDest, M.pure_ok, Prod.mk.injEq] at memOk; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := memOk
+    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 tOk; obtain ⟨lo, top, slotsEq⟩ := allocData_ok offOk
+    dsimp only at copyOk; have growsCopy := grows_copy _ _ _ _ _ _ _ copyOk
     -- the buffer is new storage of the data block
     have home : FreshHome run a₁ a₆ ⟨sig.result, .frame off, true⟩ :=
       ⟨growsH, fits, by simp [varCell, Cell.slots], fun o h => by
@@ -192,45 +175,43 @@ theorem hiddenOf_ready {width : Width} {run : Run width} {scope : Scope} {a₁ a
           have := growsCopy.top; simp at this; omega⟩⟩
     obtain ⟨apart, -, fitsH, -, writable, -⟩ := home.span inv (s := ⟨run.dataAddr + off,
       sig.result.size width, true⟩) (by simp [varCell, Cell.span])
-    simp only at fitsH writable
-    have hLt : run.dataAddr + off < 2 ^ width.bits := by omega
+    simp only at fitsH writable; have hLt : run.dataAddr + off < 2 ^ width.bits := by omega
     let fst₁ : Flat.State width.bits := { fst with frame := (fst.frame.set a'.nextSlot
       (BitVec.ofNat width.bits (fst.frame.dataAddr + off))) }
-    have t₀Eq : (fst₁.frame.slots a'.nextSlot).toNat = run.dataAddr + off := by
-      simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt]
     have reach := (Reaches.frameAddr (ctx := run.flat) fst a'.nextSlot off).seq
       (Reaches.bin fst₁ (a'.nextSlot + 1) .add (.slot a'.nextSlot) (.imm 0))
-    refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _),
-      fun op h n e => ?_, ?_, ?_⟩
-    · simp at h; subst h; cases e; have := growsCopy.slots; simp at this; omega
+    refine ⟨_, reach, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _), ?_, ?_⟩
     · refine ⟨run.dataAddr + off, by simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], fitsH, ?_,
         fun c hc t ht => by rw [Span.disjoint_comm]; exact apart c hc t ht⟩
       simpa [fst₁] using writable
     · refine ⟨rfl, a'.nextSlot, _, off, by rw [inv.scopeWidth]; exact copyOk, by simp; omega,
         by simp [slotsEq]; omega, by
-        simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], by simpa [fst₁] using t₀Eq, lo,
+        simp [Flat.BinOp.eval, fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], by simp [fst₁, inv.dataAddr, Nat.mod_eq_of_lt hLt], lo,
         by have := growsCopy.top; simp at this; omega, rfl⟩
   | _ =>
     obtain ⟨⟨rfl⟩, rfl⟩ := M.pure_ok.1 lowered
-    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp, by simp [HiddenWords],
-      by simp [HiddenAfter]⟩
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, by simp [HiddenWords], by simp [HiddenAfter]⟩
 
 /-! ## The call itself -/
 
-/-- A byte of a cell lies outside the free stack of a callee: the variables' bytes are in the data
-block and the targets' outside the free stack. -/
-theorem Inv.cell_notFree {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
-    (fits : alloc.dataMax ≤ run.dataBytes) {c : Cell} (hc : c ∈ cellsOf run scope) {s : Span}
-    (hs : c.span width = some s) {a : Nat} (ha : s.contains a = true) : calleeFree run a = false := by
-  simp only [cellsOf, List.mem_append, List.mem_map] at hc
-  rcases hc with ⟨v, hv, rfl⟩ | target
+/-- A byte of a cell lies in the data block below its top, or outside the free stack. -/
+theorem Inv.cell_byte {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {c : Cell}
+    (hc : c ∈ cellsOf run scope) {s : Span} (hs : c.span width = some s) {a : Nat}
+    (ha : s.contains a = true) :
+    run.dataAddr ≤ a ∧ a < run.dataAddr + alloc.dataTop ∨ run.free a = false := by
+  simp only [cellsOf, List.mem_append, List.mem_map] at hc; rcases hc with ⟨v, hv, rfl⟩ | target
   · obtain ⟨off, home, rfl⟩ := varCell_span hs
     have := inv.allocated.data v hv off home
-    have := inv.allocated.top
-    simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
-    simp [calleeFree]; omega
-  · simp [calleeFree, inv.runOk.targets c target s hs a ha]
+    simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha; exact .inl (by omega)
+  · exact .inr (inv.runOk.targets c target s hs a ha)
+
+/-- A span of the hidden result pointer's words is the buffer its first word points at. -/
+theorem hiddenSpan_mem {conv : Convention} {words : List Nat} {S : Span}
+    (h : S ∈ (hiddenSpan conv words).toList) :
+    ∃ bytes addr rest, conv.result = .hidden bytes ∧ words = addr :: rest ∧
+      S = ⟨addr, bytes, true⟩ := by
+  unfold hiddenSpan at h; split at h <;> simp_all
 
 /-- What the call statement of a call starts from: the states are related, the words of the
 hidden result pointer and of the arguments are as `HiddenWords` and `ArgsHold` say, the hidden
@@ -280,7 +261,6 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
     ∃ fst', Reaches run.flat stmt fst fst' ∧
       Inv run scope alloc { st' with world := r.world, steps := k } fst' ∧
       (∀ n, n ∉ dsts → fst'.frame.slots n = fst.frame.slots n) ∧
-      fst'.frame.dataAddr = fst.frame.dataAddr ∧ fst'.cost = fst.cost ∧
       (∀ a, run.dataAddr ≤ a → a < run.dataAddr + alloc.dataTop →
         (∀ c ∈ cellsOf run scope, ∀ s, c.span width = some s → s.contains a = false) →
         fst'.mem.bytes a = fst.mem.bytes a) ∧
@@ -290,125 +270,58 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
   obtain ⟨inv, fits, convOk, argsHold, hiddenW, hiddenFresh, sound⟩ := start
   obtain ⟨⟨passed, passOk, answer⟩, back⟩ := core
   obtain ⟨passed', passOk', view⟩ := callView_holds inv convOk argsHold hiddenW sound
-  rw [passOk] at passOk'; cases passOk'
+  rw [passOk] at passOk'; cases passOk'; have top := inv.allocated.top
   have input : CallInput run sig conv passed (hw ++ ws) fst.mem :=
     { convOk, bounded, view := by rw [view]
       free := fun a h => by
         simp only [calleeFree, Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_imp,
           decide_eq_true_eq] at h
         rw [inv.regions, List.any_cons, inv.runOk.free a h.1]
-        obtain ⟨-, out⟩ := h
         simp only [frameRegion, Region.contains, Bool.or_false, Bool.and_eq_false_iff]
         by_cases lo : run.dataAddr ≤ a
-        · exact .inr (out lo)
+        · exact .inr (h.2 lo)
         · exact .inl (by simp [lo]) }
   rw [← inv.world] at answer
   -- the call statement sets the result slots, memory and events to the callee's
   obtain ⟨raw, out, reach, rawLen, ⟨rep, rawMem, rawWorld, cut⟩⟩ := answers passed input answer
   rw [view] at rep
-  obtain ⟨nodup, dstsAbove⟩ := dstsOk
   let fst' : Flat.State width.bits :=
     { fst with frame := (fst.frame.setAll dsts raw.results), mem := raw.mem, world := raw.world }
-  -- the callee changes no byte outside the free stack and the exclusive spans
+  -- the callee changes no byte outside the free stack or in the data block below its top, but
+  -- over the exclusive spans of the arguments, since the hidden buffer lies above that top
   obtain ⟨regions, untouched⟩ := rep.untouched
-  have argsOk : ArgsOk width (homeIn run scope) sig.params vals := by
-    simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
-    obtain ⟨params, paramsOk, _, -, rfl⟩ := convOk
-    exact ⟨_, _, _, paramsOk, argsHold⟩
-  have key : ∀ a, calleeFree run a = false →
+  have key : ∀ a, (run.free a = false ∨ run.dataAddr ≤ a ∧ a < run.dataAddr + alloc.dataTop) →
       (∀ S ∈ argSpans width (homeIn run scope) sig.params vals, S.exclusive = true →
-        S.contains a = false) →
-      (∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, S.contains a = false) →
-      out.mem.bytes a = fst.mem.bytes a := fun a free args hid =>
-    untouched a free fun S mem ex => (List.mem_append.1 mem).elim (args S · ex) (hid S ·)
-  have argCell : ∀ S ∈ argSpans width (homeIn run scope) sig.params vals, ∀ a,
-      S.contains a = true → ∃ c ∈ cellsOf run scope, ∃ cs, c.span width = some cs ∧
-        cs.contains a = true := fun S mem a h => by
-    rw [argSpans_filterMap] at mem
-    obtain ⟨p, -, hp⟩ := List.mem_filterMap.1 mem
-    have pos : 0 < S.len := by simp [Span.contains] at h; omega
-    obtain ⟨c, hc, cs, hcs, lo, hi⟩ := (spanIn_cell inv hp).2 pos
-    exact ⟨c, hc, cs, hcs, by simp [Span.contains] at h ⊢; omega⟩
-  have hidFree : ∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, ∀ a, S.contains a = true →
-      run.free a = true := fun S mem a h => by
-    obtain ⟨lo, hi⟩ := hiddenFresh S mem a h
-    exact inv.runOk.block a (by omega) hi
-  have hidCell : ∀ S ∈ (hiddenSpan conv (hw ++ ws)).toList, ∀ a, S.contains a = true →
-      ∀ c ∈ cellsOf run scope, ∀ cs, c.span width = some cs → cs.contains a = false := by
-    intro S mem a h c hc cs hcs
-    unfold HiddenWords at hiddenW
-    revert mem
-    unfold hiddenSpan
-    split
-    · next bytes addr rest eq₁ eq₂ =>
-      rw [eq₁] at hiddenW
-      obtain ⟨hh, rfl, -, -, apart⟩ := hiddenW
-      simp only [List.singleton_append, List.cons.injEq] at eq₂
-      obtain ⟨rfl, -⟩ := eq₂
-      intro mem; simp at mem; subst mem
-      have := apart c hc cs hcs
-      simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-        Bool.and_eq_true] at this h
-      rw [Bool.eq_false_iff]; intro hcon
-      simp [Span.contains] at hcon
-      omega
-    · simp
+        S.contains a = false) → out.mem.bytes a = fst.mem.bytes a := fun a outside args =>
+    untouched a (by rcases outside with h | h <;> simp [calleeFree, h] <;> omega)
+      fun S mem ex => (List.mem_append.1 mem).elim (args S · ex) fun hid =>
+        Bool.eq_false_iff.2 fun h => by
+          obtain ⟨lo, hi⟩ := hiddenFresh S hid a h; rcases outside with free | ⟨-, hi'⟩
+          · simp [inv.runOk.block a (by omega) hi] at free
+          · omega
   -- the final values written back keep `Inv`, and so does the callee's memory
-  have finals := rep.finals
-  have invBack := writeBack_inv sig.params vals r.finals inv argsOk finals back
-  have notDst : ∀ n, n < alloc.nextSlot → n ∉ dsts := fun n lt h => by
-    have := dstsAbove n h; omega
-  have world : fst'.world = r.world := rawWorld.trans rep.world
-  have invAfter := Inv.afterCall (G := fst') (k := k) invBack
-    (fun n lt => setAll_slots _ _ _ n (notDst n lt)) (by simp [fst'])
+  have invAfter := Inv.afterCall (G := fst') (k := k) (writeBack_inv sig.params vals r.finals inv
+      ⟨_, _, _, (ofSig_parts convOk).1, argsHold⟩ rep.finals back)
+    (fun n lt => setAll_slots _ _ _ n fun h => by have := dstsOk.2 n h; omega) (by simp [fst'])
     (by simp only [fst', rawMem, regions, (copyBack_bytes _ _ _).1])
     (fun a cond => by
-      simp only [fst', rawMem]
-      rw [(copyBack_bytes _ _ _).2]
-      split
+      simp only [fst', rawMem]; rw [(copyBack_bytes _ _ _).2]; split
       · rfl
       · next notArg =>
-        refine key a ?_ (fun S mem ex => ?_) (fun S mem => ?_)
-        · rcases cond with free | ⟨c, hc, cs, hcs, ha⟩
-          · simp [calleeFree, free]
-          · exact inv.cell_notFree fits hc hcs ha
-        · cases h : S.contains a
-          · rfl
-          · exact absurd ⟨S, mem, ex, h⟩ notArg
-        · cases h : S.contains a
-          · rfl
-          · rcases cond with free | ⟨c, hc, cs, hcs, ha⟩
-            · simp [hidFree S mem a h] at free
-            · simp [hidCell S mem a h c hc cs hcs] at ha)
-  rw [world] at invAfter
-  refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, by simp [fst'], rfl,
-    fun a lo hi cells => ?_, out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
-  · -- a byte of the data block below its top that lies in no cell is the caller's
+        refine key a ?_ fun S mem ex => Bool.eq_false_iff.2 fun h => notArg ⟨S, mem, ex, h⟩
+        exact cond.elim .inl fun ⟨c, hc, cs, hcs, ha⟩ => (inv.cell_byte hc hcs ha).symm)
+  rw [show fst'.world = r.world from rawWorld.trans rep.world] at invAfter
+  refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, fun a lo hi cells => ?_,
+    out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
+  · -- a byte of the data block below its top that lies in no cell is the caller's, and no
+    -- argument's span, which lies in a cell, holds it
     rw [show fst'.mem = out.mem from rawMem]
-    refine key a ?_ (fun S mem ex => ?_) (fun S mem => ?_)
-    · have := inv.allocated.top
-      simp [calleeFree]; omega
-    · cases h : S.contains a
-      · rfl
-      · obtain ⟨c, hc, cs, hcs, ha⟩ := argCell S mem a h
-        simp [cells c hc cs hcs] at ha
-    · cases h : S.contains a
-      · rfl
-      · have := (hiddenFresh S mem a h).1; omega
+    refine key a (.inr ⟨lo, hi⟩) fun S mem ex => Bool.eq_false_iff.2 fun h => ?_
+    rw [argSpans_filterMap] at mem; obtain ⟨p, -, hp⟩ := List.mem_filterMap.1 mem
+    obtain ⟨c, hc, cs, hcs, lo', hi'⟩ := (spanIn_cell inv hp).2 (by simp [Span.contains] at h; omega)
+    have := cells c hc cs hcs; simp [Span.contains] at h this; omega
   · -- the result slots hold the callee's result words
-    have slotsEq : dsts.map fst'.frame.slots = raw.results := by
-      apply List.ext_getElem?
-      intro i
-      cases hd : dsts[i]? with
-      | none =>
-        have : dsts.length ≤ i := List.getElem?_eq_none_iff.1 hd
-        simp [hd, List.getElem?_eq_none_iff.2 (show raw.results.length ≤ i by omega)]
-      | some d =>
-        obtain ⟨lt, -⟩ := List.getElem?_eq_some_iff.1 hd
-        have hr := List.getElem?_eq_getElem (show i < raw.results.length by omega)
-        simp only [List.getElem?_map, hd, Option.map_some, hr, Option.some.injEq]
-        exact setAll_slots_at _ _ _ i d _ nodup hd hr
-    rw [slotsEq]; exact cut
+    rw [setAll_map _ _ _ dstsOk.1 rawLen.symm]; exact cut
 
 /-- Result slots that agree with represented result words leave the result's bytes as
 `ResultSlots` says. -/
@@ -418,30 +331,21 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
     (rep : resultRepresents width (.words count size) sig.result v words (outs.map (·.toNat)) mem =
       true) (enc : sig.result.encode width v = some bytes)
     (cut : CutTo width sig (dsts.map fst.frame.slots) outs) : ResultSlots fst dsts bytes := by
-  intro k d hd
-  simp only [resultRepresents, enc, beq_iff_eq] at rep
+  intro k d hd; simp only [resultRepresents, enc, beq_iff_eq] at rep
   have blen := (Layout.roundTrip width _ _ _ enc).1
   have hx : (dsts.map fst.frame.slots)[k]? = some (fst.frame.slots d) := by simp [hd]
   have lt : k < outs.length := by
     have := (List.getElem?_eq_some_iff.1 hx).1; rw [← cut.1]; exact this
-  have hy := List.getElem?_eq_getElem lt
-  rw [blen, cut.2 k _ _ hx hy]
+  have hy := List.getElem?_eq_getElem lt; rw [blen, cut.2 k _ _ hx hy]
   have wlen : (Layout.window bytes (8 * k) 8).length = min 8 (sig.result.size width - 8 * k) := by
     simp [Layout.window, blen]
   have wlt := bytesToNat_lt (Layout.window bytes (8 * k) 8)
   rw [wlen, show (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
     2 ^ (8 * min 8 (sig.result.size width - 8 * k)) by rw [Nat.pow_mul]] at wlt
   have := congrArg (·[k]?) rep
-  simp only [List.getElem?_map, hy, Option.map_some, resultWords] at this
-  generalize hk : (List.range _)[k]? = o at this
-  cases o with
-  | none => simp at this
-  | some j =>
-  obtain ⟨_, hj⟩ := List.getElem?_eq_some_iff.1 hk
-  simp only [List.getElem_range] at hj
-  subst hj
-  simp only [Option.map_some, Option.some.injEq] at this
-  rw [this, Nat.mod_eq_of_lt wlt]
+  simp only [List.getElem?_map, hy, resultWords, List.getElem?_range (show k < count by
+    have := congrArg List.length rep; simp [resultWords] at this; omega)] at this
+  simp_all [Nat.mod_eq_of_lt wlt]
 
 /-! ## The whole call -/
 
@@ -461,8 +365,7 @@ theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List F
     (h : callStmtOf scope (.syscall number) hidden words dsts a = .ok (stmt, a')) :
     number < 2 ^ scope.width.bits ∧ dsts.length ≤ 1 ∧
       stmt = .syscall (.imm number :: words) (dsts.headD a.nextSlot) := by
-  simp only [callStmtOf] at h
-  split at h
+  simp only [callStmtOf] at h; split at h
   · simp [M.bind_ok] at h
   · refine ⟨by omega, ?_⟩
     rcases dsts with _ | ⟨d, _ | ⟨e, rest⟩⟩ <;>
@@ -473,40 +376,23 @@ theorem callStmtOf_syscall {scope : Scope} {number : Nat} {hidden words : List F
 /-- A call simulates, of a Millipede function, a C function or a system call. -/
 theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom) :
     ExpSim width (.call callee sig args) := by
-  intro run low chk target st fst out before eval
-  obtain ⟨tyEq, checked⟩ := typed_call before.typed
-  have bits := before.inv.runOk.bits
-  have scopeWidth := before.inv.scopeWidth
+  intro run low chk st fst out before eval; obtain ⟨tyEq, checked⟩ := typed_call before.typed
+  have bits := before.inv.runOk.bits; have scopeWidth := before.inv.scopeWidth
   -- the code: the arguments' words, the hidden pointer, the call, and the result
-  have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
-  obtain ⟨callCode, a₁, callOk, codeEq, rfl⟩ := lowered
-  simp only [lowerCall, scopeWidth] at callOk
+  have lowered := before.lowered; simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
+  obtain ⟨callCode, a₁, callOk, codeEq, rfl⟩ := lowered; simp only [lowerCall, scopeWidth] at callOk
   cases convOk : Convention.ofSig width sig with
   | error e => simp [convOk, M.bind_ok] at callOk
   | ok conv =>
   simp only [convOk, M.bind_ok, M.pure_ok] at callOk
   obtain ⟨_, _, ⟨rfl, rfl⟩, ⟨argCode, words⟩, a₃, argsOk, hidden, a₄, hidOk, dsts, a₅, dstsM,
     callStmt, a₆, stmtOk, resultCode, a₇, resOk, callEq, rfl⟩ := callOk
-  obtain ⟨dstsEq, rfl⟩ := freshSlots_ok _ dstsM
-  simp only [List.length_range] at dstsEq
+  obtain ⟨dstsEq, rfl⟩ := freshSlots_ok _ dstsM; simp only [List.length_range] at dstsEq
   -- Core's call
-  simp only [Exp.eval] at eval
-  rw [before.inv.runOk.coreWidth] at eval
-  cases hvals : args.mapM (Atom.eval width st.cells) with
-  | none => simp [hvals] at eval
-  | some vals =>
-  cases hpass : st.passArgs sig.params vals with
-  | none => simp [hvals, hpass] at eval
-  | some passed =>
-  cases hr : run.core.call callee sig passed st.world with
-  | none => simp [hvals, hpass, hr] at eval
-  | some r =>
-  cases hback : st.writeBack sig.params vals r.finals with
-  | none => simp [hvals, hpass, hr, hback] at eval
-  | some st' =>
-  simp only [hvals, hpass, hr, hback, Option.map_some, Option.some.injEq] at eval
-  subst eval
+  simp only [Exp.eval, before.inv.runOk.coreWidth] at eval; split at eval <;> try cases eval
+  rename_i vals hvals; split at eval <;> try cases eval
+  rename_i passed hpass; split at eval <;> try cases eval
+  rename_i r hr; obtain ⟨st', hback, rfl⟩ := Option.map_eq_some_iff.1 eval
   have sound := (before.sound _ (visits_self run.core _ st)).1
   simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true, hvals] at sound
   -- the allocation grows from part to part, inside the data block
@@ -517,46 +403,15 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
   have growsRes := growsStmt.trans
     ((by grows : Grows (resultCodeOf width sig.result conv.result dsts hidden.dest)) _ _ _ resOk)
   have fitsAll := before.fits
-  have paramsOk : paramClasses width 0 sig.params = .ok conv.params := by
-    simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
-    obtain ⟨_, h, _, -, rfl⟩ := convOk; exact h
-  have clsOk : ResultClass.ofTy width sig.result = .ok conv.result := by
-    simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
-    obtain ⟨_, -, _, h, rfl⟩ := convOk; exact h
-  have start := before.start tyEq
+  have sizes := growsRes.size; have := growsHid.size; simp at sizes this
+  obtain ⟨paramsOk, clsOk⟩ := ofSig_parts convOk; have start := before.start tyEq
   -- the arguments' words, then the hidden pointer's
   obtain ⟨fst₁, reach₁, fresh₁, below₁, holds₁⟩ := argsWords_holds
     ⟨start.inv, ⟨chk.ctx, before.agrees, checked⟩, ⟨0, paramsOk⟩, hvals⟩ argsOk
   have inv₁ := (fresh₁.inv start.inv).realloc (start.inv.allocated.grow growsArgs)
-  obtain ⟨fst₂, reach₂, fresh₂, belowH, hiddenW, hiddenAfter⟩ := hiddenOf_ready inv₁ clsOk hidOk
-    (by have := growsRes.size; simp at this; omega)
-  have inv₂ : Inv run low.scope a₃ st fst₂ := { fresh₂.inv inv₁ with }
-  have wordsKept := fresh₂.operands below₁
-  have args₂ : ArgsHold width (homeIn run low.scope) conv.params sig.params vals
-      (words.map fun op => (op.eval fst₂.frame).toNat) := by
-    have := congrArg (List.map BitVec.toNat) wordsKept
-    simp only [List.map_map] at this
-    rw [show (fun op : Flat.Operand => (op.eval fst₂.frame).toNat) =
-      BitVec.toNat ∘ (·.eval fst₂.frame) from rfl, this]; exact holds₁
+  obtain ⟨fst₂, reach₂, fresh₂, hiddenW, hiddenAfter⟩ := hiddenOf_ready inv₁ clsOk hidOk (by omega)
   have topFit : a₄.dataTop ≤ run.dataBytes := by
-    have := growsHid.fit (growsArgs.fit before.inv.allocated.top)
-    have := growsRes.size; simp at this; omega
-  have hiddenFresh : ∀ S ∈ (hiddenSpan conv ((hidden.words.map fun op => (op.eval fst₂.frame).toNat)
-      ++ words.map fun op => (op.eval fst₂.frame).toNat)).toList, ∀ a, S.contains a = true →
-      run.dataAddr + a₃.dataTop ≤ a ∧ a < run.dataAddr + run.dataBytes := by
-    intro S mem a h
-    unfold HiddenAfter at hiddenAfter
-    unfold hiddenSpan at mem
-    split at mem
-    · next bytes addr rest eq₁ eq₂ =>
-      rw [eq₁] at hiddenAfter
-      obtain ⟨-, t₀, mid, off, -, -, -, wordsEq, -, lo, hi, -⟩ := hiddenAfter
-      rw [wordsEq, List.singleton_append, List.cons.injEq] at eq₂
-      obtain ⟨rfl, -⟩ := eq₂
-      simp only [Option.toList_some, List.mem_singleton] at mem; subst mem
-      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h
-      omega
-    · simp at mem
+    have := growsHid.fit (growsArgs.fit before.inv.allocated.top); omega
   -- the slots the call statement writes, the result slots first, and its answer to the call
   obtain ⟨wdsts, wNodup, wFresh, wTake, stmtAnswers⟩ : ∃ wdsts : List Nat, wdsts.Nodup ∧
       (∀ d ∈ wdsts, a₄.nextSlot ≤ d) ∧ wdsts.take conv.resultWords = dsts ∧
@@ -571,23 +426,19 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
     | syscall number =>
       -- one word of a system call's result goes to the result slot, or to a fresh slot
       obtain ⟨fitsN, short, rfl⟩ := callStmtOf_syscall stmtOk
-      have count : conv.resultWords ≤ 1 := by simpa [dstsEq] using short
-      have first : dsts.head?.getD (a₄.nextSlot + conv.resultWords) = a₄.nextSlot := by
-        rcases Nat.le_one_iff_eq_zero_or_eq_one.1 count with h | h <;> simp [dstsEq, h]
-      refine ⟨[a₄.nextSlot], by simp, by simp, by
-        rcases Nat.le_one_iff_eq_zero_or_eq_one.1 count with h | h <;> simp [dstsEq, h],
-        fun passed r input core => ?_⟩
+      have ⟨first, take⟩ : dsts.head?.getD (a₄.nextSlot + conv.resultWords) = a₄.nextSlot ∧
+          [a₄.nextSlot].take conv.resultWords = dsts := by
+        rcases Nat.le_one_iff_eq_zero_or_eq_one.1 (show conv.resultWords ≤ 1 by
+          simpa [dstsEq] using short) with h | h <;> simp [dstsEq, h]
+      refine ⟨[a₄.nextSlot], by simp, by simp, take, fun passed r input core => ?_⟩
       -- a system call's result has no hidden pointer
       have noHidden : hidden.words = [] := by
-        obtain ⟨-, resultCls⟩ := syscall_result bits core convOk
-        unfold HiddenAfter at hiddenAfter
-        split at hiddenAfter
-        · rcases resultCls with ⟨h, -⟩ | ⟨_, -, h, -⟩ <;> simp_all
-        · rw [hiddenAfter.1]
+        rcases (syscall_result bits core convOk).2 with ⟨h, -⟩ | ⟨_, -, h, -⟩ <;>
+          simp only [HiddenAfter, h] at hiddenAfter <;> rw [hiddenAfter.1]
       simp only [noHidden, List.map_nil, List.nil_append] at input ⊢
       obtain ⟨raw, out, perform, rawLen, answers⟩ := syscall_perform before.callees
-        ⟨input, ⟨_, _, args₂⟩, core, by rwa [scopeWidth] at fitsN, before.inv.runOk.coreWidth,
-          bits⟩
+        ⟨input, ⟨_, _, by rw [fresh₂.operands below₁]; exact holds₁⟩, core,
+          by rwa [scopeWidth] at fitsN, before.inv.runOk.coreWidth, bits⟩
       rw [opsBV] at perform
       have imm : (Flat.Operand.imm number).eval fst₂.frame = BitVec.ofNat width.bits number := rfl
       exact ⟨raw, out, ⟨1, by simp [Flat.exec, Flat.execSimple, Flat.finishCall, imm, perform,
@@ -605,9 +456,15 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       simp only [List.map_append, opsBV] at env
       exact ⟨raw, out, ⟨1, by simp [Flat.exec, Flat.execSimple, Flat.finishCall, env, len]⟩, len,
         answers⟩
-  obtain ⟨fst₃, reach₃, inv₃, slots₃, data₃, cost₃, bytes₃, outs, resRep, cut⟩ := call_step
-    ⟨inv₂, by have := growsRes.size; have := growsHid.size; simp at *; omega, convOk, args₂,
-      hiddenW, hiddenFresh, sound.2⟩ ⟨⟨passed, hpass, hr⟩, hback⟩
+  obtain ⟨fst₃, reach₃, inv₃, slots₃, bytes₃, outs, resRep, cut⟩ := call_step
+    ⟨(show Inv run low.scope a₃ st fst₂ from { fresh₂.inv inv₁ with }), by omega, convOk, by rw [fresh₂.operands below₁]; exact holds₁,
+      hiddenW, fun S mem a h => by
+        obtain ⟨bytes, addr, rest, hcls, hws, rfl⟩ := hiddenSpan_mem mem
+        simp only [HiddenAfter, hcls] at hiddenAfter
+        obtain ⟨-, t₀, mid, off, -, -, -, wordsEq, -, lo, hi, -⟩ := hiddenAfter
+        rw [wordsEq] at hws; cases hws
+        simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h
+        omega, sound.2⟩ ⟨⟨passed, hpass, hr⟩, hback⟩
     ⟨wNodup, fun d h => by have := wFresh d h; have := growsHid.slots; omega⟩
     (fun w h => by
       rw [← List.map_append] at h; obtain ⟨op, -, rfl⟩ := List.mem_map.1 h
@@ -615,173 +472,112 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
     (fun passed => stmtAnswers passed r) (st.steps + 1)
   rw [← List.map_take, wTake] at cut
   -- what the code up to the call keeps, and the destination after it
-  have dstsAbove : ∀ n, n < a₃.nextSlot → n ∉ wdsts := fun n lt h => by
-    have := wFresh n h; have := growsHid.slots; omega
   have keepsT : Keeps run low.scope low.before none .none { fst with cost := fst.cost + 1 } fst₃ :=
     ⟨fun n lt _ _ => by
-      rw [slots₃ n (dstsAbove n (Nat.lt_of_lt_of_le lt growsArgs.slots)),
-        fresh₂.slots n (Nat.lt_of_lt_of_le lt growsArgs.slots), fresh₁.slots n lt],
+      have := growsArgs.slots; have := growsHid.slots
+      rw [slots₃ n fun h => by have := wFresh n h; omega,
+        fresh₂.slots n (by omega), fresh₁.slots n lt],
      fun a lo hi cells _ => by
       rw [bytes₃ a lo (by have := growsArgs.top; omega) cells, fresh₂.mem, fresh₁.mem]⟩
   obtain ⟨destOk₃, destKept⟩ := start.dest.keep keepsT growsArgs
   have ready : StoreReady run low.scope a₃ { st' with world := r.world, steps := st.steps + 1 }
-      fst₃ sig.result low.dest target :=
-    ⟨inv₃, destOk₃, by have := growsRes.size; have := growsHid.size; simp at *; omega⟩
-  have pre : Prefix run low.scope low.before a₃ (some sig.result) low.dest
-      { fst with cost := fst.cost + 1 } fst₃ :=
-    ⟨keepsT, growsArgs, start.inv.allocated, fun _ _ => destKept⟩
+      fst₃ sig.result low.dest := ⟨inv₃, destOk₃, by omega⟩
   -- the result goes to the destination
-  obtain ⟨noRef, -⟩ := ofTy_ok clsOk
-  obtain ⟨fst₄, reachR, stored, unit⟩ : ∃ fst₄, Reaches run.flat
+  obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
+  obtain ⟨fst₄, reachR, stored, bytes, enc⟩ : ∃ fst₄, Reaches run.flat
       (seqs [maskOf width sig.result dsts, resultCode, hidden.copyOut]) fst₃ fst₄ ∧
       Stored (homeIn run low.scope) a₃ sig.result r.result fst₃ fst₄ low.dest ∧
-      (sig.result = .unit → r.result = .unit) := by
-    have unitOf : ∀ bytes, sig.result.encode width r.result = some bytes →
-        sig.result = .unit → r.result = .unit := fun bytes enc h => by
-      rw [h] at enc; cases hv : r.result <;> simp_all [Ty.encode]
-    unfold HiddenAfter at hiddenAfter
-    unfold resultRepresents at resRep
-    split at hiddenAfter
-    · -- a wider result is copied from the hidden buffer
+      ∃ bytes, sig.result.encode width r.result = some bytes := by
+    unfold HiddenAfter at hiddenAfter; unfold resultRepresents at resRep; split at hiddenAfter
+    · -- a wider result is copied from the hidden buffer, and nothing is masked or written before
       next bytes hcls =>
-      rw [hcls] at resRep
+      rw [hcls] at resRep shape
       obtain ⟨hdest, t₀, mid, off, copyOk, t₀Below, midAbove, wordsEq, t₀At, lo, hi, size⟩ :=
         hiddenAfter
       rw [scopeWidth] at copyOk
-      obtain ⟨-, shape⟩ := ofTy_ok clsOk
-      rw [hcls] at shape
       have big : 16 < sig.result.size width := by
         have : width.bytes = 8 := by simp [Width.bytes, bits]
         rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨-, h⟩ <;> first | simp at h | omega
-      -- nothing is masked or written before the copy out of the buffer
-      have one : dsts = [a₄.nextSlot] := by
-        rw [dstsEq]; simp [Convention.resultWords, hcls, ResultClass.wordCount]
       have noMask : maskOf width sig.result dsts = .skip := by
-        rw [one]; cases hty : sig.result <;> simp [maskOf]
-        rename_i s; rw [hty] at big; cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes,
-          Width.bytes, bits] at big
+        rw [dstsEq]; simp only [Convention.resultWords, hcls, ResultClass.wordCount]
+        cases hty : sig.result <;> simp only [maskOf, List.range_one, List.map]
+        have := (Scalar.bytes_le bits ‹_›).2.2; simp [hty, Ty.size, Ty.shape] at big <;> omega
       rw [hcls, hdest] at resOk
       obtain ⟨rfl, -⟩ := M.pure_ok.1 (show resultCodeOf width sig.result (.hidden bytes) dsts .none _
         = _ from resOk)
       -- the buffer holds the result
       simp only [wordsEq, List.singleton_append] at resRep
-      split at resRep
-      · next bs addr rest enc eq =>
-        simp only [List.cons.injEq] at eq
-        obtain ⟨rfl, -⟩ := eq
-        simp only [Bool.and_eq_true, beq_iff_eq] at resRep
-        obtain ⟨-, read⟩ := resRep
-        have blen := (Layout.roundTrip width _ _ _ enc).1
-        have t₀Same : fst₃.frame.slots t₀ = fst₂.frame.slots t₀ :=
-          slots₃ t₀ fun h => by
-            have := wFresh t₀ h; have := (grows_copy _ _ _ _ _ _ _ copyOk).slots; omega
-        have topFit₄ : a₄.dataTop ≤ run.dataBytes := topFit
-        have blockEnd := inv₃.runOk.blockEnd
-        obtain ⟨readable, -⟩ := frame_access inv₃.regions (mem := fst₃.mem)
-          (addr := run.dataAddr + off) (len := bs.length) (by omega) (by omega)
-        obtain ⟨fst₄, reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := a₃) (mid := mid)
-          (homeOf := homeIn run low.scope) (fst := fst₃) (src := .mem t₀ 0) (v := r.result)
-          { bits, grows := midAbove
-            holds := ⟨bs, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc,
-              fun _ => by rw [t₀Same, t₀At]; omega, by rw [t₀Same, t₀At]; exact readable,
-              by rw [t₀Same, t₀At]; exact read⟩
-            srcBelow := by simp [srcSlots, t₀Below]
-            destBelow := fun n h => Nat.lt_of_lt_of_le (ready.dest.reads n h) midAbove
-            fits := ready.dest.fits
-            room := fun b p h pos => by have r := ready; rw [h] at r; exact DestOk.room r pos
-            pairApart := nofun
-            memApart := fun a o b p hs hd => by
-              cases hs
-              have ready := ready
-              rw [hd] at ready
-              rw [t₀Same, t₀At]
-              have pos : 0 < sig.result.size width := by omega
-              have eff := effectiveAddr_of_fits pos ((DestOk.room ready pos).1)
-              cases target with
-              | fresh =>
-                obtain ⟨lo', hi', -⟩ := (ready.dest.fresh rfl).2 _ rfl _ rfl pos
-                simp only [eff] at lo' hi'
-                omega
-              | place path =>
-                obtain ⟨_, home, at'⟩ := (ready.dest.place path rfl).1
-                rw [← at' pos, eff] at home
-                obtain ⟨j, ty₀, base, cell, lo', hi'⟩ := homeIn_within inv₃ home
-                unfold HiddenWords at hiddenW
-                rw [hcls] at hiddenW
-                obtain ⟨h, hw, -, -, apart⟩ := hiddenW
-                rw [wordsEq] at hw; cases hw
-                have := apart _ (List.mem_of_getElem? cell) _ rfl
-                simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq,
-                  decide_eq_true_eq] at this lo' hi'
-                omega } copyOk
-        refine ⟨fst₄, ?_, stored, unitOf bs enc⟩
-        rw [noMask]
-        exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons reach)
-      · simp at resRep
+      split at resRep; case h_2 => simp at resRep
+      next bs addr rest enc eq =>
+      obtain ⟨rfl, -⟩ := List.cons.inj eq; simp only [Bool.and_eq_true, beq_iff_eq] at resRep
+      have blen := (Layout.roundTrip width _ _ _ enc).1
+      have t₀Same : fst₃.frame.slots t₀ = fst₂.frame.slots t₀ :=
+        slots₃ t₀ fun h => by
+          have := wFresh t₀ h; have := (grows_copy _ _ _ _ _ _ _ copyOk).slots; omega
+      have blockEnd := inv₃.runOk.blockEnd
+      obtain ⟨readable, -⟩ := frame_access inv₃.regions (mem := fst₃.mem)
+        (addr := run.dataAddr + off) (len := bs.length) (by omega) (by omega)
+      obtain ⟨fst₄, reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := a₃) (mid := mid)
+        (homeOf := homeIn run low.scope) (fst := fst₃) (src := .mem t₀ 0) (v := r.result)
+        { bits, grows := midAbove
+          holds := ⟨bs, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc,
+            fun _ => by rw [t₀Same, t₀At]; omega, by rw [t₀Same, t₀At]; exact readable,
+            by rw [t₀Same, t₀At]; exact resRep.2⟩
+          srcBelow := by simp [srcSlots, t₀Below]
+          destBelow := fun n h => Nat.lt_of_lt_of_le (ready.dest.reads n h) midAbove
+          fits := ready.dest.fits
+          room := fun b p h pos => by have r := ready; rw [h] at r; exact DestOk.room r pos
+          pairApart := nofun
+          memApart := fun a o b p hs hd => by
+            cases hs; have pos : 0 < sig.result.size width := by omega
+            obtain ⟨lo', hi', -⟩ := ready.dest.fresh.2 _ (by rw [hd]; rfl) _ rfl pos
+            simp only [effectiveAddr_ofNat (ready.dest.noWrap b p hd pos) rfl] at lo' hi'
+            rw [t₀Same, t₀At]; omega } copyOk
+      exact ⟨fst₄, by rw [noMask]; exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons reach),
+        stored, bs, enc⟩
     · -- the result words go to the destination
       next hcls =>
-      obtain ⟨rfl, rfl⟩ := hiddenAfter
-      simp only at resOk ⊢
-      have count : dsts.length = conv.resultWords := by rw [dstsEq]; simp
-      cases hc : conv.result with
+      obtain ⟨rfl, rfl⟩ := hiddenAfter; simp only at resOk ⊢; cases hc : conv.result with
       | hidden bytes => exact absurd hc (hcls bytes)
       | none =>
         -- a result of no bytes: nothing is written
-        rw [hc] at resRep
-        simp only [Bool.and_eq_true, beq_iff_eq] at resRep
-        obtain ⟨-, enc⟩ := resRep
-        have empty : dsts = [] := by
-          apply List.eq_nil_of_length_eq_zero; rw [count]; simp [Convention.resultWords, hc,
-            ResultClass.wordCount]
-        subst empty
-        rw [hc] at resOk
+        simp only [hc, Bool.and_eq_true, beq_iff_eq] at resRep; rw [hc] at shape
+        have empty : dsts = [] := by simp [dstsEq, Convention.resultWords, hc, ResultClass.wordCount]
+        subst empty; rw [hc] at resOk
         obtain ⟨rfl, -⟩ := M.pure_ok.1 (show resultCodeOf width sig.result .none [] low.dest _ = _
           from resOk)
-        have noMask : maskOf width sig.result [] = .skip := by cases sig.result <;> rfl
-        have reachS : Reaches run.flat (seqs [.skip, .skip, .skip]) fst₃ fst₃ :=
-          (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons (Reaches.skip _))
-        rw [noMask]
-        refine ⟨fst₃, reachS, ?_, unitOf [] enc⟩
+        refine ⟨fst₃, by
+          rw [show maskOf width sig.result [] = .skip by cases sig.result <;> rfl]
+          exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons (Reaches.skip _)), ?_,
+          _, resRep.2⟩
         have fits := ready.dest.fits
-        cases hd : low.dest with
-        | none => exact OnlyFresh.refl _ _
-        | mem a o =>
-          exact ⟨[], by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc,
+        rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> try simp at h
+        cases hd : low.dest <;> rw [hd] at fits
+        · exact OnlyFresh.refl _ _
+        · obtain ⟨s, hs⟩ := destFits_slot fits noRef
+          rw [hs] at zero; cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes, Width.bytes, bits] at zero
+        · exact (destFits_pair fits noRef).elim
+        · exact ⟨[], by rw [Ty.encodeIn_eq width _ _ noRef]; exact resRep.2,
             by simpa [writeBytes_nil] using OnlyFresh.refl _ fst₃⟩
-        | slot n =>
-          rw [hd] at fits
-          obtain ⟨-, shape⟩ := ofTy_ok clsOk
-          rw [hc] at shape
-          have zero : sig.result.size width = 0 := by
-            rcases shape with ⟨-, zero⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> first | exact zero | simp at h
-          cases hty : sig.result <;> simp [hty, destFits, Ty.isWord] at fits
-          all_goals rw [hty] at zero
-          · rename_i s; cases s <;> simp [Ty.size, Ty.shape, Scalar.bytes, Width.bytes, bits] at zero
-          · simp [hty, Lower.Ty.holdsRef] at noRef
-        | pair n =>
-          rw [hd] at fits
-          cases hty : sig.result <;> simp [hty, destFits] at fits
-          simp [hty, Lower.Ty.holdsRef] at noRef
       | words n size =>
         -- the result words are written as the result's bytes
-        rw [hc] at resRep resOk
-        simp only at resRep
-        split at resRep
-        · next bytes enc =>
-          obtain ⟨fst₄, reach, stored⟩ := resultCode_stored ready (by rw [← hc]; exact clsOk) enc
-            (resultSlots_of (size := size) (words := []) (mem := fst₃.mem)
-              (by simpa [resultRepresents, enc] using resRep) enc cut)
-            ⟨by rw [dstsEq]; simp [Convention.resultWords, hc, ResultClass.wordCount],
-              by have := growsStmt.slots; simp [Convention.resultWords, hc, ResultClass.wordCount] at this ⊢; omega⟩
-            resOk
-          exact ⟨fst₄, Reaches.seqs_append (xs := [_, _]) (ys := [.skip]) reach (Reaches.skip _),
-            stored, unitOf bytes enc⟩
-        · simp at resRep
-  have finish := (stored_finish ready stored unit).after pre
+        rw [hc] at resRep resOk; simp only at resRep; split at resRep; case h_2 => simp at resRep
+        next bytes enc =>
+        obtain ⟨fst₄, reach, stored⟩ := resultCode_stored ready (by rw [← hc]; exact clsOk) enc
+          (resultSlots_of (size := size) (words := []) (mem := fst₃.mem)
+            (by simpa [resultRepresents, enc] using resRep) enc cut)
+          ⟨by rw [dstsEq]; simp [Convention.resultWords, hc, ResultClass.wordCount],
+            by have := growsStmt.slots; simp [Convention.resultWords, hc, ResultClass.wordCount] at this ⊢; omega⟩
+          resOk
+        exact ⟨fst₄, Reaches.seqs_append (xs := [_, _]) (ys := [.skip]) reach (Reaches.skip _),
+          stored, bytes, enc⟩
+  have finish := (stored_finish ready stored fun h => by
+      rw [h] at enc; cases hv : r.result <;> simp_all [Ty.encode]).after
+    ⟨keepsT, growsArgs, start.inv.allocated, fun _ _ => destKept⟩
   have reach : Reaches run.flat callCode { fst with cost := fst.cost + 1 } fst₄ := by
-    rw [← callEq]
-    exact reach₁.seqs_cons (reach₂.seqs_cons (reach₃.seqs_cons reachR))
-  rw [← codeEq, tyEq]
-  exact finish_after_tick reach finish
+    rw [← callEq]; exact reach₁.seqs_cons (reach₂.seqs_cons (reach₃.seqs_cons reachR))
+  rw [← codeEq, tyEq]; exact finish_after_tick reach finish
 
 end Millipede.Lower.Sim
+
+

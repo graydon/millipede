@@ -15,7 +15,7 @@ for `EM_AARCH64`, and run on the AArch64 machine model. `machineAgrees` checks w
 stack pointer within the link's stack bound and the instructions within the step bound, so the
 model and the compiler agree with the source on each program. `scripts/test-a64.sh` runs the same executables under qemu.
 
-`premisesHold` checks that the premises of `A64.SelectCorrect.Statement` about the build hold for
+`premisesHold` checks that the premises of `A64.select_correct` about the build hold for
 every function of every module of the programs, so the claim is not vacuous on them: selection
 and the assembler accept the function, and its bytes patch for a placement of its callees.
 
@@ -57,7 +57,7 @@ def machineAgrees (program : TestProgram) : Bool :=
 def testPlacement : Backend.Placement :=
   { codeBase := 0x10000, symbolAddr := fun _ => some 0x11000, symbolStack := fun _ => 16 }
 
-/-- Whether the premises of `A64.SelectCorrect.Statement` about the build hold for every function
+/-- Whether the premises of `A64.select_correct` about the build hold for every function
 of a module: it lowers, the backend accepts it, selection and the assembler accept it, and its
 bytes patch for `testPlacement`. -/
 def premisesHold (module : Core.Module) : Bool :=

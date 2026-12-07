@@ -85,7 +85,7 @@ def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Te
 /-- Elaborate an `mp def` whose result is a reference as an accessor, and leave every other `mp def`
 to `elabMpDef`. -/
 @[command_elab mpDef] def elabAccessor : CommandElab := fun stx => do
-  unless isRefResult ⟨stx[9]⟩ do throwUnsupportedSyntax
+  unless isRefResult ⟨stx[10]⟩ do throwUnsupportedSyntax
   failClosed do
   requireModule stx "mp def"
   let id : Ident := ⟨stx[3]⟩
@@ -93,13 +93,13 @@ to `elabMpDef`. -/
   if stx[2].isNone then
     throwErrorAt id "a function whose result is a reference is an accessor, whose place its \
       module's interface publishes; mark it `inline`"
-  unless stx[6].isNone && stx[7].isNone do
-    throwErrorAt id "an accessor names a place, so it has no `ensures` or `cost`"
+  unless stx[5].isNone && stx[7].isNone && stx[8].isNone do
+    throwErrorAt id "an accessor names a place, so it has no `effects`, `ensures` or `cost`"
   refuseTaken [name, name ++ `sig, name ++ `Pre]
     m!"the names of the accessor `{name}`, its signature and its precondition"
-  let requires? : Option Term := stx[5].getOptional?.map fun r => ⟨r[1]⟩
+  let requires? : Option Term := stx[6].getOptional?.map fun r => ⟨r[1]⟩
   let acc ← liftTermElabM do
-    let acc ← checkAccessor name stx[4].getArgs ⟨stx[9]⟩ ⟨stx[11]⟩
+    let acc ← checkAccessor name stx[4].getArgs ⟨stx[10]⟩ ⟨stx[12]⟩
     let pre ← elabContract acc.params requires?
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     setReducibleAttribute (name ++ `Pre)

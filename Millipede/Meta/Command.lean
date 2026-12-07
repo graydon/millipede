@@ -87,10 +87,10 @@ syntax mpCost := " cost " term
 /-- The `inline` mark of a function, whose module's interface then publishes its body. -/
 syntax mpInline := &"inline "
 
-/-- `mp def f (params) requires P ensures Q cost N : T := body` defines a Millipede function, and
-`mp def inline f …` one whose body its module's interface publishes. -/
-syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)* (mpRequires)?
-  (mpEnsures)? (mpCost)? " : " term " := " term : command
+/-- `mp def f (params) effects [c] requires P ensures Q cost N : T := body` defines a Millipede
+function, and `mp def inline f …` one whose body its module's interface publishes. -/
+syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)* (mpEffects)?
+  (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
@@ -1412,12 +1412,17 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
       ids := ids.push v.id
     let body ← checkBlock ctx (← bodyElems bodyStx) result
     checkLinear ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) body
+    -- the capabilities are checked and erased, and everything after is made without them
+    let erased ← eraseCaps name ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty))
+      result body
+    let (params, result, body) := (erased.params.map (·.2), erased.result, erased.body)
     let sig : Sig := { params := params.map (·.2.core), result := result.core }
-    let fn : Fn := { name := toString name, sig, body := coreOfBody ids.toList body, inline }
+    let fn : Fn :=
+      { name := toString name, sig, body := coreOfBody (erased.params.map (·.1)) body, inline }
     let callees := (blockCallees body).eraseDups
     let info : LocalFn :=
       { name, sym := toString name, params, result, sig, proved := false, body := fn, callees,
-        hasEnsures, inline }
+        hasEnsures, inline, caps := erased.caps }
     return (info, body)
   go.run' 0
 
@@ -1645,7 +1650,7 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   let declared ← match written? with
     | none => pure (roundCost inferred)
     | some t =>
-      let n ← liftTermElabM do
+      let n ← liftTermElabM <| withSealedBodies do
         let e ← elabTermEnsuringType t (some (mkConst ``Nat))
         synthesizeSyntheticMVarsNoPostponing
         let e ← withRef t <| reduceStatic e [info.toFnDecl]
@@ -1699,31 +1704,32 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
 
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
+  liftCoreM (refuseTacticBlocks stx "mp def")
   let inline := !stx[2].isNone
   let id : Ident := ⟨stx[3]⟩
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
-  let requires? : Option Term := stx[5].getOptional?.map fun r => ⟨r[1]⟩
-  let ensures? : Option Term := stx[6].getOptional?.map fun e => ⟨e[1]⟩
+  let requires? : Option Term := stx[6].getOptional?.map fun r => ⟨r[1]⟩
+  let ensures? : Option Term := stx[7].getOptional?.map fun e => ⟨e[1]⟩
   -- a generic function is checked once, with its section variables as its parameters
-  let generic ← genericVars (stx[4].getArgs.push stx[9])
+  let generic ← genericVars (stx[4].getArgs.push stx[10])
   setGenericScope generic
-  let (info, body) ← runTerm (!generic.isEmpty) <|
-    checkMpDef name stx[4].getArgs ⟨stx[9]⟩ ⟨stx[11]⟩ ensures?.isSome inline
+  let (info, body) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
+    checkMpDef name stx[4].getArgs ⟨stx[10]⟩ ⟨stx[12]⟩ ensures?.isSome inline
   let instanceCalls ← liftCoreM takeInstances
   let info : LocalFn := { info with generic, instanceCalls,
                                     instances := instanceCalls.map (·.request),
                                     body := { info.body with params := generic.map (·.2) } }
-  -- a function that calls an extern, directly or through a callee, has no normal form
-  let env ← getEnv
+  -- a function that calls an extern, directly or through a callee, has an effect set and no
+  -- pure normal form
   let info := { info with
-    effectful := info.callees.any fun c => (findFn? env c).any (·.effectful)
+    effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter
-  runTerm (!generic.isEmpty) do
+  runTerm (!generic.isEmpty) <| withSealedBodies do
     let core := coreName (← getEnv) name
     addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
     addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)
@@ -1737,7 +1743,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
       ensures? extra)
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   if info.hasNormalForm then defineNormalForm info.toFnDecl body (guarded := info.hasRequires)
-  let cost? : Option Term := stx[7].getOptional?.map fun c => ⟨c[1]⟩
+  let cost? : Option Term := stx[8].getOptional?.map fun c => ⟨c[1]⟩
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
   let info ← if generic.isEmpty then declareCost info cost?

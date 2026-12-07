@@ -406,7 +406,7 @@ meta unsafe def forge : CommandElabM Unit := do
     let interface := { name := toString m, exports := [forged] }
     modifyEnv (unitExt.addEntry · { moduleName := m, interface, unproved := [], object := none })
   let some info := findFn? env g | throwError "no record"
-  let asExtern := { info with extern? := some (.externC "forged"), effectful := true }
+  let asExtern := { info with extern? := some (.externC "forged"), effects := [`forged] }
   modifyEnv (declExt.addEntry · asExtern)
   modifyEnv (contractExt.addEntry · (`ForgeH.fact, g))
 #eval forge
@@ -950,6 +950,211 @@ if ! echo "$probed" | grep -q 'importer: bodies 0, declarations 2' \
    || ! echo "$probed" | grep -q 'linker: bodies 2'; then
   echo "test-multimodule: an importer of GenericA saw a generic body, or the link did not: $probed"
   status=1
+fi
+
+# Indices, units and linearity across modules. MultiIdxA defines a door whose state is a type
+# index, units of time and a linear token; MultiIdxB and MultiIdxC call its functions at those
+# types, and their `#guard_msgs` hold the refusals of a door in the wrong state, a time in the
+# wrong unit, a dropped token and a token used twice, each a type of MultiIdxA used in another
+# module. The check catches the seeded bug of reading linearity only from the current module's
+# types, which accepts the dropped and the doubly used token.
+lake build Millipede.Examples.MultiIdxC >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: the modules of indices, units and linearity do not build"; grep -E 'error' "$work/build.log" | head; status=1; }
+
+# A tactic block run while a declaration is elaborated could unfold the body of an earlier function
+# and leave only a numeral, so that a parameter's type, an array's length, a written cost or a
+# contract would be chosen by that body and the term left would name no function. Each tactic
+# block, `‹t›` and `show … by` in an `mp def`, `mp extern` or `mp program` is refused, here in a
+# type index, an array length, a cost, a `requires` and an extern's and a program's root type. The
+# check catches the seeded bug of elaborating the declaration's terms as Lean terms without the
+# refusal, under which `g`'s index, `k`'s length and `c`'s cost are chosen by the body of `f`.
+mkdir -p "$work/decltac"
+cat >"$work/decltac/DeclTac.lean" <<'EOF'
+module
+public import Millipede.Meta
+open Millipede
+namespace DeclTac
+public structure Door (n : Nat) where
+  v : UInt64
+  deriving Data
+mp def f (x : UInt64) : UInt64 := x +% 2
+mp def g (d : Door (by first
+    | (fail_if_success (have : f 3 ≠ some 5 := by with_unfolding_all decide)); exact 2
+    | exact 1)) : UInt64 := d.v
+mp def k (a : Arr UInt64 (by first
+    | (fail_if_success (have : f 3 ≠ some 5 := by with_unfolding_all decide)); exact 2
+    | exact 1)) : UInt64 := 0
+mp def c (x : UInt64) cost (by first
+    | (fail_if_success (have : f 3 ≠ some 5 := by with_unfolding_all decide)); exact 100
+    | exact 200) : UInt64 := x
+mp def r (x : UInt64) requires (by first
+    | (fail_if_success (have : f 3 ≠ some 5 := by with_unfolding_all decide)); exact x < 5
+    | exact True) : UInt64 := x
+mp def s (d : Door (show Nat by exact 2)) : UInt64 := d.v
+public def two : Nat := 2
+mp def t (d : Door ‹Nat›) : UInt64 := d.v
+mp extern c "seed_ext" e (x : UInt64) : Door (by exact two)
+mp program p (root : Door (by exact 2)) init f step f invariant fun _ => True
+end DeclTac
+EOF
+decltac=$(lean_outside "$work/decltac" DeclTac)
+if [ "$(echo "$decltac" | grep -c 'a tactic block is not part of')" != 8 ]; then
+  echo "test-multimodule: a tactic block in a declaration was not refused: $decltac"; status=1
+fi
+
+# Linearity and the layout of a type are its own module's: a type is linear when the module that
+# defines it declares `T.instLinear`, and the `Data` instance of a type must be that module's. LinA
+# defines a linear token and a plain structure. LinB declares the plain one linear by an orphan
+# instance, one of them under the owner's name, and LinC, which imports both, must still pass a
+# plain value on and drop one. LinE erases the token's instance and must still be refused when it
+# drops a token. LinY derives `Linear` and `Data` for LinA's `W`, and LinD gives `Plain` a `Data`
+# instance of its own; both are refused. The check catches the seeded bug of deciding linearity and
+# the layout by instance search in the importer, which accepts LinE, LinY and LinD and refuses
+# LinC.
+mkdir -p "$work/lin"
+cat >"$work/lin/LinA.lean" <<'EOF'
+module
+public import Millipede.Meta
+open Millipede
+namespace LinA
+public structure Tok where
+  serial : UInt64
+  deriving Linear, Data
+public structure Plain where
+  v : UInt64
+  deriving Data
+public structure W where
+  v : UInt64
+mp def spend (t : Tok) : UInt64 := do
+  let ⟨serial⟩ := t
+  serial
+mp def usePlain (p : Plain) : UInt64 := p.v
+end LinA
+mp unit
+EOF
+cat >"$work/lin/LinB.lean" <<'EOF'
+module
+public import LinA
+namespace LinB
+public instance : Millipede.Linear LinA.Plain := ⟨⟩
+end LinB
+public instance LinA.Plain.instLinear : Millipede.Linear LinA.Plain := ⟨⟩
+EOF
+cat >"$work/lin/LinC.lean" <<'EOF'
+module
+public import LinA
+import LinB
+open Millipede
+namespace LinC
+open LinA
+mp def callUse (p : Plain) : UInt64 := usePlain p
+mp def dropPlain (p : Plain) : UInt64 := 7
+#check (Tok.instLinear : Millipede.Linear Tok)
+#check (Tok.instData : Millipede.Data Tok)
+end LinC
+mp unit
+EOF
+cat >"$work/lin/LinE.lean" <<'EOF'
+module
+public import LinA
+open Millipede
+namespace LinA
+attribute [-instance] LinA.Tok.instLinear
+mp def drop (t : Tok) : UInt64 := 7
+end LinA
+EOF
+cat >"$work/lin/LinY.lean" <<'EOF'
+module
+public import LinA
+open Millipede
+deriving instance Millipede.Linear, Millipede.Data for LinA.W
+EOF
+cat >"$work/lin/LinD.lean" <<'EOF'
+module
+public import LinA
+open Millipede
+namespace LinD
+public instance (priority := high) orphanData : Millipede.Data LinA.Plain :=
+  ⟨.scalar .u64, fun _ => .u64 0⟩
+mp def k (p : LinA.Plain) : UInt64 := p.v
+end LinD
+EOF
+linpos=$(lean_outside "$work/lin" LinA LinB LinC) \
+  || { echo "test-multimodule: a type's linearity was changed by a module that does not define it: $linpos"; status=1; }
+if ! lean_outside "$work/lin" LinE | grep -q 'the linear value of `t`, of type LinA.Tok, is never used'; then
+  echo "test-multimodule: erasing a token's instance made it ordinary"; status=1
+fi
+if ! lean_outside "$work/lin" LinY | grep -q 'is derived in the module that defines'; then
+  echo "test-multimodule: a module derived an instance for a type it does not define"; status=1
+fi
+if ! lean_outside "$work/lin" LinD | grep -q 'is not the one of the module that defines'; then
+  echo "test-multimodule: a module's own Data instance changed another module's type"; status=1
+fi
+
+# A type's indices are reduced as every module sees them, in the public view, so that its owner
+# and an importer compute the same: UnA's `ms` is not exposed, so `wait`'s index stays `ms`, and
+# UnB's call of `wait` at `Q ms` is accepted; the scale of `ms` is then unknown to UnA too, so UnO's
+# conversion from `ms` in the module that defines it is refused, as it is in an importer. The check
+# catches the seeded bug of reducing indices with the owner's private view, which publishes `ms`'s
+# value, refuses UnB's call and accepts UnO's conversion.
+mkdir -p "$work/units"
+cat >"$work/units/UnA.lean" <<'EOF'
+module
+public import Millipede.Meta
+open Millipede
+namespace UnA
+public inductive Dim where
+  | time
+  | bytes
+public def ms : Measure Dim := ⟨.time, 1000000⟩
+mp def wait (t : Q ms) : Q ms := t
+end UnA
+mp unit
+EOF
+cat >"$work/units/UnB.lean" <<'EOF'
+module
+public import UnA
+open Millipede
+namespace UnB
+open UnA
+mp def callWait (t : Q ms) : Q ms := wait t
+end UnB
+mp unit
+EOF
+cat >"$work/units/UnO.lean" <<'EOF'
+module
+public import Millipede.Meta
+open Millipede
+namespace UnO
+public inductive Dim where
+  | time
+public def ms : Measure Dim := ⟨.time, 1000000⟩
+public abbrev ns : Measure Dim := ⟨.time, 1⟩
+mp def toNs (t : Q ms) requires t.val.toNat ≤ 18446744073709 : Q ns := Q.conv t
+end UnO
+EOF
+unpos=$(lean_outside "$work/units" UnA UnB) \
+  || { echo "test-multimodule: an owner and an importer reduced an index differently: $unpos"; status=1; }
+if ! lean_outside "$work/units" UnO | grep -q 'the unit of Q ms does not reduce to a `Measure` as every module sees it'; then
+  echo "test-multimodule: the owner of a unit converted with a scale that importers cannot see"; status=1
+fi
+
+# The constants that hold a function's bodies are named after the module that defines it. A file
+# that imports MultiCiteA with `import all`, which sees the private part, must find all four for
+# `g`. The check catches the seeded bug of naming them after the current module, which finds `g`
+# alone.
+mkdir -p "$work/bodies"
+printf 'module\npublic import Millipede.Meta\npublic meta import Millipede.Meta\nimport all Millipede.Examples.MultiCiteA\n' \
+  >"$work/bodies/Bodies.lean"
+cat >>"$work/bodies/Bodies.lean" <<'EOF'
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let env ← getEnv
+  let some g := findFn? env `Millipede.Examples.MultiCite.g | throwError "no g"
+  logInfo m!"bodies of g: {(bodyConsts env g).length}"
+EOF
+if ! lean_outside "$work/bodies" Bodies | grep -q 'bodies of g: 4'; then
+  echo "test-multimodule: the constants of an imported function's bodies were not found"; status=1
 fi
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

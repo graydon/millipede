@@ -7,8 +7,10 @@
 # harness scripts/examples/harness.c, which calls each function through the C calling
 # convention, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
-# input of scripts/examples/upper and scripts/examples/http. Every output and exit status is
-# compared with that of scripts/examples/reference.py.
+# input of scripts/examples/upper and scripts/examples/http. The reactor `capUpper` of
+# Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
+# on the inputs of `upper`. Every output and exit status is compared with that of
+# scripts/examples/reference.py.
 #
 # The test then shows that it catches seeded bugs. The module Millipede/Examples/Seeded.lean
 # holds a `kindOf` whose table holds 92 where it should hold 91 and an `upperOf` that leaves `z`
@@ -34,10 +36,11 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
-mkdir -p "$clean/examples" "$clean/upper" "$clean/http"
+mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper"
 cat >"$work/emit.lean" <<EOF
 import Millipede.Examples.Basic
 import Millipede.Examples.Http
+import Millipede.Examples.CapUpper
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
@@ -46,6 +49,8 @@ mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
 mp emit Millipede.Examples.Http "$clean/http/http.o"
 mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
 mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
+mp emit Millipede.Examples.CapUpper "$clean/capupper/capupper.o"
+mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o"]
 EOF
 printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"\n' \
   "$work/seeded.o" >"$work/seeded.lean"
@@ -108,7 +113,7 @@ for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   fi
 done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
-    run_reactor "$clean/http" http); do
+    run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper); do
   echo "test-examples: $name differs from the reference"
   status=1
 done

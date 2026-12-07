@@ -112,19 +112,21 @@ structure FrameConv (R : Type) where
   calleeSaved : List R
   /-- the number of argument words a call passes in registers -/
   argRegCount : Nat
-  /-- the save slots of a function that makes a system call -/
+  /-- the save slots of a function that has an instruction that needs them -/
   syscallSaves : Nat
+  /-- whether an instruction's pattern needs the save slots, by default a system call -/
+  needsSaves : Lin.Instr (Loc R) → Bool := fun | .syscall _ _ => true | _ => false
 
 /-- The stack argument words of one Lin instruction, nonzero only for a call with many arguments. -/
 def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
   | .call _ args _ => args.length - argRegCount
   | _ => 0
 
-/-- The frame of an allocated Lin function, for a selector with save slots only for system calls. -/
+/-- The frame of an allocated Lin function. -/
 def Frame.layout {R : Type} [BEq R] (conv : FrameConv R) (fn : Lin.Fn (Loc R)) : Frame R where
   savedRegs := savedRegsOf conv.calleeSaved fn
   outArgWords := (fn.code.map (stackArgWords conv.argRegCount)).foldr max 0
-  saveSlots := if fn.code.any (fun | .syscall _ _ => true | _ => false) then conv.syscallSaves else 0
+  saveSlots := if fn.code.any conv.needsSaves then conv.syscallSaves else 0
   spillSlots := fn.stackSlots
   dataBytes := fn.dataBytes
 

@@ -12,7 +12,7 @@ the scrutinee's place by `resolvePlace_found`, loads the tag word from the start
 bytes, and runs the chain of tests that `lowerArms` writes, one per arm but the last, which
 `arms_ends` follows to the arm of the tag. That arm binds a copy of the payload, which
 `Inv.enumAt` finds at the payload's offset in the enum's bytes, in a new home as a `let` binds its
-value, by `letHome` and `Inv.push`, and `Finish.leaveLet` drops it again after the arm's body.
+value, by `letHome` and `Inv.push`, and `LetBound.body` drops it again after the arm's body.
 -/
 
 @[expose] public section
@@ -97,8 +97,7 @@ theorem armsTy_at {ctx : Check.Ctx} : ∀ {payloads : TyList} {arms : ExpList} {
       cases rest with
       | nil => simp [armAt] at at_
       | cons a' rest =>
-      simp only [Check.armsTy, except_bind_ok] at h
-      obtain ⟨_, -, tr, hr, joined⟩ := h
+      obtain ⟨_, -, tr, hr, joined⟩ := by simpa only [Check.armsTy, except_bind_ok] using h
       obtain ⟨tk, typed, same⟩ := armsTy_at hr (by simpa [armAt] using at_) (by simpa [TyList.get?] using hk)
       exact ⟨tk, typed, fun t ht => (join_some joined).2 t (same t ht)⟩
   | .nil, _, _, _, _, _, _, _, hk => by simp [TyList.get?] at hk
@@ -112,20 +111,13 @@ theorem borrowArms_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {live : List 
     armAt arms k = some arm → payloads.get? k = some pty →
     ∃ r', Borrow.borrowExp (ctx.push pty .payload) loans live arm = .ok r'
   | .cons t ts, .cons a rest, k, arm, pty, r, h, at_, hk => by
-    simp only [Borrow.borrowArms, except_bind_ok] at h
-    obtain ⟨ra, ha, -, -, rr, hr, -⟩ := h
+    obtain ⟨ra, ha, -, -, rr, hr, -⟩ := by simpa only [Borrow.borrowArms, except_bind_ok] using h
     cases k with
     | zero =>
       simp only [armAt, TyList.get?, Option.some.injEq] at at_ hk; subst at_ hk; exact ⟨ra, ha⟩
     | succ k => exact borrowArms_at hr at_ hk
   | .nil, _, _, _, _, _, _, _, hk => by simp [TyList.get?] at hk
   | .cons _ _, .nil, _, _, _, _, _, at_, _ => by simp [armAt] at at_
-
-/-- New storage from a later allocation state is new from an earlier one. -/
-theorem FreshHome.mono {width : Width} {run : Run width} {a b c : Alloc} {nv : Var}
-    (h : FreshHome run b c nv) (grows : Alloc.Grows a b) : FreshHome run a c nv :=
-  ⟨grows.trans h.grows, h.fits, fun n hn => ⟨Nat.le_trans grows.slots (h.slots n hn).1,
-    (h.slots n hn).2⟩, fun off hh => ⟨Nat.le_trans grows.top (h.bytes off hh).1, (h.bytes off hh).2⟩⟩
 
 variable {w : Nat} {ctx : Flat.Ctx w}
 
@@ -160,8 +152,6 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       exact armOk arm m m' code (by simp [armAt]) whole (Alloc.Grows.refl _)
         (Alloc.Grows.refl _) fst (OnlyFresh.refl _ _)
     | cons arm' rest =>
-    obtain ⟨bits, word, below, small, -⟩ := ready
-    subst bits
     simp only [testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at rest'
     obtain ⟨⟨tc, test⟩, a₂, ⟨t, a₃, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, others, a₄, othersOk, rfl, rfl⟩ :=
       rest'
@@ -170,55 +160,36 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       simp only [lowerArms, hk, M.bind_ok, M.pure_ok]; exact ⟨_, _, ⟨rfl, rfl⟩, _, _, armLow, rfl, rfl⟩
     have gArm : Alloc.Grows m a₁ := lowerArms_grows _ _ _ _ _ _ _ _ _ _ single
     have gOthers := lowerArms_grows _ _ _ _ _ _ _ _ _ _ othersOk
-    let fst₁ : Flat.State 64 := { fst with frame := (fst.frame.set a₁.nextSlot
-      (Flat.BinOp.eval .eq (op.eval fst.frame) (BitVec.ofNat 64 k))) }
-    have fresh₁ : OnlyFresh m fst fst₁ := OnlyFresh.set gArm.slots _
-    have tested : Reaches ctx (.bin a₁.nextSlot .eq op (.imm k)) fst fst₁ := Reaches.bin _ _ _ _ _
-    have kSmall : k < 2 ^ 64 := by omega
+    have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
+      gArm.trans (by constructor <;> simp <;> omega)
+    refine ready.test gArm.slots (by have := ready.small; omega) fun fst₁ fresh₁ word => ?_
     by_cases same : n = k
     · subst same
-      obtain ⟨o, ends, goal⟩ := armOk arm m a₁ armCode (by simp [armAt]) single
-        (Alloc.Grows.refl _) ((by constructor <;> simp <;> omega : Alloc.Grows a₁ _).trans gOthers)
-        fst₁ fresh₁
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_true (by simp [fst₁, Flat.BinOp.eval, word])
-        ends), goal⟩
-    · have zero : (Flat.Operand.slot a₁.nextSlot).eval fst₁.frame = 0 := by
-        simp only [fst₁, Operand.eval_slot, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, word]
-        exact ite_eq_right_iff.2 fun h => absurd ((ofNat_eq_iff n k small kSmall).1 h) same
-      have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
-        gArm.trans (by constructor <;> simp <;> omega)
-      obtain ⟨o, ends, goal⟩ := ih _ _ others fst₁ othersOk
-        { bits := rfl, small, casesSmall := by simp
-          word := by
-            cases op with
-            | imm _ => exact word
-            | slot j =>
-              have : j ≠ a₁.nextSlot := by have := below j rfl; have := gArm.slots; omega
-              simpa [fst₁, this] using word
-          below := fun j h => Nat.lt_of_lt_of_le (below j h) grows₁.slots }
-        (by omega) (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
-        (fun arm₀ m₀ m₀' code' at_ low g₀ g₁ fst' fresh => armOk arm₀ m₀ m₀' code'
-          (by rw [show n - k = n - (k + 1) + 1 by omega]; simpa [armAt] using at_) low
-          (grows₁.trans g₀) g₁ fst' (fresh₁.trans (fresh.mono grows₁.slots)))
-      exact ⟨o, Ends.seq_normal tested (Ends.ite_false zero ends), goal⟩
+      simpa using armOk arm m a₁ armCode (by simp [armAt]) single (Alloc.Grows.refl _)
+        ((by constructor <;> simp <;> omega : Alloc.Grows a₁ _).trans gOthers) fst₁ fresh₁
+    simpa [same] using ih _ _ others fst₁ othersOk
+      ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
+        ready.small, by simp⟩
+      (by omega) (by rw [show n - k = n - (k + 1) + 1 by omega] at hsome; simpa [armAt] using hsome)
+      (fun arm₀ m₀ m₀' code' at_ low g₀ g₁ fst' fresh => armOk arm₀ m₀ m₀' code'
+        (by rw [show n - k = n - (k + 1) + 1 by omega]; simpa [armAt] using at_) low
+        (grows₁.trans g₀) g₁ fst' (fresh₁.trans (fresh.mono grows₁.slots)))
 
 /-! ## The `match` -/
 
 /-- A `match` on an enum simulates when its arms do. The scrutinee's code leaves the address of
 its home, from which the tag is loaded; `arms_ends` follows the chain of tests to the arm of the
 tag, which copies the payload from its offset into a new home as a `let` binds its value, binds it
-by `Inv.push`, runs the arm's body, and drops the payload by `Finish.leaveLet`. -/
+by `Inv.push`, runs the arm's body, and drops the payload by `LetBound.body`. -/
 theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (simArms : ArmsSim width arms) : ExpSim width (.matchEnum scrut arms) := by
-  intro run low chk target st fst out before eval
+  intro run low chk st fst out before eval
   have bits := before.inv.runOk.bits
   have sw := before.inv.scopeWidth
   have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok] at lowered
-  obtain ⟨r, m₁, rOk, rest⟩ := lowered
+  obtain ⟨r, m₁, rOk, rest⟩ := by simpa only [lowerExp, M.bind_ok] using lowered
   have typed := before.typed
-  simp only [Check.typeOf, except_bind_ok] at typed
-  obtain ⟨t, typedP, armsTyOk⟩ := typed
+  obtain ⟨t, typedP, armsTyOk⟩ := by simpa only [Check.typeOf, except_bind_ok] using typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
   obtain ⟨_, -, t', typedP', borrowedArms⟩ := borrowed
@@ -282,7 +253,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   have gM : Alloc.Grows low.before { m₁ with nextSlot := m₁.nextSlot + 1 } :=
     g₁.trans (Alloc.Grows.bump _ 1)
   obtain ⟨o', ends, goal⟩ := arms_ends (ctx := run.flat)
-    (G := fun o => Finish run low.scope low.before chk.ty low.dest target fst outArm.pop o)
+    (G := fun o => Finish run low.scope low.before chk.ty low.dest fst outArm.pop o)
     arms 0 _ _ chain _ chainOk
     { bits, word := tagWord, below := by simp
       small := by simpa [bits] using small, casesSmall := by simp }
@@ -308,7 +279,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
       obtain ⟨fstH, reachH, freshH, home⟩ := letHome invA (nv := nv) (homeShape homeOk destOk)
         (Nat.le_trans (growsBind.trans growsBody).size fitsAll)
       have invH := (freshH.inv invA).realloc (invA.allocated.grow growsHome)
-      have readyH : StoreReady run low.scope aHome st.tick fstH pty hd .fresh :=
+      have readyH : StoreReady run low.scope aHome st.tick fstH pty hd :=
         ⟨invH, home.dest, Nat.le_trans (growsBind.trans growsBody).size fitsAll⟩
       -- the payload is copied from its offset into the home
       have aSame : fstH.frame.slots a = fst₁.frame.slots a := by
@@ -337,7 +308,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
             rw [srcAt]
             -- the payload lies in the enum's home, which the fresh home shares no byte with
             have plen := Ty.encodeIn_length width _ _ _ _ penc
-            have := home.dest.freshApart invH hh
+            have := home.dest.freshApart hh
               (y := eh.addr + Layout.payloadOffset width (payloads.shapes width))
               ⟨by omega, by rw [homeTy]; simp only [nv]; omega⟩
             simp only [nv] at this
@@ -350,55 +321,39 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
         (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
           Keeps run low.scope low.before none .none fst { fst with cost := fst.cost + 1 }).then
           (freshA.trans (freshH.mono gM₀.slots)).keeps
-      have pre : LetPrefix run low.scope low.before aBind nv fst fstB :=
+      have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload),
+          VisitOk width run.core visit := fun visit mem =>
+        soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
+      -- the arm's body runs in the scope with the payload, whose value it does not hold
+      obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat hk
+      obtain ⟨_, borrowArm⟩ := borrowArms_at borrowedArms hat hk
+      have noEscape : ∀ v', outArm.signal = .normal v' →
+          Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
+        intro v' sig
+        rw [← before.inv.cells.1]
+        refine (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop ?_
+        rw [evalMatch]; simp [Outcome.pop, sig]
+      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode)
+        (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
         ⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
           (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
           (fun t cell ht hc s hs pos => by
             cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega)),
           before.inv.allocated,
-          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀⟩
-      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr nv) payload :=
-        home.holds _ fstB payload (fun n hn => keepsB.slots n
-            (home.dest.below n (destReads_slots hn).1).1
-            (fun cell hc hn' =>
-              absurd hn' ((home.dest.fresh rfl).1 n (destReads_slots hn).1 cell hc))
-            (destReads_slots hn).2)
-          unitImp (fun cell hc => holdsB _ cell rfl hc)
-      have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload),
-          VisitOk width run.core visit := fun visit mem =>
-        soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
-      have down := ((Bool.and_eq_true _ _).mp (soundArm _ (visits_self _ _ _)).1).1
-      have invBody := (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
-      have destBody : ∀ t, chk.ty = some t →
-          DestOk run (low.scope.push nv) aBind fstB t low.dest target ∧
-            ∀ n ∈ destReads low.dest, fstB.frame.slots n = fst.frame.slots n := fun t ht =>
-        ((before.dest t ht).push (fun n hn => (pre.fresh.slots n hn).1)
-          (fun off h => (pre.fresh.bytes off h).1)).keep pre.keeps.push pre.fresh.grows
-      -- the arm's body runs in the scope with the payload
-      obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat hk
-      obtain ⟨_, borrowArm⟩ := borrowArms_at borrowedArms hat hk
-      obtain ⟨fuelBody, finBody⟩ := at_.sim width simArms run
-        ⟨low.scope.push nv, low.dest, aBind, aBody, bodyCode⟩
-        ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩ target (st.tick.push payload)
-        fstB outArm
-        { lowered := bodyOk, fits := fitsAll, typed := typedArm, borrowed := ⟨_, borrowArm⟩
-          agrees := before.agrees.push pty vhome rfl
-          callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
-            fun x m => by simpa [externSites] using at_.externs x m,
-            fun x m => by simpa [syscallSites] using at_.syscalls x m⟩
-          inv := invBody, sound := soundArm
-          dest := fun t ht => (destBody t (same t ht)).1 } evalA
-      -- the arm's value holds no reference to the payload
-      have noEscape : ∀ v', outArm.signal = .normal v' → target = .fresh →
-          Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
-        intro v' sig _
-        rw [← before.inv.cells.1]
-        refine (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop ?_
-        rw [evalMatch]; simp [Outcome.pop, sig]
-      refine ⟨_, ?_, (finBody.leaveLet pre (fun t ht => ⟨before.dest t (same t ht),
-        (destBody t (same t ht)).2⟩) noEscape).retype same⟩
+          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
+          invB.realloc before.inv.allocated,
+          home.holds _ fstB payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
+        (at_.sim width simArms) soundArm
+        (fun inv dest =>
+          { lowered := bodyOk, fits := fitsAll, typed := typedArm, borrowed := ⟨_, borrowArm⟩
+            agrees := before.agrees.push pty vhome rfl
+            callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
+              fun x m => by simpa [externSites] using at_.externs x m,
+              fun x m => by simpa [syscallSites] using at_.syscalls x m⟩
+            inv, sound := soundArm, dest }) before.dest same noEscape evalA
+      refine ⟨_, ?_, fin⟩
       rw [← codeEq]
-      exact Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨finBody.fueled, fuelBody, rfl⟩))
+      exact Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨fin.fueled, fuelBody, rfl⟩))
   obtain ⟨-, fuel, exec⟩ : Ends run.flat low.code fst o' := by
     rw [← lowCode]
     exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))

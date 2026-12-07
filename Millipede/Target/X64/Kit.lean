@@ -1,0 +1,290 @@
+module
+
+public import Millipede.Target.X64.RegConv
+public import Millipede.Target.X64.Syscall
+public import Millipede.Backend.SelectKit
+
+/-!
+# Instruction selection for x86-64
+
+The pieces x86-64 gives `Backend.SelKit`. A word of the frame is the memory operand
+`[rsp + offset]`. A pattern computes in its destination's register when it can, and otherwise in
+the scratch register `r11`, with `r10` holding a second operand not in a register. A division
+needs `rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those
+registers when they are live after the instruction, and a division by zero jumps over the
+`div` to a label of its own.
+-/
+
+@[expose] public section
+
+namespace Millipede.X64.Sel
+
+open Millipede.Backend (MoveKit SelKit InReg wordOf regMoves)
+open Millipede.Lin (Loc)
+open Millipede.Flat (BinOp Width)
+
+/-- Where a word lives while the selected code runs. -/
+abbrev Spot := Backend.Spot Reg
+
+/-- A source of a word: a spot, or an immediate taken modulo `2^64`. -/
+abbrev Src := Backend.Src Spot
+
+/-- What every pattern of one function needs to know. -/
+abbrev SelCtx := Backend.SelCtx Reg
+
+/-- The memory operand of the frame word at `offset` from `rsp`. -/
+def slotMem (offset : Nat) : Mem := { base := .rsp, disp := offset }
+
+/-- The 32-bit immediate an ALU instruction sign-extends to the word `value`, if any. -/
+def imm32Of (value : Nat) : Option Int :=
+  let word := wordOf value
+  if word < 2 ^ 31 then some word
+  else if 2 ^ 64 - 2 ^ 31 ≤ word then some (word - 2 ^ 64)
+  else none
+
+/-- Move a word from `src` to `dst`. A move from memory to memory or of an immediate to memory
+goes through `r11`, and a move of a spot to itself is no code. -/
+def moveTo (dst : Spot) (src : Src) : List Instr :=
+  match dst, src with
+  | .reg d, .loc (.reg s) => if d = s then [] else [.movRR d s]
+  | .reg d, .loc (.slot offset) => [.load64 d (slotMem offset)]
+  | .reg d, .imm value => [.movRI d (wordOf value)]
+  | .slot offset, .loc (.reg s) => [.store64 (slotMem offset) s]
+  | .slot offset, .loc (.slot from_) =>
+    if offset = from_ then [] else [.load64 .r11 (slotMem from_), .store64 (slotMem offset) .r11]
+  | .slot offset, .imm value => [.movRI .r11 (wordOf value), .store64 (slotMem offset) .r11]
+
+/-- How x86-64 moves words: through `r11` into a frame word. -/
+def moves : MoveKit Reg Instr := { conv := regConv, moveScratch := .r11, moveTo }
+
+/-- Bring a source into a register: a register stays, and any other is loaded into `scratch`. -/
+def toReg (scratch : Reg) : Src → InReg Reg Instr
+  | .loc (.reg r) => { code := [], reg := r }
+  | src => { code := moveTo (.reg scratch) src, reg := scratch }
+
+/-- The second operand of an ALU instruction: a register or a sign-extended 32-bit immediate. -/
+inductive AluSrc where
+  | reg (r : Reg)
+  | imm (value : Int)
+
+/-- An ALU operand prepared from a source: the code that loads it and the operand. This is data. -/
+structure AluIn where
+  /-- the code that loads the operand -/
+  code : List Instr
+  /-- the operand -/
+  operand : AluSrc
+
+/-- Prepare the second operand of an ALU instruction, loading it into `scratch` when it is in
+memory or an immediate too wide for 32 bits. -/
+def toAluSrc (scratch : Reg) (src : Src) : AluIn :=
+  match src with
+  | .imm value =>
+    match imm32Of value with
+    | some imm => { code := [], operand := .imm imm }
+    | none => { code := [.movRI scratch (wordOf value)], operand := .reg scratch }
+  | _ => let inReg := toReg scratch src; { code := inReg.code, operand := .reg inReg.reg }
+
+/-- The ALU instruction `op dst, operand`. -/
+def aluInstr (op : AluOp) (dst : Reg) : AluSrc → Instr
+  | .reg r => .aluRR op dst r
+  | .imm value => .aluRI op dst value
+
+/-- The register a pattern computes in: the destination's, or `r11` for one in memory. -/
+def resultReg : Spot → Reg
+  | .reg r => r
+  | .slot _ => .r11
+
+/-- Store the result in `r11` to the destination, the last step of a pattern computing in `r11`. -/
+def finish (dst : Spot) : List Instr := moveTo dst (.loc (.reg .r11))
+
+/-! ## Binary operations -/
+
+/-- The ALU operation of a Lin binary operation that has one. -/
+def aluOpOf : BinOp → Option AluOp
+  | .add => some .add | .sub => some .sub | .band => some .and | .bor => some .or
+  | .bxor => some .xor
+  | _ => none
+
+/-- The condition code of a Lin comparison operation that has one. -/
+def condOfBinOp : BinOp → Option Cond
+  | .eq => some .e | .ne => some .ne | .ult => some .b | .ule => some .be
+  | _ => none
+
+/-- The condition code of a Lin comparison. -/
+def condOfCmp : Lin.Cmp → Cond
+  | .eq => .e | .ne => .ne | .ult => .b | .ule => .be | .ugt => .a | .uge => .ae
+
+/-- `dst := lhs op rhs` for an ALU operation. When `dst` is a register that `rhs` does not read,
+the result is computed in place, and otherwise in `r11`. -/
+def selectAlu (op : AluOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  let target : Reg := match dst with
+    | .reg d => if rhs.reads (.reg d) then .r11 else d
+    | .slot _ => .r11
+  let rhsIn := toAluSrc .r10 rhs
+  moveTo (.reg target) lhs ++ rhsIn.code ++ [aluInstr op target rhsIn.operand] ++
+    moveTo dst (.loc (.reg target))
+
+/-- `dst := lhs * rhs`, low 64 bits, computed in `r11`. -/
+def selectMul (dst : Spot) (lhs rhs : Src) : List Instr :=
+  let rhsIn := toReg .r10 rhs
+  moveTo (.reg .r11) lhs ++ rhsIn.code ++ [.imulRR .r11 rhsIn.reg] ++ finish dst
+
+/-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the low byte of `r11` from the flags. -/
+def selectSetcc (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  let lhsIn := toReg .r11 lhs
+  let rhsIn := toAluSrc .r10 rhs
+  lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand, .setcc cond .r11] ++
+    finish dst
+
+/-- `dst := lhs shift rhs`. A shift by an immediate takes the count modulo 64. A shift by a
+register count needs the count in `cl`, so `rcx` is kept in `r10` meanwhile when `keepRcx` says
+it is needed afterwards. -/
+def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  match rhs with
+  | .imm count => moveTo (.reg .r11) lhs ++ [.shiftI op .r11 (count % 64)] ++ finish dst
+  | _ =>
+    moveTo (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
+      moveTo (.reg .rcx) rhs ++ [.shiftCL op .r11] ++
+      (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
+
+/-- The offset of the save slot of a register of `saveOrder`. -/
+def saveOffset (ctx : SelCtx) (r : Reg) : Nat := ctx.frame.saveOffset (saveOrder.idxOf r)
+
+/-- `dst := lhs / rhs` or `lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does.
+The divisor goes to `r11` and the dividend to `rax`, and each of `rax` and `rdx` that is live
+after the instruction is kept in its save slot meanwhile. When the divisor is 0 the division is
+jumped over, and `r11` already holds the result. -/
+def selectDiv (ctx : SelCtx) (pc : Nat) (remainder : Bool) (dst : Spot) (lhs rhs : Src) :
+    List Instr :=
+  let kept : List Reg := [Reg.rax, .rdx].filter (ctx.keeps pc dst)
+  let label : Nat := ctx.freshBase + pc
+  moveTo (.reg .r11) rhs ++ kept.map (fun r => .store64 (slotMem (saveOffset ctx r)) r) ++
+    moveTo (.reg .rax) lhs ++
+    [.testRR .r11 .r11, .jcc .e label, .div .r11,
+      .movRR .r11 (if remainder then .rdx else .rax), .label label] ++
+    kept.map (fun r => .load64 r (slotMem (saveOffset ctx r))) ++ finish dst
+
+/-- The pattern of a binary operation at `pc`. -/
+def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
+    List Instr :=
+  match op with
+  | .add | .sub | .band | .bor | .bxor =>
+    selectAlu ((aluOpOf op).getD .add) dst lhs rhs
+  | .mul => selectMul dst lhs rhs
+  | .udiv => selectDiv ctx pc false dst lhs rhs
+  | .urem => selectDiv ctx pc true dst lhs rhs
+  | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
+  | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
+  | .eq | .ne | .ult | .ule => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
+
+/-! ## Memory, jumps and system calls -/
+
+/-- The displacement of a memory operand from a Lin offset, which must be below `2^31` so that the
+machine's sign-extended displacement adds the same number. -/
+def disp (ctx : SelCtx) (offset : Nat) : Except String Int :=
+  if offset < 2 ^ 31 then .ok offset else ctx.refuse s!"an offset of {offset} bytes"
+
+/-- The zero-extending load of a width into a register. -/
+def loadInstr (width : Width) (dst : Reg) (src : Mem) : Instr :=
+  match width with
+  | .w1 => .load8 dst src | .w2 => .load16 dst src | .w4 => .load32 dst src
+  | .w8 => .load64 dst src
+
+/-- The store of the low bytes of a register at a width. -/
+def storeInstr (width : Width) (dst : Mem) (src : Reg) : Instr :=
+  match width with
+  | .w1 => .store8 dst src | .w2 => .store16 dst src | .w4 => .store32 dst src
+  | .w8 => .store64 dst src
+
+/-- The pattern of `dst := rsp + total`, the address of a word of the frame. -/
+def selectFrameAddr (ctx : SelCtx) (dst : Spot) (total : Nat) : Except String (List Instr) := do
+  let disp ← disp ctx total
+  return [.lea (resultReg dst) { base := .rsp, disp }] ++ moveTo dst (.loc (.reg (resultReg dst)))
+
+/-- The pattern of a load of `width` bytes from `addr + offset`. -/
+def selectLoad (ctx : SelCtx) (dst : Spot) (width : Width) (addr : Src) (offset : Nat) :
+    Except String (List Instr) := do
+  let disp ← disp ctx offset
+  let addrIn := toReg .r11 addr
+  return addrIn.code ++ [loadInstr width (resultReg dst) { base := addrIn.reg, disp }] ++
+    moveTo dst (.loc (.reg (resultReg dst)))
+
+/-- The pattern of a store of the low `width` bytes of `src` to `addr + offset`. -/
+def selectStore (ctx : SelCtx) (width : Width) (addr : Src) (offset : Nat) (src : Src) :
+    Except String (List Instr) := do
+  let disp ← disp ctx offset
+  let addrIn := toReg .r11 addr
+  let srcIn := toReg .r10 src
+  return addrIn.code ++ srcIn.code ++ [storeInstr width { base := addrIn.reg, disp } srcIn.reg]
+
+/-- The code that puts a system call's number in `rax` and its arguments in `rdi`, `rsi`, `rdx`,
+`r10`, `r8` and `r9`. The number must be a constant that the machine model supports with as many
+arguments as the call passes. The fifth argument goes to `r10`, a scratch register, before the
+rest move as one parallel move through `r11`. -/
+def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
+  match args.head? with
+  | some (.imm number) =>
+    if linuxSyscallArity number ≠ some (args.length - 1) then
+      ctx.refuse s!"system call {number} with {args.length - 1} arguments, which the machine \
+        model does not support"
+  | _ => ctx.refuse "a system call whose number is not a constant"
+  let r10Code : List Instr := match args[4]? with
+    | some src => moveTo (.reg .r10) src
+    | none => []
+  let argCode ← moves.parallelMove .r11 (regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] (args.eraseIdx 4))
+  return r10Code ++ argCode
+
+/-- The head of the prologue: keep the frame-pointer chain, push the callee-saved registers the
+function writes, and reserve the rest of the frame. -/
+def enter (frame : Frame) : List Instr :=
+  [.push .rbp, .movRR .rbp .rsp] ++ frame.savedRegs.map .push ++
+    (if frame.bodyBytes = 0 then [] else [.aluRI .sub .rsp frame.bodyBytes])
+
+/-- The epilogue but its return: release the frame and restore the saved registers and `rbp`. -/
+def leave (frame : Frame) : List Instr :=
+  (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
+    frame.savedRegs.reverse.map .pop ++ [.pop .rbp]
+
+/-- The pieces x86-64 gives selection. A frame or a parameter word beyond the reach of a 32-bit
+displacement from `rsp` is refused. -/
+def kit : SelKit Reg Instr where
+  toMoveKit := moves
+  regNum := Reg.num
+  regCount := 16
+  frameConv := frameConv
+  frameCheck frame params :=
+    if frame.stackBytes ≥ 2 ^ 31 then some s!"a frame of {frame.stackBytes} bytes"
+    else if frame.stackBytes + 8 * params ≥ 2 ^ 31 then
+      some s!"{params} parameter words, whose stack words are out of reach"
+    else none
+  temp := .r10
+  resultScratch := .r11
+  saveOrder := saveOrder
+  bin := selectBin
+  frameAddr := selectFrameAddr
+  load := selectLoad
+  store := selectStore
+  jnz src l := let condIn := toReg .r11 src; condIn.code ++ [.testRR condIn.reg condIn.reg, .jcc .ne l]
+  jcmp cmp lhs rhs l :=
+    let lhsIn := toReg .r11 lhs
+    let rhsIn := toAluSrc .r10 rhs
+    lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand, .jcc (condOfCmp cmp) l]
+  label := .label
+  jmp := .jmp
+  call := .call
+  syscallSetup := syscallSetup
+  trap := .syscall
+  trapPost := [.movRR .r11 .rax]
+  enter := enter
+  leave := leave
+  ret := .ret
+
+end Millipede.X64.Sel
+
+namespace Millipede.X64
+
+/-- Select a Lin function after register allocation: the prologue of its frame, then the pattern
+of each instruction, or a refusal that names the construct it cannot select. -/
+def select (fn : Lin.Fn (Lin.Loc Reg)) : Except String (List Instr) := Sel.kit.select fn
+
+end Millipede.X64

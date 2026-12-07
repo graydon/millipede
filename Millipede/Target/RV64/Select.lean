@@ -24,7 +24,7 @@ namespace Millipede.RV64
 
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp Width)
-open Millipede.Backend (SelKit InReg wordOf)
+open Millipede.Backend (MoveKit SelKit InReg wordOf regMoves)
 
 /-- Where a word lives while the selected code runs. -/
 abbrev Spot := Backend.Spot Reg
@@ -126,22 +126,16 @@ def toReg (scratch : Reg) : Src → InReg Reg Instr
     else { code := moveTo (.reg scratch) src, reg := scratch }
   | src => { code := moveTo (.reg scratch) src, reg := scratch }
 
-/-- The pieces RISC-V gives the shared patterns: save slots at offsets from `sp`, through `t4`
-when out of reach, and a system call that puts its generic number in `a7` and traps with `ecall`. -/
-def kit : SelKit Reg Instr where
-  conv := regConv
-  scratch0 := scratch0
-  saveOrder := saveOrder
-  syscallArgRegs := syscallArgRegs
-  moveTo := moveTo
-  storeSlot := storeSlot
-  loadSlot := loadSlot
-  moveSp := moveSp
-  call := .call
-  pushRecord := [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8,
-    .imm .addi .s0 .sp 16]
-  popRecord := [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16, .ret]
-  trap number := movImm .a7 number ++ [.ecall, .imm .addi scratch0 .a0 0]
+/-- How RISC-V moves words: through `t6` into a frame word. -/
+def moves : MoveKit Reg Instr := { conv := regConv, moveScratch := scratch1, moveTo }
+
+/-- The register a pattern computes in: the destination's, or `t5` for one in memory. -/
+def resultReg : Spot → Reg
+  | .reg r => r
+  | .slot _ => scratch0
+
+/-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
+def finish (dst : Spot) : List Instr := moveTo dst (.loc (.reg (resultReg dst)))
 
 /-- What every pattern of one function needs to know. -/
 abbrev SelCtx := Backend.SelCtx Reg
@@ -184,12 +178,12 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
 to the destination. An addition or subtraction of a small constant takes `addi`. -/
 def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
-  let target := kit.resultReg dst
+  let target := resultReg dst
   match addImmOf op rhs with
-  | some imm => lhsIn.code ++ [.imm .addi target lhsIn.reg imm] ++ kit.finish dst
+  | some imm => lhsIn.code ++ [.imm .addi target lhsIn.reg imm] ++ finish dst
   | none =>
     let rhsIn := toReg scratch1 rhs
-    lhsIn.code ++ rhsIn.code ++ binOpCode op target lhsIn.reg rhsIn.reg ++ kit.finish dst
+    lhsIn.code ++ rhsIn.code ++ binOpCode op target lhsIn.reg rhsIn.reg ++ finish dst
 
 /-- The branch of a Lin comparison of two registers to a label. -/
 def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
@@ -201,43 +195,88 @@ def branchOf (cmp : Lin.Cmp) (lhs rhs : Reg) (l : Nat) : Instr :=
   | .ugt => .branch .ltu rhs lhs l
   | .ule => .branch .geu rhs lhs l
 
-/-- The pattern of one Lin instruction. -/
-def selectInstr (ctx : SelCtx) : Lin.Instr (Loc Reg) → Except String (List Instr)
-  | .mov dst src => .ok (moveTo (ctx.spot dst) (ctx.src src))
-  | .bin dst op lhs rhs => .ok (selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
-  | .frameAddr dst offset =>
-    let dst := ctx.spot dst
-    let total : Nat := ctx.frame.dataOffset + offset
-    let target := kit.resultReg dst
-    .ok ((if total < 2048 then [.imm .addi target .sp total]
-      else movImm scratch1 total ++ [.reg .add target .sp scratch1]) ++ kit.finish dst)
-  | .load dst width addr offset =>
-    let dst := ctx.spot dst
-    let addrIn := toReg scratch0 (ctx.src addr)
-    let at_ := addressFor addrIn.reg offset
-    .ok (addrIn.code ++ at_.code ++ [.load width (kit.resultReg dst) at_.base at_.offset] ++ kit.finish dst)
-  | .store width addr offset src =>
-    let srcIn := toReg scratch1 (ctx.src src)
-    let addrIn := toReg scratch0 (ctx.src addr)
-    let at_ := addressFor addrIn.reg offset
-    .ok (srcIn.code ++ addrIn.code ++ at_.code ++ [.store width srcIn.reg at_.base at_.offset])
-  | .call sym args dsts => kit.selectCall ctx sym (args.map ctx.src) (dsts.map ctx.spot)
-  | .syscall args dst => kit.selectSyscall ctx (args.map ctx.src) (ctx.spot dst)
-  | .label l => .ok [.label l]
-  | .jmp l => .ok [.j l]
-  | .jnz cond l =>
-    match ctx.src cond with
-    | .imm value => .ok (if wordOf value = 0 then [] else [.j l])
-    | src => let condIn := toReg scratch0 src; .ok (condIn.code ++ [.branch .ne condIn.reg .zero l])
-  | .jcmp cmp lhs rhs l =>
-    let lhsIn := toReg scratch0 (ctx.src lhs)
-    let rhsIn := toReg scratch1 (ctx.src rhs)
-    .ok (lhsIn.code ++ rhsIn.code ++ [branchOf cmp lhsIn.reg rhsIn.reg l])
-  | .ret vals => kit.selectRet ctx (vals.map ctx.src)
-  | .tick _ => .ok []
+/-- The pattern of `dst := sp + total`, the address of a word of the frame. -/
+def selectFrameAddr (dst : Spot) (total : Nat) : List Instr :=
+  let target := resultReg dst
+  (if total < 2048 then [.imm .addi target .sp total]
+    else movImm scratch1 total ++ [.reg .add target .sp scratch1]) ++ finish dst
 
-/-- Select a Lin function: emit the shared prologue and the pattern of each instruction. -/
-def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) :=
-  kit.select (Frame.ofFn fn) selectInstr fn
+/-- The pattern of a load of `width` bytes from `addr + offset`. -/
+def selectLoad (dst : Spot) (width : Width) (addr : Src) (offset : Nat) : List Instr :=
+  let addrIn := toReg scratch0 addr
+  let at_ := addressFor addrIn.reg offset
+  addrIn.code ++ at_.code ++ [.load width (resultReg dst) at_.base at_.offset] ++ finish dst
+
+/-- The pattern of a store of the low `width` bytes of `src` to `addr + offset`. -/
+def selectStore (width : Width) (addr : Src) (offset : Nat) (src : Src) : List Instr :=
+  let srcIn := toReg scratch1 src
+  let addrIn := toReg scratch0 addr
+  let at_ := addressFor addrIn.reg offset
+  srcIn.code ++ addrIn.code ++ at_.code ++ [.store width srcIn.reg at_.base at_.offset]
+
+/-- The code that puts a system call's arguments in `a0` to `a5` and its RISC-V number in `a7`.
+The number must be a constant that the model supports with as many arguments as the call passes. -/
+def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
+  let native ← match args.head? with
+    | some (.imm number) =>
+      match Backend.genericNumber number, linuxSyscallArity number with
+      | some native, some arity =>
+        if arity = args.length - 1 then pure native
+        else ctx.refuse s!"system call {number} with {args.length - 1} arguments"
+      | _, _ => ctx.refuse s!"system call {number}, which the machine model does not support"
+    | _ => ctx.refuse "a system call whose number is not a constant"
+  let argCode ← moves.parallelMove scratch0 (regMoves syscallArgRegs (args.drop 1))
+  return argCode ++ movImm .a7 native
+
+/-- The start of the prologue: push the frame record of `s0` and `ra` and point `s0` at the caller's `sp`. -/
+def pushRecord : List Instr :=
+  [.imm .addi .sp .sp (-16), .store .w8 .s0 .sp 0, .store .w8 .ra .sp 8, .imm .addi .s0 .sp 16]
+
+/-- The head of the prologue: push the frame record, point `s0` at the caller's `sp`, reserve the
+rest of the frame and save the callee-saved registers the function writes at its top. -/
+def enter (frame : Frame) : List Instr :=
+  pushRecord ++
+    moveSp true (frame.bodyBytes + 8 * frame.savedRegs.length) ++
+    frame.savedRegs.zipIdx.flatMap (fun (r, i) => storeSlot r (frame.bodyBytes + 8 * i))
+
+/-- The epilogue but its return: restore the saved registers, release the frame and pop its
+record. -/
+def leave (frame : Frame) : List Instr :=
+  frame.savedRegs.zipIdx.flatMap (fun (r, i) => loadSlot r (frame.bodyBytes + 8 * i)) ++
+    moveSp false (frame.bodyBytes + 8 * frame.savedRegs.length) ++
+    [.load .w8 .s0 .sp 0, .load .w8 .ra .sp 8, .imm .addi .sp .sp 16]
+
+/-- The pieces RISC-V gives selection. A system call puts its generic number in `a7` and traps
+with `ecall`. -/
+def kit : SelKit Reg Instr where
+  toMoveKit := moves
+  regNum := Reg.num
+  regCount := 32
+  frameConv := frameConv
+  frameCheck _ _ := none
+  temp := scratch0
+  resultScratch := scratch0
+  saveOrder := saveOrder
+  bin _ _ := selectBin
+  frameAddr _ dst total := .ok (selectFrameAddr dst total)
+  load _ dst width addr offset := .ok (selectLoad dst width addr offset)
+  store _ width addr offset src := .ok (selectStore width addr offset src)
+  jnz src l := let condIn := toReg scratch0 src; condIn.code ++ [.branch .ne condIn.reg .zero l]
+  jcmp cmp lhs rhs l :=
+    let lhsIn := toReg scratch0 lhs
+    let rhsIn := toReg scratch1 rhs
+    lhsIn.code ++ rhsIn.code ++ [branchOf cmp lhsIn.reg rhsIn.reg l]
+  label := .label
+  jmp := .j
+  call := .call
+  syscallSetup := syscallSetup
+  trap := .ecall
+  trapPost := [.imm .addi scratch0 .a0 0]
+  enter := enter
+  leave := leave
+  ret := .ret
+
+/-- Select a Lin function. -/
+def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := kit.select fn
 
 end Millipede.RV64

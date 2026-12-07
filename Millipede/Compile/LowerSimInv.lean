@@ -374,15 +374,6 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
 
 /-! ## Destinations -/
 
-/-- What a destination stands for: storage of no cell, or the home of a Core place, which an
-assignment lowers its right side into. This is data. -/
-inductive Target where
-  /-- storage that no cell occupies -/
-  | fresh
-  /-- the home of the place at a path -/
-  | place (path : Path)
-  deriving DecidableEq, Repr, Inhabited
-
 /-- Where a destination's value lives, as a cell of type `ty` would, or `none` when the value is
 discarded. -/
 def destCell {width : Nat} (fst : Flat.State width) (ty : Ty) : Dest → Option Cell
@@ -411,38 +402,21 @@ def destFits (ty : Ty) : Dest → Bool
     | _ => true
 
 /-- Whether a destination may receive a value of type `ty`: its slots lie below the first free
-slot, its kind fits the type, and it is either storage that no cell occupies, inside the data
-block below its top, or the home of the place `target` names, which has the type `ty`, holds no
-reference and may be written. A place in memory is reached through a slot that no cell occupies or
-that holds a reference, which no code writes. This is proof-only evidence. -/
+slot, its kind fits the type, and it is storage that no cell occupies, inside the data block below
+its top. This is proof-only evidence. -/
 structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
-    (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) (target : Target) : Prop where
+    (fst : Flat.State width.bits) (ty : Ty) (dest : Dest) : Prop where
   /-- the destination's slots were allocated before the term -/
   below : ∀ n ∈ destSlots dest, n < alloc.nextSlot ∧ n ∉ hiddenSlots scope
   /-- the destination's kind fits the type -/
   fits : destFits ty dest = true
-  /-- fresh storage shares no slot or byte with a cell, and its bytes, if it has any, are in the
-  data block -/
-  fresh : target = .fresh →
+  /-- the destination shares no slot or byte with a cell, and its bytes, if it has any, are in
+  the data block -/
+  fresh :
     (∀ n ∈ destSlots dest, (∀ cell ∈ cellsOf run scope, n ∉ cell.slots)) ∧
     (∀ cell, destCell fst ty dest = some cell → ∀ s, cell.span width = some s → 0 < s.len →
       run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
-  /-- a place's home is the destination, of type `ty` and writable -/
-  place : ∀ path, target = .place path →
-    match dest with
-    | .slot n | .pair n =>
-      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧
-        c.slots.head? = some n ∧ c.ty = ty ∧ c.writable = true
-    | .mem a o =>
-      (∃ addr, homeIn run scope path = some ⟨addr, ty, true⟩ ∧
-        (0 < ty.size width → effectiveAddr (fst.frame.slots a) o = addr)) ∧
-        ∀ c ∈ cellsOf run scope, a ∈ c.slots → c.isRef = true
-    | .none =>
-      path.sel = [] ∧ ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.place = .none ∧
-        c.ty = ty
-  /-- a place's type holds no reference, because the checks refuse an assignment of one -/
-  noRef : ∀ path, target = .place path → Lower.Ty.holdsRef ty = false
   /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
   noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
@@ -480,27 +454,22 @@ structure Keeps {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc
       ∀ s, cell.span width = some s → s.contains a = false) →
     fst.mem.bytes a = fst₀.mem.bytes a
 
-/-- How the Flat code of a term of type `ty`, whose value goes to `dest` standing for `target`,
-run from `fst₀`, finishes when the Core term finishes with `out`: normally with the value in
-place, which only a term with a type does, and which is `()` when the type is `Unit`, by `br 2` for `break` and `br 0` for `continue`, or by
-returning words that represent the returned value, with `Inv` after it in every case. A
-destination that is a place is written as Core would write the place. When the code does not
-return, it keeps what `Keeps` says. -/
+/-- How the Flat code of a term of type `ty`, whose value goes to `dest`, run from `fst₀`,
+finishes when the Core term finishes with `out`: normally with the value at the destination,
+which only a term with a type does, and which is `()` when the type is `Unit`, by `br 2` for
+`break` and `br 0` for `continue`, or by returning words that represent the returned value, with
+`Inv` after it in every case. When the code does not return, it keeps what `Keeps` says. -/
 def Finish {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc) (ty : Option Ty)
-    (dest : Dest) (target : Target) (fst₀ : Flat.State width.bits) (out : Core.Outcome) :
+    (dest : Dest) (fst₀ : Flat.State width.bits) (out : Core.Outcome) :
     Flat.Outcome width.bits → Prop
   | .normal fst =>
     Keeps run scope alloc ty dest fst₀ fst ∧
     match out.signal with
     | .normal v =>
       (∃ t, ty = some t ∧ (t = .unit → v = .unit)) ∧
-      match target with
-      | .fresh =>
-        Inv run scope alloc out.state fst ∧
-          ∀ t cell, ty = some t → destCell fst t dest = some cell →
-            Holds width (homeIn run scope) fst cell v
-      | .place path =>
-        ∃ st', out.state.set path v = some st' ∧ Inv run scope alloc st' fst
+      Inv run scope alloc out.state fst ∧
+        ∀ t cell, ty = some t → destCell fst t dest = some cell →
+          Holds width (homeIn run scope) fst cell v
     | _ => False
   | .branch depth fst =>
     Keeps run scope alloc ty dest fst₀ fst ∧
@@ -586,7 +555,7 @@ def VisitOk (width : Width) (ctx : Core.Ctx) (visit : Borrow.NoAlias.Visit) : Pr
 /-- Everything `ExpSim` assumes of one term before it runs: how it was lowered and checked,
 what its callees do, and the relation of the states. This is proof-only evidence. -/
 structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checked) (e : Exp)
-    (target : Target) (st : Core.State) (fst : Flat.State width.bits) : Prop where
+    (st : Core.State) (fst : Flat.State width.bits) : Prop where
   /-- the term was lowered to the code -/
   lowered : lowerExp low.scope e low.dest low.before = .ok (low.code, low.after)
   /-- the data block holds everything the term allocates -/
@@ -606,16 +575,16 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   and a term's value points below its cells -/
   sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, VisitOk width run.core visit
   /-- the destination may receive the term's value -/
-  dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest target
+  dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst t low.dest
 
 /-- The lowered code of a term simulates it: from related states, when the Core term finishes,
 some run of its Flat code finishes the same way, with the states related after it. -/
 def ExpSim (width : Width) (e : Exp) : Prop :=
-  ∀ (run : Run width) (low : Lowered) (chk : Checked) (target : Target) (st : Core.State)
+  ∀ (run : Run width) (low : Lowered) (chk : Checked) (st : Core.State)
     (fst : Flat.State width.bits) (out : Core.Outcome),
-    Before run low chk e target st fst →
+    Before run low chk e st fst →
     e.eval run.core st = some out →
-    ∃ fuel, Finish run low.scope low.before chk.ty low.dest target fst out
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst out
       (Flat.exec run.flat fuel low.code fst)
 
 /-- Every arm of a list simulates. -/
