@@ -263,10 +263,6 @@ syntax:70 term:70 " *? " term:71 : term
 syntax:max "&mut " term:max : term
 /-- `&p`, a shared reference to a place, and `&T`, the type of one. -/
 syntax:max "&" term:max : term
-/-- `&[T; n]`, the type of a shared slice of an array of `n` elements. -/
-syntax:max "&" "[" term "; " term "]" : term
-/-- `&mut [T; n]`, the type of an exclusive slice of an array of `n` elements. -/
-syntax:max "&mut " "[" term "; " term "]" : term
 
 macro_rules
   | `($a +% $b) => `($a + $b)

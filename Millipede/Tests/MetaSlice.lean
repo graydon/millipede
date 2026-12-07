@@ -46,6 +46,11 @@ mp def middle (a : Arr UInt64 4) : UInt64 := first (&a[1...<3])
 #check (middle.denote_eq : middle.DenoteEq)
 #check (middle.safe : middle.SafeGoal)
 
+mp def whole (a : Arr UInt64 4) : UInt64 := first (&a)
+
+#check (whole.denote_eq : whole.DenoteEq)
+#check (whole.safe : whole.SafeGoal)
+
 mp def setFirst (s : &mut [UInt64]) (v : UInt64) requires 0 < s.len : Unit := do
   s[0] := v
 

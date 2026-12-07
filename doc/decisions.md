@@ -638,13 +638,50 @@ do what a C compiler would do, and preserve modularity.
   a natural number with no upper bound.
 - The `?` form of a construction, a run-time test of a decidable proposition returning a
   `Result`, is not built, because a body writes the test as an `if` whose condition discharges
-  the obligation. Validated decoding waits for slices in the surface.
+  the obligation. Validated decoding is not built, and it would read its bytes from a cursor.
 
 - `lower` runs an assignment's right side into a temporary of the place's type, then resolves
   the place and copies the temporary to it, as a C compiler evaluates `a[i] = f()` into a
   temporary first. Core resolves the place after the right side, so the Flat code resolves it at
   the same point and `Lower.Sim.assign_sim` needs no proof that the right side leaves the
   place's index variables and references alone. The cost is one more copy of the value.
+
+## Slices and cursors
+
+- A slice's normal form is a `Slice T`, its list of elements with the ghost bound
+  `len ≤ sizeMax`, because Core passes a slice to a call as the array of its elements and the
+  normal form is about values, not about where they sit. The bound is part of the type, so a loop
+  over a slice parameter and the arithmetic on its length need no `requires`; every slice is cut
+  from an array whose size the program knows, and `Op.sliceArr` tests that size.
+- An exclusive slice parameter `s` is an `Arr T s.len` in the body, and its final value has that
+  type, so the caller knows the callee gives back as many elements as it lent. The caller writes
+  them back with `Op.splice`, whose test of the length the type discharges, as Core's write-back
+  of a slice tests it.
+- An exclusive slice is not bound by `let`. The normal form reads a slice as a copy of its
+  elements, which is exact for a shared slice under the borrow checker's rule that its array is
+  not written while it is live, and an exclusive slice that a body wrote through would need the
+  writes copied back. A call writes them back already.
+- A cursor is a shared slice and a window, two `let` variables in Core and in the normal form, and
+  a cursor parameter is the two parameters `c_data : &[T]` and `c : &mut Window`. Core's checks
+  refuse an assignment of a slice, so a cursor does not narrow by reassigning a slice. A window is a
+  structure of two sizes, so narrowing is an assignment of a value without a reference, and every
+  slice a cursor makes is a slice of `c_data`, whose borrow the borrow checker already tracks. The
+  calling convention is a pointer, a length and a pointer to the window, which C calls directly.
+- A window's type `Window lo₀ hi₀` holds its bounds as ghost data, so a loop that narrows a cursor
+  needs no invariant for them. A function that takes a cursor starts from `Window.start c` and
+  gives back a `Window c.lo c.hi`, so its declaration states that the window only narrows, by its
+  type rather than by an `ensures` that each such function would prove with a loop invariant.
+- The window is passed whole, with the positions into the whole slice, rather than a slice of the
+  window and positions relative to it, so a call passes the caller's variables as they are and
+  the write-back is the callee's final window at the caller's type.
+- `c[i]` reads element `i` of the slice of the window, so Core tests `i < c.len` as well as the
+  bounds of the window, and the normal form's facts about an index into a slice of a slice are
+  stated with `getElem?`, which `simp` reads as an index into the list the slice was cut from.
+- A loop `for x in s` over a slice is the loop over an array's elements, bounded by `s.len` at run
+  time and by `sizeMax` as its static bound, so its declared cost is a multiple of `sizeMax` until
+  bounds take slice lengths as named quantities.
+- A function that calls an extern takes no exclusive slice or cursor, because the normal form of an
+  effectful function's contract puts its results in a tuple whose types cannot name a parameter.
 
 ## Bounds
 

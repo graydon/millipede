@@ -55,7 +55,7 @@ tokens are in DESIGN.md, and the other two are needs that this document identifi
 
 | part of the language | in Core | in the surface |
 |---|---|---|
-| slices `&a[lo...<hi]` | `Ty.slice`, `Exp.slice`, `Exp.len` | `Meta/Ops.lean` declares the syntax `&[T; n]`, and `checkType` refuses it |
+| slices `&a[lo...<hi]` | `Ty.slice`, `Exp.slice`, `Exp.len` | `&[T]`, `&mut [T]` and cursors, in `Meta/Slice.lean`, `Tests/MetaSlice.lean` |
 | double borrow `&mut (a[i], a[j])` | `Exp.borrow2` | absent |
 | `Slots T n` | `Ty.slots`, its layout and encoding | absent |
 | units `Q u` | not needed | `Q u` and `Measure` in `Meta/Units.lean`, checked by `Meta/Quantity.lean` |
@@ -122,8 +122,8 @@ A loop over the elements of an array binds a place alias for each element. The l
 `for x in &mut a do x := x +% 1` is checked as `for i in 0...<n do a[i] := a[i] +% 1`, whose index
 obligation the interval analysis discharges, and in `for x in a` or `for x in &a` the element is
 not written. The indices of `a` are numerals or variables bound by `let`, so `x` names one element
-throughout an iteration, as a C pointer to it would. The same form would serve slices once the
-surface has them, and the full cells of a `Slots` row with a test of each cell.
+throughout an iteration, as a C pointer to it would. The same form serves slices, bounded by the
+slice's length, and would serve the full cells of a `Slots` row with a test of each cell.
 
 A generator would be a function that yields a place or a value from inside its loops, and a loop
 over a generator would run its own body at each yield.
@@ -518,8 +518,9 @@ test the decidable proposition, so a decoded value meets its invariant. `Ty.deco
 padding, so two inputs can decode to one value, and a canonical format would also check that
 padding is zero.
 
-The work is about 800 to 1500 lines, all in the elaborator and a library. It needs slices in the
-surface before it can read a value from the middle of an input buffer. DECISIONS 14 says that
+The work is about 800 to 1500 lines, all in the elaborator and a library. The reader would take a
+cursor over the input, as the parsers of `Examples/CursorA.lean` do, so it reads a value from the
+middle of a buffer and gives back a window that only narrows. DECISIONS 14 says that
 parsers of untrusted input are derived from format descriptions, and a type's own layout is one
 such description, so this would be built as the first producer of format descriptions, which
 later descriptions of variable-length formats extend.
@@ -548,7 +549,7 @@ sizes are the sums of the estimates above.
 |---|---|---|---|
 | type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
 | effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
-| proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, and validated decoding waits for slices |
+| proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, without validated decoding |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | built, `Tests/MetaCaps.lean` |
 | place aliases | accessors, element iteration, later generators | elaborator | built, `Tests/MetaPlace.lean`, and 1500 to 2500 for generators |
 | a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
@@ -563,8 +564,8 @@ noninterference proof, which is the largest single proof here.
 
 Some work sits outside the six mechanisms because it uses them and adds no mechanism of its own.
 It is the session library, 600 to 1200 lines, the temporal library, 300 to 600, derived
-serialisation, 800 to 1500, which follows slices into the surface. The lookup of parent fields
-and constructors with several fields are built.
+serialisation, 800 to 1500, whose reader would take a cursor. The lookup of parent fields,
+constructors with several fields, and slices and cursors are built.
 
 None of the six changes Core's semantics, `lower`, the later intermediate forms Flat and Lin, the
 backend, objects, the linker or the headline theorem. Each one's checks run on one module at a
