@@ -171,11 +171,9 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have r1Kept := fresh₂.slots mid.nextSlot (by omega)
       refine ⟨_, fst₃, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
         ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
-      have minFirst : min (scope.resultTy.size width) 8 = 8 := by omega
-      have minSecond : min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 := by
-        omega
-      simp only [Returns, resultRepresents, words, enc, fresh₁.mem,
-        (resultWords_read _ _ _).2, minFirst, minSecond, List.map_cons, List.map_nil,
+      simp only [Returns, resultRepresents, words, enc, fresh₁.mem, (resultWords_read _ _ _).2,
+        show min (scope.resultTy.size width) 8 = 8 by omega, List.map_cons, List.map_nil,
+        show min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 by omega,
         Flat.Operand.eval, r1Kept, r1Word, r2Word, tSame, Nat.add_assoc,
         BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.le_refl 8)),
         Nat.mod_eq_of_lt
@@ -528,8 +526,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     rw [show flatFn.body = _ from (congrArg Flat.Fn.body lowered).symm]
     exact Ends.seqs_cons reachP (Ends.seqs_cons reachQ (Ends.seqs_cons reachI ends))
   have len : vals'.length = flatFn.results := by
-    have := resultRepresents_length returns
-    rw [List.length_map] at this; rw [this, ← lowered]; rfl
+    rw [← List.length_map (f := BitVec.toNat), resultRepresents_length returns, ← lowered]; rfl
   have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by
     rw [List.length_map, ok.parts.1, ← lowered]
   refine ⟨⟨vals', leaveFrame fstF.mem dataAddr flatFn.dataBytes, fstF.world⟩,
