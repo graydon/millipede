@@ -70,15 +70,13 @@ mutual
     exclusiveRootsArms_inLoop, exclusiveRootsCases_inLoop]
 /-- `exclusiveRootsArms` does not read the flag. -/
 @[simp] theorem exclusiveRootsArms_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (loans : List Loan)
-    (arms : ExpList) : exclusiveRootsArms (ctx.withLoop b c) loans arms =
-      exclusiveRootsArms ctx loans arms := by
+    (loans : List Loan) (arms : ExpList) :
+    exclusiveRootsArms (ctx.withLoop b c) loans arms = exclusiveRootsArms ctx loans arms := by
   cases arms <;> simp [exclusiveRootsArms, exclusiveRoots_inLoop, exclusiveRootsArms_inLoop]
 /-- `exclusiveRootsCases` does not read the flag. -/
 @[simp] theorem exclusiveRootsCases_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (loans : List Loan)
-    (arms : ExpList) : exclusiveRootsCases (ctx.withLoop b c) loans arms =
-      exclusiveRootsCases ctx loans arms := by
+    (loans : List Loan) (arms : ExpList) :
+    exclusiveRootsCases (ctx.withLoop b c) loans arms = exclusiveRootsCases ctx loans arms := by
   cases arms <;> simp [exclusiveRootsCases, exclusiveRoots_inLoop, exclusiveRootsCases_inLoop]
 end
 
@@ -99,16 +97,14 @@ theorem borrowExp_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
     usedLevels_inLoop, usedArms_inLoop, usedCases_inLoop, placeLevels_inLoop, rootPath_inLoop,
     placeTy_inLoop] <;> rfl
 /-- `borrowArms` does not read the flag. -/
-theorem borrowArms_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (loans : List Loan) (live : List Nat)
-    (tys : TyList) (arms : ExpList) :
+theorem borrowArms_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (loans : List Loan)
+    (live : List Nat) (tys : TyList) (arms : ExpList) :
     borrowArms (ctx.withLoop b c) loans live tys arms = borrowArms ctx loans live tys arms := by
   cases tys <;> cases arms <;> simp [borrowArms, borrowExp_inLoop, borrowArms_inLoop]
 /-- `borrowCases` does not read the flag. -/
 theorem borrowCases_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
-    (loans : List Loan) (live : List Nat)
-    (arms : ExpList) : borrowCases (ctx.withLoop b c) loans live arms =
-      borrowCases ctx loans live arms := by
+    (loans : List Loan) (live : List Nat) (arms : ExpList) :
+    borrowCases (ctx.withLoop b c) loans live arms = borrowCases ctx loans live arms := by
   cases arms <;> simp [borrowCases, borrowExp_inLoop, borrowCases_inLoop]
 end
 
