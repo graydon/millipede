@@ -4,9 +4,11 @@ public import Millipede.Target.X64.Toolchain
 public import Millipede.Target.A64.Toolchain
 public import Millipede.Target.A64.RoundTrip
 public import Millipede.Target.A64.SelectCorrect
+public import Millipede.Target.A64.SelLaws
 public import Millipede.Target.RV64.Toolchain
 public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.SelLaws
 
 /-!
 # The targets built
