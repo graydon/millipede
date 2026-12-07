@@ -224,7 +224,7 @@ partial def drive (env meets specs : Ident) (fuel : Nat) : TacticM Unit := do
     decls.toArray.mapM fun d => do
       `(Lean.Parser.Tactic.simpLemma| $(← Term.exprToSyntax d.toExpr):term)
   try evalTactic (← `(tactic| simp (maxSteps := 2000000) (disch := first | decide | omega)
-      [$(lemmas ++ calls),*]))
+      [$(lemmas ++ calls),*, -getElem?_pos]))
   catch ex =>
     if mp.eval.trace.get (← getOptions) then
       logInfo m!"mp_safe: simp: {ex.toMessageData}"
