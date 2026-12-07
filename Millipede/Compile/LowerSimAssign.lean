@@ -20,71 +20,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- The type `resolvePlace` gives a place is the checker's. -/
-theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope ctx) :
-    ∀ (p : Core.Place) {a a' : Alloc} {r : Resolved} {t : Ty},
-      resolvePlace scope p a = .ok (r, a') → Check.placeTy ctx p = .ok t → r.ty = t
-  | .var idx, a, a', r, t, lowered, typed => by
-    cases hv : scope.vars[idx]? with
-    | none => simp [resolvePlace, hv] at lowered
-    | some var =>
-    obtain ⟨cv, hc, rfl⟩ : ∃ cv, ctx.vars[idx]? = some cv ∧ cv.ty = t := by
-      simp only [Check.placeTy, Check.placeWritable.placeTy, Check.Ctx.var] at typed
-      split at typed <;> simp_all [bind, Except.bind, pure, Except.pure]
-    have tyEq : cv.ty = var.ty := by simpa [hc, hv] using congrArg (·[idx]?) agrees.vars
-    simp only [resolvePlace, hv] at lowered
-    rw [tyEq]
-    rcases var with ⟨vty, home, w⟩
-    cases home <;> (try cases vty) <;> simp only [M.bind_ok, M.pure_ok, freshSlot_ok] at lowered
-    all_goals first | (obtain ⟨rfl, -⟩ := lowered; rfl) | (obtain ⟨_, _, -, rfl, -⟩ := lowered; rfl)
-  | .field base k, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
-    | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    rename_i fields _ _ _
-    cases hg : fields.get? k <;> cases ho : (fields.fieldOffsets scope.width)[k]? <;>
-      simp_all [pure, Except.pure]
-    obtain ⟨rfl, -⟩ := rest; rfl
-  | .index base i, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, _, a₂, -, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases e : Check.expectAtom ctx i .usize "an index" with
-    | error => simp [e] at typed
-    | ok =>
-    simp only [e] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
-    | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    all_goals simp only [M.bind_ok, tb, pure, Except.pure, Except.ok.injEq] at rest typed
-    all_goals obtain ⟨_, _, _, rfl, -⟩ := rest; exact typed
-  | .deref base, a, a', r, t, lowered, typed => by
-    simp only [resolvePlace, M.bind_ok] at lowered
-    obtain ⟨r₁, a₁, baseOk, rest⟩ := lowered
-    simp only [Check.placeTy, Check.placeWritable.placeTy, bind, Except.bind] at typed
-    cases tb : Check.placeWritable.placeTy ctx base with
-    | error => simp [tb] at typed
-    | ok t₁ =>
-    have := resolvePlace_ty agrees base baseOk tb
-    rcases r₁ with ⟨_, loc, ty₁⟩
-    subst this
-    cases ty₁ <;> cases loc <;> simp only [M.refuse_ok] at rest
-    all_goals simp only [M.bind_ok, freshSlot_ok, tb, pure, Except.pure,
-      Except.ok.injEq] at rest typed
-    · obtain ⟨rfl, -⟩ := rest; exact typed
-    · obtain ⟨_, _, -, rfl, -⟩ := rest; exact typed
-
 /-- How the checker saw an assignment: its place may be written and has a type that holds no
 reference, its right side has that type or never finishes normally, and the assignment's value
 is `()`. -/
@@ -333,17 +268,14 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
             cases shape; simp_all [Lower.Ty.holdsRef]
           memApart := fun tSlot o b q hs hd => by
             rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
-            rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
-            · omega
-            obtain ⟨-, -, apart⟩ := (temp.dest.fresh rfl).2 _ rfl _ rfl pos
-            rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at apart
             subst hd
             obtain ⟨⟨addr, home', at_⟩, -⟩ := destP.place path rfl
-            obtain ⟨j, ty₀, base, cell, lo, hi⟩ := homeIn_within invP home'
-            have := apart _ (List.mem_of_getElem? cell) _ rfl
-            rw [← at_ pos, effectiveAddr_of_fits pos (DestOk.room ready pos).1] at lo hi
-            simp only [effectiveAddr, BitVec.add_zero, Span.disjoint, Bool.or_eq_true,
-              beq_iff_eq, decide_eq_true_eq] at this lo hi
+            have := temp.dest.freshApart invP home' (y := addr) ⟨Nat.le_refl _, Nat.le_refl _⟩
+            rw [← keptR tSlot (by simp [destReads]), ← kept tSlot (by simp [destSlots])] at this
+            dsimp only at this
+            rcases Nat.eq_zero_or_pos (t.size width) with zero | pos
+            · omega
+            rw [← at_ pos, effectiveAddr_of_fits pos (DestOk.room ready pos).1] at this
             omega } ccOk
       obtain ⟨keepsC, -, st₃', set, invC⟩ := stored_finish ready stored unitImp
       rw [hset, Option.some.injEq] at set

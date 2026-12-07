@@ -64,13 +64,11 @@ theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
 /-! ## Layout facts -/
 
 /-- A type of a list of types is smaller than the list, as a term. -/
-theorem TyList.sizeOf_mem : ∀ {ts : TyList} {t : Ty}, t ∈ ts.toList → sizeOf t < sizeOf ts
-  | .nil, _, h => by simp [TyList.toList] at h
-  | .cons _ ts, t, h => by
-    simp only [TyList.toList, List.mem_cons] at h
-    rcases h with rfl | h
-    · simp; omega
-    · have := TyList.sizeOf_mem h; simp; omega
+theorem TyList.sizeOf_mem {t : Ty} : ∀ {ts : TyList}, t ∈ ts.toList → sizeOf t < sizeOf ts
+  | .nil, h => by simp [TyList.toList] at h
+  | .cons _ ts, h => by
+    have := @TyList.sizeOf_mem t ts
+    simp only [TyList.toList, List.mem_cons] at h; simp; grind
 
 /-- A structure has an offset for each field. -/
 theorem fieldOffsets_length (width : Width) : ∀ (fields : TyList) (offset : Nat),
@@ -97,8 +95,7 @@ theorem maxSize_ge (width : Width) : ∀ (ts : TyList) (k : Nat) (t : Ty), ts.ge
     t.size width ≤ Layout.maxSize (ts.shapes width)
   | .nil, _, _, h => by simp [TyList.get?] at h
   | .cons _ _, 0, t, h => by
-    simp only [TyList.get?, Option.some.injEq] at h; subst h
-    exact Nat.le_max_left _ _
+    simp_all [TyList.get?, TyList.shapes, Layout.maxSize, Ty.size, Nat.le_max_left]
   | .cons _ ts, k + 1, t, h => by
     have := maxSize_ge width ts k t h; simp only [TyList.shapes, Layout.maxSize]; omega
 
@@ -179,37 +176,33 @@ end
 
 /-! ## Code that keeps memory -/
 
-/-- The code that finds an atom is `skip` or takes a frame address. -/
-theorem atomSrc_code {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
-    {src : Src} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, src, ty), mid)) :
-    code = .skip ∨ ∃ t off, code = .frameAddr t off := by
+/-- The code that finds an atom is `skip` or takes a frame address, so it runs the same way over
+any memory. -/
+theorem atomSrc_memFree {scope : Scope} {a : Atom} {alloc mid : Alloc} {code : Flat.Stmt}
+    {src : Src} {ty : Ty} (h : atomSrc scope a alloc = .ok ((code, src, ty), mid)) {w : Nat}
+    {ctx : Flat.Ctx w} {st st' : Flat.State w} (reach : Reaches ctx code st st') (mem : Memory) :
+    Reaches ctx code { st with mem } { st' with mem } := by
+  have skip : code = .skip → Reaches ctx code { st with mem } { st' with mem } := by
+    rintro rfl; rw [reach.skip_inv]; exact Reaches.skip _
   cases a with
-  | lit | unit => simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at h; exact .inl h.1.1.symm
+  | lit | unit => simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at h; exact skip h.1.1.symm
   | var idx =>
     cases hv : scope.vars[idx]? with
     | none => simp [atomSrc, varSrc, hv] at h
     | some var =>
     simp only [atomSrc, varSrc, hv] at h
     cases home : var.home with
-    | none => simp only [home, M.pure_ok, Prod.mk.injEq] at h; exact .inl h.1.1.symm
+    | none => simp only [home, M.pure_ok, Prod.mk.injEq] at h; exact skip h.1.1.symm
     | slot m =>
       cases hty : var.ty <;> simp only [home, hty, M.pure_ok, Prod.mk.injEq] at h <;>
-        exact .inl h.1.1.symm
+        exact skip h.1.1.symm
     | frame off =>
       simp only [home, M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at h
       obtain ⟨t, _, -, ⟨rfl, -⟩, -⟩ := h
-      exact .inr ⟨_, _, rfl⟩
-
-/-- Code that is `skip` or takes a frame address runs the same way over any memory. -/
-theorem Reaches.memFree {w : Nat} {ctx : Flat.Ctx w} {code : Flat.Stmt} {st st' : Flat.State w}
-    (shape : code = .skip ∨ ∃ t off, code = .frameAddr t off) (h : Reaches ctx code st st')
-    (mem : Memory) : Reaches ctx code { st with mem } { st' with mem } := by
-  rcases shape with rfl | ⟨t, off, rfl⟩
-  · rw [h.skip_inv]; exact Reaches.skip _
-  · obtain ⟨_ | fuel, e⟩ := h
-    · simp [Flat.exec] at e
-    · simp only [Flat.exec, Flat.execSimple, Flat.Outcome.normal.injEq] at e
-      subst e; exact Reaches.frameAddr _ t off
+      obtain ⟨_ | fuel, e⟩ := reach
+      · simp [Flat.exec] at e
+      · simp only [Flat.exec, Flat.execSimple, Flat.Outcome.normal.injEq] at e
+        subst e; exact Reaches.frameAddr _ t off
 
 /-! ## Writing the parts -/
 
@@ -339,7 +332,7 @@ theorem part_written {width : Width} {b : Building width} (ok : b.Ok)
   obtain ⟨V, found⟩ := atomSrc_found ((toV.inv inv).realloc (inv.allocated.grow grows)) srcOk
     value
   have reach : Reaches b.run.flat c fst { V with mem := fst.mem } :=
-    Reaches.memFree (atomSrc_code srcOk) found.reach fst.mem
+    atomSrc_memFree srcOk found.reach fst.mem
   have slotsV : ∀ n, n < b.alloc.nextSlot → V.frame.slots n = b.fst.frame.slots n :=
     fun n lt => (found.fresh.slots n (Nat.lt_of_lt_of_le lt grows.slots)).trans (state.slots n lt)
   have memV : V.mem = b.fst.mem := found.fresh.mem
@@ -453,9 +446,7 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
       ((∃ fields name, ty = .struct fields name ∧ tys = fields.toList) ∨
         ∃ elem n, ty = .arr elem n ∧ tys = List.replicate n elem) := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
-  all_goals simp_all [Lower.Ty.holdsRef]
-  exact ⟨_, ‹_›, _, _, ⟨rfl, rfl⟩, rfl⟩
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h <;> grind [Lower.Ty.holdsRef]
 
 /-- Code that reaches a state that stores a value, from the state after its tick, finishes as the
 term does. -/
@@ -598,17 +589,16 @@ theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ payloads name pty, ty = .enum payloads name ∧
       payloads.get? tag = some pty ∧ Check.atomTy ctx payload = .ok pty := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
-  all_goals simp_all [Lower.Ty.holdsRef]
-  exact Borrow.NoAlias.expectAtom_ok ‹_›
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h <;>
+    grind [Lower.Ty.holdsRef, Borrow.NoAlias.expectAtom_ok]
 
-/-- The payload of constructor `tag` is encoded as its type. -/
-theorem encodeAtIn_get {width : Width} {homeOf : Path → Option PathHome} :
-    ∀ {payloads : TyList} {tag : Nat} {pty : Ty}, payloads.get? tag = some pty → ∀ v,
-      TyList.encodeAtIn width homeOf payloads tag v = Ty.encodeIn width homeOf pty v
-  | .nil, _, _, h, _ => by simp [TyList.get?] at h
-  | .cons _ _, 0, _, h, _ => by simp only [TyList.get?, Option.some.injEq] at h; subst h; rfl
-  | .cons _ ts, k + 1, _, h, v => encodeAtIn_get (payloads := ts) (tag := k) h v
+/-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
+theorem encodeAtIn_eq {width : Width} {homeOf : Path → Option PathHome} :
+    ∀ (payloads : TyList) (tag : Nat) (v : Val), TyList.encodeAtIn width homeOf payloads tag v =
+      (payloads.get? tag).bind fun pty => Ty.encodeIn width homeOf pty v
+  | .nil, _, _ => rfl
+  | .cons _ _, 0, _ => rfl
+  | .cons _ ts, k + 1, v => encodeAtIn_eq ts k v
 
 /-- An enum value built from a constructor and a payload atom is encoded at the destination: its
 code writes zeros over the value's bytes, then the tag, then the payload's encoding at the
@@ -714,7 +704,7 @@ theorem ctor_sim (width : Width) (ty : Ty) (tag : Nat) (payload : Atom) :
       show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8) =
         Layout.payloadOffset width (payloads.shapes width) by omega] at this
     rw [this]
-    simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_get hpty, enc,
+    simp [Ty.encodeIn, show tag < 2 ^ width.bits by omega, encodeAtIn_eq, hpty, enc,
       Layout.enumBytes, bytes8, Ty.size, Ty.shape, overlay, Layout.zeros, List.drop_replicate,
       Nat.sub_sub, show 8 + (Layout.payloadOffset width (payloads.shapes width) - 8 +
         bytes.length) = Layout.payloadOffset width (payloads.shapes width) + bytes.length by omega]

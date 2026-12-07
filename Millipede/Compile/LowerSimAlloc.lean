@@ -38,6 +38,10 @@ def Grows {α : Type} (m : M α) : Prop :=
 theorem Alloc.Grows.refl (a : Alloc) : Alloc.Grows a a :=
   ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
 
+/-- Taking `k` more slots grows the allocation state. -/
+theorem Alloc.Grows.bump (a : Alloc) (k : Nat) : Alloc.Grows a { a with nextSlot := a.nextSlot + k } :=
+  ⟨Nat.le_add_right _ _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
+
 theorem Alloc.Grows.trans {a b c : Alloc} (h : Alloc.Grows a b) (h' : Alloc.Grows b c) :
     Alloc.Grows a c :=
   ⟨Nat.le_trans h.slots h'.slots, Nat.le_trans h.top h'.top, Nat.le_trans h.size h'.size,

@@ -23,15 +23,6 @@ open Millipede.Core
 
 /-! ## The enum's bytes -/
 
-/-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
-theorem encodeAtIn_some {width : Width} {homeOf : Path → Option PathHome} :
-    ∀ {payloads : TyList} {tag : Nat} {v : Val} {b : List UInt8},
-      TyList.encodeAtIn width homeOf payloads tag v = some b →
-      ∃ pty, payloads.get? tag = some pty ∧ Ty.encodeIn width homeOf pty v = some b
-  | .nil, _, _, _, h => by simp [TyList.encodeAtIn] at h
-  | .cons _ _, 0, _, _, h => ⟨_, rfl, h⟩
-  | .cons _ ts, k + 1, _, _, h => encodeAtIn_some (payloads := ts) (tag := k) h
-
 /-- An enum value at a path's home holds its tag in the first word and its payload, encoded as
 its constructor's payload type, at the payload's offset, inside the home's readable bytes. -/
 theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
@@ -56,7 +47,7 @@ theorem Inv.enumAt {width : Width} {run : Run width} {scope : Scope} {alloc : Al
   split at enc
   · next small =>
     obtain ⟨pb, hpb, rfl⟩ := Option.map_eq_some_iff.1 enc
-    obtain ⟨pty, hget, penc⟩ := encodeAtIn_some hpb
+    obtain ⟨pty, hget, penc⟩ := Option.bind_eq_some_iff.1 ((encodeAtIn_eq _ _ _).symm.trans hpb)
     have off := Layout.roundUp_ge width.bytes _ (Layout.maxAlign_pos (payloads.shapes width))
     simp only [Layout.enumBytes] at read
     simp only [Layout.enumBytes, Layout.payloadOffset, List.length_append, Memory.natBytes_length,
@@ -250,8 +241,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   obtain ⟨arm, hat, evalA⟩ := evalArm_some evalArms
   have at_ := armAt_some hat
   have invT := before.inv.tick 1
-  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := resolvePlace_found invT before.agrees scrut
-    ⟨rOk, typedP', by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 scrut).trans hres⟩
+  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ :=
+    before.placeFound rOk typedP' (by rwa [before.inv.runOk.coreWidth])
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk
   rcases r with ⟨code, loc, rty⟩
   simp only at rest found armsTyOk borrowedArms
@@ -289,7 +280,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)))
   -- the arm of the tag
   have gM : Alloc.Grows low.before { m₁ with nextSlot := m₁.nextSlot + 1 } :=
-    g₁.trans (by constructor <;> simp <;> omega)
+    g₁.trans (Alloc.Grows.bump _ 1)
   obtain ⟨o', ends, goal⟩ := arms_ends (ctx := run.flat)
     (G := fun o => Finish run low.scope low.before chk.ty low.dest target fst outArm.pop o)
     arms 0 _ _ chain _ chainOk
@@ -344,16 +335,12 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
           memApart := fun t o'' b p hs hd' => by
             cases hs; subst hd'
             rw [srcAt]
-            rcases Nat.eq_zero_or_pos (pty.size width) with zero | pos
-            · omega
-            have eff := effectiveAddr_ofNat (home.dest.noWrap b p rfl pos) rfl
-            obtain ⟨j, ty₀, base, cell, lo, hi, -⟩ := homeIn_within invH hh
-            have := ((home.dest.fresh rfl).2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? cell)
-              ⟨base, ty₀.size width, eh.writable⟩ (by simp [Cell.span])
+            -- the payload lies in the enum's home, which the fresh home shares no byte with
             have plen := Ty.encodeIn_length width _ _ _ _ penc
-            have hsz := congrArg (Ty.size width) homeTy
-            simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, eff, nv] at this
-            -- the payload lies in the enum's cell, which the fresh home shares no byte with
+            have := home.dest.freshApart invH hh
+              (y := eh.addr + Layout.payloadOffset width (payloads.shapes width))
+              ⟨by omega, by rw [homeTy]; simp only [nv]; omega⟩
+            simp only [nv] at this
             omega } bindOk
       have unitImp : pty = .unit → payload = .unit := fun h => by
         subst h; cases payload <;> simp_all [Ty.encodeIn]
