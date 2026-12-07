@@ -193,6 +193,16 @@ do what a C compiler would do, and preserve modularity.
   term macro in the module, `local`, and imported from another module, the declaration macro in
   the module, the `debug` option, each refused at `mp def`, and the declaration macro from a
   module `mp` admits, refused by `checkGenerated`.
+- `deriving Data` is held to the same. It generates the `Data` instance, its rewrite rules, and
+  for a structure with ghost data the checked constructor `T.mk?`, whose tests of the
+  propositions a changed definition could drop, and a `grind` tag of each ghost field; the
+  hourly audit found none of them checked. It now refuses to run while a syntax extension `mp`
+  does not admit is in force, checks `T.mk?` with `checkGenerated` (in the scope of `Classical`
+  that its command opens), and checks that each tag added only E-matching theorems of its field
+  and no declaration. Seeded in the code audit's seeded run: a macro that changes `T.mk?` in the
+  module, refused at `deriving Data`, and from a module `mp` admits, refused by the check of
+  `T.mk?`, and a macro from such a module that turns a tag into another command, refused by the
+  check of tags.
 - `Millipede/Meta/` is exempt from the scanners' refusals of meta code and syntax and from the code
   audit, so which files are there is pinned: `scripts/lib/meta-files.txt`, a guard file, lists
   them, and both scanners refuse any other file under `Millipede/Meta/` (the pre-commit scan reads

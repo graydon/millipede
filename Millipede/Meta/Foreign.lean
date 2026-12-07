@@ -10,7 +10,8 @@ public meta import Lean.Elab.Do.Basic
 elaborator or a parser in force where an `mp` command runs could change what it declares and
 records: a term `macro_rules` on `(($a).isSome = true)` changes `g.Agrees`, and it changes the
 term that `checkGenerated` elaborates to compare with it in the same way. Every `mp` command that
-declares or records anything therefore first refuses to run while such an extension is in force
+declares or records anything, and `deriving Data`, which generates an instance and a checked
+constructor, therefore first refuses to run while such an extension is in force
 that does not come from Lean itself (`Init`, `Std`, `Lean`, `Lake`) or from the elaborator
 (`Millipede.Meta`): one declared in any other module, one that any other module adds, global or
 scoped, one that the current file adds, global, scoped or local, and one that binds a declaration

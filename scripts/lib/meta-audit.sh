@@ -222,6 +222,51 @@ public import Lake.SeedAlterMacro
 public section
 mp def seedF (x : UInt64) : UInt64 := x
 EOF
+# the same for the checked constructor `T.mk?` that `deriving Data` makes for a structure with
+# ghost data, whose tests of the propositions a changed definition could drop
+helper Lake/SeedGhostMacro <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $t := $v) => if n.raw.getId.toString.endsWith "mk?" && v.raw.getKind != ``Lean.Parser.Term.typeAscription then `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $t := (Option.orElse $v fun _ => none : $t)) else Lean.Macro.throwUnsupported
+EOF
+refuse SeedForgedMk 'is not the definition `mp` generated' <<'EOF'
+module
+public import Millipede.Meta
+public import Lake.SeedGhostMacro
+public section
+structure SeedPos where
+  x : UInt64
+  pos : 0 < x.toNat
+  deriving Millipede.Data
+EOF
+# and for the `grind` tag of a ghost field, turned into another command
+helper Lake/SeedTagMacro <<'EOF'
+module
+public import Millipede.Meta
+public section
+macro_rules | `(attribute [grind! .] $_x:ident) => `(theorem seedExtra : True := trivial)
+EOF
+refuse SeedForgedTag 'is not the one `deriving Data` generated' <<'EOF'
+module
+public import Millipede.Meta
+public import Lake.SeedTagMacro
+public section
+structure SeedPos where
+  x : UInt64
+  pos : 0 < x.toNat
+  deriving Millipede.Data
+EOF
+refuse SeedGhostMacroHere 'a syntax extension `mp` does not admit is in force' <<'EOF'
+module
+public import Millipede.Meta
+public section
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $t := $v) => if n.raw.getId.toString.endsWith "mk?" && v.raw.getKind != ``Lean.Parser.Term.typeAscription then `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $t := (Option.orElse $v fun _ => none : $t)) else Lean.Macro.throwUnsupported
+structure SeedPos where
+  x : UInt64
+  pos : 0 < x.toNat
+  deriving Millipede.Data
+EOF
 # Every `mp` command is refused while a syntax extension that `mp` does not admit is in force,
 # whoever declares it outside Lean and `Millipede.Meta`: the same macro on the declarations `mp`
 # generates, declared in the module itself; a term macro on `(($a).isSome = true)`, which changes
