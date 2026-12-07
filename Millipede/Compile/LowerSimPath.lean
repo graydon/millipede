@@ -153,12 +153,9 @@ end
 theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
     (h : mem.readBytes addr (pre ++ part ++ post).length = pre ++ part ++ post) :
     mem.readBytes (addr + pre.length) part.length = part := by
-  simp only [List.length_append] at h
-  rw [readBytes_add, readBytes_add] at h
-  have l₁ := readBytes_length mem addr pre.length
-  have l₂ := readBytes_length mem (addr + pre.length) part.length
-  obtain ⟨h₁, -⟩ := List.append_inj h (by simp [l₁, l₂])
-  exact (List.append_inj h₁ (by simp [l₁])).2
+  simp only [List.length_append, readBytes_add] at h
+  exact (List.append_inj (List.append_inj h (by simp [readBytes_length])).1
+    (by simp [readBytes_length])).2
 
 /-! ## Paths in a state -/
 
@@ -166,10 +163,7 @@ theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
 theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
     (h : cellAt cells level = some cell) :
     level < cells.length ∧ cells[cells.length - 1 - level]? = some cell := by
-  unfold cellAt at h
-  split at h
-  · exact ⟨by assumption, h⟩
-  · simp at h
+  unfold cellAt at h; split at h <;> simp_all
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
 theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :

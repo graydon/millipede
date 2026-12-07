@@ -304,8 +304,7 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
           exact effectiveAddr_ofNat (by omega) (by simp [Ne.symm apart]))
         (by rw [fresh.mem]; exact readable_within readable (by omega))
       refine ⟨_, Reaches.seqs_cons loaded (Reaches.seqs_cons (Reaches.bin _ _ _ _ _)
-        (Reaches.bin _ _ _ _ _)), ⟨fun n lt => ?_, fresh.dataAddr, fresh.mem, fresh.world,
-          fresh.cost⟩⟩
+        (Reaches.bin _ _ _ _ _)), { fresh with slots := fun n lt => ?_ }⟩
       -- the new piece's bytes, shifted above the bytes so far, are or-ed into the target
       have value : Flat.BinOp.eval .bor (numberOf o) (Flat.BinOp.eval .shl
           (BitVec.ofNat 64 (mid.mem.readNat (base + o) width.bytes)) (BitVec.ofNat 64 (8 * o))) =
@@ -417,24 +416,20 @@ theorem TyList.encodeFieldsIn_eq (width : Width) (homeOf : Path → Option PathH
     (fields : TyList) → Ty.holdsRef.TyList.holdsRef fields = false → ∀ vs offset,
     TyList.encodeFieldsIn width homeOf fields vs offset = fields.encodeFields width vs offset
   | .nil, _, vs, _ => by cases vs <;> rfl
-  | .cons t ts, h, vs, offset => by
-    simp only [Ty.holdsRef.TyList.holdsRef, Bool.or_eq_false_iff] at h
-    cases vs with
-    | nil => rfl
-    | cons v rest =>
-      simp only [TyList.encodeFieldsIn, TyList.encodeFields, Ty.encodeIn_eq width homeOf t h.1,
-        TyList.encodeFieldsIn_eq width homeOf ts h.2]
-      cases Ty.encode width t v <;> cases TyList.encodeFields width ts rest _ <;> rfl
+  | .cons _ _, _, [], _ => rfl
+  | .cons t ts, h, v :: rest, offset => by
+    have := Bool.or_eq_false_iff.1 h
+    simp only [TyList.encodeFieldsIn, TyList.encodeFields, Ty.encodeIn_eq width homeOf t this.1,
+      TyList.encodeFieldsIn_eq width homeOf ts this.2]
+    cases Ty.encode width t v <;> cases TyList.encodeFields width ts rest _ <;> rfl
 /-- An enum's payloads hold no reference, so their bytes in memory are their encoding. -/
 theorem TyList.encodeAtIn_eq (width : Width) (homeOf : Path → Option PathHome) : (payloads : TyList)
     → Ty.holdsRef.TyList.holdsRef payloads = false → ∀ tag v, TyList.encodeAtIn width homeOf
     payloads tag v = payloads.encodeAt width tag v
   | .nil, _, _, _ => rfl
-  | .cons t ts, h, tag, v => by
-    simp only [Ty.holdsRef.TyList.holdsRef, Bool.or_eq_false_iff] at h
-    cases tag with
-    | zero => exact Ty.encodeIn_eq width homeOf t h.1 v
-    | succ k => exact TyList.encodeAtIn_eq width homeOf ts h.2 k v
+  | .cons t ts, h, 0, v => Ty.encodeIn_eq width homeOf t (Bool.or_eq_false_iff.1 h).1 v
+  | .cons t ts, h, k + 1, v =>
+    TyList.encodeAtIn_eq width homeOf ts (Bool.or_eq_false_iff.1 h).2 k v
 end
 
 /-- How a `block` ends when its body ends with `out`. -/
@@ -782,8 +777,6 @@ theorem WordLoop.reaches {ctx : Flat.Ctx 64} {c : WordLoop} {temps : List Nat}
         (Reaches.seqs_cons passed pieced)) advanced) (Ends.seqs_cons (Reaches.bin _ _ _ _ _)
           (Ends.br _ 0)) (by simp), ?_⟩
       -- what the slots hold after the iteration
-      have kept : ∀ n, n ∉ temps → n ∉ c.addrs → frame₃.slots n = st₁.frame.slots n :=
-        fun n t a => (same₃.2 n a).trans (same₂.2 n t)
       refine ⟨rfl, at_.world, at_.cost, fun a mem => ?_, ?_, ?_⟩
       · simp only [Frame.set_slots, show a ≠ c.counter from fun e => counterAddrs (e ▸ mem),
           ite_false, adv₃ a mem]
@@ -791,7 +784,8 @@ theorem WordLoop.reaches {ctx : Flat.Ctx 64} {c : WordLoop} {temps : List Nat}
           show (8 : Word 64) = BitVec.ofNat 64 8 from rfl, BitVec.ofNat_add_ofNat, Nat.mul_succ,
           Nat.add_assoc]
       · simp only [Frame.set_slots, ite_true, Flat.BinOp.eval, Flat.Operand.eval,
-          kept _ counterTemps counterAddrs, at₁.counter, BitVec.ofNat_add_ofNat]
+          (same₃.2 _ counterAddrs).trans (same₂.2 _ counterTemps), at₁.counter,
+          BitVec.ofNat_add_ofNat]
       · exact ((at₁.same.trans_sub same₂ (by simp_all)).trans_sub same₃ (by simp_all)).set
           (by simp) _)
     0 st (Nat.zero_le _) start
@@ -848,16 +842,15 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
       seqs [.load N .w8 (.slot (N + 1)) slots.srcOffset,
         .store .w8 (.slot (N + 1 + 1)) slots.dstOffset (.slot N)], copy.size / 8⟩
     -- the addresses go to the loop's slots, and the counter starts at zero
-    let frame₂ : Flat.Frame 64 := (st.frame.set (N + 1) (st.frame.slots slots.src)).set
-      (N + 1 + 1) (st.frame.slots slots.dst)
-    let st₂ : Flat.State 64 := { st with frame := frame₂ }
+    let st₂ : Flat.State 64 := { st with frame :=
+      (st.frame.set (N + 1) (st.frame.slots slots.src)).set (N + 1 + 1) (st.frame.slots slots.dst) }
     have moved : Reaches ctx (seqs [.mov (N + 1) (.slot slots.src),
         .mov (N + 1 + 1) (.slot slots.dst)]) st st₂ := by
       have := (Reaches.mov (ctx := ctx) st (N + 1) (.slot slots.src)).seqs_cons
         (ss := [.mov (N + 1 + 1) (.slot slots.dst)]) (Reaches.mov _ _ _)
-      simpa [st₂, frame₂, Flat.Operand.eval, show slots.dst ≠ N + 1 by omega] using this
-    have s₂ : st₂.frame.slots (N + 1) = st.frame.slots slots.src := by simp [st₂, frame₂]
-    have d₂ : st₂.frame.slots (N + 1 + 1) = st.frame.slots slots.dst := by simp [st₂, frame₂]
+      simpa [st₂, Flat.Operand.eval, show slots.dst ≠ N + 1 by omega] using this
+    have s₂ : st₂.frame.slots (N + 1) = st.frame.slots slots.src := by simp [st₂]
+    have d₂ : st₂.frame.slots (N + 1 + 1) = st.frame.slots slots.dst := by simp [st₂]
     have ready : c.Ready ctx [N] (fun i => copy.after (8 * i)) st₂ := by
       refine ⟨show copy.size / 8 < 2 ^ 64 by omega, by simp [c]; omega, fun i s lt at_ => ?_⟩
       change i < copy.size / 8 at lt
@@ -889,8 +882,8 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
     refine ⟨_, Reaches.seqs_append head tail, ⟨fun n lt => ?_, ?_, ?_, world₄, cost₄⟩⟩
     · -- what the loop leaves below the first free slot
       rw [same.2 n (by simp; omega), same₄.2 n (by simp [c]; omega)]
-      simp [st₂, frame₂, show n ≠ N + 1 by omega, show n ≠ N + 1 + 1 by omega]
-    all_goals simp [same.1, same₄.1, st₂, frame₂, Nat.div_add_mod]
+      simp [st₂, show n ≠ N + 1 by omega, show n ≠ N + 1 + 1 by omega]
+    all_goals simp [same.1, same₄.1, st₂, Nat.div_add_mod]
 
 /-! ## `zeroBytes` -/
 
@@ -946,8 +939,7 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
       OnlyFresh alloc { st with mem := (st.mem.writeBytes ((st.frame.slots dst).toNat + offset)
         (Layout.zeros size)) } st' := by
   obtain ⟨bits, below, fits, writable⟩ := ready
-  subst bits
-  simp only [zeroBytes] at lowered
+  subst bits; simp only [zeroBytes] at lowered
   split at lowered
   · -- a short run is zeroed piece by piece
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
@@ -972,10 +964,9 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
       (fun _ => by rw [addr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega) (fun _ => by omega)
       (by rw [at_.mem]; simpa [memAt, Nat.add_assoc] using
         writable_within writable (show 8 * i + 8 ≤ size by omega))
-    refine ⟨s.frame, ?_, SameBut.refl _ _⟩
-    have joined := writeBytes_zeros st.mem (x + offset) (8 * i) 8
     rw [at_.mem] at stored
-    simpa [c, seqs, pieces, memAt, joined, Nat.mul_add] using stored
+    exact ⟨s.frame, by simpa [c, seqs, pieces, memAt, writeBytes_zeros, Nat.mul_add] using stored,
+      SameBut.refl _ _⟩
   obtain ⟨st₄, looped, mem₄, world₄, cost₄, addrs₄, -, same₄⟩ :=
     WordLoop.reaches ready (by simp [st₂, memAt, Layout.zeros, writeBytes_nil])
   have head := Reaches.seqs_cons (ss := [_]) (Reaches.mov st N (.slot dst)) looped
