@@ -318,7 +318,8 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
           obtain ⟨bytes, enc, read⟩ := encodes targets.1 hold
           first
             | simp [finalsRepresent, enc, read, rest finals' hr extra]; done
-            | obtain ⟨elems', rfl⟩ : ∃ elems', w = .agg elems' := by cases w <;> simp_all [Ty.encode]
+            | obtain ⟨elems', rfl⟩ : ∃ elems', w = .agg elems' := by
+                cases w <;> simp_all [Ty.encode]
               obtain ⟨len, -⟩ : _ ∧ _ := by simpa [Ty.encode] using enc
               simp [finalsRepresent, len, enc, read, rest finals' hr extra]
     | _ =>
@@ -437,14 +438,13 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       | _ => .skip) fstQ fst₂ ∧ OnlyFresh a₁ fstQ fst₂ ∧
       ∀ n ∈ destReads dest, fst₂.frame.slots n = fstQ.frame.slots n := by
     rcases srcIs with ⟨rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨t, rfl, -⟩
-    · exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, by simp [destReads]⟩
-    · exact ⟨_, Reaches.mov _ _ _, OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _,
-        by simp [destReads]⟩
-    · exact ⟨_, (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
-        (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans
-          (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _),
-        by simp [destReads]⟩
-    · exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, fun _ _ => rfl⟩
+    all_goals first
+      | exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, fun _ _ => rfl⟩
+      | exact ⟨_, Reaches.mov _ _ _, OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _,
+          by simp [destReads]⟩
+      | exact ⟨_, (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
+          (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans
+            (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _), by simp [destReads]⟩
   have inv₂ := ((freshQ.trans freshI).inv invP).realloc (invP.allocated.grow g₂)
   have destOk := temp.dest.reframe keptI
   -- the checks of the body
@@ -499,16 +499,15 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   -- the body falls through with its value in the temporary, which `emitReturn` returns, or it
   -- returns itself
   have noneUnit : dest = .none → f.sig.result = .unit := fun h => by subst h; cases shape; assumption
+  let sc : Scope :=
+    { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
+      result := conv.result, hiddenSlot := 0 }
   obtain ⟨vals', fstF, ends, returns, invF⟩ : ∃ vals' fstF,
       Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' fstF) ∧
-      Returns e.run
-        { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
-          result := conv.result, hiddenSlot := 0 } result vals' fstF.mem ∧
-      Inv e.run _ a₂ out.state fstF := by
+      Returns e.run sc result vals' fstF.mem ∧ Inv e.run sc a₂ out.state fstF := by
     change Finish e.run _ a₂ tyB dest .fresh fst₂ out (Flat.exec flat fuel bodyCode fst₂) at finish
-    cases hx : Flat.exec flat fuel bodyCode fst₂ with
-    | normal fstB =>
-      rw [hx] at finish
+    cases hx : Flat.exec flat fuel bodyCode fst₂ <;> rw [hx] at finish
+    case normal fstB =>
       obtain ⟨keeps, sig⟩ := finish
       cases hs : out.signal with
       | normal v =>
@@ -526,26 +525,20 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
             (fun cell hc => holdsB _ cell ht hc) (Entry.ofSig_classes convOk).2 g₃.slots) retOk
         exact ⟨vals', fstF, Ends.seqs_cons ⟨fuel, hx⟩ endsR, returns, invF⟩
       | _ => rw [hs] at sig; exact sig.elim
-    | branch d fstB =>
-      rw [hx] at finish
+    case branch d fstB =>
       obtain ⟨-, sigs, -⟩ := finish
       rcases sigs with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [h, Signal.result] at sigResult
-    | ret vals' fstF =>
-      rw [hx] at finish
+    case ret vals' fstF =>
       obtain ⟨v, hs, returns, invF⟩ := finish
       rw [hs] at sigResult
       simp only [Signal.result, Option.some.injEq] at sigResult
       subst sigResult
       exact ⟨vals', fstF, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp), returns, invF⟩
-    | stuck | outOfFuel => rw [hx] at finish; exact finish.elim
+    all_goals exact finish.elim
   -- the whole run of the lowered function returns those words
   obtain ⟨-, fuelAll, ran⟩ : Ends flat flatFn.body e.start (.ret vals' fstF) := by
     rw [show flatFn.body = _ from (congrArg Flat.Fn.body lowered).symm]
     exact Ends.seqs_cons reachP (Ends.seqs_cons reachQ (Ends.seqs_cons reachI ends))
-  have ran' : Flat.exec flat fuelAll flatFn.body
-      { frame := Flat.Frame.entry (words.map (BitVec.ofNat width.bits)) dataAddr,
-        mem := { mem with regions := frameRegion dataAddr flatFn.dataBytes :: mem.regions },
-        world, cost := 0 } = .ret vals' fstF := ran
   have len : vals'.length = flatFn.results := by
     have := resultRepresents_length returns
     rw [List.length_map] at this; rw [this, ← lowered]; rfl
@@ -555,6 +548,10 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     ⟨fuelAll, fstF.cost, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
   · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
       enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
+    have ran' : Flat.exec flat fuelAll flatFn.body
+        { frame := Flat.Frame.entry (words.map (BitVec.ofNat width.bits)) dataAddr,
+          mem := { mem with regions := frameRegion dataAddr flatFn.dataBytes :: mem.regions },
+          world, cost := 0 } = .ret vals' fstF := ran
     simp [ran', len]
   · -- the result, through the hidden pointer when there is one, the first word
     rw [resultRepresents_words (w := e.run.hidden) fun b h => by
@@ -565,9 +562,6 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     show finalsRepresent width (leaveFrame fstF.mem dataAddr flatFn.dataBytes) f.sig.params
       e.view.spans finals = true
     rw [spans]
-    let sc : Scope :=
-      { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
-        result := conv.result, hiddenSlot := 0 }
     refine finals_represent (next := 0) (homeOf := homeIn e.run sc)
       (fst := { fstF with mem := leaveFrame fstF.mem dataAddr flatFn.dataBytes }) hen
       (ok.targets hen) (fun k c h => ?_) finalsOk _
