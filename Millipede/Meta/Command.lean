@@ -346,7 +346,7 @@ def effectHyps (info : FnDecl) (callees : List Name) :
     let binders ← (ys.zip g.params.toArray).mapM fun (y, (_, ty)) => do
       `(bracketedBinder| ($y : $(← ty.lean)))
     let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
-    let finals := g.params.filterMap fun | (_, .ref true t) => some t | _ => none
+    let finals := (finalsOf g.params).map (·.2)
     let tys ← (g.result :: finals).toArray.mapM (·.lean)
     let outTy ← tys.pop.foldrM (init := tys.back!) fun t acc => `($t × $acc)
     let b := mkIdent `__mp_b
@@ -443,12 +443,9 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=
   info.params.toArray.map fun (x, _) => mkIdent x
 
-/-- The `&mut` parameters of a function, whose final values it gives back, with their targets'
-types. -/
-def FnDecl.finals (info : FnDecl) : List (Name × MTy) :=
-  info.params.filterMap fun
-    | (x, .ref true t) => some (x, t)
-    | _ => none
+/-- The `&mut` parameters of a function, whose final values it gives back, with the types of their
+final values. -/
+def FnDecl.finals (info : FnDecl) : List (Name × MTy) := finalsOf info.params
 
 /-- The parameters of a function as binders of the normal form. -/
 def paramBinders (params : List (Name × MTy)) : TermElabM (Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) :=
@@ -508,11 +505,14 @@ def contractViewTy (ty : MTy) : TermElabM Expr := do
 contract each word or byte reads as its natural number. -/
 def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
     (extra : List (Name × Expr) := []) : TermElabM Expr := do
-  let tys ← vars.mapM fun (_, ty) => do elabType (← ty.lean)
-  let decls := ((vars.zip tys).map fun ((x, _), t) => (x, t)) ++ extra
-  withLocalDeclsD (decls.toArray.map fun (x, t) => (x, fun _ => pure t)) fun real => do
-    let viewTys ← vars.mapM fun (_, ty) => contractViewTy ty
-    let viewDecls := (vars.zip viewTys).toArray.map fun ((x, _), t) => (x, fun _ => pure t)
+  -- each type is elaborated with the values before it in scope, which the type of a slice's or a
+  -- cursor's final value names
+  let typeOf (ty : MTy) : Array Expr → TermElabM Expr := fun _ => do elabType (← ty.lean)
+  let decls : List (Name × (Array Expr → TermElabM Expr)) :=
+    (vars.map fun (x, ty) => (x, typeOf ty)) ++ extra.map fun (x, t) => (x, fun _ => pure t)
+  withLocalDeclsD decls.toArray fun real => do
+    let viewDecls : Array (Name × (Array Expr → TermElabM Expr)) :=
+      vars.toArray.map fun (x, ty) => (x, fun _ => contractViewTy ty)
     withLocalDeclsD viewDecls fun views => do
       let body ← match prop? with
         | some p => do
@@ -1368,9 +1368,12 @@ def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
     unless b.isOfKind ``Lean.Parser.Term.explicitBinder do
       throwErrorAt b "a parameter is written `(x : T)`"
     unless b[2].getNumArgs == 2 do throwErrorAt b "a parameter needs a type"
-    let ty ← checkType ⟨b[2][1]⟩
     for x in b[1].getArgs do
-      out := out.push (x.getId, ty)
+      -- a cursor parameter is its slice and its window
+      if let some ps ← cursorParams? x.getId ⟨b[2][1]⟩ checkType then
+        out := out ++ ps.toArray
+      else
+        out := out.push (x.getId, ← checkType ⟨b[2][1]⟩)
   return out.toList
 
 /-- The Lean type of what the normal form gives back: the result, paired with the final values of
@@ -1407,7 +1410,7 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     let mut ctx : CheckCtx := { vars := [], result, inLoop := false }
     let mut ids := #[]
     for (x, ty) in params do
-      let (v, ctx') ← bindVar ctx x ty (ty matches .ref true _)
+      let (v, ctx') ← bindVar ctx x ty (ty matches .ref true _ | .slice true _)
       ctx := ctx'
       ids := ids.push v.id
     let body ← checkBlock ctx (← bodyElems bodyStx) result
@@ -1443,7 +1446,8 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false) 
     | #[ctx, world] => (finals.push world, some (ctx, world))
     | _ => (finals, none)
   let (binders, result, seq) ← liftTermElabM do
-    let copies ← finals.mapM fun x => `(doElem| let mut $x:ident := $x:ident)
+    let copies ← finals.mapM fun x =>
+      finalCopy x ((info.finals.find? (mkIdent ·.1 == x)).map (·.2) |>.getD .unit)
     let elems ← nfBlock { finals, tail := true, result := ← info.result.lean, effect? } body
     let binders := (← info.worldBinders) ++ (← paramBinders info.params)
     return (binders, ← info.nfResult, ← mkDoSeq (copies ++ elems))
@@ -1725,6 +1729,8 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
+  if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
+    throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter

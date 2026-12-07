@@ -3,7 +3,9 @@ module
 public import Millipede.Meta.Quantity
 public import Millipede.Meta.Ops
 public import Millipede.Meta.Capability
+public import Millipede.Meta.Slice
 public meta import Lean
+public meta import Millipede.Meta.Slice
 public meta import Millipede.Meta.Quantity
 public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Ops
@@ -225,6 +227,7 @@ type that is a Millipede type. -/
 partial def checkType (stx : Term) : CheckM MTy := do
   match stx with
   | `(($t)) => checkType t
+  | `(&[$_]) | `(&mut [$_]) => return (← sliceType? stx checkType).get!
   -- `&Cap c` is `&(Cap c)`, though Lean reads it as `&Cap` applied to `c`
   | `(&mut $t $args*) => return .ref true (← checkType (← `($t $args*)))
   | `(&$t $args*) => return .ref false (← checkType (← `($t $args*)))
@@ -371,11 +374,19 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
     return ← scalarLit stx s c.toNat
   let e ← checkExprCore ctx stx expected
   match expected with
-  | some ty => expectTy stx ty e
+  | some ty => match coerceSlice ty e with
+    | some e => pure e
+    | none => expectTy stx ty e
   | none => pure e
+
+/-- The part of the checker that the checks of slices and cursors call back. -/
+partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
+  { expr := checkExpr ctx, place := checkPlace ctx,
+    var? := fun n => (ctx.find? n).map fun v => (v.id, v.ty, v.mutable) }
 
 /-- Check an expression that is not a numeral. -/
 partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
+  if let some e ← sliceExpr? (sliceChecker ctx) stx then return e
   match stx with
   | `(($t)) => checkExpr ctx t expected
   | `(($t : $ty)) => checkExpr ctx t (some (← checkType ty))
@@ -564,6 +575,7 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
   | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
   | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
+  | `len, .slice .. => return .len (← exToPlace stx e)
   | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
     let some path := fieldPath? (← getEnv) ty f
@@ -592,7 +604,7 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
   | `($a[$i]) =>
     let base ← checkPlace ctx a
     match base.ty with
-    | .arr elem _ =>
+    | .arr elem _ | .slice _ elem =>
       let i ← checkExpr ctx i (some .usize)
       return .index base i elem
     | ty => throwErrorAt a "only an array is indexed, but this has type {ty.display}"
@@ -627,6 +639,7 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
         `mp def` or `mp extern` before this one are called"
   let fnName := info.name
   let params := info.surfaceParams
+  let args ← cursorArgs (sliceChecker ctx) params args
   if args.size != params.length then
     throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
   if !info.generic.isEmpty then
@@ -681,6 +694,12 @@ def placeIndicesAtomic : Pl → Bool
   | .field base .. | .deref base _ => placeIndicesAtomic base
   | .index base i _ => placeIndicesAtomic base && (i matches .var .. || i matches .lit ..)
 
+/-- `ctx` with the variables that the `let`s among `sts` bind. -/
+def bindLets (ctx : CheckCtx) (sts : List St) : CheckCtx :=
+  sts.foldl (init := ctx) fun ctx st => match st with
+    | .letDecl id name ty mutable _ => ctx.push { id, name, ty, mutable }
+    | _ => ctx
+
 /-- The root variable of a place. -/
 def Pl.root : Pl → Name × Nat
   | .var id name _ => (name, id)
@@ -702,6 +721,10 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       let (sts, ctx') ← destructStmt ctx xs.getElems e
       return sts ++ (← checkBlock ctx' rest valueTy)
+    if let some sts ← sliceStmts? (sliceChecker ctx) stx then
+      if last && valueTy != .unit then
+        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      return sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
     let (st, ctx') ← checkStmt ctx stx (if last then some valueTy else none)
     if st.leaves && !rest.isEmpty then
       throwErrorAt rest.head! "this statement follows a `break`, `continue` or `return` in its \
@@ -871,7 +894,14 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   let (lo, hi, inclusive) ← match range with
     | `($lo...<$hi) => pure (lo, hi, false)
     | `($lo...=$hi) => pure (lo, hi, true)
-    | _ => throwErrorAt range "a loop runs only over a range `lo...<hi` or `lo...=hi`"
+    | _ =>
+      let body (vars : List (Nat × Name × MTy)) : CheckM (List St) :=
+        let bodyCtx := vars.foldl (fun c (id, name, ty) => c.push { id, name, ty, mutable := false })
+          { ctx with inLoop := true }
+        checkBlock bodyCtx (doElems stx[5]).toList .unit
+      if let some st ← sliceLoop? (sliceChecker ctx) x range body then return st
+      throwErrorAt range "a loop runs only over a range `lo...<hi` or `lo...=hi`, or over the \
+        elements of a slice"
   -- the counter's type: the lower bound's, or the run-time part of the upper bound's
   let (loE, s) ← do
     if isNumeral lo then

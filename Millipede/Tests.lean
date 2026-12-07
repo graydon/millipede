@@ -38,3 +38,4 @@ public import Millipede.Tests.MetaEffect
 public import Millipede.Tests.MetaIndices
 public import Millipede.Tests.MetaCaps
 public import Millipede.Tests.A64Syscall
+public import Millipede.Tests.MetaSlice

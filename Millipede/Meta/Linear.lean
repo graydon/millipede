@@ -128,6 +128,9 @@ partial def linEx (c : LinCtx) (s : LinState) : Ex → MetaM LinState
         apart with `let ⟨…⟩`"
     linEx c s e
   | .replace .. => throwError "`replace` is the right side of a `let`"
+  | .slice _ p lo hi => do linEx c (← linEx c (← linPlaceUse c s p) lo) hi
+  | .len p => linPlaceUse c s p
+  | .elem e i _ => do linEx c (← linEx c s e) i
 
 /-- The state after the indices of a place are read and its root is checked to hold a value. -/
 partial def linPlaceUse (c : LinCtx) (s : LinState) : Pl → MetaM LinState

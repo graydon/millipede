@@ -63,7 +63,7 @@ def nfLemmas : Array Name :=
     ``Millipede.Scalar.toNat_u64, ``Millipede.Scalar.toNat_u8, ``Millipede.Scalar.toNat_usize,
     ``Millipede.Scalar.bound_u64, ``Millipede.Scalar.bound_u8, ``Millipede.Scalar.bound_usize,
     ``Millipede.sizeMax, ``Nat.reducePow, ``Nat.reduceAdd, ``Nat.reduceSub, ``Vector.getElem_mk,
-    ``List.getElem_toArray, ``List.getElem_cons_zero, ``List.getElem_cons_succ]
+    ``List.getElem_toArray, ``List.getElem_cons_zero, ``List.getElem_cons_succ] ++ sliceNfLemmas
 
 /-- The equations of `Core.Exp.eval` that `simp` uses, all but those of `if` and of a loop, which
 `Eval.eval_ite` and `Loop.eval_agrees` take the place of. -/

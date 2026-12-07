@@ -1,0 +1,306 @@
+module
+
+public import Millipede.Meta.Ir
+public import Millipede.Meta.SliceOps
+public meta import Millipede.Meta.Ir
+
+/-!
+# Slices and cursors in the elaborator
+
+A slice is written `&a[lo...<hi]` or `&mut a[lo...<hi]` of an array or slice `a`, and has the type
+`&[T]` or `&mut [T]`. Its length is `s.len`, its elements are `s[i]`, and a loop `for x in s`
+binds each element in turn. An array or a whole slice passed where a slice is expected is the
+slice of all of it. A shared slice may be bound by `let`, and an exclusive one is only passed to a
+call, so the normal form writes the callee's final value of it back into the array it was cut
+from, as the Core term's call does.
+
+A cursor is a slice that a parser consumes from the front and the back. `let mut c := s.cursor`
+binds the slice to `c_data` and the cursor `c` to its window, two sizes `lo ≤ hi` into it. `c.len`
+and `c[i]` read the window, `c.rest` is its slice, `c.advance n` and `c.dropBack n` narrow it, and
+`let x := c.take n` binds the slice of its first `n` elements and advances past them. Each of these
+reads or writes only the window, a structure of two sizes, and each slice of the window is a slice
+of `c_data`, which is already borrowed, so a cursor needs no reference that the borrow checker does
+not already know, and no assignment of a reference. A parameter `(c : &mut Cursor T)` is the two
+parameters `(c_data : &[T])` and `(c : &mut Window)`, and a call `f (&mut c)` passes both, so the
+calling convention is a slice and a pointer. The final value of the window has the type
+`Window c.lo c.hi` in the normal form, so the declaration of a function that takes a cursor says
+that the window after a call lies inside the window before it.
+
+The checks of a body call these functions with a `SliceChecker`, the part of the checker they
+need, since the checker comes after them.
+-/
+
+@[expose] public meta section
+
+namespace Millipede.Meta
+
+open Lean Elab Term Meta
+
+/-- The checker's monad, which `Check.lean` names `CheckM`: a counter for unique ids over Lean's
+term elaborator. -/
+abbrev SliceM := StateRefT Nat TermElabM
+
+/-- The part of the checker of a body that the checks of slices and cursors call back. This is
+data, three functions. -/
+structure SliceChecker where
+  /-- check an expression against an optional expected type -/
+  expr : Term → Option MTy → SliceM Ex
+  /-- check a place -/
+  place : Term → SliceM Pl
+  /-- the unique id, type and mutability of the variable in scope with this name -/
+  var? : Name → Option (Nat × MTy × Bool)
+
+instance : Nonempty SliceChecker :=
+  ⟨{ expr := fun _ _ => throwError "", place := fun _ => throwError "", var? := fun _ => none }⟩
+
+/-- The name of the slice that the cursor `c` reads, `c_data`. -/
+def cursorData (c : Name) : Name := .mkSimple s!"{c}_data"
+
+/-- The parameters whose final values a function gives back, each with the type of its final
+value: the target of an exclusive reference, an exclusive slice's array of the same length, and a
+cursor's window inside the window it was given. -/
+def finalsOf (params : List (Name × MTy)) : List (Name × MTy) :=
+  params.filterMap fun
+    | (x, ty@(.ref true (.window _))) | (x, ty@(.slice true _)) => some (x, .final x ty)
+    | (x, .ref true t) => some (x, t)
+    | _ => none
+
+/-- The statement of a normal form that makes the mutable copy of a parameter whose final value it
+gives back. -/
+def finalCopy (x : Ident) (ty : MTy) : MetaM (TSyntax `doElem) :=
+  match ty with
+  | .final _ (.slice ..) => `(doElem| let mut $x:ident := Millipede.Slice.toVector $x)
+  | .final _ (.ref _ (.window _)) => `(doElem| let mut $x:ident := Millipede.Window.start $x)
+  | _ => `(doElem| let mut $x:ident := $x:ident)
+
+/-! ## Normal forms -/
+
+/-- The normal form of `&b[lo...<hi]`, where `b` has type `ty`: a slice of a shared slice, or of an
+array, which an exclusive slice parameter is in the body. -/
+def nfSlice (ty : MTy) (b lo hi : Term) : MetaM Term :=
+  match ty with
+  | .slice false _ => `((← Millipede.Op.slice $b $lo $hi))
+  | _ => `((← Millipede.Op.sliceArr $b $lo $hi))
+
+/-- The normal form of the length of `b`, a slice of type `ty`. -/
+def nfLen (ty : MTy) (b : Term) : MetaM Term :=
+  match ty with
+  | .slice false _ => `((Millipede.Slice.len $b))
+  | _ => `((Vector.size $b))
+
+/-- The checked operation that reads an element of a value of type `ty`. -/
+def nfIndexOp (ty : MTy) : Ident :=
+  mkCIdent (if ty matches .slice false _ then ``Millipede.Op.sidx else ``Millipede.Op.idx)
+
+/-- The normal form of the window `⟨lo, hi⟩`, at the type the context gives it. -/
+def nfWindow (lo hi : Term) : MetaM Term := `((← Millipede.Window.mk? $lo $hi))
+
+/-- The lemmas that take the slice and cursor operations of a normal form apart into facts, which
+the proof of `f.denote_eq` uses with those of the other operations. -/
+def sliceNfLemmas : Array Name :=
+  #[``Millipede.Op.slice_eq_some, ``Millipede.Op.sliceArr_eq_some, ``Millipede.Op.sidx_eq_some,
+    ``Millipede.Op.splice_eq_some]
+
+/-! ## Checks -/
+
+/-- The type `&[T]` or `&mut [T]` of a slice, when `stx` is one. -/
+def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Option MTy) := do
+  match stx with
+  | `(&[$t]) => return some (.slice false (← elem t))
+  | `(&mut [$t]) => return some (.slice true (← elem t))
+  | _ => return none
+
+/-- The parameters that a parameter `(c : &mut Cursor T)` stands for: the slice `c_data` it reads
+and its window `c`. -/
+def cursorParams? (c : Name) (stx : Term) (elem : Term → SliceM MTy) :
+    SliceM (Option (List (Name × MTy))) := do
+  let `(&mut $f $t) := stx | return none
+  unless f.raw.isIdent && f.raw.getId == `Cursor do return none
+  let data := cursorData c
+  return some [(data, .slice false (← elem t)), (c, .ref true (.window data))]
+
+/-- A size literal. -/
+def sizeLit (n : Nat) : Ex := .lit .usize n
+
+/-- The slice of all of the array or slice place `p`, shared or exclusive. -/
+def wholeSlice (exclusive : Bool) (p : Pl) : Option Ex :=
+  match p.ty with
+  | .arr _ n => some (.slice exclusive p (sizeLit 0) (sizeLit n))
+  | .slice _ _ => some (.slice exclusive p (sizeLit 0) (.len p))
+  | _ => none
+
+/-- An argument for a parameter of type `expected` that is accepted as it is or as the slice of all
+of it: an array or a slice lent where a slice is expected, and a cursor's window lent where a
+cursor's window is expected. -/
+def coerceSlice (expected : MTy) (e : Ex) : Option Ex :=
+  match expected, e with
+  | .slice x elem, .borrow y p => if p.ty.elemTy == elem && (y || !x) then wholeSlice x p else none
+  | .slice x elem, .var id n ty@(.slice y elem') =>
+    if elem == elem' && y && ty != expected then wholeSlice x (.var id n ty) else none
+  | .ref true (.window _), .borrow true p => if p.ty matches .window _ then some e else none
+  | _, _ => none
+
+/-- The cursor that the variable `c` holds: the place of its window and the place of its slice. -/
+def cursorOf? (k : SliceChecker) (c : Name) : Option (Pl × Pl) := do
+  let (id, ty, _) ← k.var? c
+  let (window, data) ← match ty with
+    | .window d => some (Pl.var id c ty, d)
+    | .ref _ w@(.window d) => some (Pl.deref (.var id c ty) w, d)
+    | _ => none
+  let (did, dty, _) ← k.var? data
+  return (window, .var did data dty)
+
+/-- The bound `lo` or `hi` of a cursor's window. -/
+def windowBound (window : Pl) (hi : Bool) : Ex :=
+  .read (.field window (if hi then 1 else 0) (if hi then `hi else `lo) .usize)
+
+/-- The slice of a cursor's window. -/
+def windowSlice (window data : Pl) : Ex :=
+  .slice false data (windowBound window false) (windowBound window true)
+
+/-- Read a member `f` of the cursor `c`, applied to `args`: `c.len`, `c.rest`, `c.peek`. -/
+def cursorMember? (k : SliceChecker) (stx : Syntax) (c f : Name) : SliceM (Option Ex) := do
+  let some (window, data) := cursorOf? k c | return none
+  let lo := windowBound window false
+  let hi := windowBound window true
+  match f with
+  | `len => return some (.bin .sub .usize hi lo)
+  | `rest => return some (windowSlice window data)
+  | `peek => return some (.elem (windowSlice window data) (sizeLit 0) data.ty.elemTy)
+  | _ => throwErrorAt stx "a cursor has `len`, `rest`, `peek`, `c[i]`, `advance`, `dropBack` and `take`"
+
+/-- The variable and member of a name `c.f` whose prefix names a variable. -/
+def splitMember? (k : SliceChecker) (n : Name) : Option (Name × Name) :=
+  match n with
+  | .str base f => if (k.var? base).isSome then some (base, .mkSimple f) else none
+  | _ => none
+
+/-- Check an expression of slices or cursors: `&a[lo...<hi]`, `&mut a[lo...<hi]`, and the members
+and elements of a cursor. -/
+def sliceExpr? (k : SliceChecker) (stx : Term) : SliceM (Option Ex) := do
+  match stx with
+  | `(&mut $a[$lo...<$hi]) => some <$> sliceOf true a lo hi
+  | `(&$a[$lo...<$hi]) => some <$> sliceOf false a lo hi
+  | `($c:ident[$i]) =>
+    let some (window, data) := cursorOf? k c.getId | return none
+    return some (.elem (windowSlice window data) (← k.expr i (some .usize)) data.ty.elemTy)
+  | `($c:ident) =>
+    let some (c, f) := splitMember? k c.getId | return none
+    cursorMember? k stx c f
+  | _ => return none
+where
+  /-- The slice `lo...<hi` of an array or slice place. -/
+  sliceOf (exclusive : Bool) (a lo hi : Term) : SliceM Ex := do
+    let base ← k.place a
+    unless base.ty matches .arr .. | .slice .. do
+      throwErrorAt a "only an array or a slice is sliced, but this has type {base.ty.display}"
+    if exclusive then
+      if base.ty matches .slice false _ then
+        throwErrorAt a "an exclusive slice is cut only from an array or an exclusive slice"
+      let root := placeRoot base
+      unless (k.var? root).any (·.2.2) do
+        throwErrorAt a "`{root}` is not mutable; declare it with `let mut`"
+    return .slice exclusive base (← k.expr lo (some .usize)) (← k.expr hi (some .usize))
+  /-- The name of the root variable of a place. -/
+  placeRoot : Pl → Name
+    | .var _ name _ => name
+    | .field base .. | .index base .. | .deref base _ => placeRoot base
+
+/-- The window `lo...<hi` assigned to the cursor whose window is `window`. -/
+def narrow (window : Pl) (lo hi : Ex) : St :=
+  .assign window (.mk window.ty [lo, hi])
+
+/-- Check a statement about slices or cursors, which may stand for several: `let mut c := s.cursor`,
+`let x := c.take n`, `c.advance n` and `c.dropBack n`. A slice or a window is never assigned, and
+an exclusive slice is never bound by `let`. -/
+def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) := do
+  match stx with
+  | `(doElem| let mut $c:ident := $e:term) => cursorLet c.getId e true
+  | `(doElem| let $c:ident := $e:term) => cursorLet c.getId e false
+  | `(doElem| $f:ident $n:term) =>
+    let some (c, op) := splitMember? k f.getId | return none
+    let some (window, _) := cursorOf? k c | return none
+    let n ← k.expr n (some .usize)
+    let (lo, hi) := (windowBound window false, windowBound window true)
+    match op with
+    | `advance => return some [narrow window (.bin .add .usize lo n) hi]
+    | `dropBack => return some [narrow window lo (.bin .sub .usize hi n)]
+    | _ => return none
+  | `(doElem| $x:ident := $_) =>
+    let some (_, ty, _) := k.var? x.getId | return none
+    if ty matches .slice .. then
+      throwErrorAt stx "a slice is not assigned; bind a new one with `let`"
+    if ty matches .window _ | .ref _ (.window _) then
+      throwErrorAt stx "a cursor only narrows, with `advance`, `dropBack` and `take`"
+    return none
+  | _ => return none
+where
+  /-- `let c := e` when `e` makes a cursor, takes from one, or is an exclusive slice. -/
+  cursorLet (x : Name) (e : Term) (mutable : Bool) : SliceM (Option (List St)) := do
+    match e with
+    | `(&mut $_[$_...<$_]) =>
+      throwErrorAt e "an exclusive slice is passed to a call and not bound by `let`"
+    | `($f:ident $n:term) =>
+      let some (c, `take) := splitMember? k f.getId | return none
+      let some (window, data) := cursorOf? k c | return none
+      let n ← k.expr n (some .usize)
+      let (lo, hi) := (windowBound window false, windowBound window true)
+      let next := Ex.bin .add .usize lo n
+      let id ← modifyGet fun n => (n, n + 1)
+      return some [.letDecl id x (.slice false data.ty.elemTy) mutable (.slice false data lo next),
+        narrow window next hi]
+    | _ =>
+      let source? : Option Term := match e with
+        | `($s:ident) => match s.getId with
+          | .str base "cursor" => some (mkIdent base)
+          | _ => none
+        | `($s.$f:ident) => if f.getId == `cursor then some s else none
+        | _ => none
+      let some source := source? | return none
+      unless mutable do throwErrorAt e "a cursor narrows, so it is bound by `let mut`"
+      let base ← k.place source
+      let some whole := wholeSlice false base
+        | throwErrorAt source "a cursor reads an array or a slice, but this has type {base.ty.display}"
+      let data := cursorData x
+      let (did, cid) := (← modifyGet fun n => (n, n + 1), ← modifyGet fun n => (n, n + 1))
+      let dataTy : MTy := .slice false base.ty.elemTy
+      let window : MTy := .window data
+      return some [.letDecl did data dataTy false whole,
+        .letDecl cid x window true (.mk window [sizeLit 0, .len (.var did data dataTy)])]
+
+/-- The arguments of a call as the callee's parameters take them: an argument `&mut c` for a
+cursor parameter stands for the cursor's slice and then its window. -/
+def cursorArgs (k : SliceChecker) (params : List (Name × MTy)) (args : Array Term) :
+    SliceM (Array Term) := do
+  let rec go : List (Name × MTy) → List Term → SliceM (List Term)
+    | (d, .slice false _) :: (_, .ref true (.window d')) :: ps, a :: as => do
+      unless d == d' do return a :: (← go ps as)
+      let `(&mut $c:ident) := a
+        | throwErrorAt a "a cursor parameter takes `&mut c` of a cursor `c`"
+      let some (_, data) := cursorOf? k c.getId
+        | throwErrorAt a "`{c.getId}` is not a cursor"
+      let .var _ dataName _ := data | throwErrorAt a "`{c.getId}` is not a cursor"
+      return mkIdent dataName :: a :: (← go ps as)
+    | _ :: ps, a :: as => return a :: (← go ps as)
+    | _, as => return as
+  return (← go params args.toList).toArray
+
+/-- Check `for x in s` over the elements of the slice `s`: a loop over the indices of `s`, whose
+body first binds `x` to the element. Its static bound is `sizeMax`, the most elements a slice
+holds, since the length is known only at run time. `body` checks the loop's body with the counter
+and `x` bound. -/
+def sliceLoop? (k : SliceChecker) (x : Name) (src : Term)
+    (body : List (Nat × Name × MTy) → SliceM (List St)) : SliceM (Option St) := do
+  let `($s:ident) := src | return none
+  let some (_, ty, _) := k.var? s.getId | return none
+  unless ty matches .slice .. do return none
+  let base ← k.place s
+  let i ← modifyGet fun n => (n, n + 1)
+  let xid ← modifyGet fun n => (n, n + 1)
+  let counter := Name.mkSimple s!"__mp_elem{i}"
+  let elem := ty.elemTy
+  let read : St := .letDecl xid x elem false (.read (.index base (.var i counter .usize) elem))
+  let rest ← body [(i, counter, .usize), (xid, x, elem)]
+  return some (.loop i counter .usize (sizeLit 0) (.len base) 4294967295 (read :: rest))
+
+end Millipede.Meta
