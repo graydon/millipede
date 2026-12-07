@@ -1,8 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimReturn
 public import Millipede.Compile.LowerSimPath
-public import Millipede.Compile.LowerSimWindow
 public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.LowerSimScope
 
