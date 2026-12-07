@@ -10,7 +10,7 @@ The patterns of the AArch64 selector that run on their own from a state in the b
 label facts `bin_labels` and `pieces_noLabels`.
 
 A pattern brings its operands into registers, `Runs.toReg`, computes in the destination's
-register or `x16`, and stores the result, `Computes.of_result`. The operands of a Lin instruction
+register or `x16`, and stores the result, `Runs.result`. The operands of a Lin instruction
 are in allocatable registers or frame words, so code that writes only `x16`, `x17` and `x30`
 keeps them, `srcValue_kept`. A comparison sets the flags, `Runs.compare`, and the conditions of
 the selector read them as Lin's comparisons, `condOfCmp_eval` and `condOfBinOp_eval`.
@@ -94,10 +94,8 @@ theorem srcValue_kept {state next : MachState} {regs : List Reg}
 
 /-- The register of a Lin operand's source is allocatable. -/
 theorem operand_reg {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
-    ∀ r, ctx.src op = .loc (.reg r) → r ∈ regConv.allocatable := by
-  intro r e
-  rcases op with (r' | n) | imm <;> simp [SelCtx.src, SelCtx.spot] at e
-  subst e; exact ok
+    ∀ r, ctx.src op = .loc (.reg r) → r ∈ regConv.allocatable := fun r e => by
+  rcases op with (r' | n) | imm <;> simp [SelCtx.src, SelCtx.spot] at e; subst e; exact ok
 
 /-- No register of a source of a Lin operand is a scratch register or `x30`. -/
 theorem operand_apart {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op)
@@ -129,18 +127,10 @@ theorem locOk_dst {ctx : SelCtx} {dst : Loc Reg} (ok : target.LocOk ctx.frame ds
 
 /-! ## The result -/
 
-/-- Code that leaves `value` in the spot of the Lin destination `dst`, and writes nothing but the
-destination's register or word, `x16`, `x17` and `x30`. This is proof-only evidence. -/
-def Computes (ctx : SelCtx) (base : BitVec 64) (dst : Loc Reg) (code : List Instr)
-    (value : BitVec 64) (state : MachState) : Prop :=
-  ∃ next regs, Runs code regs (target.spotWords base (ctx.spot dst)) state next ∧
-    target.spotValue next (ctx.spot dst) = some value ∧
-    ∀ r ∈ regs, r ∈ target.spotRegs (ctx.spot dst) ∨ r = .x16 ∨ r = .x17 ∨ r = .x30
-
-/-- **Code that ends computing a word into the destination's register, and then stores it,
-computes the word**, when the code before writes only the destination's register and scratch
-registers. -/
-theorem Computes.of_result {ctx : SelCtx} {base : BitVec 64} {state middle : MachState}
+/-- **Code that ends computing a word into the destination's register, and then stores it, leaves
+the word in the destination**, changing only what a pattern that writes the destination may, when
+the code before writes only the destination's register and scratch registers. -/
+theorem Runs.result {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state middle : MachState}
     {dst : Loc Reg} (body : InBody target base ctx.frame.stackBytes state)
     (ok : target.LocOk ctx.frame dst) {pre : List Instr} {regs : List Reg}
     (first : Runs pre regs [] state middle ∧
@@ -148,7 +138,9 @@ theorem Computes.of_result {ctx : SelCtx} {base : BitVec 64} {state middle : Mac
     {instr : Instr} {value : BitVec 64}
     (last : target.ctl instr = .plain ∧ execBasic middle middle.pc instr =
       some (middle.setReg (resultReg (ctx.spot dst)) value)) :
-    Computes ctx base dst (pre ++ instr :: finish (ctx.spot dst)) value state := by
+    ∃ next, target.Straight (pre ++ instr :: finish (ctx.spot dst)) state next ∧
+      target.spotValue next (ctx.spot dst) = some value ∧
+      target.PatDone ctx pc base (ctx.spot dst) state next := by
   obtain ⟨dstOk, resultNotSp, -, spotNotSp⟩ := locOk_dst ok
   have bodyMiddle := body.of_writes first.1.2
     (first.1.2.regs _ fun mem => spotNotSp _ (by simpa using first.2 _ mem) rfl)
@@ -156,27 +148,21 @@ theorem Computes.of_result {ctx : SelCtx} {base : BitVec 64} {state middle : Mac
   obtain ⟨next, run, stored, regs', writes, which⟩ := moveTo_runs base _ _ _
     (.loc (.reg (resultReg (ctx.spot dst)))) value
     (bodyMiddle.of_writes ran.2 ran.1.sp) dstOk (by simp [SelTarget.srcValue, SelTarget.spotValue])
-  refine ⟨next, regs ++ [resultReg (ctx.spot dst)] ++ regs',
-    by simpa [finish] using (first.1.append ran).append ⟨run, writes⟩, stored, fun r mem => ?_⟩
-  simp only [List.mem_append, List.mem_singleton] at mem
-  rcases mem with (mem | rfl) | mem
-  · exact first.2 r mem
-  · rcases h : ctx.spot dst <;> simp [resultReg, scratch0, SelTarget.spotRegs]
-  · rcases which r mem with h | ⟨rfl, -⟩ | ⟨h, -⟩
-    · exact .inl h
-    · simp [kit, moves, scratch1]
-    · simp [kit, moves, regConv] at h; rcases h with rfl | rfl <;> simp
-
-/-- **Code that computes a word ends with it in the destination**, having changed what a pattern
-that writes the destination may change. -/
-theorem Computes.patDone {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Loc Reg}
-    (ok : target.LocOk ctx.frame dst) {code : List Instr} {value : BitVec 64} {state : MachState}
-    (computes : Computes ctx base dst code value state) :
-    ∃ next, target.Straight code state next ∧ target.spotValue next (ctx.spot dst) = some value ∧
-      target.PatDone ctx pc base (ctx.spot dst) state next := by
-  obtain ⟨next, regs, run, value, which⟩ := computes
-  refine ⟨next, run.1, value, regs, _, run.2,
-    fun mem => (locOk_dst ok).2.2.2 _ (by simpa using which _ mem) rfl, fun r mem => ?_, fun w mem => .inl mem⟩
+  have all := (first.1.append ran).append ⟨run, writes⟩
+  -- every register written is the destination's, a scratch register or `x30`
+  have which : ∀ r ∈ regs ++ [resultReg (ctx.spot dst)] ++ regs',
+      r ∈ target.spotRegs (ctx.spot dst) ∨ r = .x16 ∨ r = .x17 ∨ r = .x30 := by
+    intro r mem
+    simp only [List.mem_append, List.mem_singleton] at mem
+    rcases mem with (mem | rfl) | mem
+    · exact first.2 r mem
+    · rcases h : ctx.spot dst <;> simp [resultReg, scratch0, SelTarget.spotRegs]
+    · rcases which r mem with h | ⟨rfl, -⟩ | ⟨h, -⟩
+      · exact .inl h
+      · simp [kit, moves, scratch1]
+      · simp [kit, moves, regConv] at h; rcases h with rfl | rfl <;> simp
+  refine ⟨next, by simpa [finish] using all.1, stored, _, _, all.2,
+    fun mem => spotNotSp _ (by simpa using which _ mem) rfl, fun r mem => ?_, fun w mem => .inl (by simpa using mem)⟩
   rcases which r mem with h | rfl | rfl | rfl
   · exact .inl h
   all_goals simp [SelTarget.RegOk, kit, moves, regConv]
@@ -259,9 +245,10 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
       target.PatDone ctx pc base (ctx.spot dst) state next := by
   intro ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk xHeld yHeld _ _
   obtain ⟨s1, run1, lhsIn, body1, y1⟩ := Runs.lhsIn body rhsOk ⟨xHeld, yHeld⟩
-  suffices Computes ctx base dst (selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
-      (op.eval x y) state by
-    obtain ⟨next, run, value, done⟩ := Computes.patDone (pc := pc) ok this
+  suffices ∃ next, target.Straight (selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)) state next ∧
+      target.spotValue next (ctx.spot dst) = some (op.eval x y) ∧
+      target.PatDone ctx pc base (ctx.spot dst) state next by
+    obtain ⟨next, run, value, done⟩ := this
     have steps := run.codeSteps (code := selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
       (start := 0) (fun i h => by simp) ⟨base, body.sp, Nat.le_refl _, Nat.le_refl _⟩
     rw [Nat.zero_add] at steps
@@ -271,7 +258,7 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
   · rename_i regOp selected
     obtain ⟨s2, run2, rhsIn⟩ := Runs.toReg body1 (scratch := scratch1) (by decide) y1
     have lhs2 : s2.regs _ = some x := (run2.2.regs _ (by simpa [scratch1] using (toReg_ne lhsOk).2)).trans lhsIn
-    have general := Computes.of_result body ok ⟨run1.append run2, by simp [scratch0, scratch1]⟩ (value := op.eval x y)
+    have general := Runs.result (pc := pc) body ok ⟨run1.append run2, by simp [scratch0, scratch1]⟩ (value := op.eval x y)
       (instr := .reg regOp (resultReg (ctx.spot dst)) (toReg scratch0 (ctx.src lhs)).reg
         (toReg scratch1 (ctx.src rhs)).reg)
       ⟨rfl, by simp [execBasic, lhs2, rhsIn, regOpOf_eval selected]; rfl⟩
@@ -279,18 +266,17 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     rcases hrhs : ctx.src rhs with spot | imm <;> rw [hrhs] at general
     · simpa using general
     have yImm : y = BitVec.ofNat 64 (wordOf imm) := by
-      rw [hrhs] at yHeld; simp [SelTarget.srcValue] at yHeld; rw [← yHeld, ofNat_wordOf]
-    by_cases lt : wordOf imm < 4096
-    · cases regOp <;> simp only [lt, ite_true] <;> try (simpa using general)
-      all_goals
-        simpa using Computes.of_result body ok ⟨run1, by simp [scratch0]⟩
+      rw [hrhs] at yHeld; simpa [SelTarget.srcValue, ofNat_wordOf, eq_comm] using yHeld
+    by_cases lt : wordOf imm < 4096 <;> cases regOp <;> simp only [lt, ite_true, ite_false] <;>
+      first
+      | simpa using general
+      | simpa using Runs.result body ok ⟨run1, by simp [scratch0]⟩
           ⟨rfl, by simp [execBasic, lhsIn, ← regOpOf_eval selected, RegOp.eval, yImm]; rfl⟩
-    · simpa [lt] using general
   · rename_i cond _ selected
     obtain ⟨s2, run2, flags⟩ := Runs.compare body1 ⟨lhsIn, (toReg_ne lhsOk).2⟩ y1
     obtain ⟨holds, eval, value⟩ := condOfBinOp_eval selected x y
     have eval : cond.eval s2.flags = some holds := flags ▸ eval
-    simpa [selectCset] using Computes.of_result body ok ⟨run1.append run2, by simp [scratch0]⟩
+    simpa [selectCset] using Runs.result body ok ⟨run1.append run2, by simp [scratch0]⟩
       ⟨rfl, by simp [execBasic, eval, ← value]; rfl⟩
   · obtain rfl : op = .urem := by cases op <;> simp_all [regOpOf, condOfBinOp]
     have lhsIn := Runs.moveToReg body (dst := scratch0) (by decide) xHeld
@@ -298,7 +284,7 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
       ((srcValue_kept lhsIn.2 lhsIn.1.sp (operand_apart rhsOk (by simp [scratch0]))).trans yHeld)
     have value : (x - RegOp.udiv.eval x y * y) * (if y = 0 then 0 else 1) = BinOp.urem.eval x y := by
       by_cases zero : y = 0 <;> simp_all [RegOp.eval, BinOp.eval, sub_udiv_mul]
-    simpa [selectRem] using Computes.of_result body ok
+    simpa [selectRem] using Runs.result body ok
       ⟨(((lhsIn.append rhsIn).append (Runs.setReg (instr := .reg .udiv .x30 scratch0 scratch1)
           (value := RegOp.udiv.eval x y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide))).append
         (Runs.setReg (instr := .msub scratch0 .x30 scratch1 scratch0) (value := x - RegOp.udiv.eval x y * y)
@@ -339,12 +325,11 @@ theorem frameAddr_runs : ∀ (ctx : SelCtx) pc base state dst total code,
   have sum : base + BitVec.ofNat 64 total = BitVec.ofNat 64 (base.toNat + total) :=
     BitVec.eq_of_toNat_eq (by simp)
   have sp : state.regs .sp = some base := body.sp
-  apply Computes.patDone ok
   unfold selectFrameAddr
   split
-  · simpa using Computes.of_result body ok ⟨.nil (t := target) (regs := []) state, by simp⟩
+  · simpa using Runs.result body ok ⟨.nil (t := target) (regs := []) state, by simp⟩
       ⟨rfl, by simp [execBasic, sp, sum]; rfl⟩
-  · simpa using Computes.of_result body ok
+  · simpa using Runs.result body ok
       ⟨(Runs.movImm (dst := scratch1) (by decide) state total).append
         (Runs.setReg (instr := .addImm (resultReg (ctx.spot dst)) .sp 0) (value := base) rfl
           (by simp [execBasic, scratch1, sp]; rfl) (locOk_dst ok).2.1), by
@@ -367,12 +352,12 @@ theorem load_runs : ∀ (ctx : SelCtx) pc base state dst width addr offset code 
     Runs.address (state := s1) width ⟨addrIn, toReg_ne addrOk⟩ offset
   have mem : s2.mem = state.mem := (run1.append run2).2.mem_eq
   simp only [← mem, effectiveAddr] at loaded; simp at loaded
-  simpa [selectLoad] using Computes.patDone (pc := pc) ok (Computes.of_result (value := value)
+  simpa [selectLoad] using Runs.result (pc := pc) (value := value)
     (instr := .ldr width (resultReg (ctx.spot dst))
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).base
       (addressFor width (toReg scratch0 (ctx.src addr)).reg offset).offset) body ok
     ⟨run1.append run2, by simp [scratch0]⟩
-    ⟨rfl, by simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld, sum, loaded]; rfl⟩)
+    ⟨rfl, by simp [execBasic, MachState.load, MachState.addr_reg notSp bHeld, sum, loaded]; rfl⟩
 
 /-- **A store writes the memory as Lin's store does**, and changes only scratch registers. -/
 theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a value mem,
