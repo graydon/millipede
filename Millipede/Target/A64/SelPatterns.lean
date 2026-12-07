@@ -105,8 +105,7 @@ theorem movk_chunk (word shift : Nat) :
   by_cases h1 : 16 * shift ≤ i <;> by_cases h2 : i - 16 * shift < 16 <;> simp [h1, h2]
   all_goals first | omega | (congr 1; simp only [decide_eq_decide]; omega)
 
-/-- The `movk`s of the shifts from `shift` on build the bits of the word above those the register
-holds. -/
+/-- The `movk`s from shift `shift` on build the bits of the word above those the register holds. -/
 theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) : ∀ (count shift : Nat)
     (state : MachState), state.regs dst = some (BitVec.ofNat 64 (word % 2 ^ (16 * shift))) →
     Runs (((List.range' shift count).filter (chunk word · != 0)).map
@@ -121,11 +120,9 @@ theorem Runs.movks (dst : Reg) (word : Nat) (notSp : dst ≠ .sp) : ∀ (count s
       have same : word % 2 ^ (16 * (shift + 1)) = word % 2 ^ (16 * shift) := by
         rw [show 16 * (shift + 1) = 16 * shift + 16 by omega, Nat.pow_add, Nat.mod_mul]; simp_all [chunk]
       simpa [zero] using Runs.movks dst word notSp count (shift + 1) state (same ▸ held)
-    · have first := Runs.setReg (instr := .movk dst (chunk word shift) shift) (state := state)
-        (value := BitVec.ofNat 64 (word % 2 ^ (16 * (shift + 1)))) rfl
-        (by simp [execBasic, held, movk_chunk]; rfl) notSp
-      simpa [zero] using (first.append (Runs.movks dst word notSp count (shift + 1) _ (by simp))).mono
-        (regs' := [dst]) (by simp) (by simp)
+    · simpa [zero] using ((Runs.setReg (instr := .movk dst (chunk word shift) shift) (state := state)
+        (value := .ofNat 64 (word % 2 ^ (16 * (shift + 1)))) rfl (by simp [execBasic, held, movk_chunk]; rfl)
+        notSp).append (Runs.movks dst word notSp count (shift + 1) _ (by simp))).mono (regs' := [dst]) (by simp) (by simp)
 
 /-- `movImm` puts the constant in the register. -/
 theorem Runs.movImm {dst : Reg} (notSp : dst ≠ .sp) (state : MachState) (value : Nat) :
@@ -157,8 +154,7 @@ theorem Runs.ldrSlot (body : InBody target base size state) {dst : Reg} (notSp :
 def MachState.stored (state : MachState) (addr : Nat) (value : BitVec 64) : MachState :=
   { state with mem := state.mem.writeNat addr 8 value.toNat }
 
-/-- A store of a register to a frame word through `sp` writes the word, which then reads as the
-register's value. -/
+/-- A store of a register to a frame word through `sp` writes it, which then reads as the value. -/
 theorem Runs.strSlot (body : InBody target base size state) {src : Reg} {value : BitVec 64}
     (held : state.regs src = some value) {offset : Nat} (fits : offset + 8 ≤ size) :
     Runs [.str .w8 src .sp offset] [] [base.toNat + offset] state
@@ -208,8 +204,7 @@ theorem moveTo_runs : ∀ base size state dst src value, target.InBody base size
   -- a source not in a register goes to `x17` first
   suffices ∃ next, Runs (moveTo (.slot offset) src) [.x17] [base.toNat + offset] state next ∧
       target.spotValue next (.slot offset) = some value by
-    obtain ⟨next, run, value⟩ := this
-    exact ⟨next, run.1, value, _, run.2, by simp [kit, moves, scratch1]⟩
+    exact this.elim fun next h => ⟨next, h.1.1, h.2, _, h.1.2, by simp [kit, moves, scratch1]⟩
   have via : ∀ {pre s mid}, Runs pre [.x17] [] state mid → mid.regs s = some value →
       ∃ next, Runs (pre ++ [.str .w8 s .sp offset]) [.x17] [base.toNat + offset] state next ∧
         target.spotValue next (.slot offset) = some value := fun first held' => by

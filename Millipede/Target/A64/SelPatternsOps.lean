@@ -71,8 +71,7 @@ theorem Runs.flags {instr : Instr} {state : MachState} {flags : Flags}
   ⟨.cons _ _ _ _ _ plain ran rfl (.nil _), ⟨⟨fun _ _ => rfl, fun _ h => h, rfl, rfl⟩,
     fun _ _ => rfl, rfl, fun _ _ => rfl⟩⟩
 
-/-- A source brought into a register is there after its code, which writes only the scratch
-register. -/
+/-- A source brought into a register is there after its code, which writes only `scratch`. -/
 theorem Runs.toReg (body : InBody target base size state) {scratch : Reg} (notSp : scratch ≠ .sp)
     {src : Src} {value : BitVec 64} (held : target.srcValue state src = some value) :
     ∃ next, Runs (toReg scratch src).code [scratch] [] state next ∧
@@ -81,8 +80,7 @@ theorem Runs.toReg (body : InBody target base size state) {scratch : Reg} (notSp
   · exact ⟨state, .nil (t := target) state, held⟩
   all_goals exact ⟨_, Runs.moveToReg body notSp held, by simp [A64.toReg]⟩
 
-/-- A source that names no register code writes keeps its word, when the code keeps `sp` and
-writes no memory. -/
+/-- A source naming no register code writes keeps its word, if the code keeps `sp` and memory. -/
 theorem srcValue_kept {state next : MachState} {regs : List Reg}
     (writes : target.Writes regs [] state next) (sp : next.regs .sp = state.regs .sp) {src : Src}
     (apart : ∀ r, src = .loc (.reg r) → r ∉ regs) :
@@ -102,8 +100,7 @@ theorem operand_reg {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.Ope
 theorem operand_apart {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op)
     {regs : List Reg} (scratch : ∀ r ∈ regs, r = .x16 ∨ r = .x17 ∨ r = .x30) :
     ∀ r, ctx.src op = .loc (.reg r) → r ∉ regs := fun r e mem => by
-  have := operand_reg ok r e
-  rcases scratch r mem with rfl | rfl | rfl <;> simp [regConv] at this
+  rcases scratch r mem with rfl | rfl | rfl <;> exact absurd (operand_reg ok _ e) (by simp [regConv])
 
 /-- The register that holds a Lin operand after `toReg` is not `sp` or `x17`. -/
 theorem toReg_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)} (ok : target.OperandOk ctx.frame op) :
@@ -156,20 +153,14 @@ theorem Runs.result {pc : Nat} {middle : MachState} {dst : Loc Reg}
     rcases mem with (mem | rfl) | mem
     · exact first.2 r mem
     · rcases h : ctx.spot dst <;> simp [resultReg, scratch0, SelTarget.spotRegs]
-    · rcases which r mem with h | ⟨rfl, -⟩ | ⟨h, -⟩
-      · exact .inl h
-      · simp [kit, moves, scratch1]
-      · simp [kit, moves, regConv] at h; rcases h with rfl | rfl <;> simp
+    · have := which r mem; simp [kit, moves, regConv, scratch1] at this; grind
   refine ⟨next, by simpa [finish] using all.1, stored, _, _, all.2,
     fun mem => spotNotSp _ (by simpa using which _ mem) rfl, fun r mem => ?_, fun w mem => .inl (by simpa using mem)⟩
-  rcases which r mem with h | rfl | rfl | rfl
-  · exact .inl h
-  all_goals simp [SelTarget.RegOk, kit, moves, regConv]
+  rcases which r mem with h | rfl | rfl | rfl <;> first | exact .inl h | simp [SelTarget.RegOk, kit, moves, regConv]
 
 /-! ## Comparisons and addresses -/
 
-/-- A compare of a register with a source sets the flags as their difference, writing only
-`x17`. -/
+/-- A compare of a register with a source sets the flags as their difference, writing only `x17`. -/
 theorem Runs.compare (body : InBody target base size state) {lhs : Reg} {x y : BitVec 64}
     (held : state.regs lhs = some x ∧ lhs ≠ .x17) {rhs : Src} (rhsHeld : target.srcValue state rhs = some y) :
     ∃ next, Runs (compare lhs rhs) [.x17] [] state next ∧ next.flags = Flags.ofCompare x y := by
@@ -198,20 +189,17 @@ theorem Runs.address {state : MachState} (width : Width) {base : Reg} {a : BitVe
   split
   · exact ⟨state, a, .nil (t := target) state, held.1, rfl, held.2.1, held.2.2⟩
   split
-  · refine ⟨_, a + BitVec.ofNat 64 offset, (Runs.setReg (instr := .addImm scratch0 base offset) (state := state)
+  · exact ⟨_, a + BitVec.ofNat 64 offset, (Runs.setReg (instr := .addImm scratch0 base offset)
       (value := a + BitVec.ofNat 64 offset) rfl (by simp [execBasic, held.1]; rfl) (by decide)).mono
-      (by simp [scratch0]) (by simp), ?_⟩
-    simp [scratch0]
-  · refine ⟨_, a + BitVec.ofNat 64 offset, ((Runs.movImm (dst := scratch1) (by decide) state offset).append
+      (by simp [scratch0]) (by simp), by simp [scratch0]⟩
+  · exact ⟨_, a + BitVec.ofNat 64 offset, ((Runs.movImm (dst := scratch1) (by decide) state offset).append
       (Runs.setReg (instr := .reg .add scratch0 base scratch1) (value := a + BitVec.ofNat 64 offset) rfl
         (by simp [execBasic, held.1, held.2.2, scratch1, RegOp.eval]; rfl) (by decide))).mono
-      (by simp [scratch0, scratch1]) (by simp), ?_⟩
-    simp [scratch0]
+      (by simp [scratch0, scratch1]) (by simp), by simp [scratch0]⟩
 
 /-! ## Binary operations -/
 
-/-- The left operand of a pattern brought into a register, from where the right operand keeps its
-word. -/
+/-- The left operand brought into a register, after which the right operand keeps its word. -/
 theorem Runs.lhsIn {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
     (body : InBody target base ctx.frame.stackBytes state) (rhsOk : target.OperandOk ctx.frame rhs)
     (held : target.srcValue state (ctx.src lhs) = some x ∧ target.srcValue state (ctx.src rhs) = some y) :
@@ -222,10 +210,8 @@ theorem Runs.lhsIn {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
   exact ⟨next, run, lhsIn, body.of_writes run.2 run.1.sp, by
     rw [srcValue_kept run.2 run.1.sp (operand_apart rhsOk (by simp [scratch0])), held.2]⟩
 
-/-- **A binary operation puts its value in its destination.** A register operation takes one
-instruction for an immediate below 4096 added or subtracted, a comparison sets its condition as 0
-or 1 after a compare, and the remainder divides into `x30`, subtracts the product from the
-dividend and multiplies the result by whether the divisor is nonzero. -/
+/-- **A binary operation puts its value in its destination.** A comparison sets 0 or 1 after a
+compare, and the remainder is the dividend less the quotient, in `x30`, times the divisor. -/
 theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     target.InBody base ctx.frame.stackBytes state → target.LocOk ctx.frame dst →
     target.OperandOk ctx.frame lhs → target.OperandOk ctx.frame rhs →
@@ -386,8 +372,7 @@ theorem store_runs : ∀ (ctx : SelCtx) base state width addr offset src code a 
   simpa [selectStore] using run123.1.append (.cons _ _ _ { s3 with mem } _ rfl
     (by simp [execBasic, MachState.store, MachState.addr_reg notSp b3, sum, mem3, srcIn, stored]) rfl (.nil _))
 
-/-- **A conditional jump on a register or frame word ends in a branch taken when it is
-nonzero.** -/
+/-- **A conditional jump on a register or frame word ends in a branch taken when it is nonzero.** -/
 theorem jnz_runs : ∀ (ctx : SelCtx) base state loc l value,
     target.InBody base ctx.frame.stackBytes state → target.LocOk ctx.frame loc →
     target.spotValue state (ctx.spot loc) = some value →
