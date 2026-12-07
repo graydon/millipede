@@ -331,49 +331,39 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
         (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
           Keeps run low.scope low.before none .none fst { fst with cost := fst.cost + 1 }).then
           (freshA.trans (freshH.mono gM₀.slots)).keeps
-      have pre : LetPrefix run low.scope low.before aBind nv fst fstB :=
-        ⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
-          (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
-          (fun t cell ht hc s hs pos => by
-            cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega)),
-          before.inv.allocated,
-          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀⟩
-      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr nv) payload :=
-        home.holds _ fstB payload (keepsB.reads home.dest) unitImp (fun cell hc => holdsB _ cell rfl hc)
       have soundArm : ∀ visit ∈ Borrow.NoAlias.visits run.core arm (st.tick.push payload),
           VisitOk width run.core visit := fun visit mem =>
         soundAll visit (List.mem_cons_of_mem _ (by rw [at_.visit]; exact mem))
-      have down := ((Bool.and_eq_true _ _).mp (soundArm _ (visits_self _ _ _)).1).1
-      have invBody := (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
-      have destBody : ∀ t, chk.ty = some t →
-          DestOk run (low.scope.push nv) aBind fstB t low.dest ∧
-            ∀ n ∈ destReads low.dest, fstB.frame.slots n = fst.frame.slots n := fun t ht =>
-        ((before.dest t ht).push (fun n hn => (pre.fresh.slots n hn).1)
-          (fun off h => (pre.fresh.bytes off h).1)).keep pre.keeps.push pre.fresh.grows
-      -- the arm's body runs in the scope with the payload
+      -- the arm's body runs in the scope with the payload, whose value it does not hold
       obtain ⟨tk, typedArm, same⟩ := armsTy_at armsTyOk hat hk
       obtain ⟨_, borrowArm⟩ := borrowArms_at borrowedArms hat hk
-      obtain ⟨fuelBody, finBody⟩ := at_.sim width simArms run
-        ⟨low.scope.push nv, low.dest, aBind, aBody, bodyCode⟩
-        ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩ (st.tick.push payload)
-        fstB outArm
-        { lowered := bodyOk, fits := fitsAll, typed := typedArm, borrowed := ⟨_, borrowArm⟩
-          agrees := before.agrees.push pty vhome rfl
-          callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
-            fun x m => by simpa [externSites] using at_.externs x m,
-            fun x m => by simpa [syscallSites] using at_.syscalls x m⟩
-          inv := invBody, sound := soundArm
-          dest := fun t ht => (destBody t (same t ht)).1 } evalA
-      -- the arm's value holds no reference to the payload
       have noEscape : ∀ v', outArm.signal = .normal v' →
           Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
         intro v' sig
         rw [← before.inv.cells.1]
         refine (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop ?_
         rw [evalMatch]; simp [Outcome.pop, sig]
-      refine ⟨_, ?_, (finBody.leaveLet pre (fun t ht => (destBody t (same t ht)).2) noEscape).retype same⟩
+      obtain ⟨fuelBody, fin⟩ := Bound.body (after := aBody) (code := bodyCode)
+        (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
+        ⟨⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
+          (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
+          (fun t cell ht hc s hs pos => by
+            cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega)),
+          before.inv.allocated,
+          (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀⟩,
+          invB.realloc before.inv.allocated,
+          home.holds _ fstB payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
+        (at_.sim width simArms) soundArm
+        (fun inv dest =>
+          { lowered := bodyOk, fits := fitsAll, typed := typedArm, borrowed := ⟨_, borrowArm⟩
+            agrees := before.agrees.push pty vhome rfl
+            callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
+              fun x m => by simpa [externSites] using at_.externs x m,
+              fun x m => by simpa [syscallSites] using at_.syscalls x m⟩
+            inv, sound := soundArm, dest }) before.dest same noEscape evalA
+      refine ⟨_, ?_, fin⟩
       rw [← codeEq]
-      exact Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨finBody.fueled, fuelBody, rfl⟩))
+      exact Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨fin.fueled, fuelBody, rfl⟩))
   obtain ⟨-, fuel, exec⟩ : Ends run.flat low.code fst o' := by
     rw [← lowCode]
     exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))

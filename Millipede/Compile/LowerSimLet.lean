@@ -305,6 +305,40 @@ theorem Finish.leaveLet {before inBody : Alloc} {ty : Option Ty}
   | .branch depth fstE, ⟨k, signal, inv⟩ => exact ⟨keeps k, signal, popInv inv⟩
   | .ret vals fstE, ⟨v, signal, returns, inv⟩ => exact ⟨v, signal, returns, popInv inv⟩
 
+/-- What the body of a `let`, or an arm of a `match`, starts from once the code before it has put
+the value `v` in its variable's new home: that code kept what every term keeps, the states are
+related, and the variable's cell holds `v`. This is proof-only evidence. -/
+structure Bound {width : Width} (run : Run width) (scope : Scope) (before inBody : Alloc)
+    (nv : Var) (st : State) (v : Val) (fst fstB : Flat.State width.bits) : Prop
+    extends LetPrefix run scope before inBody nv fst fstB where
+  /-- the states are related -/
+  inv : Inv run scope before st fstB
+  /-- the variable's cell holds the value -/
+  holds : Holds width (homeIn run scope) fstB (varCell run.dataAddr nv) v
+
+/-- The body of a `let` or an arm of a `match`, run in the scope with its variable by `Inv.push`,
+finishes as the term around it by `Finish.leaveLet`, when its value holds no reference to the
+variable. `mk` gives the body's `Before` from its states and destination. -/
+theorem Bound.body {before inBody after : Alloc} {st : State} {v : Val} {e : Exp}
+    {code : Flat.Stmt} {chk chkB : Checked} {out : Core.Outcome}
+    (b : Bound run scope before inBody nv st v fst fstB) (sim : ExpSim width e)
+    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e (st.push v), VisitOk width run.core visit)
+    (mk : Inv run (scope.push nv) inBody (st.push v) fstB →
+      (∀ t, chkB.ty = some t → DestOk run (scope.push nv) inBody fstB t dest) →
+      Before run ⟨scope.push nv, dest, inBody, after, code⟩ chkB e (st.push v) fstB)
+    (destOk : ∀ t, chk.ty = some t → DestOk run scope before fst t dest)
+    (same : ∀ t, chkB.ty = some t → chk.ty = some t)
+    (escape : ∀ v', out.signal = .normal v' →
+      Borrow.NoAlias.pointsBelow (cellsOf run scope).length v' = true)
+    (eval : e.eval run.core (st.push v) = some out) :
+    ∃ fuel, Finish run scope before chk.ty dest fst out.pop (Flat.exec run.flat fuel code fstB) := by
+  have destBody := fun t ht => ((destOk t (same t ht)).push (fun n hn => (b.fresh.slots n hn).1)
+    (fun off h => (b.fresh.bytes off h).1)).keep b.keeps.push b.fresh.grows
+  have down := ((Bool.and_eq_true _ _).mp (sound _ (visits_self _ _ _)).1).1
+  obtain ⟨fuel, fin⟩ := sim run _ chkB _ fstB out
+    (mk (b.inv.push b.fresh b.holds down) fun t ht => (destBody t ht).1) eval
+  exact ⟨fuel, (fin.leaveLet b.toLetPrefix (fun t ht => (destBody t ht).2) escape).retype same⟩
+
 /-! ## The `let` -/
 
 /-- A `let` simulates when its bound term and its body do; its value holds no reference to its
@@ -381,21 +415,6 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
       obtain ⟨tEq, typedBody⟩ := someBound t htB
       have tyEq := tEq.symm
       subst tyEq
-      have pre : LetPrefix run low.scope low.before aBody (nv) fst fstB :=
-        ⟨keepsBound keepsB, before.inv.allocated,
-          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩
-      have holdsVar : Holds width (homeIn run low.scope) fstB (varCell run.dataAddr (nv)) v :=
-        home.holds _ fstB v (keepsB.reads home.dest) unitImp (fun cell hc => holdsB _ cell htB hc)
-      have down := ((Bool.and_eq_true _ _).mp (soundLet ⟨body, stB.push v⟩
-        (List.mem_cons_of_mem _ (List.mem_append_right _ (visits_self _ _ _)))).1).1
-      have invBody : Inv run (low.scope.push (nv)) aBody (stB.push v) fstB :=
-        (invB.realloc before.inv.allocated).push pre.fresh holdsVar down
-      -- the `let`'s destination is the body's
-      have destBody : ∀ t, chk.ty = some t →
-          DestOk run (low.scope.push (nv)) aBody fstB t low.dest ∧
-            ∀ n ∈ destReads low.dest, fstB.frame.slots n = fst.frame.slots n := fun t ht =>
-        ((before.dest t ht).push (fun n hn => (pre.fresh.slots n hn).1)
-          (fun off h => (pre.fresh.bytes off h).1)).keep pre.keeps.push (growsHome.trans growsBound)
       -- the body runs in the scope with the variable
       simp only at eval
       cases evalBody : body.eval run.core (stB.push v) with
@@ -403,21 +422,6 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
       | some outBody =>
       simp only [evalBody, Option.map_some, Option.some.injEq] at eval
       subst eval
-      obtain ⟨fuelBody, finBody⟩ := simBody run
-        ⟨low.scope.push (nv), low.dest, aBody, aAfter, bodyCode⟩
-        ⟨chk.ctx.push ty .local, chk.ty,
-          targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans, chk.liveAfter⟩
-        (stB.push v) fstB outBody
-        { lowered := bodyOk
-          fits := fitsAll
-          typed := typedBody
-          borrowed := ⟨_, borrowBody⟩
-          agrees := before.agrees.push ty vhome rfl
-          callees := before.callees.mono (by sites_within)
-          inv := invBody
-          sound := fun visit mem => soundLet visit
-            (List.mem_cons_of_mem _ (List.mem_append_right _ mem))
-          dest := fun t ht => (destBody t ht).1 } evalBody
       -- the body's value holds no reference to the variable
       have noEscape : ∀ v', outBody.signal = .normal v' →
           Borrow.NoAlias.pointsBelow (cellsOf run low.scope).length v' = true := by
@@ -425,12 +429,24 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
         rw [← before.inv.cells.1]
         refine (soundLet _ List.mem_cons_self).2 v' outBody.state.pop ?_
         simp only [Exp.eval, evalBound, evalBody, Option.map_some, Outcome.pop, sig]
-      have fin := finBody.leaveLet pre (fun t ht => (destBody t ht).2) noEscape
+      have sound := fun visit mem => soundLet visit
+        (List.mem_cons_of_mem _ (List.mem_append_right _ mem))
+      obtain ⟨fuelBody, fin⟩ := Bound.body (after := aAfter) (code := bodyCode) (chkB :=
+        ⟨chk.ctx.push ty .local, chk.ty,
+          targets.map (⟨(chk.ctx.push ty .local).vars.length - 1, ·⟩) ++ chk.loans, chk.liveAfter⟩)
+        ⟨⟨keepsBound keepsB, before.inv.allocated,
+          home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll)⟩,
+          invB.realloc before.inv.allocated,
+          home.holds _ fstB v (keepsB.reads home.dest) unitImp (holdsB _ · htB)⟩ simBody sound
+        (fun inv dest => { lowered := bodyOk, fits := fitsAll, typed := typedBody
+                           borrowed := ⟨_, borrowBody⟩, agrees := before.agrees.push ty vhome rfl
+                           callees := before.callees.mono (by sites_within), inv, sound, dest })
+        before.dest (fun _ h => h) noEscape evalBody
       obtain ⟨fueled, fuel, exec⟩ : Ends run.flat low.code fst
           (Flat.exec run.flat fuelBody bodyCode fstB) := by
         rw [← codeEq]
         exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH
-          (Ends.seqs_cons (ys := []) ⟨fuelB, execB⟩ ⟨finBody.fueled, fuelBody, rfl⟩))
+          (Ends.seqs_cons (ys := []) ⟨fuelB, execB⟩ ⟨fin.fueled, fuelBody, rfl⟩))
       exact ⟨fuel, by rw [exec]; exact fin⟩
     | branch _ _ => obtain ⟨-, signal, -⟩ := finB; simp at signal
     | ret _ _ => obtain ⟨_, signal, -⟩ := finB; simp at signal
