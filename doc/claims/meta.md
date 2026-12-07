@@ -10,10 +10,11 @@ The proof evaluates the Core term next to the normal form one small step at a ti
 induction on the number of iterations that a loop of the normal form agrees with the Core loop
 when each iteration does, and a call is read with the callee's `Agrees`, which `f.DenoteEq` takes
 as a hypothesis. The functions of `Millipede/Tests/Meta.lean`, `Millipede/Examples/` and
-`Millipede/Lib/` are its tests. A function that calls an extern has a normal form over the run's
-context and the world, whose calls of the world are `Effect.call`. The proof reads each of those
-calls as Core's call of the same arguments (`Effect.call_some`), and a loop that calls the world
-carries the world. The effectful functions of `Millipede/Examples/` are its tests.
+`Millipede/Lib/` are its tests. A function that calls an extern and states a trace contract has a
+normal form over the run's context and the world, whose calls of the world are `Effect.call`. The
+proof reads each of those calls as Core's call of the same arguments (`Effect.call_some`), and a
+loop that calls the world carries the world. `Millipede/Tests/MetaEffect.lean` and the effectful
+functions of `Millipede/Examples/` with `ensures` are its tests.
 
 `f.safe` and `f.contract` of a function with a normal form follow from `f.denote_eq` and the
 normal form's triple, for every environment that meets the callees' specs. Each callee's spec

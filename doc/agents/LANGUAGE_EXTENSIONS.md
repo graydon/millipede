@@ -220,15 +220,19 @@ unchanged, and the contract of an imported function reaches a caller as `g.coreS
 `ensures` would mention the events.
 
 Status: built, except the extern contracts and the invariant of `mp program`. An effectful
-function has the normal form `f ctx world xs`, whose calls of the world are `Effect.call`, Core's
-own call of the callee (`Millipede/Meta/Effect.lean`). Its contract is `Effect.spec`, and its
-`ensures` may name `trace`, `events` and `width`. `mp def` proves `denote_eq`, `spec` and
-`contract` of an effectful function, and `mp_safe` proves its `safe`. A call of a Millipede
-function is read through `g.coreSpec` with `Effect.call_triple`, and a call of an extern by
-evaluating Core's extern call with `Effect.extern_triple`. `Link.Headline.Holds.prefixTraces_of`
-in `Millipede/Link/Traces.lean` is the corollary of `Headline.Holds.traces`.
-`Semantics.Invariant.prefixTraces_always` derives a property of every event of the source's
-traces from a state invariant.
+function with an `ensures` clause has the normal form `f ctx world xs`. Its calls of the world
+are `Effect.call`, which is Core's own call of the callee (`Millipede/Meta/Effect.lean`). Its
+contract is `Effect.spec`, and its `ensures` may name `trace`, `events` and `width`. `mp def`
+proves the function's `denote_eq`, `spec` and `contract`, and `mp_safe` proves its `safe`. When
+`mp_safe` stops, `f.spec` and `f.denote_eq` prove `safe` instead. An effectful function without
+`ensures` keeps the contract `True` and has no normal form, because the proofs about one cost
+more than its safety. A call of a Millipede function is read through `g.coreSpec`
+(`Effect.call_triple`). A call of an extern is read through `e.triple`, which `mp extern` proves
+once: the call appends one event of the extern's name. `upperStep`, `writeNumber`, `multiStep`
+and `genStep` of `Millipede/Examples/` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
+tests them. `Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the
+corollary of `Headline.Holds.traces`. `Semantics.Invariant.prefixTraces_always` derives a
+property of every event of the source's traces from a state invariant.
 
 ### Temporal properties of traces
 
