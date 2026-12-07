@@ -13,6 +13,9 @@ says a run without jumps is determined by its start.
 
 `SelTarget.SetupFacts.runs` proves the setup of a system call, a parallel move of the arguments to
 their registers and then the number to its own, from the facts of `SetupFacts`.
+`SelTarget.FrameCode.Facts.enter_runs` and `leave_runs` prove the head of the prologue and the
+epilogue but its return from what a target's `FrameCode` does, the frame record saved by `saves`
+and restored by `restores` as the registers are.
 -/
 
 @[expose] public section
@@ -347,7 +350,7 @@ structure FrameCode.Facts (code : t.FrameCode) : Prop where
       t.spotValue next (.slot offset) = some value
   load : ∀ base size state r offset value, t.InBody base size state →
     t.spotValue state (.slot offset) = some value → r ∈ t.fp :: code.ra :: t.kit.conv.calleeSaved →
-    ∃ next, t.Runs (code.load r offset) (r :: code.scratch) [] state next ∧
+    ∃ next, t.Runs (code.load r offset) (code.scratch ++ [r]) [] state next ∧
       t.regs next r = some value
 
 namespace FrameCode.Facts
@@ -376,12 +379,12 @@ theorem saves (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (entry
     obtain ⟨stored, store, at_⟩ := facts.store _ _ _ _ (offset + 8 * k) value body (by omega)
       ((same r (List.mem_cons_self ..)).trans holds) (ok r (List.mem_cons_self ..)).1
     have bodyStored := body.of_writes store.writes store.straight.sp
-    obtain ⟨next, run, ⟨words, writes, within⟩, values⟩ := saves facts (offset := offset) entry rest (k + 1) stored
-      bodyStored (by omega) (fun r' h => ok r' (List.mem_cons_of_mem _ h)) fun r' h =>
+    obtain ⟨next, run, ⟨words, writes, within⟩, values⟩ := saves facts (offset := offset) entry rest
+      (k + 1) stored bodyStored (by omega) (fun r' h => ok r' (List.mem_cons_of_mem _ h)) fun r' h =>
         (store.writes.regs r' (facts.kept r' (ok r' (List.mem_cons_of_mem _ h)).1).2).trans
           (same r' (List.mem_cons_of_mem _ h))
-    refine ⟨next, store.straight.append run, ⟨_, (store.writes.trans writes).mono (by simp) (fun _ h => h), fun w hw => ?_⟩,
-      fun j h => ?_⟩
+    refine ⟨next, store.straight.append run, ⟨_, (store.writes.trans writes).mono (by simp)
+      (fun _ h => h), fun w hw => ?_⟩, fun j h => ?_⟩
     · simp only [List.length_cons] at *; rcases List.mem_append.mp hw with hw | hw
       · simp at hw; omega
       · have := within w hw; omega
@@ -455,9 +458,9 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
     (by simpa [show top - 16 + 16 = top by omega] using start.sp)
   simp only [↓reduceIte] at spPushed
   obtain ⟨recorded, saveRecord, ⟨recordWords, recordWrites, recordWithin⟩, recordValues⟩ :=
-    facts.saves (size := 16) (offset := 0) entry [t.fp, code.ra] 0 pushed ⟨spPushed, by rw [record]; omega,
-      by rw [record, (access_of_regions pushWrites.regions _ _).2]
-         exact writable_sub start.writable (by omega) (by omega),
+    facts.saves (size := 16) (offset := 0) entry [t.fp, code.ra] 0 pushed ⟨spPushed,
+      by rw [record]; omega, by rw [record, (access_of_regions pushWrites.regions _ _).2]
+                                exact writable_sub start.writable (by omega) (by omega),
       by rw [record]; omega, pushWrites.defined start.defined⟩ (by simp)
       (fun r h => start.held r (List.subset_append_left _ _ h))
       fun r h => pushWrites.regs r (by simp [keep r (List.subset_append_left _ _ h)])
@@ -471,11 +474,12 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
   simp only [↓reduceIte] at spMoved
   have toMoved := ((pushWrites.trans recordWrites).trans setFp.writes).trans moveWrites
   obtain ⟨headed, saves, ⟨words, savesWrites, within⟩, values⟩ :=
-    facts.saves (size := frame.stackBytes) (offset := frame.bodyBytes) entry frame.savedRegs 0 moved ⟨spMoved,
-      by rw [low]; omega, by rw [low, (access_of_regions toMoved.regions _ _).2]; exact start.writable,
-      by rw [low]; omega, toMoved.defined start.defined⟩ (by omega)
-      (fun r h => start.held r (List.subset_append_right [t.fp, code.ra] _ h)) fun r h => toMoved.regs r (by
-        simp [keep r (List.subset_append_right [t.fp, code.ra] _ h), (facts.callee r (start.saved r h)).1])
+    facts.saves (size := frame.stackBytes) (offset := frame.bodyBytes) entry frame.savedRegs 0 moved
+      ⟨spMoved, by rw [low]; omega, by
+        rw [low, (access_of_regions toMoved.regions _ _).2]; exact start.writable,
+        by rw [low]; omega, toMoved.defined start.defined⟩ (by omega)
+      (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
+        simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
   refine ⟨headed, ?_, ⟨_, (toMoved.trans savesWrites).mono (by simp; grind) (fun w hw => hw),
     fun w hw => ?_⟩, saves.sp.trans spMoved, savesWrites.defRegs _ (moveWrites.defRegs _ fpSet),
     fun j h => ?_, values⟩
@@ -589,7 +593,7 @@ theorem leave_runs (facts : code.Facts) :
       stateDefined⟩
   -- the saved registers, `sp` up to the record, the record, and `sp` past it
   obtain ⟨restored, restores, restoredHeld⟩ := facts.restores (offset := frame.bodyBytes) entry
-    frame.savedRegs 0 state body (fun r h => held r (List.subset_append_right [t.fp, code.ra] _ h)) fun j h => by
+    frame.savedRegs 0 state body (fun r h => held r (by simp [h])) fun j h => by
       rw [spotValue_slot_at spState stateDefined (by rw [low]; omega),
         word _ (by rw [low]; omega) (by rw [low]; omega)]
       exact head.saved j h
@@ -624,7 +628,7 @@ theorem leave_runs (facts : code.Facts) :
         restoredHeld r hs]
     · exact poppedHeld r (by simpa [hs] using h)
   refine ⟨final, ?_, spFinal, facts.retAt_of _ _ _ retAt ((back _ (by simp)).trans
-    (facts.retAt _ _ retAt)), fun r hr => back r (List.cons_subset_cons _ (List.subset_cons_self _ _) hr),
+    (facts.retAt _ _ retAt)), fun r hr => back r (by simp at hr ⊢; grind),
     fun r notSp notSaved notScratch notReserved => writes.regs r ?_, writes.mem_eq,
     writes.defined stateDefined, writes.world, writes.exitStatus⟩
   · rw [facts.leave]

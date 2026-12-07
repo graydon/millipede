@@ -25,26 +25,26 @@ theorem spIn_of {state : MachState} {low high value : Nat}
     (bounds : low ≤ value ∧ value ≤ high) : target.SpIn low high state :=
   ⟨_, sp, by simp [Nat.mod_eq_of_lt lt]; omega, by simp [Nat.mod_eq_of_lt lt]; omega⟩
 
-/-- An instruction that sets `sp` from one value in bounds to another runs in them. -/
-theorem runsIn_setSp {state : MachState} {instr : Instr} {low high before after : Nat}
+/-- An instruction that sets `sp` to a value in bounds runs in them from a state in them. -/
+theorem runsIn_setSp {state : MachState} {instr : Instr} {low high after : Nat}
     (plain : target.ctl instr = .plain)
     (exec : execBasic state state.pc instr = some (state.setReg .sp (BitVec.ofNat 64 after)))
-    (sp : state.get .sp = some (BitVec.ofNat 64 before))
-    (bounds : low ≤ before ∧ before ≤ high ∧ low ≤ after ∧ after ≤ high ∧ high < 2 ^ 64) :
+    (start : target.SpIn low high state) (bounds : low ≤ after ∧ after ≤ high ∧ high < 2 ^ 64) :
     target.RunsIn low high [instr] state (state.setReg .sp (BitVec.ofNat 64 after)) :=
-  .cons _ _ _ _ _ (spIn_of sp (by omega) (by omega)) plain exec
-    (.nil _ (spIn_of (value := after) (by simp) (by omega) (by omega)))
+  .cons _ _ _ _ _ start plain exec (.nil _ (spIn_of (value := after) (by simp) (by omega) (by omega)))
 
 /-- **`moveSp` moves the stack pointer** by `bytes`, down from `low + bytes` to `low` or up from
 `low` to `low + bytes`, by `addi` or through `t4`, writing only `sp` and `t4`. -/
 theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat} (fits : low + bytes < 2 ^ 64)
     (sp : state.get .sp = some (BitVec.ofNat 64 (if down then low + bytes else low))) :
     ∃ next : MachState, target.RunsIn low (low + bytes) (moveSp down bytes) state next ∧
-      target.Writes [.t4, .sp] [] state next ∧
+      target.Writes [.sp, .t4] [] state next ∧
       next.get .sp = some (BitVec.ofNat 64 (if down then low else low + bytes)) := by
-  have range : ∀ v, v = (if down then low + bytes else low) ∨ v = (if down then low else low + bytes) →
-      low ≤ v ∧ v ≤ low + bytes := by intro v h; cases down <;> simp at h <;> omega
-  have lt : (if down then low + bytes else low) < 2 ^ 64 := by cases down <;> simp <;> omega
+  have start : target.SpIn low (low + bytes) state :=
+    spIn_of sp (by cases down <;> simp <;> omega) (by cases down <;> simp)
+  have after : low ≤ (if down then low else low + bytes) ∧
+      (if down then low else low + bytes) ≤ low + bytes ∧ low + bytes < 2 ^ 64 := by
+    cases down <;> simp [fits]
   -- the new value, by `addi`, `sub` or `add`
   have moved : ∀ imm : Int, imm = (if down then -(bytes : Int) else bytes) →
       BitVec.ofNat 64 (if down then low + bytes else low) + BitVec.ofInt 64 imm =
@@ -53,29 +53,27 @@ theorem moveSp_runs {state : MachState} {down : Bool} {low bytes : Nat} (fits : 
         (BitVec.ofNat 64 bytes) = BitVec.ofNat 64 (if down then low else low + bytes) := by
     rintro imm rfl
     cases down <;> constructor <;> apply BitVec.eq_of_toNat_eq <;> simp [RegOp.eval] <;> omega
-  have bounds := fun v w (hv : v = _ ∨ v = _) (hw : w = _ ∨ w = _) =>
-    And.intro (range v hv).1 (And.intro (range v hv).2 (And.intro (range w hw).1
-      (And.intro (range w hw).2 fits)))
   unfold moveSp
   split
   · rename_i zero; subst zero
-    exact ⟨state, .nil _ (spIn_of sp lt (range _ (.inl rfl))),
-      (SelTarget.Writes.refl (t := target) state).mono (by simp) (by simp), by cases down <;> simpa using sp⟩
+    exact ⟨state, .nil _ start, (SelTarget.Writes.refl (t := target) state).mono (by simp) (by simp),
+      by cases down <;> simpa using sp⟩
   split
   · -- one `addi`
-    refine ⟨_, runsIn_setSp (instr := .imm .addi .sp .sp (if down then -(bytes : Int) else bytes))
-      rfl (by simp [execBasic, sp, ImmOp.eval, (moved _ rfl).1]) sp
-      (bounds _ _ (.inl rfl) (.inr rfl)), (Runs.writes_setReg _ _ _).mono
-        (fun _ h => List.mem_cons_of_mem _ h) (by simp), by simp⟩
+    exact ⟨_, runsIn_setSp (instr := .imm .addi .sp .sp (if down then -(bytes : Int) else bytes))
+      rfl (by simp [execBasic, sp, ImmOp.eval, (moved _ rfl).1]) start after,
+      (Runs.writes_setReg _ _ _).mono
+        (show ∀ r ∈ ([.sp] : List Reg), r ∈ ([.sp, .t4] : List Reg) by decide) (by simp), by simp⟩
   · -- `t4`, then `sub` or `add`
     obtain ⟨built, run, value⟩ := movImm_runs (dst := .t4) (by decide) (by decide) bytes state
     have spBuilt := (run.get (by decide)).trans sp
     have exec : execBasic built built.pc (.reg (if down then .sub else .add) .sp .sp addrScratch) =
         some (built.setReg .sp (BitVec.ofNat 64 (if down then low else low + bytes))) := by
       rw [← (moved _ rfl).2]; simp [execBasic, spBuilt, value, addrScratch]
-    refine ⟨_, (run.straight.runsIn (spIn_of sp lt (range _ (.inl rfl)))).append
-      (runsIn_setSp rfl exec spBuilt (bounds _ _ (.inl rfl) (.inr rfl))),
-      (run.writes.trans (Runs.writes_setReg _ _ _)).mono (fun _ h => h) (by simp), by simp⟩
+    exact ⟨_, (run.straight.runsIn start).append
+      (runsIn_setSp rfl exec (start.of_sp run.straight.sp) after),
+      (run.writes.trans (Runs.writes_setReg _ _ _)).mono
+        (show ∀ r ∈ ([.t4, .sp] : List Reg), r ∈ ([.sp, .t4] : List Reg) by decide) (by simp), by simp⟩
 
 /-! ## The prologue and the epilogue -/
 
@@ -102,20 +100,15 @@ theorem frameFacts : frameCode.Facts where
   kept := show ∀ r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved, r ≠ .sp ∧ r ∉ ([.t4] : List Reg) by
     decide
   callee := show ∀ r ∈ regConv.calleeSaved, r ≠ .s0 ∧ r ≠ .ra by decide
-  setFp (_ : MachState) _ held := ⟨_, Runs.imm (op := .addi) (dst := .s0) (imm := 16) held (by decide), by simp⟩
-  moveSp _ _ _ (state : MachState) fits sp := by
-    obtain ⟨next, run, writes, spNext⟩ := moveSp_runs fits sp
-    exact ⟨next, run, writes.mono (show ∀ r ∈ ([.t4, .sp] : List Reg), r ∈ ([.sp, .t4] : List Reg)
-      by decide) (by simp), spNext⟩
-  store _ _ (state : MachState) (r : Reg) _ _ body fits held callee :=
-    storeSlot_runs body (by rintro rfl; exact (show Reg.t4 ∉ Reg.s0 :: Reg.ra :: regConv.calleeSaved by decide) callee)
-      held fits
-  load _ _ (state : MachState) (r : Reg) _ _ _ held callee := by
-    have callee : r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved := callee
-    obtain ⟨next, run, loaded⟩ := loadSlot_runs (dst := r) (by rintro rfl; revert callee; decide)
-      (by rintro rfl; revert callee; decide) held
-    exact ⟨next, run.mono (show ∀ x ∈ ([.t4, r] : List Reg), x ∈ ([r, .t4] : List Reg) by simp)
-      (by simp), loaded⟩
+  setFp (_ : MachState) _ held :=
+    ⟨_, Runs.imm (op := .addi) (dst := .s0) (imm := 16) held (by decide), by simp⟩
+  moveSp _ _ _ (_ : MachState) fits sp := moveSp_runs fits sp
+  store _ _ (_ : MachState) (r : Reg) _ _ body fits held ok :=
+    have ok : r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved := ok
+    storeSlot_runs body (by rintro rfl; revert ok; decide) held fits
+  load _ _ (_ : MachState) (r : Reg) _ _ _ held ok :=
+    have ok : r ∈ Reg.s0 :: Reg.ra :: regConv.calleeSaved := ok
+    loadSlot_runs (by rintro rfl; revert ok; decide) (by rintro rfl; revert ok; decide) held
 
 /-- **The head of the prologue runs**, as `Patterns.enter_runs` says for RISC-V. -/
 theorem enter_runs : ∀ (frame : Frame) state (top : Nat) (retAddr : BitVec 64),
