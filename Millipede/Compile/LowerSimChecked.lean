@@ -291,10 +291,9 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   cases hd : low.dest with
   | none =>
     obtain ⟨code, after⟩ := M.pure_ok.1 (hd ▸ rest)
-    obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂) (after ▸ .refl _)
-    rw [hd] at ready pre; rw [← code, chkTy]
-    exact finish_after_tick reach₂
-      ((stored_finish ready (OnlyFresh.refl m₂ fst₂) resNotUnit).after pre)
+    rw [← code, ← hd]
+    exact before.stores chkTy operands.fresh ⟨g₁.trans g₂, after ▸ .refl _⟩ resNotUnit
+      fun _ => ⟨fst₂, reach₂, hd ▸ OnlyFresh.refl m₂ fst₂⟩
   | slot n | pair n => simp [hd, memDest, M.bind_ok] at rest
   | mem addr off =>
     simp only [hd, memDest, M.pure_ok, M.bind_ok, freshSlot_ok, before.inv.scopeWidth, result_size,
@@ -327,9 +326,11 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
           | exact compute_add computeReady applied
           | exact compute_sub computeReady applied
           | simpa [*] using compute_mul (ctx := run.flat) computeReady applied
-      obtain ⟨ready, pre⟩ := start.prefixed operands.fresh (g₁.trans g₂)
-        (after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩)
-      rw [hd] at ready pre
+      rw [← code, ← hd]
+      refine before.stores chkTy operands.fresh ⟨g₁.trans g₂,
+        after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩⟩ resNotUnit
+        fun ready => ?_
+      rw [hd] at ready ⊢
       obtain ⟨fits, writable⟩ := DestOk.room ready (by rw [result_size]; decide)
       rw [result_size] at fits writable
       have addrSame := computed.slots addr addrBelow
@@ -339,13 +340,7 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
         (by rw [addrSame, memSame]; exact writable)
       have eff : effectiveAddr (fst₂.frame.slots addr) off = (fst₂.frame.slots addr).toNat + off :=
         effectiveAddr_ofNat (by omega) rfl
-      have stored : Stored (homeIn run low.scope) m₂ (.result .unit (.scalar ty)) res fst₂
-          { fst₃ with mem := fst₃.mem.writeBytes ((fst₃.frame.slots addr).toNat + off) enc }
-          (.mem addr off) :=
-        ⟨enc, encOk, ⟨fun j lt => computed.slots j lt, computed.dataAddr, by
-          simp only [eff, addrSame, memSame], worldSame, costSame⟩⟩
-      have finish := (stored_finish ready stored resNotUnit).after pre
-      rw [chkTy, ← code]
-      exact finish_after_tick (reach _ _ (compReach.seq tail)) finish
+      exact ⟨_, reach _ _ (compReach.seq tail), enc, encOk, fun j lt => computed.slots j lt,
+        computed.dataAddr, by simp only [eff, addrSame, memSame], worldSame, costSame⟩
 
 end Millipede.Lower.Sim
