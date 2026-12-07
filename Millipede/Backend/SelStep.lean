@@ -317,7 +317,7 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
     · exact (notIn.1 h').elim
     · exact (notIn.2 h'.1).elim
     · have := liveAfterAt_of_succ h.get (by simp [falls, setNext]) live
-      rw [show t.kit.locIndex (.reg r) = t.kit.regNum r from rfl, h'.1] at this
+      rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf fn).regNum r from rfl, h'.1] at this
       cases this
     · exact h'
   · subst e
