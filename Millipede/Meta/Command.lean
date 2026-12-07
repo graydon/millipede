@@ -1725,6 +1725,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
+  liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   -- the Core term, which importers do not see, and the signature and the contract over Lean
   -- values, which they do; a primed name in the contract is the final value of a `&mut`
   -- parameter

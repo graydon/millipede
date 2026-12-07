@@ -243,6 +243,9 @@ inductive St where
   | matchEnum (scrut : Ex) (arms : List MatchArm)
   /-- `match` on a scalar against numerals, with a last arm `_` -/
   | switch (scrut : Ex) (cases : List (Nat × List St)) (dflt : List St)
+  /-- the obligation that the Lean predicate `pre` holds of the values of `args`, which runs no
+  code; an accessor's precondition at a use of the accessor -/
+  | require (pre : Name) (args : List Ex)
 
 /-- One arm of a `match` on an enum: the constructor's name, the unique id and the name of the
 payload variable, which is `none` when the arm does not name it, the payload's type, and the
@@ -373,6 +376,7 @@ mutual
 /-- Build the Core term of a block, whose value is the value of its last statement. -/
 partial def genBlock (g : GenEnv) : List St → Exp
   | [] => .atom .unit
+  | .require .. :: rest => genBlock g rest
   | .letDecl id _ ty _ (.replace p rhs) :: rest =>
     -- the old value is read and the new one written in one statement, whose indices are atoms
     genPlace g p fun g p =>
@@ -384,7 +388,7 @@ partial def genBlock (g : GenEnv) : List St → Exp
 
 /-- Build the Core term of one statement other than a `let`. -/
 partial def genStmt (g : GenEnv) : St → Exp
-  | .letDecl .. => .atom .unit
+  | .letDecl .. | .require .. => .atom .unit
   | .assign p rhs => genPlace g p fun g p => .assign p (genExp g rhs)
   | .ite c thenBlock elseBlock =>
     genAtom g c fun g c => .ite c (genBlock g thenBlock) (genBlock g elseBlock)
