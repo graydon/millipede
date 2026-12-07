@@ -712,6 +712,18 @@ theorem runs_one {t : SelTarget} {env : t.Env} {state next : t.State}
     obtain rfl : k = 0 := by omega
     cases hrun; rfl⟩
 
+/-- Two machine steps, the first of which keeps the stack pointer, are a run before each step of
+which the stack pointer is as at the start. -/
+theorem runs_two {t : SelTarget} {env : t.Env} {state middle next : t.State}
+    (first : t.step env state = some middle) (keeps : t.regs middle t.sp = t.regs state t.sp)
+    (second : t.step env middle = some next) :
+    ∃ steps, t.stepN env steps state = some next ∧
+      ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp :=
+  ⟨2, by simp [stepN, first, second], fun k inner hk hrun => by
+    match k, hk with
+    | 0, _ => cases hrun; rfl
+    | 1, _ => simp [stepN, first] at hrun; subst hrun; exact keeps⟩
+
 end SelTarget
 
 /-! ## System calls -/
