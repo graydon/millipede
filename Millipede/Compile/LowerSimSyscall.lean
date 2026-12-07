@@ -339,9 +339,7 @@ theorem syscall_result {width : Width} (bits : width.bits = 64) {core : Ctx} {nu
         s.bytes width ≤ 8) := by
   have form : sig.syscallForm = true := by
     simp only [Ctx.call, Ctx.callExtern, Bool.false_or] at answer
-    split at answer
-    · assumption
-    · cases answer
+    split at answer <;> first | assumption | cases answer
   refine ⟨form, ?_⟩
   simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at convOk
   obtain ⟨params, -, res, resOk, rfl⟩ := convOk
