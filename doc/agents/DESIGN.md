@@ -99,13 +99,17 @@ and a structure or enum with a linear field is linear.
 A body is an expression or a block of statements: `let`, `let mut`,
 assignment to a variable or to a place such as `p.f` or `a[i]`, `if`,
 `match` over an enum or over numerals, calls, `return`, and loops. The
-only loop is `for i in lo...<hi do body` or `for i in lo...=hi do
+main loop form is `for i in lo...<hi do body` or `for i in lo...=hi do
 body`. Its upper bound is a size expression known before the program
 runs, which is a literal, a `Nat` constant, the length of a slice, a
 combination of these, or `min e N` for a bound known only at run time.
 `break` and `continue` act on the innermost loop. Every function
 therefore terminates, and because no function can call itself, the
 stack a program needs has a static bound.
+
+An additional form of loop exists `for x in arr` which desugars to
+a bounded loop over the indices of the array. There is also a form
+of loop and accessor that yields place aliases using inline functions.
 
 A function may call only functions defined before it. A function may
 be generic over types, sizes and implementations of interfaces

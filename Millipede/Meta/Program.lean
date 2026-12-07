@@ -35,19 +35,23 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 open Millipede.Core
 
-/-- `mp extern c "sym" f (params) : T` declares the C function `sym` as `f`. -/
-syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBinder)* " : " term :
-  command
-
-/-- `mp extern syscall n f (params) : T` declares the Linux system call number `n` as `f`. -/
-syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace bracketedBinder)*
+/-- `mp extern c "sym" f (params) effects [c] : T` declares the C function `sym` as `f`, of the
+classes `c`. -/
+syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBinder)* (mpEffects)?
   " : " term : command
 
-/-- Register an extern, whose calls Core makes to `callee`. -/
-def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resultStx : Term) :
-    CommandElabM Unit := do
+/-- `mp extern syscall n f (params) effects [c] : T` declares the Linux system call number `n` as
+`f`, of the classes `c`. -/
+syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace bracketedBinder)*
+  (mpEffects)? " : " term : command
+
+/-- Register the extern that `stx` declares, whose calls Core makes to `callee`. An extern that
+declares no classes has the class of its own name, and a caller needs no capability for it. -/
+def declareExtern (stx : Syntax) (callee : Callee) : CommandElabM Unit := do
+  let (id, binders, resultStx) : Ident × Array Syntax × Term := (⟨stx[4]⟩, stx[5].getArgs, ⟨stx[8]⟩)
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
+  if declaredEffects stx[6] == some [] then throwErrorAt id "an extern has at least one class"
   let (params, result) ← liftTermElabM do
     let go : CheckM (List (Name × MTy) × MTy) := do
       let params ← readParams binders
@@ -62,19 +66,26 @@ def declareExtern (id : Ident) (callee : Callee) (binders : Array Syntax) (resul
     | _ => toString name
   -- `f.sig` marks this module as the extern's, so that an importer keeps its record
   liftTermElabM (addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr sig) (expose := true))
-  modifyEnv fun env => declExt.addEntry env
+  let decl : FnDecl :=
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
-      effectful := true }
+      effects := (declaredEffects stx[6]).getD [name],
+      caps := { gated := (declaredEffects stx[6]).isSome } }
+  modifyEnv fun env => declExt.addEntry env decl
+  -- the triple of a call, which callers' specifications read: one event of the extern's name
+  if let some (some (stmt, proof), _) ← liftTermElabM (externTriple name decl) then
+    let tripleName := rootIdent (name ++ `triple)
+    withStdWP <| elabGenerated (← `(public theorem $tripleName : $stmt := $proof))
+      [name ++ `triple]
 
 @[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
   let sym := stx[3].isStrLit?.getD ""
   requireModule stx "mp extern"
-  declareExtern ⟨stx[4]⟩ (.externC sym) stx[5].getArgs ⟨stx[7]⟩
+  declareExtern stx (.externC sym)
 
 @[command_elab mpExternSyscall] def elabMpExternSyscall : CommandElab := fun stx => do
   let number := stx[3].isNatLit?.getD 0
   requireModule stx "mp extern"
-  declareExtern ⟨stx[4]⟩ (.syscall number) stx[5].getArgs ⟨stx[7]⟩
+  declareExtern stx (.syscall number)
 
 /-- A program declared in this module: its entry and the modules whose units it links. This is
 data. -/
@@ -156,14 +167,19 @@ deriving instance ToExpr for Link.ProgramEntry
   let rootTy ← liftTermElabM root.lean
   elabGenerated (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
     [name ++ `Invariant]
+  checkGenerated (name ++ `Invariant) #[] inv (← `($rootTy → Prop))
   if !init.effectful && !step.effectful then
     let invId := mkCIdent (name ++ `Invariant)
+    let establishes ← `(∀ (r : $rootTy) (r' : Unit × $rootTy),
+      $(mkCIdent init.name) r = some r' → $invId r'.2)
     elabGenerated (← `(public def $(rootIdent (name ++ `InitEstablishes)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent init.name) r = some r' → $invId r'.2))
-      [name ++ `InitEstablishes]
+      $establishes)) [name ++ `InitEstablishes]
+    checkGenerated (name ++ `InitEstablishes) #[] establishes (← `(Prop))
+    let preserves ← `(∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r →
+      $(mkCIdent step.name) r = some r' → $invId r'.2)
     elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
-      ∀ (r : $rootTy) (r' : Unit × $rootTy), $invId r → $(mkCIdent step.name) r = some r' →
-        $invId r'.2)) [name ++ `StepPreserves]
+      $preserves)) [name ++ `StepPreserves]
+    checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
   liftTermElabM do
     addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
   modifyEnv fun env => programExt.addEntry env (name, { entry, units })

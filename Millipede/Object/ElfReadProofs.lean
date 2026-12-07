@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Object.Read
-public import Millipede.Object.LoaderProofs
+public import Millipede.Object.ElfLoadProofs
+public import Millipede.Object.LinkProofs
 
 /-!
 # Proofs about the reader
@@ -17,83 +17,9 @@ own, by `loaded_relocatableBytes`, and each reads back by `section_read`; `symbo
 
 @[expose] public section
 
-namespace Millipede.Reader
+namespace Millipede.Elf
 
-open Millipede.Obj Millipede.Elf Millipede.Loader
-
-/-- Core's `ByteArray.toList` is the list of the array's bytes. -/
-theorem byteArray_toList (bytes : ByteArray) : bytes.toList = bytes.data.toList := by
-  have loop : ∀ i r, ByteArray.toList.loop bytes i r = r.reverse ++ bytes.data.toList.drop i := by
-    intro i r
-    fun_induction ByteArray.toList.loop bytes i r with
-    | case1 i r inside ih =>
-      have inData : i < bytes.data.toList.length := by rw [Array.length_toList]; exact inside
-      rw [ih, List.drop_eq_getElem_cons (l := bytes.data.toList) inData]
-      simp [ByteArray.get!, inside]
-    | case2 i r outside =>
-      have past : bytes.data.toList.length ≤ i := by
-        rw [Array.length_toList]; exact Nat.le_of_not_lt outside
-      simp [List.drop_eq_nil_of_le past]
-  simp [ByteArray.toList, loop]
-
-/-- The UTF-8 bytes of a string decode back to it. -/
-theorem fromUTF8_toUTF8 (name : String) :
-    String.fromUTF8? ⟨name.toUTF8.toList.toArray⟩ = some name := by
-  simp [String.fromUTF8?, byteArray_toList]
-  exact ⟨name.isValidUTF8, rfl⟩
-
-/-- A name stored with its ending zero in a table reads back, when it holds no zero byte. -/
-theorem readName_of_drop {table : List UInt8} {offset : Nat} {name : String}
-    (found : ∃ rest, table.drop offset = cString name ++ rest) (noZero : 0 ∉ name.toUTF8.toList) :
-    readName table offset = .ok name := by
-  obtain ⟨rest, found⟩ := found
-  have before : (cString name ++ rest).takeWhile (· ≠ 0) = name.toUTF8.toList := by
-    rw [cString, List.append_assoc, List.takeWhile_append_of_pos]
-    · simp
-    · intro byte mem; simp only [ne_eq, decide_eq_true_eq]; rintro rfl; exact noZero mem
-  simp only [readName, found]
-  rw [before, fromUTF8_toUTF8]; rfl
-
-/-! ## String tables -/
-
-/-- Every name of a table holds its bytes followed by a zero at its offset. -/
-def _root_.Millipede.Elf.StringTable.Holds (table : StringTable) (names : List String) : Prop :=
-  table.offsets.length = names.length ∧ ∀ i (inRange : i < names.length),
-    ∃ rest, table.bytes.drop (table.offset i) = cString names[i] ++ rest
-
-/-- Adding names to a table that holds names keeps them and holds the new ones too. -/
-theorem _root_.Millipede.Elf.StringTable.holds_foldl (names : List String) {table : StringTable}
-    {done : List String}
-    (holds : table.Holds done) :
-    (names.foldl (fun (table : StringTable) (name : String) =>
-        { bytes := table.bytes ++ cString name, offsets := table.offsets ++ [table.bytes.length] })
-      table).Holds (done ++ names) := by
-  induction names generalizing table done with
-  | nil => simpa using holds
-  | cons name names ih =>
-    rw [List.foldl_cons, show done ++ name :: names = (done ++ [name]) ++ names by simp]
-    apply ih
-    refine ⟨by simp [holds.1], fun i inRange => ?_⟩
-    simp only [StringTable.offset, List.length_append, List.length_cons, List.length_nil]
-      at inRange ⊢
-    by_cases old : i < done.length
-    · obtain ⟨rest, found⟩ := holds.2 i old
-      have inside : table.offset i < table.bytes.length := by
-        have := congrArg List.length found; simp [cString] at this; omega
-      refine ⟨rest ++ cString name, ?_⟩
-      simp only [StringTable.offset, List.getD_eq_getElem?_getD] at found inside ⊢
-      rw [List.getElem?_append_left (by rw [holds.1]; exact old),
-        List.drop_append_of_le_length (Nat.le_of_lt inside), found, List.getElem_append_left old]
-      simp
-    · have last : i = done.length := by omega
-      subst last
-      refine ⟨[], ?_⟩
-      simp [List.getD_eq_getElem?_getD, holds.1]
-
-/-- A string table holds the names it is built from. -/
-theorem _root_.Millipede.Elf.StringTable.build_holds (names : List String) :
-    (StringTable.build names).Holds names :=
-  StringTable.holds_foldl names (done := []) ⟨rfl, fun _ inRange => by simp at inRange⟩
+open Millipede.Obj Millipede.Bytes Millipede.Loader
 
 /-! ## Where the writer puts the sections -/
 
@@ -109,7 +35,7 @@ theorem placedBodies_length (pos : Nat) (entries : List SectionEntry) :
   induction entries generalizing pos with
   | nil => simp [placeSections, placedBodies, placedEnd]
   | cons entry rest ih =>
-    have := Linker.le_alignUp pos entry.align
+    have := le_alignUp pos entry.align
     have := ih (alignUp pos entry.align + entry.body.length)
     simp [placeSections, placedBodies, placedEnd, zeros] at this ⊢
     omega
@@ -123,7 +49,7 @@ theorem placedBodies_split {pos : Nat} {entries : List SectionEntry} {placed : P
   induction entries generalizing pos with
   | nil => simp [placeSections] at mem
   | cons entry rest ih =>
-    have above := Linker.le_alignUp pos entry.align
+    have above := le_alignUp pos entry.align
     simp only [placeSections, List.mem_cons] at mem
     rcases mem with rfl | mem
     · exact ⟨zeros (alignUp pos entry.align - pos),
@@ -151,7 +77,7 @@ theorem relocatableBytes_section {obj : Object} {placed : PlacedSection}
 theorem relocatableBytes_drop_headers (obj : Object) :
     (relocatableBytes obj).drop (headersOffset obj) = headerTable obj := by
   have ends := placedBodies_length fileHeaderSize (fileSections obj)
-  have aligned := Linker.le_alignUp (placedEnd fileHeaderSize (placedFile obj)) 8
+  have aligned := le_alignUp (placedEnd fileHeaderSize (placedFile obj)) 8
   rw [relocatableBytes, ← List.append_assoc, ← List.append_assoc]
   apply List.drop_left'
   simp [FileHeader.bytes_length, zeros, placedFile] at ends aligned ⊢
@@ -164,7 +90,7 @@ theorem relocatableBytes_drop_headers (obj : Object) :
 deriving instance Inhabited for SectionEntry, PlacedSection
 
 /-- The section header of a placed section named at `nameOffset`, as the reader reads it. -/
-def _root_.Millipede.Elf.PlacedSection.header (nameOffset : Nat) (placed : PlacedSection) :
+def PlacedSection.header (nameOffset : Nat) (placed : PlacedSection) :
     SectionHeader :=
   { name := nameOffset, type := placed.entry.type, flags := placed.entry.flags,
     offset := placed.offset, size := placed.entry.size, link := placed.entry.link,
@@ -183,7 +109,7 @@ theorem readSectionHeader_bytes (nameOffset : Nat) (placed : PlacedSection) (res
       placed.header nameOffset := by
   simp only [SectionHeader.Fits, PlacedSection.header] at fits
   simp_all [readSectionHeader, readLe_eq, sectionHeaderBytes, drop_le_append, take_le_append,
-    Linker.leValue_le, PlacedSection.header]
+    leValue_le, PlacedSection.header]
 
 /-- The null section header reads back as all zeros. -/
 theorem readSectionHeader_null (rest : List UInt8) :
@@ -199,7 +125,7 @@ theorem readSectionHeader_drop (file : List UInt8) (offset : Nat) :
 /-- A section header takes `sectionHeaderSize` bytes. -/
 theorem sectionHeaderBytes_length (nameOffset : Nat) (placed : PlacedSection) :
     (sectionHeaderBytes nameOffset placed).length = sectionHeaderSize := by
-  simp [sectionHeaderBytes, Linker.length_le, sectionHeaderSize]
+  simp [sectionHeaderBytes, length_le, sectionHeaderSize]
 
 /-- A file's section headers read back as the null one and each placed section's, if they fit. -/
 theorem sectionHeaders_relocatableBytes {obj : Object}
@@ -255,27 +181,6 @@ theorem find?_range {p : Nat → Bool} {j n : Nat} (inRange : j < n) (found : p 
   simp only [List.find?_append, List.find?_map]
   rw [List.find?_eq_none.mpr (fun k mem => by simp [first k (List.mem_range.mp mem)])]
   simp [Function.comp, found]
-
-/-- Mapping a list without error gives the image of each element, when each succeeds. -/
-theorem mapM_ok_of_mem {α β ε : Type} {f : α → Except ε β} {g : α → β} {items : List α}
-    (each : ∀ item ∈ items, f item = .ok (g item)) : items.mapM f = .ok (items.map g) := by
-  induction items with
-  | nil => rfl
-  | cons item items ih =>
-    simp [List.mapM_cons, each item List.mem_cons_self,
-      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
-      bind, Except.bind]
-
-/-- Filtering and mapping without error gives each image, when each succeeds and is kept. -/
-theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)} {g : α → β}
-    {items : List α} (each : ∀ item ∈ items, f item = .ok (some (g item))) :
-    items.filterMapM f = .ok (items.map g) := by
-  induction items with
-  | nil => rfl
-  | cons item items ih =>
-    simp [List.filterMapM_cons, each item List.mem_cons_self,
-      ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
-      bind, Except.bind]
 
 /-- The section of each relocation section is one of the object's sections. -/
 theorem withRelocs_getD_lt {obj : Object} {j : Nat} (below : j < (withRelocs obj).length) :
@@ -388,7 +293,7 @@ theorem symbolOrder_lt {obj : Object} {index : Nat} (mem : index ∈ symbolOrder
 /-- A symbol takes `entrySize` bytes in the symbol table. -/
 theorem symbolBytes_length (obj : Object) (nameOffset : Nat) (sym : Symbol) :
     (symbolBytes obj nameOffset sym).length = entrySize := by
-  simp [symbolBytes, Linker.length_le, entrySize]
+  simp [symbolBytes, length_le, entrySize]
 
 /-- The symbol table holds the null symbol and one entry per symbol. -/
 theorem symbolTable_length (obj : Object) :
@@ -399,14 +304,6 @@ theorem symbolTable_length (obj : Object) :
       (fun entry => symbolBytes_length _ _ _), Nat.succ_mul, Nat.add_comm]
 
 /-! ## The fields fit -/
-
-/-- Each name of a string table starts inside it. -/
-theorem _root_.Millipede.Elf.StringTable.offset_lt {table : StringTable} {names : List String}
-    (holds : table.Holds names) : ∀ k < names.length, table.offset k < table.bytes.length := by
-  intro k inRange
-  obtain ⟨rest, found⟩ := holds.2 k inRange
-  have := congrArg List.length found
-  simp [cString] at this; omega
 
 /-- The section names' table holds the name of each section of an object's file. -/
 theorem sectionNames_holds (obj : Object) :
@@ -589,10 +486,6 @@ theorem objectIndex_succ {k m : Nat} (below : k < m) :
     objectIndex ((List.range m).map (· + 1)) (k + 1) = .ok k := by
   simp [objectIndex, idxOf_succ_range below, below, pure, Except.pure]
 
-/-- A field of one byte is the byte. -/
-theorem le_one (value : Nat) : le 1 value = [UInt8.ofNat value] := by
-  simp [le, Memory.natBytes]
-
 /-- A symbol reads the same from the bytes after its offset. -/
 theorem readSymbol_drop (file names : List UInt8) (loaded : List Nat) (offset : Nat) :
     readSymbol file names loaded offset = readSymbol (file.drop offset) names loaded 0 := by
@@ -640,7 +533,7 @@ theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
   rw [readSymbol]
   cases defined : sym.def? with
   | none =>
-    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, leValue_le, le_one,
       Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
       Nat.mod_eq_of_lt size', readName_of_drop named noZero, pure, Except.pure, bind, Except.bind]
   | some place =>
@@ -648,7 +541,7 @@ theorem readSymbol_bytes (entry : SymbolEntry) (entryFits : entry.Fits) :
     have offset' : place.2 < 18446744073709551616 := offset
     have index' : place.1 + 1 < 65536 := by omega
     have notCommon : ¬ place.1 + 1 ≥ 0xff00 := by omega
-    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, Linker.leValue_le, le_one,
+    simp [readLe_eq, symbolBytes, drop_le_append, take_le_append, leValue_le, le_one,
       Core.Layout.bytesToNat, defined, symbolInfo, elfGlobal, Nat.mod_eq_of_lt nameFits',
       Nat.mod_eq_of_lt size', readName_of_drop named noZero, Nat.mod_eq_of_lt offset',
       Nat.mod_eq_of_lt index', notCommon, objectIndex_succ inObject, pure, Except.pure, bind,
@@ -665,7 +558,7 @@ theorem readReloc_drop (machine : Machine) (file : List UInt8) (kept : List Nat)
 /-- A relocation takes `entrySize` bytes. -/
 theorem relocBytes_length (obj : Object) (reloc : Reloc) :
     (relocBytes obj reloc).length = entrySize := by
-  simp [relocBytes, leInt64, Linker.length_le, entrySize]
+  simp [relocBytes, leInt64, length_le, entrySize]
 
 /-- A relocation's entry, read for section `sectionIdx`, fits: its numbers fit their fields and
 the section is the relocation's own. This is proof-only evidence. -/
@@ -725,7 +618,7 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
       readLe (relocBytes obj reloc ++ rest) 8 8 =
         elfSymbolIndex obj reloc.symbol * 2 ^ 32 + relocType obj reloc ∧
       readLe (relocBytes obj reloc ++ rest) 16 8 = (reloc.addend % 2 ^ 64).toNat := by
-    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, Linker.leValue_le,
+    simp [readLe_eq, relocBytes, leInt64, drop_le_append, take_le_append, leValue_le,
       offset', info', addend']
   simp only [readReloc, Nat.zero_add, fields, symbolField, typeField,
     (relocKindOf_relocType hasKind).1, kept, idxOf_succ_range position, addendBack,
@@ -733,13 +626,6 @@ theorem readReloc_bytes {obj : Object} {reloc : Reloc} {sectionIdx : Nat}
   rfl
 
 /-! ## The symbol table and relocation sections are found -/
-
-/-- A list is its elements at the indices below its length. -/
-theorem map_range_getD {α : Type} [Inhabited α] (items : List α) :
-    (List.range items.length).map (fun k => items.getD k default) = items := by
-  apply List.ext_getElem (by simp)
-  intro k _ _; simp_all [List.getD_eq_getElem?_getD]
-
 
 /-- The symbol table is the first section of its type, after the relocation sections. -/
 theorem find_symtab (obj : Object) :
@@ -1034,4 +920,34 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
           rw [ordered]; simp only [List.map_map]; rfl
       _ = _ := by simp only [orderedSymbols, List.map_map]; rfl
 
-end Millipede.Reader
+end Millipede.Elf
+
+namespace Millipede
+
+/-- The ELF format of every machine proves what an object format must: reading back an object's
+file gives it in the writer's form by `readRelocatable_relocatableBytes`, the loader starts a
+linked image's executable in its state by `load_executableBytes`, since the link checks that the
+image fits, and the loader places the stack by `load_stackPlaced`. -/
+theorem ObjectFormat.elf_verified (machine : Obj.Machine) : (ObjectFormat.elf machine).Verified where
+  readWrite _ wellFormed := by
+    simp only [ObjectFormat.elf]
+    exact Elf.readRelocatable_relocatableBytes wellFormed
+  loadLinked objects opts image links config loaded loads := by
+    -- the link gives an image for the machine that fits the fields of its executable
+    simp only [ObjectFormat.elf, Bytes.bind_eq_ok] at links
+    obtain ⟨linked, linkedOk, links⟩ := links
+    by_cases fits : Elf.imageFits linked = true
+    rotate_left
+    · simp [fits, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at links
+    simp only [fits, Bool.not_true, Bool.false_eq_true, ite_false, pure, Except.pure, bind,
+      Except.bind, Except.ok.injEq] at links
+    subst links
+    have machine := Linker.link_machine linkedOk
+    simp only [ObjectFormat.elf] at machine loads
+    exact Elf.load_executableBytes (Elf.imageFits_fits (by simpa using fits)) loaded
+      (machine ▸ loads)
+  loadStack _ _ _ loads := by
+    simp only [ObjectFormat.elf] at loads
+    exact Elf.load_stackPlaced loads
+
+end Millipede

@@ -61,9 +61,16 @@ structure Ledger where
   assumptions : List String
   deriving DecidableEq, Repr
 
-/-- The loader model, backed by running the executables the writer gives. -/
-def loaderModel : TrustedModel :=
-  { name := "ELF loader model (Millipede.Loader.load)", evidence := "scripts/test-elf.sh" }
+/-- The loader model of an object format, by the format's name, with the test that backs it by
+reading or running the executables the writer gives. -/
+def loaderModel (formatName : String) : TrustedModel :=
+  if formatName == "Mach-O 64" then
+    { name := "Mach-O loader model of the macOS kernel and dyld (Millipede.MachO.load)",
+      evidence := "scripts/test-macho.sh, which checks the files with the LLVM tools only" }
+  else if formatName == "PE32+" then
+    { name := "PE loader model of Windows (Millipede.Pe.load)",
+      evidence := "scripts/test-pe.sh, which runs the executables under wine" }
+  else { name := "ELF loader model (Millipede.Elf.load)", evidence := "scripts/test-elf.sh" }
 
 /-- The trusted parts that every executable rests on besides its target's models. -/
 def leanModels : List TrustedModel :=

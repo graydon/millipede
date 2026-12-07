@@ -20,8 +20,8 @@ carried state.
 `Loop.eval_agrees` is the simulation that the proofs of `f.denote_eq` use. When every iteration of
 the normal form agrees with an iteration of the Core loop body, from states that hold the same
 carried values, then the normal form's loop agrees with the Core loop. A Core state holds the
-carried values when its cells are those that `Frame.cellsOf` gives for them, and its world is the
-frame's. The proof is one induction on the number of iterations, in `iterate_agrees`.
+carried values when its cells are those that `Frame.cellsOf` gives for them, and its world is the one
+`Frame.worldOf` gives. The proof is one induction on the number of iterations, in `iterate_agrees`.
 -/
 
 @[expose] public section
@@ -105,26 +105,27 @@ theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Optio
 /-! ## The simulation of a Core loop -/
 
 /-- How a Core state holds a loop's carried state: the cells it has for each carried state, and
-its world, which the loop leaves as it is. This is data that a proof builds for one loop. -/
+its world. This is data that a proof builds for one loop. -/
 structure Frame (β : Type) where
   /-- the cells of a state that holds the carried state `s` -/
   cellsOf : β → List Val
-  /-- the world of every state of the loop -/
-  world : World
+  /-- the world of a state that holds the carried state `s`, which is the same for every `s` in a
+  loop that calls no extern, and is part of the carried state in one that does -/
+  worldOf : β → World
 
 /-- A Core state holds the carried state `s`. -/
 def Frame.Holds {β : Type} (frame : Frame β) (s : β) (st : State) : Prop :=
-  st.cells = frame.cellsOf s ∧ st.world = frame.world
+  st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
 
 /-- An iteration of the normal form that ends in `step` agrees with a Core iteration that ends in
 `out`: the two end alike, with a Core state that holds the carried state and the encoding of the
 returned value. -/
 def StepAgrees {ρ β : Type} [Data ρ] (frame : Frame β) : Step ρ β → Option Outcome → Prop
-  | .next s, some ⟨.normal _, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.world
-  | .next s, some ⟨.cont, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.world
-  | .brk s, some ⟨.brk, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.world
+  | .next s, some ⟨.normal _, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
+  | .next s, some ⟨.cont, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
+  | .brk s, some ⟨.brk, st⟩ => st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
   | .ret v s, some ⟨.ret w, st⟩ =>
-    w = Data.toVal v ∧ st.cells = frame.cellsOf s ∧ st.world = frame.world
+    w = Data.toVal v ∧ st.cells = frame.cellsOf s ∧ st.world = frame.worldOf s
   | _, _ => False
 
 /-- A loop of the normal form that ends in `result` agrees with a Core loop that ends in `out`:

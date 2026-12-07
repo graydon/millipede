@@ -79,7 +79,7 @@ def linuxToolchain : Toolchain where
   emit := emitModule
   frameBytes := fun fn => (Frame.ofFn fn).stackBytes
   objectFormat := .elf .aarch64
-  entrySymbol := "_start"
+  os := Os.linux
   entryStub := reactorObject
   stubStack := reactorStack
   stubSteps := reactorSteps

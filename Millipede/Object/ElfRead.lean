@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Object.Loader
+public import Millipede.Object.Elf
 
 /-!
 # ELF reader
@@ -16,9 +16,9 @@ writes gives the object in the writer's form, `normalize`, as
 
 @[expose] public section
 
-namespace Millipede.Reader
+namespace Millipede.Elf
 
-open Millipede.Obj Millipede.Elf Millipede.Loader
+open Millipede.Obj Millipede.Bytes
 
 /-- A section header as the reader reads it. This is data. -/
 structure SectionHeader where
@@ -50,13 +50,6 @@ def readSectionHeader (file : List UInt8) (offset : Nat) : SectionHeader :=
 /-- The bytes of a section header's contents. -/
 def contents (file : List UInt8) (header : SectionHeader) : List UInt8 :=
   (file.drop header.offset).take header.size
-
-/-- The name that starts at `offset` of a string table. -/
-def readName (table : List UInt8) (offset : Nat) : Except String String :=
-  let bytes : List UInt8 := (table.drop offset).takeWhile (· ≠ 0)
-  match String.fromUTF8? ⟨bytes.toArray⟩ with
-  | some name => pure name
-  | none => throw "a name is not valid UTF-8"
 
 /-- Whether a section is one the linker loads. -/
 def isLoaded (header : SectionHeader) : Bool :=
@@ -188,4 +181,4 @@ structure WellFormed (obj : Object) : Prop where
   /-- the file is shorter than `2^32` bytes -/
   file : (relocatableBytes obj).length < 2 ^ 32
 
-end Millipede.Reader
+end Millipede.Elf

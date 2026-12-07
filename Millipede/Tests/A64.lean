@@ -39,7 +39,7 @@ source runs, giving the run and the build. -/
 def machineRun (program : TestProgram) : Option (MachineRun.Run × Link.Build) := do
   let units ← (program.unitsFor A64.linuxToolchain).toOption
   let built ← (Link.linkUnits A64.linuxToolchain units program.entry).toOption
-  let loaded ← (Loader.load .aarch64 loadConfig built.executable).toOption
+  let loaded ← (Elf.load .aarch64 loadConfig built.executable).toOption
   let env : A64.MachEnv := A64.machEnv zeroOracle loaded
   return (MachineRun.runMachine (machine env) 10000 (A64.startState loaded) loadConfig.stackTop 0,
     built)

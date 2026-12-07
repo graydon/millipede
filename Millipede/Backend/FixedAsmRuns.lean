@@ -478,8 +478,8 @@ theorem ofNat_add_ofInt_sub (base addr target : Nat) :
 
 /-- The four bytes of a word are the little-endian bytes of its number, as the linker writes a
 field. -/
-theorem wordBytes_eq_le (word : BitVec 32) : wordBytes word = Elf.le 4 word.toNat := by
-  simp [wordBytes, Elf.le, Memory.natBytes, List.range_succ]
+theorem wordBytes_eq_le (word : BitVec 32) : wordBytes word = Bytes.le 4 word.toNat := by
+  simp [wordBytes, Bytes.le, Memory.natBytes, List.range_succ]
 
 namespace SelTarget
 
@@ -507,8 +507,8 @@ an output buffer that may be written. -/
 theorem MemKept.of_perform {R : Type} {abi : SyscallAbi R} {spec : SyscallSpec} {oracle : Oracle}
     {machine : SyscallMachine R} {effect : SyscallEffect}
     (h : abi.perform spec oracle machine = some effect) : MemKept machine.mem effect.mem := by
-  simp only [SyscallAbi.perform, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-    Option.some.injEq] at h
+  simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.pure_def, Option.some.injEq] at h
   obtain ⟨_, _, number, -, _, -, args, -, outcome, hperform, _, -, rfl⟩ := h
   simp only [SyscallSpec.perform] at hperform
   split at hperform <;> cases hperform
@@ -605,7 +605,7 @@ theorem SyscallAbi.perform_ready {R : Type} {abi : SyscallAbi R} {spec : Syscall
   have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
     mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
       simpa using ready.args i hi' (by simp at hi; omega)
-  simp only [SyscallAbi.perform, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hcanon,
+  simp only [SyscallAbi.perform, performService, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hcanon,
     ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def]
   rw [perform_results h]

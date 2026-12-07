@@ -7,6 +7,52 @@ do what a C compiler would do, and preserve modularity.
 
 ## Modularity
 
+- The owner judged on 2026-12-07 that the guarding had become too paranoid, and asked for it to
+  be dialled back while keeping guards and audits. The independent audit now runs every six hours
+  instead of hourly, and only over substantive merges. Real whole-program code, premises or body
+  leaks are still fixed at once; routes that need deliberate sabotage, or that only respell code
+  past a scanner, are logged as residual risks rather than starting new rounds of hardening. The
+  hand-written lexer of the scanners, `scripts/lib/lean-code.pl`, is not extended further: the
+  Lean-level code audit and `mp`'s own refusal of foreign syntax, which read Lean's own parser and
+  environment, carry the guarantee, and the scanners are an early warning at commit time.
+- Following that judgement, the guards were cut back to the checks that catch whole-program code
+  an agent writes without meaning to evade anything. What stays is the shared list of
+  whole-program patterns, the refusal of `import all` and of meta code, macros and syntax outside
+  `Millipede/Meta/` in their plain spellings, the `module` header of each library file, the
+  refusal of `skipKernelTC`, the simple lakefile patterns, the three git hooks, the multi-module
+  tests, the Lean-level code audit, `mp`'s refusal of foreign syntax and `checkGenerated`, the
+  audit of forbidden tactics, and `check-hooks` with the pin. Each removal below defends only
+  against a change built to slip past a scanner, which the commit auditor, the code audit and
+  `mp`'s own checks still meet, and where an entry below describes one of these refusals, this
+  entry replaces it. The removals are these:
+  - the hand-written lexer, so `scripts/lib/lean-code.pl` now only blanks comments and reads each
+    line, and code hidden behind a comment marker inside a string passes it;
+  - the refusals of unusual paths (odd characters, newlines, quoted names), symbolic links,
+    submodules, `.gitattributes` and `.gitmodules`, and Lean files outside `Millipede/` and
+    `scripts/`, while every diff is still read with `--text --no-textconv --no-ext-diff`;
+  - the parser of the lakefile's tables, `scripts/lib/lakefile-roots.pl`, and the pattern for
+    inline tables;
+  - the list of the elaborator's files, `scripts/lib/meta-files.txt`, which cost an edit by the
+    lead for every new file of the elaborator, so every file under `Millipede/Meta/` is again the
+    elaborator's, and the content rules of `Millipede/Meta/ProofTactics.lean`;
+  - the respellings of meta code (escaped names, `meta` or an attribute split across lines,
+    `autoParam`, names that build syntax by hand, the elaborator's state under its short names,
+    `getThe`, the elaborator's rarer internal names) with their lists of exempt files, and the line
+    patterns for input and output, all of which the code audit refuses in the library by what they
+    mean;
+  - most seeds of `scripts/lib/scan-seeds.sh` and of the code audit's seeded run, keeping one seed
+    per remaining check;
+  - the command guard's refusals of git configuration in the environment, aliases, `--git-dir`,
+    `git stash create`, commands that make commits without pre-commit (the reference-transaction
+    hook scans those), spellings of a commit that hide it from the auditor, and moves of the
+    primary checkout made from elsewhere, while a command that names a guard file is now refused
+    only for a file command such as `rm`, `cp` or `sed -i`, or a redirection into a guard path, so
+    a read with `perl` or `python3`, or a redirection elsewhere, passes;
+  - the route matrix of `scripts/test-ref-guard.sh`, which now checks a plain commit, a commit that
+    skips the hooks and a clean commit, in a clone that has `main`, so the hook reads only the
+    commit's own change;
+  - the identification of live agent work trees in `scripts/lib/forbidden.py`, which now skips
+    `.claude/` whole.
 - A module compiles to a `CompiledUnit`, which holds its object and its interface, the
   declarations of its exports (`Core.Decl`: symbol, signature, cost and stack bounds, inline body).
   The compile of another module and the linker read only units. A C compiler's object file and
@@ -155,11 +201,69 @@ do what a C compiler would do, and preserve modularity.
     `SpotsApart.frame`'s, is now an explicit argument);
   - `mp def` checks that `g.Agrees` and `g.coreSpec`, the statements `checkSealed` lets a
     caller's proof read, are exactly what the term elaborator makes of the values `mp` built
-    (`checkGenerated`), which no command macro reaches, so a macro that slips past every scanner
-    still cannot change a recorded statement.
+    (`checkGenerated`). A command macro does not reach that term, but a term macro does, and
+    changes both alike (corrected below: this check alone does not stop a macro that slips past
+    every scanner; `mp` now also refuses to run while one is in force).
   Each form is seeded: the probes' forms in `scripts/lib/scan-seeds.sh` and as modules of the
   seeded code audit, each refused for its reason and missed by the guards before this change, and
   a module whose macro adds a fact to `g.Agrees`, which must fail to compile with `mp`'s refusal.
+- The lexer of the scanners reads a prime as Lean does. It took a prime after `!` or `?` for part
+  of an identifier, as it would be after a letter, so in `!'"'` it opened a string at the
+  literal's quote that closed at the next real `"--"`, and the rest of that line passed as a
+  comment while Lean read it as code: a `local macro` passed both scanners and only the code audit
+  caught it. A prime now starts a character literal at the start of any token but an identifier,
+  as Lean's `tokenFn` decides, and identifiers and numbers are read with Lean's own classes of
+  characters (a letter-like `℘` continues an identifier; `2x` is a number and an identifier). The
+  scanners also refuse a character literal of a quote, a prime, a brace, `-` or a line break
+  outside `Millipede/Meta/`, which a misread start would turn into the start or end of a string,
+  an interpolated part or a comment; `'/'`, which the HTTP example uses, stays readable, since a
+  `/` makes a comment marker only beside a `-` and the literal's primes stand on both sides. The
+  probe and the letter-like form are seeded in `scripts/lib/scan-seeds.sh`.
+- `mp` refuses to run while a syntax extension it does not admit is in force. `checkGenerated`
+  elaborates the value `mp` built with the term elaborator, which expands term macros as the
+  generated command does, so a term `macro_rules` on `(($a).isSome = true)` changed `g.Agrees` on
+  both sides and was not refused, and `g.SafeGoal`, `g.Contract`, `g.DenoteEq` and `g.specs` were
+  not checked at all. Now every `mp` command that declares or records anything (`mp def`,
+  `mp prove`, `mp extern`, `mp unit`, `mp program`) first refuses, in `requireModule`
+  (`Millipede/Meta/Foreign.lean`), when the tables of macros, of term, command, tactic and `do`
+  element elaborators or of parsers hold an entry declared outside Lean (`Init`, `Std`, `Lean`,
+  `Lake`) and `Millipede.Meta`, an entry any other module adds, global or scoped, any entry the
+  current file adds, global, scoped or local, or a binding of a key that neither Lean builds in
+  nor an admitted module makes; and while an option under `debug` is set. This reads what is in
+  force, not how it was spelled, so it holds even where the scanners are wrong. What the imports
+  hold is read once per file. `checkGenerated` now also checks `g.specs`, `g.SafeGoal`,
+  `g.Contract`, `g.DenoteEq`, `g.CostLe` and a program's `Invariant`, `InitEstablishes` and
+  `StepPreserves`; it remains the check that stops a macro of an admitted module from changing a
+  declaration through the command alone. The trust left is in the files of the elaborator, which
+  the next entry pins. Seeded in the code audit's seeded run (`scripts/lib/meta-audit.sh`): the
+  term macro in the module, `local`, and imported from another module, the declaration macro in
+  the module, the `debug` option, each refused at `mp def`, and the declaration macro from a
+  module `mp` admits, refused by `checkGenerated`.
+- `deriving Data` is held to the same. It generates the `Data` instance, its rewrite rules, and
+  for a structure with ghost data the checked constructor `T.mk?`, whose tests of the
+  propositions a changed definition could drop, and a `grind` tag of each ghost field; the
+  hourly audit found none of them checked. It now refuses to run while a syntax extension `mp`
+  does not admit is in force, checks `T.mk?` with `checkGenerated` (in the scope of `Classical`
+  that its command opens), and checks that each tag added only E-matching theorems of its field
+  and no declaration. Seeded in the code audit's seeded run: a macro that changes `T.mk?` in the
+  module, refused at `deriving Data`, and from a module `mp` admits, refused by the check of
+  `T.mk?`, and a macro from such a module that turns a tag into another command, refused by the
+  check of tags.
+- `Millipede/Meta/` is exempt from the scanners' refusals of meta code and syntax and from the code
+  audit, so which files are there is pinned: `scripts/lib/meta-files.txt`, a guard file, lists
+  them, and both scanners refuse any other file under `Millipede/Meta/` (the pre-commit scan reads
+  the list as the change records it), as the code audit audits one like any module of the
+  library. A new or renamed file of the elaborator is added to the list by the lead, in an
+  audited edit; an agent that needs one asks. `Millipede/Meta/ProofTactics.lean`, the proofs'
+  shared tactics, is an ordinary edit path, so both scanners hold it to tactic macros that only
+  rewrite tactics: no import, only its header, section and namespace, `set_option hygiene false
+  in`, `syntax … : tactic` and `macro`/`macro_rules` whose right-hand sides are tactic quotations,
+  with no `do`, `$(…)`, `open`, declaration, quotation of another category, name under `Lean` (but
+  the simp-lemma parser its `syntax` names) or name through which a tactic runs elaborator code.
+  And an option under `debug`, such as `debug.skipKernelTC`, which lets a declaration skip the
+  kernel, is refused in every Lean file, the elaborator's included, but for the one exact line of
+  `Millipede/Meta/Foreign.lean` with which `mp` reads the options in force to refuse to run while
+  one is set. Each is seeded in `scripts/lib/scan-seeds.sh`.
 - Every file of the library starts with the `module` header, a file of the library outside the
   object writer and the two mains (and the elaborator's trace and registry) may not mention `IO`
   at all, and the lakefile may not give a library or executable as an inline table or dotted key,
@@ -213,6 +317,17 @@ do what a C compiler would do, and preserve modularity.
   loader place each module and the reactor. The shared modularity patterns refuse the earlier
   whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
   statements of the two theorems.
+- Performance only; the rules above are unchanged. `checkSealed` walked the whole closure of
+  imported constants again for every proof, about 2.3 s each. It now keeps, for one file only, the
+  imported constants that a successful check passed and those found to mention no function. The
+  cache lives in a non-persistent environment extension, so it is never exported and goes back
+  with the environment when a command fails. It holds no constant of the current module, no
+  private constant and no `Agrees` or `coreSpec` exemption. It is keyed on the imported Millipede
+  functions that `mentionedFn` looks for, which are fixed for a file. `mentionedFn` records that a
+  constant mentions nothing only once its search is complete, so a verdict does not depend on the
+  order of the walk. `usedConstants` is plain `getUsedConstants`, which already names the
+  structure of a projection. BoxC and BoxS in `scripts/test-multimodule.sh` check projections,
+  BoxS within one module after earlier proofs have passed.
 
 ## Linking and the checks of the compile
 
@@ -239,6 +354,19 @@ do what a C compiler would do, and preserve modularity.
   `Driver.withInstances`, and `Separate` does not list them.
 
 ## Semantics and proofs
+
+- `mp_eval` replaces each numeral of a Core literal of at least 4096 by a variable while it
+  evaluates the term, and puts the numerals back before its last step. The variable carries the
+  fact `Eval.Lit n k` and the bounds of `k`, and `Eval.Lit.intro` introduces it, so instantiating
+  the proof does not substitute the numeral back. Where a step of `simp` holds by definition, the
+  kernel re-evaluates the Core term on symbolic arguments. It computes `x * n` for a variable `x`
+  by unfolding the multiplication `n` times, so `t * 1000000` took 40 s to check, twice. When the
+  evaluation fails with variables, it is run again as before.
+- `simp` rewrites only the condition of `Eval.branch`, the form an `if` of a Core term takes in
+  `mp_eval` and `mp_safe`, by the congruence lemma `Eval.branch_congr`. So neither side is
+  evaluated before the case split picks one. `mp_safe` also indexes a written-out list by its
+  equations rather than by `getElem?_pos`, whose side condition about the length cost a `decide`
+  at each step.
 
 - The inliner's substitute copies in and out as a call does: it binds each reference argument and
   a copy of the value it points at, runs the body on parameters that borrow the copies, and
@@ -330,7 +458,52 @@ do what a C compiler would do, and preserve modularity.
   variable, an extern call of scalars is never stuck whatever the answer, a callee is read
   through the spec the environment meets, an `if` splits on its condition, and a loop whose body
   keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
-  meaning of the answers, so these functions get no normal form in a monad of the world.
+  meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
+  form too.
+
+## Effects and traces
+
+- `Millipede/Meta/Effect.lean` and `Millipede/Meta/Trace.lean` are listed in
+  `scripts/lib/meta-files.txt`. They are the elaborator's part for trace contracts: the effectful
+  normal form's calls and triples, and the temporal library that contracts use. The lead decided
+  this, and the hourly audit reviews them.
+
+- An effectful function has a normal form `f ctx world xs`. Its first argument is the context of a
+  Core run, `ctx`, and its result has the world after the call as its last component. It makes
+  each call of an extern or of an effectful function with `Effect.call`. That is Core's own
+  `Ctx.call`, and it reads what the call gives back as Lean values by choice. So the normal form
+  calls the meaning the environment gives the callee's symbol. It never calls the callee's normal
+  form, and its proofs read the callee only through `g.coreSpec`. Giving the normal form the
+  oracle alone would not work, because an environment that meets the callees' specs need not agree
+  with their normal forms under the same oracle.
+- The Core contract of an effectful function is `Effect.spec`. It quantifies over every tuple of
+  Lean arguments whose encodings are the arguments, so a caller needs no injectivity of encodings
+  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this for
+  scalars, `Unit` and pairs of them. A caller that reads the postcondition of a callee whose result
+  is a structure is not supported yet.
+- The `ensures` clause of an effectful function may name `trace`, the world before the call,
+  `events`, the events the call appends, and `width`, the width of a word. An extern call's event
+  holds words, and on a 32-bit target a 64-bit argument takes two of them, so a contract about
+  an event's words must say which width it means.
+- An effectful call is a statement of its own (`let x := g …`), because the normal form updates the
+  world after each call. A call nested in an expression is refused with a message. Every program in
+  the repository already writes its calls this way.
+- The specification of an effectful function, `f.spec`, assumes that the arguments fit the
+  signature at the run's width, as every call's arguments do. A caller proves this of the arguments
+  of each effectful call, from its own. A `usize` that a root holds is below the word's size only
+  because the root's own encoding is admitted.
+- An extern call is read in a caller's proof as one event of that extern's name. The answer's
+  word gives a result of a word or a byte. `Effect.extern_triple` and `Effect.triple_weaken`
+  derive this once per extern, by evaluating Core's extern call at each width. So the goals of
+  the caller's proof never hold the bytes of an extern call.
+- A loop of an effectful normal form carries the world as its last carried variable. The loop's
+  simulation (`Loop.Frame.worldOf`) reads the Core state's world from the carried state.
+- An effectful function has a normal form only when it states a trace contract with `ensures`.
+  Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
+  before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
+  the `denote_eq` of `respond` alone took 52 s. A caller with a trace contract reads an effectful
+  callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
+  its own trace contract, even if that contract is only `ensures True`.
 
 ## Ghost data
 
@@ -434,10 +607,78 @@ do what a C compiler would do, and preserve modularity.
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 
+## Type indices, linearity and units
+
+- An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
+  reduces it with every definition unfolded, through `reduceStatic`, and two types are equal when
+  their indices reduce to the same term. A field's type may not depend on an index, so every index
+  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
+  variable is refused, because a function generic over an index would need unit polymorphism,
+  which DECISIONS 6 leaves out.
+- A type is declared linear by `deriving Linear, Data`, an instance of the class `Linear` that the
+  `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
+  in the order written and the `Data` instance cannot be changed once made; the handler refuses
+  the other order with a message. An attribute would have needed a registry outside the list of
+  extensions the code audit allows.
+- Core has no form that takes a structure apart, so reading a field of a variable whose structure
+  is declared linear, or reading a linear field, takes the variable apart in both the elaborator's
+  check and `Borrow.linExp`: the variable is used up, each linear field may be read once, and each
+  must have been read when the variable's scope ends. `let ⟨a, b⟩ := x` reads every field, binding
+  one written `_` to a hidden variable. A field of a linear value is read without using the value
+  up only through a reference.
+- `let x := replace p e` is the Core term `let x := p; p := e`, which `Borrow.linExp` recognises
+  by its shape, so a linear part of a variable or a reference keeps a value. Its indices must be
+  variables or numerals, so the translation binds no temporary around the statement.
+- The elaborator checks linearity on the typed body as well as the compile checking it on Core,
+  so that a refusal names the variable as the source writes it. The two follow the same rules.
+- Quantities are the library type `Q u` over `Measure D`, whose Core type is the structure of one
+  `UInt64` rather than a bare word, so units use the one mechanism of indices and a derived
+  layout. A quantity is one word, passed and returned in one register.
+- `Q.conv q` converts to the unit its context expects, multiplying by the exact factor from a
+  coarse unit to a fine one, with the usual obligation, or dividing from a fine unit to a coarse
+  one, which rounds down. Units of different dimensions, or whose scales do not divide one
+  another, are refused, so `KiB` and `kB` do not convert.
+- A constructor of several fields has the structure of its fields as its Core payload, and a
+  pattern binds each field, which the Core term reads out of the payload.
+- A multiplication by a large numeral makes the kernel's check of `mp def`'s proofs slow: `t *
+  1000000` with a precondition takes about 40 seconds where `t * 1000` takes under one. The cause
+  is not found; the tests use factors of a thousand.
+
+## Effect sets and capabilities
+
+- `Millipede/Meta/Cap.lean` and `Millipede/Meta/Capability.lean` are the elaborator's part for
+  effect sets and capability tokens, listed in `scripts/lib/meta-files.txt`.
+- A class is a dotted name, and a class covers each class whose name it begins, so `stdio`
+  covers `stdio.out`. The index of `Cap c` is a string, `Cap "stdio.out"`, because a string
+  literal reduces to itself and a `Name` literal does not reduce to a form the elaborator can
+  read reliably.
+- An extern that declares no classes has the class of its own name and needs no capability, so
+  the programs written before tokens keep working. Only an extern that declares its classes is
+  gated.
+- A function holds the capabilities it takes as parameters, `Cap c` or `&Cap c`. Tokens are not
+  kept in structures, arrays, pairs or enums, or behind `&mut`, and `mp program` grants `init`
+  and `step` the tokens they take. Because tokens are erased, a token parameter does not change
+  the reactor's signature, so `step` can hold a token that `init` does not.
+- Tokens are erased on the typed body, after the linearity check and before the Core term and
+  the normal form are built, so the linearity of tokens is checked as for any declared linear
+  type and nothing after the elaborator sees a token. A declaration publishes its token
+  parameters and token result in `FnDecl.caps` for callers' checks only.
+- A function's published effect set is its declared one when it reaches the world, or else the
+  union of its callees'. A function that reaches no extern has the empty set whatever it
+  declares, because the empty set is what keeps it a pure function with a normal form.
+- `Core.Exp.eval_world` is now the instance of `Core.Exp.eval_keeps`, which holds for any
+  reflexive and transitive relation of worlds that each call keeps, and
+  `Core.Fn.meaning_appendsOnly` is the meaning of an effect set. No theorem per function states
+  its effect set yet, because a class names externs across modules, and a statement local to one
+  module would need a classification of extern names that its callees' statements share.
+- The set of classes a program grants is not written to the ledger yet, because `mp build` does
+  not write the ledger.
+
 ## Targets
 
-- The compiler stays under 75,000 lines (`scripts/loc.sh`), proofs included, as WORKING.md
-  requires; the owner raised it from 50,000. Proofs are factored and lean on automation, and
+- The compiler stays under 75,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`
+  does, leaving out blanks, comments and tests), proofs included, as WORKING.md requires; the
+  owner raised it from 50,000 and set this way of counting. Proofs are factored and lean on automation, and
   state only the facts a theorem needs: many near-copies of lemmas were the failure of the
   previous implementation. Work that grows the library comes with its shrinking: what the
   targets share goes into the backend layer, and parallel proofs written by different agents are
@@ -462,6 +703,36 @@ do what a C compiler would do, and preserve modularity.
   caller's frame pointer and the return address at the top of the frame, with the callee-saved
   registers below it and everything else addressed from the stack pointer. A target whose frame
   differs gives its own layout.
+- An object format (`ObjectFormat`, `Object/Format.lean`) is the writer and reader of relocatable
+  files, the linker, the writer of executables and the loader model of the system that runs them,
+  and `ObjectFormat.Verified` is what each format proves: reading back an object's file gives the
+  object in the writer's form, the loader starts a linked image's executable in the state
+  `Loader.Loaded.ofImage`, and every state the loader gives places the stack as
+  `Loader.StackPlaced` says. ELF is the instance `ObjectFormat.elf`, proved by
+  `ObjectFormat.elf_verified`. What the formats share lives outside the instances: little-endian
+  fields and string tables with the lemmas that read them back (`Object/Bytes.lean`), the
+  placement of an image's segments at file offsets congruent to their addresses
+  (`Object/Image.lean`), the linker with its relocation kinds and their fields, and the state a
+  loader gives (`Object/Loader.lean`).
+- An operating system (`Os`, `Backend/Os.lean`) is what the compiler knows of the system: how a
+  system call is made, the entry symbol, and the functions every executable imports from the
+  system's libraries. The calls a program may make, their buffers and the calls that end the
+  process are the same on every system, by their x86-64 Linux numbers, so a trace means the same
+  everywhere. Linux (`Os.linux`) takes every call at the trap instruction. A system with a table
+  of service functions has each system call turned into a call of its function by
+  `Backend.callServices` before register allocation, so the selector compiles it as any other
+  call, and one whose table lacks a number refuses the call. The system's loader model, which
+  gives the state the process starts in, belongs to the object format, and the stack it gives is
+  `ObjectFormat.stackResidue` above a multiple of 16, which is 8 on x86-64 Windows, which calls the
+  entry, and 0 elsewhere.
+- An executable that imports functions from shared libraries is linked by `Linker.linkImports`,
+  which puts before the program's objects an object of thunks, one per import, each defining the
+  import's symbol and jumping through a word of its `.data` section, which the system's loader
+  fills with the function's address. The thunks use the relocation kinds every machine has, so
+  the linker's proofs cover them. The image lists each import's thunk and word, the loader model
+  takes the word's bytes from the background, and the machine model treats a call that reaches a
+  thunk as the call of the function it names, which puts the thunk's code and the system's loader
+  in the trusted base.
 - An object and an image name their machine (`Obj.Machine`), as an ELF file does. The writer puts
   it in the file header and picks the relocation type numbers by it, the reader reads it back, the
   linker refuses an object for another machine than the one it links for, and the loader model
@@ -556,3 +827,72 @@ do what a C compiler would do, and preserve modularity.
   its writability checked, so the event and the stuck cases would differ from Core's, and the
   simulation of a system call would fail. `SyscallSpec.linux` gives none. The slices it compares
   are `Lower.sliceSlots`, which the Linux check `SyscallSpec.linuxAgrees` also reads.
+- arm64 macOS (`A64.macosToolchain`, `arm64-macos`) reuses the AArch64 backend and reactor with
+  Mach-O files (`ObjectFormat.macho`, proved by `ObjectFormat.macho_verified`). macOS has no
+  stable system-call interface, so `Os.macos` makes each system call through libSystem as a C
+  compiler's output does: `_read`, `_write`, `__exit` for Linux's `exit` and `_exit` for
+  `exit_group`, the symbols of C's `read`, `write`, `_exit` and `exit`. Every executable imports
+  the four from `/usr/lib/libSystem.B.dylib`, and dyld calls the reactor through `LC_MAIN`.
+- A Mach-O executable maps the 4 GiB below its header as `__PAGEZERO`, holds each segment of the
+  image in a segment command of its own on 16 KiB pages, the code's segment `__TEXT` also mapping
+  the header from the file's start, and places the image's thunks in the section `__stubs` and
+  their words in `__got`. The indirect symbol table names the function of each stub and word, and
+  bind opcodes of `LC_DYLD_INFO_ONLY` ask dyld to write each word; a position independent image has
+  only relative relocations, so nothing is rebased. The loader model maps each segment with
+  sections over the span of its sections, finds the imports from the stubs and the indirect
+  symbol table, and takes the words of `__got` from the background. `A64.macosStep` is the trusted
+  model of libSystem's entry points: at a stub's entry it makes the function's system call with
+  the arguments in `x0` to `x5`, leaves `x1` to `x18`, `x30` and the flags undefined as a C
+  function may, and returns to `x30`.
+- The Mach-O writer spells the names of segments, sections and paths as bytes, since proofs
+  cannot compute the bytes of a string, and the reader names each section by its kind, as the
+  linker places sections by kind. Mach-O keeps no symbol sizes and keeps the addend of
+  `ARM64_RELOC_UNSIGNED` in the word it patches, so `MachO.WellFormed` asks that an `abs64`'s word
+  hold its addend and that a `call26` have none; `pc32` has no single arm64 relocation.
+- arm64 macOS kills an executable without a code signature, and the writer gives none, so an
+  executable must be signed (`codesign -s -`) before it runs; `ld64.lld` signs what it links. No
+  macOS machine runs the tests: `scripts/test-macho.sh` checks the files with the LLVM tools and
+  links the objects with `ld64.lld`.
+- A call of a libSystem function counts as a call of C in `Driver.bounds`, so a program built for
+  arm64 macOS that makes a system call has no stack or step bound. Declaring the service functions
+  with bounds would give them back.
+- x86-64 Windows (`X64.windowsToolchain`, `x86_64-windows`) reuses the x86-64 backend with COFF
+  objects and PE32+ executables (`ObjectFormat.pe`, proved by `ObjectFormat.pe_verified`).
+  Windows offers file input and output through kernel32 with handles and the Win64 convention, so
+  every program links a runtime of three functions, `__mp_read`, `__mp_write` and `__mp_exit`,
+  which take System V arguments, find the stream's handle with `GetStdHandle(-10 - fd)` and call
+  `ReadFile`, `WriteFile` or `ExitProcess`. `Os.windows` makes Linux's `read`, `write` and `exit`
+  through them and refuses `exit_group`. Every executable imports the four functions from
+  `KERNEL32.dll`, and Windows calls the entry, so the reactor starts with `sub rsp, 8`.
+- Calls between Millipede's functions keep the System V convention on Windows, against the rule
+  that every call uses the target's C convention, so only the runtime makes Win64 calls. Calling
+  C on Windows needs the Win64 convention in selection, which the work on conventions is to give.
+- A PE executable is marked `DYNAMIC_BASE` and `HIGH_ENTROPY_VA` and has no base relocations,
+  since an image Millipede links is position independent and holds no absolute address, so
+  Windows may map it at any base without patching it. The loader model takes the base as the load
+  bias, a multiple of 64 KiB, and wine runs the executables at their preferred base.
+- A PE executable reserves and commits the same 1 MiB of stack, so the whole stack is mapped from
+  the start and a frame needs no stack probes. The loader model refuses a configuration whose
+  stack is larger than the executable commits.
+- Each import of a PE executable has an import descriptor of its own, which Windows allows, so
+  that every descriptor and lookup table has the same size, and the imports are not grouped by
+  library. A function's name is preceded by a zero hint. The import address table is the run of
+  the image's words of its imports, which the linker leaves zero, since Windows names each
+  function from the lookup table before it writes the word.
+- Windows knows nothing of the thunks through which a program calls an imported function, so the
+  loader model takes the thunk of the import whose word is `n` bytes into the import address table
+  to be the code `n` bytes into the first section, as Millipede's linker places them, which puts
+  that placement in the trusted model. The loader model maps every section but the one that holds
+  the import directory, which only the loader reads.
+- `X64.windowsStep` is the trusted model of kernel32's entry points. `GetStdHandle` gives the
+  handle of a standard stream, which `LoadConfig.stdHandles` gives and the loader copies into the
+  state, so a theorem holds for every choice of handles, and the loader refuses handles that are
+  not three distinct ones. `ReadFile` and `WriteFile` make Linux's `read` and `write` on the
+  stream whose handle they take, with the event a Linux trace records, and store a 32-bit count,
+  and `ExitProcess` makes `exit`. A call leaves `rcx`, `rdx` and `r8` to `r11`, the flags and the
+  32 bytes of shadow space undefined. The count of a read or write takes 32 bits, so a run matches
+  its source only while every read and write asks for fewer than `2^32` bytes, which is a world
+  assumption of every program built for Windows.
+- The runtime's functions are trusted code until `X64.RuntimeCall.Statement` is proved. A call of
+  the runtime counts as a call of C in `Driver.bounds`, as a call of libSystem does on macOS.
+  `scripts/test-pe.sh` runs the executables Millipede and `lld-link` give under wine.

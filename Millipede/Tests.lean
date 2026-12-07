@@ -32,4 +32,9 @@ public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
 public import Millipede.Tests.Ghost
+public import Millipede.Tests.MachO
+public import Millipede.Tests.Pe
+public import Millipede.Tests.MetaEffect
+public import Millipede.Tests.MetaIndices
+public import Millipede.Tests.MetaCaps
 public import Millipede.Tests.A64Syscall

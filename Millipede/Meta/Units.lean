@@ -1,0 +1,50 @@
+module
+
+public import Millipede.Meta.Data
+
+/-!
+# Units of measure
+
+A quantity `Q u` is a word that counts one category of thing at one scale, its unit `u`. A program
+declares its dimensions as a Lean type, such as an enum with `time` and `bytes`, and each unit as
+a `Measure`: a dimension and the number of base units, the smallest of the dimension, in one of
+this unit. A unit is a type index, which the elaborator compares and erases, so `Q ns` and
+`Q ms` are different types whose Core type is that of a structure holding one `UInt64`.
+
+`mp def` lets `+`, `-` and `%` and the comparisons take two quantities of one unit, multiplies
+and divides a quantity by a plain number, and divides two quantities of one unit into a plain
+number. Multiplying two quantities is refused, because there is no algebra of dimensions.
+`Q.conv v q` converts `q` to the unit `v` of the same dimension, multiplying by the exact factor
+from a coarse unit to a fine one, which carries the obligation that the product fits, or
+dividing by it from a fine unit to a coarse one, which rounds down.
+-/
+
+@[expose] public section
+
+namespace Millipede
+
+/-- A unit of the dimensions `D`: a dimension and the number of base units in one of this unit.
+This is data, which the elaborator reads when it converts between units. -/
+structure Measure (D : Type) where
+  /-- the dimension the unit measures -/
+  dim : D
+  /-- the number of base units, the smallest of the dimension, in one of this unit -/
+  perBase : Nat
+
+/-- A quantity of the unit `u`, a word whose value counts units `u`. -/
+structure Q {D : Type} (u : Measure D) where
+  /-- the number of units -/
+  val : UInt64
+  deriving DecidableEq
+
+/-- A quantity is laid out as the structure of its word, whatever its unit, as `deriving Data`
+lays out a structure. -/
+instance {D : Type} {u : Measure D} : Data (Q u) where
+  ty := Core.Ty.struct (Core.TyList.ofList [Data.ty UInt64]) false
+  toVal q := Core.Val.agg [Data.toVal q.val]
+
+/-- The encoding of a quantity, which the proofs of `f.denote_eq` rewrite with. -/
+@[simp] theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
+    Data.toVal q = Core.Val.agg [Data.toVal q.val] := (rfl)
+
+end Millipede

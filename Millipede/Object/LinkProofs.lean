@@ -29,10 +29,7 @@ because the exports each object sees come from earlier objects.
 
 namespace Millipede.Linker
 
-open Millipede.Obj Millipede.Elf
-
-/-- The number held little-endian in a list of bytes, which is Core's `bytesToNat`. -/
-abbrev leValue : List UInt8 → Nat := Core.Layout.bytesToNat
+open Millipede.Obj Millipede.Bytes
 
 /-- A 32-bit field read as a signed number. -/
 def signed32 (value : Nat) : Int :=
@@ -48,14 +45,6 @@ def jalOffset (word : Nat) : Int :=
   let imm : Nat := word / 2 ^ 31 % 2 * 2 ^ 20 + word / 2 ^ 21 % 2 ^ 10 * 2 +
     word / 2 ^ 20 % 2 * 2 ^ 11 + word / 2 ^ 12 % 2 ^ 8 * 2 ^ 12
   if imm < 2 ^ 20 then imm else (imm : Int) - 2 ^ 21
-
-/-- The little-endian bytes of the low `count` bytes of a number read back as the number modulo
-`256 ^ count`. -/
-theorem leValue_le (count value : Nat) : leValue (le count value) = value % 256 ^ count :=
-  Core.Layout.bytesToNat_natBytes value count
-
-theorem length_le (count value : Nat) : (le count value).length = count := by
-  simp [le, Memory.natBytes]
 
 /-- The word `relocField` writes for a `jal` relocation holds `jal ra` in its low 12 bits and the
 offset in its immediate. The proof splits the offset into the four groups of bits `jalImmBits`
@@ -452,15 +441,6 @@ theorem runBytes_slice {pos : Nat} {entries : List (Placed × List UInt8)}
         Nat.add_sub_cancel_left]
       exact ih ascending.2 inRest
 
-theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
-  unfold alignUp
-  split
-  · exact Nat.le_refl pos
-  · have divided := Nat.div_add_mod (pos + align - 1) align
-    have below := Nat.mod_lt (pos + align - 1) (show align > 0 by omega)
-    rw [Nat.mul_comm] at divided
-    omega
-
 /-- Sections placed by `placeRun`, each with bytes as long as the section, are in increasing
 order of address. -/
 theorem placeRun_ascending {pos : Nat} {entries : List (Placed × List UInt8)}
@@ -672,8 +652,8 @@ theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
     | inr inRest => exact List.mem_cons_of_mem _ (ih inRest)
 
 /-- Each run `layoutRuns` gives places the sections of its kind from its start. -/
-theorem layoutRuns_placed {refs : List SectionRef} {pos : Nat} {kinds : List SectionKind} :
-    ∀ run ∈ layoutRuns refs pos kinds,
+theorem layoutRuns_placed {refs : List SectionRef} {page pos : Nat} {kinds : List SectionKind} :
+    ∀ run ∈ layoutRuns refs page pos kinds,
       run.placed = placeRun run.start (refs.filter fun ref => ref.sec.kind = run.kind) := by
   intro run mem
   induction kinds generalizing pos with
@@ -686,9 +666,9 @@ theorem layoutRuns_placed {refs : List SectionRef} {pos : Nat} {kinds : List Sec
 
 /-- Each run of the layout of objects that pass `checkObjects` is placed as `RunPlaced` says, and
 its sections are of its kind. -/
-theorem layoutRuns_runPlaced {objects : List Object} {pos : Nat} {kinds : List SectionKind}
+theorem layoutRuns_runPlaced {objects : List Object} {page pos : Nat} {kinds : List SectionKind}
     (checked : checkObjects 0 objects = .ok ()) :
-    ∀ run ∈ layoutRuns (sectionRefs objects) pos kinds,
+    ∀ run ∈ layoutRuns (sectionRefs objects) page pos kinds,
       RunPlaced objects run ∧ ∀ placed ∈ run.placed, placed.ref.sec.kind = run.kind := by
   intro run mem
   have placedEq := layoutRuns_placed run mem
@@ -999,5 +979,18 @@ theorem link_relocation (linked : Linked) (site : RelocSite linked.objects)
     (fun _ mem => by cases mem) resolved objFound symFound
   rw [Nat.zero_add] at address
   exact ⟨_, symFound, _, address, segment, segmentMem, holds⟩
+
+/-- The image `link` gives is for the machine it links for. -/
+theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image}
+    (links : link objects opts = .ok image) : image.machine = opts.machine := by
+  unfold link at links
+  simp only [Bytes.bind_eq_ok] at links
+  obtain ⟨_, -, _, -, _, -, ended⟩ := links
+  split at ended
+  · simp [throw, throwThe, MonadExceptOf.throw] at ended
+  · split at ended
+    · simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at ended
+    · simp only [pure, Except.pure, Except.ok.injEq] at ended
+      rw [← ended]
 
 end Millipede.Linker

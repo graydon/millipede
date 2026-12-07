@@ -39,7 +39,7 @@ theorem jal_field {callee site : Nat} {field : List UInt8}
     simp only [encodeBytes, encode, scaledField, simmField,
       show ((callee : Int) - site) % 2 = 0 by omega, hdiv, and_self, ite_true, Option.map_some,
       hpat, hra, hpack, Backend.wordBytes_eq_le, Option.some.injEq]
-    refine congrArg (Elf.le 4) ?_
+    refine congrArg (Bytes.le 4) ?_
     simp only [BitVec.toNat_add, RV64.place, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth,
       BitVec.extractLsb'_toNat, BitVec.toNat_ofInt, BitVec.toNat_ofNat, Nat.shiftLeft_eq,
       Nat.shiftRight_eq_div_pow, Linker.jalRaOpcode, Linker.jalImmBits, Int.add_zero]

@@ -1,0 +1,33 @@
+# The Lean files of the elaborator, Millipede/Meta/, which the scanners and the code audit exempt
+# from the refusals of meta code and syntax. Both scanners refuse any other file under
+# Millipede/Meta/: a new file there, or a renamed one, is added to this list by the lead, in an
+# audited edit of this guard file (doc/decisions.md, Modularity). One path per line; a line that
+# starts with `#` is a comment.
+Millipede/Meta/Cap.lean
+Millipede/Meta/Capability.lean
+Millipede/Meta/Check.lean
+Millipede/Meta/Command.lean
+Millipede/Meta/Data.lean
+Millipede/Meta/Denote.lean
+Millipede/Meta/Derive.lean
+Millipede/Meta/Effect.lean
+Millipede/Meta/Eval.lean
+Millipede/Meta/Foreign.lean
+Millipede/Meta/Generic.lean
+Millipede/Meta/Ghost.lean
+Millipede/Meta/Indices.lean
+Millipede/Meta/Ir.lean
+Millipede/Meta/Linear.lean
+Millipede/Meta/Loop.lean
+Millipede/Meta/Module.lean
+Millipede/Meta/Normal.lean
+Millipede/Meta/Ops.lean
+Millipede/Meta/Program.lean
+Millipede/Meta/ProofTactics.lean
+Millipede/Meta/Quantity.lean
+Millipede/Meta/Refine.lean
+Millipede/Meta/Registry.lean
+Millipede/Meta/Safe.lean
+Millipede/Meta/Trace.lean
+Millipede/Meta/Unit.lean
+Millipede/Meta/Units.lean
