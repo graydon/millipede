@@ -103,13 +103,8 @@ theorem Holds.congrHome {fst : Flat.State width.bits} {cell : Cell} {v : Val}
     (below : pointsBelow lvl v = true) (h : Holds width homeOf fst cell v) :
     Holds width homeOf' fst cell v := by
   unfold Holds at h ⊢
-  split at h
-  · exact h
-  · obtain ⟨admits, w, word, slot⟩ := h
-    refine ⟨admits, w, ?_, slot⟩
-    unfold wordOf at word ⊢; split at word <;> simp_all [pointsBelow, refAddr]
-  · split at h <;> simp_all [pointsBelow, SliceHolds]
-  · rwa [Ty.encodeIn_congr agree _ _ below]
+  split at h <;> (try unfold wordOf at h ⊢) <;> (try split at h) <;>
+    simp_all [pointsBelow, refAddr, SliceHolds, Ty.encodeIn_congr agree _ _ below]
 
 end congr
 
@@ -119,9 +114,7 @@ end congr
 theorem Span.disjoint_of_bytes {s t : Span}
     (apart : ∀ a, s.contains a = true → t.contains a = true → False) : s.disjoint t = true := by
   have := apart s.addr; have := apart t.addr
-  simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at *
-  simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
-  grind
+  simp only [Span.contains, Span.disjoint] at *; grind
 
 /-- Disjointness of spans does not depend on their order. -/
 theorem Span.disjoint_comm (s t : Span) : s.disjoint t = t.disjoint s := by
@@ -132,10 +125,8 @@ theorem frame_access {mem : Memory} {dataAddr dataBytes : Nat} {rest : List Regi
     (regions : mem.regions = frameRegion dataAddr dataBytes :: rest) {addr len : Nat}
     (lo : dataAddr ≤ addr) (hi : addr + len ≤ dataAddr + dataBytes) :
     mem.readable addr len = true ∧ mem.writable addr len = true := by
-  simp only [Memory.readable, Memory.writable, regions, List.all_eq_true, List.mem_range,
-    List.any_cons, frameRegion, Region.contains, Bool.and_eq_true, Bool.or_eq_true,
-    decide_eq_true_eq]
-  exact ⟨fun i lt => .inl ⟨by omega, by omega⟩, fun i lt => .inl (by simp; omega)⟩
+  simp [Memory.readable, Memory.writable, regions, frameRegion, Region.contains]
+  constructor <;> intros <;> omega
 
 /-! ## References point down -/
 
@@ -147,9 +138,11 @@ theorem pointsDown_iff {st : State} :
   simp only [pointsDown, State.cellAt, List.all_eq_true, List.mem_range]
   grind
 
-/-- Dropping the newest cell keeps every reference pointing down. -/
-theorem pointsDown_pop {st : State} (h : pointsDown st = true) : pointsDown st.pop = true := by
-  simp only [pointsDown_iff, State.pop, List.getElem?_tail, List.length_tail] at h ⊢; grind
+/-- A path into a cell of a scope lives where it did once a variable is pushed. -/
+theorem homeIn_push {width : Width} {run : Run width} {scope : Scope} {nv : Var} {path : Path}
+    (lt : path.root < (cellsOf run scope).length) :
+    homeIn run (scope.push nv) path = homeIn run scope path := by
+  simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
 
 /-! ## Leaving a scope -/
 
@@ -160,12 +153,9 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
     Inv run scope alloc st.pop fst := by
   have len := inv.cells.1
   rw [cellsOf_push, List.length_cons] at len
-  have agree : ∀ path, path.root < (cellsOf run scope).length →
-      homeIn run scope path = homeIn run (scope.push nv) path := fun path lt => by
-    simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
   have down := pointsDown_iff.1 inv.refsDown
-  have mem : ∀ c ∈ cellsOf run scope, c ∈ cellsOf run (scope.push nv) := fun c h => by
-    rw [cellsOf_push]; exact List.mem_cons_of_mem _ h
+  have mem : ∀ c ∈ cellsOf run scope, c ∈ cellsOf run (scope.push nv) := fun c h =>
+    cellsOf_push .. ▸ List.mem_cons_of_mem _ h
   refine
     { inv with
       cells := ⟨by simp [State.pop, len], fun i cell v hc hv => ?_⟩
@@ -179,12 +169,15 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       spans := fun c h => inv.spans c (mem c h)
       hiddenBuf := fun bytes h =>
         let ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h; ⟨a, b, c, fun cell hc => d cell (mem cell hc)⟩
-      refsDown := pointsDown_pop inv.refsDown }
+      refsDown := by
+        have := inv.refsDown
+        simp only [pointsDown_iff, State.pop, List.getElem?_tail, List.length_tail] at this ⊢
+        grind }
   -- a cell below the innermost holds its value, whose references name cells below it
   simp only [State.pop, List.getElem?_tail] at hv
   have lt := (List.getElem?_eq_some_iff.1 hc).1
-  exact (inv.cells.2 (i + 1) cell v (by rw [cellsOf_push]; exact hc) hv).congrHome agree
-    (pointsBelow_mono (by omega) v (down (i + 1) v hv))
+  exact (inv.cells.2 (i + 1) cell v (by rw [cellsOf_push]; exact hc) hv).congrHome
+    (fun _ lt => (homeIn_push lt).symm) (pointsBelow_mono (by omega) v (down (i + 1) v hv))
 
 /-! ## Entering a scope -/
 
@@ -236,16 +229,12 @@ theorem FreshHome.span {width : Width} {run : Run width} {scope : Scope} {alloc 
     rcases hc with ⟨w, hw, rfl⟩ | target
     · -- an outer variable's bytes lie below the top of the data block before the new one
       obtain ⟨off', hh, rfl⟩ := varCell_span ht
-      have := inv.allocated.data w hw off' hh
-      simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
-      omega
+      have := inv.allocated.data w hw off' hh; simp [Span.disjoint]; omega
     · -- a target's bytes lie outside the free stack
       exact Span.disjoint_of_bytes fun a h h' => by
         simpa [runOk.targets c target t ht a h'] using free a h
   · obtain ⟨-, -, outside, -⟩ := inv.hiddenBuf bytes h
-    exact Span.disjoint_of_bytes fun a h h' => by
-      simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h'
-      simpa [free a h] using (outside a h'.1 h'.2).1
+    exact Span.disjoint_of_bytes fun a h h' => by simp only [Span.contains] at h'; grind
 
 /-- A new innermost variable, in new storage that holds its value, extends `Inv` to the scope
 with the variable, when the references in the store still point down. -/
@@ -256,9 +245,6 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
     (down : pointsDown (st.push v) = true) :
     Inv run (scope.push nv) alloc' (st.push v) fst := by
   have len := inv.cells.1
-  have agree : ∀ path, path.root < (cellsOf run scope).length →
-      homeIn run (scope.push nv) path = homeIn run scope path := fun path lt => by
-    simp only [homeIn, cellsOf_push, pathHome_cons _ lt]
   have pushDown := pointsDown_iff.1 down
   have oldSlots : ∀ n ∈ (varCell run.dataAddr nv).slots,
       n ∉ (cellsOf run scope).flatMap Cell.slots ∧ n ∉ hiddenSlots scope := fun n h =>
@@ -274,9 +260,8 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
       allocated :=
         { slots := fun n h => by
             rw [cellsOf_push, List.flatMap_cons, List.mem_append] at h
-            rcases h with h | h
-            · exact ⟨(home.slots n h).2, (oldSlots n h).2⟩
-            · exact ⟨Nat.lt_of_lt_of_le (inv.allocated.slots n h).1 home.grows.slots,
+            exact h.elim (fun h => ⟨(home.slots n h).2, (oldSlots n h).2⟩) fun h =>
+              ⟨Nat.lt_of_lt_of_le (inv.allocated.slots n h).1 home.grows.slots,
                 (inv.allocated.slots n h).2⟩
           hidden := fun n h => Nat.lt_of_lt_of_le (inv.allocated.hidden n h) home.grows.slots
           data := fun w h off hw => by
@@ -286,18 +271,15 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
           top := home.grows.fit inv.allocated.top }
       apart := fun i j ne s t hs ht _ => by
         rw [cellsOf_push] at hs ht
-        match i, j, hs, ht with
-        | 0, 0, _, _ => exact absurd rfl ne
-        | 0, _ + 1, hs, ht =>
-          obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 ht
+        rcases i with _ | i <;> rcases j with _ | j
+        · exact absurd rfl ne
+        · obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 ht
           exact (home.span inv hs).1 c (List.mem_of_getElem? hc) t span
-        | _ + 1, 0, hs, ht =>
-          obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
+        · obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
           rw [Span.disjoint_comm]; exact (home.span inv ht).1 c (List.mem_of_getElem? hc) s span
-        | i + 1, j + 1, hs, ht => exact inv.apart i j (by omega) s t hs ht ‹_›
+        · exact inv.apart i j (by omega) s t hs ht ‹_›
       spans := fun c h s hs => by
-        rw [cellsOf_push] at h
-        rcases List.mem_cons.1 h with rfl | h
+        rcases List.mem_cons.1 (cellsOf_push .. ▸ h) with rfl | h
         · obtain ⟨-, -, end_, readable, writable, free⟩ := home.span inv hs
           exact ⟨end_, readable, fun _ => ⟨writable, fun a h => .inl (free a h)⟩⟩
         · exact inv.spans c h s hs
@@ -312,15 +294,12 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
   rw [cellsOf_push] at hc
   have below := pushDown i w hw
   simp only [State.push, List.length_cons] at below hw
-  cases i with
-  | zero =>
-    simp only [List.getElem?_cons_zero, Option.some.injEq] at hc hw
-    subst hc hw
-    exact holds.congrHome agree (by simpa [len] using below)
-  | succ i =>
-    simp only [List.getElem?_cons_succ] at hc hw
-    have lt := (List.getElem?_eq_some_iff.1 hc).1
-    exact (inv.cells.2 i cell w hc hw).congrHome agree (pointsBelow_mono (by omega) w below)
+  rcases i with _ | i <;>
+    simp only [List.getElem?_cons_zero, List.getElem?_cons_succ, Option.some.injEq] at hc hw
+  · subst hc hw
+    exact holds.congrHome (fun _ lt => homeIn_push lt) (by simpa [len] using below)
+  · exact (inv.cells.2 i cell w hc hw).congrHome (fun _ lt => homeIn_push lt)
+      (pointsBelow_mono (by have := (List.getElem?_eq_some_iff.1 hc).1; omega) w below)
 
 /-! ## Writing the hidden result buffer -/
 
@@ -336,9 +315,7 @@ theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
   split at h <;> try simpa only [SliceHolds, frame] using h
   next addr place =>
   obtain ⟨bytes, enc, read⟩ := h
-  refine ⟨bytes, enc, Eq.trans ?_ read⟩
-  simp only [Memory.readBytes]
-  refine List.map_congr_left fun i hi => ?_
+  refine ⟨bytes, enc, Eq.trans (List.map_congr_left fun i hi => ?_) read⟩
   have := Ty.encodeIn_length width homeOf cell.ty v bytes enc
   exact mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
     (by simp_all [Span.contains])
@@ -361,14 +338,11 @@ theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc 
   refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
   · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
     have := apart cell (List.mem_of_getElem? hc) s hs
-    simp only [Span.disjoint, Span.contains, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
-      Bool.and_eq_true] at this ha
-    simp only [Memory.writeBytes]; split <;> first | rfl | omega
+    simp only [Span.disjoint, Span.contains, Memory.writeBytes] at this ha ⊢; grind
   · intro a notFree notSpans
     simp only [Memory.writeBytes]; split
-    · rcases may a (by omega) (by omega) with free | ⟨span, mem, exclusive, contains⟩
-      · simp_all
-      · simp_all [notSpans span mem exclusive]
+    · rcases may a (by omega) (by omega) with free | ⟨span, mem, exclusive, contains⟩ <;>
+        simp_all
     · exact inv.untouched a notFree notSpans
 
 /-! ## Result classes and words -/
@@ -390,8 +364,7 @@ theorem ofTy_ok {width : Width} {ty : Ty} {cls : ResultClass}
   refine ⟨by simpa using noRef, ?_⟩
   split at h
   · cases h; exact .inl ⟨rfl, rfl⟩
-  · dsimp only at h
-    repeat' split at h
+  · dsimp only at h; repeat' split at h
     all_goals (cases h; simp; omega)
 
 /-- The checker gives the atom of a `return` the function's result type. -/
@@ -399,10 +372,7 @@ theorem typed_ret {ctx : Check.Ctx} {a : Atom} {ty : Option Ty}
     (h : Check.typeOf ctx (.ret a) = .ok ty) : Check.atomTy ctx a = .ok ctx.result := by
   simp only [Check.typeOf, Check.expectAtom, except_bind_ok] at h
   obtain ⟨u, ⟨t, typed, same⟩, -⟩ := h
-  revert same
-  cases hb : (t == ctx.result)
-  · simp [throw, throwThe, MonadExceptOf.throw]
-  · intro _; rw [typed, eq_of_beq hb]
+  revert same; cases hb : (t == ctx.result) <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- The single result word of a scalar is its number. -/
 theorem resultWords_scalar {width : Width} {s : Scalar} {n : Nat} (small : s.bytes width ≤ 8)
@@ -423,11 +393,8 @@ theorem resultWords_read (mem : Memory) (addr size : Nat) :
           Layout.bytesToNat (mem.readBytes (addr + 8) (min (size - 8) 8))] := by
   have window : ∀ k, Layout.window (mem.readBytes addr size) (8 * k) 8 =
       mem.readBytes (addr + 8 * k) (min (size - 8 * k) 8) := by
-    intro k
-    apply List.ext_getElem
-    · simp [Layout.window, Memory.readBytes, Nat.min_comm]
-    · intro i h₁ h₂
-      simp [Layout.window, Memory.readBytes, Nat.add_assoc]
+    intro k; apply List.ext_getElem <;>
+      simp [Layout.window, Memory.readBytes, Nat.min_comm, Nat.add_assoc]
   refine ⟨?_, ?_⟩ <;> simp [resultWords, List.range_succ, window]
 
 /-- The type `atomSrc` gives an atom is the type the checker gives it. -/
@@ -461,10 +428,8 @@ theorem OnlyFresh.mono {w : Nat} {a b : Alloc} {fst fst' : Flat.State w} (h : On
 
 theorem readBytes_writeBytes_self (mem : Memory) (addr : Nat) (data : List UInt8) :
     (mem.writeBytes addr data).readBytes addr data.length = data := by
-  apply List.ext_getElem
-  · simp [Memory.readBytes]
-  · intro i h₁ h₂
-    simp [Memory.readBytes, Memory.writeBytes, List.getD_eq_getElem?_getD, h₂]
+  apply List.ext_getElem <;> intros <;>
+    simp_all [Memory.readBytes, Memory.writeBytes, List.getD_eq_getElem?_getD]
 
 /-- `bytesToWord` into the first free slot leaves there the number of the bytes it reads,
 changes no slot allocated before, and takes one more fresh slot. -/
@@ -486,9 +451,7 @@ theorem bytesToWord_fresh {w : Nat} {ctx : Flat.Ctx w} {mid after : Alloc} {size
 theorem bytesToNat_readBytes_lt (mem : Memory) (a : Nat) {n : Nat} (le : n ≤ 8) :
     Layout.bytesToNat (mem.readBytes a n) < 2 ^ 64 := by
   have := bytesToNat_lt (mem.readBytes a n)
-  have : (256 : Nat) ^ n ≤ 2 ^ 64 := by
-    rw [show (256 : Nat) = 2 ^ 8 from rfl, ← Nat.pow_mul]
-    exact Nat.pow_le_pow_right (by decide) (by omega)
+  have : (256 : Nat) ^ n ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) le
   simp only [readBytes_length] at *; omega
 
 /-- Results that represent a value are as many as the result class's words. -/

@@ -33,18 +33,16 @@ theorem mapM_flatten_at {α : Type} {f : α → Option (List UInt8)} {size : Nat
   | y :: ys, chunks, h, i, x, hx => by
     simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
     obtain ⟨c, hc, rest, hrest, rfl⟩ := h
-    cases i with
-    | zero =>
-      cases hx
+    rcases i with _ | i
+    · cases hx
       exact ⟨c, [], rest.flatten, hc, by simp, by simp, fun x' chunk' h' => by
         simp [List.mapM_cons, hrest, h']⟩
-    | succ i =>
-      obtain ⟨chunk, pre, post, hx', split, len, replace⟩ :=
-        mapM_flatten_at each ys rest hrest i x (by simpa using hx)
-      refine ⟨chunk, c ++ pre, post, hx', by simp [split], by
-        simp [len, each y c hc, Nat.succ_mul, Nat.add_comm], fun x' chunk' h' => ?_⟩
-      obtain ⟨chunks', h'', flat⟩ := Option.map_eq_some_iff.1 (replace x' chunk' h')
-      simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
+    obtain ⟨chunk, pre, post, hx', split, len, replace⟩ :=
+      mapM_flatten_at each ys rest hrest i x (by simpa using hx)
+    refine ⟨chunk, c ++ pre, post, hx', by simp [split], by
+      simp [len, each y c hc, Nat.succ_mul, Nat.add_comm], fun x' chunk' h' => ?_⟩
+    obtain ⟨chunks', h'', flat⟩ := Option.map_eq_some_iff.1 (replace x' chunk' h')
+    simp [List.set_cons_succ, List.mapM_cons, hc, h'', ← flat]
 
 section
 
@@ -65,26 +63,21 @@ theorem encodeFieldsIn_at :
   | .cons t ts, [], _, _, h, _, _, _, _, _ => by simp [TyList.encodeFieldsIn] at h
   | .cons t ts, v :: rest, offset, bytes, h, k, fty, off, hk, hoff => by
     simp only [TyList.encodeFieldsIn] at h
-    split at h
-    · next here later hhere hlater =>
-      cases h
-      have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
-      have hlen := Ty.encodeIn_length width homeOf t v here hhere
-      simp only [TyList.shapes, Layout.fieldOffsets] at hoff
-      cases k with
-      | zero =>
-        cases hk
-        obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
-        exact ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
-          hhere, by simp, by simp; omega,
-          fun e' eb' h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
-      | succ k =>
-        obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
-          encodeFieldsIn_at ts rest _ later hlater k fty off hk (by simpa using hoff)
-        exact ⟨e, eb, Layout.zeros (Layout.roundUp offset (t.align width) - offset) ++ here ++ pre,
-          post, by simpa using he, heb, by simp [split], by simp [hlen]; omega,
-          fun e' eb' h' => by simp [TyList.encodeFieldsIn, hhere, replace e' eb' h']⟩
-    · cases h
+    split at h <;> cases h
+    next here later hhere hlater =>
+    have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
+    simp only [TyList.shapes, Layout.fieldOffsets] at hoff
+    rcases k with _ | k
+    · cases hk
+      obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
+      exact ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
+        hhere, by simp, by simp; omega, fun _ _ h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
+    · obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
+        encodeFieldsIn_at ts rest _ later hlater k fty off hk (by simpa using hoff)
+      exact ⟨e, eb, Layout.zeros (Layout.roundUp offset (t.align width) - offset) ++ here ++ pre,
+        post, by simpa using he, heb, by simp [split], by
+          simp [Ty.encodeIn_length width homeOf t v here hhere]; omega,
+        fun e' eb' h' => by simp [TyList.encodeFieldsIn, hhere, replace e' eb' h']⟩
 
 /-- The part of a value that `partAt` selects, a field or an element, lies at its offset in the
 value's bytes, and replacing it replaces just its bytes. -/
@@ -116,9 +109,8 @@ theorem encodeIn_part {ty : Ty} {v : Val} {bytes : List UInt8} {k off : Nat} {ft
       encodeFieldsIn_at fields _ 0 inner hinner k fty off hk hoff
     refine ⟨_, e, eb, pre, post ++ Layout.zeros ((Layout.structShape (fields.shapes width)).size -
       inner.length), rfl, he, heb, by simp [split], by simpa using plen, fun e' eb' h' => ?_⟩
-    have same := (Ty.encodeIn_length width homeOf fty e' eb' h').trans
-      (Ty.encodeIn_length width homeOf fty e eb heb).symm
-    simp [Ty.encodeIn, replace e' eb' h', split, same]
+    simp [Ty.encodeIn, replace e' eb' h', split, Ty.encodeIn_length width homeOf fty _ _ h',
+      Ty.encodeIn_length width homeOf fty _ _ heb]
 
 /-- A value's part at a path `selAddr` accepts lies at its address, and is replaced in place. -/
 theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : List UInt8)
@@ -153,12 +145,9 @@ end
 theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
     (h : mem.readBytes addr (pre ++ part ++ post).length = pre ++ part ++ post) :
     mem.readBytes (addr + pre.length) part.length = part := by
-  simp only [List.length_append] at h
-  rw [readBytes_add, readBytes_add] at h
-  have l₁ := readBytes_length mem addr pre.length
-  have l₂ := readBytes_length mem (addr + pre.length) part.length
-  obtain ⟨h₁, -⟩ := List.append_inj h (by simp [l₁, l₂])
-  exact (List.append_inj h₁ (by simp [l₁])).2
+  simp only [List.length_append, readBytes_add] at h
+  exact (List.append_inj (List.append_inj h (by simp [readBytes_length])).1
+    (by simp [readBytes_length])).2
 
 /-! ## Paths in a state -/
 
@@ -166,10 +155,7 @@ theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
 theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
     (h : cellAt cells level = some cell) :
     level < cells.length ∧ cells[cells.length - 1 - level]? = some cell := by
-  unfold cellAt at h
-  split at h
-  · exact ⟨by assumption, h⟩
-  · simp at h
+  unfold cellAt at h; split at h <;> simp_all
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
 theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :
@@ -210,7 +196,6 @@ theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc :
   have := selAddr_within width _ _ _ _ _ hsel
   refine ⟨by simp only at span; omega, part, ?_, partBytes, penc, ?_⟩
   · simp only [State.get, State.cellAt_index (show path.root < st.cells.length by omega), hv₀, get]
-  · have := readBytes_part (split ▸ read)
-    simp only at paddr; rwa [paddr] at this
+  · simp only at paddr; exact paddr ▸ readBytes_part (split ▸ read)
 
 end Millipede.Lower.Sim
