@@ -699,41 +699,80 @@ def fnConstants (env : Environment) (owner : Name) : NameMap Name := Id.run do
       for c in bodyConsts env fn.toFnDecl do fns := fns.insert c fn.name
   return fns
 
-/-- `e` with each projection out of a structure `S` applied to the structure as a constant, so
-that `getUsedConstants` names `S`, which a projection names by its index alone. -/
-partial def projsAsConsts (e : Expr) : Expr :=
-  e.replace fun
-    | .proj s _ b => some (.app (mkConst s) (projsAsConsts b))
-    | _ => none
+/-- The constants that `e` uses, with the structure of each projection, which `foldConsts`
+visits as it visits a constant. -/
+def usedConstants (e : Expr) : Array Name := e.getUsedConstants
 
-/-- The constants that `e` uses, with the structure of each projection. -/
-def usedConstants (e : Expr) : Array Name := (projsAsConsts e).getUsedConstants
+/-- What `mentionedFn` knows: the function each constant looked through mentions, if any, and the
+constants it is still looking through, each with its depth. -/
+structure Mentions where
+  /-- the function each constant looked through mentions, if any -/
+  known : NameMap (Option Name) := {}
+  /-- the constants being looked through, by depth -/
+  open_ : NameMap Nat := {}
 
 /-- The function among `fns` that `e` mentions, looking through the types and the visible values
 of the definitions it uses and through the constructors of the inductive types and structures it
-uses, whose fields may state a fact about a function. The state holds what is known of each
-constant looked through. -/
-partial def mentionedFn (env : Environment) (fns : NameMap Name) (e : Expr) :
-    StateM (NameMap (Option Name)) (Option Name) := do
+uses, whose fields may state a fact about a function, with the least depth of a constant still
+being looked through that `e` reaches, or `depth` when it reaches none. A constant reached again
+while it is looked through, as an inductive type is from its constructors, mentions what its
+first visit finds; a constant whose search reached one opened before it is not recorded as
+mentioning nothing, since that search is not finished, so what is known of a constant does not
+depend on the order the constants are looked through. -/
+partial def mentionedFn (env : Environment) (fns : NameMap Name) (e : Expr) (depth : Nat := 0) :
+    StateM Mentions (Option Name × Nat) := do
+  let mut low := depth
   for c in usedConstants e do
-    if let some fn := fns.find? c then return some fn
+    if let some fn := fns.find? c then return (some fn, low)
     if isLeanConst env c then continue
-    let known ← match (← get).find? c with
-      | some known => pure known
-      | none =>
-        modify (·.insert c none)
-        let found ← match env.find? c with
-          | some (.defnInfo d) => do
-            pure ((← mentionedFn env fns d.type) <|> (← mentionedFn env fns d.value))
-          | some (.inductInfo i) => do
-            pure ((← mentionedFn env fns i.type) <|>
-              (← i.ctors.findSomeM? fun k => mentionedFn env fns (mkConst k)))
-          | some (.ctorInfo k) => mentionedFn env fns k.type
-          | _ => pure none
-        modify (·.insert c found)
-        pure found
-    if known.isSome then return known
-  return none
+    if let some known := (← get).known.find? c then
+      if known.isSome then return (known, low)
+      continue
+    if let some d := (← get).open_.find? c then
+      low := min low d
+      continue
+    modify fun m => { m with open_ := m.open_.insert c depth }
+    let look (e : Expr) := mentionedFn env fns e (depth + 1)
+    let (found, reached) ← match env.find? c with
+      | some (.defnInfo d) => do
+        let (t, l) ← look d.type
+        if t.isSome then pure (t, l) else
+          let (v, l') ← look d.value
+          pure (v, min l l')
+      | some (.inductInfo i) => do
+        let (t, l) ← look i.type
+        if t.isSome then pure (t, l) else
+          i.ctors.foldlM (init := (none, l)) fun (acc, l) k => do
+            if acc.isSome then return (acc, l)
+            let (r, l') ← look (mkConst k)
+            return (r, min l l')
+      | some (.ctorInfo k) => look k.type
+      | _ => pure (none, depth + 1)
+    modify fun m => { m with open_ := m.open_.erase c }
+    if found.isSome || reached ≥ depth then
+      modify fun m => { m with known := m.known.insert c found }
+    else low := min low reached
+    if found.isSome then return (found, low)
+  return (none, low)
+
+/-- What `checkSealed` has found of the imported constants in the file being elaborated, which
+holds for every later proof of the file: an imported constant names nothing of the file, so what
+it mentions does not depend on the function a proof is of. Both parts depend on the imported
+Millipede functions, those that `mentionedFn` looks for, which are fixed for the file, and they
+are kept with the hash of those functions' constants, `key`, and dropped when it differs. The
+state belongs to the environment and is never exported, so it lasts as long as the file's
+elaboration and goes back with the environment when a command fails. -/
+structure SealedCache where
+  /-- the hash of the imported Millipede functions' constants that both parts depend on -/
+  key : UInt64 := 0
+  /-- the imported constants found to mention no function -/
+  mentionsNone : NameSet := {}
+  /-- the imported constants a successful check passed, with the constants they use: neither
+  their statements nor their visible values mention a function -/
+  passed : NameSet := {}
+  deriving Inhabited
+
+initialize sealedCacheExt : EnvExtension SealedCache ← registerEnvExtension (pure {})
 
 /-- Whether the statement `type` holds by definition in `sealedEnv`, where the bodies of the other
 functions are opaque, as the equation lemma of a definition does: it is `∀ xs, a = b` with sides
@@ -774,13 +813,23 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   let refusal := "which a proof sees only through its declaration and contract"
   unless checks type value do
     return some m!"the proof unfolds the body of another function of this module, {refusal}"
-  let mut todo := (usedConstants type ++ usedConstants value).toList
+  -- what earlier proofs of the file found of imported constants, which are neither of the file
+  -- nor private; an exemption of an `Agrees` or a `coreSpec` is never kept
+  let cacheable (c : Name) := (env.getModuleIdxFor? c).isSome && !isPrivateName c
+  let key := hash (fns.toList.filter fun (c, _) => cacheable c)
+  let cache := sealedCacheExt.getState env
+  let cache := if cache.key == key then cache else { key }
+  let mut known : Mentions :=
+    { known := cache.mentionsNone.foldl (init := {}) fun m c => m.insert c none }
+  let mut passed : Array Name := #[]
+  -- the constants to look at, in the order they are found, from `next` on
+  let mut todo := usedConstants type ++ usedConstants value
+  let mut next := 0
   let mut seen : NameSet := {}
-  let mut known : NameMap (Option Name) := {}
-  while !todo.isEmpty do
-    let c := todo.head!
-    todo := todo.tail
-    if seen.contains c || isLeanConst env c then continue
+  while h : next < todo.size do
+    let c := todo[next]
+    next := next + 1
+    if seen.contains c || isLeanConst env c || cache.passed.contains c then continue
     seen := seen.insert c
     if hidden.contains c then
       return some m!"the proof names `{privateToUserName c}`, the body of another function of \
@@ -789,7 +838,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     let some info := env.find? c | continue
     -- an inductive type or structure states what its constructors' fields state
     let stmt := if info matches .inductInfo _ then Lean.mkConst c else info.type
-    let (fn?, known') := (mentionedFn env fns stmt).run known
+    let ((fn?, _), known') := (mentionedFn env fns stmt).run known
     known := known'
     if let some fn := fn? then
       unless ← holdsByDefinition sealedEnv info.type do
@@ -825,13 +874,14 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
       -- any other imported definition is judged by its visible value too, which may carry a claim
       -- about a function and its proof even when its type names none
       if let some v := info.value? (allowOpaque := true) then
-        let (fn?, known') := (mentionedFn env fns v).run known
+        let ((fn?, _), known') := (mentionedFn env fns v).run known
         known := known'
         if let some fn := fn? then
           return some m!"the proof uses `{privateToUserName c}`, whose value is a statement about \
             `{fn}` that is not one of its contract theorems as `mp def` and `mp prove` made them, \
             {refusal}"
-        todo := todo ++ (usedConstants v).toList
+        todo := todo ++ usedConstants v
+      if cacheable c then passed := passed.push c
       continue
     let some v := info.value? (allowOpaque := true) | continue
     let levels := info.levelParams.map fun _ => Level.zero
@@ -840,7 +890,12 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     unless checks t v do
       return some m!"the proof uses `{privateToUserName c}`, which unfolds the body of another \
         function of this module, {refusal}"
-    todo := todo ++ (usedConstants t ++ usedConstants v).toList
+    todo := todo ++ usedConstants t ++ usedConstants v
+  -- every constant the check went through passed, so the imported ones pass for later proofs
+  let mentionsNone := known.known.foldl (init := cache.mentionsNone) fun s c fn? =>
+    if fn?.isNone && cacheable c then s.insert c else s
+  modifyEnv (sealedCacheExt.setState · { cache with
+    mentionsNone, passed := passed.foldl (·.insert ·) cache.passed })
   return none
 
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
