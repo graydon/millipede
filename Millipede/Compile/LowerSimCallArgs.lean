@@ -374,18 +374,13 @@ theorem Ty.encode_run {width : Width} {elem : Ty} {count start len : Nat} {old :
         Ty.encode width (.arr elem new.length) (.agg new) = some nb →
         Ty.encode width (.arr elem count) (.agg (elems.take start ++ new ++
           elems.drop (start + len))) = some (bA ++ nb ++ bC) := by
-  cases old <;> simp only [Ty.encode, reduceCtorEq] at enc
-  rename_i elems
-  split at enc <;> try cases enc
-  next count_eq =>
-  subst count_eq
+  obtain ⟨elems, rfl⟩ : ∃ elems, old = .agg elems := by cases old <;> simp_all [Ty.encode]
+  obtain rfl : elems.length = count := by simp only [Ty.encode] at enc; split at enc <;> simp_all
   have split := List.take_append_drop start elems
   rw [← List.take_append_drop len (elems.drop start), List.drop_drop, ← List.append_assoc]
     at split
-  have enc' : Ty.encode width (.arr elem elems.length) (.agg elems) = some bytes := by
-    simp only [Ty.encode, ↓reduceIte]; exact enc
-  rw [← split] at enc'
-  obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc'
+  rw [← split] at enc
+  obtain ⟨bA, bB, bC, eA, eB, eC, rfl⟩ := (Ty.encode_arr_append width elem _ _ _ _).1 enc
   have takeLen : (elems.take start).length = start := by simp; omega
   have subLen : ((elems.drop start).take len).length = len := by simp; omega
   have lenA := (Layout.roundTrip width _ _ _ eA).1
@@ -723,8 +718,7 @@ theorem callView_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     omega
   | _ =>
     subst hidden
-    simp [paramWords, hiddenSpan, view, Convention.argWords, len,
-      exclusiveApart_of_pairwise pairs]
+    simp [paramWords, hiddenSpan, view, Convention.argWords, len, exclusiveApart_of_pairwise pairs]
 
 /-! ## Writing the final values back -/
 
@@ -753,9 +747,9 @@ theorem copyBack_bytes (M : Memory) : ∀ (spans : List Span) (mem : Memory),
         decide_eq_true_eq, List.length_map, List.length_range]
       split
       · next h =>
-        simp [h, List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
+        simp [List.getD_eq_getElem?_getD, List.getElem?_range (show a - s.addr < s.len by omega),
           Nat.add_sub_cancel' h.1]
-      · next h => simp [h]
+      · simp
 
 /-- Bytes that end below `2 ^ bits` are written at their address taken modulo `2 ^ bits`. -/
 theorem writeBytes_mod {mem : Memory} {addr n bits : Nat} {bytes : List UInt8}
