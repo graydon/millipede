@@ -40,6 +40,16 @@ theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {byte
     simp [Layout.window]
   rw [← len, natBytes_bytesToNat]
 
+/-- A slot receives a value without references only of a scalar type. -/
+theorem destFits_slot {ty : Ty} {n : Nat} (fits : destFits ty (.slot n) = true)
+    (noRef : Lower.Ty.holdsRef ty = false) : ∃ s, ty = .scalar s := by
+  cases ty <;> simp_all [destFits, Ty.isWord, Lower.Ty.holdsRef]
+
+/-- A pair of slots receives no value without references. -/
+theorem destFits_pair {ty : Ty} {n : Nat} (fits : destFits ty (.pair n) = true)
+    (noRef : Lower.Ty.holdsRef ty = false) : False := by
+  cases ty <;> simp_all [destFits, Lower.Ty.holdsRef]
+
 /-- The code after a call that puts a result of one or two words at the destination, masking a
 narrow scalar first, stores the result there. -/
 theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}

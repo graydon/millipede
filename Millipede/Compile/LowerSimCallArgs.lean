@@ -77,6 +77,14 @@ theorem ofTy_class {width : Width} (bits : width.bits = 64) {i : Nat} {ty : Ty} 
     refine .inr (.inl ⟨_, rfl, Bool.eq_false_iff.2 ‹_›, rfl, by omega, ?_⟩)
     rename_i t _ _ _ _ _ _; cases t <;> simp_all [Ty.isByRef]
 
+/-- A convention gives the parameters the classes of their types and the result its class. -/
+theorem ofSig_parts {width : Width} {sig : Sig} {conv : Convention}
+    (h : Convention.ofSig width sig = .ok conv) :
+    paramClasses width 0 sig.params = .ok conv.params ∧
+      ResultClass.ofTy width sig.result = .ok conv.result := by
+  simp only [Convention.ofSig, except_bind_ok, pure, Except.pure, Except.ok.injEq] at h
+  obtain ⟨_, h₁, _, h₂, rfl⟩ := h; exact ⟨h₁, h₂⟩
+
 /-- What the code of one argument starts from: the states are related, and the atom has the
 checked type and a value. Proof-only evidence. -/
 structure ArgStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
@@ -285,10 +293,10 @@ theorem ArgHolds.length {width : Width} {homeOf : Path → Option PathHome} {cls
 theorem OnlyFresh.operands {w : Nat} {alloc : Alloc} {fst fst' : Flat.State w}
     (fresh : OnlyFresh alloc fst fst') {ops : List Flat.Operand}
     (below : ∀ op ∈ ops, ∀ n, op = .slot n → n < alloc.nextSlot) :
-    ops.map (·.eval fst'.frame) = ops.map (·.eval fst.frame) :=
+    ops.map (fun op => (op.eval fst'.frame).toNat) = ops.map (fun op => (op.eval fst.frame).toNat) :=
   List.map_congr_left fun op mem => by
     cases op with
-    | slot n => exact fresh.slots n (below _ mem n rfl)
+    | slot n => simp [fresh.slots n (below _ mem n rfl)]
     | imm _ => rfl
 
 /-- What the code of a call's arguments starts from. Proof-only evidence. -/
@@ -361,12 +369,7 @@ theorem argsWords_holds {width : Width} {run : Run width} {scope : Scope} {st : 
       simp only [List.length_map] at len
       refine ⟨?_, ?_⟩
       · rw [List.map_append, List.take_append_of_le_length (by simp [len]),
-          List.take_of_length_le (by simp [len])]
-        have : ws.map (fun op => (op.eval fst₂.frame).toNat) =
-            ws.map (fun op => (op.eval fst₁.frame).toNat) := by
-          have := congrArg (List.map BitVec.toNat) kept
-          simpa [List.map_map] using this
-        rw [this]; exact holds₁
+          List.take_of_length_le (by simp [len]), kept]; exact holds₁
       · rw [List.map_append, List.drop_append_of_le_length (by simp [len]),
           List.drop_of_length_le (by simp [len])]
         simpa using holds₂
