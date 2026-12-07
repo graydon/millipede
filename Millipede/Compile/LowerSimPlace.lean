@@ -104,15 +104,6 @@ theorem Allocated.temp {width : Width} {run : Run width} {scope : Scope} {alloc 
     have := (h.slots t (List.mem_flatMap.2 ⟨c, hc, ht⟩)).1; omega,
    fun ht => by have := h.hidden t ht; omega⟩
 
-/-- A path's home is in its root cell, which may be written as the home says. -/
-theorem homeIn_root {width : Width} {run : Run width} {scope : Scope} {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) :
-    ∃ c, cellAt (cellsOf run scope) path.root = some c ∧ c.writable = home.writable := by
-  unfold homeIn pathHome at h
-  split at h
-  · next hcell => obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 h; exact ⟨_, hcell, rfl⟩
-  · simp at h
-
 /-- The place a reference's word names lives in memory at that word, read from a slot. -/
 theorem Inv.derefAt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst)
@@ -359,8 +350,8 @@ theorem refTarget {width : Width} {run : Run width} {scope : Scope} {ex : Bool} 
   unfold refAddr at h
   split at h <;> (try split at h) <;> simp only [Option.some.injEq, reduceCtorEq] at h
   next home hh _ =>
-  obtain ⟨c, hc, cw⟩ := homeIn_root hh
-  exact ⟨home, hh, by simp_all, fun e => ⟨c, hc, by simp_all⟩, h.symm⟩
+  obtain ⟨_, _, hc, -⟩ := homeIn_cell hh
+  exact ⟨home, hh, by simp_all, fun e => ⟨_, hc, by simp_all⟩, h.symm⟩
 
 /-- A dereference resolves to the address its reference holds: the reference's slot, or a
 fresh slot loaded from the reference's bytes. -/
@@ -551,8 +542,8 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
     · simp only [Check.placeWritable, tb, bind, Except.bind, pure, Except.pure,
         Except.ok.injEq] at w
       subst w
-      obtain ⟨c', hc', cw⟩ := homeIn_root hh
-      exact ⟨c', hc', by simp_all⟩
+      obtain ⟨_, _, hc', -⟩ := homeIn_cell hh
+      exact ⟨_, hc', by simp_all⟩
 
 /-- The code of a resolved place leaves the place where its location says, from related states
 and a checker's context that describes the scope, by induction over the place. -/
@@ -773,8 +764,8 @@ theorem RootWritable.home {width : Width} {run : Run width} {scope : Scope} {pat
     {home : PathHome} (h : RootWritable run scope path) (hh : homeIn run scope path = some home) :
     home.writable = true := by
   obtain ⟨c, hc, w⟩ := h
-  obtain ⟨c', hc', w'⟩ := homeIn_root hh
-  simp_all
+  obtain ⟨_, _, hc', -⟩ := homeIn_cell hh
+  rw [hc] at hc'; cases hc'; exact w
 
 /-- A place the checker accepts as written may be written. -/
 theorem expectWritable_ok {ctx : Check.Ctx} {p : Core.Place} {what : String} {u : Unit}

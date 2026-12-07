@@ -241,8 +241,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   obtain ⟨arm, hat, evalA⟩ := evalArm_some evalArms
   have at_ := armAt_some hat
   have invT := before.inv.tick 1
-  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := resolvePlace_found invT before.agrees scrut
-    ⟨rOk, typedP', by rw [sw]; exact (Core.Place.resolve_addSteps _ st 1 scrut).trans hres⟩
+  obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ :=
+    before.placeFound rOk typedP' (by rwa [before.inv.runOk.coreWidth])
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk
   rcases r with ⟨code, loc, rty⟩
   simp only at rest found armsTyOk borrowedArms
@@ -280,7 +280,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (BitVec.ofNat width.bits (fst₁.mem.readNat eh.addr tagW.bytes)))
   -- the arm of the tag
   have gM : Alloc.Grows low.before { m₁ with nextSlot := m₁.nextSlot + 1 } :=
-    g₁.trans (by constructor <;> simp <;> omega)
+    g₁.trans (Alloc.Grows.bump _ 1)
   obtain ⟨o', ends, goal⟩ := arms_ends (ctx := run.flat)
     (G := fun o => Finish run low.scope low.before chk.ty low.dest target fst outArm.pop o)
     arms 0 _ _ chain _ chainOk

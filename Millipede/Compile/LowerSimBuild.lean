@@ -63,13 +63,11 @@ theorem overlay_overlay {L b c : List UInt8} {off gap gap' : Nat}
 /-! ## Layout facts -/
 
 /-- A type of a list of types is smaller than the list, as a term. -/
-theorem TyList.sizeOf_mem : ∀ {ts : TyList} {t : Ty}, t ∈ ts.toList → sizeOf t < sizeOf ts
-  | .nil, _, h => by simp [TyList.toList] at h
-  | .cons _ ts, t, h => by
-    simp only [TyList.toList, List.mem_cons] at h
-    rcases h with rfl | h
-    · simp; omega
-    · have := TyList.sizeOf_mem h; simp; omega
+theorem TyList.sizeOf_mem {t : Ty} : ∀ {ts : TyList}, t ∈ ts.toList → sizeOf t < sizeOf ts
+  | .nil, h => by simp [TyList.toList] at h
+  | .cons _ ts, h => by
+    have := @TyList.sizeOf_mem t ts
+    simp only [TyList.toList, List.mem_cons] at h; simp; grind
 
 /-- A structure has an offset for each field. -/
 theorem fieldOffsets_length (width : Width) : ∀ (fields : TyList) (offset : Nat),
@@ -95,9 +93,7 @@ theorem fields_inside (width : Width) : ∀ (fields : TyList) (offset : Nat),
 theorem maxSize_ge (width : Width) : ∀ (ts : TyList) (k : Nat) (t : Ty), ts.get? k = some t →
     t.size width ≤ Layout.maxSize (ts.shapes width)
   | .nil, _, _, h => by simp [TyList.get?] at h
-  | .cons _ _, 0, t, h => by
-    simp only [TyList.get?, Option.some.injEq] at h; subst h
-    exact Nat.le_max_left _ _
+  | .cons _ _, 0, t, h => by simp_all [TyList.get?, TyList.shapes, Layout.maxSize, Ty.size, Nat.le_max_left]
   | .cons _ ts, k + 1, t, h => by
     have := maxSize_ge width ts k t h; simp only [TyList.shapes, Layout.maxSize]; omega
 
@@ -452,9 +448,7 @@ theorem typed_mk {ctx : Check.Ctx} {ty : Ty} {args : List Atom} {t : Option Ty}
       ((∃ fields name, ty = .struct fields name ∧ tys = fields.toList) ∨
         ∃ elem n, ty = .arr elem n ∧ tys = List.replicate n elem) := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
-  all_goals simp_all [Lower.Ty.holdsRef]
-  exact ⟨_, ‹_›, _, _, ⟨rfl, rfl⟩, rfl⟩
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h <;> grind [Lower.Ty.holdsRef]
 
 /-- Code that reaches a state that stores a value, from the state after its tick, finishes as the
 term does. -/
@@ -597,9 +591,8 @@ theorem typed_ctor {ctx : Check.Ctx} {ty : Ty} {tag : Nat} {payload : Atom} {t :
     t = some ty ∧ Lower.Ty.holdsRef ty = false ∧ ∃ payloads name pty, ty = .enum payloads name ∧
       payloads.get? tag = some pty ∧ Check.atomTy ctx payload = .ok pty := by
   simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
-  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h
-  all_goals simp_all [Lower.Ty.holdsRef]
-  exact Borrow.NoAlias.expectAtom_ok ‹_›
+  cases ty <;> simp only [] at h <;> (repeat' split at h) <;> cases h <;>
+    grind [Lower.Ty.holdsRef, Borrow.NoAlias.expectAtom_ok]
 
 /-- The payload of constructor `tag` is encoded as the payload type of that constructor. -/
 theorem encodeAtIn_eq {width : Width} {homeOf : Path → Option PathHome} :
