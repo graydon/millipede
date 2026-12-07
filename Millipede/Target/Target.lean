@@ -3,12 +3,12 @@ module
 public import Millipede.Target.X64.Toolchain
 public import Millipede.Target.A64.Toolchain
 public import Millipede.Target.A64.RoundTrip
-public import Millipede.Target.A64.SelectCorrect
+public import Millipede.Target.A64.SelProof
 public import Millipede.Target.A64.Macos
 public import Millipede.Target.X64.Windows
 public import Millipede.Target.RV64.Toolchain
 public import Millipede.Target.RV64.RoundTrip
-public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.SelProof
 
 /-!
 # The targets built

@@ -64,45 +64,18 @@ def outgoingMem (i : Nat) : Mem := { base := .rsp, disp := 8 * i }
 
 end Frame
 
-/-- The location an operand names, none for an immediate. -/
-def operandLocs : Lin.Operand (Loc Reg) → List (Loc Reg)
-  | .loc l => [l]
-  | .imm _ => []
-
-/-- The locations one Lin instruction names, read or written. -/
-def instrLocs : Lin.Instr (Loc Reg) → List (Loc Reg)
-  | .mov dst src => dst :: operandLocs src
-  | .bin dst _ lhs rhs => dst :: operandLocs lhs ++ operandLocs rhs
-  | .frameAddr dst _ => [dst]
-  | .load dst _ addr _ => dst :: operandLocs addr
-  | .store _ addr _ src => operandLocs addr ++ operandLocs src
-  | .call _ args dsts => args.flatMap operandLocs ++ dsts
-  | .syscall args dst => args.flatMap operandLocs ++ [dst]
-  | .jnz cond _ => operandLocs cond
-  | .jcmp _ lhs rhs _ => operandLocs lhs ++ operandLocs rhs
-  | .ret vals => vals.flatMap operandLocs
-  | .label _ | .jmp _ | .tick _ => []
-
-/-- The locations a Lin function names, its parameters included. -/
-def usedLocsOf (fn : Lin.Fn (Loc Reg)) : List (Loc Reg) :=
-  fn.params ++ fn.code.flatMap instrLocs
-
 /-- Whether a Lin instruction needs save slots: a division or a system call. -/
 def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
   | .bin _ .udiv _ _ | .bin _ .urem _ _ | .syscall _ _ => true
   | _ => false
 
-/-- The stack argument words of one Lin instruction, nonzero only for a call of over six words. -/
-def instrStackArgWords : Lin.Instr (Loc Reg) → Nat
-  | .call _ args _ => args.length - argRegs.length
-  | _ => 0
+/-- What the frame layout needs to know of the convention: a division or a system call needs the
+save slots. -/
+def frameConv : Backend.FrameConv Reg :=
+  { calleeSaved, argRegCount := argRegs.length, syscallSaves := saveOrder.length,
+    needsSaves := needsSaveSlots }
 
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame where
-  savedRegs := Backend.savedRegsOf calleeSaved fn
-  outArgWords := (fn.code.map instrStackArgWords).foldr max 0
-  saveSlots := if fn.code.any needsSaveSlots then saveOrder.length else 0
-  spillSlots := fn.stackSlots
-  dataBytes := fn.dataBytes
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
 
 end Millipede.X64

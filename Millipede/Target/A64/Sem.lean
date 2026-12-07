@@ -119,9 +119,9 @@ end MachState
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
 def wideMask (shift : Nat) : BitVec 64 := BitVec.ofNat 64 (0xFFFF * 2 ^ (16 * shift))
 
-/-- The state after a plain instruction, never a label, branch or call, given the next address. -/
-def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
-    Instr → Option MachState
+/-- The state after a plain instruction other than a system call, never a label, branch or call,
+given the next address. -/
+def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .reg op dst lhs rhs => do
     return { state.setReg dst (op.eval (← state.regs lhs) (← state.regs rhs)) with pc := next }
   | .mvn dst src => do return { state.setReg dst (~~~(← state.regs src)) with pc := next }
@@ -149,12 +149,16 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
   | .str width src base offset => do
     return { (← state.store width base offset (← state.regs src)) with pc := next }
   | .ret => do return { state with pc := ← state.regs .x30 }
+  | .svc | .label _ | .b _ | .bcond _ _ | .bl _ => none
+
+/-- The state after a plain instruction, never a label, branch or call, given the next address. -/
+def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .svc => do
     let effect ← syscallAbi.perform env.syscalls env.oracle
       { regs := state.regs, mem := state.mem, world := state.world }
     return { state.setReg .x0 effect.result with
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
-  | .label _ | .b _ | .bcond _ _ | .bl _ => none
+  | instr => execBasic state next instr
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState

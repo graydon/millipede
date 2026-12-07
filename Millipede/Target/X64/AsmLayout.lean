@@ -3,13 +3,13 @@ module
 public import Millipede.Target.X64.Asm
 public import Millipede.Target.X64.Sem
 public import Millipede.Target.X64.RoundTrip
+public import Millipede.Target.X64.SelectCorrect
 
 /-!
 # The layout of assembled code
 
-Lemmas about the code `assemble` gives, which `Millipede.Target.X64.AsmRuns` uses to show that
-the machine runs it as its instructions: `AsmOut.layout_of_holds` reads the layout off the
-assembler's check, and `fetch_at` fetches and decodes an instruction from placed code.
+`AsmOut.layout_of_holds` reads the layout off the assembler's check, and `fetch_at` fetches and
+decodes an instruction from placed code.
 -/
 
 @[expose] public section
@@ -24,40 +24,28 @@ theorem readBytes_add (mem : Memory) (addr count more : Nat) :
       mem.readBytes addr count ++ mem.readBytes (addr + count) more := by
   simp [Memory.readBytes, List.range_add, Function.comp_def, Nat.add_assoc]
 
-/-- What placed code is: its bytes in memory at `base`, executable, below the end of the address
-space. This is proof-only evidence. -/
-structure Placed (env : MachEnv) (mem : Memory) (base : Nat) (bytes : List UInt8) : Prop where
-  /-- the bytes are in memory at `base` -/
-  bytesAt : mem.readBytes base bytes.length = bytes
-  /-- the machine may fetch them -/
-  fetchable : executable env base bytes.length = true
-  /-- they end below `2^64` -/
-  noWrap : base + bytes.length < 2 ^ 64
-
-/-- The machine fetches from placed code, at an offset that holds the encoding of a machine
-instruction, that instruction. The proof reads the bytes at `rip`, which start with the encoding,
-and decodes them by the round trip; the bytes there are executable because the whole code is. -/
-theorem fetch_at (env : MachEnv) (state : MachState) (base offset : Nat) (bytes enc : List UInt8)
-    (instr : MachInstr) (placed : Placed env state.mem base bytes)
-    (hrip : state.rip = BitVec.ofNat 64 (base + offset)) (henc : encode instr = some enc)
+/-- The machine fetches, at an offset of placed code that holds an encoding, what it encodes. -/
+theorem fetch_at (env : MachEnv) (state : MachState) (placement : Backend.Placement) (offset : Nat) (bytes enc : List UInt8)
+    (instr : MachInstr) (placed : CodePlaced env state.mem placement bytes)
+    (hrip : state.rip = BitVec.ofNat 64 (placement.codeBase + offset)) (henc : encode instr = some enc)
     (hlen : enc.length ≤ maxInstrLength) (hfit : offset + enc.length ≤ bytes.length)
     (hslice : (bytes.drop offset).take enc.length = enc) :
     fetch env state = some { instr, length := enc.length } := by
-  have hripNat : state.rip.toNat = base + offset := by
+  have hripNat : state.rip.toNat = placement.codeBase + offset := by
     rw [hrip, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := placed.noWrap; omega)]
   -- the bytes from the offset are the encoding, since each byte of the code is at its address
-  have hencAt : state.mem.readBytes (base + offset) enc.length = enc := by
+  have hencAt : state.mem.readBytes (placement.codeBase + offset) enc.length = enc := by
     refine Eq.trans (List.ext_getElem (by simp [Memory.readBytes]; omega) fun i h1 _ => ?_) hslice
     have := congrArg (·[offset + i]?) placed.bytesAt
     simp only [Memory.readBytes, List.length_map, List.length_range] at h1
     simpa [Memory.readBytes, Nat.add_assoc, show offset + i < bytes.length by omega] using this
-  have hread : state.mem.readBytes (base + offset) maxInstrLength =
-      enc ++ state.mem.readBytes (base + offset + enc.length) (maxInstrLength - enc.length) := by
+  have hread : state.mem.readBytes (placement.codeBase + offset) maxInstrLength =
+      enc ++ state.mem.readBytes (placement.codeBase + offset + enc.length) (maxInstrLength - enc.length) := by
     rw [show maxInstrLength = enc.length + (maxInstrLength - enc.length) by omega, readBytes_add,
       hencAt]
     simp
   -- the encoding's bytes are executable, as the whole code is
-  have hexec : executable env (base + offset) enc.length = true := by
+  have hexec : executable env (placement.codeBase + offset) enc.length = true := by
     have fetchable := placed.fetchable
     simp only [executable, List.all_eq_true, List.mem_range] at fetchable ⊢
     intro i hi
@@ -79,8 +67,7 @@ theorem patch_preserves (bytes field : List UInt8) (offset : Nat) (hfield : fiel
   · rw [List.getElem?_append_right (by simp [hfield]; omega), List.getElem?_drop]
     congr 1; simp [hfield]; omega
 
-/-- A fold of patches, each of which keeps the length and the bytes outside its field, keeps
-every byte outside all the fields. -/
+/-- A fold of patches that each keep the bytes outside their field keeps those bytes. -/
 theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
     (hf : ∀ bytes reloc out, f bytes reloc = some out → reloc.offset + 4 ≤ bytes.length →
       out.length = bytes.length ∧
@@ -101,8 +88,7 @@ theorem foldlM_patch (f : List UInt8 → AsmReloc → Option (List UInt8))
 
 /-! ## Plain instructions -/
 
-/-- A plain instruction other than `ret` has the same effect whatever address it falls through
-to, apart from `rip`. -/
+/-- A plain instruction other than `ret` runs alike whatever address it falls through to. -/
 theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Instr)
     (hret : instr ≠ .ret) :
     execPlain state next' instr = (execPlain state next instr).map fun t => { t with rip := next' } := by
@@ -139,8 +125,7 @@ theorem AsmOut.layout_of_holds (out : AsmOut) (instrs : List Instr) (h : out.hol
   have := hall index (List.getElem?_eq_some_iff.mp hget).1
   rwa [List.getD_eq_getElem?_getD, hget, Option.getD_some] at this
 
-/-- The offsets increase along the instructions. The proof reads off the check of each
-instruction that its offset is at most the next one's. -/
+/-- The offsets increase along the instructions, as the check of each instruction says. -/
 theorem AsmOut.Layout.mono {out : AsmOut} {instrs : List Instr} (layout : out.Layout instrs)
     (i j : Nat) (hij : i ≤ j) (hj : j ≤ instrs.length) :
     out.offsets.getD i 0 ≤ out.offsets.getD j 0 := by
@@ -163,8 +148,7 @@ theorem AsmOut.Layout.le_length {out : AsmOut} {instrs : List Instr} (layout : o
     (i : Nat) (hi : i ≤ instrs.length) : out.offsets.getD i 0 ≤ out.bytes.length :=
   layout.last ▸ layout.mono i instrs.length hi (Nat.le_refl _)
 
-/-- Each relocation is the one an instruction asks for, and its field lies within that
-instruction's bytes. -/
+/-- Each relocation is one an instruction asks for, its field within that instruction's bytes. -/
 theorem AsmOut.Layout.reloc_field {out : AsmOut} {instrs : List Instr}
     (layout : out.Layout instrs) (reloc : AsmReloc) (hmem : reloc ∈ out.relocs) :
     ∃ index instr, instrs[index]? = some instr ∧
@@ -201,8 +185,7 @@ theorem find_label (labels : List LabelOffset) (nodup : (labels.map (·.label)).
         simpa using fun heq => nodup.1 ⟨entry, hrest, heq.symm⟩
       simp only [List.find?_cons, hlabel, ih nodup.2 hrest]
 
-/-- The offset of a jump's label, as the machine instruction of the jump reads it, is the offset
-of the instruction `label`. -/
+/-- A jump's label is found at the offset of the instruction `label`. -/
 theorem AsmOut.Layout.label_offset {out : AsmOut} {instrs : List Instr}
     (layout : out.Layout instrs) (label target : Nat)
     (htarget : instrs[target]? = some (.label label)) :

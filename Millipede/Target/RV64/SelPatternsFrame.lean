@@ -1,0 +1,117 @@
+module
+
+public import Millipede.Target.RV64.SelPatternsBody
+public import Millipede.Backend.SelReturn
+
+/-!
+# RISC-V system call setup and labels on the machine
+
+`setup_runs` of RISC-V's `Backend.SelTarget.Patterns`: the setup of a system call puts its
+arguments where `ecall` reads them, by the shared `Backend.SelTarget.SetupFacts.runs`: the
+parallel move of the arguments to `a0` to `a5`, then `movImm` of the number into `a7`.
+`syscallSetup_ok` says what the setup accepts. `bin_labels` and `pieces_noLabels` say the pieces
+define no label, from the `NoLabel` lemmas of each piece.
+-/
+
+@[expose] public section
+
+namespace Millipede.RV64
+
+open Millipede.Lin (Loc)
+open Millipede.Backend (SelTarget Spot Src wordOf regMoves Move)
+
+/-- What `syscallSetup` accepts: a constant number of the model, with as many arguments as it
+takes, and moves of them that `parallelMove` makes. -/
+theorem syscallSetup_ok {ctx : SelCtx} {args : List Src} {code : List Instr}
+    (h : syscallSetup ctx args = .ok code) :
+    ∃ number rest native argCode, args = .imm number :: rest ∧
+      Backend.genericNumber number = some native ∧ linuxSyscallArity number = some rest.length ∧
+      moves.parallelMove scratch0 (regMoves syscallArgRegs rest) = .ok argCode ∧
+      code = argCode ++ movImm .a7 native := by
+  rcases args with _ | ⟨(s | number), rest⟩
+  all_goals simp [syscallSetup, Backend.SelCtx.refuse, bind, Except.bind] at h
+  split at h <;> try (cases h; done)
+  rename_i native arity hn ha
+  split at h <;> try (cases h; done)
+  rename_i same
+  cases hm : moves.parallelMove scratch0 (regMoves syscallArgRegs rest) <;>
+    simp [hm, pure, Except.pure] at h
+  exact ⟨number, rest, native, _, rfl, hn, same ▸ ha, hm, h.symm⟩
+
+/-- RISC-V's moves run, as the parallel move needs. -/
+theorem moveLaws : target.MoveLaws :=
+  ⟨moveTo_runs, show Reg.t5 ∈ [Reg.t5, .t6, .t4] by decide,
+    show Reg.t6 ∈ [Reg.t5, .t6, .t4] by decide, show Reg.t5 ≠ .t6 by decide⟩
+
+/-- **The setup of a system call** puts its arguments in `a0` to `a5` and the model's number in
+`a7`, where `ecall` reads them, writing only those, which are in the save order, and scratch
+registers. -/
+theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Loc Reg))) code vals,
+    target.kit.syscallSetup ctx (args.map ctx.src) = .ok code →
+    target.InBody base ctx.frame.stackBytes state → (∀ arg ∈ args, target.OperandOk ctx.frame arg) →
+    (args.map ctx.src).mapM (target.srcValue state) = some vals →
+    ∃ next, target.Straight code state next ∧ target.trapReady next vals ∧
+      ∃ regs, target.Writes regs [] state next ∧
+        ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch :=
+  SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := Reg.a7)
+    (numCode := movImm .a7)
+    { moveLaws, accepts := fun _ _ _ h => syscallSetup_ok h
+      regsOk := show ∀ r ∈ syscallArgRegs, r ∈ regConv.allocatable ∧ r ∈ saveOrder ∧ r ≠ .a7 by
+        decide
+      nodup := show syscallArgRegs.Nodup by decide
+      numSaved := show Reg.a7 ∈ saveOrder by decide
+      alloc := show ∀ r ∈ regConv.allocatable, r ∉ regConv.scratch by decide
+      number := fun native state => movImm_runs (by decide) (by decide) native state }
+
+/-! ## Labels -/
+
+@[simp] theorem toReg_noLabel (scratch : Reg) (src : Src) : NoLabel (toReg scratch src).code := by
+  unfold toReg; split <;> (try split) <;> simp
+
+@[simp] theorem moveSp_noLabel (down : Bool) (bytes : Nat) : NoLabel (moveSp down bytes) := by
+  unfold moveSp; split <;> (try split) <;> simp
+
+/-- **A binary operation defines no label of its own**, as RISC-V's patterns define none. -/
+theorem bin_labels : ∀ (ctx : SelCtx) pc dst op lhs rhs,
+    ∀ instr ∈ target.kit.bin ctx pc dst op lhs rhs, ∀ l, target.ctl instr = .label l →
+      l = ctx.freshBase + pc := by
+  intro ctx pc (dst : Spot) op (lhs : Src) (rhs : Src) instr mem l hctl
+  have none : NoLabel (selectBin dst op lhs rhs) := by
+    unfold selectBin binOpCode finish
+    split <;> simp <;> (try split) <;> (try simp) <;> (try split) <;> (try simp)
+  exact absurd hctl (none.noLabels instr mem l)
+
+/-- **The pieces other than binary operations define no label.** -/
+theorem pieces_noLabels : ∀ (ctx : SelCtx), (∀ dst total code,
+      target.kit.frameAddr ctx dst total = .ok code → target.NoLabels code) ∧
+    (∀ dst width addr offset code, target.kit.load ctx dst width addr offset = .ok code →
+      target.NoLabels code) ∧
+    (∀ width addr offset src code, target.kit.store ctx width addr offset src = .ok code →
+      target.NoLabels code) ∧
+    (∀ src l, target.NoLabels (target.kit.jnz src l)) ∧
+    (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
+    (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
+    target.NoLabels target.kit.trapPost ∧ (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
+    (∀ frame, target.NoLabels (target.kit.leave frame)) := by
+  intro ctx
+  refine ⟨fun (dst : Spot) total code h => ?_, fun (dst : Spot) width (addr : Src) offset code h => ?_,
+    fun width (addr : Src) offset (src : Src) code h => ?_, fun (src : Src) l => ?_,
+    fun cmp (lhs : Src) (rhs : Src) l => ?_,
+    fun (args : List Src) code h => ?_, ?_, fun (frame : Frame) => ?_, fun (frame : Frame) => ?_⟩
+  all_goals try (cases h)
+  all_goals apply NoLabel.noLabels
+  · simp [selectFrameAddr, finish]
+  · simp [selectLoad, finish]
+  · simp [selectStore]
+  · simp [kit]
+  · simp only [target_kit, kit, noLabel_append, toReg_noLabel, true_and]
+    cases cmp <;> simp [branchOf]
+  · obtain ⟨_, _, _, _, -, -, -, hmove, rfl⟩ := syscallSetup_ok h
+    obtain ⟨seq, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) hmove
+    exact (noLabel_append _ _).mpr ⟨(noLabel_flatMap _ _).mpr fun _ _ => moveTo_noLabel _ _,
+      movImm_noLabel _ _⟩
+  · simp [kit]
+  · simp [kit, enter, pushRecord, storeSlot]
+  · simp [kit, leave, loadSlot]
+
+end Millipede.RV64

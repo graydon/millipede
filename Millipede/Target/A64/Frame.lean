@@ -42,11 +42,13 @@ def saveOrder : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x8]
 /-- The frame of one activation; a register's save slot is its position in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
+/-- What the frame layout needs to know of the convention: save slots for a system call. -/
+def frameConv : Backend.FrameConv Reg :=
+  { calleeSaved := regConv.calleeSaved, argRegCount := regConv.args.length,
+    syscallSaves := saveOrder.length }
+
 /-- The frame of a Lin function after register allocation. -/
-def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame :=
-  Backend.Frame.layout
-    { calleeSaved := regConv.calleeSaved, argRegCount := regConv.args.length,
-      syscallSaves := saveOrder.length } fn
+def Frame.ofFn (fn : Lin.Fn (Loc Reg)) : Frame := Backend.Frame.layout frameConv fn
 
 /-- No allocatable register is reserved or scratch, and none is both caller- and callee-saved. -/
 theorem regConv_ok (r : Reg) :

@@ -16,7 +16,7 @@ stack pointer within the link's stack bound and the instructions within the step
 model and the compiler agree with the source on each program. `scripts/test-rv64.sh` runs the
 same executables under qemu.
 
-`premisesHold` checks that the premises of `RV64.SelectCorrect.Statement` about the build hold
+`premisesHold` checks that the premises of `RV64.select_correct` about the build hold
 for every function of every module of the programs, so the claim is not vacuous on them. The
 last guards run the selector's constants on the model, so a wrong sequence for any range of
 constants fails them, and check that the field the linker writes for a call is the word the
@@ -61,7 +61,7 @@ def machineAgrees (program : TestProgram) : Bool :=
 def testPlacement : Backend.Placement :=
   { codeBase := 0x10000, symbolAddr := fun _ => some 0x11000, symbolStack := fun _ => 16 }
 
-/-- Whether the premises of `RV64.SelectCorrect.Statement` about the build hold for every function
+/-- Whether the premises of `RV64.select_correct` about the build hold for every function
 of a module: it lowers, the backend accepts it, selection and the assembler accept it, and its
 bytes patch for `testPlacement`. -/
 def premisesHold (module : Core.Module) : Bool :=
@@ -84,6 +84,18 @@ def premisesHold (module : Core.Module) : Bool :=
 #guard premisesHold counterModule
 #guard premisesHold twiceModule
 #guard premisesHold multiModule
+
+/-- A function whose data block alone takes `2^63` bytes. Selection refuses a function whose frame
+and parameter words reach `2^63` bytes, where the caller's stack words of the parameters would wrap
+around memory onto the callee's spill slots. RISC-V checks no frame size of its own, so dropping
+the check from `Backend.SelKit.select` makes the guard below fail. -/
+def huge : Lin.Fn (Lin.Loc RV64.Reg) :=
+  { name := "huge", params := [.reg .a0], results := 0, dataBytes := 2 ^ 63, stackSlots := 0,
+    code := [.ret []] }
+
+#guard match RV64.select huge with
+  | .error message => message.endsWith "wrap around memory"
+  | .ok _ => false
 
 /-! ## Constants -/
 

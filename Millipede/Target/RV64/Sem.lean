@@ -103,9 +103,9 @@ def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Int)
 
 end MachState
 
-/-- The state after a plain instruction, never a jump, branch, call or label. -/
-def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
-    Instr → Option MachState
+/-- The state after a plain instruction other than a system call, never a jump, branch, call or
+label. -/
+def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .reg op dst lhs rhs => do
     return { state.setReg dst (op.eval (← state.get lhs) (← state.get rhs)) with pc := next }
   | .imm op dst src imm => do
@@ -118,12 +118,16 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) :
   | .store width src base offset => do
     return { (← state.store width base offset (← state.get src)) with pc := next }
   | .ret => do return { state with pc := (← state.get .ra) &&& ~~~1 }
+  | .ecall | .label _ | .j _ | .branch _ _ _ _ | .call _ => none
+
+/-- The state after a plain instruction, never a jump, branch, call or label. -/
+def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .ecall => do
     let effect ← syscallAbi.perform env.syscalls env.oracle
       { regs := state.get, mem := state.mem, world := state.world }
     return { state.setReg .a0 effect.result with
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
-  | .label _ | .j _ | .branch _ _ _ _ | .call _ => none
+  | instr => execBasic state next instr
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState

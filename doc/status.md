@@ -25,11 +25,11 @@ and x86-64 Windows, from the same Core modules, each module compiled on its own 
 names. The backend's generic layer in `Millipede/Backend/` holds the toolchain record, register
 allocation, the frame layout, the parallel move, the form table of a 32-bit encoding, the Linux
 system-call model and the placement of functions in an object, and each target gives its
-registers, selector, encoder and models. The headline theorem is proved for x86-64 only. For
-AArch64 and RISC-V the encoder is proved inverse to the decoder by `Millipede.A64.decode_encode`
-and `Millipede.RV64.decode_encode`, selection is the open claim
-`Millipede.A64.SelectCorrect.Statement` of `doc/claims/a64.md` and
-`Millipede.RV64.SelectCorrect.Statement` of `doc/claims/rv64.md`, and `scripts/test-a64.sh` and
+registers, selector pieces, encoder and models. Selection is proved once for every target,
+`Millipede.Backend.select_correct`, from each target's laws and patterns. The headline theorem is
+proved for x86-64 only. For AArch64 and RISC-V the encoder is proved inverse to the decoder by
+`Millipede.A64.decode_encode` and `Millipede.RV64.decode_encode`, selection by
+`Millipede.A64.select_correct` and `Millipede.RV64.select_correct`, and `scripts/test-a64.sh` and
 `scripts/test-rv64.sh` run the programs of the end-to-end test under qemu against their x86-64
 runs and compare the encoder with an external assembler.
 
