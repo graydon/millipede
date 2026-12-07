@@ -36,8 +36,7 @@ theorem cutTo_cutResults {width : Width} (bits : width.bits = 64) (sig : Sig)
   simp only [cutResults, List.getElem?_mapIdx, hx, Option.map_some, Option.some.injEq] at hy
   subst hy
   rw [BitVec.toNat_ofNat, Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2
-    (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)),
-    Nat.mod_mod]
+    (show 8 * min 8 (sig.result.size width - 8 * k) ≤ width.bits by rw [bits]; omega)), Nat.mod_mod]
 
 /-- The first words of words that agree agree. -/
 theorem CutTo.take {bits : Nat} {width : Width} {sig : Sig} {raw out : List (Word bits)}
@@ -175,9 +174,8 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
     obtain ⟨holdsHere, holdsRest⟩ := holds
     simp only [argsView, Bool.and_eq_true] at view
     simp only [externParams] at extern
-    split at extern <;> simp only [Option.some.injEq, reduceCtorEq] at extern
+    split at extern <;> cases extern
     rename_i here later hereOk laterOk
-    subst extern
     have ih := params_agree bits (pre ++ ws.take cls.wordCount)
       ⟨restOk, holdsRest, view.2, fun t mem => form t (.tail _ mem), laterOk⟩
     have tyForm := form ty (List.mem_cons_self ..)
@@ -193,8 +191,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
         cases ws <;> simp_all [ParamClass.wordCount]
       simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
         List.drop_zero, List.cons.injEq, and_true] at take1 view ih
-      simp only [externParam, Option.map_eq_some_iff] at hereOk
-      obtain ⟨b', enc', rfl⟩ := hereOk
+      obtain ⟨b', enc', rfl⟩ := Option.map_eq_some_iff.1 hereOk
       simp only [paramView, enc', beq_iff_eq] at view
       have b'len := (Layout.roundTrip width _ _ _ enc').1
       have wEq : w = Layout.bytesToNat b' := by
@@ -226,8 +223,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
       simp only [ParamClass.wordCount, List.take_succ_cons, List.take_zero, List.drop_succ_cons,
         List.drop_zero] at view ih
       obtain ⟨elems, rfl⟩ : ∃ elems, p = .agg elems := by cases p <;> simp_all [paramView]
-      simp only [externParam, Option.map_eq_some_iff] at hereOk
-      obtain ⟨bytes, enc, rfl⟩ := hereOk
+      obtain ⟨bytes, enc, rfl⟩ := Option.map_eq_some_iff.1 hereOk
       simp only [paramView, enc, Bool.and_eq_true, beq_iff_eq, holdsBytes,
         decide_eq_true_eq] at view
       obtain ⟨⟨⟨rfl, read, access⟩, -⟩, -⟩ := view
@@ -264,9 +260,9 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
         · simpa using ih.access s (by simpa using mem)
       · -- the final value of an exclusive slice is the answer's bytes laid over its old bytes
         rw [slots] at one hold ⊢
+        simp only [externFinals] at h
         cases ex
-        · simp only [externFinals] at h
-          simpa [finalsRepresent, at₀, at₁] using ih.finals out written mem' h (by simpa using one)
+        · simpa [finalsRepresent, at₀, at₁] using ih.finals out written mem' h (by simpa using one)
             fun s mem ex => by
               simpa using hold s (List.mem_cons_of_mem _ (by simpa using mem)) ex
         · simp only [externFinals] at h
@@ -279,9 +275,8 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
           have mine := hold _ (.head _) rfl
           simp only [List.getD_eq_getElem?_getD, at₀, at₁, read, blen] at mine
           -- no other slice is exclusive, so the rest of the answer lands nowhere
-          have empty : (sliceSlots (pre.length + 2) tys classes).filter (·.2) = [] := by
-            simp only [List.filter_cons] at one
-            exact List.length_eq_zero_iff.1 (by simpa using one)
+          have empty : (sliceSlots (pre.length + 2) tys classes).filter (·.2) = [] :=
+            List.length_eq_zero_iff.1 (by simpa [List.filter_cons] using one)
           simp only [finalsRepresent, List.map_cons, List.getD_eq_getElem?_getD, at₀, at₁, encF,
             feLen, ↓reduceIte, Bool.and_eq_true, beq_iff_eq]
           refine ⟨by rw [List.length_append, List.length_take, List.length_drop, blen,
