@@ -222,7 +222,7 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
     have regDone : ∀ r, r = .rax ∨ r = .rdx → (ctx.keeps pc (ctx.spot dst) r = false ∧
         r ∉ calleeSaved) ∨ t2.regs r = state.regs r := fun r h => by
       by_cases keep : ctx.keeps pc (ctx.spot dst) r = true
-      · exact .inr (restoredOk r (by rw [hkeptL]; exact List.mem_filter.mpr ⟨by grind, keep⟩))
+      · exact .inr (restoredOk r (by rw [hkeptL]; exact List.mem_filter.mpr ⟨by simpa using h, keep⟩))
       · exact .inl ⟨by simpa using keep, by rcases h with rfl | rfl <;> decide⟩
     have done := patDone_mk (ctx := ctx) (pc := pc) (base := base) (dst := ctx.spot dst)
       (writes_trans writesT writes5) (by

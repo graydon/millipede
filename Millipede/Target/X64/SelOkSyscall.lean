@@ -77,19 +77,6 @@ theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) 
 
 /-! ## The setup of a system call -/
 
-/-- A move of `regMoves` moves a source of the list to a register of the list. -/
-theorem regMoves_mem {regs : List Reg} {srcs : List Src} {m : Backend.Move Spot}
-    (h : m ∈ regMoves regs srcs) : ∃ r ∈ regs, m.dst = .reg r ∧ m.src ∈ srcs := by
-  simp only [regMoves, List.mem_map] at h
-  obtain ⟨⟨r, src⟩, hp, rfl⟩ := h
-  exact ⟨r, (List.of_mem_zip hp).1, rfl, (List.of_mem_zip hp).2⟩
-
-/-- The moves of a system call's setup write distinct registers. -/
-theorem regMoves_nodup (srcs : List Src) :
-    ((regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs).map (·.dst)).Nodup := by
-  rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩ <;>
-    simp [regMoves]
-
 /-- A modelled system call's number is below `2^64` and it takes at most three arguments. -/
 theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 ∧ arity ≤ 3 := by
@@ -129,9 +116,14 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
         target.spotValue final m.dst = target.srcValue state m.src) ∧
       ∃ regs : List Reg, target.Writes regs [] state final ∧
         ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs := by
-  generalize hmoves : regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs = moveList at ran ⊢
+  have distinct : ((regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs).map (·.dst)).Nodup := by
+    rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩ <;>
+      simp [regMoves]
+  generalize hmoves : regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs = moveList at ran distinct ⊢
   have inMoves : ∀ m ∈ moveList, ∃ r ∈ ([.rax, .rdi, .rsi, .rdx, .r8, .r9] : List Reg),
-      m.dst = .reg r ∧ m.src ∈ srcs := fun m hm => regMoves_mem (hmoves ▸ hm)
+      m.dst = .reg r ∧ m.src ∈ srcs := fun m hm => by
+    obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp (hmoves ▸ hm)
+    exact ⟨r, (List.of_mem_zip hp).1, rfl, (List.of_mem_zip hp).2⟩
   have regsOk : ∀ r ∈ ([.rax, .rdi, .rsi, .rdx, .r8, .r9] : List Reg),
       r ∈ saveOrder ∧ r ≠ .r11 := by decide
   -- the code is that of the moves `parallelMoveGo` orders: x86-64 with `r11` as temporary is a
@@ -143,7 +135,6 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     SelTarget.parallelMove_seq (t := { target with kit := { kit with temp := .r11 } }) ran
   generalize hkept : moveList.filter (fun move => !move.src.reads move.dst) = kept at hgo
   have keptIn : ∀ m ∈ kept, m ∈ moveList := fun m hm => (List.mem_filter.mp (hkept ▸ hm)).1
-  have distinct : (moveList.map (·.dst)).Nodup := hmoves ▸ regMoves_nodup srcs
   have noTemp : ∀ m ∈ moveList, m.dst ≠ .reg .r11 := fun m hm => by
     obtain ⟨r, hr, e, -⟩ := inMoves m hm; rw [e]; intro h; cases h; exact (regsOk _ hr).2 rfl
   -- every source is known and holds the word `store` gives

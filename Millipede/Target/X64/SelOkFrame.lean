@@ -233,12 +233,10 @@ theorem EnterReady.value {frame : Frame} {top : Nat} {entry : MachState}
     (ready : EnterReady frame top entry) :
     ∀ r ∈ Reg.rbp :: frame.savedRegs, r ≠ .rsp ∧ entry.regs r = some ((entry.regs r).getD 0) := by
   intro r hr
-  have ne : r ≠ .rsp ∧ r ∈ Reg.rbp :: calleeSaved := by
-    rcases List.mem_cons.mp hr with rfl | hr
-    · decide
-    · exact ⟨(calleeSaved_ne (ready.saved r hr)).1, List.mem_cons_of_mem _ (ready.saved r hr)⟩
-  have := ready.kept r ne.2
-  exact ⟨ne.1, by cases h : entry.regs r <;> simp_all⟩
+  have mem : r ∈ Reg.rbp :: calleeSaved := (List.mem_cons.mp hr).elim (· ▸ List.mem_cons_self ..)
+    fun hr => List.mem_cons_of_mem _ (ready.saved r hr)
+  have := ready.kept r mem
+  exact ⟨by revert mem; cases r <;> decide, by cases h : entry.regs r <;> simp_all⟩
 
 /-- What `enter` leaves: `rsp` at the body's, `rbp` at the frame record, `rbp` and the saved
 registers pushed below the return address, and nothing else written. This is proof-only evidence. -/
