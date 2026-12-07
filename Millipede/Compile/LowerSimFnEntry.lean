@@ -294,9 +294,7 @@ theorem Ok.parts (ok : e.Ok) : e.words.length = e.conv.argWords ∧ e.args.repre
   have h := ok.represents
   simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h ⊢
   obtain ⟨⟨⟨len, rep⟩, hiddenOk⟩, apart⟩ := h
-  refine ⟨len, rep, fun span hs => ?_, apart, rfl⟩
-  simp only [hs, Option.toList_some, Bool.and_eq_true, decide_eq_true_eq] at hiddenOk
-  exact hiddenOk
+  exact ⟨len, rep, fun span hs => by simpa [hs] using hiddenOk, apart, rfl⟩
 
 /-- A convention gives each parameter the class of its type and the result the class of the
 result type. -/
@@ -453,16 +451,6 @@ theorem grows_lowerParams (width : Width) (body : Exp) : (tys : List Ty) →
     simp only [lowerParams]; have := grows_lowerParams width body tys classes; grows
   | [], [], _, _ | [], _ :: _, _, _ | _ :: _, [], _, _ => by simp only [lowerParams]; grows
 
-/-- The bytes of a word whose low bytes are the number of some bytes are those bytes. -/
-theorem natBytes_of_word {w : Nat} {bytes : List UInt8}
-    (h : w % 2 ^ (8 * bytes.length) = Layout.bytesToNat bytes) :
-    Memory.natBytes w bytes.length = bytes := by
-  have mod : Memory.natBytes w bytes.length =
-      Memory.natBytes (w % 2 ^ (8 * bytes.length)) bytes.length := by
-    conv => lhs; rw [← natBytes_bytesToNat (Memory.natBytes w bytes.length)]
-    rw [Layout.bytesToNat_natBytes, Memory.natBytes_length, Nat.pow_mul]
-  rw [mod, h, natBytes_bytesToNat]
-
 /-- Where the code of the parameters stands before the parameters `tys` of classes `classes`, with
 values `vals` and words `words`, the first word in slot `slot`, and their targets' cells at the
 levels from `next`: the parameters before are bound, `Inv` holds with the slots from `slot` not
@@ -612,7 +600,11 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
         rcases Nat.eq_zero_or_pos (ty.size width) with zero | pos
         · simp [zero, Memory.writable]
         · exact (DestOk.room ready pos).2 }
-  rw [wordQ, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, ← len, natBytes_of_word rep] at fresh
+  have stored : Memory.natBytes w bytes.length = bytes := by
+    conv => lhs; rw [← natBytes_bytesToNat (Memory.natBytes w bytes.length)]
+    rw [Layout.bytesToNat_natBytes, Memory.natBytes_length, show (256 : Nat) ^ bytes.length =
+      2 ^ (8 * bytes.length) by rw [Nat.pow_mul], rep, natBytes_bytesToNat]
+  rw [wordQ, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wSmall, ← len, stored] at fresh
   obtain ⟨-, invS, holdsS⟩ := stored_fresh ready
     ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, by simpa [effectiveAddr] using fresh⟩
   obtain ⟨⟨-, top, size, fit, align⟩, fitsH, -, bytesH⟩ :=

@@ -36,7 +36,7 @@ structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc m
   /-- the source's slots were allocated before `emitReturn` -/
   srcBelow : ∀ n ∈ srcSlots src, n < mid.nextSlot
   /-- bytes in memory share none with the hidden result buffer -/
-  hiddenApart : ∀ t o bytes, src = .mem t o → scope.result = .hidden bytes →
+  hiddenApart : ∀ t o, src = .mem t o → scope.result = .hidden (scope.resultTy.size width) →
     0 < scope.resultTy.size width →
     (fst.frame.slots t).toNat + o + scope.resultTy.size width ≤ run.hidden ∨
       run.hidden + scope.resultTy.size width ≤ (fst.frame.slots t).toNat + o
@@ -119,7 +119,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have hiddenBelow := Nat.lt_of_lt_of_le (inv.allocated.hidden _ hiddenSlot) below
       have hiddenAt : (fst.frame.slots scope.hiddenSlot).toNat = run.hidden := by
         rw [hiddenWord, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega)]
-      have disjoint := hiddenApart t o _ rfl hidden pos
+      have disjoint := hiddenApart t o rfl hidden pos
       obtain ⟨fst₂, reach, fresh⟩ := copyBytes_reaches (ctx := run.flat)
         (slots := ⟨t, o, scope.hiddenSlot, 0⟩)
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩)
@@ -193,16 +193,12 @@ theorem AtomFound.returnReady {width : Width} {run : Run width} {scope : Scope} 
   inv := found.fresh.inv inv
   holds := found.holds
   srcBelow := found.below
-  hiddenApart t o bytes hs hr pos := by
+  hiddenApart t o hs hr pos := by
     obtain ⟨j, cell, base, cellAt, cellTy, cellPlace, atBase⟩ := found.memCell t o hs
     obtain ⟨-, -, -, apart⟩ := (found.fresh.inv inv).hiddenBuf _ hr
     have disjoint := apart cell (List.mem_of_getElem? cellAt)
       ⟨base, scope.resultTy.size width, cell.writable⟩ (by simp [Cell.span, cellPlace, cellTy])
     rw [← atBase pos] at disjoint
-    rw [inv.scopeWidth] at cls
-    obtain ⟨-, shape⟩ := ofTy_ok cls
-    obtain rfl : bytes = scope.resultTy.size width := by
-      rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> simp_all
     simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at disjoint
     omega
   cls := cls
@@ -257,11 +253,8 @@ theorem resultRepresents_words {width : Width} {cls : ResultClass} {ty : Ty} {v 
       resultRepresents width cls ty v [w] results mem := by
   cases cls with
   | hidden b =>
-    cases words with
-    | nil => simp at head
-    | cons x tail =>
-      obtain rfl : x = w := by simpa using head b rfl
-      simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
+    obtain ⟨tail, rfl⟩ : ∃ tail, words = w :: tail := by cases words <;> simp_all
+    simp only [resultRepresents]; cases Ty.encode width ty v <;> rfl
   | _ => rfl
 
 /-- The final values of the exclusive references and slices are what the targets' cells hold,
@@ -346,7 +339,7 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
   have srcBelow : ∀ n ∈ srcSlots src, n < mid.nextSlot := fun n h => by
     rcases srcIs with ⟨rfl, rfl⟩ | ⟨m, rfl, rfl⟩ | ⟨m, rfl, rfl⟩ | ⟨t, rfl, rfl⟩ <;>
       have := ready.dest.below n (by simp_all [srcSlots, destSlots]) <;> omega
-  refine ⟨ready.inv, ?_, srcBelow, fun t o bytes hs hr pos => ?_, cls, below⟩
+  refine ⟨ready.inv, ?_, srcBelow, fun t o hs hr pos => ?_, cls, below⟩
   · rcases srcIs with ⟨rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨t, rfl, rfl⟩
     · exact ⟨noneUnit rfl, unit (noneUnit rfl)⟩
     · simpa [Holds, SrcAt] using holds _ rfl
@@ -363,10 +356,6 @@ theorem tempReady {width : Width} {run : Run width} {scope : Scope} {a mid : All
     obtain ⟨rfl, rfl⟩ : dest = .mem t 0 ∧ o = 0 := by
       rcases srcIs with ⟨-, h⟩ | ⟨_, -, h⟩ | ⟨_, -, h⟩ | ⟨t', d, h⟩ <;> rw [h] at hs <;>
         simp_all
-    obtain rfl : bytes = scope.resultTy.size width := by
-      have cls' := cls; rw [ready.inv.scopeWidth] at cls'
-      obtain ⟨-, shape⟩ := ofTy_ok cls'
-      rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> simp_all
     have noWrap := ready.dest.noWrap _ _ rfl pos
     obtain ⟨lo, hi, -⟩ := (ready.dest.fresh rfl).2 _ rfl _ rfl pos
     simp only [effectiveAddr_ofNat noWrap rfl] at lo hi
