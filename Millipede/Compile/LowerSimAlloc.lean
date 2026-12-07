@@ -48,8 +48,7 @@ theorem Alloc.Grows.trans {a b c : Alloc} (h : Alloc.Grows a b) (h' : Alloc.Grow
     fun fit => h'.fit (h.fit fit), Nat.le_trans h.align h'.align⟩
 
 theorem grows_pure {α : Type} (x : α) : Grows (pure x : M α) := by
-  intro before result after h
-  simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  intro _ _ _ h; simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   exact h.2 ▸ Alloc.Grows.refl _
 
 theorem grows_bind {α β : Type} {m : M α} {f : α → M β} (hm : Grows m) (hf : ∀ x, Grows (f x)) :
