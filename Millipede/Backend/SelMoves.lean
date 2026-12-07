@@ -61,6 +61,18 @@ structure MovesStart (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (
   /-- the state is in the body of a frame -/
   body : t.InBody place.base place.size state
 
+/-- Spots are apart when their registers are not scratch registers but the temporary and their
+frame words lie at multiples of eight, in the frame or past it below `2 ^ 63`. -/
+theorem SpotsApart.of_words {t : SelTarget} {place : t.MoveSpots}
+    (noWrap : place.base.toNat + place.size < 2 ^ 64)
+    (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
+    (slots : ∀ o, Spot.slot o ∈ place.spots →
+      o % 8 = 0 ∧ (o + 8 ≤ place.size ∨ place.size ≤ o ∧ o < 2 ^ 63)) :
+    t.SpotsApart place :=
+  ⟨regs, fun o o' ho ho' ne _ => by
+    have := slots o ho; have := slots o' ho'
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega⟩
+
 /-- What a run of moves writes: the destinations' words, and registers that are destinations or
 scratch registers. -/
 def MovesWrite (t : SelTarget) (base : BitVec 64) (dsts : List (Spot t.Reg)) (state final : t.State) :
@@ -142,9 +154,8 @@ theorem MovesWrite.trans {t : SelTarget} {base : BitVec 64} {first second : List
   obtain ⟨regs, writes, which⟩ := one
   obtain ⟨regs', writes', which'⟩ := two
   refine ⟨regs ++ regs', (writes.trans writes').mono (fun r h => h) (by simp), fun r hr => ?_⟩
-  rcases List.mem_append.mp hr with hr | hr
-  · exact (which r hr).imp_left fun h => by simp only [List.flatMap_append, List.mem_append]; exact .inl h
-  · exact (which' r hr).imp_left fun h => by simp only [List.flatMap_append, List.mem_append]; exact .inr h
+  simp only [List.flatMap_append, List.mem_append] at hr ⊢
+  grind
 
 /-- **A sequence of moves runs as `execMoves` says.** The code of moves between spots that are
 apart, each reading a spot that holds its word or that an earlier move wrote, leaves every such

@@ -129,20 +129,12 @@ theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
 
 /-! ## Liveness holds only locations the code reads -/
 
-theorem mem_insertSorted {x n : Nat} : ∀ {l : List Nat}, x ∈ insertSorted n l ↔ x = n ∨ x ∈ l
-  | [] => by simp [insertSorted]
-  | m :: rest => by
-    have := mem_insertSorted (x := x) (n := n) (l := rest)
-    simp only [insertSorted]
-    split <;> (try split) <;> simp_all <;> grind
+theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔ x = n ∨ x ∈ l := by
+  induction l <;> grind [insertSorted]
 
-theorem mem_unionSorted {x : Nat} : ∀ (extra base : List Nat),
-    x ∈ unionSorted extra base ↔ x ∈ extra ∨ x ∈ base
-  | [], base => by simp [unionSorted]
-  | n :: rest, base => by
-    have := mem_unionSorted (x := x) rest (insertSorted n base)
-    simp only [unionSorted, List.foldl_cons] at this ⊢
-    rw [this, mem_insertSorted]; simp only [List.mem_cons]; grind
+theorem mem_unionSorted {x : Nat} (extra base : List Nat) :
+    x ∈ unionSorted extra base ↔ x ∈ extra ∨ x ∈ base := by
+  induction extra generalizing base <;> simp_all [unionSorted, mem_insertSorted] <;> grind
 
 /-- Every slot an array of live sets holds is read by an instruction of the code. -/
 def LiveUsed (code : List (Lin.Instr Nat)) (live : Array (List Nat)) : Prop :=
@@ -202,14 +194,7 @@ theorem liveness_used (code : List (Lin.Instr Nat)) :
   suffices ∀ fuel live, LiveUsed code live → LiveUsed code (livenessIter code fuel live) from
     this _ _ (by intro slots h; simp at h; obtain ⟨_, rfl⟩ := h; simp)
   intro fuel
-  induction fuel with
-  | zero => exact fun _ h => h
-  | succ fuel ih =>
-    intro live h
-    simp only [livenessIter]
-    split
-    · exact h
-    · exact ih _ (livenessPass_used code live h)
+  induction fuel <;> intro live h <;> simp only [livenessIter] <;> grind [livenessPass_used]
 
 /-! ## Liveness of a selected function -/
 
