@@ -20,3 +20,8 @@ public import Millipede.Object.MachOLoad
 public import Millipede.Object.MachOProofs
 public import Millipede.Object.MachOReadProofs
 public import Millipede.Object.MachOLoadProofs
+public import Millipede.Object.Coff
+public import Millipede.Object.CoffRead
+public import Millipede.Object.CoffReadProofs
+public import Millipede.Object.Pe
+public import Millipede.Object.PeLoad
