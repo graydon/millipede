@@ -191,14 +191,6 @@ theorem Keeps.pop {width : Width} {run : Run width} {scope : Scope} {a b : Alloc
         have := (home.bytes _ hh).1; simp [Span.contains]; omega
       · exact cells c hc t ht) ‹_›
 
-/-- What two pieces of code that write no destination leave alone, one after the other, both
-leave alone. -/
-theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst₀ fst₁ fst₂ : Flat.State width.bits} (first : Keeps run scope alloc none .none fst₀ fst₁)
-    (second : Keeps run scope alloc none .none fst₁ fst₂) :
-    Keeps run scope alloc none .none fst₀ fst₂ :=
-  first.trans second (Alloc.Grows.refl _) (by simp [destReads])
-
 /-! ## A loop's value -/
 
 /-- A destination of type `Unit` finishes with `()` once the code before kept what every term
@@ -437,10 +429,10 @@ binds the counter's cell. -/
 theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
     ∃ fstS, Reaches r.run.flat r.code.store
       { fst with frame := fst.frame.set r.code.test 1 } fstS ∧ r.Entered i st fstS := by
-  obtain ⟨growsHi, -, -⟩ := ok.grows
-  have above := ok.grows.1.slots
+  have growsHi := ok.grows.1
   have bits := ok.bits
-  have fresh : r.low.before.nextSlot ≤ r.code.test := show _ ≤ r.code.afterHi.nextSlot + 2 by omega
+  have fresh : r.low.before.nextSlot ≤ r.code.test :=
+    show _ ≤ r.code.afterHi.nextSlot + 2 by have := growsHi.slots; omega
   -- the test changes only its fresh slot
   have invT := ((OnlyFresh.set fresh (1 : Word width.bits)).inv head.inv).realloc
     (head.inv.allocated.grow growsHi)
@@ -502,7 +494,7 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
       rw [vc]
       exact ⟨bytes, by simp [bytes, Ty.encodeIn, Ty.encode, ok.counterSize, head.small],
         readBytes_writeBytes_self fst.mem _ bytes⟩
-    have := growsHi.top
+    have := growsHi.top; have := growsHi.slots
     simp only [LoopCode.afterSlots] at offLe
     exact ⟨(invS.push ok.freshHome holds down).withLoop true,
       (keepsT.then (OnlyFresh.set (show r.low.before.nextSlot ≤ a.nextSlot by omega) addr).keeps).then
@@ -664,11 +656,6 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
 
 /-! ## The loop -/
 
-/-- An operand reads the same in two frames that agree on the slot it reads. -/
-theorem Operand.eval_congr {w : Nat} {op : Flat.Operand} {frame frame' : Flat.Frame w}
-    (same : ∀ n, op = .slot n → frame'.slots n = frame.slots n) : op.eval frame' = op.eval frame := by
-  cases op <;> simp_all [Flat.Operand.eval]
-
 /-- From the head of an iteration, the Flat `loop` ends as the whole loop finishes. The proof is
 `Ends.loop` over the iterations left, each run by `Head.next` or `Head.exit`. -/
 theorem LoopRun.Head.loop {l : Nat} (ok : r.Ok) (head : r.Head l st fst) :
@@ -718,13 +705,9 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     let fst₄ : Flat.State width.bits :=
       { fst₃ with frame := fst₃.frame.set c.counter (c.loOp.eval fst₃.frame) }
     have loKept : c.loOp.eval fst₃.frame = BitVec.ofNat width.bits l := by
-      rw [← loWord]
-      refine Operand.eval_congr fun n hn => ?_
-      have := atomOperand_below before.inv (hn ▸ codeOk.lo)
-      have := growsHi.slots
-      simp only [fst₃, Frame.set_slots, LoopCode.bound, show n ≠ c.afterHi.nextSlot + 1 by omega,
-        ite_false]
-      exact freshHi.slots n (by omega)
+      rw [← loWord, (freshHi.trans (OnlyFresh.set (n := c.afterHi.nextSlot + 1)
+        (by have := growsHi.slots; omega) _)).operand
+        fun k hk => atomOperand_below before.inv (hk ▸ codeOk.lo)]
     have small := fun {a : Atom} {x : Nat} (h : a.eval width st.cells = some (.scalar ty x)) =>
       Nat.lt_of_lt_of_le (before.inv.atom_lt h) (Scalar.size_le_64 before.inv.runOk.bits ty)
     let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, fst, out, h⟩

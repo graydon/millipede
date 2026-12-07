@@ -143,54 +143,38 @@ structure IteBranch (low : Lowered) (chk : Checked) (whole branch : Exp) (branch
   /-- it makes only the term's calls -/
   sites : SitesWithin branch whole
 
-/-- What a branch of a term starts from: the term's lowering, checker's view and destination,
-the Core state after the term's tick and the Flat state `fst₀` after its tick, related by `Inv`,
-and a later Flat state `fst'` that differs from it only in temporaries. This is proof-only
-evidence. -/
-structure BranchStart {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
-    (st : State) (fst₀ fst' : Flat.State width.bits) : Prop where
-  /-- the states are related -/
-  inv : Inv run low.scope low.before st fst₀
-  /-- the checker's context describes the scope -/
-  agrees : Agrees low.scope chk.ctx
-  /-- the destination may receive the term's value -/
-  dest : ∀ t, chk.ty = some t → DestOk run low.scope low.before fst₀ t low.dest
-  /-- the data block holds what the term allocates -/
-  fits : low.after.dataMax ≤ run.dataBytes
-  /-- the later state differs only in temporaries -/
-  fresh : OnlyFresh low.before fst₀ fst'
+/-- What two pieces of code that write no destination leave alone, one after the other, both
+leave alone. -/
+theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
+    {fst₀ fst₁ fst₂ : Flat.State width.bits} (first : Keeps run scope alloc none .none fst₀ fst₁)
+    (second : Keeps run scope alloc none .none fst₁ fst₂) :
+    Keeps run scope alloc none .none fst₀ fst₂ :=
+  first.trans second (Alloc.Grows.refl _) (by simp [destReads])
 
-/-- A branch of a term that its code runs after code that changes only temporaries ends as the
-term finishes, by `Finish.after`. -/
+/-- A branch of a term whose code runs it after the tick and code that changes only temporaries
+ends as the term finishes, by `Finish.after`. -/
 theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
     {whole e : Exp} {branchLow : Lowered} {ty : Option Ty} {st : State}
-    {fst₀ fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
-    (part : IteBranch low chk whole e branchLow ty)
-    (start : BranchStart run low chk st fst₀ fst') (callees : Callees run whole)
-    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st, VisitOk width run.core visit)
-    (eval : e.eval run.core st = some out) :
+    {fst fst' : Flat.State width.bits} {out : Core.Outcome} (sim : ExpSim width e)
+    (part : IteBranch low chk whole e branchLow ty) (before : Before run low chk whole st fst)
+    (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst')
+    (sound : ∀ visit ∈ Borrow.NoAlias.visits run.core e st.tick, VisitOk width run.core visit)
+    (eval : e.eval run.core st.tick = some out) :
     ∃ o, Ends run.flat branchLow.code fst' o ∧
-      Finish run low.scope low.before chk.ty low.dest fst₀ out o := by
-  have keeps := start.fresh.keeps (run := run) (scope := low.scope) (ty := none)
-  have dest := fun t ht => (start.dest t ht).keep keeps part.growsBefore
+      Finish run low.scope low.before chk.ty low.dest fst out o := by
+  have keeps : Keeps run low.scope low.before none .none fst fst' :=
+    (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ : Keeps run low.scope low.before none .none fst
+      { fst with cost := fst.cost + 1 }).then fresh.keeps
+  have dest := fun t ht => (before.dest t ht).keep keeps part.growsBefore
   obtain ⟨fuel, finish⟩ := sim run ⟨low.scope, low.dest, branchLow.before, branchLow.after,
-      branchLow.code⟩ ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ st fst' out
-    { lowered := part.lowered, fits := Nat.le_trans part.growsAfter.size start.fits
-      typed := part.typed, borrowed := part.borrowed, agrees := start.agrees
-      callees := callees.mono part.sites
-      inv := (start.fresh.inv start.inv).realloc (start.inv.allocated.grow part.growsBefore)
+      branchLow.code⟩ ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ st.tick fst' out
+    { lowered := part.lowered, fits := Nat.le_trans part.growsAfter.size before.fits
+      typed := part.typed, borrowed := part.borrowed, agrees := before.agrees
+      callees := before.callees.mono part.sites
+      inv := (fresh.inv (before.inv.tick 1)).realloc (before.inv.allocated.grow part.growsBefore)
       sound, dest := fun t ht => (dest t (part.same t ht)).1 } eval
   exact ⟨_, ⟨finish.fueled, fuel, rfl⟩, (finish.retype part.same).after
-    ⟨keeps, part.growsBefore, start.inv.allocated, fun t ht => (dest t ht).2⟩⟩
-
-/-- A destination stays one after the tick, which changes only the cost. -/
-theorem Before.destTick {width : Width} {run : Run width} {low : Lowered} {chk : Checked}
-    {e : Exp} {st : State} {fst : Flat.State width.bits}
-    (before : Before run low chk e st fst) :
-    ∀ t, chk.ty = some t →
-      DestOk run low.scope low.before { fst with cost := fst.cost + 1 } t low.dest :=
-  fun t ht => ((before.dest t ht).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
-    ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1
+    ⟨keeps, part.growsBefore, before.inv.allocated, fun t ht => (dest t ht).2⟩⟩
 
 /-! ## Conditionals -/
 
@@ -231,28 +215,26 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
     unfold Atom.evalScalar at condValue; split at condValue <;> simp_all
   obtain ⟨fuelCond, fstCond, execCond, fresh, opWord⟩ :=
     atomOperand_word (before.inv.tick 1) condOk condEval
-  have start : BranchStart run low chk st.tick _ fstCond :=
-    ⟨before.inv.tick 1, before.agrees, before.destTick, before.fits, fresh⟩
   rw [condValue] at eval
   match n, eval with
   | 1, eval =>
     obtain ⟨o, ends, finish⟩ := branch_ends
       (branchLow := ⟨low.scope, low.dest, afterCond, afterThen, thenCode⟩)
       simThen ⟨thenOk, growsCond, lowerExp_grows _ _ _ _ _ _ elseOk, typedThen, sameThen,
-        ⟨_, borrowThen⟩, by sites_within⟩ start before.callees
+        ⟨_, borrowThen⟩, by sites_within⟩ before fresh
       (fun visit mem => soundIte visit (by simp [condValue, mem])) eval
     obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal
       ⟨fuelCond, execCond⟩ (Ends.ite_true (cond := op) (by simp [opWord, bits]) ends))
-    exact ⟨fuel, by rw [← code, ran]; exact finish.restart rfl rfl⟩
+    exact ⟨fuel, by rw [← code, ran]; exact finish⟩
   | 0, eval =>
     obtain ⟨o, ends, finish⟩ := branch_ends
       (branchLow := ⟨low.scope, low.dest, afterThen, low.after, elseCode⟩)
       simElse ⟨elseOk, growsCond.trans growsThen, Alloc.Grows.refl _, typedElse, sameElse,
-        ⟨_, borrowElse⟩, by sites_within⟩ start before.callees
+        ⟨_, borrowElse⟩, by sites_within⟩ before fresh
       (fun visit mem => soundIte visit (by simp [condValue, mem])) eval
     obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal
       ⟨fuelCond, execCond⟩ (Ends.ite_false (cond := op) (by simp [opWord]) ends))
-    exact ⟨fuel, by rw [← code, ran]; exact finish.restart rfl rfl⟩
+    exact ⟨fuel, by rw [← code, ran]; exact finish⟩
   | k + 2, eval => simp at eval
 
 end Millipede.Lower.Sim
