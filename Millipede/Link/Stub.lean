@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.Machine
-public import Millipede.Target.X64.SelCall
+public import Millipede.Target.X64.CallEntry
 
 /-!
 # The reactor's code on the machine

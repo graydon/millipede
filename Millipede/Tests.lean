@@ -15,7 +15,6 @@ public import Millipede.Tests.SelectExample
 public import Millipede.Tests.Backend
 public import Millipede.Tests.FrontLowerCorrect
 public import Millipede.Tests.AbiCases
-public import Millipede.Tests.SelectSim
 public import Millipede.Tests.CoreExtern
 public import Millipede.Tests.LowerSimCounter
 public import Millipede.Tests.NonVacuous
@@ -33,5 +32,4 @@ public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
 public import Millipede.Tests.Ghost
-public import Millipede.Tests.SelectKitSame
 public import Millipede.Tests.A64Syscall

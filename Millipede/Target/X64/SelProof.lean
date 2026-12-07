@@ -25,7 +25,8 @@ theorem stepN_eq (env : MachEnv) : ∀ steps state, stepN env steps state = targ
   | 0, _ => rfl
   | steps + 1, state => by
     show (step env state).bind (stepN env steps) = (step env state).bind (target.stepN env steps)
-    rw [funext (stepN_eq env steps)]
+    congr 1
+    exact funext (stepN_eq env steps)
 
 /-- x86-64's placed code is the target's. -/
 theorem codeIn_iff {env : MachEnv} {mem : Memory} {code : List CodePiece} :
@@ -37,12 +38,12 @@ theorem codeIn_iff {env : MachEnv} {mem : Memory} {code : List CodePiece} :
 theorem load_stackArg {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     (k : Nat) :
     state.load 8 (rspMem (8 * (k + 1))) = target.wordAt state (rsp + BitVec.ofNat 64 8) (8 * k) := by
-  have slot := Sel.spotValue_slot state (8 * (k + 1))
-  simp only [SelTarget.spotValue, held, Option.bind_some] at slot
-  rw [show rspMem (8 * (k + 1)) = Sel.slotMem (8 * (k + 1)) from rfl, ← slot]
-  simp only [SelTarget.wordAt, BitVec.add_assoc, BitVec.ofNat_add_ofNat]
-  congr 3
-  omega
+  have sum : rsp + BitVec.ofNat 64 8 + BitVec.ofNat 64 (8 * k) =
+      rsp + BitVec.ofNat 64 (8 * (k + 1)) := by
+    rw [BitVec.add_assoc, BitVec.ofNat_add_ofNat, show 8 + 8 * k = 8 * (k + 1) by omega]
+  have held' : target.regs state target.sp = some rsp := held
+  rw [show rspMem (8 * (k + 1)) = Sel.slotMem (8 * (k + 1)) from rfl, ← Sel.spotValue_slot]
+  simp only [SelTarget.spotValue, held', Option.bind_some, SelTarget.wordAt, sum]
 
 /-- x86-64's entry under the C convention is the target's. -/
 theorem entryOk_iff {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64} {need : Nat}
@@ -74,9 +75,11 @@ theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop} :
     Realises env code addr need meaning ↔ target.Realises env code addr need meaning := by
   have within : ∀ entry steps low high,
-      RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high :=
-    fun entry steps low high => by simp only [RspWithin, SelTarget.SpWithin, SelTarget.SpIn,
-      stepN_eq]; rfl
+      RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high := by
+    intro entry steps low high
+    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn
+    simp only [stepN_eq]
+    rfl
   constructor
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=
@@ -115,6 +118,14 @@ It is `Backend.select_correct` for `target`, read through `realises_iff` and
 `calleesRealise_iff`. -/
 theorem select_correct : SelectCorrect := by
   intro fn instrs asm env placement bytes calls selected assembled patched placed callees
+  have need : stackNeed placement fn = target.stackNeed placement fn := by
+    unfold stackNeed SelTarget.stackNeed SelTarget.frameOf Frame.ofFn
+    congr 3
+    funext instr
+    cases instr <;> rfl
+  have meaning : linMeaning env.oracle env.syscalls calls fn =
+      target.linMeaning (target.oracle env) (target.syscalls env) calls fn := rfl
+  rw [need, meaning]
   exact realises_iff.mpr (Backend.select_correct target Sel.laws Sel.patterns fn instrs asm env
     placement bytes calls selected assembled (Nat.mod_one _) patched placed
     (calleesRealise_iff.mp callees))
