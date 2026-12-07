@@ -51,7 +51,8 @@ def nfLemmas : Array Name :=
     ``Millipede.Op.div_eq_some, ``Millipede.Op.mod_eq_some, ``Millipede.Op.shl_eq_some,
     ``Millipede.Op.shr_eq_some, ``Millipede.Op.wordToUsize_eq_some,
     ``Millipede.Op.wordToU8_eq_some, ``Millipede.Op.usizeToU8_eq_some,
-    ``Millipede.Op.idx_eq_some, ``Millipede.Op.set_eq_some, ``decide_eq_true_eq,
+    ``Millipede.Op.idx_eq_some, ``Millipede.Op.set_eq_some, ``Millipede.Op.ghost_eq_some,
+    ``decide_eq_true_eq,
     ``Bool.and_eq_true, ``Bool.or_eq_true, ``Bool.not_eq_true', ``beq_iff_eq, ``bne_iff_ne,
     ``UInt64.le_iff_toNat_le, ``UInt64.lt_iff_toNat_lt, ``UInt8.le_iff_toNat_le,
     ``UInt8.lt_iff_toNat_lt, ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat, ``Nat.reduceMod,
@@ -610,6 +611,9 @@ partial def drive (fuel : Nat) : TacticM Unit := do
     | (simp_all [$close,*]; omega)
     | (simp_all [$close,*]; grind)
     | grind))
+
+/-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
+elab "mp_split_hyps" : tactic => splitHyps
 
 /-- `mp_eval` proves a goal about a Core term from facts about the normal form by symbolic
 evaluation. -/

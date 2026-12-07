@@ -3,6 +3,7 @@ module
 public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
 public import Millipede.Meta.Denote
+public import Millipede.Meta.Safe
 public meta import Millipede.Meta.Normal
 public meta import Millipede.Meta.Data
 
@@ -119,6 +120,25 @@ def elabGenerated (cmd : Syntax) (defines : List Name := []) : CommandElabM Unit
     unless (← getEnv).contains n do
       throwError "`mp` could not declare `{n}`, so the command is refused"
 
+/-- Check that the definition `name`, which `mp` has just declared by elaborating a command, has
+exactly the value that the term elaborator makes of `value` under `binders`, and that value's
+type. A command macro can rewrite the declaration `elabGenerated` elaborates before it is
+elaborated, but not this term, which is elaborated directly; so a statement that `mp` records as
+its own, `g.Agrees` or `g.coreSpec`, which `checkSealed` lets a caller's proof read, is the one
+`mp` built. -/
+def checkGenerated (name : Name) (binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder))
+    (value : Term) : CommandElabM Unit := liftTermElabM do
+  let expected ← Term.elabBinders binders fun xs => do
+    let v ← Term.elabTermAndSynthesize value none
+    mkLambdaFVars xs (← instantiateMVars v)
+  let expected ← instantiateMVars expected
+  let some (.defnInfo info) := ((← getEnv).setExporting false).find? name
+    | throwError "`mp` could not find the definition `{name}` it generated, so the command is \
+        refused"
+  unless info.levelParams.isEmpty && info.value == expected && info.type == (← inferType expected) do
+    throwError "`{name}` is not the definition `mp` generated (a macro changed it), so the \
+      command is refused"
+
 /-- Run the command `x` so that it records nothing when it fails: the environment is restored to
 what it was before `x`, so a failed `mp` command leaves no record of a function, a contract or a
 unit behind. -/
@@ -206,10 +226,7 @@ partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List (Option Na
 /-- The lemmas that evaluate an extern call that passes and returns scalars, at a width that is
 known, and read what the specification of an effectful function says of the world. -/
 def effectLemmas : Array Name :=
-  #[``Millipede.Core.Ctx.callExtern, ``Millipede.Core.Sig.syscallForm,
-    ``Millipede.Core.externParams, ``Millipede.Core.externParam, ``Millipede.Core.Ty.encode,
-    ``Millipede.Core.externFinals, ``Millipede.Core.externResult, ``Millipede.Core.Ty.ofBytes?,
-    ``Millipede.Core.Ty.decode, ``Millipede.Core.Ty.size, ``Millipede.Core.Ty.shape,
+  Safe.safeLemmas ++ #[``Millipede.Effect.externResult_unit, ``Millipede.Core.scalarWords,
     ``Millipede.Core.Scalar.size, ``Millipede.World.callExtern, ``Millipede.Core.Scalar.bytes,
     ``Millipede.Core.Width.bytes, ``Millipede.Core.Width.w32, ``Millipede.Core.Width.w64,
     ``Millipede.Data.toVal_u64, ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool,
@@ -217,17 +234,30 @@ def effectLemmas : Array Name :=
     ``List.nil_append, ``List.append_cancel_left_eq, ``exists_eq_left', ``exists_eq_left,
     ``Option.some.injEq, ``exists_eq', ``and_true, ``true_and, ``ite_true, ``ite_false,
     ``Nat.reduceDiv, ``Nat.reduceLT, ``Nat.reduceLeDiff, ``List.length_cons, ``List.length_nil,
-    ``Millipede.Memory.natBytes, ``Millipede.Trace.Calls]
+    ``Millipede.Trace.Calls, ``Millipede.Effect.exists_toNat_u64,
+    ``Millipede.Effect.exists_toNat_u8, ``Nat.mod_lt, ``Nat.reducePow, ``UInt64.toNat_inj,
+    ``Millipede.Core.Val.scalar.injEq]
+
+/-- The lemmas that read a goal about the world after a call: appends regrouped, and the events
+that a world extends another by found. -/
+def worldLemmas : Array Name :=
+  #[``List.append_assoc, ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq,
+    ``exists_eq_left', ``exists_eq', ``exists_eq_left, ``and_true, ``true_and,
+    ``List.self_eq_append_right, ``List.append_right_eq_self, ``exists_eq,
+    ``List.length_append, ``List.length_cons, ``List.length_nil, ``Millipede.Trace.always_append,
+    ``Millipede.Trace.always_cons, ``Millipede.Trace.always_nil, ``Millipede.Trace.Calls]
 
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
 world, with the tactics that make them: for each effectful callee `g` among `callees`, the triple
 `Effect.call_triple` of a call of `g` in the normal form, from the fact that the run's environment
 meets `g.coreSpec`. -/
 def effectHyps (info : FnDecl) (callees : List Name) :
-    TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
+    TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.simpLemma) ×
+      Array Ident) := do
   let env ← getEnv
   let mut setup := #[]
   let mut hyps := #[]
+  let mut externs := #[]
   for c in callees.eraseDups do
     let some g := findFn? env c | continue
     if let some callee := g.extern? then
@@ -244,11 +274,38 @@ def effectHyps (info : FnDecl) (callees : List Name) :
             ← `(Millipede.ExternName.syscall $(quote n)))
         | .fn _ => continue
       let b := mkIdent `__mp_b
-      setup := setup.push (← `(tactic| have $hyp:ident := fun $binders* (__mp_w : Millipede.World) =>
-        @Millipede.Effect.extern_triple _ $(mkIdent `__mp_ctx) $calleeTerm $(mkCIdent (c ++ `sig))
+      let ctx := mkIdent `__mp_ctx
+      let v := mkIdent `__mp_v
+      let e := mkIdent `__mp_e
+      -- what the call gives back: one event of the extern, and for a word or a byte the answer's
+      -- number modulo its size
+      let result? : Option Term ← match g.result with
+        | .scalar .u64 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 64)))
+        | .scalar .u8 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 8)))
+        | .unit => pure (some (← `(True)))
+        | _ => pure none
+      let triple ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $(mkCIdent (c ++ `sig))
           [$vals,*] __mp_w (fun ($b : $(← g.result.lean)) => (Millipede.Data.toVal $b, [])) $name
-          (fun _ _ => rfl)))
+          (fun _ _ => rfl))
+      let evalExtern ← Denote.simpArgs (effectLemmas.push (c ++ `sig))
+      -- the extern call is evaluated once here, at each width in turn, so that the goals of the
+      -- callers' proofs hold only its event
+      let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
+      let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
+        simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
+      let stmt ← match result? with
+        | some result => `(fun $binders* (__mp_w : Millipede.World) =>
+            Millipede.Effect.triple_weaken (pre' := True) $triple (fun _ => by $atWidths:tactic)
+              (fun $v:ident __mp_hv => by
+                obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+                show ∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧
+                  ($e).call.name = $name ∧ $result
+                revert __mp_hr __mp_he __mp_hw
+                $atWidths:tactic))
+        | none => `(fun $binders* (__mp_w : Millipede.World) => $triple)
+      setup := setup.push (← `(tactic| have $hyp:ident := $stmt))
       hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
+      externs := externs.push hyp
       continue
     unless g.effectful && g.generic.isEmpty do continue
     let hyp := mkIdent (.mkSimple s!"__mp_fx{hyps.size}")
@@ -273,7 +330,8 @@ def effectHyps (info : FnDecl) (callees : List Name) :
     let stmt ← `(∀ $binders* (__mp_w : Millipede.World), Std.WP.Triple
       (Millipede.Effect.call $ctx (Millipede.Core.Callee.fn $(quote g.sym)) $(mkCIdent (c ++ `sig))
         [$vals,*] __mp_w (fun ($b : $outTy) => (Millipede.Data.toVal $(outs[0]!), [$finalVals,*])))
-      $pre (fun $v => ∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
+      ($pre ∧ Millipede.Core.Sig.admitsArgs $(mkCIdent (c ++ `sig)) ($ctx).width [$vals,*] = true)
+      (fun $v => ∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
         $(mkCIdent (c ++ `Post)) $ys* $vOuts* __mp_w __mp_ev ($ctx).width) Lean.Order.bot)
     let specs := mkCIdent (info.name ++ `specs)
     let exactTac ← `(tactic| (intro __a __b __h; first
@@ -285,13 +343,10 @@ def effectHyps (info : FnDecl) (callees : List Name) :
       Millipede.Effect.call_triple (vals := fun _ => _)
         ($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
         (by skip; $exactTac:tactic)
-        $tuple __mp_w
-        (by simp [$(mkCIdent (c ++ `sig)):ident, Millipede.Core.Sig.admitsArgs,
-          Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
-          Millipede.Core.Scalar.size, Millipede.toNat_lt_u64, Millipede.toNat_lt_u8,
-          Millipede.Data.ty])))
+        $tuple __mp_w))
     hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
-  return (setup, hyps)
+    externs := externs.push hyp
+  return (setup, hyps, externs)
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
@@ -309,15 +364,16 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
   -- a loop that carries the world keeps it an extension of the world before the call
-  let invs ← loops.toArray.mapM fun
-    | none => `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ _ => True)
+  let invTerms ← loops.toArray.mapM fun
+    | none => `(fun _ _ _ => True)
     | some k => do
       let s := mkIdent `__mp_s
       let world ← (List.range (k - 1)).foldlM (init := ← `(($s).2)) fun t _ => `(($t).2)
-      `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ $s:ident =>
-          ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
+      `(fun _ _ $s:ident => ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
+  let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
   -- an effectful function's calls of the world are read with their triples
-  let (fxSetup, fxHyps) ← if info.effectful then effectHyps info callees else pure (#[], #[])
+  let (fxSetup, fxHyps, fxIds) ← if info.effectful then effectHyps info callees
+    else pure (#[], #[], #[])
   let assoc := mkCIdent ``List.append_assoc
   let appendNil := mkCIdent ``List.append_nil
   let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.grindParam| $assoc:ident),
@@ -327,16 +383,24 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
     else
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $fxHyps,*] invariants $invs*)
   if info.effectful then
-    -- the extern calls are evaluated at each width of a word in turn
-    let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.extern?.isSome)).map
-      (· ++ `sig)
-    let evalExtern ← Denote.simpArgs (effectLemmas ++ sigs.toArray)
+    let worldArgs ← Denote.simpArgs worldLemmas
+    -- the arguments of the calls of effectful functions are admitted, as the function's own are
+    let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
+    let admitArgs ← Denote.simpArgs (Safe.calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
+      ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
+      ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray)
     let ctx := mkIdent `__mp_ctx
-    let wid := mkIdent `__mp_width
     let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
         ← `(tactic| intros)] ++ fxSetup ++
-      #[← `(tactic| rcases $ctx:ident with ⟨⟨_, $wid:ident | $wid:ident⟩, _, _⟩ <;> subst $wid:ident),
-        ← `(tactic| all_goals ($vc <;> (try simp [$evalExtern,*] at *) <;> grind [$lemmas,*]))]
+      -- the goals `vcgen` leaves no longer need the triples, which would slow `grind` down
+      #[← `(tactic| $vc:tactic)] ++
+      -- `vcgen` may meet a loop more than once, on each path to it, and its copies take the
+      -- invariant of the loops given
+      (← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))).toArray ++
+      #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
+          (try subst_vars) <;> (try simp only [$post:ident, $worldArgs,*] at *) <;>
+          (try simp (disch := omega) only [$admitArgs,*] at *) <;>
+          grind [$lemmas,*]))]
     return ← `(tactic| ($tacs;*))
   `(tactic| (intros; first
       | (simp only [$f:ident, $pre:ident, $post:ident]; decide)
@@ -464,8 +528,12 @@ def specStatement (info : FnDecl) (fn : Ident := mkCIdent info.name) : TermElabM
       $post $xs* $(parts.pop)* $world $events ($ctx).width)
     let specs := mkCIdent (info.name ++ `specs)
     let preXs : Term ← if xs.isEmpty then pure pre else `($pre $xs*)
+    let vals ← xs.mapM fun x => `(Millipede.Data.toVal $x:ident)
+    -- for arguments of the signature's types, as every call passes
     return ← `(∀ ($ctx : Millipede.Core.Ctx), ($ctx).env.Meets ($ctx).width $specs →
-      ∀ ($world : Millipede.World) $binders*, Std.WP.Triple ($f $ctx $world $xs*)
+      ∀ ($world : Millipede.World) $binders*,
+      Millipede.Core.Sig.admitsArgs $(mkCIdent (info.name ++ `sig)) ($ctx).width [$vals,*] = true →
+      Std.WP.Triple ($f $ctx $world $xs*)
         $preXs $post Lean.Order.bot)
   let parts ← tupleParts r info.finals.length
   -- a generic function's specification holds for every value of its parameters
@@ -817,9 +885,10 @@ def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← get
 proof of `f.safe` or `f.contract`, from the hypothesis that the environment meets `g`'s spec,
 `g.coreSpec`. Where the normal form `g` gives a result, `g.pre_of_isSome` says that `g`'s
 precondition held, so the spec says that the environment's meaning gives a result, which
-`g.coreSpec`'s postcondition says is the normal form's. Nothing of `g`'s body is read. For a call
-of an instance of a generic `g`, the agreement and the spec are `g`'s at the instance's
-arguments, under the instance's symbol. -/
+`g.coreSpec`'s postcondition says is the normal form's. The spec applies to arguments that fit
+`g`'s Core types, and a size among them fits because `g`'s precondition or the invariant of a value
+that holds it bounds it. Nothing of `g`'s body is read. For a call of an instance of a generic `g`,
+the agreement and the spec are `g`'s at the instance's arguments, under the instance's symbol. -/
 def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : Ident) :
     CommandElabM (TSyntax `tactic) := do
   let ys := (Array.range callee.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
@@ -835,6 +904,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let coreSpec := appNamed coreSpecId named
   let inst ← liftTermElabM <| Denote.simpArgs Denote.instLemmas
   let specs := mkCIdent (info.name ++ `specs)
+  let calleePre := mkCIdent (callee.name ++ `Pre)
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
   let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
     (← `(⟨rfl, $preOfSome __mp_some⟩))
@@ -846,10 +916,13 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
       obtain ⟨__mp_res, __mp_hres⟩ := Option.isSome_iff_exists.mp __mp_some
       obtain ⟨__mp_r, __mp_hr, -, __mp_ens⟩ := setting.meets $(quote sym) $coreSpec
         (by simp [$specs:ident]) [$vals,*] __mp_w
-        (by simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
+        (by have := $preOfSome __mp_some
+            simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
           Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
-          Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*])
+          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
+          Millipede.Core.Scalar.size, List.length_map, Vector.length_toList, List.all_map,
+          List.all_eq_true, Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.Data.ty,
+          $inst,*] <;> grind [Millipede.Eval.lt_pow_bits, $calleePre:ident])
         (by dsimp only [$coreSpecId:ident]; exact $held)
       dsimp only [$coreSpecId:ident] at __mp_ens
       rw [__mp_hr, __mp_hres, Option.map_some]
@@ -962,13 +1035,15 @@ def effectContractTactic (info : FnDecl) (callees : List (FnDecl × Option Insta
   for ((callee, call?), hyp) in callees.zip hyps.toList do
     tacs := tacs.push (← calleeAgreement info callee call? hyp)
   let k := info.finals.length
-  let r := mkIdent `r
+  let r := mkIdent `__mp_nf
   let parts ← liftTermElabM (tupleParts r (k + 1))
   let outs := parts.pop
   let b ← if k == 0 then pure outs[0]! else `(($(outs[0]!), $(outs[1:].toArray),*))
   tacs := tacs ++ #[
+    ← `(tactic| have hadm := setting.admits),
+    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm),
     ← `(tactic| obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
-      ($spec setting.ctx setting.meets setting.world $xs*) hpre),
+      ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre),
     ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost),
     ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
       (by simp only [hr, Option.isSome_some])),
@@ -988,7 +1063,7 @@ def effectSafeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceC
   let coreSpec := mkCIdent (info.name ++ `coreSpec)
   let spec := mkCIdent (info.name ++ `spec)
   let denote := mkCIdent (info.name ++ `denote_eq)
-  let r := mkIdent `r
+  let r := mkIdent `__mp_nf
   let mut tacs : Array (TSyntax `tactic) := #[
     ← `(tactic| unfold $(mkCIdent (info.name ++ `SafeGoal)):ident),
     ← `(tactic| intro width setting),
@@ -1001,8 +1076,10 @@ def effectSafeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceC
   for ((callee, call?), hyp) in callees.zip hyps.toList do
     tacs := tacs.push (← calleeAgreement info callee call? hyp)
   tacs := tacs ++ #[
+    ← `(tactic| have hadm := setting.admits),
+    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm),
     ← `(tactic| obtain ⟨$r:ident, hr, -⟩ := Millipede.Triple.option_some
-      ($spec setting.ctx setting.meets setting.world $xs*) hpre),
+      ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre),
     ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr),
     ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
       (by simp only [hr, Option.isSome_some])),
@@ -1111,8 +1188,16 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     let mut tacs := #[← if info.generic.isEmpty then
         `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
       else `(tactic| fail "the interval analysis does not read a generic function")]
+    -- a function with extern calls is proved safe by evaluating its term alone
+    if info.effectful && info.generic.isEmpty then
+      let hidden := mkCIdent (hiddenName env (coreName env info.name))
+      tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
+        $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
     if denoteProved && specProved && !info.effectful then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
+    -- where the evaluation of the Core term stops, as at a call of an instance, which has no spec
+    -- under its own symbol, the specification and `f.denote_eq` give safety as they do for a
+    -- function without effects
     if denoteProved && specProved && info.effectful then
       tacs := tacs.push (← effectSafeTactic info.toFnDecl calleeDecls)
     if let (true, some triple) := (denoteProved && !info.effectful, triple?) then
@@ -1352,6 +1437,7 @@ def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
         (Millipede.Core.Contract.mk (fun _ $args:ident => $reqBody) $ensuresFn))
   elabGenerated (← `(@[expose] public noncomputable def $coreSpec $gBinders* : Millipede.Core.Spec :=
     $specValue)) [name ++ `coreSpec]
+  checkGenerated (name ++ `coreSpec) gBinders (← `(($specValue : Millipede.Core.Spec)))
   -- record that `mp` made this `coreSpec`, so that a caller's proof may read it from an importing
   -- module, as it reads `g.Agrees`
   modifyEnv fun env => recordContract env (name ++ `coreSpec) name
@@ -1400,14 +1486,18 @@ def defineDenoteStatement (info : LocalFn) : CommandElabM Unit := do
       `mp def` makes of `{name}`"
   -- stated as an equation with a condition, so that `simp` rewrites a call with it; an effectful
   -- function's agreement is with its normal form against a run's context
+  -- the meaning's binder, hygienic as a quotation's `m` is, so that no parameter captures it
+  let m := mkIdent (← MonadQuotation.addMacroScope `m)
   let ctx := mkIdent `__mp_ctx
   let nf ← if info.effectful then `($f $ctx $world $xs*) else appIdents f xs
   let ctxBinders ← if info.effectful then
       pure #[← `(bracketedBinder| ($ctx : Millipede.Core.Ctx))] else pure #[]
+  let agrees ← `(∀ $binders*, ∀ ($world : Millipede.World), ($nf).isSome = true →
+        $m [$valTerms,*] $world = ($nf).map fun ($r : $result) => $call)
   elabGenerated (← `(@[expose] public def $(rootIdent (name ++ `Agrees)) $gBinders* $ctxBinders*
-      (m : Millipede.Core.FnMeaning) : Prop :=
-      ∀ $binders*, ∀ ($world : Millipede.World), ($nf).isSome = true →
-        m [$valTerms,*] $world = ($nf).map fun ($r : $result) => $call)) [name ++ `Agrees]
+      ($m : Millipede.Core.FnMeaning) : Prop := $agrees)) [name ++ `Agrees]
+  checkGenerated (name ++ `Agrees) (gBinders ++ ctxBinders)
+    (← `(fun ($m : Millipede.Core.FnMeaning) => ($agrees : Prop)))
   -- record that `mp` made this `Agrees`, now that it is declared, so that a proof may cite it from
   -- an importing module; a definition of that name that `mp` did not make is judged like any other
   modifyEnv fun env => recordContract env (name ++ `Agrees) name

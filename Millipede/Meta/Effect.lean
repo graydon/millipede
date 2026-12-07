@@ -105,6 +105,19 @@ theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : 
   refine ⟨b, events, call_of_core exact ?_, hpost⟩
   rw [Ctx.call, hr, henc, ← hworld]
 
+/-- An extern's result of type `Unit` is `()`, whatever the answer. -/
+theorem externResult_unit (width : Width) (answer : ExternAnswer) (rest : List UInt8) :
+    externResult width .unit answer rest = some .unit := by
+  simp [externResult, Ty.size, Ty.shape, Ty.ofBytes?, Ty.decode, Ty.encode, Memory.natBytes]
+
+/-- A number is the number of a word exactly when it is below `2^64`. -/
+theorem exists_toNat_u64 {n : Nat} : (∃ x : UInt64, x.toNat = n) ↔ n < 2 ^ 64 :=
+  ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt64.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
+
+/-- A number is the number of a byte exactly when it is below `2^8`. -/
+theorem exists_toNat_u8 {n : Nat} : (∃ x : UInt8, x.toNat = n) ↔ n < 2 ^ 8 :=
+  ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt8.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
+
 /-- The value of `true`, as a Core term has it after evaluating a literal. -/
 theorem bool_true : Val.bool true = .scalar .bool 1 := (rfl)
 
@@ -118,12 +131,13 @@ theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals 
     {pre : α → Prop} {enc : β → Val × List Val}
     {post : Width → α → β → World → List Event → Prop}
     (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
-    (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true) :
-    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc) (pre xs)
+    (xs : α) (world : World) :
+    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
+      (pre xs ∧ sig.admitsArgs ctx.width (vals xs) = true)
       (fun v => ∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events)
       Lean.Order.bot := by
   apply Std.WP.Triple.intro
-  intro hpre
+  intro ⟨hpre, admits⟩
   obtain ⟨b, events, h, hpost⟩ := call_spec holds exact xs world admits hpre
   rw [h]
   exact ⟨events, rfl, hpost⟩
@@ -148,5 +162,16 @@ theorem extern_triple {β : Type} {ctx : Ctx} {callee : Callee} {sig : Sig} {arg
     simp only [call, hcall, found, dite_true]
   rw [this]
   exact ⟨r, hr, Classical.choose_spec found, rfl⟩
+
+open Std.WP in
+/-- A triple with a stronger precondition and a weaker postcondition. -/
+theorem triple_weaken {β : Type} {x : Option β} {pre pre' : Prop} {post post' : β → Prop}
+    (h : Std.WP.Triple x pre post Lean.Order.bot) (stronger : pre' → pre)
+    (weaker : ∀ v, post v → post' v) : Std.WP.Triple x pre' post' Lean.Order.bot := by
+  apply Std.WP.Triple.intro
+  intro hpre
+  obtain ⟨v, hv, hpost⟩ := Triple.option_some h (stronger hpre)
+  rw [hv]
+  exact weaker v hpost
 
 end Millipede.Effect

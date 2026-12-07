@@ -12,10 +12,11 @@ loop of its own and the reactor's repetition of `step` reads the whole input.
 
 The program reads and writes bytes through two C functions declared with `mp extern c`, which
 `scripts/examples/sys.c` implements with the `read` and `write` system calls, and it ends with
-the `exit` system call. The safety of `upperStep` is not proved yet, so only `mp build … unproved`
-links the program. `scripts/test-examples.sh` links it so, and with gcc, and compares the
-executables' runs with those of `scripts/examples/reference.py` on the inputs of
-`scripts/examples/upper`.
+the `exit` system call. `mp def` proves the safety of `upperStep` by evaluating its Core term
+against every oracle. Its normal form takes the run's context and the world, and its contract is
+a trace contract: a step makes at most two calls, each a read, a write or the exit. `scripts/test-examples.sh`
+links the program with `mp build`, and with gcc, and compares the executables' runs with those of
+`scripts/examples/reference.py` on the inputs of `scripts/examples/upper`.
 -/
 
 set_option experimental.vcgen true
@@ -39,7 +40,9 @@ mp def upperOf (c : UInt64) ensures (97 ≤ c ∧ c ≤ 122 → result = c - 32)
 mp def upperInit (r : &mut UpperRoot) : Unit := do
   r.lines := 0
 
-mp def upperStep (r : &mut UpperRoot) : Unit := do
+mp def upperStep (r : &mut UpperRoot)
+    ensures events.length ≤ 2 ∧ Trace.Always (fun e => e.call.name = .cfn "mp_readbyte" ∨
+      e.call.name = .cfn "mp_writebyte" ∨ e.call.name = .syscall 60) events : Unit := do
   let c := readByte 0
   if c > 255 then
     let _ := exit (r.lines % 256)

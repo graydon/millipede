@@ -205,6 +205,36 @@ for file in $files; do
       status=1
     fi
   done
+  printf '%s\n' "$file" | grep -qE "$io_library" || continue
+  printf '%s\n' "$file" | grep -qE "$io_library_exempt" && continue
+  for pattern in "${io_library_patterns[@]}"; do
+    hits=$(grep -nE "$pattern" "$file" 2>/dev/null || true)
+    if [ -n "$hits" ]; then
+      echo "modularity: input and output in the library ('$pattern') in $file:"
+      echo "$hits"
+      status=1
+    fi
+  done
+done
+
+# syntax, macros, notation and syntax quotations outside Millipede/Meta/, read in the code with its
+# comments removed, strings the scanners cannot read, and the `module` header of the library's files
+for file in $files; do
+  case "$file" in *.lean) ;; *) continue ;; esac
+  if printf '%s\n' "$file" | grep -qE "$meta_exempt"; then
+    hits=$(perl "$root/scripts/lib/lean-code.pl" --header-only <"$file" 2>&1)
+    code=$?
+  else
+    header=()
+    printf '%s\n' "$file" | grep -qE "$module_header" && header=(--header)
+    hits=$(perl "$root/scripts/lib/lean-code.pl" "${header[@]}" "${syntax_pcre[@]}" <"$file" 2>&1)
+    code=$?
+  fi
+  if [ "$code" -ne 0 ] || [ -n "$hits" ]; then
+    echo "modularity: syntax, a macro or a syntax quotation outside Millipede/Meta/, a string the scans cannot read, or no module header, in $file:"
+    echo "$hits"
+    status=1
+  fi
 done
 
 # a lakefile that builds or loads code from outside Millipede/; Lake reads lakefile.lean before
