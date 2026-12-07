@@ -33,3 +33,4 @@ public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
 public import Millipede.Tests.SelectKitSame
+public import Millipede.Tests.A64Syscall
