@@ -564,6 +564,45 @@ do what a C compiler would do, and preserve modularity.
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
+- The translation's first stage covers straight-line code over scalars and `()`, `if`, and calls
+  of functions that call no extern and take scalars. `Millipede/Translate/Term.lean` defines the
+  typed term, its erasure and its denotation, and `Millipede/Translate/Sound.lean` proves
+  `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean` writes a body's typed term and
+  partially evaluates its denotation with `dsimp`. A body with anything else, a `requires`
+  clause, generic parameters, an accessor's precondition or a `return` inside a joined branch
+  falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false`
+  forces the fallback, so the two can be compared.
+- An `if` copies what follows it into both branches when nothing follows it in the function or
+  when one branch always returns, since what follows then appears once in the normal form. Any
+  other `if` joins: its branches give back the variables they assign, and the kernel checks
+  `Exp.ok`, that the join names every variable of the scope that a branch assigns.
+- The normal form that a typed term defines has opaque reducibility hints. The kernel then
+  compares a call by its arguments before it unfolds the callee. With the hints a definition
+  usually has, it unfolded the callee's normal form first, and a function of five calls of
+  10-statement functions took four minutes and failed `checkSealed`.
+- The times of `elaborate.sh` for the synthetic modules of `gen.py`, one function over two words
+  unless the row says otherwise, and for two modules of the repository, with the translation and
+  with `mp.typedTerms false`, are these. A module pays about 3 s of them once, for the first
+  `checkSealed` of each kind of theorem, which follows the imported proofs it uses.
+
+  | module | translation | `mp_eval` |
+  |---|---|---|
+  | 10 statements | 5.8 s | 7.3 s |
+  | 10 statements, 2 `if`s | 5.5 s | 7.5 s |
+  | 20 statements, 5 `if`s | 9.8 s | 60 s, `denote_eq` not proved |
+  | 40 statements | 7.8 s | over 400 s |
+  | 40 statements, 10 `if`s | over 400 s, in the specification | not measured |
+  | 160 statements | 20 s | 21 s, `denote_eq` not proved |
+  | four functions with calls | 11 s | 18 s |
+  | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
+  | `Tests/Meta` | 32 s | 31 s |
+
+  For a function of 10 statements after the first of its module, the typed term and its partial
+  evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
+  statements they take 0.6 s and 0.9 s. The specification's proof by `vcgen` and `grind` is now
+  the larger part. It takes 4 s with 5 `if`s in sequence, as it does on the normal form in `do`
+  notation, and with 10 it runs out of heartbeats after 46 s, in `grind`'s unfolding of the
+  decidability of comparisons between sums of words.
 
 ## Effects and traces
 
