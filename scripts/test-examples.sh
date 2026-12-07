@@ -13,6 +13,14 @@
 # on the inputs of `upper`. Every output and exit status is compared with that of
 # scripts/examples/reference.py.
 #
+# The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
+# list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
+# `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
+# riscv64-linux run under qemu-aarch64 and qemu-riscv64 and must give the output and exit status of
+# the x86-64 run. The files for arm64-macos and x86_64-windows must be recognised as a Mach-O
+# arm64 and a PE32+ x86-64 executable. A build for a target that a module's unit lacks must be
+# refused, the check that a unit is never linked with another target's.
+#
 # The test then shows that it catches seeded bugs. The module Millipede/Examples/Seeded.lean
 # holds a `kindOf` whose table holds 92 where it should hold 91 and an `upperOf` that leaves `z`
 # in lower case, under the symbols of the right functions. The script makes those symbols weak
@@ -38,11 +46,12 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
-mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper"
+mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets"
 cat >"$work/emit.lean" <<EOF
 import Millipede.Examples.Basic
 import Millipede.Examples.Http
 import Millipede.Examples.CapUpper
+import Millipede.Examples.GenericC
 import Millipede.Examples.CursorB
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
@@ -56,6 +65,11 @@ mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
 mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
 mp emit Millipede.Examples.CapUpper "$clean/capupper/capupper.o"
 mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o"]
+mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
+mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
+mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
+mp build Millipede.Examples.Generic.generic "$clean/targets/arm64-macos" unproved target "arm64-macos"
+mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-windows.exe" unproved target "x86_64-windows"
 EOF
 printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"\n' \
   "$work/seeded.o" >"$work/seeded.lean"
@@ -122,6 +136,29 @@ for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
   echo "test-examples: $name differs from the reference"
   status=1
 done
+# Run the executable of the target $1 under the emulator $2 and print its output and exit status.
+run_target() { timeout 20 $2 "$clean/targets/$1" 2>&1; echo "exit $?"; }
+expect=$(run_target x86_64-linux "")
+if [ "$expect" != "exit 31" ]; then
+  echo "test-examples: generic for x86_64-linux gave: $expect"; status=1
+fi
+for pair in aarch64-linux:qemu-aarch64 riscv64-linux:qemu-riscv64; do
+  got=$(run_target "${pair%%:*}" "/usr/bin/${pair##*:}")
+  if [ "$got" != "$expect" ]; then
+    echo "test-examples: generic for ${pair%%:*} differs from x86_64-linux: $got"; status=1
+  fi
+done
+file "$clean/targets/aarch64-linux" | grep -q 'ARM aarch64' || { echo "test-examples: aarch64 file"; status=1; }
+file "$clean/targets/riscv64-linux" | grep -q 'RISC-V' || { echo "test-examples: riscv64 file"; status=1; }
+file "$clean/targets/arm64-macos" | grep -q 'Mach-O.*arm64' || { echo "test-examples: macos file"; status=1; }
+file "$clean/targets/x86_64-windows.exe" | grep -q 'PE32+.*x86-64' \
+  || { echo "test-examples: windows file"; status=1; }
+# Millipede.Examples.Upper lists no target but x86-64 Linux, so a build for another is refused.
+printf 'import Millipede.Examples.Upper\nmp build Millipede.Examples.upper "%s" target "aarch64-linux"\n' \
+  "$work/refused" >"$work/refused.lean"
+if ! lake env lean "$work/refused.lean" 2>&1 | grep -q 'not compiled for aarch64-linux'; then
+  echo "test-examples: a unit was linked with another target's"; status=1
+fi
 seeded=$(run_examples "$work/seeded/examples"; run_reactor "$work/seeded/upper" upper)
 if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"

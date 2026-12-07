@@ -1001,9 +1001,15 @@ functions, and `mp build p "path" unproved` builds an executable that no theorem
 
 The compiler builds for five targets from the same modules. They are named `x86_64-linux`,
 `aarch64-linux`, `riscv64-linux`, `arm64-macos` and `x86_64-windows`. The commands `mp unit`,
-`mp emit` and `mp build` compile and link for x86-64 Linux, and the other targets are reached
-through the program `millipede-e2e DIR TARGET`, which builds the test programs of
-`Millipede/Tests/E2EPrograms.lean` for the target named. The targets differ in what is proved and
+`mp emit` and `mp build` compile and link for x86-64 Linux unless told otherwise. A module lists
+the targets it is compiled for with `set_option mp.targets "x86_64-linux aarch64-linux"` before
+`mp unit`, which compiles it once per target, against the same target's units of the modules it
+imports, so every module of a program lists the targets the program is built for. A build names
+its target with a clause, `mp build p "path" target "aarch64-linux"`, and links each module's unit
+for that target; a module that was not compiled for it is refused, so no unit is linked with
+another target's. `mp emit` writes the object of the first listed target. The program
+`millipede-e2e DIR TARGET` also builds the test programs of `Millipede/Tests/E2EPrograms.lean`
+for the target named. The targets differ in what is proved and
 tested:
 
 - x86-64 Linux is the default target. Its compiler is proved correct by the headline theorem from a

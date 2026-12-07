@@ -12,7 +12,8 @@ public meta import Millipede.Target.Target
 /-!
 # Compiling one module
 
-`mp unit` ends a Millipede module. It compiles the module's own functions for x86-64 Linux with
+`mp unit` ends a Millipede module. It compiles the module's own functions for x86-64 Linux, or for
+each target that `set_option mp.targets "x86_64-linux aarch64-linux"` lists, once per target, with
 `Driver.compileUnit`, against the declarations of the functions they call from other modules, and
 publishes the compiled unit: its interface to every module that imports this one, and its object
 only to a file that sees the module's private part, a file that is not a module or that imports
@@ -43,11 +44,30 @@ deriving instance ToExpr for Core.GenericDecl
 deriving instance ToExpr for Core.Decl
 deriving instance ToExpr for Core.Interface
 
+/-- The name of the default target, x86-64 Linux. -/
+def defaultTarget : String := X64.linuxToolchain.name
+
+/-- `set_option mp.targets "aarch64-linux riscv64-linux"` lists the targets that `mp unit` compiles
+the module for, each named as `Millipede.toolchainNamed?` names it, once each. The unit of the
+first target gives the module's `interface` constant. The default is x86-64 Linux alone. -/
+register_option mp.targets : String := {
+  defValue := "x86_64-linux"
+  descr := "the targets `mp unit` compiles the module for, separated by spaces"
+}
+
+/-- The names of the targets that `mp.targets` lists, or the name that no target has. -/
+def requestedTargetNames (opts : Options) : Except String (List String) :=
+  (mp.targets.get opts |>.splitOn " " |>.filter (· != "")).mapM fun name =>
+    if (toolchainNamed? name).isSome then .ok name
+    else .error s!"`{name}` is not a target; the targets are {toolchains.map (·.name)}"
+
 /-- A compiled unit as a module publishes it: the module's name, the unit's interface, and the
 unit's object, which only the private part of the module holds. This is data. -/
 structure PublishedUnit where
   /-- the Lean module that compiled the unit -/
   moduleName : Name
+  /-- the name of the target the unit was compiled for -/
+  target : String := defaultTarget
   /-- the declarations of the module's exports -/
   interface : Core.Interface
   /-- the functions of the module whose theorems are not all proved -/
@@ -64,13 +84,18 @@ structure PublishedUnit where
   imports : List Core.Decl := []
   deriving Inhabited
 
-/-- The extension of published units, by module. An importing module sees the interface of each
+/-- The key of the unit of a module for a target: the module's name for the default target, so
+that a module compiled for it alone is keyed as before, and the name under the target otherwise. -/
+def unitKey (moduleName : Name) (target : String) : Name :=
+  if target == defaultTarget then moduleName else moduleName.str target
+
+/-- The extension of published units, by module and target. An importing module sees the interface of each
 unit, and only a file that only links sees the object too, so an edit of a body that keeps
 the declarations leaves the public part of the module, and so every ordinary importer, as it
 was. An importer keeps a unit only from the module that compiled it. -/
 initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap PublishedUnit) ←
   registerOwnedExtension {
-    addEntryFn := fun m unit => m.insert unit.moduleName unit
+    addEntryFn := fun m unit => m.insert (unitKey unit.moduleName unit.target) unit
     addImportedFn := fun _ => {}
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
@@ -80,57 +105,77 @@ initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap Publish
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
   } fun _ m unit => unit.moduleName == m
 
-/-- The published unit of the module `moduleName`, if one is visible. -/
-def findUnit? (env : Environment) (moduleName : Name) : Option PublishedUnit :=
-  (unitExt.getState env).find? moduleName
+/-- The published unit of the module `moduleName` for a target, the default one unless given, if
+one is visible. -/
+def findUnit? (env : Environment) (moduleName : Name) (target : String := defaultTarget) :
+    Option PublishedUnit :=
+  (unitExt.getState env).find? (unitKey moduleName target)
 
 /-- The declaration of the imported function with symbol `sym`, from the interface of the unit of
 the module that defines the function, whatever another unit declares under that symbol. -/
-def findPublishedDecl? (env : Environment) (sym : String) : Option Decl := do
+def findPublishedDecl? (env : Environment) (sym : String) (target : String := defaultTarget) :
+    Option Decl := do
   let (_, info) ← (declExt.getState env).toList.find? fun (_, info) =>
     info.extern?.isNone && info.sym == sym
   let idx ← env.getModuleIdxFor? (info.name ++ `sig)
-  let unit ← findUnit? env env.header.moduleNames[idx.toNat]!
+  let unit ← findUnit? env env.header.moduleNames[idx.toNat]! target
   Decl.find? unit.interface.exports sym
 
 /-- The declarations of the functions that a module imports, from the interfaces of the units of
 the modules that define them. -/
-def importDecls (env : Environment) (coreModule : Core.Module) : Except String (List Decl) :=
+def importDecls (env : Environment) (target : String) (coreModule : Core.Module) :
+    Except String (List Decl) :=
   let generics := coreModule.instances.map (·.generic) |>.eraseDups |>.filter fun sym =>
     !coreModule.fns.any (·.name == sym)
   (coreModule.imports.map (·.1) ++ generics).mapM fun sym =>
-    match findPublishedDecl? env sym with
+    match findPublishedDecl? env sym target with
     | some decl => .ok decl
-    | none => .error s!"`{sym}` has no published declaration; the module that defines it ends \
-        with `mp unit`, which publishes its interface"
+    | none => .error s!"`{sym}` has no published declaration for {target}; the module that \
+        defines it ends with `mp unit`, which publishes its interface, and lists {target} in \
+        `mp.targets`"
 
 /-- The current module's functions whose theorems are not all proved. -/
 def unprovedFns (env : Environment) : List Name :=
   (moduleFns env).filter (!·.proved) |>.map (·.name)
 
-/-- Compile the current module's own functions against the declarations of the functions they
-import, with a warning that names the functions whose theorems are not all proved. -/
-def compileCurrentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
+/-- Compile the current module's own functions for a target against the declarations of the
+functions they import for it. -/
+def compileCurrentUnitFor (ref : Syntax) (toolchain : Toolchain) : CommandElabM CompiledUnit := do
   let env ← getEnv
-  let unproved := unprovedFns env
+  let coreModule ← liftCoreM currentModule
+  let imports ← match importDecls env toolchain.name coreModule with
+    | .ok decls => pure decls
+    | .error msg => throwErrorAt ref "the module is refused: {msg}"
+  match Driver.compileUnit toolchain imports coreModule with
+  | .ok unit => return unit
+  | .error msg => throwErrorAt ref "the module is refused ({toolchain.name}): {msg}"
+
+/-- The names of the targets that `mp.targets` lists, at least one. -/
+def requestedTargets (ref : Syntax) : CommandElabM (List String) := do
+  match requestedTargetNames (← getOptions) with
+  | .ok [] => throwErrorAt ref "`mp.targets` lists no target"
+  | .ok names => return names
+  | .error msg => throwErrorAt ref "{msg}"
+
+/-- Compile the current module's own functions for each requested target, with a warning that
+names the functions whose theorems are not all proved. -/
+def compileCurrentUnits (ref : Syntax) : CommandElabM (List (String × CompiledUnit)) := do
+  let unproved := unprovedFns (← getEnv)
   unless unproved.isEmpty do
     logWarningAt ref m!"the theorems of {unproved} are not all proved, so no theorem covers \
       this module's object"
-  let coreModule ← liftCoreM currentModule
-  let imports ← match importDecls env coreModule with
-    | .ok decls => pure decls
-    | .error msg => throwErrorAt ref "the module is refused: {msg}"
-  match Driver.compileUnit X64.linuxToolchain imports coreModule with
-  | .ok unit => return unit
-  | .error msg => throwErrorAt ref "the module is refused: {msg}"
+  (← requestedTargets ref).mapM fun name => do
+    let some toolchain := toolchainNamed? name
+      | throwErrorAt ref "`{name}` is not a target"
+    return (name, ← compileCurrentUnitFor ref toolchain)
 
-/-- The current module's unit: the one `mp unit` published, or a fresh compile. -/
-def currentUnit (ref : Syntax) : CommandElabM CompiledUnit := do
+/-- The current module's unit for a target: the one `mp unit` published, or a fresh compile. -/
+def currentUnit (ref : Syntax) (toolchain : Toolchain) : CommandElabM CompiledUnit := do
   let env ← getEnv
-  match findUnit? env env.mainModule with
+  match findUnit? env env.mainModule toolchain.name with
   | some { interface, object := some object, generics, instances, cImports, imports, .. } =>
     return { interface, object, generics, instances, cImports, imports }
-  | _ => compileCurrentUnit ref
+  | _ => compileCurrentUnitFor ref toolchain
 
 /-- `mp unit` compiles the current module and publishes its unit. -/
 syntax (name := mpUnit) "mp " &"unit" : command
@@ -145,20 +190,26 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
   if (findUnit? env env.mainModule).isSome then
     throwErrorAt stx "this module's unit is already published"
   refuseTaken [env.mainModule ++ `interface] m!"the names of the module's interface"
-  let unit ← compileCurrentUnit stx
+  let units ← compileCurrentUnits stx
+  let some (_, first) := units.head?
+    | throwErrorAt stx "`mp.targets` lists no target"
   -- the interface's constant first, so that the unit is published only once it is made
   liftTermElabM do
-    addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr unit.interface)
+    addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr first.interface)
       (expose := true)
-  modifyEnv fun env => unitExt.addEntry env
-    { moduleName := env.mainModule, interface := unit.interface, unproved := unprovedFns env,
-      object := some unit.object, generics := unit.generics, instances := unit.instances,
-      cImports := unit.cImports, imports := unit.imports }
+  for (target, unit) in units do
+    modifyEnv fun env => unitExt.addEntry env
+      { moduleName := env.mainModule, target := target, interface := unit.interface,
+        unproved := unprovedFns env, object := some unit.object, generics := unit.generics,
+        instances := unit.instances, cImports := unit.cImports, imports := unit.imports }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
   let path := stx[3].isStrLit?.getD ""
   match stx[2].getOptional? with
-  | none => Emit.writeObjectFile path (← currentUnit stx).object
+  | none =>
+    let some toolchain := (← requestedTargets stx).head?.bind toolchainNamed?
+      | throwErrorAt stx "`mp.targets` lists no target"
+    Emit.writeObjectFile path (← currentUnit stx toolchain).object
   | some moduleId =>
     match findUnit? (← getEnv) moduleId.getId with
     | some { object := some object, .. } => Emit.writeObjectFile path object

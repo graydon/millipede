@@ -1077,3 +1077,31 @@ do what a C compiler would do, and preserve modularity.
   since it is typed as the value of `p`. Reassigning `r` to another reference is a type error for
   the same reason. A use of `p` while `r` is live acts on the same place, with no borrow conflict
   reported between them. `Millipede/Tests/MetaRefLet.lean` proves the cases.
+
+- A reference bound with `let r := &mut p` is a known gap of `Millipede/Meta`. `let r := …` makes
+  `r` immutable, so a write through it is refused by Lean's own check, and `swap r …` finds `r`
+  typed as a value and not a reference. With `let mut r := &mut x`, `swap (&mut r) (&mut y)`
+  reaches the normal form as an update of the variable `r`, because `nfCallResult` (`Normal.lean`)
+  writes the callee's final value back to the root of the borrowed place, and `r`'s root is `r`,
+  not `x`. So `denote_eq` is not proved, and the Core term, which borrows the reference
+  variable itself, fails `Core.Fn.check`, so `safe` is not proved either.
+  `Millipede/Tests/MetaRefLet.lean` keeps the repro with the errors dropped. The fix plan: treat
+  a `let` of a reference as a place alias, as accessors are (`Pl.instantiate` in `Place.lean`), so
+  that `Check.lean` substitutes the borrowed place for every use of `r` (`r` as an argument
+  becomes `&mut p`, `r := v` and `r.f := v` become writes to `p`) and emits no Core binding for
+  `r`. The borrow checker then sees the uses of `p`, as it does for accessors. It needs the
+  substitution in the places of `checkPlace`, the argument case of calls, and the loop
+  variables' updates, so it is more than a local change.
+
+## Targets of the surface build
+
+`mp unit` compiles a module once per target that `set_option mp.targets "…"` lists, x86-64 Linux
+alone by default, and publishes one unit per target, keyed by module and target name. An importer
+compiles against the declarations of the same target's unit, because costs and stack bounds differ
+by target. `mp build p "path" target "T"` links the units of target `T` with `T`'s toolchain, and
+refuses a module whose unit lacks `T`, so a unit is never linked with another target's. The
+default path is unchanged: its unit is keyed by the module's name alone, and `M.interface` is the
+first listed target's. Compiling once per target at `mp unit`, not at the link, keeps the link a
+reading of published units, as the modularity rule requires, and costs nothing for a module that
+lists one target. `scripts/test-examples.sh` builds `generic` for the four other targets, runs the
+Linux ones under qemu against the x86-64 run, and checks the Mach-O and PE files with `file`.

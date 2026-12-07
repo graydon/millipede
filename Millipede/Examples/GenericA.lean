@@ -15,6 +15,7 @@ an edit of a body that keeps the declarations rebuilds no importer.
 -/
 
 set_option experimental.vcgen true
+set_option mp.targets "x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows"
 
 namespace Millipede.Examples.Generic
 
