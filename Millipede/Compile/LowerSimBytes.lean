@@ -86,7 +86,7 @@ theorem Ends.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs)
       simp only [seqs, Flat.exec] at h
       split at h
       · exact Ends.seqs_cons ⟨fuel, ‹_›⟩ (ih ⟨fuel, h⟩)
-      · next other => exact absurd h (other _)
+      · simp_all
 
 theorem Reaches.seqs_append {xs ys : List Flat.Stmt} (first : Reaches ctx (seqs xs) st mid)
     (second : Reaches ctx (seqs ys) mid st') : Reaches ctx (seqs (xs ++ ys)) st st' := by
@@ -146,8 +146,7 @@ theorem Tiles.words : ∀ n : Nat, Tiles ((List.range n).map fun i => (8 * i, Fl
 
 /-- The pieces of a run of `size` bytes cover it in order. -/
 theorem pieces_tiles (size : Nat) : Tiles (pieces size) 0 size := by
-  unfold pieces
-  dsimp only
+  unfold pieces; dsimp only
   refine Tiles.append (b := 8 * (size / 8) + (if 4 ≤ size % 8 then 4 else 0) +
       (if 2 ≤ size % 8 % 4 then 2 else 0))
     (Tiles.append (b := 8 * (size / 8) + (if 4 ≤ size % 8 then 4 else 0))
@@ -203,12 +202,11 @@ theorem ofNat_or_shiftLeft {low high shift : Nat} (lowLt : low < 2 ^ shift)
     (fits : low + high * 2 ^ shift < 2 ^ 64) : BitVec.ofNat 64 low ||| BitVec.ofNat 64 high <<<
     shift = BitVec.ofNat 64 (low + high * 2 ^ shift) := by
   apply BitVec.eq_of_toNat_eq
-  have highFits : high * 2 ^ shift < 2 ^ 64 := by omega
-  have highLt : high < 2 ^ 64 :=
-    Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_right high (Nat.two_pow_pos shift)) highFits
-  have lowLt64 : low < 2 ^ 64 := by omega
-  simp only [BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lowLt64,
-    Nat.mod_eq_of_lt highLt, Nat.shiftLeft_eq, Nat.mod_eq_of_lt highFits, Nat.mod_eq_of_lt fits]
+  have : high < 2 ^ 64 :=
+    Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_right high (Nat.two_pow_pos shift)) (by omega)
+  simp only [BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.shiftLeft_eq,
+    Nat.mod_eq_of_lt this, Nat.mod_eq_of_lt (show low < 2 ^ 64 by omega), Nat.mod_eq_of_lt fits,
+    Nat.mod_eq_of_lt (show high * 2 ^ shift < 2 ^ 64 by omega)]
   rw [Nat.or_comm, ← Nat.shiftLeft_eq, ← Nat.shiftLeft_add_eq_or_of_lt lowLt, Nat.shiftLeft_eq]
   omega
 
@@ -236,6 +234,7 @@ theorem effectiveAddr_ofNat {w base offset : Nat} (fits : base + offset < 2 ^ w)
 
 @[simp] theorem Frame.set_dataAddr {w : Nat} (frame : Flat.Frame w) (n : Nat) (v : Word w) :
     (frame.set n v).dataAddr = frame.dataAddr := rfl
+
 
 
 
@@ -268,8 +267,8 @@ theorem orPiece (mem : Memory) (base o count : Nat) (fits : o + count ≤ 8) : B
   have pow : ∀ n, (256 : Nat) ^ n = 2 ^ (8 * n) := fun n => by rw [Nat.pow_mul]
   have lowLt := bytesToNat_lt (mem.readBytes base o)
   have allLt := bytesToNat_lt (mem.readBytes base (o + count))
+  have : 2 ^ (8 * (o + count)) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
   simp only [readBytes_length, pow] at lowLt allLt
-  have allFits : 2 ^ (8 * (o + count)) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
   have sum : Layout.bytesToNat (mem.readBytes base o) +
       Layout.bytesToNat (mem.readBytes (base + o) count) * 2 ^ (8 * o) =
       Layout.bytesToNat (mem.readBytes base (o + count)) := by
@@ -299,13 +298,11 @@ theorem bytesToWord_reaches {alloc after : Alloc} {size src offset dst : Nat} {c
     (fun o width mid inside fresh => by
       have widthPos := Width.bytes_pos width
       have target : mid.frame.slots dst = numberOf o := by simpa using fresh.slots dst dstLt
-      have srcSame : mid.frame.slots src = st.frame.slots src := by
-        simpa [Ne.symm apart] using fresh.slots src srcLt
-      have addr : effectiveAddr ((Flat.Operand.slot src).eval mid.frame) (offset + o) = base + o := by
-        rw [← hbase, Nat.add_assoc]
-        exact effectiveAddr_ofNat (by omega) (by simp [Flat.Operand.eval, srcSame])
-      have loaded := Reaches.load (ctx := ctx) (st := mid) (dst := alloc.nextSlot)
-        (width := width) addr (by rw [fresh.mem]; exact readable_within readable (by omega))
+      have loaded := Reaches.load (ctx := ctx) (st := mid) (dst := alloc.nextSlot) (width := width)
+        (base := .slot src) (offset := offset + o) (addr := base + o) (by
+          rw [← hbase, Nat.add_assoc, Flat.Operand.eval, fresh.slots src srcLt]
+          exact effectiveAddr_ofNat (by omega) (by simp [Ne.symm apart]))
+        (by rw [fresh.mem]; exact readable_within readable (by omega))
       refine ⟨_, Reaches.seqs_cons loaded (Reaches.seqs_cons (Reaches.bin _ _ _ _ _)
         (Reaches.bin _ _ _ _ _)), ⟨fun n lt => ?_, fresh.dataAddr, fresh.mem, fresh.world,
           fresh.cost⟩⟩
@@ -485,19 +482,15 @@ theorem writeBytes_nil (mem : Memory) (addr : Nat) : mem.writeBytes addr [] = me
 
 theorem writeBytes_append (mem : Memory) (addr : Nat) (xs ys : List UInt8) :
     (mem.writeBytes addr xs).writeBytes (addr + xs.length) ys = mem.writeBytes addr (xs ++ ys) := by
-  cases mem
-  simp only [Memory.writeBytes, List.length_append, Memory.mk.injEq, and_true]
-  funext a
-  grind
+  cases mem; simp only [Memory.writeBytes, List.length_append, Memory.mk.injEq, and_true]
+  funext a; grind
 
 theorem readBytes_writeBytes_apart (mem : Memory) {addr count at_ : Nat} (data : List UInt8)
     (apart : addr + count ≤ at_ ∨ at_ + data.length ≤ addr) : (mem.writeBytes at_ data).readBytes
     addr count = mem.readBytes addr count := by
   simp only [Memory.readBytes, Memory.writeBytes]
-  apply List.map_congr_left
-  intro i mem
-  simp only [List.mem_range] at mem
-  simp only [show ¬(at_ ≤ addr + i ∧ addr + i < at_ + data.length) from by omega, ↓reduceIte]
+  exact List.map_congr_left fun i mem => by simp at mem; simp only [show ¬(at_ ≤ addr + i ∧
+    addr + i < at_ + data.length) from by omega, ↓reduceIte]
 
 
 @[simp] theorem readable_writeBytes (mem : Memory) (at_ : Nat) (data : List UInt8)
@@ -561,8 +554,7 @@ theorem SameBut.set {temps : List Nat} {frame frame' : Flat.Frame w}
     (h : SameBut temps frame frame') {n : Nat} (mem : n ∈ temps) (v : Word w) : SameBut temps frame
     (frame'.set n v) :=
   ⟨h.1, fun m out => by
-    have : m ≠ n := fun eq => out (eq ▸ mem)
-    simp only [Frame.set_slots, this, ite_false]; exact h.2 m out⟩
+    simp only [Frame.set_slots, show m ≠ n from fun eq => out (eq ▸ mem), ite_false, h.2 m out]⟩
 
 /-- The slots and offsets `copyBytes` copies between: the source address is in slot `src` plus
 `srcOffset`, and the destination address in slot `dst` plus `dstOffset`. This is data. -/
@@ -588,10 +580,7 @@ structure PiecesRun extends CopySlots where
 
 /-- What a run of pieces needs of the state it runs from: the bytes before it are copied and its
 address slots hold the run's addresses at its start. This is proof-only evidence. -/
-structure PiecesRun.Ready {w : Nat} (copy : ByteCopy) (r : PiecesRun) (st : Flat.State w) :
-    Prop where
-  /-- the words are 64 bits wide -/
-  bits : w = 64
+structure PiecesRun.Ready (copy : ByteCopy) (r : PiecesRun) (st : Flat.State 64) : Prop where
   /-- the copy is one that can be made -/
   ok : copy.Ok
   /-- the pieces lie inside the run -/
@@ -609,16 +598,15 @@ structure PiecesRun.Ready {w : Nat} (copy : ByteCopy) (r : PiecesRun) (st : Flat
 
 /-- A run of pieces copies its bytes and changes only its temporary slot. Each piece loads the
 next bytes of the source, which the copy has not written, and stores them at the destination. -/
-theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
-    (ready : r.Ready copy st) :
+theorem PiecesRun.reaches {ctx : Flat.Ctx 64} {copy : ByteCopy} {r : PiecesRun}
+    {st : Flat.State 64} (ready : r.Ready copy st) :
     ∃ frame', Reaches ctx (seqs ((pieces r.count).flatMap fun x =>
       [.load r.temp x.2 (.slot r.src) (r.srcOffset + x.1),
         .store x.2 (.slot r.dst) (r.dstOffset + x.1) (.slot r.temp)])) st
       { st with frame := frame', mem := copy.after (r.start + r.count) } ∧
       SameBut [r.temp] st.frame frame' := by
-  obtain ⟨bits, ⟨srcFits, dstFits, readable, writable, apart⟩, inside, mem, srcAt, dstAt, srcApart,
+  obtain ⟨⟨srcFits, dstFits, readable, writable, apart⟩, inside, mem, srcAt, dstAt, srcApart,
     dstApart⟩ := ready
-  subst bits
   -- after the pieces up to offset `c`, the first `start + c` bytes are copied
   obtain ⟨st', run, stMem, world, cost, same⟩ := Reaches.pieces (ctx := ctx) (size := r.count)
     (fun x => [.load r.temp x.2 (.slot r.src) (r.srcOffset + x.1),
@@ -629,10 +617,6 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
       have widthPos := Width.bytes_pos width
       have := srcAt (by omega); have := dstAt (by omega)
       have pow : (256 : Nat) ^ width.bytes ≤ 2 ^ 64 := by cases width <;> simp [Flat.Width.bytes]
-      have srcSame : mid.frame.slots r.src = st.frame.slots r.src :=
-        same.2 _ (by simp [srcApart])
-      have dstSame : mid.frame.slots r.dst = st.frame.slots r.dst :=
-        same.2 _ (by simp [dstApart])
       -- the source bytes are not among those the copy has written
       have bytesLen := readBytes_length copy.mem (copy.src + (r.start + o)) width.bytes
       have readSame : mid.mem.readBytes (copy.src + (r.start + o)) width.bytes =
@@ -641,7 +625,7 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
           rw [readBytes_length]; rcases apart with h | h | h <;> omega)]
       have loaded := Reaches.load (ctx := ctx) (st := mid) (dst := r.temp) (width := width)
         (base := .slot r.src) (offset := r.srcOffset + o) (addr := copy.src + (r.start + o))
-        (by rw [Flat.Operand.eval, srcSame]
+        (by rw [Flat.Operand.eval, same.2 _ (by simp [srcApart])]
             exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
         (by rw [midMem]; simpa [ByteCopy.after, Nat.add_assoc] using
               readable_within readable (show r.start + o + width.bytes ≤ copy.size by omega))
@@ -652,7 +636,8 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
         (st := { mid with frame := mid.frame.set r.temp word })
         (width := width) (base := .slot r.dst) (src := .slot r.temp)
         (offset := r.dstOffset + o) (addr := copy.dst + (r.start + o))
-        (by simp only [Flat.Operand.eval, Frame.set_slots, dstApart, ite_false, dstSame]
+        (by simp only [Flat.Operand.eval, Frame.set_slots, dstApart, ite_false,
+              same.2 _ (by simp [dstApart] : r.dst ∉ [r.temp])]
             exact (effectiveAddr_ofNat (by omega) rfl).trans (by omega))
         (by rw [midMem]; simpa [ByteCopy.after, Nat.add_assoc] using
               writable_within writable (show r.start + o + width.bytes ≤ copy.size by omega))
@@ -667,9 +652,7 @@ theorem PiecesRun.reaches {copy : ByteCopy} {r : PiecesRun} {st : Flat.State w}
         ← readBytes_add, ByteCopy.after, Nat.add_assoc])
     (st := st) ⟨by simp [mem], rfl, rfl, SameBut.refl _ _⟩
   refine ⟨st'.frame, ?_, same⟩
-  have : st' = { st with frame := st'.frame, mem := copy.after (r.start + r.count) } := by
-    cases st'; simp_all
-  exact this ▸ run
+  cases st; cases st'; simp_all
 
 /-! ## Loops over words -/
 
@@ -736,10 +719,8 @@ structure WordLoop.At {w : Nat} (c : WordLoop) (temps : List Nat) (memAt : Nat �
 /-- What a word loop needs: its slots are distinct, its count fits a word, and each piece takes
 the loop from one iteration's memory to the next's, changing only the slots `temps`. This is
 proof-only evidence. -/
-structure WordLoop.Ready {w : Nat} (ctx : Flat.Ctx w) (c : WordLoop) (temps : List Nat)
-    (memAt : Nat → Memory) (st₀ : Flat.State w) : Prop where
-  /-- the words are 64 bits wide -/
-  bits : w = 64
+structure WordLoop.Ready (ctx : Flat.Ctx 64) (c : WordLoop) (temps : List Nat)
+    (memAt : Nat → Memory) (st₀ : Flat.State 64) : Prop where
   /-- the number of words fits a word -/
   wordsFit : c.words < 2 ^ 64
   /-- the loop's slots are distinct -/
@@ -752,12 +733,12 @@ structure WordLoop.Ready {w : Nat} (ctx : Flat.Ctx w) (c : WordLoop) (temps : Li
 /-- A word loop from a state whose memory is `memAt 0` runs its pieces: its counter starts at
 zero, and while words are left the body runs one and branches back, and then it leaves by
 `br 1`. -/
-theorem WordLoop.reaches {c : WordLoop} {temps : List Nat} {memAt : Nat → Memory}
-    {st₀ : Flat.State w} (ready : c.Ready ctx temps memAt st₀) (mem : st₀.mem = memAt 0) :
+theorem WordLoop.reaches {ctx : Flat.Ctx 64} {c : WordLoop} {temps : List Nat}
+    {memAt : Nat → Memory} {st₀ : Flat.State 64} (ready : c.Ready ctx temps memAt st₀)
+    (mem : st₀.mem = memAt 0) :
     ∃ st', Reaches ctx (seqs [.mov c.counter (.imm 0), .block (.loop c.body)]) st₀ st' ∧
       c.At temps memAt st₀ st' c.words := by
-  obtain ⟨bits, wordsFit, distinct, piece⟩ := ready
-  subst bits
+  obtain ⟨wordsFit, distinct, piece⟩ := ready
   have addrsNodup := ((List.nodup_cons.1 (List.nodup_cons.1 distinct).2).2).sublist
     (List.sublist_append_left c.addrs temps)
   simp only [List.cons_append, List.nodup_cons, List.mem_cons, List.mem_append, not_or] at distinct
@@ -847,15 +828,13 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
   subst bits
   simp only [copyBytes, M.bind_ok, freshSlot_ok] at lowered
   obtain ⟨t, a₁, ⟨rfl, rfl⟩, lowered⟩ := lowered
-  have srcT : slots.src ≠ alloc.nextSlot := Nat.ne_of_lt srcBelow
-  have dstT : slots.dst ≠ alloc.nextSlot := Nat.ne_of_lt dstBelow
   split at lowered
   · -- a short run is copied piece by piece
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     obtain ⟨frame', run, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy)
       (r := ⟨slots, alloc.nextSlot, 0, copy.size⟩)
-      (st := st) ⟨rfl, ok, by simp, by simp [mem, ByteCopy.after_zero], fun _ => by simpa using srcAt,
-        fun _ => by simpa using dstAt, srcT, dstT⟩
+      (st := st) ⟨ok, by simp, by simp [mem, ByteCopy.after_zero], fun _ => by simpa using srcAt,
+        fun _ => by simpa using dstAt, Nat.ne_of_lt srcBelow, Nat.ne_of_lt dstBelow⟩
     refine ⟨_, run, fun n lt => ?_, same.1, by simp, rfl, rfl⟩
     simpa using same.2 n (by simp; omega)
   · -- a long run is copied a word at a time, and then its last bytes piece by piece
@@ -880,14 +859,13 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
     have s₂ : st₂.frame.slots (N + 1) = st.frame.slots slots.src := by simp [st₂, frame₂]
     have d₂ : st₂.frame.slots (N + 1 + 1) = st.frame.slots slots.dst := by simp [st₂, frame₂]
     have ready : c.Ready ctx [N] (fun i => copy.after (8 * i)) st₂ := by
-      refine ⟨rfl, show copy.size / 8 < 2 ^ 64 by omega, by simp [c]; omega, fun i s lt at_ => ?_⟩
+      refine ⟨show copy.size / 8 < 2 ^ 64 by omega, by simp [c]; omega, fun i s lt at_ => ?_⟩
       change i < copy.size / 8 at lt
-      have src := at_.addrs (N + 1) (by simp [c])
-      have dst := at_.addrs (N + 1 + 1) (by simp [c])
-      rw [s₂] at src; rw [d₂] at dst
+      have src := s₂ ▸ at_.addrs (N + 1) (by simp [c])
+      have dst := d₂ ▸ at_.addrs (N + 1 + 1) (by simp [c])
       obtain ⟨frame', copied, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy) (st := s)
         (r := ⟨⟨N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset⟩, N, 8 * i, 8⟩)
-        ⟨rfl, ok, by dsimp only; omega, at_.mem,
+        ⟨ok, by dsimp only; omega, at_.mem,
           fun _ => by dsimp only; rw [src, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
           fun _ => by dsimp only; rw [dst, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
           by dsimp only; omega, by dsimp only; omega⟩
@@ -898,21 +876,20 @@ theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy : Byte
     have src₄ := addrs₄ (N + 1) (by simp [c])
     have dst₄ := addrs₄ (N + 1 + 1) (by simp [c])
     simp only [c] at mem₄ src₄ dst₄
-    -- what the loop leaves below the first free slot
-    have kept : ∀ n, n < N → st₄.frame.slots n = st.frame.slots n := fun n lt => by
-      rw [same₄.2 n (by simp [c]; omega)]
-      simp [st₂, frame₂, show n ≠ N + 1 by omega, show n ≠ N + 1 + 1 by omega]
     -- the bytes left over are copied piece by piece
     obtain ⟨frame', tail, same⟩ := PiecesRun.reaches (ctx := ctx) (copy := copy)
       (r := ⟨⟨N + 1, slots.srcOffset, N + 1 + 1, slots.dstOffset⟩, N, 8 * (copy.size / 8),
         copy.size % 8⟩) (st := st₄)
-      ⟨rfl, ok, by dsimp only; omega, mem₄, fun pos => by
-        dsimp only at pos ⊢; rw [src₄, s₂, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
-        fun pos => by
-        dsimp only at pos ⊢; rw [dst₄, d₂, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega,
+      ⟨ok, by dsimp only; omega, mem₄,
+        fun _ => by dsimp only at *; rw [src₄, s₂, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+                    omega,
+        fun _ => by dsimp only at *; rw [dst₄, d₂, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+                    omega,
         by dsimp only; omega, by dsimp only; omega⟩
     refine ⟨_, Reaches.seqs_append head tail, ⟨fun n lt => ?_, ?_, ?_, world₄, cost₄⟩⟩
-    · rw [same.2 n (by simp; omega)]; exact kept n lt
+    · -- what the loop leaves below the first free slot
+      rw [same.2 n (by simp; omega), same₄.2 n (by simp [c]; omega)]
+      simp [st₂, frame₂, show n ≠ N + 1 by omega, show n ≠ N + 1 + 1 by omega]
     all_goals simp [same.1, same₄.1, st₂, frame₂, Nat.div_add_mod]
 
 /-! ## `zeroBytes` -/
@@ -986,7 +963,7 @@ theorem zeroBytes_reaches {alloc after : Alloc} {size dst offset : Nat} {code : 
   let memAt : Nat → Memory := fun i => st.mem.writeBytes (x + offset) (Layout.zeros (8 * i))
   let st₂ : Flat.State 64 := { st with frame := st.frame.set N (st.frame.slots dst) }
   have ready : c.Ready ctx [] memAt st₂ := by
-    refine ⟨rfl, show size / 8 < 2 ^ 64 by omega, by simp [c]; omega, fun i s lt at_ => ?_⟩
+    refine ⟨show size / 8 < 2 ^ 64 by omega, by simp [c]; omega, fun i s lt at_ => ?_⟩
     change i < size / 8 at lt
     have addr := at_.addrs N (by simp [c])
     simp only [st₂, Frame.set_slots, ite_true] at addr
