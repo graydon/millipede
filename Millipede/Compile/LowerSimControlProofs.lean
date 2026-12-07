@@ -52,12 +52,10 @@ sequence's. -/
 theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width first)
     (simSecond : ExpSim width second) : ExpSim width (.seq first second) := by
   intro run low chk st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
-  obtain ⟨codeFirst, mid, lowFirst, codeSecond, _, lowSecond, code, rfl⟩ := lowered
-  have typed := before.typed
-  simp only [Check.typeOf, except_bind_ok] at typed
-  obtain ⟨tyFirst, typedFirst, typedSecond⟩ := typed
+  obtain ⟨codeFirst, mid, lowFirst, codeSecond, _, lowSecond, code, rfl⟩ := by
+    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
+  obtain ⟨tyFirst, typedFirst, typedSecond⟩ := by
+    simpa only [Check.typeOf, except_bind_ok] using before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
   obtain ⟨_, borrowFirst, borrowSecond⟩ := borrowed
@@ -194,9 +192,8 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
   simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
   obtain ⟨⟨condCode, op⟩, afterCond, condOk, thenCode, afterThen, thenOk, elseCode, _, elseOk,
     code, rfl⟩ := lowered
-  have typed := before.typed
-  simp only [Check.typeOf, except_bind_ok] at typed
-  obtain ⟨-, -, tyThen, typedThen, tyElse, typedElse, join⟩ := typed
+  obtain ⟨-, -, tyThen, typedThen, tyElse, typedElse, join⟩ := by
+    simpa only [Check.typeOf, except_bind_ok] using before.typed
   obtain ⟨sameThen, sameElse⟩ := join_some join
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed

@@ -191,9 +191,8 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     {dflt : Exp} (simArms : ArmsSim width arms) (simDflt : ExpSim width dflt) :
     ExpSim width (.switch scrut cases arms dflt) := by
   intro run low chk st fst out before eval
-  have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
-  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := lowered
+  obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := by
+    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
   dsimp only at h₃
   obtain ⟨s, armsTy, dfltTy, scrutTy, fits, armsTyped, dfltTyped, joined⟩ :=
     typed_switch before.typed
