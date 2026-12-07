@@ -383,9 +383,39 @@ def effectHyps (info : FnDecl) (callees : List Name) :
     externs := externs.push hyp
   return (setup, hyps, externs)
 
+/-- What `grind` needs to read the hypothesis `x = some r` that `Spec.bind_ite` gives about the
+result `r` of an `if` `x`: the checked operations of `f`'s body, unfolded, and for each callee `g`
+of `callees` with a specification, a local fact that `g`'s result meets `g.Post`, which `grind`
+uses forward from an equation `g … = some _`. The facts cite only `g.spec` and `g.pre_of_isSome`. -/
+def joinFacts (info : FnDecl) (callees : List Name) :
+    TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
+  let env ← getEnv
+  let used := ((env.find? (hiddenName env info.name)).bind (·.value?)).map (·.getUsedConstants)
+  -- `grind` unfolds a reducible operation by itself and refuses it as a parameter
+  let ops ← (used.getD #[]).filterM fun n =>
+    return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
+  let mut params ← (ops.push ``Option.bind_eq_some_iff).mapM fun n =>
+    `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+  let mut haves := #[]
+  for c in callees.eraseDups do
+    unless env.contains (c ++ `spec) && env.contains (c ++ `pre_of_isSome) &&
+      (findFn? env c).any (·.generic.isEmpty) do continue
+    let xs := ((findFn? env c).map (·.params.toArray)).getD #[] |>.mapIdx fun i _ =>
+      mkIdent (.mkSimple s!"__mp_x{i}")
+    let app (n : Name) : TermElabM Term :=
+      if xs.isEmpty then pure (mkCIdent (c ++ n)) else `($(mkCIdent (c ++ n)) $xs*)
+    let (spec, pre) := (← app `spec, ← app `pre_of_isSome)
+    let h := mkIdent (.mkSimple s!"__mp_post{haves.size}")
+    haves := haves.push (← `(tactic| have $h := fun $xs* __mp_a =>
+      Millipede.Triple.post_of_eq_some __mp_a $spec $pre))
+    params := params.push (← `(Lean.Parser.Tactic.grindParam| → ($h)))
+  return (haves, params)
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
-of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. -/
+of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. For a
+function without effects, `vcgen` reads each `if` followed by more statements with `Spec.bind_ite`,
+so the conditions grow linearly with the number of `if`s in sequence, and `grind` gets `joinFacts`. -/
 def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name) :
     TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
@@ -413,10 +443,14 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
   let appendNil := mkCIdent ``List.append_nil
   let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.grindParam| $assoc:ident),
     ← `(Lean.Parser.Tactic.grindParam| $appendNil:ident)]
+  -- a statement after an `if` of a function without effects is verified once, from the `if`'s
+  -- result, rather than once in each branch
+  let vcArgs ← if info.effectful then pure fxHyps
+    else pure #[← `(Lean.Parser.Tactic.simpLemma| Millipede.Spec.bind_ite)]
   let vc ← if loops.isEmpty then
-      `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $fxHyps,*])
+      `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
-      `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $fxHyps,*] invariants $invs*)
+      `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
   if info.effectful then
     let worldArgs ← Denote.simpArgs worldLemmas
     -- the arguments of the calls of effectful functions are admitted, as the function's own are
@@ -437,9 +471,11 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
           (try simp (disch := omega) only [$admitArgs,*] at *) <;>
           grind [$lemmas,*]))]
     return ← `(tactic| ($tacs;*))
+  let (haves, joinParams) ← joinFacts info callees
+  let tacs := haves.push (← `(tactic| ($vc <;> grind [$(lemmas ++ joinParams),*])))
   `(tactic| (intros; first
       | (simp only [$f:ident, $pre:ident, $post:ident]; decide)
-      | ($vc <;> grind [$lemmas,*])))
+      | ($tacs;*)))
 
 /-- The names of the parameters of a function as identifiers. -/
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=

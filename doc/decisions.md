@@ -591,7 +591,7 @@ do what a C compiler would do, and preserve modularity.
   | 10 statements, 2 `if`s | 5.5 s | 7.5 s |
   | 20 statements, 5 `if`s | 9.8 s | 60 s, `denote_eq` not proved |
   | 40 statements | 7.8 s | over 400 s |
-  | 40 statements, 10 `if`s | over 400 s, in the specification | not measured |
+  | 40 statements, 10 `if`s | 5.8 s | not measured |
   | 160 statements | 20 s | 21 s, `denote_eq` not proved |
   | four functions with calls | 11 s | 18 s |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
@@ -599,10 +599,34 @@ do what a C compiler would do, and preserve modularity.
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
-  statements they take 0.6 s and 0.9 s. The specification's proof by `vcgen` and `grind` is now
-  the larger part. It takes 4 s with 5 `if`s in sequence, as it does on the normal form in `do`
-  notation, and with 10 it runs out of heartbeats after 46 s, in `grind`'s unfolding of the
-  decidability of comparisons between sums of words.
+  statements they take 0.6 s and 0.9 s.
+- `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
+  `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
+  `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is
+  the translation's join in the form of a triple, and it loses nothing, because the `wp` of an
+  `Option` program is a test of its result. Without the rule, `vcgen` copies the rest of the body
+  into both branches of every `if`, so the conditions double with each `if` in sequence and
+  `grind` runs out of heartbeats on them. `grind` reads the hypothesis with
+  `Option.bind_eq_some_iff`, the definitions of the checked operations the body uses, and, for
+  each callee `g`, the fact that a result of `g` meets `g.Post`, which `Triple.post_of_eq_some`
+  derives from `g.spec` and `g.pre_of_isSome`, so a proof still sees a callee only through its
+  contract. The times of `elaborate.sh` for one function over two words of `gen.py`, before and
+  after the rule, and the time of the tactic of `f.spec` within them, are these:
+
+  | body | before | after | `f.spec`, after |
+  |---|---|---|---|
+  | 2 `if`s in sequence | 5.8 s | 5.3 s | 0.17 s |
+  | 5 `if`s | 9.7 s, of which `f.spec` 3.4 s | 5.5 s | 0.22 s |
+  | 10 `if`s | over 900 s, stopped | 5.8 s | 0.35 s |
+  | 20 `if`s | not measured | 6.9 s | 0.48 s |
+  | 40 statements without `if`s | 7.6 s, of which `f.spec` 1.2 s | 7.6 s | 1.2 s |
+
+  The examples, the libraries and the tests prove the same theorems as before, in the same time.
+  A function with effects still has `vcgen` split each `if`, because its calls of the world are
+  read with triples that the hypothesis does not give to `grind`. A specification that does not
+  hold, such as one whose checked addition can overflow, still fails slowly, since `grind` searches
+  the paths until `mp.proofHeartbeats` runs out, for `f.spec` and again for the triple of
+  `f.safe`: 25 s for a function with 5 `if`s and 62 s with 10, against 28 s and 83 s before.
 
 ## Effects and traces
 
