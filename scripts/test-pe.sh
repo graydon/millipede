@@ -34,7 +34,11 @@ link() {
 }
 
 # Whether wine runs a 64-bit executable: probe with the one lld-link links from the samples.
-export WINEPREFIX="$work/wine" WINEDEBUG=-all
+# Wine runs headless: with no display it opens no window, and the overrides stop the fresh
+# prefix from offering to install Mono and Gecko or adding menu entries.
+export WINEPREFIX="$work/wine" WINEDEBUG=-all \
+  WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
+unset DISPLAY WAYLAND_DISPLAY
 wine_ok=false
 
 # Run an executable under wine, when wine runs here, and compare its status and output with the
