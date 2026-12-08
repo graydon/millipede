@@ -1,19 +1,18 @@
 module
 
-public import Millipede.Link.Reactor
-public import Millipede.Link.UnitBuilt
+public import Millipede.Link.Placed
 public import Millipede.Core.SemProofs
 
 /-!
 # The reactor's code, from the claims of the passes
 
 `reactorCode_holds` proves `ReactorCode.Holds`, that the build and the loader place the reactor's
-code and the code of `init` and `step` as `ReactorCode` says, from the claims of the passes and
-the claim of the link and the loader, and `Compose.x64_headline` joins it with `reactorSim`.
+code and the code of `init` and `step` as `ReactorCode` says, from the claims of the passes, and
+`Compose.x64_headline` joins it with `reactorSim`.
 
-`Pending.Built.Statement` is the claim of the link and the loader: they place each module as
-`UnitPlaced` says and the reactor at the entry, as `ProgramBuilt` lists it. In such a setting the
-compile of each module gives its functions built as `UnitBuild` says, by `unitBuilt`.
+The link and the loader place each module as `UnitPlaced` says and the reactor at the entry, as
+`ProgramBuilt` lists it, by `programBuilt`. In such a setting the compile of each module gives its
+functions built as `UnitBuild` says, by `unitBuilt`.
 
 The code of `init` and `step` realises their Core meanings by `realise_steps`, which composes the
 theorems of the program's modules in link order: each module's theorem, `UnitBuild.realises`,
@@ -30,77 +29,14 @@ namespace Millipede.Link
 open X64
 open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
-/-! ## What the link and the loader give the program -/
-
-/-- What the build and the loader give one run of a program, given its compiles in link order: the
-setting of the modules' theorems, whose machine is the run's and whose meanings are the source's,
-each module placed as `UnitPlaced` says, and the reactor's code, its placement and the bounds of
-`init` and `step`. This is a mix of data and proofs. -/
-structure ProgramBuilt (run : HeadlineRun) (steps : List CompileStep) where
-  /-- the setting of the modules' theorems -/
-  program : ProgramCode
-  /-- its machine is the run's -/
-  env : program.env = run.env
-  /-- its meanings are the source's -/
-  core : program.core = run.meaning run.oracle
-  /-- each module is placed -/
-  units : ∀ step ∈ steps, UnitPlaced program step
-  /-- where the reactor's code sits and what its calls reach -/
-  placement : Placement
-  /-- the assembled reactor -/
-  asm : AsmOut
-  /-- its patched bytes -/
-  bytes : List UInt8
-  /-- the reactor assembles -/
-  assembled : assemble (reactorInstrs run.stub) = .ok asm
-  /-- its calls are patched -/
-  patched : patchedBytes placement asm = some bytes
-  /-- its bytes are a piece of the program's code -/
-  piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
-  /-- its first instruction is the entry -/
-  start : codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry
-  /-- the reactor's placement sees the program's code -/
-  code : placement.code = program.code
-  /-- the reactor's calls reach the program's symbols -/
-  symbols : placement.symbolAddr = program.symbolAddr
-  /-- the loaded memory holds the program's code -/
-  codeIn : CodeIn run.env run.loaded.memory program.code
-  /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
-  stacks fit, with the reactor's frame, the stack region and the stack bound -/
-  entries : ∀ sym, sym = run.entry.init ∨ sym = run.entry.step →
-    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym) ∧
-      (∃ addr, program.symbolAddr sym = some addr) ∧
-      program.sigs sym = some run.entry.reactorSig ∧
-      reactorStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
-      ∀ bound, run.built.stackBound = some bound →
-        reactorStack run.rootBytes + program.symbolStack sym ≤ bound
-  /-- the reactor's instructions and those of `init` fit the step bound -/
-  initSteps : ∀ bound, run.built.stepBound = some bound →
-    ∃ cost, program.symbolCost run.entry.init = some cost ∧
-      (reactorSteps run.rootBytes).1 + cost ≤ bound
-  /-- the reactor's instructions and those of `step` fit the step bound -/
-  stepSteps : ∀ bound, run.built.stepBound = some bound →
-    ∃ cost, program.symbolCost run.entry.step = some cost ∧
-      (reactorSteps run.rootBytes).2 + cost ≤ bound
-
-/-- The claim that the link and the loader give every run of a program what `ProgramBuilt` lists,
-for its compiles in link order: each module placed as `UnitPlaced` says and the reactor's code at
-the entry. -/
-def Pending.Built.Statement : Prop :=
-  ∀ run : HeadlineRun, run.Assumptions X64.linux → ∀ steps : List CompileStep,
-    Steps X64.linuxToolchain run.units steps → Nonempty (ProgramBuilt run steps)
-
-/-- The claims of the passes and the build that the reactor's code rests on. This is proof-only
-evidence. -/
+/-- The claims of the passes that the reactor's code rests on. This is proof-only evidence. -/
 structure PassClaims : Prop where
   /-- code keeps its declared cost -/
   cost : Pending.Cost.Statement
   /-- checked functions give representable results -/
   typed : Pending.Typed.Statement
-  /-- the link and the loader place the modules and the reactor -/
-  built : Pending.Built.Statement
 
-/-- The claims one function's theorem rests on, among the claims of the passes and the build. -/
+/-- The claims one function's theorem rests on, among the claims of the passes. -/
 theorem PassClaims.fn (claims : PassClaims) : FnClaims :=
   ⟨claims.cost, claims.typed⟩
 
@@ -245,16 +181,16 @@ theorem entryCode (claims : PassClaims) (built : ProgramBuilt run steps)
 end ProgramBuilt
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step`**, as
-`ReactorCode` says, by the claims of the passes and the build. The program's compiles come from
-`Separate.steps`, whose symbols mean their functions because the link refuses a symbol declared
-twice, and the code of `init` and `step` realises their Core meanings by
-`ProgramBuilt.entryCode`. -/
+`ReactorCode` says, by the claims of the passes. The link and the loader give the run what
+`ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
+symbols mean their functions because the link refuses a symbol declared twice, and the code of
+`init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
 theorem reactorCode_holds (claims : PassClaims) : ReactorCode.Holds := by
   intro run assumptions
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
   have distinct := (linkUnits_symbols assumptions.links).1
   have linked : StepsLinked run steps := ⟨compiles, mean distinct, assumptions.links⟩
-  obtain ⟨built⟩ := claims.built run assumptions steps compiles
+  obtain ⟨built⟩ := programBuilt assumptions compiles
   obtain ⟨initAddr, initCode⟩ :=
     built.entryCode claims linked (Or.inl rfl) built.initSteps
   obtain ⟨stepAddr, stepCode⟩ :=
@@ -275,8 +211,8 @@ theorem reactorCode_holds (claims : PassClaims) : ReactorCode.Holds := by
     initCode := initCode
     stepCode := stepCode }⟩
 
-/-- **The headline theorem of x86-64 Linux**, from the claims of the passes and the build: the
-build and the loader place the reactor and the code of `init` and `step` as `ReactorCode` says,
+/-- **The headline theorem of x86-64 Linux**, from the claims of the passes: the build and the
+loader place the reactor and the code of `init` and `step` as `ReactorCode` says,
 by `reactorCode_holds`, so the machine simulates the source reactor, by `reactorSim`, and it is
 deterministic. -/
 theorem Compose.x64_headline (claims : PassClaims) : Headline.Statement X64.linux :=

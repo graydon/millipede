@@ -284,12 +284,11 @@ constructor:
 #guard_msgs in #print UnitSetting
 
 /--
-info: @[expose] def Millipede.Link.Pending.Built.Statement : Prop :=
-∀ (run : HeadlineRun),
+info: @programBuilt : ∀ {run : HeadlineRun},
   HeadlineRun.Assumptions X64.linux run →
-    ∀ (steps : List CompileStep), Steps X64.linuxToolchain run.units steps → Nonempty (ProgramBuilt run steps)
+    ∀ {steps : List CompileStep}, Steps X64.linuxToolchain run.units steps → Nonempty (ProgramBuilt run steps)
 -/
-#guard_msgs in #print Pending.Built.Statement
+#guard_msgs in #check @programBuilt
 
 /--
 info: structure Millipede.Link.ProgramBuilt (run : HeadlineRun) (steps : List CompileStep) : Type

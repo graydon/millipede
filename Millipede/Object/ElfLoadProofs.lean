@@ -348,4 +348,88 @@ theorem imageFits_fits {image : Image} (fits : imageFits image = true) : ImageFi
   exact ⟨fits.1.1.1, fits.1.1.2, fits.1.2, fun segment mem => ⟨(fits.2 segment mem).1.1,
     (fits.2 segment mem).1.2⟩, fun segment mem => (fits.2 segment mem).2⟩
 
+/-- **What the loader of Linux checks of the mappings it gives**: no two of them overlap, and each
+ends at or below `2^47` and holds no more bytes than it covers. The proof reads the checks of
+`load` back, each segment's from the loop over the program headers. -/
+theorem load_mappings {machine : Machine} {config : LoadConfig} {file : List UInt8}
+    {loaded : Loaded} (loads : (ObjectFormat.elf machine).load config file = .ok loaded) :
+    disjointRegions (loaded.mappings.map Mapping.region) = true ∧
+      ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
+        mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
+  unfold ObjectFormat.elf load at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+    false_or] at loads
+  obtain ⟨-, -, -, -, -, _, loop, -, _, checked, disjoint, final⟩ := loads
+  simp only [pure, Except.pure, Except.ok.injEq] at final
+  subst final
+  refine ⟨by simpa using disjoint, ?_⟩
+  -- each segment passed the loop's checks, and the stack passed `checkStack`
+  have each := forIn_each_ok (fun header result ok => by
+    repeat' split at ok
+    all_goals cases ok; try rfl) loop
+  simp only [checkStack] at checked
+  repeat (split at checked; · cases checked)
+  intro mapping member
+  simp only [Loaded.ofSegments, List.mem_append, List.mem_map, List.mem_singleton] at member
+  rcases member with ⟨header, headerMem, rfl⟩ | rfl
+  · obtain ⟨result, ok⟩ := each header headerMem
+    simp only [segmentMapping, List.length_take, List.length_drop]
+    repeat' split at ok
+    all_goals first | (cases ok; done) | (cases ok; split <;> exact ⟨by omega, by omega⟩)
+  · simp only [stackMapping, List.length_nil]
+    omega
+
 end Millipede.Elf
+
+namespace Millipede.Loader
+
+/-- Two regions that hold one address overlap. -/
+theorem overlap_of_contains {region other : Region} {addr : Nat}
+    (inRegion : region.contains addr = true) (inOther : other.contains addr = true) :
+    regionsOverlap region other = true := by
+  simp only [Region.contains, Bool.and_eq_true, decide_eq_true_eq] at inRegion inOther
+  simp only [regionsOverlap, Bool.and_eq_true, decide_eq_true_eq, ne_eq]
+  omega
+
+/-- In regions no two of which overlap, two that hold one address are the same. -/
+theorem regions_eq {addr : Nat} :
+    ∀ {regions : List Region}, disjointRegions regions = true →
+      ∀ {region other : Region}, region ∈ regions → other ∈ regions →
+        region.contains addr = true → other.contains addr = true → region = other
+  | [], _, _, _, member, _, _, _ => by cases member
+  | first :: rest, disjoint, region, other, regionIn, otherIn, inRegion, inOther => by
+    simp only [disjointRegions, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at disjoint
+    rcases List.mem_cons.mp regionIn with rfl | regionRest <;>
+      rcases List.mem_cons.mp otherIn with rfl | otherRest
+    · rfl
+    · have := disjoint.1 other otherRest
+      simp [overlap_of_contains inRegion inOther] at this
+    · have := disjoint.1 region regionRest
+      simp [overlap_of_contains inOther inRegion] at this
+    · exact regions_eq disjoint.2 regionRest otherRest inRegion inOther
+
+/-- The bytes `placeBytes` places at an address that a mapping holds are the mapping's, when no two
+mappings, with those after them, overlap. -/
+theorem placeBytes_at {background : Nat → UInt8} {after : List Mapping} {addr : Nat} :
+    ∀ {mappings : List Mapping}, disjointRegions ((mappings ++ after).map Mapping.region) = true →
+      ∀ {mapping : Mapping}, mapping ∈ mappings → mapping.region.contains addr = true →
+        placeBytes background mappings addr =
+          mapping.bytes.getD (addr - mapping.region.base) 0
+  | [], _, _, member, _ => by cases member
+  | first :: rest, disjoint, mapping, member, inside => by
+    simp only [List.cons_append, List.map_cons, disjointRegions, Bool.and_eq_true,
+      List.all_eq_true, Bool.not_eq_true'] at disjoint
+    simp only [placeBytes]
+    rcases List.mem_cons.mp member with rfl | inRest
+    · simp [inside]
+    · -- the first mapping overlaps none after it, so it does not hold the address
+      have apart := disjoint.1 mapping.region (by
+        simp only [List.mem_map, List.mem_append]; exact ⟨mapping, Or.inl inRest, rfl⟩)
+      have notFirst : first.region.contains addr = false := by
+        cases holds : first.region.contains addr
+        · rfl
+        · simp [overlap_of_contains holds inside] at apart
+      simp only [notFirst, Bool.false_eq_true, ite_false]
+      exact placeBytes_at disjoint.2 inRest inside
+
+end Millipede.Loader

@@ -45,11 +45,14 @@ since no macOS machine runs here. The Windows runtime's calls of kernel32 are th
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the three claims `Millipede.Link.PassClaims` bundles, all claims
+`Compose.x64_headline` rests on the two claims `Millipede.Link.PassClaims` bundles, both claims
 of the composition, which `doc/claims/link.md` lists with what blocks them. The claims of the
 passes are proved: `Millipede.Inline.Statement`, that the inliner keeps the meaning of every
 function, by `Millipede.Inline.statement`, and `Millipede.Lower.Statement`, that `lower` keeps the
-meaning of each function it accepts, by `Millipede.Lower.statement`.
+meaning of each function it accepts, by `Millipede.Lower.statement`. That the link and the loader
+place each module's code at its symbols' addresses, give its symbols the signatures, stacks and
+costs of their declarations, and place the reactor's code at the entry is proved by
+`Millipede.Link.programBuilt`.
 
 - `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
@@ -58,12 +61,6 @@ meaning of each function it accepts, by `Millipede.Lower.statement`.
   results whose encodings fit the spans and words a call passes them in, and no reference when
   passed none, when its callees do. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the roots of the source
   reactor's runs of `countdown`, `bumper` and `multi`.
-- `Millipede.Link.Pending.Built.Statement` says that the link and the loader place each module's
-  code at its symbols' addresses, give its symbols the signatures, stacks and costs of their
-  declarations, and place the reactor's code at the entry. Its evidence is
-  `scripts/test-e2e.sh` and `Millipede/Tests/NonVacuous.lean`, which checks the reactor's data
-  on `countdown`, `bumper` and `multi` and the premises of `Millipede.Link.core_realises` at a
-  call of `countdown_step`.
 
 The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
 module: each of its functions realises its symbol's declaration, as
@@ -93,7 +90,9 @@ refuses a C function that no object defines or that a unit declares, and the obj
 compiled unit defines only what the unit declares. `Millipede.Link.UnitBuild.fnFacts` gives each
 function the checks `lower` assumes, which the compile runs again after the inliner, and the
 agreement of each of its system calls with the model, which `Millipede.Driver.linuxAgrees_sound`
-proves from the compile's check.
+proves from the compile's check. `Millipede.Link.programBuilt` proves that the link and the
+loader give the setting: `Millipede.Link.LoadedLink.fn_placed` places each function of each unit's
+object, and the reactor's, at its symbol's address, patched as the selector's proof assumes.
 `Millipede.Link.reactorCode_holds` gives from these the code of `init` and `step` that
 `Millipede.Link.reactorSim` needs to prove that the machine simulates the source reactor. The
 reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
@@ -117,10 +116,12 @@ than the model allows for one pass over its body. The link adds the reactor's ow
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A function that
 calls C, directly or through a callee, has a declaration marked unbounded, and a program whose
-`init` or `step` is unbounded has no stack or step bound. The x86-64 machine model has no
-entries of C functions, so the headline theorem covers only programs that call no C: the units
-`Separate` compiles are all Millipede modules, and `Steps.noC` shows that the link leaves them no
-C function to call. It covers programs of concrete modules, which define no generic function and
+`init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
+system calls themselves, the link refuses such a program when no unit calls C, because the
+headline needs the stack bound to show that the stack fits the loader's region. The x86-64
+machine model has no entries of C functions, so the headline theorem covers only programs that
+call no C: the units `Separate` compiles are all Millipede modules, and `Steps.noC` shows that the
+link leaves them no C function to call. It covers programs of concrete modules, which define no generic function and
 call no instance, because `Separate` does not list the units of instances. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's

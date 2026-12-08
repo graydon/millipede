@@ -346,4 +346,25 @@ theorem filterMapM_ok_of_mem {α β ε : Type} {f : α → Except ε (Option β)
       ih (fun other mem => each other (List.mem_cons_of_mem _ mem)), pure, Except.pure,
       bind, Except.bind]
 
+/-- A loop that succeeds, over a body whose every result is to go on, ran the body without error
+on each element. -/
+theorem forIn_each_ok {α ε : Type} {items : List α}
+    {body : α → PUnit.{1} → Except ε (ForInStep PUnit.{1})} {done : PUnit.{1}}
+    (yields : ∀ item result, body item PUnit.unit = .ok result → result = .yield PUnit.unit)
+    (ok : forIn items PUnit.unit body = .ok done) :
+    ∀ item ∈ items, ∃ result, body item PUnit.unit = .ok result := by
+  induction items with
+  | nil => intro _ member; cases member
+  | cons first rest ih =>
+    simp only [List.forIn_cons] at ok
+    cases firstOk : body first PUnit.unit with
+    | error message => simp [firstOk, bind, Except.bind] at ok
+    | ok result =>
+      rw [yields first result firstOk] at firstOk
+      simp only [firstOk, bind, Except.bind] at ok
+      intro item member
+      rcases List.mem_cons.mp member with rfl | inRest
+      · exact ⟨_, firstOk⟩
+      · exact ih ok item inRest
+
 end Millipede.Bytes

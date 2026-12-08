@@ -38,6 +38,17 @@ def counterTwice : Except String (List CompiledUnit) := do
 -- a symbol two units declare is refused, as `ld` refuses a symbol defined twice
 #guard linkRefusal counterTwice multi.entry = "link: counter_bump is defined by more than one unit"
 
+/-- `multi`'s units with no declaration bounding its stack, as a call of C leaves it. -/
+def unboundedMulti : Except String (List CompiledUnit) := do
+  return (← multi.units).map fun unit =>
+    { unit with interface := { unit.interface with
+        exports := unit.interface.exports.map ({ · with bounded := false }) } }
+
+-- on Linux, whose stack region the stack bound must fit, `init` and `step` without bounded
+-- stacks are refused when no unit calls C
+#guard linkRefusal unboundedMulti multi.entry =
+  "link: the stack of multi_init or multi_step is not bounded, though no unit calls C"
+
 /-- A module that calls `counter_bump` as a C function. -/
 def callsCBump : Core.Module :=
   { name := "cbump", imports := [],

@@ -20,8 +20,9 @@ A C object compiled to an ELF relocatable file is read by `Elf.readRelocatable` 
 any other object. Static and shared C libraries are not linked, so an import that names a
 declared C function and that no earlier object defines is refused with a message saying so.
 
-The proof that the linker places each symbol's definition where the relocations point is
-`link_relocation` in `Millipede.Object.LinkProofs`.
+The proofs that the image holds each section's patched bytes at the section's address and that
+each relocation's symbol resolves to the export of its name are `link_section` and
+`resolve_find` in `Millipede.Object.LinkProofs`.
 -/
 
 @[expose] public section

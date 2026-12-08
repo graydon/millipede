@@ -6,23 +6,18 @@ public import Millipede.Core.LayoutProofs
 /-!
 # Proofs about the linker
 
-These are the proofs that the linker places each symbol's definition where the relocations
-point. The headline is `link_relocation`: in the image `link` gives, the field of every
-relocation lies in a segment of the image and holds what the relocation's kind asks for, computed
-from the address of the definition of its symbol.
+These are the proofs of where the linker places each section's bytes and what it patches into
+them. `link_section` says that in the image `link` gives, a segment of a placed section's kind
+holds the bytes the linker gives the section at the section's address, which are the section's
+bytes patched by its fixes. `runSegment_slice` finds them in the segment of their run, using
+`runBytes_slice`, and `link_ok` reads the image off `link`.
 
-Two chains of lemmas feed it. The first is the relocation arithmetic. `relocField_holds` says
-the field written for a relocation holds what its kind asks for: a relative field reads back, as
-a signed 32-bit number, the target's address plus the addend less the field's own address, and
-an absolute field reads back the target's address plus the addend. `patchAll_getElem?` says that
-after the fixes of a section are applied, which write pairwise disjoint ranges, every byte of a
-fix's range holds the fix's byte. `linkedSection_field` joins them for one section,
-`runSegment_field` carries the field to the segment that holds the section, using
-`runBytes_slice`, and `link_field` to the image.
-
-The second chain is symbol resolution. `symbolAddress_ok` says the address given to one symbol
-is its definition's, and `resolve_addresses` that this holds for every symbol of every object,
-because the exports each object sees come from earlier objects.
+Each fix is computed from the address `resolve` gives the relocation's symbol, and
+`resolve_find` says that for a global symbol or an import this is the address of the export of
+the symbol's name, because an import resolves to the first export of its name and `resolve`
+refuses a second export of a name. `relocField_holds` says what a fix's field holds for each kind
+of relocation, and `window_patchAll` reads a part of patched bytes, such as one function's, as
+that part patched by the fixes inside it.
 -/
 
 @[expose] public section
@@ -168,10 +163,6 @@ theorem patch_getElem? {bytes : List UInt8} {fix : Fix}
   repeat' split
   all_goals grind
 
-/-- Whether a fix writes the byte at `index`. -/
-def Fix.covers (fix : Fix) (index : Nat) : Prop :=
-  fix.offset ≤ index ∧ index < fix.offset + fix.field.length
-
 /-- Fixes that lie inside bytes of length `length` keep it. -/
 theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
     (fits : ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length) :
@@ -184,55 +175,62 @@ theorem patchAll_length {fixes : List Fix} {bytes : List UInt8}
     simp only [patchAll]
     rw [ih (fun other mem => kept ▸ fits other (by simp [mem])), kept]
 
-/-- A byte no fix writes keeps its value. -/
-theorem patchAll_outside {fixes : List Fix} {bytes : List UInt8}
-    (fits : ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length) :
-    ∀ index, (∀ fix ∈ fixes, ¬ fix.covers index) →
-      (patchAll bytes fixes)[index]? = bytes[index]? := by
-  intro index outside
-  induction fixes generalizing bytes with
-  | nil => rfl
-  | cons fix rest ih =>
-    have kept : (patch bytes fix.offset fix.field).length = bytes.length :=
-      patch_length (fits fix (by simp))
-    simp only [patchAll]
-    rw [ih (fun other mem => kept ▸ fits other (by simp [mem]))
-      (fun other mem => outside other (by simp [mem])), patch_getElem? (fits fix (by simp))]
-    have notHere := outside fix (by simp)
-    simp only [Fix.covers] at notHere
-    simp [notHere]
+/-! ## A part of patched bytes -/
 
-/-- After fixes that lie inside the bytes and write pairwise disjoint ranges, each byte of a
-fix's range holds the fix's byte. The proof follows the fixes in order: a fix writes its range,
-and the later fixes, being disjoint from it, leave the range alone by `patchAll_outside`. -/
-theorem patchAll_getElem? {fixes : List Fix} {bytes : List UInt8}
-    (fits : ∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length)
-    (disjoint : pairwiseDisjoint fixes = true) :
-    ∀ fix ∈ fixes, ∀ index < fix.field.length,
-      (patchAll bytes fixes)[fix.offset + index]? = fix.field[index]? := by
-  intro fix mem index inField
-  induction fixes generalizing bytes with
-  | nil => cases mem
-  | cons first rest ih =>
-    have kept : (patch bytes first.offset first.field).length = bytes.length :=
-      patch_length (fits first (by simp))
-    have restFits : ∀ other ∈ rest,
-        other.offset + other.field.length ≤ (patch bytes first.offset first.field).length :=
-      fun other mem => kept ▸ fits other (by simp [mem])
-    simp only [pairwiseDisjoint, Bool.and_eq_true, List.all_eq_true] at disjoint
+/-- The fix moved to a part of the bytes from `low` of `count` bytes, when it lies inside it. -/
+def Fix.shiftIn (low count : Nat) (fix : Fix) : Option Fix :=
+  if low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count then
+    some { offset := fix.offset - low, field := fix.field }
+  else none
+
+/-- Whether a fix lies inside the part of the bytes from `low` of `count` bytes or outside it. -/
+def Fix.Separate (low count : Nat) (fix : Fix) : Prop :=
+  (low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count) ∨
+    fix.offset + fix.field.length ≤ low ∨ low + count ≤ fix.offset
+
+/-- A part of bytes after a patch inside the bytes is the part patched by the fix moved into it,
+when the fix lies inside the part, and the part unchanged when it lies outside. -/
+theorem window_patch {bytes : List UInt8} {fix : Fix} {low count : Nat}
+    (fits : fix.offset + fix.field.length ≤ bytes.length) (separate : fix.Separate low count) :
+    ((patch bytes fix.offset fix.field).drop low).take count =
+      match fix.shiftIn low count with
+      | some moved => patch ((bytes.drop low).take count) moved.offset moved.field
+      | none => (bytes.drop low).take count := by
+  by_cases inside : low ≤ fix.offset ∧ fix.offset + fix.field.length ≤ low + count
+  · simp only [Fix.shiftIn, inside, and_self, ite_true]
+    apply List.ext_getElem?
+    intro index
+    have movedFits :
+        fix.offset - low + fix.field.length ≤ ((bytes.drop low).take count).length := by
+      simp; omega
+    rw [patch_getElem? (fix := { offset := fix.offset - low, field := fix.field }) movedFits]
+    simp only [List.getElem?_take, List.getElem?_drop, patch_getElem? fits]
+    grind
+  · simp only [Fix.shiftIn, inside, ite_false]
+    simp only [Fix.Separate, inside, false_or] at separate
+    apply List.ext_getElem?
+    intro index
+    simp only [List.getElem?_take, List.getElem?_drop, patch_getElem? fits]
+    grind
+
+/-- **A part of patched bytes is the part patched by the fixes inside it**, moved into it, when
+every fix lies inside the bytes and either inside the part or outside it. -/
+theorem window_patchAll {low count : Nat} :
+    ∀ {fixes : List Fix} {bytes : List UInt8},
+      (∀ fix ∈ fixes, fix.offset + fix.field.length ≤ bytes.length) →
+      (∀ fix ∈ fixes, fix.Separate low count) →
+      ((patchAll bytes fixes).drop low).take count =
+        patchAll ((bytes.drop low).take count) (fixes.filterMap (Fix.shiftIn low count))
+  | [], _, _, _ => rfl
+  | fix :: rest, bytes, fits, separate => by
+    have kept : (patch bytes fix.offset fix.field).length = bytes.length :=
+      patch_length (fits fix List.mem_cons_self)
     simp only [patchAll]
-    cases List.mem_cons.mp mem with
-    | inl isFirst =>
-      subst isFirst
-      -- the later fixes are disjoint from the first, so they keep its range
-      rw [patchAll_outside restFits, patch_getElem? (fits fix (by simp))]
-      · simp [inField]
-      · intro other otherMem covers
-        have apart := disjoint.1 other otherMem
-        simp only [Fix.disjoint, Bool.or_eq_true, decide_eq_true_eq] at apart
-        simp only [Fix.covers] at covers
-        omega
-    | inr inRest => exact ih restFits disjoint.2 inRest
+    rw [window_patchAll (fun other mem => kept ▸ fits other (List.mem_cons_of_mem _ mem))
+      (fun other mem => separate other (List.mem_cons_of_mem _ mem)),
+      window_patch (fits fix List.mem_cons_self) (separate fix List.mem_cons_self),
+      List.filterMap_cons]
+    cases fix.shiftIn low count <;> rfl
 
 /-- Every element of a list that `mapM` maps without error has an image among the results. -/
 theorem mapM_ok_mem {α β ε : Type} {f : α → Except ε β} :
@@ -277,6 +275,15 @@ theorem mapM_ok_result {α β ε : Type} {f : α → Except ε β} :
         | inr inRest =>
           obtain ⟨item, itemMem, itemOk⟩ := mapM_ok_result restResult result inRest
           exact ⟨item, by simp [itemMem], itemOk⟩
+
+/-- A list joined from two that `mapM` maps without error gives the results of each part. -/
+theorem mapM_append_ok {α β ε : Type} {f : α → Except ε β} {front back : List α}
+    {results : List β} (mapped : (front ++ back).mapM f = .ok results) :
+    ∃ first second, front.mapM f = .ok first ∧ back.mapM f = .ok second ∧
+      results = first ++ second := by
+  simp only [List.mapM_append, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at mapped
+  obtain ⟨first, firstOk, second, secondOk, rfl⟩ := mapped
+  exact ⟨first, second, firstOk, secondOk, rfl⟩
 
 /-- The fix of a relocation is at the relocation's offset and holds the field `relocField`
 writes. -/
@@ -324,73 +331,21 @@ structure SectionLinked (ctx : PatchContext) (placed : Placed) (bytes : List UIn
   /-- every relocation of the section lies inside it -/
   fits : SectionFits (ctx.objects.getD placed.ref.object default) placed
 
-/-- One relocation of a placed section: the section and a relocation of its object that patches
-it. This is a mix: `placed` and `reloc` are data, `mem` and `inSection` proofs. -/
-structure RelocSite (objects : List Object) where
-  /-- the placed section -/
-  placed : Placed
-  /-- the relocation -/
-  reloc : Reloc
-  /-- the relocation is one of the section's object -/
-  mem : reloc ∈ (objects.getD placed.ref.object default).relocs
-  /-- the relocation patches the section -/
-  inSection : reloc.sectionIdx = placed.ref.index
+/-- The bytes the linker gives a placed section are the section's patched by its fixes. -/
+theorem linkedSection_ok {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
+    (linked : linkedSection ctx placed = .ok bytes) :
+    ∃ fixes, sectionFixes (ctx.sectionPatch placed) = .ok fixes ∧
+      bytes = patchAll placed.ref.sec.bytes fixes := by
+  simp only [linkedSection, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or, pure, Except.pure, Except.ok.injEq] at linked
+  obtain ⟨fixes, fixesOk, -, rfl⟩ := linked
+  exact ⟨fixes, fixesOk, rfl⟩
 
 /-- The bytes the linker gives for a placed section are as long as the section. -/
 theorem linkedSection_length {ctx : PatchContext} {placed : Placed} {bytes : List UInt8}
     (linked : SectionLinked ctx placed bytes) : bytes.length = placed.ref.sec.bytes.length := by
-  have done := linked.linked
-  simp only [linkedSection, bind, Except.bind] at done
-  split at done
-  · cases done
-  · rename_i fixes fixesOk
-    split at done
-    · cases done
-    · simp only [pure, Except.pure, Except.ok.injEq] at done
-      subst done
-      exact patchAll_length (sectionFixes_fit linked.fits fixesOk)
-
-/-- In the bytes the linker gives for a placed section, the field of each relocation of the
-section holds what the relocation's kind asks for, given the address the resolution gives its
-symbol and the field's own address. The proof finds the relocation's fix with `mapM_ok_mem`,
-reads its field with `relocField_holds`, and finds the field in the patched bytes with
-`patchAll_getElem?`. -/
-theorem linkedSection_field {ctx : PatchContext} {bytes : List UInt8} (site : RelocSite ctx.objects)
-    (linked : SectionLinked ctx site.placed bytes) :
-    FieldHolds ((ctx.sectionPatch site.placed).request site.reloc)
-      ((bytes.drop site.reloc.offset).take (fieldWidth site.reloc.kind)) := by
-  have done := linked.linked
-  simp only [linkedSection, bind, Except.bind] at done
-  split at done
-  · cases done
-  · rename_i fixes fixesOk
-    split at done
-    · cases done
-    · rename_i disjoint
-      simp only [pure, Except.pure, Except.ok.injEq] at done
-      subst done
-      have disjoint : pairwiseDisjoint fixes = true := by simpa using disjoint
-      have allFit := sectionFixes_fit linked.fits fixesOk
-      -- the relocation's own fix holds its field
-      have relocMem : site.reloc ∈ (ctx.objects.getD site.placed.ref.object default).relocs.filter
-          (fun other => other.sectionIdx = site.placed.ref.index) := by
-        simp only [List.mem_filter]
-        exact ⟨site.mem, by simp [site.inSection]⟩
-      obtain ⟨fix, fixMem, fixOk⟩ := mapM_ok_mem fixesOk site.reloc relocMem
-      have ⟨atOffset, written⟩ := relocFix_ok fixOk
-      have fieldLength : fix.field.length = fieldWidth site.reloc.kind := relocField_length written
-      have slice : (((patchAll site.placed.ref.sec.bytes fixes).drop site.reloc.offset).take
-          (fieldWidth site.reloc.kind)) = fix.field := by
-        apply List.ext_getElem?
-        intro index
-        rw [List.getElem?_take, List.getElem?_drop, ← fieldLength]
-        split
-        · rw [← atOffset]
-          exact patchAll_getElem? allFit disjoint fix fixMem index (by assumption)
-        · rw [List.getElem?_eq_none]
-          omega
-      rw [slice]
-      exact relocField_holds written
+  obtain ⟨fixes, fixesOk, rfl⟩ := linkedSection_ok linked.linked
+  exact patchAll_length (sectionFixes_fit linked.fits fixesOk)
 
 /-! ## Segments -/
 
@@ -440,6 +395,21 @@ theorem runBytes_slice {pos : Nat} {entries : List (Placed × List UInt8)}
       rw [split, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append,
         Nat.add_sub_cancel_left]
       exact ih ascending.2 inRest
+
+/-- The bytes of a run of sections in increasing order reach past the end of each section. -/
+theorem runBytes_length {pos : Nat} {entries : List (Placed × List UInt8)}
+    (ascending : Ascending pos entries) :
+    ∀ entry ∈ entries, entry.1.addr + entry.2.length ≤ pos + (runBytes pos entries).length := by
+  intro entry mem
+  induction entries generalizing pos with
+  | nil => cases mem
+  | cons first rest ih =>
+    simp only [Ascending] at ascending
+    simp only [runBytes, List.length_append, zeros, List.length_replicate]
+    rcases List.mem_cons.mp mem with rfl | inRest
+    · omega
+    · have := ih ascending.2 inRest
+      omega
 
 /-- Sections placed by `placeRun`, each with bytes as long as the section, are in increasing
 order of address. -/
@@ -498,14 +468,6 @@ structure RunPlaced (objects : List Object) (run : KindRun) : Prop where
   /-- every relocation of each section lies inside the section -/
   fits : ∀ placed ∈ run.placed, SectionFits (objects.getD placed.ref.object default) placed
 
-/-- Segment `segment` holds the field of a relocation as `request` asks for it, at the field's
-address less the segment's address, and starts no later than the field's section at
-`sectionAddr`. This is proof-only. -/
-def SegmentHolds (segment : Segment) (sectionAddr : Nat) (request : FieldRequest) : Prop :=
-  segment.vaddr ≤ sectionAddr ∧
-    FieldHolds request ((segment.bytes.drop (request.place - segment.vaddr)).take
-      (fieldWidth request.kind))
-
 /-- A run of sections with bytes in the file and the segment the linker gave it. This is a mix:
 `run` and `segment` are data, the other fields proofs. -/
 structure LinkedRun (ctx : PatchContext) where
@@ -520,19 +482,20 @@ structure LinkedRun (ctx : PatchContext) where
   /-- the run is placed as `layoutRuns` places it -/
   runPlaced : RunPlaced ctx.objects run
 
-/-- In the segment the linker gives for a run of sections with bytes in the file, the field of
-each relocation of each section holds what the relocation's kind asks for, at the field's
-address less the segment's address. The proof finds the section's bytes in the segment with
-`runBytes_slice` and the field in them with `linkedSection_field`. -/
-theorem runSegment_field {ctx : PatchContext} (linkedRun : LinkedRun ctx)
-    (site : RelocSite ctx.objects) (placedMem : site.placed ∈ linkedRun.run.placed) :
-    SegmentHolds linkedRun.segment site.placed.addr
-      ((ctx.sectionPatch site.placed).request site.reloc) := by
+/-- In the segment the linker gives for a run of sections with bytes in the file, which is of the
+run's kind, each section of the run holds the bytes the linker gives it, at its address less the
+segment's. The proof finds the section's bytes among the run's with `mapM_pair_ok` and in the
+segment with `runBytes_slice`. -/
+theorem runSegment_slice {ctx : PatchContext} (linkedRun : LinkedRun ctx) {placed : Placed}
+    (placedMem : placed ∈ linkedRun.run.placed) :
+    linkedRun.segment.kind = linkedRun.run.kind ∧ linkedRun.segment.vaddr ≤ placed.addr ∧
+      ∃ bytes, SectionLinked ctx placed bytes ∧
+        placed.addr + bytes.length ≤ linkedRun.segment.vaddr + linkedRun.segment.bytes.length ∧
+        (linkedRun.segment.bytes.drop (placed.addr - linkedRun.segment.vaddr)).take bytes.length =
+          bytes := by
   -- the proof works on the fields themselves
   obtain ⟨run, segment, segmentOk, inFile, runPlaced⟩ := linkedRun
-  obtain ⟨placed, reloc, relocMem, inSection⟩ := site
   simp only at placedMem ⊢
-  unfold SegmentHolds
   have notEmpty : run.placed.isEmpty = false := by
     cases emptiness : run.placed with
     | nil => rw [emptiness] at placedMem; cases placedMem
@@ -558,30 +521,14 @@ theorem runSegment_field {ctx : PatchContext} (linkedRun : LinkedRun ctx)
       rw [← inOrder] at placedMem
       simpa using placedMem
     subst isPlaced
-    have lengths : ∀ other ∈ contents, other.2.length = other.1.ref.sec.bytes.length :=
-      fun other mem => linkedSection_length
-        ⟨eachOk other mem, runPlaced.fits other.1 (inOrder ▸ List.mem_map_of_mem mem)⟩
+    have linked : ∀ other ∈ contents, SectionLinked ctx other.1 other.2 := fun other mem =>
+      ⟨eachOk other mem, runPlaced.fits other.1 (inOrder ▸ List.mem_map_of_mem mem)⟩
     obtain ⟨refs, placedRefs⟩ := runPlaced.placed
     have ascending : Ascending run.start contents :=
-      placeRun_ascending ⟨refs, inOrder.trans placedRefs⟩ lengths
-    have atStart : run.start ≤ entry.1.addr := ascending_le ascending entry entryMem
-    refine ⟨atStart, ?_⟩
-    have slice := runBytes_slice ascending entry entryMem
-    have field := linkedSection_field ⟨entry.1, reloc, relocMem, inSection⟩
-      ⟨eachOk entry entryMem, runPlaced.fits entry.1 (inOrder ▸ List.mem_map_of_mem entryMem)⟩
-    have fits := runPlaced.fits entry.1 (inOrder ▸ List.mem_map_of_mem entryMem) reloc relocMem
-      inSection
-    rw [← lengths entry entryMem] at fits
-    -- the field lies inside the section's bytes, which the segment holds at their offset
-    have within :
-        ((runBytes run.start contents).drop (entry.1.addr + reloc.offset - run.start)).take
-          (fieldWidth reloc.kind) = (entry.2.drop reloc.offset).take (fieldWidth reloc.kind) := by
-      rw [← slice, show entry.1.addr + reloc.offset - run.start =
-        (entry.1.addr - run.start) + reloc.offset by omega, ← List.drop_drop, List.drop_take,
-        List.take_take]
-      congr 1
-      omega
-    simpa [within, PatchContext.sectionPatch, SectionPatch.request, fieldRequest] using field
+      placeRun_ascending ⟨refs, inOrder.trans placedRefs⟩
+        fun other mem => linkedSection_length (linked other mem)
+    exact ⟨rfl, ascending_le ascending entry entryMem, entry.2, linked entry entryMem,
+      runBytes_length ascending entry entryMem, runBytes_slice ascending entry entryMem⟩
 
 /-! ## The linked image -/
 
@@ -721,120 +668,6 @@ structure Linked where
   /-- `link` gave the image -/
   ok : link objects opts = .ok image
 
-/-- In the image `link` gives, the field of every relocation of every placed section holds what
-the relocation's kind asks for: a segment of the image holds the field at its address, and the
-field is computed from the address the resolution gives the relocation's symbol. The proof
-follows `link`: `checkObjects` gives that every field lies inside its section, the layout places
-the run with `layoutRuns_runPlaced`, and `runSegment_field` finds the field in the run's
-segment. -/
-theorem link_field (linked : Linked) (site : RelocSite linked.objects)
-    (placedIn : ∃ run ∈ imageLayout linked.objects linked.opts, site.placed ∈ run.placed) :
-    ∃ resolution, resolve (imageLayout linked.objects linked.opts) linked.opts.externs 0 []
-        linked.objects = .ok resolution ∧
-      ∃ segment ∈ linked.image.segments, SegmentHolds segment site.placed.addr
-        ((PatchContext.sectionPatch { opts := linked.opts, objects := linked.objects, resolution }
-          site.placed).request site.reloc) := by
-  -- the proof works on the fields themselves
-  obtain ⟨objects, opts, image, linkedOk⟩ := linked
-  obtain ⟨placed, reloc, relocMem, inSection⟩ := site
-  obtain ⟨run, runMem, placedMem⟩ := placedIn
-  simp only at relocMem inSection runMem placedMem ⊢
-  simp only [link, bind, Except.bind] at linkedOk
-  split at linkedOk
-  · cases linkedOk
-  · rename_i checked
-    split at linkedOk
-    · cases linkedOk
-    · rename_i resolution resolved
-      split at linkedOk
-      · cases linkedOk
-      · rename_i segments segmentsOk
-        split at linkedOk
-        · cases linkedOk
-        · split at linkedOk
-          · cases linkedOk
-          simp only [pure, Except.pure, Except.ok.injEq] at linkedOk
-          subst linkedOk
-          refine ⟨resolution, resolved, ?_⟩
-          have ⟨runPlaced, kinds⟩ := layoutRuns_runPlaced checked run runMem
-          obtain ⟨result, resultMem, resultOk⟩ := mapM_ok_mem segmentsOk run runMem
-          obtain ⟨segment, isSome⟩ :=
-            runSegment_some (List.ne_nil_of_mem placedMem) result resultOk
-          subst isSome
-          -- the run has bytes in the file, since its section has a relocation
-          have inFile : run.kind ≠ .bss := by
-            obtain ⟨obj, objFound, secFound⟩ :=
-              mem_sectionRefs (mem_placeRun ((layoutRuns_placed run runMem) ▸ placedMem) |>
-                fun mem => (List.mem_filter.mp mem).1)
-            have objIs : objects.getD placed.ref.object default = obj := by simp [objFound]
-            rw [objIs] at relocMem
-            obtain ⟨_, sec, found, notBss, _⟩ := relocProblem_none
-              (checkObjects_relocs checked obj (List.mem_of_getElem? objFound) reloc relocMem)
-            rw [inSection, secFound] at found
-            cases found
-            exact kinds placed placedMem ▸ notBss
-          exact ⟨segment, List.mem_filterMap.mpr ⟨_, resultMem, rfl⟩,
-            runSegment_field ⟨run, segment, resultOk, inFile, runPlaced⟩
-              ⟨placed, reloc, relocMem, inSection⟩ placedMem⟩
-
-/-! ## Symbol resolution -/
-
-/-- The linked objects and the runs their sections are placed in. This is data. -/
-structure Placement where
-  /-- the linked objects, in order -/
-  objects : List Object
-  /-- the layout of their sections -/
-  runs : List KindRun
-
-/-- The object at position `object` defines a global symbol `name` at `addr`: the symbol's
-section is placed at `base` and the symbol lies `addr - base` bytes into it. -/
-def Defines (placement : Placement) (object : Nat) (name : String) (addr : Nat) : Prop :=
-  ∃ obj, placement.objects[object]? = some obj ∧
-    ∃ sym ∈ obj.symbols, sym.global = true ∧ sym.name = name ∧ ∃ place, sym.def? = some place ∧
-      ∃ base, sectionAddress placement.runs object place.1 = some base ∧ addr = base + place.2
-
-/-- The address `addr` of symbol `sym` of the object at position `object` is its definition's:
-its own section's address plus its offset when the object defines it, and otherwise the address
-at which an earlier object defines a global symbol of its name. -/
-def AddressOf (placement : Placement) (object : Nat) (sym : Symbol) (addr : Nat) : Prop :=
-  match sym.def? with
-  | some place =>
-    ∃ base, sectionAddress placement.runs object place.1 = some base ∧ addr = base + place.2
-  | none => ∃ earlier < object, Defines placement earlier sym.name addr
-
-/-- The exports a scope sees each come from an object before the scope's object, at the address
-where it defines them. This is proof-only evidence. -/
-def ExportsBefore (objects : List Object) (scope : SymbolScope) : Prop :=
-  ∀ ex ∈ scope.exports, ∃ earlier < scope.object, Defines ⟨objects, scope.runs⟩ earlier ex.name ex.addr
-
-/-- The address `symbolAddress` gives a symbol is its definition's, when the exports it searches
-come from earlier objects. -/
-theorem symbolAddress_ok {objects : List Object} {scope : SymbolScope}
-    (before : ExportsBefore objects scope) :
-    ∀ sym addr, symbolAddress scope sym = .ok addr →
-      AddressOf ⟨objects, scope.runs⟩ scope.object sym addr := by
-  intro sym addr found
-  unfold symbolAddress at found
-  unfold AddressOf
-  split at found
-  · rename_i place placeIs
-    rw [placeIs]
-    split at found
-    · rename_i base baseIs
-      simp only [pure, Except.pure, Except.ok.injEq] at found
-      exact ⟨base, baseIs, found.symm⟩
-    · cases found
-  · rename_i noDef
-    rw [noDef]
-    split at found
-    · rename_i ex exFound
-      simp only [pure, Except.pure, Except.ok.injEq] at found
-      subst found
-      have sameName : ex.name = sym.name := by simpa using List.find?_some exFound
-      obtain ⟨earlier, isEarlier, defines⟩ := before ex (List.mem_of_find?_eq_some exFound)
-      exact ⟨earlier, isEarlier, sameName ▸ defines⟩
-    · split at found <;> cases found
-
 /-- The `k`-th result of a list that `mapM` maps without error is the image of the `k`-th
 element. -/
 theorem mapM_ok_getElem? {α β ε : Type} {f : α → Except ε β} :
@@ -861,124 +694,182 @@ theorem mapM_ok_getElem? {α β ε : Type} {f : α → Except ε β} :
           simp only [List.getElem?_cons_succ] at found ⊢
           exact mapM_ok_getElem? restResult found
 
-/-- An export of an object is a global symbol it defines, with the address its symbols' addresses
-give it. -/
-theorem mem_exportsOf {obj : Object} {addrs : List Nat} {ex : Export}
-    (mem : ex ∈ exportsOf obj addrs) :
-    ∃ (index : Nat) (sym : Symbol), obj.symbols[index]? = some sym ∧ sym.global = true ∧
-      sym.def?.isSome ∧
-      ex.name = sym.name ∧ addrs[index]? = some ex.addr := by
-  simp only [exportsOf, List.mem_map, List.mem_filter, Bool.and_eq_true] at mem
-  obtain ⟨⟨sym, addr⟩, ⟨pairMem, isGlobal, isDefined⟩, isEx⟩ := mem
-  subst isEx
-  obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp pairMem
-  rw [List.getElem?_zip_eq_some] at found
-  exact ⟨index, sym, found.1, isGlobal, isDefined, rfl, found.2⟩
+/-- What `link` does when it succeeds: the objects pass their checks, their symbols resolve, each
+run of the layout gives a segment or none, and the image is the segments with the address of the
+entry symbol's export. -/
+theorem link_ok (linked : Linked) :
+    checkObjects 0 linked.objects = .ok () ∧ ∃ resolution,
+      resolve (imageLayout linked.objects linked.opts) linked.opts.externs 0 [] linked.objects =
+        .ok resolution ∧ ∃ segments,
+        (imageLayout linked.objects linked.opts).mapM
+            (runSegment ⟨linked.opts, linked.objects, resolution⟩) = .ok segments ∧
+          ∃ ex,
+            resolution.exports.find? (fun ex => decide (ex.name = linked.opts.entry)) = some ex ∧
+              linked.image.segments = segments.filterMap id ∧ linked.image.entry = ex.addr ∧
+              linked.image.positionIndependent = linked.opts.positionIndependent ∧
+              linked.image.imports = [] := by
+  obtain ⟨objects, opts, image, linkedOk⟩ := linked
+  simp only [link, bind, Except.bind] at linkedOk
+  split at linkedOk; · cases linkedOk
+  rename_i checked
+  split at linkedOk; · cases linkedOk
+  rename_i resolution resolved
+  split at linkedOk; · cases linkedOk
+  rename_i segments segmentsOk
+  split at linkedOk; · cases linkedOk
+  rename_i ex exFound
+  split at linkedOk; · cases linkedOk
+  simp only [pure, Except.pure, Except.ok.injEq] at linkedOk
+  subst linkedOk
+  exact ⟨checked, resolution, resolved, segments, segmentsOk, ex, exFound, rfl, rfl, rfl, rfl⟩
 
-/-- Resolving the objects from position `object`, given exports of the objects before it, gives
-every symbol of every object its definition's address. The proof follows the objects in order:
-each object's symbols are resolved by `symbolAddress_ok`, and its exports are added to those the
-later objects see. -/
-theorem resolve_addresses {runs : List KindRun} {externs : List String} {objects : List Object} :
+/-- **The image `link` gives holds the bytes the linker gives each placed section** with bytes in
+the file: a segment of the section's kind holds them at the section's address. The bytes are the
+section's patched by the fixes of the resolution `link` makes. The proof follows `link`:
+`layoutRuns_runPlaced` places the section's run, which gives a segment, and `runSegment_slice`
+finds the bytes in it. -/
+theorem link_section (linked : Linked) {run : KindRun}
+    (runMem : run ∈ imageLayout linked.objects linked.opts) (inFile : run.kind ≠ .bss)
+    {placed : Placed} (placedMem : placed ∈ run.placed) :
+    ∃ resolution,
+      resolve (imageLayout linked.objects linked.opts) linked.opts.externs 0 [] linked.objects =
+        .ok resolution ∧ ∃ segment ∈ linked.image.segments, segment.kind = run.kind ∧
+        segment.vaddr ≤ placed.addr ∧ ∃ bytes,
+          SectionLinked ⟨linked.opts, linked.objects, resolution⟩ placed bytes ∧
+          placed.addr + bytes.length ≤ segment.vaddr + segment.bytes.length ∧
+          (segment.bytes.drop (placed.addr - segment.vaddr)).take bytes.length = bytes := by
+  obtain ⟨checked, resolution, resolved, segments, segmentsOk, ex, -, imageIs, -⟩ :=
+    link_ok linked
+  refine ⟨resolution, resolved, ?_⟩
+  obtain ⟨runPlaced, -⟩ := layoutRuns_runPlaced checked run runMem
+  obtain ⟨result, resultMem, resultOk⟩ := mapM_ok_mem segmentsOk run runMem
+  obtain ⟨segment, rfl⟩ := runSegment_some (List.ne_nil_of_mem placedMem) result resultOk
+  obtain ⟨kind, below, slice⟩ :=
+    runSegment_slice ⟨run, segment, resultOk, inFile, runPlaced⟩ placedMem
+  exact ⟨segment, by rw [imageIs]; exact List.mem_filterMap.mpr ⟨_, resultMem, rfl⟩, kind,
+    below, slice⟩
+
+/-! ## Symbol resolution -/
+
+/-- The exports a resolution ends with extend those it starts from. -/
+theorem resolve_exports {runs : List KindRun} {externs : List String} :
     ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
-      objects.drop object = rest → ExportsBefore objects { runs, externs, object, exports } →
+      resolve runs externs object exports rest = .ok resolution →
+        ∃ more, resolution.exports = exports ++ more
+  | [], _, exports, resolution, resolved => by
+    simp only [resolve, pure, Except.pure, Except.ok.injEq] at resolved
+    exact ⟨[], by rw [← resolved]; simp⟩
+  | first :: rest, object, exports, resolution, resolved => by
+    simp only [resolve, bind, Except.bind] at resolved
+    split at resolved; · cases resolved
+    split at resolved; · cases resolved
+    split at resolved; · cases resolved
+    rename_i later laterOk
+    simp only [pure, Except.pure, Except.ok.injEq] at resolved
+    obtain ⟨more, grown⟩ := resolve_exports laterOk
+    exact ⟨_, by rw [← resolved, grown, List.append_assoc]⟩
+
+/-- A loop that throws at each element that fails a check, and succeeds, meets no such element. -/
+theorem forIn_check_ok {α : Type} {items : List α} {fails : α → Bool} {message : α → String}
+    {done : PUnit.{1}}
+    (ok : (forIn items PUnit.unit.{1} fun item _ =>
+        if fails item = true then
+          match (throw (message item) : Except String PUnit.{1}) with
+          | Except.error err => Except.error err
+          | Except.ok _ => pure (ForInStep.yield PUnit.unit.{1})
+        else pure (ForInStep.yield PUnit.unit.{1}) : Except String PUnit.{1}) = .ok done) :
+    ∀ item ∈ items, fails item = false := by
+  induction items with
+  | nil => intro _ member; cases member
+  | cons first rest ih =>
+    intro item member
+    simp only [List.forIn_cons] at ok
+    cases firstFails : fails first
+    · simp only [firstFails, Bool.false_eq_true, ite_false, pure, Except.pure] at ok
+      rcases List.mem_cons.mp member with rfl | inRest
+      · exact firstFails
+      · exact ih ok item inRest
+    · simp [firstFails, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at ok
+
+/-- Two elements of a list of at most one element are the same. -/
+theorem eq_of_length_le_one {α : Type} {items : List α} {a b : α} (short : items.length ≤ 1)
+    (aIn : a ∈ items) (bIn : b ∈ items) : a = b := by
+  match items, short, aIn, bIn with
+  | [_], _, aIn, bIn => simp_all
+  | _ :: _ :: _, short, _, _ => simp at short
+
+/-- **The address `resolve` gives a global symbol or an import is that of the export of its
+name** among the exports the resolution ends with. An import's address is that of the first
+export of its name before its object, which stays first. A global symbol its object defines is
+exported, and the resolution refuses a second export of its name, so its export is the first. -/
+theorem resolve_find {runs : List KindRun} {externs : List String} :
+    ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
       resolve runs externs object exports rest = .ok resolution →
       ∀ {position : Nat} {obj : Object}, rest[position]? = some obj →
-        ∀ {index : Nat} {sym : Symbol}, obj.symbols[index]? = some sym →
-          AddressOf ⟨objects, runs⟩ (object + position) sym
-            ((resolution.addrs.getD position []).getD index 0)
-  | [], _, _, _, _, _, _, _, _, found, _, _, _ => by cases found
-  | first :: rest, object, exports, resolution, suffix, before, resolved, position, obj, found,
-      index, sym, symFound => by
+        ∀ {index : Nat} {sym : Symbol}, obj.symbols[index]? = some sym → sym.global = true →
+          ∃ ex, resolution.exports.find? (fun ex => decide (ex.name = sym.name)) = some ex ∧
+            (resolution.addrs.getD position []).getD index 0 = ex.addr ∧
+            ∀ place, sym.def? = some place → ∃ base,
+              sectionAddress runs (object + position) place.1 = some base ∧ ex.addr = base + place.2
+  | [], _, _, _, _, _, _, found, _, _, _, _ => by cases found
+  | first :: rest, object, exports, resolution, resolved, position, obj, found, index, sym,
+      symFound, global => by
+    have whole := resolve_exports resolved
     simp only [resolve, bind, Except.bind] at resolved
-    split at resolved
-    · cases resolved
-    · rename_i addrs addrsOk
-      split at resolved
-      · cases resolved
-      · split at resolved
-        · cases resolved
-        · rename_i later laterOk
-          simp only [pure, Except.pure, Except.ok.injEq] at resolved
-          subst resolved
-          have firstAt : objects[object]? = some first := by
-            rw [← Nat.add_zero object, ← List.getElem?_drop, suffix]; rfl
-          -- the exports of `first` are definitions at position `object`
-          have mine :
-              ExportsBefore objects
-                { runs, externs, object := object + 1,
-                  exports := exports ++ exportsOf first addrs } := by
-            intro ex exMem
-            cases List.mem_append.mp exMem with
-            | inl old =>
-              obtain ⟨earlier, isEarlier, defines⟩ := before ex old
-              exact ⟨earlier, show earlier < object + 1 by simp only at isEarlier; omega, defines⟩
-            | inr new =>
-              obtain ⟨k, exSym, exFound, isGlobal, isDefined, sameName, addrFound⟩ :=
-                mem_exportsOf new
-              obtain ⟨result, resultFound, resultOk⟩ := mapM_ok_getElem? addrsOk exFound
-              rw [addrFound, Option.some.injEq] at resultFound
-              subst resultFound
-              have address := symbolAddress_ok before _ _ resultOk
-              unfold AddressOf at address
-              obtain ⟨place, placeIs⟩ := Option.isSome_iff_exists.mp isDefined
-              rw [placeIs] at address
-              obtain ⟨base, baseIs, addrIs⟩ := address
-              exact ⟨object, show object < object + 1 by omega, first, firstAt, exSym, List.mem_of_getElem? exFound,
-                isGlobal, sameName.symm, place, placeIs, base, baseIs, addrIs⟩
-          cases position with
-          | zero =>
-            simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-            subst found
-            obtain ⟨result, resultFound, resultOk⟩ := mapM_ok_getElem? addrsOk symFound
-            have picked : ((addrs :: later.addrs).getD 0 []).getD index 0 = result := by
-              simp [resultFound]
-            rw [picked, Nat.add_zero]
-            exact symbolAddress_ok before _ _ resultOk
-          | succ position =>
-            simp only [List.getElem?_cons_succ] at found
-            have restSuffix : objects.drop (object + 1) = rest := by
-              rw [← List.drop_drop, suffix, List.drop_one, List.tail_cons]
-            simp only [List.getD_cons_succ]
-            rw [show object + (position + 1) = object + 1 + position by omega]
-            exact resolve_addresses restSuffix mine laterOk found symFound
-
-/-- The linker places each symbol's definition where the relocations point. In the image `link`
-gives, the field of every relocation of every placed section lies in a segment of the image and
-holds what the relocation's kind asks for, computed from the address of the definition of the
-relocation's symbol, as `AddressOf` gives it. This joins `link_field` and `resolve_addresses`. -/
-theorem link_relocation (linked : Linked) (site : RelocSite linked.objects)
-    (placedIn : ∃ run ∈ imageLayout linked.objects linked.opts, site.placed ∈ run.placed) :
-    ∃ sym, (linked.objects.getD site.placed.ref.object default).symbols[site.reloc.symbol]? =
-        some sym ∧
-      ∃ target, AddressOf ⟨linked.objects, imageLayout linked.objects linked.opts⟩
-          site.placed.ref.object sym target ∧
-        ∃ segment ∈ linked.image.segments, SegmentHolds segment site.placed.addr
-          (fieldRequest site.reloc target (site.placed.addr + site.reloc.offset)) := by
-  obtain ⟨resolution, resolved, segment, segmentMem, holds⟩ := link_field linked site placedIn
-  -- the proof works on the fields themselves
-  obtain ⟨objects, opts, image, linkedOk⟩ := linked
-  obtain ⟨placed, reloc, relocMem, inSection⟩ := site
-  obtain ⟨run, runMem, placedMem⟩ := placedIn
-  simp only at relocMem inSection runMem placedMem resolved segmentMem holds ⊢
-  have checked : checkObjects 0 objects = .ok () := by
-    simp only [link, bind, Except.bind] at linkedOk
-    split at linkedOk
-    · cases linkedOk
-    · assumption
-  obtain ⟨obj, objFound, _⟩ := mem_sectionRefs (mem_placeRun ((layoutRuns_placed run runMem) ▸
-    placedMem) |> fun mem => (List.mem_filter.mp mem).1)
-  have objIs : objects.getD placed.ref.object default = obj := by simp [objFound]
-  rw [objIs] at relocMem ⊢
-  obtain ⟨inRange, _⟩ :=
-    relocProblem_none (checkObjects_relocs checked obj (List.mem_of_getElem? objFound) reloc
-      relocMem)
-  have symFound : obj.symbols[reloc.symbol]? = some obj.symbols[reloc.symbol] :=
-    List.getElem?_eq_getElem inRange
-  have address := resolve_addresses (objects := objects) (List.drop_zero)
-    (fun _ mem => by cases mem) resolved objFound symFound
-  rw [Nat.zero_add] at address
-  exact ⟨_, symFound, _, address, segment, segmentMem, holds⟩
+    split at resolved; · cases resolved
+    rename_i addrs addrsOk
+    split at resolved; · cases resolved
+    rename_i checked
+    split at resolved; · cases resolved
+    rename_i later laterOk
+    simp only [pure, Except.pure, Except.ok.injEq] at resolved
+    subst resolved
+    cases position with
+    | succ position =>
+      rw [show object + (position + 1) = object + 1 + position by omega]
+      exact resolve_find laterOk (by simpa using found) symFound global
+    | zero =>
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+    subst found
+    obtain ⟨more, grown⟩ := resolve_exports laterOk
+    obtain ⟨addr, addrFound, addrOk⟩ := mapM_ok_getElem? addrsOk symFound
+    simp only [List.getD_eq_getElem?_getD, List.getElem?_cons_zero, Option.getD_some, addrFound]
+    rw [grown, List.append_assoc, List.find?_append]
+    unfold symbolAddress at addrOk
+    split at addrOk
+    · -- a symbol the object defines is its only export of its name, and no earlier one has it
+      rename_i place defined
+      split at addrOk
+      · rename_i base baseIs
+        simp only [pure, Except.pure, Except.ok.injEq] at addrOk
+        have mine : (⟨sym.name, addr⟩ : Export) ∈ exportsOf first addrs := by
+          simp only [exportsOf, List.mem_map, List.mem_filter]
+          exact ⟨(sym, addr), ⟨List.mem_iff_getElem?.mpr ⟨index, by
+            rw [List.getElem?_zip_eq_some]; exact ⟨symFound, addrFound⟩⟩,
+            by simp [global, defined]⟩, rfl⟩
+        have unique := forIn_check_ok checked _ mine
+        simp only [Bool.or_eq_false_iff, List.any_eq_false, decide_eq_false_iff_not,
+          Nat.not_lt] at unique
+        rw [List.find?_eq_none.mpr (fun ex member => by simpa using unique.1 ex member)]
+        simp only [Option.none_or, List.find?_append]
+        obtain ⟨found, foundMem, foundName⟩ : ∃ ex ∈ exportsOf first addrs,
+            (exportsOf first addrs).find? (fun ex => decide (ex.name = sym.name)) = some ex := by
+          cases findIt : (exportsOf first addrs).find? (fun ex => decide (ex.name = sym.name)) with
+          | none => simpa using List.find?_eq_none.mp findIt _ mine
+          | some ex => exact ⟨ex, List.mem_of_find?_eq_some findIt, rfl⟩
+        rw [foundName]
+        have same : found = ⟨sym.name, addr⟩ := eq_of_length_le_one unique.2
+          (List.mem_filter.mpr ⟨foundMem, by simpa using List.find?_some foundName⟩)
+          (List.mem_filter.mpr ⟨mine, by simp⟩)
+        refine ⟨found, rfl, by rw [same], fun place' defined' => ⟨base, ?_, ?_⟩⟩ <;>
+          simp_all
+      · cases addrOk
+    · -- an import's address is that of the first export of its name before the object
+      split at addrOk
+      · rename_i ex exFound
+        simp only [pure, Except.pure, Except.ok.injEq] at addrOk
+        exact ⟨ex, by simp [exFound], addrOk.symm, by simp_all⟩
+      · split at addrOk <;> cases addrOk
 
 /-- The image `link` gives is for the machine it links for. -/
 theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image}
