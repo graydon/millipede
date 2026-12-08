@@ -28,8 +28,9 @@ the normal form all the same. Any other `if` is a join: its branches give back i
 variables of the scope they assign, and what follows runs once. A loop carries the variables of
 the scope its body assigns, and a join or a loop whose branches or body call the world gives the
 world back too, first. A joined branch may `return`, and the join then gives back either
-the value returned or its own, which `Loop.afterIf` tells apart. A `break` or `continue` inside a
-joined branch is not covered. A `requires` clause or an accessor's precondition is a guard,
+the value returned or its own, which `Loop.afterIf` tells apart. A joined branch inside a loop
+may `break` or `continue` too, and the join then gives back how the branch left the block or its
+value, which `Loop.afterLeave` tells apart. A `requires` clause or an accessor's precondition is a guard,
 which runs no code and which the normal form tests with `if`.
 -/
 
@@ -263,25 +264,26 @@ def varsOf (g : Env) (ids : List (Nat × String)) : Expr × Expr :=
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
 
 /-- The join of the variables of `ids` in scope, of branches that may return when `returns`
-holds, and that call the world when `world` holds. -/
-def joinVars (g : Env) (ids : List (Nat × String)) (returns world : Bool) : Expr :=
+holds, may `break` or `continue` when `leaves` holds, and call the world when `world` holds. -/
+def joinVars (g : Env) (ids : List (Nat × String)) (returns leaves world : Bool) : Expr :=
   let (e, cs) := varsOf g ids
-  mkApp5 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns) (toExpr world)
+  mkApp6 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns) (toExpr leaves) (toExpr world)
 
 /-- Whether a block calls the world, with a call of an extern or an effectful function. -/
 def callsWorld (b : List St) : MetaM Bool := (blockCallees b).anyM isEffectful
 
 /-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
 the branches join and give back the variables `assigned` names that are in scope, the value a
-branch returns when `returns` holds, and the world when `world` holds. -/
+branch returns when `returns` holds, a `break` or `continue` when `leaves` holds, and the world
+when `world` holds. -/
 def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
-    (thenB elseB : Env → TM TExp) (returns world : Bool := false) : TM TExp := do
-  let inner := if copy then g else { g with canRet := returns, canBrk := false }
+    (thenB elseB : Env → TM TExp) (returns leaves world : Bool := false) : TM TExp := do
+  let inner := if copy then g else { g with canRet := returns, canBrk := leaves }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
   let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope
-    else joinVars g assigned returns world
+    else joinVars g assigned returns leaves world
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
 
 /-- The bounds of a loop at the point of the loop: its counter's first value and bound, and for a
@@ -311,9 +313,16 @@ partial def leaves (b : List St) : Bool :=
   | some (.ite _ t e) => leaves t && leaves e
   | _ => false
 
+/-- Whether a block may `break` or `continue` the loop around it. -/
+partial def hasLeave (b : List St) : Bool :=
+  b.any fun
+    | .brk | .cont => true
+    | .ite _ t e => hasLeave t || hasLeave e
+    | _ => false
+
 /-- `break` or `continue`, of any code. -/
 def leaveExp (g : Env) (ctor : Name) : TM TExp := do
-  unless g.canBrk do throwError "a typed term does not cover a `break` or `continue` in a joined branch"
+  unless g.canBrk do throwError "a `break` or `continue` outside a loop"
   let c ← mkFreshExprMVar codeTy
   return (mkApp2 (← exp ctor) g.scope c, c)
 
@@ -471,7 +480,7 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
     let copy := tail || leaves t || leaves e
     let world ← callsWorld (t ++ e)
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
-      (g.canRet && hasReturn (t ++ e)) world
+      (g.canRet && hasReturn (t ++ e)) (g.canBrk && hasLeave (t ++ e)) world
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
@@ -593,7 +602,7 @@ def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.E
   ``Typed.Kont.loop, ``Typed.Tuple, ``Typed.Tuple.ofStore, ``Typed.Tuple.toStore,
   ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop, ``Typed.normalFormFx, ``Typed.Carried,
   ``Typed.Carried.mk, ``Typed.Carried.val, ``Typed.Carried.world, ``Typed.joinThen, ``Typed.Atoms.vals, ``Typed.Code.val,
-  ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
+  ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinLeave, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,

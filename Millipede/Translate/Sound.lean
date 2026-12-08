@@ -369,10 +369,10 @@ theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee
 
 /-! ## Joins and loops -/
 
-theorem afterJoin_next {result c : Code} {A : Type} (returns : Bool) (x : c.lean)
-    (ret : result.lean → Option A) (next : c.lean → Option A) :
-    afterJoin returns (joinNext returns x) ret next = next x := by
-  cases returns <;> rfl
+theorem afterJoin_next {result c : Code} {A : Type} (returns leaves : Bool) (x : c.lean)
+    (ret : result.lean → Option A) (brk cont : Option A) (next : c.lean → Option A) :
+    afterJoin returns leaves (joinNext returns leaves x) ret brk cont next = next x := by
+  cases leaves <;> cases returns <;> rfl
 
 /-- The store with the variables' values replaced by those of a tuple. -/
 def Vars.restore {scope cs : List Code} : Vars scope cs → Store cs → Store scope → Store scope
@@ -693,34 +693,42 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
         exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
           fun hfx => hw (by simp_all [Exp.fx]),
           reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
-    | vars vars returns world =>
+    | vars vars returns leaves world =>
       simp only [Exp.den, joinThen_eq] at h
       obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
       rw [Vars.unpick_eq] at hrest
       simp only [Bool.and_eq_true, beq_iff_eq] at hjoin
       -- the branch taken finishes with the value, the store and the world the join gives back
       have joined : ∀ {branch : Exp callees result scope c} {out : Outcome},
-          (∀ i, (Exp.ite cond thenB elseB (.vars vars returns world)).keeps i = true →
+          (∀ i, (Exp.ite cond thenB elseB (.vars vars returns leaves world)).keeps i = true →
             branch.keeps i = true) →
           (∀ i, (thenB.keeps i && elseB.keeps i) = true → branch.keeps i = true) →
           (world = true ∨ out.state.world = st.world) →
-          (⟨run.store, Kont.join vars returns world, p⟩ : Ran result scope c _).Reaches
+          (⟨run.store, Kont.join vars returns leaves world, p⟩ : Ran result scope c _).Reaches
             branch.keeps out →
-          run.Reaches (Exp.ite cond thenB elseB (.vars vars returns world)).keeps out := by
+          run.Reaches (Exp.ite cond thenB elseB (.vars vars returns leaves world)).keeps out := by
         rintro branch ⟨sig, stO⟩ sub covered hwo ⟨s1, hcells, hframe, ht⟩
         have same := vars.restore_tuple hjoin.1 fun i _ hi => hframe i (covered i hi)
-        cases sig <;> simp only [Kont.Takes, Kont.join, reduceCtorEq] at ht
-        · obtain ⟨x, hx, hk⟩ := ht
+        cases sig <;> simp only [Kont.Takes, Kont.join] at ht
+        case normal =>
+          obtain ⟨x, hx, hk⟩ := ht
           cases hk
           simp only [Carried.val_mk, afterJoin_next, Carried.world_mk _ hwo] at hrest
-          exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
-            x, hx, hrest⟩
-        · obtain ⟨x, hx, hk⟩ := ht
-          cases returns <;> simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hk
-          subst hk
+          exact ⟨_, hcells.trans same.symm,
+            fun i hi => by rw [same]; exact hframe i (sub i hi), x, hx, hrest⟩
+        case ret =>
+          obtain ⟨x, hx, hk⟩ := ht
+          cases leaves <;> cases returns <;>
+            simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hk <;> subst hk <;>
+            simp only [Carried.val_mk, Carried.world_mk _ hwo] at hrest <;>
+            exact ⟨_, hcells.trans same.symm,
+            fun i hi => by rw [same]; exact hframe i (sub i hi), x, hx, hrest⟩
+        all_goals
+          cases leaves <;> simp only [joinLeave, reduceCtorEq, pure, Option.some.injEq] at ht
+          subst ht
           simp only [Carried.val_mk, Carried.world_mk _ hwo] at hrest
-          exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
-            x, hx, hrest⟩
+          exact ⟨_, hcells.trans same.symm,
+            fun i hi => by rw [same]; exact hframe i (sub i hi), hrest⟩
       cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at hp
       · obtain ⟨out, he, hw, reach⟩ := ihe hoke ⟨run.store, _, p⟩ st.tick hst hp
         exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],

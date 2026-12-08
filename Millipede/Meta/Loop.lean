@@ -86,6 +86,26 @@ branch returned, or `next` of the value it gave. `vcgen` splits on the two. -/
   | .inl r => ret r
   | .inr x => next x
 
+/-- How a branch of an `if` left the block: by `return` of a value, `break` or `continue`. -/
+inductive Leave (ρ : Type) where
+  /-- `return` of the value -/
+  | ret (v : ρ)
+  /-- `break` -/
+  | brk
+  /-- `continue` -/
+  | cont
+
+/-- What follows an `if` whose branch may leave the block: the function's return of the value
+the branch returned, the loop's `brk` or `cont`, or `next` of the value the branch gave. `vcgen`
+splits on the four. -/
+@[spec] def afterLeave {ρ β A : Type} (v : Leave ρ ⊕ β) (ret : ρ → Option A) (brk cont : Option A)
+    (next : β → Option A) : Option A :=
+  match v with
+  | .inl (.ret r) => ret r
+  | .inl .brk => brk
+  | .inl .cont => cont
+  | .inr x => next x
+
 /-- A `forIn` of `forStep` over counter values from `lo` is `iterate`. -/
 theorem forIn_forStep {α ρ β : Type} [Counter α] (body : α → β → Option (Step ρ β)) :
     ∀ (count lo : Nat) (s : β),

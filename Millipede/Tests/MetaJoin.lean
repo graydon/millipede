@@ -9,6 +9,8 @@ public import Millipede.Meta
 after an `if` is verified once, from the `if`'s result: `clamp` has an `if` whose result the
 postcondition bounds, `useInBranch` calls `clamp` in a branch and adds to its result after the
 `if`, and `twelve` has twelve `if`s in sequence, which verified once per path would be 4096 paths.
+In `leaveLoop` a branch of a joined `if` inside a loop may `break` or `continue`, and its
+`denote_eq` and `safe` come from the translation as well.
 
 The suite catches a seeded bug: without the join rule `Spec.bind_ite`, the proof of
 `twelve.spec` runs out of heartbeats and its `#check` fails, and when `grind` put its proofs in
@@ -93,8 +95,24 @@ mp def twelve (x : UInt64) (y : UInt64) : UInt64 := do
     b := b ^^^ 507
   a +% b
 
+mp def leaveLoop (n : UInt64) : UInt64 := do
+  let mut c : UInt64 := 0
+  let mut d : UInt64 := 0
+  for j in (0 : UInt64)...<8 do
+    if j < n then
+      c := c +% 1
+      if c == 5 then break
+      if j == 2 then continue
+    else
+      c := c +% 2
+    d := d +% c
+  c +% d
+
 #check clamp.spec
 #check useInBranch.spec
 #check twelve.spec
+#check leaveLoop.spec
+#check (leaveLoop.denote_eq : leaveLoop.DenoteEq)
+#check (leaveLoop.safe : leaveLoop.SafeGoal)
 
 end Millipede.TestJoin

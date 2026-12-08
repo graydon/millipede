@@ -485,8 +485,8 @@ do what a C compiler would do, and preserve modularity.
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning when its safety is not proved.
-- A function that calls an extern has a normal form only when it states a trace contract. With
-  one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
+- A function that calls an extern has a normal form when it states a trace contract or when a
+  typed term covers its body, which then gets the contract `ensures True`. With one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
   effects. Without one, or while `f.spec` is unproved, it proves `safe` with `mp_safe`, which
   evaluates the Core term for every oracle and every width of a word at once, as the proofs of
   `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a variable, an extern
@@ -495,9 +495,9 @@ do what a C compiler would do, and preserve modularity.
   starts from is proved by one iteration from those cells. The evaluation grows with the paths
   through the body: with an extern call in each of 5 `if`s in sequence it runs out of
   heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
-  instead takes 6.8 s. `writeOk`,
-  `writeBad`, `respond` and `httpStep` of `Examples/Http.lean` state no trace contract and keep
-  `mp_safe`, which goes when every effectful function has a normal form.
+  instead takes 6.8 s. `respond` and `httpStep` of `Examples/Http.lean` take the root by
+  reference, which no typed term covers, state no trace contract, and keep `mp_safe`, which goes
+  when every effectful function has a normal form.
 
 - `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
   symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
@@ -576,9 +576,8 @@ do what a C compiler would do, and preserve modularity.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
-  anything else, generic parameters, an accessor's precondition over an expression other than a
-  variable or numeral, or a `break` or `continue` inside a joined branch falls back to the normal form in `do`
-  notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
+  anything else, generic parameters, or an accessor's precondition over an expression other than a
+  variable or numeral falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
   compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
@@ -586,7 +585,13 @@ do what a C compiler would do, and preserve modularity.
   assign as a tuple, and the kernel checks `Exp.ok`, that the join names every variable of the
   scope that a branch assigns. A join whose branch may `return` gives back either the value
   returned or the branch's own, with the variables, and what follows tells them apart with
-  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above.
+  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above. A join inside
+  a loop whose branch may `break` or `continue` gives back a `Loop.Leave`, a `return`, `break` or
+  `continue`, or the branch's own value, which `Loop.afterLeave` tells apart, and a join whose
+  branches may only return keeps `Loop.afterIf`, so the normal forms with it are unchanged. In a
+  loop without `return`, `Loop.afterLeave`'s `return` is `throw ()`, which `vcgen` reads, as it
+  reads a failed check, where it could not read `none`. A loop of 8 iterations with a joined
+  branch that breaks and continues takes 7.2 s, against 11.8 s with `mp.typedTerms false`.
 - A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
   since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
   normal form in `do` notation tests a `requires` clause. The test is decided by the instance of
@@ -633,9 +638,10 @@ do what a C compiler would do, and preserve modularity.
   | effects: no `if`, one extern call | 6.4 s | 5.7 s |
   | effects: 2 `if`s in sequence, each calling an extern | 6.5 s | not measured |
   | effects: 5 `if`s in sequence, each calling an extern | 6.8 s | 72 s, `denote_eq` and `safe` not proved |
-  | effects: 10 `if`s in sequence, each calling an extern | 8.4 s | 173 s, `denote_eq`, `f.spec` and `safe` not proved |
-  | effects: 20 `if`s in sequence, each calling an extern | 20 s | not measured |
-  | effects: 5 `if`s, `ensures events.length ≤ 6` | 35 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
+  | effects: 10 `if`s in sequence, each calling an extern | 7.6 s | 173 s, `denote_eq`, `f.spec` and `safe` not proved |
+  | effects: 20 `if`s in sequence, each calling an extern | 9.8 s | not measured |
+  | effects: 40 `if`s in sequence, each calling an extern | 16 s | not measured |
+  | effects: 5 `if`s, `ensures events.length ≤ 6` | 31 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
@@ -646,9 +652,11 @@ do what a C compiler would do, and preserve modularity.
   specification.
 
   The rows of effects declare one extern and one function that calls it; the function alone
-  costs about 5 s whatever its body, on either path. Past 10 `if`s the time grows faster than
-  the body: the hypotheses of each goal of `f.spec` name every join before it, and `simp` reads
-  them all in every goal, 11 s of the 20 s at 20 `if`s.
+  costs about 5 s whatever its body, on either path. The hypotheses of each goal of `f.spec`
+  name every join before it, and the world after the `n`-th join appends `n` lists. `simp`
+  rewrites neither the facts about joins, which `grind` reads as they are, nor the appends from
+  the inside out, which takes `n²` rewrites in each of `n` goals: with both, 20 `if`s took 20 s
+  and 40 took 40 s.
 - `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
   `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
   `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is
@@ -735,10 +743,12 @@ do what a C compiler would do, and preserve modularity.
   notation and first in a typed term's normal form, which writes the state of a join or a loop
   that calls the world as `Typed.Carried`. The loop's simulation (`Loop.Frame.worldOf`) reads the
   Core state's world from the carried state.
-- An effectful function has a normal form only when it states a trace contract with `ensures`.
-  Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
-  before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
-  the `denote_eq` of `respond` alone took 52 s. A caller with a trace contract reads an effectful
+- An effectful function has a normal form when it states a trace contract with `ensures`, or when
+  a typed term covers its body, which then gets `ensures True`. Otherwise its contract stays
+  `True` and `mp_safe` proves its safety on the Core term. The proofs about a normal form in `do`
+  notation cost more than that evaluation: in `Examples/Http.lean` the `denote_eq` of `respond`
+  alone took 52 s. With the typed terms, `Examples/Http.lean`, whose `writeOk` and `writeBad` now
+  have normal forms, takes 53 s, against 57 s with `mp.typedTerms false`. A caller with a trace contract reads an effectful
   callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
   its own trace contract, even if that contract is only `ensures True`.
 

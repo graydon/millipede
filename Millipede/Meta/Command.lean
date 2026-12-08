@@ -252,10 +252,10 @@ def effectLemmas : Array Name :=
     ``Millipede.Effect.exists_toNat_u8, ``Nat.mod_lt, ``Nat.reducePow, ``UInt64.toNat_inj,
     ``Millipede.Core.Val.scalar.injEq]
 
-/-- The lemmas that read a goal about the world after a call: appends regrouped, and the events
-that a world extends another by found. -/
+/-- The lemmas that read a goal about the world after a call, once its appends are regrouped to
+the right: the events that a world extends another by found. -/
 def worldLemmas : Array Name :=
-  #[``List.append_assoc, ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq,
+  #[``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq,
     ``exists_eq_left', ``exists_eq', ``exists_eq_left, ``and_true, ``true_and,
     ``List.self_eq_append_right, ``List.append_right_eq_self, ``exists_eq,
     ``List.length_append, ``List.length_cons, ``List.length_nil, ``Millipede.Trace.always_append,
@@ -478,6 +478,7 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
   if info.effectful then
     let worldArgs ← Denote.simpArgs worldLemmas
+    let worldIds := worldLemmas.map mkCIdent
     -- the arguments of the calls of effectful functions are admitted, as the function's own are
     let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
     let admitArgs ← Denote.simpArgs (Safe.calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
@@ -496,8 +497,8 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       -- invariant of the loops given
       (← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))).toArray ++
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
-          (try simp only [$post:ident, $worldArgs,*] at *) <;> (try subst_vars) <;>
-          (try simp only [$worldArgs,*]) <;>
+          (try mp_simp_facts [$post:ident, $worldIds,*]) <;> (try subst_vars) <;>
+          (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
           (try simp (disch := omega) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
   let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
@@ -522,9 +523,11 @@ def pureCallees (env : Environment) (callees : List Name) : List Name :=
   callees.filter fun c => !(findFn? env c).any (·.effectful)
 
 /-- Whether the function has a normal form: every function that calls no extern, and one that
-does when it is not generic and has an `ensures` clause, which states its trace contract. The
-proofs about an effectful function's normal form cost more than the evaluation of its Core term
-that proves its safety, so a function without a trace contract does without them. -/
+does when it is not generic and has an `ensures` clause, which states its trace contract. A
+function whose body a typed term covers has the clause `ensures True` when it states none. The
+proofs about the normal form in `do` notation of an effectful function cost more than the
+evaluation of its Core term that proves its safety, so a function that a typed term does not
+cover and without a trace contract does without them. -/
 def FnDecl.hasNormalForm (info : FnDecl) : Bool :=
   !info.effectful || (info.generic.isEmpty && info.hasEnsures)
 
@@ -1851,6 +1854,15 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
+  -- an effectful function without a trace contract whose body a typed term covers gets the
+  -- trivial one, `ensures True`, and so a normal form, whose proofs cost little; `f.Pre` is not
+  -- defined yet, and whether a typed term covers the body does not depend on it
+  let covered ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
+      pure (← liftTermElabM (typedBody? { info with hasRequires := false } ids body)).isSome
+    else pure false
+  let (info, ensures?) ← if covered then
+      pure ({ info with hasEnsures := true }, some (← `(True)))
+    else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
