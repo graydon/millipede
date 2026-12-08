@@ -576,9 +576,8 @@ do what a C compiler would do, and preserve modularity.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
-  anything else, generic parameters, an accessor's precondition over an expression other than a
-  variable or numeral, or a `break` or `continue` inside a joined branch falls back to the normal form in `do`
-  notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
+  anything else, generic parameters, or an accessor's precondition over an expression other than a
+  variable or numeral falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
   compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
@@ -586,7 +585,13 @@ do what a C compiler would do, and preserve modularity.
   assign as a tuple, and the kernel checks `Exp.ok`, that the join names every variable of the
   scope that a branch assigns. A join whose branch may `return` gives back either the value
   returned or the branch's own, with the variables, and what follows tells them apart with
-  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above.
+  `Loop.afterIf`, which `vcgen` unfolds; a join without one keeps the shape above. A join inside
+  a loop whose branch may `break` or `continue` gives back a `Loop.Leave`, a `return`, `break` or
+  `continue`, or the branch's own value, which `Loop.afterLeave` tells apart, and a join whose
+  branches may only return keeps `Loop.afterIf`, so the normal forms with it are unchanged. In a
+  loop without `return`, `Loop.afterLeave`'s `return` is `throw ()`, which `vcgen` reads, as it
+  reads a failed check, where it could not read `none`. A loop of 8 iterations with a joined
+  branch that breaks and continues takes 7.2 s, against 11.8 s with `mp.typedTerms false`.
 - A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
   since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
   normal form in `do` notation tests a `requires` clause. The test is decided by the instance of

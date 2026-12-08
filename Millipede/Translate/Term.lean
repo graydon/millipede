@@ -582,11 +582,12 @@ def retCode (returns : Bool) (result : Code) : Code :=
   | false => Code.empty
 
 /-- The step with which an iteration returns `x` with the carried state `s`, in a loop that
-returns; a loop without `return` has none. -/
+returns; a loop without `return` has none, and fails as a failed check does, which `vcgen` reads
+in a branch that never runs. -/
 def retStep {result : Code} {β : Type} : (returns : Bool) → result.lean → β →
     Option (Loop.Step (retCode returns result).lean β)
   | true, x, s => pure (.ret x s)
-  | false, _, _ => none
+  | false, _, _ => throw ()
 
 /-- What follows a loop: the function's return when the loop returned, and otherwise `next`. -/
 def afterLoop {result : Code} {A : Type} : (returns : Bool) → Option (retCode returns result).lean →
@@ -594,30 +595,44 @@ def afterLoop {result : Code} {A : Type} : (returns : Bool) → Option (retCode 
   | true, r, ret, next => Loop.after r ret next
   | false, _, _, next => next
 
-/-- The value a joined branch gives back: its own, or in a join whose branch may return, either
-the value it returns or its own. -/
-def joinVal (returns : Bool) (result c : Code) : Type :=
-  match returns with
-  | false => c.lean
-  | true => result.lean ⊕ c.lean
+/-- The value a joined branch gives back: its own; in a join whose branch may return, either the
+value it returns or its own; and in a join whose branch may `break` or `continue`, either how it
+left the block or its own value. -/
+def joinVal (returns leaves : Bool) (result c : Code) : Type :=
+  match leaves, returns with
+  | true, _ => Loop.Leave result.lean ⊕ c.lean
+  | false, true => result.lean ⊕ c.lean
+  | false, false => c.lean
 
 /-- A joined branch's return of `x`, which `mk` gives back with the variables; a join whose
-branches never return has none. -/
-def joinRet {result c : Code} {β : Type} : (returns : Bool) → result.lean →
-    (joinVal returns result c → β) → Option β
-  | true, x, mk => pure (mk (.inl x))
+branches never leave the block has none. -/
+def joinRet {result c : Code} {β : Type} : (returns leaves : Bool) → result.lean →
+    (joinVal returns leaves result c → β) → Option β
+  | _, true, x, mk => pure (mk (.inl (.ret x)))
+  | true, false, x, mk => pure (mk (.inl x))
+  | false, false, _, _ => none
+
+/-- A joined branch's `break` or `continue`, `l`, which `mk` gives back with the variables; a join
+whose branches never `break` or `continue` has none. -/
+def joinLeave {result c : Code} {β : Type} {returns : Bool} : (leaves : Bool) →
+    Loop.Leave result.lean → (joinVal returns leaves result c → β) → Option β
+  | true, l, mk => pure (mk (.inl l))
   | false, _, _ => none
 
 /-- A joined branch's own value `x`. -/
-def joinNext {result c : Code} : (returns : Bool) → c.lean → joinVal returns result c
-  | true, x => .inr x
-  | false, x => x
+def joinNext {result c : Code} : (returns leaves : Bool) → c.lean → joinVal returns leaves result c
+  | _, true, x => .inr x
+  | true, false, x => .inr x
+  | false, false, x => x
 
-/-- What follows a join: the function's return when the branch returned, and otherwise `next`. -/
-def afterJoin {result c : Code} {A : Type} : (returns : Bool) → joinVal returns result c →
-    (result.lean → Option A) → (c.lean → Option A) → Option A
-  | true, v, ret, next => Loop.afterIf v ret next
-  | false, x, _, next => next x
+/-- What follows a join: the function's return when the branch returned, the loop's `brk` or
+`cont` when it broke or continued, and otherwise `next`. -/
+def afterJoin {result c : Code} {A : Type} : (returns leaves : Bool) →
+    joinVal returns leaves result c → (result.lean → Option A) → Option A → Option A →
+    (c.lean → Option A) → Option A
+  | _, true, v, ret, brk, cont, next => Loop.afterLeave v ret brk cont next
+  | true, false, v, ret, _, _, next => Loop.afterIf v ret next
+  | false, false, x, _, _, _, next => next x
 
 namespace Kont
 
@@ -641,13 +656,14 @@ def withNext {d : Code} (k : Kont result scope c A)
   ⟨k.ret, k.brk, k.cont, next⟩
 
 /-- The continuations of a joined branch, which gives back the world when `world` holds, then its
-value, or the value it returns when `returns` holds, with the variables `vars`; it neither breaks
-nor continues. -/
-def join {cs : List Code} (vars : Vars scope cs) (returns world : Bool) :
-    Kont result scope c (Carried world (joinVal returns result c × Tuple cs)) :=
-  ⟨fun s w x => joinRet returns x fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
-    fun _ _ => none, fun _ _ => none,
-    fun s w x => pure (Carried.mk w (joinNext returns x, Tuple.ofStore (vars.pick s)))⟩
+value, or the value it returns when `returns` holds, or its `break` or `continue` when `leaves`
+holds, with the variables `vars`. -/
+def join {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool) :
+    Kont result scope c (Carried world (joinVal returns leaves result c × Tuple cs)) :=
+  ⟨fun s w x => joinRet returns leaves x fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
+    fun s w => joinLeave leaves .brk fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
+    fun s w => joinLeave leaves .cont fun v => Carried.mk w (v, Tuple.ofStore (vars.pick s)),
+    fun s w x => pure (Carried.mk w (joinNext returns leaves x, Tuple.ofStore (vars.pick s)))⟩
 
 /-- The continuations of the body of a loop that carries the world when `world` holds and the
 variables `vars`, under the binder of its counter: each iteration ends in a step with the carried
@@ -694,9 +710,10 @@ inductive Join (scope : List Code) where
   /-- each branch runs what follows; for an `if` with nothing after it, or with a branch that
   always leaves the block -/
   | copy
-  /-- the branches give back the value, or the value a branch returns when `returns` holds, the
-  variables `vars` assign, and the world when `world` holds, and what follows runs once after them -/
-  | vars {cs : List Code} (vars : Vars scope cs) (returns world : Bool)
+  /-- the branches give back the value, or the value a branch returns when `returns` holds, or a
+  `break` or `continue` when `leaves` holds, the variables `vars` assign, and the world when
+  `world` holds, and what follows runs once after them -/
+  | vars {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool)
 
 /-- A typed term over a scope of variables, with a value of code `c`, in a function whose result
 has code `result` and which calls the functions `callees`. Each constructor but `guard`, which
@@ -806,7 +823,7 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
     thenBranch.ok && elseBranch.ok &&
       match join with
       | .copy => true
-      | .vars vars _ world => vars.covers (fun i => thenBranch.keeps i && elseBranch.keeps i) &&
+      | .vars vars _ _ world => vars.covers (fun i => thenBranch.keeps i && elseBranch.keeps i) &&
         world == (thenBranch.fx || elseBranch.fx)
   | .loop head vars body =>
     body.ok && vars.covers (fun i => body.keeps (i + 1)) && head.world == body.fx
@@ -836,11 +853,12 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
     first.den ctx s w (k.withNext fun s' w' _ => second.den ctx s' w' k)
   | .ite cond thenBranch elseBranch .copy, s, w, k =>
     if cond.den s = true then thenBranch.den ctx s w k else elseBranch.den ctx s w k
-  | .ite cond thenBranch elseBranch (.vars vars returns world), s, w, k =>
-    joinThen world w (if cond.den s = true then thenBranch.den ctx s w (Kont.join vars returns world)
-      else elseBranch.den ctx s w (Kont.join vars returns world))
+  | .ite cond thenBranch elseBranch (.vars vars returns leaves world), s, w, k =>
+    joinThen world w (if cond.den s = true
+      then thenBranch.den ctx s w (Kont.join vars returns leaves world)
+      else elseBranch.den ctx s w (Kont.join vars returns leaves world))
       fun w' p => vars.unpick (Tuple.toStore p.2) s fun s' =>
-        afterJoin returns p.1 (k.ret s' w') (k.next s' w')
+        afterJoin returns leaves p.1 (k.ret s' w') (k.brk s' w') (k.cont s' w') (k.next s' w')
   | .ret a, s, w, k => k.ret s w (a.den s)
   | .brk, s, w, k => k.brk s w
   | .guard pre dec body, s, w, k => @_root_.ite _ (pre s) (dec s) (body.den ctx s w k) (throw ())
