@@ -12,10 +12,11 @@ The functions here call externs, so each has a normal form over the run's contex
 reference, by evaluating its Core term next to its normal form through the extern calls. It also
 proves its `spec` and `contract`, whose postconditions name the events each call appends, and its
 `safe` from `spec` and `denote_eq`. `threeIfs` calls an extern in each of three `if`s in sequence,
-which join, and what follows each join reads the world as the world before it followed by events. `twoNumbers` reads `writeNumber`'s trace
-contract through `writeNumber.coreSpec` alone, and `step` carries a word in a root it gives back.
-A function without `ensures` has no normal form, so `loopWrite`, whose loop carries the world,
-states the trivial trace contract `True`.
+which join, and what follows each join reads the world as the world before it followed by
+events. `twoNumbers` reads `writeNumber`'s trace contract through `writeNumber.coreSpec` alone,
+and `step` carries a word in a root it gives back. `loopWrite`, whose loop carries the world,
+states no trace contract, and since a typed term covers its body it gets `ensures True` and a
+normal form.
 The `#check`s fail when a theorem is not proved.
 
 The suite catches a seeded bug: when the triple of an extern call said nothing of the name of
@@ -60,7 +61,7 @@ mp def twoNumbers (n : UInt64) ensures events.length = 8 : Unit := do
   writeNumber n
   writeNumber (n +% 1)
 
-mp def loopWrite (n : UInt64) ensures True : Unit := do
+mp def loopWrite (n : UInt64) : Unit := do
   for i in 0...<3 do
     let _ := writeByte 1 n
 

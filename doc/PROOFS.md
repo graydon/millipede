@@ -405,13 +405,13 @@ Two other routes prove safety. The interval analysis of `Millipede/Core/Interval
 variable a range of numbers and proves a function safe when the facts it needs are such ranges. Its
 soundness, `Core.Exp.check_sound`, is proved once for every term, and `Core.Fn.safe_of_check` turns
 a successful analysis into `Fn.Safe`. A function that calls an extern has no normal form unless it
-states a trace contract. With one, its safety follows from `f.spec` and `f.denote_eq` as any
+states a trace contract or a typed term covers its body, which then gets `ensures True`. With one, its safety follows from `f.spec` and `f.denote_eq` as any
 function's does; without one, or while `f.spec` is unproved, `mp_safe` of
 `Millipede/Meta/Safe.lean` proves its safety by evaluating its Core term for every oracle and every
 width of a word at once.
 
-An effectful function with a trace contract has a normal form `f ctx world xs` over the context of a
-Core run and the world. It makes each call with `Effect.call` of `Millipede/Meta/Effect.lean`, which
+The normal form of an effectful function is `f ctx world xs`, over the context of a Core run and
+the world. It makes each call with `Effect.call` of `Millipede/Meta/Effect.lean`, which
 is Core's own call with its results read as Lean values, so the normal form never reads a callee's
 body.
 

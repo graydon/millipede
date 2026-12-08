@@ -485,8 +485,8 @@ do what a C compiler would do, and preserve modularity.
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning when its safety is not proved.
-- A function that calls an extern has a normal form only when it states a trace contract. With
-  one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
+- A function that calls an extern has a normal form when it states a trace contract or when a
+  typed term covers its body, which then gets the contract `ensures True`. With one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
   effects. Without one, or while `f.spec` is unproved, it proves `safe` with `mp_safe`, which
   evaluates the Core term for every oracle and every width of a word at once, as the proofs of
   `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a variable, an extern
@@ -495,9 +495,9 @@ do what a C compiler would do, and preserve modularity.
   starts from is proved by one iteration from those cells. The evaluation grows with the paths
   through the body: with an extern call in each of 5 `if`s in sequence it runs out of
   heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
-  instead takes 6.8 s. `writeOk`,
-  `writeBad`, `respond` and `httpStep` of `Examples/Http.lean` state no trace contract and keep
-  `mp_safe`, which goes when every effectful function has a normal form.
+  instead takes 6.8 s. `respond` and `httpStep` of `Examples/Http.lean` take the root by
+  reference, which no typed term covers, state no trace contract, and keep `mp_safe`, which goes
+  when every effectful function has a normal form.
 
 - `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
   symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
@@ -735,10 +735,12 @@ do what a C compiler would do, and preserve modularity.
   notation and first in a typed term's normal form, which writes the state of a join or a loop
   that calls the world as `Typed.Carried`. The loop's simulation (`Loop.Frame.worldOf`) reads the
   Core state's world from the carried state.
-- An effectful function has a normal form only when it states a trace contract with `ensures`.
-  Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
-  before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
-  the `denote_eq` of `respond` alone took 52 s. A caller with a trace contract reads an effectful
+- An effectful function has a normal form when it states a trace contract with `ensures`, or when
+  a typed term covers its body, which then gets `ensures True`. Otherwise its contract stays
+  `True` and `mp_safe` proves its safety on the Core term. The proofs about a normal form in `do`
+  notation cost more than that evaluation: in `Examples/Http.lean` the `denote_eq` of `respond`
+  alone took 52 s. With the typed terms, `Examples/Http.lean`, whose `writeOk` and `writeBad` now
+  have normal forms, takes 53 s, against 57 s with `mp.typedTerms false`. A caller with a trace contract reads an effectful
   callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
   its own trace contract, even if that contract is only `ensures True`.
 

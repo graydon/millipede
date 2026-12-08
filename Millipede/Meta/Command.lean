@@ -522,9 +522,11 @@ def pureCallees (env : Environment) (callees : List Name) : List Name :=
   callees.filter fun c => !(findFn? env c).any (·.effectful)
 
 /-- Whether the function has a normal form: every function that calls no extern, and one that
-does when it is not generic and has an `ensures` clause, which states its trace contract. The
-proofs about an effectful function's normal form cost more than the evaluation of its Core term
-that proves its safety, so a function without a trace contract does without them. -/
+does when it is not generic and has an `ensures` clause, which states its trace contract. A
+function whose body a typed term covers has the clause `ensures True` when it states none. The
+proofs about the normal form in `do` notation of an effectful function cost more than the
+evaluation of its Core term that proves its safety, so a function that a typed term does not
+cover and without a trace contract does without them. -/
 def FnDecl.hasNormalForm (info : FnDecl) : Bool :=
   !info.effectful || (info.generic.isEmpty && info.hasEnsures)
 
@@ -1851,6 +1853,12 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
+  -- an effectful function without a trace contract whose body a typed term covers gets the
+  -- trivial one, `ensures True`, and so a normal form, whose proofs cost little
+  let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty &&
+      (← liftTermElabM (typedBody? info ids body)).isSome then
+      pure ({ info with hasEnsures := true }, some (← `(True)))
+    else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
