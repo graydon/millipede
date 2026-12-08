@@ -20,7 +20,7 @@ ghost data, refinements and enums at any indices, with reads and assignments of 
 elements, `if`, `match`, loops over a range, parameters passed by shared or exclusive reference,
 slices of arrays and of slices with their lengths and elements, slice parameters, cursors and
 their windows, and calls of
-functions and externs that pass arguments by reference, places whose indices are atoms and, when
+functions, instances of generic functions and externs that pass arguments by reference, places whose indices are atoms and, when
 there are several, without elements, which Core borrows next to the call after it computes the
 other arguments. A body with
 anything else fails to translate, and `mp def` falls back to the normal form in `do` notation and
@@ -107,12 +107,24 @@ def paramOf (ty : MTy) (window? : Option Expr := none) : MetaM Expr := do
     return mkApp2 (tc ``Typed.Param.bySlice) (toExpr exclusive) (← codeOf elem)
   | _, _ => return mkApp (tc ``Typed.Param.val) (← codeOf ty)
 
-/-- The parameters of the function `fn`, as `Typed.Param`s, with their types, as a caller passes
-them whose windows lent to cursor parameters have the codes `windows`, in order. -/
-def paramsOf (fn : Name) (windows : List Expr := []) : MetaM (List (Expr × MTy)) := do
+/-- A premise of `f.DenoteEq`: the agreement of the callee `fn`, at the instance `inst?` when it
+is generic. This is data. -/
+structure Premise where
+  fn : Name
+  inst? : Option InstanceCall := none
+  deriving Inhabited
+
+/-- The parameters of the function `fn`, at the instance `inst?` when it is generic, as
+`Typed.Param`s with their types, as a caller passes them whose windows lent to cursor parameters
+have the codes `windows`, in order. -/
+def paramsOf (fn : Name) (windows : List Expr := []) (inst? : Option InstanceCall := none) :
+    MetaM (List (Expr × MTy)) := do
   let some decl := findFn? (← getEnv) fn | throwError "`{fn}` has no record"
-  unless decl.generic.isEmpty do throwError "a typed term does not call a generic function"
-  let (ps, _) ← decl.params.foldlM (init := (#[], windows)) fun (ps, ws) (_, ty) => do
+  unless decl.generic.isEmpty || inst?.isSome do
+    throwError "a typed term calls a generic function only at an instance"
+  let args := (inst?.map (·.args.toArray)).getD #[]
+  let (ps, _) ← (decl.params.map fun (_, ty) => ((), ty.instArgs args)).foldlM
+      (init := (#[], windows)) fun (ps, ws) (_, ty) => do
     match ty, ws with
     | .ref _ (.window _), w :: ws => return (ps.push (← paramOf ty w, ty), ws)
     | .ref _ (.window _), [] => throwError "a cursor passed without its window"
@@ -491,8 +503,9 @@ structure Ctx where
   callees : Expr
   /-- the code of the function's result -/
   result : Expr
-  /-- the callees without effects, in the order of the premises of `DenoteEq` -/
-  premises : List Name
+  /-- the callees without effects and the instances of generic ones, in the order of the
+  premises of `DenoteEq` -/
+  premises : List Premise
   /-- the callees that the body calls -/
   entries : IO.Ref (Array Entry)
   /-- the name the matchers of the body's `match`es are named after -/
@@ -776,23 +789,54 @@ def argsExp (g : Env) (ps : List Expr) (as : List ArgAt) : Expr :=
             g.var l, g.var level, reflTrue, rest]
       (e, p :: later)).1
 
-/-- The `Typed.Callee` of a function without effects. -/
-def calleeOf (decl : FnDecl) : MetaM Expr := do
-  let params ← paramsOf decl.name
+/-- The constant `n` of the function `decl`, at the arguments of the instance `inst?` when it is
+generic: each implicit binder of a parameter takes its argument, the type or the number, and each
+instance binder the instance found. -/
+def instApp (decl : FnDecl) (n : Name) (inst? : Option InstanceCall) : MetaM Expr := do
+  let some call := inst? | return mkConst n
+  let vals ← (decl.generic.zip call.args).mapM fun ((name, _), arg) => do
+    match arg with
+    | .type ty => return (name, ← leanOf (← codeOf ty))
+    | .size k => return (name, mkNatLit k)
+  let mut e := mkConst n
+  let mut ty ← inferType e
+  for _ in [0:2 * vals.length] do
+    let .forallE name d b bi := ty | break
+    if bi.isExplicit then break
+    let v ← if bi.isInstImplicit then synthInstance d else match vals.lookup name with
+      | some v => pure v
+      | none => throwError "`{n}` binds `{name}`, which is not a parameter of `{decl.name}`"
+    e := mkApp e v
+    ty := b.instantiate1 v
+  return e
+
+/-- The `Typed.Callee` of a function without effects, at the instance `inst?` when it is
+generic. -/
+def calleeOf (decl : FnDecl) (inst? : Option InstanceCall) : MetaM Expr := do
+  let params ← paramsOf decl.name [] inst?
+  let args := (inst?.map (·.args.toArray)).getD #[]
+  let sym := (inst?.map (·.request.symbol)).getD decl.sym
   return mkApp5 (tc ``Typed.Callee.mk) (listOf (tc ``Typed.Param) (params.map (·.1)))
-    (← codeOf decl.result) (tc decl.name) (mkStrLit decl.sym) reflTrue
+    (← codeOf (decl.result.instArgs args)) (← instApp decl decl.name inst?) (mkStrLit sym) reflTrue
 
 /-- The callee `fn` without effects as the body calls it, with the proof that it is in the list of
 callees, which records it the first time the body calls it with the windows `windows` lent; none
-for a function with effects. -/
-def calleeEntry (fn : Name) (windows : List Expr) : TM (Option (Expr × Expr)) := do
+for a function with effects. A call of the symbol `sym` of an instance of a generic function is
+of that instance. -/
+def calleeEntry (fn : Name) (sym : String) (windows : List Expr) : TM (Option (Expr × Expr)) := do
   let ctx ← read
-  let some premise := ctx.premises.idxOf? fn | return none
+  let some premise := ctx.premises.findIdx? fun p =>
+    p.fn == fn && p.inst?.all (·.request.symbol == sym) | return none
+  let inst? := ctx.premises[premise]!.inst?
   let some decl := findFn? (← getEnv) fn | throwError "`{fn}` has no record"
-  let (callee, agree) ← if needsView decl then viewCallee decl windows else do
-    let agree ← withLocalDeclD `m (tc ``Core.FnMeaning) fun m =>
-      withLocalDeclD `h (mkApp (mkConst (fn ++ `Agrees)) m) fun h => mkLambdaFVars #[m, h] h
-    pure (← calleeOf decl, agree)
+  let (callee, agree) ← if needsView decl then do
+      if inst?.isSome then throwError "a typed term does not view an instance"
+      viewCallee decl windows
+    else do
+      let agree ← withLocalDeclD `m (tc ``Core.FnMeaning) fun m => do
+        withLocalDeclD `h (mkApp (← instApp decl (fn ++ `Agrees) inst?) m) fun h =>
+          mkLambdaFVars #[m, h] h
+      pure (← calleeOf decl inst?, agree)
   let entries ← ctx.entries.get
   if let some e := entries.find? (·.callee == callee) then return some (callee, e.mem)
   let mem ← mkFreshExprMVar (mkApp3 (.const ``Membership.mem [1, 1]) (tc ``Typed.Callee)
@@ -862,8 +906,13 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
   | .call fn callee _ args res =>
     let c ← codeOf res
     let windows ← windowsLent g args
-    let ps ← paramsOf fn windows
-    if let some (g', mem) ← calleeEntry fn windows then
+    let sym := match callee with
+      | .fn sym => sym
+      | _ => ""
+    let inst? := ((← read).premises.find? fun p =>
+      p.fn == fn && p.inst?.any (·.request.symbol == sym)).bind (·.inst?)
+    let ps ← paramsOf fn windows inst?
+    if let some (g', mem) ← calleeEntry fn sym windows then
       trArgs g ps args fun g as => do return (mkApp4 (← exp ``Typed.Exp.call) g.scope g' mem as, c)
     else
       unless ← isEffectful fn do throwError "`{fn}` is not a callee"
@@ -1293,7 +1342,7 @@ structure Source where
   params : List (Nat × Name × MTy)
   result : MTy
   body : List St
-  callees : List Name
+  callees : List Premise
   pre? : Option Name := none
   fx : Bool := false
 

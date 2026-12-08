@@ -702,6 +702,8 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
   | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
   | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
+  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms, the first `checkSealed` of the module's typed proofs included | 12.7 s | 9.6 s |
+  | `Examples/GenericC`, whose `genStep` calls 3 instances | 9.4 s | 9.1 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -954,7 +956,10 @@ do what a C compiler would do, and preserve modularity.
   of a generic one, with the placeholders replaced by Lean variables.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
   calls, named after the callee's section variables, under the instance's symbol, so a call of an
-  instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
+  instance is proved exactly as a call of any other function. A caller's typed term calls the
+  instance as a callee of its own: the parameters at the instance's arguments, the normal form
+  and the `Agrees` applied to them, and the instance's symbol. A generic function's own body has
+  no typed term, and `mp_eval` proves its `denote_eq`. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 

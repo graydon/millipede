@@ -370,8 +370,8 @@ def` proves it as `f.denote_eq` and reports an error when it cannot.
 
 A body of straight-line code over scalars, structures with or without ghost data, refinements,
 enums and `Result`, `if`s, `match`es, loops, reference parameters, slices, cursors and their
-parameters, and calls of functions and externs that take one argument by reference, or several places without
-elements, is proved through its typed term. `mp def` writes the term next to the Core term, in `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
+parameters, and calls of functions, of instances of generic functions and of externs that take one
+argument by reference, or several places without elements, is proved through its typed term. `mp def` writes the term next to the Core term, in `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
 denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
 term. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
@@ -380,7 +380,7 @@ whose denotation is a Lean `match` that `Ctor.split` relates to Core's choice of
 the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
 `Typed.Exp.agreesFx` is its `f.denote_eq`.
 
-Any other body is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
+The body of a generic function, and any other body, is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
 the Core term next to the normal form one small step at a time. It takes the normal form apart into
 one fact per operation, reads each call of a callee only through the hypothesis `g.Agrees`,
 evaluates the Core term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the
