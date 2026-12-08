@@ -633,7 +633,10 @@ theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
     · simp [M.bind_ok] at rest
     rename_i small
     obtain ⟨code', after, copyOk, lowCode, rfl⟩ := by simpa only [M.bind_ok, M.pure_ok] using rest
-    simp only [pure, Except.pure, Except.ok.injEq] at chkTy
+    replace chkTy : some Ty.usize = chk.ty := by
+      simp only at chkTy; split at chkTy
+      · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at chkTy
+      · simpa only [pure, Except.pure, Except.ok.injEq] using chkTy
     obtain ⟨elems, rfl, len⟩ := holds.arr
     simp only [hget, Option.some.injEq] at eval
     rw [before.inv.scopeWidth] at small

@@ -250,7 +250,10 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
     | t => throw s!"a slice of a value of type {repr t}, which is not an array or slice"
   | .len p => do
     match ← placeTy ctx p with
-    | .arr _ _ | .slice _ _ => return some .usize
+    | .arr _ n =>
+      if 2 ^ ctx.width.bits ≤ n then throw s!"the length {n} of an array does not fit a usize"
+      return some .usize
+    | .slice _ _ => return some .usize
     | t => throw s!"the length of a value of type {repr t}"
   | .mk ty args => do
     if Lower.Ty.holdsRef ty then throw "a structure or array that holds a reference"
@@ -268,6 +271,7 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
       match payloads.get? tag with
       | some t => expectAtom ctx payload t s!"the payload of constructor {tag}"
       | none => throw s!"constructor {tag} does not exist"
+      if 2 ^ ctx.width.bits ≤ tag then throw s!"constructor {tag} does not fit in a word"
     | t => throw s!"a constructor of {repr t}, which is not an enum"
     return some ty
   | .call callee sig args => do
