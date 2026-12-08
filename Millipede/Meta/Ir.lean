@@ -366,7 +366,7 @@ partial def genExp (g : GenEnv) : Ex → Exp
       .letIn .bool (.bin .lt s a (.lit s n)) (.ite (.var g.depth) (.atom a) (.atom (.lit s n)))
   | .read p => genPlace g p fun _ p => .read p
   | .mk ty args => genAtoms g args fun _ args => .mk ty.core args
-  | .call _ callee sig args _ => genAtoms g args fun _ args => .call callee sig args
+  | .call _ callee sig args _ => genArgs g args fun _ args => .call callee sig args
   | .ite c a b _ => genAtom g c fun g c => .ite c (genExp g a) (genExp g b)
   | .ctor ty tag _ payload => genAtom g payload fun _ a => .ctor ty.core tag a
   | .borrow x p => genPlace g p fun _ p => .borrow x p
@@ -403,6 +403,23 @@ partial def genSnapshot (g : GenEnv) (e : Ex) (k : GenEnv → Atom → Exp) : Ex
 partial def genAtoms (g : GenEnv) : List Ex → (GenEnv → List Atom → Exp) → Exp
   | [], k => k g []
   | e :: es, k => genAtom g e fun g a => genAtoms g es fun g as => k g (a :: as)
+
+/-- Bind the arguments of a call to atoms: first each argument computed by an expression other
+than a borrow, left to right, then the borrows, left to right, next to the call. An argument is
+then never computed while a borrow before it is live. -/
+partial def genArgs (g : GenEnv) (args : List Ex) (k : GenEnv → List Atom → Exp) : Exp :=
+  genAtoms g (args.filter computed) fun g cs => go g args cs []
+where
+  /-- Whether an argument is computed by an expression other than a borrow. -/
+  computed (e : Ex) : Bool := !(e matches .borrow .. | .var .. | .lit .. | .unit)
+  /-- Bind the rest of the arguments, whose computed ones are the atoms `cs`. -/
+  go (g : GenEnv) : List Ex → List Atom → List Atom → Exp
+    | [], _, acc => k g acc.reverse
+    | e :: es, cs, acc =>
+      match computed e, cs with
+      | true, c :: cs => go g es cs (c :: acc)
+      | true, [] => .atom .unit
+      | false, cs => genAtom g e fun g a => go g es cs (a :: acc)
 
 /-- Build the Core place of a typed place, binding its indices to atoms. -/
 partial def genPlace (g : GenEnv) (p : Pl) (k : GenEnv → Place → Exp) : Exp :=

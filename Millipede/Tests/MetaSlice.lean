@@ -149,14 +149,15 @@ mp def writeShared (s : &[UInt64]) : Unit := do
 #guard_msgs in
 mp def exclusiveOfShared (s : &[UInt64]) requires 0 < s.len : Unit := setFirst (&mut s[0...<1]) 1
 
--- writing an array while a slice of it is live is refused by Core's borrow checker, and the
--- normal form, which reads the slice as a copy, does not agree with the Core term
-#guard_msgs (drop error) in
+-- writing an array while a slice of it is live is refused by Core's borrow checker; the normal
+-- form reads the slice through the array, as the Core term does
 mp def writeWhileLent (a : Arr UInt64 4) : UInt64 := do
   let mut b := a
   let s := &b[0...<2]
   b[0] := 5
   s[0]
+
+#check (writeWhileLent.denote_eq : writeWhileLent.DenoteEq)
 
 example : (Borrow.fn .w64 writeWhileLent.core).toBool = false := by with_unfolding_all decide
 

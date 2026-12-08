@@ -1569,19 +1569,32 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
     if typed?.isNone then addEqnLemmas hidden
     addEqnLemmas info.name
 
+/-- The premises of `f.DenoteEq`, in order: the agreement of each callee without effects, and of
+each instance called of a generic one, as `calleeStatements` states them. -/
+def premisesOf (env : Environment) (info : LocalFn) : List Translate.Premise :=
+  (pureCallees env info.callees).flatMap fun c =>
+    match findFn? env c with
+    | some decl =>
+      if decl.generic.isEmpty then [{ fn := c }]
+      else (info.instanceCalls.filter (·.fn == c)).map fun call => { fn := c, inst? := some call }
+    | none => [{ fn := c }]
+
 /-- The typed term of a function's body and its normal form, when a typed term covers the body:
 a function without generic parameters, whose callees are not generic either. `ids` are the unique
 ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
-  unless mp.typedTerms.get (← getOptions) && info.generic.isEmpty do return none
+  unless mp.typedTerms.get (← getOptions) do return none
+  unless info.generic.isEmpty do
+    trace[mp.translate] "{info.name}: a typed term does not cover the body of a generic function"
+    return none
   let env ← getEnv
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
-      let b ← Translate.translate env
-        { name := info.name, params := ids.zip (info.params.map (·.2)), result := info.result,
+      let b ← Translate.translate
+        { name := info.name, params := ids.zip info.params, result := info.result,
           body := body,
-          callees := pureCallees env info.callees, pre? := pre?, fx := info.effectful }
+          callees := premisesOf env info, pre? := pre?, fx := info.effectful }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
       trace[mp.translate] "{info.name}: the normal form {value}"
       return some (b, type, value))

@@ -637,10 +637,11 @@ do what a C compiler would do, and preserve modularity.
   references, read from the target cells.
 - A call passes each argument by value as an atom, or by reference as a place, which Core borrows
   in a `let` next to the call. The typed term covers a call whose places passed by reference have
-  atoms for indices, after which every argument is an atom, and when there are several, places
-  without elements. `genAtoms` then binds the temporaries of the other arguments before the
-  borrows, in the typed term's order, and the call's erasure is the `let`s of the borrows around
-  the call. Core resolves each place after the borrows before it push their cells, and writes the
+  atoms for indices, and when there are several, places without elements. `genArgs` binds the
+  temporaries of the computed arguments first, left to right, and then the borrows, so no
+  argument is computed while a borrow before it is live, and the call's erasure is the `let`s of
+  the borrows around the call. An argument computed after a borrow in the source, as in
+  `peek (&b) (b.len - 1)`, is therefore computed before it. Core resolves each place after the borrows before it push their cells, and writes the
   final values back in order to the paths it borrowed. A place without elements resolves to the
   same path whatever cells lie above the store, `Place.resolve_static`, so the denotation, which
   writes the places one after another, agrees with Core with no fact of disjointness: two places
@@ -697,6 +698,12 @@ do what a C compiler would do, and preserve modularity.
   | `Lib/Bump`, whose 5 functions over a structure with ghost data have typed terms | 11.6 s | 11.2 s |
   | `Tests/Meta`, after typed terms cover `swap (&mut p.cur) (&mut p.max)` | 20.6 s | 30.3 s |
   | `Tests/MetaIndices`, likewise | 26.4 s | 25.9 s, two `#guard_msgs` of normal forms differ |
+  | `Tests/MetaSlice`, after typed terms cover slices | 33.6 s | 32.1 s, `writeWhileLent.denote_eq` not proved |
+  | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
+  | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
+  | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
+  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms, the first `checkSealed` of the module's typed proofs included | 12.7 s | 9.6 s |
+  | `Examples/GenericC`, whose `genStep` calls 3 instances | 9.4 s | 9.1 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -853,10 +860,15 @@ do what a C compiler would do, and preserve modularity.
   type, so the caller knows the callee gives back as many elements as it lent. The caller writes
   them back with `Op.splice`, whose test of the length the type discharges, as Core's write-back
   of a slice tests it.
-- An exclusive slice is not bound by `let`. The normal form reads a slice as a copy of its
-  elements, which is exact for a shared slice under the borrow checker's rule that its array is
-  not written while it is live, and an exclusive slice that a body wrote through would need the
-  writes copied back, which a call already does.
+- An exclusive slice is not bound by `let`, so a body writes through an exclusive slice only by
+  passing it to a call, which writes the callee's final elements back into the array.
+- A typed term holds a slice as a `Span`, the positions of its elements in its array, and reads an
+  element in the array when the read runs, as Core does, so the normal form agrees with Core even
+  for a body that writes the array while a slice of it is live, which the borrow checker refuses.
+  A slice parameter's elements are an array in a cell below the parameters', as a reference's
+  target is. A callee with an exclusive slice parameter is seen through `Fun.via`, which passes the
+  elements at the callee's own types and converts the final value back, so the caller's
+  `denote_eq` reads the callee only through its `Agrees`.
 - A cursor is a shared slice and a window, two `let` variables in Core and in the normal form, and
   a cursor parameter is the two parameters `c_data : &[T]` and `c : &mut Window`. Core's checks
   refuse an assignment of a slice, so a cursor does not narrow by reassigning a slice. A window is a
@@ -875,6 +887,11 @@ do what a C compiler would do, and preserve modularity.
   stated with `getElem?`, which `simp` reads as an index into the list the slice was cut from.
 - A loop `for x in s` over a slice is the loop over an array's elements, bounded by `s.len` at run
   time and by `sizeMax` as its static bound, so its declared cost is a multiple of `sizeMax`.
+- A typed term holds a cursor's window in a cell of code `Code.window lo₀ hi₀`: a cursor
+  parameter's window enters as `Window.start c`, of the bounds `c.lo` and `c.hi`, and a local
+  cursor's lies inside the array its slice views. A call lends the window through `Fun.via`,
+  which recasts it to the callee's bounds and the final window back to the caller's with
+  `Window.recastK`, a test of the bounds that the normal form's `safe` proves.
 - A function that calls an extern takes no exclusive slice or cursor, because the normal form of an
   effectful function's contract puts its results in a tuple whose types cannot name a parameter.
 
@@ -939,7 +956,10 @@ do what a C compiler would do, and preserve modularity.
   of a generic one, with the placeholders replaced by Lean variables.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
   calls, named after the callee's section variables, under the instance's symbol, so a call of an
-  instance is proved exactly as a call of any other function. `scripts/test-multimodule.sh`
+  instance is proved exactly as a call of any other function. A caller's typed term calls the
+  instance as a callee of its own: the parameters at the instance's arguments, the normal form
+  and the `Agrees` applied to them, and the instance's symbol. A generic function's own body has
+  no typed term, and `mp_eval` proves its `denote_eq`. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 
