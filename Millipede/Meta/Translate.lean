@@ -15,12 +15,12 @@ definition. The normal form is the typed term's denotation, partially evaluated 
 denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
 term: one theorem, proved once, whose premises are the callees' agreements.
 
-The translation covers straight-line code over scalars, `()`, arrays, and structures at any
-indices and without ghost fields, with reads and assignments of their fields and elements, `if`,
-loops over
-a range, parameters passed by shared or exclusive reference, and calls of functions and externs
-that pass at most one argument by reference, a place whose indices are atoms, after which every
-argument is an atom, so that Core borrows the place next to the call. A body with
+The translation covers straight-line code over scalars, `()`, arrays, structures with or without
+ghost data, refinements and enums at any indices, with reads and assignments of their fields and
+elements, `if`, `match`, loops over a range, parameters passed by shared or exclusive reference,
+and calls of functions and externs that pass arguments by reference, places whose indices are
+atoms and, when there are several, without elements, after which every argument is an atom, so
+that Core borrows the places next to the call. A body with
 anything else fails to translate, and `mp def` falls back to the normal form in `do` notation and
 the symbolic evaluation of `mp_eval`. The normal form of an effectful function takes the context of
 a run and the world before the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
@@ -64,8 +64,8 @@ def optName : Option String → Expr
   | some n => mkApp2 (.const ``Option.some [0]) (tc ``String) (mkStrLit n)
   | none => mkApp (.const ``Option.none [0]) (tc ``String)
 
-/-- The code of a type that typed terms cover: a scalar, `()`, an array of such, or a structure
-without ghost fields whose fields are such, at any indices. -/
+/-- The code of a type that typed terms cover: a scalar, `()`, an array of such, or a structure or
+refinement type whose data fields are such, at any indices. -/
 partial def codeOf : MTy → MetaM Expr
   | .unit => pure (tc ``Typed.Code.unit)
   | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
@@ -74,10 +74,8 @@ partial def codeOf : MTy → MetaM Expr
     -- the payload of a constructor of several fields is the store of their values
     if (← getEnv).isConstructor head.decl then
       return mkApp (tc ``Typed.Code.fields) (listOf codeTy (← fields.mapM (codeOf ·.2)))
-    let some info := getStructureInfo? (← getEnv) head.decl
-      | throwError "`{head.decl}` is not a structure"
-    unless info.fieldNames.size == fields.length do
-      throwError "a typed term does not cover a structure with ghost fields"
+    unless isStructure (← getEnv) head.decl || (← refinementBase? head.decl).isSome do
+      throwError "`{head.decl}` is not a structure"
     discard <| fields.mapM (codeOf ·.2)
     let inst ← synthInstance (mkApp (tc ``Millipede.Data) head.type)
     return mkApp2 (tc ``Typed.Code.mk) head.type inst
@@ -129,45 +127,103 @@ def storeVar (cs : List Expr) (k : Nat) : Expr :=
   (List.range k).foldr (init := mkApp2 (tc ``Typed.Var.zero) cs[k]! (listOf codeTy (cs.drop (k + 1))))
     fun j v => mkApp4 (tc ``Typed.Var.succ) cs[k]! cs[j]! (listOf codeTy (cs.drop (j + 1))) v
 
+/-- Elaborate `stx` against the type `expected`, in the local context, and fail, logging nothing,
+where it does not elaborate to a term without `sorry` or metavariables. -/
+def elabAt (stx : Term) (expected : Expr) : MetaM Expr := do
+  let saved := (← getThe Lean.Core.State).messages
+  modifyThe Lean.Core.State fun st => { st with messages := {} }
+  let e ← (Elab.Term.withoutErrToSorry do
+    instantiateMVars (← Elab.Term.elabTermAndSynthesize stx expected) : Elab.Term.TermElabM _).run'
+  let failed := (← getThe Lean.Core.State).messages.hasErrors
+  modifyThe Lean.Core.State fun st => { st with messages := saved }
+  if failed || e.hasSorry || e.hasMVar then throwError "a typed term could not elaborate {stx}"
+  return e
+
+/-- The evidence `∀ …, upd … = some z → …` that a checked constructor `upd`, a structure's `mk?` or
+`Op.refine`, gives the value of its data fields where it gives one: each proposition is taken off,
+and what is left holds by evaluation. -/
+def ghostEvidence (decl : Name) (ty : Expr) : MetaM Expr := do
+  -- one proposition for each ghost field, or the one of a refinement
+  let n := ((← fieldKinds? decl).map fun ks => (ks.filter (·.ghost)).length).getD 1
+  let peel ← `(tactic| obtain ⟨_, h⟩ := Millipede.Op.ghost_eq_some.mp h)
+  elabAt (← `(by
+    intros
+    rename_i h
+    try simp only [Millipede.Typed.Fun.apply] at h
+    $[$(Array.replicate n peel)]*
+    have e := Option.some.inj h
+    subst e
+    rfl)) ty
+
+/-- The type of the first explicit argument of `f`, the evidence that a record of `Typed` takes. -/
+def evidenceTy (f : Expr) : MetaM Expr := do
+  let .forallE _ ty _ _ ← whnf (← inferType f) | throwError "the evidence of a typed term"
+  return ty
+
 /-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
 its projection, its update and the evidence that they are Core's, which holds by evaluation. A
-field of the payload of a constructor of several fields is a value of the store of them. -/
+field of the payload of a constructor of several fields is a value of the store of them. A field
+that a proposition of ghost data mentions is updated by the checked constructor, which fails where
+the proposition does; any other field keeps the proofs as they are. -/
 def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := do
   let .struct head fields := ty | throwError "a field of a value that is not a structure"
   let (c, d) := (← codeOf ty, ← codeOf fieldTy)
   let (t, dLean) := (← leanOf c, ← leanOf d)
-  let (get, set) ← if (← getEnv).isConstructor head.decl then
-      let cs ← fields.mapM (codeOf ·.2)
-      let v := storeVar cs k
-      let csE := listOf codeTy cs
-      pure (mkApp3 (tc ``Typed.Var.get) csE d v, mkApp3 (tc ``Typed.Var.set) csE d v)
-    else do
-      let get ← withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
-      let set ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
-        let args ← fields.mapM fun (f, _) => if f == fname then pure y else mkProjection x f
-        mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args.toArray)
-      pure (get, set)
+  let payload := (← getEnv).isConstructor head.decl
+  let (cs, idx) := (← fields.mapM (codeOf ·.2), mkNatLit k)
+  let get ← if payload then pure (mkApp3 (tc ``Typed.Var.get) (listOf codeTy cs) d (storeVar cs k))
+    else withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
   let val (c x : Expr) := mkApp2 (tc ``Typed.Code.val) c x
   let optVal := mkApp (.const ``Option [0]) (tc ``Core.Val)
-  let sel := mkApp3 (.const ``List.cons [0]) (tc ``Nat) (mkNatLit k) (mkApp (.const ``List.nil [0]) (tc ``Nat))
+  let sel := mkApp3 (.const ``List.cons [0]) (tc ``Nat) idx (mkApp (.const ``List.nil [0]) (tc ``Nat))
   let getVal ← withLocalDeclD `x t fun x => do
     mkLambdaFVars #[x] (eqRefl optVal (mkApp2 (tc ``Core.Val.get) (val c x) sel))
+  let field (setK setVal : Expr) := checkEvidence
+    (mkAppN (tc ``Typed.Field.mk) #[c, d, idx, get, setK, getVal, setVal])
+    m!"the encoding of `{head.decl}` is not its fields'"
+  let upd? ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+    let some upd ← ghostUpdate? ty fname (mkIdent `x) (mkIdent `y) | pure none
+    return some (← mkLambdaFVars #[x, y] (← elabAt upd (mkApp (.const ``Option [0]) t)))
+  if let some upd := upd? then
+    let partialVal := mkApp4 (tc ``Typed.Field.partialK_val) c d idx upd
+    return ← field (mkApp3 (tc ``Typed.Field.partialK) c d upd)
+      (mkApp partialVal (← ghostEvidence head.decl (← evidenceTy partialVal)))
+  let set ← if payload then pure (mkApp3 (tc ``Typed.Var.set) (listOf codeTy cs) d (storeVar cs k))
+    else withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+      -- every field of the structure, its ghost data too, but the one replaced
+      let names := getStructureFields (← getEnv) head.decl
+      let args ← names.mapM fun f => if f == fname then pure y else mkProjection x f
+      mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args)
   let setVal ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
     mkLambdaFVars #[x, y] (eqRefl optVal (mkApp3 (tc ``Core.Val.set) (val c x) sel (val d y)))
-  checkEvidence (mkAppN (tc ``Typed.Field.mk) #[c, d, mkNatLit k, get, set, getVal, setVal])
-    m!"the encoding of `{head.decl}` is not its fields'"
+  field (mkApp3 (tc ``Typed.Field.totalK) c d set)
+    (mkApp5 (tc ``Typed.Field.totalK_val) c d idx set setVal)
 
 /-- The shape of a structure or an array type and the codes of its parts: its constructor,
 curried, and the evidence that its encoding is the aggregate of its parts', which holds by
-evaluation. -/
+evaluation. A structure with ghost data, or a refinement, is built by its checked constructor,
+which fails where a proposition does. -/
 def shapeOf (ty : MTy) : MetaM (Expr × Expr) := do
   let c ← codeOf ty
+  let fail := m!"the encoding of a {ty.display} is not its parts'"
   let (cs, build) ← match ty with
     | .struct head fields => do
       let cs ← fields.mapM (codeOf ·.2)
+      let tys ← cs.mapM leanOf
+      if ← hasGhost head.decl then
+        let csE := listOf codeTy cs
+        let mk ← withLocalDeclsDND (tys.toArray.zipIdx.map fun (t, i) => (.mkSimple s!"x{i}", t))
+          fun xs => do
+            let some stx ← ghostBuild? head.decl ((List.range xs.size).toArray.map
+                fun i => mkIdent (.mkSimple s!"x{i}")) | throwError fail
+            mkLambdaFVars xs (← elabAt stx (mkApp (.const ``Option [0]) (← leanOf c)))
+        let partialVal := mkApp3 (tc ``Typed.Shape.partialK_val) csE c mk
+        let shape ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c,
+          mkApp3 (tc ``Typed.Shape.partialK) csE c mk,
+          mkApp partialVal (← ghostEvidence head.decl (← evidenceTy partialVal))]) fail
+        return (shape, csE)
       if !(← getEnv).isConstructor head.decl then pure (cs, ← ctorOf head.type) else
       -- the payload of a constructor of several fields is the tuple of their values
-      let tys ← cs.mapM leanOf
       let build ← withLocalDeclsDND (tys.toArray.map (`x, ·)) fun xs => do
         mkLambdaFVars xs (← xs.foldrM (init := tc ``Unit.unit) fun x acc => mkAppM ``Prod.mk #[x, acc])
       pure (cs, build)
@@ -183,8 +239,9 @@ def shapeOf (ty : MTy) : MetaM (Expr × Expr) := do
   let csE := listOf codeTy cs
   let buildVal ← withLocalDeclD `s (mkApp (tc ``Typed.Store) csE) fun s => do
     mkLambdaFVars #[s] (eqRefl (tc ``Core.Val) (mkApp (tc ``Core.Val.agg) (mkApp2 (tc ``Typed.Store.cells) csE s)))
-  let shape ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c, build, buildVal])
-    m!"the encoding of a {ty.display} is not its parts'"
+  let shape ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c,
+    mkApp3 (tc ``Typed.Shape.totalK) csE c build,
+    mkApp4 (tc ``Typed.Shape.totalK_val) csE c build buildVal]) fail
   return (shape, csE)
 
 /-- The number of values of a scalar on a 32-bit target, which bounds the numerals a typed term
@@ -530,6 +587,13 @@ def atomicPlace : Pl → Bool
   | .field base .. | .deref base _ => atomicPlace base
   | .index base i _ => atomicPlace base && isAtomic i
 
+/-- Whether a place has no element, so that it resolves to the same path whatever cells the
+borrows next to a call push. -/
+def staticPlace : Pl → Bool
+  | .var .. => true
+  | .field base .. | .deref base _ => staticPlace base
+  | .index .. => false
+
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
 partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
@@ -633,11 +697,15 @@ partial def peek (g : Env) : Pl → MetaM (Expr → Expr)
   | _ => throwError "a typed term does not cover a precondition of an expression"
 
 /-- Bind the arguments of a call of a callee whose parameters are `ps`, as `genAtoms` does: an
-argument passed by value to an atom, and the one argument passed by reference to its place, after
-which every argument is an atom, so that Core borrows the place next to the call. -/
+argument passed by value to an atom, and an argument passed by reference to its place, after
+which every argument is an atom, so that Core borrows the places next to the call. Several places
+are covered when none has an element. -/
 partial def trArgs (g : Env) (ps : List (Expr × MTy)) (es : List Ex) (k : Env → Expr → TM TExp) :
     TM TExp := do
   unless ps.length == es.length do throwError "a call with another number of arguments"
+  let borrows := es.filterMap fun | .borrow _ p => some p | _ => none
+  unless borrows.length ≤ 1 || borrows.all staticPlace do
+    throwError "a typed term covers several arguments passed by reference only without elements"
   go g (ps.map (·.2)) es [] false
 where
   go (g : Env) : List MTy → List Ex → List ArgAt → Bool → TM TExp
@@ -646,7 +714,6 @@ where
       match e, ty with
       | .borrow exclusive p, .ref exclusive' _ =>
         unless exclusive == exclusive' do throwError "a borrow of another kind than the parameter"
-        if lent then throwError "a typed term covers one argument passed by reference to a call"
         unless atomicPlace p do throwError "a typed term does not cover a borrow of a computed index"
         trPlace g p fun g p => go g tys es (.ref exclusive p :: as) true
       | .borrow .., _ | _, .ref .. => throwError "a typed term does not cover this argument"
@@ -909,7 +976,8 @@ def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.collect, ``Typ
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
   ``List.reverseAux, ``Typed.Code.arr, ``Typed.Code.fields, ``Typed.Build, ``Typed.Build.apply,
-  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK]
+  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK, ``Typed.Field.totalK,
+  ``Typed.Field.partialK, ``Typed.Shape.totalK, ``Typed.Shape.partialK]
 
 /-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
 denotation stays a `let`. -/
