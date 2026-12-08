@@ -21,7 +21,8 @@ without the place a `replace` had read, every `replace` of a linear part was ref
 check. Each refusal below is a seeded breach of a rule; deleting its check from
 `Meta/Linear.lean` or `Meta/Quantity.lean` makes its `#guard_msgs` fail.
 `doubleTime`'s normal form comes from its typed term, which its trace shows: when typed terms
-refused types with indices, the trace gave the refusal and its `#guard_msgs` failed.
+refused types with indices, the trace gave the refusal and its `#guard_msgs` failed, and
+`swapToken`'s trace fails in the same way when typed terms refuse `replace`.
 -/
 
 set_option experimental.vcgen true
@@ -139,6 +140,17 @@ mp def spend (t : Token) : UInt64 := do
   let ⟨serial⟩ := t
   serial
 
+-- a typed term covers `replace`, the old value read and the place assigned under it
+/--
+trace: [mp.translate] MetaIndices.swapToken: the normal form fun h =>
+      have old := h.tok;
+      have h := { tok := { serial := h.count }, count := h.count };
+      do
+      let r ← spend old
+      pure (r, h)
+-/
+#guard_msgs in
+set_option trace.mp.translate true in
 mp def swapToken (h : &mut Holder) : UInt64 := do
   let old := replace h.tok ⟨h.count⟩
   spend old

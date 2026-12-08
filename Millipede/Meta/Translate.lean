@@ -661,7 +661,18 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
       | .unit => pure (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
       | _ => throwError "a typed term does not cover a precondition of an expression"
     guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms (← trBlock g tail rest)
-  | .letDecl _ _ _ _ (.replace ..) :: _ => throwError "a typed term does not cover `replace`"
+  | .letDecl id name ty _ (.replace p rhs) :: rest =>
+    -- the old value, then the place assigned under it, as `genBlock` builds its Core term
+    trPlace g p fun g p => do
+      let (pl, c) := p g
+      let g' := g.bind id c
+      let (pl', _) := p g'
+      let (r, c') ← trExp g' false rhs
+      unless c == c' && c == (← codeOf ty) do throwError "a `replace` of another type"
+      let (body, d) ← trBlock g' tail rest
+      let assign := mkAppN (← exp ``Typed.Exp.assign) #[g'.scope, c, pl', r]
+      letIn g (some name.toString) (mkApp3 (← exp ``Typed.Exp.read) g.scope c pl, c)
+        (mkAppN (← exp ``Typed.Exp.seq) #[g'.scope, tc ``Typed.Code.unit, d, assign, body], d)
   | .letDecl id name ty _ rhs :: rest => do
     let bound ← trExp g false rhs
     unless bound.2 == (← codeOf ty) do throwError "a `let` of another type"

@@ -569,7 +569,7 @@ do what a C compiler would do, and preserve modularity.
   `mp_eval` stays its proof.
 - The translation covers straight-line code over scalars, `()`, arrays of these, structures
   of these, at any indices and without ghost fields, and enums and `Result`s whose constructors
-  hold at most one field, with reads and assignments of fields and elements;
+  hold at most one field, with reads and assignments of fields and elements and `replace`;
   `if`; `match`; loops over a range with `break`, `continue` and `return`; parameters of such values
   passed by shared or exclusive reference; and calls of functions and externs that take such
   values by value or by reference.
