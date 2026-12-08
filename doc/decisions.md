@@ -1348,3 +1348,22 @@ example is refused, and `Tests/LinkChecks.lean` checks the message. A program th
 as `multi` of `scripts/test-multimodule.sh`, is still linked without a stack bound, and so is
 every program on macOS and Windows, whose system library makes a program that makes a system call
 unbounded; no headline covers these.
+
+## Checked functions give values of their types
+
+`TypeSound.fn_fits` and `TypeSound.fn_refFree` prove what the claim `Link.Pending.Typed.Statement`
+said, and it is gone from `PassClaims`. The claim spoke of representable results, which are about
+the words and spans of a call, so a callee's fact could not be used inside a Core run. A symbol now
+publishes `TypeSound.MeaningFits` instead: passed values that fit its parameters, it gives back a
+result and final values that fit their types, where a value fits a type when it encodes at it.
+`MeaningFits.representable` turns this into the representable results the canonical environment
+asks, because a call that represents its arguments passes values that fit and an encoding has its
+type's size. Each function's proof takes only its own checks and these facts of its callees.
+
+Two checks were added where they were cheaper than a proof: `Check.typeOf` refuses the length of an
+array and an enum constructor's tag when they do not fit a word, since such a value does not encode.
+No example is refused.
+
+A `borrow2` of places that hold references is accepted by the checks but its value cannot be kept
+by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
+`Check.localTyOk`, which is all a `let` or a function's result needs.

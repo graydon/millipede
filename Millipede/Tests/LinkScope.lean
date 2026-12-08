@@ -8,8 +8,8 @@ public import Millipede.Link.Built
 The theorem of one function, `FnBuild.realises`, assumes of the program only that the symbols the
 function calls realise their declarations, and the theorem of one module, `UnitBuild.realises`,
 only what `UnitLinked` says of the module's own symbols and the declarations it is compiled
-against. The guards below pin their statements, the records the claims of the build give and
-those claims, so a premise about every symbol of the program cannot be added unseen: seeding one,
+against. The guards below pin their statements, the records the claims of the build give, and
+the premises of `TypeSound.fn_fits` and `TypeSound.fn_refFree`, so a premise about every symbol of the program cannot be added unseen: seeding one,
 such as a hypothesis or a field that every symbol realises its declaration, changes the printed
 statement and fails the guard. The shared modularity patterns refuse such a hypothesis, and the
 earlier whole-program premise, by name.
@@ -366,7 +366,7 @@ fields:
   Millipede.Link.ProgramCode.Realises.stackRoom : ∀ (addr : Nat),
       program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym
   Millipede.Link.ProgramCode.Realises.typed : ∀ (sig : Core.Sig),
-      program.sigs sym = some sig → MeaningRepresentable sig (program.core sym)
+      program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym)
   Millipede.Link.ProgramCode.Realises.appends : ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
       program.core sym args world = some r → world <+: r.world
   Millipede.Link.ProgramCode.Realises.refFree : Inline.RefFree (program.core sym)
@@ -378,7 +378,7 @@ constructor:
           RealisesWithin (program.site addr sym) (program.symbolCost sym) (program.canonical sym))
     (noC : ∀ (addr : Nat), program.symbolAddr sym = some addr → X64.cEntryAt program.env addr = none)
     (stackRoom : ∀ (addr : Nat), program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym)
-    (typed : ∀ (sig : Core.Sig), program.sigs sym = some sig → MeaningRepresentable sig (program.core sym))
+    (typed : ∀ (sig : Core.Sig), program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym))
     (appends :
       ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
         program.core sym args world = some r → world <+: r.world)
@@ -387,13 +387,22 @@ constructor:
 #guard_msgs in #print ProgramCode.Realises
 
 /--
-info: @[expose] def Millipede.Link.Pending.Typed.Statement : Prop :=
-∀ (ctx : Core.Ctx) (f : Core.Fn),
-  ctx.width = Core.Width.w64 →
-    Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok () ∧ Borrow.fn Core.Width.w64 f = Except.ok () →
-      (∀ (sym : String) (sig : Core.Sig),
-          (sym, sig) ∈ Lower.callSites f.body → MeaningRepresentable sig (ctx.env sym)) →
-        (∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)) →
-          MeaningRepresentable f.sig (Core.Fn.meaning ctx f) ∧ Inline.RefFree (Core.Fn.meaning ctx f)
+info: structure Millipede.TypeSound.FnPremises (ctx : Core.Ctx) (f : Core.Fn) : Prop
+number of parameters: 2
+fields:
+  Millipede.TypeSound.FnPremises.width : ctx.width = Core.Width.w64
+  Millipede.TypeSound.FnPremises.checked : Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok ()
+  Millipede.TypeSound.FnPremises.borrowed : Borrow.fn Core.Width.w64 f = Except.ok ()
+  Millipede.TypeSound.FnPremises.calls : ∀ (sym : String) (sig : Core.Sig),
+      (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym)
+  Millipede.TypeSound.FnPremises.calleesRefFree : ∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)
+constructor:
+  Millipede.TypeSound.FnPremises.mk {ctx : Core.Ctx} {f : Core.Fn} (width : ctx.width = Core.Width.w64)
+    (checked : Check.fn Core.Width.w64 (Lower.callSites f.body) f = Except.ok ())
+    (borrowed : Borrow.fn Core.Width.w64 f = Except.ok ())
+    (calls :
+      ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.callSites f.body → TypeSound.MeaningFits sig (ctx.env sym))
+    (calleesRefFree : ∀ (sym : String), sym ∈ f.body.callees → Inline.RefFree (ctx.env sym)) :
+    TypeSound.FnPremises ctx f
 -/
-#guard_msgs in #print Pending.Typed.Statement
+#guard_msgs in #print TypeSound.FnPremises

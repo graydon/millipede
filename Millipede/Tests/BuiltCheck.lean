@@ -8,8 +8,8 @@ meta import Millipede.Tests.E2EPrograms
 /-!
 # The typing claim on compiled examples
 
-The guards below evaluate the part of the claim `Link.Pending.Typed.Statement` that a run decides,
-on the source reactors of `countdown`, `bumper` and `multi`: `reactorTyped` checks that each call
+The guards below evaluate the part of the theorem `TypeSound.fn_fits` that a run decides, on the
+source reactors of `countdown`, `bumper` and `multi`: `reactorTyped` checks that each call
 of `init` and `step` in the reactor's run gives back a root whose encoding has the root's size.
 
 Seeding a bug in the size the check expects, eight bytes more than the root's, makes
