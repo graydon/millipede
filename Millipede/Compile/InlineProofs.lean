@@ -563,12 +563,12 @@ def SubstitutesRun (ctx : Ctx) (g : Fn) : Prop :=
       ∃ out', e.eval ctx st = some out' ∧ out.Same out'
 
 /-- **A substitute runs as the call it replaces**: each substitute for a call of a function that
-passes the checks, whose symbol means its body and whose callees give back no reference, runs as
-the call, when the call passes a reference for each reference parameter and values without
-references. -/
+passes the checks, whose symbol means its body, and which and whose callees give back no
+reference when passed none, runs as the call, when the call passes a reference for each
+reference parameter and values without references. -/
 def Call.Statement : Prop :=
   ∀ (ctx : Ctx) (callable : List (String × Sig)) (g : Fn), checked ctx.width callable g →
-    ctx.env g.name = g.meaning ctx → (∀ sym ∈ g.body.callees, RefFree (ctx.env sym)) →
+    ctx.env g.name = g.meaning ctx → (∀ sym ∈ g.name :: g.body.callees, RefFree (ctx.env sym)) →
     SubstitutesRun ctx g
 
 /-- The final values of a function's parameters depend only on the cells. -/
@@ -620,8 +620,11 @@ theorem statement_of_call (call : Call.Statement) : Statement := by
         subst named sameSig
         obtain ⟨calls, checked⟩ := premises.inlinableChecked g isCallee
         exact call ctx calls g checked
-          (premises.envMeans g isCallee) (fun sym called => premises.calleesRefFree sym
-            (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, isCallee, called⟩)))
+          (premises.envMeans g isCallee) (fun sym called => by
+            rcases List.mem_cons.mp called with rfl | called
+            · exact premises.calleesRefFree _ (List.mem_append_left _ member)
+            · exact premises.calleesRefFree sym
+                (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, isCallee, called⟩)))
           args' e sub st o refs ranCall
       have good : ∀ visit ∈ visits ctx f.body
           { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 },

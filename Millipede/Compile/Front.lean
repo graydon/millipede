@@ -14,3 +14,4 @@ public import Millipede.Compile.LowerScalar
 public import Millipede.Compile.LowerSim
 public import Millipede.Compile.Unit
 public import Millipede.Compile.InlineProofs
+public import Millipede.Compile.InlineFrame
