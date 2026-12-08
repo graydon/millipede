@@ -20,6 +20,8 @@ The suite has caught a seeded bug: when `Moved.drop` in `Compile/Borrow.lean` re
 without the place a `replace` had read, every `replace` of a linear part was refused by the Core
 check. Each refusal below is a seeded breach of a rule; deleting its check from
 `Meta/Linear.lean` or `Meta/Quantity.lean` makes its `#guard_msgs` fail.
+`doubleTime`'s normal form comes from its typed term, which its trace shows: when typed terms
+refused types with indices, the trace gave the refusal and its `#guard_msgs` failed.
 -/
 
 set_option experimental.vcgen true
@@ -233,6 +235,12 @@ structure Span (u : Measure Dim) where
   hi : UInt64
   ordered : lo ≤ hi
   deriving Data
+
+-- a typed term covers a type with indices, so the normal form comes from the translation
+/-- trace: [mp.translate] MetaIndices.doubleTime: the normal form fun t => pure { val := t.val + t.val } -/
+#guard_msgs in
+set_option trace.mp.translate true in
+mp def doubleTime (t : Q ns) : Q ns := t +% t
 
 mp def spanOf (a : UInt64) : Span us := ⟨a, a +% 0⟩
 

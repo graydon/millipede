@@ -7,10 +7,8 @@ normal form. `scripts/test-examples.sh` tests the compiled code of the five exam
 arenas on their corpora against the references of `scripts/examples/reference.py`.
 
 The functions that call externs and state a trace contract, `upperStep` of
-`Millipede/Examples/Upper.lean` and `writeNumber` and `multiStep` of `multi`, and `writeOk` and
-`writeBad` of `Http.lean`, which a typed term covers, have a normal form, and `mp def` proves their
-`safe` from `f.spec` and `f.denote_eq`. `respond` and `httpStep` of `Http.lean` state no trace
-contract and take the root by reference, so they have no normal form, and `mp def` proves their
-`safe` with `mp_safe`, which evaluates the Core term against every oracle at every width of a
-word. `scripts/test-examples.sh` links `upper` and `http` with `mp build`, which refuses a program with an unproved theorem, and with gcc, and
-compares the executables' runs with those of `scripts/examples/reference.py`.
+`Millipede/Examples/Upper.lean` and `writeNumber` and `multiStep` of `multi`, and the functions of
+`Http.lean`, which typed terms cover, have a normal form, and `mp def` proves their `safe` from
+`f.spec` and `f.denote_eq`. `scripts/test-examples.sh` links `upper` and `http` with `mp build`,
+which refuses a program with an unproved theorem, and with gcc, and compares the executables' runs
+with those of `scripts/examples/reference.py`.

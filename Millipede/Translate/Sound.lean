@@ -206,6 +206,24 @@ theorem State.set_snoc (st : State) (path : Core.Path) (k : Nat) (v : Val) :
       cases w.set [k] v <;> simp [State.set, hcell]
   · rfl
 
+/-- The place a reference parameter names resolves to the path of its target cell. -/
+theorem resolve_deref (width : Width) {scope : List Code} {c : Code} {exclusive : Bool} {level : Nat}
+    (ref : Var scope (Code.ref exclusive level c)) (target : Var scope c)
+    (located : (target.idx + level + 1 == scope.length) = true) {s : Store scope} {st : State}
+    (hst : st.cells = s.cells) :
+    (Core.Place.deref (.var ref.idx)).resolve width st = some ⟨st.cells.length - 1 - target.idx, []⟩ := by
+  have hlen : st.cells.length = scope.length := by rw [hst, Store.length_cells]
+  have hlt : ref.idx < st.cells.length := hlen ▸ ref.idx_lt
+  have hvar := resolve_var width st hlt
+  have hget := get_var st hlt
+  simp only [Core.Place.resolve] at hvar ⊢
+  simp only [hvar]
+  rw [hget]
+  simp only [hst, Var.getElem_cells]
+  simp only [beq_iff_eq] at located
+  show some (⟨level, []⟩ : Core.Path) = _
+  rw [show level = st.cells.length - 1 - target.idx by omega, hst]
+
 theorem arr_val {c : Code} {n : Nat} (a : (Code.arr c n).lean) :
     (Code.arr c n).val a = .agg (a.toList.map c.val) := (rfl)
 
@@ -244,6 +262,11 @@ theorem Place.getK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
     exact ⟨{ path with sel := path.sel ++ [i.den s] }, _,
       by simp [Place.erase, Core.Place.resolve, hr, hi, hg, Core.Scalar.nat, hlen, hlt],
       by simp [State.get_snoc, hg, Core.Val.get, hget], hk⟩
+  | deref n ref target located =>
+    intro A k a h
+    have hlt : target.idx < st.cells.length := by rw [hst, Store.length_cells]; exact target.idx_lt
+    exact ⟨_, target.get s, resolve_deref width ref target located hst,
+      by rw [get_var _ hlt, hst, Var.getElem_cells], h⟩
 
 /-- Where replacing a place's value by `y` in a store, and passing the store to `k`, gives an
 answer, Core resolves the place to a path, and replacing the value there by the encoding of `y`
@@ -292,31 +315,243 @@ theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
     simp [Core.Val.set, hget]
     rw [← List.map_set]
     rfl
-
-theorem Atoms.vals_eq {scope cs : List Code} (args : Atoms scope cs) (s : Store scope) :
-    args.vals s = (args.store s).cells := by
-  induction args <;> simp_all [Atoms.vals, Atoms.store, Store.cells]
+  | deref n ref target located =>
+    intro A y k a h
+    have hlt : target.idx < st.cells.length := by rw [hst, Store.length_cells]; exact target.idx_lt
+    exact ⟨_, target.set s y, resolve_deref width ref target located hst,
+      by rw [set_var _ hlt, hst, Var.set_cells],
+      fun i hi => by rw [Var.set_cells, List.getElem?_set_ne (Ne.symm hi : target.idx ≠ i)], h⟩
 
 theorem Atoms.mapM_eval (width : Width) {scope cs : List Code} (args : Atoms scope cs)
-    (s : Store scope) : args.erase.mapM (Core.Atom.eval width s.cells) = some (args.vals s) := by
-  induction args <;> simp_all [Atoms.erase, Atoms.vals, Atom.eval_erase]
+    (s : Store scope) : args.erase.mapM (Core.Atom.eval width s.cells) = some (args.store s).cells := by
+  induction args <;> simp_all [Atoms.erase, Atoms.store, Store.cells, Atom.eval_erase]
 
-theorem Atoms.passArgs {scope cs : List Code} (args : Atoms scope cs) (s : Store scope)
-    (byVal : byValue cs = true) (st : State) :
-    st.passArgs (cs.map Code.ty) (args.vals s) = some (args.vals s) := by
-  induction args <;> simp_all [byValue, Atoms.vals, State.passArgs, State.passArg]
+/-- An atom under more binders, in cells with more variables innermost, has its value. -/
+theorem shiftAtom_eval (width : Width) (pre cells : List Val) (a : Core.Atom) :
+    (shiftAtom pre.length a).eval width (pre ++ cells) = a.eval width cells := by
+  cases a <;> simp [shiftAtom, Core.Atom.eval, List.getElem?_append_right]
 
-theorem Atoms.writeBack {scope cs : List Code} (args : Atoms scope cs) (s : Store scope)
-    (byVal : byValue cs = true) (st : State) :
-    st.writeBack (cs.map Code.ty) (args.vals s) [] = some st := by
+/-- The value at a path of a state with more cells innermost. -/
+theorem State.get_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
+    {path : Core.Path} (h : path.root < st.cells.length) : st'.get path = st.get path := by
+  have hidx : pre.length + st.cells.length - 1 - path.root - pre.length =
+      st.cells.length - 1 - path.root := by omega
+  simp only [State.get, State.cellAt, hcells, List.length_append, h, ite_true,
+    Nat.lt_of_lt_of_le h (Nat.le_add_left _ _)]
+  rw [List.getElem?_append_right (by omega), hidx]
+
+/-- Replacing the value at a path of a state with more cells innermost. -/
+theorem State.set_pre {st st' : State} {pre : List Val} (hcells : st'.cells = pre ++ st.cells)
+    {path : Core.Path} (h : path.root < st.cells.length) (v : Val) :
+    st'.set path v = (st.set path v).map fun st'' => { st' with cells := pre ++ st''.cells } := by
+  have hidx : pre.length + st.cells.length - 1 - path.root - pre.length =
+      st.cells.length - 1 - path.root := by omega
+  simp only [State.set, State.cellAt, hcells, List.length_append, h, ite_true,
+    Nat.lt_of_lt_of_le h (Nat.le_add_left _ _)]
+  rw [List.getElem?_append_right (by omega), hidx]
+  split <;> (try split) <;>
+    simp [List.set_append_right _ _ (by omega : pre.length ≤ pre.length + st.cells.length - 1 - path.root),
+      hidx]
+
+theorem State.root_lt_of_get {st : State} {path : Core.Path} {v : Val}
+    (h : st.get path = some v) : path.root < st.cells.length := by
+  simp only [State.get, State.cellAt] at h
+  split at h <;> (try split at h) <;> simp_all
+
+theorem State.root_lt_of_set {st st' : State} {path : Core.Path} {v : Val}
+    (h : st.set path v = some st') : path.root < st.cells.length := by
+  simp only [State.set, State.cellAt] at h
+  split at h <;> (try split at h) <;> simp_all
+
+theorem Param.cells_codes {p : Param} {ps : List Param} (xs : Store (Param.codes (p :: ps))) :
+    xs.cells = p.code.val xs.1 :: Store.cells (codes := Param.codes ps) xs.2 := rfl
+
+namespace Args
+
+variable {scope : List Code} {ps : List Param}
+
+/-- The Core values the atoms of a call give, where the variable a borrow binds holds `held`. -/
+def coreVals : {ps : List Param} → Args scope ps → Store scope → Val → List Val
+  | _, .nil, _, _ => []
+  | _, .val (c := c) a rest, s, held => c.val (a.den s) :: rest.coreVals s held
+  | _, .ref _ _ rest, s, held => held :: rest.coreVals s held
+
+/-- The values `xs` that the arguments pass in the store `s`: each atom's value, and for each
+place, the value at `path` of the Core state `st`. -/
+def Pass (st : State) (s : Store scope) (path : Core.Path) :
+    {ps : List Param} → Args scope ps → Store (Param.codes ps) → Prop
+  | _, .nil, _ => True
+  | _, .val a rest, xs => xs.1 = a.den s ∧ rest.Pass st s path xs.2
+  | _, .ref (c := c) _ _ rest, xs => st.get path = some (c.val xs.1) ∧ rest.Pass st s path xs.2
+
+theorem Pass.anyPath {st : State} {s : Store scope} {path path' : Core.Path} :
+    ∀ {ps : List Param} {args : Args scope ps} {xs : Store (Param.codes ps)}, args.refs = 0 →
+      args.Pass st s path xs → args.Pass st s path' xs
+  | _, .nil, _, _, _ => trivial
+  | _, .val _ rest, _, h0, pass => ⟨pass.1, Pass.anyPath (args := rest) h0 pass.2⟩
+  | _, .ref .., _, h0, _ => by simp [refs] at h0
+
+theorem Pass.get_some {st : State} {s : Store scope} {path : Core.Path} :
+    ∀ {ps : List Param} {args : Args scope ps} {xs : Store (Param.codes ps)} {b},
+      args.borrow? = some b → args.Pass st s path xs → ∃ v, st.get path = some v
+  | _, .nil, _, _, hb, _ => by simp [borrow?] at hb
+  | _, .val _ rest, _, _, hb, pass => Pass.get_some (args := rest) hb pass.2
+  | _, .ref .., _, _, _, pass => ⟨_, pass.1⟩
+
+theorem borrow?_none_of {args : Args scope ps} (h : args.refs = 0) : args.borrow? = none := by
+  induction args <;> simp_all [borrow?, refs]
+
+theorem refs_of_borrow? {args : Args scope ps} (h : args.borrow? = none) : args.refs = 0 := by
+  induction args <;> simp_all [borrow?, refs]
+
+theorem atoms_eval (width : Width) (args : Args scope ps) (s : Store scope) (pre : List Val)
+    (held : Val) (hpre : args.refs = 0 ∨ pre[0]? = some held) :
+    (args.atoms pre.length).mapM (Core.Atom.eval width (pre ++ s.cells)) =
+      some (args.coreVals s held) := by
   induction args with
-  | nil => rfl
-  | cons a rest ih =>
-    simp only [byValue, List.all_cons, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
-      Bool.not_true] at byVal
-    have hex : ∀ ty : Core.Ty, ty.isByRef = false → ty.isExclusive = false := by
-      intro ty; cases ty <;> simp [Core.Ty.isByRef, Core.Ty.isExclusive]
-    simp [Atoms.vals, State.writeBack, hex _ byVal.1, ih byVal.2]
+  | nil => simp [atoms, coreVals]
+  | val a rest ih =>
+    simp only [refs] at hpre
+    simp [atoms, coreVals, shiftAtom_eval, Atom.eval_erase, ih hpre]
+  | ref e p rest ih =>
+    simp only [refs, Nat.add_one_ne_zero, false_or] at hpre
+    have hlt : 0 < pre.length := (List.getElem?_eq_some_iff.mp hpre).1
+    simp [atoms, coreVals, Core.Atom.eval, List.getElem?_append_left hlt, hpre, ih (.inr hpre)]
+
+theorem passArgs (args : Args scope ps) (wf : Param.wf ps = true) {st st' : State}
+    {s : Store scope} {path : Core.Path} {xs : Store (Param.codes ps)}
+    (pass : args.Pass st s path xs) (hget : st'.get path = st.get path) :
+    st'.passArgs (ps.map Param.ty) (args.coreVals s (.ref path)) = some xs.cells := by
+  induction args with
+  | nil => exact rfl
+  | val a rest ih =>
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at wf
+    simp [State.passArgs, State.passArg, Param.ty, coreVals, wf.1, ih wf.2 pass.2, pass.1,
+      Param.cells_codes]
+  | ref e p rest ih =>
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    simp [State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals, hget, pass.1,
+      ih wf.2 pass.2, Param.cells_codes]
+
+/-- Where the arguments, of which at most one is a place, pass their values to `k`, that place
+resolves in a Core state that holds the store to a path at which each place's value is, and `k`
+takes the values passed to the answer. -/
+theorem storeK_sound (width : Width) (args : Args scope ps) (hrefs : args.refs ≤ 1)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) {A : Type}
+    {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
+    ∃ xs path, k xs = some a ∧ args.Pass st s path xs ∧
+      ∀ e ty P, args.borrow? = some (e, ty, P) → P.resolve width st = some path := by
+  induction args with
+  | nil => exact ⟨(), ⟨0, []⟩, h, trivial, by simp [borrow?]⟩
+  | val a rest ih =>
+    obtain ⟨xs, path, hk, pass, hb⟩ := ih hrefs h
+    exact ⟨(a.den s, xs), path, hk, ⟨rfl, pass⟩, hb⟩
+  | ref e p rest ih =>
+    obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound width hst h
+    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
+    obtain ⟨xs, _, hk', pass, -⟩ := ih (by omega) hk
+    exact ⟨(x, xs), path, hk', ⟨hg, pass.anyPath h0⟩, by simp [borrow?, hr]⟩
+
+/-- Where writing back the final values `fs` gives an answer, Core's write-back of them, in a state
+with more cells innermost than one that holds the store, writes the cells of the store that `k`
+takes to the answer. The values Core passed, `coreVals` of any store `s0`, matter only at the
+places passed by reference. -/
+theorem writeK_sound (width : Width) {path : Core.Path} {s0 : Store scope} :
+    ∀ {ps : List Param} (args : Args scope ps), Param.wf ps = true → args.refs ≤ 1 →
+      ∀ {s : Store scope} {st st' : State} {pre : List Val}, st.cells = s.cells →
+      st'.cells = pre ++ st.cells →
+      (∀ e ty P, args.borrow? = some (e, ty, P) → P.resolve width st = some path) →
+      ∀ {fs : Store (Param.finals ps)} {B : Type} {k : Store scope → Option B} {b : B},
+      args.writeK s fs k = some b →
+      ∃ s', k s' = some b ∧ (∀ i, args.keeps i = true → s'.cells[i]? = s.cells[i]?) ∧
+        st'.writeBack (ps.map Param.ty) (args.coreVals s0 (.ref path)) fs.cells =
+          some { st' with cells := pre ++ s'.cells }
+  | _, .nil, _, _, s, st, st', pre, hst, hst', _, _, _, _, _, h => ⟨s, h, fun _ _ => rfl, by
+      show some st' = some { st' with cells := pre ++ s.cells }
+      rw [← hst, ← hst']⟩
+  | _, .val (c := c) a rest, wf, hrefs, s, st, st', pre, hst, hst', hb, fs, _, k, b, h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at wf
+    have hex : c.ty.isExclusive = false := by
+      cases hc : c.ty <;> simp_all [Core.Ty.isByRef, Core.Ty.isExclusive]
+    obtain ⟨s', hk, frame, hwb⟩ :=
+      writeK_sound width (path := path) (s0 := s0) rest wf.2 hrefs hst hst' hb h
+    refine ⟨s', hk, frame, ?_⟩
+    simp only [List.map_cons, Param.ty, coreVals, State.writeBack, hex]
+    exact hwb
+  | _, .ref false p rest, wf, hrefs, s, st, st', pre, hst, hst', _, fs, _, k, b, h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
+    obtain ⟨s', hk, frame, hwb⟩ := writeK_sound width (path := path) (s0 := s0) rest wf.2
+      (by omega) hst hst' (fun _ _ _ hb => by simp [borrow?_none_of h0] at hb) h
+    refine ⟨s', hk, frame, ?_⟩
+    simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive]
+    exact hwb
+  | _, .ref (c := c) (ps := ps) true p rest, wf, hrefs, s, st, st', pre, hst, hst', hb, fs, _, k, b,
+      h => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
+    obtain ⟨path', s1, hr, hset, hframe, hk1⟩ := p.setK_sound width hst fs.1 h
+    have hpath : path' = path := Option.some.inj (hr.symm.trans (hb _ _ _ rfl))
+    subst hpath
+    obtain ⟨s', hk, frame, hwb⟩ := writeK_sound width (path := path') (s0 := s0) rest wf.2
+      (by omega) (st := { st with cells := s1.cells }) (st' := { st' with cells := pre ++ s1.cells })
+      rfl rfl (fun _ _ _ hb => by simp [borrow?_none_of h0] at hb) hk1
+    refine ⟨s', hk, fun i hi => ?_, ?_⟩
+    · simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
+      rw [frame i hi.2, hframe i (Ne.symm hi.1)]
+    · rw [show fs.cells = c.val fs.1 :: Store.cells (codes := Param.finals ps) fs.2 from rfl]
+      simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive,
+        ite_true, State.writeArg, State.set_pre hst' (State.root_lt_of_set hset), hset,
+        Option.map_some]
+      exact hwb
+
+/-- Where the arguments, which pass at most one place by reference, pass their values to `k`, the
+Core term of a call of them gives back what a Core call of those values gives back, with its
+final values written back as `writeK` writes them. -/
+theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : Args scope ps)
+    (hsig : sig.params = ps.map Param.ty) (wf : Param.wf ps = true) (hrefs : args.refs ≤ 1)
+    {s : Store scope} {st : State} (hst : st.cells = s.cells) {A : Type}
+    {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
+    ∃ xs, k xs = some a ∧ ∀ (r : Core.CallResult) (fs : Store (Param.finals ps)),
+      ctx.call callee sig xs.cells st.world = some r → r.finals = fs.cells →
+      ∀ {B : Type} {k' : Store scope → Option B} {b : B}, args.writeK s fs k' = some b →
+        ∃ s', k' s' = some b ∧ (∀ i, args.keeps i = true → s'.cells[i]? = s.cells[i]?) ∧
+          ∃ steps, (args.erase (.call callee sig)).eval ctx st =
+            some ⟨.normal r.result, ⟨s'.cells, r.world, steps⟩⟩ := by
+  obtain ⟨xs, path, hk, pass, hb⟩ := storeK_sound ctx.width args hrefs (st := st.tick) hst h
+  refine ⟨xs, hk, fun r fs hr hfs B k' b hw => ?_⟩
+  cases hbor : args.borrow? with
+  | none =>
+    obtain ⟨s', hk', frame, hwb⟩ := writeK_sound ctx.width (s0 := s) args wf hrefs (st := st.tick)
+      (st' := st) (pre := []) hst rfl hb hw
+    refine ⟨s', hk', frame, st.steps + 1, ?_⟩
+    have hat := atoms_eval ctx.width args s [] (.ref path) (.inl (refs_of_borrow? hbor))
+    simp only [List.length_nil, List.nil_append, ← hst] at hat
+    have hpass := passArgs args wf pass (st' := st) rfl
+    simp only [erase, hbor, Core.Exp.eval, hat, hsig, hpass]
+    rw [← hsig, hr]
+    simp only [Core.Outcome.value, Option.map_eq_some_iff]
+    exact ⟨_, by rw [hsig, hfs]; exact hwb, rfl⟩
+  | some borrow =>
+    obtain ⟨e, ty, P⟩ := borrow
+    have hres : P.resolve ctx.width st.tick = some path := hb e ty P hbor
+    -- the borrow pushes a cell that holds the reference, below which the call's state is the same
+    have hst1 : (st.tick.tick.push (.ref path)).cells = [.ref path] ++ st.tick.cells := rfl
+    obtain ⟨s', hk', frame, hwb⟩ := writeK_sound ctx.width (s0 := s) args wf hrefs (st := st.tick)
+      hst hst1 hb hw
+    refine ⟨s', hk', frame, st.steps + 3, ?_⟩
+    have hat := atoms_eval ctx.width args s [.ref path] (.ref path) (.inr rfl)
+    rw [List.length_singleton, ← hst, show [Val.ref path] ++ st.cells = (st.tick.tick.push (.ref path)).cells from rfl] at hat
+    obtain ⟨v, hv⟩ := pass.get_some hbor
+    have hpass := passArgs args wf pass (State.get_pre hst1 (State.root_lt_of_get hv))
+    simp only [erase, hbor, Core.Exp.eval, hres, Option.map_some, Core.Outcome.value]
+    simp only [hat, hsig, hpass]
+    rw [← hsig, show (st.tick.tick.push (.ref path)).world = st.world from rfl, hr]
+    simp only [hsig, hfs, hwb, Option.map_some]
+    rfl
+end Args
 
 /-- A Core meaning agrees with a function of the normal form over the world before a call: for
 all arguments and worlds on which the function gives a result `x`, the meaning gives `read x` of
@@ -329,40 +564,54 @@ def Agree (m : Core.FnMeaning) {T : Type} (read : T → World → Core.CallResul
     m vals world = (f world : Option T).map fun x => read x world
   | p :: ps, f, vals => ∀ x : p.lean, Agree m read ps (fun w => f w x) (vals ++ [p.val x])
 
-/-- What a function without effects gives back: its result's encoding, with the world as it
-was. -/
-def pureRead (result : Code) (x : result.lean) (world : World) : Core.CallResult :=
-  @Data.callResult result.lean result.data x world
+/-- What a function without effects gives back: its result's encoding and those of the final
+values of its exclusive reference parameters, with the world as it was. -/
+def outRead (result : Code) (ps : List Param) (o : Out result ps) (world : World) :
+    Core.CallResult :=
+  ⟨result.val o.result, o.finals.cells, world⟩
 
-/-- What an effectful function gives back: its result's encoding, with the world after the
-call. -/
-def fxRead (result : Code) (r : result.lean × World) (_ : World) : Core.CallResult :=
-  ⟨result.val r.1, [], r.2⟩
+/-- The values of what an effectful call gives back, before the world. -/
+def OutFx.store : {cs : List Code} → OutFx cs → Store cs
+  | [], _ => ()
+  | _ :: _, o => (o.1, OutFx.store o.2)
 
-theorem Atoms.apply_agree {m : Core.FnMeaning} {result : Code} {scope cs : List Code}
-    (args : Atoms scope cs) (s : Store scope) :
-    ∀ {f : Fun cs (Option result.lean)} {vals : List Val},
-      Agree m (pureRead result) cs (fun _ => f) vals → ∀ {x : result.lean},
-      args.apply s f = some x → ∀ world, m (vals ++ args.vals s) world =
-        some (pureRead result x world) := by
-  induction args with
-  | nil =>
-    intro f vals agree x h world
-    have := agree world (by simp [Atoms.apply] at h; simp [h])
-    simp_all [Atoms.apply, Atoms.vals]
-  | cons a rest ih =>
-    intro f vals agree x h world
-    simpa [Atoms.vals] using ih (agree (a.den s)) h world
+/-- The world after an effectful call. -/
+def OutFx.world : {cs : List Code} → OutFx cs → World
+  | [], w => w
+  | _ :: _, o => OutFx.world o.2
+
+/-- What an effectful function gives back: what `outRead` reads, with the world after the call. -/
+def fxRead (result : Code) (ps : List Param) (o : OutFx (result :: Param.finals ps)) (_ : World) :
+    Core.CallResult :=
+  ⟨result.val (OutFx.store o).1, (OutFx.store o).2.cells, OutFx.world o⟩
+
+theorem OutFx.store_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).store = s
+  | [], (), _ => rfl
+  | _ :: _, (_, s), w => congrArg (Prod.mk _) (OutFx.store_mk s w)
+
+theorem OutFx.world_mk : {cs : List Code} → (s : Store cs) → (w : World) → (OutFx.mk s w).world = w
+  | [], (), _ => rfl
+  | _ :: _, (_, s), w => OutFx.world_mk s w
+
+theorem Fun.apply_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
+    ∀ {cs : List Code} {f : Fun cs (Option T)} {vals : List Val} (xs : Store cs),
+      Agree m read cs (fun _ => f) vals → ∀ {x : T}, Fun.apply f xs = some x →
+      ∀ world, m (vals ++ xs.cells) world = some (read x world)
+  | [], f, vals, _, agree, x, h, world => by
+    have := agree world (by simp [Fun.apply] at h; simp [h])
+    simp_all [Fun.apply, Store.cells]
+  | _ :: _, f, vals, xs, agree, x, h, world => by
+    simpa [Store.cells] using Fun.apply_agree xs.2 (agree xs.1) h world
 
 /-- Every callee of a list agrees in an environment with its normal form. -/
 def CalleesAgree (env : Core.Env) : List Callee → Prop
   | [] => True
-  | g :: gs => Agree (env g.sym) (pureRead g.result) g.params (fun _ => g.fn) [] ∧
+  | g :: gs => Agree (env g.sym) (outRead g.result g.params) (Param.codes g.params) (fun _ => g.fn) [] ∧
     CalleesAgree env gs
 
 theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee}
     (agree : CalleesAgree env callees) (mem : g ∈ callees) :
-    Agree (env g.sym) (pureRead g.result) g.params (fun _ => g.fn) [] := by
+    Agree (env g.sym) (outRead g.result g.params) (Param.codes g.params) (fun _ => g.fn) [] := by
   induction mem with
   | head => exact agree.1
   | tail _ _ ih => exact ih agree.2
@@ -603,28 +852,26 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
   | mk shape args =>
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (shape.build.apply (args.store run.store))) st.tick,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val, Atoms.vals_eq],
+      by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val],
       fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | call g mem args =>
-    intro _ A run st hst h
-    obtain ⟨x, happly, hk⟩ := Option.bind_eq_some_iff.mp h
-    have hm := args.apply_agree run.store (setting.agree.of_mem mem) happly st.world
+    -- the callee is read through its agreement, and its final values are written back
+    intro hok A run st hst h
+    simp only [Exp.ok, decide_eq_true_eq] at hok
+    obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx (.fn g.sym) g.sig rfl g.paramsWf hok hst h
+    obtain ⟨out, hout, hw⟩ := Option.bind_eq_some_iff.mp hk
+    have hm := Fun.apply_agree xs (setting.agree.of_mem mem) hout st.world
     rw [List.nil_append] at hm
-    have heval : (Exp.call (result := result) g mem args).erase.eval setting.ctx st =
-        some ⟨.normal (g.result.val x), { st with steps := st.steps + 1 }⟩ := by
-      simp [Exp.erase, Core.Exp.eval, Callee.sig, Atoms.mapM_eval, hst,
-        args.passArgs _ g.byValueParams, Core.Ctx.call, hm, pureRead, Data.callResult,
-        args.writeBack _ g.byValueParams, Core.Outcome.value]
-    exact ⟨_, heval, fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+    obtain ⟨s', hk', frame, _, heval⟩ := after _ out.finals hm rfl hw
+    exact ⟨_, heval, fun _ => rfl, s', rfl, frame, out.result, rfl, hk'⟩
   | callFx g args =>
-    intro _ A run st hst h
-    obtain ⟨r, hr, hk⟩ := Option.bind_eq_some_iff.mp h
-    have heval : (Exp.callFx (callees := callees) (result := result) g args).erase.eval
-        setting.ctx st = some ⟨.normal (g.result.val r.1), { st with world := r.2, steps := st.steps + 1 }⟩ := by
-      simp [Exp.erase, Core.Exp.eval, Atoms.mapM_eval, hst, g.sigParams,
-        args.passArgs _ g.byValueParams, Effect.call_some hr, args.writeBack _ g.byValueParams,
-        Core.Outcome.value]
-    exact ⟨_, heval, by simp [Exp.fx], run.store, hst, fun _ _ => rfl, r.1, rfl, hk⟩
+    intro hok A run st hst h
+    simp only [Exp.ok, decide_eq_true_eq] at hok
+    obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx g.callee g.sig g.sigParams g.paramsWf hok
+      hst h
+    obtain ⟨r, hr, hw⟩ := Option.bind_eq_some_iff.mp hk
+    obtain ⟨s', hk', frame, _, heval⟩ := after _ r.1.finals (Effect.call_some hr) rfl hw
+    exact ⟨_, heval, by simp [Exp.fx], s', rfl, frame, r.1.result, rfl, hk'⟩
   | letIn name bound body ihb ihbody =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
@@ -840,72 +1087,154 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
 
 /-! ## Functions -/
 
-theorem entryCells_byValue : ∀ (tys : List Core.Ty) (vals : List Val) (next : Nat),
-    tys.length = vals.length → tys.all (fun ty => !ty.isByRef) = true →
-    Core.entryCells tys vals next = some ⟨vals, []⟩
-  | [], [], _, _, _ => rfl
-  | ty :: tys, v :: vs, next, hlen, hbv => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hbv
-    have later := entryCells_byValue tys vs next (by simpa using hlen) hbv.2
-    cases ty <;> simp_all [Core.entryCells, Core.Ty.isByRef]
+theorem Store.revOnto_cells : ∀ {as bs : List Code} (a : Store as) (b : Store bs),
+    (Store.revOnto a b).cells = a.cells.reverseAux b.cells
+  | [], _, _, _ => rfl
+  | _ :: _, _, a, b => Store.revOnto_cells (bs := _ :: _) a.2 (a.1, b)
 
-theorem finalValues_byValue (st : State) : ∀ (tys : List Core.Ty) (next : Nat),
-    tys.all (fun ty => !ty.isByRef) = true → Core.finalValues st tys next = some []
-  | [], _, _ => rfl
-  | ty :: tys, next, hbv => by
-    simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hbv
-    simp [Core.finalValues, hbv.1, finalValues_byValue st tys next hbv.2]
+theorem Store.unrevK_revOnto {T : Type} : ∀ (as : List Code) {bs : List Code} (a : Store as)
+    (b : Store bs) (k : Store as → Store bs → T), Store.unrevK as (Store.revOnto a b) k = k a b
+  | [], _, _, _, _ => rfl
+  | _ :: as, _, a, b, _ => Store.unrevK_revOnto as (bs := _ :: _) a.2 (a.1, b) _
 
-/-- A function over a store agrees with a meaning when its body does on the store of all its
-arguments: `Fun.lam` takes the arguments one by one, as `Agree` does. -/
-theorem Fun.lam_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
-    ∀ (params : List Code) {scope : List Code}
-      (body : World → Store (params.reverseAux scope) → Option T) (outer : Store scope),
-      (∀ (s : Store (params.reverseAux scope)) (world : World), (body world s).isSome = true →
-        m s.cells.reverse world = (body world s).map fun x => read x world) →
-      Agree m read params (fun w => Fun.lam params (body w) outer) outer.cells.reverse
-  | [], _, body, outer, agree => fun world => agree outer world
-  | p :: ps, _, body, outer, agree => fun x => by
-    have := Fun.lam_agree ps body (x, outer) agree
-    simpa [Store.cells, Fun.lam] using this
+theorem Store.revOnto_surj : ∀ (as : List Code) {bs : List Code} (s : Store (as.reverseAux bs)),
+    ∃ (a : Store as) (b : Store bs), s = Store.revOnto a b
+  | [], _, s => ⟨(), s, rfl⟩
+  | c :: as, bs, s => by
+    obtain ⟨a, b, rfl⟩ := Store.revOnto_surj as (bs := c :: bs) s
+    exact ⟨(b.1, a), b.2, rfl⟩
+
+/-- Core lays out the arguments of a call as the cells and the targets of the parameters. -/
+theorem entryCells_params : ∀ (ps : List Param) (xs : Store (Param.codes ps)) (next : Nat),
+    Param.wf ps = true → Core.entryCells (ps.map Param.ty) xs.cells next =
+      some ⟨(Param.cellsOf ps next xs).cells, (Param.targetsOf ps xs).cells⟩
+  | [], _, _, _ => rfl
+  | ⟨c, .val⟩ :: ps, xs, next, wf => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at wf
+    have later := entryCells_params ps xs.2 next wf.2
+    have hcells : xs.cells = c.val xs.1 :: Store.cells (codes := Param.codes ps) xs.2 := rfl
+    have hp : (Param.cellsOf (⟨c, .val⟩ :: ps) next xs).cells =
+      c.val xs.1 :: (Param.cellsOf ps next xs.2).cells := rfl
+    have ht : (Param.targetsOf (⟨c, .val⟩ :: ps) xs).cells = (Param.targetsOf ps xs.2).cells := rfl
+    rw [hcells, hp, ht]
+    simp only [List.map_cons, Param.ty]
+    cases hc : c.ty <;> simp_all [Core.entryCells, Core.Ty.isByRef]
+  | ⟨c, .ref e⟩ :: ps, xs, next, wf => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    have later := entryCells_params ps xs.2 (next + 1) wf.2
+    have hcells : xs.cells = c.val xs.1 :: Store.cells (codes := Param.codes ps) xs.2 := rfl
+    have hp : (Param.cellsOf (⟨c, .ref e⟩ :: ps) next xs).cells =
+      .ref ⟨next, []⟩ :: (Param.cellsOf ps (next + 1) xs.2).cells := rfl
+    have ht : (Param.targetsOf (⟨c, .ref e⟩ :: ps) xs).cells =
+      c.val xs.1 :: (Param.targetsOf ps xs.2).cells := rfl
+    rw [hcells, hp, ht]
+    simp [Param.ty, Core.entryCells, later]
+
+/-- Core reads the final values of the exclusive reference parameters from the target cells. -/
+theorem finalValues_params (st : State) : ∀ (ps : List Param) (next : Nat)
+    (t : Store (Param.targetCodes ps)), Param.wf ps = true →
+    (∀ j, j < t.cells.length → st.cellAt (next + j) = t.cells[j]?) →
+    Core.finalValues st (ps.map Param.ty) next = some (Param.finalsOf ps t).cells
+  | [], _, _, _, _ => rfl
+  | ⟨c, .val⟩ :: ps, next, t, wf, ht => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
+      Bool.not_true] at wf
+    simp only [List.map_cons, Param.ty, Core.finalValues, wf.1]
+    exact finalValues_params st ps next t wf.2 ht
+  | ⟨c, .ref e⟩ :: ps, next, t, wf, ht => by
+    simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
+    have hcells : t.cells = c.val t.1 :: Store.cells (codes := Param.targetCodes ps) t.2 := rfl
+    rw [hcells] at ht
+    have later := finalValues_params st ps (next + 1) t.2 wf.2 fun j hj => by
+      rw [show next + 1 + j = next + (j + 1) by omega]
+      exact ht (j + 1) (by simp; omega)
+    have h0 := ht 0 (by simp)
+    cases e
+    · simp only [List.map_cons, Param.ty, Core.finalValues, Core.Ty.isByRef, Core.Ty.isExclusive,
+        ite_true, Bool.false_eq_true, ite_false]
+      exact later
+    · simp only [List.map_cons, Param.ty, Core.finalValues, Core.Ty.isByRef, Core.Ty.isExclusive,
+        ite_true, Nat.add_zero] at h0 ⊢
+      simp only [h0, later, List.getElem?_cons_zero]
+      rfl
+
+/-- In cells that hold the cells `P` over the targets `T`, both last innermost, the level of each
+target is its position in `T`. -/
+theorem cellAt_targets {st : State} {P T : List Val}
+    (h : st.cells = P.reverseAux (T.reverseAux [])) : ∀ j, j < T.length → st.cellAt j = T[j]? := by
+  intro j hj
+  simp only [State.cellAt, h, List.reverseAux_eq, List.append_nil, List.length_append,
+    List.length_reverse]
+  rw [ite_eq_left (by omega), List.getElem?_append_right (by simp; omega),
+    List.getElem?_reverse (by simp; omega)]
+  congr 1
+  simp only [List.length_reverse]
+  omega
+
+/-- A function of the normal form agrees with a meaning when its body does on every store of its
+arguments: `Fun.collect` takes the arguments one by one, as `Agree` does. -/
+theorem Fun.collect_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
+    ∀ (cs : List Code) (body : World → Store cs → Option T) (vals : List Val),
+      (∀ (xs : Store cs) (world : World), (body world xs).isSome = true →
+        m (vals ++ xs.cells) world = (body world xs).map fun x => read x world) →
+      Agree m read cs (fun w => Fun.collect cs (body w)) vals
+  | [], body, vals, agree => fun world some => by
+    simpa [Store.cells, Fun.collect] using agree () world (by simpa [Fun.collect] using some)
+  | c :: cs, body, vals, agree => fun x =>
+    Fun.collect_agree cs (fun w xs => body w (x, xs)) (vals ++ [c.val x]) fun xs world some => by
+      simpa [Store.cells] using agree (x, xs) world some
 
 /-- What `mp def` checks of a function's typed term: the body of the function's Core term is the
-term's erasure, its parameters are those of the term, passed by value, and each join of the term
-covers what its branches assign. Each is checked by the kernel's evaluation. -/
-structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params : List Code)
-    (body : Exp callees result (params.reverseAux []) result) : Prop where
+term's erasure, its parameters are those of the term, each passed by value has a type that Core
+passes by value, and each join of the term covers what its branches assign. Each is checked by the
+kernel's evaluation. -/
+structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params : List Param)
+    (body : Exp callees result (entryScope params) result) : Prop where
   /-- the Core body is the erasure -/
   erasure : fn.body = body.erase
-  /-- the Core parameters are the codes' types -/
-  sig : fn.sig.params = params.map Code.ty
-  /-- every parameter is passed by value -/
-  byValueParams : byValue params = true
+  /-- the Core parameters are the parameters' types -/
+  sig : fn.sig.params = params.map Param.ty
+  /-- every parameter passed by value has a type Core passes by value -/
+  wf : Param.wf params = true
   /-- every join covers its branches' assignments -/
   joins : body.ok = true
 
-/-- Where the denotation of a function's body gives an answer, on the store of the arguments and
-a world, the Core meaning of the function gives back the encoding of a value `x` and a world
-that `finish` takes, with `x`, to the answer, and that is the world before the call when the body
-does not call the world. -/
+/-- Where the denotation of a function's body gives an answer, on the store the arguments lay out
+and a world, the Core meaning of the function gives back the encoding of a value `x`, final values
+`fs` and a world that `finish` takes, with `x` and `fs`, to the answer, and that is the world
+before the call when the body does not call the world. -/
 theorem Exp.call_body {callees : List Callee} {result : Code} (setting : Setting callees)
-    {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
-    (erases : Erases fn params body) {T : Type} {finish : result.lean → World → T}
-    (s : Store (params.reverseAux [])) (world : World) {answer : T}
-    (h : body.den setting.ctx s world (Kont.body result _ finish) = some answer) :
-    ∃ x after, Core.Fn.meaning setting.ctx fn s.cells.reverse world = some ⟨result.val x, [], after⟩ ∧
-      (body.fx = false → after = world) ∧ finish x after = answer := by
-  have hbv : (fn.sig.params).all (fun ty => !ty.isByRef) = true := by
-    simpa [erases.sig, byValue] using erases.byValueParams
-  have hlen : fn.sig.params.length = s.cells.reverse.length := by
-    simp [erases.sig, Store.length_cells]
-  obtain ⟨out, heval, hw, _, _, _, ht⟩ := body.sound setting erases.joins
-    ⟨s, Kont.body result _ finish, answer⟩ ⟨s.cells, world, 0⟩ rfl h
-  simp only [Core.Fn.meaning, entryCells_byValue _ _ 0 hlen hbv, List.reverse_reverse,
-    List.reverse_nil, List.append_nil, erases.erasure, heval, finalValues_byValue _ _ 0 hbv]
-  cases hsig : out.signal <;> rw [hsig] at ht <;> simp only [Kont.Takes, Kont.body] at ht
+    {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
+    (erases : Erases fn params body) {T : Type}
+    {finish : result.lean → Store (Param.finals params) → World → T}
+    (xs : Store (Param.codes params)) (world : World) {answer : T}
+    (h : body.den setting.ctx (entryStore params xs) world
+      (Kont.body result _ fun x s w => exitK params s fun fs => finish x fs w) = some answer) :
+    ∃ (x : result.lean) (fs : Store (Param.finals params)) (after : World),
+      Core.Fn.meaning setting.ctx fn xs.cells world = some ⟨result.val x, fs.cells, after⟩ ∧
+      (body.fx = false → after = world) ∧ finish x fs after = answer := by
+  have hstart : (entryStore params xs).cells =
+      (Param.cellsOf params 0 xs).cells.reverse ++ (Param.targetsOf params xs).cells.reverse := by
+    have := Store.revOnto_cells (Param.cellsOf params 0 xs)
+      (Store.revOnto (bs := []) (Param.targetsOf params xs) ())
+    rw [Store.revOnto_cells (bs := []) (Param.targetsOf params xs) ()] at this
+    exact this.trans (by simp [List.reverseAux_eq, Store.cells])
+  obtain ⟨out, heval, hw, s', hcells, _, ht⟩ := body.sound setting erases.joins
+    ⟨entryStore params xs, _, answer⟩ ⟨_, world, 0⟩ hstart.symm h
+  obtain ⟨P, R, rfl⟩ := Store.revOnto_surj _ s'
+  obtain ⟨Tg, U, rfl⟩ := Store.revOnto_surj _ R
+  have hfin := finalValues_params out.state params 0 Tg erases.wf fun j hj => by
+    rw [Nat.zero_add]
+    exact cellAt_targets (P := P.cells)
+      (hcells.trans ((Store.revOnto_cells P _).trans (by rw [Store.revOnto_cells]; rfl))) j hj
+  simp only [Core.Fn.meaning, erases.sig, entryCells_params params xs 0 erases.wf, erases.erasure,
+    heval, hfin]
+  cases hsig : out.signal <;> rw [hsig] at ht <;> simp only [Kont.Takes] at ht
   all_goals first
     | (obtain ⟨x, rfl, hx⟩ := ht
-       exact ⟨x, _, by simp [Core.Signal.result], hw, Option.some.inj hx⟩)
+       simp only [exitK, Store.unrevK_revOnto] at hx
+       exact ⟨x, _, _, by simp [Core.Signal.result], hw, Option.some.inj hx⟩)
     | cases ht
 
 /-- The Core meaning of a function without effects whose body is the erasure of a typed term
@@ -913,28 +1242,34 @@ agrees with the normal form the term denotes, in every setting whose callees agr
 This is `f.Agrees` of the function, so `f.denote_eq` is this theorem at the function's typed
 term. -/
 theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting callees)
-    {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
+    {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
     (erases : Erases fn params body) (pure : body.fx = false) :
-    Agree (Core.Fn.meaning setting.ctx fn) (pureRead result) params
+    Agree (Core.Fn.meaning setting.ctx fn) (outRead result params) (Param.codes params)
       (fun w => normalForm setting.ctx w params body) [] := by
-  refine Fun.lam_agree params (scope := []) _ () fun s world some => ?_
+  refine Fun.collect_agree _ _ [] fun xs world some => ?_
   obtain ⟨answer, hans⟩ := Option.isSome_iff_exists.mp some
-  obtain ⟨x, after, hm, hw, rfl⟩ := Exp.call_body setting erases s world hans
-  rw [hm, hans, hw pure]
-  rfl
+  obtain ⟨x, fs, after, hm, hw, rfl⟩ :=
+    Exp.call_body setting erases
+      (finish := fun x fs _ => Tuple.ofStore (cs := result :: Param.finals params) (x, fs)) xs world hans
+  rw [List.nil_append, hm, hans, hw pure]
+  have ht := Tuple.toStore_ofStore (cs := result :: Param.finals params) (x, fs)
+  simp [outRead, Out.result, Out.finals, ht]
 
 /-- The Core meaning of an effectful function whose body is the erasure of a typed term agrees
 with the normal form the term denotes, in every setting whose callees without effects agree with
 theirs. This is `f.Agrees` of the function at the setting's context. -/
 theorem Exp.agreesFx {callees : List Callee} {result : Code} (setting : Setting callees)
-    {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
+    {params : List Param} {body : Exp callees result (entryScope params) result} {fn : Core.Fn}
     (erases : Erases fn params body) :
-    Agree (Core.Fn.meaning setting.ctx fn) (fxRead result) params
+    Agree (Core.Fn.meaning setting.ctx fn) (fxRead result params) (Param.codes params)
       (fun w => normalFormFx params body setting.ctx w) [] := by
-  refine Fun.lam_agree params (scope := []) _ () fun s world some => ?_
+  refine Fun.collect_agree _ _ [] fun xs world some => ?_
   obtain ⟨answer, hans⟩ := Option.isSome_iff_exists.mp some
-  obtain ⟨x, after, hm, -, rfl⟩ := Exp.call_body setting erases s world hans
-  rw [hm, hans]
-  rfl
+  obtain ⟨x, fs, after, hm, -, rfl⟩ := Exp.call_body setting erases
+    (finish := fun x fs w => OutFx.mk (cs := result :: Param.finals params) (x, fs) w) xs world hans
+  rw [List.nil_append, hm, hans]
+  have hs := OutFx.store_mk (cs := result :: Param.finals params) (x, fs) after
+  have hw := OutFx.world_mk (cs := result :: Param.finals params) (x, fs) after
+  simp [fxRead, hs, hw]
 
 end Millipede.Typed
