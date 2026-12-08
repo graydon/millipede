@@ -199,6 +199,8 @@ structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Mod
   lowered : ∃ flatModule, Lower.lower toolchain.width parts.rewritten = .ok flatModule ∧
     checkDataAlign flatModule = .ok () ∧
     toolchain.allocate (linearize flatModule) = .ok parts.allocated
+  /-- the object is emitted from the allocated module -/
+  emitted : toolchain.emit parts.allocated = .ok parts.object
 
 /-- A stage that gives a value gives it without the stage's name. -/
 theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}
@@ -206,15 +208,20 @@ theorem stage_ok {α : Type} {name : String} {result : Except String α} {value 
   unfold stage at ok
   split at ok <;> simp_all
 
-/-- The compile of a Flat module allocates its linearized form. -/
+/-- The compile of a Flat module allocates its linearized form and emits the allocated module. -/
 theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Module}
     {allocated : Lin.Module (Lin.Loc toolchain.Reg)} {object : Obj.Object}
     (compiled : compileFlatParts toolchain flatModule = .ok (allocated, object)) :
-    toolchain.allocate (linearize flatModule) = .ok allocated := by
+    toolchain.allocate (linearize flatModule) = .ok allocated ∧
+      toolchain.emit allocated = .ok object := by
   simp only [compileFlatParts, bind, Except.bind] at compiled
   split at compiled; · cases compiled
   rename_i ok
-  split at compiled <;> simp_all [pure, Except.pure, stage_ok ok]
+  split at compiled; · cases compiled
+  rename_i emitted
+  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at compiled
+  obtain ⟨rfl, rfl⟩ := compiled
+  exact ⟨stage_ok ok, stage_ok emitted⟩
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
 theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
@@ -272,7 +279,8 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
               exact callsOk,
             rechecked := recheck,
             lowered := ⟨flatModule, stage_ok loweredOk, stage_ok alignedOk,
-              compileFlatParts_allocate flatOk⟩ }
+              (compileFlatParts_allocate flatOk).1⟩
+            emitted := (compileFlatParts_allocate flatOk).2 }
 
 /-- A concrete module calls no instance, so it imports none. -/
 theorem importedInstances_concrete {width : Width} {imports : List Decl} {module : Module}
