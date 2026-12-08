@@ -208,8 +208,9 @@ structure Premises (ctx : Ctx) (callable : List (String × Sig)) (inlinable : Li
     (f : Fn) : Prop where
   /-- the environment gives each `inline` function the body calls the meaning of its own body -/
   envMeans : ∀ g ∈ callees inlinable f, ctx.env g.name = g.meaning ctx
-  /-- each `inline` function the body calls passes the checks -/
-  inlinableChecked : ∀ g ∈ callees inlinable f, checked ctx.width callable g
+  /-- each `inline` function the body calls passes the checks, with the signatures of its own
+  calls -/
+  inlinableChecked : ∀ g ∈ callees inlinable f, ∃ calls, checked ctx.width calls g
   /-- the function inlined into passes the checks -/
   fnChecked : checked ctx.width callable f
   /-- the functions the body calls, and those that the `inline` functions it calls call, give

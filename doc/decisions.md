@@ -345,9 +345,9 @@ do what a C compiler would do, and preserve modularity.
   entry at its address, representable results and calls that only append events
   (`ProgramCode.Realises`). The theorem of one module assumes only facts about its own symbols and
   the declarations it is compiled against, so an earlier module's conclusions discharge an
-  importer's premises. The claim of the build is split the same way: `Pending.UnitBuilt.Statement`
-  is about one module's compile, and `Pending.Built.Statement` only about how the link and the
-  loader place each module and the reactor. The shared modularity patterns refuse the earlier
+  importer's premises. The build is split the same way: `unitBuilt` is about one module's
+  compile, and `Pending.Built.Statement` only about how the link and the loader place each module
+  and the reactor. The shared modularity patterns refuse the earlier
   whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
   statements of the two theorems.
 - Performance only; the rules above are unchanged. `checkSealed` walked the whole closure of
@@ -921,9 +921,9 @@ do what a C compiler would do, and preserve modularity.
   Like a module's unit, an instance's unit lists the C functions its compiled body calls and its
   object defines only the instance, so the linker refuses a C call that a Millipede symbol would
   answer.
-- `Link.Pending.UnitBuilt.Statement` is about concrete modules only, because a call of an
-  instance has a declaration that the module's imports do not hold, so a module that calls one
-  has no `UnitBuild`. Bringing generic modules and instance units under the headline is the next
+- `Link.unitBuilt` is about concrete modules only, because a call of an instance has a
+  declaration that the module's imports do not hold, so a module that calls one has no
+  `UnitBuild`. Bringing generic modules and instance units under the headline is the next
   step of their composition.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
@@ -1288,3 +1288,28 @@ first listed target's. Compiling once per target at `mp unit`, not at the link, 
 reading of published units, as the modularity rule requires, and costs nothing for a module that
 lists one target. `scripts/test-examples.sh` builds `generic` for the four other targets, runs the
 Linux ones under qemu against the x86-64 run, and checks the Mach-O and PE files with `file`.
+
+## The build of one module
+
+`Link.unitBuilt` proves that the compile of a module gives its functions built as the theorem of
+one module takes them, and it replaced the claim `Link.Pending.UnitBuilt.Statement`. Its setting,
+`Link.UnitSetting`, assumes two facts the claim did not: the module's functions have distinct
+names, and its unit calls no C. Both are what the link gives, by `StepsLinked.distinct` and
+`Steps.noC`. Without the first, `Driver.compiledFn` finds a second function of the same name at
+the first one's term. Without the second, a call of C adds the stack the placement gives the C
+symbol to what the code needs, while the declaration leaves it out.
+
+Three checks of the compile carry facts that would otherwise need a proof about every case of
+`lower`, and each costs one pass over a list. `Driver.checkCodeCalls` refuses code that calls a
+function its Core term does not call, other than the functions through which a system takes
+system calls. `Driver.checkPublishedCalls` refuses a body an import publishes that calls a
+function no import declares; the inliner can leave a call of such a body in place, and the
+function's theorem still assumes the body's callees realise their declarations.
+`Driver.checkDataAlign` refuses a data block whose alignment does not divide 16, which the frame
+gives it. No example is refused by them.
+
+`Inline.Premises` asks of each `inline` function a body calls that it passes the checks with the
+signatures of its own calls, rather than with those of the function it is inlined into, because a
+body an import publishes is checked against the signatures of its own module.
+`Inline.statement_of_call` is unchanged, since `Inline.Call.Statement` holds for every list of
+signatures.

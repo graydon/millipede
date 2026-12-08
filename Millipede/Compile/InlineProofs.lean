@@ -618,7 +618,8 @@ theorem statement_of_call (call : Call.Statement) : Statement := by
         intro sym member sig args' e found st o refs ranCall
         obtain ⟨g, isCallee, named, sameSig, sub⟩ := substitute_callee member found
         subst named sameSig
-        exact call ctx callable g (premises.inlinableChecked g isCallee)
+        obtain ⟨calls, checked⟩ := premises.inlinableChecked g isCallee
+        exact call ctx calls g checked
           (premises.envMeans g isCallee) (fun sym called => premises.calleesRefFree sym
             (List.mem_append_right _ (List.mem_flatMap.mpr ⟨g, isCallee, called⟩)))
           args' e sub st o refs ranCall

@@ -109,7 +109,7 @@ prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
 ### The theorem for x86-64 Linux
 
 `Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
-from `PassClaims`, a structure of five claims. The proof is the following chain:
+from `PassClaims`, a structure of four claims. The proof is the following chain:
 
 ```
 PassClaims
@@ -130,14 +130,12 @@ and `step` realises their Core meanings within their declared stack and cost. To
 is to behave at the machine level, under the C convention, as the meaning says. `reactorSim` builds
 the simulation from this, and `reactorCode_holds` proves this from the claims.
 
-The five claims of `PassClaims` are the following, each described in its own section below:
+The four claims of `PassClaims` are the following, each described in its own section below:
 
 - `Inline.Statement`, that the inliner keeps the meaning of every function, which is proved from the
   open claim `Inline.Call.Statement`;
 - `Link.Pending.Cost.Statement`, that compiled code keeps the cost its declaration states;
 - `Link.Pending.Typed.Statement`, that a checked function gives results of its types;
-- `Link.Pending.UnitBuilt.Statement`, that the compile of a module gives its functions as the
-  composition expects them;
 - `Link.Pending.Built.Statement`, that the link and the loader place each module and the reactor.
 
 `Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
@@ -299,7 +297,15 @@ against or a C function the unit lists. `UnitBuild.realises` proves that every f
 module realises its declaration when the declarations the module is compiled against are realised.
 Its proof is `realise_parts` of `Millipede/Link/Modules.lean`, an induction over the module's
 functions in which each function's premises are discharged by the functions before it and by the
-imports. `UnitBuild.fnFacts` gives each function what the compile checked, namely that it passes the
+imports. `unitBuilt` of `Millipede/Link/UnitBuilt.lean` proves that the compile of a concrete module
+whose functions have distinct names and call no C gives its `UnitBuild`, in a setting that places
+the module as `UnitPlaced` says and gives its symbols their meanings. It reads the compile one
+function at a time: `Compiled.at_` finds each function's stages at its position, because the
+inliner, `lower` and the backend keep the order and the names of the functions, and `fnBuild_at`
+builds its `FnBuild` from them and from what the compile checked. Three checks of the compile carry
+facts that would otherwise need a proof about `lower`: the code calls only what the term calls, a
+body an import publishes calls only declared functions, and each data block's alignment divides 16.
+`UnitBuild.fnFacts` gives each function what the compile checked, namely that it passes the
 checks again after the inliner, that it calls no C, and that the model of each of its system calls
 agrees with Core's, by `Driver.linuxAgrees_sound` of `Link/Compiled.lean`.
 
@@ -324,8 +330,7 @@ module n  ──UnitBuild.realises──▶  exports of module n realised, init 
 ```
 
 The declarations a compile imports are exports of earlier units, whose functions realise their
-declarations by the induction hypothesis, and `Pending.UnitBuilt.Statement` gives the `UnitBuild` of
-each compile. `ProgramBuilt.entryCode` then gives the code of `init` and `step` that `ReactorCode`
+declarations by the induction hypothesis, and `unitBuilt` gives the `UnitBuild` of each compile. `ProgramBuilt.entryCode` then gives the code of `init` and `step` that `ReactorCode`
 asks for, and `reactorCode_holds` assembles the rest from `Pending.Built.Statement`.
 
 ### Why the proofs are modular
@@ -734,12 +739,6 @@ reference when passed none, when its callees do the same. It is blocked by a pro
 keeps the types the checks give a body. `Tests/BuiltCheck.lean` checks it on the roots of runs of
 `countdown`, `bumper` and `multi`.
 
-`Link.Pending.UnitBuilt.Statement` in `Link/Built.lean` says that the compile of a concrete module
-gives a `UnitBuild`, each function lowered and compiled from the inliner's output and placed at its
-symbol's address with its declared stack and cost. It is blocked by a proof that reads the stages of
-`Driver.compileUnit` for each function. `Tests/BuiltCheck.lean` checks the parts that do not depend
-on placement on every function of `countdown`, `bumper` and `multi`.
-
 `Link.Pending.Built.Statement` in `Link/Built.lean` says that the link and the loader place each
 module's code at its symbols' addresses and the reactor's code at the entry, within the stack region
 and the program's bounds. It is blocked by a proof that the patched bytes of each function lie in
@@ -754,7 +753,7 @@ of the system call and returns as the System V convention says. It is blocked by
 the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
-Linux and only from `PassClaims`, which rests on the first five claims above.
+Linux and only from `PassClaims`, which rests on the first four claims above.
 
 The headline also has limits that no claim states. It covers programs that call no C, because the
 x86-64 machine environment has no C entries. It covers programs of concrete modules, because
@@ -827,6 +826,7 @@ under `Millipede/` that holds each.
 | `Link.SourceObligations.safe` | `Link/Headline.lean` | the source reactor never gets stuck |
 | `Core.Fn.realizes_of` | `Core/Contract.lean` | safety, contract and types give a function's spec |
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
+| `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC` | `Link/Steps.lean` | the compiles of a program, and no C |
 | `Link.UnitBuild.realises` | `Link/Realise.lean` | the theorem of one module |
 | `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
@@ -863,6 +863,6 @@ under `Millipede/` that holds each.
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
 | `Inline.Call.Statement` | `Compile/InlineProofs.lean` | open: a substitute runs as its call |
 | `Link.Pending.Cost.Statement`, `Typed.Statement` | `Link/Realise.lean` | open: cost, and representable results |
-| `Link.Pending.UnitBuilt.Statement`, `Built.Statement` | `Link/Built.lean` | open: the compile, the link and the loader place the code |
+| `Link.Pending.Built.Statement` | `Link/Built.lean` | open: the link and the loader place the code |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.Reactor
-public import Millipede.Link.Realise
+public import Millipede.Link.UnitBuilt
 public import Millipede.Core.SemProofs
 
 /-!
@@ -9,13 +9,11 @@ public import Millipede.Core.SemProofs
 
 `reactorCode_holds` proves `ReactorCode.Holds`, that the build and the loader place the reactor's
 code and the code of `init` and `step` as `ReactorCode` says, from the claims of the passes and
-two claims of the build, and `Compose.x64_headline` joins it with `reactorSim`.
+the claim of the link and the loader, and `Compose.x64_headline` joins it with `reactorSim`.
 
-The claims of the build are split by what they are about. `Pending.UnitBuilt.Statement` is a claim
-about one module: its compile, in a setting that places the module's code and gives its symbols
-their declarations and meanings, gives the module's functions built as `UnitBuild` says.
 `Pending.Built.Statement` is the claim of the link and the loader: they place each module as
-`UnitPlaced` says and the reactor at the entry, as `ProgramBuilt` lists it.
+`UnitPlaced` says and the reactor at the entry, as `ProgramBuilt` lists it. In such a setting the
+compile of each module gives its functions built as `UnitBuild` says, by `unitBuilt`.
 
 The code of `init` and `step` realises their Core meanings by `realise_steps`, which composes the
 theorems of the program's modules in link order: each module's theorem, `UnitBuild.realises`,
@@ -31,42 +29,6 @@ namespace Millipede.Link
 
 open X64
 open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
-
-/-! ## What the build gives each module -/
-
-/-- What the link and the loader give one module of a program: each function's code, as the
-module's compile allocates it and the target selects and assembles it, patched where the program
-places its symbols, is a piece of the program's code at its symbol's address, where no C entry
-sits; each declaration of the unit and of the compile gives its symbol's signature, stack and
-cost; and the machine's system calls are the toolchain's. This is proof-only evidence about the
-module's own symbols and the declarations it is compiled against. -/
-structure UnitPlaced (program : ProgramCode) (step : CompileStep) : Prop where
-  /-- each function's code is placed at its symbol's address -/
-  code : ∀ parts : Driver.UnitParts X64.linuxToolchain,
-    Driver.compileUnitParts X64.linuxToolchain step.imports step.module = .ok parts →
-    ∀ allocated ∈ parts.allocated.fns, ∃ addr, program.symbolAddr allocated.name = some addr ∧
-      cEntryAt program.env addr = none ∧
-      ∃ (instrs : List Instr) (asm : AsmOut) (bytes : List UInt8),
-        select allocated = .ok instrs ∧ assemble instrs = .ok asm ∧
-        patchedBytes (program.placementAt addr) asm = some bytes ∧ ⟨addr, bytes⟩ ∈ program.code
-  /-- each declaration gives its symbol's signature, stack and cost -/
-  decls : ∀ decl ∈ step.unit.interface.exports ++ step.imports,
-    program.sigs decl.name = some decl.sig ∧ program.symbolStack decl.name = decl.stack ∧
-      program.symbolCost decl.name = decl.bound
-  /-- the machine's system calls are the toolchain's -/
-  syscalls : program.env.syscalls = X64.linuxToolchain.syscalls
-
-/-- **The claim that the compile of a module builds its functions.** A concrete module that
-compiles to a unit, in a setting that places it and whose meanings give its own symbols and the
-bodies its imports publish their functions' meanings, has a `UnitBuild` of that compile: its
-functions are the module's, compiled and placed as `FnBuild` says. The module is concrete
-because a call of an instance has a declaration that `step.imports` does not hold, so a module
-that calls one has no `UnitBuild`. -/
-def Pending.UnitBuilt.Statement : Prop :=
-  ∀ (program : ProgramCode) (step : CompileStep), Driver.concrete step.module = true →
-    Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit →
-    UnitPlaced program step → UnitMeans program step →
-    ∃ unit : UnitBuild program, unit.step = step
 
 /-! ## What the link and the loader give the program -/
 
@@ -137,8 +99,6 @@ structure PassClaims : Prop where
   cost : Pending.Cost.Statement
   /-- checked functions give representable results -/
   typed : Pending.Typed.Statement
-  /-- the compile of a module builds its functions -/
-  unitBuilt : Pending.UnitBuilt.Statement
   /-- the link and the loader place the modules and the reactor -/
   built : Pending.Built.Statement
 
@@ -157,6 +117,20 @@ structure StepsLinked (run : HeadlineRun) (steps : List CompileStep) : Prop wher
   means : StepsMean .w64 run.meaning steps
   /-- the units link -/
   links : linkUnits X64.linuxToolchain run.units run.entry = .ok run.built
+
+/-- The functions of each compile of a linked program have distinct names, because the units
+declare distinct symbols. -/
+theorem StepsLinked.distinct {run : HeadlineRun} {steps : List CompileStep}
+    (linked : StepsLinked run steps) :
+    ∀ step ∈ steps, (step.module.fns.map (·.name)).Nodup := by
+  intro step member
+  have distinct := (linkUnits_symbols linked.links).1
+  rw [linked.compiles.units, declaredSymbols_steps fun s member => by
+    obtain ⟨index, found⟩ := List.getElem?_of_mem member
+    exact ⟨_, linked.compiles.compile index s found⟩] at distinct
+  have sublist := List.sublist_flatten_of_mem
+    (List.mem_map_of_mem (f := fun s : CompileStep => s.module.fns.map (·.name)) member)
+  exact sublist.nodup (by simpa [stepNames, List.flatMap] using distinct)
 
 /-- A declaration a compile is made against names a function of an earlier compile. -/
 theorem StepsLinked.import_earlier {run : HeadlineRun} {steps : List CompileStep}
@@ -188,8 +162,7 @@ theorem ProgramBuilt.own {run : HeadlineRun} {steps : List CompileStep}
 linked program realises its declaration. The proof is by induction on a compile's position: the
 declarations it is compiled against are exports of earlier units, whose functions realise theirs
 by the induction hypothesis, and the compile's own symbols mean its functions by
-`Separate.steps`, so `UnitBuild.realises` applies to the build `Pending.UnitBuilt.Statement`
-gives. -/
+`Separate.steps`, so `UnitBuild.realises` applies to the build `unitBuilt` gives. -/
 theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List CompileStep}
     (built : ProgramBuilt run steps) (linked : StepsLinked run steps) :
     ∀ step ∈ steps, ∀ f ∈ step.module.fns, built.program.Realises f.name := by
@@ -223,8 +196,10 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
           rw [← names]; exact List.mem_map_of_mem exported
         obtain ⟨f, fMember, same⟩ := List.mem_map.mp named
         exact same ▸ ih earlier step' (by omega) found' f fMember
-      obtain ⟨unit, rfl⟩ := claims.unitBuilt built.program step after.concrete after.compiled
-        (built.units _ member) means
+      obtain ⟨unit, rfl⟩ := unitBuilt
+        { concrete := after.concrete, distinct := linked.distinct step member,
+          compiled := after.compiled, noC := linked.compiles.noC linked.links step member,
+          placed := built.units _ member, means }
       have realised := unit.realises claims.fn
         { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
           syscalls := (built.units _ member).syscalls, means, imports }
