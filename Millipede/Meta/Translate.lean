@@ -22,9 +22,8 @@ slices of arrays and of slices with their lengths and elements, slice parameters
 their windows, and calls of
 functions, instances of generic functions and externs that pass arguments by reference, places whose indices are atoms and, when
 there are several, without elements, which Core borrows next to the call after it computes the
-other arguments. A body with
-anything else fails to translate, and `mp def` falls back to the normal form in `do` notation and
-the symbolic evaluation of `mp_eval`. The normal form of an effectful function takes the context of
+other arguments. The body of a generic function has no typed term, and `mp def` gives it the
+normal form in `do` notation and proves it by the symbolic evaluation of `mp_eval`. The normal form of an effectful function takes the context of
 a run and the world before the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
 
 An `if` with nothing after it in its block, or with a branch that always leaves the block by
@@ -45,7 +44,8 @@ namespace Millipede.Meta.Translate
 
 open Lean Meta
 
-/-- `set_option trace.mp.translate true` reports why a body falls back to `mp_eval`. -/
+/-- `set_option trace.mp.translate true` reports the normal form of each body, or why it has no
+typed term. -/
 initialize registerTraceClass `mp.translate
 
 /-- The constant `n` of the typed terms, with no universe levels. -/

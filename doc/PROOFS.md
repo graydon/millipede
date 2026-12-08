@@ -380,8 +380,8 @@ whose denotation is a Lean `match` that `Ctor.split` relates to Core's choice of
 the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
 `Typed.Exp.agreesFx` is its `f.denote_eq`.
 
-The body of a generic function, and any other body, is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
-the Core term next to the normal form one small step at a time. It takes the normal form apart into
+The body of a generic function is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`,
+which evaluates the Core term next to the normal form one small step at a time. It takes the normal form apart into
 one fact per operation, reads each call of a callee only through the hypothesis `g.Agrees`,
 evaluates the Core term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the
 equations between encodings that remain with `simp`, `omega` and `grind`. A loop is proved by `Loop.eval_agrees` of
@@ -406,8 +406,9 @@ whether the callee is in the same module or imported.
 Two other routes prove safety. The interval analysis of `Millipede/Core/Interval.lean` gives each
 variable a range of numbers and proves a function safe when the facts it needs are such ranges. Its
 soundness, `Core.Exp.check_sound`, is proved once for every term, and `Core.Fn.safe_of_check` turns
-a successful analysis into `Fn.Safe`. A function that calls an extern has no normal form unless it
-states a trace contract or a typed term covers its body, which then gets `ensures True`. With one, its safety follows from `f.spec` and `f.denote_eq` as any
+a successful analysis into `Fn.Safe`. A function that calls an extern has a normal form when it
+states a trace contract or a typed term covers its body, which then gets `ensures True`, and a
+generic one has none. With one, its safety follows from `f.spec` and `f.denote_eq` as any
 function's does; without one, or while `f.spec` is unproved, `mp_safe` of
 `Millipede/Meta/Safe.lean` proves its safety by evaluating its Core term for every oracle and every
 width of a word at once.

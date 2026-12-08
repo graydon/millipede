@@ -702,7 +702,7 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
   | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
   | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
-  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms, the first `checkSealed` of the module's typed proofs included | 12.7 s | 9.6 s |
+  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms | 12.7 s | 9.6 s |
   | `Examples/GenericC`, whose `genStep` calls 3 instances | 9.4 s | 9.1 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
