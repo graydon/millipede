@@ -98,6 +98,11 @@ def Store.cells : {codes : List Code} → Store codes → List Core.Val
   | [], _ => []
   | c :: _, s => c.val s.1 :: Store.cells s.2
 
+/-- The code of the payload of a constructor of several fields: the store of their values, which
+Core lays out as a structure of the fields. -/
+def Code.fields (cs : List Code) : Code :=
+  ⟨Store cs, ⟨.struct (Core.TyList.ofList (cs.map Code.ty)) false, fun s => .agg s.cells⟩⟩
+
 /-- A variable of a scope, by de Bruijn index, with its code. -/
 inductive Var : List Code → Code → Type 1
   /-- the innermost variable -/

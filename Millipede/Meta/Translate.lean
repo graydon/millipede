@@ -71,6 +71,9 @@ partial def codeOf : MTy → MetaM Expr
   | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
   | .arr elem n => return mkApp2 (tc ``Typed.Code.arr) (← codeOf elem) (mkNatLit n)
   | .struct head fields => do
+    -- the payload of a constructor of several fields is the store of their values
+    if (← getEnv).isConstructor head.decl then
+      return mkApp (tc ``Typed.Code.fields) (listOf codeTy (← fields.mapM (codeOf ·.2)))
     let some info := getStructureInfo? (← getEnv) head.decl
       | throwError "`{head.decl}` is not a structure"
     unless info.fieldNames.size == fields.length do
@@ -121,17 +124,29 @@ def checkEvidence (e : Expr) (msg : MessageData) : MetaM Expr := do
   unless ← isTypeCorrect e do throwError msg
   return e
 
+/-- The `Typed.Var` of the `k`-th of the codes `cs`, which selects a value of a store of them. -/
+def storeVar (cs : List Expr) (k : Nat) : Expr :=
+  (List.range k).foldr (init := mkApp2 (tc ``Typed.Var.zero) cs[k]! (listOf codeTy (cs.drop (k + 1))))
+    fun j v => mkApp4 (tc ``Typed.Var.succ) cs[k]! cs[j]! (listOf codeTy (cs.drop (j + 1))) v
+
 /-- Field `k`, named `fname` and of type `fieldTy`, of the structure type `ty`, as a `Typed.Field`:
-its projection, its update and the evidence that they are Core's, which holds by evaluation. -/
+its projection, its update and the evidence that they are Core's, which holds by evaluation. A
+field of the payload of a constructor of several fields is a value of the store of them. -/
 def fieldOf (ty : MTy) (k : Nat) (fname : Name) (fieldTy : MTy) : MetaM Expr := do
   let .struct head fields := ty | throwError "a field of a value that is not a structure"
   let (c, d) := (← codeOf ty, ← codeOf fieldTy)
-  let t := head.type
-  let dLean ← leanOf d
-  let get ← withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
-  let set ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
-    let args ← fields.mapM fun (f, _) => if f == fname then pure y else mkProjection x f
-    mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args.toArray)
+  let (t, dLean) := (← leanOf c, ← leanOf d)
+  let (get, set) ← if (← getEnv).isConstructor head.decl then
+      let cs ← fields.mapM (codeOf ·.2)
+      let v := storeVar cs k
+      let csE := listOf codeTy cs
+      pure (mkApp3 (tc ``Typed.Var.get) csE d v, mkApp3 (tc ``Typed.Var.set) csE d v)
+    else do
+      let get ← withLocalDeclD `x t fun x => do mkLambdaFVars #[x] (← mkProjection x fname)
+      let set ← withLocalDeclD `x t fun x => withLocalDeclD `y dLean fun y => do
+        let args ← fields.mapM fun (f, _) => if f == fname then pure y else mkProjection x f
+        mkLambdaFVars #[x, y] (mkAppN (← ctorOf t) args.toArray)
+      pure (get, set)
   let val (c x : Expr) := mkApp2 (tc ``Typed.Code.val) c x
   let optVal := mkApp (.const ``Option [0]) (tc ``Core.Val)
   let sel := mkApp3 (.const ``List.cons [0]) (tc ``Nat) (mkNatLit k) (mkApp (.const ``List.nil [0]) (tc ``Nat))
@@ -148,7 +163,14 @@ evaluation. -/
 def shapeOf (ty : MTy) : MetaM (Expr × Expr) := do
   let c ← codeOf ty
   let (cs, build) ← match ty with
-    | .struct head fields => do pure (← fields.mapM (codeOf ·.2), ← ctorOf head.type)
+    | .struct head fields => do
+      let cs ← fields.mapM (codeOf ·.2)
+      if !(← getEnv).isConstructor head.decl then pure (cs, ← ctorOf head.type) else
+      -- the payload of a constructor of several fields is the tuple of their values
+      let tys ← cs.mapM leanOf
+      let build ← withLocalDeclsDND (tys.toArray.map (`x, ·)) fun xs => do
+        mkLambdaFVars xs (← xs.foldrM (init := tc ``Unit.unit) fun x acc => mkAppM ``Prod.mk #[x, acc])
+      pure (cs, build)
     | .arr elem n => do
       let d ← codeOf elem
       let lean ← leanOf d
@@ -202,10 +224,9 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
   let c ← codeOf ty
   let d ← match field? with
     | none => pure (tc ``Typed.Code.unit)
-    | some f =>
-      if (ctorFields? ctor f).isSome then
-        throwError "a typed term does not cover a constructor of several fields"
-      codeOf f
+    | some f => codeOf f
+  -- the number of fields of a constructor of several, whose payload is the tuple of their values
+  let several := (field?.bind (ctorFields? ctor)).map (·.length)
   let (cLean, dLean) := (← leanOf c, ← leanOf d)
   let elabIn (stx : Term) (expected? : Option Expr) : Elab.Term.TermElabM Expr := do
     instantiateMVars (← Elab.Term.elabTermAndSynthesize stx expected?)
@@ -214,7 +235,15 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
     let dt ← Elab.Term.exprToSyntax dLean
     let p := mkIdent (nameOf tag `p)
     let k := mkCIdent ctor
-    let (pat, arm, build) ← if field?.isSome then
+    let (pat, arm, build) ← if let some n := several then
+        let ys := (List.range n).toArray.map fun i => mkIdent (.mkSimple s!"y{i}")
+        let tuple ← ys.foldrM (init := ← `(())) fun y acc => `(($y, $acc))
+        -- field `i` of the tuple `p` is `p.2. ⋯ .2.1`, with `i` second components
+        let parts ← (List.range n).toArray.mapM fun i =>
+          (List.range i).foldlM (init := (p : Term)) fun acc _ => `($acc |>.2)
+        let parts ← parts.mapM fun q => `($q |>.1)
+        pure (← `($k $ys*), ← `(f $tuple), ← `(fun ($p : $dt) => ($k $parts* : $t)))
+      else if field?.isSome then
         pure (← `($k $p), ← `(f $p), ← `(fun ($p : $dt) => ($k $p : $t)))
       else pure (← `($k), ← `(f ()), ← `(fun (_ : $dt) => ($k : $t)))
     -- each other constructor has an arm of its own, which passes the value as that constructor
@@ -240,6 +269,7 @@ def ctorRecord (declName : Name) (ty : MTy) (tag : Nat) (names : List (Option Na
         intro x A f g
         cases x <;> first
           | exact Or.inl ⟨_, rfl, rfl⟩
+          | (refine Or.inl ⟨_, ?_, rfl⟩; rfl)
           | exact Or.inr ⟨_, _, by decide, rfl, rfl⟩)
       elabIn stx splitTy : Elab.Term.TermElabM _).run' { declName? := declName }
   let con ← checkEvidence (mkApp partialRec split) m!"the encoding of `{ctor}` is not its payload's"
@@ -878,7 +908,7 @@ def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.collect, ``Typ
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
-  ``List.reverseAux, ``Typed.Code.arr, ``Typed.Build, ``Typed.Build.apply,
+  ``List.reverseAux, ``Typed.Code.arr, ``Typed.Code.fields, ``Typed.Build, ``Typed.Build.apply,
   ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK]
 
 /-- Partially evaluate `e` by unfolding the denotation, without `zeta`, so that each `let` of the
