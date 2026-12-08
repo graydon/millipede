@@ -568,8 +568,8 @@ do what a C compiler would do, and preserve modularity.
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
 - The translation covers straight-line code over scalars, `()`, arrays of these, structures
-  of these, at any indices and without ghost fields, and enums and `Result`s whose constructors
-  hold at most one field, with reads and assignments of fields and elements and `replace`;
+  of these with or without ghost data, refinements, at any indices, and enums and `Result`s, with
+  reads and assignments of fields and elements and `replace`;
   `if`; `match`; loops over a range with `break`, `continue` and `return`; parameters of such values
   passed by shared or exclusive reference; and calls of functions and externs that take such
   values by value or by reference.
@@ -636,14 +636,29 @@ do what a C compiler would do, and preserve modularity.
   takes the targets' values and gives back the result and the final values of the exclusive
   references, read from the target cells.
 - A call passes each argument by value as an atom, or by reference as a place, which Core borrows
-  in a `let` next to the call. The typed term covers a call with at most one argument passed by
-  reference, a place whose indices are atoms, after which every argument is an atom. `genAtoms`
-  then binds the temporaries of the other arguments before the borrow, in the typed term's order,
-  and the call's erasure is the `let` of the borrow around the call. A call with two `&mut`
-  arguments, such as `swap (&mut p.cur) (&mut p.max)` in `Tests/Meta`, falls back. The denotation
-  passes the place's value and writes the final values that the callee gives back to the places
-  passed by exclusive reference, and `Exp.keeps` and the joins count the roots of those places as
-  assigned.
+  in a `let` next to the call. The typed term covers a call whose places passed by reference have
+  atoms for indices, after which every argument is an atom, and when there are several, places
+  without elements. `genAtoms` then binds the temporaries of the other arguments before the
+  borrows, in the typed term's order, and the call's erasure is the `let`s of the borrows around
+  the call. Core resolves each place after the borrows before it push their cells, and writes the
+  final values back in order to the paths it borrowed. A place without elements resolves to the
+  same path whatever cells lie above the store, `Place.resolve_static`, so the denotation, which
+  writes the places one after another, agrees with Core with no fact of disjointness: two places
+  that overlap are written in the same order by both. Places with elements would resolve their
+  indices after a callee's write to an earlier place, so `Exp.ok` allows them only alone, and
+  `swap (&mut p.cur) (&mut p.max)` in `Tests/Meta` is covered. The denotation passes the places'
+  values and writes the final values that the callee gives back to the places passed by exclusive
+  reference, and `Exp.keeps` and the joins count the roots of those places as assigned.
+- A constructor of several fields carries their values as a store, `Code.fields`, so its fields
+  are the variables of that store and a `match` arm binds them as a tuple. A structure with ghost
+  data is built by its checked constructor and a field that a proposition mentions is updated by
+  it, both `Op.ghost`, so `Shape` and `Field` take their continuation and may fail, and their
+  evidence is proved by a tactic that peels one `Op.ghost` for each proposition. A field that no
+  proposition mentions is updated by the constructor with the proofs kept, and a refinement is a
+  structure of one field. `dsimp` does not enter proofs, so a kept proof would project the
+  structure from the store, and the partial evaluation then evaluates the structure under each
+  projection that still names a typed term, which leaves the normal forms without one unchanged. A function with ghost data in its signature took 10.8 s in
+  `elaborate.sh` for `Tests/GhostA`, against 11.5 s before, when it fell back.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
   usually has, it unfolded the callee's normal form first, and a function of five calls of
@@ -677,6 +692,11 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaIndices`, whose 18 functions over types with indices have typed terms | 26 s | 25 s |
   | `Examples/Basic`, after typed terms cover `match` and `Result` | 17.6 s | 30.2 s |
   | `Tests/MetaJoin`, with a joined `match` | 15.8 s | `twelve.denote_eq` runs out of heartbeats after 126 s |
+  | `Tests/GhostA`, after typed terms cover ghost data and refinements | 11.4 s | 11.6 s |
+  | `Tests/Ghost`, likewise | 15.4 s | 16.2 s |
+  | `Lib/Bump`, whose 5 functions over a structure with ghost data have typed terms | 11.6 s | 11.2 s |
+  | `Tests/Meta`, after typed terms cover `swap (&mut p.cur) (&mut p.max)` | 20.6 s | 30.3 s |
+  | `Tests/MetaIndices`, likewise | 26.4 s | 25.9 s, two `#guard_msgs` of normal forms differ |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40

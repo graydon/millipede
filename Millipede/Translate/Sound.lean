@@ -292,11 +292,12 @@ theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
   | field base f ih =>
     intro A y k a h
     obtain ⟨path, x, hr, hg, hk⟩ := base.getK_sound width hst h
-    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih (f.set x y) hk
+    obtain ⟨z, hz, hk⟩ := f.setK_val x y _ hk
+    obtain ⟨path', s', hr', hset, hframe, hk'⟩ := ih z hk
     rw [hr] at hr'
     cases hr'
     exact ⟨{ path with sel := path.sel ++ [f.idx] }, s', by simp [Place.erase, Core.Place.resolve, hr],
-      by simp [State.set_snoc, hg, f.set_val, hset], hframe, hk'⟩
+      by simp [State.set_snoc, hg, hz, hset], hframe, hk'⟩
   | @elem c' n base i ih =>
     intro A y k a h
     obtain ⟨path, arr, hr, hg, hk⟩ := base.getK_sound width hst h
@@ -372,63 +373,159 @@ theorem State.root_lt_of_set {st st' : State} {path : Core.Path} {v : Val}
 theorem Param.cells_codes {p : Param} {ps : List Param} (xs : Store (Param.codes (p :: ps))) :
     xs.cells = p.code.val xs.1 :: Store.cells (codes := Param.codes ps) xs.2 := rfl
 
+/-- A Core place under no more binders is itself. -/
+theorem shiftPlace_zero : ∀ p : Core.Place, shiftPlace 0 p = p
+  | .var _ => rfl
+  | .field base _ => by rw [shiftPlace, shiftPlace_zero base]
+  | .index base a => by cases a <;> simp [shiftPlace, shiftAtom, shiftPlace_zero base]
+  | .deref base => by rw [shiftPlace, shiftPlace_zero base]
+
+/-- A place resolves alike in two states with the same cells. -/
+theorem resolve_cells (width : Width) {st st' : State} (h : st.cells = st'.cells) :
+    ∀ p : Core.Place, p.resolve width st = p.resolve width st'
+  | .var _ => by simp [Core.Place.resolve, h]
+  | .field base _ => by simp [Core.Place.resolve, resolve_cells width h base]
+  | .index base _ => by
+    simp [Core.Place.resolve, resolve_cells width h base, State.get, State.cellAt, h]
+  | .deref base => by simp [Core.Place.resolve, resolve_cells width h base, State.get, State.cellAt, h]
+
+/-- A place without an element resolves to its static path in a state that holds a store of its
+scope under more cells innermost, read under as many more binders. -/
+theorem Place.resolve_static (width : Width) {scope : List Code} {c : Code} (p : Place scope c)
+    (hp : p.static = true) {s : Store scope} {st : State} {pre : List Val}
+    (hst : st.cells = pre ++ s.cells) :
+    (shiftPlace pre.length p.erase).resolve width st = some p.staticPath := by
+  have hlen : st.cells.length = pre.length + scope.length := by simp [hst, Store.length_cells]
+  induction p with
+  | var n v =>
+    have := v.idx_lt
+    simp only [Place.erase, shiftPlace, Core.Place.resolve, hlen, Place.staticPath]
+    split <;> simp_all <;> omega
+  | field base f ih =>
+    simp_all [Place.erase, shiftPlace, Core.Place.resolve, Place.static, Place.staticPath]
+  | elem => simp [Place.static] at hp
+  | @deref c exclusive level n ref target located =>
+    -- the reference's cell holds the reference to the target's level
+    have := ref.idx_lt
+    have hi : ref.idx + pre.length < st.cells.length := by omega
+    have hg : st.get ⟨st.cells.length - 1 - (ref.idx + pre.length), []⟩ =
+        some (.ref ⟨level, []⟩) := by
+      rw [get_var st hi, hst, List.getElem?_append_right (by omega), Nat.add_sub_cancel,
+        Var.getElem_cells]; rfl
+    simp only [beq_iff_eq] at located
+    simp only [Place.erase, shiftPlace, Core.Place.resolve, hi, ite_true, hg, Place.staticPath]
+    congr 2
+    omega
+
 namespace Args
 
 variable {scope : List Code} {ps : List Param}
 
-/-- The Core values the atoms of a call give, where the variable a borrow binds holds `held`. -/
-def coreVals : {ps : List Param} → Args scope ps → Store scope → Val → List Val
+/-- The Core values the atoms of a call give, where the variables the borrows bind hold
+references to `paths`, in the order of the arguments. -/
+def coreVals : {ps : List Param} → Args scope ps → Store scope → List Core.Path → List Val
   | _, .nil, _, _ => []
-  | _, .val (c := c) a rest, s, held => c.val (a.den s) :: rest.coreVals s held
-  | _, .ref _ _ rest, s, held => held :: rest.coreVals s held
+  | _, .val (c := c) a rest, s, paths => c.val (a.den s) :: rest.coreVals s paths
+  | _, .ref _ _ rest, s, paths => .ref (paths.headD ⟨0, []⟩) :: rest.coreVals s paths.tail
+
+/-- The places passed by reference resolve, in order, to `paths` in the state `st`. -/
+inductive Resolve (width : Width) (st : State) : {ps : List Param} → Args scope ps →
+    List Core.Path → Prop
+  /-- no arguments -/
+  | nil : Resolve width st .nil []
+  /-- an atom, then the rest -/
+  | val {c : Code} {ps : List Param} {a : Atom scope c} {rest : Args scope ps} {paths : List Core.Path} :
+    Resolve width st rest paths → Resolve width st (.val a rest) paths
+  /-- a place that resolves to `path`, then the rest -/
+  | ref {c : Code} {ps : List Param} {exclusive : Bool} {p : Place scope c} {rest : Args scope ps}
+      {path : Core.Path} {paths : List Core.Path} :
+    p.erase.resolve width st = some path → Resolve width st rest paths →
+      Resolve width st (.ref exclusive p rest) (path :: paths)
 
 /-- The values `xs` that the arguments pass in the store `s`: each atom's value, and for each
-place, the value at `path` of the Core state `st`. -/
-def Pass (st : State) (s : Store scope) (path : Core.Path) :
-    {ps : List Param} → Args scope ps → Store (Param.codes ps) → Prop
-  | _, .nil, _ => True
-  | _, .val a rest, xs => xs.1 = a.den s ∧ rest.Pass st s path xs.2
-  | _, .ref (c := c) _ _ rest, xs => st.get path = some (c.val xs.1) ∧ rest.Pass st s path xs.2
+place passed by reference the value at its path of `paths` in the state `st`. -/
+def Pass (st : State) (s : Store scope) : {ps : List Param} → Args scope ps → List Core.Path →
+    Store (Param.codes ps) → Prop
+  | _, .nil, _, _ => True
+  | _, .val a rest, paths, xs => xs.1 = a.den s ∧ rest.Pass st s paths xs.2
+  | _, .ref (c := c) _ _ rest, paths, xs =>
+    st.get (paths.headD ⟨0, []⟩) = some (c.val xs.1) ∧ rest.Pass st s paths.tail xs.2
 
-theorem Pass.anyPath {st : State} {s : Store scope} {path path' : Core.Path} :
-    ∀ {ps : List Param} {args : Args scope ps} {xs : Store (Param.codes ps)}, args.refs = 0 →
-      args.Pass st s path xs → args.Pass st s path' xs
-  | _, .nil, _, _, _ => trivial
-  | _, .val _ rest, _, h0, pass => ⟨pass.1, Pass.anyPath (args := rest) h0 pass.2⟩
-  | _, .ref .., _, h0, _ => by simp [refs] at h0
+theorem Resolve.length {width : Width} {st : State} {args : Args scope ps}
+    {paths : List Core.Path} (h : args.Resolve width st paths) : paths.length = args.refs := by
+  induction h <;> simp_all [refs]
 
-theorem Pass.get_some {st : State} {s : Store scope} {path : Core.Path} :
-    ∀ {ps : List Param} {args : Args scope ps} {xs : Store (Param.codes ps)} {b},
-      args.borrow? = some b → args.Pass st s path xs → ∃ v, st.get path = some v
-  | _, .nil, _, _, hb, _ => by simp [borrow?] at hb
-  | _, .val _ rest, _, _, hb, pass => Pass.get_some (args := rest) hb pass.2
-  | _, .ref .., _, _, _, pass => ⟨_, pass.1⟩
+theorem static_of_refs {args : Args scope ps} (h : args.refs = 0) : args.static = true := by
+  induction args <;> simp_all [refs, static]
 
-theorem borrow?_none_of {args : Args scope ps} (h : args.refs = 0) : args.borrow? = none := by
-  induction args <;> simp_all [borrow?, refs]
+/-- After a place passed by reference, the arguments of a call that is `ok` are `ok` and pass
+places without elements, and the place has none either or is the only one. -/
+theorem ok_ref {exclusive : Bool} {c : Code} {p : Place scope c} {rest : Args scope ps}
+    (h : (Args.ref exclusive p rest).ok = true) :
+    rest.ok = true ∧ rest.static = true ∧ (p.static = true ∨ rest.refs = 0) := by
+  simp only [ok, refs, static, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with h | ⟨hp, h⟩
+  · have h0 : rest.refs = 0 := by have := of_decide_eq_true h; omega
+    exact ⟨by simp [ok, h0], static_of_refs h0, .inr h0⟩
+  · exact ⟨by simp [ok, h], h, .inl hp⟩
 
-theorem refs_of_borrow? {args : Args scope ps} (h : args.borrow? = none) : args.refs = 0 := by
-  induction args <;> simp_all [borrow?, refs]
+/-- Places without elements resolve to the same paths in any state that holds a store of the
+scope. -/
+theorem Resolve.move {width : Width} {st st' : State} {s s' : Store scope}
+    (hst : st.cells = s.cells) (hst' : st'.cells = s'.cells) :
+    ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path}, args.static = true →
+      args.Resolve width st paths → args.Resolve width st' paths
+  | _, .nil, _, _, .nil => .nil
+  | _, .val _ rest, _, hok, .val h => .val (Resolve.move hst hst' (args := rest) hok h)
+  | _, .ref _ p rest, _, hok, .ref hr h => by
+    simp only [static, Bool.and_eq_true] at hok
+    have e := p.resolve_static width hok.1 (pre := []) (by simpa using hst)
+    have e' := p.resolve_static width hok.1 (pre := []) (by simpa using hst')
+    simp only [List.length_nil, shiftPlace_zero] at e e'
+    exact .ref (e'.trans (e.symm.trans hr)) (Resolve.move hst hst' hok.2 h)
 
-theorem atoms_eval (width : Width) (args : Args scope ps) (s : Store scope) (pre : List Val)
-    (held : Val) (hpre : args.refs = 0 ∨ pre[0]? = some held) :
-    (args.atoms pre.length).mapM (Core.Atom.eval width (pre ++ s.cells)) =
-      some (args.coreVals s held) := by
+/-- Where the arguments pass their values to `k`, each place resolves, in a Core state that holds
+the store, to a path at which the place's value is, and `k` takes the values passed to the
+answer. -/
+theorem storeK_sound (width : Width) (args : Args scope ps) {s : Store scope} {st : State}
+    (hst : st.cells = s.cells) {A : Type} {k : Store (Param.codes ps) → Option A} {a : A}
+    (h : args.storeK s k = some a) :
+    ∃ xs paths, k xs = some a ∧ args.Pass st s paths xs ∧ args.Resolve width st paths := by
   induction args with
-  | nil => simp [atoms, coreVals]
+  | nil => exact ⟨(), [], h, trivial, .nil⟩
   | val a rest ih =>
-    simp only [refs] at hpre
-    simp [atoms, coreVals, shiftAtom_eval, Atom.eval_erase, ih hpre]
+    obtain ⟨xs, paths, hk, pass, hr⟩ := ih h
+    exact ⟨(a.den s, xs), paths, hk, ⟨rfl, pass⟩, .val hr⟩
   | ref e p rest ih =>
-    simp only [refs, Nat.add_one_ne_zero, false_or] at hpre
-    have hlt : 0 < pre.length := (List.getElem?_eq_some_iff.mp hpre).1
-    simp [atoms, coreVals, Core.Atom.eval, List.getElem?_append_left hlt, hpre, ih (.inr hpre)]
+    obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound width hst h
+    obtain ⟨xs, paths, hk', pass, hres⟩ := ih hk
+    exact ⟨(x, xs), path :: paths, hk', ⟨hg, pass⟩, .ref hr hres⟩
+
+theorem atoms_eval (width : Width) (s : Store scope) (pre : List Val) :
+    ∀ {ps : List Param} (args : Args scope ps) (paths : List Core.Path), paths.length = args.refs →
+      (∀ i (h : i < paths.length), pre[paths.length - 1 - i]? = some (.ref paths[i])) →
+      (args.atoms pre.length).mapM (Core.Atom.eval width (pre ++ s.cells)) =
+        some (args.coreVals s paths)
+  | _, .nil, _, _, _ => by simp [atoms, coreVals]
+  | _, .val a rest, paths, hlen, hpre => by
+    simp [atoms, coreVals, shiftAtom_eval, Atom.eval_erase, atoms_eval width s pre rest paths hlen hpre]
+  | _, .ref _ _ rest, [], hlen, _ => by simp [refs] at hlen
+  | _, .ref _ _ rest, path :: paths, hlen, hpre => by
+    simp only [refs, List.length_cons, Nat.add_right_cancel_iff] at hlen
+    have h0 := hpre 0 (by simp)
+    simp only [List.length_cons, Nat.add_sub_cancel, Nat.sub_zero, List.getElem_cons_zero, hlen] at h0
+    have hlt : rest.refs < pre.length := (List.getElem?_eq_some_iff.mp h0).1
+    have ih := atoms_eval width s pre rest paths hlen fun i h => by
+      have := hpre (i + 1) (by simp; omega)
+      simp only [List.length_cons, List.getElem_cons_succ] at this
+      rwa [show paths.length + 1 - 1 - (i + 1) = paths.length - 1 - i by omega] at this
+    simp [atoms, coreVals, Core.Atom.eval, List.getElem?_append_left hlt, h0, ih]
 
 theorem passArgs (args : Args scope ps) (wf : Param.wf ps = true) {st st' : State}
-    {s : Store scope} {path : Core.Path} {xs : Store (Param.codes ps)}
-    (pass : args.Pass st s path xs) (hget : st'.get path = st.get path) :
-    st'.passArgs (ps.map Param.ty) (args.coreVals s (.ref path)) = some xs.cells := by
-  induction args with
+    {s : Store scope} {paths : List Core.Path} {xs : Store (Param.codes ps)}
+    (pass : args.Pass st s paths xs) (hget : ∀ path v, st.get path = some v → st'.get path = some v) :
+    st'.passArgs (ps.map Param.ty) (args.coreVals s paths) = some xs.cells := by
+  induction args generalizing paths with
   | nil => exact rfl
   | val a rest ih =>
     simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
@@ -437,87 +534,134 @@ theorem passArgs (args : Args scope ps) (wf : Param.wf ps = true) {st st' : Stat
       Param.cells_codes]
   | ref e p rest ih =>
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
-    simp [State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals, hget, pass.1,
-      ih wf.2 pass.2, Param.cells_codes]
+    simp only [List.map_cons, State.passArgs, State.passArg, Param.ty, Core.Ty.isByRef, coreVals,
+      hget _ _ pass.1, ih wf.2 pass.2]
+    rfl
 
-/-- Where the arguments, of which at most one is a place, pass their values to `k`, that place
-resolves in a Core state that holds the store to a path at which each place's value is, and `k`
-takes the values passed to the answer. -/
-theorem storeK_sound (width : Width) (args : Args scope ps) (hrefs : args.refs ≤ 1)
-    {s : Store scope} {st : State} (hst : st.cells = s.cells) {A : Type}
-    {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
-    ∃ xs path, k xs = some a ∧ args.Pass st s path xs ∧
-      ∀ e ty P, args.borrow? = some (e, ty, P) → P.resolve width st = some path := by
-  induction args with
-  | nil => exact ⟨(), ⟨0, []⟩, h, trivial, by simp [borrow?]⟩
-  | val a rest ih =>
-    obtain ⟨xs, path, hk, pass, hb⟩ := ih hrefs h
-    exact ⟨(a.den s, xs), path, hk, ⟨rfl, pass⟩, hb⟩
-  | ref e p rest ih =>
-    obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound width hst h
-    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
-    obtain ⟨xs, _, hk', pass, -⟩ := ih (by omega) hk
-    exact ⟨(x, xs), path, hk', ⟨hg, pass.anyPath h0⟩, by simp [borrow?, hr]⟩
-
-/-- Where writing back the final values `fs` gives an answer, Core's write-back of them, in a state
-with more cells innermost than one that holds the store, writes the cells of the store that `k`
-takes to the answer. The values Core passed, `coreVals` of any store `s0`, matter only at the
-places passed by reference. -/
-theorem writeK_sound (width : Width) {path : Core.Path} {s0 : Store scope} :
-    ∀ {ps : List Param} (args : Args scope ps), Param.wf ps = true → args.refs ≤ 1 →
-      ∀ {s : Store scope} {st st' : State} {pre : List Val}, st.cells = s.cells →
-      st'.cells = pre ++ st.cells →
-      (∀ e ty P, args.borrow? = some (e, ty, P) → P.resolve width st = some path) →
+/-- Where writing back the final values `fs` gives an answer, Core's write-back of them, in any
+state with more cells innermost than one that holds the store, writes the cells of the store that
+`k` takes to the answer. The values Core passed, `coreVals` of any store `s0`, matter only at the
+places passed by reference, and each place resolves where Core borrowed it, because it is the one
+place or it has no element. -/
+theorem writeK_sound (width : Width) {s0 : Store scope} :
+    ∀ {ps : List Param} (args : Args scope ps), Param.wf ps = true → args.ok = true →
+      ∀ {s : Store scope} {st : State} {paths : List Core.Path},
+      st.cells = s.cells → args.Resolve width st paths →
       ∀ {fs : Store (Param.finals ps)} {B : Type} {k : Store scope → Option B} {b : B},
       args.writeK s fs k = some b →
       ∃ s', k s' = some b ∧ (∀ i, args.keeps i = true → s'.cells[i]? = s.cells[i]?) ∧
-        st'.writeBack (ps.map Param.ty) (args.coreVals s0 (.ref path)) fs.cells =
-          some { st' with cells := pre ++ s'.cells }
-  | _, .nil, _, _, s, st, st', pre, hst, hst', _, _, _, _, _, h => ⟨s, h, fun _ _ => rfl, by
+        ∀ (st' : State) (pre : List Val), st'.cells = pre ++ st.cells →
+          st'.writeBack (ps.map Param.ty) (args.coreVals s0 paths) fs.cells =
+            some { st' with cells := pre ++ s'.cells }
+  | _, .nil, _, _, s, st, _, hst, .nil, _, _, _, _, h => ⟨s, h, fun _ _ => rfl, fun st' pre hst' => by
       show some st' = some { st' with cells := pre ++ s.cells }
       rw [← hst, ← hst']⟩
-  | _, .val (c := c) a rest, wf, hrefs, s, st, st', pre, hst, hst', hb, fs, _, k, b, h => by
+  | _, .val (c := c) a rest, wf, hok, s, st, paths, hst, .val hres, fs, _, k, b, h => by
     simp only [Param.wf, List.all_cons, Bool.and_eq_true, Param.byValueOk, Bool.not_eq_eq_eq_not,
       Bool.not_true] at wf
     have hex : c.ty.isExclusive = false := by
       cases hc : c.ty <;> simp_all [Core.Ty.isByRef, Core.Ty.isExclusive]
     obtain ⟨s', hk, frame, hwb⟩ :=
-      writeK_sound width (path := path) (s0 := s0) rest wf.2 hrefs hst hst' hb h
-    refine ⟨s', hk, frame, ?_⟩
+      writeK_sound width (s0 := s0) rest wf.2 hok hst hres h
+    refine ⟨s', hk, frame, fun st' pre hst' => ?_⟩
     simp only [List.map_cons, Param.ty, coreVals, State.writeBack, hex]
-    exact hwb
-  | _, .ref false p rest, wf, hrefs, s, st, st', pre, hst, hst', _, fs, _, k, b, h => by
+    exact hwb st' pre hst'
+  | _, .ref false p rest, wf, hok, s, st, _, hst, .ref _ hres', fs, _, k, b, h => by
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
-    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
-    obtain ⟨s', hk, frame, hwb⟩ := writeK_sound width (path := path) (s0 := s0) rest wf.2
-      (by omega) hst hst' (fun _ _ _ hb => by simp [borrow?_none_of h0] at hb) h
-    refine ⟨s', hk, frame, ?_⟩
-    simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive]
-    exact hwb
-  | _, .ref (c := c) (ps := ps) true p rest, wf, hrefs, s, st, st', pre, hst, hst', hb, fs, _, k, b,
+    obtain ⟨s', hk, frame, hwb⟩ :=
+      writeK_sound width (s0 := s0) rest wf.2 (ok_ref hok).1 hst hres' h
+    refine ⟨s', hk, frame, fun st' pre hst' => ?_⟩
+    simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive,
+      List.tail_cons]
+    exact hwb st' pre hst'
+  | _, .ref (c := c) (ps := ps) true p rest, wf, hok, s, st, _, hst, .ref hr hres', fs, _, k, b,
       h => by
     simp only [Param.wf, List.all_cons, Bool.and_eq_true] at wf
-    have h0 : rest.refs = 0 := by simp only [refs] at hrefs; omega
-    obtain ⟨path', s1, hr, hset, hframe, hk1⟩ := p.setK_sound width hst fs.1 h
-    have hpath : path' = path := Option.some.inj (hr.symm.trans (hb _ _ _ rfl))
+    obtain ⟨path'', s1, hr1, hset, hframe, hk1⟩ := p.setK_sound width hst fs.1 h
+    have hpath := Option.some.inj (hr1.symm.trans hr)
     subst hpath
-    obtain ⟨s', hk, frame, hwb⟩ := writeK_sound width (path := path') (s0 := s0) rest wf.2
-      (by omega) (st := { st with cells := s1.cells }) (st' := { st' with cells := pre ++ s1.cells })
-      rfl rfl (fun _ _ _ hb => by simp [borrow?_none_of h0] at hb) hk1
-    refine ⟨s', hk, fun i hi => ?_, ?_⟩
+    -- the places after this one resolve where they did, in the state it leaves
+    obtain ⟨s', hk, frame, hwb⟩ := writeK_sound width (s0 := s0) rest wf.2 (ok_ref hok).1
+      (st := { st with cells := s1.cells }) rfl (Resolve.move hst rfl (ok_ref hok).2.1 hres') hk1
+    refine ⟨s', hk, fun i hi => ?_, fun st' pre hst' => ?_⟩
     · simp only [keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
       rw [frame i hi.2, hframe i (Ne.symm hi.1)]
     · rw [show fs.cells = c.val fs.1 :: Store.cells (codes := Param.finals ps) fs.2 from rfl]
       simp only [List.map_cons, Param.ty, coreVals, State.writeBack, Core.Ty.isExclusive,
         ite_true, State.writeArg, State.set_pre hst' (State.root_lt_of_set hset), hset,
-        Option.map_some]
-      exact hwb
+        Option.map_some, List.headD_cons, List.tail_cons]
+      exact hwb { st' with cells := pre ++ s1.cells } pre rfl
 
-/-- Where the arguments, which pass at most one place by reference, pass their values to `k`, the
-Core term of a call of them gives back what a Core call of those values gives back, with its
-final values written back as `writeK` writes them. -/
+/-- Each borrow of `bs`, under `n` binders and the borrows before it, resolves to its path of
+`paths` in every state that holds `cells` under as many more cells. -/
+inductive BorrowsResolve (width : Width) (cells : List Val) :
+    Nat → List (Bool × Core.Ty × Core.Place) → List Core.Path → Prop
+  /-- no borrows -/
+  | nil {n : Nat} : BorrowsResolve width cells n [] []
+  /-- a borrow whose place resolves to `path`, then the rest -/
+  | cons {n : Nat} {exclusive : Bool} {ty : Core.Ty} {p : Core.Place}
+      {bs : List (Bool × Core.Ty × Core.Place)} {path : Core.Path} {paths : List Core.Path} :
+    (∀ (st : State) (more : List Val), more.length = n → st.cells = more ++ cells →
+        (shiftPlace n p).resolve width st = some path) →
+      BorrowsResolve width cells (n + 1) bs paths →
+      BorrowsResolve width cells n ((exclusive, ty, p) :: bs) (path :: paths)
+
+/-- The places passed by reference resolve as Core borrows them: the one place where Core borrows
+it, and each place without an element whatever cells the borrows before it push. -/
+theorem Resolve.borrows {width : Width} {st : State} {s : Store scope} (hst : st.cells = s.cells) :
+    ∀ {ps : List Param} {args : Args scope ps} {paths : List Core.Path} (n : Nat),
+      (n = 0 ∧ args.ok = true) ∨ args.static = true → args.Resolve width st paths →
+      BorrowsResolve width s.cells n args.borrows paths
+  | _, .nil, _, _, _, .nil => .nil
+  | _, .val _ rest, _, n, hok, .val h =>
+    Resolve.borrows hst (args := rest) n hok h
+  | _, .ref _ p rest, _, n, hok, .ref hr h => by
+    refine .cons (fun st' more hn hc => ?_) (Resolve.borrows hst (n + 1) ?_ h)
+    · by_cases hp : p.static = true
+      · have e := p.resolve_static width hp (pre := []) (by simpa using hst)
+        rw [List.length_nil, shiftPlace_zero] at e
+        rw [← hn, p.resolve_static width hp hc, ← e, hr]
+      · have hn0 : n = 0 := by rcases hok with h | h <;> simp_all [static]
+        subst hn0
+        rw [List.length_eq_zero_iff.mp hn, List.nil_append] at hc
+        rw [shiftPlace_zero, resolve_cells width (hc.trans hst.symm), hr]
+    · rcases hok with h | h
+      · exact .inr (ok_ref h.2).2.1
+      · exact .inr (by simp_all [static])
+
+/-- The borrows of `bs` around a call, each place resolving to its path: the borrows push
+references to the paths, and the call then runs on them and leaves the cells below them as it
+leaves them. -/
+theorem eval_borrowLets (ctx : Ctx) {body : Core.Exp} {cells cells' : List Val} {v : Val}
+    {w : World} : ∀ (bs : List (Bool × Core.Ty × Core.Place)) (paths : List Core.Path)
+      (pre : List Val) (st : State), BorrowsResolve ctx.width cells pre.length bs paths →
+      st.cells = pre ++ cells →
+      (∀ st' : State, st'.cells = (paths.map Val.ref).reverse ++ pre ++ cells →
+        st'.world = st.world → body.eval ctx st' =
+          some ⟨.normal v, ⟨(paths.map Val.ref).reverse ++ pre ++ cells', w, st'.steps + 1⟩⟩) →
+      ∃ steps, (borrowLets pre.length bs body).eval ctx st =
+        some ⟨.normal v, ⟨pre ++ cells', w, steps⟩⟩
+  | [], _, pre, st, .nil, hst, hbody => by
+    exact ⟨_, hbody st (by simp [hst]) rfl⟩
+  | (e, ty, p) :: bs, path :: paths, pre, st, .cons hr hb, hst, hbody => by
+    obtain ⟨steps, he⟩ := eval_borrowLets ctx bs paths (.ref path :: pre)
+      (st.tick.tick.push (.ref path)) hb (by simp [State.push, State.tick, hst])
+      fun st' hc hw => by
+        have e : ∀ l, (List.map Val.ref (path :: paths)).reverse ++ pre ++ l =
+            (List.map Val.ref paths).reverse ++ (Val.ref path :: pre) ++ l := by simp
+        rw [← e]
+        exact hbody st' (by rw [hc, e]) hw
+    refine ⟨steps, ?_⟩
+    simp only [borrowLets, Core.Exp.eval, hr st.tick pre rfl hst, Option.map_some]
+    rw [show pre.length + 1 = (Val.ref path :: pre).length from rfl]
+    simp only [Outcome.value, he, Option.map_some]
+    rfl
+
+/-- Where the arguments pass their values to `k`, the Core term of a call of them gives back what
+a Core call of those values gives back, with its final values written back as `writeK` writes
+them. -/
 theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : Args scope ps)
-    (hsig : sig.params = ps.map Param.ty) (wf : Param.wf ps = true) (hrefs : args.refs ≤ 1)
+    (hsig : sig.params = ps.map Param.ty) (wf : Param.wf ps = true) (hok : args.ok = true)
     {s : Store scope} {st : State} (hst : st.cells = s.cells) {A : Type}
     {k : Store (Param.codes ps) → Option A} {a : A} (h : args.storeK s k = some a) :
     ∃ xs, k xs = some a ∧ ∀ (r : Core.CallResult) (fs : Store (Param.finals ps)),
@@ -526,37 +670,29 @@ theorem eval_erase (ctx : Ctx) (callee : Core.Callee) (sig : Core.Sig) (args : A
         ∃ s', k' s' = some b ∧ (∀ i, args.keeps i = true → s'.cells[i]? = s.cells[i]?) ∧
           ∃ steps, (args.erase (.call callee sig)).eval ctx st =
             some ⟨.normal r.result, ⟨s'.cells, r.world, steps⟩⟩ := by
-  obtain ⟨xs, path, hk, pass, hb⟩ := storeK_sound ctx.width args hrefs (st := st.tick) hst h
+  obtain ⟨xs, paths, hk, pass, hres⟩ := storeK_sound ctx.width args hst h
   refine ⟨xs, hk, fun r fs hr hfs B k' b hw => ?_⟩
-  cases hbor : args.borrow? with
-  | none =>
-    obtain ⟨s', hk', frame, hwb⟩ := writeK_sound ctx.width (s0 := s) args wf hrefs (st := st.tick)
-      (st' := st) (pre := []) hst rfl hb hw
-    refine ⟨s', hk', frame, st.steps + 1, ?_⟩
-    have hat := atoms_eval ctx.width args s [] (.ref path) (.inl (refs_of_borrow? hbor))
-    simp only [List.length_nil, List.nil_append, ← hst] at hat
-    have hpass := passArgs args wf pass (st' := st) rfl
-    simp only [erase, hbor, Core.Exp.eval, hat, hsig, hpass]
-    rw [← hsig, hr]
-    simp only [Core.Outcome.value, Option.map_eq_some_iff]
-    exact ⟨_, by rw [hsig, hfs]; exact hwb, rfl⟩
-  | some borrow =>
-    obtain ⟨e, ty, P⟩ := borrow
-    have hres : P.resolve ctx.width st.tick = some path := hb e ty P hbor
-    -- the borrow pushes a cell that holds the reference, below which the call's state is the same
-    have hst1 : (st.tick.tick.push (.ref path)).cells = [.ref path] ++ st.tick.cells := rfl
-    obtain ⟨s', hk', frame, hwb⟩ := writeK_sound ctx.width (s0 := s) args wf hrefs (st := st.tick)
-      hst hst1 hb hw
-    refine ⟨s', hk', frame, st.steps + 3, ?_⟩
-    have hat := atoms_eval ctx.width args s [.ref path] (.ref path) (.inr rfl)
-    rw [List.length_singleton, ← hst, show [Val.ref path] ++ st.cells = (st.tick.tick.push (.ref path)).cells from rfl] at hat
-    obtain ⟨v, hv⟩ := pass.get_some hbor
-    have hpass := passArgs args wf pass (State.get_pre hst1 (State.root_lt_of_get hv))
-    simp only [erase, hbor, Core.Exp.eval, hres, Option.map_some, Core.Outcome.value]
-    simp only [hat, hsig, hpass]
-    rw [← hsig, show (st.tick.tick.push (.ref path)).world = st.world from rfl, hr]
-    simp only [hsig, hfs, hwb, Option.map_some]
+  obtain ⟨s', hk', frame, hwb⟩ := writeK_sound ctx.width (s0 := s) args wf hok hst hres hw
+  refine ⟨s', hk', frame, ?_⟩
+  -- the call runs below the references that the borrows push
+  have hlen := hres.length
+  have hat := atoms_eval ctx.width s ((paths.map Val.ref).reverse) args paths hlen fun i h => by
+    rw [List.getElem?_reverse (by simp; omega)]
+    simp only [List.length_map, List.getElem?_map]
+    rw [show paths.length - 1 - (paths.length - 1 - i) = i by omega, List.getElem?_eq_getElem h]
     rfl
+  simp only [List.length_reverse, List.length_map, hlen] at hat
+  obtain ⟨steps, he⟩ := eval_borrowLets ctx (body := .call callee sig (args.atoms args.refs))
+    (cells := s.cells) (cells' := s'.cells) (v := r.result) (w := r.world) args.borrows paths []
+    st (Resolve.borrows hst 0 (.inl ⟨rfl, hok⟩) hres) (by simp [hst]) fun st' hc hw' => by
+      simp only [List.append_nil] at hc ⊢
+      have hc' : st'.cells = (paths.map Val.ref).reverse ++ st.cells := by rw [hc, hst]
+      have hpass := passArgs args wf pass (st' := st') fun path v hv =>
+        (State.get_pre hc' (State.root_lt_of_get hv)).trans hv
+      simp only [Core.Exp.eval, hc, hat, hsig, hpass, hw', hr, hfs, hwb st' _ hc',
+        Option.map_some, Core.Outcome.value]
+  exact ⟨steps, by simpa [erase] using he⟩
+
 end Args
 
 /-- A Core meaning agrees with a function of the normal form over the world before a call: for
@@ -879,13 +1015,13 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
       run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | mk shape args =>
     intro _ A run st hst h
-    exact ⟨.value (Code.val _ (shape.build.apply (args.store run.store))) st.tick,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val],
-      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
+    obtain ⟨z, hz, hk⟩ := shape.buildK_val _ _ h
+    exact ⟨.value (Code.val _ z) st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, hz],
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, hk⟩
   | call g mem args =>
     -- the callee is read through its agreement, and its final values are written back
     intro hok A run st hst h
-    simp only [Exp.ok, decide_eq_true_eq] at hok
+    simp only [Exp.ok] at hok
     obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx (.fn g.sym) g.sig rfl g.paramsWf hok hst h
     obtain ⟨out, hout, hw⟩ := Option.bind_eq_some_iff.mp hk
     have hm := Fun.apply_agree xs (setting.agree.of_mem mem) hout st.world
@@ -894,7 +1030,7 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     exact ⟨_, heval, fun _ => rfl, s', rfl, frame, out.result, rfl, hk'⟩
   | callFx g args =>
     intro hok A run st hst h
-    simp only [Exp.ok, decide_eq_true_eq] at hok
+    simp only [Exp.ok] at hok
     obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx g.callee g.sig g.sigParams g.paramsWf hok
       hst h
     obtain ⟨r, hr, hw⟩ := Option.bind_eq_some_iff.mp hk

@@ -33,9 +33,10 @@ world the join gives back as that world followed by events.
 A reference parameter's own cell holds a reference to its target cell, which Core lays out below
 the parameters' cells. So the store of a body holds the target's value in the target cell and `()`
 in the parameter's, and a place through the reference reads and writes the target cell. A call
-passes at most one place by reference, which its erasure borrows in a `let` next to the call, and
-the denotation writes the final values of the callee's exclusive reference parameters back to
-the places passed.
+passes places by reference, which its erasure borrows in `let`s next to the call, and the
+denotation writes the final values of the callee's exclusive reference parameters back to the
+places passed, in order. Several places are allowed only without elements, `Args.ok`, since such
+a place resolves to the same path whatever the borrows before it push.
 -/
 
 @[expose] public section
@@ -97,6 +98,11 @@ def Store : List Code → Type
 def Store.cells : {codes : List Code} → Store codes → List Core.Val
   | [], _ => []
   | c :: _, s => c.val s.1 :: Store.cells s.2
+
+/-- The code of the payload of a constructor of several fields: the store of their values, which
+Core lays out as a structure of the fields. -/
+def Code.fields (cs : List Code) : Code :=
+  ⟨Store cs, ⟨.struct (Core.TyList.ofList (cs.map Code.ty)) false, fun s => .agg s.cells⟩⟩
 
 /-- A variable of a scope, by de Bruijn index, with its code. -/
 inductive Var : List Code → Code → Type 1
@@ -163,20 +169,64 @@ end Atom
 /-- `Arr`, the code of an array of `n` values of code `c`. -/
 def Code.arr (c : Code) (n : Nat) : Code := ⟨Arr c.lean n, @instDataArr c.lean n c.data⟩
 
+/-- A function of the normal form, curried over its parameters' codes, with values in `T`. -/
+def Fun : List Code → Type → Type
+  | [], T => T
+  | p :: ps, T => p.lean → Fun ps T
+
+/-- Apply a function to the values of a store, first value first. -/
+def Fun.apply {T : Type} : {cs : List Code} → Fun cs T → Store cs → T
+  | [], f, _ => f
+  | _ :: _, f, s => Fun.apply (f s.1) s.2
+
 /-- A field of a structure of code `c`, of code `d`: its number, its projection and its update,
-with the evidence that they select and update the same field of the encoding as Core does. This
-is a mix: `idx`, `get` and `set` are data and the rest is evidence. -/
+with the evidence that they select and update the same field of the encoding as Core does. The
+update passes the structure with the field replaced to a continuation, and has no answer where the
+new value breaks a proposition of the structure's ghost data. This is a mix: `idx`, `get` and
+`setK` are data and the rest is evidence. -/
 structure Field (c d : Code) where
   /-- the field's number, which Core selects -/
   idx : Nat
   /-- the field's value -/
   get : c.lean → d.lean
-  /-- the structure with the field replaced -/
-  set : c.lean → d.lean → c.lean
+  /-- pass the structure with the field replaced to the continuation -/
+  setK : {A : Type} → c.lean → d.lean → (c.lean → Option A) → Option A
   /-- Core selects the field's encoding -/
   get_val : ∀ x, (c.val x).get [idx] = some (d.val (get x))
-  /-- Core replaces the field's encoding -/
-  set_val : ∀ x y, (c.val x).set [idx] (d.val y) = some (c.val (set x y))
+  /-- where the update has an answer, Core replaces the field's encoding by the new value's -/
+  setK_val : ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
+    setK x y k = some a → ∃ z, (c.val x).set [idx] (d.val y) = some (c.val z) ∧ k z = some a
+
+namespace Field
+
+variable {c d : Code}
+
+/-- The update by `set`, which always succeeds. -/
+def totalK (set : c.lean → d.lean → c.lean) {A : Type} (x : c.lean) (y : d.lean)
+    (k : c.lean → Option A) : Option A :=
+  k (set x y)
+
+/-- The update by `upd`, which builds the structure again and fails where a proposition of its
+ghost data does. -/
+def partialK (upd : c.lean → d.lean → Option c.lean) {A : Type} (x : c.lean) (y : d.lean)
+    (k : c.lean → Option A) : Option A :=
+  bind (upd x y) k
+
+theorem totalK_val {idx : Nat} {set : c.lean → d.lean → c.lean}
+    (h : ∀ x y, (c.val x).set [idx] (d.val y) = some (c.val (set x y))) :
+    ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
+      totalK set x y k = some a → ∃ z, (c.val x).set [idx] (d.val y) = some (c.val z) ∧ k z = some a :=
+  fun x y _ _ hk => ⟨_, h x y, hk⟩
+
+theorem partialK_val {idx : Nat} {upd : c.lean → d.lean → Option c.lean}
+    (h : ∀ x y z, upd x y = some z → (c.val x).set [idx] (d.val y) = some (c.val z)) :
+    ∀ {A : Type} (x : c.lean) (y : d.lean) (k : c.lean → Option A) {a : A},
+      partialK upd x y k = some a → ∃ z, (c.val x).set [idx] (d.val y) = some (c.val z) ∧ k z = some a :=
+  fun x y _ _ hk =>
+    let ⟨z, hz, hk⟩ := Option.bind_eq_some_iff.mp hk
+    ⟨z, h x y z hz, hk⟩
+
+end Field
 
 /-- A function that builds a value of code `c` from values of the codes `cs`, curried. -/
 def Build : List Code → Code → Type
@@ -189,13 +239,44 @@ def Build.apply {c : Code} : {cs : List Code} → Build cs c → Store cs → c.
   | _ :: _, f, s => Build.apply (f s.1) s.2
 
 /-- How a value of code `c` is built from values of the codes `cs`, a structure from its fields or
-an array from its elements, with the evidence that its encoding is the aggregate of theirs. This
-is a mix: `build` is data and `build_val` evidence. -/
+an array from its elements, with the evidence that its encoding is the aggregate of theirs. The
+value built is passed to a continuation, and a structure with ghost data has none where a
+proposition fails. This is a mix: `buildK` is data and `buildK_val` evidence. -/
 structure Shape (cs : List Code) (c : Code) where
-  /-- the constructor, curried -/
-  build : Build cs c
-  /-- the encoding of a value built is the aggregate of its parts' -/
-  build_val : ∀ s, c.val (build.apply s) = .agg s.cells
+  /-- pass the value built from the parts to the continuation -/
+  buildK : {A : Type} → Store cs → (c.lean → Option A) → Option A
+  /-- where the value built has an answer, its encoding is the aggregate of its parts' -/
+  buildK_val : ∀ {A : Type} (s : Store cs) (k : c.lean → Option A) {a : A},
+    buildK s k = some a → ∃ z, c.val z = .agg s.cells ∧ k z = some a
+
+namespace Shape
+
+variable {cs : List Code} {c : Code}
+
+/-- Building by the constructor `build`, curried, which always succeeds. -/
+def totalK (build : Build cs c) {A : Type} (s : Store cs) (k : c.lean → Option A) : Option A :=
+  k (build.apply s)
+
+/-- Building by the checked constructor `mk`, curried, which fails where a proposition of the
+ghost data does. -/
+def partialK (mk : Fun cs (Option c.lean)) {A : Type} (s : Store cs) (k : c.lean → Option A) :
+    Option A :=
+  bind (mk.apply s) k
+
+theorem totalK_val {build : Build cs c} (h : ∀ s, c.val (build.apply s) = .agg s.cells) :
+    ∀ {A : Type} (s : Store cs) (k : c.lean → Option A) {a : A},
+      totalK build s k = some a → ∃ z, c.val z = .agg s.cells ∧ k z = some a :=
+  fun s _ _ hk => ⟨_, h s, hk⟩
+
+theorem partialK_val {mk : Fun cs (Option c.lean)}
+    (h : ∀ s z, mk.apply s = some z → c.val z = .agg s.cells) :
+    ∀ {A : Type} (s : Store cs) (k : c.lean → Option A) {a : A},
+      partialK mk s k = some a → ∃ z, c.val z = .agg s.cells ∧ k z = some a :=
+  fun s _ _ hk =>
+    let ⟨z, hz, hk⟩ := Option.bind_eq_some_iff.mp hk
+    ⟨z, h s z hz, hk⟩
+
+end Shape
 
 /-- The code of a parameter's cell that holds a reference to the cell at level `level`, whose
 value has code `c`. Its one Lean value is `()`, and its Core value is the reference, so the store
@@ -230,6 +311,20 @@ def erase {c : Code} : Place scope c → Core.Place
   | .elem base i => .index base.erase i.erase
   | .deref _ ref _ _ => .deref (.var ref.idx)
 
+/-- Whether the place has no element, so that Core resolves it to one path, `staticPath`, in
+every state that holds a store of the scope. -/
+def static {c : Code} : Place scope c → Bool
+  | .var .. | .deref .. => true
+  | .field base _ => base.static
+  | .elem .. => false
+
+/-- The path of a place without an element, as a level and the fields below it. -/
+def staticPath {c : Code} : Place scope c → Core.Path
+  | .var _ v => ⟨scope.length - 1 - v.idx, []⟩
+  | .field base f => { base.staticPath with sel := base.staticPath.sel ++ [f.idx] }
+  | .elem base _ => base.staticPath
+  | .deref _ _ target _ => ⟨scope.length - 1 - target.idx, []⟩
+
 /-- The de Bruijn index of the variable that holds the place's value. -/
 def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
@@ -249,7 +344,7 @@ by a `let` that carries its name; an element out of range has none. -/
 def setK {A : Type} {c : Code} : Place scope c → Store scope → c.lean → (Store scope → Option A) →
     Option A
   | .var n v, s, y, k => let x := named n y; k (v.set s x)
-  | .field base f, s, y, k => base.getK s fun x => base.setK s (f.set x y) k
+  | .field base f, s, y, k => base.getK s fun x => f.setK x y fun x' => base.setK s x' k
   | .elem base i, s, y, k =>
     base.getK s fun a => bind (Op.set a (i.den s) y) fun a' => base.setK s a' k
   | .deref n _ target _, s, y, k => let x := named n y; k (target.set s x)
@@ -418,6 +513,21 @@ def shiftAtom (n : Nat) : Core.Atom → Core.Atom
   | .var i => .var (i + n)
   | a => a
 
+/-- A Core place under `n` more binders. -/
+def shiftPlace (n : Nat) : Core.Place → Core.Place
+  | .var i => .var (i + n)
+  | .field base k => .field (shiftPlace n base) k
+  | .index base a => .index (shiftPlace n base) (shiftAtom n a)
+  | .deref base => .deref (shiftPlace n base)
+
+/-- Each borrow of `bs`, whether it is exclusive, its Core type and its place, bound by a `let`
+around `body`, the first outermost, each place under the binders of the borrows before it, which
+are `n` in all before the first. -/
+def borrowLets : Nat → List (Bool × Core.Ty × Core.Place) → Core.Exp → Core.Exp
+  | _, [], body => body
+  | n, (exclusive, ty, p) :: rest, body =>
+    .letIn ty (.borrow exclusive (shiftPlace n p)) (borrowLets (n + 1) rest body)
+
 namespace Args
 
 variable {scope : List Code}
@@ -428,27 +538,35 @@ def refs {ps : List Param} : Args scope ps → Nat
   | .val _ rest => rest.refs
   | .ref _ _ rest => rest.refs + 1
 
-/-- The Core atoms of a call whose one argument passed by reference, if there is one, Core binds
-to variable 0 next to the call, so that the atoms passed by value are `shift` binders further
-out. -/
+/-- The Core atoms of a call whose arguments passed by reference Core binds by `let`s next to the
+call, the last innermost, so that the atoms passed by value are `shift` binders further out. -/
 def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
   | .nil => []
   | .val a rest => shiftAtom shift a.erase :: rest.atoms shift
-  | .ref _ _ rest => .var 0 :: rest.atoms shift
+  | .ref _ _ rest => .var rest.refs :: rest.atoms shift
 
-/-- The first argument passed by reference, if there is one: whether it is exclusive, its Core
-type and its Core place. -/
-def borrow? {ps : List Param} : Args scope ps → Option (Bool × Core.Ty × Core.Place)
-  | .nil => none
-  | .val _ rest => rest.borrow?
-  | .ref (c := c) exclusive p _ => some (exclusive, .ref exclusive c.ty, p.erase)
+/-- The arguments passed by reference, in order: whether each is exclusive, its Core type and its
+Core place. -/
+def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.Place)
+  | .nil => []
+  | .val _ rest => rest.borrows
+  | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
 
-/-- The Core term of a call `call atoms`, with the argument passed by reference, if there is one,
-borrowed by a `let` around it. -/
+/-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
+`let`s around it. -/
 def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
-  match args.borrow? with
-  | none => call (args.atoms 0)
-  | some (exclusive, ty, p) => .letIn ty (.borrow exclusive p) (call (args.atoms 1))
+  borrowLets 0 args.borrows (call (args.atoms args.refs))
+
+/-- Whether each argument passed by reference is a place without an element. -/
+def static {ps : List Param} : Args scope ps → Bool
+  | .nil => true
+  | .val _ rest => rest.static
+  | .ref _ p rest => p.static && rest.static
+
+/-- Whether Core's write-back of the final values and the denotation's agree: there is at most
+one place passed by reference, or each is without an element, so that writing one leaves the
+others resolving to the paths Core borrowed. -/
+def ok {ps : List Param} (args : Args scope ps) : Bool := args.refs ≤ 1 || args.static
 
 /-- Pass the values the arguments pass, the values of the atoms and of the places, to `k`; a
 place out of range has none. -/
@@ -476,16 +594,6 @@ def keeps {ps : List Param} : Args scope ps → Nat → Bool
   | .ref true p rest, i => p.root != i && rest.keeps i
 
 end Args
-
-/-- A function of the normal form, curried over its parameters' codes, with values in `T`. -/
-def Fun : List Code → Type → Type
-  | [], T => T
-  | p :: ps, T => p.lean → Fun ps T
-
-/-- Apply a function to the values of a store, first value first. -/
-def Fun.apply {T : Type} : {cs : List Code} → Fun cs T → Store cs → T
-  | [], f, _ => f
-  | _ :: _, f, s => Fun.apply (f s.1) s.2
 
 /-- The function of its arguments whose body takes them as a store, first argument first. -/
 def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
@@ -1095,8 +1203,8 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .loop head vars body =>
     body.ok && vars.covers (fun i => body.keeps (i + 1)) && head.world == body.fx
   | .guard _ _ body => body.ok
-  | .call _ _ args => args.refs ≤ 1
-  | .callFx _ args => args.refs ≤ 1
+  | .call _ _ args => args.ok
+  | .callFx _ args => args.ok
   | _ => true
 
 /-- The denotation in continuation-passing style, against the context `ctx` of a run: run the
@@ -1108,7 +1216,7 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
   | .bin op ty a b, s, w, k => binK op ty (a.den s) (b.den s) (k.next s w)
   | .un op ty a, s, w, k => unK op ty (a.den s) (k.next s w)
   | .read p, s, w, k => p.getK s (k.next s w)
-  | .mk shape args, s, w, k => k.next s w (shape.build.apply (args.store s))
+  | .mk shape args, s, w, k => shape.buildK (args.store s) (k.next s w)
   | .call g _ args, s, w, k =>
     args.storeK s fun xs => bind (Fun.apply g.fn xs) fun r =>
       args.writeK s r.finals fun s' => k.next s' w r.result
