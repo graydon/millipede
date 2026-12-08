@@ -188,6 +188,16 @@ def checkImports (imports : List Core.Decl) (module : Core.Module) : Except Stri
   | .ok (), .ok () =>
     checkFnsCalls { imports, module, earlier := [], instances := [] } module.fns
 
+/-- Check that each body an import publishes calls only functions the imports declare, so that the
+module is compiled against the declarations of every function a body it may inline calls, whether
+or not the inliner can substitute it. -/
+def checkPublishedCalls (imports : List Core.Decl) : Except String Unit :=
+  match ((imports.filterMap (·.inlineBody)).flatMap (·.body.callees)).find?
+      fun sym => !imports.any (·.name == sym) with
+  | some sym => .error s!"an inline function the module imports calls {sym}, which no \
+      declaration the module is compiled with declares"
+  | none => .ok ()
+
 /-- The least power of two at or above a number, to which declared bounds are rounded up so that
 small edits of a body rarely change them. -/
 def powerOfTwoAbove (n : Nat) : Nat := 2 ^ Nat.log2 (2 * n - 1)
@@ -282,14 +292,11 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
       cost := { const := cost.const + count * callee.cost.const,
                 terms := cost.terms ++ callee.cost.terms.map fun term => (term.1, count * term.2) }
       bounded := bounded && callee.bounded
-  let mut calleeStack : Nat := 0
-  for sym in Backend.callSyms fn.allocated.code do
-    match Core.Decl.find? known sym with
-    | none => bounded := false
-    | some callee =>
-      calleeStack := max calleeStack callee.stack
-      bounded := bounded && callee.bounded
-  return { cost, stack := toolchain.frameBytes fn.allocated + calleeStack, bounded }
+  let callees : List (Option Core.Decl) :=
+    (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
+  let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD 0).foldr max 0
+  return { cost, stack := toolchain.frameBytes fn.allocated + calleeStack,
+           bounded := bounded && callees.all fun callee => callee.any (·.bounded) }
 
 /-- The declaration of one compiled function: its bounds, rounded up, and an `inline` body. -/
 def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
@@ -338,6 +345,25 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
            generic := some { params := fn.params, stack := roundLin stack } }
+
+/-- Check that the code of a function calls only the functions its term after the Core passes
+calls, of Millipede or of C, and the functions through which the system takes system calls, so
+that its declaration accounts for the stack of every call of a Millipede function. -/
+def checkCodeCalls (toolchain : Toolchain) (core : Core.Fn)
+    (code : List (Lin.Instr (Lin.Loc toolchain.Reg))) : Except String Unit :=
+  let services : List String := (toolchain.os.serviceCalls.getD []).map (·.2)
+  match (Backend.callSyms code).find? fun sym =>
+      !(core.body.callees.contains sym || (Lower.externSites core.body).any (·.1 == sym) ||
+        services.contains sym) with
+  | some sym => .error s!"the code of {core.name} calls {sym}, which its Core term does not call"
+  | none => .ok ()
+
+/-- Check that the data block of each function of a Flat module needs an alignment that divides
+16, which the frame gives it. -/
+def checkDataAlign (flatModule : Flat.Module) : Except String Unit :=
+  match flatModule.fns.find? fun fn => 16 % fn.dataAlign != 0 with
+  | some fn => .error s!"the data block of {fn.name} needs an alignment of {fn.dataAlign} bytes"
+  | none => .ok ()
 
 /-! ## The checks after the Core passes -/
 
@@ -399,12 +425,14 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   let instances ← stage "instances" (importedInstances toolchain.width imports module.instances)
   stage "imports" (checkImports (imports ++ instances) module)
   stage "imports" (recheckFns toolchain (imports.filterMap (·.inlineBody)))
+  stage "imports" (checkPublishedCalls imports)
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
   let rewritten ← stage "core passes" (corePasses imports checked)
   stage "check after the core passes" (recheckModule toolchain
     { imports := imports ++ instances, module := rewritten, earlier := [],
       instances := ownInstances imports module } rewritten)
   let flatModule ← stage "lower" (lowerModule toolchain.width rewritten)
+  stage "lower" (checkDataAlign flatModule)
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
 
@@ -416,6 +444,7 @@ def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published 
   let some allocated := parts.allocated.fns.find? (·.name = published.name)
     | throw s!"declare: {published.name} has no compiled code"
   let model : Core.CostModel := fnCostModel toolchain core
+  stage "calls" (checkCodeCalls toolchain core allocated.code)
   stage "cost" (checkCodeLength toolchain model core allocated)
   return { published, core, model, allocated }
 

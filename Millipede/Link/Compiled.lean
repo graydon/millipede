@@ -179,16 +179,42 @@ structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Mod
     .ok instances ∧ checkImports (imports ++ instances) module = .ok ()
   /-- the bodies the imports publish pass the checks -/
   published : recheckFns toolchain (imports.filterMap (·.inlineBody)) = .ok ()
+  /-- the bodies the imports publish call only functions the imports declare -/
+  publishedCalls : checkPublishedCalls imports = .ok ()
+  /-- the module's concrete functions pass the type and borrow checks -/
+  checked : Check.module toolchain.width (concreteModule imports module) = .ok () ∧
+    Borrow.module toolchain.width (concreteModule imports module) = .ok ()
   /-- the Core passes are the inliner -/
   rewritten : parts.rewritten = Inline.module imports (concreteModule imports module)
+  /-- each call of the module after the Core passes is of a function before it, an instance of
+  the module or a declaration, at its signature -/
+  recheckedCalls : ∀ instances, importedInstances toolchain.width imports module.instances =
+    .ok instances → checkFnsCalls
+      ⟨imports ++ instances, parts.rewritten, [], ownInstances imports module⟩
+      parts.rewritten.fns = .ok ()
   /-- the module after the Core passes passes the checks -/
   rechecked : recheckFns toolchain parts.rewritten.fns = .ok ()
+  /-- `lower` gives a Flat module whose data blocks align in their frames, which the backend
+  allocates -/
+  lowered : ∃ flatModule, Lower.lower toolchain.width parts.rewritten = .ok flatModule ∧
+    checkDataAlign flatModule = .ok () ∧
+    toolchain.allocate (linearize flatModule) = .ok parts.allocated
 
 /-- A stage that gives a value gives it without the stage's name. -/
 theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}
     (ok : stage name result = .ok value) : result = .ok value := by
   unfold stage at ok
   split at ok <;> simp_all
+
+/-- The compile of a Flat module allocates its linearized form. -/
+theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Module}
+    {allocated : Lin.Module (Lin.Loc toolchain.Reg)} {object : Obj.Object}
+    (compiled : compileFlatParts toolchain flatModule = .ok (allocated, object)) :
+    toolchain.allocate (linearize flatModule) = .ok allocated := by
+  simp only [compileFlatParts, bind, Except.bind] at compiled
+  split at compiled; · cases compiled
+  rename_i ok
+  split at compiled <;> simp_all [pure, Except.pure, stage_ok ok]
 
 /-- What a compile of a module up to its object checked, as `PartsFacts` lists it. -/
 theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {module : Module}
@@ -203,22 +229,31 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   split at compiled; · cases compiled
   rename_i publishedOk
   split at compiled; · cases compiled
+  rename_i publishedCallsOk
+  split at compiled; · cases compiled
   rename_i checked checkedOk
   split at compiled; · cases compiled
   rename_i rewritten rewrittenOk
   split at compiled; · cases compiled
   rename_i recheckedOk
   split at compiled; · cases compiled
+  rename_i flatModule loweredOk
   split at compiled; · cases compiled
+  rename_i alignedOk
+  split at compiled; · cases compiled
+  rename_i flatParts flatOk
   simp only [pure, Except.pure, Except.ok.injEq] at compiled
   subst compiled
-  have checkedIs : checked = concreteModule imports module := by
-    have := stage_ok checkedOk
-    unfold checkModule at this
-    simp only [bind, Except.bind] at this
-    repeat' split at this
-    all_goals simp_all [pure, Except.pure]
-  subst checkedIs
+
+  have checks := stage_ok checkedOk
+  unfold checkModule at checks
+  simp only [bind, Except.bind] at checks
+  split at checks; · cases checks
+  rename_i typesOk
+  split at checks; · cases checks
+  rename_i borrowsOk
+  simp only [pure, Except.pure, Except.ok.injEq] at checks
+  subst checks
   have rewrittenIs : rewritten = Inline.module imports (concreteModule imports module) := by
     have := stage_ok rewrittenOk
     simpa [corePasses] using this.symm
@@ -227,8 +262,17 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   unfold recheckModule at recheck
   split at recheck
   · cases recheck
-  · exact { importsOk := ⟨instances, stage_ok instancesOk, stage_ok importsOk⟩,
-            published := stage_ok publishedOk, rewritten := rfl, rechecked := recheck }
+  · rename_i callsOk
+    exact { importsOk := ⟨instances, stage_ok instancesOk, stage_ok importsOk⟩,
+            published := stage_ok publishedOk, publishedCalls := stage_ok publishedCallsOk,
+            checked := ⟨typesOk, borrowsOk⟩, rewritten := rfl,
+            recheckedCalls := fun instances' instancesOk' => by
+              rw [stage_ok instancesOk] at instancesOk'
+              cases instancesOk'
+              exact callsOk,
+            rechecked := recheck,
+            lowered := ⟨flatModule, stage_ok loweredOk, stage_ok alignedOk,
+              compileFlatParts_allocate flatOk⟩ }
 
 /-- A concrete module calls no instance, so it imports none. -/
 theorem importedInstances_concrete {width : Width} {imports : List Decl} {module : Module}
@@ -246,8 +290,9 @@ structure UnitFacts (toolchain : Toolchain) (imports : List Decl) (module : Modu
   parts : ∃ parts : UnitParts toolchain, compileUnitParts toolchain imports module = .ok parts ∧
     PartsFacts toolchain imports module parts ∧ unit.object = parts.object ∧
     unit.cImports = cImports parts.rewritten ∧
-    ∃ instances, declareFns toolchain { parts, imports, module } { exports := [], instances }
-      module.fns = .ok unit.interface.exports
+    ∃ instances, importedInstances toolchain.width imports module.instances = .ok instances ∧
+      declareFns toolchain { parts, imports, module } { exports := [], instances }
+        module.fns = .ok unit.interface.exports
   /-- the object defines no global symbol the unit does not declare -/
   defines : checkDefines unit.object unit.interface.exports = .ok ()
 
@@ -260,7 +305,7 @@ theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module 
   split at compiled; · cases compiled
   rename_i parts partsOk
   split at compiled; · cases compiled
-  rename_i instances _
+  rename_i instances instancesOk
   split at compiled; · cases compiled
   rename_i exports exportsOk
   split at compiled; · cases compiled
@@ -268,7 +313,7 @@ theorem compileUnit_facts {toolchain : Toolchain} {imports : List Decl} {module 
   simp only [pure, Except.pure, Except.ok.injEq] at compiled
   subst compiled
   exact { parts := ⟨parts, partsOk, compileUnitParts_facts partsOk, rfl, rfl, instances,
-            exportsOk⟩,
+            instancesOk, exportsOk⟩,
           defines := definesOk }
 
 /-- `declare` gives a declaration of the function's name and signature. -/
@@ -281,18 +326,44 @@ theorem declare_name {toolchain : Toolchain} {known : List Decl} {fn : CompiledF
   split at declared <;> cases declared
   exact ⟨rfl, rfl, rfl⟩
 
-/-- The compiled form of a function is of that function, and its Core term is one of the module
-after the Core passes, of the function's name. -/
-theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
+/-- What `compiledFn` gives one function: its definition, its term after the Core passes and its
+allocated code, found by its name among the module's, the cost model of the term, and the checks
+that the code calls only what the term calls and is no longer than the model allows. This is
+proof-only evidence. -/
+structure CompiledFnFacts (toolchain : Toolchain) (parts : UnitParts toolchain) (src : Fn)
+    (fn : CompiledFn toolchain) : Prop where
+  /-- it is of the function -/
+  published : fn.published = src
+  /-- its term is the module's of the function's name -/
+  core : parts.rewritten.fns.find? (·.name == src.name) = some fn.core
+  /-- its code is the module's of the function's name -/
+  allocated : parts.allocated.fns.find? (·.name = src.name) = some fn.allocated
+  /-- its cost model is the term's -/
+  model : fn.model = fnCostModel toolchain fn.core
+  /-- its code calls only what its term calls -/
+  calls : checkCodeCalls toolchain fn.core fn.allocated.code = .ok ()
+  /-- its code is no longer than its cost model allows -/
+  codeLength : checkCodeLength toolchain fn.model fn.core fn.allocated = .ok ()
+
+/-- What `compiledFn` gives, as `CompiledFnFacts` lists it. -/
+theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
     {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
-    fn.published = published ∧ fn.core.name = published.name ∧ fn.core ∈ parts.rewritten.fns := by
+    CompiledFnFacts toolchain parts published fn := by
   unfold compiledFn at compiled
   simp only [bind, Except.bind] at compiled
   repeat' split at compiled
   all_goals simp_all [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
-  rename_i found _ _ _ _ _ _
   subst compiled
-  exact ⟨rfl, by simpa using List.find?_some found, List.mem_of_find?_eq_some found⟩
+  exact ⟨rfl, ‹_›, ‹_›, rfl, stage_ok ‹_›, stage_ok ‹_›⟩
+
+/-- The compiled form of a function is of that function, and its Core term is one of the module
+after the Core passes, of the function's name. -/
+theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
+    {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
+    fn.published = published ∧ fn.core.name = published.name ∧ fn.core ∈ parts.rewritten.fns :=
+  have facts := compiledFn_facts compiled
+  ⟨facts.published, by simpa using List.find?_some facts.core,
+    List.mem_of_find?_eq_some facts.core⟩
 
 /-- The declarations `declareFns` gives functions none of which is generic have their names, in
 order, and each body one publishes is one of the functions. -/
@@ -336,7 +407,7 @@ theorem compileUnit_names {toolchain : Toolchain} {imports : List Decl} {module 
     {unit : CompiledUnit} (concrete : Driver.concrete module = true)
     (compiled : compileUnit toolchain imports module = .ok unit) :
     unit.interface.exports.map (·.name) = module.fns.map (·.name) := by
-  obtain ⟨parts, _, _, _, _, instances, declared⟩ := (compileUnit_facts compiled).parts
+  obtain ⟨parts, _, _, _, _, instances, -, declared⟩ := (compileUnit_facts compiled).parts
   simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
   exact (declareFns_names concrete.2 declared).1
 
@@ -345,7 +416,7 @@ theorem compileUnit_published {toolchain : Toolchain} {imports : List Decl} {mod
     {unit : CompiledUnit} (concrete : Driver.concrete module = true)
     (compiled : compileUnit toolchain imports module = .ok unit) :
     ∀ decl ∈ unit.interface.exports, ∀ body, decl.inlineBody = some body → body ∈ module.fns := by
-  obtain ⟨parts, _, _, _, _, instances, declared⟩ := (compileUnit_facts compiled).parts
+  obtain ⟨parts, _, _, _, _, instances, -, declared⟩ := (compileUnit_facts compiled).parts
   simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
   exact (declareFns_names concrete.2 declared).2
 
