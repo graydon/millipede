@@ -1,0 +1,771 @@
+module
+
+public import Millipede.Link.UnitBuilt
+public import Millipede.Link.Reactor
+public import Millipede.Backend.EmitProofs
+public import Millipede.Object.ElfLoadProofs
+public import Millipede.Target.X64.AsmLayout
+public import Millipede.Target.X64.SelOkLaws
+
+/-!
+# Where the link and the loader place code
+
+`LoadedLink.fn_placed` proves that the link and the loader place each function an object holds,
+as `Backend.FnPlaced` says, at its symbol's address: the loaded memory holds the function's bytes
+there, patched as `X64.patchedBytes` patches them where the program places its symbols. The proof
+follows the bytes: `link_section` finds the function's section in a segment, `window_patchAll`
+cuts the function's bytes out of the patched section, the relocations of the function give the
+same fields as `patchedBytes` writes, and `placeBytes_at` reads the segment's bytes from memory.
+
+`textCode` is the code of a loaded image: every part of each segment of code, at its address. The
+loader maps those segments executable and nothing writable over them, so `textCode_in` places
+every piece as `CodeIn` says.
+
+`programBuilt` gives what `ProgramBuilt` lists for every run of a linked program of x86-64 Linux:
+each module's functions placed by `fn_placed` in the unit's object, the declarations of the units
+as the symbols' signatures, stacks and costs, and the reactor at the entry.
+-/
+
+@[expose] public section
+
+namespace Millipede.Link
+
+open X64
+open Millipede.Obj Millipede.Linker Millipede.Loader
+open Millipede.Backend (CodePiece FnPlaced PlacedFn Placement placeObject)
+
+/-! ## The objects of x86-64 code -/
+
+/-- The relocations of assembled x86-64 code are relative fields of four bytes inside the code. -/
+theorem assemble_relocs {instrs : List Instr} {asm : AsmOut}
+    (assembled : assemble instrs = .ok asm) :
+    ∀ reloc ∈ asm.relocs, reloc.kind = .pc32 ∧ reloc.offset + 4 ≤ asm.bytes.length := by
+  intro reloc member
+  have layout := asm.layout_of_holds instrs (assemble_holds instrs asm assembled)
+  obtain ⟨_, instr, -, placed, -, -⟩ := layout.reloc_field reloc member
+  refine ⟨?_, layout.reloc_fit reloc member⟩
+  cases instr <;> simp only [relocAt, reduceCtorEq, Option.some.injEq] at placed <;>
+    exact placed ▸ rfl
+
+/-- An x86-64 object of assembled functions holds each of them as `FnPlaced` says. -/
+theorem placeObject_x64 {assembled : List (String × AsmOut)} {externs : List String}
+    {obj : Obj.Object} (ok : placeObject textLayout assembled externs = .ok obj)
+    (assembledOk : ∀ item ∈ assembled, ∃ instrs, assemble instrs = .ok item.2)
+    {name : String} {asm : AsmOut} (member : (name, asm) ∈ assembled) :
+    ∃ fn : PlacedFn, fn.name = name ∧ fn.asm = asm ∧ FnPlaced textLayout obj fn :=
+  Backend.placeObject_fn ok (by decide) (fun item itemMem reloc relocMem => by
+    obtain ⟨instrs, assembled⟩ := assembledOk item itemMem
+    obtain ⟨pc32, fits⟩ := assemble_relocs assembled reloc relocMem
+    rw [pc32]; exact fits) member
+
+/-- The x86-64 object of a module holds each of its functions, selected and assembled, as
+`FnPlaced` says. -/
+theorem emitModule_fn {mod : Lin.Module (Lin.Loc Reg)} {obj : Obj.Object}
+    (emitted : emitModule mod = .ok obj) {f : Lin.Fn (Lin.Loc Reg)} (member : f ∈ mod.fns) :
+    ∃ (instrs : List Instr) (asm : AsmOut), select f = .ok instrs ∧ assemble instrs = .ok asm ∧
+      ∃ fn : PlacedFn, fn.name = f.name ∧ fn.asm = asm ∧ FnPlaced textLayout obj fn := by
+  simp only [emitModule, emitModuleWith, Backend.emitModule, Bytes.bind_eq_ok,
+    Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or] at emitted
+  obtain ⟨assembled, assembledOk, -, placed⟩ := emitted
+  -- each function of the module is selected and assembled
+  have each : ∀ g ∈ mod.fns, ∀ item, (do let asm ← (do assemble (← select g)); pure (g.name, asm) :
+      Except String (String × AsmOut)) = .ok item →
+      ∃ instrs, select g = .ok instrs ∧ assemble instrs = .ok item.2 ∧ item.1 = g.name := by
+    intro g _ item ok
+    simp only [Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
+    obtain ⟨asm, ⟨instrs, selected, assembled⟩, rfl⟩ := ok
+    exact ⟨instrs, selected, assembled, rfl⟩
+  obtain ⟨item, itemMem, itemOk⟩ := mapM_ok_mem assembledOk f member
+  obtain ⟨instrs, selected, assembled, named⟩ := each f member item itemOk
+  obtain ⟨fn, fnName, fnAsm, fnPlaced⟩ := placeObject_x64 placed (fun other otherMem => by
+    obtain ⟨g, gMem, gOk⟩ := mapM_ok_result assembledOk other otherMem
+    obtain ⟨instrs, -, assembled, -⟩ := each g gMem other gOk
+    exact ⟨instrs, assembled⟩) (name := item.1) (asm := item.2) (by simpa using itemMem)
+  exact ⟨instrs, item.2, selected, assembled, fn, fnName.trans named, fnAsm, fnPlaced⟩
+
+/-- A fold that patches bytes one item at a time gives the bytes patched by the fixes the items
+give, moved by `shift`, when the fold's patch of each item is that of its fix moved. -/
+theorem foldlM_patchAll {α β : Type} {step : List UInt8 → α → Option (List UInt8)}
+    {source : α → Except String β} {fixOf : β → Except String Fix} {shift : Fix → Option Fix} :
+    ∀ {items : List α} {middles : List β} {fixes : List Fix} (bytes : List UInt8),
+      (∀ item ∈ items, ∀ middle fix, source item = .ok middle → fixOf middle = .ok fix →
+        ∃ moved, shift fix = some moved ∧
+          ∀ bytes, step bytes item = some (patch bytes moved.offset moved.field)) →
+      items.mapM source = .ok middles → middles.mapM fixOf = .ok fixes →
+        items.foldlM step bytes = some (patchAll bytes (fixes.filterMap shift))
+  | [], middles, fixes, bytes, _, sourced, fixed => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at sourced
+    subst sourced
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at fixed
+    subst fixed
+    rfl
+  | item :: rest, middles, fixes, bytes, each, sourced, fixed => by
+    simp only [List.mapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at sourced
+    obtain ⟨middle, middleOk, middleRest, restOk, rfl⟩ := sourced
+    simp only [List.mapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at fixed
+    obtain ⟨fix, fixOk, fixRest, fixRestOk, rfl⟩ := fixed
+    obtain ⟨moved, shifted, patched⟩ := each item List.mem_cons_self middle fix middleOk fixOk
+    simp only [List.foldlM_cons, patched, List.filterMap_cons, shifted, patchAll]
+    exact foldlM_patchAll _ (fun other member => each other (List.mem_cons_of_mem _ member))
+      restOk fixRestOk
+
+/-! ## The code of a loaded image -/
+
+/-- A link of objects into an image and the state the loader starts the image in, with the
+resolution of the objects' symbols and what the loader checked of its mappings. This is a mix:
+the first six fields are data, the rest proofs. -/
+structure LoadedLink where
+  /-- the linked objects, in order -/
+  objects : List Obj.Object
+  /-- what the linker was asked to produce -/
+  opts : LinkOptions
+  /-- the image the linker gave -/
+  image : Image
+  /-- the addresses of the objects' symbols -/
+  resolution : Resolution
+  /-- how the loader starts the image -/
+  config : LoadConfig
+  /-- the state the loader gives -/
+  loaded : Loaded
+  /-- `link` gave the image -/
+  linked : link objects opts = .ok image
+  /-- the link resolves the symbols so -/
+  resolved : resolve (imageLayout objects opts) opts.externs 0 [] objects = .ok resolution
+  /-- the loader starts the image in the state of the image -/
+  state : loaded = Loaded.ofImage config image
+  /-- no two mappings overlap -/
+  disjoint : disjointRegions (loaded.mappings.map Mapping.region) = true
+  /-- each mapping covers its bytes and ends at or below `2^47` -/
+  sized : ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
+    mapping.region.base + mapping.region.size ≤ 2 ^ 47
+
+namespace LoadedLink
+
+variable (l : LoadedLink)
+
+/-- The address the loader adds to every address of the image. -/
+def bias : Nat := if l.image.positionIndependent then l.config.loadBias else 0
+
+/-- The address of a symbol in the loaded image: its export's, moved by the bias. -/
+def symbolAddr (sym : String) : Option Nat :=
+  (l.resolution.exports.find? fun ex => decide (ex.name = sym)).map (l.bias + ·.addr)
+
+/-- The code of a loaded image: every part of each segment of code, at its address. -/
+def textCode : List CodePiece :=
+  (l.image.segments.filter (·.kind == .text)).flatMap fun seg =>
+    (List.range (seg.bytes.length + 1)).flatMap fun low =>
+      (List.range (seg.bytes.length + 1 - low)).map fun count =>
+        ⟨l.bias + seg.vaddr + low, (seg.bytes.drop low).take count⟩
+
+variable {l}
+
+/-- A part of a segment of code is a piece of the image's code. -/
+theorem mem_textCode {seg : Segment} (segMem : seg ∈ l.image.segments) (text : seg.kind = .text)
+    {low count : Nat} (inside : low + count ≤ seg.bytes.length) :
+    ⟨l.bias + seg.vaddr + low, (seg.bytes.drop low).take count⟩ ∈ l.textCode := by
+  simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map]
+  exact ⟨seg, ⟨segMem, by simp [text]⟩, low, by omega, count, by omega, rfl⟩
+
+/-- The loader maps each segment of the image at the bias, over the background, and the stack. -/
+theorem loaded_eq : l.loaded = Loaded.ofSegments l.config
+    (l.image.segments.map (imageMapping l.bias)) (l.bias + l.image.entry) := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, noImports⟩ := link_ok ⟨_, _, _, l.linked⟩
+  rw [l.state, Loaded.ofImage_of_imports noImports]
+  rfl
+
+/-- Where the loader maps a segment of the image: its mapping is one of the loaded state's, it
+covers the segment's bytes and ends at or below `2^47`, and memory holds the segment's bytes. -/
+theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
+    imageMapping l.bias seg ∈ l.loaded.mappings ∧ seg.bytes.length ≤ seg.memSize ∧
+      l.bias + seg.vaddr + seg.memSize ≤ 2 ^ 47 ∧
+      ∀ {low count : Nat}, low + count ≤ seg.bytes.length →
+        l.loaded.memory.readBytes (l.bias + seg.vaddr + low) count =
+          (seg.bytes.drop low).take count := by
+  have mapped : imageMapping l.bias seg ∈ l.loaded.mappings := by
+    rw [loaded_eq]
+    exact List.mem_append_left _ (List.mem_map_of_mem segMem)
+  obtain ⟨covers, below⟩ := l.sized _ mapped
+  simp only [imageMapping] at covers below
+  refine ⟨mapped, covers, below, fun {low count} inside => ?_⟩
+  have disjoint := l.disjoint
+  rw [loaded_eq] at disjoint ⊢
+  apply List.ext_getElem (by simp [Memory.readBytes]; omega)
+  intro index _ lt
+  simp only [List.length_take, List.length_drop] at lt
+  simp only [Memory.readBytes, Loaded.ofSegments, List.getElem_map, List.getElem_range,
+    List.getElem_take, List.getElem_drop]
+  rw [placeBytes_at disjoint (List.mem_map_of_mem segMem) (by
+    simp only [imageMapping, Region.contains, Bool.and_eq_true]
+    exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩)]
+  simp only [imageMapping, List.getD_eq_getElem?_getD]
+  rw [show l.bias + seg.vaddr + low + index - (l.bias + seg.vaddr) = low + index by omega,
+    List.getElem?_eq_getElem (by omega)]
+  rfl
+
+/-- **The loaded image holds its code as `CodeIn` says**: each piece is a part of a segment of
+code, which memory holds at its address, the loader maps executable, and no mapping the machine
+may write overlaps, because the mappings are disjoint. -/
+theorem textCode_in (oracle : Oracle) :
+    CodeIn (machEnv oracle l.loaded) l.loaded.memory l.textCode := by
+  intro piece member
+  simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
+    beq_iff_eq] at member
+  obtain ⟨seg, ⟨segMem, text⟩, low, lowLt, count, countLt, rfl⟩ := member
+  obtain ⟨mapped, covers, below, reads⟩ := segment_mapped segMem
+  have inside : low + count ≤ seg.bytes.length := by omega
+  have length : ((seg.bytes.drop low).take count).length = count := by simp; omega
+  -- every address of the piece is in the segment's mapping
+  have contains : ∀ i < count,
+      (imageMapping l.bias seg).region.contains (l.bias + seg.vaddr + low + i) = true := by
+    intro i lt
+    simp only [imageMapping, Region.contains, Bool.and_eq_true]
+    exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
+  refine ⟨by rw [length]; exact reads inside, ?_, ?_, by
+    simp only [List.length_take, List.length_drop]; omega⟩
+  · simp only [executable, machEnv, Loaded.executableRegions, length, List.all_eq_true,
+      List.mem_range, List.any_eq_true, List.mem_map, List.mem_filter]
+    intro i lt
+    exact ⟨_, ⟨_, ⟨mapped, by simp [imageMapping, text]⟩, rfl⟩, contains i lt⟩
+  · intro i lt
+    rw [length] at lt
+    have disjoint := l.disjoint
+    rw [loaded_eq] at disjoint ⊢
+    cases writes : Memory.writable _ _ 1
+    · rfl
+    · simp only [Memory.writable, Loaded.ofSegments, List.all_eq_true, List.mem_range,
+        List.any_eq_true, Bool.and_eq_true] at writes
+      obtain ⟨region, regionMem, writable, inside⟩ := writes 0 (by omega)
+      have same := regions_eq disjoint regionMem (List.mem_map_of_mem (List.mem_append_left _
+        (List.mem_map_of_mem segMem))) inside (by simpa using contains i lt)
+      simp [same, imageMapping, text] at writable
+
+/-- **The link and the loader place a function an object holds at its symbol's address**: memory
+there holds a part of a segment of code, which is the function's bytes patched as `patchedBytes`
+patches them where the loaded image places its symbols. The function's section is placed in the
+run of code, whose segment holds the section patched by its fixes. The function's own fixes are
+those of its relocations moved to its offset, and the others lie outside it, so the function's
+part of the patched section is its bytes patched by its own fixes, by `window_patchAll`. Each
+field the linker writes is the one `patchedBytes` writes, because the bias moves the symbol and
+the field's place alike. -/
+theorem fn_placed {position : Nat} {obj : Obj.Object} {fn : PlacedFn}
+    (found : l.objects[position]? = some obj) (placed : FnPlaced textLayout obj fn)
+    (relocsOk : ∀ reloc ∈ fn.asm.relocs,
+      reloc.kind = .pc32 ∧ reloc.offset + 4 ≤ fn.asm.bytes.length) :
+    ∃ addr bytes, l.symbolAddr fn.name = some addr ∧
+      (∀ placement : Placement, placement.codeBase = addr →
+        placement.symbolAddr = l.symbolAddr → patchedBytes placement fn.asm = some bytes) ∧
+      ⟨addr, bytes⟩ ∈ l.textCode := by
+  obtain ⟨text, sections, fnFits, fnBytes⟩ := placed.text
+  -- the function's symbol is exported at its section's address plus its offset
+  obtain ⟨index, symFound⟩ := List.getElem?_of_mem placed.symbol
+  obtain ⟨ex, exFound, -, exAddr⟩ := resolve_find l.resolved found symFound rfl
+  obtain ⟨base, baseIs, exIs⟩ := exAddr _ rfl
+  simp only [Nat.zero_add, sectionAddress, Option.map_eq_some_iff] at baseIs
+  obtain ⟨sec, secFound, rfl⟩ := baseIs
+  have secIs := List.find?_some secFound
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at secIs
+  obtain ⟨run, runMem, inRun⟩ := List.mem_flatMap.mp (List.mem_of_find?_eq_some secFound)
+  -- the section is the object's `.text`, in the run of code
+  obtain ⟨checked, -⟩ := link_ok ⟨_, _, _, l.linked⟩
+  obtain ⟨-, kindIs⟩ := layoutRuns_runPlaced checked run runMem
+  obtain ⟨obj', objFound, secAt⟩ := mem_sectionRefs
+    (List.mem_filter.mp (mem_placeRun ((layoutRuns_placed run runMem) ▸ inRun))).1
+  rw [secIs.1, found] at objFound
+  cases objFound
+  rw [secIs.2, sections] at secAt
+  simp only [List.getElem?_cons_zero, Option.some.injEq] at secAt
+  have isText : run.kind = .text := by rw [← kindIs sec inRun, ← secAt]
+  -- the linker patches the section into a segment of code
+  obtain ⟨resolution, resolved, segment, segMem, segKind, segBelow, bytes, linked, segFits,
+    slice⟩ := link_section ⟨_, _, _, l.linked⟩ runMem (by rw [isText]; decide) inRun
+  rw [l.resolved] at resolved
+  cases resolved
+  have bytesLength := linkedSection_length linked
+  obtain ⟨fixes, fixesOk, bytesIs⟩ := linkedSection_ok linked.linked
+  have fixesFit := sectionFixes_fit linked.fits fixesOk
+  have job : (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec).obj = obj := by
+    simp [PatchContext.sectionPatch, secIs.1, found]
+  simp only [sectionFixes, job] at fixesOk
+  rw [List.filter_eq_self.mpr (fun reloc member => by
+    simp [placed.inText reloc member, PatchContext.sectionPatch, secIs.2])] at fixesOk
+  obtain ⟨before, own, after, relocsIs, ownOk, outside⟩ := placed.relocs
+  rw [relocsIs] at fixesOk
+  obtain ⟨front, fixesAfter, frontOk, afterOk, rfl⟩ := mapM_append_ok fixesOk
+  obtain ⟨fixesBefore, fixesOwn, beforeOk, ownFixesOk, rfl⟩ := mapM_append_ok frontOk
+  -- each fix is at its relocation's offset, as wide as its field
+  have fixAt : ∀ reloc fix,
+      relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix → fix.offset = reloc.offset ∧ fix.field.length = fieldWidth reloc.kind :=
+    fun reloc fix ok => ⟨(relocFix_ok ok).1, relocField_length (relocFix_ok ok).2⟩
+  -- the function's own fixes lie inside it, and the others outside
+  have ownInside : ∀ fix ∈ fixesOwn, fn.offset ≤ fix.offset ∧
+      fix.offset + fix.field.length ≤ fn.offset + fn.asm.bytes.length := by
+    intro fix member
+    obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result ownFixesOk fix member
+    obtain ⟨r, rMem, -, offset, kind⟩ := Backend.fnRelocs_mem ownOk reloc relocMem
+    obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
+    have := relocsOk r rMem
+    rw [kind, this.1] at widthIs
+    simp only [fieldWidth] at widthIs
+    omega
+  have othersOutside : ∀ fix ∈ fixesBefore ++ fixesAfter,
+      fix.offset + fix.field.length ≤ fn.offset ∨
+        fn.offset + fn.asm.bytes.length ≤ fix.offset := by
+    intro fix member
+    obtain ⟨reloc, relocMem, fixed⟩ : ∃ reloc ∈ before ++ after, relocFix _ reloc = .ok fix := by
+      rcases List.mem_append.mp member with inBefore | inAfter
+      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
+        exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
+      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
+        exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
+    obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
+    rw [offsetIs, widthIs]
+    exact outside reloc relocMem
+  -- the function's part of the patched section is its bytes patched by its own fixes
+  have width : ∀ fix ∈ fixesBefore ++ fixesAfter, 0 < fix.field.length := by
+    intro fix member
+    obtain ⟨reloc, -, fixed⟩ : ∃ reloc ∈ before ++ after, relocFix _ reloc = .ok fix := by
+      rcases List.mem_append.mp member with inBefore | inAfter
+      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
+        exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
+      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
+        exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
+    rw [(fixAt reloc fix fixed).2]
+    cases reloc.kind <;> decide
+  have outsideNone : ∀ fix ∈ fixesBefore ++ fixesAfter,
+      Fix.shiftIn fn.offset fn.asm.bytes.length fix = none := by
+    intro fix member
+    have := othersOutside fix member
+    have := width fix member
+    simp only [Fix.shiftIn]
+    split <;> first | rfl | omega
+  have window : (bytes.drop fn.offset).take fn.asm.bytes.length =
+      patchAll fn.asm.bytes (fixesOwn.filterMap (Fix.shiftIn fn.offset fn.asm.bytes.length)) := by
+    have fits : ∀ fix ∈ fixesBefore ++ fixesOwn ++ fixesAfter,
+        fix.offset + fix.field.length ≤ text.length := by
+      intro fix member
+      have := fixesFit fix member
+      simpa [PatchContext.sectionPatch, ← secAt] using this
+    rw [bytesIs, window_patchAll (by rw [← secAt]; exact fits) (by
+      intro fix member
+      simp only [List.mem_append] at member
+      rcases member with (inBefore | inOwn) | inAfter
+      · exact Or.inr (othersOutside fix (List.mem_append_left _ inBefore))
+      · exact Or.inl (ownInside fix inOwn)
+      · exact Or.inr (othersOutside fix (List.mem_append_right _ inAfter))),
+      ← secAt, fnBytes]
+    simp only [List.filterMap_append,
+      List.filterMap_eq_nil_iff.mpr fun fix member => outsideNone fix
+        (List.mem_append_left _ member),
+      List.filterMap_eq_nil_iff.mpr fun fix member => outsideNone fix
+        (List.mem_append_right _ member), List.nil_append, List.append_nil]
+  -- the fold of `patchedBytes` writes the fields the function's own fixes hold
+  have patched : ∀ placement : Placement, placement.codeBase = l.bias + (sec.addr + fn.offset) →
+      placement.symbolAddr = l.symbolAddr → patchedBytes placement fn.asm =
+        some (patchAll fn.asm.bytes (fixesOwn.filterMap
+          (Fix.shiftIn fn.offset fn.asm.bytes.length))) := by
+    intro placement codeBase symbols
+    refine foldlM_patchAll _ ?_ ownOk ownFixesOk
+    intro r rMem reloc fix sourced fixed
+    split at sourced
+    · rename_i symIdx symIs
+      cases sourced
+      obtain ⟨symLt, named, -⟩ := List.findIdx?_eq_some_iff_getElem.mp symIs
+      simp only [beq_iff_eq] at named
+      obtain ⟨ex', ex'Found, ex'Addr, -⟩ := resolve_find l.resolved found
+        (List.getElem?_eq_getElem symLt) (placed.global _ (List.getElem_mem symLt))
+      obtain ⟨offsetIs, written⟩ := relocFix_ok fixed
+      obtain ⟨pc32, fits⟩ := relocsOk r rMem
+      simp only [SectionPatch.request, fieldRequest, PatchContext.sectionPatch, secIs.1,
+        ex'Addr, pc32, relocField, Bytes.ite_eq_ok, Bytes.throw_eq_ok, and_false, or_false,
+        pure, Except.pure, Except.ok.injEq] at written
+      obtain ⟨range, fieldIs⟩ := written
+      refine ⟨⟨r.offset, fix.field⟩, ?_, ?_⟩
+      · have : fix.field.length = 4 := by rw [← fieldIs, Bytes.length_le]
+        simp only [Fix.shiftIn, offsetIs, this]
+        rw [ite_eq_left (by omega)]
+        simp
+      intro bytes
+      have target : placement.symbolAddr r.symbol = some (l.bias + ex'.addr) := by
+        rw [symbols, symbolAddr, ← named, ex'Found]; rfl
+      have field : ((l.bias + ex'.addr : Nat) : Int) + r.addend -
+          ((placement.codeBase : Int) + (r.offset : Int)) =
+          (ex'.addr : Int) + r.addend - ((sec.addr + (fn.offset + r.offset) : Nat) : Int) := by
+        rw [codeBase]; push_cast; omega
+      simp only [target, Option.bind_some, Option.bind_eq_bind, field, fitsSigned]
+      rw [ite_eq_left (by simp only [Bool.and_eq_true, decide_eq_true_eq]; omega), ← fieldIs]
+      simp only [patch, Bytes.length_le]
+      rfl
+    · cases sourced
+  -- memory holds the function's part of the segment at its symbol's address
+  have length : bytes.length = text.length := by rw [bytesLength, ← secAt]
+  have inside : sec.addr - segment.vaddr + fn.offset + fn.asm.bytes.length ≤
+      segment.bytes.length := by omega
+  have piece := mem_textCode segMem (segKind.trans isText) inside
+  have bytesAt : (segment.bytes.drop (sec.addr - segment.vaddr + fn.offset)).take
+      fn.asm.bytes.length = (bytes.drop fn.offset).take fn.asm.bytes.length := by
+    rw [← slice, List.drop_take, List.take_take, List.drop_drop,
+      Nat.min_eq_left (by omega)]
+  rw [bytesAt, window, show l.bias + segment.vaddr + (sec.addr - segment.vaddr + fn.offset) =
+    l.bias + (sec.addr + fn.offset) by omega] at piece
+  refine ⟨_, _, ?_, patched, piece⟩
+  simp only [symbolAddr, Option.map_eq_some_iff]
+  exact ⟨ex, exFound, by rw [exIs]⟩
+
+end LoadedLink
+
+/-! ## What the link of x86-64 Linux gives -/
+
+/-- What the link of units for x86-64 Linux gives: the declarations of `init` and `step`, with
+the reactor's signature and bounded stacks, the reactor's object, the image of the units' objects
+and the reactor's, and the program's bounds. This is a mix: the first three fields are data, the
+rest proofs. -/
+structure LinuxLinked (units : List CompiledUnit) (entry : ProgramEntry) (built : Build) where
+  /-- the declaration of `init` -/
+  init : Core.Decl
+  /-- the declaration of `step` -/
+  step : Core.Decl
+  /-- the reactor's object -/
+  stub : Obj.Object
+  /-- `init` is declared so -/
+  initFound : Core.Decl.find? (CompiledUnit.exports units) entry.init = some init
+  /-- `step` is declared so -/
+  stepFound : Core.Decl.find? (CompiledUnit.exports units) entry.step = some step
+  /-- `init` has the reactor's signature -/
+  initSig : init.sig = entry.reactorSig
+  /-- `step` has the reactor's signature -/
+  stepSig : step.sig = entry.reactorSig
+  /-- both bound their stacks -/
+  bounded : init.bounded = true ∧ step.bounded = true
+  /-- the reactor's object is built so -/
+  stubOk : reactorObject ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub
+  /-- the linker gives the image from the units' objects and the reactor's -/
+  linked : Linker.link (units.map (·.object) ++ [stub])
+    ({ entry := "_start", machine := .x86_64 } : LinkOptions) = .ok built.image
+  /-- the image fits the fields of an executable -/
+  fits : Elf.imageFits built.image = true
+  /-- the executable is the image's -/
+  executable : built.executable = Elf.executableBytes built.image
+  /-- the stack bound is the reactor's frame and the larger stack of `init` and `step` -/
+  stackBound : built.stackBound =
+    some (reactorStack (entry.root.size .w64) + max init.stack step.stack)
+  /-- a step bound is that of the reactor's instructions and the constant costs of `init` and
+  `step`, rounded up -/
+  stepBound : ∀ bound, built.stepBound = some bound → init.cost.terms = [] ∧
+    step.cost.terms = [] ∧ bound = Driver.powerOfTwoAbove
+      (max ((reactorSteps (entry.root.size .w64)).1 + init.cost.const)
+        ((reactorSteps (entry.root.size .w64)).2 + step.cost.const))
+
+/-- The link of units none of which calls C, for x86-64 Linux, gives what `LinuxLinked` lists. -/
+theorem linkUnits_linux {units : List CompiledUnit} {entry : ProgramEntry} {built : Build}
+    (links : linkUnits X64.linuxToolchain units entry = .ok built)
+    (noC : ∀ unit ∈ units, unit.cImports = []) :
+    Nonempty (LinuxLinked units entry built) := by
+  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at links
+  obtain ⟨-, -, -, -, init, initOk, step, stepOk, ⟨boundedOk, stub, stubOk, image, imageOk,
+    built'⟩⟩ := links
+  simp only [pure, Except.pure, Except.ok.injEq] at built'
+  subst built'
+  -- each entry function is declared with the reactor's signature
+  have declOf : ∀ {sym : String} {decl : Core.Decl},
+      (match Core.Decl.find? (CompiledUnit.exports units) sym with
+        | none => Except.error (toString "link: no unit declares " ++ toString sym)
+        | some decl =>
+          if decl.sig = entry.reactorSig then Except.ok decl
+          else Except.error (toString "link: " ++ toString sym ++
+            toString " does not have the signature (&mut root) → Unit")) = .ok decl →
+      Core.Decl.find? (CompiledUnit.exports units) sym = some decl ∧
+        decl.sig = entry.reactorSig := by
+    intro sym decl ok
+    split at ok
+    · cases ok
+    · rename_i found
+      split at ok
+      · cases ok
+        exact ⟨found, by assumption⟩
+      · cases ok
+  obtain ⟨initFound, initSig⟩ := declOf initOk
+  obtain ⟨stepFound, stepSig⟩ := declOf stepOk
+  rw [show linuxToolchain.os.serviceCalls = none from rfl,
+    List.all_eq_true.mpr fun unit member => by simp [noC unit member]] at boundedOk
+  simp only [Option.isNone_none, Bool.true_and, Bool.not_eq_true', Bool.not_eq_false] at boundedOk
+  simp only [Bool.and_eq_true] at boundedOk
+  simp only [linuxToolchain, ObjectFormat.elf, Bytes.bind_eq_ok, Bytes.ite_eq_ok,
+    Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or, pure, Except.pure,
+    Except.ok.injEq] at imageOk
+  obtain ⟨image', linked, fits, rfl⟩ := imageOk
+  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, boundedOk, stubOk, linked,
+    by simpa using fits, rfl, by simp [boundedOk]; rfl, ?_⟩⟩
+  intro bound bounded
+  simp only [boundedOk, Bool.true_and, Bool.and_eq_true, List.isEmpty_iff] at bounded
+  split at bounded
+  · rename_i constant
+    cases bounded
+    exact ⟨constant.1, constant.2, rfl⟩
+  · cases bounded
+
+/-! ## What the link and the loader give a run -/
+
+/-- What the build and the loader give one run of a program, given its compiles in link order: the
+setting of the modules' theorems, whose machine is the run's and whose meanings are the source's,
+each module placed as `UnitPlaced` says, and the reactor's code, its placement and the bounds of
+`init` and `step`. This is a mix of data and proofs. -/
+structure ProgramBuilt (run : HeadlineRun) (steps : List CompileStep) where
+  /-- the setting of the modules' theorems -/
+  program : ProgramCode
+  /-- its machine is the run's -/
+  env : program.env = run.env
+  /-- its meanings are the source's -/
+  core : program.core = run.meaning run.oracle
+  /-- each module is placed -/
+  units : ∀ step ∈ steps, UnitPlaced program step
+  /-- where the reactor's code sits and what its calls reach -/
+  placement : Placement
+  /-- the assembled reactor -/
+  asm : AsmOut
+  /-- its patched bytes -/
+  bytes : List UInt8
+  /-- the reactor assembles -/
+  assembled : assemble (reactorInstrs run.stub) = .ok asm
+  /-- its calls are patched -/
+  patched : patchedBytes placement asm = some bytes
+  /-- its bytes are a piece of the program's code -/
+  piece : ⟨placement.codeBase, bytes⟩ ∈ placement.code
+  /-- its first instruction is the entry -/
+  start : codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry
+  /-- the reactor's placement sees the program's code -/
+  code : placement.code = program.code
+  /-- the reactor's calls reach the program's symbols -/
+  symbols : placement.symbolAddr = program.symbolAddr
+  /-- the loaded memory holds the program's code -/
+  codeIn : CodeIn run.env run.loaded.memory program.code
+  /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
+  stacks fit, with the reactor's frame, the stack region and the stack bound -/
+  entries : ∀ sym, sym = run.entry.init ∨ sym = run.entry.step →
+    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym) ∧
+      (∃ addr, program.symbolAddr sym = some addr) ∧
+      program.sigs sym = some run.entry.reactorSig ∧
+      reactorStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
+      ∀ bound, run.built.stackBound = some bound →
+        reactorStack run.rootBytes + program.symbolStack sym ≤ bound
+  /-- the reactor's instructions and those of `init` fit the step bound -/
+  initSteps : ∀ bound, run.built.stepBound = some bound →
+    ∃ cost, program.symbolCost run.entry.init = some cost ∧
+      (reactorSteps run.rootBytes).1 + cost ≤ bound
+  /-- the reactor's instructions and those of `step` fit the step bound -/
+  stepSteps : ∀ bound, run.built.stepBound = some bound →
+    ∃ cost, program.symbolCost run.entry.step = some cost ∧
+      (reactorSteps run.rootBytes).2 + cost ≤ bound
+
+/-! ## The program a run links -/
+
+/-- A step bound rounded up to a power of two is at least the bound. -/
+theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
+  have := Nat.lt_log2_self (n := 2 * n - 1)
+  rw [Nat.pow_succ] at this
+  unfold Driver.powerOfTwoAbove
+  omega
+
+/-- The link and the load of a run, as the proof of `programBuilt` reads them: the loaded link of
+the units' objects and the reactor's, what the link of x86-64 Linux gives, the program's compiles
+and the distinct symbols of its units. This is a mix: the first two fields are data, the rest
+proofs. -/
+structure RunLink (run : HeadlineRun) (steps : List CompileStep) where
+  /-- the link and the load -/
+  link : LoadedLink
+  /-- what the link of x86-64 Linux gives -/
+  linux : LinuxLinked run.units run.entry run.built
+  /-- the linked objects are the units' and the reactor's -/
+  objects : link.objects = run.units.map (·.object) ++ [linux.stub]
+  /-- the loaded state is the run's -/
+  loaded : link.loaded = run.loaded
+  /-- the program's compiles -/
+  compiles : Steps X64.linuxToolchain run.units steps
+  /-- no two units declare a symbol -/
+  distinct : (declaredSymbols run.units).Nodup
+
+namespace RunLink
+
+variable {run : HeadlineRun} {steps : List CompileStep}
+
+/-- The program a run links: its machine, the code of the loaded image, the addresses of the
+exports, and the signatures, stacks and costs of the units' declarations. -/
+def program (link : RunLink run steps) : ProgramCode where
+  env := run.env
+  code := link.link.textCode
+  symbolAddr := link.link.symbolAddr
+  symbolStack sym := ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD 0
+  symbolCost sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind Core.Decl.bound
+  sigs sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.sig)
+  core := run.meaning run.oracle
+
+/-- A declaration of a unit is the one its symbol finds, because no two units declare a symbol. -/
+theorem find_decl (link : RunLink run steps) {decl : Core.Decl}
+    (member : decl ∈ CompiledUnit.exports run.units) :
+    Core.Decl.find? (CompiledUnit.exports run.units) decl.name = some decl :=
+  find?_key (key := Core.Decl.name) link.distinct member fun other => by simp
+
+variable {link : RunLink run steps}
+
+/-- The code of every function of a unit's object, at its symbol's address. -/
+theorem fn_code {index : Nat} {step : CompileStep} (found : steps[index]? = some step)
+    {fn : PlacedFn} (placed : FnPlaced textLayout step.unit.object fn)
+    (relocsOk : ∀ reloc ∈ fn.asm.relocs,
+      reloc.kind = .pc32 ∧ reloc.offset + 4 ≤ fn.asm.bytes.length) :
+    ∃ addr bytes, link.program.symbolAddr fn.name = some addr ∧
+      patchedBytes (link.program.placementAt addr) fn.asm = some bytes ∧
+      ⟨addr, bytes⟩ ∈ link.program.code := by
+  have unitFound : run.units[index]? = some step.unit := by
+    rw [link.compiles.units]; simp [found]
+  have objectFound : link.link.objects[index]? = some step.unit.object := by
+    rw [link.objects, List.getElem?_append_left (by
+      simpa using (List.getElem?_eq_some_iff.mp unitFound).1), List.getElem?_map, unitFound]
+    rfl
+  obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
+    link.link.fn_placed objectFound placed relocsOk
+  exact ⟨addr, bytes, symbolIs, patched _ rfl rfl, piece⟩
+
+/-- **The link places each module as `UnitPlaced` says**: each function of its object at its
+symbol's address by `fn_placed`, and each declaration of the unit and of the compile is the one its
+symbol finds, by `find_decl`. -/
+theorem unitPlaced {index : Nat} {step : CompileStep} (found : steps[index]? = some step) :
+    UnitPlaced link.program step := by
+  have after := link.compiles.compile index step found
+  have stepUnit : step.unit ∈ run.units := by
+    rw [link.compiles.units]; exact List.mem_map_of_mem (List.mem_of_getElem? found)
+  refine ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_, rfl⟩
+  · obtain ⟨parts', partsOk', facts, objectIs, -⟩ := (Driver.compileUnit_facts after.compiled).parts
+    rw [partsOk] at partsOk'
+    cases partsOk'
+    obtain ⟨instrs, asm, selected, assembled, fn, named, rfl, placed⟩ :=
+      emitModule_fn facts.emitted member
+    rw [← objectIs] at placed
+    obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
+      fn_code found placed (assemble_relocs assembled)
+    exact ⟨addr, named ▸ symbolIs, rfl, instrs, fn.asm, bytes, selected, assembled, patched, piece⟩
+  · have exported : decl ∈ CompiledUnit.exports run.units := by
+      rcases List.mem_append.mp member with own | imported
+      · exact List.mem_flatMap.mpr ⟨step.unit, stepUnit, own⟩
+      · obtain ⟨unit, unitMem, declMem⟩ := List.mem_flatMap.mp (after.imports decl imported)
+        rw [link.compiles.units]
+        exact List.mem_flatMap.mpr
+          ⟨unit, ((List.take_sublist index steps).map _).subset unitMem, declMem⟩
+    simp [program, link.find_decl exported]
+
+/-- A symbol a unit declares names a function of a compile's module, which the program places. -/
+theorem decl_placed {decl : Core.Decl} (member : decl ∈ CompiledUnit.exports run.units) :
+    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = decl.name) ∧
+      ∃ addr, link.program.symbolAddr decl.name = some addr := by
+  obtain ⟨unit, unitMem, declMem⟩ := List.mem_flatMap.mp member
+  rw [link.compiles.units] at unitMem
+  obtain ⟨step, stepMem, rfl⟩ := List.mem_map.mp unitMem
+  obtain ⟨index, found⟩ := List.getElem?_of_mem stepMem
+  have after := link.compiles.compile index step found
+  have named : decl.name ∈ step.module.fns.map (·.name) := by
+    rw [← Driver.compileUnit_names after.concrete after.compiled]
+    exact List.mem_map_of_mem declMem
+  obtain ⟨f, fMem, fName⟩ := List.mem_map.mp named
+  refine ⟨⟨step, stepMem, f, fMem, fName⟩, ?_⟩
+  -- the compile gives the function code, which the program places
+  obtain ⟨parts, partsOk, -, -, -, instances, instancesOk, declared⟩ :=
+    (Driver.compileUnit_facts after.compiled).parts
+  rw [Driver.importedInstances_concrete after.concrete] at instancesOk
+  cases instancesOk
+  have concrete := after.concrete
+  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
+  obtain ⟨position, fFound⟩ := List.getElem?_of_mem fMem
+  obtain ⟨compiled, -, compiledOk, -, -⟩ := declareFns_at concrete.2 declared position f fFound
+  have allocated := (Driver.compiledFn_facts compiledOk).allocated
+  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced found).code parts partsOk compiled.allocated
+    (List.mem_of_find?_eq_some allocated)
+  have sameName := List.find?_some allocated
+  simp only [decide_eq_true_eq] at sameName
+  rw [sameName, fName] at symbolIs
+  exact ⟨addr, symbolIs⟩
+
+end RunLink
+
+/-- **The link and the loader give every run of a linked program what `ProgramBuilt` lists.** The
+link of x86-64 Linux links the units' objects and the reactor's, `linkUnits_linux`, and the loader
+starts the image in its state, by `elf_verified`, so `fn_placed` places each function of each
+unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry
+symbol, which is the loader's entry. No unit calls C, by `Steps.noC`, and the link then refuses
+`init` and `step` without bounded stacks, so their stacks fit the stack bound and the loader's
+stack region. -/
+theorem programBuilt {run : HeadlineRun} (assumptions : run.Assumptions X64.linux)
+    {steps : List CompileStep} (compiles : Steps X64.linuxToolchain run.units steps) :
+    Nonempty (ProgramBuilt run steps) := by
+  obtain ⟨linux⟩ := linkUnits_linux assumptions.links fun unit member => by
+    rw [compiles.units] at member
+    obtain ⟨step, stepMember, rfl⟩ := List.mem_map.mp member
+    exact compiles.noC assumptions.links step stepMember
+  obtain ⟨-, resolution, resolved, -, -, start, startFound, -, entryIs, -, -⟩ :=
+    link_ok ⟨_, _, _, linux.linked⟩
+  have loads := assumptions.loads
+  rw [linux.executable] at loads
+  have formatLinked : (ObjectFormat.elf .x86_64).link (run.units.map (·.object) ++ [linux.stub])
+      { entry := "_start" } = .ok run.built.image := by
+    simp only [ObjectFormat.elf, bind, Except.bind]
+    rw [show ({ ({ entry := "_start" } : LinkOptions) with machine := .x86_64 } : LinkOptions) =
+      { entry := "_start", machine := .x86_64 } from rfl, linux.linked]
+    simp [linux.fits, pure, Except.pure]
+  have state := (ObjectFormat.elf_verified .x86_64).loadLinked _ _ _ formatLinked _ _ loads
+  obtain ⟨disjoint, sized⟩ := Elf.load_mappings (machine := .x86_64) loads
+  let link : RunLink run steps :=
+    { link := { objects := _, opts := _, image := run.built.image, resolution, config := run.config,
+                loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized }
+      linux, objects := rfl, loaded := rfl, compiles,
+      distinct := (linkUnits_symbols assumptions.links).1 }
+  -- the reactor's object holds its code, which the link places at the entry symbol
+  have stubOk := linux.stubOk
+  simp only [reactorObject, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at stubOk
+  obtain ⟨-, asm, assembled, placedOk⟩ := stubOk
+  obtain ⟨fn, named, rfl, placed⟩ :=
+    placeObject_x64 placedOk (by simpa using ⟨_, assembled⟩) List.mem_cons_self
+  have stubFound : link.link.objects[run.units.length]? = some linux.stub := by simp [link]
+  obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
+    link.link.fn_placed stubFound placed (assemble_relocs assembled)
+  simp only [LoadedLink.symbolAddr, named, Option.map_eq_some_iff] at symbolIs
+  obtain ⟨start', startFound', rfl⟩ := symbolIs
+  rw [startFound] at startFound'
+  cases startFound'
+  have entryAt : run.loaded.entry = link.link.bias + start.addr := by
+    rw [← link.loaded, LoadedLink.loaded_eq]
+    exact congrArg (link.link.bias + ·) entryIs
+  refine ⟨{ program := link.program, env := rfl, core := rfl,
+            units := fun step member => link.unitPlaced (List.getElem?_of_mem member).choose_spec,
+            placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm,
+            bytes, assembled, patched := patched _ rfl rfl, piece,
+            start := by simp only [codeAddr, Sel.offset_zero _ _ assembled, Nat.add_zero, entryAt]
+            code := rfl, symbols := rfl, codeIn := link.link.textCode_in run.oracle,
+            entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
+  · intro sym isEntry
+    obtain ⟨decl, found, sig, stackLe⟩ : ∃ decl,
+        Core.Decl.find? (CompiledUnit.exports run.units) sym = some decl ∧
+          decl.sig = run.entry.reactorSig ∧ decl.stack ≤ max linux.init.stack linux.step.stack := by
+      rcases isEntry with rfl | rfl
+      · exact ⟨_, linux.initFound, linux.initSig, Nat.le_max_left _ _⟩
+      · exact ⟨_, linux.stepFound, linux.stepSig, Nat.le_max_right _ _⟩
+    have named : decl.name = sym := by simpa using List.find?_some found
+    obtain ⟨fnIn, addrIn⟩ := link.decl_placed (List.mem_of_find?_eq_some found)
+    rw [named] at fnIn addrIn
+    have fits := Nat.le_trans (Nat.add_le_add_left stackLe _)
+      (assumptions.stackFits _ linux.stackBound)
+    simp only [RunLink.program, found, Option.map_some, Option.getD_some]
+    refine ⟨fnIn, addrIn, by rw [sig], fits, fun bound isBound => ?_⟩
+    rw [linux.stackBound] at isBound
+    cases isBound
+    exact Nat.add_le_add_left stackLe _
+  all_goals
+    intro bound isBound
+    obtain ⟨initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
+    have := le_powerOfTwoAbove
+      (max ((reactorSteps (run.entry.root.size .w64)).1 + linux.init.cost.const)
+        ((reactorSteps (run.entry.root.size .w64)).2 + linux.step.cost.const))
+  · refine ⟨linux.init.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
+    simp [RunLink.program, linux.initFound, Core.Decl.bound, linux.bounded.1, initConst]
+  · refine ⟨linux.step.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
+    simp [RunLink.program, linux.stepFound, Core.Decl.bound, linux.bounded.2, stepConst]
+
+end Millipede.Link

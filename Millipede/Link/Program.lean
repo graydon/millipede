@@ -191,9 +191,10 @@ def checkSymbols (units : List CompiledUnit) : Except String Unit :=
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
 each C function a unit calls must be defined by an object and declared by no unit, `init` and
-`step` must be declared by some unit with the reactor's signature, the root must have a starting
-value written as zero bytes and be passed by reference, and the program's bounds come from the
-declarations of `init` and `step` and the reactor's own. -/
+`step` must be declared by some unit with the reactor's signature, and with bounded stacks when no
+unit calls C on a system whose system calls the program makes itself, the root must have a
+starting value written as zero bytes and be passed by reference, and the program's bounds come
+from the declarations of `init` and `step` and the reactor's own. -/
 def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry) :
     Except String Build := do
   checkRoot toolchain.width entry
@@ -207,6 +208,9 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
       else .error s!"link: {sym} does not have the signature (&mut root) → Unit"
   let init ← declOf entry.init
   let step ← declOf entry.step
+  if toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
+      !(init.bounded && step.bounded) then
+    throw s!"link: the stack of {entry.init} or {entry.step} is not bounded, though no unit calls C"
   let rootBytes : Nat := entry.root.size toolchain.width
   let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
   let objects : List Obj.Object := units.map (·.object) ++ [stub]

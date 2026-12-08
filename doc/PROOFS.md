@@ -109,7 +109,7 @@ prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
 ### The theorem for x86-64 Linux
 
 `Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
-from `PassClaims`, a structure of three claims. The proof is the following chain:
+from `PassClaims`, a structure of two claims. The proof is the following chain:
 
 ```
 PassClaims
@@ -128,13 +128,13 @@ Headline.Statement X64.linux
 the reactor's own code at the entry, patched to reach `init` and `step`, and that the code of `init`
 and `step` realises their Core meanings within their declared stack and cost. To realise a meaning
 is to behave at the machine level, under the C convention, as the meaning says. `reactorSim` builds
-the simulation from this, and `reactorCode_holds` proves this from the claims.
+the simulation from this, and `reactorCode_holds` proves this from the claims and from
+`programBuilt`, that the link and the loader place each module and the reactor.
 
-The three claims of `PassClaims` are the following, each described in its own section below:
+The two claims of `PassClaims` are the following, each described in its own section below:
 
 - `Link.Pending.Cost.Statement`, that compiled code keeps the cost its declaration states;
-- `Link.Pending.Typed.Statement`, that a checked function gives results of its types;
-- `Link.Pending.Built.Statement`, that the link and the loader place each module and the reactor.
+- `Link.Pending.Typed.Statement`, that a checked function gives results of its types.
 
 `Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
 and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`.
@@ -329,7 +329,7 @@ module n  ──UnitBuild.realises──▶  exports of module n realised, init 
 
 The declarations a compile imports are exports of earlier units, whose functions realise their
 declarations by the induction hypothesis, and `unitBuilt` gives the `UnitBuild` of each compile. `ProgramBuilt.entryCode` then gives the code of `init` and `step` that `ReactorCode`
-asks for, and `reactorCode_holds` assembles the rest from `Pending.Built.Statement`.
+asks for, and `reactorCode_holds` assembles the rest from `programBuilt`.
 
 ### Why the proofs are modular
 
@@ -677,13 +677,23 @@ ELF proves them as `ObjectFormat.elf_verified` in `Object/ElfReadProofs.lean`, M
 `ObjectFormat.pe_verified` in `Object/PeLoadProofs.lean`. The ELF loader's part rests on
 `Elf.load_executableBytes` of `Object/ElfLoadProofs.lean`.
 
-The linker's theorem is `Linker.link_relocation` in `Object/LinkProofs.lean`. In the image the
-linker gives, the field of every relocation lies in a segment of the image and holds what the
-relocation's kind asks for, computed from the address of the definition of its symbol.
+The linker's theorems are in `Object/LinkProofs.lean`. `Linker.link_section` says that in the
+image the linker gives, a segment of each placed section's kind holds the section's bytes patched by
+its fixes at the section's address. `Linker.resolve_find` says that the address the link gives a
+global symbol or an import is that of the export of the symbol's name, and
+`Linker.window_patchAll` reads one function's part of patched bytes as that part patched by the
+fixes inside it.
 
-These theorems do not yet reach the headline. `Pending.Built.Statement` asks that each function's
-patched bytes lie in the loaded memory at its symbol's address, and its proof would join
-`link_relocation` and `load_executableBytes`, which is the first of the two things that block it.
+`Link.programBuilt` in `Link/Placed.lean` joins these with the loader to give every run what
+`ProgramBuilt` lists. `Backend.placeObject_fn` says where the object of assembled functions holds
+each of them. `Link.LoadedLink.fn_placed` follows a function's bytes from that object through the
+link into a segment of code, which `Loader.placeBytes_at` reads from the loaded memory at the
+function's symbol's address, and shows that the fields the linker writes are the ones
+`X64.patchedBytes` writes, because the load bias moves a symbol and a field's place alike. The code
+of the program is every part of each segment of code, which `LoadedLink.textCode_in` shows lies in
+executable memory that no writable mapping overlaps, by `Elf.load_mappings`. On Linux the link
+refuses `init` and `step` without bounded stacks when no unit calls C, so their stacks fit the
+stack bound, which the loader's region holds.
 
 ## The reactor's code
 
@@ -707,8 +717,9 @@ A function's declared stack is its frame and the largest declared stack of its c
 `Driver.bounds` of `Millipede/Compile/Driver.lean` computes. A function's code realises its meaning
 within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
 `X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
-frame to the larger stack of `init` and `step`. The stack bound of the headline is therefore proved
-from the realisation of each function, given the two claims of the build that supply these numbers.
+frame to the larger stack of `init` and `step`, and on Linux refuses `init` and `step` without
+bounded stacks when no unit calls C. The stack bound of the headline is therefore proved from the
+realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
 A function's declared cost is `Core.Fn.costBound` of its body after the inliner, with each callee's
 declared cost in place of its name, under a cost model chosen by the widest type the function names,
@@ -740,21 +751,13 @@ reference when passed none, when its callees do the same. It is blocked by a pro
 keeps the types the checks give a body. `Tests/BuiltCheck.lean` checks it on the roots of runs of
 `countdown`, `bumper` and `multi`.
 
-`Link.Pending.Built.Statement` in `Link/Built.lean` says that the link and the loader place each
-module's code at its symbols' addresses and the reactor's code at the entry, within the stack region
-and the program's bounds. It is blocked by a proof that the patched bytes of each function lie in
-the loaded memory where `Linker.link_relocation` and `Elf.load_executableBytes` put them, and by a
-proof that reads the bounds of `init` and `step` off `linkUnits`. Its evidence is
-`scripts/test-e2e.sh` and `Tests/NonVacuous.lean`, which checks the reactor's data on the three
-programs and the premises of `core_realises` at a call of `countdown_step`.
-
 `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
 executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event
 of the system call and returns as the System V convention says. It is blocked by a proof that runs
 the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
-Linux and only from `PassClaims`, which rests on the first three claims above.
+Linux and only from `PassClaims`, which rests on the first two claims above.
 
 The headline also has limits that no claim states. It covers programs that call no C, because the
 x86-64 machine environment has no C entries. It covers programs of concrete modules, because
@@ -858,12 +861,12 @@ under `Millipede/` that holds each.
 | `X64.decode_encode` | `Target/X64/RoundTrip.lean` | the x86-64 decoder inverts the encoder |
 | `X64.assemble_holds`, `assembledRuns` | `Target/X64/Asm.lean`, `Target/X64/AsmRuns.lean` | assembled bytes run as their instructions |
 | `A64.decode_encode`, `RV64.decode_encode` | `Target/A64/RoundTrip.lean`, `Target/RV64/RoundTrip.lean` | the 32-bit round trips |
-| `Linker.link_relocation` | `Object/LinkProofs.lean` | relocations hold their targets' addresses |
+| `Linker.link_section`, `resolve_find` | `Object/LinkProofs.lean` | the image holds each section patched at its address |
+| `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
 | `Link.Pending.Cost.Statement`, `Typed.Statement` | `Link/Realise.lean` | open: cost, and representable results |
-| `Link.Pending.Built.Statement` | `Link/Built.lean` | open: the link and the loader place the code |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

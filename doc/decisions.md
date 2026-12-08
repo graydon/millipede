@@ -346,8 +346,8 @@ do what a C compiler would do, and preserve modularity.
   (`ProgramCode.Realises`). The theorem of one module assumes only facts about its own symbols and
   the declarations it is compiled against, so an earlier module's conclusions discharge an
   importer's premises. The build is split the same way: `unitBuilt` is about one module's
-  compile, and `Pending.Built.Statement` only about how the link and the loader place each module
-  and the reactor. The shared modularity patterns refuse the earlier
+  compile, and `programBuilt` only about how the link and the loader place each module and the
+  reactor. The shared modularity patterns refuse the earlier
   whole-program premise about every symbol by name, and `Millipede/Tests/LinkScope.lean` pins the
   statements of the two theorems.
 - Performance only; the rules above are unchanged. `checkSealed` walked the whole closure of
@@ -1323,3 +1323,28 @@ already asks this of every symbol the function inlined into calls, so `Inline.st
 nothing new. To make the proof follow the substitute's bindings by type alone, `Inline.bindCopies`
 and `Inline.writeBacks` take the reference parameters' types, and `Inline.refArgs` pairs types
 with any list; the substitutes are unchanged.
+
+## Where the link and the loader place code
+
+`Link.programBuilt` proves that the link and the loader give every run what `Link.ProgramBuilt`
+lists, and it replaced the claim `Link.Pending.Built.Statement`, which `PassClaims` no longer
+holds. Its premises are the headline's assumptions of the run and the program's compiles, and it
+follows each function of a unit's object, which `Backend.placeObject_fn` describes, through the
+link and the loader to its symbol's address, so no premise of it is about Core terms.
+
+The program's code is every part of each segment of code the image holds, rather than one piece
+per symbol, so that `CodeIn` follows from the loader's mappings alone and each function's bytes
+are one of the parts. A part that no function begins also lies in executable memory that nothing
+writes, so the list claims nothing false.
+
+`ProgramBuilt` asks that the stacks of `init` and `step` fit the loader's stack region
+unconditionally, but the headline assumes this only of a stack bound, which `linkUnits` gives only
+when both declarations bound their stacks. A declaration is unbounded when its function reaches a
+call of C, and a program the headline covers calls no C, by `Steps.noC`, but proving that its
+declarations are then bounded would mean following `Driver.bounds` through every compile.
+`linkUnits` instead refuses `init` and `step` without bounded stacks when no unit calls C and the
+system takes no service calls, as on Linux, where a program makes its system calls itself. No
+example is refused, and `Tests/LinkChecks.lean` checks the message. A program that calls C, such
+as `multi` of `scripts/test-multimodule.sh`, is still linked without a stack bound, and so is
+every program on macOS and Windows, whose system library makes a program that makes a system call
+unbounded; no headline covers these.
