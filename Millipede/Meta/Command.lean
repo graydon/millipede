@@ -1337,8 +1337,9 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
 
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
 or given up on: `f.denote_eq`, then `f.safe` by the interval analysis, from `f.spec` and
-`f.denote_eq`, or from `f.denote_eq` and a triple that `triple?` proves, which says only that the
-normal form gives a result, then `f.contract`. Returns the messages of what is left. -/
+`f.denote_eq`, from `f.denote_eq` and a triple that `triple?` proves, which says only that the
+normal form gives a result, or, for an effectful function without both theorems, by `mp_safe`'s
+evaluation of the Core term, then `f.contract`. Returns the messages of what is left. -/
 def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax `tactic) := none) :
     CommandElabM (List MessageData) := do
   let mut left := []
@@ -1369,18 +1370,15 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     let mut tacs := #[← if info.generic.isEmpty then
         `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
       else `(tactic| fail "the interval analysis does not read a generic function")]
-    -- a function with extern calls is proved safe by evaluating its term alone
-    if info.effectful && info.generic.isEmpty then
+    if denoteProved && specProved then
+      tacs := tacs.push (← if info.effectful then effectSafeTactic info.toFnDecl calleeDecls
+        else bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
+    -- an effectful function without a normal form, or whose specification is not proved, is
+    -- proved safe by evaluating its term alone
+    else if info.effectful && info.generic.isEmpty then
       let hidden := mkCIdent (hiddenName env (coreName env info.name))
       tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
         $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
-    if denoteProved && specProved && !info.effectful then
-      tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
-    -- where the evaluation of the Core term stops, as at a call of an instance, which has no spec
-    -- under its own symbol, the specification and `f.denote_eq` give safety as they do for a
-    -- function without effects
-    if denoteProved && specProved && info.effectful then
-      tacs := tacs.push (← effectSafeTactic info.toFnDecl calleeDecls)
     -- without an `ensures` clause the triple is `f.spec` itself, whose proof has just failed
     if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))

@@ -7,9 +7,10 @@ public meta import Millipede.Meta.Denote
 /-!
 # The symbolic evaluation that proves a function with extern calls safe
 
-A function that calls an extern has no normal form, so `mp_safe` proves its safety goal on the
-Core term alone, by evaluating it as `mp_eval` does, at every width of a word at once, because
-the width shows only in the words of an event and in the size of a `usize`. An extern call that
+A function that calls an extern and has no normal form, because it states no trace contract, or
+whose specification is not proved, is proved safe by `mp_safe` on the Core term alone, by
+evaluating it as `mp_eval` does, at every width of a word at once, because the width shows only in
+the words of an event and in the size of a `usize`. An extern call that
 passes and returns scalars is never stuck, by `Core.externParam_scalar` and
 `Core.externResult_scalar`, whatever the oracle answers. A call of a Millipede function `g` is
 read with the fact that the environment meets `g`'s spec: the arguments are admitted and meet

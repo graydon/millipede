@@ -485,14 +485,19 @@ do what a C compiler would do, and preserve modularity.
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning when its safety is not proved.
-- A function that calls an extern has no normal form, so `mp def` proves its `safe` with
-  `mp_safe`, which evaluates the Core term for every oracle and every width of a word at once, as
-  the proofs of `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a
-  variable, an extern call of scalars is never stuck whatever the answer, a callee is read
-  through the spec the environment meets, an `if` splits on its condition, and a loop whose body
-  keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
-  meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
-  form too.
+- A function that calls an extern has a normal form only when it states a trace contract. With
+  one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
+  effects. Without one, or while `f.spec` is unproved, it proves `safe` with `mp_safe`, which
+  evaluates the Core term for every oracle and every width of a word at once, as the proofs of
+  `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a variable, an extern
+  call of scalars is never stuck whatever the answer, a callee is read through the spec the
+  environment meets, an `if` splits on its condition, and a loop whose body keeps the cells it
+  starts from is proved by one iteration from those cells. The evaluation grows with the paths
+  through the body: with an extern call in each of 5 `if`s in sequence it runs out of
+  heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
+  instead takes 6.8 s. `writeOk`,
+  `writeBad`, `respond` and `httpStep` of `Examples/Http.lean` state no trace contract and keep
+  `mp_safe`, which goes when every effectful function has a normal form.
 
 - `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
   symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the

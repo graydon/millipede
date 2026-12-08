@@ -23,9 +23,11 @@ call gives the normal form's result, and `g.pre_of_isSome` says that where the n
 gives a result its precondition held. `swapPair` and `twoKinds` of `Millipede/Tests/Meta.lean` and
 `pushDigit` of `Millipede/Examples/MultiB.lean`, which calls a function of another module, are
 the tests, and `offByOne` and `badCall` there are functions whose `safe` is false and stays
-unproved. A function that calls externs has no normal form, and `mp_safe` of
+unproved. A function that calls externs has a normal form when it states a trace contract, and
+its `safe` follows from `f.spec` and `f.denote_eq`, which `upperStep` of
+`Millipede/Examples/Upper.lean` and `multiStep` of `MultiMain.lean` test. Without one, `mp_safe` of
 `Millipede/Meta/Safe.lean` proves its `safe` by evaluating its Core term, which the effectful
-functions of `Millipede/Examples/Upper.lean`, `Http.lean` and `MultiMain.lean` test.
+functions of `Http.lean` test.
 
 The Core statements of a generic function hold for every value of its parameters and are about
 the Core term of the instance at those values, so `f.denote_eq`, `f.safe` and `f.contract` cover
