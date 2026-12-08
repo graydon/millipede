@@ -15,8 +15,9 @@ definition. The normal form is the typed term's denotation, partially evaluated 
 denotation and the functions on type codes, and `f.denote_eq` is `Typed.Exp.agrees` at the typed
 term: one theorem, proved once, whose premises are the callees' agreements.
 
-The translation covers straight-line code over scalars, `()`, arrays and structures without
-indices or ghost fields, with reads and assignments of their fields and elements, `if`, loops over
+The translation covers straight-line code over scalars, `()`, arrays, and structures at any
+indices and without ghost fields, with reads and assignments of their fields and elements, `if`,
+loops over
 a range, parameters passed by shared or exclusive reference, and calls of functions and externs
 that pass at most one argument by reference, a place whose indices are atoms, after which every
 argument is an atom, so that Core borrows the place next to the call. A body with
@@ -64,13 +65,12 @@ def optName : Option String → Expr
   | none => mkApp (.const ``Option.none [0]) (tc ``String)
 
 /-- The code of a type that typed terms cover: a scalar, `()`, an array of such, or a structure
-without indices or ghost fields whose fields are such. -/
+without ghost fields whose fields are such, at any indices. -/
 partial def codeOf : MTy → MetaM Expr
   | .unit => pure (tc ``Typed.Code.unit)
   | .scalar s => pure (mkApp (tc ``Core.Scalar.code) (toExpr s))
   | .arr elem n => return mkApp2 (tc ``Typed.Code.arr) (← codeOf elem) (mkNatLit n)
   | .struct head fields => do
-    unless head.indices.isEmpty do throwError "a typed term does not cover a type with indices"
     let some info := getStructureInfo? (← getEnv) head.decl
       | throwError "`{head.decl}` is not a structure"
     unless info.fieldNames.size == fields.length do
@@ -518,8 +518,6 @@ where
   go (g : Env) : List MTy → List Ex → List ArgAt → Bool → TM TExp
     | _, [], as, _ => k g (argsExp g (ps.map (·.1)) as.reverse)
     | ty :: tys, e :: es, as, lent => do
-      if lent && !isAtomic e then
-        throwError "a typed term does not cover an argument evaluated after a borrow"
       match e, ty with
       | .borrow exclusive p, .ref exclusive' _ =>
         unless exclusive == exclusive' do throwError "a borrow of another kind than the parameter"
@@ -527,7 +525,10 @@ where
         unless atomicPlace p do throwError "a typed term does not cover a borrow of a computed index"
         trPlace g p fun g p => go g tys es (.ref exclusive p :: as) true
       | .borrow .., _ | _, .ref .. => throwError "a typed term does not cover this argument"
-      | _, _ => trAtom g e fun g a => go g tys es (.val a :: as) lent
+      | _, _ =>
+        if lent && !isAtomic e then
+          throwError "a typed term does not cover an argument evaluated after a borrow"
+        trAtom g e fun g a => go g tys es (.val a :: as) lent
     | [], _ :: _, _, _ => throwError "a call with another number of arguments"
 
 /-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/

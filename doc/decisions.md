@@ -568,7 +568,8 @@ do what a C compiler would do, and preserve modularity.
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
 - The translation covers straight-line code over scalars, `()`, arrays of these and structures
-  of these without indices or ghost fields, with reads and assignments of fields and elements;
+  of these, at any indices and without ghost fields, with reads and assignments of fields and
+  elements;
   `if`; loops over a range with `break`, `continue` and `return`; parameters of such values
   passed by shared or exclusive reference; and calls of functions and externs that take such
   values by value or by reference.
@@ -662,6 +663,7 @@ do what a C compiler would do, and preserve modularity.
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
   | `Examples/Http`, whose `respond` and `httpStep` take the root by reference | 19.5 s | 56 s |
+  | `Tests/MetaIndices`, whose 18 functions over types with indices have typed terms | 26 s | 25 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
