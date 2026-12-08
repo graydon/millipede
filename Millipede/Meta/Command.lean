@@ -1855,9 +1855,12 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
   -- an effectful function without a trace contract whose body a typed term covers gets the
-  -- trivial one, `ensures True`, and so a normal form, whose proofs cost little
-  let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty &&
-      (← liftTermElabM (typedBody? info ids body)).isSome then
+  -- trivial one, `ensures True`, and so a normal form, whose proofs cost little; `f.Pre` is not
+  -- defined yet, and whether a typed term covers the body does not depend on it
+  let covered ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
+      pure (← liftTermElabM (typedBody? { info with hasRequires := false } ids body)).isSome
+    else pure false
+  let (info, ensures?) ← if covered then
       pure ({ info with hasEnsures := true }, some (← `(True)))
     else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)

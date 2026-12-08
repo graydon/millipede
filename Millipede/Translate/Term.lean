@@ -71,13 +71,13 @@ abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
   | .bool => ⟨Bool, inferInstance⟩
   | .usize => ⟨usize, inferInstance⟩
 
-/-- The value of a numeral of a scalar type; a `Bool` numeral is 0 or 1. -/
+/-- The value of a numeral of a scalar type; a `Bool` numeral is 0 or 1. The `Bool` cases are
+equations, which `dsimp` rewrites with at a literal, where it leaves a `match` on one as it is. -/
 def ofNat : (s : Core.Scalar) → Nat → s.code.lean
   | .u64, n => (OfNat.ofNat n : UInt64)
   | .u8, n => (OfNat.ofNat n : UInt8)
-  | .bool, n => match n with
-    | 0 => false
-    | _ => true
+  | .bool, 0 => false
+  | .bool, _ + 1 => true
   | .usize, n => (OfNat.ofNat n : usize)
 
 /-- The values of a list of codes, the innermost variable first. A store of the cells a body
