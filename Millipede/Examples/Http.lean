@@ -13,12 +13,11 @@ status 0 after it answers, and with status 1 when the input ends before the requ
 
 Each `step` reads one byte, so the parser is a machine whose state is the root: the part of the
 request line being read, the bytes of the method and of the path so far, and whether either of
-them was too long. The program uses the externs of `Millipede.Examples.Upper`. `writeOk` and
-`writeBad` have normal forms, from their typed terms, and `mp def` proves their safety from their
-specifications; it proves the safety of `respond` and `httpStep`, which take the root by
-reference, by evaluating their Core terms against every oracle. `scripts/test-examples.sh` links the program with `mp build`, and with gcc, and compares
-the executables' runs with those of `scripts/examples/reference.py` on the requests of
-`scripts/examples/http`.
+them was too long. The program uses the externs of `Millipede.Examples.Upper`. Each function has
+a normal form from its typed term, `respond` and `httpStep` with the root passed by reference, and
+`mp def` proves its safety from its specification. `scripts/test-examples.sh` links the program
+with `mp build`, and with gcc, and compares the executables' runs with those of
+`scripts/examples/reference.py` on the requests of `scripts/examples/http`.
 -/
 
 set_option experimental.vcgen true

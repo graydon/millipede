@@ -29,6 +29,13 @@ branches or its body make such a call, so a term without them denotes the normal
 without the world, and the partial evaluation drops the world. What follows a join that gives
 back the world is `Effect.bindJoin` of the world the join starts from, so that a proof reads the
 world the join gives back as that world followed by events.
+
+A reference parameter's own cell holds a reference to its target cell, which Core lays out below
+the parameters' cells. So the store of a body holds the target's value in the target cell and `()`
+in the parameter's, and a place through the reference reads and writes the target cell. A call
+passes at most one place by reference, which its erasure borrows in a `let` next to the call, and
+the denotation writes the final values of the callee's exclusive reference parameters back to
+the places passed.
 -/
 
 @[expose] public section
@@ -190,8 +197,14 @@ structure Shape (cs : List Code) (c : Code) where
   /-- the encoding of a value built is the aggregate of its parts' -/
   build_val : ∀ s, c.val (build.apply s) = .agg s.cells
 
-/-- A place of a typed term: a variable, which carries its name, a field of a structure place, or
-an element of an array place. -/
+/-- The code of a parameter's cell that holds a reference to the cell at level `level`, whose
+value has code `c`. Its one Lean value is `()`, and its Core value is the reference, so the store
+of a body holds the referenced value in the cell at that level and nothing in this one. -/
+def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
+  ⟨Unit, ⟨.ref exclusive c.ty, fun _ => .ref ⟨level, []⟩⟩⟩
+
+/-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
+element of an array place, or the target of a reference parameter. -/
 inductive Place (scope : List Code) : Code → Type 1
   /-- a variable and its name -/
   | var {c : Code} (name : String) (v : Var scope c) : Place scope c
@@ -200,6 +213,11 @@ inductive Place (scope : List Code) : Code → Type 1
   /-- an element of an array place, at the index an atom holds -/
   | elem {c : Code} {n : Nat} (base : Place scope (Code.arr c n))
       (i : Atom scope (Core.Scalar.code .usize)) : Place scope c
+  /-- the cell at level `level`, named `name`, which the reference parameter `ref` names, read
+  through `ref` and held in the store as the variable `target` -/
+  | deref {c : Code} {exclusive : Bool} {level : Nat} (name : String)
+      (ref : Var scope (Code.ref exclusive level c)) (target : Var scope c)
+      (located : (target.idx + level + 1 == scope.length) = true) : Place scope c
 
 namespace Place
 
@@ -210,18 +228,21 @@ def erase {c : Code} : Place scope c → Core.Place
   | .var _ v => .var v.idx
   | .field base f => .field base.erase f.idx
   | .elem base i => .index base.erase i.erase
+  | .deref _ ref _ _ => .deref (.var ref.idx)
 
-/-- The de Bruijn index of the place's variable. -/
+/-- The de Bruijn index of the variable that holds the place's value. -/
 def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
   | .field base _ => base.root
   | .elem base _ => base.root
+  | .deref _ _ target _ => target.idx
 
 /-- Pass the place's value in a store to `k`; an element out of range has none. -/
 def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
   | .var _ v, s, k => k (v.get s)
   | .field base f, s, k => base.getK s fun x => k (f.get x)
   | .elem base i, s, k => base.getK s fun a => bind (Op.idx a (i.den s)) k
+  | .deref _ _ target _, s, k => k (target.get s)
 
 /-- Pass the store with the place's value replaced by `y` to `k`, binding the variable's new value
 by a `let` that carries its name; an element out of range has none. -/
@@ -231,11 +252,12 @@ def setK {A : Type} {c : Code} : Place scope c → Store scope → c.lean → (S
   | .field base f, s, y, k => base.getK s fun x => base.setK s (f.set x y) k
   | .elem base i, s, y, k =>
     base.getK s fun a => bind (Op.set a (i.den s) y) fun a' => base.setK s a' k
+  | .deref n _ target _, s, y, k => let x := named n y; k (target.set s x)
 
 end Place
 
 
-/-- The atoms passed to a call, one for each parameter code. -/
+/-- The atoms that build a structure or an array, one for each part's code. -/
 inductive Atoms (scope : List Code) : List Code → Type 1
   /-- no atoms -/
   | nil : Atoms scope []
@@ -243,7 +265,7 @@ inductive Atoms (scope : List Code) : List Code → Type 1
   | cons {c : Code} {cs : List Code} (a : Atom scope c) (rest : Atoms scope cs) :
       Atoms scope (c :: cs)
 
-/-- The Core atoms of a call. -/
+/-- The Core atoms of a structure or an array. -/
 def Atoms.erase {scope : List Code} {cs : List Code} : Atoms scope cs → List Core.Atom
   | .nil => []
   | .cons a rest => a.erase :: rest.erase
@@ -253,66 +275,278 @@ def Atoms.store {scope cs : List Code} : Atoms scope cs → Store scope → Stor
   | .nil, _ => ()
   | .cons a rest, s => (a.den s, rest.store s)
 
+/-- How a parameter is passed: by value, or by a shared or exclusive reference to its value. -/
+inductive Mode where
+  /-- by value -/
+  | val
+  /-- by a reference, exclusive when `exclusive` holds -/
+  | ref (exclusive : Bool)
+
+/-- A parameter: the code of the value it passes, and how it passes it. This is data. -/
+structure Param where
+  /-- the code of the value, the target's for a reference -/
+  code : Code
+  /-- how it is passed -/
+  mode : Mode
+
+namespace Param
+
+/-- The Core type of a parameter. -/
+def ty (p : Param) : Core.Ty :=
+  match p.mode with
+  | .val => p.code.ty
+  | .ref exclusive => .ref exclusive p.code.ty
+
+/-- The codes of the values the parameters pass. -/
+def codes : List Param → List Code
+  | [] => []
+  | p :: ps => p.code :: codes ps
+
+/-- The codes of the exclusive reference parameters, whose final values a call gives back. -/
+def finals : List Param → List Code
+  | [] => []
+  | ⟨_, .val⟩ :: ps => finals ps
+  | ⟨_, .ref false⟩ :: ps => finals ps
+  | ⟨c, .ref true⟩ :: ps => c :: finals ps
+
+/-- The codes of the parameters' own cells, first parameter first: a reference parameter's cell
+holds a reference to its target cell, the targets numbered from level `next`. -/
+def cellCodes : List Param → Nat → List Code
+  | [], _ => []
+  | ⟨c, .val⟩ :: ps, next => c :: cellCodes ps next
+  | ⟨c, .ref exclusive⟩ :: ps, next => Code.ref exclusive next c :: cellCodes ps (next + 1)
+
+/-- The codes of the target cells of the reference parameters, first parameter first. -/
+def targetCodes : List Param → List Code
+  | [] => []
+  | ⟨_, .val⟩ :: ps => targetCodes ps
+  | ⟨c, .ref _⟩ :: ps => c :: targetCodes ps
+
+/-- The values of the parameters' cells, from the values the parameters pass. -/
+def cellsOf : (ps : List Param) → (next : Nat) → Store (codes ps) → Store (cellCodes ps next)
+  | [], _, _ => ()
+  | ⟨_, .val⟩ :: ps, next, s => (s.1, cellsOf ps next s.2)
+  | ⟨_, .ref _⟩ :: ps, next, s => ((), cellsOf ps (next + 1) s.2)
+
+/-- The values of the target cells, from the values the parameters pass. -/
+def targetsOf : (ps : List Param) → Store (codes ps) → Store (targetCodes ps)
+  | [], _ => ()
+  | ⟨_, .val⟩ :: ps, s => targetsOf ps s.2
+  | ⟨_, .ref _⟩ :: ps, s => (s.1, targetsOf ps s.2)
+
+/-- The final values of the exclusive reference parameters, from the target cells. -/
+def finalsOf : (ps : List Param) → Store (targetCodes ps) → Store (finals ps)
+  | [], _ => ()
+  | ⟨_, .val⟩ :: ps, t => finalsOf ps t
+  | ⟨_, .ref false⟩ :: ps, t => finalsOf ps t.2
+  | ⟨_, .ref true⟩ :: ps, t => (t.1, finalsOf ps t.2)
+
+/-- Whether a parameter passed by value has a type that Core passes by value. -/
+def byValueOk : Param → Bool
+  | ⟨c, .val⟩ => !c.ty.isByRef
+  | ⟨_, .ref _⟩ => true
+
+/-- Whether each parameter passed by value has a type that Core passes by value. -/
+def wf (ps : List Param) : Bool := ps.all byValueOk
+
+end Param
+
+/-- The store `a`, last value innermost, on top of the store `b`. -/
+def Store.revOnto : {as bs : List Code} → Store as → Store bs → Store (as.reverseAux bs)
+  | [], _, _, b => b
+  | c :: as, bs, a, b => revOnto (as := as) (bs := c :: bs) a.2 (a.1, b)
+
+/-- Pass a store built by `revOnto` to `k` as its two parts. -/
+def Store.unrevK {T : Type} : (as : List Code) → {bs : List Code} → Store (as.reverseAux bs) →
+    (Store as → Store bs → T) → T
+  | [], _, s, k => k () s
+  | _ :: as, _, s, k => unrevK as s fun x y => k (y.1, x) y.2
+
+/-- The scope a body starts in: the parameters' cells, the last innermost, over the target cells
+of the reference parameters, the last innermost, as a Core function lays them out. -/
+def entryScope (ps : List Param) : List Code :=
+  (Param.cellCodes ps 0).reverseAux ((Param.targetCodes ps).reverseAux [])
+
+/-- The store a body starts with, from the values the parameters pass. -/
+def entryStore (ps : List Param) (xs : Store (Param.codes ps)) : Store (entryScope ps) :=
+  Store.revOnto (Param.cellsOf ps 0 xs) (Store.revOnto (Param.targetsOf ps xs) ())
+
+/-- Pass the final values of the exclusive reference parameters, read from the target cells of a
+store of the scope a body starts in, to `k`. -/
+def exitK {T : Type} (ps : List Param) (s : Store (entryScope ps)) (k : Store (Param.finals ps) → T) :
+    T :=
+  Store.unrevK _ s fun _ t => Store.unrevK _ t fun targets _ => k (Param.finalsOf ps targets)
+
+/-- The values of a list of codes as a program writes their tuple: `()`, the value, or the first
+value paired with the tuple of the rest. A join gives back the variables it assigns as a tuple, and
+a loop carries them as one. -/
+def Tuple : List Code → Type
+  | [] => Unit
+  | [c] => c.lean
+  | c :: cs => c.lean × Tuple cs
+
+namespace Tuple
+
+/-- The tuple of a store's values. -/
+def ofStore : {cs : List Code} → Store cs → Tuple cs
+  | [], _ => ()
+  | [_], s => s.1
+  | _ :: _ :: _, s => (s.1, ofStore s.2)
+
+/-- The store of a tuple's values. -/
+def toStore : {cs : List Code} → Tuple cs → Store cs
+  | [], _ => ()
+  | [_], x => (x, ())
+  | _ :: _ :: _, x => (x.1, toStore x.2)
+
+end Tuple
+
+/-- The argument of a call for each parameter: an atom passed by value, or a place passed by
+reference, which Core borrows next to the call. -/
+inductive Args (scope : List Code) : List Param → Type 1
+  /-- no arguments -/
+  | nil : Args scope []
+  /-- an atom passed by value, then the rest -/
+  | val {c : Code} {ps : List Param} (a : Atom scope c) (rest : Args scope ps) :
+      Args scope (⟨c, .val⟩ :: ps)
+  /-- a place passed by reference, then the rest -/
+  | ref {c : Code} {ps : List Param} (exclusive : Bool) (p : Place scope c) (rest : Args scope ps) :
+      Args scope (⟨c, .ref exclusive⟩ :: ps)
+
+/-- A Core atom under `n` more binders. -/
+def shiftAtom (n : Nat) : Core.Atom → Core.Atom
+  | .var i => .var (i + n)
+  | a => a
+
+namespace Args
+
+variable {scope : List Code}
+
+/-- The number of arguments passed by reference. -/
+def refs {ps : List Param} : Args scope ps → Nat
+  | .nil => 0
+  | .val _ rest => rest.refs
+  | .ref _ _ rest => rest.refs + 1
+
+/-- The Core atoms of a call whose one argument passed by reference, if there is one, Core binds
+to variable 0 next to the call, so that the atoms passed by value are `shift` binders further
+out. -/
+def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
+  | .nil => []
+  | .val a rest => shiftAtom shift a.erase :: rest.atoms shift
+  | .ref _ _ rest => .var 0 :: rest.atoms shift
+
+/-- The first argument passed by reference, if there is one: whether it is exclusive, its Core
+type and its Core place. -/
+def borrow? {ps : List Param} : Args scope ps → Option (Bool × Core.Ty × Core.Place)
+  | .nil => none
+  | .val _ rest => rest.borrow?
+  | .ref (c := c) exclusive p _ => some (exclusive, .ref exclusive c.ty, p.erase)
+
+/-- The Core term of a call `call atoms`, with the argument passed by reference, if there is one,
+borrowed by a `let` around it. -/
+def erase {ps : List Param} (args : Args scope ps) (call : List Core.Atom → Core.Exp) : Core.Exp :=
+  match args.borrow? with
+  | none => call (args.atoms 0)
+  | some (exclusive, ty, p) => .letIn ty (.borrow exclusive p) (call (args.atoms 1))
+
+/-- Pass the values the arguments pass, the values of the atoms and of the places, to `k`; a
+place out of range has none. -/
+def storeK {A : Type} {ps : List Param} : Args scope ps → Store scope →
+    (Store (Param.codes ps) → Option A) → Option A
+  | .nil, _, k => k ()
+  | .val a rest, s, k => rest.storeK s fun xs => k (a.den s, xs)
+  | .ref _ p rest, s, k => p.getK s fun x => rest.storeK s fun xs => k (x, xs)
+
+/-- Pass the store with the final values `fs` written to the places passed by exclusive
+reference to `k`. -/
+def writeK {A : Type} {ps : List Param} : Args scope ps → Store scope → Store (Param.finals ps) →
+    (Store scope → Option A) → Option A
+  | .nil, s, _, k => k s
+  | .val _ rest, s, fs, k => rest.writeK s fs k
+  | .ref false _ rest, s, fs, k => rest.writeK s fs k
+  | .ref true p rest, s, fs, k => p.setK s fs.1 fun s' => rest.writeK s' fs.2 k
+
+/-- Whether the arguments keep the variable of de Bruijn index `i`, which a call assigns when it
+passes a place of it by exclusive reference. -/
+def keeps {ps : List Param} : Args scope ps → Nat → Bool
+  | .nil, _ => true
+  | .val _ rest, i => rest.keeps i
+  | .ref false _ rest, i => rest.keeps i
+  | .ref true p rest, i => p.root != i && rest.keeps i
+
+end Args
+
 /-- A function of the normal form, curried over its parameters' codes, with values in `T`. -/
 def Fun : List Code → Type → Type
   | [], T => T
   | p :: ps, T => p.lean → Fun ps T
 
-/-- Apply a function to the values of a call's atoms. -/
-def Atoms.apply {scope : List Code} {T : Type} {cs : List Code} :
-    Atoms scope cs → Store scope → Fun cs T → T
-  | .nil, _, f => f
-  | .cons a rest, s, f => rest.apply s (f (a.den s))
+/-- Apply a function to the values of a store, first value first. -/
+def Fun.apply {T : Type} : {cs : List Code} → Fun cs T → Store cs → T
+  | [], f, _ => f
+  | _ :: _, f, s => Fun.apply (f s.1) s.2
 
-/-- The Core values of a call's atoms. -/
-def Atoms.vals {scope cs : List Code} : Atoms scope cs → Store scope → List Core.Val
-  | .nil, _ => []
-  | .cons (c := c) a rest, s => c.val (a.den s) :: rest.vals s
+/-- The function of its arguments whose body takes them as a store, first argument first. -/
+def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
+  | [], body => body ()
+  | _ :: cs, body => fun x => Fun.collect cs fun xs => body (x, xs)
 
-/-- The function whose body is `body`, on the store of its parameters, the last innermost, over
-the store `outer`. -/
-def Fun.lam {T : Type} : (params : List Code) → {scope : List Code} →
-    (Store (params.reverseAux scope) → T) → Store scope → Fun params T
-  | [], _, body, outer => body outer
-  | _ :: ps, _, body, outer => fun x => Fun.lam ps body (x, outer)
+/-- What a call of a function whose parameters are `ps` gives back: its result, then the final
+values of its exclusive reference parameters. -/
+abbrev Out (result : Code) (ps : List Param) : Type := Tuple (result :: Param.finals ps)
 
-/-- Whether every parameter of a list of codes is passed by value, as a scalar or a structure is,
-so that a call passes its arguments as they are and gives back no final values. -/
-def byValue (params : List Code) : Bool := params.all fun p => !p.ty.isByRef
+/-- The result of what a call gives back. -/
+def Out.result {result : Code} {ps : List Param} (o : Out result ps) : result.lean :=
+  (Tuple.toStore (cs := result :: Param.finals ps) o).1
+
+/-- The final values of what a call gives back. -/
+def Out.finals {result : Code} {ps : List Param} (o : Out result ps) : Store (Param.finals ps) :=
+  (Tuple.toStore (cs := result :: Param.finals ps) o).2
+
+/-- What a call of an effectful function gives back: `Out`, then the world after the call. -/
+def OutFx : List Code → Type
+  | [] => World
+  | c :: cs => c.lean × OutFx cs
+
+/-- `OutFx` of a store's values and a world. -/
+def OutFx.mk : {cs : List Code} → Store cs → World → OutFx cs
+  | [], _, w => w
+  | _ :: _, s, w => (s.1, OutFx.mk s.2 w)
 
 /-- A function that a body calls: its normal form, which a call names as a constant, and its
-symbol. This is a mix: `byValueParams` is evidence and the rest is data. -/
+symbol. This is a mix: `paramsWf` is evidence and the rest is data. -/
 structure Callee where
-  /-- the codes of the parameters -/
-  params : List Code
+  /-- the parameters -/
+  params : List Param
   /-- the code of the result -/
   result : Code
   /-- the callee's normal form -/
-  fn : Fun params (Option result.lean)
+  fn : Fun (Param.codes params) (Option (Out result params))
   /-- the symbol a Core call names -/
   sym : String
-  /-- every parameter is passed by value -/
-  byValueParams : byValue params = true
+  /-- the parameters passed by value have types Core passes by value -/
+  paramsWf : Param.wf params = true
 
 /-- The Core signature of a callee. -/
-def Callee.sig (g : Callee) : Core.Sig := ⟨g.params.map Code.ty, g.result.ty⟩
+def Callee.sig (g : Callee) : Core.Sig := ⟨g.params.map Param.ty, g.result.ty⟩
 
 /-- An extern or an effectful function that a body calls, which a call reaches through the run's
-context rather than through a normal form. This is a mix: `sigParams` and `byValueParams` are
-evidence and the rest is data. -/
+context rather than through a normal form. This is a mix: `sigParams` and `paramsWf` are evidence
+and the rest is data. -/
 structure FxCallee where
-  /-- the codes of the parameters -/
-  params : List Code
+  /-- the parameters -/
+  params : List Param
   /-- the code of the result -/
   result : Code
   /-- what a Core call names -/
   callee : Core.Callee
   /-- the signature a Core call passes -/
   sig : Core.Sig
-  /-- the signature's parameters are the codes' types -/
-  sigParams : sig.params = params.map Code.ty
-  /-- every parameter is passed by value -/
-  byValueParams : byValue params = true
+  /-- the signature's parameters are the parameters' types -/
+  sigParams : sig.params = params.map Param.ty
+  /-- the parameters passed by value have types Core passes by value -/
+  paramsWf : Param.wf params = true
 
 /-- The result type of a binary operation on a scalar type: `Bool` for a comparison. -/
 abbrev binResult : BinOp → Core.Scalar → Core.Scalar
@@ -500,30 +734,6 @@ def covers {scope cs : List Code} (vars : Vars scope cs) (keeps : Nat → Bool) 
 
 end Vars
 
-/-- The values of a list of codes as a program writes their tuple: `()`, the value, or the first
-value paired with the tuple of the rest. A join gives back the variables it assigns as a tuple, and
-a loop carries them as one. -/
-def Tuple : List Code → Type
-  | [] => Unit
-  | [c] => c.lean
-  | c :: cs => c.lean × Tuple cs
-
-namespace Tuple
-
-/-- The tuple of a store's values. -/
-def ofStore : {cs : List Code} → Store cs → Tuple cs
-  | [], _ => ()
-  | [_], s => s.1
-  | _ :: _ :: _, s => (s.1, ofStore s.2)
-
-/-- The store of a tuple's values. -/
-def toStore : {cs : List Code} → Tuple cs → Store cs
-  | [], _ => ()
-  | [_], x => (x, ())
-  | _ :: _ :: _, x => (x.1, toStore x.2)
-
-end Tuple
-
 /-- What a join gives back or a loop carries, `T`, after the world when `world` holds. -/
 def Carried : Bool → Type → Type
   | false, T => T
@@ -639,11 +849,11 @@ namespace Kont
 variable {result : Code} {scope : List Code} {c : Code} {A : Type}
 
 /-- The continuations of a function's body: a `return` and the end of the body give `finish` of
-their value and the world. -/
-def body {T : Type} (result : Code) (scope : List Code) (finish : result.lean → World → T) :
+their value, the store and the world. -/
+def body {T : Type} (result : Code) (scope : List Code) (finish : result.lean → Store scope → World → T) :
     Kont result scope result T :=
-  ⟨fun _ w x => pure (finish x w), fun _ _ => none, fun _ _ => none,
-    fun _ w x => pure (finish x w)⟩
+  ⟨fun s w x => pure (finish x s w), fun _ _ => none, fun _ _ => none,
+    fun s w x => pure (finish x s w)⟩
 
 /-- The continuations inside the binder of one more variable, which they drop. -/
 def under {d : Code} (k : Kont result scope c A) : Kont result (d :: scope) c A :=
@@ -734,10 +944,10 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
   | mk {scope cs : List Code} {c : Code} (shape : Shape cs c) (args : Atoms scope cs) :
       Exp callees result scope c
   /-- a call of a function of `callees` -/
-  | call {scope : List Code} (g : Callee) (mem : g ∈ callees) (args : Atoms scope g.params) :
+  | call {scope : List Code} (g : Callee) (mem : g ∈ callees) (args : Args scope g.params) :
       Exp callees result scope g.result
   /-- a call of an extern or of an effectful function, which changes the world -/
-  | callFx {scope : List Code} (g : FxCallee) (args : Atoms scope g.params) :
+  | callFx {scope : List Code} (g : FxCallee) (args : Args scope g.params) :
       Exp callees result scope g.result
   /-- `let`, whose variable has a name, or none for a temporary of the Core term -/
   | letIn {scope : List Code} {c d : Code} (name : Option String) (bound : Exp callees result scope c)
@@ -778,8 +988,8 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
   | .un op s a => .un op s a.erase
   | .read p => .read p.erase
   | .mk (c := c) _ args => .mk c.ty args.erase
-  | .call g _ args => .call (.fn g.sym) g.sig args.erase
-  | .callFx g args => .call g.callee g.sig args.erase
+  | .call g _ args => args.erase (.call (.fn g.sym) g.sig)
+  | .callFx g args => args.erase (.call g.callee g.sig)
   | .letIn (c := c) _ bound body => .letIn c.ty bound.erase body.erase
   | .assign p rhs => .assign p.erase rhs.erase
   | .seq first second => .seq first.erase second.erase
@@ -799,6 +1009,8 @@ def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat �
   | .ite _ thenBranch elseBranch _, i => thenBranch.keeps i && elseBranch.keeps i
   | .loop _ vars body, i => body.keeps (i + 1) && !vars.idxs.contains i
   | .guard _ _ body, i => body.keeps i
+  | .call _ _ args, i => args.keeps i
+  | .callFx _ args, i => args.keeps i
   | _, _ => true
 
 /-- Whether a term calls the world, with a call of an extern or of an effectful function. -/
@@ -828,6 +1040,8 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .loop head vars body =>
     body.ok && vars.covers (fun i => body.keeps (i + 1)) && head.world == body.fx
   | .guard _ _ body => body.ok
+  | .call _ _ args => args.refs ≤ 1
+  | .callFx _ args => args.refs ≤ 1
   | _ => true
 
 /-- The denotation in continuation-passing style, against the context `ctx` of a run: run the
@@ -840,10 +1054,14 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
   | .un op ty a, s, w, k => unK op ty (a.den s) (k.next s w)
   | .read p, s, w, k => p.getK s (k.next s w)
   | .mk shape args, s, w, k => k.next s w (shape.build.apply (args.store s))
-  | .call g _ args, s, w, k => bind (args.apply s g.fn) (k.next s w)
+  | .call g _ args, s, w, k =>
+    args.storeK s fun xs => bind (Fun.apply g.fn xs) fun r =>
+      args.writeK s r.finals fun s' => k.next s' w r.result
   | .callFx g args, s, w, k =>
-    bind (Effect.call ctx g.callee g.sig (args.vals s) w fun b => (g.result.val b, []))
-      fun r => k.next s r.2 r.1
+    args.storeK s fun xs =>
+      bind (Effect.call ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
+          (g.result.val b.result, b.finals.cells))
+        fun r => args.writeK s r.1.finals fun s' => k.next s' r.2 r.1.result
   | .letIn name bound body, s, w, k =>
     bound.den ctx s w
       (k.withNext fun s' w' x => bindName name x fun y => body.den ctx (y, s') w' k.under)
@@ -873,21 +1091,23 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
 
 end Exp
 
-/-- The normal form of a function without effects whose parameters have codes `params` and whose
-body is `body`: the denotation on the store of the arguments, which gives back the value the body
-returns or finishes with. The context and the world are any run's, which the denotation of a body
-that calls no extern never reads, so that its partial evaluation leaves them out. -/
+/-- The normal form of a function without effects whose parameters are `params` and whose body is
+`body`: the denotation on the store the arguments lay out, which gives back the value the body
+returns or finishes with and the final values of the exclusive reference parameters. The context
+and the world are any run's, which the denotation of a body that calls no extern never reads, so
+that its partial evaluation leaves them out. -/
 noncomputable def normalForm {callees : List Callee} {result : Code} (ctx : Core.Ctx)
-    (world : World) (params : List Code) (body : Exp callees result (params.reverseAux []) result) :
-    Fun params (Option result.lean) :=
-  Fun.lam params (fun s => body.den ctx s world (Kont.body result _ fun x _ => x)) ()
+    (world : World) (params : List Param) (body : Exp callees result (entryScope params) result) :
+    Fun (Param.codes params) (Option (Out result params)) :=
+  Fun.collect _ fun xs => body.den ctx (entryStore params xs) world
+    (Kont.body result _ fun x s _ => exitK params s fun fs => Tuple.ofStore (x, fs))
 
 /-- The normal form of an effectful function, over the context of a run and the world before the
-call: the denotation, which gives back the value the body returns or finishes with and the world
-after the call. -/
-noncomputable def normalFormFx {callees : List Callee} {result : Code} (params : List Code)
-    (body : Exp callees result (params.reverseAux []) result) (ctx : Core.Ctx) (world : World) :
-    Fun params (Option (result.lean × World)) :=
-  Fun.lam params (fun s => body.den ctx s world (Kont.body result _ fun x w => (x, w))) ()
+call: the denotation, which gives back what `normalForm` gives and the world after the call. -/
+noncomputable def normalFormFx {callees : List Callee} {result : Code} (params : List Param)
+    (body : Exp callees result (entryScope params) result) (ctx : Core.Ctx) (world : World) :
+    Fun (Param.codes params) (Option (OutFx (result :: Param.finals params))) :=
+  Fun.collect _ fun xs => body.den ctx (entryStore params xs) world
+    (Kont.body result _ fun x s w => exitK params s fun fs => OutFx.mk (x, fs) w)
 
 end Millipede.Typed

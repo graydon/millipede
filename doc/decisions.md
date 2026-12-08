@@ -495,9 +495,7 @@ do what a C compiler would do, and preserve modularity.
   starts from is proved by one iteration from those cells. The evaluation grows with the paths
   through the body: with an extern call in each of 5 `if`s in sequence it runs out of
   heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
-  instead takes 6.8 s. `respond` and `httpStep` of `Examples/Http.lean` take the root by
-  reference, which no typed term covers, state no trace contract, and keep `mp_safe`, which goes
-  when every effectful function has a normal form.
+  instead takes 6.8 s. `mp_safe` goes when every effectful function has a normal form.
 
 - `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
   symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
@@ -571,8 +569,9 @@ do what a C compiler would do, and preserve modularity.
   `mp_eval` stays its proof.
 - The translation covers straight-line code over scalars, `()`, arrays of these and structures
   of these without indices or ghost fields, with reads and assignments of fields and elements;
-  `if`; loops over a range with `break`, `continue` and `return`; and calls of functions and
-  externs that take such values by value.
+  `if`; loops over a range with `break`, `continue` and `return`; parameters of such values
+  passed by shared or exclusive reference; and calls of functions and externs that take such
+  values by value or by reference.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
@@ -615,6 +614,24 @@ do what a C compiler would do, and preserve modularity.
   `Eq.refl` is its proof, and the translation checks its type before the kernel does. An element
   is read with `Op.idx` and replaced with `Op.set`, as in the normal form in `do` notation, and an
   assignment to a field rebuilds the variable's value with the constructor.
+- A reference parameter is two cells, as Core lays them out: its own cell, whose code `Code.ref`
+  has the one Lean value `()` and the Core value of a reference to the target cell, and the
+  target cell, below the parameters' cells, which holds the value. A place through the reference
+  is `Place.deref`, which names both cells, and the kernel checks by evaluation that the target is
+  at the level the reference names. So the store of the denotation holds the target's value as it
+  holds any variable's, and a read or an assignment through the reference reads or assigns the
+  target cell, as the normal form in `do` notation reads and updates the value. The normal form
+  takes the targets' values and gives back the result and the final values of the exclusive
+  references, read from the target cells.
+- A call passes each argument by value as an atom, or by reference as a place, which Core borrows
+  in a `let` next to the call. The typed term covers a call with at most one argument passed by
+  reference, a place whose indices are atoms, after which every argument is an atom. `genAtoms`
+  then binds the temporaries of the other arguments before the borrow, in the typed term's order,
+  and the call's erasure is the `let` of the borrow around the call. A call with two `&mut`
+  arguments, such as `swap (&mut p.cur) (&mut p.max)` in `Tests/Meta`, falls back. The denotation
+  passes the place's value and writes the final values that the callee gives back to the places
+  passed by exclusive reference, and `Exp.keeps` and the joins count the roots of those places as
+  assigned.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
   usually has, it unfolded the callee's normal form first, and a function of five calls of
@@ -644,6 +661,7 @@ do what a C compiler would do, and preserve modularity.
   | effects: 5 `if`s, `ensures events.length ≤ 6` | 31 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
+  | `Examples/Http`, whose `respond` and `httpStep` take the root by reference | 19.5 s | 56 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -747,8 +765,8 @@ do what a C compiler would do, and preserve modularity.
   a typed term covers its body, which then gets `ensures True`. Otherwise its contract stays
   `True` and `mp_safe` proves its safety on the Core term. The proofs about a normal form in `do`
   notation cost more than that evaluation: in `Examples/Http.lean` the `denote_eq` of `respond`
-  alone took 52 s. With the typed terms, `Examples/Http.lean`, whose `writeOk` and `writeBad` now
-  have normal forms, takes 53 s, against 57 s with `mp.typedTerms false`. A caller with a trace contract reads an effectful
+  alone took 52 s. Typed terms cover every function of `Examples/Http.lean`, and the module takes
+  19.5 s, against 56 s with `mp.typedTerms false`. A caller with a trace contract reads an effectful
   callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
   its own trace contract, even if that contract is only `ensures True`.
 
