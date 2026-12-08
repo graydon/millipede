@@ -5,11 +5,12 @@ defines. `mp def` proves `f.denote_eq`, which says that the meaning of the Core 
 agrees with the normal form `f` whenever the meanings of the callees agree with theirs, for every
 function with a normal form, and it reports an error when the proof fails.
 
-The proof evaluates the Core term next to the normal form one small step at a time, as
-`Millipede/Meta/Denote.lean` describes. A loop is proved by `Loop.eval_agrees`, which shows by
-induction on the number of iterations that a loop of the normal form agrees with the Core loop
-when each iteration does, and a call is read with the callee's `Agrees`, which `f.DenoteEq` takes
-as a hypothesis. The functions of `Millipede/Tests/Meta.lean`, `Millipede/Examples/` and
+The proof is `Typed.Exp.agrees` of `Millipede/Translate/Sound.lean` at the body's typed term,
+whose erasure is the Core term and whose denotation is the normal form, as
+`Millipede/Meta/Translate.lean` describes, and `mp def` refuses a body that no typed term covers.
+A loop is proved by `Loop.eval_agrees`, which shows by induction on the number of iterations that
+a loop of the normal form agrees with the Core loop when each iteration does, and a call is read
+with the callee's `Agrees`, which `f.DenoteEq` takes as a hypothesis. The functions of `Millipede/Tests/Meta.lean`, `Millipede/Examples/` and
 `Millipede/Lib/` are its tests. A function that calls an extern and states a trace contract has a
 normal form over the run's context and the world, whose calls of the world are `Effect.call`. The
 proof reads each of those calls as Core's call of the same arguments (`Effect.call_some`), and a
@@ -23,11 +24,10 @@ call gives the normal form's result, and `g.pre_of_isSome` says that where the n
 gives a result its precondition held. `swapPair` and `twoKinds` of `Millipede/Tests/Meta.lean` and
 `pushDigit` of `Millipede/Examples/MultiB.lean`, which calls a function of another module, are
 the tests, and `offByOne` and `badCall` there are functions whose `safe` is false and stays
-unproved. A function that calls externs has a normal form when it states a trace contract, and
-its `safe` follows from `f.spec` and `f.denote_eq`, which `upperStep` of
-`Millipede/Examples/Upper.lean` and `multiStep` of `MultiMain.lean` test. A typed term that covers
-its body gives it `ensures True`. Without either, `mp_safe` of `Millipede/Meta/Safe.lean` proves its `safe` by
-evaluating its Core term, which `respond` and `httpStep` of `Http.lean` test.
+unproved. A function that calls externs and is not generic has a normal form, with the trace contract
+`ensures True` when it states none, and its `safe` follows from `f.spec` and `f.denote_eq`, which
+`upperStep` of `Millipede/Examples/Upper.lean`, `multiStep` of `MultiMain.lean` and `respond` and
+`httpStep` of `Http.lean` test.
 
 The Core statements of a generic function hold for every value of its parameters and are about
 the Core term of the instance at those values, so `f.denote_eq`, `f.safe` and `f.contract` cover

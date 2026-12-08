@@ -81,60 +81,6 @@ def finalsOf (params : List (Name × MTy)) : List (Name × MTy) :=
     | (x, .ref true t) => some (x, t)
     | _ => none
 
-/-- The statement of a normal form that makes the mutable copy of a parameter whose final value it
-gives back. -/
-def finalCopy (x : Ident) (ty : MTy) : MetaM (TSyntax `doElem) :=
-  match ty with
-  | .final _ (.slice ..) => `(doElem| let mut $x:ident := Millipede.Slice.toVector $x)
-  | .final _ (.ref _ (.window _)) => `(doElem| let mut $x:ident := Millipede.Window.start $x)
-  | _ => `(doElem| let mut $x:ident := $x:ident)
-
-/-! ## Normal forms -/
-
-/-- The normal form of `&b[lo...<hi]`, where `b` has type `ty`: a slice of a shared slice, or of an
-array, which an exclusive slice parameter is in the body. -/
-def nfSlice (ty : MTy) (b lo hi : Term) : MetaM Term :=
-  match ty with
-  | .slice false _ => `((← Millipede.Op.slice $b $lo $hi))
-  | _ => `((← Millipede.Op.sliceArr $b $lo $hi))
-
-/-- The normal form of the length of `b`, a slice of type `ty`. -/
-def nfLen (ty : MTy) (b : Term) : MetaM Term :=
-  match ty with
-  | .slice false _ => `((Millipede.Slice.len $b))
-  | _ => `((Vector.size $b))
-
-/-- The checked operation that reads an element of a value of type `ty`. -/
-def nfIndexOp (ty : MTy) : Ident :=
-  mkCIdent (if ty matches .slice false _ then ``Millipede.Op.sidx else ``Millipede.Op.idx)
-
-/-- The normal form of the window `⟨lo, hi⟩`, at the type the context gives it. -/
-def nfWindow (lo hi : Term) : MetaM Term := `((← Millipede.Window.mk? $lo $hi))
-
-/-- The lemmas that put lists of slices' elements in one form, in the facts of a normal form and in
-the agreement of a call alike. -/
-def listLemmas : Array Name :=
-  #[``List.take_length, ``List.drop_length, ``List.append_nil, ``Vector.toList_mk,
-    ``List.toList_toArray, ``Vector.length_toList, ``List.length_map,
-    ``Millipede.take_length_map, ``Millipede.drop_length_map]
-
-/-- The lemmas that take the slice and cursor operations of a normal form apart into facts, which
-the proof of `f.denote_eq` uses with those of the other operations. -/
-def sliceNfLemmas : Array Name :=
-  #[``Millipede.Op.slice_eq_some, ``Millipede.Op.sliceArr_eq_some, ``Millipede.Op.sidx_eq_some,
-    ``Millipede.Op.splice_eq_some, ``Nat.add_zero,
-    ``List.getElem?_take, ``List.getElem?_drop, ``Millipede.Slice.len, ``Vector.size,
-    ``Nat.sub_zero, ``List.drop_zero, ``List.take_zero, ``List.nil_append,
-    ``Millipede.Slice.toList_toVector, ``Millipede.Window.start_lo,
-    ``Millipede.Window.start_hi] ++ listLemmas
-
-/-- The lemmas that encode slices and windows as Core values, in the form the evaluation of a Core
-term gives them, which the agreement of a call is read with. -/
-def sliceValLemmas : Array Name :=
-  #[``Millipede.Data.toVal_slice, ``Millipede.Data.toVal_window, ``List.map_take, ``List.map_drop,
-    ``Millipede.Data.toVal, ``Millipede.Core.Val.u64, ``Millipede.Core.Val.u8,
-    ``UInt64.toNat_ofNat, ``UInt8.toNat_ofNat, ``Nat.reduceMod, ``Nat.reducePow] ++ listLemmas
-
 /-! ## Checks -/
 
 /-- The type `&[T]` or `&mut [T]` of a slice, when `stx` is one. -/

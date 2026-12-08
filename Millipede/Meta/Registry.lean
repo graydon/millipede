@@ -207,6 +207,11 @@ def contractFn? (env : Environment) (thm : Name) : Option Name :=
 def findFn? (env : Environment) (name : Name) : Option FnDecl :=
   (declExt.getState env).find? name
 
+/-- Whether the function `fn` calls an extern, directly or through a callee, so that a call of it
+changes the world. -/
+def isEffectful (fn : Name) : MetaM Bool :=
+  return (findFn? (← getEnv) fn).any (·.effectful)
+
 /-- The declaration record of the Millipede function with symbol `sym`, if there is one. An
 extern is never taken for it, even one that declares the same symbol, and the record must be the
 function's own: its symbol is its name, which the import of records checks against the module

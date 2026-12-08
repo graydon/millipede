@@ -71,11 +71,6 @@ instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
 @[simp] theorem Data.toVal_arr {α : Type} {n : Nat} [Data α] (a : Arr α n) :
     Data.toVal a = .agg (a.toList.map Data.toVal) := (rfl)
 
-/-- The outcome a Core meaning gives for a call whose normal form returns `r`: the encoded
-result, no final values of references, and the world unchanged. -/
-def Data.callResult {α : Type} [Data α] (r : α) (world : World) : Core.CallResult :=
-  { result := Data.toVal r, finals := [], world }
-
 /-- The cost model of declared bounds: a generous number of instructions for every node of a
 Core term and for a function's entry and exit, so that the bound covers what the backend
 emits for any node. The build checks the compiled code against the declared number. -/

@@ -167,10 +167,6 @@ theorem slice_bounded {α : Type} {l : List α} {lo hi : usize} (h : l.length �
     pure ⟨(a.toList.drop lo).take (hi - lo), slice_bounded (by simp; omega)⟩
   else throw ()
 
-/-- `s[i]` of a slice, defined when `i < s.len`. -/
-@[spec] def sidx {α : Type} (s : Slice α) (i : usize) : Option α :=
-  if h : i < s.len then pure s[i] else throw ()
-
 /-- The array `a` holds `lo` elements, then `m`, then the elements from `hi`, when `m = hi - lo`. -/
 theorem splice_size {α : Type} {n m : Nat} {a : Arr α n} {lo hi : usize} {new : Arr α m}
     (h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo) :
@@ -214,26 +210,11 @@ back for an exclusive slice, defined when `new` has as many. -/
     Option (Arr α n) :=
   splice a sp.start (sp.start + sp.len) new.toVector
 
-theorem slice_eq_some {α : Type} {s c : Slice α} {lo hi : usize} :
-    slice s lo hi = some c ↔ (lo ≤ hi ∧ hi ≤ s.len) ∧
-      (⟨(s.toList.drop lo).take (hi - lo), slice_bounded s.bounded⟩ : Slice α) = c := by
-  unfold slice
-  by_cases h : lo ≤ hi ∧ hi ≤ s.len <;> simp [h, throw, throwThe, MonadExceptOf.throw]
-
 theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice α} {lo hi : usize} :
     sliceArr a lo hi = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax,
       (⟨(a.toList.drop lo).take (hi - lo), slice_bounded (by simp; omega)⟩ : Slice α) = c := by
   unfold sliceArr
   by_cases h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax <;> simp [h, throw, throwThe, MonadExceptOf.throw]
-
-/-- A read of a slice gives `c` when the list holds `c` at the index, stated with `getElem?` so that
-the fact names no proof of the bound, and `simp` reads the index of a slice of a slice as an index
-of the list it was cut from. -/
-theorem sidx_eq_some {α : Type} {s : Slice α} {i : usize} {c : α} :
-    sidx s i = some c ↔ s.toList[i]? = some c := by
-  unfold sidx
-  by_cases h : i < s.len <;> simp_all [throw, throwThe, MonadExceptOf.throw, Slice.len]
-  exact fun h' => absurd h' (Nat.not_lt.mpr h)
 
 theorem splice_eq_some {α : Type} {n m : Nat} {a c : Arr α n} {lo hi : usize} {new : Arr α m} :
     splice a lo hi new = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo,

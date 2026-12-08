@@ -768,10 +768,6 @@ The command `#mp_open` lists the theorems of the current module's functions that
 with a line such as `f: [f.spec, f.contract]` for each function that has some, or says that every
 theorem is proved. The command `#mp_module` shows the module's functions as core terms.
 
-The symbolic evaluation that proves `f.denote_eq` grows quickly with the number of `if` statements
-in sequence and with long loops, so a function with many of them may run out of heartbeats, and
-such a function is split into smaller ones.
-
 ### Proofs see contracts only
 
 A proof about a caller sees each callee through its contract alone. Once `mp def` has made its

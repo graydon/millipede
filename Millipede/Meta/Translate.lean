@@ -4,7 +4,6 @@ public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
-public meta import Millipede.Meta.Normal
 
 /-!
 # The typed term of a body and its normal form
@@ -19,12 +18,13 @@ The translation covers straight-line code over scalars, `()`, arrays, structures
 ghost data, refinements and enums at any indices, with reads and assignments of their fields and
 elements, `if`, `match`, loops over a range, parameters passed by shared or exclusive reference,
 slices of arrays and of slices with their lengths and elements, slice parameters, cursors and
-their windows, and calls of
-functions, instances of generic functions and externs that pass arguments by reference, places whose indices are atoms and, when
-there are several, without elements, which Core borrows next to the call after it computes the
-other arguments. The term of a generic body takes its types with their `Data`, its sizes and
-what they fit as parameters, and a size stands for its placeholder in the Core term. The normal
-form of an effectful function takes the context of a run and the world before the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
+their windows, and calls of functions, instances of generic functions and externs that pass
+arguments by reference, places whose indices are atoms and, when there are several, without
+elements, which Core borrows next to the call after it computes the other arguments. `mp def`
+refuses a body with anything else. The term of a generic body takes its types with their `Data`,
+its sizes and what they fit as parameters, and a size stands for its placeholder in the Core
+term. The normal form of an effectful function takes the context of a run and the world before
+the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
 
 An `if` with nothing after it in its block, or with a branch that always leaves the block by
 `return`, `break` or `continue`, copies what follows it into each branch, where it appears once in
@@ -1095,8 +1095,8 @@ where
 end
 
 /-- The decidability of the predicate `p` at each argument, as a function of the arguments: an
-instance of its definition unfolded where `unfold?` names it, and classical where none is found,
-as the normal form in `do` notation decides it. -/
+instance of its definition unfolded where `unfold?` names it, and classical where none is found.
+-/
 def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
   forallTelescope (← inferType p) fun xs _ => do
     let prop := mkAppN p xs

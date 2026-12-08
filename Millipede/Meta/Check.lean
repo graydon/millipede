@@ -77,11 +77,6 @@ def scalarBound : Core.Scalar → Nat
   | .bool => 2
   | .usize => 2 ^ 32
 
-/-- The width in bits of a word or byte, which a shift stays below. -/
-def scalarWidth : Core.Scalar → Nat
-  | .u8 => 8
-  | _ => 64
-
 /-! ## Types -/
 
 /-- The Millipede function whose body `e` reaches, if it reaches one: a constant that holds the
@@ -169,14 +164,6 @@ def evalStaticNat (stx : Term) : CheckM Nat := do
   match (e.nat? <|> e.rawNatLit?).filter (· < Core.Generic.holeBase) <|> (← sizeHole? e) with
   | some n => pure n
   | none => throwErrorAt stx "this size must be known before the program runs, but it is{indentExpr e}"
-
-/-- Whether the identifier `stx` names the Lean constant `c`. -/
-def isConst (stx : Syntax) (c : Name) : TermElabM Bool := do
-  if !stx.isIdent then return false
-  try
-    let n ← realizeGlobalConstNoOverload stx
-    return n == c
-  catch _ => return false
 
 mutual
 /-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
@@ -1142,5 +1129,43 @@ partial def hasReturn (b : List St) : Bool :=
     | _ => false
 
 end
+
+mutual
+/-- The functions an expression calls. -/
+partial def Ex.callees : Ex → List Name
+  | .call fn _ _ args _ => fn :: args.flatMap Ex.callees
+  | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b => a.callees ++ b.callees
+  | .un _ _ _ a | .minLit a _ _ => a.callees
+  | .read p => p.callees
+  | .mk _ args => args.flatMap Ex.callees
+  | .ite c a b _ => c.callees ++ a.callees ++ b.callees
+  | .ctor _ _ _ payload => payload.callees
+  | .borrow _ p => p.callees
+  | .proj e .. => e.callees
+  | .replace p e => p.callees ++ e.callees
+  | .slice _ p lo hi => p.callees ++ lo.callees ++ hi.callees
+  | .len p => p.callees
+  | .elem e i _ => e.callees ++ i.callees
+  | _ => []
+
+/-- The functions the indices of a place call. -/
+partial def Pl.callees : Pl → List Name
+  | .var .. => []
+  | .field base .. => base.callees
+  | .index base i _ => base.callees ++ i.callees
+  | .deref base _ => base.callees
+end
+
+/-- The functions a block calls. -/
+partial def blockCallees (b : List St) : List Name :=
+  b.flatMap fun
+    | .letDecl _ _ _ _ e | .expr e | .ret e => e.callees
+    | .assign p e => p.callees ++ e.callees
+    | .ite c t e => c.callees ++ blockCallees t ++ blockCallees e
+    | .loop _ _ _ lo hi _ body => lo.callees ++ hi.callees ++ blockCallees body
+    | .matchEnum scrut arms => scrut.callees ++ arms.flatMap fun | .mk _ _ _ _ b => blockCallees b
+    | .switch scrut cases dflt =>
+      scrut.callees ++ cases.flatMap (blockCallees ·.2) ++ blockCallees dflt
+    | _ => []
 
 end Millipede.Meta
