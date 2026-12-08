@@ -114,6 +114,11 @@ def mulChecked {α : Type} [Scalar α] [Mul α] (a b : α) : Result Unit α :=
 /-- `x.toUInt64` of a size, which never fails because a size is at most `sizeMax`. -/
 def usizeToU64 (x : usize) : UInt64 := x.toUInt64
 
+/-- `x.toUInt64` of a size, defined when the size is at most `sizeMax`, as every size of a run
+is. -/
+@[spec] def usizeToWord (x : usize) : Option UInt64 :=
+  if x ≤ sizeMax then pure x.toUInt64 else throw ()
+
 /-- `a[i]`, defined when `i` is in range. -/
 @[spec] def idx {α : Type} {n : Nat} (a : Arr α n) (i : usize) : Option α :=
   if h : i < n then pure a[i] else throw ()

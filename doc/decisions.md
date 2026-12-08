@@ -697,6 +697,7 @@ do what a C compiler would do, and preserve modularity.
   | `Lib/Bump`, whose 5 functions over a structure with ghost data have typed terms | 11.6 s | 11.2 s |
   | `Tests/Meta`, after typed terms cover `swap (&mut p.cur) (&mut p.max)` | 20.6 s | 30.3 s |
   | `Tests/MetaIndices`, likewise | 26.4 s | 25.9 s, two `#guard_msgs` of normal forms differ |
+  | `Tests/MetaSlice`, after typed terms cover slices | 33.6 s | 32.1 s, `writeWhileLent.denote_eq` not proved |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -853,10 +854,15 @@ do what a C compiler would do, and preserve modularity.
   type, so the caller knows the callee gives back as many elements as it lent. The caller writes
   them back with `Op.splice`, whose test of the length the type discharges, as Core's write-back
   of a slice tests it.
-- An exclusive slice is not bound by `let`. The normal form reads a slice as a copy of its
-  elements, which is exact for a shared slice under the borrow checker's rule that its array is
-  not written while it is live, and an exclusive slice that a body wrote through would need the
-  writes copied back, which a call already does.
+- An exclusive slice is not bound by `let`, so a body writes through an exclusive slice only by
+  passing it to a call, which writes the callee's final elements back into the array.
+- A typed term holds a slice as a `Span`, the positions of its elements in its array, and reads an
+  element in the array when the read runs, as Core does, so the normal form agrees with Core even
+  for a body that writes the array while a slice of it is live, which the borrow checker refuses.
+  A slice parameter's elements are an array in a cell below the parameters', as a reference's
+  target is. A callee with an exclusive slice parameter is seen through `Fun.via`, which passes the
+  elements at the callee's own types and converts the final value back, so the caller's
+  `denote_eq` reads the callee only through its `Agrees`.
 - A cursor is a shared slice and a window, two `let` variables in Core and in the normal form, and
   a cursor parameter is the two parameters `c_data : &[T]` and `c : &mut Window`. Core's checks
   refuse an assignment of a slice, so a cursor does not narrow by reassigning a slice. A window is a

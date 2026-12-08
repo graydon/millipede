@@ -19,6 +19,9 @@ of a cursor over a slice `d` has the type `Window 0 d.len`. A function that take
 gives its window back as a `Window c.lo c.hi`, so its type says that the window after the call
 lies inside the window before it.
 
+A typed term holds a slice as a `Span`, the positions of its elements in the array it is cut
+from, and reads and writes the elements in that array with `Op.spanIdx` and `Op.spanSet`.
+
 Each partial operation of `Op` here is tagged `@[spec]`, as those of `Millipede.Op` are, and has an
 `_eq_some` lemma that the proof of `f.denote_eq` reads it with. `Window.mk?` unfolds to
 `Op.ghost`, as the checked constructor of a structure with ghost data does.
@@ -59,6 +62,25 @@ def toVector {α : Type} (s : Slice α) : Arr α s.len := ⟨s.toList.toArray, b
   simp [toVector, Vector.toList]
 
 end Slice
+
+/-- The elements of an array of a slice's length as a slice, the final value of an exclusive slice
+parameter seen by a caller. -/
+def Slice.ofVector {α : Type} {s : Slice α} (a : Arr α s.len) : Slice α :=
+  ⟨a.toList, by simpa using s.bounded⟩
+
+@[simp, grind =] theorem Slice.toList_ofVector {α : Type} {s : Slice α} (a : Arr α s.len) :
+    (Slice.ofVector a).toList = a.toList := rfl
+
+@[simp, grind =] theorem Slice.len_ofVector {α : Type} {s : Slice α} (a : Arr α s.len) :
+    (Slice.ofVector a).len = s.len := by simp [Slice.len]
+
+/-- A run of `len` consecutive elements of an array, from element `start`: the value of a slice in
+a typed term, which names its array by the cell that holds the array. This is data. -/
+structure Span where
+  /-- the first element -/
+  start : usize
+  /-- the number of elements -/
+  len : usize
 
 /-- A slice stands for Core's slice type and passes its elements, as Core passes a slice. -/
 instance {α : Type} [Data α] : Data (Slice α) :=
@@ -148,6 +170,35 @@ slice `&mut a[lo...<hi]` that a call gives back, defined when `new` has `hi - lo
   if h : lo ≤ hi ∧ hi ≤ n ∧ m = hi - lo then
     pure ⟨(a.toList.take lo ++ new.toList ++ a.toList.drop hi).toArray, splice_size h⟩
   else throw ()
+
+/-- The span `lo...<hi` of an array of `n` elements, defined when `lo ≤ hi ≤ n`. -/
+@[spec] def span (lo hi n : usize) : Option Span :=
+  if lo ≤ hi ∧ hi ≤ n then pure ⟨lo, hi - lo⟩ else throw ()
+
+/-- The span `lo...<hi` of the elements of the span `sp`, defined when `lo ≤ hi ≤ sp.len`. -/
+@[spec] def subspan (sp : Span) (lo hi : usize) : Option Span :=
+  if lo ≤ hi ∧ hi ≤ sp.len then pure ⟨sp.start + lo, hi - lo⟩ else throw ()
+
+/-- Element `i` of the span `sp` of the array `a`, defined when `i < sp.len` and the element is
+in `a`. -/
+@[spec] def spanIdx {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (i : usize) : Option α :=
+  if i < sp.len then idx a (sp.start + i) else throw ()
+
+/-- The array `a` with element `i` of its span `sp` replaced by `v`, defined when `i < sp.len` and
+the element is in `a`. -/
+@[spec] def spanSet {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (i : usize) (v : α) :
+    Option (Arr α n) :=
+  if i < sp.len then set a (sp.start + i) v else throw ()
+
+/-- The elements of the span `sp` of the array `a`, which a call passes for a slice. -/
+@[spec] def spanElems {α : Type} {n : Nat} (a : Arr α n) (sp : Span) : Option (Slice α) :=
+  sliceArr a sp.start (sp.start + sp.len)
+
+/-- The array `a` with the elements of its span `sp` replaced by those of `new`, which a call gives
+back for an exclusive slice, defined when `new` has as many. -/
+@[spec] def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
+    Option (Arr α n) :=
+  splice a sp.start (sp.start + sp.len) new.toVector
 
 theorem slice_eq_some {α : Type} {s c : Slice α} {lo hi : usize} :
     slice s lo hi = some c ↔ (lo ≤ hi ∧ hi ≤ s.len) ∧

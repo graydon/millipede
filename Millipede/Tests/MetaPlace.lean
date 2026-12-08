@@ -8,8 +8,8 @@ open Millipede
 
 This module uses the accessors of `Millipede/Tests/MetaPlaceA.lean` through the records that
 module publishes, and holds the refusals: a use out of an accessor's precondition, an accessor
-whose reference would outlive its call, a write through a shared element, an element named
-outside its loop, and an accessor's precondition in a function with no normal form to test it.
+whose reference would outlive its call, a write through a shared element and an element named
+outside its loop.
 `lowThenQuit`'s trace shows that its precondition reads the place an argument borrows: when typed
 terms refused such a precondition, `lowThenQuit` had no normal form and its `#guard_msgs` failed.
 -/
@@ -117,14 +117,12 @@ mp def lowThenQuit (p : &mut Pool) : Unit := do
   low (&mut p) 1 := 0
   let _ := quit 0
 
--- a slice parameter, which no typed term covers, leaves the function without a normal form
-/--
-error: `Millipede.Tests.PlaceUse.lowThenQuitSlice` calls an extern and has no `ensures`, so it has no normal form to test the precondition of an accessor it uses; give it an `ensures` clause
--/
-#guard_msgs in
+-- a slice parameter beside the reference leaves the precondition tested in the normal form
 mp def lowThenQuitSlice (p : &mut Pool) (s : &[UInt64]) : Unit := do
   low (&mut p) 1 := 0
   let _ := quit 0
+
+#check (lowThenQuitSlice.denote_eq : lowThenQuitSlice.DenoteEq)
 
 end Millipede.Tests.PlaceUse
 

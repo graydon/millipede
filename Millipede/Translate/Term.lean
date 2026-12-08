@@ -38,6 +38,13 @@ passes places by reference, which its erasure borrows in `let`s next to the call
 denotation writes the final values of the callee's exclusive reference parameters back to the
 places passed, in order. Several places are allowed only without elements, `Args.ok`, since such
 a place resolves to the same path whatever the borrows before it push.
+
+A slice in the store is a `Span`, the positions of its elements in its array, and its code names
+the cell of the array, so a read through a slice reads the array as it is when the read runs, as
+Core's does. A slice parameter's array is a cell below the parameters', as a reference's target
+is. A call passes a slice as the elements it views and writes an exclusive slice's final elements
+back into the array with `Op.spanWrite`. A callee whose types name its arguments is seen through
+`Fun.via`, which converts the arguments to the callee's types and its results back.
 -/
 
 @[expose] public section
@@ -285,14 +292,6 @@ of a body holds the referenced value in the cell at that level and nothing in th
 def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Unit, ⟨.ref exclusive c.ty, fun _ => .ref ⟨level, []⟩⟩⟩
 
-/-- A run of `len` consecutive elements of an array, from element `start`: the value of a slice in
-a body, which names its array by the cell that holds the array. This is data. -/
-structure Span where
-  /-- the first element -/
-  start : usize
-  /-- the number of elements -/
-  len : usize
-
 /-- The code of a slice of the array in the cell at level `level`, whose elements have code `c`: a
 span, which Core holds as a slice value of that cell, in a slice parameter's own cell and in a
 `let`. -/
@@ -300,7 +299,7 @@ def Code.span (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice ⟨level, []⟩ sp.start sp.len⟩⟩
 
 /-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
-element of an array place, or the target of a reference parameter. -/
+element of an array place, the target of a reference parameter, or an element of a slice. -/
 inductive Place (scope : List Code) : Code → Type 1
   /-- a variable and its name -/
   | var {c : Code} (name : String) (v : Var scope c) : Place scope c
@@ -314,6 +313,12 @@ inductive Place (scope : List Code) : Code → Type 1
   | deref {c : Code} {exclusive : Bool} {level : Nat} (name : String)
       (ref : Var scope (Code.ref exclusive level c)) (target : Var scope c)
       (located : (target.idx + level + 1 == scope.length) = true) : Place scope c
+  /-- the element at an index of the slice `sv`, which views the array in the cell at level
+  `level`, named `name` and held in the store as the variable `arr` -/
+  | span {c : Code} {exclusive : Bool} {level n : Nat} (name : String)
+      (sv : Var scope (Code.span exclusive level c)) (arr : Var scope (Code.arr c n))
+      (located : (arr.idx + level + 1 == scope.length) = true)
+      (i : Atom scope (Core.Scalar.code .usize)) : Place scope c
 
 namespace Place
 
@@ -325,27 +330,28 @@ def erase {c : Code} : Place scope c → Core.Place
   | .field base f => .field base.erase f.idx
   | .elem base i => .index base.erase i.erase
   | .deref _ ref _ _ => .deref (.var ref.idx)
+  | .span _ sv _ _ i => .index (.var sv.idx) i.erase
 
 /-- Whether the place has no element, so that Core resolves it to one path, `staticPath`, in
 every state that holds a store of the scope. -/
 def static {c : Code} : Place scope c → Bool
   | .var .. | .deref .. => true
   | .field base _ => base.static
-  | .elem .. => false
+  | .elem .. | .span .. => false
 
 /-- The path of a place without an element, as a level and the fields below it. -/
 def staticPath {c : Code} : Place scope c → Core.Path
   | .var _ v => ⟨scope.length - 1 - v.idx, []⟩
   | .field base f => { base.staticPath with sel := base.staticPath.sel ++ [f.idx] }
   | .elem base _ => base.staticPath
-  | .deref _ _ target _ => ⟨scope.length - 1 - target.idx, []⟩
+  | .deref _ _ target _ | .span _ _ target _ _ => ⟨scope.length - 1 - target.idx, []⟩
 
 /-- The de Bruijn index of the variable that holds the place's value. -/
 def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
   | .field base _ => base.root
   | .elem base _ => base.root
-  | .deref _ _ target _ => target.idx
+  | .deref _ _ target _ | .span _ _ target _ _ => target.idx
 
 /-- Pass the place's value in a store to `k`; an element out of range has none. -/
 def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
@@ -353,6 +359,7 @@ def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → O
   | .field base f, s, k => base.getK s fun x => k (f.get x)
   | .elem base i, s, k => base.getK s fun a => bind (Op.idx a (i.den s)) k
   | .deref _ _ target _, s, k => k (target.get s)
+  | .span _ sv arr _ i, s, k => bind (Op.spanIdx (arr.get s) (sv.get s) (i.den s)) k
 
 /-- Pass the store with the place's value replaced by `y` to `k`, binding the variable's new value
 by a `let` that carries its name; an element out of range has none. -/
@@ -363,6 +370,8 @@ def setK {A : Type} {c : Code} : Place scope c → Store scope → c.lean → (S
   | .elem base i, s, y, k =>
     base.getK s fun a => bind (Op.set a (i.den s) y) fun a' => base.setK s a' k
   | .deref n _ target _, s, y, k => let x := named n y; k (target.set s x)
+  | .span n sv arr _ i, s, y, k =>
+    bind (Op.spanSet (arr.get s) (sv.get s) (i.den s) y) fun a => let x := named n a; k (arr.set s x)
 
 end Place
 
@@ -548,6 +557,12 @@ inductive Args (scope : List Code) : List Param → Type 1
   /-- a place passed by reference, then the rest -/
   | ref {c : Code} {ps : List Param} (exclusive : Bool) (p : Place scope c) (rest : Args scope ps) :
       Args scope (Param.byRef exclusive c :: ps)
+  /-- the slice `sv`, which views the array in the cell at level `level`, held in the store as
+  the variable `arr`, then the rest; Core passes the slice's elements -/
+  | span {c : Code} {ps : List Param} {e : Bool} {level n : Nat} (exclusive : Bool)
+      (sv : Var scope (Code.span e level c)) (arr : Var scope (Code.arr c n))
+      (located : (arr.idx + level + 1 == scope.length) = true) (rest : Args scope ps) :
+      Args scope (Param.bySlice exclusive c :: ps)
 
 /-- A Core atom under `n` more binders. -/
 def shiftAtom (n : Nat) : Core.Atom → Core.Atom
@@ -578,6 +593,7 @@ def refs {ps : List Param} : Args scope ps → Nat
   | .nil => 0
   | .val _ rest => rest.refs
   | .ref _ _ rest => rest.refs + 1
+  | .span _ _ _ _ rest => rest.refs
 
 /-- The Core atoms of a call whose arguments passed by reference Core binds by `let`s next to the
 call, the last innermost, so that the atoms passed by value are `shift` binders further out. -/
@@ -585,6 +601,7 @@ def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
   | .nil => []
   | .val a rest => shiftAtom shift a.erase :: rest.atoms shift
   | .ref _ _ rest => .var rest.refs :: rest.atoms shift
+  | .span _ sv _ _ rest => shiftAtom shift (.var sv.idx) :: rest.atoms shift
 
 /-- The arguments passed by reference, in order: whether each is exclusive, its Core type and its
 Core place. -/
@@ -592,6 +609,7 @@ def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.
   | .nil => []
   | .val _ rest => rest.borrows
   | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
+  | .span _ _ _ _ rest => rest.borrows
 
 /-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
 `let`s around it. -/
@@ -603,11 +621,19 @@ def static {ps : List Param} : Args scope ps → Bool
   | .nil => true
   | .val _ rest => rest.static
   | .ref _ p rest => p.static && rest.static
+  | .span _ _ _ _ rest => rest.static
+
+/-- The number of arguments that a call borrows or writes back: the places passed by reference
+and the exclusive slices. -/
+def lent {ps : List Param} : Args scope ps → Nat
+  | .nil => 0
+  | .val _ rest | .span false _ _ _ rest => rest.lent
+  | .ref _ _ rest | .span true _ _ _ rest => rest.lent + 1
 
 /-- Whether Core's write-back of the final values and the denotation's agree: there is at most
-one place passed by reference, or each is without an element, so that writing one leaves the
-others resolving to the paths Core borrowed. -/
-def ok {ps : List Param} (args : Args scope ps) : Bool := args.refs ≤ 1 || args.static
+one argument that is borrowed or written back, or each place passed by reference is without an
+element, so that writing one leaves the others resolving to the paths Core borrowed. -/
+def ok {ps : List Param} (args : Args scope ps) : Bool := args.lent ≤ 1 || args.static
 
 /-- Pass the values the arguments pass, the values of the atoms and of the places, to `k`; a
 place out of range has none. -/
@@ -616,15 +642,21 @@ def storeK {A : Type} {ps : List Param} : Args scope ps → Store scope →
   | .nil, _, k => k ()
   | .val a rest, s, k => rest.storeK s fun xs => k (a.den s, xs)
   | .ref _ p rest, s, k => p.getK s fun x => rest.storeK s fun xs => k (x, xs)
+  | .span _ sv arr _ rest, s, k =>
+    bind (Op.spanElems (arr.get s) (sv.get s)) fun x => rest.storeK s fun xs => k (x, xs)
 
 /-- Pass the store with the final values `fs` written to the places passed by exclusive
-reference to `k`. -/
-def writeK {A : Type} {ps : List Param} : Args scope ps → Store scope → Store (Param.finals ps) →
-    (Store scope → Option A) → Option A
-  | .nil, s, _, k => k s
-  | .val _ rest, s, fs, k => rest.writeK s fs k
-  | .ref false _ rest, s, fs, k => rest.writeK s fs k
-  | .ref true p rest, s, fs, k => p.setK s fs.1 fun s' => rest.writeK s' fs.2 k
+reference and to the arrays of the exclusive slices to `k`, writing each to the store as the ones
+before it left it, where the slices are those of the store `s0` of the call. -/
+def writeK {A : Type} {ps : List Param} : Args scope ps → Store scope → Store scope →
+    Store (Param.finals ps) → (Store scope → Option A) → Option A
+  | .nil, _, s, _, k => k s
+  | .val _ rest, s0, s, fs, k => rest.writeK s0 s fs k
+  | .ref false _ rest, s0, s, fs, k => rest.writeK s0 s fs k
+  | .ref true p rest, s0, s, fs, k => p.setK s fs.1 fun s' => rest.writeK s0 s' fs.2 k
+  | .span false _ _ _ rest, s0, s, fs, k => rest.writeK s0 s fs k
+  | .span true sv arr _ rest, s0, s, fs, k =>
+    bind (Op.spanWrite (arr.get s) (sv.get s0) fs.1) fun a => rest.writeK s0 (arr.set s a) fs.2 k
 
 /-- Whether the arguments keep the variable of de Bruijn index `i`, which a call assigns when it
 passes a place of it by exclusive reference. -/
@@ -633,6 +665,8 @@ def keeps {ps : List Param} : Args scope ps → Nat → Bool
   | .val _ rest, i => rest.keeps i
   | .ref false _ rest, i => rest.keeps i
   | .ref true p rest, i => p.root != i && rest.keeps i
+  | .span false _ _ _ rest, i => rest.keeps i
+  | .span true _ arr _ rest, i => arr.idx != i && rest.keeps i
 
 end Args
 
@@ -640,6 +674,14 @@ end Args
 def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
   | [], body => body ()
   | _ :: cs, body => fun x => Fun.collect cs fun xs => body (x, xs)
+
+/-- A callee seen through conversions: the function of the arguments `xs` that converts them to the
+callee's arguments, which `pre xs` passes on, calls `call` with them, and converts what the call
+gives back with `post`. A callee whose types name its arguments, as the final value of an exclusive slice does, is
+called through such a view. -/
+def Fun.via {cs : List Code} {T Y : Type} {R : Y → Type} (pre : Store cs → (Y → Option T) → Option T)
+    (call : (y : Y) → Option (R y)) (post : (y : Y) → R y → Option T) : Fun cs (Option T) :=
+  Fun.collect cs fun xs => pre xs fun y => bind (call y) (post y)
 
 /-- What a call of a function whose parameters are `ps` gives back: its result, then the final
 values of its exclusive reference parameters. -/
@@ -832,7 +874,8 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     match s, a, k with
     | .u64, a, k => k (a : UInt64)
     | .u8, a, k => k (UInt8.toUInt64 a)
-    | .bool, _, _ | .usize, _, _ => none
+    | .usize, a, k => bind (Op.usizeToWord a) k
+    | .bool, _, _ => none
   | .toU8 =>
     match s, a, k with
     | .u64, a, k => bind (Op.wordToU8 a) k
@@ -1116,6 +1159,19 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
       Exp callees result scope (unResult op s).code
   /-- read a place -/
   | read {scope : List Code} {c : Code} (p : Place scope c) : Exp callees result scope c
+  /-- the slice `lo...<hi` of an array place without elements, which is the cell at level
+  `level` -/
+  | sliceOf {scope : List Code} {c : Code} {n level : Nat} (exclusive : Bool)
+      (base : Place scope (Code.arr c n))
+      (located : (base.static && base.staticPath == ⟨level, []⟩) = true)
+      (lo hi : Atom scope (Core.Scalar.code .usize)) : Exp callees result scope (Code.span exclusive level c)
+  /-- the slice `lo...<hi` of the slice `sv` -/
+  | subspan {scope : List Code} {c : Code} {e : Bool} {level : Nat} (exclusive : Bool)
+      (sv : Var scope (Code.span e level c)) (lo hi : Atom scope (Core.Scalar.code .usize)) :
+      Exp callees result scope (Code.span exclusive level c)
+  /-- the length of the slice `sv` -/
+  | lenOf {scope : List Code} {c : Code} {e : Bool} {level : Nat} (sv : Var scope (Code.span e level c)) :
+      Exp callees result scope (Core.Scalar.code .usize)
   /-- a structure or an array built from atoms -/
   | mk {scope cs : List Code} {c : Code} (shape : Shape cs c) (args : Atoms scope cs) :
       Exp callees result scope c
@@ -1178,6 +1234,9 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
   | .bin op s a b => .bin op s a.erase b.erase
   | .un op s a => .un op s a.erase
   | .read p => .read p.erase
+  | .sliceOf exclusive base _ lo hi => .slice exclusive base.erase lo.erase hi.erase
+  | .subspan exclusive sv lo hi => .slice exclusive (.var sv.idx) lo.erase hi.erase
+  | .lenOf sv => .len (.var sv.idx)
   | .mk (c := c) _ args => .mk c.ty args.erase
   | .call g _ args => args.erase (.call (.fn g.sym) g.sig)
   | .callFx g args => args.erase (.call g.callee g.sig)
@@ -1257,15 +1316,19 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
   | .bin op ty a b, s, w, k => binK op ty (a.den s) (b.den s) (k.next s w)
   | .un op ty a, s, w, k => unK op ty (a.den s) (k.next s w)
   | .read p, s, w, k => p.getK s (k.next s w)
+  | .sliceOf (n := n) _ base _ lo hi, s, w, k =>
+    base.getK s fun _ => bind (Op.span (lo.den s) (hi.den s) n) (k.next s w)
+  | .subspan _ sv lo hi, s, w, k => bind (Op.subspan (sv.get s) (lo.den s) (hi.den s)) (k.next s w)
+  | .lenOf sv, s, w, k => k.next s w (sv.get s).len
   | .mk shape args, s, w, k => shape.buildK (args.store s) (k.next s w)
   | .call g _ args, s, w, k =>
     args.storeK s fun xs => bind (Fun.apply g.fn xs) fun r =>
-      args.writeK s r.finals fun s' => k.next s' w r.result
+      args.writeK s s r.finals fun s' => k.next s' w r.result
   | .callFx g args, s, w, k =>
     args.storeK s fun xs =>
       bind (Effect.call ctx g.callee g.sig xs.cells w fun (b : Out g.result g.params) =>
           (g.result.val b.result, b.finals.cells))
-        fun r => args.writeK s r.1.finals fun s' => k.next s' r.2 r.1.result
+        fun r => args.writeK s s r.1.finals fun s' => k.next s' r.2 r.1.result
   | .letIn name bound body, s, w, k =>
     bound.den ctx s w
       (k.withNext fun s' w' x => bindName name x fun y => body.den ctx (y, s') w' k.under)
