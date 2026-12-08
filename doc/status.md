@@ -45,33 +45,32 @@ since no macOS machine runs here. The Windows runtime's calls of kernel32 are th
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the two claims `Millipede.Link.PassClaims` bundles, both claims
-of the composition, which `doc/claims/link.md` lists with what blocks them. The claims of the
-passes are proved: `Millipede.Inline.Statement`, that the inliner keeps the meaning of every
+`Compose.x64_headline` rests on the one claim `Millipede.Link.PassClaims` holds, a claim of the
+composition, which `doc/claims/link.md` lists with what blocks it. The claims of the passes are
+proved: `Millipede.Inline.Statement`, that the inliner keeps the meaning of every
 function, by `Millipede.Inline.statement`, and `Millipede.Lower.Statement`, that `lower` keeps the
 meaning of each function it accepts, by `Millipede.Lower.statement`. That the link and the loader
 place each module's code at its symbols' addresses, give its symbols the signatures, stacks and
 costs of their declarations, and place the reactor's code at the entry is proved by
-`Millipede.Link.programBuilt`.
+`Millipede.Link.programBuilt`. That a function that passes the checks gives back what fits its
+signature, `Millipede.TypeSound.MeaningFits`, and no reference when passed none, when its callees
+do, is proved by `Millipede.TypeSound.fn_fits` and `Millipede.TypeSound.fn_refFree`.
 
 - `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
   the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
-- `Millipede.Link.Pending.Typed.Statement` says that a function that passes the checks gives
-  results whose encodings fit the spans and words a call passes them in, and no reference when
-  passed none, when its callees do. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the roots of the source
-  reactor's runs of `countdown`, `bumper` and `multi`.
 
 The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
 module: each of its functions realises its symbol's declaration, as
 `Millipede.Link.ProgramCode.Realises` says, when the declarations the module is compiled against
 realise theirs. A symbol realises its declaration when its code realises its meaning in the
 canonical call environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost,
-and its Core meaning gives representable results and only appends events. The step for one
-function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols the function calls and
-nothing else of the program, and joins `Millipede.Inline.statement`,
+and its Core meaning gives back what fits its signature and no reference and only appends
+events. The step for one function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols
+the function calls and nothing else of the program, and joins `Millipede.Inline.statement`,
 `Millipede.Link.core_realises`, which rests on `Millipede.Lower.statement` and
-`Millipede.X64.select_correct`, the typing claim and the cost claim.
+`Millipede.X64.select_correct`, `Millipede.TypeSound.fn_fits`, `Millipede.TypeSound.fn_refFree`
+and the cost claim.
 `Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
 canonical environment realises the Core meanings a caller assumes and is realised by the code of
 each callee, because every outcome that represents a Core result agrees with the canonical one

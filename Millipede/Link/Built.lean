@@ -33,12 +33,10 @@ open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock cal
 structure PassClaims : Prop where
   /-- code keeps its declared cost -/
   cost : Pending.Cost.Statement
-  /-- checked functions give representable results -/
-  typed : Pending.Typed.Statement
 
 /-- The claims one function's theorem rests on, among the claims of the passes. -/
 theorem PassClaims.fn (claims : PassClaims) : FnClaims :=
-  ⟨claims.cost, claims.typed⟩
+  ⟨claims.cost⟩
 
 /-! ## Composing the modules -/
 
@@ -173,7 +171,7 @@ theorem entryCode (claims : PassClaims) (built : ProgramBuilt run steps)
   have realised := realise_steps claims built linked step stepMember f fMember
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit⟩
-  have core := canonical_realisesCore sigOf (realised.typed _ sigOf) realised.appends
+  have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
     (realised.code addr placed)
   simp only [built.env, built.core, ← built.code] at core
   exact core

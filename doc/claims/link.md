@@ -2,10 +2,12 @@
 
 These claims of `Millipede/Link/` stand between the headline theorem and the claims of the
 passes. `Millipede.Link.Compose.x64_headline` proves the headline theorem for x86-64 Linux from
-`Millipede.Link.PassClaims`, which bundles the last two claims below. The claims of the passes
-are proved, the inliner's by `Millipede.Inline.statement` and `lower`'s by
-`Millipede.Lower.statement`, the compile of each module gives its functions built as the
-composition needs them, by `Millipede.Link.unitBuilt`, and the link and the loader place each
+`Millipede.Link.PassClaims`, which holds the last claim below. The claims of the passes are
+proved, the inliner's by `Millipede.Inline.statement` and `lower`'s by
+`Millipede.Lower.statement`; a checked function gives back what fits its signature and no
+reference when its callees do, by `Millipede.TypeSound.fn_fits` and
+`Millipede.TypeSound.fn_refFree`; the compile of each module gives its functions built as the
+composition needs them, by `Millipede.Link.unitBuilt`; and the link and the loader place each
 module and the reactor, by `Millipede.Link.programBuilt`.
 
 - `Millipede.Link.Headline.Statement`: for every program whose modules a target compiles one at
@@ -28,10 +30,3 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   code of each Core construct takes at most the model's instructions, which no claim of the
   passes states. The step bound is checked on `countdown`, `bumper` and `multi` by the runs of
   the machine model in `Millipede/Tests/E2EPrograms.lean`.
-- `Millipede.Link.Pending.Typed.Statement`: a function that passes the type and borrow checks,
-  with the signatures of its own calls, gives only results a call can write as its outcome, as
-  `Millipede.Link.MeaningRepresentable` says, and gives back no reference when passed none, as
-  `Millipede.Inline.RefFree` says, when the functions it calls do the same at the signatures it
-  calls them at. Blocked by a proof that evaluation keeps the types the checks give a body, so
-  that a checked function given values of its parameter types gives back values of its result
-  type and slices of their lengths.

@@ -109,7 +109,7 @@ prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
 ### The theorem for x86-64 Linux
 
 `Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
-from `PassClaims`, a structure of two claims. The proof is the following chain:
+from `PassClaims`, a structure of one claim. The proof is the following chain:
 
 ```
 PassClaims
@@ -131,10 +131,10 @@ is to behave at the machine level, under the C convention, as the meaning says. 
 the simulation from this, and `reactorCode_holds` proves this from the claims and from
 `programBuilt`, that the link and the loader place each module and the reactor.
 
-The two claims of `PassClaims` are the following, each described in its own section below:
-
-- `Link.Pending.Cost.Statement`, that compiled code keeps the cost its declaration states;
-- `Link.Pending.Typed.Statement`, that a checked function gives results of its types.
+The claim of `PassClaims` is `Link.Pending.Cost.Statement`, that compiled code keeps the cost its
+declaration states, described in its own section below. That a checked function gives results of
+its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the section on the
+checks describes.
 
 `Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
 and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`.
@@ -258,7 +258,7 @@ lists six facts:
 - its code realises its canonical meaning within its stack and its cost;
 - no C entry sits at its address;
 - its stack holds at least its return address;
-- its Core meaning gives representable results;
+- its Core meaning gives back what fits its signature;
 - its Core meaning only appends events;
 - its Core meaning gives back no reference when passed none.
 
@@ -275,7 +275,7 @@ Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ 
 flat_realises    = Linearize.correct + Backend.runFn_sound + X64.select_correct   (Link/Compose.lean)
 core_realises    = Lower.statement + flat_realises                                (Link/CoreChain.lean)
 FnBuild.realises = Inline.statement + core_realises + realisesCore_canonical
-                   + Pending.Cost.Statement + Pending.Typed.Statement            (Link/Realise.lean)
+                   + Pending.Cost.Statement + TypeSound.fn_fits, fn_refFree      (Link/Realise.lean)
 ```
 
 `flat_realises` proves that the machine code of a compiled Flat function realises its Flat meaning
@@ -285,7 +285,9 @@ stack below the caller, and Flat runs on that memory with the bytes of the calle
 from the machine, so the two memories agree everywhere the caller's memory covers.
 `FnBuild.realises` then relates the function after the inliner to its source by `Inline.statement`,
 turns the realisation into one of the canonical meaning, takes the cost bound from
-`Pending.Cost.Statement` and the representable results from `Pending.Typed.Statement`.
+`Pending.Cost.Statement`, and takes what fits its signature and no reference from
+`TypeSound.fn_fits` and `TypeSound.fn_refFree`. `MeaningFits.representable` of `Link/Fits.lean`
+turns what fits into the representable results `canonical_realises` asks of a callee.
 
 ### One module
 
@@ -470,6 +472,18 @@ Two further theorems sit beside it. `Borrow.NoAlias.valueNoEscape` proves that t
 term points below the term's own cells, so a `let` that drops its variable leaves no reference to
 it, and `Borrow.NoAlias.callArgs` proves that every call passes a reference for each reference
 parameter and values without references for the rest.
+
+`TypeSound.fn_fits` of `Compile/TypeSoundFn.lean` proves that a checked function passed what fits
+its parameters gives back a result and final values that fit their types, as
+`TypeSound.MeaningFits` says, when its callees do at the signatures it calls them at. A value fits
+a type when it encodes at it. `TypeSound.exp_ok` of `Compile/TypeSoundExp.lean` shows that a run
+of a term keeps every cell of the store of its variable's type, `TypeSound.StoreOk`, and finishes
+with a value of the term's type, reading the type of a reference's target through the store.
+`TypeSound.fn_refFree` of `Compile/TypeSoundRefFree.lean` proves that such a function gives back
+no reference when passed none, from the borrow checker's invariant at its end: the target cells
+hold none, and a value it finishes with or returns, at a visit of `return` that `ret_from` finds,
+has the shape of its result type, which holds none. Both take only the function's own checks and
+facts of its callees.
 
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
 it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
@@ -745,19 +759,13 @@ the instructions its declaration bounds a call by. It is blocked by a proof that
 of each Core construct takes at most the cost model's instructions, which no claim of the passes
 states. Its evidence is the runs of the machine model in `Tests/E2EPrograms.lean`.
 
-`Link.Pending.Typed.Statement` in `Link/Realise.lean` says that a checked function gives only
-results a call can write as its outcome, of their types and of the lengths of their spans, and no
-reference when passed none, when its callees do the same. It is blocked by a proof that evaluation
-keeps the types the checks give a body. `Tests/BuiltCheck.lean` checks it on the roots of runs of
-`countdown`, `bumper` and `multi`.
-
 `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
 executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event
 of the system call and returns as the System V convention says. It is blocked by a proof that runs
 the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
-Linux and only from `PassClaims`, which rests on the first two claims above.
+Linux and only from `PassClaims`, which rests on the first claim above.
 
 The headline also has limits that no claim states. It covers programs that call no C, because the
 x86-64 machine environment has no C entries. It covers programs of concrete modules, because
@@ -845,6 +853,9 @@ under `Millipede/` that holds each.
 | `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body |
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
+| `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
+| `TypeSound.fn_refFree` | `Compile/TypeSoundRefFree.lean` | checked functions give back no reference |
+| `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
 | `Inline.statement`, `call_statement` | `Compile/InlineCall.lean` | the inliner keeps meanings |
 | `Inline.eval_raise` | `Compile/InlineFrame.lean` | a run moved up the store runs the same way |
@@ -867,6 +878,6 @@ under `Millipede/` that holds each.
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
-| `Link.Pending.Cost.Statement`, `Typed.Statement` | `Link/Realise.lean` | open: cost, and representable results |
+| `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

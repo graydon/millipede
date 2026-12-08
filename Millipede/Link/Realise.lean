@@ -1,6 +1,8 @@
 module
 
 public import Millipede.Link.CanonicalRealise
+public import Millipede.Link.Fits
+public import Millipede.Compile.TypeSoundRefFree
 public import Millipede.Link.Modules
 public import Millipede.Link.Steps
 public import Millipede.Target.Target
@@ -17,9 +19,10 @@ are realised. It composes the module's functions with `realise_parts`, so the pr
 function, `FnBuild.realises`, assumes only that the symbols the function calls realise theirs.
 
 To realise a declaration is to have code at the symbol's address that realises the symbol's
-canonical meaning within its declared stack and cost, and a Core meaning whose results are
-representable and whose calls only append events. Both theorems hold for every `ProgramCode`, the
-machine, the placed code, and each symbol's address, stack, cost, signature and Core meaning.
+canonical meaning within its declared stack and cost, and a Core meaning that gives back what fits
+its signature and no reference, and whose calls only append events. Both theorems hold for every
+`ProgramCode`, the machine, the placed code, and each symbol's address, stack, cost, signature and
+Core meaning.
 Their premises speak only of the symbols a function or module calls and of the module's own
 functions: of a callee a function assumes only that it realises its declaration, and it concludes
 the same of itself, so a module's conclusions discharge the premises of the modules that import
@@ -29,9 +32,10 @@ it, as `realise_steps` composes them.
 body to the meaning of its body after the inliner, `core_realises` gives code that realises the
 latter from `Lower.statement` and `X64.select_correct`, `realisesCore_canonical` turns the
 realisation into one of the canonical meaning, and `Pending.Cost.Statement` bounds its
-instructions. `Pending.Typed.Statement` gives the representable results of its meaning from those
-of its callees. The callees it needs are realised twice: on the Core side by the canonical
-environment, by `canonical_realises`, and on the machine by the code of each callee.
+instructions. `TypeSound.fn_fits` and `TypeSound.fn_refFree` show that its meaning gives back what
+fits its signature and no reference when its callees do. The callees it needs are realised twice:
+on the Core side by the canonical environment, by `canonical_realises`, and on the machine by the
+code of each callee.
 
 `UnitBuild.fnFacts` gives each function what the compile of its module checked: the checks after
 the inliner, and, when the link leaves the unit no C function, no call of C.
@@ -178,7 +182,8 @@ abbrev placementAt (program : ProgramCode) (addr : Nat) : Backend.Placement :=
 
 /-- **A symbol realises its declaration**: where it is placed, its code realises its canonical
 meaning within its stack and its cost, no C entry sits there, and its stack holds its return
-address; and its Core meaning gives representable results and only appends events. This is
+address; and its Core meaning gives back what fits its signature and no reference, and only
+appends events. This is
 proof-only evidence about one symbol. -/
 structure Realises (program : ProgramCode) (sym : String) : Prop where
   /-- its code realises its canonical meaning within its stack and its cost -/
@@ -188,8 +193,8 @@ structure Realises (program : ProgramCode) (sym : String) : Prop where
   noC : ∀ addr, program.symbolAddr sym = some addr → X64.cEntryAt program.env addr = none
   /-- its stack holds its return address -/
   stackRoom : ∀ addr, program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym
-  /-- its Core meaning gives representable results -/
-  typed : ∀ sig, program.sigs sym = some sig → MeaningRepresentable sig (program.core sym)
+  /-- its Core meaning gives back what fits its signature -/
+  typed : ∀ sig, program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym)
   /-- its Core meaning only appends events -/
   appends : ∀ args world r, program.core sym args world = some r → world <+: r.world
   /-- its Core meaning gives back no reference when passed none -/
@@ -200,15 +205,6 @@ end ProgramCode
 /-- The instructions a declaration bounds a call by, when it bounds them by a number. -/
 def _root_.Millipede.Core.Decl.bound (decl : Core.Decl) : Option Nat :=
   if decl.bounded && decl.cost.terms.isEmpty then some decl.cost.const else none
-
-/-- A meaning that gives fewer results than one whose results are representable, from arguments
-without references, gives representable results. -/
-theorem MeaningRepresentable.mono {sig : Core.Sig} {smaller larger : Core.FnMeaning}
-    (sub : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-      smaller vals world = some r → larger vals world = some r)
-    (representable : MeaningRepresentable sig larger) : MeaningRepresentable sig smaller :=
-  fun call same ok world r called =>
-    representable call same ok world r (sub _ _ _ (Lower.callView_refFree ok.represents) called)
 
 /-- What the build gives for one function of a program: its source and its form after the
 inliner, `lower`, the backend and selection, where its code is placed, and the facts about it that
@@ -308,23 +304,10 @@ def Pending.Cost.Statement : Prop :=
     RealisesWithin (program.site fn.addr fn.src.name) (program.symbolCost fn.src.name)
       (program.canonical fn.src.name)
 
-/-- **The claim that checked functions give representable results.** A function that passes the
-checks, with the signatures of its own calls, gives only results a call can write as its outcome
-when the functions it calls do at the signatures it calls them at: evaluation keeps the types the
-checks give the body, so final values and the result encode at the sizes of their spans. -/
-def Pending.Typed.Statement : Prop :=
-  ∀ (ctx : Core.Ctx) (f : Core.Fn), ctx.width = .w64 →
-    Check.fn .w64 (callSites f.body) f = .ok () ∧ Borrow.fn .w64 f = .ok () →
-    (∀ sym sig, (sym, sig) ∈ callSites f.body → MeaningRepresentable sig (ctx.env sym)) →
-    (∀ sym ∈ f.body.callees, Inline.RefFree (ctx.env sym)) →
-    MeaningRepresentable f.sig (f.meaning ctx) ∧ Inline.RefFree (f.meaning ctx)
-
 /-- The claims one function's theorem rests on. This is proof-only evidence. -/
 structure FnClaims : Prop where
   /-- code keeps its declared cost -/
   cost : Pending.Cost.Statement
-  /-- checked functions give representable results -/
-  typed : Pending.Typed.Statement
 
 /-! ## One function -/
 
@@ -372,7 +355,7 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
     callees := fun sym sig member =>
       have callee := callees sym (fn.mem_calls_of_callSites member)
       canonical_realises (fn.callSigs sym sig member)
-        (callee.typed sig (fn.callSigs sym sig member)) callee.appends _
+        (callee.typed sig (fn.callSigs sym sig member)).representable callee.appends _
     externs := fun sym sig member => by rw [facts.noExterns] at member; cases member
     syscalls := facts.syscalls
     checked := facts.checked
@@ -383,8 +366,8 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives
 at least the results of its source meaning by `Inline.statement`; `realisesCore_canonical` turns
 that into a realisation of its canonical meaning, and `Pending.Cost.Statement` bounds its
-instructions. Its meaning gives representable results and no reference when passed none by
-`Pending.Typed.Statement`, and only appends events by `Core.Fn.meaning_world`, each from its
+instructions. Its meaning gives back what fits its signature and no reference when passed none by
+`TypeSound.fn_fits` and `TypeSound.fn_refFree`, and only appends events by `Core.Fn.meaning_world`, each from its
 callees'. -/
 theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.calls, program.Realises sym) :
@@ -404,14 +387,17 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
     cases inlinedCall : fn.core.meaning program.coreCtx vals world with
     | none => simp_all
     | some r' => cases r; cases r'; simp_all
-  -- the meaning of the body after the inliner gives representable results and no reference
-  have coreTyped := claims.typed program.coreCtx fn.core rfl facts.checked
+  -- the meaning of the body after the inliner gives back what fits and no reference, from its
+  -- own checks and what its callees publish
+  have premises := TypeSound.FnPremises.mk (ctx := program.coreCtx) (f := fn.core) rfl
+    facts.checked.1 facts.checked.2
     (fun sym sig member =>
       (callees sym (fn.mem_calls_of_callSites member)).typed sig (fn.callSigs sym sig member))
-    (fun sym member => (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).refFree)
-  rw [sameSig] at coreTyped
-  have typed : MeaningRepresentable fn.src.sig (program.core fn.src.name) :=
-    coreTyped.1.mono inlined
+    (fun sym member =>
+      (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).refFree)
+  have coreFits := TypeSound.fn_fits premises
+  rw [sameSig] at coreFits
+  have typed : TypeSound.MeaningFits fn.src.sig (program.core fn.src.name) := coreFits.mono inlined
   -- its meaning only appends events, as its callees' do
   have appends : ∀ args world r, program.core fn.src.name args world = some r →
       world <+: r.world := fun _ _ _ called =>
@@ -421,7 +407,7 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
       (by rw [facts.source] at called; exact called)
   refine ⟨fun addr found => ?_, fun addr found => ?_, fun addr found => ?_,
     fun sig found => ?_, appends, fun passed world r free called =>
-      coreTyped.2 passed world r free (inlined passed world r free called)⟩
+      TypeSound.fn_refFree premises passed world r free (inlined passed world r free called)⟩
   · -- its code, by the passes and the cost claim
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
@@ -429,7 +415,7 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
       (fn.calleesRealise callees)
     rw [sameSig, fn.stack] at core
     have source := RealisesCore.mono (smaller := program.core fn.src.name) inlined core
-    exact claims.cost program fn facts callees (realisesCore_canonical fn.sig typed source)
+    exact claims.cost program fn facts callees (realisesCore_canonical fn.sig typed.representable source)
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
   · rw [← fn.stack]
     have := stackBytes_le_stackNeed (program.placementAt fn.addr) fn.allocated
