@@ -369,8 +369,8 @@ arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of 
 def` proves it as `f.denote_eq` and reports an error when it cannot.
 
 A body of straight-line code over scalars, structures with or without ghost data, refinements,
-enums and `Result`, `if`s, `match`es, loops, reference parameters, slices and slice parameters,
-and calls of functions and externs that take one argument by reference, or several places without
+enums and `Result`, `if`s, `match`es, loops, reference parameters, slices, cursors and their
+parameters, and calls of functions and externs that take one argument by reference, or several places without
 elements, is proved through its typed term. `mp def` writes the term next to the Core term, in `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
 denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the

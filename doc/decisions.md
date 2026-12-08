@@ -698,6 +698,8 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/Meta`, after typed terms cover `swap (&mut p.cur) (&mut p.max)` | 20.6 s | 30.3 s |
   | `Tests/MetaIndices`, likewise | 26.4 s | 25.9 s, two `#guard_msgs` of normal forms differ |
   | `Tests/MetaSlice`, after typed terms cover slices | 33.6 s | 32.1 s, `writeWhileLent.denote_eq` not proved |
+  | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
+  | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -881,6 +883,11 @@ do what a C compiler would do, and preserve modularity.
   stated with `getElem?`, which `simp` reads as an index into the list the slice was cut from.
 - A loop `for x in s` over a slice is the loop over an array's elements, bounded by `s.len` at run
   time and by `sizeMax` as its static bound, so its declared cost is a multiple of `sizeMax`.
+- A typed term holds a cursor's window in a cell of code `Code.window lo₀ hi₀`: a cursor
+  parameter's window enters as `Window.start c`, of the bounds `c.lo` and `c.hi`, and a local
+  cursor's lies inside the array its slice views. A call lends the window through `Fun.via`,
+  which recasts it to the callee's bounds and the final window back to the caller's with
+  `Window.recastK`, a test of the bounds that the normal form's `safe` proves.
 - A function that calls an extern takes no exclusive slice or cursor, because the normal form of an
   effectful function's contract puts its results in a tuple whose types cannot name a parameter.
 

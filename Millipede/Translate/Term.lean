@@ -44,7 +44,9 @@ the cell of the array, so a read through a slice reads the array as it is when t
 Core's does. A slice parameter's array is a cell below the parameters', as a reference's target
 is. A call passes a slice as the elements it views and writes an exclusive slice's final elements
 back into the array with `Op.spanWrite`. A callee whose types name its arguments is seen through
-`Fun.via`, which converts the arguments to the callee's types and its results back.
+`Fun.via`, which converts the arguments to the callee's types and its results back. A cursor's
+window has the code `Code.window lo₀ hi₀` of its bounds, and a call recasts it to the callee's
+bounds and back with `Window.recastK`.
 -/
 
 @[expose] public section
@@ -298,6 +300,33 @@ span, which Core holds as a slice value of that cell, in a slice parameter's own
 def Code.span (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice ⟨level, []⟩ sp.start sp.len⟩⟩
 
+/-- The code of a cursor's window between `lo₀` and `hi₀`. -/
+def Code.window (lo₀ hi₀ : Nat) : Code := ⟨Window lo₀ hi₀, inferInstance⟩
+
+/-- The bound `lo` of a window, or `hi` when `hi` holds, replaced by the window's checked
+constructor. -/
+def Field.window (lo₀ hi₀ : Nat) (hi : Bool) : Field (Code.window lo₀ hi₀) (Core.Scalar.code .usize) where
+  idx := if hi then 1 else 0
+  get w := match hi with
+    | false => w.lo
+    | true => w.hi
+  setK := Field.partialK fun w y => match hi with
+    | false => Window.mk? y w.hi
+    | true => Window.mk? w.lo y
+  get_val w := by cases hi <;> rfl
+  setK_val := Field.partialK_val fun w y z h => by
+    cases hi <;> obtain ⟨_, h⟩ := Op.ghost_eq_some.mp h <;> cases h <;> rfl
+
+/-- A window built from its two bounds by its checked constructor. -/
+def Shape.window (lo₀ hi₀ : Nat) :
+    Shape [Core.Scalar.code .usize, Core.Scalar.code .usize] (Code.window lo₀ hi₀) where
+  buildK := Shape.partialK (cs := [Core.Scalar.code .usize, Core.Scalar.code .usize])
+    (c := Code.window lo₀ hi₀) fun lo hi => Window.mk? lo hi
+  buildK_val := Shape.partialK_val fun s z h => by
+    obtain ⟨_, h⟩ := Op.ghost_eq_some.mp h
+    cases h
+    rfl
+
 /-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
 element of an array place, the target of a reference parameter, or an element of a slice. -/
 inductive Place (scope : List Code) : Code → Type 1
@@ -447,7 +476,7 @@ targets numbered from level `next`. -/
 def cellCodes : List Param → Nat → List Code
   | [], _ => []
   | .val c :: ps, next => c :: cellCodes ps next
-  | .ref exclusive c _ _ :: ps, next => Code.ref exclusive next c :: cellCodes ps (next + 1)
+  | .ref exclusive _ inner _ :: ps, next => Code.ref exclusive next inner :: cellCodes ps (next + 1)
   | .slice exclusive elem _ _ :: ps, next => Code.span exclusive next elem :: cellCodes ps (next + 1)
 
 /-- The codes of the target cells of the reference and slice parameters, first parameter first. -/

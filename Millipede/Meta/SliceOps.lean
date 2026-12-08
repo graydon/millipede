@@ -118,6 +118,20 @@ starts from. -/
 def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=
   ⟨w.lo, w.hi, by grind⟩
 
+/-- Pass the window `w` to `k` as a window between `lo₀` and `hi₀`, where it lies between them,
+as a call passes a cursor's window at the callee's bounds and gives it back at the caller's. -/
+def Window.recastK {lo hi lo₀ hi₀ : Nat} {A : Type} (w : Window lo hi)
+    (k : Window lo₀ hi₀ → Option A) : Option A :=
+  bind (Window.mk? w.lo w.hi) k
+
+theorem Window.recastK_eq_some {lo hi lo₀ hi₀ : Nat} {A : Type} {w : Window lo hi}
+    {k : Window lo₀ hi₀ → Option A} {a : A} (h : w.recastK k = some a) :
+    ∃ inside, k ⟨w.lo, w.hi, inside⟩ = some a := by
+  obtain ⟨_, h1, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨_, h1⟩ := Op.ghost_eq_some.mp h1
+  cases h1
+  exact ⟨_, h⟩
+
 @[simp, grind =] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
 @[simp, grind =] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
 
