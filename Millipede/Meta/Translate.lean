@@ -21,8 +21,8 @@ elements, `if`, `match`, loops over a range, parameters passed by shared or excl
 slices of arrays and of slices with their lengths and elements, slice parameters, cursors and
 their windows, and calls of
 functions and externs that pass arguments by reference, places whose indices are atoms and, when
-there are several, without elements, after which every argument is an atom, so that Core borrows
-the places next to the call. A body with
+there are several, without elements, which Core borrows next to the call after it computes the
+other arguments. A body with
 anything else fails to translate, and `mp def` falls back to the normal form in `do` notation and
 the symbolic evaluation of `mp_eval`. The normal form of an effectful function takes the context of
 a run and the world before the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
@@ -975,43 +975,38 @@ partial def peek (g : Env) : Pl → MetaM (Expr → Expr)
     return fun s => mkApp4 (tc ``Typed.Field.get) c d f (b s)
   | _ => throwError "a typed term does not cover a precondition of an expression"
 
-/-- Bind the arguments of a call of a callee whose parameters are `ps`, as `genAtoms` does: an
-argument passed by value to an atom, and an argument passed by reference to its place, after
-which every argument is an atom, so that Core borrows the places next to the call. Several places
-are covered when none has an element. -/
+/-- Bind the arguments of a call of a callee whose parameters are `ps`, as `genArgs` does: an
+argument passed by value to an atom, and an argument passed by reference to its place, whose
+indices are atoms, so that Core computes the arguments first and borrows the places next to the
+call. Several places are covered when none has an element. -/
 partial def trArgs (g : Env) (ps : List (Expr × MTy)) (es : List Ex) (k : Env → Expr → TM TExp) :
     TM TExp := do
   unless ps.length == es.length do throwError "a call with another number of arguments"
   let borrows := es.filterMap fun | .borrow _ p => some p | _ => none
   unless borrows.length ≤ 1 || borrows.all staticPlace do
     throwError "a typed term covers several arguments passed by reference only without elements"
-  go g (ps.map (·.2)) es [] false
+  go g (ps.map (·.2)) es []
 where
-  go (g : Env) : List MTy → List Ex → List ArgAt → Bool → TM TExp
-    | _, [], as, _ => k g (argsExp g (ps.map (·.1)) as.reverse)
-    | ty :: tys, e :: es, as, lent => do
+  go (g : Env) : List MTy → List Ex → List ArgAt → TM TExp
+    | _, [], as => k g (argsExp g (ps.map (·.1)) as.reverse)
+    | ty :: tys, e :: es, as => do
       match e, ty with
       | .borrow exclusive p, .ref exclusive' _ =>
         unless exclusive == exclusive' do throwError "a borrow of another kind than the parameter"
         unless atomicPlace p do throwError "a typed term does not cover a borrow of a computed index"
-        trPlace g p fun g p => go g tys es (.ref exclusive p :: as) true
+        trPlace g p fun g p => go g tys es (.ref exclusive p :: as)
       | .borrow .., _ | _, .ref .. => throwError "a typed term does not cover this argument"
       | _, .slice exclusive _ =>
-        if lent && !isAtomic e then
-          throwError "a typed term does not cover an argument evaluated after a borrow"
         let pass (g : Env) (l : Nat) : TM TExp := do
           let (e, level, c, n) ← spanAt g l
-          go g tys es (.span exclusive l e level c n :: as) lent
+          go g tys es (.span exclusive l e level c n :: as)
         match e with
         | .var id _ _ => pass g (g.level id)
         | _ => do
           let bound ← trExp g false e
           letIn g none bound (← pass (g.push bound.2) g.depth)
-      | _, _ =>
-        if lent && !isAtomic e then
-          throwError "a typed term does not cover an argument evaluated after a borrow"
-        trAtom g e fun g a => go g tys es (.val a :: as) lent
-    | [], _ :: _, _, _ => throwError "a call with another number of arguments"
+      | _, _ => trAtom g e fun g a => go g tys es (.val a :: as)
+    | [], _ :: _, _ => throwError "a call with another number of arguments"
 
 /-- Bind a list of expressions to atoms, left to right, as `Typed.Atoms`. -/
 partial def trAtoms (g : Env) (es : List Ex) (k : Env → Expr → TM TExp) : TM TExp :=

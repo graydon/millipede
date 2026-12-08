@@ -637,10 +637,11 @@ do what a C compiler would do, and preserve modularity.
   references, read from the target cells.
 - A call passes each argument by value as an atom, or by reference as a place, which Core borrows
   in a `let` next to the call. The typed term covers a call whose places passed by reference have
-  atoms for indices, after which every argument is an atom, and when there are several, places
-  without elements. `genAtoms` then binds the temporaries of the other arguments before the
-  borrows, in the typed term's order, and the call's erasure is the `let`s of the borrows around
-  the call. Core resolves each place after the borrows before it push their cells, and writes the
+  atoms for indices, and when there are several, places without elements. `genArgs` binds the
+  temporaries of the computed arguments first, left to right, and then the borrows, so no
+  argument is computed while a borrow before it is live, and the call's erasure is the `let`s of
+  the borrows around the call. An argument computed after a borrow in the source, as in
+  `peek (&b) (b.len - 1)`, is therefore computed before it. Core resolves each place after the borrows before it push their cells, and writes the
   final values back in order to the paths it borrowed. A place without elements resolves to the
   same path whatever cells lie above the store, `Place.resolve_static`, so the denotation, which
   writes the places one after another, agrees with Core with no fact of disjointness: two places
@@ -700,6 +701,7 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaSlice`, after typed terms cover slices | 33.6 s | 32.1 s, `writeWhileLent.denote_eq` not proved |
   | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
   | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
+  | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
