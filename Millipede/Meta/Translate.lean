@@ -990,7 +990,20 @@ def partialEval (e : Expr) : MetaM Expr := do
   let ctx ← Simp.mkContext config (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
   -- the denotation of a long body nests as deep as the body is long
   withTheReader Core.Context (fun c => { c with maxRecDepth := max c.maxRecDepth 100000 }) do
-    return (← dsimp e ctx).1
+    let e := (← dsimp e ctx).1
+    unless hasTyped e do return e
+    -- `dsimp` does not enter proofs, and the proof of ghost data that an update keeps projects
+    -- the structure from the store, so the structure under such a projection is evaluated too
+    Meta.transform e (pre := fun x => do
+      let .const f _ := x.getAppFn | return .continue
+      let some info ← getProjectionFnInfo? f | return .continue
+      let args := x.getAppArgs
+      unless args.size == info.numParams + 1 && hasTyped args.back! do return .continue
+      return .visit (mkAppN x.getAppFn (args.set! info.numParams (← dsimp args.back! ctx).1)))
+where
+  hasTyped (e : Expr) : Bool := e.find? (fun
+    | .const n _ => (`Millipede.Typed).isPrefixOf n
+    | _ => false) |>.isSome
 
 /-- `e` with each `let y := named n x` written `let n := x`, and each `named n (fun x => b)`, the
 body of a loop, written `fun n => b`. -/

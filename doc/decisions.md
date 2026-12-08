@@ -655,7 +655,9 @@ do what a C compiler would do, and preserve modularity.
   it, both `Op.ghost`, so `Shape` and `Field` take their continuation and may fail, and their
   evidence is proved by a tactic that peels one `Op.ghost` for each proposition. A field that no
   proposition mentions is updated by the constructor with the proofs kept, and a refinement is a
-  structure of one field. A function with ghost data in its signature took 10.8 s in
+  structure of one field. `dsimp` does not enter proofs, so a kept proof would project the
+  structure from the store, and the partial evaluation then evaluates the structure under each
+  projection that still names a typed term, which leaves the normal forms without one unchanged. A function with ghost data in its signature took 10.8 s in
   `elaborate.sh` for `Tests/GhostA`, against 11.5 s before, when it fell back.
 - The normal form that a typed term defines has opaque reducibility hints. The kernel then
   compares a call by its arguments before it unfolds the callee. With the hints a definition
@@ -690,6 +692,11 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaIndices`, whose 18 functions over types with indices have typed terms | 26 s | 25 s |
   | `Examples/Basic`, after typed terms cover `match` and `Result` | 17.6 s | 30.2 s |
   | `Tests/MetaJoin`, with a joined `match` | 15.8 s | `twelve.denote_eq` runs out of heartbeats after 126 s |
+  | `Tests/GhostA`, after typed terms cover ghost data and refinements | 11.4 s | 11.6 s |
+  | `Tests/Ghost`, likewise | 15.4 s | 16.2 s |
+  | `Lib/Bump`, whose 5 functions over a structure with ghost data have typed terms | 11.6 s | 11.2 s |
+  | `Tests/Meta`, after typed terms cover `swap (&mut p.cur) (&mut p.max)` | 20.6 s | 30.3 s |
+  | `Tests/MetaIndices`, likewise | 26.4 s | 25.9 s, two `#guard_msgs` of normal forms differ |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
