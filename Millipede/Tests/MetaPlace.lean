@@ -10,6 +10,8 @@ This module uses the accessors of `Millipede/Tests/MetaPlaceA.lean` through the 
 module publishes, and holds the refusals: a use out of an accessor's precondition, an accessor
 whose reference would outlive its call, a write through a shared element, an element named
 outside its loop, and an accessor's precondition in a function with no normal form to test it.
+`lowThenQuit`'s trace shows that its precondition reads the place an argument borrows: when typed
+terms refused such a precondition, `lowThenQuit` had no normal form and its `#guard_msgs` failed.
 -/
 
 set_option experimental.vcgen true
@@ -98,11 +100,29 @@ mp def afterLoop (a : &mut (Arr UInt64 8)) : UInt64 := do
 
 mp extern syscall 60 quit (status : UInt64) : UInt64
 
+-- a typed term gives a function that calls an extern a normal form, which tests the precondition
 /--
-error: `Millipede.Tests.PlaceUse.lowThenQuit` calls an extern and has no `ensures`, so it has no normal form to test the precondition of an accessor it uses; give it an `ensures` clause
+trace: [mp.translate] Millipede.Tests.PlaceUse.lowThenQuit: the normal form fun __mp_ctx __mp_world p =>
+      if low.Pre p 1 then do
+        let a' ← Op.set p.cells 1 0
+        have p : Pool := { cells := a', count := p.count }
+        let r ←
+          Effect.call __mp_ctx (Core.Callee.syscall 60) quit.sig [Data.toVal 0] __mp_world fun b => (Data.toVal b, [])
+        pure ((), p, r.snd)
+      else throw ()
 -/
 #guard_msgs in
+set_option trace.mp.translate true in
 mp def lowThenQuit (p : &mut Pool) : Unit := do
+  low (&mut p) 1 := 0
+  let _ := quit 0
+
+-- a slice parameter, which no typed term covers, leaves the function without a normal form
+/--
+error: `Millipede.Tests.PlaceUse.lowThenQuitSlice` calls an extern and has no `ensures`, so it has no normal form to test the precondition of an accessor it uses; give it an `ensures` clause
+-/
+#guard_msgs in
+mp def lowThenQuitSlice (p : &mut Pool) (s : &[UInt64]) : Unit := do
   low (&mut p) 1 := 0
   let _ := quit 0
 

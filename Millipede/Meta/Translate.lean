@@ -589,6 +589,19 @@ partial def trPlace (g : Env) (p : Pl) (k : Env → PlaceAt → TM TExp) : TM TE
       mkStrLit name.toString, g.var (g.level id), g.var target, reflTrue], c)
   | .deref .. => throwError "a typed term dereferences only a reference parameter"
 
+/-- The value in a store of a place without elements, which a precondition reads, as a function of
+the store. -/
+partial def peek (g : Env) : Pl → MetaM (Expr → Expr)
+  | .var id _ _ => let l := g.level id; pure (mkApp4 (tc ``Typed.Var.get) g.scope g.codes[l]! (g.var l))
+  | .deref (.var id _ _) _ => do
+    let some (l, _) := g.targets.get? id | throwError "a typed term dereferences only a reference parameter"
+    return mkApp4 (tc ``Typed.Var.get) g.scope g.codes[l]! (g.var l)
+  | .field base n fname ty => do
+    let (f, c, d) := (← fieldOf base.ty n fname ty, ← codeOf base.ty, ← codeOf ty)
+    let b ← peek g base
+    return fun s => mkApp4 (tc ``Typed.Field.get) c d f (b s)
+  | _ => throwError "a typed term does not cover a precondition of an expression"
+
 /-- Bind the arguments of a call of a callee whose parameters are `ps`, as `genAtoms` does: an
 argument passed by value to an atom, and the one argument passed by reference to its place, after
 which every argument is an atom, so that Core borrows the place next to the call. -/
@@ -642,10 +655,10 @@ def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
 
 /-- The obligation that the predicate `p`, decided by `dec`, holds of the atoms `args`, around
 the term `body`. -/
-def guardOn (g : Env) (p dec : Expr) (args : List TExp) (body : TExp) : TM TExp := do
+def guardOn (g : Env) (p dec : Expr) (args : List (Expr → Expr)) (body : TExp) : TM TExp := do
   let ofStore (f : Expr) : MetaM Expr :=
     withLocalDeclD `s (mkApp (tc ``Typed.Store) g.scope) fun s => do
-      mkLambdaFVars #[s] (mkAppN f (args.map fun (a, c) => mkApp4 (tc ``Typed.Atom.den) g.scope c a s).toArray)
+      mkLambdaFVars #[s] (mkAppN f (args.map (· s)).toArray)
   return (mkAppN (← exp ``Typed.Exp.guard) #[g.scope, body.2, ← ofStore p, ← ofStore dec, body.1],
     body.2)
 
@@ -655,12 +668,14 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
   | [] => atomExp g (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
   | .require pre args :: rest => do
     unless (← getConstInfo pre).levelParams.isEmpty do throwError "a precondition with universes"
-    let atoms ← args.mapM fun
-      | .var id _ _ => pure (g.varAtom (g.valueLevel id))
-      | .lit s n => pure (litAtom s n g)
-      | .unit => pure (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit)
+    let atomDen (a : TExp) (s : Expr) := mkApp4 (tc ``Typed.Atom.den) g.scope a.2 a.1 s
+    let vals ← args.mapM fun
+      | .var id _ _ => pure (atomDen (g.varAtom (g.valueLevel id)))
+      | .lit s n => pure (atomDen (litAtom s n g))
+      | .unit => pure (atomDen (mkApp (tc ``Typed.Atom.unit) g.scope, tc ``Typed.Code.unit))
+      | .borrow _ p => peek g p
       | _ => throwError "a typed term does not cover a precondition of an expression"
-    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms (← trBlock g tail rest)
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) vals (← trBlock g tail rest)
   | .letDecl id name ty _ (.replace p rhs) :: rest =>
     -- the old value, then the place assigned under it, as `genBlock` builds its Core term
     trPlace g p fun g p => do
@@ -837,8 +852,10 @@ def translate (env : Environment) (src : Source) : MetaM Body := do
     let b ← trBlock g true body
     let some pre := pre? | pure b
     -- the precondition is tested first, decided as its definition unfolded is
-    let atoms := params.map fun (p : Nat × MTy) => g.varAtom (g.valueLevel p.1)
-    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) atoms b).run ctx
+    let vals := params.map fun (p : Nat × MTy) s =>
+      let (a, c) := g.varAtom (g.valueLevel p.1)
+      mkApp4 (tc ``Typed.Atom.den) g.scope c a s
+    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) vals b).run ctx
   discard <| unify c resultCode
   let term ← instantiateMVars term
   -- the code of a branch that returns and that nothing joins with is any code

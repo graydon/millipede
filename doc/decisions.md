@@ -577,8 +577,9 @@ do what a C compiler would do, and preserve modularity.
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
   anything else, generic parameters, or an accessor's precondition over an expression other than a
-  variable or numeral falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
-  compared.
+  variable, a numeral or a borrow of a place without elements falls back to the normal form in
+  `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two
+  can be compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
   appears once in the normal form. Any other `if` joins: its branches give back the variables they
