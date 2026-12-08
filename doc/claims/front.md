@@ -71,29 +71,30 @@ or the copy out of the hidden buffer stores the result.
 
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
-  `Millipede.Inline.callees`, pass the checks with the signatures of their own calls, the environment gives each of them the meaning of
-  its own body, the arguments hold no reference, and the functions the body and those `inline`
-  functions call give back no reference when passed none, `Millipede.Inline.RefFree`.
-  `Millipede.Inline.statement_of_call` proves it from the claim below, by
-  `Millipede.Inline.inlineExp_eval`, which follows the run of the body, and by
-  `Millipede.Borrow.NoAlias.callArgs`, which says that each call in the run passes a reference
-  for each reference parameter and values without references.
-  `Millipede/Tests/FrontInline.lean` checks the statement on `twice` with `bump` inlined and on a
-  call with two arguments in a context where only the callee means its body, and shows on
-  `pickLast` that it fails for an argument of an array type that holds a slice.
+  `Millipede.Inline.callees`, pass the checks with the signatures of their own calls, the
+  environment gives each of them the meaning of its own body, the arguments hold no reference,
+  and the functions the body and those `inline` functions call give back no reference when passed
+  none, `Millipede.Inline.RefFree`. It is proved, by `Millipede.Inline.statement`, from the claim
+  below by `Millipede.Inline.statement_of_call`, which follows the run of the body by
+  `Millipede.Inline.inlineExp_eval` and takes from `Millipede.Borrow.NoAlias.callArgs` that each
+  call in the run passes a reference for each reference parameter and values without references.
+  It stays a definition because `Millipede/Tests/FrontInline.lean` checks it on `twice` with
+  `bump` inlined and on a call with two arguments in a context where only the callee means its
+  body, and shows on `pickLast` that it fails for an argument of an array type that holds a
+  slice.
 - `Millipede.Inline.Call.Statement`: the substitute for a call of a function that passes the
-  checks, whose symbol means its body and whose callees give back no reference when passed none,
-  runs as the call, to the same signal, cells and world, when the call passes a reference for
-  each reference parameter and values without references. The substitute copies the values the
-  references point at, runs the body on parameters that borrow the copies, and assigns the copies
-  back, so its proof needs no fact about the caller. Blocked by the fact that a checked body runs
-  the same way when its frame sits higher in the store, with every reference moved by the same
-  number of levels, which holds of any run whose calls pass values without references, and by
-  `Millipede.Borrow.NoAlias.callArgs` applied to the callee's own run, which says its calls do; and
-  by following the substitute's copies and write-back against `Core.State.writeBack`.
-  `Millipede/Tests/FrontInline.lean` checks it on calls of `bump` and `sub2`, and shows on
-  `fromPair` and `repoint` that a substitute keeps the result of a call passed two references to
-  one place.
+  checks, whose symbol means its body and which, like its callees, gives back no reference when
+  passed none, runs as the call, to the same signal, cells and world, when the call passes a
+  reference for each reference parameter and values without references. It is proved, by
+  `Millipede.Inline.call_statement`. The substitute binds the references, copies of the values
+  they point at and the parameters, which lays out the callee's entry cells above the caller's,
+  so the callee's body runs as in the call by `Millipede.Inline.eval_raise`: a term whose calls
+  pass values without references runs the same way when its cells sit higher in the store, with
+  every reference moved up as many levels. `Millipede.Inline.writeBacks_runs` follows the
+  assignments of the copies back through the references against `Core.State.writeBack`. It stays
+  a definition because `Millipede/Tests/FrontInline.lean` checks it on calls of `bump` and `sub2`,
+  and shows on `fromPair` and `repoint` that a substitute keeps the result of a call passed two
+  references to one place.
 - `Millipede.Borrow.NoAlias.Statement`: in every run of a function that passes the checks, from
   arguments without references and when the functions its body calls give back no reference
   when passed none, every call is passed exclusive references and slices that overlap no other argument

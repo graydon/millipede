@@ -93,8 +93,6 @@ def Pending.Built.Statement : Prop :=
 /-- The claims of the passes and the build that the reactor's code rests on. This is proof-only
 evidence. -/
 structure PassClaims : Prop where
-  /-- the inliner keeps meanings -/
-  inline : Inline.Statement
   /-- code keeps its declared cost -/
   cost : Pending.Cost.Statement
   /-- checked functions give representable results -/
@@ -103,8 +101,8 @@ structure PassClaims : Prop where
   built : Pending.Built.Statement
 
 /-- The claims one function's theorem rests on, among the claims of the passes and the build. -/
-def PassClaims.fn (claims : PassClaims) : FnClaims :=
-  ⟨claims.inline, claims.cost, claims.typed⟩
+theorem PassClaims.fn (claims : PassClaims) : FnClaims :=
+  ⟨claims.cost, claims.typed⟩
 
 /-! ## Composing the modules -/
 
@@ -241,7 +239,7 @@ theorem entryCode (claims : PassClaims) (built : ProgramBuilt run steps)
     fits, stack, stepsFit⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf) realised.appends
     (realised.code addr placed)
-  simp only [ProgramCode.site, built.env, built.core, ← built.code] at core
+  simp only [built.env, built.core, ← built.code] at core
   exact core
 
 end ProgramBuilt

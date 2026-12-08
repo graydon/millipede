@@ -5,6 +5,7 @@ public import Millipede.Link.Modules
 public import Millipede.Link.Steps
 public import Millipede.Target.Target
 public import Millipede.Compile.BorrowSoundCall
+public import Millipede.Compile.InlineCall
 import Millipede.Compile.LowerSim
 
 /-!
@@ -24,7 +25,7 @@ functions: of a callee a function assumes only that it realises its declaration,
 the same of itself, so a module's conclusions discharge the premises of the modules that import
 it, as `realise_steps` composes them.
 
-`FnBuild.realises` joins the passes of one function: `Inline.Statement` relates the meaning of its
+`FnBuild.realises` joins the passes of one function: `Inline.statement` relates the meaning of its
 body to the meaning of its body after the inliner, `core_realises` gives code that realises the
 latter from `Lower.statement` and `X64.select_correct`, `realisesCore_canonical` turns the
 realisation into one of the canonical meaning, and `Pending.Cost.Statement` bounds its
@@ -320,8 +321,6 @@ def Pending.Typed.Statement : Prop :=
 
 /-- The claims one function's theorem rests on. This is proof-only evidence. -/
 structure FnClaims : Prop where
-  /-- the inliner keeps meanings -/
-  inline : Inline.Statement
   /-- code keeps its declared cost -/
   cost : Pending.Cost.Statement
   /-- checked functions give representable results -/
@@ -382,7 +381,7 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives
-at least the results of its source meaning by `Inline.Statement`; `realisesCore_canonical` turns
+at least the results of its source meaning by `Inline.statement`; `realisesCore_canonical` turns
 that into a realisation of its canonical meaning, and `Pending.Cost.Statement` bounds its
 instructions. Its meaning gives representable results and no reference when passed none by
 `Pending.Typed.Statement`, and only appends events by `Core.Fn.meaning_world`, each from its
@@ -397,7 +396,7 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
       fn.core.meaning program.coreCtx vals world = some r := by
     intro vals world r free called
     rw [facts.source] at called
-    have same := claims.inline program.coreCtx fn.callable fn.inlinable fn.src vals world r
+    have same := Inline.statement program.coreCtx fn.callable fn.inlinable fn.src vals world r
       ⟨fn.envMeans, fn.inlinableChecked, fn.fnChecked, fun sym member =>
         (callees sym (List.mem_append_right _ (List.mem_append_right _
           (by simpa using member)))).refFree⟩ free called

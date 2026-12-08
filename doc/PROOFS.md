@@ -109,7 +109,7 @@ prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
 ### The theorem for x86-64 Linux
 
 `Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
-from `PassClaims`, a structure of four claims. The proof is the following chain:
+from `PassClaims`, a structure of three claims. The proof is the following chain:
 
 ```
 PassClaims
@@ -130,10 +130,8 @@ and `step` realises their Core meanings within their declared stack and cost. To
 is to behave at the machine level, under the C convention, as the meaning says. `reactorSim` builds
 the simulation from this, and `reactorCode_holds` proves this from the claims.
 
-The four claims of `PassClaims` are the following, each described in its own section below:
+The three claims of `PassClaims` are the following, each described in its own section below:
 
-- `Inline.Statement`, that the inliner keeps the meaning of every function, which is proved from the
-  open claim `Inline.Call.Statement`;
 - `Link.Pending.Cost.Statement`, that compiled code keeps the cost its declaration states;
 - `Link.Pending.Typed.Statement`, that a checked function gives results of its types;
 - `Link.Pending.Built.Statement`, that the link and the loader place each module and the reactor.
@@ -271,12 +269,12 @@ declaration when every symbol it calls realises its own. It joins the passes of 
 following picture shows:
 
 ```
-Core f ──Inline.Statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
+Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
        ──Backend.runFn_sound──▶ Lin over registers ──X64.select_correct──▶ machine code
 
 flat_realises    = Linearize.correct + Backend.runFn_sound + X64.select_correct   (Link/Compose.lean)
 core_realises    = Lower.statement + flat_realises                                (Link/CoreChain.lean)
-FnBuild.realises = Inline.Statement + core_realises + realisesCore_canonical
+FnBuild.realises = Inline.statement + core_realises + realisesCore_canonical
                    + Pending.Cost.Statement + Pending.Typed.Statement            (Link/Realise.lean)
 ```
 
@@ -285,7 +283,7 @@ when its callees realise theirs. `core_realises` adds `lower` and proves `Realis
 function after the inliner. Lower's view of memory is the caller's, in which nothing covers the
 stack below the caller, and Flat runs on that memory with the bytes of the callee's data block taken
 from the machine, so the two memories agree everywhere the caller's memory covers.
-`FnBuild.realises` then relates the function after the inliner to its source by `Inline.Statement`,
+`FnBuild.realises` then relates the function after the inliner to its source by `Inline.statement`,
 turns the realisation into one of the canonical meaning, takes the cost bound from
 `Pending.Cost.Statement` and the representable results from `Pending.Typed.Statement`.
 
@@ -493,12 +491,23 @@ function that passes the checks. Its premises, `Inline.Premises`, are that the f
 meaning, and that its callees give back no reference when passed none. The arguments must hold no
 reference either.
 
-`Inline.statement_of_call` in `Compile/InlineProofs.lean` proves `Inline.Statement` from an open
-claim about single calls, `Inline.Call.Statement`. `inlineExp_eval` follows the run of the body and
-the run of the inlined body side by side, and `Borrow.NoAlias.callArgs` supplies the fact that each
-call passes references where the callee takes them. `Inline.Call.Statement` says that the substitute
-for a call of a checked function runs as the call does, to the same signal, cells and world. The
-section on open claims says what blocks it.
+`Inline.statement` in `Compile/InlineCall.lean` proves `Inline.Statement` by
+`Inline.statement_of_call` of `Compile/InlineProofs.lean`, from a theorem about single calls,
+`Inline.call_statement`. `inlineExp_eval` follows the run of the body and the run of the inlined
+body side by side, and `Borrow.NoAlias.callArgs` supplies the fact that each call passes references
+where the callee takes them. `Inline.Call.Statement` says that the substitute for a call of a
+checked function runs as the call does, to the same signal, cells and world, when the function, like
+its callees, gives back no reference when passed none.
+
+The substitute's bindings lay out the callee's entry cells above the references and the caller's
+cells, so the callee's body runs there as it runs in the call, moved up the store.
+`Inline.eval_raise` in `Compile/InlineFrame.lean` says that a term whose calls pass values without
+references runs the same way when its cells sit higher in the store, with every reference and slice
+they hold moved up as many levels, `Inline.liftVal`. The values a call passes and gets back hold no
+reference, so they do not move, and every call sees what it saw before. `Borrow.NoAlias.callArgs`
+gives this fact for the callee's own run. In `Compile/InlineCall.lean`, `bindRefs_runs`,
+`bindCopies_runs` and `bindParams_runs` follow the bindings, and `writeBacks_runs` follows the
+assignments of the copies back through the references against `Core.State.writeBack`.
 
 ## Lowering
 
@@ -715,18 +724,10 @@ What is not proved is that the machine code of a function takes at most its decl
 
 The library defines each statement it needs but has not proved as a definition ending in `Statement`
 of type `Prop`, lists each one in `doc/claims/` with what blocks it, and `scripts/audit.sh` checks
-that the list and the library name the same claims. Two such definitions are proved and stay
-definitions because tests evaluate them, `Lower.Statement` by `Lower.statement` and
-`Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`. A third, `Inline.Statement`, is proved
-from an open one by `Inline.statement_of_call`. The open ones are the following.
-
-`Inline.Call.Statement` in `Compile/InlineProofs.lean` says that the substitute for a call of a
-checked function runs as the call. Its proof needs the fact that a checked body runs the same way
-when its frame sits higher in the store, with every reference moved by the same number of levels.
-That holds of any run whose calls pass values without references, which `Borrow.NoAlias.callArgs`
-gives for the callee's own run. The proof also has to follow the substitute's copies and write-back
-against `Core.State.writeBack`. `Tests/FrontInline.lean` checks the claim on calls of `bump` and
-`sub2`.
+that the list and the library name the same claims. Four such definitions are proved and stay
+definitions because tests evaluate them: `Lower.Statement` by `Lower.statement`,
+`Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`, `Inline.Statement` by `Inline.statement`
+and `Inline.Call.Statement` by `Inline.call_statement`. The open ones are the following.
 
 `Link.Pending.Cost.Statement` in `Link/Realise.lean` says that the code of a function takes at most
 the instructions its declaration bounds a call by. It is blocked by a proof that the selected code
@@ -753,7 +754,7 @@ of the system call and returns as the System V convention says. It is blocked by
 the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
-Linux and only from `PassClaims`, which rests on the first four claims above.
+Linux and only from `PassClaims`, which rests on the first three claims above.
 
 The headline also has limits that no claim states. It covers programs that call no C, because the
 x86-64 machine environment has no C entries. It covers programs of concrete modules, because
@@ -842,7 +843,8 @@ under `Millipede/` that holds each.
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
-| `Inline.statement_of_call` | `Compile/InlineProofs.lean` | the inliner, from `Inline.Call.Statement` |
+| `Inline.statement`, `call_statement` | `Compile/InlineCall.lean` | the inliner keeps meanings |
+| `Inline.eval_raise` | `Compile/InlineFrame.lean` | a run moved up the store runs the same way |
 | `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings |
 | `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
@@ -861,7 +863,6 @@ under `Millipede/` that holds each.
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
-| `Inline.Call.Statement` | `Compile/InlineProofs.lean` | open: a substitute runs as its call |
 | `Link.Pending.Cost.Statement`, `Typed.Statement` | `Link/Realise.lean` | open: cost, and representable results |
 | `Link.Pending.Built.Statement` | `Link/Built.lean` | open: the link and the loader place the code |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |

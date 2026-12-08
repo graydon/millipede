@@ -25,9 +25,9 @@ function whose body returns from elsewhere, such as from inside a loop, is calle
 The inliner substitutes once, so a call inside a substituted body stays a call.
 
 `Inline.Statement` says that the pass keeps the meaning of every function, and
-`Millipede.Compile.InlineProofs` proves it from two claims about single functions: that a
-substitute runs as the call it replaces, and that a checked function passes a reference
-wherever a callee takes one and values without references.
+`Inline.statement` of `Millipede.Compile.InlineCall` proves it: a substitute runs as the call it
+replaces, and a checked function passes a reference wherever a callee takes one and values
+without references.
 -/
 
 @[expose] public section

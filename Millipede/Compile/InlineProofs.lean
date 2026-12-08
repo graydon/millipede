@@ -175,8 +175,7 @@ theorem tailValue_eval (ctx : Ctx) :
     have first := noRet_eval ctx bound st.tick (guard_some plain)
     simp only [Exp.eval]
     split
-    · rename_i found
-      simp only [found, tailValue_eval ctx body body' _ tail, Option.map_map]; rfl
+    · simp only [tailValue_eval ctx body body' _ tail, Option.map_map]; rfl
     · rename_i found; rw [found] at first; exact first.symm
     · rfl
   | .seq a b, e', st, h => by
@@ -595,6 +594,17 @@ theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : S
   simp only [callees, List.mem_filter, member, chosen.1, chosen.2, Bool.true_and, true_and]
   simpa using called
 
+/-- Every call in a run of a checked function passes what a substitute reads, by
+`Borrow.NoAlias.callArgs`. -/
+theorem fnVisits_pass {ctx : Ctx} {callable : List (String × Sig)} {f : Fn} {args : List Val}
+    {world : World} (premises : Borrow.NoAlias.Premises ctx callable f args) :
+    ∀ visit ∈ Borrow.NoAlias.fnVisits ctx f args world, passesArgs ctx.width visit := by
+  intro visit member
+  unfold passesArgs
+  split
+  · exact Borrow.NoAlias.callArgs ctx callable f args world premises visit member _ _ _ ‹_›
+  · trivial
+
 /-- **The inliner keeps the meaning of a function**, when every substitute runs as the call it
 replaces, since every call of a checked function passes references where they are taken. The run
 of the inlined body follows the run of the body by `inlineExp_eval`, so it ends with the same
@@ -628,15 +638,10 @@ theorem statement_of_call (call : Call.Statement) : Statement := by
           args' e sub st o refs ranCall
       have good : ∀ visit ∈ visits ctx f.body
           { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 },
-          passesArgs ctx.width visit := by
-        intro visit member
-        unfold passesArgs
-        split
-        · exact Borrow.NoAlias.callArgs ctx callable f args world
-            ⟨premises.fnChecked.1, premises.fnChecked.2, free,
-              fun sym called => premises.calleesRefFree sym (List.mem_append_left _ called)⟩
-            visit (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member) _ _ _ ‹_›
-        · trivial
+          passesArgs ctx.width visit := fun visit member =>
+        fnVisits_pass ⟨premises.fnChecked.1, premises.fnChecked.2, free,
+            fun sym called => premises.calleesRefFree sym (List.mem_append_left _ called)⟩
+          visit (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member)
       obtain ⟨out', ranInlined, same⟩ :=
         inlineExp_eval ctx inlinable f.body _ _ ⟨calls,
           good⟩ ran _ (State.Same.refl _)
