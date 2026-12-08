@@ -8,9 +8,11 @@ public import Millipede.Meta.Program
 # Tests of effectful normal forms and trace contracts
 
 The functions here call externs, so each has a normal form over the run's context and the world.
-`mp def` proves its `denote_eq`, which evaluates its Core term next to its normal form through
-the extern calls, and its `safe`, by `mp_safe`. It also proves its `spec` and `contract`, whose
-postconditions name the events each call appends. `twoNumbers` reads `writeNumber`'s trace
+`mp def` proves its `denote_eq` through its typed term, or for `step`, whose root is passed by
+reference, by evaluating its Core term next to its normal form through the extern calls. It also
+proves its `spec` and `contract`, whose postconditions name the events each call appends, and its
+`safe` from `spec` and `denote_eq`. `threeIfs` calls an extern in each of three `if`s in sequence,
+which join, and what follows each join reads the world as the world before it followed by events. `twoNumbers` reads `writeNumber`'s trace
 contract through `writeNumber.coreSpec` alone, and `step` carries a word in a root it gives back.
 A function without `ensures` has no normal form, so `loopWrite`, whose loop carries the world,
 states the trivial trace contract `True`.
@@ -18,8 +20,9 @@ The `#check`s fail when a theorem is not proved.
 
 The suite catches a seeded bug: when the triple of an extern call said nothing of the name of
 the extern its event records, the trace contracts of `step` and `writeNumber`, and so of
-`twoNumbers`, stayed unproved and the `#check`s failed. `wrongCount` states a false trace
-contract, and its `contract` stays unproved.
+`twoNumbers`, stayed unproved and the `#check`s failed. Without `Effect.bindJoin_triple`, `vcgen`
+found no rule for what follows a join of `threeIfs`, whose `safe` and `contract` stayed unproved.
+`wrongCount` states a false trace contract, and its `contract` stays unproved.
 -/
 
 set_option experimental.vcgen true
@@ -61,6 +64,23 @@ mp def loopWrite (n : UInt64) ensures True : Unit := do
   for i in 0...<3 do
     let _ := writeByte 1 n
 
+mp def threeIfs (x : UInt64) ensures True : Unit := do
+  let mut a := x
+  if a < 100 then
+    let _ := writeByte 1 a
+    a := a +% 1
+  else
+    a := a ^^^ 100
+  if a < 137 then
+    let _ := writeByte 1 a
+    a := a +% 1
+  else
+    a := a ^^^ 137
+  if a < 174 then
+    let _ := writeByte 1 a
+    a := a +% 1
+  let _ := writeByte 1 a
+
 #check (step.contract : step.Contract)
 #check (step.safe : step.SafeGoal)
 #check (step.denote_eq : step.DenoteEq)
@@ -69,6 +89,9 @@ mp def loopWrite (n : UInt64) ensures True : Unit := do
 #check (twoNumbers.safe : twoNumbers.SafeGoal)
 #check (loopWrite.denote_eq : loopWrite.DenoteEq)
 #check (loopWrite.contract : loopWrite.Contract)
+#check (threeIfs.denote_eq : threeIfs.DenoteEq)
+#check (threeIfs.safe : threeIfs.SafeGoal)
+#check (threeIfs.contract : threeIfs.Contract)
 
 set_option mp.proofHeartbeats 20000 in
 mp def wrongCount (n : UInt64) ensures events.length = 3 : Unit := do

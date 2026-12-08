@@ -293,11 +293,6 @@ theorem Place.setK_sound (width : Width) {scope : List Code} {c : Code} (p : Pla
     rw [← List.map_set]
     rfl
 
-/-- The Core values of a call's atoms. -/
-def Atoms.vals {scope cs : List Code} : Atoms scope cs → Store scope → List Val
-  | .nil, _ => []
-  | .cons (c := c) a rest, s => c.val (a.den s) :: rest.vals s
-
 theorem Atoms.vals_eq {scope cs : List Code} (args : Atoms scope cs) (s : Store scope) :
     args.vals s = (args.store s).cells := by
   induction args <;> simp_all [Atoms.vals, Atoms.store, Store.cells]
@@ -323,22 +318,33 @@ theorem Atoms.writeBack {scope cs : List Code} (args : Atoms scope cs) (s : Stor
       intro ty; cases ty <;> simp [Core.Ty.isByRef, Core.Ty.isExclusive]
     simp [Atoms.vals, State.writeBack, hex _ byVal.1, ih byVal.2]
 
-/-- A Core meaning agrees with a function of the normal form: for all arguments on which the
-function gives a result, the meaning gives the encoded result and leaves the world as it was. The
-arguments are taken one by one, after the encoded values `vals` of those taken before, so that
-`f.Agrees` of a function `f` that `mp def` made is this statement at `f`'s parameters. -/
-def Agree (m : Core.FnMeaning) (result : Code) :
-    (params : List Code) → Fun params result → List Val → Prop
-  | [], f, vals => ∀ world : World, (f : Option result.lean).isSome = true →
-    m vals world = (f : Option result.lean).map fun x =>
-      @Data.callResult result.lean result.data x world
-  | p :: ps, f, vals => ∀ x : p.lean, Agree m result ps (f x) (vals ++ [p.val x])
+/-- A Core meaning agrees with a function of the normal form over the world before a call: for
+all arguments and worlds on which the function gives a result `x`, the meaning gives `read x` of
+the world. The arguments are taken one by one, after the encoded values `vals` of those taken
+before, so that `f.Agrees` of a function `f` that `mp def` made is this statement at `f`'s
+parameters. -/
+def Agree (m : Core.FnMeaning) {T : Type} (read : T → World → Core.CallResult) :
+    (params : List Code) → (World → Fun params (Option T)) → List Val → Prop
+  | [], f, vals => ∀ world : World, (f world : Option T).isSome = true →
+    m vals world = (f world : Option T).map fun x => read x world
+  | p :: ps, f, vals => ∀ x : p.lean, Agree m read ps (fun w => f w x) (vals ++ [p.val x])
+
+/-- What a function without effects gives back: its result's encoding, with the world as it
+was. -/
+def pureRead (result : Code) (x : result.lean) (world : World) : Core.CallResult :=
+  @Data.callResult result.lean result.data x world
+
+/-- What an effectful function gives back: its result's encoding, with the world after the
+call. -/
+def fxRead (result : Code) (r : result.lean × World) (_ : World) : Core.CallResult :=
+  ⟨result.val r.1, [], r.2⟩
 
 theorem Atoms.apply_agree {m : Core.FnMeaning} {result : Code} {scope cs : List Code}
     (args : Atoms scope cs) (s : Store scope) :
-    ∀ {f : Fun cs result} {vals : List Val}, Agree m result cs f vals → ∀ {x : result.lean},
+    ∀ {f : Fun cs (Option result.lean)} {vals : List Val},
+      Agree m (pureRead result) cs (fun _ => f) vals → ∀ {x : result.lean},
       args.apply s f = some x → ∀ world, m (vals ++ args.vals s) world =
-        some (@Data.callResult result.lean result.data x world) := by
+        some (pureRead result x world) := by
   induction args with
   | nil =>
     intro f vals agree x h world
@@ -351,11 +357,12 @@ theorem Atoms.apply_agree {m : Core.FnMeaning} {result : Code} {scope cs : List 
 /-- Every callee of a list agrees in an environment with its normal form. -/
 def CalleesAgree (env : Core.Env) : List Callee → Prop
   | [] => True
-  | g :: gs => Agree (env g.sym) g.result g.params g.fn [] ∧ CalleesAgree env gs
+  | g :: gs => Agree (env g.sym) (pureRead g.result) g.params (fun _ => g.fn) [] ∧
+    CalleesAgree env gs
 
 theorem CalleesAgree.of_mem {env : Core.Env} {callees : List Callee} {g : Callee}
     (agree : CalleesAgree env callees) (mem : g ∈ callees) :
-    Agree (env g.sym) g.result g.params g.fn [] := by
+    Agree (env g.sym) (pureRead g.result) g.params (fun _ => g.fn) [] := by
   induction mem with
   | head => exact agree.1
   | tail _ _ ih => exact ih agree.2
@@ -382,6 +389,30 @@ theorem Tuple.toStore_ofStore : {cs : List Code} → (s : Store cs) → toStore 
   | [], () => rfl
   | [_], (_, ()) => rfl
   | _ :: _ :: _, (_, s) => congrArg (Prod.mk _) (Tuple.toStore_ofStore s)
+
+namespace Carried
+
+variable {T : Type} {world : Bool}
+
+@[simp] theorem val_mk (w : World) (x : T) : (mk w x : Carried world T).val = x := by
+  cases world <;> rfl
+
+/-- A state that holds the world `w'` gives it back, and one without the world gives `w`. -/
+theorem world_mk {w w' : World} (x : T) (h : world = true ∨ w' = w) :
+    (mk w' x : Carried world T).world w = w' := by
+  cases world
+  · exact (h.resolve_left Bool.false_ne_true).symm
+  · rfl
+
+theorem world_of_false (h : world = false) (p : Carried world T) (w : World) : p.world w = w := by
+  subst h
+  rfl
+
+end Carried
+
+theorem joinThen_eq {T B : Type} (world : Bool) (w : World) (x : Option (Carried world T))
+    (k : World → T → Option B) : joinThen world w x k = bind x fun p => k (p.world w) p.val := by
+  cases world <;> rfl
 
 /-- Restoring the variables changes no other variable. -/
 theorem Vars.restore_other {scope cs : List Code} (vars : Vars scope cs) {i : Nat}
@@ -428,10 +459,10 @@ theorem Vars.restore_tuple {scope cs : List Code} (vars : Vars scope cs) {keeps 
   · simp [Store.length_cells, Nat.le_of_not_lt hlt]
 
 /-- How a Core state holds the carried state of a loop that carries `vars` from the store `s` and
-calls nothing that changes the world `world`. -/
-def Vars.frame {scope cs : List Code} (vars : Vars scope cs) (s : Store scope) (world : World) :
-    Loop.Frame (Tuple cs) :=
-  ⟨fun p => (vars.restore (Tuple.toStore p) s).cells, fun _ => world⟩
+the world, or keeps the world `w` when it does not carry it. -/
+def Vars.frame {scope cs : List Code} (vars : Vars scope cs) (world : Bool) (s : Store scope)
+    (w : World) : Loop.Frame (Carried world (Tuple cs)) :=
+  ⟨fun p => (vars.restore (Tuple.toStore p.val) s).cells, fun p => p.world w⟩
 
 theorem retStep_some {result : Code} {β : Type} {returns : Bool} {x : result.lean} {b : β}
     {step : Loop.Step (retCode returns result).lean β} (h : retStep returns x b = some step) :
@@ -482,22 +513,24 @@ structure Ran (result : Code) (scope : List Code) (c : Code) (A : Type) where
   /-- the answer -/
   answer : A
 
-/-- The continuation of `k` for a Core signal takes the store `s` to the answer `a`: the end of
-the term or a `return` with the encoding of a value, a `break`, or a `continue`. -/
+/-- The continuation of `k` for a Core signal takes the store `s` and the world `w` to the answer
+`a`: the end of the term or a `return` with the encoding of a value, a `break`, or a
+`continue`. -/
 def Kont.Takes {result : Code} {scope : List Code} {c : Code} {A : Type}
-    (k : Kont result scope c A) (s : Store scope) : Signal → A → Prop
-  | .normal v, a => ∃ x, v = c.val x ∧ k.next s x = some a
-  | .ret v, a => ∃ x, v = result.val x ∧ k.ret s x = some a
-  | .brk, a => k.brk s = some a
-  | .cont, a => k.cont s = some a
+    (k : Kont result scope c A) (s : Store scope) (w : World) : Signal → A → Prop
+  | .normal v, a => ∃ x, v = c.val x ∧ k.next s w x = some a
+  | .ret v, a => ∃ x, v = result.val x ∧ k.ret s w x = some a
+  | .brk, a => k.brk s w = some a
+  | .cont, a => k.cont s w = some a
 
 /-- A Core outcome reaches the answer of a run: it leaves the term on the cells of a store that
-keeps each variable `keeps` names, which the run's continuation for its signal takes to the
-answer. -/
+keeps each variable `keeps` names, which with the outcome's world the run's continuation for its
+signal takes to the answer. -/
 def Ran.Reaches {result : Code} {scope : List Code} {c : Code} {A : Type}
     (run : Ran result scope c A) (keeps : Nat → Bool) (out : Outcome) : Prop :=
   ∃ s : Store scope, out.state.cells = s.cells ∧
-    (∀ i, keeps i = true → s.cells[i]? = run.store.cells[i]?) ∧ run.kont.Takes s out.signal run.answer
+    (∀ i, keeps i = true → s.cells[i]? = run.store.cells[i]?) ∧
+    run.kont.Takes s out.state.world out.signal run.answer
 
 variable {result : Code} {scope : List Code} {c : Code} {A : Type}
 
@@ -511,8 +544,9 @@ theorem Ran.Reaches.from {run : Ran result scope c A} {s1 : Store scope} {keeps1
 
 /-- A term that leaves before its end leaves the term around it as it is: the continuations of
 the term around it take its signal alike. -/
-theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code} {n : Store scope → d.lean → Option A}
-    {keeps fewer : Nat → Bool} {sig : Signal} {st : State}
+theorem Ran.Reaches.abrupt {run : Ran result scope c A} {d : Code}
+    {n : Store scope → World → d.lean → Option A} {keeps fewer : Nat → Bool} {sig : Signal}
+    {st : State}
     (reach : (⟨run.store, run.kont.withNext n, run.answer⟩ : Ran result scope d A).Reaches keeps ⟨sig, st⟩)
     (abrupt : ∀ v, sig ≠ .normal v) (sub : ∀ i, fewer i = true → keeps i = true) :
     run.Reaches fewer ⟨sig, st⟩ := by
@@ -534,41 +568,43 @@ theorem Ran.Reaches.pop {run : Ran result scope c A} {d : Code} {x : d.lean} {ke
   obtain ⟨sig, st⟩ := out
   cases sig <;> exact ht
 
-/-- Where the denotation of a typed term gives an answer, the Core meaning of its erasure, run on
-the cells of the store, gives an outcome that reaches the answer and leaves the world as it was.
-The proof is by induction on the term, with each callee read through its agreement. -/
+/-- Where the denotation of a typed term gives an answer, run on a store and the world of a Core
+state that holds its cells, the Core meaning of its erasure gives an outcome that reaches the
+answer, and that leaves the world as it was when the term does not call it. The proof is by
+induction on the term, with each callee without effects read through its agreement and each call
+of the world through Core's call. -/
 theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : List Code} {c : Code}
     (t : Exp callees result scope c) :
     t.ok = true → ∀ {A : Type} (run : Ran result scope c A) (st : State),
-      st.cells = run.store.cells → t.den run.store run.kont = some run.answer →
-      ∃ out, t.erase.eval setting.ctx st = some out ∧ out.state.world = st.world ∧
-        run.Reaches t.keeps out := by
+      st.cells = run.store.cells → t.den setting.ctx run.store st.world run.kont = some run.answer →
+      ∃ out, t.erase.eval setting.ctx st = some out ∧
+        (t.fx = false → out.state.world = st.world) ∧ run.Reaches t.keeps out := by
   induction t with
   | atom a =>
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (a.den run.store)) st.tick,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], rfl,
+      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], fun _ => rfl,
       run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | bin op ty a b =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := binK_some setting.ctx.width h
     exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
-      rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | un op ty a =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := unK_some setting.ctx.width h
     exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
-      rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | read p =>
     intro _ A run st hst h
     obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound setting.ctx.width hst h
-    exact ⟨.value (Code.val _ x) st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hg], rfl,
+    exact ⟨.value (Code.val _ x) st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hg], fun _ => rfl,
       run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | mk shape args =>
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (shape.build.apply (args.store run.store))) st.tick,
       by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, shape.build_val, Atoms.vals_eq],
-      rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | call g mem args =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := Option.bind_eq_some_iff.mp h
@@ -577,9 +613,18 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     have heval : (Exp.call (result := result) g mem args).erase.eval setting.ctx st =
         some ⟨.normal (g.result.val x), { st with steps := st.steps + 1 }⟩ := by
       simp [Exp.erase, Core.Exp.eval, Callee.sig, Atoms.mapM_eval, hst,
-        args.passArgs _ g.byValueParams, Core.Ctx.call, hm, Data.callResult,
+        args.passArgs _ g.byValueParams, Core.Ctx.call, hm, pureRead, Data.callResult,
         args.writeBack _ g.byValueParams, Core.Outcome.value]
-    exact ⟨_, heval, rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+    exact ⟨_, heval, fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+  | callFx g args =>
+    intro _ A run st hst h
+    obtain ⟨r, hr, hk⟩ := Option.bind_eq_some_iff.mp h
+    have heval : (Exp.callFx (callees := callees) (result := result) g args).erase.eval
+        setting.ctx st = some ⟨.normal (g.result.val r.1), { st with world := r.2, steps := st.steps + 1 }⟩ := by
+      simp [Exp.erase, Core.Exp.eval, Atoms.mapM_eval, hst, g.sigParams,
+        args.passArgs _ g.byValueParams, Effect.call_some hr, args.writeBack _ g.byValueParams,
+        Core.Outcome.value]
+    exact ⟨_, heval, by simp [Exp.fx], run.store, hst, fun _ _ => rfl, r.1, rfl, hk⟩
   | letIn name bound body ihb ihbody =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
@@ -594,9 +639,10 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
       obtain ⟨out2, h2, hw2, reach2⟩ := ihbody hok.2 ⟨(x, s1), run.kont.under, run.answer⟩
         (st1.push (Code.val _ x)) (by simp [State.push, hcells, Store.cells]) hk
       exact ⟨out2.pop, by simp [Exp.erase, Core.Exp.eval, h1, h2],
-        by simp [Outcome.pop, State.pop, hw2, State.push, hw1, State.tick],
+        fun hfx => by simp_all [Exp.fx, Outcome.pop, State.pop, State.push, State.tick],
         reach2.pop.from hframe fun i hi => by simp_all [Exp.keeps]⟩
-    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
+    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1],
+      fun hfx => hw1 (by simp_all [Exp.fx]), reach1.abrupt (by simp) sub⟩
   | assign p rhs ih =>
     intro hok A run st hst h
     simp only [Exp.ok] at hok
@@ -624,9 +670,11 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     case normal w =>
       obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
       obtain ⟨out2, h2, hw2, reach2⟩ := ihs hok.2 ⟨s1, run.kont, run.answer⟩ st1 hcells hk
-      exact ⟨out2, by simp [Exp.erase, Core.Exp.eval, h1, h2], hw2.trans hw1,
+      exact ⟨out2, by simp [Exp.erase, Core.Exp.eval, h1, h2],
+        fun hfx => by simp_all [Exp.fx, State.tick],
         reach2.from hframe fun i hi => by simp_all [Exp.keeps]⟩
-    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
+    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1],
+      fun hfx => hw1 (by simp_all [Exp.fx]), reach1.abrupt (by simp) sub⟩
   | @ite scope c cond thenB elseB join iht ihe =>
     intro hok A run st hst h
     simp only [Exp.ok, Bool.and_eq_true] at hok
@@ -638,54 +686,63 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
       simp only [Exp.den] at h
       cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at h
       · obtain ⟨out, he, hw, reach⟩ := ihe hoke run st.tick hst h
-        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+          fun hfx => hw (by simp_all [Exp.fx]),
           reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
       · obtain ⟨out, he, hw, reach⟩ := iht hokt run st.tick hst h
-        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+          fun hfx => hw (by simp_all [Exp.fx]),
           reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
-    | vars vars returns =>
-      simp only [Exp.den] at h
+    | vars vars returns world =>
+      simp only [Exp.den, joinThen_eq] at h
       obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
       rw [Vars.unpick_eq] at hrest
-      simp only at hjoin
-      -- the branch taken finishes with the value and the store the join gives back
+      simp only [Bool.and_eq_true, beq_iff_eq] at hjoin
+      -- the branch taken finishes with the value, the store and the world the join gives back
       have joined : ∀ {branch : Exp callees result scope c} {out : Outcome},
-          (∀ i, (Exp.ite cond thenB elseB (.vars vars returns)).keeps i = true →
+          (∀ i, (Exp.ite cond thenB elseB (.vars vars returns world)).keeps i = true →
             branch.keeps i = true) →
           (∀ i, (thenB.keeps i && elseB.keeps i) = true → branch.keeps i = true) →
-          (⟨run.store, Kont.join vars returns, p⟩ : Ran result scope c _).Reaches branch.keeps out →
-          run.Reaches (Exp.ite cond thenB elseB (.vars vars returns)).keeps out := by
-        rintro branch ⟨sig, stO⟩ sub covered ⟨s1, hcells, hframe, ht⟩
-        have same := vars.restore_tuple hjoin fun i _ hi => hframe i (covered i hi)
-        cases sig <;> simp only [Kont.Takes, Kont.join, reduceCtorEq, and_false, exists_false] at ht
+          (world = true ∨ out.state.world = st.world) →
+          (⟨run.store, Kont.join vars returns world, p⟩ : Ran result scope c _).Reaches
+            branch.keeps out →
+          run.Reaches (Exp.ite cond thenB elseB (.vars vars returns world)).keeps out := by
+        rintro branch ⟨sig, stO⟩ sub covered hwo ⟨s1, hcells, hframe, ht⟩
+        have same := vars.restore_tuple hjoin.1 fun i _ hi => hframe i (covered i hi)
+        cases sig <;> simp only [Kont.Takes, Kont.join, reduceCtorEq] at ht
         · obtain ⟨x, hx, hk⟩ := ht
           cases hk
-          rw [afterJoin_next] at hrest
+          simp only [Carried.val_mk, afterJoin_next, Carried.world_mk _ hwo] at hrest
           exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
             x, hx, hrest⟩
         · obtain ⟨x, hx, hk⟩ := ht
           cases returns <;> simp only [joinRet, reduceCtorEq, pure, Option.some.injEq] at hk
           subst hk
+          simp only [Carried.val_mk, Carried.world_mk _ hwo] at hrest
           exact ⟨_, hcells.trans same.symm, fun i hi => by rw [same]; exact hframe i (sub i hi),
             x, hx, hrest⟩
       cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at hp
       · obtain ⟨out, he, hw, reach⟩ := ihe hoke ⟨run.store, _, p⟩ st.tick hst hp
-        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all) reach⟩
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+          fun hfx => hw (by simp_all [Exp.fx]),
+          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all)
+            (by cases world <;> simp_all [State.tick]) reach⟩
       · obtain ⟨out, he, hw, reach⟩ := iht hokt ⟨run.store, _, p⟩ st.tick hst hp
-        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he], hw,
-          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all) reach⟩
+        exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+          fun hfx => hw (by simp_all [Exp.fx]),
+          joined (fun i hi => by simp_all [Exp.keeps]) (fun i hi => by simp_all)
+            (by cases world <;> simp_all [State.tick]) reach⟩
   | ret a =>
     intro _ A run st hst h
     exact ⟨⟨.ret (Code.val _ (a.den run.store)), st.tick⟩,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], rfl, run.store, hst,
+      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], fun _ => rfl, run.store, hst,
       fun _ _ => rfl, _, rfl, h⟩
   | brk =>
     intro _ A run st hst h
-    exact ⟨⟨.brk, st.tick⟩, rfl, rfl, run.store, hst, fun _ _ => rfl, h⟩
+    exact ⟨⟨.brk, st.tick⟩, rfl, fun _ => rfl, run.store, hst, fun _ _ => rfl, h⟩
   | cont =>
     intro _ A run st hst h
-    exact ⟨⟨.cont, st.tick⟩, rfl, rfl, run.store, hst, fun _ _ => rfl, h⟩
+    exact ⟨⟨.cont, st.tick⟩, rfl, fun _ => rfl, run.store, hst, fun _ _ => rfl, h⟩
   | guard pre dec body ih =>
     intro hok A run st hst h
     simp only [Exp.den] at h
@@ -694,36 +751,48 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     · cases h
   | @loop scope cs d head vars body ih =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true] at hok
+    simp only [Exp.ok, Bool.and_eq_true, beq_iff_eq] at hok
     simp only [Exp.den] at h
     obtain ⟨⟨ret?, p⟩, hrun, hafter⟩ := Option.bind_eq_some_iff.mp h
     rw [Vars.unpick_eq] at hafter
+    -- a loop that does not carry the world keeps it
+    have kept : head.world = false → ∀ q : Carried head.world (Tuple cs), q.world st.world = st.world :=
+      fun hwd q => Carried.world_of_false hwd q st.world
     have agrees : @Loop.Agrees _ _ _ head.ty.counter (retCode head.returns result).data
         ⟨setting.ctx, head.ty, head.lo.erase, head.hi.erase, body.erase⟩ st
-        (vars.frame run.store st.world)
+        (vars.frame head.world run.store st.world)
         ⟨⟨head.lo.den run.store, head.hi.den run.store⟩, head.limit,
-          Tuple.ofStore (vars.pick run.store), named head.name fun i p =>
-            vars.unpick (Tuple.toStore p) run.store fun s' =>
-              body.den (i, s') (Kont.loop vars head.returns)⟩ := by
-      refine @Loop.Agrees.mk _ _ _ head.ty.counter (retCode head.returns result).data _ _ _ _ ?_ ?_ ?_ ⟨?_, rfl⟩
+          Carried.mk st.world (Tuple.ofStore (vars.pick run.store)), named head.name fun i p =>
+            vars.unpick (Tuple.toStore p.val) run.store fun s' =>
+              body.den setting.ctx (i, s') (p.world st.world)
+                (Kont.loop vars head.returns head.world)⟩ := by
+      refine @Loop.Agrees.mk _ _ _ head.ty.counter (retCode head.returns result).data _ _ _ _ ?_ ?_ ?_
+        ⟨?_, (Carried.world_mk _ (.inr rfl)).symm⟩
       · simp [hst, Atom.evalScalar_erase, counter_toNat]
       · simp [hst, Atom.evalScalar_erase, counter_toNat]
-      · -- an iteration of the body: its outcome is a step with the variables it leaves
+      · -- an iteration of the body: its outcome is a step with the state it leaves
         intro x p st' _ _ hold step hstep
-        simp only [named, Vars.unpick_eq] at hstep
-        obtain ⟨out, he, hw, s2, hc2, hf2, ht⟩ := ih hok.1 ⟨(x, _), Kont.loop vars head.returns, step⟩
+        have hw' : p.world st.world = st'.world := hold.2.symm
+        simp only [named, Vars.unpick_eq, hw'] at hstep
+        obtain ⟨out, he, hw, s2, hc2, hf2, ht⟩ :=
+          ih hok.1.1 ⟨(x, _), Kont.loop vars head.returns head.world, step⟩
           (st'.push (.scalar head.ty (@Scalar.toNat _ head.ty.counter.toScalar x)))
           (by simp [State.push, Store.cells, hold.1, Vars.frame, scalar_val, counter_toNat]) hstep
-        have hcells : (vars.frame run.store st.world).cellsOf (Tuple.ofStore (vars.pick s2.2)) =
-            s2.2.cells :=
-          vars.restore_tuple hok.2 fun i hi hk => by
+        have hcells : (vars.frame head.world run.store st.world).cellsOf
+            (Carried.mk out.state.world (Tuple.ofStore (vars.pick s2.2))) = s2.2.cells := by
+          simp only [Vars.frame, Carried.val_mk]
+          exact vars.restore_tuple hok.1.2 fun i hi hk => by
             have := hf2 (i + 1) hk
             simp only [Store.cells, List.getElem?_cons_succ] at this
             rw [this, vars.restore_other hi]
         have hpop : out.pop.state.cells = s2.2.cells := by
           simp [Outcome.pop, State.pop, hc2, Store.cells]
-        have hworld : out.pop.state.world = st.world := by
-          simp [Outcome.pop, State.pop, hw, State.push, hold.2, Vars.frame]
+        have hworld : out.pop.state.world = (vars.frame head.world run.store st.world).worldOf
+            (Carried.mk out.state.world (Tuple.ofStore (vars.pick s2.2))) := by
+          refine (Carried.world_mk _ ?_).symm
+          rcases Bool.eq_false_or_eq_true head.world with hwd | hwd
+          · exact .inl hwd
+          · exact .inr ((hw (hok.2 ▸ hwd)).trans (hw'.symm.trans (kept hwd p)))
         dsimp only
         rw [he, Option.map_some]
         obtain ⟨sig, stE⟩ := out
@@ -738,22 +807,28 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
         · obtain ⟨_, rfl, hk⟩ := ht
           obtain ⟨y, rfl, hy⟩ := retStep_some hk
           exact ⟨hy.symm, hpop.trans hcells.symm, hworld⟩
-      · simp only [Vars.frame, Tuple.toStore_ofStore, vars.restore_pick run.store fun _ _ => rfl, hst]
+      · simp only [Vars.frame, Carried.val_mk, Tuple.toStore_ofStore,
+          vars.restore_pick run.store fun _ _ => rfl, hst]
     have exit := @Loop.eval_agrees _ _ _ head.ty.counter (retCode head.returns result).data _ _ _ _ _
       agrees hrun
     -- after the loop, the store holds the carried variables it ended with
     have frameAfter : ∀ i, (Exp.loop head vars body).keeps i = true →
-        (vars.restore (Tuple.toStore p) run.store).cells[i]? = run.store.cells[i]? := fun i hi =>
+        (vars.restore (Tuple.toStore p.val) run.store).cells[i]? = run.store.cells[i]? := fun i hi =>
       vars.restore_other (by simp_all [Exp.keeps]) _ _
     cases ret? with
     | none =>
       obtain ⟨stE, he, hold⟩ := exit
-      rw [afterLoop_none] at hafter
-      exact ⟨_, he, hold.2, _, hold.1, frameAfter, (), rfl, hafter⟩
+      have hwE : p.world st.world = stE.world := hold.2.symm
+      rw [hwE, afterLoop_none] at hafter
+      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hok.2.trans hfx) p), _, hold.1, frameAfter,
+        (), rfl, hafter⟩
     | some v =>
       obtain ⟨stE, he, hold⟩ := exit
+      have hwE : p.world st.world = stE.world := hold.2.symm
+      rw [hwE] at hafter
       obtain ⟨x, hx, hk⟩ := afterLoop_some hafter
-      exact ⟨_, he, hold.2, _, hold.1, frameAfter, x, hx, hk⟩
+      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hok.2.trans hfx) p), _, hold.1, frameAfter,
+        x, hx, hk⟩
 
 /-! ## Functions -/
 
@@ -775,13 +850,12 @@ theorem finalValues_byValue (st : State) : ∀ (tys : List Core.Ty) (next : Nat)
 
 /-- A function over a store agrees with a meaning when its body does on the store of all its
 arguments: `Fun.lam` takes the arguments one by one, as `Agree` does. -/
-theorem Fun.lam_agree {m : Core.FnMeaning} {result : Code} :
+theorem Fun.lam_agree {m : Core.FnMeaning} {T : Type} {read : T → World → Core.CallResult} :
     ∀ (params : List Code) {scope : List Code}
-      (body : Store (params.reverseAux scope) → Option result.lean) (outer : Store scope),
-      (∀ (s : Store (params.reverseAux scope)) (world : World), (body s).isSome = true →
-        m s.cells.reverse world = (body s).map fun x =>
-          @Data.callResult result.lean result.data x world) →
-      Agree m result params (Fun.lam params body outer) outer.cells.reverse
+      (body : World → Store (params.reverseAux scope) → Option T) (outer : Store scope),
+      (∀ (s : Store (params.reverseAux scope)) (world : World), (body world s).isSome = true →
+        m s.cells.reverse world = (body world s).map fun x => read x world) →
+      Agree m read params (fun w => Fun.lam params (body w) outer) outer.cells.reverse
   | [], _, body, outer, agree => fun world => agree outer world
   | p :: ps, _, body, outer, agree => fun x => by
     have := Fun.lam_agree ps body (x, outer) agree
@@ -801,28 +875,58 @@ structure Erases {callees : List Callee} {result : Code} (fn : Core.Fn) (params 
   /-- every join covers its branches' assignments -/
   joins : body.ok = true
 
-/-- The Core meaning of a function whose body is the erasure of a typed term agrees with the
-normal form the term denotes, in every setting whose callees agree with theirs. This is
-`f.Agrees` of the function, so `f.denote_eq` is this theorem at the function's typed term. -/
-theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting callees)
+/-- Where the denotation of a function's body gives an answer, on the store of the arguments and
+a world, the Core meaning of the function gives back the encoding of a value `x` and a world
+that `finish` takes, with `x`, to the answer, and that is the world before the call when the body
+does not call the world. -/
+theorem Exp.call_body {callees : List Callee} {result : Code} (setting : Setting callees)
     {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
-    (erases : Erases fn params body) :
-    Agree (Core.Fn.meaning setting.ctx fn) result params (normalForm params body) [] := by
-  refine Fun.lam_agree params (scope := []) _ () fun s world some => ?_
-  obtain ⟨answer, hans⟩ := Option.isSome_iff_exists.mp some
+    (erases : Erases fn params body) {T : Type} {finish : result.lean → World → T}
+    (s : Store (params.reverseAux [])) (world : World) {answer : T}
+    (h : body.den setting.ctx s world (Kont.body result _ finish) = some answer) :
+    ∃ x after, Core.Fn.meaning setting.ctx fn s.cells.reverse world = some ⟨result.val x, [], after⟩ ∧
+      (body.fx = false → after = world) ∧ finish x after = answer := by
   have hbv : (fn.sig.params).all (fun ty => !ty.isByRef) = true := by
     simpa [erases.sig, byValue] using erases.byValueParams
   have hlen : fn.sig.params.length = s.cells.reverse.length := by
     simp [erases.sig, Store.length_cells]
-  obtain ⟨out, heval, hw, reach⟩ := body.sound setting erases.joins
-    ⟨s, Kont.body result _, answer⟩ ⟨s.cells, world, 0⟩ rfl hans
-  rw [hans]
+  obtain ⟨out, heval, hw, _, _, _, ht⟩ := body.sound setting erases.joins
+    ⟨s, Kont.body result _ finish, answer⟩ ⟨s.cells, world, 0⟩ rfl h
   simp only [Core.Fn.meaning, entryCells_byValue _ _ 0 hlen hbv, List.reverse_reverse,
     List.reverse_nil, List.append_nil, erases.erasure, heval, finalValues_byValue _ _ 0 hbv]
-  obtain ⟨_, _, _, ht⟩ := reach
   cases hsig : out.signal <;> rw [hsig] at ht <;> simp only [Kont.Takes, Kont.body] at ht
   all_goals first
-    | (obtain ⟨x, rfl, hx⟩ := ht; cases hx; simp [Core.Signal.result, hw, Data.callResult])
+    | (obtain ⟨x, rfl, hx⟩ := ht
+       exact ⟨x, _, by simp [Core.Signal.result], hw, Option.some.inj hx⟩)
     | cases ht
+
+/-- The Core meaning of a function without effects whose body is the erasure of a typed term
+agrees with the normal form the term denotes, in every setting whose callees agree with theirs.
+This is `f.Agrees` of the function, so `f.denote_eq` is this theorem at the function's typed
+term. -/
+theorem Exp.agrees {callees : List Callee} {result : Code} (setting : Setting callees)
+    {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
+    (erases : Erases fn params body) (pure : body.fx = false) :
+    Agree (Core.Fn.meaning setting.ctx fn) (pureRead result) params
+      (fun w => normalForm setting.ctx w params body) [] := by
+  refine Fun.lam_agree params (scope := []) _ () fun s world some => ?_
+  obtain ⟨answer, hans⟩ := Option.isSome_iff_exists.mp some
+  obtain ⟨x, after, hm, hw, rfl⟩ := Exp.call_body setting erases s world hans
+  rw [hm, hans, hw pure]
+  rfl
+
+/-- The Core meaning of an effectful function whose body is the erasure of a typed term agrees
+with the normal form the term denotes, in every setting whose callees without effects agree with
+theirs. This is `f.Agrees` of the function at the setting's context. -/
+theorem Exp.agreesFx {callees : List Callee} {result : Code} (setting : Setting callees)
+    {params : List Code} {body : Exp callees result (params.reverseAux []) result} {fn : Core.Fn}
+    (erases : Erases fn params body) :
+    Agree (Core.Fn.meaning setting.ctx fn) (fxRead result) params
+      (fun w => normalFormFx params body setting.ctx w) [] := by
+  refine Fun.lam_agree params (scope := []) _ () fun s world some => ?_
+  obtain ⟨answer, hans⟩ := Option.isSome_iff_exists.mp some
+  obtain ⟨x, after, hm, -, rfl⟩ := Exp.call_body setting erases s world hans
+  rw [hm, hans]
+  rfl
 
 end Millipede.Typed

@@ -227,8 +227,7 @@ def withNamedQuotContext (name : Name) (part : String) (x : CommandElabM Unit) :
   withInitQuotContext (some (hash (name.str part))) x
 
 /-- The loops of a block, in the order `vcgen` meets them, each with the number of variables it
-carries when it carries the world, last, as a loop of an effectful function that calls the world
-does. -/
+carries when it carries the world, as a loop of an effectful function that calls the world does. -/
 partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List (Option Nat)) :=
   b.foldlM (init := []) fun acc st => return acc ++ (← match st with
     | .ite _ t e => return (← loopWorlds effectful t) ++ (← loopWorlds effectful e)
@@ -434,9 +433,10 @@ reads each `if` followed by more statements with `Spec.bind_ite`, so the conditi
 with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of `effectHyps`.
 The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its proofs in
 place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
-result, which `checkSealed` refuses. -/
-def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name) :
-    TermElabM (TSyntax `tactic) := do
+result, which `checkSealed` refuses. A loop carries the world first when `worldFirst` holds, as in
+a typed term's normal form, and last otherwise. -/
+def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
+    (worldFirst : Bool) : TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
@@ -447,12 +447,14 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
-  -- a loop that carries the world keeps it an extension of the world before the call
+  -- a loop that carries the world keeps it an extension of the world before the call; a typed
+  -- term's normal form carries it first, and one in `do` notation last
   let invTerms ← loops.toArray.mapM fun
     | none => `(fun _ _ _ => True)
     | some k => do
       let s := mkIdent `__mp_s
-      let world ← (List.range (k - 1)).foldlM (init := ← `(($s).2)) fun t _ => `(($t).2)
+      let world ← if worldFirst then `(($s).2.1)
+        else (List.range (k - 1)).foldlM (init := ← `(($s).2)) fun t _ => `(($t).2)
       `(fun _ _ $s:ident => ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
   -- an effectful function's calls of the world are read with their triples
@@ -463,8 +465,10 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
   let lemmas := lemmas ++ #[← `(Lean.Parser.Tactic.grindParam| $assoc:ident),
     ← `(Lean.Parser.Tactic.grindParam| $appendNil:ident)]
   -- a statement after an `if` is verified once, from the `if`'s result, rather than once in each
-  -- branch
-  let vcArgs := fxHyps.push (← `(Lean.Parser.Tactic.simpLemma| Millipede.Spec.bind_ite))
+  -- branch; what follows a join that gives back the world is read with `Effect.bindJoin_triple`,
+  -- so that it holds the world as the world before the join followed by events
+  let vcArgs := fxHyps ++ #[← `(Lean.Parser.Tactic.simpLemma| Millipede.Spec.bind_ite),
+    ← `(Lean.Parser.Tactic.simpLemma| Millipede.Effect.bindJoin_triple)]
   let (haves, joinParams) ← joinFacts info callees
   let lemmas := lemmas ++ joinParams ++ fxFacts
   let grind ← `(tactic| grind (abstractProof := false) [$lemmas,*])
@@ -480,17 +484,21 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
       ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray)
     let ctx := mkIdent `__mp_ctx
+    -- the hypothesis that the arguments are admitted is read before `vcgen`, and afterwards only
+    -- the goals are, so that the calls in the hypotheses of `Spec.bind_ite` keep the arguments that
+    -- the facts of `effectHyps` name
     let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
-        ← `(tactic| intros)] ++ fxSetup ++ haves ++
+        ← `(tactic| intros), ← `(tactic| (try simp (disch := omega) only [$admitArgs,*] at *))] ++
+      fxSetup ++ haves ++
       -- the goals `vcgen` leaves no longer need the triples, which would slow `grind` down
       #[← `(tactic| $vc:tactic)] ++
       -- `vcgen` may meet a loop more than once, on each path to it, and its copies take the
       -- invariant of the loops given
       (← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))).toArray ++
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
-          (try subst_vars) <;> (try simp only [$post:ident, $worldArgs,*] at *) <;>
-          (try simp (disch := omega) only [$admitArgs,*] at *) <;>
-          $grind:tactic))]
+          (try simp only [$post:ident, $worldArgs,*] at *) <;> (try subst_vars) <;>
+          (try simp only [$worldArgs,*]) <;>
+          (try simp (disch := omega) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
   let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
   `(tactic| (intros; first
@@ -1561,17 +1569,19 @@ def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
     addEqnLemmas info.name
 
 /-- The typed term of a function's body and its normal form, when a typed term covers the body:
-a function without effects or generic parameters, whose callees are such functions too. `ids` are the unique ids of the parameters. -/
+a function without generic parameters, whose callees are not generic either. `ids` are the unique
+ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
-  unless mp.typedTerms.get (← getOptions) && !info.effectful && info.generic.isEmpty do return none
+  unless mp.typedTerms.get (← getOptions) && info.generic.isEmpty do return none
   let env ← getEnv
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
       let b ← Translate.translate env
         { params := ids.zip (info.params.map (·.2)), result := info.result, body := body,
-          callees := pureCallees env info.callees, pre? := pre? }
+          callees := pureCallees env info.callees, pre? := pre?, fx := info.effectful }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
+      trace[mp.translate] "{info.name}: the normal form {value}"
       return some (b, type, value))
     fun e => do
       trace[mp.translate] "{info.name}: {e.toMessageData}"
@@ -1880,6 +1890,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM do
     autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
+      typed?.isSome
   let specMsg ← if info.hasNormalForm then proveSpec info.toFnDecl auto else pure none
   let coreMsgs ← if stated then
       proveCore info info.callees (if info.hasNormalForm then some auto else none)

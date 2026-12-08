@@ -4,6 +4,7 @@ public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
+public meta import Millipede.Meta.Normal
 
 /-!
 # The typed term of a body and its normal form
@@ -16,15 +17,17 @@ term: one theorem, proved once, whose premises are the callees' agreements.
 
 The translation covers straight-line code over scalars, `()`, arrays and structures without
 indices or ghost fields, with reads and assignments of their fields and elements, `if`, loops over
-a range, and calls of functions without effects. A body with anything else fails
-to translate, and `mp def` falls back to the normal form in `do` notation and the symbolic
-evaluation of `mp_eval`.
+a range, and calls of functions and externs whose parameters are passed by value. A body with
+anything else fails to translate, and `mp def` falls back to the normal form in `do` notation and
+the symbolic evaluation of `mp_eval`. The normal form of an effectful function takes the context of
+a run and the world before the call, and `f.denote_eq` is `Typed.Exp.agreesFx` at its term.
 
 An `if` with nothing after it in its block, or with a branch that always leaves the block by
 `return`, `break` or `continue`, copies what follows it into each branch, where it appears once in
 the normal form all the same. Any other `if` is a join: its branches give back its value and the
 variables of the scope they assign, and what follows runs once. A loop carries the variables of
-the scope its body assigns. A joined branch may `return`, and the join then gives back either
+the scope its body assigns, and a join or a loop whose branches or body call the world gives the
+world back too, first. A joined branch may `return`, and the join then gives back either
 the value returned or its own, which `Loop.afterIf` tells apart. A `break` or `continue` inside a
 joined branch is not covered. A `requires` clause or an accessor's precondition is a guard,
 which runs no code and which the normal form tests with `if`.
@@ -142,6 +145,18 @@ def size32 : Core.Scalar → Nat
   | .bool => 2
   | .usize => 2 ^ 32
 
+/-- The `Typed.FxCallee` of an extern or effectful function `fn`, which a call names as `callee`,
+with the evidence that its signature's parameters are its codes' types and are passed by value. -/
+def fxCalleeOf (fn : Name) (callee : Core.Callee) : MetaM Expr := do
+  let some decl := findFn? (← getEnv) fn | throwError "`{fn}` has no record"
+  unless decl.generic.isEmpty do throwError "a typed term does not call a generic function"
+  let params := listOf codeTy (← decl.params.mapM (codeOf ·.2))
+  let sig := mkConst (fn ++ `sig)
+  let sigParams := eqRefl (mkApp (.const ``List [0]) (tc ``Core.Ty)) (mkApp (tc ``Core.Sig.params) sig)
+  checkEvidence (mkAppN (tc ``Typed.FxCallee.mk)
+      #[params, ← codeOf decl.result, toExpr callee, sig, sigParams, reflTrue])
+    m!"`{fn}` takes a parameter that a typed term does not pass"
+
 /-- What the translation of one body reads: the callees, the result's code, and each callee by
 its Lean name, with its record and the proof that it is in the list. -/
 structure Ctx where
@@ -248,21 +263,25 @@ def varsOf (g : Env) (ids : List (Nat × String)) : Expr × Expr :=
         mkApp3 (.const ``List.cons [1]) codeTy g.codes[l]! cs)
 
 /-- The join of the variables of `ids` in scope, of branches that may return when `returns`
-holds. -/
-def joinVars (g : Env) (ids : List (Nat × String)) (returns : Bool) : Expr :=
+holds, and that call the world when `world` holds. -/
+def joinVars (g : Env) (ids : List (Nat × String)) (returns world : Bool) : Expr :=
   let (e, cs) := varsOf g ids
-  mkApp4 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns)
+  mkApp5 (tc ``Typed.Join.vars) g.scope cs e (toExpr returns) (toExpr world)
+
+/-- Whether a block calls the world, with a call of an extern or an effectful function. -/
+def callsWorld (b : List St) : MetaM Bool := (blockCallees b).anyM isEffectful
 
 /-- An `if` on the atom `cond`: when `copy` holds each branch runs what follows it, and otherwise
-the branches join and give back the variables `assigned` names that are in scope, or the value a
-branch returns when `returns` holds. -/
+the branches join and give back the variables `assigned` names that are in scope, the value a
+branch returns when `returns` holds, and the world when `world` holds. -/
 def ite (g : Env) (copy : Bool) (cond : TExp) (assigned : List (Nat × String))
-    (thenB elseB : Env → TM TExp) (returns : Bool := false) : TM TExp := do
+    (thenB elseB : Env → TM TExp) (returns world : Bool := false) : TM TExp := do
   let inner := if copy then g else { g with canRet := returns, canBrk := false }
   let (t, ct) ← thenB inner
   let (e, ce) ← elseB inner
   let c ← unify ct ce
-  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope else joinVars g assigned returns
+  let join := if copy then mkApp (tc ``Typed.Join.copy) g.scope
+    else joinVars g assigned returns world
   return (mkAppN (← exp ``Typed.Exp.ite) #[g.scope, c, cond.1, t, e, join], c)
 
 /-- The bounds of a loop at the point of the loop: its counter's first value and bound, and for a
@@ -338,11 +357,14 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
       (h.var g.depth), bound.2)
     let (p, c) := fieldPlace base (← fieldOf e.ty k fname fty) (← codeOf fty) g'
     letIn g none bound (mkApp3 (← exp ``Typed.Exp.read) g'.scope c p, c)
-  | .call fn (.fn _) _ args res =>
-    let some (_, callee, mem) := (← read).calleeOf.find? (·.1 == fn)
-      | throwError "`{fn}` is not a callee without effects"
+  | .call fn callee _ args res =>
     let c ← codeOf res
-    trAtoms g args fun g as => do return (mkApp4 (← exp ``Typed.Exp.call) g.scope callee mem as, c)
+    if let some (_, g', mem) := (← read).calleeOf.find? (·.1 == fn) then
+      trAtoms g args fun g as => do return (mkApp4 (← exp ``Typed.Exp.call) g.scope g' mem as, c)
+    else
+      unless ← isEffectful fn do throwError "`{fn}` is not a callee"
+      let fx ← fxCalleeOf fn callee
+      trAtoms g args fun g as => do return (mkApp3 (← exp ``Typed.Exp.callFx) g.scope fx as, c)
   | .ite c a b _ => trAtom g c fun g c => ite g tail (c g) [] (trExp · tail a) (trExp · tail b)
   | _ => throwError "a typed term does not cover this expression"
 
@@ -445,10 +467,11 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
     let (r, c') ← trExp g false rhs
     unless c == c' do throwError "an assignment of another type"
     return (mkAppN (← exp ``Typed.Exp.assign) #[g.scope, c, p, r], tc ``Typed.Code.unit)
-  | .ite c t e =>
+  | .ite c t e => do
     let copy := tail || leaves t || leaves e
+    let world ← callsWorld (t ++ e)
     trAtom g c fun g c => ite g copy (c g) (assignedIn (t ++ e)) (trBlock · tail t) (trBlock · tail e)
-      (g.canRet && hasReturn (t ++ e))
+      (g.canRet && hasReturn (t ++ e)) world
   | .ret e => do
     unless g.canRet do throwError "a typed term does not cover a `return` in a joined branch"
     let result := (← read).result
@@ -493,17 +516,19 @@ partial def trLoop (g : Env) (loop : St) (bounds : LoopBounds) : TM TExp := do
       let (guard, _) ← letIn gb none test leave
       pure (mkAppN (← exp ``Typed.Exp.seq) #[gb.scope, tc ``Typed.Code.unit, d, guard, b], d)
   let head := mkAppN (tc ``Typed.LoopHead.mk) #[g.scope, toExpr s, (bounds.lo g).1, (bounds.hi g).1,
-    mkNatLit limit, mkStrLit name.toString, toExpr (hasReturn body)]
+    mkNatLit limit, mkStrLit name.toString, toExpr (hasReturn body), toExpr (← callsWorld body)]
   return (mkAppN (← exp ``Typed.Exp.loop) #[g.scope, cs, d, head, vars, b], tc ``Typed.Code.unit)
 end
 
 /-- The typed term of a function's body and what its theorem names: the codes of the parameters,
-first parameter first, the code of the result, the callees, and the term. -/
+first parameter first, the code of the result, the callees, the term, and whether the function is
+effectful. -/
 structure Body where
   params : Expr
   result : Expr
   callees : Expr
   term : Expr
+  fx : Bool
 
 /-- The `Typed.Callee` of a function without effects whose parameters are passed by value. -/
 def calleeOf (decl : FnDecl) : MetaM Expr := do
@@ -513,18 +538,19 @@ def calleeOf (decl : FnDecl) : MetaM Expr := do
     (tc decl.name) (mkStrLit decl.sym) reflTrue
 
 /-- What a body's typed term is written from: the unique ids and types of its parameters, its
-result's type, its statements, its callees in the order of the premises of its `DenoteEq`, and
-its precondition when it has a `requires` clause. -/
+result's type, its statements, its callees without effects in the order of the premises of its
+`DenoteEq`, its precondition when it has a `requires` clause, and whether it is effectful. -/
 structure Source where
   params : List (Nat × MTy)
   result : MTy
   body : List St
   callees : List Name
   pre? : Option Name := none
+  fx : Bool := false
 
 /-- The typed term of a body. -/
 def translate (env : Environment) (src : Source) : MetaM Body := do
-  let { params, result, body, callees, pre? } := src
+  let { params, result, body, callees, pre?, fx } := src
   let calleeTy := tc ``Typed.Callee
   let decls ← callees.mapM fun c => do
     let some decl := findFn? env c | throwError "`{c}` has no record"
@@ -559,13 +585,14 @@ def translate (env : Environment) (src : Source) : MetaM Body := do
   -- the code of a branch that returns and that nothing joins with is any code
   for m in (← getMVars term) do m.assign (tc ``Typed.Code.unit)
   return { params := listOf codeTy codes.toList, result := resultCode, callees := list,
-           term := ← instantiateMVars term }
+           term := ← instantiateMVars term, fx }
 
 /-- The definitions that the partial evaluation of a denotation unfolds. -/
 def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.lam, ``Typed.Exp.den,
   ``Typed.Kont.body, ``Typed.Kont.under, ``Typed.Kont.withNext, ``Typed.Kont.join,
   ``Typed.Kont.loop, ``Typed.Tuple, ``Typed.Tuple.ofStore, ``Typed.Tuple.toStore,
-  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop,
+  ``Typed.retCode, ``Typed.retStep, ``Typed.afterLoop, ``Typed.normalFormFx, ``Typed.Carried,
+  ``Typed.Carried.mk, ``Typed.Carried.val, ``Typed.Carried.world, ``Typed.joinThen, ``Typed.Atoms.vals, ``Typed.Code.val,
   ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
   ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
@@ -620,12 +647,33 @@ def nameBinders : List Name → Expr → Expr
   | n :: ns, .forallE _ t b bi => .forallE n t (nameBinders ns b) bi
   | _, e => e
 
+/-- `e` with each `@inferInstance α i` written `i`, as the elaborator writes an instance. -/
+def dropInferInstance (e : Expr) : Expr :=
+  e.replace fun e => match e.getAppFnArgs with
+    | (``inferInstance, #[_, i]) => some i
+    | _ => none
+
 /-- The normal form of a typed body, its type and its value over the parameters `names`: the
-denotation partially evaluated, which mentions nothing of the typed terms. -/
+denotation partially evaluated, which mentions nothing of the typed terms. The normal form of an
+effectful body takes the context of a run and the world first, and that of any other body mentions
+neither. -/
 def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
-  let value := mkApp4 (tc ``Typed.normalForm) b.callees b.result b.params b.term
-  let value := nameBinders names (rawNumerals (dropNamed (← partialEval value)))
-  let type := nameBinders names (← partialEval (mkApp2 (tc ``Typed.Fun) b.params b.result))
+  withLocalDeclD `__mp_ctx (tc ``Core.Ctx) fun ctx => withLocalDeclD `__mp_world (tc ``World) fun w => do
+  let result := mkApp (tc ``Typed.Code.lean) b.result
+  let (value, out) := if b.fx then
+      (mkAppN (tc ``Typed.normalFormFx) #[b.callees, b.result, b.params, b.term, ctx, w],
+        mkApp2 (.const ``Prod [0, 0]) result (tc ``World))
+    else (mkAppN (tc ``Typed.normalForm) #[b.callees, b.result, ctx, w, b.params, b.term], result)
+  let value := rawNumerals (dropNamed (← partialEval value))
+  let type ← partialEval (mkApp2 (tc ``Typed.Fun) b.params (mkApp (.const ``Option [0]) out))
+  let (value, type, names) ← if b.fx then
+      pure (dropInferInstance (← mkLambdaFVars #[ctx, w] value), ← mkForallFVars #[ctx, w] type,
+        [`__mp_ctx, `__mp_world] ++ names)
+    else do
+      if value.containsFVar ctx.fvarId! || value.containsFVar w.fvarId! then
+        throwError "the normal form of a body without effects reads the world"
+      pure (value, type, names)
+  let (value, type) := (nameBinders names value, nameBinders names type)
   for e in [value, type] do
     if let some c := e.find? fun
         | .const n _ => (`Millipede.Typed).isPrefixOf n
@@ -650,7 +698,8 @@ def denoteProof (b : Body) (core stmt : Expr) : MetaM Expr :=
       refl (mkApp (.const ``List [0]) (tc ``Core.Ty))
         (mkApp (tc ``Core.Sig.params) (mkApp (tc ``Core.Fn.sig) core)),
       reflTrue, reflTrue]
-    mkLambdaFVars xs (mkAppN (tc ``Typed.Exp.agrees)
-      #[b.callees, b.result, setting, b.params, b.term, core, erases])
+    let args := #[b.callees, b.result, setting, b.params, b.term, core, erases]
+    mkLambdaFVars xs <| if b.fx then mkAppN (tc ``Typed.Exp.agreesFx) args
+      else mkAppN (tc ``Typed.Exp.agrees) (args.push (refl (tc ``Bool) (tc ``Bool.false)))
 
 end Millipede.Meta.Translate
