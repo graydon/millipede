@@ -1,11 +1,8 @@
 module
 
-public import Millipede.Meta.Normal
 public import Millipede.Meta.Data
-public import Millipede.Meta.Denote
 public import Millipede.Meta.Linear
-public import Millipede.Meta.Safe
-public meta import Millipede.Meta.Normal
+public import Millipede.Core.SemProofs
 public meta import Millipede.Meta.Linear
 public meta import Millipede.Meta.Data
 public import Millipede.Meta.Foreign
@@ -226,21 +223,66 @@ def withNamedQuotContext (name : Name) (part : String) (x : CommandElabM Unit) :
     CommandElabM Unit :=
   withInitQuotContext (some (hash (name.str part))) x
 
-/-- The loops of a block, in the order `vcgen` meets them, each with the number of variables it
-carries when it carries the world, as a loop of an effectful function that calls the world does. -/
-partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List (Option Nat)) :=
+/-- The loops of a block, in the order `vcgen` meets them, each with whether it carries the world,
+as a loop of an effectful function that calls the world does. -/
+partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
   b.foldlM (init := []) fun acc st => return acc ++ (← match st with
     | .ite _ t e => return (← loopWorlds effectful t) ++ (← loopWorlds effectful e)
     | .loop _ _ _ _ _ _ body => do
       let world := effectful && (← (blockCallees body).anyM isEffectful)
-      let here := if world then some ((loopCarried body).size + 1) else none
-      return here :: (← loopWorlds effectful body)
+      return world :: (← loopWorlds effectful body)
     | _ => pure [])
+
+/-- The `simp` arguments naming `names`. -/
+def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
+  names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+
+/-- The components of a function's result `t` when it has `finals` final values of `&mut`
+parameters: `t` itself without any, else its result and each final value, from the right-nested
+pairs `(r, f₁, …, fₖ)`. -/
+def tupleParts (t : Term) (finals : Nat) : MetaM (Array Term) := do
+  if finals == 0 then return #[t]
+  let mut parts := #[← `(($t).1)]
+  let mut rest ← `(($t).2)
+  for _ in [1:finals] do
+    parts := parts.push (← `(($rest).1))
+    rest ← `(($rest).2)
+  return parts.push rest
+
+/-- The lemmas that instantiate the Core term of a generic function at the arguments its
+statements are about, which replace each placeholder by a parameter's Lean variable. -/
+def instLemmas : Array Name :=
+  #[``Millipede.Core.Fn.inst, ``Millipede.Core.Sig.inst, ``Millipede.Core.Exp.inst,
+    ``Millipede.Core.ExpList.inst, ``Millipede.Core.Place.inst, ``Millipede.Core.Atom.inst,
+    ``Millipede.Core.Ty.inst, ``Millipede.Core.TyList.inst, ``Millipede.Core.Generic.natInst,
+    ``Millipede.Core.Generic.typeHole, ``Millipede.Core.Generic.sizeHole,
+    ``Millipede.Core.Generic.holeBase, ``List.map_cons, ``List.map_nil,
+    ``List.getElem?_cons_zero, ``List.getElem?_cons_succ, ``Nat.add_sub_cancel_left,
+    ``Nat.sub_self, ``and_true, ``true_and, ``and_false, ``false_and, ``ite_true, ``ite_false,
+    ``and_self, ``reduceCtorEq]
+
+/-- The lemmas that show a callee's arguments admitted and its precondition met, and read the
+result it gives back. -/
+def calleeLemmas : Array Name :=
+  #[``Millipede.Core.Sig.admitsArgs, ``Millipede.Core.admitsArgList,
+    ``Millipede.Core.Ty.admitsPassed, ``Millipede.Core.Scalar.size,
+    ``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList,
+    ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admits_scalar_iff,
+    ``Millipede.Core.Ty.admits_unit_iff, ``Millipede.Data.toVal_u64,
+    ``Millipede.Effect.exists_eq_toNat_u64_and, ``Millipede.Effect.exists_eq_toNat_u64,
+    ``List.cons.injEq, ``Millipede.Core.Val.scalar.injEq,
+    ``List.isEmpty_iff, ``Bool.and_eq_true, ``decide_eq_true_eq, ``beq_iff_eq,
+    ``Millipede.toNat_lt_u64, ``Nat.mod_lt, ``Millipede.Effect.spec, ``Prod.exists]
 
 /-- The lemmas that evaluate an extern call that passes and returns scalars, at a width that is
 known, and read what the specification of an effectful function says of the world. -/
 def effectLemmas : Array Name :=
-  Safe.safeLemmas ++ #[``Millipede.Effect.externResult_unit, ``Millipede.Core.scalarWords,
+  #[``Millipede.Core.Ctx.callExtern, ``Millipede.Core.Sig.syscallForm,
+    ``Millipede.Core.externParams, ``Millipede.Core.externParam_scalar,
+    ``Millipede.Core.externResult_scalar, ``Millipede.Core.externFinals,
+    ``List.getElem?_cons_zero, ``List.getElem?_cons_succ,
+    ``Millipede.Core.Exp.eval.eq_19, ``Millipede.toNat_lt_u64,
+    ``Millipede.Effect.externResult_unit, ``Millipede.Core.scalarWords,
     ``Millipede.Core.Scalar.size, ``Millipede.World.callExtern, ``Millipede.Core.Scalar.bytes,
     ``Millipede.Core.Width.bytes, ``Millipede.Core.Width.w32, ``Millipede.Core.Width.w64,
     ``Millipede.Data.toVal_u64, ``Millipede.Data.toVal_u8, ``Millipede.Data.toVal_bool,
@@ -295,7 +337,7 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let some result := result? | return some (none, generic)
   let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
     $result)
-  let evalExtern ← Denote.simpArgs (effectLemmas.push (c ++ `sig))
+  let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig))
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
@@ -421,6 +463,54 @@ def joinFacts (info : FnDecl) (callees : List Name) :
     params := params.push (← `(Lean.Parser.Tactic.grindParam| → ($h)))
   return (haves, params)
 
+/-- Take apart every hypothesis that is a conjunction or an existential. -/
+partial def splitHyps : Tactic.TacticM Unit := do
+  let goal ← Tactic.getMainGoal
+  let found ← goal.withContext do
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      let ty ← whnfR (← instantiateMVars decl.type)
+      if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then return some decl.fvarId
+    return none
+  let some fvar := found | return
+  let subgoals ← goal.cases fvar
+  Tactic.setGoals (subgoals.toList.map (·.mvarId) ++ (← Tactic.getGoals).tail)
+  splitHyps
+
+/-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
+elab "mp_split_hyps" : tactic => splitHyps
+
+/-- Whether a hypothesis is a fact about the result of a join, `x = some r`, which `Spec.bind_ite`
+and `Effect.bindJoin_triple` give. -/
+def isJoinFact (ty : Expr) : Bool :=
+  match ty.eq? with
+  | some (_, _, rhs) => rhs.isAppOfArity ``Option.some 2
+  | none => false
+
+/-- `mp_simp_facts [names]` rewrites the goal and every hypothesis but the facts about the results
+of joins with the lemmas and definitions `names`, and regroups appends to the right, as
+`simp only [↓ List.append_assoc, names] at *` would. A goal after the `n`-th join of a body holds
+`n` such facts, which `grind` reads as they are, so rewriting them in every goal would cost time
+cubic in the number of joins. The world after the `n`-th join appends `n` lists, and regrouping
+them from the outside in takes `n` rewrites, where regrouping them from the inside out, as
+`List.append_assoc` does by default, takes `n²`. -/
+elab "mp_simp_facts " "[" names:ident,* "]" : tactic => do
+  let goal ← Tactic.getMainGoal
+  let mut thms : SimpTheorems ← ({} : SimpTheorems).addConst ``List.append_assoc (post := false)
+  for n in names.getElems do
+    let name ← realizeGlobalConstNoOverload n
+    thms ← if (← isProp (← getConstInfo name).type) then thms.addConst name
+      else thms.addDeclToUnfold name
+  let ctx ← Simp.mkContext (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
+  let fvars ← goal.withContext do
+    (← getLCtx).foldlM (init := #[]) fun acc decl => do
+      if decl.isImplementationDetail || !(← isProp decl.type) ||
+          isJoinFact (← instantiateMVars decl.type) then return acc
+      return acc.push decl.fvarId
+  match ← simpGoal goal ctx (fvarIdsToSimp := fvars) with
+  | (none, _) => Tactic.replaceMainGoal []
+  | (some (_, goal), _) => Tactic.replaceMainGoal [goal]
+
 /-- `mp_first_error tac` runs `tac` without error recovery, so that `all_goals` and `<;>` in it stop
 at the first goal that fails, with its error, rather than trying the remaining goals. -/
 elab "mp_first_error " tac:tactic : tactic =>
@@ -433,10 +523,9 @@ reads each `if` followed by more statements with `Spec.bind_ite`, so the conditi
 with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of `effectHyps`.
 The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its proofs in
 place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
-result, which `checkSealed` refuses. A loop carries the world first when `worldFirst` holds, as in
-a typed term's normal form, and last otherwise. -/
-def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
-    (worldFirst : Bool) : TermElabM (TSyntax `tactic) := do
+result, which `checkSealed` refuses. A loop that carries the world carries it first. -/
+def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
+    TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
@@ -447,15 +536,10 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
-  -- a loop that carries the world keeps it an extension of the world before the call; a typed
-  -- term's normal form carries it first, and one in `do` notation last
+  -- a loop that carries the world keeps it an extension of the world before the call
   let invTerms ← loops.toArray.mapM fun
-    | none => `(fun _ _ _ => True)
-    | some k => do
-      let s := mkIdent `__mp_s
-      let world ← if worldFirst then `(($s).2.1)
-        else (List.range (k - 1)).foldlM (init := ← `(($s).2)) fun t _ => `(($t).2)
-      `(fun _ _ $s:ident => ∃ __mp_ev, $world = $(mkIdent `__mp_world) ++ __mp_ev)
+    | false => `(fun _ _ _ => True)
+    | true => `(fun _ _ __mp_s => ∃ __mp_ev, __mp_s.2.1 = $(mkIdent `__mp_world) ++ __mp_ev)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
   -- an effectful function's calls of the world are read with their triples
   let (fxSetup, fxHyps, fxIds, fxFacts) ← if info.effectful then effectHyps info callees
@@ -477,11 +561,11 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
     else
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
   if info.effectful then
-    let worldArgs ← Denote.simpArgs worldLemmas
+    let worldArgs ← simpArgs worldLemmas
     let worldIds := worldLemmas.map mkCIdent
     -- the arguments of the calls of effectful functions are admitted, as the function's own are
     let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
-    let admitArgs ← Denote.simpArgs (Safe.calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
+    let admitArgs ← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
       ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
       ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray)
     let ctx := mkIdent `__mp_ctx
@@ -524,10 +608,7 @@ def pureCallees (env : Environment) (callees : List Name) : List Name :=
 
 /-- Whether the function has a normal form: every function that calls no extern, and one that
 does when it is not generic and has an `ensures` clause, which states its trace contract. A
-function whose body a typed term covers has the clause `ensures True` when it states none. The
-proofs about the normal form in `do` notation of an effectful function cost more than the
-evaluation of its Core term that proves its safety, so a function that a typed term does not
-cover and without a trace contract does without them. -/
+function that is not generic has the clause `ensures True` when it states none. -/
 def FnDecl.hasNormalForm (info : FnDecl) : Bool :=
   !info.effectful || (info.generic.isEmpty && info.hasEnsures)
 
@@ -983,13 +1064,6 @@ def addProof (name : Name) (ty value : Expr) (env : Environment) : TermElabM (Op
   modifyEnv (recordContract · name name.getPrefix)
   return none
 
-/-- `set_option mp.typedTerms false` makes `mp def` prove `f.denote_eq` by `mp_eval` even of a body
-that a typed term covers, to compare the two. -/
-register_option mp.typedTerms : Bool := {
-  defValue := true
-  descr := "whether `mp def` proves `f.denote_eq` from a typed term where one covers the body"
-}
-
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
 `n` thousand heartbeats; a proof that runs out leaves its theorem unproved. -/
 register_option mp.proofHeartbeats : Nat := {
@@ -1078,7 +1152,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let agrees := appNamed (mkCIdent (callee.name ++ `Agrees)) named
   let coreSpecId := mkCIdent (callee.name ++ `coreSpec)
   let coreSpec := appNamed coreSpecId named
-  let inst ← liftTermElabM <| Denote.simpArgs Denote.instLemmas
+  let inst ← liftTermElabM <| simpArgs instLemmas
   let specs := mkCIdent (info.name ++ `specs)
   let calleePre := mkCIdent (callee.name ++ `Pre)
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
@@ -1092,7 +1166,7 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
         Millipede.Core.TyList.admitsAt, Millipede.Core.Scalar.size, List.length_map,
         Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
         Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
-        <;> grind [Millipede.Eval.lt_pow_bits, $calleePre:ident])))
+        <;> grind [Millipede.Effect.lt_pow_bits, $calleePre:ident])))
     fun acc (y, (_, ty)) => match ty with
       | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
       | _ => pure acc
@@ -1272,58 +1346,6 @@ def effectSafeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceC
     ← `(tactic| simp)]
   `(tactic| ($tacs;*))
 
-/-- The first steps of the proof of `f.DenoteEq`: unfold the statement, introduce the arguments
-and the callees' agreements, take the normal form's result `r` as `h : f xs = some r`, and unfold
-the bodies of `f` in `h` and of `f.core` in the goal. The test of the precondition that the normal
-form of a function with a `requires` clause starts with, when `guarded`, becomes a hypothesis. A
-generic function's parameters and what they fit come first, and its Core term is instantiated at
-them. -/
-def denoteSetup (info : LocalFn) (guarded : Bool) : CoreM (TSyntax `tactic) := do
-  let simpLemmas (names : Array Name) : CoreM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
-    names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
-  let env ← getEnv
-  let callees := pureCallees env info.callees
-  let unfold ← simpLemmas (#[info.name ++ `DenoteEq, info.name ++ `Agrees] ++
-    (callees.map (· ++ `Agrees)).toArray)
-  let nf ← simpLemmas #[info.name, hiddenName env info.name]
-  let core ← simpLemmas #[coreName env info.name, hiddenName env (coreName env info.name)]
-  -- one agreement for each callee that is not generic and for each instance called
-  let agreements := callees.foldl (init := 0) fun count c =>
-    count + match findFn? env c with
-      | some decl => if decl.generic.isEmpty then 1
-        else (info.instanceCalls.filter (·.fn == c)).length
-      | none => 1
-  let hyps := (List.range agreements).toArray.map fun k =>
-    mkIdent (Name.appendIndexAfter `hcallee k)
-  let generic := genericBinderNames info.toFnDecl ++ genericHypNames info.toFnDecl
-  let xs := info.paramIdents
-  let inst ← simpLemmas Denote.instLemmas
-  let instantiate ← `(tactic| simp only [$inst,*])
-  let guard ← if guarded then
-      pure #[← `(tactic| simp only [Millipede.ite_throw_eq_some] at h),
-        ← `(tactic| obtain ⟨_, h⟩ := h)]
-    else pure #[]
-  let tacs : Array (TSyntax `tactic) :=
-    #[← `(tactic| simp only [$unfold,*]),
-      ← `(tactic| intro $generic* width env oracle $hyps* $xs* world hsome),
-      ← `(tactic| obtain ⟨r, h⟩ := Option.isSome_iff_exists.mp hsome),
-      ← `(tactic| rw [h, Option.map_some]),
-      ← `(tactic| simp only [$nf,*] at h)] ++ guard ++
-    #[← `(tactic| simp only [$core,*])] ++
-    (if info.generic.isEmpty then #[] else #[instantiate])
-  `(tactic| ($tacs;*))
-
-/-- The tactic that proves `f.DenoteEq` by evaluating the Core term symbolically next to the normal
-form, with `mp_eval`, after splitting each parameter of an enum type into its constructors. -/
-def denoteTactic (info : LocalFn) (guarded : Bool := false) : CoreM (TSyntax `tactic) := do
-  let splits ← (info.params.toArray.zip info.paramIdents).filterMapM fun ((_, ty), x) => do
-    match ty with
-    | .enum .. | .result .. | .ref _ (.enum ..) | .ref _ (.result ..) =>
-      return some (← `(tactic| cases $x:ident))
-    | _ => return none
-  let tacs := #[← denoteSetup info guarded] ++ splits ++ #[← `(tactic| all_goals mp_eval)]
-  `(tactic| ($tacs;*))
-
 /-- Prove `f.pre_of_isSome` of a function with a normal form: by the test the normal form starts
 with when the function has a `requires` clause, and trivially otherwise. -/
 def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
@@ -1331,7 +1353,7 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
   if info.effectful || (← hasTheorem name) then return
   -- a generic function's parameters come first
   let xs := info.generic.toArray.map (mkIdent ·.1) ++ info.paramIdents
-  let nf ← liftTermElabM <| Denote.simpArgs #[info.name, hiddenName (← getEnv) info.name]
+  let nf ← liftTermElabM <| simpArgs #[info.name, hiddenName (← getEnv) info.name]
   let tac ← if info.hasRequires then
       `(tactic| (intro $xs* h; simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h))
     else `(tactic| (intro $xs* _; trivial))
@@ -1340,20 +1362,12 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
 
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
 or given up on: `f.denote_eq`, then `f.safe` by the interval analysis, from `f.spec` and
-`f.denote_eq`, from `f.denote_eq` and a triple that `triple?` proves, which says only that the
-normal form gives a result, or, for an effectful function without both theorems, by `mp_safe`'s
-evaluation of the Core term, then `f.contract`. Returns the messages of what is left. -/
+`f.denote_eq`, or from `f.denote_eq` and a triple that `triple?` proves, which says only that the
+normal form gives a result, then `f.contract`. Returns the messages of what is left. -/
 def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax `tactic) := none) :
     CommandElabM (List MessageData) := do
   let mut left := []
   let denoteName := info.name ++ `denote_eq
-  if !info.hasNormalForm then
-    pure ()
-  else if !(← hasTheorem denoteName) then
-    -- the symbolic evaluation proves every function with a normal form, so a failure is an error
-    if let some msg ← tryProve denoteName (mkCIdent (info.name ++ `DenoteEq))
-        (← liftCoreM (denoteTactic info info.hasRequires)) then
-      logError msg
   let env ← getEnv
   -- each callee, and each instance of a generic callee, in the order of `f.DenoteEq`'s premises
   let calleeDecls : List (FnDecl × Option InstanceCall) := (pureCallees env callees).flatMap fun c =>
@@ -1376,12 +1390,6 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     if denoteProved && specProved then
       tacs := tacs.push (← if info.effectful then effectSafeTactic info.toFnDecl calleeDecls
         else bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
-    -- an effectful function without a normal form, or whose specification is not proved, is
-    -- proved safe by evaluating its term alone
-    else if info.effectful && info.generic.isEmpty then
-      let hidden := mkCIdent (hiddenName env (coreName env info.name))
-      tacs := tacs.push (← `(tactic| mp_safe $safeGoal $(mkCIdent (info.name ++ `coreSpec))
-        $(mkCIdent (info.name ++ `sig)) $(mkCIdent (info.name ++ `specs)) $core $hidden))
     -- without an `ensures` clause the triple is `f.spec` itself, whose proof has just failed
     if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
@@ -1516,58 +1524,22 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     return (info, body, erased.params.map (·.1))
   go.run' 0
 
-/-- Define the normal form `f`: the parameters, a mutable copy of each `&mut` parameter, and the
-body in `do` notation, after `let`s of the standard axioms. The body is held by a private
-definition with a hidden name, which is defined in `f`'s namespace, and `f` is an alias of it.
-Both are noncomputable, so that an importer cannot run them either. The equation lemmas of the
-body leave the `let`s out, and those of `f` give only the alias.
-
-A function with a `requires` clause, `guarded`, has a normal form that is `none` where its
-precondition fails, so that a result of `f` tells a caller that the precondition held, as
-`f.pre_of_isSome` states. A precondition that is not decidable is tested classically.
-
-A body that a typed term covers has its normal form given, `typed?`, as the type and value of the
-partially evaluated denotation, which is defined as it is. -/
-def defineNormalForm (info : FnDecl) (body : List St) (guarded : Bool := false)
-    (typed? : Option (Expr × Expr) := none) : CommandElabM Unit := do
-  let finals := info.finals.toArray.map fun (x, _) => mkIdent x
-  -- an effectful function's world is a mutable variable that it gives back last
-  let (finals, effect?) := match info.worldIdents with
-    | #[ctx, world] => (finals.push world, some (ctx, world))
-    | _ => (finals, none)
-  let (binders, result, seq) ← liftTermElabM do
-    let copies ← finals.mapM fun x =>
-      finalCopy x ((info.finals.find? (mkIdent ·.1 == x)).map (·.2) |>.getD .unit)
-    let elems ← nfBlock { finals, tail := true, result := ← info.result.lean, effect? } body
-    let binders := (← info.worldBinders) ++ (← paramBinders info.params)
-    return (binders, ← info.nfResult, ← mkDoSeq (copies ++ elems))
-  let pre := mkCIdent (info.name ++ `Pre)
-  let xs := info.paramIdents
-  let preXs ← appIdents pre xs
-  -- the precondition is unfolded to find its test, which is classical only when no decidable one
-  -- is found; unfolding by `delta` leaves no cast in the test, so the kernel evaluates it
-  let value ← if guarded then
-      `(haveI : Decidable $preXs := by delta $pre:ident; exact inferInstance
-        if $preXs then do $seq else throw ())
-    else `(do $seq)
-  let env ← getEnv
-  let hidden := hiddenName env info.name
-  if let some (type, value) := typed? then
-    liftTermElabM do
-      let value ← lambdaTelescope value fun xs b => do mkLambdaFVars xs (← withStandardAxioms b)
-      addMpDef hidden type value (compile := false) (unfoldLast := true)
-  else withScope (fun s => { s with currNamespace := info.name.getPrefix }) do
-    elabGenerated (← `(open scoped Classical in private noncomputable def
-      $(mkIdent (hiddenShort env info.name)):ident $binders* : Option $result :=
-        let _propext := @propext
-        let _choice := @Classical.choice.{1}
-        let _sound := @Quot.sound.{1}
-        $value)) [hidden]
+/-- Define the normal form `f` from `typed`, the type and value of the partially evaluated
+denotation of its body's typed term. The body is held by a private definition with a hidden name,
+which is defined in `f`'s namespace after `let`s of the standard axioms, and `f` is an alias of
+it. Both are noncomputable, so that an importer cannot run them either, and the equation lemmas
+of `f` give only the alias. -/
+def defineNormalForm (info : FnDecl) (typed : Expr × Expr) : CommandElabM Unit := do
+  let (binders, result) ← liftTermElabM do
+    return ((← info.worldBinders) ++ (← paramBinders info.params), ← info.nfResult)
+  let hidden := hiddenName (← getEnv) info.name
+  let (type, value) := typed
+  liftTermElabM do
+    let value ← lambdaTelescope value fun xs b => do mkLambdaFVars xs (← withStandardAxioms b)
+    addMpDef hidden type value (compile := false) (unfoldLast := true)
   elabGenerated (← `(@[no_expose] public noncomputable def $(rootIdent info.name):ident $binders* :
     Option $result := $(mkCIdent hidden) $info.nfArgs*)) [info.name]
-  liftTermElabM do
-    if typed?.isNone then addEqnLemmas hidden
-    addEqnLemmas info.name
+  liftTermElabM (addEqnLemmas info.name)
 
 /-- The premises of `f.DenoteEq`, in order: the agreement of each callee without effects, and of
 each instance called of a generic one, as `calleeStatements` states them. -/
@@ -1579,28 +1551,23 @@ def premisesOf (env : Environment) (info : LocalFn) : List Translate.Premise :=
       else (info.instanceCalls.filter (·.fn == c)).map fun call => { fn := c, inst? := some call }
     | none => [{ fn := c }]
 
-/-- The typed term of a function's body and its normal form, when a typed term covers the body:
-a function without generic parameters, whose callees are not generic either. `ids` are the unique
-ids of the parameters. -/
-def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
-    TermElabM (Option (Translate.Body × Expr × Expr)) := do
-  unless mp.typedTerms.get (← getOptions) do return none
-  unless info.generic.isEmpty do
-    trace[mp.translate] "{info.name}: a typed term does not cover the body of a generic function"
-    return none
+/-- The typed term of a function's body and its normal form. A body that no typed term covers is
+refused. `ids` are the unique ids of the parameters. -/
+def typedBody (info : LocalFn) (ids : List Nat) (body : List St) :
+    TermElabM (Translate.Body × Expr × Expr) := do
   let env ← getEnv
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
       let b ← Translate.translate
         { name := info.name, params := ids.zip info.params, result := info.result,
           body := body,
-          callees := premisesOf env info, pre? := pre?, fx := info.effectful }
+          callees := premisesOf env info, pre? := pre?, fx := info.effectful,
+          generic := info.generic }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
       trace[mp.translate] "{info.name}: the normal form {value}"
-      return some (b, type, value))
-    fun e => do
-      trace[mp.translate] "{info.name}: {e.toMessageData}"
-      return none
+      return (b, type, value))
+    fun e => throwError "the body of `{info.name}` is not covered by a typed term, so it has no \
+      normal form: {e.toMessageData}"
 
 /-- Prove `f.denote_eq` of a function with a typed body: `Typed.Exp.agrees` at the body, which
 `checkSealed` and the kernel check as any other proof. -/
@@ -1610,7 +1577,7 @@ def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit :
     let env ← getEnv
     let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
       | throwError "`{info.name ++ `DenoteEq}` is not defined"
-    let value ← Translate.denoteProof b (mkConst (coreName env info.name)) stmt.value
+    let value ← Translate.denoteProof b stmt.value
     addProof name (mkConst (info.name ++ `DenoteEq)) value env
   if let some msg := msg? then logError msg
 
@@ -1868,15 +1835,9 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
     hasRequires := requires?.isSome && generic.isEmpty }
-  -- an effectful function without a trace contract whose body a typed term covers gets the
-  -- trivial one, `ensures True`, and so a normal form, whose proofs cost little; `f.Pre` is not
-  -- defined yet, and whether a typed term covers the body does not depend on it; the trace is of
-  -- the translation that follows
-  let covered ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
-      let quiet (sc : Scope) := { sc with opts := sc.opts.setBool `trace.mp.translate false }
-      pure (← withScope quiet <| liftTermElabM (typedBody? { info with hasRequires := false } ids body)).isSome
-    else pure false
-  let (info, ensures?) ← if covered then
+  -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
+  -- normal form, whose proofs cost little
+  let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
       pure ({ info with hasEnsures := true }, some (← `(True)))
     else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
@@ -1898,9 +1859,9 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     let post ← generalizeVars (← elabContract (info.params ++ [(`result, info.result)] ++ primed)
       ensures? extra)
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
-  let typed? ← if info.hasNormalForm then liftTermElabM (typedBody? info ids body) else pure none
-  if info.hasNormalForm then
-    defineNormalForm info.toFnDecl body (guarded := info.hasRequires) (typed?.map (·.2))
+  let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)
+    else pure none
+  if let some (_, nf) := typed? then defineNormalForm info.toFnDecl nf
   let cost? : Option Term := stx[8].getOptional?.map fun c => ⟨c[1]⟩
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
@@ -1916,7 +1877,6 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM do
     autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
-      typed?.isSome
   let specMsg ← if info.hasNormalForm then proveSpec info.toFnDecl auto else pure none
   let coreMsgs ← if stated then
       proveCore info info.callees (if info.hasNormalForm then some auto else none)

@@ -114,15 +114,27 @@ theorem externResult_unit (width : Width) (answer : ExternAnswer) (rest : List U
 theorem exists_toNat_u64 {n : Nat} : (∃ x : UInt64, x.toNat = n) ↔ n < 2 ^ 64 :=
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt64.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
 
+/-- A number is the number of a word exactly when it is below `2^64`, and that word is the
+number's. -/
+theorem exists_eq_toNat_u64_and {n : Nat} {P : UInt64 → Prop} :
+    (∃ x : UInt64, n = x.toNat ∧ P x) ↔ n < 2 ^ 64 ∧ P (UInt64.ofNat n) := by
+  constructor
+  · rintro ⟨x, rfl, p⟩
+    exact ⟨x.toNat_lt, by simpa using p⟩
+  · rintro ⟨lt, p⟩
+    exact ⟨UInt64.ofNat n, by simp [Nat.mod_eq_of_lt lt], p⟩
+
+/-- A number is the number of a word exactly when it is below `2^64`. -/
+theorem exists_eq_toNat_u64 {n : Nat} : (∃ x : UInt64, n = x.toNat) ↔ n < 2 ^ 64 := by
+  simpa using exists_eq_toNat_u64_and (n := n) (P := fun _ => True)
+
+/-- A number below `2^32` is below the size of a word of every target. -/
+theorem lt_pow_bits (width : Width) {n : Nat} (h : n < 2 ^ 32) : n < 2 ^ width.bits := by
+  rcases width.valid with hw | hw <;> rw [hw] <;> omega
+
 /-- A number is the number of a byte exactly when it is below `2^8`. -/
 theorem exists_toNat_u8 {n : Nat} : (∃ x : UInt8, x.toNat = n) ↔ n < 2 ^ 8 :=
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt8.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
-
-/-- The value of `true`, as a Core term has it after evaluating a literal. -/
-theorem bool_true : Val.bool true = .scalar .bool 1 := (rfl)
-
-/-- The value of `false`, as a Core term has it after evaluating a literal. -/
-theorem bool_false : Val.bool false = .scalar .bool 0 := (rfl)
 
 open Std.WP in
 /-- `call_spec` as a triple, which `vcgen` uses at each call of the function in a caller's normal

@@ -9,10 +9,8 @@ Millipede/Meta/Capability.lean
 Millipede/Meta/Check.lean
 Millipede/Meta/Command.lean
 Millipede/Meta/Data.lean
-Millipede/Meta/Denote.lean
 Millipede/Meta/Derive.lean
 Millipede/Meta/Effect.lean
-Millipede/Meta/Eval.lean
 Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
@@ -21,7 +19,6 @@ Millipede/Meta/Ir.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean
-Millipede/Meta/Normal.lean
 Millipede/Meta/Ops.lean
 Millipede/Meta/Place.lean
 Millipede/Meta/Program.lean
@@ -29,7 +26,6 @@ Millipede/Meta/ProofTactics.lean
 Millipede/Meta/Quantity.lean
 Millipede/Meta/Refine.lean
 Millipede/Meta/Registry.lean
-Millipede/Meta/Safe.lean
 Millipede/Meta/Slice.lean
 Millipede/Meta/SliceOps.lean
 Millipede/Meta/Trace.lean

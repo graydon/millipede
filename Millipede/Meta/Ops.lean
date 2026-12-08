@@ -87,18 +87,6 @@ namespace Op
 @[spec] def shr {α : Type} [Scalar α] [HShiftRight α α α] (width : Nat) (a b : α) : Option α :=
   if Scalar.toNat b < width then pure (a >>> b) else throw ()
 
-/-- `a +? b`, which tests at run time whether the sum fits. -/
-def addChecked {α : Type} [Scalar α] [Add α] (a b : α) : Result Unit α :=
-  if Scalar.toNat a + Scalar.toNat b < Scalar.bound α then .ok (a + b) else .err ()
-
-/-- `a -? b`, which tests at run time whether `b ≤ a`. -/
-def subChecked {α : Type} [Scalar α] [Sub α] (a b : α) : Result Unit α :=
-  if Scalar.toNat b ≤ Scalar.toNat a then .ok (a - b) else .err ()
-
-/-- `a *? b`, which tests at run time whether the product fits. -/
-def mulChecked {α : Type} [Scalar α] [Mul α] (a b : α) : Result Unit α :=
-  if Scalar.toNat a * Scalar.toNat b < Scalar.bound α then .ok (a * b) else .err ()
-
 /-- `x.toUsize` of a word, defined when the word is at most `sizeMax`. -/
 @[spec] def wordToUsize (x : UInt64) : Option usize :=
   if x.toNat ≤ sizeMax then pure x.toNat else throw ()
@@ -110,9 +98,6 @@ def mulChecked {α : Type} [Scalar α] [Mul α] (a b : α) : Result Unit α :=
 /-- `x.toUInt8` of a size, defined when the size is below 256. -/
 @[spec] def usizeToU8 (x : usize) : Option UInt8 :=
   if x < 256 then pure x.toUInt8 else throw ()
-
-/-- `x.toUInt64` of a size, which never fails because a size is at most `sizeMax`. -/
-def usizeToU64 (x : usize) : UInt64 := x.toUInt64
 
 /-- `x.toUInt64` of a size, defined when the size is at most `sizeMax`, as every size of a run
 is. -/
@@ -257,12 +242,6 @@ theorem Spec.bind_ite {α β : Type} {c : Prop} [Decidable c] {t e : Option α} 
   constructor
   cases (if c then t else e) <;> simp
   exact id
-
-/-- A normal form that starts with a test of its precondition gives a result exactly when the test
-passes and the rest gives one. -/
-theorem ite_throw_eq_some {α : Type} {p : Prop} [Decidable p] {x : Option α} {a : α} :
-    (if p then x else throw ()) = some a ↔ p ∧ x = some a := by
-  split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 /-- A failed normal form gives no result. -/
 theorem isSome_throw {α : Type} : (throw () : Option α).isSome = false := (rfl)

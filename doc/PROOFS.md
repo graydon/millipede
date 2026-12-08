@@ -368,26 +368,24 @@ arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of 
 `f` in every environment in which each callee `g` agrees with its own normal form, `g.Agrees`. `mp
 def` proves it as `f.denote_eq` and reports an error when it cannot.
 
-A body of straight-line code over scalars, structures with or without ghost data, refinements,
-enums and `Result`, `if`s, `match`es, loops, reference parameters, slices, cursors and their
-parameters, and calls of functions, of instances of generic functions and of externs that take one
-argument by reference, or several places without elements, is proved through its typed term. `mp def` writes the term next to the Core term, in `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
-denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
+`mp def` proves it through the body's typed term, which it writes next to the Core term, in
+`Millipede/Meta/Translate.lean`. Typed terms cover straight-line code over scalars, structures with
+or without ghost data, refinements, enums and `Result`, `if`s, `match`es, loops, reference
+parameters, slices, cursors and their parameters, calls of functions, of instances of generic
+functions and of externs that take one argument by reference, or several places without elements,
+and the bodies of generic functions, whose terms take the types and sizes, each type's `Data` and
+what they fit as parameters. A body that no typed term covers has no normal form, and `mp def`
+refuses it. The term's erasure is `f.core` and the partial evaluation of its denotation is the
+normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
 term. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
 `Loop.eval_agrees`. A `match` is a chain of arms, one per constructor in the order of their tags,
 whose denotation is a Lean `match` that `Ctor.split` relates to Core's choice of arm. The denotation of an effectful body threads the world and makes each call of
 the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
-`Typed.Exp.agreesFx` is its `f.denote_eq`.
-
-The body of a generic function, and any other body, is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
-the Core term next to the normal form one small step at a time. It takes the normal form apart into
-one fact per operation, reads each call of a callee only through the hypothesis `g.Agrees`,
-evaluates the Core term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the
-equations between encodings that remain with `simp`, `omega` and `grind`. A loop is proved by `Loop.eval_agrees` of
-`Millipede/Meta/Loop.lean`, by induction on the number of iterations, given that each iteration of
-the normal form agrees with one of the Core loop. The normal form of a loop, `Loop.run`, mirrors the
-Core loop step for step, including the test of its static bound.
+`Typed.Exp.agreesFx` is its `f.denote_eq`. `Loop.eval_agrees` of `Millipede/Meta/Loop.lean` proves
+a loop by induction on the number of iterations, given that each iteration of the normal form
+agrees with one of the Core loop. The normal form of a loop, `Loop.run`, mirrors the Core loop step
+for step, including the test of its static bound.
 
 ### Contracts and safety
 
@@ -403,16 +401,14 @@ form `g` gives a result its precondition held, because the normal form of a func
 `requires` clause tests it first. A caller therefore cites a callee only through its contract,
 whether the callee is in the same module or imported.
 
-Two other routes prove safety. The interval analysis of `Millipede/Core/Interval.lean` gives each
+The interval analysis of `Millipede/Core/Interval.lean` gives each
 variable a range of numbers and proves a function safe when the facts it needs are such ranges. Its
 soundness, `Core.Exp.check_sound`, is proved once for every term, and `Core.Fn.safe_of_check` turns
-a successful analysis into `Fn.Safe`. A function that calls an extern has no normal form unless it
-states a trace contract or a typed term covers its body, which then gets `ensures True`. With one, its safety follows from `f.spec` and `f.denote_eq` as any
-function's does; without one, or while `f.spec` is unproved, `mp_safe` of
-`Millipede/Meta/Safe.lean` proves its safety by evaluating its Core term for every oracle and every
-width of a word at once.
+a successful analysis into `Fn.Safe`.
 
-The normal form of an effectful function is `f ctx world xs`, over the context of a Core run and
+A function that calls an extern has a normal form unless it is generic, and one without a trace
+contract gets `ensures True`, so its safety follows from `f.spec` and `f.denote_eq` as any
+function's does. The normal form of an effectful function is `f ctx world xs`, over the context of a Core run and
 the world. It makes each call with `Effect.call` of `Millipede/Meta/Effect.lean`, which
 is Core's own call with its results read as Lean values, so the normal form never reads a callee's
 body.
@@ -768,10 +764,6 @@ is proved for x86-64 Linux only, and for the other targets selection and encodin
 reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
-The symbolic evaluation that proves `f.denote_eq` has a limit of scale too. Its cost doubles with
-each `if` in sequence, and `doc/decisions.md` records the measurements and the design of a verified
-translation meant to replace it.
-
 ## Statements that were false
 
 Several statements turned out false when they were evaluated on examples, which
@@ -846,10 +838,8 @@ under `Millipede/` that holds each.
 | `Core.Layout.roundTrip` | `Core/LayoutProofs.lean` | an encoding decodes back to its value |
 | `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
 | `Core.Exp.eval_steps_le` | `Core/Cost.lean` | a Core run stays within its step bound |
-| `Typed.Exp.agrees` | `Translate/Sound.lean` | `f.denote_eq` of a body a typed term covers |
-| `mp_eval`, `Loop.eval_agrees` | `Meta/Denote.lean`, `Meta/Loop.lean` | the proof of `f.denote_eq` of any other body |
+| `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body |
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
-| `mp_safe` | `Meta/Safe.lean` | safety of functions that call externs and have no normal form or no proved `f.spec` |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
 | `Inline.statement_of_call` | `Compile/InlineProofs.lean` | the inliner, from `Inline.Call.Statement` |

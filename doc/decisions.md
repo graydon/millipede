@@ -388,19 +388,6 @@ do what a C compiler would do, and preserve modularity.
 
 ## Semantics and proofs
 
-- `mp_eval` replaces each numeral of a Core literal of at least 4096 by a variable while it
-  evaluates the term, and puts the numerals back before its last step. The variable carries the
-  fact `Eval.Lit n k` and the bounds of `k`, and `Eval.Lit.intro` introduces it, so instantiating
-  the proof does not substitute the numeral back. Where a step of `simp` holds by definition, the
-  kernel re-evaluates the Core term on symbolic arguments. It computes `x * n` for a variable `x`
-  by unfolding the multiplication `n` times, so `t * 1000000` took 40 s to check, twice. When the
-  evaluation fails with variables, it is run again as before.
-- `simp` rewrites only the condition of `Eval.branch`, the form an `if` of a Core term takes in
-  `mp_eval` and `mp_safe`, by the congruence lemma `Eval.branch_congr`. So neither side is
-  evaluated before the case split picks one. `mp_safe` also indexes a written-out list by its
-  equations rather than by `getElem?_pos`, whose side condition about the length cost a `decide`
-  at each step.
-
 - The inliner's substitute copies in and out as a call does: it binds each reference argument and
   a copy of the value it points at, runs the body on parameters that borrow the copies, and
   assigns each exclusive copy back through its reference in parameter order. So the substitute
@@ -469,8 +456,8 @@ do what a C compiler would do, and preserve modularity.
   every loop. The normal form tests the loop's static bound as the Core term does, because without
   the test a loop over more counter values than its bound returns in the normal form while the
   Core term is stuck, and `denote_eq` would be false. A loop without `return` returns `Empty`.
-- `mp def` reports an error when it cannot prove `f.denote_eq`, since the symbolic evaluation
-  covers every function of the examples and the library. Each proof that `mp def` or `mp prove`
+- `mp def` refuses a body that no typed term covers, so every function with a normal form has
+  `f.denote_eq`, from `Typed.Exp.agrees`. Each proof that `mp def` or `mp prove`
   attempts has its own bound on heartbeats, `mp.proofHeartbeats`, and running out leaves the
   theorem unproved with a message rather than failing the command.
 - A function's `safe` and `contract` hold for every environment that meets its callees' specs,
@@ -485,20 +472,16 @@ do what a C compiler would do, and preserve modularity.
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning when its safety is not proved.
-- A function that calls an extern has a normal form when it states a trace contract or when a
-  typed term covers its body, which then gets the contract `ensures True`. With one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
-  effects. Without one, or while `f.spec` is unproved, it proves `safe` with `mp_safe`, which
-  evaluates the Core term for every oracle and every width of a word at once, as the proofs of
-  `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a variable, an extern
-  call of scalars is never stuck whatever the answer, a callee is read through the spec the
-  environment meets, an `if` splits on its condition, and a loop whose body keeps the cells it
-  starts from is proved by one iteration from those cells. The evaluation grows with the paths
-  through the body: with an extern call in each of 5 `if`s in sequence it runs out of
-  heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
-  instead takes 6.8 s. `mp_safe` goes when every effectful function has a normal form.
+- A function that calls an extern and is not generic has a normal form, and gets the contract
+  `ensures True` when it states no trace contract. `mp def` proves its `safe` from `f.spec` and
+  `f.denote_eq`, as it does a function without effects. An evaluation of the Core term for every
+  oracle grows with the paths through the body, and with an extern call in each of 5 `if`s in
+  sequence it runs out of heartbeats, where the module whose function proves its specification,
+  `f.denote_eq` and `f.safe` takes 6.8 s.
 
-- `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
-  symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
+- `f.denote_eq` follows from one theorem proved once, a verified translation, rather than from a
+  symbolic evaluation of each function's Core term next to a normal form written in `do`
+  notation, `mp_eval`, which the tables below time. The evaluation does not scale to the
   thousands of lines a module should hold. Synthetic modules of functions over two words, written by
   `scripts/bench/gen.py` and timed by `scripts/bench/elaborate.sh` with the plugin loaded as
   `lake build` elaborates a module, give these costs for one `mp def`:
@@ -555,8 +538,8 @@ do what a C compiler would do, and preserve modularity.
   itself was not built in the prototype, so these times leave out its instantiation, which is one
   application and two such checks.
 - The expected gain is that `denote_eq` costs about as much as elaborating the normal form, under
-  a second for a function of 40 lines with `if`s and linear in its length, against 4 to 70 s now
-  and failure past about 15 statements or 5 `if`s. Loops reuse `Loop.run` and
+  a second for a function of 40 lines with `if`s and linear in its length, against 4 to 70 s for
+  `mp_eval` and failure past about 15 statements or 5 `if`s. Loops reuse `Loop.run` and
   `Loop.eval_agrees`, and effectful calls reuse `Effect.call` and `Effect.call_some`, as nodes of
   the typed term. The risks are these: the values of user structures, enums, arrays, references,
   ghost data, type indices and generic parameters need nodes that carry the Lean projection or
@@ -565,8 +548,7 @@ do what a C compiler would do, and preserve modularity.
   through, so no proof about a program unfolds it; the changed shape of the normal form may break
   the hand proofs of `mp prove` in the examples; and `f.safe` and `f.cost_le` keep their own
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
-  reflective check of the same analysis would cut. Until the translation covers a construct,
-  `mp_eval` stays its proof.
+  reflective check of the same analysis would cut.
 - The translation covers straight-line code over scalars, `()`, arrays of these, structures
   of these with or without ghost data, refinements, at any indices, and enums and `Result`s, with
   reads and assignments of fields and elements and `replace`;
@@ -575,11 +557,9 @@ do what a C compiler would do, and preserve modularity.
   values by value or by reference.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
-  writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
-  anything else, generic parameters, or an accessor's precondition over an expression other than a
-  variable, a numeral or a borrow of a place without elements falls back to the normal form in
-  `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two
-  can be compared.
+  writes a body's typed term and partially evaluates its denotation with `dsimp`. Typed terms also
+  cover slices, cursors and the bodies of generic functions, and `mp def` refuses a body that no
+  typed term covers.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
   appears once in the normal form. Any other `if` joins: its branches give back the variables they
@@ -592,7 +572,7 @@ do what a C compiler would do, and preserve modularity.
   branches may only return keeps `Loop.afterIf`, so the normal forms with it are unchanged. In a
   loop without `return`, `Loop.afterLeave`'s `return` is `throw ()`, which `vcgen` reads, as it
   reads a failed check, where it could not read `none`. A loop of 8 iterations with a joined
-  branch that breaks and continues takes 7.2 s, against 11.8 s with `mp.typedTerms false`.
+  branch that breaks and continues takes 7.2 s, against 11.8 s with `mp_eval`.
 - A `match` is a chain of typed terms, one per constructor in the order of their tags, rather
   than a typed term with a list of arms, so that the typed term stays one inductive type and
   `Exp.sound` stays one induction. Each link erases to the Core `match` with dummy arms before its
@@ -602,7 +582,8 @@ do what a C compiler would do, and preserve modularity.
   exactly when Core does. The denotation runs the rest of the chain on the value rebuilt from the
   other arm, so the inner `match`es reduce and the normal form is one Lean `match`. A `match` joins
   as an `if` does, by the one node `Exp.join` around either, and the hand proof of `Pool8.alloc`
-  changes only where the fallback named a value that the typed term does not.
+  differs from one about the normal form of `mp_eval` only where that names a value that the
+  typed term does not.
 - A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
   since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
   normal form in `do` notation tests a `requires` clause. The test is decided by the instance of
@@ -666,7 +647,7 @@ do what a C compiler would do, and preserve modularity.
   10-statement functions took four minutes and failed `checkSealed`.
 - The times of `elaborate.sh` for the synthetic modules of `gen.py`, one function over two words
   unless the row says otherwise, and for two modules of the repository, with the translation and
-  with `mp.typedTerms false`, are these. A module pays about 3 s of them once, for the first
+  with `mp_eval`, are these. A module pays about 3 s of them once, for the first
   `checkSealed` of each kind of theorem, which follows the imported proofs it uses.
 
   | module | translation | `mp_eval` |
@@ -702,8 +683,10 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/MetaSlice`, after typed terms cover cursors | 28.1 s | 30.6 s, likewise |
   | `Examples/CursorA`, whose 4 functions take a cursor | 21.0 s | 50.8 s |
   | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
-  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms, the first `checkSealed` of the module's typed proofs included | 12.7 s | 9.6 s |
+  | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms | 12.7 s | 9.6 s |
   | `Examples/GenericC`, whose `genStep` calls 3 instances | 9.4 s | 9.1 s |
+  | `Examples/GenericA`, after typed terms cover generic bodies | 9.4 s | 7.8 s |
+  | `Tests/MetaGeneric`, likewise | 12.5 s | 9.8 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -803,12 +786,10 @@ do what a C compiler would do, and preserve modularity.
   notation and first in a typed term's normal form, which writes the state of a join or a loop
   that calls the world as `Typed.Carried`. The loop's simulation (`Loop.Frame.worldOf`) reads the
   Core state's world from the carried state.
-- An effectful function has a normal form when it states a trace contract with `ensures`, or when
-  a typed term covers its body, which then gets `ensures True`. Otherwise its contract stays
-  `True` and `mp_safe` proves its safety on the Core term. The proofs about a normal form in `do`
-  notation cost more than that evaluation: in `Examples/Http.lean` the `denote_eq` of `respond`
-  alone took 52 s. Typed terms cover every function of `Examples/Http.lean`, and the module takes
-  19.5 s, against 56 s with `mp.typedTerms false`. A caller with a trace contract reads an effectful
+- An effectful function that is not generic has a normal form, with `ensures True` when it
+  states no trace contract. Typed terms cover every function of `Examples/Http.lean`, and the
+  module takes 19.5 s, against 56 s with `mp_eval`, of which the `denote_eq` of `respond` alone
+  takes 52 s. A caller with a trace contract reads an effectful
   callee only through the callee's `Effect.spec`. So a callee that such a caller needs states
   its own trace contract, even if that contract is only `ensures True`.
 
@@ -952,14 +933,18 @@ do what a C compiler would do, and preserve modularity.
   every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
   assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
   below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
-  specification, and the symbolic evaluation that proves `denote_eq` of other functions proves it
-  of a generic one, with the placeholders replaced by Lean variables.
+  specification. The typed term of a generic body takes the types and sizes, each type's `Data`
+  and what they fit as parameters, and its normal form takes the types and sizes alone.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
   calls, named after the callee's section variables, under the instance's symbol, so a call of an
   instance is proved exactly as a call of any other function. A caller's typed term calls the
   instance as a callee of its own: the parameters at the instance's arguments, the normal form
   and the `Agrees` applied to them, and the instance's symbol. A generic function's own body has
-  no typed term, and `mp_eval` proves its `denote_eq`. `scripts/test-multimodule.sh`
+  a typed term that takes the types, each with its `Data`, the sizes and what an instance's
+  arguments fit as parameters. A size stands for its placeholder in numerals, lengths and loop
+  bounds, and its bound `n < 2^32` is the evidence of its numerals. The normal form binds the types
+  and the sizes as the section variables are bound, and `denote_eq` is `Typed.Exp.agrees` at the
+  instance's Core term, which the kernel instantiates with the parameters. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 
@@ -1285,29 +1270,11 @@ do what a C compiler would do, and preserve modularity.
 - A reference bound with `let r := &mut p` (or `&p`, or with `let mut`) is a place alias, as an
   accessor is, and is not a variable. `checkBlock` in `Check.lean` (`refAlias?`) binds `r` as a
   `VarInfo` whose `alias?` is the borrowed place and emits no statement, so `r` as an argument is
-  `&mut p`, and `r := v` and `r.f := v` write `p`, in the Core term and the normal form alike. It
-  was a gap before, because `r` was bound as a variable, `nfCallResult` wrote the callee's final
-  value back to the root of the borrowed place, which was `r`, and the Core term borrowed the
-  reference variable itself, which failed `Core.Fn.check`. Refused: a write through a shared
-  alias, a place with an index that is a variable assigned in the function, and `r` returned,
-  since it is typed as the value of `p`. Reassigning `r` to another reference is a type error for
-  the same reason. A use of `p` while `r` is live acts on the same place, with no borrow conflict
+  `&mut p`, and `r := v` and `r.f := v` write `p`, in the Core term and the normal form alike.
+  Refused: a write through a shared alias, a place with an index that is a variable assigned in
+  the function, and `r` returned, since it is typed as the value of `p`. Reassigning `r` to
+  another reference is a type error for the same reason. A use of `p` while `r` is live acts on the same place, with no borrow conflict
   reported between them. `Millipede/Tests/MetaRefLet.lean` proves the cases.
-
-- A reference bound with `let r := &mut p` is a known gap of `Millipede/Meta`. `let r := …` makes
-  `r` immutable, so a write through it is refused by Lean's own check, and `swap r …` finds `r`
-  typed as a value and not a reference. With `let mut r := &mut x`, `swap (&mut r) (&mut y)`
-  reaches the normal form as an update of the variable `r`, because `nfCallResult` (`Normal.lean`)
-  writes the callee's final value back to the root of the borrowed place, and `r`'s root is `r`,
-  not `x`. So `denote_eq` is not proved, and the Core term, which borrows the reference
-  variable itself, fails `Core.Fn.check`, so `safe` is not proved either.
-  `Millipede/Tests/MetaRefLet.lean` keeps the repro with the errors dropped. The fix plan: treat
-  a `let` of a reference as a place alias, as accessors are (`Pl.instantiate` in `Place.lean`), so
-  that `Check.lean` substitutes the borrowed place for every use of `r` (`r` as an argument
-  becomes `&mut p`, `r := v` and `r.f := v` become writes to `p`) and emits no Core binding for
-  `r`. The borrow checker then sees the uses of `p`, as it does for accessors. It needs the
-  substitution in the places of `checkPlace`, the argument case of calls, and the loop
-  variables' updates, so it is more than a local change.
 
 ## Targets of the surface build
 

@@ -706,8 +706,8 @@ def Fun.collect {T : Type} : (cs : List Code) → (Store cs → T) → Fun cs T
 
 /-- A callee seen through conversions: the function of the arguments `xs` that converts them to the
 callee's arguments, which `pre xs` passes on, calls `call` with them, and converts what the call
-gives back with `post`. A callee whose types name its arguments, as the final value of an exclusive slice does, is
-called through such a view. -/
+gives back with `post`. A callee whose types name its arguments, as the final value of an
+exclusive slice and a cursor's window do, is called through such a view. -/
 def Fun.via {cs : List Code} {T Y : Type} {R : Y → Type} (pre : Store cs → (Y → Option T) → Option T)
     (call : (y : Y) → Option (R y)) (post : (y : Y) → R y → Option T) : Fun cs (Option T) :=
   Fun.collect cs fun xs => pre xs fun y => bind (call y) (post y)

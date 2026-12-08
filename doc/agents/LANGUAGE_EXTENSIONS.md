@@ -204,8 +204,8 @@ mp def writeBad (unused : UInt64) ensures Writes 1 badText events : Unit := do
 
 An `effectful` function would get a normal form in a monad that keeps the world as state and
 takes the oracle as a parameter, in which an extern call appends its event. Its specification
-would then be proved by `vcgen` as a pure function's is, and its `denote_eq` by the symbolic
-evaluation of `Meta/Denote.lean` extended to extern calls. An extern may declare a contract over
+would then be proved by `vcgen` as a pure function's is, and its `denote_eq` through its typed
+term, extended to extern calls. An extern may declare a contract over
 its event and answer, which is an assumption about the world. DECISIONS 37 puts every assumption
 stronger than the weakest world model in the ledger, the list of trusted assumptions the compiler
 writes next to each executable, so each extern contract becomes a ledger entry. Last, `mp program`
@@ -213,8 +213,8 @@ would take an invariant over the root and the trace, and a corollary of `Headlin
 in `Link` would carry a prefix-closed trace invariant to the machine.
 
 This piece makes a function that does I/O provable at all, and four other features build on it,
-so it carries the most value. It is about 1500 to 2500 lines, mostly in `Meta/Normal.lean`,
-`Meta/Denote.lean` and `Meta/Command.lean`, plus about 100 lines in `Link`. The risk is the
+so it carries the most value. It is about 1500 to 2500 lines, mostly in the elaborator,
+`Millipede/Meta/`, plus about 100 lines in `Link`. The risk is the
 automation of `denote_eq` through extern calls. Core's semantics, the passes and `Core.Decl` are
 unchanged, and the contract of an imported function reaches a caller as `g.coreSpec`, whose
 `ensures` would mention the events.
@@ -223,10 +223,8 @@ Status: built, except the extern contracts and the invariant of `mp program`. An
 function with an `ensures` clause has the normal form `f ctx world xs`. Its calls of the world
 are `Effect.call`, which is Core's own call of the callee (`Millipede/Meta/Effect.lean`). Its
 contract is `Effect.spec`, and its `ensures` may name `trace`, `events` and `width`. `mp def`
-proves the function's `denote_eq`, `spec` and `contract`, and `mp_safe` proves its `safe`. When
-`mp_safe` stops, `f.spec` and `f.denote_eq` prove `safe` instead. An effectful function without
-`ensures` keeps the contract `True` and has no normal form, because the proofs about one cost
-more than its safety. A call of a Millipede function is read through `g.coreSpec`
+proves the function's `denote_eq`, `spec`, `safe` and `contract`. An effectful function without
+`ensures` gets the contract `ensures True`, and so a normal form. A call of a Millipede function is read through `g.coreSpec`
 (`Effect.call_triple`). A call of an extern is read through `e.triple`, which `mp extern` proves
 once: the call appends one event of the extern's name. `upperStep`, `writeNumber`, `multiStep`
 and `genStep` of `Millipede/Examples/` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
@@ -513,7 +511,7 @@ exactly when `Ty.decode` gives `v`, and `err` otherwise. The wire format would b
 layout, with padding written as zero, so a `usize` takes eight bytes on every target. Each
 generated function would state its agreement with `Ty.encode` or `Ty.decode` as its `ensures`, so
 the round trip of the generated code follows from the round trip proved in Core, and `mp def`
-proves each agreement by its usual symbolic evaluation. Decoding into a refined type would also
+proves each agreement through its typed term. Decoding into a refined type would also
 test the decidable proposition, so a decoded value meets its invariant. `Ty.decode` ignores
 padding, so two inputs can decode to one value, and a canonical format would also check that
 padding is zero.
