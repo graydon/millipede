@@ -45,7 +45,7 @@ since no macOS machine runs here. The Windows runtime's calls of kernel32 are th
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the five claims `Millipede.Link.PassClaims` bundles. One is a
+`Compose.x64_headline` rests on the four claims `Millipede.Link.PassClaims` bundles. One is a
 claim of the passes.
 
 - `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
@@ -53,7 +53,7 @@ claim of the passes.
 `Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts, is proved
 by `Millipede.Lower.statement`.
 
-Four are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
+Three are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
 
 - `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
@@ -62,11 +62,6 @@ Four are claims of the composition, which `doc/claims/link.md` lists with what b
   results whose encodings fit the spans and words a call passes them in, and no reference when
   passed none, when its callees do. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the roots of the source
   reactor's runs of `countdown`, `bumper` and `multi`.
-- `Millipede.Link.Pending.UnitBuilt.Statement` says that the compile of one module, in a setting
-  that places its code and gives its symbols their declarations and meanings, gives its
-  functions compiled and placed at their symbols' addresses with the stacks and costs of their
-  declarations. Its evidence is `Millipede/Tests/BuiltCheck.lean`, which checks the parts that
-  do not depend on placement on every function of `countdown`, `bumper` and `multi`.
 - `Millipede.Link.Pending.Built.Statement` says that the link and the loader place each module's
   code at its symbols' addresses, give its symbols the signatures, stacks and costs of their
   declarations, and place the reactor's code at the entry. Its evidence is
@@ -90,8 +85,11 @@ each callee, because every outcome that represents a Core result agrees with the
 where a caller can see, by `Millipede.Link.represents_agree`.
 
 `Millipede.Link.realise_steps` composes the theorems of the modules in link order, each module's
-conclusions discharging the premises of the modules that import it. What a module's theorem
-assumes of its own symbols the link gives. `Millipede.Link.Separate.steps` proves that each
+conclusions discharging the premises of the modules that import it. `Millipede.Link.unitBuilt`
+proves that the compile of each module gives the build that theorem takes: each function compiled
+from the inliner's output and placed at its symbol's address with the stack and cost of its
+declaration, in the setting the link and the loader give. What a module's theorem assumes of its
+own symbols the link gives. `Millipede.Link.Separate.steps` proves that each
 function's symbol means the function in the program's meanings, because `linkUnits` refuses a
 symbol that two units declare and each function calls only functions before it.
 `Millipede.Link.Steps.noC` proves that no unit of a linked program calls C, because `linkUnits`

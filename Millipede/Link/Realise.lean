@@ -242,8 +242,8 @@ structure FnBuild (program : ProgramCode) where
   inlined : core = { src with body := Inline.inlineExp inlinable src.body }
   /-- its symbol gives each `inline` function it calls the meaning of that function's body -/
   envMeans : ∀ g ∈ Inline.callees inlinable src, program.core g.name = g.meaning program.coreCtx
-  /-- each `inline` function it calls passes the checks -/
-  inlinableChecked : ∀ g ∈ Inline.callees inlinable src, Inline.checked .w64 callable g
+  /-- each `inline` function it calls passes the checks, with the signatures of its own calls -/
+  inlinableChecked : ∀ g ∈ Inline.callees inlinable src, ∃ calls, Inline.checked .w64 calls g
   /-- it passes the checks as its module defines it -/
   fnChecked : Inline.checked .w64 callable src
   /-- `lower` accepted it -/

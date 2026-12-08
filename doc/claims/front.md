@@ -71,7 +71,7 @@ or the copy out of the hidden buffer stores the result.
 
 - `Millipede.Inline.Statement`: inlining keeps the result, final values and events of every
   function that passes the checks, when the `inline` functions its body calls,
-  `Millipede.Inline.callees`, pass the checks, the environment gives each of them the meaning of
+  `Millipede.Inline.callees`, pass the checks with the signatures of their own calls, the environment gives each of them the meaning of
   its own body, the arguments hold no reference, and the functions the body and those `inline`
   functions call give back no reference when passed none, `Millipede.Inline.RefFree`.
   `Millipede.Inline.statement_of_call` proves it from the claim below, by

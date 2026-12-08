@@ -66,7 +66,7 @@ fields:
   Millipede.Link.FnBuild.envMeans : ∀ (g : Core.Fn),
       g ∈ Inline.callees self.inlinable self.src → program.core g.name = Core.Fn.meaning program.coreCtx g
   Millipede.Link.FnBuild.inlinableChecked : ∀ (g : Core.Fn),
-      g ∈ Inline.callees self.inlinable self.src → Inline.checked Core.Width.w64 self.callable g
+      g ∈ Inline.callees self.inlinable self.src → ∃ calls, Inline.checked Core.Width.w64 calls g
   Millipede.Link.FnBuild.fnChecked : Inline.checked Core.Width.w64 self.callable self.src
   Millipede.Link.FnBuild.lowered : Lower.lowerFn Core.Width.w64 self.core = Except.ok self.flatFn
   Millipede.Link.FnBuild.compiled : FlatCompiled self.flatFn self.allocated program.env (program.placementAt self.addr)
@@ -98,7 +98,8 @@ constructor:
           params := src.params })
     (envMeans :
       ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → program.core g.name = Core.Fn.meaning program.coreCtx g)
-    (inlinableChecked : ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → Inline.checked Core.Width.w64 callable g)
+    (inlinableChecked :
+      ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → ∃ calls, Inline.checked Core.Width.w64 calls g)
     (fnChecked : Inline.checked Core.Width.w64 callable src)
     (lowered : Lower.lowerFn Core.Width.w64 core = Except.ok flatFn)
     (compiled : FlatCompiled flatFn allocated program.env (program.placementAt addr))
@@ -258,13 +259,29 @@ constructor:
 #guard_msgs in #print UnitPlaced
 
 /--
-info: @[expose] def Millipede.Link.Pending.UnitBuilt.Statement : Prop :=
-∀ (program : ProgramCode) (step : CompileStep),
-  Driver.concrete step.module = true →
-    Driver.compileUnit X64.linuxToolchain step.imports step.module = Except.ok step.unit →
-      UnitPlaced program step → UnitMeans program step → ∃ unit, unit.step = step
+info: @unitBuilt : ∀ {program : ProgramCode} {step : CompileStep}, UnitSetting program step → ∃ unit, unit.step = step
 -/
-#guard_msgs in #print Pending.UnitBuilt.Statement
+#guard_msgs in #check @unitBuilt
+
+/--
+info: structure Millipede.Link.UnitSetting (program : ProgramCode) (step : CompileStep) : Prop
+number of parameters: 2
+fields:
+  Millipede.Link.UnitSetting.concrete : Driver.concrete step.module = true
+  Millipede.Link.UnitSetting.distinct : (List.map (fun x => x.name) step.module.fns).Nodup
+  Millipede.Link.UnitSetting.compiled : Driver.compileUnit X64.linuxToolchain step.imports step.module =
+      Except.ok step.unit
+  Millipede.Link.UnitSetting.noC : step.unit.cImports = []
+  Millipede.Link.UnitSetting.placed : UnitPlaced program step
+  Millipede.Link.UnitSetting.means : UnitMeans program step
+constructor:
+  Millipede.Link.UnitSetting.mk {program : ProgramCode} {step : CompileStep}
+    (concrete : Driver.concrete step.module = true) (distinct : (List.map (fun x => x.name) step.module.fns).Nodup)
+    (compiled : Driver.compileUnit X64.linuxToolchain step.imports step.module = Except.ok step.unit)
+    (noC : step.unit.cImports = []) (placed : UnitPlaced program step) (means : UnitMeans program step) :
+    UnitSetting program step
+-/
+#guard_msgs in #print UnitSetting
 
 /--
 info: @[expose] def Millipede.Link.Pending.Built.Statement : Prop :=
