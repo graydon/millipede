@@ -368,13 +368,15 @@ arguments and leaves the world as it was. `f.DenoteEq` says that the meaning of 
 `f` in every environment in which each callee `g` agrees with its own normal form, `g.Agrees`. `mp
 def` proves it as `f.denote_eq` and reports an error when it cannot.
 
-A body of straight-line code over scalars, `if`s, loops and calls of functions that call no extern
-is proved through its typed term. `mp def` writes the term next to the Core term, in
+A body of straight-line code over scalars, `if`s, loops and calls of functions and externs that
+take their arguments by value is proved through its typed term. `mp def` writes the term next to the Core term, in
 `Millipede/Meta/Translate.lean`. Its erasure is `f.core` and the partial evaluation of its
 denotation is the normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
 term. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
-`Loop.eval_agrees`.
+`Loop.eval_agrees`. The denotation of an effectful body threads the world and makes each call of
+the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
+`Typed.Exp.agreesFx` is its `f.denote_eq`.
 
 Any other body is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`, which evaluates
 the Core term next to the normal form one small step at a time. It takes the normal form apart into
@@ -403,8 +405,10 @@ Two other routes prove safety. The interval analysis of `Millipede/Core/Interval
 variable a range of numbers and proves a function safe when the facts it needs are such ranges. Its
 soundness, `Core.Exp.check_sound`, is proved once for every term, and `Core.Fn.safe_of_check` turns
 a successful analysis into `Fn.Safe`. A function that calls an extern has no normal form unless it
-states a trace contract, and `mp_safe` of `Millipede/Meta/Safe.lean` proves its safety by evaluating
-its Core term for every oracle and every width of a word at once.
+states a trace contract. With one, its safety follows from `f.spec` and `f.denote_eq` as any
+function's does; without one, or while `f.spec` is unproved, `mp_safe` of
+`Millipede/Meta/Safe.lean` proves its safety by evaluating its Core term for every oracle and every
+width of a word at once.
 
 An effectful function with a trace contract has a normal form `f ctx world xs` over the context of a
 Core run and the world. It makes each call with `Effect.call` of `Millipede/Meta/Effect.lean`, which
@@ -843,7 +847,7 @@ under `Millipede/` that holds each.
 | `Typed.Exp.agrees` | `Translate/Sound.lean` | `f.denote_eq` of a body a typed term covers |
 | `mp_eval`, `Loop.eval_agrees` | `Meta/Denote.lean`, `Meta/Loop.lean` | the proof of `f.denote_eq` of any other body |
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
-| `mp_safe` | `Meta/Safe.lean` | safety of functions that call externs |
+| `mp_safe` | `Meta/Safe.lean` | safety of functions that call externs and have no normal form or no proved `f.spec` |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
 | `Inline.statement_of_call` | `Compile/InlineProofs.lean` | the inliner, from `Inline.Call.Statement` |

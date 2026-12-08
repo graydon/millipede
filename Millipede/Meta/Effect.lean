@@ -174,4 +174,32 @@ theorem triple_weaken {β : Type} {x : Option β} {pre pre' : Prop} {post post' 
   rw [hv]
   exact weaker v hpost
 
+/-- What follows a join from the world `w` whose branches `x` give back the world first: `k` of
+the world and the rest of the result. -/
+def bindJoin {α β : Type} (_w : World) (x : Option (World × α)) (k : World → α → Option β) :
+    Option β :=
+  x >>= fun r => k r.1 r.2
+
+open Std.WP in
+/-- What follows a join from the world `w` meets the postcondition when the join gives back `w`
+followed by events, and what follows meets it from every result of the join whose world is `w`
+followed by some events. `mp def` hands this rule to `vcgen`, as it does `Spec.bind_ite`, so that
+the goals of what follows hold the world as `w` followed by events, which `simp` reads as it reads
+the world after a call. -/
+theorem bindJoin_triple {α β : Type} {w : World} {x : Option (World × α)}
+    {k : World → α → Option β} {post : β → Prop} {epost : Unit → Prop} :
+    Std.WP.Triple (bindJoin w x k)
+      (Lean.Order.meet (wp x (fun r => ∃ events, r.1 = w ++ events) epost)
+        (∀ events a, x = some (w ++ events, a) → wp (k (w ++ events) a) post epost))
+      post epost := by
+  constructor
+  cases x <;> simp [bindJoin]
+  · exact id
+  rename_i r
+  intro found h
+  obtain ⟨events, hr⟩ : ∃ events, r.1 = w ++ events := found
+  obtain ⟨w', a⟩ := r
+  obtain rfl : w' = w ++ events := hr
+  exact h events a rfl
+
 end Millipede.Effect

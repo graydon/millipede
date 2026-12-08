@@ -485,14 +485,19 @@ do what a C compiler would do, and preserve modularity.
   unproved `f.safe` is an error once `f.spec` is proved, and before that it waits for `mp prove`,
   which reports an error when it proves `f.spec` and `f.safe` still fails. A function without a
   normal form keeps the warning when its safety is not proved.
-- A function that calls an extern has no normal form, so `mp def` proves its `safe` with
-  `mp_safe`, which evaluates the Core term for every oracle and every width of a word at once, as
-  the proofs of `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a
-  variable, an extern call of scalars is never stuck whatever the answer, a callee is read
-  through the spec the environment meets, an `if` splits on its condition, and a loop whose body
-  keeps the cells it starts from is proved by one iteration from those cells. Safety needs no Lean
-  meaning of the answers, so `mp_safe` reads the Core term, though these functions have a normal
-  form too.
+- A function that calls an extern has a normal form only when it states a trace contract. With
+  one, `mp def` proves its `safe` from `f.spec` and `f.denote_eq`, as it does a function without
+  effects. Without one, or while `f.spec` is unproved, it proves `safe` with `mp_safe`, which
+  evaluates the Core term for every oracle and every width of a word at once, as the proofs of
+  `f.denote_eq` evaluate it. Each oracle answer and each grown world becomes a variable, an extern
+  call of scalars is never stuck whatever the answer, a callee is read through the spec the
+  environment meets, an `if` splits on its condition, and a loop whose body keeps the cells it
+  starts from is proved by one iteration from those cells. The evaluation grows with the paths
+  through the body: with an extern call in each of 5 `if`s in sequence it runs out of
+  heartbeats, and the module whose function proves its specification, `f.denote_eq` and `f.safe`
+  instead takes 6.8 s. `writeOk`,
+  `writeBad`, `respond` and `httpStep` of `Examples/Http.lean` state no trace contract and keep
+  `mp_safe`, which goes when every effectful function has a normal form.
 
 - `f.denote_eq` is to follow from one theorem proved once, a verified translation, instead of the
   symbolic evaluation of each function by `mp_eval`. The evaluation does not scale to the
@@ -566,8 +571,8 @@ do what a C compiler would do, and preserve modularity.
   `mp_eval` stays its proof.
 - The translation covers straight-line code over scalars, `()`, arrays of these and structures
   of these without indices or ghost fields, with reads and assignments of fields and elements;
-  `if`; loops over a range with `break`, `continue` and `return`; and calls of functions that
-  call no extern and take such values.
+  `if`; loops over a range with `break`, `continue` and `return`; and calls of functions and
+  externs that take such values by value.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
@@ -625,8 +630,12 @@ do what a C compiler would do, and preserve modularity.
   | four functions with calls | 11 s | 18 s |
   | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
   | 40 assignments of fields and elements of a nested structure and an array | 15 s | 660 s, `denote_eq` not proved |
-  | effects: 5 `if`s in sequence, each calling an extern | falls back | 55 s, `denote_eq` not proved, `f.spec` proved |
-  | effects: 10 `if`s in sequence, each calling an extern | falls back | 109 s, neither `denote_eq` nor `f.spec` proved, out of heartbeats |
+  | effects: no `if`, one extern call | 6.4 s | 5.7 s |
+  | effects: 2 `if`s in sequence, each calling an extern | 6.5 s | not measured |
+  | effects: 5 `if`s in sequence, each calling an extern | 6.8 s | 72 s, `denote_eq` and `safe` not proved |
+  | effects: 10 `if`s in sequence, each calling an extern | 8.4 s | 173 s, `denote_eq`, `f.spec` and `safe` not proved |
+  | effects: 20 `if`s in sequence, each calling an extern | 20 s | not measured |
+  | effects: 5 `if`s, `ensures events.length ≤ 6` | 35 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
@@ -635,6 +644,11 @@ do what a C compiler would do, and preserve modularity.
   statements they take 0.6 s and 0.9 s. The specification fails on both normal forms for a
   function with two loops in sequence, so the row with loops proves `denote_eq` and not the
   specification.
+
+  The rows of effects declare one extern and one function that calls it; the function alone
+  costs about 5 s whatever its body, on either path. Past 10 `if`s the time grows faster than
+  the body: the hypotheses of each goal of `f.spec` name every join before it, and `simp` reads
+  them all in every goal, 11 s of the 20 s at 20 `if`s.
 - `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
   `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
   `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is
@@ -662,10 +676,18 @@ do what a C compiler would do, and preserve modularity.
   hypothesis, which names the callee, and `checkSealed` refuses a statement about another function.
 - A function with effects gets the same rule, and each triple of a call of the world in
   `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
-  precondition holds. Its normal form is still the one in `do` notation, which copies the rest of
-  the body into both branches of an `if`, so the rule finds no `if` to join until the typed terms
-  cover effects, and the specification of a function with an extern call in each of its `if`s
-  takes 0.13 s with 2 `if`s and 1.8 s with 5, before and after.
+  precondition holds. A join whose branches call the world gives back the world first, and what
+  follows it is `Effect.bindJoin` of the world `w` before it. `vcgen` reads that with
+  `Effect.bindJoin_triple`: the branches give back `w` followed by some events, and what follows
+  is verified once, from `w ++ events`. So the goals after the join hold the world as appends,
+  which `simp` regroups as it does after a call, and not as a component of the join's result,
+  for which `grind` would have to find the events itself. The rule keeps only that the branches
+  append events, as a loop's invariant does, so a contract that counts the events of joined
+  branches, such as `events.length ≤ 6` after 5 `if`s that each may call an extern, is not
+  proved. The hypothesis that the arguments are admitted is simplified before `vcgen`, and
+  after it only the goals are, so that the calls in the hypotheses of `Spec.bind_ite` keep the
+  arguments that the facts of `effectHyps` name. `subst_vars` runs after the hypotheses are
+  simplified: before, it took time that doubled with each `if`.
 - A specification that does not hold fails at the first condition `grind` cannot prove, which the
   message shows, because the tactic of `f.spec` runs without error recovery and so stops there.
   `f.safe` of a function without an `ensures` clause is not tried from the triple that the
@@ -709,8 +731,10 @@ do what a C compiler would do, and preserve modularity.
   word gives a result of a word or a byte. `Effect.extern_triple` and `Effect.triple_weaken`
   derive this once per extern, by evaluating Core's extern call at each width. So the goals of
   the caller's proof never hold the bytes of an extern call.
-- A loop of an effectful normal form carries the world as its last carried variable. The loop's
-  simulation (`Loop.Frame.worldOf`) reads the Core state's world from the carried state.
+- A loop of an effectful normal form carries the world, last among its variables in `do`
+  notation and first in a typed term's normal form, which writes the state of a join or a loop
+  that calls the world as `Typed.Carried`. The loop's simulation (`Loop.Frame.worldOf`) reads the
+  Core state's world from the carried state.
 - An effectful function has a normal form only when it states a trace contract with `ensures`.
   Without one, its contract stays `True` and `mp_safe` proves its safety on the Core term, as
   before. The proofs about a normal form cost more than that evaluation: in `Examples/Http.lean`
