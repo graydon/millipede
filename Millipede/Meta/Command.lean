@@ -252,10 +252,10 @@ def effectLemmas : Array Name :=
     ``Millipede.Effect.exists_toNat_u8, ``Nat.mod_lt, ``Nat.reducePow, ``UInt64.toNat_inj,
     ``Millipede.Core.Val.scalar.injEq]
 
-/-- The lemmas that read a goal about the world after a call: appends regrouped, and the events
-that a world extends another by found. -/
+/-- The lemmas that read a goal about the world after a call, once its appends are regrouped to
+the right: the events that a world extends another by found. -/
 def worldLemmas : Array Name :=
-  #[``List.append_assoc, ``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq,
+  #[``List.cons_append, ``List.nil_append, ``List.append_cancel_left_eq,
     ``exists_eq_left', ``exists_eq', ``exists_eq_left, ``and_true, ``true_and,
     ``List.self_eq_append_right, ``List.append_right_eq_self, ``exists_eq,
     ``List.length_append, ``List.length_cons, ``List.length_nil, ``Millipede.Trace.always_append,
@@ -478,6 +478,7 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
   if info.effectful then
     let worldArgs ← Denote.simpArgs worldLemmas
+    let worldIds := worldLemmas.map mkCIdent
     -- the arguments of the calls of effectful functions are admitted, as the function's own are
     let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
     let admitArgs ← Denote.simpArgs (Safe.calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
@@ -496,8 +497,8 @@ def autoTactic (info : FnDecl) (loops : List (Option Nat)) (callees : List Name)
       -- invariant of the loops given
       (← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))).toArray ++
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
-          (try simp only [$post:ident, $worldArgs,*] at *) <;> (try subst_vars) <;>
-          (try simp only [$worldArgs,*]) <;>
+          (try mp_simp_facts [$post:ident, $worldIds,*]) <;> (try subst_vars) <;>
+          (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
           (try simp (disch := omega) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
   let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))

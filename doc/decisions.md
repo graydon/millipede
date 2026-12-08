@@ -633,9 +633,10 @@ do what a C compiler would do, and preserve modularity.
   | effects: no `if`, one extern call | 6.4 s | 5.7 s |
   | effects: 2 `if`s in sequence, each calling an extern | 6.5 s | not measured |
   | effects: 5 `if`s in sequence, each calling an extern | 6.8 s | 72 s, `denote_eq` and `safe` not proved |
-  | effects: 10 `if`s in sequence, each calling an extern | 8.4 s | 173 s, `denote_eq`, `f.spec` and `safe` not proved |
-  | effects: 20 `if`s in sequence, each calling an extern | 20 s | not measured |
-  | effects: 5 `if`s, `ensures events.length ≤ 6` | 35 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
+  | effects: 10 `if`s in sequence, each calling an extern | 7.6 s | 173 s, `denote_eq`, `f.spec` and `safe` not proved |
+  | effects: 20 `if`s in sequence, each calling an extern | 9.8 s | not measured |
+  | effects: 40 `if`s in sequence, each calling an extern | 16 s | not measured |
+  | effects: 5 `if`s, `ensures events.length ≤ 6` | 31 s, `f.spec` not proved | 85 s, `denote_eq` and `safe` not proved |
   | `Examples/Basic`, whose 5 functions all fall back | 28 s | 29 s |
   | `Tests/Meta` | 32 s | 31 s |
 
@@ -646,9 +647,11 @@ do what a C compiler would do, and preserve modularity.
   specification.
 
   The rows of effects declare one extern and one function that calls it; the function alone
-  costs about 5 s whatever its body, on either path. Past 10 `if`s the time grows faster than
-  the body: the hypotheses of each goal of `f.spec` name every join before it, and `simp` reads
-  them all in every goal, 11 s of the 20 s at 20 `if`s.
+  costs about 5 s whatever its body, on either path. The hypotheses of each goal of `f.spec`
+  name every join before it, and the world after the `n`-th join appends `n` lists. `simp`
+  rewrites neither the facts about joins, which `grind` reads as they are, nor the appends from
+  the inside out, which takes `n²` rewrites in each of `n` goals: with both, 20 `if`s took 20 s
+  and 40 took 40 s.
 - `mp def` proves `f.spec` of a function without effects by handing `vcgen` the rule
   `Spec.bind_ite`, which verifies the statements after an `if` once, under the hypothesis
   `x = some r` that names the result `r` of the `if` `x`, rather than once in each branch. It is

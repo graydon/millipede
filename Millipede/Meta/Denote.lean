@@ -694,6 +694,37 @@ partial def drive (fuel : Nat) (numerals : Bool) : TacticM Unit := do
 /-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
 elab "mp_split_hyps" : tactic => splitHyps
 
+/-- Whether a hypothesis is a fact about the result of a join, `x = some r`, which `Spec.bind_ite`
+and `Effect.bindJoin_triple` give. -/
+def isJoinFact (ty : Expr) : Bool :=
+  match ty.eq? with
+  | some (_, _, rhs) => rhs.isAppOfArity ``Option.some 2
+  | none => false
+
+/-- `mp_simp_facts [names]` rewrites the goal and every hypothesis but the facts about the results
+of joins with the lemmas and definitions `names`, and regroups appends to the right, as
+`simp only [↓ List.append_assoc, names] at *` would. A goal after the `n`-th join of a body holds
+`n` such facts, which `grind` reads as they are, so rewriting them in every goal would cost time
+cubic in the number of joins. The world after the `n`-th join appends `n` lists, and regrouping
+them from the outside in takes `n` rewrites, where regrouping them from the inside out, as
+`List.append_assoc` does by default, takes `n²`. -/
+elab "mp_simp_facts " "[" names:ident,* "]" : tactic => do
+  let goal ← getMainGoal
+  let mut thms : SimpTheorems ← ({} : SimpTheorems).addConst ``List.append_assoc (post := false)
+  for n in names.getElems do
+    let name ← realizeGlobalConstNoOverload n
+    thms ← if (← isProp (← getConstInfo name).type) then thms.addConst name
+      else thms.addDeclToUnfold name
+  let ctx ← Simp.mkContext (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
+  let fvars ← goal.withContext do
+    (← getLCtx).foldlM (init := #[]) fun acc decl => do
+      if decl.isImplementationDetail || !(← isProp decl.type) ||
+          isJoinFact (← instantiateMVars decl.type) then return acc
+      return acc.push decl.fvarId
+  match ← simpGoal goal ctx (fvarIdsToSimp := fvars) with
+  | (none, _) => replaceMainGoal []
+  | (some (_, goal), _) => replaceMainGoal [goal]
+
 /-- `mp_eval` proves a goal about a Core term from facts about the normal form by symbolic
 evaluation. -/
 elab "mp_eval" : tactic => do
