@@ -1579,7 +1579,7 @@ def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
       let b ← Translate.translate env
-        { name := info.name, params := ids.zip (info.params.map (·.2)), result := info.result,
+        { name := info.name, params := ids.zip info.params, result := info.result,
           body := body,
           callees := pureCallees env info.callees, pre? := pre?, fx := info.effectful }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))

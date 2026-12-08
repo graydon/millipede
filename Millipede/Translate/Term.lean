@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Meta.Effect
+public import Millipede.Meta.SliceOps
 
 /-!
 # Typed terms of a body
@@ -284,6 +285,20 @@ of a body holds the referenced value in the cell at that level and nothing in th
 def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Unit, ⟨.ref exclusive c.ty, fun _ => .ref ⟨level, []⟩⟩⟩
 
+/-- A run of `len` consecutive elements of an array, from element `start`: the value of a slice in
+a body, which names its array by the cell that holds the array. This is data. -/
+structure Span where
+  /-- the first element -/
+  start : usize
+  /-- the number of elements -/
+  len : usize
+
+/-- The code of a slice of the array in the cell at level `level`, whose elements have code `c`: a
+span, which Core holds as a slice value of that cell, in a slice parameter's own cell and in a
+`let`. -/
+def Code.span (exclusive : Bool) (level : Nat) (c : Code) : Code :=
+  ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice ⟨level, []⟩ sp.start sp.len⟩⟩
+
 /-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
 element of an array place, or the target of a reference parameter. -/
 inductive Place (scope : List Code) : Code → Type 1
@@ -370,76 +385,102 @@ def Atoms.store {scope cs : List Code} : Atoms scope cs → Store scope → Stor
   | .nil, _ => ()
   | .cons a rest, s => (a.den s, rest.store s)
 
-/-- How a parameter is passed: by value, or by a shared or exclusive reference to its value. -/
-inductive Mode where
-  /-- by value -/
-  | val
-  /-- by a reference, exclusive when `exclusive` holds -/
-  | ref (exclusive : Bool)
+/-- The code of a slice of elements of code `c`, the value a slice parameter passes. -/
+def Code.slice (c : Code) : Code := ⟨Slice c.lean, @instDataSlice c.lean c.data⟩
 
-/-- A parameter: the code of the value it passes, and how it passes it. This is data. -/
-structure Param where
-  /-- the code of the value, the target's for a reference -/
-  code : Code
-  /-- how it is passed -/
-  mode : Mode
+/-- A parameter: the value it passes and how. A parameter passed by reference or as a slice has a
+target cell, which holds the value the body sees, of code `inner`, given by `enter` from the value
+passed. The body of a function sees an exclusive slice as an array of its length, and a cursor's
+window as a window inside the one passed, so their `inner` codes name the parameter's value. This
+is data. -/
+inductive Param where
+  /-- a value passed by value -/
+  | val (code : Code)
+  /-- a reference to a value of code `code`, exclusive when `exclusive` holds -/
+  | ref (exclusive : Bool) (code inner : Code) (enter : code.lean → inner.lean)
+  /-- a slice of elements of code `elem`, exclusive when `exclusive` holds -/
+  | slice (exclusive : Bool) (elem inner : Code) (enter : Slice elem.lean → inner.lean)
 
 namespace Param
 
+/-- A reference parameter whose target holds the value passed. -/
+abbrev byRef (exclusive : Bool) (c : Code) : Param := .ref exclusive c c fun x => x
+
+/-- A slice parameter whose target holds the slice passed. -/
+abbrev bySlice (exclusive : Bool) (c : Code) : Param := .slice exclusive c (Code.slice c) fun x => x
+
+/-- The code of the value a parameter passes. -/
+def code : Param → Code
+  | .val c | .ref _ c _ _ => c
+  | .slice _ elem _ _ => Code.slice elem
+
 /-- The Core type of a parameter. -/
-def ty (p : Param) : Core.Ty :=
-  match p.mode with
-  | .val => p.code.ty
-  | .ref exclusive => .ref exclusive p.code.ty
+def ty : Param → Core.Ty
+  | .val c => c.ty
+  | .ref exclusive c _ _ => .ref exclusive c.ty
+  | .slice exclusive elem _ _ => .slice exclusive elem.ty
 
 /-- The codes of the values the parameters pass. -/
 def codes : List Param → List Code
   | [] => []
   | p :: ps => p.code :: codes ps
 
-/-- The codes of the exclusive reference parameters, whose final values a call gives back. -/
+/-- The codes of the final values of the exclusive reference and slice parameters, which a call
+gives back from their target cells. -/
 def finals : List Param → List Code
   | [] => []
-  | ⟨_, .val⟩ :: ps => finals ps
-  | ⟨_, .ref false⟩ :: ps => finals ps
-  | ⟨c, .ref true⟩ :: ps => c :: finals ps
+  | .ref true _ inner _ :: ps | .slice true _ inner _ :: ps => inner :: finals ps
+  | _ :: ps => finals ps
 
 /-- The codes of the parameters' own cells, first parameter first: a reference parameter's cell
-holds a reference to its target cell, the targets numbered from level `next`. -/
+holds a reference to its target cell, and a slice parameter's the span of all of its target, the
+targets numbered from level `next`. -/
 def cellCodes : List Param → Nat → List Code
   | [], _ => []
-  | ⟨c, .val⟩ :: ps, next => c :: cellCodes ps next
-  | ⟨c, .ref exclusive⟩ :: ps, next => Code.ref exclusive next c :: cellCodes ps (next + 1)
+  | .val c :: ps, next => c :: cellCodes ps next
+  | .ref exclusive c _ _ :: ps, next => Code.ref exclusive next c :: cellCodes ps (next + 1)
+  | .slice exclusive elem _ _ :: ps, next => Code.span exclusive next elem :: cellCodes ps (next + 1)
 
-/-- The codes of the target cells of the reference parameters, first parameter first. -/
+/-- The codes of the target cells of the reference and slice parameters, first parameter first. -/
 def targetCodes : List Param → List Code
   | [] => []
-  | ⟨_, .val⟩ :: ps => targetCodes ps
-  | ⟨c, .ref _⟩ :: ps => c :: targetCodes ps
+  | .val _ :: ps => targetCodes ps
+  | .ref _ _ inner _ :: ps | .slice _ _ inner _ :: ps => inner :: targetCodes ps
 
 /-- The values of the parameters' cells, from the values the parameters pass. -/
 def cellsOf : (ps : List Param) → (next : Nat) → Store (codes ps) → Store (cellCodes ps next)
   | [], _, _ => ()
-  | ⟨_, .val⟩ :: ps, next, s => (s.1, cellsOf ps next s.2)
-  | ⟨_, .ref _⟩ :: ps, next, s => ((), cellsOf ps (next + 1) s.2)
+  | .val _ :: ps, next, s => (s.1, cellsOf ps next s.2)
+  | .ref .. :: ps, next, s => ((), cellsOf ps (next + 1) s.2)
+  | .slice .. :: ps, next, s => (⟨0, Slice.len s.1⟩, cellsOf ps (next + 1) s.2)
 
 /-- The values of the target cells, from the values the parameters pass. -/
 def targetsOf : (ps : List Param) → Store (codes ps) → Store (targetCodes ps)
   | [], _ => ()
-  | ⟨_, .val⟩ :: ps, s => targetsOf ps s.2
-  | ⟨_, .ref _⟩ :: ps, s => (s.1, targetsOf ps s.2)
+  | .val _ :: ps, s => targetsOf ps s.2
+  | .ref _ _ _ enter :: ps, s => (enter s.1, targetsOf ps s.2)
+  | .slice _ _ _ enter :: ps, s => (enter s.1, targetsOf ps s.2)
 
-/-- The final values of the exclusive reference parameters, from the target cells. -/
+/-- The final values of the exclusive reference and slice parameters, from the target cells. -/
 def finalsOf : (ps : List Param) → Store (targetCodes ps) → Store (finals ps)
   | [], _ => ()
-  | ⟨_, .val⟩ :: ps, t => finalsOf ps t
-  | ⟨_, .ref false⟩ :: ps, t => finalsOf ps t.2
-  | ⟨_, .ref true⟩ :: ps, t => (t.1, finalsOf ps t.2)
+  | .val _ :: ps, t => finalsOf ps t
+  | .ref false .. :: ps, t | .slice false .. :: ps, t => finalsOf ps t.2
+  | .ref true .. :: ps, t | .slice true .. :: ps, t => (t.1, finalsOf ps t.2)
+
+/-- Whether the target cells start with the encodings of the values passed: `enter` keeps the
+encoding of the arguments `xs`. -/
+def Enters : (ps : List Param) → Store (codes ps) → Prop
+  | [], _ => True
+  | .val _ :: ps, xs => Enters ps xs.2
+  | .ref _ c inner enter :: ps, xs => inner.val (enter xs.1) = c.val xs.1 ∧ Enters ps xs.2
+  | .slice _ elem inner enter :: ps, xs =>
+    inner.val (enter xs.1) = (Code.slice elem).val xs.1 ∧ Enters ps xs.2
 
 /-- Whether a parameter passed by value has a type that Core passes by value. -/
 def byValueOk : Param → Bool
-  | ⟨c, .val⟩ => !c.ty.isByRef
-  | ⟨_, .ref _⟩ => true
+  | .val c => !c.ty.isByRef
+  | _ => true
 
 /-- Whether each parameter passed by value has a type that Core passes by value. -/
 def wf (ps : List Param) : Bool := ps.all byValueOk
@@ -503,10 +544,10 @@ inductive Args (scope : List Code) : List Param → Type 1
   | nil : Args scope []
   /-- an atom passed by value, then the rest -/
   | val {c : Code} {ps : List Param} (a : Atom scope c) (rest : Args scope ps) :
-      Args scope (⟨c, .val⟩ :: ps)
+      Args scope (.val c :: ps)
   /-- a place passed by reference, then the rest -/
   | ref {c : Code} {ps : List Param} (exclusive : Bool) (p : Place scope c) (rest : Args scope ps) :
-      Args scope (⟨c, .ref exclusive⟩ :: ps)
+      Args scope (Param.byRef exclusive c :: ps)
 
 /-- A Core atom under `n` more binders. -/
 def shiftAtom (n : Nat) : Core.Atom → Core.Atom
@@ -1258,22 +1299,23 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
 end Exp
 
 /-- The normal form of a function without effects whose parameters are `params` and whose body is
-`body`: the denotation on the store the arguments lay out, which gives back the value the body
-returns or finishes with and the final values of the exclusive reference parameters. The context
-and the world are any run's, which the denotation of a body that calls no extern never reads, so
-that its partial evaluation leaves them out. -/
+`body`, at the arguments `xs`: the denotation on the store the arguments lay out, which gives back
+the value the body returns or finishes with and the final values of the exclusive reference and
+slice parameters. The context and the world are any run's, which the denotation of a body that
+calls no extern never reads, so that its partial evaluation leaves them out. `mp def` writes the
+normal form over the parameters as Lean variables, which the codes of `params` may name. -/
 noncomputable def normalForm {callees : List Callee} {result : Code} (ctx : Core.Ctx)
-    (world : World) (params : List Param) (body : Exp callees result (entryScope params) result) :
-    Fun (Param.codes params) (Option (Out result params)) :=
-  Fun.collect _ fun xs => body.den ctx (entryStore params xs) world
+    (world : World) (params : List Param) (body : Exp callees result (entryScope params) result)
+    (xs : Store (Param.codes params)) : Option (Out result params) :=
+  body.den ctx (entryStore params xs) world
     (Kont.body result _ fun x s _ => exitK params s fun fs => Tuple.ofStore (x, fs))
 
 /-- The normal form of an effectful function, over the context of a run and the world before the
 call: the denotation, which gives back what `normalForm` gives and the world after the call. -/
 noncomputable def normalFormFx {callees : List Callee} {result : Code} (params : List Param)
-    (body : Exp callees result (entryScope params) result) (ctx : Core.Ctx) (world : World) :
-    Fun (Param.codes params) (Option (OutFx (result :: Param.finals params))) :=
-  Fun.collect _ fun xs => body.den ctx (entryStore params xs) world
+    (body : Exp callees result (entryScope params) result) (ctx : Core.Ctx) (world : World)
+    (xs : Store (Param.codes params)) : Option (OutFx (result :: Param.finals params)) :=
+  body.den ctx (entryStore params xs) world
     (Kont.body result _ fun x s w => exitK params s fun fs => OutFx.mk (x, fs) w)
 
 end Millipede.Typed
