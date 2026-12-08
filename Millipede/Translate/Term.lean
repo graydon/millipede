@@ -915,20 +915,47 @@ structure LoopHead (scope : List Code) where
   /-- whether the loop carries the world, which it does when its body calls the world -/
   world : Bool
 
-/-- How an `if` goes on to what follows it. -/
-inductive Join (scope : List Code) where
-  /-- each branch runs what follows; for an `if` with nothing after it, or with a branch that
-  always leaves the block -/
-  | copy
-  /-- the branches give back the value, or the value a branch returns when `returns` holds, or a
-  `break` or `continue` when `leaves` holds, the variables `vars` assign, and the world when
-  `world` holds, and what follows runs once after them -/
-  | vars {cs : List Code} (vars : Vars scope cs) (returns leaves world : Bool)
+/-- Constructor `tag` of an enum of code `c`, whose payload has code `d`: the constructor, and
+`case`, which passes the payload of a value of the constructor to `f` and any other value to `g`,
+each of the other constructors in an arm of its own, with the evidence that the encoding of a value of the constructor is the tag and the
+payload's. The evidence holds by evaluation of the enum's `Data` instance at each constructor.
+This is a mix: `build_val` and `split` are evidence and the rest is data. -/
+structure Ctor (c d : Code) where
+  /-- the constructor's tag -/
+  tag : Nat
+  /-- the arm of the constructor and the rest of a `match`, which takes the value -/
+  case : {A : Type} → c.lean → (d.lean → A) → (c.lean → A) → A
+  /-- the constructor -/
+  build : d.lean → c.lean
+  /-- the encoding of a value the constructor builds -/
+  build_val : ∀ p, c.val (build p) = .enum tag (d.val p)
+  /-- `case` takes the arm of a value of the constructor, and the rest from any other value -/
+  split : ∀ (x : c.lean) {A : Type} (f : d.lean → A) (g : c.lean → A),
+    (∃ p, c.val x = .enum tag (d.val p) ∧ case x f g = f p) ∨
+      (∃ t v, t ≠ tag ∧ c.val x = .enum t v ∧ case x f g = g x)
+
+/-- `n` arms that never run, before the arms `arms`, so that the arm at `arms`' head is arm `n`. -/
+def padArms : Nat → Core.ExpList → Core.ExpList
+  | 0, arms => arms
+  | n + 1, arms => .cons .brk (padArms n arms)
+
+/-- The arms of a Core `match` after the first `n`. -/
+def dropArms : Nat → Core.ExpList → Core.ExpList
+  | 0, arms => arms
+  | _ + 1, .nil => .nil
+  | n + 1, .cons _ rest => dropArms n rest
+
+/-- The arms after the first `n` of a Core term that is a `match`, and none of any other term. -/
+def armsAfter (n : Nat) : Core.Exp → Core.ExpList
+  | .matchEnum _ arms => dropArms n arms
+  | _ => .nil
 
 /-- A typed term over a scope of variables, with a value of code `c`, in a function whose result
-has code `result` and which calls the functions `callees`. Each constructor but `guard`, which
-erases to its body, is a constructor of `Core.Exp`, and an `if`, a `let` and a loop carry what
-the denotation needs to write the normal form. -/
+has code `result` and which calls the functions `callees`. Each constructor but `guard` and
+`join`, which erase to their bodies, is a constructor of `Core.Exp`, and a join, a `let` and a
+loop carry what the denotation needs to write the normal form. The arms of a `match` are a chain
+of terms, one for each constructor, each of which erases to the Core `match` whose arms before
+its own never run, so that a proof by induction on terms reaches each arm. -/
 inductive Exp (callees : List Callee) (result : Code) : List Code → Code → Type 1
   /-- the value of an atom -/
   | atom {scope : List Code} {c : Code} (a : Atom scope c) : Exp callees result scope c
@@ -958,10 +985,25 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
   /-- run `first`, then `second` -/
   | seq {scope : List Code} {c d : Code} (first : Exp callees result scope c)
       (second : Exp callees result scope d) : Exp callees result scope d
-  /-- an `if`, and how it goes on to what follows -/
+  /-- an `if`, each of whose branches runs what follows it -/
   | ite {scope : List Code} {c : Code} (cond : Atom scope (Core.Scalar.code .bool))
-      (thenBranch elseBranch : Exp callees result scope c) (join : Join scope) :
+      (thenBranch elseBranch : Exp callees result scope c) : Exp callees result scope c
+  /-- the arms of a `match` on the enum the variable `v` holds, from the arm of the constructor
+  `con`, which binds its payload, to the last; `rest` is the next arm or `armsNil` -/
+  | armsCons {scope : List Code} {c d e : Code} (v : Var scope c) (con : Ctor c d)
+      (first : Exp callees result (d :: scope) e) (rest : Exp callees result scope e) :
+      Exp callees result scope e
+  /-- the end of the arms of a `match` on the enum the variable `v` holds -/
+  | armsNil {scope : List Code} {c e : Code} (v : Var scope c) : Exp callees result scope e
+  /-- a value of an enum built by a constructor from its payload -/
+  | ctor {scope : List Code} {c d : Code} (con : Ctor c d) (a : Atom scope d) :
       Exp callees result scope c
+  /-- a term with branches, an `if` or a `match`, which give back the value, or the value a
+  branch returns when `returns` holds, or a `break` or `continue` when `leaves` holds, the
+  variables `vars` assign, and the world when `world` holds, so that what follows runs once after
+  them -/
+  | join {scope cs : List Code} {c : Code} (vars : Vars scope cs) (returns leaves world : Bool)
+      (body : Exp callees result scope c) : Exp callees result scope c
   /-- leave the function with the value of an atom -/
   | ret {scope : List Code} {c : Code} (a : Atom scope result) : Exp callees result scope c
   /-- leave the innermost loop -/
@@ -993,7 +1035,12 @@ def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.E
   | .letIn (c := c) _ bound body => .letIn c.ty bound.erase body.erase
   | .assign p rhs => .assign p.erase rhs.erase
   | .seq first second => .seq first.erase second.erase
-  | .ite cond thenBranch elseBranch _ => .ite cond.erase thenBranch.erase elseBranch.erase
+  | .ite cond thenBranch elseBranch => .ite cond.erase thenBranch.erase elseBranch.erase
+  | .armsCons v con first rest =>
+    .matchEnum (.var v.idx) (padArms con.tag (.cons first.erase (armsAfter (con.tag + 1) rest.erase)))
+  | .armsNil v => .matchEnum (.var v.idx) .nil
+  | .ctor (c := c) con a => .ctor c.ty con.tag a.erase
+  | .join _ _ _ _ body => body.erase
   | .ret a => .ret a.erase
   | .brk => .brk
   | .guard _ _ body => body.erase
@@ -1006,7 +1053,9 @@ def keeps {scope : List Code} {c : Code} : Exp callees result scope c → Nat �
   | .letIn _ bound body, i => bound.keeps i && body.keeps (i + 1)
   | .assign p rhs, i => p.root != i && rhs.keeps i
   | .seq first second, i => first.keeps i && second.keeps i
-  | .ite _ thenBranch elseBranch _, i => thenBranch.keeps i && elseBranch.keeps i
+  | .ite _ thenBranch elseBranch, i => thenBranch.keeps i && elseBranch.keeps i
+  | .armsCons _ _ first rest, i => first.keeps (i + 1) && rest.keeps i
+  | .join _ _ _ _ body, i => body.keeps i
   | .loop _ vars body, i => body.keeps (i + 1) && !vars.idxs.contains i
   | .guard _ _ body, i => body.keeps i
   | .call _ _ args, i => args.keeps i
@@ -1019,10 +1068,19 @@ def fx {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .letIn _ bound body => bound.fx || body.fx
   | .assign _ rhs => rhs.fx
   | .seq first second => first.fx || second.fx
-  | .ite _ thenBranch elseBranch _ => thenBranch.fx || elseBranch.fx
+  | .ite _ thenBranch elseBranch => thenBranch.fx || elseBranch.fx
+  | .armsCons _ _ first rest => first.fx || rest.fx
+  | .join _ _ _ _ body => body.fx
   | .loop _ _ body => body.fx
   | .guard _ _ body => body.fx
   | _ => false
+
+/-- Whether a term is the arms of a `match` on the variable of de Bruijn index `i` from the arm
+of the constructor of tag `tag`. -/
+def armsAt {scope : List Code} {c : Code} : Exp callees result scope c → Nat → Nat → Bool
+  | .armsCons v con _ _, i, tag => v.idx == i && con.tag == tag
+  | .armsNil v, i, _ => v.idx == i
+  | _, _, _ => false
 
 /-- Whether the branches of each join, and the body of each loop, assign only the variables the
 join gives back or the loop carries among those of the scope, and give back the world exactly
@@ -1031,12 +1089,9 @@ def ok {scope : List Code} {c : Code} : Exp callees result scope c → Bool
   | .letIn _ bound body => bound.ok && body.ok
   | .assign _ rhs => rhs.ok
   | .seq first second => first.ok && second.ok
-  | .ite _ thenBranch elseBranch join =>
-    thenBranch.ok && elseBranch.ok &&
-      match join with
-      | .copy => true
-      | .vars vars _ _ world => vars.covers (fun i => thenBranch.keeps i && elseBranch.keeps i) &&
-        world == (thenBranch.fx || elseBranch.fx)
+  | .ite _ thenBranch elseBranch => thenBranch.ok && elseBranch.ok
+  | .armsCons v con first rest => first.ok && rest.ok && rest.armsAt v.idx (con.tag + 1)
+  | .join vars _ _ world body => body.ok && vars.covers body.keeps && world == body.fx
   | .loop head vars body =>
     body.ok && vars.covers (fun i => body.keeps (i + 1)) && head.world == body.fx
   | .guard _ _ body => body.ok
@@ -1069,12 +1124,15 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
     rhs.den ctx s w (k.withNext fun s' w' x => p.setK s' x fun s'' => k.next s'' w' ())
   | .seq first second, s, w, k =>
     first.den ctx s w (k.withNext fun s' w' _ => second.den ctx s' w' k)
-  | .ite cond thenBranch elseBranch .copy, s, w, k =>
+  | .ite cond thenBranch elseBranch, s, w, k =>
     if cond.den s = true then thenBranch.den ctx s w k else elseBranch.den ctx s w k
-  | .ite cond thenBranch elseBranch (.vars vars returns leaves world), s, w, k =>
-    joinThen world w (if cond.den s = true
-      then thenBranch.den ctx s w (Kont.join vars returns leaves world)
-      else elseBranch.den ctx s w (Kont.join vars returns leaves world))
+  | .armsCons v con first rest, s, w, k =>
+    con.case (v.get s) (fun p => first.den ctx (p, s) w k.under)
+      (fun x => rest.den ctx (v.set s x) w k)
+  | .armsNil _, _, _, _ => none
+  | .ctor con a, s, w, k => k.next s w (con.build (a.den s))
+  | .join vars returns leaves world body, s, w, k =>
+    joinThen world w (body.den ctx s w (Kont.join vars returns leaves world))
       fun w' p => vars.unpick (Tuple.toStore p.2) s fun s' =>
         afterJoin returns leaves p.1 (k.ret s' w') (k.brk s' w') (k.cont s' w') (k.next s' w')
   | .ret a, s, w, k => k.ret s w (a.den s)

@@ -10,11 +10,14 @@ after an `if` is verified once, from the `if`'s result: `clamp` has an `if` whos
 postcondition bounds, `useInBranch` calls `clamp` in a branch and adds to its result after the
 `if`, and `twelve` has twelve `if`s in sequence, which verified once per path would be 4096 paths.
 In `leaveLoop` a branch of a joined `if` inside a loop may `break` or `continue`, and its
-`denote_eq` and `safe` come from the translation as well.
+`denote_eq` and `safe` come from the translation as well. A `match` joins as an `if` does, and
+`step`'s trace shows its normal form, one Lean `match` whose arms reach a single join.
 
 The suite catches a seeded bug: without the join rule `Spec.bind_ite`, the proof of
 `twelve.spec` runs out of heartbeats and its `#check` fails, and when `grind` put its proofs in
 auxiliary theorems, `checkSealed` refused `useInBranch.spec`, whose statements named `clamp`.
+When `Meta/Translate.lean` copied what follows a `match` of three arms that fall through into each
+arm, `step`'s trace gave three copies of `ok (y + 1)` and its `#guard_msgs` failed.
 -/
 
 set_option experimental.vcgen true
@@ -108,10 +111,46 @@ mp def leaveLoop (n : UInt64) : UInt64 := do
     d := d +% c
   c +% d
 
+/-- A token kind, an enum with a payload in one constructor. This is data. -/
+public inductive Kind where
+  | paren
+  | digit (d : UInt64)
+  | other
+  deriving Data
+
+-- a `match` whose arms fall through joins like an `if`, and an arm that returns leaves the join
+/--
+trace: [mp.translate] Millipede.TestJoin.step: the normal form fun k x =>
+      have y := x;
+      do
+      let p ←
+        match k with
+          | Kind.paren =>
+            have y := y + 1;
+            pure (Sum.inr (), y)
+          | Kind.digit d =>
+            have y := y + d;
+            pure (Sum.inr (), y)
+          | Kind.other => pure (Sum.inl (err ()), y)
+      have y : UInt64 := p.snd
+      Loop.afterIf p.fst (fun x => pure x) fun x => pure (ok (y + 1))
+-/
+#guard_msgs in
+set_option trace.mp.translate true in
+mp def step (k : Kind) (x : UInt64) ensures result ≠ err () → k ≠ .other :
+    Result Unit UInt64 := do
+  let mut y := x
+  match k with
+  | .paren => y := y +% 1
+  | .digit d => y := y +% d
+  | .other => return err ()
+  ok (y +% 1)
+
 #check clamp.spec
 #check useInBranch.spec
 #check twelve.spec
 #check leaveLoop.spec
+#check (step.denote_eq : step.DenoteEq)
 #check (leaveLoop.denote_eq : leaveLoop.DenoteEq)
 #check (leaveLoop.safe : leaveLoop.SafeGoal)
 
