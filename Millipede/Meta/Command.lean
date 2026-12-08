@@ -1579,7 +1579,8 @@ def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
       let b ← Translate.translate env
-        { params := ids.zip (info.params.map (·.2)), result := info.result, body := body,
+        { name := info.name, params := ids.zip (info.params.map (·.2)), result := info.result,
+          body := body,
           callees := pureCallees env info.callees, pre? := pre?, fx := info.effectful }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
       trace[mp.translate] "{info.name}: the normal form {value}"
@@ -1856,9 +1857,11 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     hasRequires := requires?.isSome && generic.isEmpty }
   -- an effectful function without a trace contract whose body a typed term covers gets the
   -- trivial one, `ensures True`, and so a normal form, whose proofs cost little; `f.Pre` is not
-  -- defined yet, and whether a typed term covers the body does not depend on it
+  -- defined yet, and whether a typed term covers the body does not depend on it; the trace is of
+  -- the translation that follows
   let covered ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
-      pure (← liftTermElabM (typedBody? { info with hasRequires := false } ids body)).isSome
+      let quiet (sc : Scope) := { sc with opts := sc.opts.setBool `trace.mp.translate false }
+      pure (← withScope quiet <| liftTermElabM (typedBody? { info with hasRequires := false } ids body)).isSome
     else pure false
   let (info, ensures?) ← if covered then
       pure ({ info with hasEnsures := true }, some (← `(True)))

@@ -75,8 +75,7 @@ mp prove alloc by
   case vc2 _ a b hinv r hsome =>
     obtain ⟨k, rfl, hok⟩ := hinv.2.2 r hsome
     exact alloc_post_ok hok
-  case vc3 _ a b hinv o hno ho =>
-    have hnone : a = none := by cases o <;> simp_all
+  case vc3 _ a b hinv hnone =>
     obtain ⟨hp, hall⟩ := hinv.1 hnone
     simp only at hp hall ⊢
     subst hp

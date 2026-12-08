@@ -567,18 +567,19 @@ do what a C compiler would do, and preserve modularity.
   kernel costs of 1 to 3 s a function, which `decide` on the interval analysis causes and which a
   reflective check of the same analysis would cut. Until the translation covers a construct,
   `mp_eval` stays its proof.
-- The translation covers straight-line code over scalars, `()`, arrays of these and structures
-  of these, at any indices and without ghost fields, with reads and assignments of fields and
-  elements;
-  `if`; loops over a range with `break`, `continue` and `return`; parameters of such values
+- The translation covers straight-line code over scalars, `()`, arrays of these, structures
+  of these, at any indices and without ghost fields, and enums and `Result`s whose constructors
+  hold at most one field, with reads and assignments of fields and elements and `replace`;
+  `if`; `match`; loops over a range with `break`, `continue` and `return`; parameters of such values
   passed by shared or exclusive reference; and calls of functions and externs that take such
   values by value or by reference.
   `Millipede/Translate/Term.lean` defines the typed term, its erasure and its denotation, and
   `Millipede/Translate/Sound.lean` proves `Typed.Exp.agrees` once. `Millipede/Meta/Translate.lean`
   writes a body's typed term and partially evaluates its denotation with `dsimp`. A body with
   anything else, generic parameters, or an accessor's precondition over an expression other than a
-  variable or numeral falls back to the normal form in `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two can be
-  compared.
+  variable, a numeral or a borrow of a place without elements falls back to the normal form in
+  `do` notation and `mp_eval`. `set_option mp.typedTerms false` forces the fallback, so the two
+  can be compared.
 - An `if` copies what follows it into both branches when nothing follows it in its block or when
   one branch always leaves the block by `return`, `break` or `continue`, since what follows then
   appears once in the normal form. Any other `if` joins: its branches give back the variables they
@@ -592,6 +593,16 @@ do what a C compiler would do, and preserve modularity.
   loop without `return`, `Loop.afterLeave`'s `return` is `throw ()`, which `vcgen` reads, as it
   reads a failed check, where it could not read `none`. A loop of 8 iterations with a joined
   branch that breaks and continues takes 7.2 s, against 11.8 s with `mp.typedTerms false`.
+- A `match` is a chain of typed terms, one per constructor in the order of their tags, rather
+  than a typed term with a list of arms, so that the typed term stays one inductive type and
+  `Exp.sound` stays one induction. Each link erases to the Core `match` with dummy arms before its
+  tag, and `Exp.ok` checks that the next link matches the same variable at the next tag. The
+  link's `Ctor` record, elaborated by `Meta/Translate.lean` for each constructor, holds a Lean
+  `match` with an arm for every constructor, and `Ctor.split` says that it takes the link's arm
+  exactly when Core does. The denotation runs the rest of the chain on the value rebuilt from the
+  other arm, so the inner `match`es reduce and the normal form is one Lean `match`. A `match` joins
+  as an `if` does, by the one node `Exp.join` around either, and the hand proof of `Pool8.alloc`
+  changes only where the fallback named a value that the typed term does not.
 - A `requires` clause and an accessor's precondition are a guard, which erases to what it guards,
   since Core runs no code for them, and whose denotation is `if pre then … else throw ()`, as the
   normal form in `do` notation tests a `requires` clause. The test is decided by the instance of
@@ -664,6 +675,8 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/Meta` | 32 s | 31 s |
   | `Examples/Http`, whose `respond` and `httpStep` take the root by reference | 19.5 s | 56 s |
   | `Tests/MetaIndices`, whose 18 functions over types with indices have typed terms | 26 s | 25 s |
+  | `Examples/Basic`, after typed terms cover `match` and `Result` | 17.6 s | 30.2 s |
+  | `Tests/MetaJoin`, with a joined `match` | 15.8 s | `twelve.denote_eq` runs out of heartbeats after 126 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
