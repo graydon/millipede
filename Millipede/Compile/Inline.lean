@@ -25,9 +25,9 @@ function whose body returns from elsewhere, such as from inside a loop, is calle
 The inliner substitutes once, so a call inside a substituted body stays a call.
 
 `Inline.Statement` says that the pass keeps the meaning of every function, and
-`Millipede.Compile.InlineProofs` proves it from two claims about single functions: that a
-substitute runs as the call it replaces, and that a checked function passes a reference
-wherever a callee takes one and values without references.
+`Inline.statement` of `Millipede.Compile.InlineCall` proves it: a substitute runs as the call it
+replaces, and a checked function passes a reference wherever a callee takes one and values
+without references.
 -/
 
 @[expose] public section
@@ -94,7 +94,7 @@ def passable : Ty → Bool
   | _ => true
 
 /-- The types of the parameters passed by reference with their arguments, in parameter order. -/
-def refArgs : List Ty → List Atom → List (Ty × Atom)
+def refArgs {α : Type} : List Ty → List α → List (Ty × α)
   | ty :: tys, a :: as => if ty.isByRef then (ty, a) :: refArgs tys as else refArgs tys as
   | _, _ => []
 
@@ -104,11 +104,11 @@ def bindRefs (rest : Exp) : List (Ty × Atom) → Nat → Exp
   | [], _ => rest
   | (ty, a) :: more, k => .letIn ty (.atom (shiftAtom k a)) (bindRefs rest more (k + 1))
 
-/-- `rest` under a `let` of a copy of the value each of `count` references points at, each read
-through the reference bound `count` bindings before it. -/
-def bindCopies (rest : Exp) (count : Nat) : List (Ty × Atom) → Exp
+/-- `rest` under a `let` of a copy of the value each of `count` references of types `tys` points
+at, each read through the reference bound `count` bindings before it. -/
+def bindCopies (rest : Exp) (count : Nat) : List Ty → Exp
   | [] => rest
-  | (ty, _) :: more =>
+  | ty :: more =>
     .letIn (refTarget ty) (.read (.deref (.var (count - 1)))) (bindCopies rest count more)
 
 /-- The body under a `let` of each parameter, in order, above the `count` references and their
@@ -122,12 +122,12 @@ def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Na
     else .letIn ty (.atom (shiftAtom (2 * count + i) a)) (bindParams body count tys as (i + 1) j)
   | _, _, _, _ => body
 
-/-- The write-back after the body, whose value is bound above the `count` references and their
-copies: the copy of each exclusive reference's value, the `j`th, is assigned through the
-reference in parameter order, and the value is the body's. -/
-def writeBacks (count : Nat) : List (Ty × Atom) → Nat → Exp
+/-- The write-back after the body, whose value is bound above the `count` references of types
+`tys` and their copies: the copy of each exclusive reference's value, the `j`th, is assigned
+through the reference in parameter order, and the value is the body's. -/
+def writeBacks (count : Nat) : List Ty → Nat → Exp
   | [], _ => .atom (.var 0)
-  | (ty, _) :: more, j =>
+  | ty :: more, j =>
     if ty.isExclusive then
       .seq (.assign (.deref (.var (2 * count - j))) (.read (.var (count - j))))
         (writeBacks count more (j + 1))
@@ -139,11 +139,12 @@ def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
   guard (args.length == g.sig.params.length && g.sig.params.all passable)
   let body ← tailValue g.body
   let refs := refArgs g.sig.params args
+  let tys := refs.map (·.1)
   let count := refs.length
   let call := bindParams body count g.sig.params args 0 0
   let inner :=
-    if refs.any (·.1.isExclusive) then .letIn g.sig.result call (writeBacks count refs 0) else call
-  return bindRefs (bindCopies inner count refs) refs 0
+    if tys.any (·.isExclusive) then .letIn g.sig.result call (writeBacks count tys 0) else call
+  return bindRefs (bindCopies inner count tys) refs 0
 
 /-- The substitute for a call of a function marked `inline` among `inlinable`, if there is one. -/
 def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) :

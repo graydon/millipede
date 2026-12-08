@@ -1313,3 +1313,13 @@ signatures of its own calls, rather than with those of the function it is inline
 body an import publishes is checked against the signatures of its own module.
 `Inline.statement_of_call` is unchanged, since `Inline.Call.Statement` holds for every list of
 signatures.
+
+## The inliner's proof
+
+`Inline.Call.Statement` asks of the inlined function, as of its callees, that it give back no
+reference when passed none. Its substitute runs the body higher in the store, so a result or final
+value that held a reference into the callee's frame would come back moved. `Inline.Premises`
+already asks this of every symbol the function inlined into calls, so `Inline.statement` assumes
+nothing new. To make the proof follow the substitute's bindings by type alone, `Inline.bindCopies`
+and `Inline.writeBacks` take the reference parameters' types, and `Inline.refArgs` pairs types
+with any list; the substitutes are unchanged.

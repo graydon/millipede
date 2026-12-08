@@ -45,15 +45,11 @@ since no macOS machine runs here. The Windows runtime's calls of kernel32 are th
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the four claims `Millipede.Link.PassClaims` bundles. One is a
-claim of the passes.
-
-- `Millipede.Inline.Statement` says that the inliner keeps the meaning of every function.
-
-`Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts, is proved
-by `Millipede.Lower.statement`.
-
-Three are claims of the composition, which `doc/claims/link.md` lists with what blocks them.
+`Compose.x64_headline` rests on the three claims `Millipede.Link.PassClaims` bundles, all claims
+of the composition, which `doc/claims/link.md` lists with what blocks them. The claims of the
+passes are proved: `Millipede.Inline.Statement`, that the inliner keeps the meaning of every
+function, by `Millipede.Inline.statement`, and `Millipede.Lower.Statement`, that `lower` keeps the
+meaning of each function it accepts, by `Millipede.Lower.statement`.
 
 - `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
   instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
@@ -76,7 +72,7 @@ realise theirs. A symbol realises its declaration when its code realises its mea
 canonical call environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost,
 and its Core meaning gives representable results and only appends events. The step for one
 function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols the function calls and
-nothing else of the program, and joins `Millipede.Inline.Statement`,
+nothing else of the program, and joins `Millipede.Inline.statement`,
 `Millipede.Link.core_realises`, which rests on `Millipede.Lower.statement` and
 `Millipede.X64.select_correct`, the typing claim and the cost claim.
 `Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
