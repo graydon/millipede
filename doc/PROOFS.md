@@ -380,7 +380,7 @@ whose denotation is a Lean `match` that `Ctor.split` relates to Core's choice of
 the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
 `Typed.Exp.agreesFx` is its `f.denote_eq`.
 
-The body of a generic function is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`,
+A body that no typed term covers is proved by the tactic `mp_eval` of `Millipede/Meta/Denote.lean`,
 which evaluates the Core term next to the normal form one small step at a time. It takes the normal form apart into
 one fact per operation, reads each call of a callee only through the hypothesis `g.Agrees`,
 evaluates the Core term with the equations of `Core.Exp.eval`, splits on each `if`, and closes the

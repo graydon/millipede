@@ -1579,22 +1579,19 @@ def premisesOf (env : Environment) (info : LocalFn) : List Translate.Premise :=
       else (info.instanceCalls.filter (·.fn == c)).map fun call => { fn := c, inst? := some call }
     | none => [{ fn := c }]
 
-/-- The typed term of a function's body and its normal form, when a typed term covers the body:
-a function without generic parameters, whose callees are not generic either. `ids` are the unique
-ids of the parameters. -/
+/-- The typed term of a function's body and its normal form, when a typed term covers the body.
+`ids` are the unique ids of the parameters. -/
 def typedBody? (info : LocalFn) (ids : List Nat) (body : List St) :
     TermElabM (Option (Translate.Body × Expr × Expr)) := do
   unless mp.typedTerms.get (← getOptions) do return none
-  unless info.generic.isEmpty do
-    trace[mp.translate] "{info.name}: a typed term does not cover the body of a generic function"
-    return none
   let env ← getEnv
   tryCatchRuntimeEx (do
       let pre? := if info.hasRequires then some (info.name ++ `Pre) else none
       let b ← Translate.translate
         { name := info.name, params := ids.zip info.params, result := info.result,
           body := body,
-          callees := premisesOf env info, pre? := pre?, fx := info.effectful }
+          callees := premisesOf env info, pre? := pre?, fx := info.effectful,
+          generic := info.generic }
       let (type, value) ← Translate.normalForm b (info.params.map (·.1))
       trace[mp.translate] "{info.name}: the normal form {value}"
       return some (b, type, value))
@@ -1610,7 +1607,7 @@ def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit :
     let env ← getEnv
     let some (.defnInfo stmt) := (env.setExporting false).find? (info.name ++ `DenoteEq)
       | throwError "`{info.name ++ `DenoteEq}` is not defined"
-    let value ← Translate.denoteProof b (mkConst (coreName env info.name)) stmt.value
+    let value ← Translate.denoteProof b stmt.value
     addProof name (mkConst (info.name ++ `DenoteEq)) value env
   if let some msg := msg? then logError msg
 

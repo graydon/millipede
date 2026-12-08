@@ -704,6 +704,8 @@ do what a C compiler would do, and preserve modularity.
   | `Tests/Ghost`, after typed terms cover an argument computed after a borrow | 14.4 s | 14.3 s |
   | `Tests/MetaGeneric`, whose 2 callers of an instance have typed terms | 12.7 s | 9.6 s |
   | `Examples/GenericC`, whose `genStep` calls 3 instances | 9.4 s | 9.1 s |
+  | `Examples/GenericA`, after typed terms cover generic bodies | 9.4 s | 7.8 s |
+  | `Tests/MetaGeneric`, likewise | 12.5 s | 9.8 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s, of which the kernel's two checks are most; at 40
@@ -959,7 +961,11 @@ do what a C compiler would do, and preserve modularity.
   instance is proved exactly as a call of any other function. A caller's typed term calls the
   instance as a callee of its own: the parameters at the instance's arguments, the normal form
   and the `Agrees` applied to them, and the instance's symbol. A generic function's own body has
-  no typed term, and `mp_eval` proves its `denote_eq`. `scripts/test-multimodule.sh`
+  a typed term that takes the types, each with its `Data`, the sizes and what an instance's
+  arguments fit as parameters. A size stands for its placeholder in numerals, lengths and loop
+  bounds, and its bound `n < 2^32` is the evidence of its numerals. The normal form binds the types
+  and the sizes as the section variables are bound, and `denote_eq` is `Typed.Exp.agrees` at the
+  instance's Core term, which the kernel instantiates with the parameters. `scripts/test-multimodule.sh`
   checks that the Core theorems of the generic functions of `Millipede/Examples/GenericA.lean`
   and of their caller `genInit` are proved.
 
