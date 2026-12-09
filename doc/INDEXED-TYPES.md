@@ -260,3 +260,43 @@ the compile of an importer hold no body of an imported callee, apart from the Co
 function marked `inline`. Within one module the bodies are present but sealed, and every proof that
 reaches a callee goes through its agreement or its contract, as the section on the arguments
 describes.
+
+How does an importer hold a callee that has no body? A Lean environment is a map from names to
+constants, together with the module's imports and the state of environment extensions, such as the
+registry of `mp` functions. The kernel checks each declaration against the environment as it stands
+and then adds it, and later terms refer to it by name. A constant is one of eight kinds, and several
+of them have no value, so a constant with a name and a type and nothing else is ordinary.
+
+| kind | value | what the kernel does with it |
+|---|---|---|
+| definition | a term, with hints for unfolding | unfolds it on demand |
+| theorem | a proof | treats it as a fact and seldom unfolds it |
+| opaque | a term | never unfolds it |
+| axiom | none | treats it as a constant of its type that does not reduce |
+| inductive type, constructor, recursor | none | gives them built-in rules, such as a recursor reducing at a constructor |
+| quotient | none | gives the quotient primitives built-in rules |
+
+In a module, Lean adds two versions of each constant. The private version is the real definition or
+theorem, which the defining module uses and which goes into its `.olean.private`. The exported
+version goes into the public `.olean`, which is all that a plain `import` loads. A theorem is
+exported as an axiom with its statement, and a definition that is added while the environment is
+not exporting is exported as an axiom with its type. `mp def` declares each normal form
+`@[no_expose]` and so gets the second case, which the seeded bug of `MultiImporter.lean` confirms,
+since without `@[no_expose]` an importer's `unfold` of the normal form succeeds.
+
+An importer therefore holds a callee's normal form as an axiom, which it can name, apply and state
+theorems about, but which neither the kernel nor any tactic can reduce, because the importer's
+environment holds nothing to reduce. The importer trusts that the defining module's build checked
+the real definition, as a linker trusts an object file, and the split is close to an OCaml `.cmi`
+without its `.cmx`, which is what carries bodies across modules for inlining. A module that wrote
+`import all` would load the private versions too, which is why `mp` commands refuse to run in one.
+The module doc of `Millipede/Meta/Command.lean` says that the public part also records the axioms
+each declaration depends on, so that every normal form and theorem depends on the same three
+standard axioms, and `Millipede/Tests/Axioms.lean` checks that list for the headline theorem.
+
+| name | where |
+|---|---|
+| `ConstantInfo` | the toolchain's `src/lean/Lean/Declaration.lean:430` |
+| the exported version of a constant | the toolchain's `src/lean/Lean/AddDecl.lean:101` to `:126` |
+| the module system in this build | `experimental.module = true` in `lakefile.toml` |
+| the refusal of `import all` | `doc/decisions.md`, line 91 |
