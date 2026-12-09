@@ -161,18 +161,26 @@ known place in the denotation or the soundness proof.
 | `c` | apply an operation to operands of the wrong type | `bin` takes two atoms of `s.code` and has the type `(binResult op s).code`, and the denotation hands each value on as a `c.lean` |
 
 `callees` does more than check names. A `Callee` holds the callee's parameters, result and symbol,
-and its normal form as a Lean constant, a name whose body no caller can see. `mp def` makes each
-normal form irreducible once its own proofs are made, gives importers only its name and type, and
-checks each proof again with the bodies of the module's other functions sealed as opaque constants.
-So the denotation of a call applies a function that it cannot unfold, and the normal form of a
-caller calls the normal form of its callee by name, as object code calls a symbol.
+and its normal form as a Lean constant, which the denotation of a call applies without unfolding.
+So the normal form of a caller calls the normal form of its callee by name, as object code calls a
+symbol.
+
+A callee imported from another module has no body in the caller's environment at all. `mp def`
+declares the normal form `@[no_expose]` and noncomputable and keeps the Core term private, so the
+public `.olean` that an importer loads holds the callee's name, type and contract and nothing of
+its body, and an edit of the body leaves that file byte for byte the same. The compiler likewise
+compiles a module against a list of `Core.Decl`, each a symbol, a signature and bounds on cost and
+stack, which carries a body only for a function marked `inline`.
+
+A callee defined earlier in the same module is the one case where the body is present, because
+Lean elaborates a module in one environment. There `mp def` seals the body instead. It makes each
+normal form irreducible once its own proofs are made, and the kernel checks each later proof again
+with the bodies of the module's other functions as opaque constants.
 
 The soundness theorem is stated for a `Setting callees`, which holds the evidence that each
 callee's Core meaning agrees with its normal form, so the proof of `f.denote_eq` reads its callees
 only through their agreements. A proof about the normal form `f` reads them only through their
-contracts, and the compiled call names the callee's symbol and signature. A function marked
-`inline` is the one exception, since it publishes its body in its module's interface for the
-compile of its callers.
+contracts, and the compiled call names the callee's symbol and signature.
 
 The continuations of the denotation are indexed the same way. A `Kont result scope c A` has one
 continuation for each way a term can end, a `return`, a `break`, a `continue` or reaching its end.
@@ -187,7 +195,9 @@ the variables in scope.
 | `Kont` | `Millipede/Translate/Term.lean:995` |
 | `Setting` | `Millipede/Translate/Sound.lean:1087` |
 | `calleeOf`, which builds a `Callee` from the callee's name | `Millipede/Meta/Translate.lean:831` |
-| the sealing of bodies | the module doc of `Millipede/Meta/Command.lean`, lines 38 to 52 |
+| what an importer sees, and the sealing within a module | the module doc of `Millipede/Meta/Command.lean`, lines 38 to 52 |
+| the tests of what an importer sees | `Millipede/Examples/MultiImporter.lean`, `scripts/test-multimodule.sh` |
+| `Core.Decl`, `compileUnit` | `Millipede/Core/Decl.lean:40`, `Millipede/Compile/Driver.lean:499` |
 | `Exp.sound`'s case for a call | `Millipede/Translate/Sound.lean:1244` |
 
 ## Invariants left to checks
@@ -245,7 +255,8 @@ compiler.
 
 Questions about this note and their answers are added here as they come.
 
-Is a call compiled and proved against the callee's body? It is not, apart from a callee marked
-`inline`. The typed term holds the callee's normal form only as a sealed constant, and every proof
-that reaches a callee goes through its agreement or its contract, as the section on the arguments
+Is a call compiled and proved against the callee's body? It is not. An importer's environment and
+the compile of an importer hold no body of an imported callee, apart from the Core body of a
+function marked `inline`. Within one module the bodies are present but sealed, and every proof that
+reaches a callee goes through its agreement or its contract, as the section on the arguments
 describes.
