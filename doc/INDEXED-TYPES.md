@@ -160,12 +160,19 @@ known place in the denotation or the soundness proof.
 | `scope` | name an unbound variable, or use one at the wrong type | `letIn` types its body in the scope `c :: scope`, and `Var.get` has no failure case |
 | `c` | apply an operation to operands of the wrong type | `bin` takes two atoms of `s.code` and has the type `(binResult op s).code`, and the denotation hands each value on as a `c.lean` |
 
-`callees` does more than check names. A `Callee` carries the callee's normal form as a Lean
-function, and the denotation of a call applies it. The partial evaluation leaves that function as a
-constant, so the normal form of a caller calls the normal form of its callee by name, as a
-conventional compiler leaves a call to a symbol. The soundness theorem is stated for a
-`Setting callees`, which holds the evidence that each callee's Core meaning agrees with its normal
-form, so the proof about one function reads its callees only through their agreements.
+`callees` does more than check names. A `Callee` holds the callee's parameters, result and symbol,
+and its normal form as a Lean constant, a name whose body no caller can see. `mp def` makes each
+normal form irreducible once its own proofs are made, gives importers only its name and type, and
+checks each proof again with the bodies of the module's other functions sealed as opaque constants.
+So the denotation of a call applies a function that it cannot unfold, and the normal form of a
+caller calls the normal form of its callee by name, as object code calls a symbol.
+
+The soundness theorem is stated for a `Setting callees`, which holds the evidence that each
+callee's Core meaning agrees with its normal form, so the proof of `f.denote_eq` reads its callees
+only through their agreements. A proof about the normal form `f` reads them only through their
+contracts, and the compiled call names the callee's symbol and signature. A function marked
+`inline` is the one exception, since it publishes its body in its module's interface for the
+compile of its callers.
 
 The continuations of the denotation are indexed the same way. A `Kont result scope c A` has one
 continuation for each way a term can end, a `return`, a `break`, a `continue` or reaching its end.
@@ -179,6 +186,8 @@ the variables in scope.
 | `Exp.bin`, `Exp.call`, `Exp.letIn`, `Exp.ret`, `Exp.guard` | `Millipede/Translate/Term.lean:1184`, `:1208`, `:1214`, `:1242`, `:1249` |
 | `Kont` | `Millipede/Translate/Term.lean:995` |
 | `Setting` | `Millipede/Translate/Sound.lean:1087` |
+| `calleeOf`, which builds a `Callee` from the callee's name | `Millipede/Meta/Translate.lean:831` |
+| the sealing of bodies | the module doc of `Millipede/Meta/Command.lean`, lines 38 to 52 |
 | `Exp.sound`'s case for a call | `Millipede/Translate/Sound.lean:1244` |
 
 ## Invariants left to checks
@@ -235,3 +244,8 @@ compiler.
 ## Questions
 
 Questions about this note and their answers are added here as they come.
+
+Is a call compiled and proved against the callee's body? It is not, apart from a callee marked
+`inline`. The typed term holds the callee's normal form only as a sealed constant, and every proof
+that reaches a callee goes through its agreement or its contract, as the section on the arguments
+describes.
