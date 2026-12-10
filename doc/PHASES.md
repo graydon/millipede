@@ -61,7 +61,7 @@ The tools that take part are the following, with what checks the work of each.
 | Lean's parser and elaborator | turn source into kernel terms, running meta code such as tactics and Millipede's elaborator | the kernel |
 | Lean's kernel | checks every declaration before it enters the environment | nothing, since it is trusted |
 | Lean's compiler, with the bundled `clang` | turns computable definitions into C and then native code | nothing, since it is trusted, and it runs Millipede's compiler |
-| Millipede's elaborator, `mp def` | checks a body, builds its Core term, typed term and normal form, and proves its theorems | the kernel checks every term and proof it makes; the meaning it gives the source is checked only against the function's contract and by tests, and the Core term it leaves for `mp unit` to compile is tied to `f.core` by a derived `toExpr` alone |
+| Millipede's elaborator, `mp def` | checks a body, builds its Core term, typed term and normal form, and proves its theorems | the kernel checks every term and proof it makes; the meaning it gives a body's statements is checked only against the function's contract and by tests, and the Core term it leaves for `mp unit` to compile is tied to `f.core` by a derived `toExpr` alone |
 | Millipede's partial evaluator | unfolds a typed term's denotation into the normal form, with `dsimp` | the kernel checks that the result is the denotation |
 | Millipede's compiler, `mp unit` | compiles one module's Core terms to an object and an interface | the proofs of its passes, under the open claims that `doc/PROOFS.md` lists |
 | Millipede's linker, `mp build` | links units into an executable | the proofs of the link, under the same claims |
@@ -247,27 +247,30 @@ program's source obligations from what the commands prove, and this crossing lie
 denotes it, for metaprograms that compute a value and then need to state something about it. The
 class has two fields, `toExpr`, the function from values to terms, and `toTypeExpr`, the term of the
 type, and it carries no law, so nothing in Lean proves that an instance is faithful. Millipede
-writes no instance for Core by hand. `Millipede/Meta/Ir.lean` derives one for every Core type, from
-`Core.Scalar` and `Core.Atom` up to `Core.Exp` and `Core.Fn`, with `deriving instance ToExpr`, and
-the deriving handler that writes them is part of Lean itself, maintained with the toolchain. The
-leaves of a Core term are numbers, strings, Booleans, lists and options, whose instances are
-written by hand in Lean's own library, a number becoming a numeral and a list a chain of
-`List.cons`.
+writes no instance for Core by hand. `Millipede/Meta/Ir.lean` derives one for every type that a
+`Core.Fn` contains, from `Core.Scalar` and `Core.Atom` up to `Core.Exp` and `Core.Fn` itself, with
+`deriving instance ToExpr`, and the deriving handler that writes them is part of Lean itself,
+maintained with the toolchain. The leaves of a Core term are natural numbers, strings, Booleans and
+lists, whose instances are written by hand in Lean's own library, a number becoming a numeral and a
+list a chain of `List.cons`.
 
 A derived instance is a `match` with one arm for each constructor of the type. The arm rebuilds the
-value as an application of the same constructor's constant to the terms of its fields, in order,
-and calls itself on a field of the same type. So the value `.atom (.var 3)` becomes the term
+value as an application of the same constructor's constant to the terms of its fields, in order, and
+calls itself on a field of the same type. So the value `.atom (.var 3)` becomes the term
 `Core.Exp.atom (Core.Atom.var 3)`, and the term has the shape of the value node for node.
 
-The confidence in it rests on three things. The derived code is mechanical, one constructor to the
-same constructor, so a mistake would have to be in Lean's handler and would affect every type
-derived with it. The kernel checks `f.core` against the type `Core.Fn`, so a term with a field of
-the wrong type, a field missing or a constructor of another type is refused, and what it cannot
-catch is a mapping to another constructor of the same type or two fields of one type swapped. The
-two copies are also each tested, though never against each other. `Millipede/Tests/MetaPlaceA.lean`
-runs `f.core` in the kernel with `decide` on concrete arguments, and `scripts/test-examples.sh` runs
-the compiled code of the example programs on input corpora and compares their output with an
-independent reference, `scripts/examples/reference.py`.
+The belief that `f.core` is the value `mp unit` compiles rests on the following evidence. The
+derived code is mechanical, one constructor to the same constructor, so a mistake would have to be
+in Lean's deriving handler or in one of the library's instances for the leaves, code that every user
+of `ToExpr` in Lean runs. The kernel checks `f.core` against the type `Core.Fn`, so a term with a
+field of the wrong type, a field missing or a constructor of another type is refused. The check
+accepts any term that is still a `Core.Fn`, so it cannot catch a wrong number or string, an element
+of a list dropped or reordered, a Boolean flipped or another constructor of the right type. Each
+copy is tested on its own, and no test compares the two. `Millipede/Tests/MetaPlaceA.lean` runs
+`f.core` in the kernel with `decide` on concrete arguments, and `scripts/test-examples.sh` runs the
+compiled code of the functions of `Millipede/Examples/Basic.lean`, of the cursor parsers, of the
+arenas and of the reactors `upper`, `http` and `capUpper` on input corpora, and compares their
+output with an independent reference, `scripts/examples/reference.py`.
 
 | name | where |
 |---|---|
@@ -347,19 +350,22 @@ bug that builds a well-typed term with the wrong meaning is not caught, since `f
 agree with each other while both differ from the source, and only the program's own proofs about `f`
 would show it.
 
-What the source means is itself defined by `mp def`. A body is written in the spelling of Lean's
-`do` notation, but Lean never elaborates it as Lean code, so it has no meaning apart from the one
-Millipede's elaborator gives it, which `doc/REFERENCE.md` describes in prose. That is the position
-of the front end of any compiler, whose language means what the front end and its manual say, and a
-proof can only start from the term the front end produces. If the elaborator read `a - b` as
-`b - a`, the normal form, the Core term and the agreement between them would all be consistent, and
-the error would show only where something states what the function should do.
+What the statements of a body mean is itself defined by `mp def`. A body is written in the spelling
+of Lean's `do` notation, and Lean's term elaborator handles only parts of it, the types in
+signatures, `let`s and ascriptions, the static values such as array lengths, loop bounds and named
+constants, and the contract. Its statements and operations are read by `checkBody` alone, so they
+have no meaning apart from the one Millipede's elaborator gives them, which `doc/REFERENCE.md`
+describes in prose. A proof can only start from the term that elaborator produces. If it read `a &&&
+b` as `a ||| b`, an operation that carries no obligation, the normal form, the Core term and the
+agreement between them would all be consistent, and the error would show only where something says
+what the function should do.
 
-Two things state it. A function's contract is a specification written apart from its body, and its
-proof is about the normal form, so it catches a misreading that the contract constrains, but not one
-in a function whose contract says little. Tests state it for chosen inputs, as `MetaIndices.lean`
-checks `cycle 5 = some 5` against the normal form by `decide`, and as `scripts/test-examples.sh`
-compares the compiled programs with an independent reference in Python.
+A function's contract says it, as a specification written apart from the body, and its proof is
+about the normal form, so the proof fails on an elaborator error that changes what the contract
+constrains, though not in a function whose contract says little. Tests say it for chosen inputs, as
+`Millipede/Tests/MetaIndices.lean` checks `cycle 5 = some 5` against the normal form by `decide`,
+and as `scripts/test-examples.sh` compares compiled programs with an independent reference in
+Python.
 
 | name | where |
 |---|---|
