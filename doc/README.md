@@ -6,6 +6,7 @@ the open assumptions of the headline theorem, the compiler's correctness theorem
 evidence for each. `claims/` lists the open claims of the library by area, and
 `scripts/audit.sh` checks that the list and the library agree. `REFERENCE.md` is the reference
 manual of the language, and `PROOFS.md` is a guide to the compiler's proofs: what each proves,
-how they fit together, what is trusted and what is open. `INDEXED-TYPES.md` explains, for a
-reader from conventional compilers, how the typed terms carry their invariants in their types.
+how they fit together, what is trusted and what is open. `PHASES.md` follows a program, for a
+reader from conventional compilers, through the phases of Lean and of Millipede and what crosses
+each boundary.
 `decisions.md` records the decisions made while building, with their reasons.
