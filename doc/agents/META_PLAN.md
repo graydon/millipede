@@ -108,17 +108,15 @@ after each step.
 - Drop the fallback in `resolveFn?`, and add a test with `open … renaming` and a shadowing local
   `min`.
 
-**Phase 2: types and macros in `Check`. Likely a net cut.**
+**Phase 2: types in `Check`. Likely a net cut.**
 - `checkType` elaborates the type with Lean and reads the elaborated term. This covers scalars,
   `Arr`, references, slices, structures, enums, `Q u`, `Cap c`, indices and generic parameters.
-- Expand macros once, before the walk. `Foreign.lean` then refuses what is left that Millipede
-  does not support, with errors at the source position.
 - Keep the statement and place checker as it is.
 
 **Phase 3: terms in `Translate`. The largest phase. Spike first.**
 - Spike both routes on two constructs, `letIn` and `join`, timed on a 160-statement body and a
   module of 40 `if`s:
-  - (a) Qq, a mechanical conversion of the `mkApp` sites;
+  - (a) `mkAppM`, a mechanical conversion of the `mkApp` sites;
   - (b) reflection, a Lean function `Typed.ofIr` with the soundness proof unchanged and the
     metaprogram reduced to `toExpr`.
 - Choose by time and by lines.
@@ -130,7 +128,7 @@ after each step.
 
 **Phase 4: statements and proofs in `Command`.**
 - Build statements (`Pre`, `Post`, `Contract`, `SafeGoal`, `Agrees`) as terms, with
-  `mkForallFVars` or Qq, not as syntax.
+  `mkForallFVars` and `mkAppM`, not as syntax.
 - Keep generated tactic scripts only where automation must search, that is `spec` and `safe`
   through `vcgen` and `grind`.
 - Build every structural proof directly as a term. `denote_eq` already is; check `pre_of_isSome`,
@@ -138,13 +136,20 @@ after each step.
 - Split `Command.lean`, now 1,935 lines, along the way, into the command, statements, proofs and
   `checkSealed`.
 
-## Decisions for the owner
+## Decisions
 
-1. Whether Qq may be added as a dependency. If not, phase 3 is reflection or `mkAppM`, and
-   phase 4 uses `mkForallFVars`.
-2. Whether user macros inside an `mp def` should be expanded (phase 2) or stay refused.
-3. The order. The suggested order is 0, 1, 2, 3, 4. Phase 1 is small and stops a known kind of
-   breakage. Phase 3 is the largest and needs the spike's result.
+The three questions the plan left open are settled as follows.
+
+1. Qq is not added. The project uses Lean's core library and Std alone (DECISIONS.md, 38), and the
+   modularity guard refuses a `require` in the lakefile, so phase 3 chooses between reflection and
+   `mkAppM`, and phase 4 builds statements with `mkForallFVars` and `mkAppM`.
+2. Macros inside an `mp def` stay refused. Only Lean and `Millipede.Meta` may declare a macro or a
+   notation, because the scanners refuse one in any other file and `refuseForeignSyntax` refuses
+   every `mp` command while one is in force, so there is no user macro to expand. Expanding Lean's
+   own macros before the walk would erase the syntax the checker reads, such as `a[i]` and
+   `a + b`, so phase 2 keeps only its work on types.
+3. The order is 0, 1, 2, 3, 4, because phase 1 is small and stops a known kind of breakage, and
+   phase 3 is the largest and needs the spike's result.
 
 ## Estimate
 
