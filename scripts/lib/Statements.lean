@@ -13,6 +13,12 @@ With no arguments it prints the name of every unproved claim of the library, one
 the examples, whose name ends in `Statement` and whose type, after its binders, is `Prop`.
 `scripts/audit.sh` runs this file with `lean --run` and compares the list with the open-claims files.
 
+With `--generated` and a module name it prints, for every function of the module that `mp def`
+made, the statement of each constant `mp def` and `mp prove` generate for it, and the value of
+each definition among them, as text and as a hash of the term that ignores binder names.
+`scripts/test-generated.sh` compares the output for every module with a stored copy, so a change
+to the elaborator that changes a generated statement or a Core term shows in the comparison.
+
 With `--audit-code` and module names it audits, from what the build made and independently of how
 the source is spelled, that no code outside `Millipede/Meta/` runs at elaboration or load time,
 which the line scanner scripts/lib/lean-code.pl checks only for the spellings it knows. It
@@ -321,8 +327,85 @@ def run (modules : List String) : IO UInt32 := do
 
 end CodeAudit
 
+namespace Generated
+
+/-- The parts of a function `f` whose statement `mp def` and `mp prove` generate, besides `f`. -/
+def parts : List String :=
+  ["sig", "Pre", "Post", "SafeGoal", "Contract", "DenoteEq", "CostLe", "Agrees", "coreSpec",
+   "specs", "cost", "core", "spec", "safe", "contract", "denote_eq", "cost_le", "pre_of_isSome"]
+
+/-- A hash of `e` that ignores binder names and metadata, computed once per shared subterm. -/
+partial def shapeHash (e : Expr) : StateM (Std.HashMap Expr UInt64) UInt64 := do
+  if let some h := (← get)[e]? then return h
+  let h ← match e with
+    | .bvar i => pure (mixHash 1 (hash i))
+    | .fvar f => pure (mixHash 2 (hash f.name))
+    | .mvar m => pure (mixHash 3 (hash m.name))
+    | .sort l => pure (mixHash 4 (hash l))
+    | .const n ls => pure (mixHash 5 (mixHash (hash n) (hash ls)))
+    | .app f a => return mixHash 6 (mixHash (← shapeHash f) (← shapeHash a))
+    | .lam _ t b bi => return mixHash 7 (mixHash (hash bi) (mixHash (← shapeHash t) (← shapeHash b)))
+    | .forallE _ t b bi =>
+      return mixHash 8 (mixHash (hash bi) (mixHash (← shapeHash t) (← shapeHash b)))
+    | .letE _ t v b _ =>
+      return mixHash 9 (mixHash (← shapeHash t) (mixHash (← shapeHash v) (← shapeHash b)))
+    | .lit l => pure (mixHash 10 (hash l))
+    | .mdata _ b => shapeHash b
+    | .proj s i b => return mixHash 11 (mixHash (hash s) (mixHash (hash i) (← shapeHash b)))
+  modify (·.insert e h)
+  return h
+
+/-- `e` pretty-printed on one line, or its size when that is longer than `limit` characters. -/
+def render (env : Environment) (e : Expr) (limit : Nat := 300) : IO String := do
+  let options : Options := ({} : Options).set `format.width (100000 : Nat)
+  let ctx : Core.Context := { fileName := "", fileMap := default, maxHeartbeats := 0, options }
+  let text ← try
+      let (fmt, _) ← (Meta.MetaM.run' (PrettyPrinter.ppExpr e)).toIO ctx { env }
+      pure ((toString fmt).replace "\n" " ")
+    catch _ => pure (toString e)
+  return if text.length ≤ limit then text else s!"<{text.length} characters>"
+
+/-- What the line of the constant `info` prints: its statement, and its value's when it is a
+definition, each as text and as a hash of its shape. -/
+def line (env : Environment) (info : ConstantInfo) : IO String := do
+  let c := info.name
+  let (h, _) := (do return (← shapeHash info.type, ← (info.value?.mapM shapeHash))).run {}
+  let mut out := s!"{c} : {← render env info.type} #{h.1}"
+  if let (.defnInfo d, some vh) := (info, h.2) then
+    out := out ++ s!" := {← render env d.value} #{vh}"
+  return out
+
+/-- Whether `c`, a constant of a module, is a part of the function `f` that `mp` generates. -/
+def isPart (f c : Name) : Bool :=
+  let user := (privateToUserName c).eraseMacroScopes
+  user == f || parts.any (fun p => user == f.str p) ||
+    user == f.getPrefix.str s!"{f.getString!}_body" || user == f.str "core_body"
+
+/-- Print the parts of every function of the module `mod`. The module is read from its files,
+because the equation lemmas that two modules realize on demand can clash when both are imported,
+and its constants are printed against the library alone. -/
+def run (mod : Name) : IO UInt32 := do
+  initSearchPath (← findSysroot)
+  let file ← findOLean mod
+  let parts ← readModuleDataParts #[file, OLeanLevel.server.adjustFileName file,
+    OLeanLevel.private.adjustFileName file]
+  let some (data, _) := parts[2]? | return 1
+  let env ← importModules #[{ module := `Millipede }] {}
+  let names := data.constants.map (·.name)
+  let fns := names.filterMap fun c => match c with
+    | .str f "sig" => if names.contains (f.str "Pre") then some f else none
+    | _ => none
+  for f in fns.qsort (·.toString < ·.toString) do
+    IO.println s!"## {mod} {f}"
+    for info in (data.constants.filter (isPart f ·.name)).qsort (·.name.toString < ·.name.toString) do
+      IO.println (← line env info)
+  return 0
+
+end Generated
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => listClaims; return 0
   | "--audit-code" :: modules => CodeAudit.run modules
-  | _ => IO.eprintln "usage: Statements.lean [--audit-code MODULE...]"; return 2
+  | ["--generated", module] => Generated.run module.toName
+  | _ => IO.eprintln "usage: Statements.lean [--audit-code MODULE... | --generated MODULE]"; return 2
