@@ -8,7 +8,7 @@ This readme is written by a human.
 
 ## News
 
-Updated 2026-12-05: See [NEWS.md](NEWS.md) for human-written summary of changes. Development is restarting.
+Updated 2026-12-11: See [NEWS.md](NEWS.md) for human-written summary of changes. Development is restarting.
 
 ## Overview
 
