@@ -58,6 +58,7 @@ I am not providing this as a suggestion for anyone to rush out and use (it's slo
 - Language reference: [doc/REFERENCE.md](doc/REFERENCE.md)
 - Proof tour: [doc/PROOFS.md](doc/PROOFS.md)
 - Status of work and claims: [doc/status.md](doc/status.md)
+- Phase structure of compiler: [doc/PHASES.md](doc/PHASES.md)
 
 Note: The language is mostly meaningful in terms of its restrictions and missing features; there's nothing exciting about it from an expressivity perspective. I wouldn't bother reading it unless you're morbidly curious, it reads mostly like Lean do-notation with some Rust-isms thrown in. Humans aren't the target audience for writing Millipede programs anyways.
 
