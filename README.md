@@ -31,6 +31,21 @@ Some characteristics:
     - Core term compiled independently of normal Lean compilation path
 - Verified compilation through a sequence of lowerings with memory refinement and forward simulation proofs relating each layer's semantics. The compiler is written as a Lean function from Core terms to loadable OS object-file bytes: no LLVM or host toolchains are involved.
 
+## Why is any of this good
+
+- Embedding _in_ Lean gets us lots of nice stuff for very cheap
+  - Comparatively tiny implementation, Lean 4 is _built_ for extension and eDSL-writing
+  - Inherits Lean's top tier metaprogramming, modularity and general higher-order-programming facilities
+  - Inherits Lean's top tier correctness-specification and proof facilities, including excellent automation
+  - Enables lots of correctness proofs inside the implementation too (eg. the compilation path!)
+
+- Separating out the code representation and giving it a separate compilation path means we can write programs _unlike_ Lean:
+  - Explicit in-place mutation, linearity and resource usage, not just optimistic FBIP/CoW stuff with ubiquitous hidden allocations
+  - Simple loadable C-ABI objects, not tied to or interacting with the Lean runtime in any way
+  - Direct and verified-correct compialtion path (given assumptions & caveats), not using LLVM or any of Lean's pre-LLVM codegen transformations
+
+If you take nothing else from this experiment, I strongly recommend structuring future PLs in this _target design_ space using this _organization_, and specifically Lean 4 as the substrate.
+
 ## Ignorance caveat
 
 **I cannot say with high confidence how close to reality any of the above characteristics are.**
