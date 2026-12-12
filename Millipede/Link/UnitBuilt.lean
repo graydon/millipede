@@ -624,8 +624,8 @@ theorem visible_cases {imports : List Decl} {fns : List Fn} {index : Nat} {g : F
 
 /-- What the build of the function at one position of a module gives `UnitBuild`: it is the
 module's function there, it was inlined from the bodies before it, its term after the Core passes
-is the module's, and it calls only functions before it and declarations of the compile. This is
-proof-only evidence. -/
+is the module's, and its body calls only functions before it and declarations of the compile. This
+is proof-only evidence. -/
 structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
     (parts : UnitParts L.toolchain) (index : Nat) : Prop where
   /-- it is the module's function at the position -/
@@ -634,8 +634,8 @@ structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
   inlinable : fn.inlinable = Inline.visible step.imports (step.module.fns.take index)
   /-- its term after the Core passes is the module's -/
   core : fn.core ∈ parts.rewritten.fns
-  /-- it calls only functions before it and declarations of the compile -/
-  calls : ∀ sym ∈ fn.calls,
+  /-- its body calls only functions before it and declarations of the compile -/
+  calls : ∀ sym ∈ fn.sourceCalls,
     sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym
 
 /-- **The build of one function of a module.** The function at a position of a concrete module
@@ -705,7 +705,8 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
               rw [(runFn_keeps runOk).2]; exact Nat.le_refl _,
             callSigs := ?_, stack := ?_, declared := ?_,
             codeLength := facts.model ▸ facts.codeLength, cost := declFacts.2.2,
-            knownCost := fun sym d found => (setting.known_decl found).2.2 }, rfl, ?_⟩
+            knownCost := fun sym d found => (setting.known_decl found).2.2,
+            codeCalls := checkCodeCalls_linux facts.calls }, rfl, ?_⟩
   · -- each `inline` function it calls means its body
     intro g isCallee
     rcases visible_cases (List.mem_filter.mp isCallee).1 with ⟨decl, imported, published⟩ |
@@ -745,9 +746,8 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     exact declared
   · -- what `UnitBuild` asks of it
     refine ⟨fnAt.found, rfl, coreMem, fun sym member => ?_⟩
-    simp only [FnBuild.calls, List.mem_append, List.mem_flatMap] at member
-    rcases member with code | called | called | ⟨g, isCallee, called⟩
-    · exact codeCallees sym code
+    simp only [FnBuild.sourceCalls, List.mem_append, List.mem_flatMap] at member
+    rcases member with called | called | ⟨g, isCallee, called⟩
     · exact compiled.core_callees setting fnAt sym called
     · exact setting.src_callees compiled fnAt.found sym called
     · rcases visible_cases (List.mem_filter.mp isCallee).1 with ⟨decl, imported, published⟩ |
@@ -804,6 +804,6 @@ theorem unitBuilt (setting : UnitSetting program step) :
     obtain ⟨f, fMember, named⟩ := List.mem_map.mp early
     obtain ⟨earlier, lt, at_⟩ := List.mem_take_iff_getElem.mp fMember
     exact ⟨earlier, by omega, by rw [List.getElem?_eq_getElem (by omega), at_]; simpa using named⟩
-  · exact Or.inr (Or.inl imported)
+  · exact Or.inr imported
 
 end Millipede.Link

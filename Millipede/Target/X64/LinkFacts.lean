@@ -191,6 +191,29 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
 @[simp] theorem link_stubStack : link.stubStack = reactorStack := rfl
 @[simp] theorem link_stubSteps : link.stubSteps = reactorSteps := rfl
 
+/-- The memory after the answer's bytes are written over buffers keeps its regions. -/
+theorem Memory.writeBuffers_regions (args : List Nat) :
+    ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
+      (mem.writeBuffers args bufs out).regions = mem.regions
+  | [], _, _ => rfl
+  | buf :: bufs, out, mem => by
+    simp only [Memory.writeBuffers]
+    exact (Memory.writeBuffers_regions args bufs _ _).trans (Memory.writeBytes_regions _ _ _)
+
+/-- The call of a C entry on the machine appends one event to the world and keeps the regions. -/
+theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
+    (isC : target.cCall env addr = some meaning) {world args mem outcome}
+    (called : meaning world args mem = some outcome) :
+    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
+  obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
+  unfold cCallMeaning at called
+  simp only at called
+  split at called
+  · simp only [Option.some.injEq] at called
+    subst called
+    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions _ _ _ _⟩
+  · cases called
+
 /-- **x86-64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
   select := Backend.select_correct target Sel.laws Sel.patterns
@@ -207,6 +230,8 @@ theorem link_facts : link.Facts where
   loadEnv_syscalls _ _ := rfl
   loadEnv_executable _ _ _ _ := rfl
   loadEnv_noC _ _ _ := rfl
+  cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
+  cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   offset_zero := Sel.laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨pc32, fits⟩ := assemble_relocs assembled reloc member
