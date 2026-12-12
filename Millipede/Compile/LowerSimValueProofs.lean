@@ -36,7 +36,7 @@ theorem Before.start {low : Lowered} {chk : Checked} {e : Exp} {ty : Ty}
     (before : Before run low chk e st fst) (typed : chk.ty = some ty) :
     TermStart run low.scope low.before low.after st.tick { fst with cost := fst.cost + 1 } ty
       low.dest :=
-  ⟨before.inv.tick 1, ((before.dest ty typed).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
+  ⟨before.inv.tick, ((before.dest ty typed).keep (ty' := none) (fst' := { fst with cost := fst.cost + 1 })
     ⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ (Alloc.Grows.refl _)).1, before.fits⟩
 
 /-- A run that reaches a state from the state after a tick ends there from the state before it. -/
@@ -89,7 +89,7 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   obtain ⟨v, value, rfl⟩ := eval
   rw [before.inv.runOk.coreWidth] at value
   -- the atom's code, then the copy
-  obtain ⟨fst₁, found⟩ := atomSrc_found (before.inv.tick 1) srcOk value
+  obtain ⟨fst₁, found⟩ := atomSrc_found (before.inv.tick) srcOk value
   rw [← lowCode]
   refine before.stores chkTy.symm found.fresh ⟨grows_atomSrc _ _ _ _ _ srcOk,
     grows_copy _ _ _ _ _ _ _ copyOk⟩ (fun unit => (unit ▸ found.holds).unit) fun ready => ?_
@@ -259,7 +259,7 @@ theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs : Atom)
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
-  have inv := before.inv.tick 1
+  have inv := before.inv.tick
   have ltx := inv.atom_lt (Atom.evalScalar_eval hx)
   have lty := inv.atom_lt (Atom.evalScalar_eval hy)
   obtain ⟨fst₂, reach, -, operands⟩ := operands_reach inv h₁ h₂ hx hy
@@ -358,9 +358,9 @@ theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
   | some x =>
   obtain ⟨v, applied, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
   have vx := Atom.evalScalar_eval hx
-  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word (before.inv.tick 1) h₁ vx
+  obtain ⟨fuel, fst₁, exec₁, fresh, aw⟩ := atomOperand_word (before.inv.tick) h₁ vx
   obtain ⟨vEq, vLt, makes⟩ := un_reaches (ctx := run.flat) before.inv.runOk.bits aw
-    ((before.inv.tick 1).atom_lt vx) applied
+    ((before.inv.tick).atom_lt vx) applied
   generalize valNumber v = n at vEq vLt makes; subst vEq
   rw [← lowCode]
   refine before.stores chkTy fresh ⟨grows_atomOperand _ _ _ _ _ h₁, grows_toDest _ _ _ _ _ _ _ h₂⟩

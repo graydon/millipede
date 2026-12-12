@@ -34,7 +34,7 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := by
     simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
   obtain ⟨v, value, rfl⟩ := by simpa only [Exp.eval, Option.map_eq_some_iff] using eval
-  have inv := before.inv.tick 1
+  have inv := before.inv.tick
   -- the atom's code, then `emitReturn`
   obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk (before.inv.runOk.coreWidth ▸ value)
   obtain rfl := atomSrc_typed (t := low.scope.resultTy) before.agrees

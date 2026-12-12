@@ -291,11 +291,11 @@ def EnvRealises (width : Width) (free : Nat → Bool) (calls : List (String × S
       flat sym world (words.map (BitVec.ofNat width.bits)) mem = some out
 
 /-- The Flat meaning of a lowered function with its data block at `dataAddr`: some run with
-enough fuel returns the outcome. -/
-def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAddr : Nat)
+enough fuel returns the outcome, having charged at most `bound` units of cost. -/
+def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAddr bound : Nat)
     (world : World) (words : List Nat) (mem : Memory) (out : CallOutcome width.bits) : Prop :=
   ∃ fuel cost, flatFn.run ctx fuel dataAddr world (words.map (BitVec.ofNat width.bits)) mem =
-    .returned ⟨out, cost⟩
+    .returned ⟨out, cost⟩ ∧ cost ≤ bound
 
 /-- The calls of Millipede functions a term makes, with their signatures. -/
 def callSites : Exp → List (String × Sig)
@@ -395,13 +395,15 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
 
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
-`free`. -/
+`free`, and the run charges at most the units of cost that bound the steps of the function's body,
+`Exp.stepBound`, because each node of Core's run is one unit of cost in Flat's. -/
 def Statement : Prop :=
   ∀ (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn) (flatFn : Flat.Fn)
     (dataAddr : Nat) (free : Nat → Bool),
     lowerFn width f = .ok flatFn →
     Premises width core flat f flatFn dataAddr free →
-    Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr)
+    Realises width free f.sig (f.meaning core)
+      (Runs width flat flatFn dataAddr (f.body.stepBound width))
 
 /-- Arguments that words and memory represent hold no reference, because each has an
 encoding. -/

@@ -264,7 +264,7 @@ theorem core_realises (lower : Lower.Statement)
       simp [notStack addr readable] at free
   -- lower gives a Flat run whose outcome represents the Core result
   have premises := compiled.premises rsp entryOk.aligned entryOk.stackRoom.1
-  obtain ⟨out, ⟨fuel, cost, ran⟩, outRepresents⟩ :=
+  obtain ⟨out, ⟨fuel, cost, ran, -⟩, outRepresents⟩ :=
     lower .w64 core (flatCtx env calls) f flatFn dataAddr (callStack rsp need) compiled.lowered
       premises conv convOk vals entry.world result (args.map BitVec.toNat) flatMem
       (fun word mem => by

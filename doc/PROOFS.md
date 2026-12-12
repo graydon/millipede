@@ -742,6 +742,11 @@ rule out denial of service. `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves 
 takes at most `Exp.stepBound` steps. The compile refuses a function whose selected code is longer
 than the cost model allows for one pass over its body, by `Driver.checkCodeLength`.
 
+`Lower.statement` proves that the Flat run of a lowered function charges at most `Exp.stepBound` of
+its body units of cost, because `Lower.Sim.Inv.cost` keeps the cost Flat has charged equal to the
+steps Core has counted, and `Lower.Runs` carries the bound. A call charges one unit and its
+callee's cost is not part of it.
+
 What is not proved is that the machine code of a function takes at most its declared cost. That is
 `Pending.Cost.Statement`, and the step bound of the headline rests on it.
 
@@ -755,9 +760,13 @@ definitions because tests evaluate them: `Lower.Statement` by `Lower.statement`,
 and `Inline.Call.Statement` by `Inline.call_statement`. The open ones are the following.
 
 `Link.Pending.Cost.Statement` in `Link/Realise.lean` says that the code of a function takes at most
-the instructions its declaration bounds a call by. It is blocked by a proof that the selected code
-of each Core construct takes at most the cost model's instructions, which no claim of the passes
-states. Its evidence is the runs of the machine model in `Tests/E2EPrograms.lean`.
+the instructions its declaration bounds a call by. The Flat side of it is proved by `Lower.statement`.
+It is blocked by two proofs on the machine side that no claim of the passes states: that the
+selected code between two units of cost takes at most the instructions the cost model gives a
+node, which the length check does not give because it sums the code of every branch of a choice
+where the bound counts the larger one, and that the calls a run makes of each callee stay within
+`Exp.callCount`, which Core's semantics does not record. Its evidence is the runs of the machine
+model in `Tests/E2EPrograms.lean`.
 
 `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
 executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event

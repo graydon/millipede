@@ -26,7 +26,15 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   instructions its own declaration bounds a call by, when that bound is a number. The
   declaration is `Millipede.Core.Fn.costBound` of the function after the inliner, with each
   callee's declared cost in place of its name, and the build checks that the code is no longer
-  than the cost model allows for one pass over the body. Blocked by a proof that the selected
-  code of each Core construct takes at most the model's instructions, which no claim of the
-  passes states. The step bound is checked on `countdown`, `bumper` and `multi` by the runs of
-  the machine model in `Millipede/Tests/E2EPrograms.lean`.
+  than the cost model allows for one pass over the body. `Millipede.Lower.statement` proves the
+  first half of the bound: the Flat run of a lowered function charges one unit of cost for each
+  node of Core's run, which `Millipede.Lower.Sim.Inv.cost` carries, so it charges at most
+  `Millipede.Core.Exp.stepBound` of the body. The machine's steps are blocked by two proofs that
+  no theorem states. The first is that the selected code between two units of cost takes at most
+  the instructions the cost model gives a node. The length check does not give it, because the
+  declared bound charges the larger branch of a choice once, and the check sums the code of every
+  branch, so a node could hold more instructions than the model gives it and the check would
+  still pass. The second is that the calls a run makes of each callee stay within the count of
+  calls that `Millipede.Core.Exp.callCount` gives, which Core's semantics does not record. The
+  step bound is checked on `countdown`, `bumper` and `multi` by the runs of the machine model in
+  `Millipede/Tests/E2EPrograms.lean`.

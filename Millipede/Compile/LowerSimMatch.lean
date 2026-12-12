@@ -211,7 +211,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   simp only [hres, hget] at soundAll
   obtain ⟨arm, hat, evalA⟩ := evalArm_some evalArms
   have at_ := armAt_some hat
-  have invT := before.inv.tick 1
+  have invT := before.inv.tick
   obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ :=
     before.placeFound rOk typedP' (by rwa [before.inv.runOk.coreWidth])
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk

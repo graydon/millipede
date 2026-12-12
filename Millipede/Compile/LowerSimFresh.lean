@@ -104,10 +104,10 @@ theorem Inv.realloc (inv : Inv run scope a st fst) (allocated : Allocated run sc
     scope b st fst :=
   { inv with allocated }
 
-/-- Counting a Core step and charging Flat cost keep `Inv`, which mentions neither. -/
-theorem Inv.tick (inv : Inv run scope alloc st fst) (n : Nat) : Inv run scope alloc st.tick
-    { fst with cost := fst.cost + n } :=
-  { inv with }
+/-- Counting a Core step and charging one unit of Flat cost keep `Inv`. -/
+theorem Inv.tick (inv : Inv run scope alloc st fst) : Inv run scope alloc st.tick
+    { fst with cost := fst.cost + 1 } :=
+  { inv with cost := by simp [State.tick, inv.cost] }
 
 /-- Whether a cell holds a value depends only on the cell's slots and on memory. -/
 theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
@@ -123,10 +123,11 @@ data block's address of the Flat state, so a state that agrees with it on those 
 theorem Inv.frame (inv : Inv run scope alloc st fst) (slots : ∀ n, (n ∈ (cellsOf run scope).flatMap
     Cell.slots ∨ n ∈ hiddenSlots scope) → fst'.frame.slots n = fst.frame.slots n)
     (mem : fst'.mem = fst.mem) (world : fst'.world = fst.world)
-    (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) : Inv run scope alloc st fst' := by
+    (dataAddr : fst'.frame.dataAddr = fst.frame.dataAddr) (cost : fst'.cost = fst.cost) :
+    Inv run scope alloc st fst' := by
   obtain ⟨⟨_, _⟩, _, _, _⟩ := fst'
-  simp only at mem world dataAddr
-  subst mem world dataAddr
+  simp only at mem world dataAddr cost
+  subst mem world dataAddr cost
   exact { inv with
     cells := ⟨inv.cells.1, fun i cell v hc hv => (inv.cells.2 i cell v hc hv).congr
       (fun n mem => slots n (.inl (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? hc, mem⟩))) rfl⟩
@@ -328,7 +329,7 @@ theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyF
 theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) : Inv run
     scope alloc st fst' :=
   inv.frame (fun n mem => h.slots n (mem.elim (inv.allocated.slots n · |>.1)
-    (inv.allocated.hidden n))) h.mem h.world h.dataAddr
+    (inv.allocated.hidden n))) h.mem h.world h.dataAddr h.cost
 
 /-- Code that changes only temporaries keeps what every term keeps. -/
 theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc ty .none fst

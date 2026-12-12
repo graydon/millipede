@@ -212,7 +212,7 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
   simp only [hn] at eval soundAll
   obtain ⟨s', vScrut⟩ : ∃ s, scrut.eval width st.cells = some (.scalar s n) := by
     unfold Atom.evalNat at hn; split at hn <;> simp_all
-  have inv₀ := before.inv.tick 1
+  have inv₀ := before.inv.tick
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
   have start : ∀ {fst'}, OnlyFresh m₂ fst₁ fst' →
       OnlyFresh low.before { fst with cost := fst.cost + 1 } fst' :=

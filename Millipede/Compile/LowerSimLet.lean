@@ -345,7 +345,7 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
         ∀ cell, destCell fstB nv.ty hd = some cell →
           Holds width (homeIn run low.scope) fstB cell v := by
   -- the home's code changes only a temporary
-  have invT := (before.inv.tick 1).realloc (before.inv.allocated.grow g₀)
+  have invT := (before.inv.tick).realloc (before.inv.allocated.grow g₀)
   obtain ⟨fstH, reachH, freshH, home⟩ := letHome invT shape fits
   have gH := (home.fresh aPart (Alloc.Grows.refl _) fits).grows
   have keeps : ∀ {fstB : Flat.State width.bits}, Keeps run low.scope aPart chkP.ty hd fstH fstB →
