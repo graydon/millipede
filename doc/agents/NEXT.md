@@ -31,13 +31,21 @@ The layers below the link handle C calls on every target. The C conformance assu
 `Link.ProgramCode.CFn`, and `mp extern c` takes `cost` and `stack` clauses that bound its callers
 and that the ledger lists. The headlines still cover only programs that call no C.
 
-- `Link.Pending.CCall.Statement`, that a target's C entry realises Core's extern call, is to be
-  proved parameter by parameter as `Lower.Sim.syscall_perform` is.
-- The link takes C functions as external symbols, with addresses supplied from outside, and never
-  reads a C object. The loaded machine environment then holds a C entry at each such address, and
-  the proof assumes the code there conforms to the C convention and lies apart from Millipede's
-  code. Combining Millipede's object with C objects is the system linker's step, which the ledger
-  lists as trusted.
+`Link.Pending.CCall.Statement` is proved for x86-64 by `Link.Compose.x64_ccall`, from
+`Lower.Sim.cCallMeaning_realises`. The headline for a program that calls C is stated as
+`Link.Headline.CStatement` in `Link/CTable.lean` and is not proved.
+
+- Prove `Headline.CStatement` by running `Compose.link_headline` over the machine environment
+  `withC env entries` in place of `loadEnv`. `ProgramCode.noC` then comes from `CApart`, and the
+  fields `made`, `entry` and `stackRoom` of `ProgramCode.CFn` come from `CLinked`,
+  `Steps.cDefined` and the C function's declared `stack`. `Headline.Statement` should then follow
+  as the case with no C.
+- Let `linkUnits` leave C symbols unresolved, with absolute addresses given in `LinkOptions`.
+  Today a C function must be a unit that declares nothing, linked in the same call, which
+  `Tests/CLink.lean` uses as a stand-in for the system linker. That means changing
+  `Linker.resolve` and its proofs in `LinkProofs`.
+- Prove `Pending.CCall.Statement` for AArch64 and RISC-V with `Pending.CCall.of_ofSig`, which
+  should be short now that both machines call C.
 - A C function that returns through a hidden result pointer cannot be called on AArch64 or
   RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
   it, while Millipede's word convention passes it as the first argument and expects it back.
