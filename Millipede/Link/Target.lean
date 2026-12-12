@@ -137,9 +137,12 @@ structure Facts : Prop where
     L.patch placement asm = patchedBytes placement asm
   /-- functions are placed at multiples of a positive alignment -/
   fnAlign_pos : 0 < L.textLayout.fnAlign
-  /-- the generic placement proof does not yet show that the linker and the loader place code at
-  multiples of `codeAlign`, so a target's code may be placed at any address -/
-  codeAlign_one : L.codeAlign = 1
+  /-- the alignment of functions divides the page size, so a function's address in a loaded image
+  is a multiple of it whatever the load bias is -/
+  fnAlign_dvd_page : L.textLayout.fnAlign ∣ Elf.pageSize
+  /-- the alignment of functions is a multiple of the alignment the target's code needs, so code
+  placed at a function's address is aligned -/
+  codeAlign_dvd : L.codeAlign ∣ L.textLayout.fnAlign
 
 end LinkTarget
 

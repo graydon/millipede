@@ -104,6 +104,15 @@ theorem le_alignUp (pos align : Nat) : pos ≤ alignUp pos align := by
     rw [Nat.mul_comm] at divided
     omega
 
+/-- A position aligned up is a multiple of the alignment, when that is not zero. -/
+theorem alignUp_dvd (pos : Nat) {align : Nat} (positive : 0 < align) : align ∣ alignUp pos align := by
+  unfold alignUp
+  split
+  · rename_i small
+    obtain rfl : align = 1 := by omega
+    exact Nat.one_dvd _
+  · exact ⟨_, Nat.mul_comm _ _⟩
+
 /-- Reading `count` bytes little-endian from `offset` is Core's `bytesToNat` of the bytes there,
 with bytes past the end of the file missing. -/
 theorem readLe_eq (file : List UInt8) (offset count : Nat) :

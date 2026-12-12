@@ -148,6 +148,8 @@ structure LoadedLink where
   /-- each mapping covers its bytes and ends at or below `2^47` -/
   sized : ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
     mapping.region.base + mapping.region.size ≤ 2 ^ 47
+  /-- the load bias of a position independent image is a multiple of the page size -/
+  biasAligned : image.positionIndependent = true → config.loadBias % Elf.pageSize = 0
 
 namespace LoadedLink
 
@@ -155,6 +157,13 @@ variable (l : LoadedLink)
 
 /-- The address the loader adds to every address of the image. -/
 def bias : Nat := if l.image.positionIndependent then l.config.loadBias else 0
+
+/-- The bias is a multiple of the page size, because it is zero or the configuration's. -/
+theorem bias_aligned : l.bias % Elf.pageSize = 0 := by
+  unfold bias
+  split
+  · rename_i independent; exact l.biasAligned independent
+  · rfl
 
 /-- The address of a symbol in the loaded image: its export's, moved by the bias. -/
 def symbolAddr (sym : String) : Option Nat :=
@@ -250,23 +259,37 @@ theorem textCode_in {L : LinkTarget} (proved : L.Facts) (oracle : Oracle) :
         (List.mem_map_of_mem segMem))) inside (by simpa using contains i lt)
       simp [same, imageMapping, text] at writable
 
+/-- Where the loaded image has a function: its symbol's address, a multiple of the functions'
+alignment, a piece of the image's code that holds the function's bytes patched as `patchedBytes`
+patches them where the image places its symbols. This is proof-only evidence. -/
+structure FnAt (l : LoadedLink) (alignment : Nat) (fn : PlacedFn) (addr : Nat)
+    (bytes : List UInt8) : Prop where
+  /-- the function's symbol is at the address -/
+  symbol : l.symbolAddr fn.name = some addr
+  /-- the address is a multiple of the alignment -/
+  aligned : alignment ∣ addr
+  /-- the bytes are the function's patched for a placement at the address with the image's symbols -/
+  patched : ∀ placement : Placement, placement.codeBase = addr →
+    placement.symbolAddr = l.symbolAddr → Backend.patchedBytes placement fn.asm = some bytes
+  /-- the bytes are a piece of the image's code -/
+  piece : ⟨addr, bytes⟩ ∈ l.textCode
+
 /-- **The link and the loader place a function an object holds at its symbol's address**: memory
 there holds a part of a segment of code, which is the function's bytes patched as `patchedBytes`
-patches them where the loaded image places its symbols. The function's section is placed in the
+patches them where the loaded image places its symbols, and the address is a multiple of the
+alignment of functions when that divides the page size. The function's section is placed in the
 run of code, whose segment holds the section patched by its fixes. The function's own fixes are
 those of its relocations moved to its offset, and the others lie outside it, so the function's
 part of the patched section is its bytes patched by its own fixes, by `window_patchAll`. Each
 field the linker writes is the one `patchedBytes` writes, because the bias moves the symbol and
-the field's place alike. -/
+the field's place alike. The address is the bias, a multiple of the page size, plus the section's
+address, a multiple of its alignment by `placeRun_aligned`, plus the function's offset. -/
 theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Object}
     {fn : PlacedFn} (found : l.objects[position]? = some obj) (placed : FnPlaced layout obj fn)
     (relocsOk : ∀ reloc ∈ fn.asm.relocs,
-      reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
-    ∃ addr bytes, l.symbolAddr fn.name = some addr ∧
-      (∀ placement : Placement, placement.codeBase = addr →
-        placement.symbolAddr = l.symbolAddr →
-          Backend.patchedBytes placement fn.asm = some bytes) ∧
-      ⟨addr, bytes⟩ ∈ l.textCode := by
+      reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length)
+    (positive : 0 < layout.fnAlign) (dividesPage : layout.fnAlign ∣ Elf.pageSize) :
+    ∃ addr bytes, FnAt l layout.fnAlign fn addr bytes := by
   obtain ⟨text, sections, fnFits, fnBytes⟩ := placed.text
   -- the function's symbol is exported at its section's address plus its offset
   obtain ⟨index, symFound⟩ := List.getElem?_of_mem placed.symbol
@@ -412,9 +435,15 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
       Nat.min_eq_left (by omega)]
   rw [bytesAt, window, show l.bias + segment.vaddr + (sec.addr - segment.vaddr + fn.offset) =
     l.bias + (sec.addr + fn.offset) by omega] at piece
-  refine ⟨_, _, ?_, patched, piece⟩
-  simp only [symbolAddr, Option.map_eq_some_iff]
-  exact ⟨ex, exFound, by rw [exIs]⟩
+  have sectionAligned : layout.fnAlign ∣ sec.addr := by
+    have := placeRun_aligned (layoutRuns_placed run runMem ▸ inRun) (by rw [← secAt]; exact positive)
+    rwa [← secAt] at this
+  have symbolIs : l.symbolAddr fn.name = some (l.bias + (sec.addr + fn.offset)) := by
+    simp only [symbolAddr, Option.map_eq_some_iff]
+    exact ⟨ex, exFound, by rw [exIs]⟩
+  refine ⟨_, _, symbolIs, ?_, patched, piece⟩
+  exact Nat.dvd_add (Nat.dvd_trans dividesPage (Nat.dvd_of_mod_eq_zero l.bias_aligned))
+    (Nat.dvd_add sectionAligned placed.aligned)
 
 
 end LoadedLink
@@ -621,11 +650,12 @@ theorem find_decl (link : RunLink L run steps) {decl : Core.Decl}
 variable {link : RunLink L run steps}
 
 /-- The code of every function of a unit's object, at its symbol's address. -/
-theorem fn_code {index : Nat} {step : CompileStep} (found : steps[index]? = some step)
-    {fn : PlacedFn} (placed : FnPlaced L.textLayout step.unit.object fn)
+theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
+    (found : steps[index]? = some step) {fn : PlacedFn}
+    (placed : FnPlaced L.textLayout step.unit.object fn)
     (relocsOk : ∀ reloc ∈ fn.asm.relocs,
       reloc.kind ≠ .abs64 ∧ reloc.offset + fieldWidth reloc.kind ≤ fn.asm.bytes.length) :
-    ∃ addr bytes, link.program.symbolAddr fn.name = some addr ∧
+    ∃ addr bytes, link.program.symbolAddr fn.name = some addr ∧ L.codeAlign ∣ addr ∧
       Backend.patchedBytes (link.program.placementAt addr) fn.asm = some bytes ∧
       ⟨addr, bytes⟩ ∈ link.program.code := by
   have unitFound : run.units[index]? = some step.unit := by
@@ -634,9 +664,10 @@ theorem fn_code {index : Nat} {step : CompileStep} (found : steps[index]? = some
     rw [link.objects, List.getElem?_append_left (by
       simpa using (List.getElem?_eq_some_iff.mp unitFound).1), List.getElem?_map, unitFound]
     rfl
-  obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
-    link.link.fn_placed objectFound placed relocsOk
-  exact ⟨addr, bytes, symbolIs, patched _ rfl rfl, piece⟩
+  obtain ⟨addr, bytes, here⟩ :=
+    link.link.fn_placed objectFound placed relocsOk proved.fnAlign_pos proved.fnAlign_dvd_page
+  exact ⟨addr, bytes, here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned,
+    here.patched _ rfl rfl, here.piece⟩
 
 /-- **The link places each module as `UnitPlaced` says**: each function of its object at its
 symbol's address by `fn_placed`, and each declaration of the unit and of the compile is the one its
@@ -654,10 +685,10 @@ theorem unitPlaced (proved : L.Facts) {index : Nat} {step : CompileStep}
     obtain ⟨instrs, asm, selected, assembled, fn, named, rfl, placed⟩ :=
       emitModule_fn proved facts.emitted member
     rw [← objectIs] at placed
-    obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
-      fn_code found placed (proved.relocs instrs _ assembled)
+    obtain ⟨addr, bytes, symbolIs, aligned, patched, piece⟩ :=
+      fn_code proved found placed (proved.relocs instrs _ assembled)
     exact ⟨addr, named ▸ symbolIs, proved.loadEnv_noC _ _ _, instrs, fn.asm, bytes, selected,
-      assembled, by rw [proved.codeAlign_one, Nat.mod_one],
+      assembled, Nat.mod_eq_zero_of_dvd aligned,
       (proved.patch_eq instrs _ _ assembled).trans patched, piece⟩
   · have exported : decl ∈ CompiledUnit.exports run.units := by
       rcases List.mem_append.mp member with own | imported
@@ -729,7 +760,8 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   obtain ⟨disjoint, sized⟩ := Elf.load_mappings (machine := L.textLayout.machine) loads
   let link : RunLink L run steps :=
     { link := { objects := _, opts := _, image := run.built.image, resolution, config := run.config,
-                loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized }
+                loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized,
+                biasAligned := Elf.load_bias_aligned loads }
       linux, objects := rfl, loaded := rfl, compiles,
       distinct := (linkUnits_symbols assumptions.links).1 }
   -- the reactor's object holds its code, which the link places at the entry symbol
@@ -740,10 +772,12 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   obtain ⟨fn, named, rfl, placed⟩ :=
     placeObject_fn_of proved placedOk (by simpa using ⟨_, assembled⟩) List.mem_cons_self
   have stubFound : link.link.objects[run.units.length]? = some linux.stub := by simp [link]
-  obtain ⟨addr, bytes, symbolIs, patched, piece⟩ :=
-    link.link.fn_placed stubFound placed (proved.relocs _ _ assembled)
+  obtain ⟨addr, bytes, here⟩ := link.link.fn_placed stubFound placed (proved.relocs _ _ assembled)
+    proved.fnAlign_pos proved.fnAlign_dvd_page
+  have symbolIs := here.symbol
   simp only [LoadedLink.symbolAddr, named, Option.map_eq_some_iff] at symbolIs
   obtain ⟨start', startFound', rfl⟩ := symbolIs
+  have aligned := here.aligned
   rw [startFound] at startFound'
   cases startFound'
   have entryAt : run.loaded.entry = link.link.bias + start.addr := by
@@ -753,8 +787,10 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
             units := fun step member =>
               link.unitPlaced proved (List.getElem?_of_mem member).choose_spec,
             placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm,
-            bytes, assembled, aligned := by rw [proved.codeAlign_one, Nat.mod_one],
-            patched := (proved.patch_eq _ _ _ assembled).trans (patched _ rfl rfl), piece,
+            bytes, assembled,
+            aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
+            patched := (proved.patch_eq _ _ _ assembled).trans (here.patched _ rfl rfl),
+            piece := here.piece,
             start := by
               simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ assembled, Nat.add_zero,
                 entryAt]

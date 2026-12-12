@@ -210,6 +210,7 @@ theorem link_facts : link.Facts where
     ⟨by rw [pc32]; decide, by rw [pc32]; exact fits⟩
   patch_eq _ _ placement assembled := patchedBytes_eq placement assembled
   fnAlign_pos := by decide
-  codeAlign_one := rfl
+  fnAlign_dvd_page := by decide
+  codeAlign_dvd := Nat.one_dvd _
 
 end Millipede.X64

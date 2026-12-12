@@ -117,14 +117,18 @@ and it adds the link's data: the `TextLayout` of its objects, the reactor's inst
 (`LinkTarget.toolchain`), the machine model (`LinkTarget.machineModel`) and the target of the
 headline (`LinkTarget.target`) are derived from it.
 
-`LinkTarget.Facts` is the proof a target gives: that selection is correct (`SelectCorrect`), that
-an ended process takes no step and a step adds at most one event, which ends the process exactly
-when Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), and
-what the assembler and the linker give (`offset_zero`, `relocs`, `patch_eq`, `fnAlign_pos`). Every
-theorem of `Link/` from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes
-`Facts`. What stays x86-64 is the run of the reactor's own instructions, `Link/Stub.lean` and
-`Link/Reactor.lean`, which proves `ReactorSim X64.linux`, and `Target/X64/LinkFacts.lean`, which
-proves `X64.link_facts : X64.link.Facts`.
+`LinkTarget.Facts` is the proof a target gives: that selection is correct (`SelectCorrect`), that an
+ended process takes no step and a step adds at most one event, which ends the process exactly when
+Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), and what the
+assembler and the linker give (`offset_zero`, `relocs`, `patch_eq`), and that the alignment of
+functions is positive, divides the page size and is a multiple of the alignment the target's code
+needs (`fnAlign_pos`, `fnAlign_dvd_page`, `codeAlign_dvd`). The link then places code at aligned
+addresses for every target, because `placeFns` aligns each function's offset, `placeRun` aligns each
+section, and the loader refuses a bias that is not page aligned (`FnAt.aligned`,
+`Elf.load_bias_aligned`). Every theorem of `Link/` from `flat_realises` to `programBuilt` is stated
+for a `LinkTarget` and takes `Facts`. What stays x86-64 is the run of the reactor's own
+instructions, `Link/Stub.lean` and `Link/Reactor.lean`, which proves `ReactorSim X64.linux`, and
+`Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
 
 ### The theorem for x86-64 Linux
 
