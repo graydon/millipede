@@ -1,9 +1,9 @@
 module
 
-public import Millipede.Target.X64.SelectCorrect
+public import Millipede.Compile.CCall
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Tests.CoreExtern
-meta import Millipede.Target.X64.SelectCorrect
+meta import Millipede.Compile.CCall
 meta import Millipede.Compile.LowerCorrect
 meta import Millipede.Tests.CoreExtern
 
@@ -11,7 +11,7 @@ meta import Millipede.Tests.CoreExtern
 # `Pending.CCall.Statement` on real calls
 
 The conclusion of `Millipede.Link.Pending.CCall.Statement`, evaluated at calls of C functions:
-Core's extern call and the x86-64 machine's one-step call of the C entry that `CEntry.ofSig` makes
+Core's extern call and a machine's one-step call of the C entry that `CEntry.ofSig` makes
 from the same signature answer from the same oracle, and the machine's outcome, with its result
 words cut to the bytes of the result, represents Core's result as `Lower.Represents` says. The
 calls are those of `Tests/CoreExtern.lean`: `mix`, which passes two references and returns three
@@ -50,11 +50,11 @@ extern call at one call, as `Pending.CCall.Statement` says: both answer, and the
 outcome, cut to the bytes of the result, represents Core's. -/
 def realisesAt (sym : String) (sig : Sig) (vals : List Val) (words : List Nat) (mem : Memory) :
     Bool :=
-  match Convention.ofSig .w64 sig, X64.CEntry.ofSig 0x5000 sym sig with
+  match Convention.ofSig .w64 sig, CEntry.ofSig 0x5000 sym sig with
   | .ok conv, .ok entry =>
     let view := callView .w64 sig conv vals words mem
     match coreCtx.callExtern (.cfn sym) sig vals [],
-        X64.cCallMeaning answers entry [] (words.map (BitVec.ofNat 64)) mem with
+        cCallMeaning answers entry [] (words.map (BitVec.ofNat 64)) mem with
     | some r, some raw =>
       let out : CallOutcome 64 := { raw with results := cutResults .w64 sig raw.results }
       view.represents && decide (raw.world = r.world) &&

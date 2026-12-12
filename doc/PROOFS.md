@@ -205,7 +205,7 @@ with the permissions its program header gives, and checks the stack the configur
 A call of a C function is one step of the machine model, which makes one extern call against the
 oracle. It rests on the trusted assumption of `DECISIONS.md` 31, that the function returns, keeps
 the callee-saved registers, writes only the memory its signature passes and stays within its
-declared cost and stack, and `X64.cCallMeaning` of `Target/X64/SelectCorrect.lean` is what such a
+declared cost and stack, and `cCallMeaning` of `Compile/CCall.lean` is what such a
 call does. The assumption is stated once for every target as `ProgramCode.CFn` of
 `Link/Realise.lean`: the machine's environment marks the address of the function's symbol as the
 entry of a C function made from its signature (`LinkTarget.cMade`, `cCall`), its call realises
@@ -218,6 +218,14 @@ of a C function are what its declaration says, and they are trusted too. The x86
 environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
 covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
 function to call.
+
+The meaning of a call of C, `cCallMeaning`, and the entry it is made from, `CEntry.ofSig`, are the
+same for every target. A target adds a machine step that calls an entry of its environment, with
+its own argument and result registers; `SelTarget.cCall`, which finds the entry at an address and
+gives it `cCallMeaning`; the pattern `ccall_step` of its selector; `LinkTarget.cMade`, which says
+that the entry at an address is `CEntry.ofSig` of a symbol and a signature; and the two facts
+`cCall_appends` and `cCall_keepsRegions` of `LinkTarget.Facts`, which `cCallMeaning_outcome`
+proves. x86-64's are `X64.callC`, `X64.target` and `X64.link`.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore

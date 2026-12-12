@@ -34,7 +34,7 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   function's symbol and signature, whose call is one step that makes one extern call against the
   oracle, realises Core's extern call of that function at that signature, up to the bytes above a
   narrow result. `Millipede.Link.ProgramCode.CFn.of_claim` builds the program's C function from it.
-  Blocked by a proof, for `Millipede.X64.cCallMeaning` and `CEntry.ofSig`, that follows the
+  Blocked by a proof, for `Millipede.cCallMeaning` and `CEntry.ofSig`, that follows the
   parameters one at a time as `Lower.Sim.syscall_perform` does for system calls, over references,
   byte slices, the hidden result pointer and two-word results. `Millipede.Tests.CCallRealises`
   evaluates its conclusion on calls of each of these kinds.

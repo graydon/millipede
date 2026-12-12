@@ -59,41 +59,6 @@ structure MachState where
   /-- the addresses whose bytes are undefined, because an undefined register was pushed there -/
   undef : Nat → Bool := fun _ => false
 
-/-- The entry of a C function as the loader marks it: its address, symbol, number of argument
-words, the buffers a call with given arguments reads and writes, and how its result returns. This
-is data, which `CEntry.ofSig` computes from the function's Core signature. -/
-structure CEntry where
-  /-- the address of the function's entry -/
-  addr : Nat
-  /-- the function's symbol -/
-  symbol : String
-  /-- the number of argument words; the first six are in registers and the rest on the stack -/
-  arity : Nat
-  /-- the buffers a call with these argument words reads and writes, from its contract -/
-  buffers : List Nat → SyscallBuffers
-  /-- the number of result words, one in `rax` or two in `rax` and `rdx` -/
-  resultWords : Nat := 1
-  /-- the number of low bytes of each argument word that the event records; a word past the end
-  of the list is recorded whole -/
-  argBytes : List Nat := []
-  /-- whether the result goes through a hidden pointer, the first argument word, which the
-  function returns in `rax` -/
-  hiddenResult : Bool := false
-
-/-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
-convention, or the refusal of a signature that cannot cross a call. -/
-def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
-  let conv ← Lower.Convention.ofSig .w64 sig
-  return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
-           resultWords := conv.resultWords, argBytes := conv.argBytes .w64,
-           hiddenResult := match conv.result with | .hidden _ => true | _ => false }
-
-/-- The argument words with each reduced to its low bytes, as many as `argBytes` gives for it. -/
-def maskWords : List Nat → List Nat → List Nat
-  | bytes :: rest, word :: words => word % 2 ^ (8 * bytes) :: maskWords rest words
-  | [], words => words
-  | _ :: _, [] => []
-
 /-- What the machine runs against: the executable regions, the entries of C functions, the
 system-call model and the oracle. This is data, fixed for a whole run. -/
 structure MachEnv where

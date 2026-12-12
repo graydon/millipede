@@ -14,6 +14,12 @@ Each reference and slice argument names a buffer that the call reads, its target
 and the call also writes the buffers of the exclusive ones, in parameter order, and last a hidden
 result buffer. The event records every argument word except these addresses, and of a word that
 holds a narrower value only the value's bytes, because a C callee ignores the bytes above them.
+
+`CEntry` is a C function's entry as the loader marks it, and `cCallMeaning` what a machine's call of
+the entry does, the same for every target: the call reads its input buffers, the oracle answers one
+extern call, the answer's bytes fill the buffers the call writes, and the result words are the
+oracle's. What differs between targets is only which registers hold the arguments and the results,
+which each machine's step takes care of.
 -/
 
 @[expose] public section
@@ -60,3 +66,100 @@ def cBuffers (width : Width) (sig : Sig) (conv : Convention) (words : List Nat) 
   | _ => paramBuffers width words 0 conv.params sig.params
 
 end Millipede.Lower
+
+/-! ## The machine's call of C -/
+
+namespace Millipede
+
+/-- The entry of a C function as the loader marks it, on every target: its address, symbol, number of argument
+words, the buffers a call with given arguments reads and writes, and how its result returns. This
+is data, which `CEntry.ofSig` computes from the function's Core signature. -/
+structure CEntry where
+  /-- the address of the function's entry -/
+  addr : Nat
+  /-- the function's symbol -/
+  symbol : String
+  /-- the number of argument words; the first are in registers and the rest on the stack -/
+  arity : Nat
+  /-- the buffers a call with these argument words reads and writes, from its contract -/
+  buffers : List Nat → SyscallBuffers
+  /-- the number of result words, one or two, in the result registers -/
+  resultWords : Nat := 1
+  /-- the number of low bytes of each argument word that the event records; a word past the end
+  of the list is recorded whole -/
+  argBytes : List Nat := []
+  /-- whether the result goes through a hidden pointer, the first argument word, which the
+  function returns in `rax` -/
+  hiddenResult : Bool := false
+
+/-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
+convention, or the refusal of a signature that cannot cross a call. -/
+def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String CEntry := do
+  let conv ← Lower.Convention.ofSig .w64 sig
+  return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
+           resultWords := conv.resultWords, argBytes := conv.argBytes .w64,
+           hiddenResult := match conv.result with | .hidden _ => true | _ => false }
+
+/-- The argument words with each reduced to its low bytes, as many as `argBytes` gives for it. -/
+def maskWords : List Nat → List Nat → List Nat
+  | bytes :: rest, word :: words => word % 2 ^ (8 * bytes) :: maskWords rest words
+  | [], words => words
+  | _ :: _, [] => []
+
+/-- The memory after the answer's bytes `out` are written over the buffers `bufs` in order, each
+taking at most its length, as a machine's call of C writes the memory. -/
+def Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
+  | [], _ => mem
+  | buf :: bufs, out =>
+    (mem.writeBytes (buf.addr args) (out.take buf.len)).writeBuffers args bufs (out.drop buf.len)
+
+/-- The result words a call of the C function `entry` leaves in the result registers, as a
+machine's call of C sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
+result of two words, its high word. -/
+def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVec 64) :=
+  if entry.hiddenResult then [BitVec.ofNat 64 (argWords.headD 0)].take entry.resultWords
+  else if entry.resultWords = 2 then [BitVec.ofNat 64 result, BitVec.ofNat 64 (result / 2 ^ 64)]
+  else [BitVec.ofNat 64 result].take entry.resultWords
+
+/-- What a call of the C function `entry` with the argument words `args` does to the memory
+`mem` and the world, as a machine's call of C does it, read on Lin's memory: the call reads its
+input buffers, the oracle answers one extern call, the answer's bytes fill the buffers the call
+writes, and the result words are what the call leaves in the result registers, each holding the
+oracle's whole result. The call is stuck when the number of words is not the entry's or a buffer is not
+accessible. -/
+def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
+    (mem : Memory) : Option (CallOutcome 64) :=
+  let argWords : List Nat := args.map (·.toNat)
+  let buffers : SyscallBuffers := entry.buffers argWords
+  if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
+    let bytesIn : List UInt8 :=
+      buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argWords) buf.len
+    let outcome : ExternOutcome := World.callExtern oracle world
+      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
+          (maskWords entry.argBytes argWords), bytesIn }
+    some { results := cResults entry argWords outcome.answer.result,
+           mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
+           world := outcome.world }
+  else none
+
+/-- The memory after the answer's bytes are written over buffers keeps its regions. -/
+theorem Memory.writeBuffers_regions (args : List Nat) :
+    ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
+      (mem.writeBuffers args bufs out).regions = mem.regions
+  | [], _, _ => rfl
+  | buf :: bufs, out, mem => (Memory.writeBuffers_regions args bufs _ _).trans rfl
+
+/-- A call of a C function appends one event to the world and keeps the memory's regions. -/
+theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+    (called : cCallMeaning oracle entry world args mem = some outcome) :
+    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
+  unfold cCallMeaning at called
+  simp only at called
+  split at called
+  · simp only [Option.some.injEq] at called
+    subst called
+    exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions _ _ _ _⟩
+  · cases called
+
+end Millipede
