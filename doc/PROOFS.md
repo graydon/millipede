@@ -223,14 +223,29 @@ call does. The assumption is stated once for every target as `ProgramCode.CFn` o
 entry of a C function made from its signature (`LinkTarget.cMade`, `cCall`), its call realises
 Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC`), and its stack
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
-Core's, so that `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only
-assumption; `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result
-pointer, an exclusive reference, a byte slice and a result wider than its type. The cost and stack
-of a C function are what its `mp extern c` declaration says with its `cost` and `stack` clauses, and
-they are trusted too: the ledger lists them. The x86-64 machine
-environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
-covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
-function to call.
+Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
+follows the parameters one at a time over references, slices of any element, the hidden result
+pointer and results of one or two words, and for x86-64 by `Compose.x64_ccall`, so that
+`CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
+`Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
+exclusive reference, a byte slice and a result wider than its type. The cost and stack
+of a C function are what its `mp extern c` declaration says with its `cost` and `stack` clauses,
+and they are trusted too: the ledger lists them. The x86-64 machine
+environment of a loaded program, `X64.machEnv`, has no entries of C functions; `X64.withC` gives one
+the entries of the C functions a program links, and `LinkTarget.semanticsC` is the machine with
+them. A C function is an external symbol, as the design has it: Millipede's linker never parses or
+relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
+the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
+supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
+there (`CLinked`) and that the addresses are apart from Millipede's code (`CApart`), and takes
+conformance to the C convention, `DECISIONS.md` 31, as the machine model's one step. That
+route was chosen over linking C objects as opaque code regions, because it keeps the verified linker
+to Millipede's own objects, and C code is anyway trusted. `Headline.CStatement` states the headline
+under them and is not proved: `doc/claims/link.md` lists what it waits for. The headline proved
+today covers programs that call no C, and `Steps.noC` shows that a program linked from Millipede
+units alone calls none; `Steps.cDefined` is the fact with C units among the linked ones.
+`Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
+by `linkUnits` for the system linker's C object.
 
 The meaning of a call of C, `cCallMeaning`, and the entry it is made from, `CEntry.ofSig`, are the
 same for every target. A target adds a machine step that calls an entry of its environment, with
@@ -996,7 +1011,9 @@ under `Millipede/` that holds each.
 | `Core.Fn.realizes_of` | `Core/Contract.lean` | safety, contract and types give a function's spec |
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
-| `Link.Separate.steps`, `Steps.noC` | `Link/Steps.lean` | the compiles of a program, and no C |
+| `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
+| `Headline.CStatement`, `CApart`, `CLinked` | `Link/CTable.lean` | the headline with C, stated |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |

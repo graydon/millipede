@@ -18,6 +18,7 @@ public import Millipede.Tests.AbiCases
 public import Millipede.Tests.CoreExtern
 public import Millipede.Tests.CCallRealises
 public import Millipede.Tests.CCallTargets
+public import Millipede.Tests.CLink
 public import Millipede.Tests.LowerSimCounter
 public import Millipede.Tests.NonVacuous
 public import Millipede.Tests.BorrowHoles

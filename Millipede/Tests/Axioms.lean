@@ -60,6 +60,12 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
 -/
 #guard_msgs in #print axioms Millipede.Link.Compose.a64_headline
 
+/-- info: 'Millipede.Lower.Sim.cCallMeaning_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Lower.Sim.cCallMeaning_realises
+
+/-- info: 'Millipede.Link.Compose.x64_ccall' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.x64_ccall
+
 /-- info: 'Millipede.Lower.statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Lower.statement
 

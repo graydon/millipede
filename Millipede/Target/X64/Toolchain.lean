@@ -69,6 +69,12 @@ Linux and the oracle. No C function is linked yet, so the program has no C entri
 def machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
   { code := loaded.executableRegions, cEntries := [], syscalls := SyscallSpec.linux, oracle }
 
+/-- The environment with the entries of the C functions a program links, each at the address the
+linker gave the function. A call of that address is one step that makes one extern call, as
+`callC` says: the machine does not run the function's own code, whose conformance to the C
+convention the theorem assumes. -/
+def withC (env : MachEnv) (entries : List CEntry) : MachEnv := { env with cEntries := entries }
+
 /-- The state Linux starts a loaded program in, as the model has it: `rip` at the entry, `rsp` at
 the top of the stack, every other register and flag undefined, and no events. -/
 def startState (loaded : Loader.Loaded) : MachState :=
@@ -89,6 +95,7 @@ abbrev link : Link.LinkTarget where
   codeLength := codeLength
   entryCode := "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
   loadEnv := machEnv
+  withC := withC
   start := startState
   cMade env addr sym sig :=
     ∃ entry, cEntryAt env addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry

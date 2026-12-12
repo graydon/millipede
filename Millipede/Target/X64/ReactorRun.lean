@@ -183,6 +183,17 @@ def X64.reactorRun : ReactorRun X64.link where
       (Sel.stepN_eq _ _ _).symm.trans ran, code.inFrame_iff.mpr ⟨frame'.running, frame'.rsp, frame'.saved,
       frame'.stack, frame'.defined, frame'.code⟩, rfl, rfl, rfl, rspWithin_iff.mp within⟩
 
+/-- **The machine's call of C on x86-64 is Core's extern call.** The entry the table marks at an
+address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
+`cCallMeaning`, so `Lower.Sim.cCallMeaning_realises` gives the claim. -/
+theorem Compose.x64_ccall : Pending.CCall.Statement X64.link :=
+  Pending.CCall.of_ofSig fun env addr sym sig meaning made called => by
+    obtain ⟨entry, found, ofSig⟩ := made
+    obtain ⟨entry', found', rfl⟩ := Option.map_eq_some_iff.mp called
+    rw [found] at found'
+    cases found'
+    exact ⟨entry, ofSig, rfl⟩
+
 /-- **The headline theorem of x86-64 Linux**, from the claims of the passes: it is
 `Compose.link_headline` for `X64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/

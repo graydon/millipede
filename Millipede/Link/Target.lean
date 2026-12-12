@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Compile.CCall
 public import Millipede.Backend.Toolchain
 public import Millipede.Link.Program
 public import Millipede.Backend.SelTarget
@@ -54,6 +55,9 @@ structure LinkTarget extends SelTarget where
   entryCode : String
   /-- what the machine runs a loaded program against -/
   loadEnv : Oracle → Loader.Loaded → Env
+  /-- the environment with the entries of C functions placed in it, each marking the address of a C
+  function the link places; a target that makes no call of C leaves the environment as it is -/
+  withC : Env → List CEntry → Env := fun env _ => env
   /-- the state the loader starts the machine in -/
   start : Loader.Loaded → State
   /-- whether the machine's environment marks `addr` as the entry of the C function `sym` of
@@ -95,6 +99,14 @@ abbrev toolchain : Toolchain where
 ones it appends to the world, and the machine has halted when the process has exited. -/
 abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
   stepSemantics (L.step (L.loadEnv oracle loaded)) L.world (fun state => (L.exitStatus state).isSome)
+
+/-- The machine of a Linux target as a semantics, with the entries of the C functions the program
+links placed in its environment: a call of the address of one is one step that makes one extern
+call. Without entries it is `semantics`. -/
+abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
+    Sim.Semantics :=
+  stepSemantics (L.step (L.withC (L.loadEnv oracle loaded) entries)) L.world
+    (fun state => (L.exitStatus state).isSome)
 
 /-- The machine model of a Linux target. -/
 def machineModel : MachineModel where
