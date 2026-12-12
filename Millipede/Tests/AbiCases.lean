@@ -563,7 +563,7 @@ def cases : List AbiCase := List.map AbiCase.mk <|
   [mixedFn, unitParamFn, retU8Fn, retBoolFn, retPairFn, retSmallFn, retWideFn, retEnumFn,
     retTripleFn, retHidden8Fn, retArrFn, paramSmallFn, refAddFn, refReadFn, refU8Fn, refFieldFn,
     sliceSumFn, sliceFillFn, sliceFill2Fn, sliceLateFn, sliceStackFn].map (single ·) ++
-  (List.range 9).map (fun n =>
+  (List.range 11).map (fun n =>
     single (callWords s!"mp_x_call{n}" (.externC s!"c_take{n}") n)) ++
   [xMixedFn, xRetU8Fn, xRetBoolFn, xBytesFn, xVoidFn, xRefFn, xPairFn].map (single ·) ++
   [single (callWords "mp_y_take8" (.fn "cimp_take8") 8)
