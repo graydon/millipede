@@ -3,7 +3,8 @@
 This plan responds to the owner's concern that `Millipede/Meta/` takes syntax trees apart by hand
 and splices new ones, where it could hand that work to Lean's elaborator and metaprogramming
 library. It records a survey of the 29 files, made on 2026-12-08 at commit 420c710, and a plan in
-four phases. None of it is begun.
+four phases. Every phase is done, and the section on the outcome at the end says what each one
+found.
 
 ## What the survey found
 
@@ -161,3 +162,48 @@ The three questions the plan left open are settled as follows.
 
 None of these figures has been measured. Phase 0 and the spike come first so that the rest is
 planned from numbers.
+
+## Outcome
+
+Every phase kept each generated statement as it was, which `scripts/test-generated.sh` checks
+against the stored copy `scripts/meta/generated.txt`, and `scripts/test-elab-time.sh` shows no
+phase made elaboration slower.
+
+- Phase 0 is `scripts/test-generated.sh` and `scripts/test-elab-time.sh`, each shown to catch a
+  seeded change.
+- Phase 1 reads every command with one named pattern. `min` resolves to `Min.min`, and `replace`,
+  `Q.conv`, `Cap.narrow` and `Cursor`, which the checker had known only by their spelling, are
+  now declared, so Lean resolves them. `Tests/MetaNames.lean` covers `open … renaming` and a
+  user's own `min`.
+- Phase 2 found that `checkType` already elaborated types, against what the survey said, so the
+  phase fixed what its tests found instead: an `abbrev` of a Millipede type was refused, and an
+  error inside a type pointed at the command. References and slices are still read from syntax,
+  because no Lean type keeps whether a reference is exclusive. `Tests/MetaTypes.lean` covers
+  aliases.
+- Phase 3 builds the typed terms with `mkAppM` and unifies codes with `isDefEq`, and a wrong
+  argument now fails where the term is built. The spike measured reflection and Qq.
+  - Reflection adds about 500 lines of ordinary Lean to remove 200 to 300, because much of a typed
+    term is not data: callees with their proofs, field records and guard predicates.
+  - Qq works under the module system, but it needs exemptions in three guards and puts its syntax
+    in force for every user of `mp`, and it saves no lines unless `Translate.lean` is retyped.
+- Phase 4 split `Command.lean` into `Command`, `Statements`, `Proofs` and `Sealed`, and builds
+  every statement of `mp def` as a term. `spec` is still proved by `vcgen` and `grind`. The bridges
+  from `spec` to `safe` and `contract`, and `pre_of_isSome` with a `requires` clause, are still
+  tactics, because each needs a general lemma in Core that does not exist yet. `deriving Data`
+  and `mp program` still elaborate generated syntax, which `checkGenerated` checks.
+
+`Meta/` grew by about 300 lines in all, most of it in the term builders of phase 4, which are
+longer than the quotations they replaced but can no longer be changed by a macro.
+
+## Where the elaborator depends on Lean's internals
+
+Four parts of `Meta/` read parts of Lean that may change between toolchains, and a toolchain
+upgrade checks them first.
+
+- `Foreign.lean` reads Lean's tables of macros, elaborators and parsers to refuse a syntax
+  extension that `mp` does not admit.
+- The statement checker in `Check.lean` walks the syntax of Lean's `do` notation, because
+  elaborating a body would erase places, borrows and the kind of each arithmetic operation.
+- `keepNewConstantsPrivate`, `addEqnLemmas` and the exporting switches follow how the module
+  system decides what a module publishes, which `scripts/test-multimodule.sh` checks.
+- The tactics that prove `spec` and `safe` follow how `vcgen` and `grind` behave.
