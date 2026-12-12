@@ -27,7 +27,8 @@ allocation, the frame layout, the parallel move, the form table of a 32-bit enco
 system-call model and the placement of functions in an object, and each target gives its
 registers, selector pieces, encoder and models. Selection is proved once for every target,
 `Millipede.Backend.select_correct`, from each target's laws and patterns. The headline theorem is
-proved for x86-64 only. For AArch64 and RISC-V the encoder is proved inverse to the decoder by
+proved for x86-64, `Millipede.Link.Compose.x64_headline`, and for AArch64, `Millipede.Link.Compose.a64_headline`.
+For AArch64 and RISC-V the encoder is proved inverse to the decoder by
 `Millipede.A64.decode_encode` and `Millipede.RV64.decode_encode`, selection by
 `Millipede.A64.select_correct` and `Millipede.RV64.select_correct`, and `scripts/test-a64.sh` and
 `scripts/test-rv64.sh` run the programs of the end-to-end test under qemu against their x86-64

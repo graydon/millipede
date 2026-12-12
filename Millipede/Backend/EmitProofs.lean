@@ -52,6 +52,16 @@ theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
     rw [Nat.mul_comm]
     omega
 
+/-- `placeFns` places each function at a multiple of the alignment. -/
+theorem placeFns_aligned (fnAlign : Nat) :
+    ∀ (start : Nat) (items : List (String × AsmOut)), ∀ fn ∈ placeFns fnAlign start items,
+      fnAlign ∣ fn.offset
+  | _, [], _, member => by cases member
+  | start, (name, asm) :: rest, fn, member => by
+    rcases List.mem_cons.mp member with rfl | inRest
+    · exact ⟨_, Nat.mul_comm _ _⟩
+    · exact placeFns_aligned fnAlign _ rest fn inRest
+
 /-- `placeFns` keeps each function's name and code, in order. -/
 theorem placeFns_items (fnAlign : Nat) :
     ∀ (start : Nat) (items : List (String × AsmOut)),
@@ -170,6 +180,8 @@ structure FnPlaced (layout : TextLayout) (obj : Obj.Object) (fn : PlacedFn) : Pr
       [{ name := ".text", kind := .text, align := layout.fnAlign, bytes }] ∧
     fn.offset + fn.asm.bytes.length ≤ bytes.length ∧
       (bytes.drop fn.offset).take fn.asm.bytes.length = fn.asm.bytes
+  /-- the function's offset is a multiple of the alignment -/
+  aligned : layout.fnAlign ∣ fn.offset
   /-- the function's symbol is global and defined at its offset in `.text` -/
   symbol : Obj.Symbol.mk fn.name (some (0, fn.offset)) true fn.asm.bytes.length ∈ obj.symbols
   /-- every symbol is global -/
@@ -197,7 +209,8 @@ theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut
   obtain ⟨relocs, relocsOk, rfl⟩ := ok
   have items := placeFns_items layout.fnAlign 0 assembled
   have inOrder := placeFns_from positive 0 assembled
-  generalize placeFns layout.fnAlign 0 assembled = placed at items inOrder relocsOk
+  have aligned := placeFns_aligned layout.fnAlign 0 assembled
+  generalize placeFns layout.fnAlign 0 assembled = placed at items inOrder aligned relocsOk
   obtain ⟨fn, fnMem, same⟩ := List.mem_map.mp (items ▸ member)
   simp only [Prod.mk.injEq] at same
   refine ⟨fn, same.1, same.2, ?_⟩
@@ -231,6 +244,7 @@ theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut
     exact inSection
   obtain ⟨-, slices⟩ := foldl_textStep layout.padByte (before ++ fn :: after) [] inOrder
   exact { text := ⟨_, rfl, slices fn (by simp)⟩,
+          aligned := aligned fn fnMem
           symbol := List.mem_append_left _ (List.mem_map_of_mem (by simp))
           global := by
             intro sym member

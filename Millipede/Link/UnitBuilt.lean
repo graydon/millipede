@@ -23,7 +23,6 @@ the module after the Core passes.
 
 namespace Millipede.Link
 
-open X64
 open Millipede.Core
 open Millipede.Driver (checkCodeCalls checkDataAlign checkPublishedCalls compiledFn declare
   CompiledFn UnitParts)
@@ -36,33 +35,35 @@ places its symbols, is a piece of the program's code at its symbol's address, wh
 sits; each declaration of the unit and of the compile gives its symbol's signature, stack and
 cost; and the machine's system calls are the toolchain's. This is proof-only evidence about the
 module's own symbols and the declarations it is compiled against. -/
-structure UnitPlaced (program : ProgramCode) (step : CompileStep) : Prop where
-  /-- each function's code is placed at its symbol's address -/
-  code : ∀ parts : Driver.UnitParts X64.linuxToolchain,
-    Driver.compileUnitParts X64.linuxToolchain step.imports step.module = .ok parts →
+structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
+  /-- each function's code is placed at its symbol's address, which the code's alignment
+  divides -/
+  code : ∀ parts : Driver.UnitParts L.toolchain,
+    Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
     ∀ allocated ∈ parts.allocated.fns, ∃ addr, program.symbolAddr allocated.name = some addr ∧
-      cEntryAt program.env addr = none ∧
-      ∃ (instrs : List Instr) (asm : AsmOut) (bytes : List UInt8),
-        select allocated = .ok instrs ∧ assemble instrs = .ok asm ∧
-        patchedBytes (program.placementAt addr) asm = some bytes ∧ ⟨addr, bytes⟩ ∈ program.code
+      L.cCall program.env addr = none ∧
+      ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
+        L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧
+        addr % L.codeAlign = 0 ∧ L.patch (program.placementAt addr) asm = some bytes ∧
+        ⟨addr, bytes⟩ ∈ program.code
   /-- each declaration gives its symbol's signature, stack and cost -/
   decls : ∀ decl ∈ step.unit.interface.exports ++ step.imports,
     program.sigs decl.name = some decl.sig ∧ program.symbolStack decl.name = decl.stack ∧
       program.symbolCost decl.name = decl.bound
   /-- the machine's system calls are the toolchain's -/
-  syscalls : program.env.syscalls = X64.linuxToolchain.syscalls
+  syscalls : L.syscalls program.env = L.toolchain.syscalls
 
 /-- What the theorem of one module's compile assumes: the module is concrete, its functions have
 distinct names, it compiles to its unit, which calls no C function, and the setting places it and
 gives its symbols and the bodies its imports publish their meanings. The link gives each of these.
 This is proof-only evidence. -/
-structure UnitSetting (program : ProgramCode) (step : CompileStep) : Prop where
+structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- the module defines no generic function and calls no instance -/
   concrete : Driver.concrete step.module = true
   /-- its functions have distinct names -/
   distinct : (step.module.fns.map (·.name)).Nodup
   /-- it compiles to its unit -/
-  compiled : Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit
+  compiled : Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit
   /-- the unit calls no C function -/
   noC : step.unit.cImports = []
   /-- the setting places the module -/
@@ -130,8 +131,9 @@ theorem lowerFn_name {width : Width} {f : Fn} {flatFn : Flat.Fn}
   rfl
 
 /-- The backend keeps a function's name and the size of its data block. -/
-theorem runFn_keeps {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc X64.Reg)}
-    (ok : Backend.runFn X64.regConv fn = .ok allocated) :
+theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
+    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
+    (ok : Backend.runFn conv fn = .ok allocated) :
     allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes := by
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok; · cases ok
@@ -236,14 +238,14 @@ theorem lookup_fns {sym : String} {sig : Sig} :
     · obtain ⟨f, member, named, signed⟩ := lookup_fns found
       exact ⟨f, List.mem_cons_of_mem _ member, named, signed⟩
 
-/-- The code that passes `checkCodeCalls` for x86-64 Linux calls only the functions its term
+/-- The code that passes `checkCodeCalls` for a target of Linux calls only the functions its term
 calls, of Millipede or of C. -/
-theorem checkCodeCalls_linux {core : Fn} {code : List (Lin.Instr (Lin.Loc X64.Reg))}
-    (checked : checkCodeCalls X64.linuxToolchain core code = .ok ()) :
+theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Instr (Lin.Loc L.Reg))}
+    (checked : checkCodeCalls L.toolchain core code = .ok ()) :
     ∀ sym ∈ Backend.callSyms code,
       sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := by
   intro sym member
-  have services : X64.linuxToolchain.os.serviceCalls = none := rfl
+  have services : L.toolchain.os.serviceCalls = none := rfl
   simp only [checkCodeCalls, services, Option.getD_none, List.map_nil] at checked
   split at checked
   · cases checked
@@ -346,31 +348,32 @@ theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : Compiled
 
 /-- The stack a call of selected code needs is its frame and the largest stack that the
 placement gives the functions it calls. -/
-theorem stackNeed_callSyms (placement : Backend.Placement) (fn : Lin.Fn (Lin.Loc X64.Reg)) :
-    X64.stackNeed placement fn = (X64.Frame.ofFn fn).stackBytes +
+theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
+    (fn : Lin.Fn (Lin.Loc L.Reg)) :
+    L.stackNeed placement fn = (L.frameOf fn).stackBytes +
       ((Backend.callSyms fn.code).map placement.symbolStack).foldr max 0 := by
-  simp only [X64.stackNeed, Nat.add_left_cancel_iff]
+  simp only [Backend.SelTarget.stackNeed, Nat.add_left_cancel_iff]
   generalize fn.code = code
   induction code with
   | nil => rfl
   | cons instr rest ih => cases instr <;> simp_all [Backend.callSyms]
 
-/-- The data block of selected code, entered with `rsp` 8 bytes below a multiple of 16, starts at
-a multiple of any alignment that divides 16. -/
-theorem dataAddrAt_aligned (frame : X64.Frame) {rsp : BitVec 64}
-    (aligned : (rsp.toNat + 8) % 16 = 0)
-    {align : Nat} (divides : 16 % align = 0) : X64.dataAddrAt frame rsp % align = 0 := by
+/-- The data block of selected code, entered below a caller whose stack pointer is a multiple of
+16, starts at a multiple of any alignment that divides 16. -/
+theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : BitVec 64}
+    (aligned : (sp.toNat + L.retBytes) % 16 = 0)
+    {align : Nat} (divides : 16 % align = 0) : L.dataAddrAt frame sp % align = 0 := by
   have stack := Backend.Frame.stackBytes_aligned frame
   have data : frame.dataOffset % 16 = 0 := by
     simp only [Backend.Frame.dataOffset, Backend.roundUp16]; omega
-  have sixteen : X64.dataAddrAt frame rsp % 16 = 0 := by
-    simp only [X64.dataAddrAt]; omega
+  have sixteen : L.dataAddrAt frame sp % 16 = 0 := by
+    simp only [Backend.SelTarget.dataAddrAt]; omega
   exact Nat.mod_eq_zero_of_dvd
     (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides) (Nat.dvd_of_mod_eq_zero sixteen))
 
 /-! ## The module's compile -/
 
-variable {program : ProgramCode} {step : CompileStep}
+variable {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
 
 /-- The functions of a concrete module are not generic. -/
 theorem UnitSetting.fnsConcrete (setting : UnitSetting program step) :
@@ -434,20 +437,20 @@ theorem inlined_names (imports : List Decl) (fns : List Fn) :
 /-- What the compile of a concrete module gives as a whole: the compile up to its object, what it
 checked, the declarations of its functions in order, and its functions after the Core passes.
 This is proof-only evidence. -/
-structure Compiled (step : CompileStep) (parts : UnitParts X64.linuxToolchain) : Prop where
+structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) : Prop where
   /-- the compile up to the object gives `parts` -/
-  partsOk : Driver.compileUnitParts X64.linuxToolchain step.imports step.module = .ok parts
+  partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts
   /-- what the compile checked -/
-  facts : Driver.PartsFacts X64.linuxToolchain step.imports step.module parts
+  facts : Driver.PartsFacts L.toolchain step.imports step.module parts
   /-- the declarations of the module's functions -/
-  declared : Driver.declareFns X64.linuxToolchain ⟨parts, step.imports, step.module⟩ ⟨[], []⟩
+  declared : Driver.declareFns L.toolchain ⟨parts, step.imports, step.module⟩ ⟨[], []⟩
     step.module.fns = .ok step.unit.interface.exports
   /-- the module's functions after the Core passes -/
   rewritten : parts.rewritten.fns = inlined step.imports step.module.fns
 
 /-- The compile of a concrete module gives it as `Compiled` says. -/
 theorem UnitSetting.compiledParts (setting : UnitSetting program step) :
-    ∃ parts, Compiled step parts := by
+    ∃ parts : UnitParts L.toolchain, Compiled step parts := by
   obtain ⟨parts, partsOk, facts, -, -, instances, instancesOk, declared⟩ :=
     (Driver.compileUnit_facts setting.compiled).parts
   rw [Driver.importedInstances_concrete setting.concrete] at instancesOk
@@ -460,7 +463,7 @@ theorem UnitSetting.compiledParts (setting : UnitSetting program step) :
 
 namespace Compiled
 
-variable {parts : UnitParts X64.linuxToolchain}
+variable {parts : UnitParts L.toolchain}
 
 /-- The functions of a module after the Core passes have distinct names. -/
 theorem distinct (setting : UnitSetting program step) (compiled : Compiled step parts) :
@@ -472,22 +475,22 @@ theorem distinct (setting : UnitSetting program step) (compiled : Compiled step 
 compiled form, whose term after the Core passes is the inliner's output from it, and its
 declaration, which is the unit's at that position and computed against the declarations before
 it and the imports. This is a mix: the first three fields are data, the rest proofs. -/
-structure At (step : CompileStep) (parts : UnitParts X64.linuxToolchain) (index : Nat) where
+structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) where
   /-- the function as its module defines it -/
   src : Fn
   /-- its compiled form -/
-  fn : CompiledFn X64.linuxToolchain
+  fn : CompiledFn L.toolchain
   /-- its declaration -/
   decl : Decl
   /-- it is the module's function at the position -/
   found : step.module.fns[index]? = some src
   /-- the compile gives its compiled form -/
-  compiled : compiledFn X64.linuxToolchain parts src = .ok fn
+  compiled : compiledFn L.toolchain parts src = .ok fn
   /-- its declaration is the unit's at the position -/
   exported : step.unit.interface.exports[index]? = some decl
   /-- its declaration is computed against the declarations before it and the imports -/
   declared :
-    declare X64.linuxToolchain (step.unit.interface.exports.take index ++ step.imports) fn =
+    declare L.toolchain (step.unit.interface.exports.take index ++ step.imports) fn =
       .ok decl
   /-- its term after the Core passes is the inliner's output from it -/
   core : fn.core = inlinedAt step.imports step.module.fns index src
@@ -587,7 +590,7 @@ def callableAt (step : CompileStep) (index : Nat) : List (String × Sig) :=
 /-- The function at a position of a concrete module passes the checks, with the imports and the
 functions before it. -/
 theorem UnitSetting.checked (setting : UnitSetting program step)
-    {parts : UnitParts X64.linuxToolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
+    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
     Inline.checked .w64 (callableAt step index) f := by
   have types := check_module_at compiled.facts.checked.1 index f
@@ -600,7 +603,7 @@ theorem UnitSetting.checked (setting : UnitSetting program step)
 /-- Each function a function of a concrete module calls, as the module defines it, is a function
 before it or a declaration of the compile. -/
 theorem UnitSetting.src_callees (setting : UnitSetting program step)
-    {parts : UnitParts X64.linuxToolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
+    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
     ∀ sym ∈ f.body.callees,
       sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym := by
@@ -624,7 +627,7 @@ module's function there, it was inlined from the bodies before it, its term afte
 is the module's, and it calls only functions before it and declarations of the compile. This is
 proof-only evidence. -/
 structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
-    (parts : UnitParts X64.linuxToolchain) (index : Nat) : Prop where
+    (parts : UnitParts L.toolchain) (index : Nat) : Prop where
   /-- it is the module's function at the position -/
   src : step.module.fns[index]? = some fn.src
   /-- the inliner saw the bodies before it -/
@@ -638,7 +641,7 @@ structure FnBuild.At (fn : FnBuild program) (step : CompileStep)
 /-- **The build of one function of a module.** The function at a position of a concrete module
 has a `FnBuild`, read off its compile: its stages are found by its position, its code is placed
 where the setting places its symbol, and its declaration is the unit's at the position. -/
-theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts X64.linuxToolchain}
+theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.toolchain}
     (compiled : Compiled step parts) {index : Nat} (fnAt : Compiled.At step parts index) :
     ∃ fn : FnBuild program, fn.src = fnAt.src ∧ fn.At step parts index := by
   have facts := Driver.compiledFn_facts fnAt.compiled
@@ -669,7 +672,8 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts X64.l
     rfl
   subst gIsCore
   -- the setting places the code and gives the declarations
-  obtain ⟨addr, addrOk, noCEntry, instrs, asm, bytes, selected, assembled, patched, piece⟩ :=
+  obtain ⟨addr, addrOk, noCEntry, instrs, asm, bytes, selected, assembled, aligned', patched,
+      piece⟩ :=
     setting.placed.code parts compiled.partsOk _ allocatedMem
   obtain ⟨declName, declSig, -⟩ := Driver.declare_name fnAt.declared
   have declFacts := setting.placed.decls fnAt.decl
@@ -693,8 +697,8 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts X64.l
             sig := by have := declFacts.1; rwa [declSig, fnAt.core] at this,
             inlined := fnAt.core, envMeans := ?_, inlinableChecked := ?_,
             fnChecked := setting.checked compiled fnAt.found, lowered := gLowered,
-            compiled := ⟨runOk, instrs, asm, bytes, selected, assembled, patched, piece⟩,
-            dataAligned := fun rsp rspAligned => dataAddrAt_aligned _ rspAligned
+            compiled := ⟨runOk, instrs, asm, bytes, selected, assembled, aligned', patched, piece⟩,
+            dataAligned := fun sp spAligned => dataAddrAt_aligned _ spAligned
               (checkDataAlign_mem aligned _ flatMem),
             dataFits := by
               show flatModule.fns[position].dataBytes ≤ fnAt.fn.allocated.dataBytes
@@ -728,7 +732,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts X64.l
       have := (setting.placed.decls d (List.mem_append_right _ (List.mem_of_find?_eq_some found))).1
       rwa [named, signed] at this
   · -- the stack its code needs is its declaration's
-    refine (stackNeed_callSyms (program.placementAt addr) fnAt.fn.allocated).trans
+    refine (stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated).trans
       (Eq.trans ?_ (declFacts.2.1.trans (declare_stack fnAt.declared)).symm)
     refine congrArg (_ + ·) (congrArg (List.foldr max 0) (List.map_congr_left fun sym member => ?_))
     obtain ⟨d, found⟩ := setting.known_of (codeCallees sym member)

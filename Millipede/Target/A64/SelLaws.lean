@@ -3,13 +3,14 @@ module
 public import Millipede.Target.A64.SelectCorrect
 public import Millipede.Target.A64.RoundTripReloc
 public import Millipede.Backend.FixedAsmRuns
+public import Millipede.Backend.SelCount
 
 /-!
 # The laws and machine steps of AArch64 selection
 
 `laws` proves `Backend.SelTarget.Laws` for `target`: the model's laws, the register facts, which
 `decide` checks, and `assembledRuns`, that the placed bytes of an assembled function step as its
-instructions do. `assembledRuns` rests on the shared `FixedAsm.Placed.fetch_plain`, with
+instructions do. `oneStep` and `assembledRuns` rest on the shared `FixedAsm.Placed.fetch_plain`, with
 `fixedAsm_sound` for the assembler's facts and `decode_encodeBytes` to read the fetched bytes back.
 
 `ret_step`, `call_step`, `ccall_step` and `trap_step` are the machine-step fields of
@@ -89,16 +90,12 @@ theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {a
     ← at_.pcAt]
   exact step_fetched at_.running (by rw [at_.pcAt]; simpa [SelTarget.codeAddr] using hf) henc
 
-/-- **AArch64's assembled bytes run as its instructions.** From the address of an instruction of a
-placed function, the machine takes the step `stepCode` takes, in one step or, for a label, none.
-The proof fetches the instruction's machine instruction with `FixedAsm.Placed.fetch_plain`, and a
-branch reads its label's offset with `FixedAsm.label_offset`. -/
-theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
-    (state : MachState) (pc : Nat) (next : target.CodeStep)
-    (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
-    (hpc : state.pc = SelTarget.codeAddr placement asm pc)
-    (hstep : target.stepCode instrs pc state = some next) :
-    target.RunsTo env state (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) := by
+/-- **AArch64's assembled bytes run as its instructions, one machine step for each.** From the
+address of an instruction of a placed function, the machine takes the step `stepCode` takes, in one
+step or, for a label, none. The proof fetches the instruction's machine instruction with
+`FixedAsm.Placed.fetch_plain`, and a branch reads its label's offset with `FixedAsm.label_offset`. -/
+theorem oneStep : target.OneStep := by
+  intro env placement instrs asm state pc next placed hrun (hpc : state.pc = _) hstep
   have h := (placedFixed placed).assembled
   have at_ : At env placement instrs asm state pc := ⟨placed, hrun, hpc⟩
   unfold SelTarget.stepCode at hstep
@@ -110,11 +107,11 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases instr
   case label l =>
     cases hstep
-    refine ⟨0, ?_, by intros; omega⟩
+    refine ⟨0, by omega, ?_, by intros; omega⟩
     simp [SelTarget.stepN, FixedAsm.codeAddr_succ h hget, ← hpc, fixedAsm]
   case b l =>
     obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine SelTarget.runs_one ((at_.step hget (by simp [fixedAsm, machInstrAt, hlabel hk]; rfl)
+    refine SelTarget.runs_one_le ((at_.step hget (by simp [fixedAsm, machInstrAt, hlabel hk]; rfl)
       rfl).trans ?_)
     simp [exec, hpc, SelTarget.codeAddr, ofNat_add_ofInt_sub]
   case bcond cond l =>
@@ -123,7 +120,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
       obtain ⟨_, hmach, -⟩ := (placedFixed placed).fetch_plain fixedAsm_sound hget rfl
       simp [fixedAsm, machInstrAt, hfound] at hmach; cases hmach
     | ok found =>
-    refine SelTarget.runs_one ((at_.step hget (machInstr := .bcondRel cond (found -
+    refine SelTarget.runs_one_le ((at_.step hget (machInstr := .bcondRel cond (found -
       asm.offsets.getD pc 0)) (by simp [fixedAsm, machInstrAt, hfound]; rfl) rfl).trans ?_)
     obtain ⟨taken, hholds : cond.eval state.flags = some taken, hstep⟩ :=
       Option.bind_eq_some_iff.mp hstep
@@ -136,24 +133,25 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   case bl | ret | svc => cases hstep
   all_goals
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine SelTarget.runs_one ((at_.step hget rfl rfl).trans ?_)
+    refine SelTarget.runs_one_le ((at_.step hget rfl rfl).trans ?_)
     simp only [exec, execPlain]
     exact Eq.trans (execBasic_withPc state state.pc _ _ _ (by nofun))
       (congrArg (Option.map _) hafter)
 
-/-- A plain instruction keeps the exit status, the regions and every byte that may not be
-written. -/
+/-- A plain instruction keeps the exit status, the events, the regions and every byte that may not
+be written. -/
 theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Instr}
     (h : execBasic state next instr = some after) :
-    after.exitStatus = state.exitStatus ∧ SelTarget.MemKept state.mem after.mem := by
+    after.exitStatus = state.exitStatus ∧ after.world = state.world ∧
+      SelTarget.MemKept state.mem after.mem := by
   cases instr <;> simp [execBasic, MachState.setReg, MachState.store, MachState.load,
     Option.bind_eq_some_iff] at h
-  case cset => rcases h with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, ⟨rfl, fun _ _ => rfl⟩⟩
+  case cset => rcases h with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
   case str =>
     obtain ⟨_, -, _, ⟨_, -, _, hstore, rfl⟩, rfl⟩ := h
-    exact ⟨rfl, SelTarget.MemKept.of_storeWord hstore⟩
+    exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hstore⟩
   all_goals repeat (obtain ⟨_, _, h⟩ := h)
-  all_goals exact ⟨rfl, ⟨rfl, fun _ _ => rfl⟩⟩
+  all_goals exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
 
 /-- A step of the machine keeps the regions and every byte that may not be written. -/
 theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state = some next) :
@@ -168,7 +166,7 @@ theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state =
     case svc =>
       obtain ⟨_, hperform, ⟨⟩⟩ := Option.bind_eq_some_iff.mp hexec
       exact SelTarget.MemKept.of_perform hperform
-    all_goals exact (execBasic_kept hexec).2
+    all_goals exact (execBasic_kept hexec).2.2
   | bcondRel cond offset =>
     obtain ⟨_, -, ⟨⟩⟩ := Option.bind_eq_some_iff.mp hexec
     exact ⟨rfl, fun _ _ => rfl⟩
@@ -189,9 +187,11 @@ theorem laws : target.Laws := by
     obtain ⟨rfl, -⟩ := h
     rfl
   case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).1
-  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2
+  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2.2
   case step_kept => exact fun _ _ _ => step_kept
-  case assembledRuns => exact assembledRuns
+  case assembledRuns =>
+    exact fun env placement instrs asm state pc next placed hrun hpc hstep =>
+      (oneStep env placement instrs asm state pc next placed hrun hpc hstep).runsTo
   case offset_zero => exact fun _ _ h => FixedAsm.offset_zero h
   case call_symbol =>
     exact fun placement instrs asm _ i sym h hpatch hget => FixedAsm.reloc_symbol fixedAsm_sound h

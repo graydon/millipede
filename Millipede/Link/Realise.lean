@@ -30,7 +30,7 @@ it, as `realise_steps` composes them.
 
 `FnBuild.realises` joins the passes of one function: `Inline.statement` relates the meaning of its
 body to the meaning of its body after the inliner, `core_realises` gives code that realises the
-latter from `Lower.statement` and `X64.select_correct`, `realisesCore_canonical` turns the
+latter from `Lower.statement` and the target's `SelectCorrect`, `realisesCore_canonical` turns the
 realisation into one of the canonical meaning, and `Pending.Cost.Statement` bounds its
 instructions. `TypeSound.fn_fits` and `TypeSound.fn_refFree` show that its meaning gives back what
 fits its signature and no reference when its callees do. The callees it needs are realised twice:
@@ -50,10 +50,10 @@ open Millipede.Lower
 /-! ## Realising within a cost -/
 
 /-- Where a function's code sits: the machine, the code pieces in memory, the code's address and
-the stack a call may use below its caller's `rsp`. This is data. -/
-structure CodeSite where
+the stack a call may use below its caller's stack pointer. This is data. -/
+structure CodeSite (L : LinkTarget) where
   /-- the machine -/
-  env : X64.MachEnv
+  env : L.Env
   /-- the code pieces in memory -/
   code : List Backend.CodePiece
   /-- the address of the function's first instruction -/
@@ -61,61 +61,62 @@ structure CodeSite where
   /-- the stack bytes a call may use, its return address included -/
   need : Nat
 
-/-- The code at a site realises `meaning`, as `X64.Realises` says, in at most `cost` instructions
-when `cost` is a number. This is a `Prop`. -/
-def RealisesWithin (site : CodeSite) (cost : Option Nat)
+/-- The code at a site realises `meaning`, as `SelTarget.Realises` says, in at most `cost`
+instructions when `cost` is a number. This is a `Prop`. -/
+def RealisesWithin {L : LinkTarget} (site : CodeSite L) (cost : Option Nat)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
-  ∀ (entry : X64.MachState) (rsp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
+  ∀ (entry : L.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
-    X64.CodeIn site.env entry.mem site.code →
-    X64.EntryOk site.addr args retAddr site.need entry rsp →
-    Backend.MemView linMem entry.mem (fun a => hidden a || Backend.inRange (rsp.toNat + 8 - site.need) site.need a) →
-    (∀ addr, entry.undef addr = false) →
-    meaning rsp entry.mem entry.world args linMem outcome →
-    ∃ (steps : Nat) (final : X64.MachState), X64.stepN site.env steps entry = some final ∧
-      (X64.ExitOk entry rsp retAddr site.need hidden outcome final ∨ X64.ExitedEarly outcome final) ∧
-      X64.RspWithin site.env entry steps (rsp.toNat + 8 - site.need) (rsp.toNat + 8) ∧
+    L.CodeIn site.env (L.mem entry) site.code →
+    L.EntryOk site.addr args retAddr site.need entry sp →
+    Backend.MemView linMem (L.mem entry)
+      (fun a => hidden a || Backend.inRange (sp.toNat + L.retBytes - site.need) site.need a) →
+    (∀ addr, L.undef entry addr = false) →
+    meaning sp (L.mem entry) (L.world entry) args linMem outcome →
+    ∃ (steps : Nat) (final : L.State), L.stepN site.env steps entry = some final ∧
+      (L.ExitOk entry sp retAddr site.need hidden outcome final ∨ L.ExitedEarly outcome final) ∧
+      L.SpWithin site.env entry steps (sp.toNat + L.retBytes - site.need) (sp.toNat + L.retBytes) ∧
       ∀ bound, cost = some bound → steps ≤ bound
 
 /-- Realising within a cost is realising. -/
-theorem RealisesWithin.realises {site : CodeSite} {cost : Option Nat}
+theorem RealisesWithin.realises {L : LinkTarget} {site : CodeSite L} {cost : Option Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (within : RealisesWithin site cost meaning) :
-    X64.Realises site.env site.code site.addr site.need meaning :=
-  fun entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+    L.Realises site.env site.code site.addr site.need meaning :=
+  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
     let ⟨steps, final, ran, exit, inside, _⟩ :=
-      within entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+      within entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
     ⟨steps, final, ran, exit, inside⟩
 
 /-- Code that realises a Core meaning realises any meaning that gives fewer results from
 arguments without references, which are all a represented call passes. -/
-theorem RealisesCore.mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
+theorem RealisesCore.mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {sig : Core.Sig} {smaller larger : Core.FnMeaning}
     (sub : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
       smaller vals world = some r → larger vals world = some r)
-    (realises : RealisesCore env code addr need cost sig larger) :
-    RealisesCore env code addr need cost sig smaller :=
-  fun entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    (realises : RealisesCore L env code addr need cost sig larger) :
+    RealisesCore L env code addr need cost sig smaller :=
+  fun entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called =>
-  realises entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+  realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents (sub _ _ _ (Lower.callView_refFree represents) called)
 
 /-- **Code that realises a symbol's canonical meaning realises its Core meaning.** The converse of
 `realisesCore_canonical`: a Core call of represented arguments is a canonical call, by
 `canonical_realises`, whose outcome represents the Core result. -/
-theorem canonical_realisesCore {site : CodeSite} {cost : Option Nat} {core : Core.Env}
+theorem canonical_realisesCore {L : LinkTarget} {site : CodeSite L} {cost : Option Nat} {core : Core.Env}
     {sigs : String → Option Core.Sig} {sym : String} {sig : Core.Sig}
     (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
     (appends : ∀ args world r, core sym args world = some r → world <+: r.world)
     (realises : RealisesWithin site cost fun _ _ world args mem outcome =>
       canonicalCalls .w64 core sigs sym world args mem = some outcome) :
-    RealisesCore site.env site.code site.addr site.need cost sig (core sym) := by
-  intro entry rsp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    RealisesCore L site.env site.code site.addr site.need cost sig (core sym) := by
+  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called
   obtain ⟨outcome, canonical, outRepresents⟩ :=
-    canonical_realises sigOf representable appends (callStack rsp site.need) conv convOk vals
-      entry.world result (args.map BitVec.toNat) linMem (fun word member => by
+    canonical_realises sigOf representable appends (callStack L sp site.need) conv convOk vals
+      (L.world entry) result (args.map BitVec.toNat) linMem (fun word member => by
         obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
         exact arg.isLt) represents (fun a free => by
           -- the call's stack is hidden from the caller's memory, which has no region there
@@ -129,7 +130,7 @@ theorem canonical_realisesCore {site : CodeSite} {cost : Option Nat} {core : Cor
             cases free) called
   rw [map_ofNat_toNat] at canonical
   obtain ⟨steps, final, ran, exit, within, fewer⟩ :=
-    realises entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined canonical
+    realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined canonical
   exact ⟨outcome, steps, final, outRepresents, ran, exit, within, fewer⟩
 
 
@@ -138,9 +139,9 @@ theorem canonical_realisesCore {site : CodeSite} {cost : Option Nat} {core : Cor
 /-- The setting a module's theorem holds in: the machine, the code pieces the loaded memory holds,
 and for each symbol its address, the stack a call of it may use, the instructions a call of it
 may take, its signature and its Core meaning. This is data. -/
-structure ProgramCode where
+structure ProgramCode (L : LinkTarget) where
   /-- the machine -/
-  env : X64.MachEnv
+  env : L.Env
   /-- the code pieces the loaded memory holds -/
   code : List Backend.CodePiece
   /-- the address of each symbol -/
@@ -157,26 +158,28 @@ structure ProgramCode where
 
 namespace ProgramCode
 
+variable {L : LinkTarget}
+
 /-- The Core context the program's functions are evaluated in. -/
-abbrev coreCtx (program : ProgramCode) : Core.Ctx :=
-  { width := .w64, env := program.core, oracle := program.env.oracle }
+abbrev coreCtx (program : ProgramCode L) : Core.Ctx :=
+  { width := .w64, env := program.core, oracle := L.oracle program.env }
 
 /-- The canonical call environment of the program. -/
-abbrev calls (program : ProgramCode) : CallEnv 64 :=
+abbrev calls (program : ProgramCode L) : CallEnv 64 :=
   canonicalCalls .w64 program.core program.sigs
 
-/-- The meaning the canonical environment gives a symbol, as `X64.Realises` takes it. -/
-abbrev canonical (program : ProgramCode) (sym : String) :
+/-- The meaning the canonical environment gives a symbol, as `SelTarget.Realises` takes it. -/
+abbrev canonical (program : ProgramCode L) (sym : String) :
     BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop :=
   fun _ _ world args mem outcome => program.calls sym world args mem = some outcome
 
 /-- Where the code of a symbol placed at `addr` sits. -/
-abbrev site (program : ProgramCode) (addr : Nat) (sym : String) : CodeSite :=
+abbrev site (program : ProgramCode L) (addr : Nat) (sym : String) : CodeSite L :=
   { env := program.env, code := program.code, addr, need := program.symbolStack sym }
 
 /-- The placement of a function whose code is at `addr`, which reaches every symbol where the
 program places it. -/
-abbrev placementAt (program : ProgramCode) (addr : Nat) : Backend.Placement :=
+abbrev placementAt (program : ProgramCode L) (addr : Nat) : Backend.Placement :=
   { codeBase := addr, symbolAddr := program.symbolAddr, symbolStack := program.symbolStack,
     code := program.code }
 
@@ -185,14 +188,14 @@ meaning within its stack and its cost, no C entry sits there, and its stack hold
 address; and its Core meaning gives back what fits its signature and no reference, and only
 appends events. This is
 proof-only evidence about one symbol. -/
-structure Realises (program : ProgramCode) (sym : String) : Prop where
+structure Realises (program : ProgramCode L) (sym : String) : Prop where
   /-- its code realises its canonical meaning within its stack and its cost -/
   code : ∀ addr, program.symbolAddr sym = some addr →
     RealisesWithin (program.site addr sym) (program.symbolCost sym) (program.canonical sym)
   /-- no C entry sits at its address -/
-  noC : ∀ addr, program.symbolAddr sym = some addr → X64.cEntryAt program.env addr = none
+  noC : ∀ addr, program.symbolAddr sym = some addr → L.cCall program.env addr = none
   /-- its stack holds its return address -/
-  stackRoom : ∀ addr, program.symbolAddr sym = some addr → 8 ≤ program.symbolStack sym
+  stackRoom : ∀ addr, program.symbolAddr sym = some addr → L.retBytes ≤ program.symbolStack sym
   /-- its Core meaning gives back what fits its signature -/
   typed : ∀ sig, program.sigs sym = some sig → TypeSound.MeaningFits sig (program.core sym)
   /-- its Core meaning only appends events -/
@@ -210,7 +213,7 @@ def _root_.Millipede.Core.Decl.bound (decl : Core.Decl) : Option Nat :=
 inliner, `lower`, the backend and selection, where its code is placed, and the facts about it that
 `Inline.Statement`, `Lower.Statement` and the cost claim assume, stated against the program's
 placement and meanings. This is a mix: the first nine fields are data, the rest proofs. -/
-structure FnBuild (program : ProgramCode) where
+structure FnBuild {L : LinkTarget} (program : ProgramCode L) where
   /-- the function as its module defines it -/
   src : Core.Fn
   /-- the function after the inliner -/
@@ -218,7 +221,7 @@ structure FnBuild (program : ProgramCode) where
   /-- the function after `lower` -/
   flatFn : Flat.Fn
   /-- the function after the backend -/
-  allocated : Lin.Fn (Lin.Loc X64.Reg)
+  allocated : Lin.Fn (Lin.Loc L.Reg)
   /-- the address of its code -/
   addr : Nat
   /-- the bodies the inliner substituted from -/
@@ -232,7 +235,7 @@ structure FnBuild (program : ProgramCode) where
   /-- its code is at its symbol's address -/
   placed : program.symbolAddr src.name = some addr
   /-- no C entry sits at its address -/
-  noCEntry : X64.cEntryAt program.env addr = none
+  noCEntry : L.cCall program.env addr = none
   /-- its signature is its declaration's -/
   sig : program.sigs src.name = some src.sig
   /-- the inliner gave its body -/
@@ -248,21 +251,21 @@ structure FnBuild (program : ProgramCode) where
   /-- the stages after `lower` accepted it and its bytes are placed -/
   compiled : FlatCompiled flatFn allocated program.env (program.placementAt addr)
   /-- its data block is aligned in its frame -/
-  dataAligned : ∀ rsp : BitVec 64, (rsp.toNat + 8) % 16 = 0 →
-    X64.dataAddrAt (X64.Frame.ofFn allocated) rsp % flatFn.dataAlign = 0
+  dataAligned : ∀ sp : BitVec 64, (sp.toNat + L.retBytes) % 16 = 0 →
+    L.dataAddrAt (L.frameOf allocated) sp % flatFn.dataAlign = 0
   /-- its data block fits the frame's -/
-  dataFits : flatFn.dataBytes ≤ (X64.Frame.ofFn allocated).dataBytes
+  dataFits : flatFn.dataBytes ≤ (L.frameOf allocated).dataBytes
   /-- each call of a function is made at the callee's signature -/
   callSigs : ∀ sym sig, (sym, sig) ∈ callSites core.body → program.sigs sym = some sig
   /-- the stack its code needs is its symbol's -/
-  stack : X64.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
+  stack : L.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
-  declared : Driver.declare X64.linuxToolchain known
-    { published := src, core, model := Driver.fnCostModel X64.linuxToolchain core, allocated } =
+  declared : Driver.declare L.toolchain known
+    { published := src, core, model := Driver.fnCostModel L.toolchain core, allocated } =
       .ok decl
   /-- its code is no longer than its cost model allows -/
-  codeLength : Driver.checkCodeLength X64.linuxToolchain
-    (Driver.fnCostModel X64.linuxToolchain core) core allocated = .ok ()
+  codeLength : Driver.checkCodeLength L.toolchain
+    (Driver.fnCostModel L.toolchain core) core allocated = .ok ()
   /-- its symbol's cost is its declaration's -/
   cost : program.symbolCost src.name = decl.bound
   /-- the symbols of the declarations before it have their declarations' costs -/
@@ -270,7 +273,7 @@ structure FnBuild (program : ProgramCode) where
 
 /-- The symbols a function calls, on the machine and in its body after and before the inliner,
 whose declarations its theorem assumes realised. -/
-def FnBuild.calls {program : ProgramCode} (fn : FnBuild program) : List String :=
+def FnBuild.calls {L : LinkTarget} {program : ProgramCode L} (fn : FnBuild program) : List String :=
   Backend.callSyms fn.allocated.code ++ (fn.core.body.callees ++ (fn.src.body.callees ++
     (Inline.callees fn.inlinable fn.src).flatMap (·.body.callees)))
 
@@ -278,7 +281,7 @@ def FnBuild.calls {program : ProgramCode} (fn : FnBuild program) : List String :
 symbol means its body, it calls no C function, after the inliner it passes the checks, and the
 machine's model of each system call it makes agrees with Core's. This is proof-only evidence,
 which `UnitBuild.fnFacts` proves. -/
-structure FnFacts (program : ProgramCode) (fn : FnBuild program) : Prop where
+structure FnFacts {L : LinkTarget} (program : ProgramCode L) (fn : FnBuild program) : Prop where
   /-- its symbol's meaning is its body's -/
   source : program.core fn.src.name = fn.src.meaning program.coreCtx
   /-- it calls no C function -/
@@ -288,7 +291,7 @@ structure FnFacts (program : ProgramCode) (fn : FnBuild program) : Prop where
     Borrow.fn .w64 fn.core = .ok ()
   /-- the model of each system call it makes agrees with Core's -/
   syscalls : ∀ number sig, (number, sig) ∈ syscallSites fn.core.body →
-    SyscallAgrees .w64 program.env.syscalls number sig
+    SyscallAgrees .w64 (L.syscalls program.env) number sig
 
 /-- **The claim that a function's code keeps its declared cost.** The code of a function the build
 gives, which realises its symbol's canonical meaning when the symbols it calls realise their
@@ -296,29 +299,29 @@ declarations, does so in at most the instructions its declaration bounds a call 
 declaration is `Core.Fn.costBound` of the function after the inliner under the cost model the
 widest type it names chooses, with each callee's declared cost in place of its name, and the build
 checks that the code is no longer than the model allows for one pass over the body. -/
-def Pending.Cost.Statement : Prop :=
-  ∀ (program : ProgramCode) (fn : FnBuild program), FnFacts program fn →
+def Pending.Cost.Statement (L : LinkTarget) : Prop :=
+  ∀ (program : ProgramCode L) (fn : FnBuild program), FnFacts program fn →
     (∀ sym ∈ fn.calls, program.Realises sym) →
-    X64.Realises program.env program.code fn.addr (program.symbolStack fn.src.name)
+    L.Realises program.env program.code fn.addr (program.symbolStack fn.src.name)
       (program.canonical fn.src.name) →
     RealisesWithin (program.site fn.addr fn.src.name) (program.symbolCost fn.src.name)
       (program.canonical fn.src.name)
 
 /-- The claims one function's theorem rests on. This is proof-only evidence. -/
-structure FnClaims : Prop where
+structure FnClaims (L : LinkTarget) : Prop where
   /-- code keeps its declared cost -/
-  cost : Pending.Cost.Statement
+  cost : Pending.Cost.Statement L
 
 /-! ## One function -/
 
 namespace FnBuild
 
-variable {program : ProgramCode}
+variable {L : LinkTarget} {program : ProgramCode L}
 
 /-- The code of the symbols a function's code calls realises the canonical environment, as
-`X64.select_correct` asks, when each of those symbols realises its declaration. -/
+`SelectCorrect` asks, when each of those symbols realises its declaration. -/
 theorem calleesRealise (fn : FnBuild program) (callees : ∀ sym ∈ fn.calls, program.Realises sym) :
-    X64.CalleesRealise program.env (program.placementAt fn.addr) program.calls
+    L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
       (Backend.callSyms fn.allocated.code) where
   realise sym member addr found _ :=
     ((callees sym (List.mem_append_left _ member)).code addr found).realises
@@ -343,13 +346,13 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
       (program.placementAt fn.addr) program.calls where
   lowered := fn.lowered
   compiled := fn.compiled
-  premises rsp aligned room := {
+  premises sp aligned room noWrap := {
     sameWidth := rfl
     sameOracle := rfl
-    placed := ⟨fn.dataAligned rsp aligned, fun a above below =>
-      dataBlock_in_callStack (stackBytes_le_stackNeed _ fn.allocated) room above
+    placed := ⟨fn.dataAligned sp aligned, fun a above below =>
+      dataBlock_in_callStack (stackBytes_le_stackNeed L _ fn.allocated) room above
         (by have := fn.dataFits; omega), by
-      have := dataBlock_below (stackBytes_le_stackNeed _ fn.allocated) room
+      have := dataBlock_below (stackBytes_le_stackNeed L _ fn.allocated) room noWrap
       have := fn.dataFits
       simp only [Core.Width.w64]; omega⟩
     callees := fun sym sig member =>
@@ -369,7 +372,8 @@ that into a realisation of its canonical meaning, and `Pending.Cost.Statement` b
 instructions. Its meaning gives back what fits its signature and no reference when passed none by
 `TypeSound.fn_fits` and `TypeSound.fn_refFree`, and only appends events by `Core.Fn.meaning_world`, each from its
 callees'. -/
-theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts program fn)
+theorem realises (proved : L.Facts) (claims : FnClaims L) (fn : FnBuild program)
+    (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.calls, program.Realises sym) :
     program.Realises fn.src.name := by
   have sameSig : fn.core.sig = fn.src.sig := by rw [fn.inlined]
@@ -411,15 +415,16 @@ theorem realises (claims : FnClaims) (fn : FnBuild program) (facts : FnFacts pro
   · -- its code, by the passes and the cost claim
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
-    have core := core_realises Lower.statement (fn.coreCompiled facts callees)
+    have core := core_realises proved Lower.statement (fn.coreCompiled facts callees)
       (fn.calleesRealise callees)
     rw [sameSig, fn.stack] at core
     have source := RealisesCore.mono (smaller := program.core fn.src.name) inlined core
     exact claims.cost program fn facts callees (realisesCore_canonical fn.sig typed.representable source)
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
   · rw [← fn.stack]
-    have := stackBytes_le_stackNeed (program.placementAt fn.addr) fn.allocated
-    simp only [Backend.Frame.stackBytes] at this
+    have := stackBytes_le_stackNeed L (program.placementAt fn.addr) fn.allocated
+    have := proved.retBytes_le
+    simp only [Backend.Frame.stackBytes] at *
     omega
   · rw [Option.some.inj (found.symm.trans fn.sig)]
     exact typed
@@ -433,13 +438,13 @@ and its functions in order, each the module's function and its form after the Co
 calling only functions before it in the module and the declarations the module is compiled
 against, and each inlined from the bodies those declarations publish and the `inline` functions
 before it. This is a mix: the first two fields and `fns` are data, the rest proofs. -/
-structure UnitBuild (program : ProgramCode) where
+structure UnitBuild {L : LinkTarget} (program : ProgramCode L) where
   /-- the module's compile -/
   step : CompileStep
   /-- what its compile gives up to the object -/
-  parts : Driver.UnitParts X64.linuxToolchain
+  parts : Driver.UnitParts L.toolchain
   /-- the compile up to the object gives it -/
-  partsOk : Driver.compileUnitParts X64.linuxToolchain step.imports step.module = .ok parts
+  partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts
   /-- the module's functions, in order -/
   fns : List (FnBuild program)
   /-- they are the module's functions that are not generic -/
@@ -459,7 +464,7 @@ structure UnitBuild (program : ProgramCode) where
 /-- What the Core meanings of a program give one module: the symbol of each of its functions
 means the function, and the symbol of each body a declaration of its compile publishes means the
 body. This is proof-only evidence about the module's own symbols and the bodies it may inline. -/
-structure UnitMeans (program : ProgramCode) (step : CompileStep) : Prop where
+structure UnitMeans {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- each function's symbol means the function -/
   own : ∀ f ∈ step.module.fns, program.core f.name = f.meaning program.coreCtx
   /-- each published body's symbol means the body -/
@@ -470,13 +475,13 @@ structure UnitMeans (program : ProgramCode) (step : CompileStep) : Prop where
 compiled against: the module compiles to its unit, the unit calls no C function, the module's
 symbols mean its functions, and each declaration of the compile is realised. This is proof-only
 evidence. -/
-structure UnitLinked (program : ProgramCode) (step : CompileStep) : Prop where
+structure UnitLinked {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- the module compiles to its unit -/
-  compiled : Driver.compileUnit X64.linuxToolchain step.imports step.module = .ok step.unit
+  compiled : Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit
   /-- the unit calls no C function -/
   noC : step.unit.cImports = []
   /-- the machine's system calls are the toolchain's -/
-  syscalls : program.env.syscalls = X64.linuxToolchain.syscalls
+  syscalls : L.syscalls program.env = L.toolchain.syscalls
   /-- the module's symbols mean its functions -/
   means : UnitMeans program step
   /-- each declaration of the compile is realised -/
@@ -484,7 +489,7 @@ structure UnitLinked (program : ProgramCode) (step : CompileStep) : Prop where
 
 namespace UnitBuild
 
-variable {program : ProgramCode}
+variable {L : LinkTarget} {program : ProgramCode L}
 
 /-- **What a module's compile and the link give each of its functions**: its symbol means its
 body, after the inliner it passes the checks, which the compile checks again, and it calls no C
@@ -512,7 +517,7 @@ theorem fnFacts (unit : UnitBuild program) (linked : UnitLinked program unit.ste
 declarations the module is compiled against are realised. The proof is `realise_parts` over the
 module's functions, with the declarations trusted and `FnBuild.realises` as the step of each
 function. -/
-theorem realises (claims : FnClaims) (unit : UnitBuild program)
+theorem realises (proved : L.Facts) (claims : FnClaims L) (unit : UnitBuild program)
     (linked : UnitLinked program unit.step) :
     ∀ fn ∈ unit.fns, program.Realises fn.src.name := by
   let parts : List PartInfo := unit.fns.map fun fn => ⟨fn.src.name, fn.calls⟩
@@ -529,7 +534,7 @@ theorem realises (claims : FnClaims) (unit : UnitBuild program)
         · rw [linked.noC] at listed; cases listed
       part := fun part member callees => by
         obtain ⟨fn, fnMember, rfl⟩ := List.mem_map.mp member
-        exact fn.realises claims (unit.fnFacts linked fn fnMember) callees
+        exact fn.realises proved claims (unit.fnFacts linked fn fnMember) callees
       trustedRealise := fun _ ⟨decl, member, named⟩ => named ▸ linked.imports decl member }
   exact fun fn member => composed _ (List.mem_map_of_mem member)
 

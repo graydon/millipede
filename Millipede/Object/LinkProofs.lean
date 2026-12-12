@@ -598,6 +598,18 @@ theorem mem_placeRun {pos : Nat} {refs : List SectionRef} {placed : Placed}
     | inl isFirst => simp [isFirst]
     | inr inRest => exact List.mem_cons_of_mem _ (ih inRest)
 
+/-- A section `placeRun` places is at a multiple of its alignment, when that is not zero. -/
+theorem placeRun_aligned {pos : Nat} {refs : List SectionRef} {placed : Placed}
+    (mem : placed ∈ placeRun pos refs) (positive : 0 < placed.ref.sec.align) :
+    placed.ref.sec.align ∣ placed.addr := by
+  induction refs generalizing pos with
+  | nil => cases mem
+  | cons ref rest ih =>
+    simp only [placeRun, List.mem_cons] at mem
+    cases mem with
+    | inl isFirst => subst isFirst; exact alignUp_dvd _ positive
+    | inr inRest => exact ih inRest
+
 /-- Each run `layoutRuns` gives places the sections of its kind from its start. -/
 theorem layoutRuns_placed {refs : List SectionRef} {page pos : Nat} {kinds : List SectionKind} :
     ∀ run ∈ layoutRuns refs page pos kinds,

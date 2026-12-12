@@ -12,7 +12,7 @@ This file proves the two facts that composition needs of it, one for each side o
 of every callee whose results are representable and whose calls only append events, as
 `Lower.Statement` assumes of a function's callees. `realisesCore_canonical` is the callee's side:
 code that realises a Core meaning, as `RealisesCore` says, realises the canonical meaning of its
-symbol, as `X64.Realises` asks of a callee in `X64.CalleesRealise`. Both rest on
+symbol, as `SelTarget.Realises` asks of a callee in `SelTarget.CalleesRealise`. Both rest on
 `canonical_represents` and `represents_agree`.
 -/
 
@@ -148,24 +148,24 @@ theorem canonical_realises {core : Core.Env} {sigs : String → Option Core.Sig}
 /-- **Code that realises a Core meaning realises its symbol's canonical meaning.** Code at `addr`
 that realises, as `RealisesCore` says, the meaning the Core environment gives `sym`, whose
 signature is `sig` and whose results are representable, realises the meaning the canonical
-environment gives `sym`, as `X64.Realises` asks of a callee. A canonical call is a Core call of
+environment gives `sym`, as `SelTarget.Realises` asks of a callee. A canonical call is a Core call of
 represented arguments, whose result the code's run represents, and `represents_agree` shows that
 the run's outcome and the canonical one agree wherever the exit can see. -/
-theorem realisesCore_canonical {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
+theorem realisesCore_canonical {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
     {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
-    (realises : RealisesCore env code addr need cost sig (core sym)) :
-    X64.Realises env code addr need fun _ _ world args mem outcome =>
+    (realises : RealisesCore L env code addr need cost sig (core sym)) :
+    L.Realises env code addr need fun _ _ world args mem outcome =>
       canonicalCalls .w64 core sigs sym world args mem = some outcome := by
-  intro entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined called
+  intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined called
   obtain ⟨sig', conv, vals, canonical⟩ := canonicalCalls_call called
   have sameSig : sig' = sig := Option.some.inj (canonical.sig.symm.trans sigOf)
   subst sameSig
   obtain ⟨r, coreCalled, -, outcomeIs⟩ := canonical.result
   let call : CallSite := ⟨sig', conv, args.map BitVec.toNat, linMem, vals⟩
-  have repr := representable call rfl canonical.ok entry.world r coreCalled
+  have repr := representable call rfl canonical.ok (L.world entry) r coreCalled
   obtain ⟨outcome', steps, final, represents, ran, exit, within, -⟩ :=
-    realises entry rsp retAddr args linMem hidden conv vals r codeIn entryOk view defined
+    realises entry sp retAddr args linMem hidden conv vals r codeIn entryOk view defined
       canonical.ok.conv canonical.ok.represents coreCalled
   obtain ⟨world, results, regions, bytes⟩ := represents_agree canonical.ok repr outcomeIs represents
   refine ⟨steps, final, ran, ?_, within⟩

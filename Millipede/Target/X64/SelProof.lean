@@ -53,13 +53,17 @@ theorem exitOk_iff {entry : MachState} {rsp retAddr : BitVec 64} {need : Nat} {h
     fun h => ⟨h.pc, h.running, h.spKept, h.kept, h.results, h.world, h.mem, h.regions, h.defined,
       h.readable, h.writable⟩⟩
 
+/-- A run keeps `rsp` within bounds as it keeps the target's stack pointer. -/
+theorem rspWithin_iff {env : MachEnv} {entry : MachState} {steps low high : Nat} :
+    RspWithin env entry steps low high ↔ target.SpWithin env entry steps low high := by
+  unfold RspWithin SelTarget.SpWithin SelTarget.SpIn; simp only [Sel.stepN_eq]; rfl
+
 /-- x86-64's `Realises` is the target's. -/
 theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop} :
     Realises env code addr need meaning ↔ target.Realises env code addr need meaning := by
   have within : ∀ entry steps low high, RspWithin env entry steps low high ↔
-      target.SpWithin env entry steps low high := fun _ _ _ _ => by
-    unfold RspWithin SelTarget.SpWithin SelTarget.SpIn; simp only [Sel.stepN_eq]; rfl
+      target.SpWithin env entry steps low high := fun _ _ _ _ => rspWithin_iff
   constructor
   · intro h entry rsp retAddr args linMem hidden outcome codeIn ok view defined holds
     obtain ⟨steps, final, ran, done, bound⟩ :=

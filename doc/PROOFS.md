@@ -81,7 +81,7 @@ emits the events of its call up to and including the first that ends the process
 `Reactor.cutAtExit` finds, and after such an event the reactor has ended.
 
 The machine side is the target's machine model run from the state its loader model gives. For x86-64
-Linux the semantics is `X64.machineSemantics`, whose step is one step of `X64.step` and whose events
+Linux the semantics is `X64.link.semantics`, whose step is one step of `X64.step` and whose events
 are the ones a step appends to the machine's world. The machine starts at `X64.startState`, with
 `rip` at the entry, `rsp` at the top of the stack and every other register and flag undefined.
 
@@ -98,7 +98,7 @@ answered within the step bound, and the stack pointer stays within the stack bou
 state and along every answer.
 
 A simulation in one direction gives the four properties in both directions because the machine is
-deterministic, `X64.machineSemantics_deterministic`, and the source reactor never gets stuck,
+deterministic, `LinkTarget.semantics_deterministic`, and the source reactor never gets stuck,
 `SourceObligations.safe`. `ForwardSim.catchUp` shows that whatever a deterministic target has done,
 the source can run far enough for the target to reach a matched state by going on. From it,
 `ForwardSim.safe` proves that the machine never gets stuck, `ForwardSim.prefixTraces_iff` that the
@@ -106,22 +106,53 @@ prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
 `ForwardSim.KeepsAlong.holds` the stack bound. `Compose.headline` joins these into
 `Headline.Statement` for any target whose machine is deterministic and simulates the reactor.
 
-### The theorem for x86-64 Linux
+### What the composition needs of a target
 
-`Link.Compose.x64_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement X64.linux`
-from `PassClaims`, a structure of one claim. The proof is the following chain:
+The composition of the link is stated once, over a `LinkTarget` (`Link/Target.lean`), for every
+target of Linux. A `LinkTarget` extends the `Backend.SelTarget` that `Backend.select_correct` is
+proved for, so the machine, its step function, its registers and its `Realises` are the selector's,
+and it adds the link's data: the `TextLayout` of its objects, the reactor's instructions
+(`reactorInstrs`), the bytes of stack and the instructions of the reactor's own frame (`stubStack`,
+`stubSteps`), and how the loader starts the machine (`loadEnv`, `start`). The toolchain
+(`LinkTarget.toolchain`), the machine model (`LinkTarget.machineModel`) and the target of the
+headline (`LinkTarget.target`) are derived from it.
+
+`LinkTarget.Facts` is the proof a target gives: that selection is correct (`SelectCorrect`), that an
+ended process takes no step and a step adds at most one event, which ends the process exactly when
+Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), that a run
+keeps the code placed (`codeKept`), and what the assembler and the linker give (`offset_zero`,
+`relocs`, `patch_eq`), and that the alignment of functions is positive, divides the page size and is
+a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd_page`,
+`codeAlign_dvd`). The link then places code at aligned addresses for every target, because
+`placeFns` aligns each function's offset, `placeRun` aligns each section, and the loader refuses a
+bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
+from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
+per target is the run of the reactor's own instructions and the facts. For x86-64 these are
+`Link/Stub.lean` and `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun
+X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`. For
+AArch64 they are `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun : ReactorRun A64.link`,
+and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`.
+
+### The theorems for x86-64 and AArch64 Linux
+
+`Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
+for a `LinkTarget` `L` from `L.Facts`, `PassClaims L` and a proof that the machine simulates the
+reactor given `ReactorCode.Holds L`. `Link.Compose.x64_headline` in
+`Millipede/Target/X64/ReactorRun.lean` is its instance, `Headline.Statement X64.linux` from `PassClaims X64.link`, a structure of one
+claim, and `Link.Compose.a64_headline` in `Millipede/Target/A64/ReactorRun.lean` is the instance
+`Headline.Statement A64.linux` from `PassClaims A64.link`. The proof is the following chain:
 
 ```
-PassClaims
+PassClaims L  +  L.Facts
    │  reactorCode_holds                  (Link/Built.lean)
    ▼
-ReactorCode.Holds        the reactor's code and the code of init and step are placed and realise
-   │  reactorSim                         (Link/Reactor.lean)
+ReactorCode.Holds L      the reactor's code and the code of init and step are placed and realise
+   │  reactorSim                         (Link/Reactor.lean, from ReactorRun L)
    ▼
-ReactorSim X64.linux  +  X64.machineSemantics_deterministic
+ReactorSim L.target  +  LinkTarget.semantics_deterministic
    │  Compose.headline                   (Link/Compose.lean)
    ▼
-Headline.Statement X64.linux
+Headline.Statement L.target
 ```
 
 `ReactorCode.Holds` says that for every run the headline is about, the build and the loader place
@@ -137,7 +168,9 @@ its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the
 checks describes.
 
 `Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
-and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`.
+and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`. It
+prints those of `Compose.a64_headline` too, which also rest on the eleven axioms `bv_decide` adds
+for the lemmas on the encodings of AArch64 instructions, listed in `doc/claims/a64.md`.
 
 ## The trusted base
 
@@ -187,7 +220,8 @@ function to call.
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
 also rest on the axioms that `bv_decide` adds, which trust Lean's compiler to run its proof checker,
 and so do `A64.select_correct` and `RV64.select_correct`, whose proofs that a patched call field
-holds the call's encoding use them. The x86-64 headline does not depend on them.
+holds the call's encoding use them, and `Compose.a64_headline`, which rests on `A64.select_correct`.
+The x86-64 headline does not depend on them.
 
 Tests back each model, and `scripts/gate.sh` runs them. `scripts/test-x64-exec.sh` compares the
 x86-64 semantics with the host processor and with `qemu-x86_64` on generated code,
@@ -270,9 +304,9 @@ following picture shows:
 
 ```
 Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
-       ──Backend.runFn_sound──▶ Lin over registers ──X64.select_correct──▶ machine code
+       ──Backend.runFn_sound──▶ Lin over registers ──SelectCorrect──▶ machine code
 
-flat_realises    = Linearize.correct + Backend.runFn_sound + X64.select_correct   (Link/Compose.lean)
+flat_realises    = Linearize.correct + Backend.runFn_sound + SelectCorrect        (Link/Compose.lean)
 core_realises    = Lower.statement + flat_realises                                (Link/CoreChain.lean)
 FnBuild.realises = Inline.statement + core_realises + realisesCore_canonical
                    + Pending.Cost.Statement + TypeSound.fn_fits, fn_refFree      (Link/Realise.lean)
@@ -719,11 +753,32 @@ a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_event
 `Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
 reactor cuts a call's events.
 
-`reactorSim` in `Link/Reactor.lean` builds the simulation from these. Its `Match` relates the
-reactor before `init` with the state the loader gives, the reactor between calls of `step` with the
-machine at the loop's label and the root in the reactor's frame, and an ended reactor with an ended
-machine. Each reactor step is answered by the reactor's own instructions and the callee's run, which
-`RealisesCore` of `init` or `step` gives.
+`reactorSim` in `Link/Reactor.lean` builds the simulation for every `LinkTarget` from a
+`ReactorRun L`, which says what the target proves about running its own reactor. Its `Match`
+relates the reactor before `init` with the state the loader gives, the reactor between calls of
+`step` with the machine at the loop's address and the root in the reactor's frame, and an ended
+reactor with an ended machine. Each reactor step is answered by the reactor's own instructions and
+the callee's run, which `RealisesCore` of `init` or `step` gives, in `call_answers`.
+
+A `ReactorRun L` holds the address of the loop and the address `step` returns to, the number of
+instructions between that return and the loop, that the frame holds the root, and four proofs:
+`start`, that the loader starts the machine with the process running, no event and the stack
+pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and call enter `init`
+(`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
+`stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
+stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
+`Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
+A target of another machine proves its own stub's runs and states them so.
+
+`Target/A64/ReactorRun.lean` does this for AArch64, whose stub is straight-line code: a `movz` of
+zero into every register but `sp`, the frame record and the reservation of the root, which are the
+head of the prologue `A64.enter_runs` already runs for a frame of that size, stores of zero over the
+root, a move of the root's address into `x0`, and `bl init`, then the loop of the same move, `bl
+step` and `b` back to the label. `A64.prologue_runs` runs the prologue as one piece of plain
+instructions, which `SelTarget.RunsIn.machine_le` of `Backend/SelCount.lean` turns into a run of the
+machine of at most as many steps as the piece has instructions, from `A64.oneStep`, that each
+instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a callee
+with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.oneStep`.
 
 ## Cost and stack bounds
 
@@ -838,12 +893,18 @@ under `Millipede/` that holds each.
 | theorem or claim | file | what it says |
 |---|---|---|
 | `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
-| `Link.Compose.x64_headline` | `Link/Built.lean` | the headline for x86-64 Linux, from `PassClaims` |
+| `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, from its `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
+| `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux, from `PassClaims` |
+| `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
+| `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
 | `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
-| `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor |
-| `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise |
+| `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
+| `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
+| `A64.reactorRun` | `Target/A64/ReactorRun.lean` | AArch64 runs its own reactor |
+| `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise, for a `LinkTarget` |
 | `Sim.ForwardSim.prefixTraces_iff`, `safe` | `Link/Simulation.lean` | traces and safety from a simulation |
-| `X64.machineSemantics_deterministic` | `Target/X64/Toolchain.lean` | the x86-64 machine is deterministic |
+| `Link.LinkTarget.semantics_deterministic` | `Link/Compose.lean` | a machine that is a step function is deterministic |
 | `Link.SourceObligations.safe` | `Link/Headline.lean` | the source reactor never gets stuck |
 | `Core.Fn.realizes_of` | `Core/Contract.lean` | safety, contract and types give a function's spec |
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
@@ -886,7 +947,7 @@ under `Millipede/` that holds each.
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
-| `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit |
+| `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
 | `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

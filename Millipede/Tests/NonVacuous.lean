@@ -3,14 +3,14 @@ module
 public import Millipede.Link.CoreChain
 public import Millipede.Link.Compiled
 public import Millipede.Link.Canonical
-public import Millipede.Link.Reactor
+public import Millipede.Target.X64.ReactorRun
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Core.LayoutProofs
 public import Millipede.Core.SemProofs
 import Millipede.Meta.ProofTactics
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
-meta import Millipede.Link.Reactor
+meta import Millipede.Target.X64.ReactorRun
 meta import Millipede.Tests.E2EPrograms
 
 /-!
@@ -88,7 +88,7 @@ def flatCompiledCheck (flatFn : Flat.Fn) (placement : Backend.Placement) :
 theorem flatCompiled_of_check {flatFn : Flat.Fn} {placement : Backend.Placement}
     {allocated : Lin.Fn (Lin.Loc X64.Reg)} (env : X64.MachEnv)
     (check : flatCompiledCheck flatFn placement = some allocated) :
-    FlatCompiled flatFn allocated env placement := by
+    FlatCompiled (L := X64.link) flatFn allocated env placement := by
   unfold flatCompiledCheck at check
   split at check
   · cases check
@@ -105,7 +105,7 @@ theorem flatCompiled_of_check {flatFn : Flat.Fn} {placement : Backend.Placement}
           split at check
           · rename_i member
             cases check
-            exact ⟨backend, instrs, asm, bytes, selected, assembled, patched, member⟩
+            exact ⟨backend, instrs, asm, bytes, selected, assembled, Nat.mod_one _, patched, member⟩
           · cases check
 
 /-- Whether `lower`'s premises other than the system calls hold of a function that calls no
@@ -116,7 +116,7 @@ def corePremisesCheck (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
   (Lower.callSites f.body).isEmpty && (Lower.externSites f.body).isEmpty &&
     (match Check.fn .w64 (Lower.callSites f.body) f with | .ok () => true | .error _ => false) &&
     (match Borrow.fn .w64 f with | .ok () => true | .error _ => false) &&
-    16 % flatFn.dataAlign == 0 && flatFn.dataBytes == (X64.Frame.ofFn allocated).dataBytes
+    16 % flatFn.dataAlign == 0 && flatFn.dataBytes == (X64.link.frameOf allocated).dataBytes
 
 /-- The data block of a frame entered with an aligned stack is aligned to 16 bytes. -/
 theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64} {need : Nat}
@@ -134,11 +134,11 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     (oracle : env.oracle = core.oracle)
     (syscalls : ∀ number sig, (number, sig) ∈ Lower.syscallSites f.body →
       Lower.SyscallAgrees .w64 env.syscalls number sig) :
-    CoreCompiled core f flatFn allocated env placement calls := by
+    CoreCompiled (L := X64.link) core f flatFn allocated env placement calls := by
   simp only [corePremisesCheck, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at check
   obtain ⟨⟨⟨⟨⟨noCalls, noExterns⟩, checked⟩, borrowed⟩, divides⟩, sameBytes⟩ := check
-  refine ⟨lowered, flatCompiled_of_check env flat, fun rsp aligned room => ?_⟩
-  have fits := stackBytes_le_stackNeed placement allocated
+  refine ⟨lowered, flatCompiled_of_check env flat, fun rsp aligned room noWrap => ?_⟩
+  have fits := stackBytes_le_stackNeed X64.link placement allocated
   refine { sameWidth := width, sameOracle := oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
            externs := ?_, syscalls := syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
   · -- the block is aligned to 16 bytes, which its alignment divides
@@ -146,8 +146,11 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
     exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides)
       (Nat.dvd_of_mod_eq_zero sixteen))
   · exact fun _ above below => dataBlock_in_callStack fits room above (sameBytes ▸ below)
-  · have := dataBlock_below fits room
-    rw [sameBytes]; simp only [Core.Width.w64]; omega
+  · have := dataBlock_below (L := X64.link) fits room noWrap
+    have e8 : X64.target.retBytes = 8 := rfl
+    have frame : X64.target.frameOf allocated = X64.link.frameOf allocated := rfl
+    simp only [Backend.SelTarget.dataAddrAt, e8, frame] at this
+    rw [sameBytes]; simp only [Core.Width.w64, Backend.SelTarget.dataAddrAt, e8, frame]; omega
   · intro sym sig member; simp [noCalls] at member
   · intro sym sig member; simp [noExterns] at member
   · split at checked
@@ -287,7 +290,7 @@ def stepExample (calls : Nat) : Option Example := do
   let units ← countdown.units.toOption
   let stubSpec : ReactorStub :=
     { init := countdown.entry.init, step := countdown.entry.step, rootBytes := 8 }
-  let stub ← (X64.reactorObject stubSpec).toOption
+  let stub ← (X64.linuxToolchain.entryStub stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
   let built ← (Link.linkUnits X64.linuxToolchain units countdown.entry).toOption
   if built.objects ≠ objects then none
@@ -324,7 +327,7 @@ def premisesHold (calls root : Nat) : Bool :=
     | none => false
     | some allocated =>
       let need : Nat := X64.stackNeed ex.placement allocated
-      let stack : Nat → Bool := callStack ex.rsp need
+      let stack : Nat → Bool := callStack X64.link ex.rsp need
       let linMem : Memory := runView ex.entry.mem ex.root.toNat 8
       corePremisesCheck countdownStep ex.flatFn allocated &&
         codeInCheck ex.env ex.entry.mem ex.placement.code &&
@@ -390,7 +393,7 @@ def callExample : Option CallExample := do
   let unit ← units.head?
   let stubSpec : ReactorStub :=
     { init := bumper.entry.init, step := bumper.entry.step, rootBytes := 8 }
-  let stub ← (X64.reactorObject stubSpec).toOption
+  let stub ← (X64.linuxToolchain.entryStub stubSpec).toOption
   let objects : List Obj.Object := [compiled.object, stub]
   let built ← (Link.linkUnits X64.linuxToolchain units bumper.entry).toOption
   if built.objects ≠ objects then none
@@ -609,7 +612,7 @@ theorem bumper_obligations :
     rcases grows with below | ⟨answer, extended⟩
     · exact ⟨n + 1, rfl, below⟩
     · simp [Reactor.Continues, extended, Reactor.cutAtExit, X64.linuxToolchain, exitCall,
-        linuxSyscallExits] at continues
+        linuxSyscallExits, Backend.linuxExits] at continues
 
 /-- The source reactor of `bumper` never gets stuck, under every oracle. -/
 theorem bumper_safe (oracle : Oracle) :
@@ -691,9 +694,9 @@ def entryCodeCheck (run : HeadlineRun) (placement : Backend.Placement) (stubStep
 theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {stubSteps : Nat}
     {callee : Callee} (check : entryCodeCheck run placement stubSteps callee = true)
     (meaning : callee.meaning = run.meaning run.oracle callee.sym)
-    (realises : RealisesCore run.env placement.code callee.addr callee.need callee.cost
+    (realises : RealisesCore X64.link (run.env X64.link) placement.code callee.addr callee.need callee.cost
       run.entry.reactorSig callee.meaning) :
-    EntryCode run placement stubSteps callee := by
+    EntryCode X64.link run placement stubSteps callee := by
   simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩ := check
   refine ⟨meaning, placed, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_⟩
@@ -710,14 +713,14 @@ def stubPlacedCheck (run : HeadlineRun) (placement : Backend.Placement) (asm : X
   (X64.assemble (X64.reactorInstrs run.stub)).toOption == some asm && X64.patchedBytes placement asm == some bytes &&
     decide ((⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code) &&
     X64.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
-    codeInCheck run.env run.loaded.memory placement.code
+    codeInCheck (run.env X64.link) run.loaded.memory placement.code
 
 theorem stubPlaced_of_check {run : HeadlineRun} {placement : Backend.Placement} {asm : X64.AsmOut}
     {bytes : List UInt8} (check : stubPlacedCheck run placement asm bytes = true) :
     X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧ X64.patchedBytes placement asm = some bytes ∧
       (⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code ∧
       X64.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
-      X64.CodeIn run.env run.loaded.memory placement.code := by
+      X64.CodeIn (run.env X64.link) run.loaded.memory placement.code := by
   simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨assembled, patched⟩, piece⟩, start⟩, code⟩ := check
   refine ⟨?_, patched, piece, start, codeIn_of_check code⟩

@@ -9,7 +9,7 @@ public import Millipede.Core.LayoutProofs
 A compiled function calls the other functions of the program by symbol. Its Flat and Lin
 meanings take the meaning of each call from a call environment, a function from the world, the
 argument words and the memory to what the call leaves behind, and `Lower.Statement` and
-`X64.SelectCorrect` both assume that the callees realise their meanings in one such
+`SelTarget.SelectCorrect` both assume that the callees realise their meanings in one such
 environment. Composing the functions of a program needs one environment that the machine code of
 every callee realises and that realises every callee's Core meaning.
 
@@ -22,7 +22,7 @@ changes, which is what `Lower.Represents` promises of every call outside its fre
 machine's outcome of a callee and the canonical one agree wherever a caller can see.
 
 `canonicalCalls_keepsRegions` and `canonicalCalls_appends` prove two of the facts
-`X64.CalleesRealise` asks of an environment. `decodeArgs_of_represents` shows that the arguments
+`SelTarget.CalleesRealise` asks of an environment. `decodeArgs_of_represents` shows that the arguments
 read back are the ones the words represent, which the proof that the environment realises the
 Core meanings starts from.
 -/

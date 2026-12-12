@@ -1,17 +1,17 @@
 module
 
-public import Millipede.Target.A64.Select
-public import Millipede.Target.A64.Asm
-public import Millipede.Target.A64.Sem
+public import Millipede.Target.A64.SelectCorrect
 public import Millipede.Backend.Emit
 public import Millipede.Backend.Pipeline
 public import Millipede.Backend.Toolchain
+public import Millipede.Link.Target
 
 /-!
 # The AArch64 Linux target
 
-`A64.linuxToolchain` is the toolchain of AArch64 Linux, `A64.machineModel` the trusted model of
-the machine, and `A64.linux` joins the two.
+`A64.link` is AArch64 Linux as a `LinkTarget`: AArch64 under AAPCS64 with the data the link adds.
+`A64.linuxToolchain` is its toolchain and `A64.linux` its target, which joins the toolchain with the
+trusted model of the machine.
 -/
 
 @[expose] public section
@@ -25,10 +25,6 @@ open Millipede.Backend (roundUp16)
 /-- How AArch64 code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
 bytes, the permanently undefined instruction `udf #0`, in the gaps. -/
 def textLayout : Backend.TextLayout := { machine := .aarch64, fnAlign := 16, padByte := 0 }
-
-/-- The relocatable object of a Lin module after register allocation. -/
-def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
-  Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
 
 /-- The registers the reactor zeroes, all but `sp`, so that no value is ever undefined. -/
 def zeroedRegs : List Reg :=
@@ -56,44 +52,14 @@ def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (zeroedRegs.length + 4 + (moveSp true (roundUp16 rootBytes)).length + rootBytes / 8 +
     rootBytes % 8 + 2, 3)
 
-/-- The object of the reactor, which defines `_start` and imports `init` and `step`. The root's
-words must be in reach of a store's offset from `sp`. -/
-def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
-  if frameReach < roundUp16 stub.rootBytes then throw "the root is too large for the reactor's frame"
-  let asm ← assemble (reactorInstrs stub)
-  Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
-
 /-- The number of instructions selection gives for an allocated function, labels left out. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
   return (instrs.filter fun | .label _ => false | _ => true).length
 
-/-- The toolchain of AArch64 Linux. -/
-def linuxToolchain : Toolchain where
-  name := "aarch64-linux"
-  width := Core.Width.w64
-  syscalls := SyscallSpec.linux
-  syscallAgrees := SyscallSpec.linuxAgrees .w64
-  Reg := Reg
-  allocate := Backend.run regConv
-  emit := emitModule
-  frameBytes := fun fn => (Frame.ofFn fn).stackBytes
-  objectFormat := .elf .aarch64
-  os := Os.linux
-  entryStub := reactorObject
-  stubStack := reactorStack
-  stubSteps := reactorSteps
-  costModel := Backend.costModel
-  codeLength := codeLength
-  exits := Backend.linuxExits
-  entryCode := "A64.reactorInstrs, run by no theorem yet (doc/claims/a64.md)"
-
-/-- What the machine runs a loaded program against. -/
+/-- What the machine runs a loaded program against: its executable regions, the system calls of
+Linux and the oracle. -/
 abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
-
-/-- The machine as a semantics, whose steps are those of `step`. -/
-def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
-  Backend.stepSemantics (step (machEnv oracle loaded)) (·.world) (·.exitStatus.isSome)
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register and flag undefined, and no events. -/
@@ -102,14 +68,27 @@ def startState (loaded : Loader.Loaded) : MachState :=
     pc := BitVec.ofNat 64 loaded.entry, flags := Flags.undefined, mem := loaded.memory,
     world := [] }
 
-/-- The machine model of AArch64 Linux. -/
-def machineModel : MachineModel where
-  semantics := machineSemantics
-  start _ loaded := startState loaded
-  stackPointer _ _ state := ((state.regs .sp).map BitVec.toNat).getD 0
+/-- AArch64 Linux: AArch64 under AAPCS64 with the data the link adds. The reactor's frame holds
+its root when the root's words are in reach of a store's offset from `sp`. -/
+abbrev link : Link.LinkTarget where
+  toSelTarget := target
+  inhabited := (inferInstance : Inhabited Reg)
+  name := "aarch64-linux"
+  textLayout := textLayout
+  reactorInstrs := reactorInstrs
+  rootFits stub := decide (roundUp16 stub.rootBytes ≤ frameReach)
+  stubStack := reactorStack
+  stubSteps := reactorSteps
+  codeLength := codeLength
+  entryCode := "A64.reactorInstrs, run by Millipede.A64.reactorRun"
+  loadEnv := machEnv
+  start := startState
+
+/-- The toolchain of AArch64 Linux. -/
+abbrev linuxToolchain : Toolchain := link.toolchain
 
 /-- The target AArch64 Linux. -/
-def linux : Target := { toolchain := linuxToolchain, machine := machineModel }
+abbrev linux : Target := link.target
 
 end A64
 

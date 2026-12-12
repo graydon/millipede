@@ -1,149 +1,31 @@
 module
 
-public import Millipede.Link.Program
-public import Millipede.Target.X64.SelRunsIn
-public import Millipede.Target.X64.Toolchain
+public import Millipede.Link.Target
 
 /-!
-# Runs of the x86-64 machine
+# Runs of the machine
 
-This file holds what the reactor's proof needs of the machine's runs in general. A step adds at
-most one event to the world, the event of a system call, and that system call ends the process
-exactly when Linux's `exit` or `exit_group` does. `stepN_events` follows from it: from a running
-state, the events a run adds are cut at their first event that ends the process, and the run has
-ended exactly when one does. So the process ends at the first event that ends it, which is how
-the source reactor cuts a call's events.
+This file holds what the reactor's proof needs of the machine's runs in general, from the
+target's `LinkTarget.Facts.stepEvents`: a step adds at most one event, the event of a system call,
+and that system call ends the process exactly when Linux's `exit` or `exit_group` does.
+`stepN_events` follows from it: from a running state, the events a run adds are cut at their first
+event that ends the process, and the run has ended exactly when one does. So the process ends at
+the first event that ends it, which is how the source reactor cuts a call's events.
 
-`starN_of_stepN` turns a run of `X64.stepN` into a run of the machine's semantics, whose steps
-carry the events they add. The machine has no entries of C functions here, as `X64.machEnv`
-gives it.
+`starN_of_stepN` turns a run of `stepN` into a run of the machine's semantics, whose steps carry
+the events they add.
 -/
 
 @[expose] public section
 
 namespace Millipede.Link
 
-open X64
-
-/-- The events of a step, cut where the process ends: none, or one event that ends the process
-exactly when the step leaves the process ended. -/
-def StepEvents (exits : ExternCall → Bool) (events : List Event) (next : MachState) : Prop :=
-  Reactor.cutAtExit exits events = (events, next.exitStatus.isSome)
-
-/-- A push keeps the world. -/
-theorem MachState.pushOpt_world {state next : MachState} {value : Option (BitVec 64)}
-    (hpush : state.pushOpt value = some next) : next.world = state.world := by
-  simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
-  obtain ⟨_, -, hstored⟩ := hpush
-  unfold MachState.storeAt at hstored
-  split at hstored
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstored
-    obtain ⟨_, _, rfl⟩ := hstored
-    rfl
-  · split at hstored
-    · cases hstored; rfl
-    · cases hstored
-
-/-- A store keeps the world. -/
-theorem MachState.storeAt_world {state next : MachState} {count addr : Nat}
-    {value : Option (BitVec 64)} (hstore : state.storeAt count addr value = some next) :
-    next.world = state.world := by
-  unfold MachState.storeAt at hstore
-  split at hstore
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstore
-    obtain ⟨_, _, rfl⟩ := hstore
-    rfl
-  · split at hstore
-    · cases hstore; rfl
-    · cases hstore
-
-/-- A plain instruction keeps the world. -/
-theorem execPlain_world {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
-    (hexec : execPlain state nextRip instr = some next) : next.world = state.world := by
-  cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
-    MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
-  case div =>
-    split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;> rfl
-  all_goals grind [MachState.storeAt_world, MachState.pushOpt_world]
-
-/-- The exits of Linux on x86-64, which the reactor cuts a call's events at. -/
-abbrev linuxExits : ExternCall → Bool := X64.linuxToolchain.exits
-
-/-- A step that keeps the world and the exit status adds no event. -/
-theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
-    StepEvents linuxExits [] next := by
-  simp [StepEvents, Reactor.cutAtExit, running]
-
-/-- **A step adds at most one event, which ends the process exactly when the step does.** On a
-machine without C entries, a step from a running state either keeps the world and the exit
-status, or makes a system call, whose one event ends the process when the call is `exit` or
-`exit_group`, and the step then records the exit status. -/
-theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : MachState}
-    (stepped : step env state = some next) :
-    state.exitStatus = none ∧
-      ∃ events, next.world = state.world ++ events ∧ StepEvents linuxExits events next := by
-  unfold step at stepped
-  cases running : state.exitStatus with
-  | some _ => simp [running] at stepped
-  | none =>
-  refine ⟨rfl, ?_⟩
-  simp only [running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, bind,
-    Option.bind_eq_some_iff] at stepped
-  obtain ⟨decoded, -, executed⟩ := stepped
-  generalize decoded.instr = instr at executed
-  cases instr with
-  | plain instr =>
-    by_cases isSyscall : instr = .syscall
-    · subst isSyscall
-      simp only [exec, bind, Option.bind_eq_some_iff] at executed
-      obtain ⟨effect, effectOk, rest⟩ := executed
-      split at rest
-      · cases rest
-      · simp only [pure, Option.some.injEq] at rest
-        subst rest
-        simp only [linuxSyscall, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at effectOk
-        obtain ⟨number, -, arity, -, args, -, outcome, performed, result, -, rfl⟩ := effectOk
-        unfold SyscallSpec.perform at performed
-        split at performed
-        · cases performed
-        · rename_i same
-          simp only [List.cons.injEq] at same
-          obtain ⟨rfl, rfl⟩ := same
-          simp only at performed
-          split at performed
-          · simp only [Option.some.injEq] at performed
-            subst performed
-            refine ⟨_, rfl, ?_⟩
-            -- the event's number is the number in `rax`, whose exit the step records
-            cases hexit : linuxSyscallExits number.toNat <;>
-              simp [StepEvents, Reactor.cutAtExit, linuxExits,
-                X64.linuxToolchain, hexit]
-          · cases performed
-    · have plain : exec env state (state.rip + BitVec.ofNat 64 decoded.length) (.plain instr) =
-          execPlain state (state.rip + BitVec.ofNat 64 decoded.length) instr := by
-        cases instr <;> first | rfl | exact absurd rfl isSyscall
-      rw [plain] at executed
-      refine ⟨[], by rw [execPlain_world executed, List.append_nil], stepEvents_nil ?_⟩
-      rw [execPlain_exitStatus executed, running]
-  | jmpRel offset =>
-    simp only [exec, pure, Option.some.injEq] at executed
-    subst executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | jccRel cond offset =>
-    simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
-    obtain ⟨_, -, rfl⟩ := executed
-    exact ⟨[], by simp, stepEvents_nil running⟩
-  | callRel offset =>
-    simp only [exec, noC, List.find?_nil, bind, Option.bind_eq_some_iff, pure,
-      Option.some.injEq] at executed
-    obtain ⟨pushed, hpush, rfl⟩ := executed
-    exact ⟨[], by simp [MachState.pushOpt_world hpush],
-      stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
-  | leaRel dst offset =>
-    simp only [exec, pure, Option.some.injEq] at executed
-    subst executed
-    exact ⟨[], by simp [MachState.setReg], stepEvents_nil running⟩
+/-- The subtraction of numbers whose difference does not wrap. -/
+theorem ofNat_sub_ofNat {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ 64) :
+    BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a - b) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+  omega
 
 /-- Events whose cut keeps them all and finds no end are followed by the cut of what comes after
 them. -/
@@ -161,56 +43,69 @@ theorem cutAtExit_append {exits : ExternCall → Bool} :
       simp only [List.cons_append, Reactor.cutAtExit, goesOn, Bool.false_eq_true, ite_false,
         cutAtExit_append rest (Prod.ext cut.1 cut.2)]
 
-/-- **The process ends at the first event that ends it.** On a machine without C entries, a run
-from a running state adds events whose cut at the first event that ends the process keeps them
-all, and finds such an event exactly when the run has ended. -/
-theorem stepN_events {env : MachEnv} (noC : env.cEntries = []) :
-    ∀ {steps : Nat} {state last : MachState}, state.exitStatus = none →
-      stepN env steps state = some last →
-      ∃ events, last.world = state.world ++ events ∧
-        Reactor.cutAtExit linuxExits events = (events, last.exitStatus.isSome)
+/-- **The process ends at the first event that ends it.** From a running state, a run on the
+machine a program is loaded into adds events whose cut at the first event that ends the process
+keeps them all, and finds such an event exactly when the run has ended. -/
+theorem stepN_events {L : LinkTarget} (proved : L.Facts) {oracle : Oracle} {loaded : Loader.Loaded} :
+    ∀ {steps : Nat} {state last : L.State}, L.exitStatus state = none →
+      L.stepN (L.loadEnv oracle loaded) steps state = some last →
+      ∃ events, L.world last = L.world state ++ events ∧
+        Reactor.cutAtExit Backend.linuxExits events = (events, (L.exitStatus last).isSome)
   | 0, state, last, running, ran => by
-    simp only [stepN, Option.some.injEq] at ran
+    simp only [Backend.SelTarget.stepN, Option.some.injEq] at ran
     subst ran
     exact ⟨[], by simp, by simp [Reactor.cutAtExit, running]⟩
   | steps + 1, state, last, _, ran => by
-    simp only [stepN, Option.bind_eq_some_iff] at ran
+    simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, cut⟩ := step_events noC stepped
-    cases ended : middle.exitStatus with
+    obtain ⟨-, first, grown, cut⟩ := proved.stepEvents oracle loaded _ _ stepped
+    cases ended : L.exitStatus middle with
     | some status =>
       -- an ended process takes no step, so the run stops at `middle`
       cases steps with
       | zero =>
-        simp only [stepN, Option.some.injEq] at rest
+        simp only [Backend.SelTarget.stepN, Option.some.injEq] at rest
         subst rest
-        exact ⟨first, grown, cut⟩
+        exact ⟨first, grown, by simpa [StepEvents, ended] using cut⟩
       | succ steps =>
-        simp [stepN, step, ended] at rest
+        have halted : (L.exitStatus middle).isSome = true := by simp [ended]
+        simp [Backend.SelTarget.stepN, proved.ended _ _ halted] at rest
     | none =>
-      obtain ⟨later, grown', cut'⟩ := stepN_events noC ended rest
-      have firstCut : Reactor.cutAtExit linuxExits first = (first, false) := by
+      obtain ⟨later, grown', cut'⟩ := stepN_events proved ended rest
+      have firstCut : Reactor.cutAtExit Backend.linuxExits first = (first, false) := by
         simpa [StepEvents, ended] using cut
       refine ⟨first ++ later, by rw [grown', grown, List.append_assoc], ?_⟩
       rw [cutAtExit_append later firstCut, cut']
 
-/-- A run of `X64.stepN` on a machine without C entries is a run of the machine's semantics, whose
-trace is the events the run adds. -/
-theorem starN_of_stepN {oracle : Oracle} {loaded : Loader.Loaded} :
-    ∀ {steps : Nat} {state last : MachState},
-      stepN (machEnv oracle loaded) steps state = some last →
-      ∃ events, last.world = state.world ++ events ∧
-        (machineSemantics oracle loaded).StarN steps state events last
+/-- A run of `stepN` on the machine a program is loaded into is a run of the machine's semantics,
+whose trace is the events the run adds. -/
+theorem starN_of_stepN {L : LinkTarget} (proved : L.Facts) {oracle : Oracle}
+    {loaded : Loader.Loaded} :
+    ∀ {steps : Nat} {state last : L.State},
+      L.stepN (L.loadEnv oracle loaded) steps state = some last →
+      ∃ events, L.world last = L.world state ++ events ∧
+        (L.semantics oracle loaded).StarN steps state events last
   | 0, state, last, ran => by
-    simp only [stepN, Option.some.injEq] at ran
+    simp only [Backend.SelTarget.stepN, Option.some.injEq] at ran
     subst ran
     exact ⟨[], by simp, .refl _⟩
   | steps + 1, state, last, ran => by
-    simp only [stepN, Option.bind_eq_some_iff] at ran
+    simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, -⟩ := step_events rfl stepped
-    obtain ⟨later, grown', run⟩ := starN_of_stepN rest
+    obtain ⟨-, first, grown, -⟩ := proved.stepEvents oracle loaded _ _ stepped
+    obtain ⟨later, grown', run⟩ := starN_of_stepN proved rest
     exact ⟨first ++ later, by rw [grown', grown, List.append_assoc],
       .step ⟨stepped, grown⟩ run⟩
+
+/-- A run of the machine's semantics is a run of `stepN` on the machine a program is loaded into. -/
+theorem stepN_of_starN {L : LinkTarget} {oracle : Oracle} {loaded : Loader.Loaded} :
+    ∀ {steps : Nat} {state last : L.State} {trace : List Event},
+      (L.semantics oracle loaded).StarN steps state trace last →
+      L.stepN (L.loadEnv oracle loaded) steps state = some last
+  | _, _, _, _, .refl _ => rfl
+  | _, _, _, _, .step head rest => by
+    obtain ⟨stepped, -⟩ := head
+    simp only [Backend.SelTarget.stepN, stepped, Option.bind_some]
+    exact stepN_of_starN rest
 
 end Millipede.Link

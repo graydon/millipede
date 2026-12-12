@@ -8,7 +8,7 @@ public import Millipede.Core.SemProofs
 
 `reactorCode_holds` proves `ReactorCode.Holds`, that the build and the loader place the reactor's
 code and the code of `init` and `step` as `ReactorCode` says, from the claims of the passes, and
-`Compose.x64_headline` joins it with `reactorSim`.
+`Compose.link_headline` joins it with a target's proof that its machine simulates the reactor.
 
 The link and the loader place each module as `UnitPlaced` says and the reactor at the entry, as
 `ProgramBuilt` lists it, by `programBuilt`. In such a setting the compile of each module gives its
@@ -26,34 +26,33 @@ declare, and `Steps.noC` that no unit calls C.
 
 namespace Millipede.Link
 
-open X64
 open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
 
 /-- The claims of the passes that the reactor's code rests on. This is proof-only evidence. -/
-structure PassClaims : Prop where
+structure PassClaims (L : LinkTarget) : Prop where
   /-- code keeps its declared cost -/
-  cost : Pending.Cost.Statement
+  cost : Pending.Cost.Statement L
 
 /-- The claims one function's theorem rests on, among the claims of the passes. -/
-theorem PassClaims.fn (claims : PassClaims) : FnClaims :=
+theorem PassClaims.fn {L : LinkTarget} (claims : PassClaims L) : FnClaims L :=
   ⟨claims.cost⟩
 
 /-! ## Composing the modules -/
 
 /-- What the link of a run gives its compiles in link order: they are the program's, the symbol of
 each of their functions means the function, and the units link. This is proof-only evidence. -/
-structure StepsLinked (run : HeadlineRun) (steps : List CompileStep) : Prop where
+structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop where
   /-- the compiles are the program's -/
-  compiles : Steps X64.linuxToolchain run.units steps
+  compiles : Steps L.toolchain run.units steps
   /-- each function's symbol means the function -/
   means : StepsMean .w64 run.meaning steps
   /-- the units link -/
-  links : linkUnits X64.linuxToolchain run.units run.entry = .ok run.built
+  links : linkUnits L.toolchain run.units run.entry = .ok run.built
 
 /-- The functions of each compile of a linked program have distinct names, because the units
 declare distinct symbols. -/
-theorem StepsLinked.distinct {run : HeadlineRun} {steps : List CompileStep}
-    (linked : StepsLinked run steps) :
+theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
+    (linked : StepsLinked L run steps) :
     ∀ step ∈ steps, (step.module.fns.map (·.name)).Nodup := by
   intro step member
   have distinct := (linkUnits_symbols linked.links).1
@@ -65,8 +64,8 @@ theorem StepsLinked.distinct {run : HeadlineRun} {steps : List CompileStep}
   exact sublist.nodup (by simpa [stepNames, List.flatMap] using distinct)
 
 /-- A declaration a compile is made against names a function of an earlier compile. -/
-theorem StepsLinked.import_earlier {run : HeadlineRun} {steps : List CompileStep}
-    (linked : StepsLinked run steps) {index : Nat} {step : CompileStep}
+theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun}
+    {steps : List CompileStep} (linked : StepsLinked L run steps) {index : Nat} {step : CompileStep}
     (found : steps[index]? = some step) {decl : Core.Decl} (member : decl ∈ step.imports) :
     ∃ earlier < index, ∃ step', steps[earlier]? = some step' ∧
       decl ∈ step'.unit.interface.exports := by
@@ -82,12 +81,13 @@ theorem StepsLinked.import_earlier {run : HeadlineRun} {steps : List CompileStep
   exact ⟨earlier, lt, step', foundEarlier, declMember⟩
 
 /-- In the setting of a run, the symbol of each function of a compile means the function. -/
-theorem ProgramBuilt.own {run : HeadlineRun} {steps : List CompileStep}
-    (built : ProgramBuilt run steps) (linked : StepsLinked run steps) {step : CompileStep}
+theorem ProgramBuilt.own {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+    {steps : List CompileStep} (built : ProgramBuilt L run steps)
+    (linked : StepsLinked L run steps) {step : CompileStep}
     (member : step ∈ steps) :
     ∀ f ∈ step.module.fns, built.program.core f.name = f.meaning built.program.coreCtx := by
   intro f fMember
-  rw [ProgramCode.coreCtx, built.core, built.env]
+  rw [ProgramCode.coreCtx, built.core, built.env, proved.loadEnv_oracle]
   exact linked.means.self run.oracle step member f fMember
 
 /-- **The link composes the theorems of the modules.** Every function of every compile of a
@@ -95,8 +95,9 @@ linked program realises its declaration. The proof is by induction on a compile'
 declarations it is compiled against are exports of earlier units, whose functions realise theirs
 by the induction hypothesis, and the compile's own symbols mean its functions by
 `Separate.steps`, so `UnitBuild.realises` applies to the build `unitBuilt` gives. -/
-theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List CompileStep}
-    (built : ProgramBuilt run steps) (linked : StepsLinked run steps) :
+theorem realise_steps {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L)
+    {run : HeadlineRun} {steps : List CompileStep} (built : ProgramBuilt L run steps)
+    (linked : StepsLinked L run steps) :
     ∀ step ∈ steps, ∀ f ∈ step.module.fns, built.program.Realises f.name := by
   -- every function of a compile at a position below `bound` realises its declaration
   have below : ∀ (bound index : Nat) (step : CompileStep), index < bound →
@@ -110,11 +111,11 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
       have after := linked.compiles.compile index step found
       -- the symbol of each body an import publishes means the body
       have means : UnitMeans built.program step :=
-        { own := built.own linked member
+        { own := built.own proved linked member
           published := fun decl declMember body published => by
             obtain ⟨earlier, -, step', found', exported⟩ := linked.import_earlier found declMember
             have after' := linked.compiles.compile earlier step' found'
-            exact built.own linked (List.mem_of_getElem? found') body
+            exact built.own proved linked (List.mem_of_getElem? found') body
               (Driver.compileUnit_published after'.concrete after'.compiled
                 decl exported body published) }
       -- each import is a function of an earlier compile, which realises its declaration
@@ -132,7 +133,7 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
         { concrete := after.concrete, distinct := linked.distinct step member,
           compiled := after.compiled, noC := linked.compiles.noC linked.links step member,
           placed := built.units _ member, means }
-      have realised := unit.realises claims.fn
+      have realised := unit.realises proved claims.fn
         { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
           syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
@@ -150,25 +151,25 @@ theorem realise_steps (claims : PassClaims) {run : HeadlineRun} {steps : List Co
 
 namespace ProgramBuilt
 
-variable {run : HeadlineRun} {steps : List CompileStep}
+variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 
 /-- The callee of the reactor that `init` or `step` is, as the build gives it. -/
-def callee (built : ProgramBuilt run steps) (sym : String) (addr : Nat) : Callee :=
+def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Callee :=
   { sym, addr, need := built.program.symbolStack sym, cost := built.program.symbolCost sym,
     meaning := run.meaning run.oracle sym }
 
 /-- `init` or `step` realises its Core meaning where the build places it, within its stack and its
 cost, by `realise_steps` and `canonical_realisesCore`. -/
-theorem entryCode (claims : PassClaims) (built : ProgramBuilt run steps)
-    (linked : StepsLinked run steps) {sym : String}
+theorem entryCode (proved : L.Facts) (claims : PassClaims L) (built : ProgramBuilt L run steps)
+    (linked : StepsLinked L run steps) {sym : String}
     (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
     (stepsFit : ∀ bound, run.built.stepBound = some bound →
       ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound) :
-    ∃ addr, EntryCode run built.placement stubSteps (built.callee sym addr) := by
+    ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
   obtain ⟨⟨step, stepMember, f, fMember, named⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
     built.entries sym isEntry
   subst named
-  have realised := realise_steps claims built linked step stepMember f fMember
+  have realised := realise_steps proved claims built linked step stepMember f fMember
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
@@ -183,16 +184,17 @@ end ProgramBuilt
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-theorem reactorCode_holds (claims : PassClaims) : ReactorCode.Holds := by
+theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L) :
+    ReactorCode.Holds L := by
   intro run assumptions
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
   have distinct := (linkUnits_symbols assumptions.links).1
-  have linked : StepsLinked run steps := ⟨compiles, mean distinct, assumptions.links⟩
-  obtain ⟨built⟩ := programBuilt assumptions compiles
+  have linked : StepsLinked L run steps := ⟨compiles, mean distinct, assumptions.links⟩
+  obtain ⟨built⟩ := programBuilt proved assumptions compiles
   obtain ⟨initAddr, initCode⟩ :=
-    built.entryCode claims linked (Or.inl rfl) built.initSteps
+    built.entryCode proved claims linked (Or.inl rfl) built.initSteps
   obtain ⟨stepAddr, stepCode⟩ :=
-    built.entryCode claims linked (Or.inr rfl) built.stepSteps
+    built.entryCode proved claims linked (Or.inr rfl) built.stepSteps
   exact ⟨{
     placement := built.placement
     asm := built.asm
@@ -200,6 +202,7 @@ theorem reactorCode_holds (claims : PassClaims) : ReactorCode.Holds := by
     init := built.callee run.entry.init initAddr
     step := built.callee run.entry.step stepAddr
     assembled := built.assembled
+    aligned := built.aligned
     patched := built.patched
     piece := built.piece
     start := built.start
@@ -209,12 +212,13 @@ theorem reactorCode_holds (claims : PassClaims) : ReactorCode.Holds := by
     initCode := initCode
     stepCode := stepCode }⟩
 
-/-- **The headline theorem of x86-64 Linux**, from the claims of the passes: the build and the
-loader place the reactor and the code of `init` and `step` as `ReactorCode` says,
-by `reactorCode_holds`, so the machine simulates the source reactor, by `reactorSim`, and it is
-deterministic. -/
-theorem Compose.x64_headline (claims : PassClaims) : Headline.Statement X64.linux :=
-  Compose.headline X64.linux (reactorSim (reactorCode_holds claims))
-    X64.machineSemantics_deterministic
+/-- **The headline theorem of a Linux target**, from the claims of the passes and the target's
+proof that its machine simulates the reactor: the build and the loader place the reactor and the
+code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`, so the machine simulates
+the source reactor, and it is deterministic. -/
+theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L.target) : Headline.Statement L.target :=
+  Compose.headline L.target (reactorSim (reactorCode_holds proved claims))
+    (LinkTarget.semantics_deterministic proved)
 
 end Millipede.Link

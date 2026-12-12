@@ -2,8 +2,7 @@ module
 
 public import Millipede.Link.Headline
 public import Millipede.Compile.LinearizeCorrect
-public import Millipede.Target.X64.SelProof
-public import Millipede.Target.X64.Toolchain
+public import Millipede.Link.Target
 
 /-!
 # Composing the headline theorem
@@ -12,19 +11,21 @@ public import Millipede.Target.X64.Toolchain
 `ReactorSim`, is that the machine simulates the source reactor: the simulation starts matched,
 answers each reactor step within the step bound, and keeps the stack pointer within the stack
 bound at every matched state and along every answer. The second is that the machine is
-deterministic, which `X64.machineSemantics_deterministic` proves for x86-64.
+deterministic, which `LinkTarget.semantics_deterministic` proves for every target whose machine is a
+step function.
 
 The four properties then follow from the theorems of `Millipede.Link.Simulation`: safety from
 `ForwardSim.safe`, the trace prefixes from `ForwardSim.prefixTraces_iff`, the step bound from
 `ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
 
-For x86-64 Linux, `Millipede.Link.reactorSim` proves `ReactorSim` from what the build and the
-loader place, `ReactorCode.Holds`, which `Millipede.Link.reactorCode_holds` proves from the claims
-of the passes, and `Millipede.Link.Compose.x64_headline` joins the two.
+For a `LinkTarget`, `Millipede.Link.reactorCode_holds` proves `ReactorCode.Holds` from the claims of
+the passes, a target's own proof gives `ReactorSim` from it, and `Millipede.Link.Compose.link_headline`
+joins the two. For a Linux target the proof is `Millipede.Link.reactorSim`, from the target's
+`ReactorRun`, and `Millipede.Link.Compose.x64_headline` is the theorem for x86-64.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
-`Linearize.correct`, `Backend.runFn_sound` and `X64.select_correct`.
+`Linearize.correct`, `Backend.runFn_sound` and the target's `SelectCorrect`.
 -/
 
 @[expose] public section
@@ -32,6 +33,20 @@ Flat function realises the function's Flat meaning, when its callees realise the
 namespace Millipede.Link
 
 open Sim
+
+/-- The machine of a target whose machine is a step function is deterministic: the step is a
+function, the events of a step are the part of the world it appends, and an ended process takes no
+step. -/
+theorem LinkTarget.semantics_deterministic {L : LinkTarget}
+    (proved : L.Facts) (oracle : Oracle) (loaded : Loader.Loaded) : (L.semantics oracle loaded).Deterministic where
+  step := by
+    intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
+    have same : next₁ = next₂ := Option.some.inj (step₁.symm.trans step₂)
+    subst same
+    exact ⟨List.append_cancel_left (world₁.symm.trans world₂), rfl⟩
+  haltedNoStep := by
+    intro state next events halted ⟨stepped, _⟩
+    simp [proved.ended _ _ halted] at stepped
 
 /-- Whether a machine state's stack pointer lies within `bound` bytes below the top of the
 stack. -/
@@ -85,27 +100,28 @@ theorem Compose.headline (target : Target) (reactorSim : ReactorSim target)
 /-! ## The passes of one function from Flat to the machine -/
 
 /-- How one Flat function was compiled to machine code and placed: the backend's passes accept
-its linearized form, selection and the assembler accept the result, and the patched bytes are a
-piece of the loaded code at the placement's address. This is proof-only evidence, the facts the build and
-the loader establish for one part. -/
-structure FlatCompiled (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
-    (env : X64.MachEnv) (placement : Backend.Placement) : Prop where
+its linearized form, selection and the assembler accept the result, and the patched bytes, placed
+at an address the code's alignment divides, are a piece of the loaded code at the placement's
+address. This is proof-only evidence, the facts the build and the loader establish for one part. -/
+structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
+    (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn X64.regConv (Linearize.fn flatFn) = .ok allocated
+  backend : Backend.runFn L.kit.conv (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
-  emitted : ∃ (instrs : List X64.Instr) (asm : X64.AsmOut) (bytes : List UInt8),
-    X64.select allocated = .ok instrs ∧ X64.assemble instrs = .ok asm ∧
-      X64.patchedBytes placement asm = some bytes ∧ ⟨placement.codeBase, bytes⟩ ∈ placement.code
+  emitted : ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
+    L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧
+      placement.codeBase % L.codeAlign = 0 ∧ L.patch placement asm = some bytes ∧
+      ⟨placement.codeBase, bytes⟩ ∈ placement.code
 
-/-- The meaning a Flat function gives a call from `rsp` on the machine memory `machMem`, with its
+/-- The meaning a Flat function gives a call from `sp` on the machine memory `machMem`, with its
 data block where the frame of the allocated function `allocated` puts it, holding the machine's
 bytes there: the function returns `out`, its run adding the block's region at entry and removing
 it at return. -/
-def flatMeaning (ctx : Flat.Ctx 64) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc X64.Reg))
-    (rsp : BitVec 64) (machMem : Memory) (world : World) (args : List (BitVec 64))
-    (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
-  let frame : X64.Frame := X64.Frame.ofFn allocated
-  let dataAddr : Nat := X64.dataAddrAt frame rsp
+def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (sp : BitVec 64) (machMem : Memory) (world : World)
+    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+  let frame : Backend.Frame L.Reg := L.frameOf allocated
+  let dataAddr : Nat := L.dataAddrAt frame sp
   ∃ (fuel : Nat) (out : Flat.Returned 64),
     flatFn.run ctx fuel dataAddr world args
         (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) =
@@ -113,33 +129,34 @@ def flatMeaning (ctx : Flat.Ctx 64) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
     outcome = out.outcome
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
-theorem realises_mono {env : X64.MachEnv} {code : List Backend.CodePiece} {addr need : Nat}
+theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
+    {addr need : Nat}
     {weaker stronger :
       BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (sub : ∀ rsp machMem world args mem outcome, weaker rsp machMem world args mem outcome →
-      stronger rsp machMem world args mem outcome)
-    (realises : X64.Realises env code addr need stronger) : X64.Realises env code addr need weaker :=
-  fun entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-    realises entry rsp retAddr args linMem hidden outcome codeIn entryOk view defined
-      (sub rsp entry.mem entry.world args linMem outcome holds)
+    (sub : ∀ sp machMem world args mem outcome, weaker sp machMem world args mem outcome →
+      stronger sp machMem world args mem outcome)
+    (realises : L.Realises env code addr need stronger) : L.Realises env code addr need weaker :=
+  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+    realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
+      (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
 
 /-- The machine code of a compiled Flat function realises the function's Flat meaning, when the
 symbols it calls realise theirs. Linearize keeps every return, by `Linearize.correct`; the
 backend's passes keep it under the setting in which calls destroy the caller-saved registers, by
 `Backend.runFn_sound`; and selection gives code that realises the allocated function's Lin
-meaning, by `X64.select_correct`. -/
-theorem flat_realises {flatFn : Flat.Fn}
-    {allocated : Lin.Fn (Lin.Loc X64.Reg)} {env : X64.MachEnv} {placement : Backend.Placement}
+meaning, by the target's `SelectCorrect`. -/
+theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : X64.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
-    X64.Realises env placement.code placement.codeBase (X64.stackNeed placement allocated)
-      (flatMeaning { env := calls, oracle := env.oracle, syscalls := env.syscalls } flatFn
+    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
+    L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
+      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
         allocated) := by
-  obtain ⟨instrs, asm, bytes, selected, assembled, patched, placed⟩ := compiled.emitted
-  apply realises_mono _ (X64.select_correct allocated instrs asm env placement bytes calls selected assembled
-    patched placed callees)
+  obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
+  apply realises_mono _ (proved.select allocated instrs asm env placement bytes calls selected assembled
+    aligned patched placed callees)
   -- a Flat return is a Lin return of the linearized function, and then of the allocated one
-  rintro rsp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
+  rintro sp machMem world args linMem outcome ⟨fuel, out, ran, rfl⟩
   refine ⟨fun _ _ => 0, out, ?_, rfl⟩
   exact Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
     ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,

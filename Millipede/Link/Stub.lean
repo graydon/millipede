@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.Machine
+public import Millipede.Target.X64.Toolchain
 public import Millipede.Target.X64.CallEntry
 
 /-!
@@ -258,13 +259,6 @@ structure ReactorLayout.InFrame (layout : ReactorLayout) (state : MachState) : P
   code : CodeIn layout.env state.mem layout.placement.code
 
 /-! ## The prologue -/
-
-/-- The subtraction of numbers whose difference does not wrap. -/
-theorem ofNat_sub_ofNat {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ 64) :
-    BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a - b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
-  omega
 
 /-- A move of a constant is one counted step. -/
 theorem CodeRun.movRI {code : List Instr} {low high pc : Nat} {state : MachState} {dst : Reg}

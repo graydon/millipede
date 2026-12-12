@@ -306,6 +306,14 @@ theorem segmentMappings_executableBytes (image : Image) (bias : Nat) :
     simp [segmentMapping, imageMapping, PlacedSegment.header, split, ← length, segmentFlags,
       kind]
 
+/-- The file type the writer gives an executable is `ET_DYN` when the image is position independent
+and `ET_EXEC` otherwise. -/
+theorem executableBytes_fileType (image : Image) :
+    readLe (executableBytes image) 16 2 = if image.positionIndependent then 3 else 2 := by
+  rw [executableBytes_header,
+    FileHeader.read_fileType _ _ (by simp only [executableHeader]; split <;> decide)]
+  rfl
+
 /-- Loading the file the writer gives for an image whose numbers fit the file's fields gives the
 state `Loaded.ofImage`: each segment of the image is mapped at its address plus the bias, with its
 bytes, its memory size and its kind's permissions, after it the stack, and execution starts at
@@ -316,11 +324,7 @@ theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : Image
       loaded = Loaded.ofImage config image := by
   intro loaded loads
   -- every field of the file header that the load reads holds what the writer put there
-  have fileType : readLe (executableBytes image) 16 2 =
-      if image.positionIndependent then 3 else 2 := by
-    rw [executableBytes_header,
-      FileHeader.read_fileType _ _ (by simp only [executableHeader]; split <;> decide)]
-    rfl
+  have fileType := executableBytes_fileType image
   have phoff : readLe (executableBytes image) 32 8 = fileHeaderSize := by
     rw [executableBytes_header,
       FileHeader.read_phoff _ _ (by simp [executableHeader, fileHeaderSize])]; rfl
@@ -340,6 +344,18 @@ theorem load_executableBytes {config : LoadConfig} {image : Image} (fits : Image
     segmentMappings_executableBytes] at shape
   rw [Loaded.ofImage_of_imports fits.imports]
   exact shape
+
+/-- **The loader refuses a load bias that is not page aligned**, so the bias of a position
+independent executable that loads is a multiple of the page size. -/
+theorem load_bias_aligned {machine : Machine} {config : LoadConfig} {image : Image}
+    {loaded : Loaded}
+    (loads : (ObjectFormat.elf machine).load config (executableBytes image) = .ok loaded)
+    (independent : image.positionIndependent = true) : config.loadBias % pageSize = 0 := by
+  unfold ObjectFormat.elf load at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+    false_or, executableBytes_fileType, independent] at loads
+  obtain ⟨-, -, -, -, aligned, -⟩ := loads
+  simpa using aligned
 
 /-- An image `imageFits` accepts fits the fields of its ELF executable. -/
 theorem imageFits_fits {image : Image} (fits : imageFits image = true) : ImageFits image := by

@@ -159,6 +159,40 @@ theorem assembled_of_ok [Repr I] {asm : FixedAsm I M} {instrs : List I} {out : A
   cases hstep
   exact ⟨by simpa using hlen, fun k hk => by simpa using hemits k hk, by simp⟩
 
+/-- The relocations of a list of instructions from `start` lie inside its bytes. -/
+theorem relocs_fit_aux {asm : FixedAsm I M} (sound : asm.Sound) :
+    ∀ (instrs : List I) (start : Nat), ∀ reloc ∈ (instrs.zip (asm.offsets instrs start)).filterMap
+        (fun pair => asm.relocAt pair.1 pair.2),
+      Linker.fieldWidth reloc.kind = 4 ∧ reloc.offset + 4 ≤ start + (instrs.map asm.size).sum
+  | [], _, reloc, member => by simp [offsets] at member
+  | instr :: rest, start, reloc, member => by
+    simp only [offsets, List.zip_cons_cons, List.filterMap_cons, List.map_cons,
+      List.sum_cons] at member ⊢
+    cases hreloc : asm.relocAt instr start with
+    | some found =>
+      rw [hreloc] at member
+      rcases List.mem_cons.mp member with rfl | member
+      · obtain ⟨offset, width, size⟩ := sound.reloc _ _ _ hreloc
+        exact ⟨width, by omega⟩
+      · have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
+        exact ⟨this.1, by omega⟩
+    | none =>
+      rw [hreloc] at member
+      have := relocs_fit_aux sound rest (start + asm.size instr) reloc member
+      exact ⟨this.1, by omega⟩
+
+/-- **The relocations of assembled code are fields of four bytes inside it.** -/
+theorem relocs_fit [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs : List I}
+    {out : AsmOut} (h : asm.assemble instrs = .ok out) :
+    ∀ reloc ∈ out.relocs, Linker.fieldWidth reloc.kind = 4 ∧
+      reloc.offset + 4 ≤ out.bytes.length := by
+  obtain ⟨-, -, -, rest⟩ := assembled_of_ok h
+  obtain ⟨length, -, relocs⟩ := rest sound
+  intro reloc member
+  rw [relocs] at member
+  have := relocs_fit_aux sound instrs 0 reloc member
+  exact ⟨this.1, by omega⟩
+
 /-! ## Offsets and labels -/
 
 /-- The offsets of a list of instructions are one more than the instructions. -/

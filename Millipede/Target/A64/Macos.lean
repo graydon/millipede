@@ -38,17 +38,17 @@ def macosToolchain : Toolchain where
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
   allocate mod := do Backend.run regConv (← Backend.callServices Os.macos mod)
-  emit := emitModule
+  emit := link.toolchain.emit
   frameBytes fn := (Frame.ofFn fn).stackBytes
   objectFormat := .macho
   os := Os.macos
-  entryStub := reactorObject
+  entryStub := link.toolchain.entryStub
   stubStack := reactorStack
   stubSteps := reactorSteps
   costModel := Backend.costModel
   codeLength := codeLength
   exits := Backend.linuxExits
-  entryCode := "A64.reactorInstrs, run by no theorem yet (doc/claims/a64.md)"
+  entryCode := "A64.reactorInstrs, run on the Linux model by Millipede.A64.reactorRun, on the macOS model by no theorem yet"
 
 /-- The registers a C function may change under AAPCS64 besides its result in `x0`: the argument
 and temporary registers, the platform register `x18`, which macOS reserves, and the link
