@@ -49,6 +49,7 @@ theorem layout_placed (code : ReactorCode X64.link run) (assumptions : run.Assum
     omega
   · show run.config.stackTop - run.config.stackSize + reactorStack run.rootBytes ≤
       run.config.stackTop
+    simp only at fits
     omega
 
 /-- The loop's label takes no bytes, so it sits where the move after it does. -/
