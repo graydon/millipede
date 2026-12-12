@@ -328,7 +328,8 @@ theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {ins
 /-- **The prologue reaches an agreeing state.** From an entry under the C convention, the
 selected instructions run the prologue to the start of the first pattern, in a state that agrees
 with Lin's entry state on the caller's memory with the machine's bytes in the data block. The
-frame records the state the head of the prologue leaves, which the epilogue reads. -/
+frame records the state the head of the prologue leaves, which the epilogue reads. The run takes
+at most as many steps of `stepCode` as the selected code has instructions. -/
 theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (run : t.EntryRun) (need : Nat) {addr : Nat} {linMem : Memory} {lin : Lin.State (Loc t.Reg) 64}
     (sel : t.kit.select image.fn = .ok image.instrs)
@@ -336,8 +337,9 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
     (hlin : image.fn.entry (run.setting image) run.args
       (withMachineBlock linMem (t.mem run.entry) (t.dataAddrAt (t.frameOf image.fn) run.sp)
         (t.frameOf image.fn).dataBytes) (t.world run.entry) = some lin) :
-    ∃ headed mach, t.CodeStepsIn image.instrs (run.sp.toNat + t.retBytes - need)
-        (run.sp.toNat + t.retBytes) 0 run.entry (t.patternStart image.fn 0) mach ∧
+    ∃ headed mach steps, steps ≤ image.instrs.length ∧
+      t.CodeStepsIn image.instrs (run.sp.toNat + t.retBytes - need)
+        (run.sp.toNat + t.retBytes) steps 0 run.entry (t.patternStart image.fn 0) mach ∧
       t.Agrees (t.kit.ctxOf image.fn) (run.frameAt (t.frameOf image.fn) need headed) lin mach := by
   have ok := select_ok sel
   obtain ⟨pro, body, hpro, hbody, hinstrs⟩ := ok.code
@@ -368,12 +370,12 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
       by rw [spNat]; omega, hUndef⟩
   obtain ⟨mach, runMoves, values, ⟨regs, writes, whichRegs⟩⟩ := params_run laws patterns ok hparams
     distinct body (head_args laws ok ready ⟨hSp, hRegs, hBytes, hRegions, hUndef⟩ needLe len.symm)
-  refine ⟨headed, mach, ?_, ?_⟩
+  have start : t.patternStart image.fn 0 = (t.kit.enter (t.frameOf image.fn) ++ paramCode).length := by
+    simp [patternStart, hpro, SelKit.selectCode, Except.toOption]; rfl
+  refine ⟨headed, mach, (t.kit.enter (t.frameOf image.fn) ++ paramCode).length, by rw [hinstrs]; simp [ctxOf_frame], ?_, ?_⟩
   · -- the run of the whole prologue in `stepCode`
     have whole := (hRan.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)).append
       (runMoves.runsIn ⟨_, hSp, by rw [spNat]; omega, by rw [spNat]; omega⟩)
-    have start : t.patternStart image.fn 0 = (t.kit.enter (t.frameOf image.fn) ++ paramCode).length := by
-      simp [patternStart, hpro, SelKit.selectCode, Except.toOption]; rfl
     rw [start]
     simpa using whole.codeSteps (code := image.instrs) (start := 0) fun i h => by
       rw [hinstrs, Nat.zero_add]

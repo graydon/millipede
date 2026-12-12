@@ -170,6 +170,8 @@ structure SelImage (t : SelTarget) where
   placement : Placement
   /-- the meaning of each symbol Lin calls -/
   calls : CallEnv 64
+  /-- the machine steps a call of each symbol may take, when the symbol's declaration bounds them -/
+  cost : String → Option Nat
 
 /-- How the machine code of a selected function is placed. This is proof-only evidence. -/
 structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
@@ -182,8 +184,13 @@ structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
   /-- the patched bytes are a piece of the loaded code -/
   placed : ∃ bytes, t.patch image.placement image.asm = some bytes ∧
     ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
-  /-- the symbols the function calls realise the call environment -/
-  callees : t.CalleesRealise image.env image.placement image.calls (callSyms image.fn.code)
+  /-- the symbols the function calls realise the call environment, each within its cost -/
+  callees : t.CalleesWithin image.env image.placement image.calls image.cost (callSyms image.fn.code)
+
+/-- Every symbol the function calls has a cost, none above `limit`, so a call of one takes at most
+`limit` steps. -/
+def SelImage.CalleesLe {t : SelTarget} (image : t.SelImage) (limit : Nat) : Prop :=
+  ∀ sym ∈ callSyms image.fn.code, ∃ bound, image.cost sym = some bound ∧ bound ≤ limit
 
 /-- A placed image is `Placed` in every memory that holds the code. -/
 theorem SelPlaced.placedIn {t : SelTarget} {image : t.SelImage} (placed : t.SelPlaced image)

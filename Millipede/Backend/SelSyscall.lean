@@ -290,7 +290,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   rw [hvals] at exits notExits
   by_cases ends : linuxSyscallExits number.toNat = true
   · -- the call ends the process, with Lin's events
-    exact ⟨1, next, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inr ⟨exits ends, by rw [worldNext, svWorld]; exact List.prefix_refl _,
+    exact ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inr ⟨exits ends, by rw [worldNext, svWorld]; exact List.prefix_refl _,
       ⟨number.toNat, by simp [worldNext, svWorld, worldEq, name], ends⟩⟩⟩
   obtain ⟨running, pcNext, final, runPost, resultHeld, regsKept, defRegs, memFinal, undefFinal,
     worldFinal, exitFinal⟩ := notExits (by simpa using ends)
@@ -327,7 +327,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     · cases dst <;> simp_all [SelCtx.spot, spotRegs]
     · exact .inr laws.moveScratch_scratch
     · exact .inr h.1
-  refine ⟨1, next, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inl ⟨pcNext, after,
+  refine ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inl ⟨pcNext, after,
     by simpa using runPost.append (runRestores.append runResult), ?_⟩⟩
   -- the state after the pattern agrees with Lin's after the call
   have around : t.Around image.fn frameAt lin [dst] mach _ final after outcome.mem :=

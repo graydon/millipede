@@ -21,7 +21,8 @@ open Millipede.Flat (BinOp)
 /-- What `bin_runs` concludes of the code `code` of a pattern that puts `value` in `dst`. -/
 def BinDone (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (code : List Instr)
     (value : BitVec 64) (state : MachState) : Prop :=
-  ∃ next, target.CodeStepsIn code base.toNat base.toNat 0 state code.length next ∧
+  ∃ steps next, steps ≤ code.length ∧
+    target.CodeStepsIn code base.toNat base.toNat steps 0 state code.length next ∧
     next.regs .rsp = some base ∧ target.spotValue next dst = some value ∧
     target.PatDone ctx pc base dst state next
 
@@ -43,7 +44,7 @@ theorem binDone_of {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {dst : Spot} {pr
   obtain ⟨next, straight, value', done'⟩ := finish_runs body ok computes
   have steps := straight.codeSteps (pieceAt_self _) (spIn_base body.sp)
   rw [Nat.zero_add] at steps
-  exact ⟨next, steps, straight.sp.trans body.sp, value', done'⟩
+  exact ⟨_, next, Nat.le_refl _, steps, straight.sp.trans body.sp, value', done'⟩
 
 /-! ## Operations that run straight -/
 

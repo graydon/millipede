@@ -193,8 +193,9 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     target.KeptHeld ctx pc (ctx.spot dst) state →
     (target.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
       ctx.frame.saveSlots = target.kit.saveOrder.length) →
-    ∃ next, target.CodeStepsIn (target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
-        base.toNat base.toNat 0 state
+    ∃ steps next, steps ≤ (target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length ∧
+      target.CodeStepsIn (target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
+        base.toNat base.toNat steps 0 state
         (target.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length next ∧
       target.regs next target.sp = some base ∧
       target.spotValue next (ctx.spot dst) = some (op.eval x y) ∧
@@ -224,7 +225,7 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     (start := 0) (fun i h => by rw [Nat.zero_add]; exact List.getElem?_eq_getElem h)
     ⟨base, body.sp, Nat.le_refl _, Nat.le_refl _⟩
   rw [Nat.zero_add] at steps
-  exact ⟨next, steps, run.sp.trans body.sp, holds, done⟩
+  exact ⟨_, next, Nat.le_refl _, steps, run.sp.trans body.sp, holds, done⟩
 
 /-! ## Frame addresses, loads, stores and conditional jumps -/
 

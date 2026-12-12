@@ -110,7 +110,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases instr
   case label l =>
     cases hstep
-    refine ⟨0, ?_, by intros; omega⟩
+    refine ⟨0, by omega, ?_, by intros; omega⟩
     simp [SelTarget.stepN, FixedAsm.codeAddr_succ h hget, ← hpc, fixedAsm]
   case b l =>
     obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep

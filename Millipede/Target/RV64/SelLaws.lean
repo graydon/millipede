@@ -138,7 +138,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   cases instr
   case label l =>
     cases hstep
-    refine ⟨0, ?_, fun k _ hk => absurd hk (Nat.not_lt_zero k)⟩
+    refine ⟨0, by omega, ?_, fun k _ hk => absurd hk (Nat.not_lt_zero k)⟩
     change some state = some { state with pc := SelTarget.codeAddr placement asm (pc + 1) }
     simp [FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc, fixedAsm]
   case j l =>

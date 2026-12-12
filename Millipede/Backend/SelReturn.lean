@@ -220,7 +220,8 @@ structure AtPattern (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
 
 /-- **A return gives back what Lin returns.** From a machine state at the pattern of a `ret`
 that agrees with Lin, the machine moves the results, runs the epilogue and returns as `ExitOk`
-says, with the outcome Lin's return leaves, keeping the stack pointer within the call's stack. -/
+says, with the outcome Lin's return leaves, keeping the stack pointer within the call's stack, in
+at most two steps for each instruction of the selected code. -/
 theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (need : Nat) (headed : t.State)
     {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} {out : Lin.Returned 64}
@@ -228,7 +229,7 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
     (step : (Lin.step (run.setting image) image.fn.code lin).map
       (Lin.Config.leave (t.dataAddrAt (t.frameOf image.fn) run.sp) (t.frameOf image.fn).dataBytes) =
         some (.returned out)) :
-    ∃ steps final, t.stepN image.env steps mach = some final ∧
+    ∃ steps final, steps ≤ 2 * image.instrs.length ∧ t.stepN image.env steps mach = some final ∧
       t.SpWithin image.env mach steps (run.sp.toNat + t.retBytes - need) (run.sp.toNat + t.retBytes) ∧
       t.ExitOk run.entry run.sp run.retAddr need run.callerHidden out.outcome final := by
   have agrees := at_.agrees
@@ -268,8 +269,9 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
     agrees.spIn
   have codeRun := (runMoves.codeSteps parts'.1 spBody).trans
     ((runLeave.widen (low' := run.sp.toNat + t.retBytes - need) (by omega) (Nat.le_refl _)).codeSteps parts'.2)
-  obtain ⟨count, machine, within⟩ := codeRun.machine laws (placed.placedIn at_.codeIn) agrees.running
-    leftIn
+  obtain ⟨count, countLe, machine, within⟩ := codeRun.machine laws (placed.placedIn at_.codeIn)
+    agrees.running leftIn
+  have patLength := hat.length_le
   have self : t.withPc mach (codeAddr image.placement image.asm (t.patternStart image.fn lin.pc)) =
       mach := by rw [← laws.withPc_pc mach, at_.pc, laws.withPc_withPc]; rfl
   rw [self] at machine within
@@ -287,7 +289,8 @@ theorem selectReturn {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
     laws.world_withPc] at regsFinal memFinal undefFinal worldFinal
   have spTop : BitVec.ofNat 64 (run.sp.toNat + t.retBytes - t.retBytes) + BitVec.ofNat 64 t.retBytes =
       run.sp + BitVec.ofNat 64 t.retBytes := by simp
-  refine ⟨count + 1, final, by rw [stepN_add, machine, Option.bind_some]; simp [stepN, stepRet],
+  refine ⟨count + 1, final, by simp [ctxOf_frame] at patLength countLe ⊢; omega,
+    by rw [stepN_add, machine, Option.bind_some]; simp [stepN, stepRet],
     within.append machine (SpWithin.one (leftIn.of_sp (by rw [laws.regs_withPc])) stepRet
       ⟨_, spFinal, ?_, ?_⟩), ?_⟩
   · rw [spTop]; simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega

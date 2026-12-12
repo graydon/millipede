@@ -85,8 +85,9 @@ theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64
 /-- **Lin's run from an agreeing state is the machine's.** From a machine state at the start of
 the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin that
 returns `last` is answered by a run of the machine that returns as `ExitOk` says, or ends the
-process on the way, and keeps the stack pointer in the call's stack. The proof is an induction
-over Lin's steps. -/
+process on the way, and keeps the stack pointer in the call's stack, in as many instructions of
+the selected code, twice over, plus the steps of a callee, as Lin's run takes steps. The proof is an
+induction over Lin's steps. -/
 theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (headed : t.State)
     (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat) {last out : Lin.Returned 64}
@@ -101,7 +102,8 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
           run.callerHidden out.outcome final ∨ t.ExitedEarly out.outcome final) ∧
         t.SpWithin image.env mach steps
           (run.sp.toNat + t.retBytes - t.stackNeed image.placement image.fn)
-          (run.sp.toNat + t.retBytes) := by
+          (run.sp.toNat + t.retBytes) ∧
+        ∀ limit, image.CalleesLe limit → steps ≤ count * (2 * image.instrs.length + limit) := by
   intro count
   induction count with
   | zero => intro lin mach _ hrun; simp [Lin.runSteps] at hrun
@@ -116,47 +118,57 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
     -- the `ret`: the epilogue returns to the caller
     simp only [Lin.runSteps_returned, Option.some.injEq, Lin.Config.returned.injEq] at hrun
     subst hrun
-    obtain ⟨steps, final, hsteps, within, exit⟩ := selectReturn laws patterns image placed run
-      (t.stackNeed image.placement image.fn) headed at_ (by rw [hstep, Option.map_some, hleave])
-    exact ⟨steps, final, hsteps, .inl exit, within⟩
+    obtain ⟨steps, final, stepsLe, hsteps, within, exit⟩ := selectReturn laws patterns image placed
+      run (t.stackNeed image.placement image.fn) headed at_
+      (by rw [hstep, Option.map_some, hleave])
+    exact ⟨steps, final, hsteps, .inl exit, within, fun limit _ =>
+      Nat.le_trans stepsLe (Nat.le_trans (by omega : 2 * image.instrs.length ≤
+        2 * image.instrs.length + limit) (Nat.le_mul_of_pos_left _ (Nat.succ_pos _)))⟩
   | running lin' =>
   -- the machine answers Lin's step, reaching the next pattern or ending the process
-  obtain ⟨first, mach', ran, within, next⟩ : ∃ steps mach', t.CallStepDone image
+  obtain ⟨first, mach', ran, within, next, firstLe⟩ : ∃ steps mach', t.CallStepDone image
       (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin' mach
       steps mach' := by
     have callAt : t.CallStepAt image _ lin lin' mach := ⟨placed, at_,
       by simp only [EntryRun.frameAt]; omega, by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
     rcases step_running_kind hstep with straight | ⟨_, _, _, hget⟩ | ⟨_, _, hget⟩
-    · obtain ⟨mach', codeRun, agrees'⟩ := selectStep laws patterns image _ run.junk placed.selected
+    · obtain ⟨mach', steps, stepsLe, codeRun, agrees'⟩ := selectStep laws patterns image _ run.junk placed.selected
         at_.agrees straight hstep
       exact Reached.done laws placed ⟨rfl, SpWithin.zero at_.agrees.spIn, at_.pc,
-        at_.agrees.running, at_.codeIn⟩ codeRun agrees'
+        at_.agrees.running, at_.codeIn⟩ codeRun agrees' (fun limit _ => by omega)
     · exact call_pattern laws patterns callAt hget
     · exact syscall_pattern laws patterns callAt hget
   rcases next with at' | exit
-  · obtain ⟨rest, final, hrest, hend, withinRest⟩ := ih lin' mach' at' hrun
+  · obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ := ih lin' mach' at' hrun
     exact ⟨first + rest, final, by rw [stepN_add, ran, Option.bind_some]; exact hrest, hend,
-      within.append ran withinRest⟩
+      within.append ran withinRest, fun limit le => by
+        have := firstLe limit le
+        have rest := restLe limit le
+        rw [Nat.succ_mul]
+        generalize count * (2 * image.instrs.length + limit) = body at rest ⊢
+        omega⟩
   · -- Lin goes on after the exit, and only adds events
     have world := run_world placed.callees.appends count _ _ hrun
     simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
     subst hleave
-    exact ⟨first, mach', ran, .inr (exit.extend world), within⟩
+    exact ⟨first, mach', ran, .inr (exit.extend world), within, fun limit le =>
+      Nat.le_trans (firstLe limit le) (Nat.le_mul_of_pos_left _ (Nat.succ_pos _))⟩
 
 end SelTarget
 
-/-- **Selection is correct for every target that proves its laws and patterns.** When the selector
-accepts a Lin function and the assembler assembles its instructions, the patched bytes placed in
-executable memory realise the function's Lin meaning, with the stack `stackNeed` gives, provided
-the symbols its calls name realise theirs. The prologue runs to the first pattern by
-`selectEntry`, starting at the function's address because the first instruction is at offset
-zero, and `run_composes` answers the rest of Lin's run. -/
-theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
-    t.SelectCorrect := by
-  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
-  intro entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨junk, out, ⟨⟨count, hrun⟩, -⟩, rfl⟩ := hmeaning
-  let image : t.SelImage := ⟨fn, instrs, asm, env, placement, calls⟩
+/-- **Selection is correct for every target that proves its laws and patterns, in few steps.** When
+the selector accepts a Lin function and the assembler assembles its instructions, the patched bytes
+placed in executable memory realise the function's Lin meaning, with the stack `stackNeed` gives,
+provided the symbols its calls name realise theirs, each within a cost. The prologue runs to the
+first pattern by `selectEntry`, starting at the function's address because the first instruction
+is at offset zero, and `run_composes` answers the rest of Lin's run, which takes the machine at most
+twice the selected instructions and a callee's steps for each instruction of Lin. -/
+theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
+    t.SelectCorrectWithin := by
+  intro fn instrs asm env placement bytes calls cost linSteps hsel hasm haligned hpatch hpiece
+    hcallees entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
+  obtain ⟨junk, out, hrun, -, rfl⟩ := hmeaning
+  let image : t.SelImage := ⟨fn, instrs, asm, env, placement, calls, cost⟩
   let run : t.EntryRun := ⟨entry, sp, retAddr, args, hidden, junk⟩
   have placed : t.SelPlaced image := ⟨hsel, hasm, haligned, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
   -- Lin's run from its entry
@@ -166,20 +178,40 @@ theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
   | running _ => simp [Lin.Config.leave] at hleave
   | returned last =>
   -- the prologue, from the function's address
-  obtain ⟨headed, mach, prologue, agrees⟩ := SelTarget.selectEntry laws patterns image run
-    (t.stackNeed placement fn) hsel (Nat.le_add_right _ _)
-    (addr := placement.codeBase) ⟨hentry, hview, hdefined⟩ hlin
-  obtain ⟨first, hfirst, withinFirst⟩ := prologue.machine laws (placed.placedIn hcode)
+  obtain ⟨headed, mach, prologueSteps, prologueLe, prologue, agrees⟩ :=
+    SelTarget.selectEntry laws patterns image run (t.stackNeed placement fn) hsel
+      (Nat.le_add_right _ _) (addr := placement.codeBase) ⟨hentry, hview, hdefined⟩ hlin
+  obtain ⟨first, firstLe, hfirst, withinFirst⟩ := prologue.machine laws (placed.placedIn hcode)
     hentry.running agrees.spIn
   rw [show SelTarget.codeAddr placement asm 0 = t.pc entry by
     rw [hentry.pc, SelTarget.codeAddr, laws.offset_zero _ _ hasm, Nat.add_zero], laws.withPc_pc]
     at hfirst withinFirst
   -- the body, from Lin's first instruction
-  obtain ⟨rest, final, hrest, hend, withinRest⟩ := SelTarget.run_composes laws patterns image placed
-    run headed hentry.stackRoom.1 hleave count lin _
+  obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ := SelTarget.run_composes laws patterns
+    image placed run headed hentry.stackRoom.1 hleave linSteps lin _
     ⟨((placed.placedIn hcode).of_kept (SelTarget.MemKept.of_stepN laws first hfirst)).codeIn,
       agrees.withPc laws _, by rw [laws.pc_withPc, (SelTarget.fn_entry_some hlin).2.1]; rfl⟩ hconfig
   exact ⟨first + rest, final, by rw [SelTarget.stepN_add, hfirst, Option.bind_some]; exact hrest,
-    hend, withinFirst.append hfirst withinRest⟩
+    hend, withinFirst.append hfirst withinRest, fun limit le => by
+      have rest := restLe limit le
+      have : image.instrs.length = instrs.length := rfl
+      rw [Nat.succ_mul]
+      generalize linSteps * (2 * instrs.length + limit) = body at rest ⊢
+      omega⟩
+
+/-- **Selection is correct for every target that proves its laws and patterns.** When the selector
+accepts a Lin function and the assembler assembles its instructions, the patched bytes placed in
+executable memory realise the function's Lin meaning, with the stack `stackNeed` gives, provided
+the symbols its calls name realise theirs. It is `select_correct_within` without the bound on
+steps. -/
+theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
+    t.SelectCorrect := by
+  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
+    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
+  obtain ⟨linSteps, within⟩ := t.linMeaning_within hmeaning
+  obtain ⟨steps, final, ran, exit, inside, -⟩ := select_correct_within t laws patterns fn instrs
+    asm env placement bytes calls _ linSteps hsel hasm haligned hpatch hpiece hcallees.within
+    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined within
+  exact ⟨steps, final, ran, exit, inside⟩
 
 end Millipede.Backend
