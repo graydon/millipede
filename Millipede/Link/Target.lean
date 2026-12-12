@@ -56,6 +56,9 @@ structure LinkTarget extends SelTarget where
   loadEnv : Oracle → Loader.Loaded → Env
   /-- the state the loader starts the machine in -/
   start : Loader.Loaded → State
+  /-- whether the machine's environment marks `addr` as the entry of the C function `sym` of
+  signature `sig`, as the trusted table of C entries makes it, from the signature alone -/
+  cMade : Env → Nat → String → Core.Sig → Prop
 
 namespace LinkTarget
 
@@ -130,6 +133,12 @@ structure Facts : Prop where
     L.executable (L.loadEnv oracle loaded) addr count =
       (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
+  /-- the call of a C entry only appends events to the world and keeps the accessible regions -/
+  cCall_appends : ∀ env addr meaning, L.cCall env addr = some meaning →
+    ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world
+  cCall_keepsRegions : ∀ env addr meaning, L.cCall env addr = some meaning →
+    ∀ world args mem outcome, meaning world args mem = some outcome →
+      outcome.mem.regions = mem.regions
   /-- the first instruction of an assembled function is at its first byte -/
   offset_zero : ∀ instrs asm, L.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
   /-- the relocations of assembled code patch fields inside the code, and none is absolute, so

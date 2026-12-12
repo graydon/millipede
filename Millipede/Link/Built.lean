@@ -131,10 +131,15 @@ theorem realise_steps {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L
         exact same ▸ ih earlier step' (by omega) found' f fMember
       obtain ⟨unit, rfl⟩ := unitBuilt
         { concrete := after.concrete, distinct := linked.distinct step member,
-          compiled := after.compiled, noC := linked.compiles.noC linked.links step member,
+          compiled := after.compiled,
+          cStack := fun sym imported => by
+            simp [linked.compiles.noC linked.links step member] at imported,
           placed := built.units _ member, means }
       have realised := unit.realises proved claims.fn
-        { compiled := after.compiled, noC := linked.compiles.noC linked.links unit.step member,
+        { compiled := after.compiled,
+          externs := fun parts partsOk fn fnMember sym sig site => by
+            simp [Driver.compileUnit_cImports after.compiled partsOk
+              (linked.compiles.noC linked.links unit.step member) fn fnMember] at site
           syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
       -- the module is concrete, so each of its functions has a build
@@ -173,7 +178,7 @@ theorem entryCode (proved : L.Facts) (claims : PassClaims L) (built : ProgramBui
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
-    (realised.code addr placed)
+    (realised.codeCanonical placed)
   simp only [built.env, built.core, ← built.code] at core
   exact core
 

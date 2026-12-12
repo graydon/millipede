@@ -90,6 +90,8 @@ abbrev link : Link.LinkTarget where
   entryCode := "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
   loadEnv := machEnv
   start := startState
+  cMade env addr sym sig :=
+    ∃ entry, cEntryAt env addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
 
 /-- The toolchain of x86-64 Linux. -/
 abbrev linuxToolchain : Toolchain := link.toolchain

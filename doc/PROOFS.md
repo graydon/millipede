@@ -215,13 +215,29 @@ The loader model of an object format gives the state a process starts in. For EL
 with the permissions its program header gives, and checks the stack the configuration asks for.
 
 A call of a C function is one step of the machine model, which makes one extern call against the
-oracle. It rests on the trusted assumption that the function keeps the System V convention, touches
-only the memory its signature passes and returns its result as the convention says, and
-`X64.cCallMeaning` of `Target/X64/SelectCorrect.lean` is what such a call does. The cost and stack
+oracle. It rests on the trusted assumption of `DECISIONS.md` 31, that the function returns, keeps
+the callee-saved registers, writes only the memory its signature passes and stays within its
+declared cost and stack, and `cCallMeaning` of `Compile/CCall.lean` is what such a
+call does. The assumption is stated once for every target as `ProgramCode.CFn` of
+`Link/Realise.lean`: the machine's environment marks the address of the function's symbol as the
+entry of a C function made from its signature (`LinkTarget.cMade`, `cCall`), its call realises
+Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC`), and its stack
+holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
+Core's, so that `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only
+assumption; `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result
+pointer, an exclusive reference, a byte slice and a result wider than its type. The cost and stack
 of a C function are what its declaration says, and they are trusted too. The x86-64 machine
 environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
 covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
 function to call.
+
+The meaning of a call of C, `cCallMeaning`, and the entry it is made from, `CEntry.ofSig`, are the
+same for every target. A target adds a machine step that calls an entry of its environment, with
+its own argument and result registers; `SelTarget.cCall`, which finds the entry at an address and
+gives it `cCallMeaning`; the pattern `ccall_step` of its selector; `LinkTarget.cMade`, which says
+that the entry at an address is `CEntry.ofSig` of a symbol and a signature; and the two facts
+`cCall_appends` and `cCall_keepsRegions` of `LinkTarget.Facts`, which `cCallMeaning_outcome`
+proves. x86-64's are `X64.callC`, `X64.target` and `X64.link`.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
@@ -303,10 +319,16 @@ lists six facts:
 - its Core meaning only appends events;
 - its Core meaning gives back no reference when passed none.
 
+A symbol a function's code calls is a `ProgramCode.Callee`: a symbol that realises its declaration,
+or a C function, `ProgramCode.CFn`. The program's call environment, `ProgramCode.calls`, gives a
+symbol at the entry of a C function what the machine's call of the entry means, and any other
+symbol its canonical meaning, by `calls_of_noC`.
+
 `FnBuild` records what the build gives for one function: its source, its form after the inliner,
 after `lower` and after register allocation, its address, its declaration, and the facts that tie
 them to the program's placement. `FnBuild.realises` proves that the function realises its
-declaration when every symbol it calls realises its own. It joins the passes of one function as the
+declaration when every function its body calls realises its own, and each C function it calls,
+which its code may call too, is the program's (`FnFacts.externs`). It joins the passes of one function as the
 following picture shows:
 
 ```
@@ -333,22 +355,26 @@ turns what fits into the representable results `canonical_realises` asks of a ca
 ### One module
 
 `UnitBuild` is the build of one module: its compile, its functions in order as `FnBuild`s, and the
-fact that each function calls only a function before it, a declaration the module is compiled
-against or a C function the unit lists. `UnitBuild.realises` proves that every function of the
+fact that the body of each function calls only a function before it or a declaration the module is
+compiled against, and its code only those or the C functions its term names. `UnitBuild.realises` proves that every function of the
 module realises its declaration when the declarations the module is compiled against are realised.
 Its proof is `realise_parts` of `Millipede/Link/Modules.lean`, an induction over the module's
 functions in which each function's premises are discharged by the functions before it and by the
 imports. `unitBuilt` of `Millipede/Link/UnitBuilt.lean` proves that the compile of a concrete module
-whose functions have distinct names and call no C gives its `UnitBuild`, in a setting that places
-the module as `UnitPlaced` says and gives its symbols their meanings. It reads the compile one
+whose functions have distinct names gives its `UnitBuild`, in a setting that places the module as
+`UnitPlaced` says, gives its symbols their meanings, and gives each C function the unit calls the
+stack `Driver.cStack`, the return address that `Driver.bounds` charges for a callee with no
+declaration. It reads the compile one
 function at a time: `Compiled.at_` finds each function's stages at its position, because the
 inliner, `lower` and the backend keep the order and the names of the functions, and `fnBuild_at`
 builds its `FnBuild` from them and from what the compile checked. Three checks of the compile carry
 facts that would otherwise need a proof about `lower`: the code calls only what the term calls, a
 body an import publishes calls only declared functions, and each data block's alignment divides 16.
 `UnitBuild.fnFacts` gives each function what the compile checked, namely that it passes the
-checks again after the inliner, that it calls no C, and that the model of each of its system calls
-agrees with Core's, by `Driver.linuxAgrees_sound` of `Link/Compiled.lean`.
+checks again after the inliner, that each C function it calls is the program's, which
+`UnitLinked.externs` gives, and that the model of each of its system calls agrees with Core's, by
+`Driver.linuxAgrees_sound` of `Link/Compiled.lean`. The link of a program of Millipede modules
+gives `UnitLinked.externs` vacuously, because no unit calls C.
 
 ### The program
 
@@ -844,8 +870,14 @@ the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
 Linux and only from `PassClaims`, which rests on the first claim above.
 
-The headline also has limits that no claim states. It covers programs that call no C, because the
-x86-64 machine environment has no C entries. It covers programs of concrete modules, because
+The headline also has limits that no claim states. It covers programs that call no C. The
+composition of the functions and the modules is stated for programs that call C, by
+`ProgramCode.CFn`, but two things keep the link from giving them a headline: `linkUnits` takes no
+object that defines a C function, and the machine environment of a loaded program has no entries of
+C functions, which the link would have to place at the addresses it gives their symbols;
+`Driver.bounds` makes the bounds of a function that calls C unbounded, because a C function has no
+declaration, so the stack of such a program is not bounded and the machine may fault at its stack's
+end. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
 is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the
@@ -926,6 +958,9 @@ under `Millipede/` that holds each.
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC` | `Link/Steps.lean` | the compiles of a program, and no C |
+| `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
+| `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
+| `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
 | `Link.UnitBuild.realises` | `Link/Realise.lean` | the theorem of one module |
 | `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
 | `Link.realise_parts` | `Link/Modules.lean` | parts compose in order |

@@ -210,42 +210,6 @@ address is one step of the machine, `callC`, rather than a run of code. -/
 def cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
   env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat)
 
-/-- The memory after the answer's bytes `out` are written over the buffers `bufs` in order, each
-taking at most its length, as `MachState.writeBuffers` writes the machine's memory. -/
-def _root_.Millipede.Memory.writeBuffers (mem : Memory) (args : List Nat) : List Buffer → List UInt8 → Memory
-  | [], _ => mem
-  | buf :: bufs, out =>
-    (mem.writeBytes (buf.addr args) (out.take buf.len)).writeBuffers args bufs (out.drop buf.len)
-
-/-- The result words a call of the C function `entry` leaves in `rax` and `rdx`, as `callC`
-sets them from the oracle's result: the hidden pointer, or the result's low word and, for a
-result of two words, its high word. -/
-def cResults (entry : CEntry) (argWords : List Nat) (result : Nat) : List (BitVec 64) :=
-  if entry.hiddenResult then [BitVec.ofNat 64 (argWords.headD 0)].take entry.resultWords
-  else if entry.resultWords = 2 then [BitVec.ofNat 64 result, BitVec.ofNat 64 (result / 2 ^ 64)]
-  else [BitVec.ofNat 64 result].take entry.resultWords
-
-/-- What a call of the C function `entry` with the argument words `args` does to the memory
-`mem` and the world, as the machine's `callC` does it, read on Lin's memory: the call reads its
-input buffers, the oracle answers one extern call, the answer's bytes fill the buffers the call
-writes, and the result words are what `callC` leaves in `rax` and `rdx`, each holding the oracle's
-whole result. The call is stuck when the number of words is not the entry's or a buffer is not
-accessible. -/
-def cCallMeaning (oracle : Oracle) (entry : CEntry) (world : World) (args : List (BitVec 64))
-    (mem : Memory) : Option (CallOutcome 64) :=
-  let argWords : List Nat := args.map (·.toNat)
-  let buffers : SyscallBuffers := entry.buffers argWords
-  if args.length = entry.arity ∧ buffers.accessible argWords mem = true then
-    let bytesIn : List UInt8 :=
-      buffers.inputs.flatMap fun buf => mem.readBytes (buf.addr argWords) buf.len
-    let outcome : ExternOutcome := World.callExtern oracle world
-      { name := .cfn entry.symbol, args := keepWords buffers.addrArgs 0
-          (maskWords entry.argBytes argWords), bytesIn }
-    some { results := cResults entry argWords outcome.answer.result,
-           mem := mem.writeBuffers argWords buffers.writes outcome.answer.bytesOut,
-           world := outcome.world }
-  else none
-
 /-! ## The statement -/
 
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls: each is

@@ -20,7 +20,7 @@ open Millipede Millipede.Link
 /--
 info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (claims : FnClaims L)
   (fn : FnBuild program) (facts : FnFacts program fn)
-  (callees : ∀ (sym : String), sym ∈ fn.calls → program.Realises sym) : program.Realises fn.src.name
+  (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) : program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
@@ -36,10 +36,15 @@ declarations it is compiled against, and `FnFacts` of the function alone. -/
 example {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) :
     UnitLinked program step ↔
       (Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit ∧
-        step.unit.cImports = [] ∧ L.syscalls program.env = L.toolchain.syscalls ∧
+        (∀ parts : Driver.UnitParts L.toolchain,
+          Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
+          ∀ fn ∈ parts.rewritten.fns, ∀ sym sig, (sym, sig) ∈ Lower.externSites fn.body →
+            program.CFn sym sig) ∧
+        L.syscalls program.env = L.toolchain.syscalls ∧
         UnitMeans program step ∧ ∀ decl ∈ step.imports, program.Realises decl.name) :=
-  ⟨fun linked => ⟨linked.compiled, linked.noC, linked.syscalls, linked.means, linked.imports⟩,
-    fun ⟨compiled, noC, syscalls, means, imports⟩ => ⟨compiled, noC, syscalls, means, imports⟩⟩
+  ⟨fun linked => ⟨linked.compiled, linked.externs, linked.syscalls, linked.means, linked.imports⟩,
+    fun ⟨compiled, externs, syscalls, means, imports⟩ =>
+      ⟨compiled, externs, syscalls, means, imports⟩⟩
 
 
 /-! The records the claims of the build give, and the claims themselves, pinned so that no
@@ -88,6 +93,9 @@ fields:
   Millipede.Link.FnBuild.cost : program.symbolCost self.src.name = self.decl.bound
   Millipede.Link.FnBuild.knownCost : ∀ (sym : String) (d : Core.Decl),
       Core.Decl.find? self.known sym = some d → program.symbolCost sym = d.bound
+  Millipede.Link.FnBuild.codeCalls : ∀ (sym : String),
+      sym ∈ Backend.callSyms self.allocated.code →
+        sym ∈ self.core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body)
 constructor:
   Millipede.Link.FnBuild.mk {L : LinkTarget} {program : ProgramCode L} (src core : Core.Fn) (flatFn : Flat.Fn)
     (allocated : Lin.Fn (Lin.Loc L.Reg)) (addr : Nat) (inlinable : List Core.Fn) (callable : List (String × Core.Sig))
@@ -118,7 +126,11 @@ constructor:
       Driver.checkCodeLength L.toolchain (Driver.fnCostModel L.toolchain core) core allocated = Except.ok ())
     (cost : program.symbolCost src.name = decl.bound)
     (knownCost :
-      ∀ (sym : String) (d : Core.Decl), Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound) :
+      ∀ (sym : String) (d : Core.Decl), Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound)
+    (codeCalls :
+      ∀ (sym : String),
+        sym ∈ Backend.callSyms allocated.code →
+          sym ∈ core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body)) :
     FnBuild program
 -/
 #guard_msgs in #print FnBuild
@@ -138,9 +150,9 @@ fields:
   Millipede.Link.UnitBuild.calls : ∀ (index : Nat) (fn : FnBuild program),
       self.fns[index]? = some fn →
         ∀ (sym : String),
-          sym ∈ fn.calls →
+          sym ∈ fn.sourceCalls →
             (∃ earlier, earlier < index ∧ Option.map (fun x => x.src.name) self.fns[earlier]? = some sym) ∨
-              (∃ decl, decl ∈ self.step.imports ∧ decl.name = sym) ∨ sym ∈ self.step.unit.cImports
+              ∃ decl, decl ∈ self.step.imports ∧ decl.name = sym
   Millipede.Link.UnitBuild.inlinable : ∀ (index : Nat) (fn : FnBuild program),
       self.fns[index]? = some fn →
         fn.inlinable = Inline.visible self.step.imports (List.map (fun x => x.src) (List.take index self.fns))
@@ -155,9 +167,9 @@ constructor:
       ∀ (index : Nat) (fn : FnBuild program),
         fns[index]? = some fn →
           ∀ (sym : String),
-            sym ∈ fn.calls →
+            sym ∈ fn.sourceCalls →
               (∃ earlier, earlier < index ∧ Option.map (fun x => x.src.name) fns[earlier]? = some sym) ∨
-                (∃ decl, decl ∈ step.imports ∧ decl.name = sym) ∨ sym ∈ step.unit.cImports)
+                ∃ decl, decl ∈ step.imports ∧ decl.name = sym)
     (inlinable :
       ∀ (index : Nat) (fn : FnBuild program),
         fns[index]? = some fn →
@@ -171,7 +183,8 @@ info: structure Millipede.Link.FnFacts {L : LinkTarget} (program : ProgramCode L
 number of parameters: 3
 fields:
   Millipede.Link.FnFacts.source : program.core fn.src.name = Core.Fn.meaning program.coreCtx fn.src
-  Millipede.Link.FnFacts.noExterns : Lower.externSites fn.core.body = []
+  Millipede.Link.FnFacts.externs : ∀ (sym : String) (sig : Core.Sig),
+      (sym, sig) ∈ Lower.externSites fn.core.body → program.CFn sym sig
   Millipede.Link.FnFacts.checked : Check.fn Core.Width.w64 (Lower.callSites fn.core.body) fn.core = Except.ok () ∧
       Borrow.fn Core.Width.w64 fn.core = Except.ok ()
   Millipede.Link.FnFacts.syscalls : ∀ (number : Nat) (sig : Core.Sig),
@@ -180,7 +193,7 @@ fields:
 constructor:
   Millipede.Link.FnFacts.mk {L : LinkTarget} {program : ProgramCode L} {fn : FnBuild program}
     (source : program.core fn.src.name = Core.Fn.meaning program.coreCtx fn.src)
-    (noExterns : Lower.externSites fn.core.body = [])
+    (externs : ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.externSites fn.core.body → program.CFn sym sig)
     (checked :
       Check.fn Core.Width.w64 (Lower.callSites fn.core.body) fn.core = Except.ok () ∧
         Borrow.fn Core.Width.w64 fn.core = Except.ok ())
@@ -273,15 +286,16 @@ fields:
   Millipede.Link.UnitSetting.concrete : Driver.concrete step.module = true
   Millipede.Link.UnitSetting.distinct : (List.map (fun x => x.name) step.module.fns).Nodup
   Millipede.Link.UnitSetting.compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit
-  Millipede.Link.UnitSetting.noC : step.unit.cImports = []
+  Millipede.Link.UnitSetting.cStack : ∀ (sym : String),
+      sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack
   Millipede.Link.UnitSetting.placed : UnitPlaced program step
   Millipede.Link.UnitSetting.means : UnitMeans program step
 constructor:
   Millipede.Link.UnitSetting.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
     (concrete : Driver.concrete step.module = true) (distinct : (List.map (fun x => x.name) step.module.fns).Nodup)
     (compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit)
-    (noC : step.unit.cImports = []) (placed : UnitPlaced program step) (means : UnitMeans program step) :
-    UnitSetting program step
+    (cStack : ∀ (sym : String), sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack)
+    (placed : UnitPlaced program step) (means : UnitMeans program step) : UnitSetting program step
 -/
 #guard_msgs in #print UnitSetting
 

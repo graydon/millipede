@@ -191,6 +191,14 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
 @[simp] theorem link_stubStack : link.stubStack = reactorStack := rfl
 @[simp] theorem link_stubSteps : link.stubSteps = reactorSteps := rfl
 
+/-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
+theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
+    (isC : target.cCall env addr = some meaning) {world args mem outcome}
+    (called : meaning world args mem = some outcome) :
+    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
+  obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
+  exact cCallMeaning_outcome called
+
 /-- **x86-64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
   select := Backend.select_correct target Sel.laws Sel.patterns
@@ -207,6 +215,8 @@ theorem link_facts : link.Facts where
   loadEnv_syscalls _ _ := rfl
   loadEnv_executable _ _ _ _ := rfl
   loadEnv_noC _ _ _ := rfl
+  cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
+  cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   offset_zero := Sel.laws.offset_zero
   relocs _ _ assembled reloc member :=
     let ⟨pc32, fits⟩ := assemble_relocs assembled reloc member

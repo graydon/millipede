@@ -13,7 +13,7 @@ of it. A target proves its `Laws`, the facts of its machine model and registers,
 `Millipede.X64.select_correct` proves `Millipede.X64.SelectCorrect`, the statement the linker's
 proofs use, from the generic theorem for `X64.target` through `X64.realises_iff`. A symbol at the
 entry of a C function realises its meaning when Lin's call environment gives what
-`Millipede.X64.cCallMeaning` gives, the call that the machine model makes in one step and trusts
+`Millipede.cCallMeaning` gives, the call that the machine model makes in one step and trusts
 the C function to keep. `Millipede.A64.select_correct` and `Millipede.RV64.select_correct` prove
 the same for AArch64 and RISC-V.
 
