@@ -80,17 +80,22 @@ theorem MemKept.of_stepN {t : SelTarget} (laws : t.Laws) {env : t.Env} :
     obtain ⟨middle, hstep, hrest⟩ := hrun
     exact (laws.step_kept env state middle hstep).trans (MemKept.of_stepN laws steps hrest)
 
-/-- An assembled function stays placed when the memory keeps the code. -/
-theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
-    {instrs : List t.Instr} {asm : AsmOut} {mem mem' : Memory}
-    (placed : t.Placed env placement instrs asm mem) (hkept : MemKept mem mem') :
-    t.Placed env placement instrs asm mem' := by
-  refine { placed with codeIn := fun piece hpiece => ?_ }
-  have hplaced := placed.codeIn piece hpiece
+/-- Code stays placed when the memory keeps it. -/
+theorem CodeIn.of_kept {t : SelTarget} {env : t.Env} {code : List CodePiece} {mem mem' : Memory}
+    (codeIn : t.CodeIn env mem code) (hkept : MemKept mem mem') : t.CodeIn env mem' code := by
+  intro piece hpiece
+  have hplaced := codeIn piece hpiece
   refine ⟨Eq.trans (List.map_congr_left fun i hi => ?_) hplaced.bytesAt, hplaced.fetchable,
     fun i hi => ?_, hplaced.noWrap⟩
   · exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
   · rw [(access_of_regions hkept.regions _ _).2]; exact hplaced.readOnly i hi
+
+/-- An assembled function stays placed when the memory keeps the code. -/
+theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
+    {instrs : List t.Instr} {asm : AsmOut} {mem mem' : Memory}
+    (placed : t.Placed env placement instrs asm mem) (hkept : MemKept mem mem') :
+    t.Placed env placement instrs asm mem' :=
+  { placed with codeIn := placed.codeIn.of_kept hkept }
 
 /-! ## Runs of instruction lists -/
 

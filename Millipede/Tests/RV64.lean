@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Tests.MachineRun
-public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.Toolchain
 meta import Millipede.Tests.MachineRun
-meta import Millipede.Target.RV64.SelectCorrect
+meta import Millipede.Target.RV64.Toolchain
 
 /-!
 # The programs of the end-to-end test on the RISC-V 64 model

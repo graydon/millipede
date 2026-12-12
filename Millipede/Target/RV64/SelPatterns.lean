@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.Target
 public import Millipede.Backend.SelFixed
 
 /-!

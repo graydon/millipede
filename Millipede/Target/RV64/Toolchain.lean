@@ -2,6 +2,8 @@ module
 
 public import Millipede.Target.RV64.Select
 public import Millipede.Target.RV64.Asm
+public import Millipede.Target.RV64.Target
+public import Millipede.Link.Target
 public import Millipede.Backend.Emit
 public import Millipede.Backend.Pipeline
 public import Millipede.Backend.Toolchain
@@ -9,8 +11,9 @@ public import Millipede.Backend.Toolchain
 /-!
 # The RISC-V 64 Linux target
 
-`RV64.linuxToolchain` is the toolchain of RISC-V 64 Linux, `RV64.machineModel` the trusted model
-of the machine, and `RV64.linux` joins the two.
+`RV64.link` is RISC-V 64 Linux as a `LinkTarget`: RISC-V under the standard convention with the
+data the link adds. `RV64.linuxToolchain` is its toolchain and `RV64.linux` its target, which joins
+the toolchain with the trusted model of the machine.
 -/
 
 @[expose] public section
@@ -24,10 +27,6 @@ open Millipede.Backend (roundUp16)
 /-- How RISC-V code is laid out in `.text`: each function at a multiple of 16 bytes, with zero
 bytes, which are an illegal instruction, in the gaps. -/
 def textLayout : Backend.TextLayout := { machine := .riscv64, fnAlign := 16, padByte := 0 }
-
-/-- The relocatable object of a Lin module after register allocation. -/
-def emitModule (mod : Lin.Module (Lin.Loc Reg)) : Except String Obj.Object :=
-  Backend.emitModule textLayout (fun fn => do assemble (← select fn)) mod
 
 /-- The registers the reactor zeroes, all but `zero` and `sp`, so no value is ever undefined. -/
 def zeroedRegs : List Reg :=
@@ -58,42 +57,13 @@ def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   let instrs := reactorInstrs { init := "", step := "", rootBytes }
   ((instrs.takeWhile (· != .label 0)).length, 3)
 
-/-- The object of the reactor, which defines `_start` and imports `init` and `step`. -/
-def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
-  let asm ← assemble (reactorInstrs stub)
-  Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
-
 /-- The number of machine instructions selection and assembly give an allocated function. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let asm ← assemble (← select fn)
   return asm.bytes.length / instrLength
 
-/-- The toolchain of RISC-V 64 Linux. -/
-def linuxToolchain : Toolchain where
-  name := "riscv64-linux"
-  width := Core.Width.w64
-  syscalls := SyscallSpec.linux
-  syscallAgrees := SyscallSpec.linuxAgrees .w64
-  Reg := Reg
-  allocate := Backend.run regConv
-  emit := emitModule
-  frameBytes := fun fn => (Frame.ofFn fn).stackBytes
-  objectFormat := .elf .riscv64
-  os := Os.linux
-  entryStub := reactorObject
-  stubStack := reactorStack
-  stubSteps := reactorSteps
-  costModel := Backend.costModel
-  codeLength := codeLength
-  exits := Backend.linuxExits
-  entryCode := "RV64.reactorInstrs, run by no theorem yet (doc/claims/rv64.md)"
-
 /-- What the machine runs a loaded program against. -/
 abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
-
-/-- The machine as a semantics, whose steps are those of `step`. -/
-def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
-  Backend.stepSemantics (step (machEnv oracle loaded)) (·.world) (·.exitStatus.isSome)
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
 entry, `sp` at the top of the stack, every other register undefined, and no events. -/
@@ -101,14 +71,27 @@ def startState (loaded : Loader.Loaded) : MachState :=
   { regs := fun reg => if reg = .sp then some (BitVec.ofNat 64 loaded.stackPointer) else none,
     pc := BitVec.ofNat 64 loaded.entry, mem := loaded.memory, world := [] }
 
-/-- The machine model of RISC-V 64 Linux. -/
-def machineModel : MachineModel where
-  semantics := machineSemantics
-  start _ loaded := startState loaded
-  stackPointer _ _ state := ((state.regs .sp).map BitVec.toNat).getD 0
+/-- The RISC-V 64 Linux target: RISC-V under the standard convention with the data the link
+adds. -/
+abbrev link : Link.LinkTarget where
+  toSelTarget := target
+  inhabited := (inferInstance : Inhabited Reg)
+  name := "riscv64-linux"
+  textLayout := textLayout
+  reactorInstrs := reactorInstrs
+  rootFits _ := true
+  stubStack := reactorStack
+  stubSteps := reactorSteps
+  codeLength := codeLength
+  entryCode := "RV64.reactorInstrs, run by no theorem yet (doc/claims/rv64.md)"
+  loadEnv := machEnv
+  start := startState
+
+/-- The toolchain of RISC-V 64 Linux. -/
+abbrev linuxToolchain : Toolchain := link.toolchain
 
 /-- The target RISC-V 64 Linux. -/
-def linux : Target := { toolchain := linuxToolchain, machine := machineModel }
+abbrev linux : Target := link.target
 
 end RV64
 
