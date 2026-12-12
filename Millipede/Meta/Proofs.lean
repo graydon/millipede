@@ -409,21 +409,18 @@ given, a statement that equals `stmt` by unfolding `f`. On failure, return the e
 left as a message and add nothing. The lemmas that the tactic realizes stay private to the module
 either way, and the proof is refused when it relies on the body of another function of the
 module. -/
-def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option Term := none) :
+def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
+    (goal? : Option (TermElabM Expr) := none) :
     CommandElabM (Option MessageData) := withStdWP <| liftTermElabM <| withCurrHeartbeats <|
     -- the tactic's own bound is below, and what follows it, such as the checks of the proof, has
     -- as much again
     withTheReader Core.Context (fun c =>
       { c with maxHeartbeats := 2 * mp.proofHeartbeats.get c.options * 1000 }) do
-  let elabStmt (t : Term) : TermElabM Expr := do
-    let ty ← elabType t
-    synthesizeSyntheticMVarsNoPostponing
-    instantiateMVars ty
   if (← getEnv).contains name then
     return some m!"`{name}` is refused: a declaration that `mp` did not make has its name, which \
       is reserved for a contract theorem of `{name.getPrefix}`"
-  let ty ← elabStmt stmt
-  let goal ← mkFreshExprMVar (← match goal? with | some g => elabStmt g | none => pure ty)
+  let ty ← stmt
+  let goal ← mkFreshExprMVar (← goal?.getD (pure ty))
   let env ← getEnv
   let before ← Core.getMessageLog
   Core.resetMessageLog
@@ -458,6 +455,15 @@ def tryProve (name : Name) (stmt : Term) (tac : TSyntax `tactic) (goal? : Option
     setEnv env
     return some msg
   addProof name ty value env
+
+/-- Add the theorem `name` of a function with the proof term that `proof` builds of `stmt`, as
+`tryProve` adds one that a tactic proves, and return why it is refused, if it is. -/
+def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
+    CommandElabM (Option MessageData) := liftTermElabM do
+  if (← getEnv).contains name then
+    return some m!"`{name}` is refused: a declaration that `mp` did not make has its name, which \
+      is reserved for a contract theorem of `{name.getPrefix}`"
+  addProof name stmt (← proof) (← getEnv)
 
 /-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
 made any other way does not count. -/
@@ -689,7 +695,7 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
   let tac ← if info.hasRequires then
       `(tactic| (intro $xs* h; simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h))
     else `(tactic| (intro $xs* _; trivial))
-  if let some msg ← tryProve name (← liftTermElabM (preOfSomeStatement info.toFnDecl)) tac then
+  if let some msg ← tryProve name (preOfSomeStatement info.toFnDecl) tac then
     logError msg
 
 /-- Prove what `mp def` can of a function once its normal-form specification `f.spec` is proved
@@ -710,35 +716,49 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
   let specProved ← hasTheorem (info.name ++ `spec)
   let denoteProved := info.hasNormalForm && (← hasTheorem denoteName)
   let safeName := info.name ++ `safe
+  -- the interval analysis needs the numbers of a Core term, which a generic function's lacks; its
+  -- proof is a term, which the kernel checks by running the analysis
+  if !(← hasTheorem safeName) && info.generic.isEmpty && Core.Fn.check info.body then
+    -- the arguments are explicit, so that the analysis runs in the kernel alone
+    let core := Lean.mkConst (coreName env info.name)
+    if let some msg ← proveByTerm safeName (Lean.mkConst (info.name ++ `SafeGoal)) do
+        let hsig ← mkEqRefl (mkApp (Lean.mkConst ``Millipede.Core.Fn.sig) core)
+        let checked ← mkEqRefl (Lean.mkConst ``Bool.true)
+        withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
+          mkLambdaFVars #[width] (mkAppN (Lean.mkConst ``Millipede.Core.Fn.safe_of_check)
+            #[core, width, Lean.mkConst (info.name ++ `specs),
+              Lean.mkConst (info.name ++ `coreSpec), hsig, checked]) then
+      left := left ++ [msg]
   if !(← hasTheorem safeName) then
-    let core := coreIdent env info.name
-    let checked ← `((by decide : Millipede.Core.Fn.check $core = true))
-    let safeGoal := mkCIdent (info.name ++ `SafeGoal)
-    let exactCheck ← `(tactic| exact Millipede.Core.Fn.safe_of_check rfl $checked)
-    -- the interval analysis needs the numbers of a Core term, which a generic function's lacks
-    let mut tacs := #[← if info.generic.isEmpty then
-        `(tactic| (unfold $safeGoal:ident; intro width; $exactCheck:tactic))
-      else `(tactic| fail "the interval analysis does not read a generic function")]
+    let safeGoal := pure (Lean.mkConst (info.name ++ `SafeGoal))
+    let mut tacs := #[]
     if denoteProved && specProved then
       tacs := tacs.push (← if info.effectful then effectSafeTactic info.toFnDecl calleeDecls
         else bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     -- without an `ensures` clause the triple is `f.spec` itself, whose proof has just failed
     if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
       tacs := tacs.push (← bridgeTactic info.toFnDecl calleeDecls (.safeByTriple triple))
-    let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
-      `(tactic| first | $acc:tactic | $t:tactic)
-    if let some msg ← tryProve safeName safeGoal tac then
-      left := left ++ [msg]
+    if tacs.isEmpty then
+      let why := if info.generic.isEmpty then m!"the interval analysis does not show it"
+        else m!"the interval analysis does not read a generic function"
+      left := left ++ [m!"`{safeName}` is not proved: {why}"]
+    else
+      let tac ← tacs[1:].foldlM (init := tacs[0]!) fun acc t =>
+        `(tactic| first | $acc:tactic | $t:tactic)
+      if let some msg ← tryProve safeName safeGoal tac then
+        left := left ++ [msg]
   let contractName := info.name ++ `contract
-  let contractGoal := mkCIdent (info.name ++ `Contract)
+  let contractStmt := Lean.mkConst (info.name ++ `Contract)
+  let contractGoal := pure contractStmt
   if !(← hasTheorem contractName) then
     if info.effectful && info.hasNormalForm && denoteProved && specProved then
       if let some msg ← tryProve contractName contractGoal
           (← effectContractTactic info.toFnDecl calleeDecls) then
         left := left ++ [msg]
     else if info.effectful && !info.hasNormalForm && !info.hasEnsures then
-      if let some msg ← tryProve contractName contractGoal
-          (← `(tactic| (unfold $contractGoal:ident; intro _ _ _ _; trivial))) then
+      -- the postcondition of a function that promises nothing is `True`
+      if let some msg ← proveByTerm contractName contractStmt do
+          forallTelescopeReducing contractStmt fun xs _ => mkLambdaFVars xs (mkConst ``True.intro) then
         left := left ++ [msg]
     else if denoteProved && !info.effectful && (specProved || !info.hasEnsures) then
       if let some msg ← tryProve contractName contractGoal
@@ -770,8 +790,8 @@ def safeLeftWithSpec (info : LocalFn) : CommandElabM Bool := do
 /-- Prove the specification `f.spec` of the normal form with `tac` and tag it `@[spec]`. -/
 def proveSpec (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (Option MessageData) := do
   let specName := info.name ++ `spec
-  let goal ← liftTermElabM (specStatement info (mkCIdent (hiddenName (← getEnv) info.name)))
-  if let some msg ← tryProve specName (← liftTermElabM (specStatement info)) tac goal then
+  let hidden := hiddenName (← getEnv) info.name
+  if let some msg ← tryProve specName (specStatement info) tac (some (specStatement info hidden)) then
     return some msg
   elabGenerated (← `(attribute [spec] $(mkCIdent specName)))
   return none
@@ -815,18 +835,14 @@ def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn
   let costName := info.name ++ `cost
   liftTermElabM (addMpDef costName (mkConst ``Nat) (mkNatLit declared) (expose := true))
   -- each callee's cost is the number its declaration record publishes
-  let terms := bound.terms.toArray
-  let calleeCosts ← terms.mapM fun (sym, _) =>
-    `(($(quote sym), $(quote (calleeCost sym))))
-  let lookup ← `(fun sym => (([$calleeCosts,*] : List (String × Nat)).lookup sym).getD 0)
   let costLe := info.name ++ `CostLe
-  let costStmt ← `((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64
-      $(coreIdent env info.name)).eval $lookup ≤ $(mkCIdent costName))
-  elabGenerated (← `(@[no_expose] public def $(rootIdent costLe) : Prop := $costStmt)) [costLe]
-  checkGenerated costLe #[] costStmt (← `(Prop))
-  liftTermElabM (addEqnLemmas costLe)
-  let _ ← tryProve (info.name ++ `cost_le) (mkCIdent costLe)
-    (← `(tactic| (unfold $(mkCIdent costLe):ident; decide)))
+  let stmt ← liftTermElabM do
+    let stmt ← costStatement info (bound.terms.toArray.map fun (sym, _) => (sym, calleeCost sym))
+    addStatement costLe (mkSort .zero) stmt (expose := false)
+    return stmt
+  -- the kernel decides the statement, which holds because the inferred bound is at most the
+  -- declared one
+  let _ ← proveByTerm (info.name ++ `cost_le) (mkConst costLe) (mkDecideProof stmt)
   return { info with costBound := declared }
 
 end Millipede.Meta

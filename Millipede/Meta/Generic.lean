@@ -98,14 +98,6 @@ def withParamsOf {α : Type} (info : FnDecl) (x : TermElabM α) : TermElabM α :
   modifyEnv (genericScopeExt.setState · (info.generic.map (·.1)).toArray)
   try x finally modifyEnv (genericScopeExt.setState · saved)
 
-/-- `stmt` for every value of the parameters of the function `info`, each bound as an implicit
-variable, so that a statement about a generic function names no section variable. -/
-def forallParams (info : FnDecl) (stmt : Term) : TermElabM Term :=
-  info.generic.foldrM (init := stmt) fun (name, param) acc =>
-    match param with
-    | .type _ => `(∀ {$(mkIdent name) : Type}, $acc)
-    | .size _ => `(∀ {$(mkIdent name) : Nat}, $acc)
-
 /-! ## Calls of generic functions -/
 
 /-- Record that parameter `k` is `arg`, which must agree with what is already recorded. -/
@@ -242,26 +234,9 @@ def genericBinderNames (info : FnDecl) : Array Ident :=
     | .type _ => #[mkIdent name, mkIdent (name.appendAfter "_data")]
     | .size _ => #[mkIdent name]
 
-/-- What the Core statements of the generic function `info` assume of the arguments of an
-instance: the type of each type parameter is not passed by reference, and each size is below
-`2^32`. -/
-def genericHyps (info : FnDecl) : TermElabM (Array Term) :=
-  info.generic.toArray.mapM fun (name, param) => do
-    let x := mkIdent name
-    match param with
-    | .type _ => `(Millipede.Core.Ty.isByRef ($(mkCIdent ``Millipede.Data.ty) $x) = false)
-    | .size _ => `($x < 2 ^ 32)
-
 /-- The names that `intro` gives the hypotheses of `genericHyps`, in order. -/
 def genericHypNames (info : FnDecl) : Array Ident :=
   info.generic.toArray.map fun (name, _) => mkIdent (name.appendAfter "_fits")
-
-/-- `stmt` for every value of the parameters of the function `info`, bound by `genericBinders`,
-under the hypotheses `genericHyps`, or `stmt` itself for a function that is not generic. -/
-def forallGeneric (info : FnDecl) (stmt : Term) : TermElabM Term := do
-  if info.generic.isEmpty then return stmt
-  let body ← (← genericHyps info).foldrM (fun h acc => `($h → $acc)) stmt
-  `(∀ $(← genericBinders info)*, $body)
 
 /-- The arguments of the instance that the statements of the generic function `info` are about,
 as a Lean term over its parameters: `Data.ty T` for a type parameter and `n` for a size. -/
@@ -271,14 +246,6 @@ def instArgsTerm (info : FnDecl) : TermElabM Term := do
     | .type _ => `(Millipede.Core.GenericArg.type ($(mkCIdent ``Millipede.Data.ty) $(mkIdent name)))
     | .size _ => `(Millipede.Core.GenericArg.size $(mkIdent name))
   `([$args,*])
-
-/-- The Core term that the statements of the function `info` are about: the term `core` itself,
-or for a generic function its instance under `instArgsTerm`. -/
-def statedCore (info : FnDecl) (core : Term) : TermElabM Term := do
-  if info.generic.isEmpty then return core
-  let args ← instArgsTerm info
-  `(Millipede.Core.Fn.inst (Millipede.Core.Generic.instanceSymbol $(quote info.sym) $args) $args
-      $core)
 
 /-- The named arguments that instantiate a statement of the generic function `generic` at the
 arguments of `call`. -/
@@ -294,25 +261,6 @@ def instanceNamedArgs (generic : FnDecl) (call : InstanceCall) :
 def appNamed (fn : Term) (named : Array (TSyntax ``Lean.Parser.Term.namedArgument)) : Term :=
   if named.isEmpty then fn
   else ⟨mkNode ``Lean.Parser.Term.app #[fn, mkNullNode (named.map (·.raw))]⟩
-
-/-- The named arguments that pass the parameters of the generic function `info` on to one of its
-own statements, as `(T := T)`. -/
-def selfNamedArgs (info : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.namedArgument)) :=
-  info.generic.toArray.mapM fun (name, _) =>
-    `(Lean.Parser.Term.namedArgument| ($(mkIdent name) := $(mkIdent name)))
-
-/-- The statement `part` of the callee `c` as a caller's statements cite it, with the symbol it
-is called by: for a function that is not generic, `c.part` under `c`'s symbol, and for a generic
-function, `c.part` at the arguments of each instance among `calls`, under the instance's
-symbol. -/
-def calleeStatements (env : Environment) (calls : List InstanceCall) (c : Name) (part : Name) :
-    TermElabM (List (String × Term)) := do
-  let some decl := findFn? env c | return [(toString c, mkCIdent (c ++ part))]
-  if decl.generic.isEmpty then
-    return [(decl.sym, mkCIdent (c ++ part))]
-  (calls.filter (·.fn == c)).mapM fun call => do
-    let named ← instanceNamedArgs decl call
-    return (call.request.symbol, appNamed (mkCIdent (c ++ part)) named)
 
 /-- Whether `mp def` states the Core statements of `info`: each function it calls that is not an
 extern has them, the generic functions whose instances it calls among them. -/

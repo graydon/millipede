@@ -125,10 +125,10 @@ public import Millipede.Meta
 public section
 instance (priority := high) seedData : Millipede.Data Bool := ⟨.u64, fun _ => .u64 0⟩
 EOF
-# Modules that must not compile, each with the text its error must hold: a macro that adds a fact
-# to the `g.Agrees` that `mp def` generates, which `mp` would record as its own and `checkSealed`
-# would let a caller's proof read, refused by `checkGenerated`, `mp`'s check that the definition is
-# the one it built. The macro is declared in a module whose name `mp` admits, as it admits Lean's
+# Modules that must not compile, each with the text its error must hold: a macro that rewrites the
+# `g.coreSpec` that `mp def` elaborates from syntax, which `mp` would record as its own and
+# `checkSealed` would let a caller's proof read, refused by `checkGenerated`, `mp`'s check that the
+# definition is the one it built. The macro is declared in a module whose name `mp` admits, as it admits Lean's
 # and the elaborator's, so that it reaches that check (a helper, compiled first); it is named under
 # `Lake`, because a directory `Millipede/` among the seeds would hide the library's on the search
 # path.
@@ -141,9 +141,9 @@ module
 public import Millipede.Meta
 public section
 def seedG (n : Nat) : Option Nat := some n
-open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "Agrees" && ((toString v.raw.getKind).splitOn "∧").length == 1 then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ seedG 3 = some 3) else Lean.Macro.throwUnsupported
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public noncomputable def $n:ident : $ty := $v) => match v with | `(Millipede.Core.Spec.mk ($_).sig ($_).contract) => Lean.Macro.throwUnsupported | _ => if n.raw.getId.toString.endsWith "coreSpec" then `(declaration| @[expose] public noncomputable def $n:ident : $ty := Millipede.Core.Spec.mk ($v).sig ($v).contract) else Lean.Macro.throwUnsupported
 EOF
-refuse SeedAltersAgrees 'is not the definition `mp` generated' <<'EOF'
+refuse SeedAltersSpec 'is not the definition `mp` generated' <<'EOF'
 module
 public import Millipede.Meta
 public import Lake.SeedAlterMacro

@@ -308,7 +308,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let stated := coreStated (← getEnv) info
   if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
   if info.hasNormalForm && stated then
-    withNamedQuotContext name "denote" (defineDenoteStatement info)
+    withNamedQuotContext name "denote" (liftTermElabM (defineDenoteStatement info))
     if let some (b, _) := typed? then proveTypedDenote info b
   modifyEnv fun env => addLocalFn env info
   if stated then provePreOfSome info
@@ -354,7 +354,7 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
     if !info.hasNormalForm || (info.effectful && (← hasTheorem (name ++ `spec))) then
       -- a function without a normal form, or an effectful one whose specification is proved, has
       -- its safety goal proved directly
-      if let some msg ← tryProve (name ++ `safe) (mkCIdent (name ++ `SafeGoal)) tac then
+      if let some msg ← tryProve (name ++ `safe) (pure (Lean.mkConst (name ++ `SafeGoal))) tac then
         throwErrorAt id msg
     else
       if ← hasTheorem (name ++ `spec) then
