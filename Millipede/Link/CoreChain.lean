@@ -216,17 +216,34 @@ theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : Bit
   simp only [Backend.SelTarget.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset] at *
   omega
 
-/-- The machine code of a compiled Core function realises the function's Core meaning, when the
-symbols it calls realise theirs. `Lower.Statement`, applied to the caller's memory with the data
-block's bytes taken from the machine, gives a Flat run that represents the Core result, and
-`flat_realises` gives a machine run that ends as that Flat run does. The two memories differ only
-in the data block, which lies in the call's stack, where the caller's memory has no region. -/
-theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+/-- The machine code of a compiled Core function realises the function's Core meaning within a cost,
+when the machine runs the code as the Flat function runs, within that cost, from every Flat run that
+charges at most the steps of the function's body. `Lower.Statement`, applied to the caller's memory
+with the data block's bytes taken from the machine, gives a Flat run that represents the Core
+result, and `machine` gives a machine run that ends as that Flat run does. The two memories differ
+only in the data block, which lies in the call's stack, where the caller's memory has no region. -/
+theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
+    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64} {cost : Option Nat}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
-    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) none
+    (machine : ∀ (entry : L.State) (sp retAddr : BitVec 64) (args : List (BitVec 64))
+      (linMem : Memory) (hidden : Nat → Bool) (out : CallOutcome 64) (fuel flatCost : Nat),
+      L.CodeIn env (L.mem entry) placement.code →
+      L.EntryOk placement.codeBase args retAddr (L.stackNeed placement allocated) entry sp →
+      Backend.MemView linMem (L.mem entry) (fun a => hidden a || Backend.inRange
+        (sp.toNat + L.retBytes - L.stackNeed placement allocated)
+        (L.stackNeed placement allocated) a) →
+      (∀ addr, L.undef entry addr = false) →
+      flatFn.run (flatCtx L env calls) fuel (L.dataAddrAt (L.frameOf allocated) sp) (L.world entry)
+        args (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
+          (L.frameOf allocated).dataBytes) = .returned ⟨out, flatCost⟩ →
+      flatCost ≤ f.body.stepBound .w64 →
+      ∃ (steps : Nat) (final : L.State), L.stepN env steps entry = some final ∧
+        (L.ExitOk entry sp retAddr (L.stackNeed placement allocated) hidden out final ∨
+          L.ExitedEarly out final) ∧
+        L.SpWithin env entry steps (sp.toNat + L.retBytes - L.stackNeed placement allocated)
+          (sp.toNat + L.retBytes) ∧ ∀ bound, cost = some bound → steps ≤ bound) :
+    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) cost
       f.sig (f.meaning core) := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents coreReturns
@@ -265,7 +282,7 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
       simp [notStack addr readable] at free
   -- lower gives a Flat run whose outcome represents the Core result
   have premises := compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
-  obtain ⟨out, ⟨fuel, cost, ran, -⟩, outRepresents⟩ :=
+  obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ :=
     lower .w64 core (flatCtx L env calls) f flatFn dataAddr (callStack L sp need) compiled.lowered
       premises conv convOk vals (L.world entry) result (args.map BitVec.toNat) flatMem
       (fun word mem => by
@@ -278,12 +295,28 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
     exact List.map_congr_left fun arg _ => by simp [Core.Width.w64]
   rw [argsBack] at ran
   -- selection gives a machine run that ends as the Flat run does
-  obtain ⟨steps, final, stepped, exit, within⟩ :=
-    flat_realises proved compiled.compiled callees entry sp retAddr args linMem hidden out codeIn
-      entryOk
-      view defined ⟨fuel, ⟨out, cost⟩, ran, rfl⟩
+  obtain ⟨steps, final, stepped, exit, within, stepsLe⟩ :=
+    machine entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined ran
+      flatCostLe
   rw [sameView] at outRepresents
   exact ⟨out, steps, final, Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents,
-    stepped, exit, within, fun _ none => by cases none⟩
+    stepped, exit, within, stepsLe⟩
+
+/-- The machine code of a compiled Core function realises the function's Core meaning, when the
+symbols it calls realise theirs. It is `core_realises_of_flat` with the machine run `flat_realises`
+gives. -/
+theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+    {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
+    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
+    (compiled : CoreCompiled core f flatFn allocated env placement calls)
+    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
+    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) none
+      f.sig (f.meaning core) :=
+  core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
+      codeIn entryOk view defined ran _ =>
+    let ⟨steps, final, stepped, exit, within⟩ := flat_realises proved compiled.compiled callees
+      entry sp retAddr args linMem hidden out codeIn entryOk view defined
+      ⟨fuel, ⟨out, flatCost⟩, ran, rfl⟩
+    ⟨steps, final, stepped, exit, within, fun _ none => by cases none⟩
 
 end Millipede.Link

@@ -91,7 +91,13 @@ theorem step_events {env : MachEnv} {state next : MachState} (stepped : step env
 
 /-- **AArch64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
-  select := select_correct
+  selectWithin := Backend.select_correct_within target laws patterns
+  codeLength_ge fn count instrs counted selected := by
+    have selected : A64.select fn = .ok instrs := selected
+    have counted : A64.codeLength fn = .ok count := counted
+    simp only [A64.codeLength, selected, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at counted
+    exact Nat.le_of_eq counted
   retBytes_le := by decide
   ended := fun env state halted => by
     have halted : state.exitStatus.isSome = true := halted

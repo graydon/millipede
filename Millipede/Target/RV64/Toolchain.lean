@@ -62,10 +62,10 @@ def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   ((reactorPrefix rootBytes).length + 2, 3)
 
-/-- The number of machine instructions selection and assembly give an allocated function. -/
+/-- The number of instructions selection gives for an allocated function, labels included. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
-  let asm ← assemble (← select fn)
-  return asm.bytes.length / instrLength
+  let instrs ← select fn
+  return instrs.length
 
 /-- What the machine runs a loaded program against. -/
 abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded

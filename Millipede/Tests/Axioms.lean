@@ -164,6 +164,15 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
 /-- info: 'Millipede.Link.canonical_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.canonical_realises
 
+/-- info: 'Millipede.Link.core_realises_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.core_realises_within
+
+/-- info: 'Millipede.Lin.Fn.runs_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Lin.Fn.runs_bounded
+
+/-- info: 'Millipede.Lin.tickSpan_ranked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Lin.tickSpan_ranked
+
 /-- info: 'Millipede.Link.realisesCore_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.realisesCore_canonical
 
@@ -175,6 +184,9 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
 
 /-- info: 'Millipede.Backend.select_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.select_correct
+
+/-- info: 'Millipede.Backend.select_correct_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.select_correct_within
 
 /-- info: 'Millipede.X64.select_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.X64.select_correct

@@ -155,7 +155,7 @@ theorem realisesCore_canonical {L : LinkTarget} {env : L.Env} {code : List Backe
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
     {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
     (realises : RealisesCore L env code addr need cost sig (core sym)) :
-    L.Realises env code addr need fun _ _ world args mem outcome =>
+    L.RealisesWithin env code addr need cost fun _ _ world args mem outcome =>
       canonicalCalls .w64 core sigs sym world args mem = some outcome := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined called
   obtain ⟨sig', conv, vals, canonical⟩ := canonicalCalls_call called
@@ -164,11 +164,11 @@ theorem realisesCore_canonical {L : LinkTarget} {env : L.Env} {code : List Backe
   obtain ⟨r, coreCalled, -, outcomeIs⟩ := canonical.result
   let call : CallSite := ⟨sig', conv, args.map BitVec.toNat, linMem, vals⟩
   have repr := representable call rfl canonical.ok (L.world entry) r coreCalled
-  obtain ⟨outcome', steps, final, represents, ran, exit, within, -⟩ :=
+  obtain ⟨outcome', steps, final, represents, ran, exit, within, stepsLe⟩ :=
     realises entry sp retAddr args linMem hidden conv vals r codeIn entryOk view defined
       canonical.ok.conv canonical.ok.represents coreCalled
   obtain ⟨world, results, regions, bytes⟩ := represents_agree canonical.ok repr outcomeIs represents
-  refine ⟨steps, final, ran, ?_, within⟩
+  refine ⟨steps, final, ran, ?_, within, stepsLe⟩
   rcases exit with returned | ended
   · -- the exit shows only what the two outcomes agree on
     refine Or.inl { returned with

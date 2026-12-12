@@ -24,11 +24,11 @@ def RunsToIn (t : SelTarget) (env : t.Env) (state final : t.State) (bound : Nat)
   ∃ steps ≤ bound, t.stepN env steps state = some final ∧
     ∀ k inner, k < steps → t.stepN env k state = some inner → t.regs inner t.sp = t.regs state t.sp
 
-/-- A counted run is a run. -/
+/-- A run counted within two steps is a run. -/
 theorem RunsToIn.runsTo {t : SelTarget} {env : t.Env} {state final : t.State} {bound : Nat}
-    (run : t.RunsToIn env state final bound) : t.RunsTo env state final :=
-  let ⟨steps, _, ran, keeps⟩ := run
-  ⟨steps, ran, keeps⟩
+    (le : bound ≤ 2) (run : t.RunsToIn env state final bound) : t.RunsTo env state final :=
+  let ⟨steps, hle, ran, keeps⟩ := run
+  ⟨steps, Nat.le_trans hle le, ran, keeps⟩
 
 /-- One machine step is a run of at most one step. -/
 theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}

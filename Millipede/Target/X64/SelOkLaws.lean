@@ -94,7 +94,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hrip : state.rip = codeAddr placement asm pc)
     (hstep : target.stepCode instrs pc state = some next) :
-    ∃ steps, target.stepN env steps state =
+    ∃ steps, steps ≤ 2 ∧ target.stepN env steps state =
         some { next.state with rip := codeAddr placement asm next.pc } ∧
       ∀ k inner, k < steps → target.stepN env k state = some inner →
         inner.regs .rsp = state.regs .rsp := by
@@ -102,7 +102,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   obtain ⟨bytes, code⟩ := assembledAt placed
   obtain ⟨steps, hle, hsteps⟩ := X64.assembledRuns env placement instrs asm bytes state pc step code
     hrun hrip hstep'
-  refine ⟨steps, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
+  refine ⟨steps, by omega, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
   obtain rfl : k = 0 := by omega
   cases h; rfl
 

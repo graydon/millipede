@@ -109,8 +109,12 @@ def target : Target := { toolchain := L.toolchain, machine := L.machineModel }
 evidence about the target's machine, assembler and loader, and none of it is about the passes
 before selection. -/
 structure Facts : Prop where
-  /-- selection is correct, as `Backend.select_correct` proves it from the target's laws -/
-  select : L.SelectCorrect
+  /-- selection is correct and takes few machine steps, as `Backend.select_correct_within` proves it
+  from the target's laws -/
+  selectWithin : L.SelectCorrectWithin
+  /-- the number of instructions `codeLength` counts is at least the length of the selected code -/
+  codeLength_ge : ∀ fn count instrs, L.codeLength fn = .ok count → L.kit.select fn = .ok instrs →
+    instrs.length ≤ count
   /-- a call leaves at most the 16 bytes of a frame record on the stack -/
   retBytes_le : L.retBytes ≤ 16
   /-- an ended process takes no step -/
@@ -156,6 +160,10 @@ structure Facts : Prop where
   /-- the alignment of functions is a multiple of the alignment the target's code needs, so code
   placed at a function's address is aligned -/
   codeAlign_dvd : L.codeAlign ∣ L.textLayout.fnAlign
+
+/-- Selection is correct, as `Backend.select_correct` proves it from the target's laws. -/
+theorem Facts.select {L : LinkTarget} (proved : L.Facts) : L.SelectCorrect :=
+  Backend.SelTarget.SelectCorrectWithin.selectCorrect _ proved.selectWithin
 
 end LinkTarget
 

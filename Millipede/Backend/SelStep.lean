@@ -123,11 +123,13 @@ structure StepAt (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Inst
   next : t.patternStart fn (lin.pc + 1) = t.patternStart fn lin.pc + pat.length
 
 /-- What each case of the step concludes: `stepCode` runs from the pattern of `lin`'s instruction,
-in `mach`, to the pattern of `lin'`'s, in a state that agrees with `lin'`. -/
+in `mach`, to the pattern of `lin'`'s, in at most as many steps as the selected code has instructions,
+in a state that agrees with `lin'`. -/
 def Reaches (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (frameAt : t.FrameAt)
     (lin lin' : Lin.State (Loc t.Reg) 64) (mach : t.State) : Prop :=
-  ∃ mach', t.CodeStepsIn instrs frameAt.low frameAt.top (t.patternStart fn lin.pc) mach
-    (t.patternStart fn lin'.pc) mach' ∧ t.Agrees (t.kit.ctxOf fn) frameAt lin' mach'
+  ∃ mach' steps, steps ≤ instrs.length ∧
+    t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
+      (t.patternStart fn lin'.pc) mach' ∧ t.Agrees (t.kit.ctxOf fn) frameAt lin' mach'
 
 /-- Lin's state after an instruction that falls through and sets `dst` to `value`. -/
 def setNext {R : Type} [DecidableEq R] (lin : Lin.State (Loc R) 64) (dst : Loc R)
@@ -210,12 +212,13 @@ theorem reachesFlow (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach ins
     (succ : lin'.pc ∈ successors (t.kit.ctxOf fn).live.code lin.pc
       (instrIndex t.kit.locIndex instr))
     (same : lin'.vals = lin.vals ∧ lin'.mem = lin.mem ∧ lin'.world = lin.world)
-    (run : t.CodeStepsIn instrs frameAt.low frameAt.top (t.patternStart fn lin.pc) mach
+    {steps : Nat} (le : steps ≤ pat.length)
+    (run : t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
       (t.patternStart fn lin'.pc) next)
     (writes : ∃ regs, t.Writes regs [] mach next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch)
     (sp : t.regs next t.sp = t.regs mach t.sp) : t.Reaches fn instrs frameAt lin lin' mach := by
   obtain ⟨regs, writes, scratch⟩ := writes
-  refine ⟨next, run, h.agrees.of_writes ⟨⟨regs, [], writes, fun r hr callee => absurd (scratch r hr)
+  refine ⟨next, steps, Nat.le_trans le h.at_.length_le, run, h.agrees.of_writes ⟨⟨regs, [], writes, fun r hr callee => absurd (scratch r hr)
     (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2, by simp⟩, sp⟩ ⟨same.2.1, same.2.2⟩
     fun loc live => ?_⟩
   -- a live location was live before, and the pattern wrote none
@@ -230,7 +233,8 @@ its start to the next pattern's, writing as `StepDone` allows and leaving `value
 destination's spot, Lin's step to the next instruction with `dst` set to `value` is simulated. -/
 theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
     {dst : Loc t.Reg} {value : BitVec 64} {next : t.State} (defs : defsOf instr = [dst])
-    (run : t.CodeStepsIn instrs frameAt.low frameAt.top (t.patternStart fn lin.pc) mach
+    {steps : Nat} (le : steps ≤ pat.length)
+    (run : t.CodeStepsIn instrs frameAt.low frameAt.top steps (t.patternStart fn lin.pc) mach
       (t.patternStart fn (lin.pc + 1)) next)
     (done : t.StepDone (t.kit.ctxOf fn) lin.pc frameAt.sp ((t.kit.ctxOf fn).spot dst) mach next)
     (holds : t.spotValue next ((t.kit.ctxOf fn).spot dst) = some value) :
@@ -271,7 +275,7 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
       | reg _ => simp [SelCtx.spot, spotWords] at hw
       | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact .inl ⟨n, rfl, hw⟩
     · exact .inr hw
-  refine ⟨next, run, h.agrees.of_writes ⟨⟨regs, words, writes, callee, fun w hw => ?_⟩, sp⟩
+  refine ⟨next, steps, Nat.le_trans le h.at_.length_le, run, h.agrees.of_writes ⟨⟨regs, words, writes, callee, fun w hw => ?_⟩, sp⟩
     ⟨rfl, rfl⟩ fun loc live => ?_⟩
   · rcases wordIn w hw with ⟨n, rfl, rfl⟩ | ⟨i, lt, rfl⟩
     · have := ((locOk_spot laws dstOk).2.2 n rfl).2
@@ -334,7 +338,7 @@ theorem saveSlots (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr
 /-- A straight pattern runs from its start to the next pattern's. -/
 theorem straightRun (h : t.StepAt fn instrs frameAt lin mach instr pat) {next : t.State}
     (run : t.Straight pat mach next) :
-    t.CodeStepsIn instrs frameAt.low frameAt.top (t.patternStart fn lin.pc) mach
+    t.CodeStepsIn instrs frameAt.low frameAt.top pat.length (t.patternStart fn lin.pc) mach
       (t.patternStart fn (lin.pc + 1)) next := by
   rw [h.next]; exact run.codeSteps h.at_ h.agrees.spIn
 
@@ -353,7 +357,7 @@ theorem step_mov (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
         ((locOk_spot laws (h.locOk (.inl (by simp [usesOf, operandLocs])))).2.1 _ rfl).1)
     (h.srcValue laws src fun loc e => by simp [usesOf, e, operandLocs])
   -- a move writes its destination, the register of moves into memory and scratch registers
-  refine h.reachesDef laws (by simp [defsOf]) (h.straightRun run)
+  refine h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run)
     ⟨regs, _, writes, run.sp, fun r hr => ?_, fun w hw => .inl hw⟩ value
   rcases which r hr with h' | ⟨rfl, -⟩ | ⟨h', -⟩
   · exact .inl h'
@@ -370,7 +374,7 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
   simp only [SelKit.selectInstr, Except.ok.injEq] at selected
   have x := h.operand laws lhs (by simp [usesOf])
   have y := h.operand laws rhs (by simp [usesOf])
-  obtain ⟨next, run, sp, value, done⟩ := patterns.bin_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
+  obtain ⟨steps, next, le, run, sp, value, done⟩ := patterns.bin_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
     dst op lhs rhs _ _ h.agrees.inBody (h.dstOk (.inr (by simp [defsOf]))) x.1 y.1 x.2 y.2
     (h.keptHeld laws (by simp [defsOf])) (h.saveSlots laws)
   rw [selected] at run
@@ -379,7 +383,8 @@ theorem step_bin (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {op :
     (low' := frameAt.low) (high' := frameAt.top) h.agrees.stackWritable.1
     (by have := h.agrees.frameTop; omega)
   rw [Nat.add_zero, ← h.next] at lifted
-  exact h.reachesDef laws (by simp [defsOf]) lifted done.stepDone value
+  exact h.reachesDef laws (by simp [defsOf]) (steps := steps) (by rw [← selected]; exact le)
+    lifted done.stepDone value
 
 /-- **The pattern of `frameAddr` simulates Lin's step.** -/
 theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {offset : Nat}
@@ -392,7 +397,7 @@ theorem step_frameAddr (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg}
   rw [show frameAt.sp.toNat + ((t.kit.ctxOf fn).frame.dataOffset + offset) =
     frameAt.top - (t.frameOf fn).stackBytes + (t.frameOf fn).dataOffset + offset by
       rw [ctxOf_frame] at *; omega] at value
-  exact h.reachesDef laws (by simp [defsOf]) (h.straightRun run) done.stepDone value
+  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone value
 
 /-- **The pattern of a load simulates Lin's step.** -/
 theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
@@ -404,7 +409,7 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
   obtain ⟨next, run, held, done⟩ := patterns.load_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach dst
     width addr offset pat _ value h.selected h.agrees.inBody (h.dstOk (.inr (by simp [defsOf])))
     a.1 a.2 (MemView.loadWord_eq h.agrees.mem load)
-  exact h.reachesDef laws (by simp [defsOf]) (h.straightRun run) done.stepDone held
+  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone held
 
 /-- **The pattern of a store simulates Lin's step.** -/
 theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
@@ -420,7 +425,7 @@ theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
   obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := patterns.store_runs (t.kit.ctxOf fn)
     frameAt.sp mach width addr offset src pat _ _ machMem h.selected h.agrees.inBody a.1 v.1 a.2 v.2
     machStore
-  refine ⟨next, h.straightRun run, cont next regs mem writes run.sp
+  refine ⟨next, pat.length, h.at_.length_le, h.straightRun run, cont next regs mem writes run.sp
     (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
     defined rfl fun loc live => ?_⟩
   -- a live location was live before, and neither the pattern nor the store wrote its spot
@@ -454,7 +459,7 @@ theorem step_label (laws : t.Laws) {l : Nat} (h : t.StepAt fn instrs frameAt lin
   simp only [SelKit.selectInstr, Except.ok.injEq] at selected; subst selected
   have at0 : instrs[t.patternStart fn lin.pc]? = some (t.kit.label l) := by simpa using h.at_ 0 (by simp)
   exact h.reachesFlow laws rfl (by simp [successors_next _ _ _ (Lin.Instr.label l) trivial])
-    ⟨rfl, rfl, rfl⟩ (.step _ _ { pc := t.patternStart fn lin.pc + 1, state := mach } _ _
+    ⟨rfl, rfl, rfl⟩ (steps := 0 + 1) (by simp) (.step _ _ _ { pc := t.patternStart fn lin.pc + 1, state := mach } _ _
       h.agrees.spIn (by simp [stepCode, at0, laws.ctl_label]) (by rw [h.next]; exact .refl _ _))
     ⟨[], .refl _, by simp⟩ rfl
 
@@ -463,7 +468,7 @@ theorem step_tick (laws : t.Laws) {n : Nat} (h : t.StepAt fn instrs frameAt lin 
     t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, cost := lin.cost + n } mach := by
   have empty : pat = [] := by simpa [SelKit.selectInstr] using h.selected.symm
   exact h.reachesFlow laws rfl (by simp [successors_next _ _ _ (Lin.Instr.tick n) trivial])
-    ⟨rfl, rfl, rfl⟩ (by rw [h.next, empty]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
+    ⟨rfl, rfl, rfl⟩ (Nat.zero_le _) (by rw [h.next, empty]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
 
 /-- **A conditional or unconditional jump simulates Lin's branch.** When the pattern is straight
 code that writes only scratch registers and then a jump or branch to `l` that goes to `l`
@@ -491,8 +496,8 @@ theorem cond (laws : t.Laws) (patterns : t.Patterns)
   have atBranch : instrs[t.patternStart fn lin.pc + pre.length]? = some branch := by
     simpa using parts.2 0 (by simp)
   have hnext := h.next; simp only [List.length_append, List.length_singleton] at hnext
-  refine h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ ((run.codeSteps parts.1 h.agrees.spIn).trans
-    (.step _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp) ?_
+  refine h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega) ((run.codeSteps parts.1 h.agrees.spIn).trans
+    (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp) ?_
       (.refl _ _))) writes run.sp
   · cases taken
     · simp only [Bool.false_eq_true, ite_false] at target; exact target ▸ shape.2.2.2 (by simp)
@@ -535,7 +540,7 @@ theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Lo
       have pcNext : next = lin.pc + 1 := by simpa [Lin.Operand.eval, word.mpr zero] using target
       subst pcNext
       exact h.reachesFlow laws rfl (by simp [successors, instrIndex]) ⟨rfl, rfl, rfl⟩
-        (by rw [h.next, ← selected]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
+        (Nat.zero_le _) (by rw [h.next, ← selected]; exact .refl _ _) ⟨[], .refl _, by simp⟩ rfl
     · rename_i nonzero
       have nz : ¬ BitVec.ofNat 64 value = 0 := fun e => nonzero (word.mp e)
       exact h.cond laws patterns (taken := true) (.inr (.inl ⟨_, rfl⟩)) ⟨[], t.kit.jmp l, mach,

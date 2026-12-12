@@ -201,7 +201,13 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
 
 /-- **x86-64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
-  select := Backend.select_correct target Sel.laws Sel.patterns
+  selectWithin := Backend.select_correct_within target Sel.laws Sel.patterns
+  codeLength_ge fn count instrs counted selected := by
+    have selected : X64.select fn = .ok instrs := selected
+    have counted : X64.codeLength fn = .ok count := counted
+    simp only [X64.codeLength, selected, bind, Except.bind, pure, Except.pure,
+      Except.ok.injEq] at counted
+    exact Nat.le_of_eq counted
   retBytes_le := by decide
   ended := fun env state halted => by
     have halted : state.exitStatus.isSome = true := halted

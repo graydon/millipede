@@ -191,7 +191,7 @@ theorem laws : target.Laws := by
   case step_kept => exact fun _ _ _ => step_kept
   case assembledRuns =>
     exact fun env placement instrs asm state pc next placed hrun hpc hstep =>
-      (oneStep env placement instrs asm state pc next placed hrun hpc hstep).runsTo
+      (oneStep env placement instrs asm state pc next placed hrun hpc hstep).runsTo (by omega)
   case offset_zero => exact fun _ _ h => FixedAsm.offset_zero h
   case call_symbol =>
     exact fun placement instrs asm _ i sym h hpatch hget => FixedAsm.reloc_symbol fixedAsm_sound h

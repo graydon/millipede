@@ -59,10 +59,10 @@ def reactorStack (rootBytes : Nat) : Nat := 8 + rootReserve rootBytes
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
   (12 + rootBytes / 8 + rootBytes % 8, 3)
 
-/-- The number of instructions selection gives for an allocated function, labels left out. -/
+/-- The number of instructions selection gives for an allocated function, labels included. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
-  return (instrs.filter fun | .label _ => false | _ => true).length
+  return instrs.length
 
 /-- What the machine runs a loaded program against: its executable regions, the system calls of
 Linux and the oracle. No C function is linked yet, so the program has no C entries. -/

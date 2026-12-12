@@ -73,21 +73,10 @@ structure CodeSite (L : LinkTarget) where
 
 /-- The code at a site realises `meaning`, as `SelTarget.Realises` says, in at most `cost`
 instructions when `cost` is a number. This is a `Prop`. -/
-def RealisesWithin {L : LinkTarget} (site : CodeSite L) (cost : Option Nat)
+abbrev RealisesWithin {L : LinkTarget} (site : CodeSite L) (cost : Option Nat)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
-  ∀ (entry : L.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
-    (hidden : Nat → Bool) (outcome : CallOutcome 64),
-    L.CodeIn site.env (L.mem entry) site.code →
-    L.EntryOk site.addr args retAddr site.need entry sp →
-    Backend.MemView linMem (L.mem entry)
-      (fun a => hidden a || Backend.inRange (sp.toNat + L.retBytes - site.need) site.need a) →
-    (∀ addr, L.undef entry addr = false) →
-    meaning sp (L.mem entry) (L.world entry) args linMem outcome →
-    ∃ (steps : Nat) (final : L.State), L.stepN site.env steps entry = some final ∧
-      (L.ExitOk entry sp retAddr site.need hidden outcome final ∨ L.ExitedEarly outcome final) ∧
-      L.SpWithin site.env entry steps (sp.toNat + L.retBytes - site.need) (sp.toNat + L.retBytes) ∧
-      ∀ bound, cost = some bound → steps ≤ bound
+  L.RealisesWithin site.env site.code site.addr site.need cost meaning
 
 /-- Code that realises a meaning within a cost realises any meaning that gives fewer outcomes
 within it. -/
@@ -106,10 +95,7 @@ theorem RealisesWithin.realises {L : LinkTarget} {site : CodeSite L} {cost : Opt
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (within : RealisesWithin site cost meaning) :
     L.Realises site.env site.code site.addr site.need meaning :=
-  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
-    let ⟨steps, final, ran, exit, inside, _⟩ :=
-      within entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-    ⟨steps, final, ran, exit, inside⟩
+  Backend.SelTarget.RealisesWithin.realises _ within
 
 /-- Code that realises a Core meaning realises any meaning that gives fewer results from
 arguments without references, which are all a represented call passes. -/
@@ -442,14 +428,16 @@ namespace FnBuild
 variable {L : LinkTarget} {program : ProgramCode L}
 
 /-- The code of the symbols a function's code calls realises the environment of the program, as
-`SelectCorrect` asks, when each of those symbols realises its declaration or is a C function. -/
-theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
+`SelectCorrect` asks, each within its symbol's cost, when each of those symbols realises its
+declaration or is a C function. A C function's meaning is the machine's model of it, which carries
+no step count. -/
+theorem calleesWithin (proved : L.Facts) (fn : FnBuild program)
     (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym) :
-    L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
+    L.CalleesWithin program.env (program.placementAt fn.addr) program.calls program.symbolCost
       (Backend.callSyms fn.allocated.code) where
   realise sym member addr found notC := by
     rcases callees sym member with realised | ⟨sig, -, ⟨meaning, isC⟩, -, -⟩
-    · exact (realised.code addr found).realises
+    · exact realised.code addr found
     · have found' : program.symbolAddr sym = some addr := found
       have placed : L.cCall program.env addr = some meaning := by
         simpa [ProgramCode.cMeaning, found'] using isC
@@ -478,6 +466,14 @@ theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
     rcases callees sym member with realised | ⟨sig, -, -, -, room⟩
     · exact realised.stackRoom addr found
     · exact room
+
+/-- The code of the symbols a function's code calls realises the environment of the program, as
+`SelectCorrect` asks, when each of those symbols realises its declaration or is a C function. -/
+theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym) :
+    L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
+      (Backend.callSyms fn.allocated.code) :=
+  (fn.calleesWithin proved callees).toRealise
 
 /-- A symbol a function's body calls after the inliner is among the functions its body calls. -/
 theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig : Core.Sig}
@@ -597,7 +593,7 @@ theorem realises (proved : L.Facts) (claims : FnClaims L) (fn : FnBuild program)
     exact claims.cost program fn facts (fn.callee_of_code facts callees)
       (realises_mono (fun _ _ world args mem outcome called => by
         simpa [ProgramCode.canonical, program.calls_of_noC noC] using called)
-        (realisesCore_canonical fn.sig typed.representable source))
+        (realisesCore_canonical fn.sig typed.representable source).realises)
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
   · rw [← fn.stack]
     have := stackBytes_le_stackNeed L (program.placementAt fn.addr) fn.allocated

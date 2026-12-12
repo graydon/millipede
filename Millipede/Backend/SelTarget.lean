@@ -151,15 +151,17 @@ def SpIn (low high : Nat) (state : t.State) : Prop :=
   ∃ sp : BitVec 64, t.regs state t.sp = some sp ∧ low ≤ sp.toNat ∧ sp.toNat ≤ high
 
 /-- Runs of `stepCode` over a list of instructions, from an index and a state to another, with the
-stack pointer in `[low, high]` before every step. -/
-inductive CodeStepsIn (code : List t.Instr) (low high : Nat) : Nat → t.State → Nat → t.State → Prop
+stack pointer in `[low, high]` before every step. The count `steps` is the number of steps of
+`stepCode` the run takes. -/
+inductive CodeStepsIn (code : List t.Instr) (low high : Nat) :
+    Nat → Nat → t.State → Nat → t.State → Prop
   /-- no step -/
-  | refl (pc : Nat) (state : t.State) : CodeStepsIn code low high pc state pc state
+  | refl (pc : Nat) (state : t.State) : CodeStepsIn code low high 0 pc state pc state
   /-- one step from a state whose stack pointer is in bounds, then more -/
-  | step (pc : Nat) (state : t.State) (next : t.CodeStep) (pc' : Nat) (state' : t.State) :
+  | step (steps pc : Nat) (state : t.State) (next : t.CodeStep) (pc' : Nat) (state' : t.State) :
       t.SpIn low high state → t.stepCode code pc state = some next →
-      CodeStepsIn code low high next.pc next.state pc' state' →
-      CodeStepsIn code low high pc state pc' state'
+      CodeStepsIn code low high steps next.pc next.state pc' state' →
+      CodeStepsIn code low high (steps + 1) pc state pc' state'
 
 /-- Straight-line code runs: every instruction is plain, runs, and keeps the stack pointer. -/
 inductive Straight : List t.Instr → t.State → t.State → Prop
@@ -374,6 +376,44 @@ def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat)
       (t.ExitOk entry sp retAddr need hidden outcome final ∨ t.ExitedEarly outcome final) ∧
       t.SpWithin env entry steps (sp.toNat + t.retBytes - need) (sp.toNat + t.retBytes)
 
+/-- The code at `addr` realises `meaning` as `Realises` says, and when `cost` is a number, in at most
+that many machine steps. -/
+def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (cost : Option Nat)
+    (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+    Prop :=
+  ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
+    (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    t.CodeIn env (t.mem entry) code →
+    t.EntryOk addr args retAddr need entry sp →
+    MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
+    (∀ addr, t.undef entry addr = false) →
+    meaning sp (t.mem entry) (t.world entry) args linMem outcome →
+    ∃ (steps : Nat) (final : t.State), t.stepN env steps entry = some final ∧
+      (t.ExitOk entry sp retAddr need hidden outcome final ∨ t.ExitedEarly outcome final) ∧
+      t.SpWithin env entry steps (sp.toNat + t.retBytes - need) (sp.toNat + t.retBytes) ∧
+      ∀ bound, cost = some bound → steps ≤ bound
+
+/-- Code that realises a meaning within a cost realises it. -/
+theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need : Nat}
+    {cost : Option Nat}
+    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    (within : t.RealisesWithin env code addr need cost meaning) :
+    t.Realises env code addr need meaning :=
+  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+    let ⟨steps, final, ran, exit, inside, _⟩ :=
+      within entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+    ⟨steps, final, ran, exit, inside⟩
+
+/-- Code that realises a meaning realises it within no cost. -/
+theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
+    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    (realises : t.Realises env code addr need meaning) :
+    t.RealisesWithin env code addr need none meaning :=
+  fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
+    let ⟨steps, final, ran, exit, inside⟩ :=
+      realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+    ⟨steps, final, ran, exit, inside, fun _ none => by cases none⟩
+
 /-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
 def dataAddrAt (frame : Frame t.Reg) (sp : BitVec 64) : Nat :=
   sp.toNat + t.retBytes - frame.stackBytes + frame.dataOffset
@@ -391,6 +431,28 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
                   clobbered := t.kit.conv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
+
+/-- `linMeaning` for a run of at most `steps` steps of Lin: the function returns within that many
+instructions of Lin. -/
+def linMeaningWithin (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
+    (fn : Lin.Fn (Loc t.Reg)) (steps : Nat) (sp : BitVec 64) (machMem : Memory) (world : World)
+    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+  let frame : Frame t.Reg := t.frameOf fn
+  let dataAddr : Nat := t.dataAddrAt frame sp
+  ∃ (junk : Nat → Loc t.Reg → Word 64) (out : Lin.Returned 64),
+    Lin.Fn.run { oracle, syscalls, calls, dataAddr, junk,
+                 clobbered := t.kit.conv.callClobbers } fn args
+      (withMachineBlock linMem machMem dataAddr frame.dataBytes) world steps = some (.returned out) ∧
+    out.outcome.results.length = fn.results ∧ outcome = out.outcome
+
+/-- A meaning of Lin is one of some number of steps. -/
+theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : CallEnv 64}
+    {fn : Lin.Fn (Loc t.Reg)} {sp : BitVec 64} {machMem : Memory} {world : World}
+    {args : List (BitVec 64)} {linMem : Memory} {outcome : CallOutcome 64}
+    (meaning : t.linMeaning oracle syscalls calls fn sp machMem world args linMem outcome) :
+    ∃ steps, t.linMeaningWithin oracle syscalls calls fn steps sp machMem world args linMem outcome :=
+  let ⟨junk, out, ⟨⟨steps, ran⟩, results⟩, same⟩ := meaning
+  ⟨steps, junk, out, ran, results, same⟩
 
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls: each one's
 code realises its meaning, or it is the entry of a C function whose call means what the
@@ -416,6 +478,46 @@ structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv 
   stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → t.retBytes ≤ placement.symbolStack sym
 
+/-- The machine meets Lin's call environment at the symbols `syms` a function calls, as
+`CalleesRealise` says, and the code of each realises its meaning within the cost the symbol's
+declaration bounds a call by, `cost`. This is proof-only evidence. -/
+structure CalleesWithin (env : t.Env) (placement : Placement) (calls : CallEnv 64)
+    (cost : String → Option Nat) (syms : List String) : Prop where
+  /-- the code at each called symbol's address that is not a C entry realises its meaning within
+  its cost -/
+  realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr → t.cCall env addr = none →
+    t.RealisesWithin env placement.code addr (placement.symbolStack sym) (cost sym)
+      fun _ _ world args mem outcome => calls sym world args mem = some outcome
+  /-- a called symbol at a C entry means what a call of that C function does -/
+  realiseC : ∀ sym ∈ syms, ∀ addr meaning, placement.symbolAddr sym = some addr →
+    t.cCall env addr = some meaning → ∀ world args mem outcome,
+    calls sym world args mem = some outcome → meaning world args mem = some outcome
+  /-- a call's world extends the world it starts from -/
+  appends : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
+    world <+: outcome.world
+  /-- a call keeps the accessible regions of the memory it starts from -/
+  keepsRegions : ∀ sym ∈ syms, ∀ world args mem outcome, calls sym world args mem = some outcome →
+    outcome.mem.regions = mem.regions
+  /-- a called symbol that a call can reach may use at least the stack of its return address -/
+  stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
+    calls sym world args mem = some outcome → t.retBytes ≤ placement.symbolStack sym
+
+/-- Callees that realise their meanings within costs realise them. -/
+theorem CalleesWithin.toRealise {env : t.Env} {placement : Placement} {calls : CallEnv 64}
+    {cost : String → Option Nat} {syms : List String} (within : t.CalleesWithin env placement calls cost syms) :
+    t.CalleesRealise env placement calls syms :=
+  { realise := fun sym member addr found noC => (within.realise sym member addr found noC).realises
+    realiseC := within.realiseC, appends := within.appends, keepsRegions := within.keepsRegions
+    stackRoom := within.stackRoom }
+
+/-- Callees that realise their meanings realise them within no costs. -/
+theorem CalleesRealise.within {env : t.Env} {placement : Placement} {calls : CallEnv 64}
+    {syms : List String} (callees : t.CalleesRealise env placement calls syms) :
+    t.CalleesWithin env placement calls (fun _ => none) syms :=
+  { realise := fun sym member addr found noC => (callees.realise sym member addr found noC).within
+    realiseC := callees.realiseC, appends := callees.appends, keepsRegions := callees.keepsRegions
+    stackRoom := callees.stackRoom }
+
 /-- What selection achieves: when the selector accepts a Lin function and the assembler assembles
 its instructions, the patched bytes placed at an aligned address in executable memory realise the function's Lin
 meaning, with the stack `stackNeed` gives, provided the symbols its calls name realise theirs. -/
@@ -428,6 +530,46 @@ def SelectCorrect : Prop :=
     t.CalleesRealise env placement calls (callSyms fn.code) →
     t.Realises env placement.code placement.codeBase (t.stackNeed placement fn)
       (t.linMeaning (t.oracle env) (t.syscalls env) calls fn)
+
+/-- What selection achieves in machine steps: when the selector accepts a Lin function, the
+patched bytes run it as `SelectCorrect` says, in at most `steps + 1` times the machine steps of one
+instruction of Lin whenever Lin runs it in `steps` instructions: two steps for each instruction of
+the selected code, and for a call as many more as its callee takes, which is at most `limit` when
+every symbol the function calls has a cost within it. -/
+def SelectCorrectWithin : Prop :=
+  ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
+    (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64) (cost : String → Option Nat)
+    (linSteps : Nat),
+    t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
+    placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
+    ⟨placement.codeBase, bytes⟩ ∈ placement.code →
+    t.CalleesWithin env placement calls cost (callSyms fn.code) →
+    ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
+      (hidden : Nat → Bool) (outcome : CallOutcome 64),
+    t.CodeIn env (t.mem entry) placement.code →
+    t.EntryOk placement.codeBase args retAddr (t.stackNeed placement fn) entry sp →
+    MemView linMem (t.mem entry) (fun a => hidden a ||
+      inRange (sp.toNat + t.retBytes - t.stackNeed placement fn) (t.stackNeed placement fn) a) →
+    (∀ addr, t.undef entry addr = false) →
+    t.linMeaningWithin (t.oracle env) (t.syscalls env) calls fn linSteps sp (t.mem entry)
+      (t.world entry) args linMem outcome →
+    ∃ (steps : Nat) (final : t.State), t.stepN env steps entry = some final ∧
+      (t.ExitOk entry sp retAddr (t.stackNeed placement fn) hidden outcome final ∨
+        t.ExitedEarly outcome final) ∧
+      t.SpWithin env entry steps (sp.toNat + t.retBytes - t.stackNeed placement fn)
+        (sp.toNat + t.retBytes) ∧
+      ∀ limit, (∀ sym ∈ callSyms fn.code, ∃ bound, cost sym = some bound ∧ bound ≤ limit) →
+        steps ≤ (linSteps + 1) * (2 * instrs.length + limit)
+
+/-- Selection correct in few steps is selection correct. -/
+theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect := by
+  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
+    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
+  obtain ⟨linSteps, linWithin⟩ := t.linMeaning_within hmeaning
+  obtain ⟨steps, final, ran, exit, inside, -⟩ := within fn instrs asm env placement bytes calls
+    _ linSteps hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem
+    hidden outcome hcode hentry hview hdefined linWithin
+  exact ⟨steps, final, ran, exit, inside⟩
 
 /-! ## What a target proves -/
 
@@ -489,11 +631,11 @@ structure Laws : Prop where
   /-- a step of the machine keeps the regions and every byte that may not be written -/
   step_kept : ∀ env state next, t.step env state = some next → MemKept (t.mem state) (t.mem next)
   /-- the assembled bytes run as the instructions: from the address of an instruction, the
-  machine takes the step `stepCode` takes, in steps that keep the stack pointer -/
+  machine takes the step `stepCode` takes, in at most two steps that keep the stack pointer -/
   assembledRuns : ∀ env placement instrs asm state pc (next : t.CodeStep),
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
     t.pc state = codeAddr placement asm pc → t.stepCode instrs pc state = some next →
-    ∃ steps, t.stepN env steps state =
+    ∃ steps, steps ≤ 2 ∧ t.stepN env steps state =
         some (t.withPc next.state (codeAddr placement asm next.pc)) ∧
       ∀ k inner, k < steps → t.stepN env k state = some inner →
         t.regs inner t.sp = t.regs state t.sp
@@ -624,8 +766,8 @@ structure Patterns : Prop where
   moveTo_runs : t.MoveToRuns
   /-- a move defines no label -/
   moveTo_noLabels : ∀ dst src, t.NoLabels (t.kit.moveTo dst src)
-  /-- a binary operation puts its value in its destination; its code may jump only to labels of
-  its own, `freshBase + pc` -/
+  /-- a binary operation puts its value in its destination, in at most as many steps as its code
+  has instructions; its code may jump only to labels of its own, `freshBase + pc` -/
   bin_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst op lhs rhs x y,
     t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
     t.OperandOk ctx.frame lhs → t.OperandOk ctx.frame rhs →
@@ -633,8 +775,9 @@ structure Patterns : Prop where
     t.KeptHeld ctx pc (ctx.spot dst) state →
     (t.kit.frameConv.needsSaves (.bin dst op lhs rhs) = true →
       ctx.frame.saveSlots = t.kit.saveOrder.length) →
-    ∃ next, t.CodeStepsIn (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
-        base.toNat base.toNat 0 state
+    ∃ steps next, steps ≤ (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length ∧
+      t.CodeStepsIn (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
+        base.toNat base.toNat steps 0 state
         (t.kit.bin ctx pc (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs)).length next ∧
       t.regs next t.sp = some base ∧
       t.spotValue next (ctx.spot dst) = some (op.eval x y) ∧ t.PatDone ctx pc base (ctx.spot dst) state next
