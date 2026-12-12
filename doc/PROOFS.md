@@ -223,9 +223,12 @@ call does. The assumption is stated once for every target as `ProgramCode.CFn` o
 entry of a C function made from its signature (`LinkTarget.cMade`, `cCall`), its call realises
 Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC`), and its stack
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
-Core's, so that `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only
-assumption; `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result
-pointer, an exclusive reference, a byte slice and a result wider than its type. The cost and stack
+Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
+follows the parameters one at a time over references, slices of any element, the hidden result
+pointer and results of one or two words, and for x86-64 by `Compose.x64_ccall`, so that
+`CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
+`Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
+exclusive reference, a byte slice and a result wider than its type. The cost and stack
 of a C function are what its declaration says, and they are trusted too. The x86-64 machine
 environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
 covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
@@ -969,6 +972,7 @@ under `Millipede/` that holds each.
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC` | `Link/Steps.lean` | the compiles of a program, and no C |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |

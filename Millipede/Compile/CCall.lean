@@ -28,16 +28,20 @@ namespace Millipede.Lower
 
 open Millipede.Core
 
-/-- The number of low bytes of each argument word that a call's event records, in order. An
-address records a whole word, though the event drops it. -/
+/-- The number of low bytes of each argument word that a call's event records, for parameters
+of the given classes, in order. An address records a whole word, though the event drops it. -/
+def Convention.paramBytes (width : Width) (classes : List ParamClass) : List Nat :=
+  classes.flatMap fun cls =>
+    match cls with
+    | .none => []
+    | .word bytes => [bytes]
+    | .ref => [width.bytes]
+    | .slice | .wide => [width.bytes, width.bytes]
+
+/-- The number of low bytes of each argument word that a call's event records, in order. -/
 def Convention.argBytes (width : Width) (conv : Convention) : List Nat :=
   (match conv.result with | .hidden _ => [width.bytes] | _ => []) ++
-    conv.params.flatMap fun cls =>
-      match cls with
-      | .none => []
-      | .word bytes => [bytes]
-      | .ref => [width.bytes]
-      | .slice | .wide => [width.bytes, width.bytes]
+    Convention.paramBytes width conv.params
 
 /-- The buffers the parameters of types `tys` and classes `classes` pass, when their first
 argument word has index `index` among the argument words `words`. -/

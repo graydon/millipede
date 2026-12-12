@@ -8,6 +8,7 @@ public import Millipede.Link.Steps
 public import Millipede.Target.Target
 public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.InlineCall
+public import Millipede.Compile.CCallProof
 import Millipede.Compile.LowerSim
 
 /-!
@@ -282,7 +283,9 @@ against the oracle, realises Core's extern call of that function at that signatu
 bytes above a narrow result: the call reads the memory of its references and slices, the answer's
 bytes land on the exclusive ones in order and through the hidden result pointer, the event
 records the argument words and the result words are the oracle's. The two agree by construction
-from `Lower.cBuffers`, which the target's model and Core's extern call share. -/
+from `Lower.cBuffers`, which the target's model and Core's extern call share. It holds of every
+target whose C step means `cCallMeaning` of the entry `CEntry.ofSig` makes, by `Pending.CCall.of_ofSig`
+from `Lower.Sim.cCallMeaning_realises`. -/
 def Pending.CCall.Statement (L : LinkTarget) : Prop :=
   ∀ (env : L.Env) (addr : Nat) (sym : String) (sig : Core.Sig) (meaning)
     (core : Core.Env) (free : Nat → Bool),
@@ -290,6 +293,18 @@ def Pending.CCall.Statement (L : LinkTarget) : Prop :=
     Lower.RealisesC .w64 free sig
       (({ width := .w64, env := core, oracle := L.oracle env } : Core.Ctx).callExtern (.cfn sym) sig)
       fun world words mem out => meaning world (words.map (BitVec.ofNat 64)) mem = some out
+
+/-- **The claim holds of a target whose table's entries mean `cCallMeaning`.** When the entry the
+table marks at an address for a symbol and signature is `CEntry.ofSig` of them, and the machine's
+call of it means `cCallMeaning` against the machine's oracle, the machine's call is Core's extern
+call, by `Lower.Sim.cCallMeaning_realises`. -/
+theorem Pending.CCall.of_ofSig {L : LinkTarget}
+    (means : ∀ env addr sym sig meaning, L.cMade env addr sym sig → L.cCall env addr = some meaning →
+      ∃ entry, CEntry.ofSig addr sym sig = .ok entry ∧ meaning = cCallMeaning (L.oracle env) entry) :
+    Pending.CCall.Statement L := by
+  intro env addr sym sig meaning core free made called
+  obtain ⟨entry, ofSig, rfl⟩ := means env addr sym sig meaning made called
+  exact Lower.Sim.cCallMeaning_realises (L.oracle env) ofSig core free
 
 /-- A C function of the program, from the claim: the machine's entry at the symbol's address is the
 table's for the function, and its stack holds its return address. -/

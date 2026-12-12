@@ -62,11 +62,15 @@ module and the reactor, by `Millipede.Link.programBuilt`.
 - `Millipede.Link.Pending.CCall.Statement`: a C entry that the target's table makes from a
   function's symbol and signature, whose call is one step that makes one extern call against the
   oracle, realises Core's extern call of that function at that signature, up to the bytes above a
-  narrow result. `Millipede.Link.ProgramCode.CFn.of_claim` builds the program's C function from it.
-  Blocked by a proof, for `Millipede.cCallMeaning` and `CEntry.ofSig`, that follows the
-  parameters one at a time as `Lower.Sim.syscall_perform` does for system calls, over references,
-  byte slices, the hidden result pointer and two-word results. `Millipede.Tests.CCallRealises`
-  evaluates its conclusion on calls of each of these kinds.
+  narrow result. `Millipede.Link.ProgramCode.CFn.of_claim` builds the program's C function from
+  it. It is proved for every target whose C step means `Millipede.cCallMeaning` of
+  `CEntry.ofSig`, by `Millipede.Link.Pending.CCall.of_ofSig` from
+  `Millipede.Lower.Sim.cCallMeaning_realises`, which follows the parameters one at a time as
+  `Lower.Sim.syscall_perform` does for system calls, over references, slices of any element, the
+  hidden result pointer and results of one or two words. For x86-64 it is
+  `Millipede.Link.Compose.x64_ccall`. AArch64 and RISC-V have no C entry, so their statement
+  holds of an empty table. `Millipede.Tests.CCallRealises` evaluates its conclusion on calls of
+  each kind.
 
 The headline covers programs that call no C. The theorems of a function and of a module,
 `Millipede.Link.FnBuild.realises` and `Millipede.Link.UnitBuild.realises`, hold for functions that

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.Canonical
+public import Millipede.Compile.CCallProof
 
 /-!
 # What a call leaves behind is determined
@@ -279,20 +280,6 @@ theorem finalWrites_spans {width : Core.Width} {mem : Memory} :
       exact next restOk later h
 
 /-! ## Disjoint writes -/
-
-/-- The exclusive spans of a list that `exclusiveApart` accepts are pairwise disjoint. -/
-theorem exclusiveApart_pairwise {spans : List Span} (apart : exclusiveApart spans = true) :
-    (spans.filter (·.exclusive)).Pairwise fun s t => s.disjoint t = true := by
-  rw [List.pairwise_filter, List.pairwise_iff_getElem]
-  intro i j iLt jLt lt sExclusive _
-  simp only [exclusiveApart, List.all_eq_true, List.mem_range] at apart
-  have pair := apart i iLt j jLt
-  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem iLt, List.getElem?_eq_getElem jLt,
-    Option.getD_some, Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, Bool.not_eq_true'] at pair
-  rcases pair with (same | ⟨notExclusive, -⟩) | disjoint
-  · omega
-  · simp [notExclusive] at sExclusive
-  · exact disjoint
 
 /-- A byte of memory a list of writes leaves alone keeps its value. -/
 theorem applyWrites_outside {addr : Nat} :
