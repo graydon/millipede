@@ -15,6 +15,7 @@ public import Millipede.Link.Stub
 public import Millipede.Link.ReactorCode
 public import Millipede.Link.Reactor
 public import Millipede.Target.X64.ReactorRun
+public import Millipede.Target.A64.ReactorRun
 public import Millipede.Link.Compiled
 public import Millipede.Link.Steps
 public import Millipede.Link.Realise

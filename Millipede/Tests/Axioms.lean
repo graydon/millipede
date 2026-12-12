@@ -36,6 +36,26 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 /-- info: 'Millipede.Link.Compose.x64_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Compose.x64_headline
 
+-- The headline for AArch64 also rests on the axioms `bv_decide` adds for the lemmas on the packing
+-- of instruction encodings, which doc/claims/a64.md names.
+/--
+info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packB26_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packBcond_reads._native.bv_decide.ax_1_21,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packCset_reads._native.bv_decide.ax_1_23,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packI12_reads._native.bv_decide.ax_1_24,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packNI12_reads._native.bv_decide.ax_1_23,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packR3_reads._native.bv_decide.ax_1_24,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packR4_reads._native.bv_decide.ax_1_26,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRdm_reads._native.bv_decide.ax_1_23,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRnm_reads._native.bv_decide.ax_1_23,
+ _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packWide_reads._native.bv_decide.ax_1_24,
+ _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_38]
+-/
+#guard_msgs in #print axioms Millipede.Link.Compose.a64_headline
+
 /-- info: 'Millipede.Lower.statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Lower.statement
 
