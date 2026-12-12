@@ -38,11 +38,11 @@ def macosToolchain : Toolchain where
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
   allocate mod := do Backend.run regConv (← Backend.callServices Os.macos mod)
-  emit := emitModule
+  emit := link.toolchain.emit
   frameBytes fn := (Frame.ofFn fn).stackBytes
   objectFormat := .macho
   os := Os.macos
-  entryStub := reactorObject
+  entryStub := link.toolchain.entryStub
   stubStack := reactorStack
   stubSteps := reactorSteps
   costModel := Backend.costModel
