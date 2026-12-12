@@ -9,6 +9,7 @@ public import Millipede.Target.X64.Windows
 public import Millipede.Target.RV64.Toolchain
 public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Target.RV64.SelProof
+public import Millipede.Target.RV64.LinkFacts
 
 /-!
 # The targets built

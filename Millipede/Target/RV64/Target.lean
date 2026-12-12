@@ -1,6 +1,8 @@
 module
 
-public import Millipede.Target.RV64.Toolchain
+public import Millipede.Target.RV64.Select
+public import Millipede.Target.RV64.Asm
+public import Millipede.Backend.Emit
 public import Millipede.Backend.SelTarget
 
 /-!

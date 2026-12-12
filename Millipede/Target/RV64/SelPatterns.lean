@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.RV64.SelectCorrect
+public import Millipede.Target.RV64.Target
 public import Millipede.Backend.SelFixed
 
 /-!
@@ -115,10 +115,16 @@ theorem reg {state : MachState} {op : RegOp} {dst lhs rhs : Reg} {x y : BitVec 6
     Runs [.reg op dst lhs rhs] [dst] [] state (state.setReg dst (op.eval x y)) :=
   setReg rfl (by simp [execBasic, hx, hy]) notSp
 
+/-- An immediate operation sets its destination, whatever the next address is. -/
+theorem execBasic_imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int}
+    {x : BitVec 64} (hx : state.get src = some x) :
+    execBasic state state.pc (.imm op dst src imm) = some (state.setReg dst (op.eval x imm)) := by
+  simp [execBasic, hx]
+
 theorem imm {state : MachState} {op : ImmOp} {dst src : Reg} {imm : Int} {x : BitVec 64}
     (hx : state.get src = some x) (notSp : dst ≠ .sp) :
     Runs [.imm op dst src imm] [dst] [] state (state.setReg dst (op.eval x imm)) :=
-  setReg rfl (by simp [execBasic, hx]) notSp
+  setReg rfl (execBasic_imm hx) notSp
 
 theorem load {state : MachState} {width : Flat.Width} {dst base : Reg} {offset : Int}
     {value : BitVec 64} (hload : state.load width base offset = some value) (notSp : dst ≠ .sp) :

@@ -5,12 +5,16 @@ public import Millipede.Compile.LowerSim
 public import Millipede.Core
 public import Millipede.Target.X64.RoundTrip
 public import Millipede.Target.X64.AsmRuns
+public import Millipede.Target.RV64.ReactorRun
 
 /-!
 # Axioms of the headline's theorems
 
 Each theorem the headline theorem rests on depends only on `propext`, `Quot.sound` and
-`Classical.choice`, the axioms of Lean's standard library. `#guard_msgs` fails the build when
+`Classical.choice`, the axioms of Lean's standard library. The RISC-V theorems also depend on the
+axioms `bv_decide` adds for the encoding lemmas of `Target/RV64/RoundTrip.lean` and
+`RoundTripReloc.lean`, which trust Lean's compiler to run its proof checker; they are listed in
+full. `#guard_msgs` fails the build when
 the list changes, so a `sorry` or a new axiom anywhere beneath one of these theorems shows up
 here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 -/
@@ -79,6 +83,32 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
 
 /-- info: 'Millipede.Linearize.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Linearize.correct
+
+/-- info: 'Millipede.Link.Compose.rv64_headline' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packB_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packI_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packJ_reads._native.bv_decide.ax_1_19,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packR_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packS_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packShift_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packU_reads._native.bv_decide.ax_1_19,
+ _private.Millipede.Target.RV64.RoundTripReloc.0.Millipede.RV64.jal_field._native.bv_decide.ax_1_6] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.rv64_headline
+
+/-- info: 'Millipede.RV64.link_facts' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packB_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packI_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packJ_reads._native.bv_decide.ax_1_19,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packR_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packS_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packShift_reads._native.bv_decide.ax_1_20,
+ _private.Millipede.Target.RV64.RoundTrip.0.Millipede.RV64.packU_reads._native.bv_decide.ax_1_19,
+ _private.Millipede.Target.RV64.RoundTripReloc.0.Millipede.RV64.jal_field._native.bv_decide.ax_1_6] -/
+#guard_msgs in #print axioms Millipede.RV64.link_facts
 
 /-- info: 'Millipede.X64.decode_encode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.X64.decode_encode

@@ -118,6 +118,42 @@ theorem Cond.eval_invert (cond : Cond) (lhs rhs : BitVec 64) :
     cond.invert.eval lhs rhs = !cond.eval lhs rhs := by
   cases cond <;> simp [Cond.invert, Cond.eval, bne, ← decide_not, Nat.not_lt, Nat.not_le]
 
+/-- **A plain instruction takes one step.** At the address of a plain instruction of a placed
+function, the machine takes the step the instruction takes, to the address after it. -/
+theorem plain_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+    {state after : MachState} {pc : Nat} {instr : Instr}
+    (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
+    (hpc : state.pc = SelTarget.codeAddr placement asm pc) (hget : instrs[pc]? = some instr)
+    (plain : target.ctl instr = .plain) (hafter : target.exec state instr = some after) :
+    step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) } := by
+  have fixed := placedFixed placed
+  have at_ : At env placement instrs asm state pc 0 instr :=
+    ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
+  cases instr
+  case label | j | branch | call | ret | ecall => exact absurd plain (by simp [target])
+  all_goals
+    rw [target_exec] at hafter
+    rw [at_.step rfl rfl (by simp), FixedAsm.codeAddr_succ fixed.assembled hget placement, ← hpc]
+    simp only [List.getElem_cons_zero, exec, execPlain]
+    rw [execBasic_next state state.pc _ state.pc, hafter]
+    · rfl
+    · nofun
+
+/-- **A jump takes one step.** At a `j` of a placed function, the machine goes to the address of
+its label in one step. -/
+theorem j_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+    {state : MachState} {pc l k : Nat}
+    (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
+    (hpc : state.pc = SelTarget.codeAddr placement asm pc) (hget : instrs[pc]? = some (.j l))
+    (hk : target.labelIndex instrs l = some k) :
+    step env state = some { state with pc := SelTarget.codeAddr placement asm k } := by
+  have fixed := placedFixed placed
+  have at_ : At env placement instrs asm state pc 0 (.j l) :=
+    ⟨fixed, hrun, by simpa [SelTarget.codeAddr] using hpc, hget⟩
+  have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
+  rw [at_.step (by simp [fixedAsm, machInstrsAt, hoffset]; rfl) rfl (by simp)]
+  simp [exec, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub, MachState.setReg]
+
 /-- **RISC-V's assembled bytes run as its instructions.** From the address of an instruction of a
 placed function, the machine takes the step `stepCode` takes, in one step, none for a label, or
 two for a long branch taken, whose first step only moves the next address. The proof fetches
@@ -143,11 +179,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     simp [FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc, fixedAsm]
   case j l =>
     obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    have hoffset := FixedAsm.label_offset fixed.assembled (labelIndex_label hk) rfl
-    refine SelTarget.runs_one ?_
-    change step env state = some { state with pc := SelTarget.codeAddr placement asm k }
-    rw [at_.step (by simp [fixedAsm, machInstrsAt, hoffset]; rfl) rfl (by simp)]
-    simp [exec, at_.pcAt, SelTarget.codeAddr, ofNat_add_ofInt_sub, MachState.setReg]
+    exact SelTarget.runs_one (j_step placed hrun hpc hget hk)
   case branch cond lhs rhs l =>
     obtain ⟨found, hfound⟩ : ∃ found, findLabelOffset asm.labels l = .ok found := by
       obtain ⟨_, hmach, -⟩ := fixed.fetch_plain (fixedAsm_sound _) hget rfl
@@ -196,14 +228,7 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
   case call | ret | ecall => simp [target] at hstep
   all_goals
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    refine SelTarget.runs_one ?_
-    change step env state = some { after with pc := SelTarget.codeAddr placement asm (pc + 1) }
-    rw [target_exec] at hafter
-    rw [at_.step rfl rfl (by simp), FixedAsm.codeAddr_succ fixed.assembled hget placement, ← hpc]
-    simp only [List.getElem_cons_zero, exec, execPlain]
-    rw [execBasic_next state state.pc _ state.pc, hafter]
-    · rfl
-    · nofun
+    exact SelTarget.runs_one (plain_step placed hrun hpc hget rfl hafter)
 
 /-- A plain instruction keeps the exit status, the regions and every byte that may not be
 written. -/
