@@ -25,8 +25,9 @@ public structure CapRoot where
   lines : UInt64
   deriving Data
 
-mp extern c "mp_readbyte" capRead (fd : UInt64) effects [stdio.in] : UInt64
-mp extern c "mp_writebyte" capWrite (fd : UInt64) (b : UInt64) effects [stdio.out] : UInt64
+mp extern c "mp_readbyte" capRead (fd : UInt64) effects [stdio.in] stack 32 cost 64 : UInt64
+mp extern c "mp_writebyte" capWrite (fd : UInt64) (b : UInt64) effects [stdio.out] stack 32
+  cost 64 : UInt64
 mp extern syscall 60 capExit (status : UInt64) effects [proc] : UInt64
 
 mp def capUpperOf (c : UInt64) : UInt64 :=

@@ -22,7 +22,8 @@ open Millipede
 def buildInto (toolchain : Toolchain) (dir : System.FilePath) (test : Tests.E2E.TestProgram)
     (expected : Tests.E2E.Expected) : IO Bool := do
   let program := test.entry
-  match (test.unitsFor toolchain).bind fun units => Link.linkUnits toolchain units program with
+  let units := test.unitsFor toolchain
+  match units.bind fun units => Link.linkUnits toolchain units program with
   | .error message =>
     IO.eprintln s!"millipede-e2e: {program.name}: {message}"
     pure false
@@ -32,7 +33,8 @@ def buildInto (toolchain : Toolchain) (dir : System.FilePath) (test : Tests.E2E.
       Emit.writeObjectFile (dir / s!"{program.name}.{index}.o") object toolchain.objectFormat
     let ledger : Ledger.Ledger :=
       { program := program.name, executable := program.name, size := built.executable.length,
-        syscalls := [], cFunctions := [], models := Ledger.loaderModel toolchain.objectFormat.name :: Ledger.leanModels,
+        syscalls := [], cFunctions := Driver.cFunctions (units.toOption.getD []),
+        models := Ledger.loaderModel toolchain.objectFormat.name :: Ledger.leanModels,
         theoremName := none, entryCode := toolchain.entryCode, stackBound := built.stackBound,
         instructionBound := built.stepBound.map toString,
         assumptions := ["the stack lies above the first page and below 2^47"] }

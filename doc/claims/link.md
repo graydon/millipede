@@ -53,7 +53,10 @@ call C functions that are the program's, `Millipede.Link.ProgramCode.CFn`, but t
 give a program one, for two reasons. `Millipede.Link.linkUnits` takes no object that defines a C
 function, so `Millipede.Link.Steps.noC` shows that a linked program calls none, and the machine
 environment of a loaded program, `Millipede.Link.LinkTarget.loadEnv`, has no C entries, which the
-link would have to place at the addresses it gives the symbols. And `Millipede.Driver.bounds`
-leaves the bounds of a function that calls C unbounded, because a C function has no declaration,
-so such a program has no stack bound and the machine may fault at the end of its stack; `mp extern
-c` has no `cost` and `stack` to declare it with.
+link would have to place at the addresses it gives the symbols. A C function that declares its
+`cost` and `stack` with `mp extern c` has a declaration, `Millipede.Driver.cDecl`, among those its
+module is compiled against, so `Millipede.Driver.bounds` bounds its callers by them; a C function
+that declares less than both leaves its callers unbounded, and a program with such a caller has no
+stack bound, so the machine may fault at the end of its stack. The declared bounds are trusted, and
+the theorems of a module do not yet discharge the declaration of a C function among its imports as
+they discharge another import's.

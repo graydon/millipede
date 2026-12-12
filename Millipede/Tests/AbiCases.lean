@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.Abi
+public import Millipede.Compile.Driver
 public import Millipede.Core.Decl
 meta import Millipede.Compile.Abi
 
@@ -85,12 +86,15 @@ def params (tys : List Scalar) : List (Scalar × Nat) :=
 def single (fn : Fn) (imports : List (String × Sig) := []) : Module :=
   { name := fn.name, fns := [fn], imports }
 
-/-- The declarations a case is compiled against: one for each `cimp_*` function it imports,
-which the harness defines in C. Millipede does not know their cost and stack, so each declares
-zero and is marked unbounded. -/
+/-- The declarations a case is compiled against: one for each `cimp_*` function it imports, which
+the harness defines in C and which declares no cost and stack, so it is unbounded, and one for each
+C function it calls with `Callee.externC`, which declares a cost of 64 instructions and 32 bytes of
+stack, as an `mp extern c` with `stack 32 cost 64` does. -/
 def cDecls (module : Module) : List Decl :=
-  module.imports.map fun (name, sig) =>
-    { name, sig, cost := { const := 0, terms := [] }, stack := 0, bounded := false }
+  (module.imports.map fun (name, sig) =>
+    { name, sig, cost := { const := 0, terms := [] }, stack := 0, bounded := false }) ++
+  (module.fns.flatMap fun fn => Lower.externSites fn.body).eraseDups.map fun (sym, sig) =>
+    Driver.cDecl sym sig (some 64) (some 32)
 
 /-! ## C calls Millipede -/
 

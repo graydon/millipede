@@ -12,6 +12,7 @@ public import Millipede.Compile.Borrow
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Backend.Toolchain
 public import Millipede.Backend.Realise
+public import Millipede.Object.Ledger
 
 /-!
 # The driver
@@ -277,15 +278,25 @@ structure Bounds where
   /-- whether every function the function calls has known bounds -/
   bounded : Bool
 
-/-- The stack bytes a call of a function that has no declaration, a C function, is charged: its
-return address, of which no target's call leaves more than 16 bytes. A function that calls one is
-not bounded, so no bound is claimed of it. -/
+/-- The stack bytes the call of a C function leaves, its return address, of which no target's call
+leaves more than 16 bytes. It is charged for a C function without a declaration, and added to the
+declared stack of one with a declaration. -/
 def cStack : Nat := 16
+
+/-- The declaration a call of a C function is bounded by, from what its `mp extern c` declares:
+the cost of one call and the stack the function uses besides its return address, both trusted. A
+call of a function that declares only one of them, or neither, makes its caller unbounded, so the
+declaration says that it does not bound a call. -/
+def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Core.Decl :=
+  { name, sig, cost := { const := cost.getD 0, terms := [] }, stack := cStack + stack.getD 0,
+    bounded := cost.isSome && stack.isSome }
 
 /-- The bounds of one compiled function, from the declarations of the functions before it: the
 cost is `Core.Fn.costBound` with each callee's declared cost in place of its name, and the stack
-is its frame and its callees' largest declared stack, `cStack` for a callee with none. A call of
-C makes the bounds unbounded. -/
+is its frame and its callees' largest declared stack. A C function has a declaration among them,
+which bounds a call only when it declares its cost and its stack. A call of a callee that does not
+bound a call, or of a C function without a declaration, makes the bounds unbounded, and charges
+`cStack` for the stack of a C function without one. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   let bound : Core.LinExpr := fn.core.costBound fn.model toolchain.width
@@ -293,7 +304,10 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
   let mut bounded : Bool := true
   for (sym, count) in bound.terms do
     match Core.Decl.find? known sym with
-    | none => throw s!"{fn.core.name} calls {sym}, which has no declaration"
+    | none =>
+      unless fn.core.body.cCallees.contains sym do
+        throw s!"{fn.core.name} calls {sym}, which has no declaration"
+      bounded := false
     | some callee =>
       cost := { const := cost.const + count * callee.cost.const,
                 terms := cost.terms ++ callee.cost.terms.map fun term => (term.1, count * term.2) }
@@ -303,6 +317,15 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
   let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
   return { cost, stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := bounded && callees.all fun callee => callee.any (·.bounded) }
+
+/-- The C functions the units call, each with the cost and stack its declaration states, which the
+ledger lists as trusted: a function the units were not compiled against a declaration of, or
+whose declaration does not state both, has neither. -/
+def cFunctions (units : List CompiledUnit) : List Ledger.CFunction :=
+  (units.flatMap fun unit => unit.cImports.map fun sym =>
+    let declared := (Core.Decl.find? unit.imports sym).filter (·.bounded)
+    { symbol := sym, cost := declared.map (·.cost.const),
+      stack := declared.map (·.stack - cStack) }).eraseDups
 
 /-- The declaration of one compiled function: its bounds, rounded up, and an `inline` body. -/
 def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :

@@ -28,9 +28,9 @@ structure TrustedModel where
 structure CFunction where
   /-- the C symbol -/
   symbol : String
-  /-- the declared cost as a linear function of the parameters, if declared -/
-  cost : Option String
-  /-- the declared stack in bytes, if declared -/
+  /-- the declared instructions of one call, if declared -/
+  cost : Option Nat
+  /-- the declared stack in bytes besides the return address, if declared -/
   stack : Option Nat
   deriving DecidableEq, Repr
 
@@ -88,8 +88,8 @@ def items (values : List String) : String :=
 
 /-- The text of a C function's entry. -/
 def CFunction.render (fn : CFunction) : String :=
-  fn.symbol ++ " cost " ++ (fn.cost.getD "undeclared") ++ " stack " ++
-    ((fn.stack.map fun bytes => toString bytes ++ " bytes").getD "undeclared")
+  fn.symbol ++ " cost " ++ ((fn.cost.map fun n => toString n ++ " instructions").getD "undeclared") ++
+    " stack " ++ ((fn.stack.map fun bytes => toString bytes ++ " bytes").getD "undeclared")
 
 /-- The text of a ledger. -/
 def Ledger.render (ledger : Ledger) : String :=

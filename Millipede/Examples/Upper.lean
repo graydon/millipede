@@ -12,9 +12,11 @@ loop of its own and the reactor's repetition of `step` reads the whole input.
 
 The program reads and writes bytes through two C functions declared with `mp extern c`, which
 `scripts/examples/sys.c` implements with the `read` and `write` system calls, and it ends with
-the `exit` system call. `mp def` proves the safety of `upperStep` by evaluating its Core term
-against every oracle. Its normal form takes the run's context and the world, and its contract is
-a trace contract: a step makes at most two calls, each a read, a write or the exit. `scripts/test-examples.sh`
+the `exit` system call. Each C function declares the stack it uses and the instructions of a call,
+which are trusted and which the ledger lists, so `upperStep` has a declared cost and stack. `mp def`
+proves the safety of `upperStep` by evaluating its Core term against every oracle. Its normal form
+takes the run's context and the world, and its contract is a trace contract: a step makes at most
+two calls, each a read, a write or the exit. `scripts/test-examples.sh`
 links the program with `mp build`, and with gcc, and compares the executables' runs with those of
 `scripts/examples/reference.py` on the inputs of `scripts/examples/upper`.
 -/
@@ -29,8 +31,8 @@ public structure UpperRoot where
   lines : UInt64
   deriving Data
 
-mp extern c "mp_readbyte" readByte (fd : UInt64) : UInt64
-mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) : UInt64
+mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 : UInt64
+mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
 mp def upperOf (c : UInt64) ensures (97 ≤ c ∧ c ≤ 122 → result = c - 32) ∧
