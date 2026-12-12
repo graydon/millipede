@@ -4,6 +4,7 @@ public import Millipede.Target.A64.SelectCorrect
 public import Millipede.Target.A64.RoundTripReloc
 public import Millipede.Backend.FixedAsmRuns
 public import Millipede.Backend.SelCount
+public import Millipede.Backend.FixedCCall
 
 /-!
 # The laws and machine steps of AArch64 selection
@@ -16,8 +17,8 @@ instructions do. `oneStep` and `assembledRuns` rest on the shared `FixedAsm.Plac
 `ret_step`, `call_step`, `ccall_step` and `trap_step` are the machine-step fields of
 `Backend.SelTarget.Patterns` for `target`. A call fetches the field the linker patched, which
 `call26_field` shows is the encoding of `bl`, and `svc` makes the call that
-`Backend.SyscallAbi.perform_ready` describes. A call of C is stuck, so `ccall_step` holds of no
-call.
+`Backend.SyscallAbi.perform_ready` describes. A `bl` to the entry of a C function is one step,
+`callC`, whose result `ccall_step` states with the shared `ExitOk.of_cCall`.
 -/
 
 @[expose] public section
@@ -153,6 +154,19 @@ theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Ins
   all_goals repeat (obtain ⟨_, _, h⟩ := h)
   all_goals exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
 
+/-- A call of C is the entry's meaning on the memory, followed by the return. -/
+theorem callC_outcome {env : MachEnv} {state final : MachState} {entry : CEntry}
+    {next : BitVec 64} (h : callC env state entry next = some final) :
+    ∃ args outcome, cCallMeaning env.oracle entry state.world args state.mem = some outcome ∧
+      final = state.returned outcome next := by
+  simp only [callC, bind, Option.bind_eq_some_iff, pure] at h
+  obtain ⟨_, _, h⟩ := h
+  split at h
+  · simp at h
+  simp only [Option.bind_eq_some_iff, Option.some.injEq] at h
+  obtain ⟨_, _, _, _, outcome, hcall, rfl⟩ := h
+  exact ⟨_, outcome, hcall, rfl⟩
+
 /-- A step of the machine keeps the regions and every byte that may not be written. -/
 theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state = some next) :
     SelTarget.MemKept state.mem next.mem := by
@@ -170,6 +184,12 @@ theorem step_kept {env : MachEnv} {state next : MachState} (h : step env state =
   | bcondRel cond offset =>
     obtain ⟨_, -, ⟨⟩⟩ := Option.bind_eq_some_iff.mp hexec
     exact ⟨rfl, fun _ _ => rfl⟩
+  | blRel offset =>
+    simp only [exec] at hexec
+    split at hexec
+    · obtain ⟨_, outcome, hcall, rfl⟩ := callC_outcome hexec
+      exact SelTarget.MemKept.of_cCallMeaning hcall
+    · cases hexec; exact ⟨rfl, fun _ _ => rfl⟩
   | _ => cases hexec; exact ⟨rfl, fun _ _ => rfl⟩
 
 /-- The register numbers of liveness name the registers. -/
@@ -224,7 +244,34 @@ theorem ret_step : ∀ env placement instrs asm state i retAddr (sp : BitVec 64)
   simp [exec, execPlain, execBasic, hret]
 
 /-- **`bl` calls.** At `bl sym`, the machine jumps to the symbol's address, through the field the
-linker patched, with the return address, the next instruction's, in `x30`. -/
+linker patched. A call of the entry of a C function is one step, `callC`, and otherwise the step
+puts the return address, the next instruction's, in `x30`. -/
+theorem bl_step {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+    {state : MachState} {i : Nat} {sym : String} {callee : Nat}
+    (placed : target.Placed env placement instrs asm state.mem)
+    (hget : instrs[i]? = some (target.kit.call sym))
+    (hpc : state.pc = SelTarget.codeAddr placement asm i) (hrun : state.exitStatus = none)
+    (hsym : placement.symbolAddr sym = some callee) :
+    step env state = match env.cEntryAt callee with
+      | some entry => callC env state entry (SelTarget.codeAddr placement asm (i + 1))
+      | none => some { state.setReg .x30 (SelTarget.codeAddr placement asm (i + 1)) with
+          pc := BitVec.ofNat 64 callee } := by
+  have fixed := placedFixed placed
+  obtain ⟨field, ⟨address, haddress, hok⟩, hoffset, hfetch⟩ :=
+    fixed.fetch_reloc fixedAsm_sound hget (reloc := ⟨asm.offsets.getD i 0, sym, .call26, 0⟩) rfl
+  cases hsym.symm.trans haddress
+  have hnext : state.pc + BitVec.ofNat 64 instrLength = SelTarget.codeAddr placement asm (i + 1) := by
+    simp [FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc, fixedAsm, kit, instrLength]
+  have htarget : state.pc + BitVec.ofInt 64 ((callee : Int) - ↑(placement.codeBase +
+      asm.offsets.getD i 0)) = BitVec.ofNat 64 callee := by
+    simpa [hpc, SelTarget.codeAddr] using
+      ofNat_add_ofInt_sub 0 (placement.codeBase + asm.offsets.getD i 0) callee
+  rw [step_fetched hrun (by rw [hpc]; exact hfetch) (call26_field hok)]
+  simp only [exec, htarget, hnext, MachEnv.cEntryAt_ofNat]
+  cases env.cEntryAt callee <;> rfl
+
+/-- **`bl` calls.** At `bl sym` to an address that is no entry of a C function, the machine jumps
+to the symbol's address with the return address, the next instruction's, in `x30`. -/
 theorem call_step : ∀ env placement instrs asm state i sym callee (sp : BitVec 64),
     target.Placed env placement instrs asm (target.mem state) →
     instrs[i]? = some (target.kit.call sym) →
@@ -244,21 +291,48 @@ theorem call_step : ∀ env placement instrs asm state i sym callee (sp : BitVec
       (∀ a, target.undef next a = false) ∧
       target.world next = target.world state ∧ target.exitStatus next = none := by
   intro env placement instrs asm state i sym callee sp placed hget (hpc : state.pc = _)
-    (hrun : state.exitStatus = none) hsym _ hsp _ _ _ _
-  have fixed := placedFixed placed
-  obtain ⟨field, ⟨address, haddress, hok⟩, hoffset, hfetch⟩ :=
-    fixed.fetch_reloc fixedAsm_sound hget (reloc := ⟨asm.offsets.getD i 0, sym, .call26, 0⟩) rfl
-  cases hsym.symm.trans haddress
-  refine ⟨_, step_fetched hrun (by rw [hpc]; exact hfetch) (call26_field hok), ?_,
-    by simpa [target, MachState.setReg] using hsp,
-    by simp [target, MachState.setReg, FixedAsm.codeAddr_succ fixed.assembled hget, ← hpc, fixedAsm,
-      kit, instrLength],
+    (hrun : state.exitStatus = none) hsym hc hsp _ _ _ _
+  have noC : env.cEntryAt callee = none := by simpa [target] using hc
+  have hstep := bl_step placed hget hpc hrun hsym
+  rw [noC] at hstep
+  exact ⟨_, hstep, rfl, by simpa [target, MachState.setReg] using hsp, by simp [MachState.setReg],
     fun r hr => ite_eq_right (by rintro rfl; revert hr; decide), fun _ _ => rfl, rfl, fun _ => rfl,
     rfl, hrun⟩
-  simpa [exec, hpc, SelTarget.codeAddr, target] using
-    ofNat_add_ofInt_sub 0 (placement.codeBase + asm.offsets.getD i 0) callee
 
-/-- **A call of C is stuck on AArch64**, so its step holds of no call. -/
+/-- The registers a call of C does not clobber keep their values. -/
+theorem returned_regs (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) {r : Reg}
+    (kept : r ∉ callerSavedRegs) : (state.returned outcome next).regs r = state.regs r := by
+  have x0 : r ≠ .x0 := by rintro rfl; exact kept (by decide)
+  have x1 : r ≠ .x1 := by rintro rfl; exact kept (by decide)
+  unfold MachState.returned
+  split <;> simp [MachState.setReg, MachState.forgetRegs, kept, x0, x1]
+
+/-- A call of C leaves the exit status as it was. -/
+theorem returned_exitStatus (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
+    (state.returned outcome next).exitStatus = state.exitStatus := by
+  unfold MachState.returned
+  split <;> simp [MachState.setReg, MachState.forgetRegs]
+
+/-- A call of C leaves its result words in `x0` and `x1`. -/
+theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64)
+    (i : Nat) (h : i < outcome.results.length) (h' : i < 2) :
+    (state.returned outcome next).regs [Reg.x0, .x1][i] = some outcome.results[i] := by
+  unfold MachState.returned
+  split
+  · rename_i empty; simp [empty] at h
+  · rename_i low empty
+    have : i = 0 := by simp [empty] at h; omega
+    subst this; simp [empty, MachState.setReg]
+  · rename_i low high rest same
+    rcases i with _ | _ | i
+    · simp [same, MachState.setReg]
+    · simp [same, MachState.setReg]
+    · omega
+
+/-- **A call of C makes the call in one step, returning as its meaning says.** The step is
+`callC`: it reads the argument words that `ArgsAt` places in `x0` to `x7` and on the stack, makes
+the call that `cCallMeaning` gives on the machine's memory, which is the call Lin's view makes, and
+returns with the results in `x0` and `x1`, the callee-saved registers and `sp` as they were. -/
 theorem ccall_step : ∀ env placement instrs asm state i sym callee (sp : BitVec 64) meaning args
       linMem hidden outcome,
     target.Placed env placement instrs asm (target.mem state) →
@@ -275,8 +349,45 @@ theorem ccall_step : ∀ env placement instrs asm state i sym callee (sp : BitVe
     ∃ next, target.step env state = some next ∧
       target.ExitOk state (sp - BitVec.ofNat 64 target.retBytes)
         (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden outcome next := by
-  intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc
-  cases hc
+  intro env placement instrs asm state i sym callee sp meaning args linMem hidden outcome placed hget
+    (hpc : state.pc = _) (hrun : state.exitStatus = none) hsym hc hsp aligned _ _ _ _ argsAt view
+    hmeaning
+  obtain ⟨entry, hentry, rfl⟩ : ∃ entry, env.cEntryAt callee = some entry ∧
+      cCallMeaning env.oracle entry = meaning := by simpa [target] using hc
+  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
+  obtain ⟨machOut, machine, -⟩ := SelTarget.cCallMeaning_view (hidden := fun a => hidden a ||
+    inRange (sp.toNat - target.retBytes) target.retBytes a) view hmeaning
+  have hsp' : state.regs .sp = some sp := hsp
+  have regArgs : ∀ i (h : i < cArgRegs.length) (h' : i < args.length),
+      state.regs cArgRegs[i] = some args[i] := argsAt.regArgs
+  have stackArgs : ∀ i (h : i < args.length), cArgRegs.length ≤ i →
+      target.wordAt state sp (8 * (i - cArgRegs.length)) = some args[i] := argsAt.stackArgs
+  have regs : (cArgRegs.take entry.arity).mapM state.regs = some (args.take cArgRegs.length) := by
+    refine mapM_some_iff.mpr ⟨by simp [cArgRegs, count, Nat.min_comm], fun j h h' => ?_⟩
+    simp only [List.getElem_take]
+    exact regArgs j (by simp [cArgRegs] at h ⊢; omega) (by simp at h'; omega)
+  have stack : (List.range (entry.arity - cArgRegs.length)).mapM
+      (fun j => state.load .w8 .sp (8 * j)) = some (args.drop cArgRegs.length) := by
+    refine mapM_some_iff.mpr ⟨by simp [cArgRegs, count], fun j h h' => ?_⟩
+    simp only [List.getElem_range, List.getElem_drop]
+    have := stackArgs (cArgRegs.length + j) (by simp at h'; omega) (by simp [cArgRegs])
+    rw [Nat.add_sub_cancel_left] at this
+    simpa [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load, MachState.addr,
+      hsp', aligned, Flat.Width.bytes, target] using this
+  have called : callC env state entry (SelTarget.codeAddr placement asm (i + 1)) =
+      some (state.returned machOut (SelTarget.codeAddr placement asm (i + 1))) := by
+    have machine' : cCallMeaning env.oracle entry state.world args state.mem = some machOut :=
+      machine
+    simp [callC, hsp', aligned, regs, stack, List.take_append_drop, machine']
+  refine ⟨_, (bl_step placed hget hpc hrun hsym).trans (by rw [hentry]; exact called), ?_⟩
+  exact SelTarget.ExitOk.of_cCall target rfl view hmeaning machine rfl
+    ((returned_exitStatus state machOut (SelTarget.codeAddr placement asm (i + 1))).trans hrun)
+    ((returned_regs state machOut (SelTarget.codeAddr placement asm (i + 1)) (by decide)).trans hsp)
+    (fun r hr => returned_regs state machOut (SelTarget.codeAddr placement asm (i + 1)) ((by decide : ∀ r ∈ target.keptRegs, r ∉ callerSavedRegs) r hr))
+    (fun j h h' => returned_results state machOut (SelTarget.codeAddr placement asm (i + 1)) j h (by
+      have e : target.kit.conv.results.length = 2 := rfl
+      omega)) rfl rfl
+    fun _ => rfl
 
 /-- **`svc` makes the system call.** At `svc` with the registers ready, the machine makes the call
 the shared model makes, which ends the process at an exit and otherwise leaves its result in `x0`,

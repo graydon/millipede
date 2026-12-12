@@ -237,7 +237,25 @@ its own argument and result registers; `SelTarget.cCall`, which finds the entry 
 gives it `cCallMeaning`; the pattern `ccall_step` of its selector; `LinkTarget.cMade`, which says
 that the entry at an address is `CEntry.ofSig` of a symbol and a signature; and the two facts
 `cCall_appends` and `cCall_keepsRegions` of `LinkTarget.Facts`, which `cCallMeaning_outcome`
-proves. x86-64's are `X64.callC`, `X64.target` and `X64.link`.
+proves. x86-64's are `X64.callC`, `X64.target` and `X64.link`, and those of AArch64 and RISC-V 64 are
+`A64.callC` and `RV64.callC`, with `A64.target`, `RV64.target`, `A64.link` and `RV64.link`.
+
+AArch64 and RISC-V 64 call C in one step, a `bl` or a `jal ra` to the address of an entry of
+`Backend.MachEnv.cEntries`. The step passes the argument words in `x0` to `x7` or `a0` to `a7` and
+then from `sp` up, asks `cCallMeaning` of the entry on the machine's memory, and returns to the
+next instruction with the result words in `x0` and `x1` or `a0` and `a1`. It clobbers the
+caller-saved registers, `x0` to `x18`, `x30` and the flags or `ra`, `t0` to `t6` and `a0` to `a7`,
+and keeps `sp`, `x19` to `x29` or `s0` to `s11`. `A64.ccall_step` and `RV64.ccall_step`
+prove that the selector's call matches it, from `SelTarget.cCallMeaning_view` and
+`ExitOk.of_cCall` of `Backend/FixedCCall.lean`, which hold for every target whose call keeps no
+return address on the stack. The step is one machine step, as `ccall_step` states. A64 and RV64
+take no entry whose result goes through a hidden pointer, `MachEnv.cEntryAt`, because AAPCS64
+passes the pointer in `x8` and the psABI in `a0` and neither returns it, as the word convention
+of `CEntry` does, so `LinkTarget.cMade` fails for such a function. What the models trust beyond
+`DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
+in the direction of a Millipede function that calls C, and `Tests/CCallTargets.lean` runs a
+selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
+as the RISC-V psABI has it, is not checked.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
@@ -961,6 +979,7 @@ under `Millipede/` that holds each.
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
+| `Tests.CCallTargets` | `Tests/CCallTargets.lean` | a selected call of C with stack words, run on the AArch64 and RISC-V 64 models |
 | `Link.UnitBuild.realises` | `Link/Realise.lean` | the theorem of one module |
 | `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
 | `Link.realise_parts` | `Link/Modules.lean` | parts compose in order |

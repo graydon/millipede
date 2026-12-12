@@ -98,25 +98,6 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
 
 /-! ## A call of C -/
 
-/-- Writing the answer of a call of C keeps the regions and every byte outside its buffers, and
-writes a byte alike on two memories that hold it alike. -/
-theorem writeBuffers_bytes (args : List Nat) (a : Nat) (bufs : List Buffer) :
-    ∀ (mem mem' : Memory) (out : List UInt8),
-      (mem.writeBuffers args bufs out).regions = mem.regions ∧
-      ((∀ buf ∈ bufs, ¬ (buf.addr args ≤ a ∧ a < buf.addr args + buf.len)) →
-        (mem.writeBuffers args bufs out).bytes a = mem.bytes a) ∧
-      (mem.bytes a = mem'.bytes a →
-        (mem.writeBuffers args bufs out).bytes a = (mem'.writeBuffers args bufs out).bytes a) := by
-  induction bufs with
-  | nil => simp [Memory.writeBuffers]
-  | cons buf bufs ih =>
-    intro mem mem' out
-    obtain ⟨regions, outside, congr⟩ := ih (mem.writeBytes (buf.addr args) (out.take buf.len))
-      (mem'.writeBytes (buf.addr args) (out.take buf.len)) (out.drop buf.len)
-    simp only [Memory.writeBuffers, List.mem_cons, forall_eq_or_imp]
-    refine ⟨regions, fun ⟨here, rest⟩ => (outside rest).trans ?_, fun same => congr ?_⟩ <;>
-      simp only [Memory.writeBytes, List.length_take] <;> split <;> first | rfl | omega | exact same
-
 /-- The machine writes the answer on its memory and leaves every defined byte defined. -/
 theorem writeBuffers_eq (args : List Nat) :
     ∀ (bufs : List Buffer) (state : MachState) (out : List UInt8), ∃ undef : Nat → Bool,

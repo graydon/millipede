@@ -102,7 +102,7 @@ def huge : Lin.Fn (Lin.Loc RV64.Reg) :=
 /-- The value `RV64.movImm` leaves in `a0` when run on the model from a state whose `a0` is
 undefined, or `none` when a step is stuck. -/
 def movImmValue (value : Nat) : Option (BitVec 64) := do
-  let env : RV64.MachEnv := { code := [], syscalls := SyscallSpec.linux, oracle := zeroOracle }
+  let env : RV64.MachEnv := { code := [], cEntries := [], syscalls := SyscallSpec.linux, oracle := zeroOracle }
   let start : RV64.MachState :=
     { regs := fun _ => none, pc := 0, mem := { bytes := fun _ => 0, regions := [] }, world := [] }
   let final ← (RV64.movImm .a0 value).foldlM (init := start) fun state instr =>

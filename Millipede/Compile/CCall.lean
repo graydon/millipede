@@ -71,25 +71,27 @@ end Millipede.Lower
 
 namespace Millipede
 
-/-- The entry of a C function as the loader marks it, on every target: its address, symbol, number of argument
-words, the buffers a call with given arguments reads and writes, and how its result returns. This
+/-- The entry of a C function as the loader marks it, on every target: its address, symbol, number
+of argument words, the buffers a call with given arguments reads and writes, and how its result returns. This
 is data, which `CEntry.ofSig` computes from the function's Core signature. -/
 structure CEntry where
   /-- the address of the function's entry -/
   addr : Nat
   /-- the function's symbol -/
   symbol : String
-  /-- the number of argument words; the first are in registers and the rest on the stack -/
+  /-- the number of argument words; the first are in the argument registers and the rest on the
+  stack, in words from the stack pointer up -/
   arity : Nat
   /-- the buffers a call with these argument words reads and writes, from its contract -/
   buffers : List Nat → SyscallBuffers
-  /-- the number of result words, one or two, in the result registers -/
+  /-- the number of result words, one or two, in the first result registers -/
   resultWords : Nat := 1
   /-- the number of low bytes of each argument word that the event records; a word past the end
   of the list is recorded whole -/
   argBytes : List Nat := []
   /-- whether the result goes through a hidden pointer, the first argument word, which the
-  function returns in `rax` -/
+  function returns in the first result register. The System V convention of x86-64 returns it in
+  `rax`; the targets whose convention does not return it take no such entry. -/
   hiddenResult : Bool := false
 
 /-- The entry at `addr` of the C function `symbol` with Core signature `sig` under the C
@@ -147,7 +149,7 @@ theorem Memory.writeBuffers_regions (args : List Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
       (mem.writeBuffers args bufs out).regions = mem.regions
   | [], _, _ => rfl
-  | buf :: bufs, out, mem => (Memory.writeBuffers_regions args bufs _ _).trans rfl
+  | _ :: bufs, _, _ => (Memory.writeBuffers_regions args bufs _ _).trans rfl
 
 /-- A call of a C function appends one event to the world and keeps the memory's regions. -/
 theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
@@ -161,5 +163,61 @@ theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
     subst called
     exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions _ _ _ _⟩
   · cases called
+
+/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
+theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
+    xs.mapM f = some ys ↔
+      xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
+  | [], ys => by cases ys <;> simp [eq_comm]
+  | x :: xs, ys => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, mapM_some_iff]
+    constructor
+    · rintro ⟨y, hy, ys, ⟨len, each⟩, rfl⟩
+      refine ⟨by simp [len], fun i h h' => ?_⟩
+      cases i <;> first | exact hy | exact each _ (by simp at h; omega) (by simp at h'; omega)
+    · rintro ⟨len, each⟩
+      cases ys with
+      | nil => simp at len
+      | cons y ys => exact ⟨y, each 0 (by simp) (by simp), ys, ⟨by simpa using len,
+          fun i h h' => each (i + 1) (by simp; omega) (by simp; omega)⟩, rfl⟩
+
+/-- A call of a C function that means anything has as many argument words as the entry says. -/
+theorem cCallMeaning_arity {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+    (called : cCallMeaning oracle entry world args mem = some outcome) :
+    args.length = entry.arity ∧ (entry.buffers (args.map (·.toNat))).accessible
+      (args.map (·.toNat)) mem = true := by
+  unfold cCallMeaning at called
+  simp only at called
+  split at called
+  · assumption
+  · cases called
+
+/-- Every buffer a call writes may be written when its buffers are accessible. -/
+theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat}
+    {mem : Memory} (haccess : buffers.accessible args mem = true) :
+    ∀ buf ∈ buffers.writes, mem.writable (buf.addr args) buf.len = true := by
+  simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at haccess
+  exact haccess.2
+
+/-- Writing the answer of a call of C keeps the regions and every byte outside its buffers, and
+writes a byte alike on two memories that hold it alike. -/
+theorem writeBuffers_bytes (args : List Nat) (a : Nat) (bufs : List Buffer) :
+    ∀ (mem mem' : Memory) (out : List UInt8),
+      (mem.writeBuffers args bufs out).regions = mem.regions ∧
+      ((∀ buf ∈ bufs, ¬ (buf.addr args ≤ a ∧ a < buf.addr args + buf.len)) →
+        (mem.writeBuffers args bufs out).bytes a = mem.bytes a) ∧
+      (mem.bytes a = mem'.bytes a →
+        (mem.writeBuffers args bufs out).bytes a = (mem'.writeBuffers args bufs out).bytes a) := by
+  induction bufs with
+  | nil => simp [Memory.writeBuffers]
+  | cons buf bufs ih =>
+    intro mem mem' out
+    obtain ⟨regions, outside, congr⟩ := ih (mem.writeBytes (buf.addr args) (out.take buf.len))
+      (mem'.writeBytes (buf.addr args) (out.take buf.len)) (out.drop buf.len)
+    simp only [Memory.writeBuffers, List.mem_cons, forall_eq_or_imp]
+    refine ⟨regions, fun ⟨here, rest⟩ => (outside rest).trans ?_, fun same => congr ?_⟩ <;>
+      simp only [Memory.writeBytes, List.length_take] <;> split <;> first | rfl | omega | exact same
 
 end Millipede

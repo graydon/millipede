@@ -57,8 +57,8 @@ def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
   return (instrs.filter fun | .label _ => false | _ => true).length
 
-/-- What the machine runs a loaded program against: its executable regions, the system calls of
-Linux and the oracle. -/
+/-- What the machine runs a loaded program against: its executable regions, no entry of a C
+function, the system calls of Linux and the oracle. -/
 abbrev machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv := Backend.linuxEnv oracle loaded
 
 /-- The state Linux starts a loaded program in, as the model has it: the program counter at the
@@ -83,8 +83,10 @@ abbrev link : Link.LinkTarget where
   entryCode := "A64.reactorInstrs, run by Millipede.A64.reactorRun"
   loadEnv := machEnv
   start := startState
-  -- the machine has no call of C on this target, so no address holds a C entry
-  cMade _ _ _ _ := False
+  -- an address is the entry of a C function when the environment's entry there is made from the
+  -- symbol and signature, which excludes a result through a hidden pointer
+  cMade env addr sym sig :=
+    ∃ entry, env.cEntryAt addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry
 
 /-- The toolchain of AArch64 Linux. -/
 abbrev linuxToolchain : Toolchain := link.toolchain
