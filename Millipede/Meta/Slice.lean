@@ -84,21 +84,48 @@ def finalsOf (params : List (Name × MTy)) : List (Name × MTy) :=
 /-! ## Checks -/
 
 /-- The type `&[T]` or `&mut [T]` of a slice, when `stx` is one. -/
-def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Option MTy) := do
+partial def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Option MTy) := do
   match stx with
+  | `(($t)) => sliceType? t elem
   | `(&[$t]) => return some (.slice false (← elem t))
   | `(&mut [$t]) => return some (.slice true (← elem t))
   | _ => return none
 
+/-- The target of the reference type or term `stx`, `&mut T` or `&T`, with whether the reference
+is exclusive, when `stx` is one and not a slice. A reference, a slice and a cursor are read from
+their syntax, because they have no Lean type that keeps their mutability: the normal form passes a
+reference's target by value, and `&` has no elaborator. The parser reads `&Cap c` as `&Cap` applied
+to `c`, since `&` takes one argument, so the target of such an application is rebuilt as `Cap c`,
+at the position of `stx`. -/
+partial def refType? {m : Type → Type} [Monad m] [MonadQuotation m] (stx : Term) :
+    m (Option (Bool × Term)) := withRef stx do
+  match stx with
+  | `(($t)) => refType? t
+  | `(&[$_]) | `(&mut [$_]) => return none
+  | `(&mut $t $args*) => return some (true, ← `($t $args*))
+  | `(&$t $args*) => return some (false, ← `($t $args*))
+  | `(&mut $t) => return some (true, t)
+  | `(&$t) => return some (false, t)
+  | _ => return none
+
+/-- Elaborate the type `stx` with Lean, failing at its first error. -/
+def elabTypeAt (stx : Term) : TermElabM Expr := withRef stx <| withoutErrToSorry do
+  let e ← elabType stx
+  synthesizeSyntheticMVarsNoPostponing
+  instantiateMVars e
+
 /-- The parameters that a parameter `(c : &mut Cursor T)` stands for: the slice `c_data` it reads
-and its window `c`. -/
-def cursorParams? (c : Name) (stx : Term) (elem : Term → SliceM MTy) :
+and its window `c`. `stx` is the parameter's type, and its target is a cursor when Lean elaborates
+it to `Cursor T`, under any name or alias. `elem` reads the element type `T`. -/
+def cursorParams? (c : Name) (stx : Term) (elem : Expr → MetaM MTy) :
     SliceM (Option (List (Name × MTy))) := do
-  let `(&mut $f:ident $t) := stx | return none
-  unless (← try resolveGlobalConstNoOverload f catch _ => pure .anonymous) == ``Millipede.Cursor do
-    return none
+  let some (true, target) ← refType? stx | return none
+  if (← refType? target).isSome || target matches `(&[$_]) | `(&mut [$_]) then return none
+  let ty ← whnfR (← elabTypeAt target)
+  unless ty.isAppOfArity ``Millipede.Cursor 1 do return none
   let data := cursorData c
-  return some [(data, .slice false (← elem t)), (c, .ref true (.window data))]
+  let elemTy ← withRef target (elem ty.appArg!)
+  return some [(data, .slice false elemTy), (c, .ref true (.window data))]
 
 /-- A size literal. -/
 def sizeLit (n : Nat) : Ex := .lit .usize n
