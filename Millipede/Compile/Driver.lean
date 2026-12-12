@@ -277,9 +277,15 @@ structure Bounds where
   /-- whether every function the function calls has known bounds -/
   bounded : Bool
 
+/-- The stack bytes a call of a function that has no declaration, a C function, is charged: its
+return address, of which no target's call leaves more than 16 bytes. A function that calls one is
+not bounded, so no bound is claimed of it. -/
+def cStack : Nat := 16
+
 /-- The bounds of one compiled function, from the declarations of the functions before it: the
 cost is `Core.Fn.costBound` with each callee's declared cost in place of its name, and the stack
-is its frame and its callees' largest declared stack. A call of C makes the bounds unbounded. -/
+is its frame and its callees' largest declared stack, `cStack` for a callee with none. A call of
+C makes the bounds unbounded. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   let bound : Core.LinExpr := fn.core.costBound fn.model toolchain.width
@@ -294,7 +300,7 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
       bounded := bounded && callee.bounded
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
-  let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD 0).foldr max 0
+  let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
   return { cost, stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := bounded && callees.all fun callee => callee.any (·.bounded) }
 

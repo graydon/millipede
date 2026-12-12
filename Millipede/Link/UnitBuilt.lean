@@ -54,8 +54,9 @@ structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileS
   syscalls : L.syscalls program.env = L.toolchain.syscalls
 
 /-- What the theorem of one module's compile assumes: the module is concrete, its functions have
-distinct names, it compiles to its unit, which calls no C function, and the setting places it and
-gives its symbols and the bodies its imports publish their meanings. The link gives each of these.
+distinct names, it compiles to its unit, the setting gives a C function the unit calls the stack the
+compile charges it, and the setting places the module and gives its symbols and the bodies its
+imports publish their meanings. The link gives each of these.
 This is proof-only evidence. -/
 structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
   /-- the module defines no generic function and calls no instance -/
@@ -64,8 +65,8 @@ structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : Compile
   distinct : (step.module.fns.map (·.name)).Nodup
   /-- it compiles to its unit -/
   compiled : Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit
-  /-- the unit calls no C function -/
-  noC : step.unit.cImports = []
+  /-- a C function the unit calls has the stack of a call of C that its compile charges -/
+  cStack : ∀ sym ∈ step.unit.cImports, program.symbolStack sym = Driver.cStack
   /-- the setting places the module -/
   placed : UnitPlaced program step
   /-- the setting gives the module's symbols their meanings -/
@@ -330,12 +331,12 @@ theorem declareFns_at {toolchain : Toolchain} {scope : Driver.DeclScope toolchai
       exact ⟨fn', decl', fnOk', by simpa using found', by simpa [List.append_assoc] using declOk'⟩
 
 /-- The stack a declaration gives a function is its frame and the largest stack that the
-declarations before it give the functions its code calls, none for a function without one. -/
+declarations before it give the functions its code calls, `cStack` for a function without one. -/
 theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
     decl.stack = toolchain.frameBytes fn.allocated +
       ((Backend.callSyms fn.allocated.code).map fun sym =>
-        ((Decl.find? known sym).map (·.stack)).getD 0).foldr max 0 := by
+        ((Decl.find? known sym).map (·.stack)).getD Driver.cStack).foldr max 0 := by
   simp only [declare, bind, Except.bind, pure, Except.pure] at declared
   split at declared; · cases declared
   rename_i bounds boundsOk
@@ -680,14 +681,13 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))
   rw [declName, coreName] at declFacts
   -- each function the code calls is before it in the module or a declaration of the compile
-  have noExterns := Driver.compileUnit_cImports setting.compiled compiled.partsOk setting.noC _
-    coreMem
   have codeCallees : ∀ sym ∈ Backend.callSyms fnAt.fn.allocated.code,
-      sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym := by
+      (sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym) ∨
+        sym ∈ step.unit.cImports := by
     intro sym member
     rcases checkCodeCalls_linux facts.calls sym member with called | extern
-    · exact compiled.core_callees setting fnAt sym called
-    · simp [noExterns] at extern
+    · exact Or.inl (compiled.core_callees setting fnAt sym called)
+    · exact Or.inr (Driver.compileUnit_externs setting.compiled compiled.partsOk coreMem extern)
   refine ⟨{ src := fnAt.src, core := fnAt.fn.core, flatFn := flatModule.fns[position],
             allocated := fnAt.fn.allocated, addr,
             inlinable := Inline.visible step.imports (step.module.fns.take index),
@@ -736,9 +736,13 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
     refine (stackNeed_callSyms L (program.placementAt addr) fnAt.fn.allocated).trans
       (Eq.trans ?_ (declFacts.2.1.trans (declare_stack fnAt.declared)).symm)
     refine congrArg (_ + ·) (congrArg (List.foldr max 0) (List.map_congr_left fun sym member => ?_))
-    obtain ⟨d, found⟩ := setting.known_of (codeCallees sym member)
-    rw [found]
-    exact (setting.known_decl found).2.1
+    rcases codeCallees sym member with defined | extern
+    · obtain ⟨d, found⟩ := setting.known_of defined
+      rw [found]
+      exact (setting.known_decl found).2.1
+    · cases found : Decl.find? (step.unit.interface.exports.take index ++ step.imports) sym with
+      | some d => simpa [found] using (setting.known_decl found).2.1
+      | none => simpa [found] using setting.cStack sym extern
   · -- its declaration is computed from its code
     have declared := fnAt.declared
     rw [show fnAt.fn = ⟨fnAt.fn.published, fnAt.fn.core, fnAt.fn.model, fnAt.fn.allocated⟩ from rfl,
@@ -761,9 +765,10 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
 /-! ## The module -/
 
 /-- **The compile of a module builds its functions.** A concrete module whose functions have
-distinct names and that compiles to a unit calling no C function, in a setting that places it and
-gives its symbols and the bodies its imports publish their meanings, has a `UnitBuild` of that
-compile. The build of each function is `fnBuild_at`, and `exists_list` gathers them in order. -/
+distinct names and that compiles to a unit, in a setting that places it, gives the C functions it
+calls the stack the compile charges them, and gives its symbols and the bodies its imports publish
+their meanings, has a `UnitBuild` of that compile. The build of each function is `fnBuild_at`, and
+`exists_list` gathers them in order. -/
 theorem unitBuilt (setting : UnitSetting program step) :
     ∃ unit : UnitBuild program, unit.step = step := by
   obtain ⟨parts, compiled⟩ := setting.compiledParts

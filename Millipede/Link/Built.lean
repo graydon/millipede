@@ -131,7 +131,9 @@ theorem realise_steps {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L
         exact same ▸ ih earlier step' (by omega) found' f fMember
       obtain ⟨unit, rfl⟩ := unitBuilt
         { concrete := after.concrete, distinct := linked.distinct step member,
-          compiled := after.compiled, noC := linked.compiles.noC linked.links step member,
+          compiled := after.compiled,
+          cStack := fun sym imported => by
+            simp [linked.compiles.noC linked.links step member] at imported,
           placed := built.units _ member, means }
       have realised := unit.realises proved claims.fn
         { compiled := after.compiled,

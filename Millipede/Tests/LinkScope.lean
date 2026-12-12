@@ -286,15 +286,16 @@ fields:
   Millipede.Link.UnitSetting.concrete : Driver.concrete step.module = true
   Millipede.Link.UnitSetting.distinct : (List.map (fun x => x.name) step.module.fns).Nodup
   Millipede.Link.UnitSetting.compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit
-  Millipede.Link.UnitSetting.noC : step.unit.cImports = []
+  Millipede.Link.UnitSetting.cStack : ∀ (sym : String),
+      sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack
   Millipede.Link.UnitSetting.placed : UnitPlaced program step
   Millipede.Link.UnitSetting.means : UnitMeans program step
 constructor:
   Millipede.Link.UnitSetting.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
     (concrete : Driver.concrete step.module = true) (distinct : (List.map (fun x => x.name) step.module.fns).Nodup)
     (compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit)
-    (noC : step.unit.cImports = []) (placed : UnitPlaced program step) (means : UnitMeans program step) :
-    UnitSetting program step
+    (cStack : ∀ (sym : String), sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack)
+    (placed : UnitPlaced program step) (means : UnitMeans program step) : UnitSetting program step
 -/
 #guard_msgs in #print UnitSetting
 

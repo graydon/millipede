@@ -442,6 +442,19 @@ theorem compileUnit_cImports {toolchain : Toolchain} {imports : List Decl} {modu
   have := List.flatMap_eq_nil_iff.mp listed.symm fn member
   simpa using this
 
+/-- A C function a function of a unit calls, after the Core passes, is one the unit lists. -/
+theorem compileUnit_externs {toolchain : Toolchain} {imports : List Decl} {module : Module}
+    {unit : CompiledUnit} {parts : UnitParts toolchain}
+    (compiled : compileUnit toolchain imports module = .ok unit)
+    (partsOk : compileUnitParts toolchain imports module = .ok parts) {fn : Fn}
+    (member : fn ∈ parts.rewritten.fns) {sym : String}
+    (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports := by
+  obtain ⟨parts', partsOk', -, -, listed, -⟩ := (compileUnit_facts compiled).parts
+  rw [partsOk] at partsOk'
+  cases partsOk'
+  rw [listed, cImports]
+  exact List.mem_flatMap.mpr ⟨fn, member, extern⟩
+
 /-- The object of a unit defines, as global symbols, only the functions the unit declares. -/
 theorem compileUnit_defines {toolchain : Toolchain} {imports : List Decl} {module : Module}
     {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :

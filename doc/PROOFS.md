@@ -340,8 +340,10 @@ module realises its declaration when the declarations the module is compiled aga
 Its proof is `realise_parts` of `Millipede/Link/Modules.lean`, an induction over the module's
 functions in which each function's premises are discharged by the functions before it and by the
 imports. `unitBuilt` of `Millipede/Link/UnitBuilt.lean` proves that the compile of a concrete module
-whose functions have distinct names and call no C gives its `UnitBuild`, in a setting that places
-the module as `UnitPlaced` says and gives its symbols their meanings. It reads the compile one
+whose functions have distinct names gives its `UnitBuild`, in a setting that places the module as
+`UnitPlaced` says, gives its symbols their meanings, and gives each C function the unit calls the
+stack `Driver.cStack`, the return address that `Driver.bounds` charges for a callee with no
+declaration. It reads the compile one
 function at a time: `Compiled.at_` finds each function's stages at its position, because the
 inliner, `lower` and the backend keep the order and the names of the functions, and `fnBuild_at`
 builds its `FnBuild` from them and from what the compile checked. Three checks of the compile carry
@@ -824,13 +826,12 @@ Linux and only from `PassClaims`, which rests on the first claim above.
 
 The headline also has limits that no claim states. It covers programs that call no C. The
 composition of the functions and the modules is stated for programs that call C, by
-`ProgramCode.CFn`, but three things keep the link from giving them a headline: `linkUnits` takes no
+`ProgramCode.CFn`, but two things keep the link from giving them a headline: `linkUnits` takes no
 object that defines a C function, and the machine environment of a loaded program has no entries of
 C functions, which the link would have to place at the addresses it gives their symbols;
 `Driver.bounds` makes the bounds of a function that calls C unbounded, because a C function has no
 declaration, so the stack of such a program is not bounded and the machine may fault at its stack's
-end; and `unitBuilt` is proved for units that call no C, because the stack that a call of C needs
-is not in the declaration it is checked against. It covers programs of concrete modules, because
+end. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
 is proved for x86-64 Linux only, and for the other targets selection and encoding are proved but the

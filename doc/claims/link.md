@@ -42,12 +42,10 @@ module and the reactor, by `Millipede.Link.programBuilt`.
 The headline covers programs that call no C. The theorems of a function and of a module,
 `Millipede.Link.FnBuild.realises` and `Millipede.Link.UnitBuild.realises`, hold for functions that
 call C functions that are the program's, `Millipede.Link.ProgramCode.CFn`, but the link does not
-give a program one, for three reasons. `Millipede.Link.linkUnits` takes no object that defines a C
+give a program one, for two reasons. `Millipede.Link.linkUnits` takes no object that defines a C
 function, so `Millipede.Link.Steps.noC` shows that a linked program calls none, and the machine
 environment of a loaded program, `Millipede.Link.LinkTarget.loadEnv`, has no C entries, which the
-link would have to place at the addresses it gives the symbols. `Millipede.Driver.bounds` leaves
-the bounds of a function that calls C unbounded, because a C function has no declaration, so such
-a program has no stack bound and the machine may fault at the end of its stack; `mp extern c` has
-no `cost` and `stack`. And `Millipede.Link.unitBuilt` is proved for units that call no C, because
-the stack of a call of C, which `CFn` bounds below by the return address, is not part of the
-declaration that `Millipede.Link.FnBuild.stack` equates it with.
+link would have to place at the addresses it gives the symbols. And `Millipede.Driver.bounds`
+leaves the bounds of a function that calls C unbounded, because a C function has no declaration,
+so such a program has no stack bound and the machine may fault at the end of its stack; `mp extern
+c` has no `cost` and `stack` to declare it with.
