@@ -61,6 +61,12 @@ structure FnDecl where
   costBound : Nat := 0
   /-- for an extern, what Core calls: a C function or a system call -/
   extern? : Option Callee := none
+  /-- for a C function, the instructions of one call that its `cost` clause declares, which is
+  trusted -/
+  declaredCost? : Option Nat := none
+  /-- for a C function, the stack bytes besides its return address that its `stack` clause
+  declares, which is trusted -/
+  declaredStack? : Option Nat := none
   /-- the function's effect set, the classes of the externs it calls directly or through its
   callees, which is empty exactly when it calls none; for an extern, its classes -/
   effects : List Name := []
@@ -219,6 +225,12 @@ that defines the function. -/
 def findSym? (env : Environment) (sym : String) : Option FnDecl :=
   ((declExt.getState env).toList.find? fun (name, info) =>
     info.extern?.isNone && info.sym == sym && toString name == sym).map (·.2)
+
+/-- The record of the C function with symbol `sym` that an `mp extern c` declared, in this module
+or an import. -/
+def findCSym? (env : Environment) (sym : String) : Option FnDecl :=
+  ((declExt.getState env).toList.find? fun (_, info) => info.extern? == some (.externC sym)).map
+    (·.2)
 
 /-- What Core calls for a function: an extern's C function or system call, or the function's
 symbol. -/

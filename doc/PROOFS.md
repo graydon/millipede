@@ -226,7 +226,8 @@ holds its return address. `Pending.CCall.Statement` is the claim that the model'
 Core's, so that `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only
 assumption; `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result
 pointer, an exclusive reference, a byte slice and a result wider than its type. The cost and stack
-of a C function are what its declaration says, and they are trusted too. The x86-64 machine
+of a C function are what its `mp extern c` declaration says with its `cost` and `stack` clauses, and
+they are trusted too: the ledger lists them. The x86-64 machine
 environment of a loaded program, `X64.machEnv`, has no entries of C functions, so the headline
 covers only programs that call no C, and `Steps.noC` shows that the link leaves such a program no C
 function to call.
@@ -382,7 +383,9 @@ imports. `unitBuilt` of `Millipede/Link/UnitBuilt.lean` proves that the compile 
 whose functions have distinct names gives its `UnitBuild`, in a setting that places the module as
 `UnitPlaced` says, gives its symbols their meanings, and gives each C function the unit calls the
 stack `Driver.cStack`, the return address that `Driver.bounds` charges for a callee with no
-declaration. It reads the compile one
+declaration; a C function that declares its stack has one, `Driver.cDecl`, among the declarations
+the module is compiled against, and its stack is `Driver.cStack` and the declared bytes. It reads
+the compile one
 function at a time: `Compiled.at_` finds each function's stages at its position, because the
 inliner, `lower` and the backend keep the order and the names of the functions, and `fnBuild_at`
 builds its `FnBuild` from them and from what the compile checked. Three checks of the compile carry
@@ -844,13 +847,15 @@ A function's declared stack is its frame and the largest declared stack of its c
 within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
 `X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
 frame to the larger stack of `init` and `step`, and on Linux refuses `init` and `step` without
-bounded stacks when no unit calls C. The stack bound of the headline is therefore proved from the
+bounded stacks when no unit calls C. A C function that declares its cost and stack with
+`mp extern c` bounds its callers by them, so a program whose C functions all declare both has
+bounded stacks. The stack bound of the headline is therefore proved from the
 realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
 A function's declared cost is `Core.Fn.costBound` of its body after the inliner, with each callee's
-declared cost in place of its name, under a cost model chosen by the widest type the function names,
-`Backend.costModel`. The bound is rounded up to a power of two, and it is a generous bound meant to
-rule out denial of service. `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run
+declared cost in place of its name, a C function's being what its `cost` clause declares, under a
+cost model chosen by the widest type the function names, `Backend.costModel`. The bound is rounded
+up to a power of two, and it is a generous bound meant to rule out denial of service. `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run
 takes at most `Exp.stepBound` steps. The compile refuses a function whose selected code is longer
 than the cost model allows for one pass over its body, by `Driver.checkCodeLength`.
 
@@ -858,6 +863,11 @@ than the cost model allows for one pass over its body, by `Driver.checkCodeLengt
 its body units of cost, because `Lower.Sim.Inv.cost` keeps the cost Flat has charged equal to the
 steps Core has counted, and `Lower.Runs` carries the bound. A call charges one unit and its
 callee's cost is not part of it.
+
+The declared cost and stack of a C function are trusted, and `Driver.cFunctions` lists them for the
+ledger of an executable, with `undeclared` for a C function that declares less than both.
+`Tests/MetaCExtern.lean` checks the declared cost and stack of callers of C functions and the
+ledger's list.
 
 What is not proved is that the machine code of a function takes at most its declared cost. That is
 `Pending.Cost.Statement`, and the step bound of the headline rests on it.
@@ -904,9 +914,9 @@ composition of the functions and the modules is stated for programs that call C,
 `ProgramCode.CFn`, but two things keep the link from giving them a headline: `linkUnits` takes no
 object that defines a C function, and the machine environment of a loaded program has no entries of
 C functions, which the link would have to place at the addresses it gives their symbols;
-`Driver.bounds` makes the bounds of a function that calls C unbounded, because a C function has no
-declaration, so the stack of such a program is not bounded and the machine may fault at its stack's
-end. It covers programs of concrete modules, because
+`Driver.bounds` makes the bounds of a function that calls a C function that declares less than both
+its cost and its stack unbounded, so the stack of such a program is not bounded and the machine may
+fault at its stack's end. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
 is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the

@@ -8,10 +8,19 @@ public meta import Millipede.Link.Program
 /-!
 # Externs and programs
 
-`mp extern c "sym" f (params) : T` declares a C function and `mp extern syscall n f (params) : T`
-a Linux system call. A call of an extern is an event of the world, answered by the oracle, so a
-function that calls an extern, directly or through a callee, has no normal form, and its
-obligations are proved on its Core term, by the interval analysis or with `mp prove`.
+`mp extern c "sym" f (params) stack S cost N : T` declares a C function and
+`mp extern syscall n f (params) : T` a Linux system call. A call of an extern is an event of the
+world, answered by the oracle, so a function that calls an extern, directly or through a callee,
+has no normal form, and its obligations are proved on its Core term, by the interval analysis or
+with `mp prove`.
+
+The `stack` and `cost` clauses of a C function are numbers known before the program runs: the
+stack bytes the function uses besides its return address, and the instructions of one call.
+Both are trusted, and a caller's declared cost and stack include them. A caller of a C function
+that declares only one of them, or neither, has no bound, because the declaration of that C
+function does not bound a call. The compile reads the declaration of each C function a module
+calls as it reads the declaration of an import, from `Driver.cDecl`, and the ledger lists it. Two
+declarations of one C symbol state the same bounds.
 
 `mp program p units [A, B] (root : R) init f step g invariant I` declares a reactor: the root of
 type `R`, which `f` sets up once and `g` updates again and again, each with the signature
@@ -38,10 +47,14 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 open Millipede.Core
 
-/-- `mp extern c "sym" f (params) effects [c] : T` declares the C function `sym` as `f`, of the
-classes `c`. -/
+/-- The `stack` clause of a C function: the stack bytes it uses besides its return address. -/
+syntax mpStack := &" stack " term
+
+/-- `mp extern c "sym" f (params) effects [c] stack S cost N : T` declares the C function `sym` as
+`f`, of the classes `c`, which uses at most `S` bytes of stack besides its return address and runs
+at most `N` instructions in one call. -/
 syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBinder)* (mpEffects)?
-  " : " term : command
+  (mpStack)? (mpCost)? " : " term : command
 
 /-- `mp extern syscall n f (params) effects [c] : T` declares the Linux system call number `n` as
 `f`, of the classes `c`. -/
@@ -52,11 +65,18 @@ syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace 
 its own name, and a caller needs no capability for it. -/
 @[command_elab mpExternC, command_elab mpExternSyscall]
 def elabMpExtern : CommandElab := fun stx => do
-  let (callee, id, binders, eff, resultStx) ← match stx with
-    | `(mp extern c $sym:str $id:ident $binders* $[$eff:mpEffects]? : $ty) =>
-      pure (Callee.externC sym.getString, id, binders, eff, ty)
+  let (callee, id, binders, eff, resultStx, stack?, cost?) ← match stx with
+    | `(mp extern c $sym:str $id:ident $binders* $[$eff:mpEffects]? $[$stk:mpStack]?
+        $[$bound:mpCost]? : $ty) =>
+      let stack? ← stk.mapM fun
+        | `(mpStack| stack $n) => pure n
+        | _ => throwUnsupportedSyntax
+      let cost? ← bound.mapM fun
+        | `(mpCost| cost $n) => pure n
+        | _ => throwUnsupportedSyntax
+      pure (Callee.externC sym.getString, id, binders, eff, ty, stack?, cost?)
     | `(mp extern syscall $n:num $id:ident $binders* $[$eff:mpEffects]? : $ty) =>
-      pure (Callee.syscall n.getNat, id, binders, eff, ty)
+      pure (Callee.syscall n.getNat, id, binders, eff, ty, none, none)
     | _ => throwUnsupportedSyntax
   requireModule stx "mp extern"
   liftCoreM (refuseTacticBlocks stx "mp extern")
@@ -76,10 +96,19 @@ def elabMpExtern : CommandElab := fun stx => do
   let sym := match callee with
     | .externC s => s
     | _ => toString name
+  let declaredCost? ← cost?.mapM (elabStaticNat · "a cost bound")
+  let declaredStack? ← stack?.mapM (elabStaticNat · "a stack bound")
+  -- a C function's bounds are the module's trust in it, so one symbol has one pair of them
+  if let .externC csym := callee then
+    if let some old := findCSym? (← getEnv) csym then
+      if old.declaredCost? != declaredCost? || old.declaredStack? != declaredStack? then
+        throwErrorAt id "the C function `{csym}` is already declared with other bounds; a symbol \
+          has one declaration"
   -- `f.sig` marks this module as the extern's, so that an importer keeps its record
   liftTermElabM (addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr sig) (expose := true))
   let decl : FnDecl :=
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
+      declaredCost?, declaredStack?,
       effects := declared?.getD [name], caps := { gated := declared?.isSome } }
   modifyEnv fun env => declExt.addEntry env decl
   -- the triple of a call, which callers' specifications read: one event of the extern's name

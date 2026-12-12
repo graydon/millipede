@@ -808,27 +808,34 @@ def proveTypedDenote (info : LocalFn) (b : Translate.Body) : CommandElabM Unit :
     addProof name (mkConst (info.name ++ `DenoteEq)) value env
   if let some msg := msg? then logError msg
 
+/-- Elaborate `t` as a number known before the program runs, or refuse it; `what` names the number
+in the refusal. -/
+def elabStaticNat (t : Term) (what : String) (own : List FnDecl := []) : CommandElabM Nat :=
+  liftTermElabM <| withSealedBodies do
+    let e ← elabTermEnsuringType t (some (mkConst ``Nat))
+    synthesizeSyntheticMVarsNoPostponing
+    let e ← withRef t <| reduceStatic e own
+    match e.nat? <|> e.rawNatLit? with
+    | some n => pure n
+    | none => throwErrorAt t "{what} is a number known before the program runs"
+
 /-- Infer the bound on the instructions of one call of a function from its Core term, with the
-callees' declared bounds for their calls, and check a written bound against it. Defines
+callees' declared bounds for their calls, a C function's being what its `cost` clause declares,
+and check a written bound against it. Defines
 `f.cost`, the declared bound, and `f.CostLe`, the statement that the inferred bound is at most the
 declared one, and proves it as `f.cost_le`. The statement names the callees, so `f.CostLe` is
 public by name only. -/
 def declareCost (info : LocalFn) (written? : Option Term) : CommandElabM LocalFn := do
   let env ← getEnv
   let calleeCost (sym : String) : Nat :=
-    ((findSym? env sym).map (·.costBound)).getD ((instanceCost? env info.instances sym).getD 0)
+    ((findSym? env sym).map (·.costBound) <|> (findCSym? env sym).bind (·.declaredCost?) <|>
+      instanceCost? env info.instances sym).getD 0
   let bound := Core.Fn.costBound Millipede.declaredCostModel Core.Width.w64 info.body
   let inferred := bound.eval calleeCost
   let declared ← match written? with
     | none => pure (roundCost inferred)
     | some t =>
-      let n ← liftTermElabM <| withSealedBodies do
-        let e ← elabTermEnsuringType t (some (mkConst ``Nat))
-        synthesizeSyntheticMVarsNoPostponing
-        let e ← withRef t <| reduceStatic e [info.toFnDecl]
-        match e.nat? <|> e.rawNatLit? with
-        | some n => pure n
-        | none => throwErrorAt t "a cost bound is a number known before the program runs"
+      let n ← elabStaticNat t "a cost bound" [info.toFnDecl]
       unless inferred ≤ n do
         throwErrorAt t "the declared cost {n} is below the inferred bound {inferred}"
       pure n

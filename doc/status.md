@@ -114,8 +114,10 @@ the function itself names, with each callee's declared cost in place of its name
 of two. The compile of a module refuses it when the selected code of some function is longer
 than the model allows for one pass over its body. The link adds the reactor's own instructions
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
-function's frame and the largest declared stack of its callees, not rounded. A function that
-calls C, directly or through a callee, has a declaration marked unbounded, and a program whose
+function's frame and the largest declared stack of its callees, not rounded. A C function declares
+its cost and its stack, which are trusted, with `mp extern c`, and a function that calls one that
+declares both is bounded by them. A function that
+calls a C function that declares less, directly or through a callee, has a declaration marked unbounded, and a program whose
 `init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
 system calls themselves, the link refuses such a program when no unit calls C, because the
 headline needs the stack bound to show that the stack fits the loader's region. The x86-64

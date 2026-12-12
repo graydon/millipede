@@ -47,3 +47,5 @@ public import Millipede.Tests.MetaSlice
 public import Millipede.Tests.MetaJoin
 public import Millipede.Tests.MetaNames
 public import Millipede.Tests.MetaTypes
+public import Millipede.Tests.MetaCExtern
+public import Millipede.Tests.CExternLedger

@@ -18,8 +18,8 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Multi
 
-mp extern c "mp_readbyte" readByte (fd : UInt64) : UInt64
-mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) : UInt64
+mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 : UInt64
+mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
 mp def inline isDigit (c : UInt64) : Bool :=

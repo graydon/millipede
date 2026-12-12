@@ -30,8 +30,8 @@ A program is a set of Lean modules, each compiled on its own to a relocatable ob
 objects are linked into one executable. The program is a reactor, which holds one persistent value
 called the root, builds it once with a function `init`, and then calls a function `step` on it
 again and again. Apart from that repetition every loop is bounded and no function calls itself, so
-every call of `step` ends. When the program calls no C function, the time and stack of a step have
-bounds computed before the program runs.
+every call of `step` ends. When every C function the program calls declares its cost and stack, the time and stack of a step
+have bounds computed before the program runs.
 
 The language has no heap, no recursion, no stored references, no closures, no global variables, no
 exceptions and no floating point, and a program is sequential. It reaches the outside world only by
@@ -799,7 +799,21 @@ mp extern syscall 60 exit (status : UInt64) : UInt64
 ```
 
 `mp extern c "sym" f` declares the C function `sym` as `f`, and `mp extern syscall n f` the Linux
-system call of number `n`. The parameters of an extern are scalars. A call of an extern is one event
+system call of number `n`. A C function may declare its stack and its cost, in this order after its
+`effects` clause:
+
+```lean
+mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 : UInt64
+```
+
+`stack S` is the number of stack bytes the function uses besides its return address, and `cost N`
+the number of instructions of one call. Each is a number known before the program runs, so it is
+not a function of the arguments. Both are trusted: the ledger lists them, and nothing proves that
+the C function keeps them. A caller's declared cost includes `N` for each call, and its declared
+stack includes `S` and the return address of the call. A C function that declares only one of them,
+or neither, makes its callers unbounded, and so does a call of one that is declared nowhere. A
+symbol has one declaration, so a second `mp extern c` of the same symbol states the same bounds.
+The parameters of an extern are scalars. A call of an extern is one event
 of the world, which records the extern's name, its argument words, the bytes it reads and writes,
 and its answer, and the world is the list of events so far. The answer comes from an oracle, which
 stands for everything outside the program, so a theorem about a program holds for every oracle. The
@@ -1039,8 +1053,9 @@ its type variables, so a loop over `n` that copies a `T` costs a multiple of `n`
 The link adds the reactor's own instructions to the costs of `init` and `step` and rounds up to a
 power of two, which gives the bound on one step of the program, and the stack bound of the program
 comes from the declarations of `init` and `step`. A function that calls a C function, directly or
-through a callee, has unbounded cost and stack, because Millipede does not know the C function's,
-and a program whose `init` or `step` is unbounded has no step or stack bound.
+through a callee, has the cost and stack its C functions declare with `stack` and `cost`, and when
+one of them declares less than both, has unbounded cost and stack, because Millipede does not know
+that C function's. A program whose `init` or `step` is unbounded has no step or stack bound.
 
 ## Forms that are not yet available
 
@@ -1058,7 +1073,6 @@ today:
 - 32-bit targets, and the `requires Word.max = 2^64 - 1` by which a function would ask for 64-bit
   sizes, so a size is at most `2^32 - 1` on every target today;
 - the operator `wrap`, by which a contract would state arithmetic modulo the width of a word;
-- clauses `cost` and `stack` on `mp extern c`, which would give a C function bounds;
 - the ledger of trusted assumptions next to each executable, which `millipede-e2e` writes and
   `mp build` does not;
 - a `stack` clause on `mp def`, so a function's stack bound is always the inferred one.

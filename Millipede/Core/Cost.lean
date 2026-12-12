@@ -8,7 +8,7 @@ public import Millipede.Core.Layout
 
 The bounds on the time and stack of a function, computed from its Core term. A bound on time is
 a linear function in named quantities, a `LinExpr`, whose quantities are the declared costs of
-the functions the term calls, so a caller's bound is written in terms of its callees' bounds
+the functions the term calls, Millipede or C, so a caller's bound is written in terms of its callees' bounds
 and a number appears only when every callee's cost is given.
 
 A cost model gives the instructions that one evaluation of a node of a term may take on a target,
@@ -80,21 +80,22 @@ def ExpList.localBound (model : CostModel) (width : Width) : ExpList → Nat
 end
 
 mutual
-/-- The number of calls of the function `sym` on the worst path through a term. -/
-def Exp.callCount (sym : String) : Exp → Nat
-  | .call callee _ _ => if callee = .fn sym then 1 else 0
-  | .letIn _ bound body => bound.callCount sym + body.callCount sym
-  | .assign _ rhs => rhs.callCount sym
-  | .seq first second => first.callCount sym + second.callCount sym
-  | .ite _ thenBranch elseBranch => max (thenBranch.callCount sym) (elseBranch.callCount sym)
-  | .matchEnum _ arms => arms.callCount sym
-  | .switch _ _ arms dflt => max (arms.callCount sym) (dflt.callCount sym)
-  | .loop _ _ _ limit body => limit * body.callCount sym
+/-- The number of calls of `callee` on the worst path through a term. -/
+def Exp.callCount (callee : Callee) : Exp → Nat
+  | .call called _ _ => if called = callee then 1 else 0
+  | .letIn _ bound body => bound.callCount callee + body.callCount callee
+  | .assign _ rhs => rhs.callCount callee
+  | .seq first second => first.callCount callee + second.callCount callee
+  | .ite _ thenBranch elseBranch =>
+    max (thenBranch.callCount callee) (elseBranch.callCount callee)
+  | .matchEnum _ arms => arms.callCount callee
+  | .switch _ _ arms dflt => max (arms.callCount callee) (dflt.callCount callee)
+  | .loop _ _ _ limit body => limit * body.callCount callee
   | _ => 0
-/-- The largest number of calls of `sym` in an arm of a list. -/
-def ExpList.callCount (sym : String) : ExpList → Nat
+/-- The largest number of calls of `callee` in an arm of a list. -/
+def ExpList.callCount (callee : Callee) : ExpList → Nat
   | .nil => 0
-  | .cons arm rest => max (arm.callCount sym) (rest.callCount sym)
+  | .cons arm rest => max (arm.callCount callee) (rest.callCount callee)
 end
 
 mutual
@@ -115,11 +116,31 @@ def ExpList.callees : ExpList → List String
   | .cons arm rest => arm.callees ++ rest.callees
 end
 
+mutual
+/-- The symbols of the C functions a term calls, each once for every call. -/
+def Exp.cCallees : Exp → List String
+  | .call (.externC sym) _ _ => [sym]
+  | .letIn _ bound body => bound.cCallees ++ body.cCallees
+  | .assign _ rhs => rhs.cCallees
+  | .seq first second => first.cCallees ++ second.cCallees
+  | .ite _ thenBranch elseBranch => thenBranch.cCallees ++ elseBranch.cCallees
+  | .matchEnum _ arms => arms.cCallees
+  | .switch _ _ arms dflt => arms.cCallees ++ dflt.cCallees
+  | .loop _ _ _ _ body => body.cCallees
+  | _ => []
+/-- The symbols of the C functions a list of arms calls. -/
+def ExpList.cCallees : ExpList → List String
+  | .nil => []
+  | .cons arm rest => arm.cCallees ++ rest.cCallees
+end
+
 /-- The bound on the instructions of a run of a term, as a linear function in the declared
-costs of the functions it calls, each named by its symbol. -/
+costs of the functions it calls, each named by its symbol: the Millipede functions and the C
+functions, whose declared costs are trusted. -/
 def Exp.costBound (model : CostModel) (width : Width) (e : Exp) : LinExpr :=
   { const := e.localBound model width,
-    terms := e.callees.eraseDups.map fun sym => (sym, e.callCount sym) }
+    terms := e.callees.eraseDups.map (fun sym => (sym, e.callCount (.fn sym))) ++
+      e.cCallees.eraseDups.map fun sym => (sym, e.callCount (.externC sym)) }
 
 /-- The bound on the instructions of a call of a function, its entry and exit included. -/
 def Fn.costBound (model : CostModel) (width : Width) (f : Fn) : LinExpr :=

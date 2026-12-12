@@ -121,18 +121,27 @@ def findPublishedDecl? (env : Environment) (sym : String) (target : String := de
   let unit ← findUnit? env env.header.moduleNames[idx.toNat]! target
   Decl.find? unit.interface.exports sym
 
-/-- The declarations of the functions that a module imports, from the interfaces of the units of
-the modules that define them. -/
+/-- The declarations of the C functions that the functions in `fns` call, each from the bounds
+that its `mp extern c` declares. -/
+def cDecls (env : Environment) (fns : List Core.Fn) : List Decl :=
+  (fns.flatMap fun fn => Lower.externSites fn.body).eraseDups.filterMap fun (sym, sig) =>
+    (findCSym? env sym).map fun c => Driver.cDecl sym sig c.declaredCost? c.declaredStack?
+
+/-- The declarations a module is compiled against: those of the functions that it imports, from
+the interfaces of the units of the modules that define them, and those of the C functions that it
+and the `inline` bodies of those imports call, from the bounds their `mp extern c` declares. A C
+function is trusted to realise its declaration, as an import is. -/
 def importDecls (env : Environment) (target : String) (coreModule : Core.Module) :
-    Except String (List Decl) :=
+    Except String (List Decl) := do
   let generics := coreModule.instances.map (·.generic) |>.eraseDups |>.filter fun sym =>
     !coreModule.fns.any (·.name == sym)
-  (coreModule.imports.map (·.1) ++ generics).mapM fun sym =>
+  let imported ← (coreModule.imports.map (·.1) ++ generics).mapM fun sym =>
     match findPublishedDecl? env sym target with
     | some decl => .ok decl
     | none => .error s!"`{sym}` has no published declaration for {target}; the module that \
         defines it ends with `mp unit`, which publishes its interface, and lists {target} in \
         `mp.targets`"
+  return imported ++ cDecls env (coreModule.fns ++ imported.filterMap (·.inlineBody))
 
 /-- The current module's functions whose theorems are not all proved. -/
 def unprovedFns (env : Environment) : List Name :=
