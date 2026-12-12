@@ -156,7 +156,8 @@ __asm__(
   "  TRAMP c_take2, 1, take_impl, 2\n  TRAMP c_take3, 1, take_impl, 3\n"
   "  TRAMP c_take4, 1, take_impl, 4\n  TRAMP c_take5, 1, take_impl, 5\n"
   "  TRAMP c_take6, 1, take_impl, 6\n  TRAMP c_take7, 1, take_impl, 7\n"
-  "  TRAMP c_take8, 1, take_impl, 8\n  TRAMP cimp_take7, 1, take_impl, 7\n"
+  "  TRAMP c_take8, 1, take_impl, 8\n  TRAMP c_take9, 1, take_impl, 9\n"
+  "  TRAMP c_take10, 1, take_impl, 10\n  TRAMP cimp_take7, 1, take_impl, 7\n"
   "  TRAMP cimp_take8, 1, take_impl, 8\n  TRAMP c_mixed, 1, mixed_impl\n"
   "  TRAMP c_ret_u8, 3, ret_u8_impl\n  TRAMP c_ret_bool, 3, ret_bool_impl\n"
   "  TRAMP c_bytes, 1, bytes_impl\n  TRAMP c_void, 0, void_impl\n"
@@ -182,9 +183,9 @@ static void in_caller_frame(const char *w, const void *p) {
 
 /* `c_take{n}` and `cimp_take{n}` check that each of their `n` words is g_x + i and fold them. */
 uint64_t take_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
-                   uint64_t g, uint64_t h) {
+                   uint64_t g, uint64_t h, uint64_t i, uint64_t j) {
   ENTER();
-  const uint64_t words[8] = {a, b, c, d, e, f, g, h};
+  const uint64_t words[10] = {a, b, c, d, e, f, g, h, i, j};
   for (uint64_t i = 0; i < tr_n; i++) {
     char what[32];
     snprintf(what, sizeof what, "argument %d", (int)i + 1);
@@ -283,7 +284,7 @@ struct T3 hidden8_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t 
                        uint64_t g, uint64_t h) {
   hidden_ok(tr_name);
   tr_n = 8;
-  return (struct T3){take_impl(a, b, c, d, e, f, g, h), f, h};
+  return (struct T3){take_impl(a, b, c, d, e, f, g, h, 0, 0), f, h};
 }
 
 uint64_t slice_impl(const uint64_t *p, size_t n) {
@@ -347,7 +348,8 @@ MP uint64_t mp_slice_stack(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uin
                            const uint8_t *, size_t, uint64_t);
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
-  mp_x_call7, mp_x_call8, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool, mp_x_bytes, mp_x_void, mp_x_ref,
+  mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
+  mp_x_bytes, mp_x_void, mp_x_ref,
   mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
   mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
 MP uint64_t mp_z_outer(uint64_t, uint64_t);
@@ -536,14 +538,15 @@ struct out { const char *name; word1 *fn; uint64_t x, want; };
 
 static void test_millipede_calls_c(void) {
   const uint64_t x = 0x0123456789ABCDEFull, s = 700;
-  uint64_t o[9];
-  for (int i = 0; i < 9; i++) o[i] = x + i + 1;
+  uint64_t o[11];
+  for (int i = 0; i < 11; i++) o[i] = x + i + 1;
   const struct out outs[] = {
     {"mp_x_call0", mp_x_call0, x, fold(o, 0) + x}, {"mp_x_call1", mp_x_call1, x, fold(o, 1) + x},
     {"mp_x_call2", mp_x_call2, x, fold(o, 2) + x}, {"mp_x_call3", mp_x_call3, x, fold(o, 3) + x},
     {"mp_x_call4", mp_x_call4, x, fold(o, 4) + x}, {"mp_x_call5", mp_x_call5, x, fold(o, 5) + x},
     {"mp_x_call6", mp_x_call6, x, fold(o, 6) + x}, {"mp_x_call7", mp_x_call7, x, fold(o, 7) + x},
     {"mp_x_call8", mp_x_call8, x, fold(o, 8) + x},
+    {"mp_x_call9", mp_x_call9, x, fold(o, 9) + x}, {"mp_x_call10", mp_x_call10, x, fold(o, 10) + x},
     {"mp_x_mixed", mp_x_mixed, x, FOLD((uint8_t)x, 0, x, x, 0xCD, 0, (uint8_t)x, x) + x},
     {"mp_x_mixed", mp_x_mixed, s, FOLD((uint8_t)s, 1, s, s, 0xCD, 0, (uint8_t)s, s) + s},
     {"mp_x_ret_u8", mp_x_ret_u8, x, (uint8_t)(x * 3) + x},

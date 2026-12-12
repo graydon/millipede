@@ -11,8 +11,17 @@ The model of the AArch64 machine. One step fetches the four bytes at the program
 executable memory, decodes one instruction and executes it. A step is stuck when the bytes are
 not executable or not an instruction of the subset, when an access leaves the accessible memory
 or goes through an `sp` that is not a multiple of 16, and when an instruction reads an undefined
-register or flag. A call of C is stuck. A system call is `Backend.SyscallAbi.perform` with the
-number in `x8`, the arguments in `x0` to `x5` and the result in `x0`.
+register or flag. A system call is `Backend.SyscallAbi.perform` with the number in `x8`, the
+arguments in `x0` to `x5` and the result in `x0`.
+
+A `bl` to an address that the environment marks as the entry of a C function is one step, which
+makes one extern call against the oracle. It rests on the trusted assumption that the C function
+keeps AAPCS64, touches only the memory its contract names besides its own stack below `sp`, and
+returns. The argument words are in `x0` to `x7` and then on the stack from `sp` up, and the result
+words in `x0` and `x1`. The call clobbers `x0` to `x18`, the link register and the flags, and keeps
+`x19` to `x29` and `sp`. What a call reads, writes and records is `cCallMeaning`, which follows from
+the function's Core signature by `CEntry.ofSig`. A function with a hidden result is no entry,
+because AAPCS64 passes the result's address in `x8` and does not return it.
 -/
 
 @[expose] public section
@@ -25,6 +34,15 @@ def syscallArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5]
 /-- How AArch64 Linux takes a system call: the generic number in `x8`, arguments from `x0`. -/
 def syscallAbi : Backend.SyscallAbi Reg :=
   { numberReg := .x8, argRegs := syscallArgRegs, canonical := Backend.genericCanonical }
+
+/-- The registers that carry the first argument words of a call of C, in order. -/
+def cArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
+
+/-- The registers that a call of C may change, besides those that hold its results: the
+caller-saved registers of AAPCS64, `x18` the platform register among them, and the link register. -/
+def callerSavedRegs : List Reg :=
+  [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
+    .x17, .x18, .x30]
 
 /-- The four condition flags. A flag is `none` when its value is undefined. This is data. -/
 structure Flags where
@@ -96,6 +114,10 @@ namespace MachState
 def setReg (state : MachState) (reg : Reg) (value : BitVec 64) : MachState :=
   { state with regs := fun other => if other = reg then some value else state.regs other }
 
+/-- The state with every register of `regs` undefined. -/
+def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
+  { state with regs := fun other => if regs.contains other then none else state.regs other }
+
 /-- The address `[base + offset]`, wrapping at 64 bits as the processor does. An access through
 `sp` needs it to be a multiple of 16. -/
 def addr (state : MachState) (base : Reg) (offset : Nat) : Option Nat := do
@@ -160,6 +182,31 @@ def execPlain (env : MachEnv) (state : MachState) (next : BitVec 64) : Instr →
       mem := effect.mem, world := effect.world, exitStatus := effect.exitStatus, pc := next }
   | instr => execBasic state next instr
 
+/-- The state after a call of C returns to `next` with `outcome`: the result words are in `x0` and
+`x1`, the other caller-saved registers, the link register and the flags are undefined, and the
+memory and the events are the outcome's. -/
+def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : BitVec 64) :
+    MachState :=
+  let cleared : MachState := { state.forgetRegs callerSavedRegs with flags := Flags.undefined }
+  let withResults : MachState := match outcome.results with
+    | [] => cleared
+    | [low] => cleared.setReg .x0 low
+    | low :: high :: _ => (cleared.setReg .x0 low).setReg .x1 high
+  { withResults with mem := outcome.mem, world := outcome.world, pc := next }
+
+/-- The state after a call of the C function `entry`: one extern call against the oracle, with the
+argument words from the argument registers and then from the stack from `sp` up, then a return to
+`next` as `returned` says. The call is stuck unless `sp` is 16-byte aligned. -/
+def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
+    Option MachState := do
+  let sp ← state.regs .sp
+  if sp.toNat % 16 != 0 then none
+  let regArgs ← (cArgRegs.take entry.arity).mapM state.regs
+  let stackArgs ← (List.range (entry.arity - cArgRegs.length)).mapM fun i =>
+    state.load .w8 .sp (8 * i)
+  let outcome ← cCallMeaning env.oracle entry state.world (regArgs ++ stackArgs) state.mem
+  return state.returned outcome next
+
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState
   | .plain instr => execPlain env state next instr
@@ -168,7 +215,10 @@ def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → 
     let holds ← cond.eval state.flags
     return { state with pc := if holds then state.pc + BitVec.ofInt 64 offset else next }
   | .blRel offset =>
-    return { state.setReg .x30 next with pc := state.pc + BitVec.ofInt 64 offset }
+    let target := state.pc + BitVec.ofInt 64 offset
+    match env.cEntryAt target.toNat with
+    | some entry => callC env state entry next
+    | none => return { state.setReg .x30 next with pc := target }
 
 /-- The instruction at the program counter, when it is aligned, executable and decodes. -/
 def fetch (env : MachEnv) (state : MachState) : Option MachInstr :=

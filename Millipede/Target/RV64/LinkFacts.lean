@@ -9,8 +9,8 @@ public import Millipede.Target.RV64.Toolchain
 
 `link_facts` proves `LinkTarget.Facts` for `RV64.link`. Selection is correct by `select_correct`, a
 call leaves its return address in `ra` and pushes nothing, an ended process takes no step, and
-`step_events` shows that a step adds at most one event, the event of a system call, which ends the
-process exactly when Linux's `exit` or `exit_group` does.
+`step_events` shows that on a machine without C entries a step adds at most one event, the event of
+a system call, which ends the process exactly when Linux's `exit` or `exit_group` does.
 -/
 
 @[expose] public section
@@ -39,11 +39,12 @@ theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity
   unfold linuxSyscallArity at h
   split at h <;> first | omega | cases h
 
-/-- **A step adds at most one event, which ends the process exactly when the step does.** A step
-from a running state either keeps the world and the exit status, or makes a system call, whose one
+/-- **A step adds at most one event, which ends the process exactly when the step does.** On a
+machine without C entries, a step from a running state either keeps the world and the exit status, or makes a system call, whose one
 event ends the process when the call is `exit` or `exit_group`, and the step then records the exit
 status. -/
-theorem step_events {env : MachEnv} {state next : MachState} (stepped : step env state = some next) :
+theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : MachState}
+    (stepped : step env state = some next) :
     state.exitStatus = none ∧
       ∃ events, next.world = state.world ++ events ∧
         Link.StepEvents events next.exitStatus.isSome := by
@@ -86,13 +87,22 @@ theorem step_events {env : MachEnv} {state next : MachState} (stepped : step env
       obtain ⟨world, exit⟩ := execBasic_world executed
       exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
   | jalRel rd offset =>
-    simp only [exec, pure, Option.some.injEq] at executed
+    simp only [exec, Backend.MachEnv.cEntryAt, noC, List.find?_nil, ite_self, pure,
+      Option.some.injEq] at executed
     subst executed
     exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
   | branchRel cond lhs rhs offset =>
     simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
     obtain ⟨_, -, _, -, rfl⟩ := executed
     exact ⟨[], by simp, stepEvents_nil running⟩
+
+/-- A call of a C entry on the machine appends one event to the world and keeps the regions. -/
+theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
+    (isC : target.cCall env addr = some meaning) {world args mem outcome}
+    (called : meaning world args mem = some outcome) :
+    world <+: outcome.world ∧ outcome.mem.regions = mem.regions := by
+  obtain ⟨entry, -, rfl⟩ := Option.map_eq_some_iff.mp isC
+  exact cCallMeaning_outcome called
 
 /-- **RISC-V gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
@@ -108,7 +118,7 @@ theorem link_facts : link.Facts where
     have halted : state.exitStatus.isSome = true := halted
     show step env state = none
     simp [step, halted]
-  stepEvents _ _ _ _ stepped := step_events stepped
+  stepEvents _ _ _ _ stepped := step_events rfl stepped
   codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws steps ran)
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl
@@ -120,8 +130,8 @@ theorem link_facts : link.Facts where
     ⟨fun abs => by rw [abs] at width; simp [Linker.fieldWidth] at width, by rw [width]; exact fits⟩
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
-  cCall_appends _ _ _ isC := nomatch isC
-  cCall_keepsRegions _ _ _ isC := nomatch isC
+  cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
+  cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide
 

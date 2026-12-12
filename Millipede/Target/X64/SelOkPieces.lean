@@ -31,24 +31,6 @@ theorem allocatable_ne {r : Reg} (h : r ∈ regConv.allocatable) :
 /-- `r10` and `r11` are scratch registers. -/
 theorem r10_r11_scratch : Reg.r10 ∈ regConv.scratch ∧ Reg.r11 ∈ regConv.scratch := by decide
 
-/-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
-theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
-    xs.mapM f = some ys ↔
-      xs.length = ys.length ∧ ∀ i (h : i < xs.length) (h' : i < ys.length), f xs[i] = some ys[i]
-  | [], ys => by cases ys <;> simp [eq_comm]
-  | x :: xs, ys => by
-    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
-      Option.some.injEq, mapM_some_iff]
-    constructor
-    · rintro ⟨y, hy, ys, ⟨len, each⟩, rfl⟩
-      refine ⟨by simp [len], fun i h h' => ?_⟩
-      cases i <;> first | exact hy | exact each _ (by simp at h; omega) (by simp at h'; omega)
-    · rintro ⟨len, each⟩
-      cases ys with
-      | nil => simp at len
-      | cons y ys => exact ⟨y, each 0 (by simp) (by simp), ys, ⟨by simpa using len,
-          fun i h h' => each (i + 1) (by simp; omega) (by simp; omega)⟩, rfl⟩
-
 /-- A move whose destination register is not `rsp` keeps `rsp`. -/
 theorem moveTo_keepsRsp (dst : Spot) (src : Src) (h : ∀ d, dst = .reg d → d ≠ .rsp) :
     (moveTo dst src).all keepsRsp = true := by

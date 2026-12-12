@@ -101,7 +101,7 @@ def costModel (words : Nat) : Core.CostModel :=
 
 /-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
-  { code := loaded.executableRegions, syscalls := SyscallSpec.linux, oracle }
+  { code := loaded.executableRegions, cEntries := [], syscalls := SyscallSpec.linux, oracle }
 
 /-- A machine given by its step function as a semantics: a step is one machine step, its events
 are the ones it appends to the world, and the machine has halted when the process has exited. -/

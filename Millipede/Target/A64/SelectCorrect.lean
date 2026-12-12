@@ -28,7 +28,8 @@ def trapReady (state : MachState) (vals : List (BitVec 64)) : Prop :=
       state.regs syscallArgRegs[i] = some rest[i]
 
 /-- AArch64 under AAPCS64, as the statement and the proof of selection see it. A call leaves its
-return address in `x30`, and a call of C is stuck. -/
+return address in `x30`, and a call of the entry of a C function is one step of the machine, which
+means what `cCallMeaning` gives. -/
 abbrev target : Backend.SelTarget where
   Reg := Reg
   Instr := Instr
@@ -37,7 +38,7 @@ abbrev target : Backend.SelTarget where
   oracle := (·.oracle)
   syscalls := (·.syscalls)
   executable := Backend.MachEnv.executable
-  cCall _ _ := none
+  cCall env addr := (env.cEntryAt addr).map (cCallMeaning env.oracle)
   step := step
   pc := (·.pc)
   withPc state pc := { state with pc }

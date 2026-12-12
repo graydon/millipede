@@ -11,11 +11,22 @@
 # host, and fails unless the harness prints the expected FAIL line for each one: argument registers
 # swapped in a callee and in a caller, rbx not restored, rsp misaligned at a call into C, and the
 # wrong pointer returned for a hidden result.
+#
+# The AArch64 and RISC-V 64 targets run the direction in which a Millipede function calls C, with
+# scripts/abi/harness-fixed.c under qemu-aarch64 and qemu-riscv64: the C callees check the eight
+# words in the argument registers, the stack words after them, the stack alignment and the bytes of
+# narrow and structure arguments, and a trampoline fills the caller-saved registers with garbage on
+# return, so a caller that relies on more than the convention promises computes a wrong value. The
+# harness also calls each Millipede function with canaries in the callee-saved registers. Three
+# bugs are seeded into the compiled objects of each target with scripts/abi/seed.py: the first two
+# argument registers exchanged, a callee-saved register not restored, and the stack pointer off by
+# 8 at a call into C. A C function with a hidden result pointer is left out, because neither
+# convention returns the pointer as Millipede's word convention does.
 set -u
 cd "$(dirname "$0")/.."
 
 if ! lake build Millipede.Tests.AbiCases Millipede.Compile.Driver Millipede.Object.Emit \
-    >/dev/null 2>&1; then
+    Millipede.Target.A64.Toolchain Millipede.Target.RV64.Toolchain >/dev/null 2>&1; then
   echo "test-abi: the build failed"
   lake build Millipede.Tests.AbiCases 2>&1 | grep -E 'error' | head
   exit 1
@@ -74,10 +85,87 @@ for seed in "${seeds[@]}"; do
   fi
 done
 
+# The seeds of the fixed-width targets: the bug, the function, and the start of the line the
+# harness must print.
+fixed_seeds=(
+  "swap-args mp_x_call2 FAIL c_take2: argument"
+  "clobber-saved mp_x_call2 FAIL mp_x_call2: callee-saved"
+  "misalign mp_x_call2 FAIL c_take2: sp % 16"
+)
+fixed_summary=""
+
+# Run the direction in which Millipede calls C on one fixed-width target: $1 is the name of the
+# target for Gen.lean, $2 the architecture of seed.py and $3 the qemu program.
+run_fixed() {
+  local target=$1 runner=$3
+  local arch=$2 dir="$work/$2"
+  mkdir -p "$dir"
+  lake env lean --run scripts/abi/Gen.lean "$dir/obj" "$target" ||
+    { fail "Gen.lean failed for $target"; return; }
+  while IFS=$'\t' read -r name message; do
+    fail "the compiler refuses $name for $target: $message"
+  done <"$dir/obj/refused"
+  mapfile -t fixed_cases <"$dir/obj/compiled"
+  fixed_build "$dir/harness" "$dir/obj" "$arch" || { fail "could not build the $target harness"; return; }
+  if ! timeout 60 "$runner" "$dir/harness" >"$dir/out" 2>&1; then
+    fail "on $target: $(tail -1 "$dir/out")"
+    grep '^FAIL' "$dir/out" | sed "s/^/  /"
+  fi
+  local caught_here=0
+  for seed in "${fixed_seeds[@]}"; do
+    read -r bug function expected <<<"$seed"
+    rm -rf "$dir/seeded" && cp -r "$dir/obj" "$dir/seeded"
+    if ! python3 scripts/abi/seed.py "$bug" "$dir/obj/$function.o" "$dir/seeded/$function.o" \
+        "$function" "$arch" >/dev/null; then
+      fail "seed $bug could not be applied to $function on $target"
+      continue
+    fi
+    fixed_build "$dir/seeded/harness" "$dir/seeded" "$arch" ||
+      { fail "seed $bug: could not link on $target"; continue; }
+    timeout 60 "$runner" "$dir/seeded/harness" >"$dir/seeded.out" 2>&1
+    if grep -qF "$expected" "$dir/seeded.out"; then
+      caught_here=$((caught_here + 1))
+    else
+      fail "seed $bug in $function on $target was not caught; expected a line starting \"$expected\""
+    fi
+  done
+  fixed_summary="$fixed_summary; $target: $(tail -1 "$dir/out" | sed 's/^abi harness: //'),"
+  fixed_summary="$fixed_summary ${#fixed_cases[@]} cases,"
+  fixed_summary="$fixed_summary $caught_here of ${#fixed_seeds[@]} seeded bugs caught"
+}
+
+# The objects of directory $2 are linked with the harness of architecture $3 into the executable
+# $1.
+fixed_build() {
+  local objects=("$2"/mp_*.o)
+  case "$3" in
+    aarch64)
+      aarch64-linux-gnu-gcc -O1 -Wall -Werror -ffreestanding -fno-builtin -fno-stack-protector \
+        -nostdlib -static -o "$1" scripts/abi/harness-fixed.c "${objects[@]}" ;;
+    riscv64)
+      clang --target=riscv64-linux-gnu -march=rv64im -mabi=lp64 -O1 -Wall -Werror -ffreestanding \
+        -fno-builtin -fno-stack-protector -mno-relax -c scripts/abi/harness-fixed.c \
+        -o "$2/harness.o" &&
+      riscv64-linux-gnu-ld -static -nostdlib -o "$1" "$2/harness.o" "${objects[@]}" ;;
+  esac
+}
+
+if command -v aarch64-linux-gnu-gcc >/dev/null && command -v qemu-aarch64 >/dev/null; then
+  run_fixed aarch64-linux aarch64 qemu-aarch64
+else
+  fail "aarch64-linux-gnu-gcc or qemu-aarch64 is missing"
+fi
+if command -v clang >/dev/null && command -v riscv64-linux-gnu-ld >/dev/null &&
+    command -v qemu-riscv64 >/dev/null; then
+  run_fixed riscv64-linux riscv64 qemu-riscv64
+else
+  fail "clang, riscv64-linux-gnu-ld or qemu-riscv64 is missing"
+fi
+
 if [ "$failures" -eq 0 ]; then
   echo "test-abi: ok ($(tail -1 "$work/out.host"), on the host and qemu; ${#cases[@]} cases;" \
-    "$caught of ${#seeds[@]} seeded bugs caught)"
+    "$caught of ${#seeds[@]} seeded bugs caught$fixed_summary)"
 else
-  echo "test-abi: red ($failures failures, $caught of ${#seeds[@]} seeded bugs caught)"
+  echo "test-abi: red ($failures failures, $caught of ${#seeds[@]} seeded bugs caught$fixed_summary)"
   exit 1
 fi

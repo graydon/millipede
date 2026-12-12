@@ -89,13 +89,6 @@ theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {ins
       exact ⟨SelTarget.MemKept.refl _, rfl⟩
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
-/-- Every buffer a call writes may be written when its buffers are accessible. -/
-theorem SyscallBuffers.writes_writable {buffers : SyscallBuffers} {args : List Nat}
-    {mem : Memory} (haccess : buffers.accessible args mem = true) :
-    ∀ buf ∈ buffers.writes, mem.writable (buf.addr args) buf.len = true := by
-  simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at haccess
-  exact haccess.2
-
 /-- A system call as the shared model makes it keeps the code. -/
 theorem MemKept.of_perform {width : Nat} {spec : SyscallSpec} {oracle : Oracle} {world : World}
     {mem : Memory} {args : List (Word width)} {out : CallOutcome width}
