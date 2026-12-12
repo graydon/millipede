@@ -382,7 +382,8 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
           rw [tok.span] at hs'; cases hs'
           exact exclusiveApart_get apart (i := cs.length - 1 - i) (j := e.args.spans.length)
             (by omega) (app hidx) (by simp [hs]) (by simp)
-      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, scopeWidth := rfl
+      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, cost := rfl,
+      scopeWidth := rfl
       hidden := fun n hn => by
         simp only [hiddenSlots] at hn; split at hn <;> simp at hn
         obtain ⟨rest, words, -⟩ := ok.hiddenSpan ‹_›

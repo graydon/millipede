@@ -62,11 +62,13 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
     (slots : ∀ n, n < alloc.nextSlot → G.frame.slots n = F.frame.slots n)
     (dataAddr : G.frame.dataAddr = F.frame.dataAddr) (regions : G.mem.regions = F.mem.regions)
     (bytes : ∀ a, (run.free a = false ∨ ∃ c ∈ cellsOf run scope, ∃ s, c.span width = some s ∧
-      s.contains a = true) → G.mem.bytes a = F.mem.bytes a) {k : Nat} :
+      s.contains a = true) → G.mem.bytes a = F.mem.bytes a) {k : Nat} (steps : F.cost = k)
+    (cost : G.cost = F.cost) :
     Inv run scope alloc { st with world := G.world, steps := k } G := by
   have inv' : Inv run scope alloc { st with world := G.world, steps := k }
       { F with mem := G.mem, world := G.world } :=
     { inv with
+      cost := steps
       cells := ⟨inv.cells.1, fun i cell v hc hv => (inv.cells.2 i cell v hc hv).congrMem rfl
         fun s hs a ha => bytes a (.inr ⟨cell, List.mem_of_getElem? hc, s, hs, ha⟩)⟩
       spans := by simpa only [SpansOk, Memory.readable, Memory.writable, regions] using inv.spans
@@ -74,7 +76,7 @@ theorem Inv.afterCall {width : Width} {run : Run width} {scope : Scope} {alloc :
       regions := regions.trans inv.regions, world := rfl
       untouched := fun a free notSpans => (bytes a (.inl free)).trans (inv.untouched a free notSpans) }
   exact inv'.frame (fun n mem => slots n (mem.elim (inv.allocated.slots n · |>.1)
-    (inv.allocated.hidden n))) rfl rfl dataAddr
+    (inv.allocated.hidden n))) rfl rfl dataAddr cost
 
 /-! ## Reaching the callee -/
 
@@ -257,7 +259,8 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
     (dstsOk : dsts.Nodup ∧ ∀ d ∈ dsts, alloc.nextSlot ≤ d) (bounded : ∀ w ∈ hw ++ ws, w < 2 ^ width.bits)
     (answers : ∀ passed, CallInput run sig conv passed (hw ++ ws) fst.mem →
       run.core.call callee sig passed fst.world = some r →
-        StmtAnswers run sig conv passed (hw ++ ws) stmt dsts fst r) (k : Nat) :
+        StmtAnswers run sig conv passed (hw ++ ws) stmt dsts fst r) (k : Nat)
+    (steps : st.steps = k) :
     ∃ fst', Reaches run.flat stmt fst fst' ∧
       Inv run scope alloc { st' with world := r.world, steps := k } fst' ∧
       (∀ n, n ∉ dsts → fst'.frame.slots n = fst.frame.slots n) ∧
@@ -310,6 +313,7 @@ theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : All
       · next notArg =>
         refine key a ?_ fun S mem ex => Bool.eq_false_iff.2 fun h => notArg ⟨S, mem, ex, h⟩
         exact cond.elim .inl fun ⟨c, hc, cs, hcs, ha⟩ => (inv.cell_byte hc hcs ha).symm)
+    (by rw [inv.cost, steps]) rfl
   rw [show fst'.world = r.world from rawWorld.trans rep.world] at invAfter
   refine ⟨fst', reach, invAfter, fun n h => setAll_slots _ _ _ n h, fun a lo hi cells => ?_,
     out.results, by simpa only [fst', rawMem] using rep.result, ?_⟩
@@ -457,19 +461,21 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       exact ⟨raw, out, ⟨1, by simp [Flat.exec, Flat.execSimple, Flat.finishCall, env, len]⟩, len,
         answers⟩
   obtain ⟨fst₃, reach₃, inv₃, slots₃, bytes₃, outs, resRep, cut⟩ := call_step
-    ⟨(show Inv run low.scope a₃ st fst₂ from { fresh₂.inv inv₁ with }), by omega, convOk, by rw [fresh₂.operands below₁]; exact holds₁,
+    ⟨(show Inv run low.scope a₃ st.tick fst₂ from fresh₂.inv inv₁), by omega, convOk, by rw [fresh₂.operands below₁]; exact holds₁,
       hiddenW, fun S mem a h => by
         obtain ⟨bytes, addr, rest, hcls, hws, rfl⟩ := hiddenSpan_mem mem
         simp only [HiddenAfter, hcls] at hiddenAfter
         obtain ⟨-, t₀, mid, off, -, -, -, wordsEq, -, lo, hi, -⟩ := hiddenAfter
         rw [wordsEq] at hws; cases hws
         simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at h
-        omega, sound.2⟩ ⟨⟨passed, hpass, hr⟩, hback⟩
+        omega, sound.2⟩
+    ⟨⟨passed, (State.addSteps_passArgs (st := st) (d := 1) _ _).trans hpass, hr⟩,
+      (State.addSteps_writeBack (d := 1) st _ _ _).trans (by rw [hback]; rfl)⟩
     ⟨wNodup, fun d h => by have := wFresh d h; have := growsHid.slots; omega⟩
     (fun w h => by
       rw [← List.map_append] at h; obtain ⟨op, -, rfl⟩ := List.mem_map.1 h
       exact (op.eval fst₂.frame).isLt)
-    (fun passed => stmtAnswers passed r) (st.steps + 1)
+    (fun passed => stmtAnswers passed r) (st.steps + 1) rfl
   rw [← List.map_take, wTake] at cut
   -- what the code up to the call keeps, and the destination after it
   have keepsT : Keeps run low.scope low.before none .none { fst with cost := fst.cost + 1 } fst₃ :=

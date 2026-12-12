@@ -686,7 +686,7 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
   split at eval
   · next within =>
     -- the bounds' code leaves their numbers in their operands
-    have invT := before.inv.tick 1
+    have invT := before.inv.tick
     have loVal := Atom.evalScalar_eval loEval
     have hiVal := Atom.evalScalar_eval hiEval
     have growsLo := grows_atomOperand _ _ _ _ _ codeOk.lo

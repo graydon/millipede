@@ -34,7 +34,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := by
   have lowered := before.lowered; simp only [lowerExp] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
-    .inl ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
+    .inl ⟨rfl, rfl⟩, before.inv.tick⟩⟩
 
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
 theorem cont_sim (width : Width) : ExpSim width .cont := by
@@ -42,7 +42,7 @@ theorem cont_sim (width : Width) : ExpSim width .cont := by
   have lowered := before.lowered; simp only [lowerExp] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
-    .inr ⟨rfl, rfl⟩, before.inv.tick 1⟩⟩
+    .inr ⟨rfl, rfl⟩, before.inv.tick⟩⟩
 
 /-! ## Sequences -/
 
@@ -71,7 +71,7 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     st.tick { fst with cost := fst.cost + 1 } _
     { lowered := lowFirst, fits := Nat.le_trans growsSecond.size before.fits, typed := typedFirst
       borrowed := ⟨_, borrowFirst⟩, agrees := before.agrees
-      callees := before.callees.mono (by sites_within), inv := before.inv.tick 1
+      callees := before.callees.mono (by sites_within), inv := before.inv.tick
       sound := fun visit mem => before.sound visit (by
         rw [visitsSeq]; exact List.mem_cons_of_mem _ (List.mem_append_left _ mem))
       dest := fun _ _ => DestOk.none } evalFirst
@@ -169,7 +169,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
     { lowered := part.lowered, fits := Nat.le_trans part.growsAfter.size before.fits
       typed := part.typed, borrowed := part.borrowed, agrees := before.agrees
       callees := before.callees.mono part.sites
-      inv := (fresh.inv (before.inv.tick 1)).realloc (before.inv.allocated.grow part.growsBefore)
+      inv := (fresh.inv (before.inv.tick)).realloc (before.inv.allocated.grow part.growsBefore)
       sound, dest := fun t ht => (dest t (part.same t ht)).1 } eval
   exact ⟨_, ⟨finish.fueled, fuel, rfl⟩, (finish.retype part.same).after
     ⟨keeps, part.growsBefore, before.inv.allocated, fun t ht => (dest t ht).2⟩⟩
@@ -211,7 +211,7 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
   have condEval : cond.eval width st.cells = some (.scalar .bool n) := by
     unfold Atom.evalScalar at condValue; split at condValue <;> simp_all
   obtain ⟨fuelCond, fstCond, execCond, fresh, opWord⟩ :=
-    atomOperand_word (before.inv.tick 1) condOk condEval
+    atomOperand_word (before.inv.tick) condOk condEval
   rw [condValue] at eval
   match n, eval with
   | 1, eval =>

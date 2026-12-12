@@ -265,7 +265,7 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
       simp [notStack addr readable] at free
   -- lower gives a Flat run whose outcome represents the Core result
   have premises := compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
-  obtain ⟨out, ⟨fuel, cost, ran⟩, outRepresents⟩ :=
+  obtain ⟨out, ⟨fuel, cost, ran, -⟩, outRepresents⟩ :=
     lower .w64 core (flatCtx L env calls) f flatFn dataAddr (callStack L sp need) compiled.lowered
       premises conv convOk vals (L.world entry) result (args.map BitVec.toNat) flatMem
       (fun word mem => by

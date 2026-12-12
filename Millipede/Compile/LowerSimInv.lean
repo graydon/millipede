@@ -371,6 +371,8 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   /-- every reference in the store points at a cell older than its own, so dropping the newest
   cell leaves no reference to it -/
   refsDown : Borrow.NoAlias.pointsDown st = true
+  /-- the cost Flat has charged is the number of steps Core has counted -/
+  cost : fst.cost = st.steps
 
 /-! ## Destinations -/
 

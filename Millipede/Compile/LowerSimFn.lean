@@ -362,7 +362,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool) (simBody : ExpSim width f.body)
     (lowered : lowerFn width f = .ok flatFn)
     (premises : Premises width core flat f flatFn dataAddr free) :
-    Realises width free f.sig (f.meaning core) (Runs width flat flatFn dataAddr) := by
+    Realises width free f.sig (f.meaning core)
+      (Runs width flat flatFn dataAddr (f.body.stepBound width)) := by
   intro conv convOk vals world r words mem small view freeOk called
   simp only [lowerFn, convOk, bind, Except.bind, pure, Except.pure] at lowered
   split at lowered; · cases lowered
@@ -513,7 +514,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by
     rw [List.length_map, ok.parts.1, ← lowered]
   refine ⟨⟨vals', leaveFrame fstF.mem dataAddr flatFn.dataBytes, fstF.world⟩,
-    ⟨fuelAll, fstF.cost, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
+    ⟨fuelAll, fstF.cost, ?_, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
   · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
       enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
     have ran' : Flat.exec flat fuelAll flatFn.body
@@ -521,6 +522,10 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
           mem := { mem with regions := frameRegion dataAddr flatFn.dataBytes :: mem.regions },
           world, cost := 0 } = .ret vals' fstF := ran
     simp [ran', len]
+  · -- every unit of Flat's cost is a node of Core's run, whose steps stay within the bound
+    have steps := Exp.eval_steps_le core f.body _ out evalBody
+    rw [invF.cost, premises.sameWidth] at *
+    simpa using steps
   · -- the result, through the hidden pointer when there is one, the first word
     rw [resultRepresents_words (w := e.run.hidden) fun b h => by
       obtain ⟨rest, hw, -⟩ := ok.hiddenSpan h; show e.words.head? = _; rw [hw]; rfl]

@@ -490,7 +490,7 @@ theorem Before.placeFound {width : Width} {run : Run width} {low : Lowered} {chk
     {t : Ty} {path : Path} (lowered : resolvePlace low.scope p low.before = .ok (r, mid))
     (typed : Check.placeTy chk.ctx p = .ok t) (resolved : p.resolve run.core.width st = some path) :
     Found run low.scope chk.ctx low.before mid { fst with cost := fst.cost + 1 } p r t path :=
-  resolvePlace_found (before.inv.tick 1) before.agrees p ⟨lowered, typed, by
+  resolvePlace_found (before.inv.tick) before.agrees p ⟨lowered, typed, by
     rw [before.inv.runOk.coreWidth] at resolved; rw [before.inv.scopeWidth]
     exact (Core.Place.resolve_addSteps _ st 1 p).trans resolved⟩
 
@@ -561,7 +561,7 @@ theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
   split at eval <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at eval
   obtain ⟨v, hget, rfl⟩ := eval
   obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := before.placeFound rOk typedP ‹_›
-  have src := found.at_.srcOk (found.fresh.inv (before.inv.tick 1)) found.below hget
+  have src := found.at_.srcOk (found.fresh.inv (before.inv.tick)) found.below hget
   rw [← lowCode]
   refine before.stores chkTy.symm found.fresh ⟨grows_resolvePlace _ _ _ _ _ rOk,
     grows_copy _ _ _ _ _ _ _ copyOk⟩ (fun unit => (unit ▸ src.holds).unit) fun ready => ?_
@@ -729,7 +729,7 @@ theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.borrow2 
   have g₁ := grows_resolvePlace _ _ _ _ _ pOk
   have g₂ := grows_resolvePlace _ _ _ _ _ qOk
   obtain ⟨rfl, ⟨fst₁, fP⟩, writP⟩ := before.placeFound pOk typedP hp
-  have inv₁ := (fP.fresh.inv (before.inv.tick 1)).realloc (before.inv.allocated.grow g₁)
+  have inv₁ := (fP.fresh.inv (before.inv.tick)).realloc (before.inv.allocated.grow g₁)
   obtain ⟨rfl, ⟨fst₂, fQ⟩, writQ⟩ := resolvePlace_found inv₁ before.agrees q
     ⟨qOk, typedQ, by
       rw [before.inv.runOk.coreWidth] at hq; rw [before.inv.scopeWidth]
@@ -931,7 +931,7 @@ theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : A
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk
   have g₂ := grows_atomOperand _ _ _ _ _ loOk
   have g₃ := grows_atomOperand _ _ _ _ _ hiOk
-  have inv₀ := before.inv.tick 1
+  have inv₀ := before.inv.tick
   obtain ⟨rfl, ⟨fst₁, found⟩, writable⟩ := before.placeFound rOk typedP hres
   have inv₁ := (found.fresh.inv inv₀).realloc (inv₀.allocated.grow g₁)
   obtain ⟨fuelL, fst₂, execL, freshL, lv⟩ := atomOperand_word inv₁ loOk (Atom.evalScalar_eval hl)
