@@ -35,8 +35,8 @@ Some characteristics:
 
 - Embedding _in_ Lean gets us lots of nice stuff for very cheap
   - Comparatively tiny implementation, Lean 4 is _built_ for extension and eDSL-writing
-  - Inherits Lean's top tier metaprogramming, modularity and general higher-order-programming facilities
-  - Inherits Lean's top tier correctness-specification and proof facilities, including excellent automation
+  - The eDSL inherits Lean's top tier metaprogramming, modularity and general higher-order-programming facilities
+  - The eDSL also inherits Lean's top tier correctness-specification and proof facilities, including excellent automation
   - Enables lots of correctness proofs inside the implementation too (eg. the compilation path!)
 
 - Separating out the code representation and giving it a separate compilation path means we can write programs _unlike_ Lean:
