@@ -36,6 +36,11 @@ class Data (α : Type) where
 once, and its Core type has the `linear` flag set. -/
 class Linear (α : Type) : Prop
 
+/-- The old value of a place that `let x := replace p e` binds to `x`, putting `e` in its place,
+which is how a body takes a linear value out of a structure or a reference. `mp def` recognises a
+call of this function on the right of a `let`. -/
+def replace {α : Type} (old _new : α) : α := old
+
 instance : Data UInt64 := ⟨.u64, fun x => .u64 x.toNat⟩
 instance : Data UInt8 := ⟨.u8, fun x => .u8 x.toNat⟩
 instance : Data Bool := ⟨.bool, fun b => .bool b⟩

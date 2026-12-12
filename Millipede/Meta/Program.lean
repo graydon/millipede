@@ -48,16 +48,25 @@ syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBin
 syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace bracketedBinder)*
   (mpEffects)? " : " term : command
 
-/-- Register the extern that `stx` declares, whose calls Core makes to `callee`. An extern that
-declares no classes has the class of its own name, and a caller needs no capability for it. -/
-def declareExtern (stx : Syntax) (callee : Callee) : CommandElabM Unit := do
-  let (id, binders, resultStx) : Ident × Array Syntax × Term := (⟨stx[4]⟩, stx[5].getArgs, ⟨stx[8]⟩)
+/-- Register the extern that `stx` declares. An extern that declares no classes has the class of
+its own name, and a caller needs no capability for it. -/
+@[command_elab mpExternC, command_elab mpExternSyscall]
+def elabMpExtern : CommandElab := fun stx => do
+  let (callee, id, binders, eff, resultStx) ← match stx with
+    | `(mp extern c $sym:str $id:ident $binders* $[$eff:mpEffects]? : $ty) =>
+      pure (Callee.externC sym.getString, id, binders, eff, ty)
+    | `(mp extern syscall $n:num $id:ident $binders* $[$eff:mpEffects]? : $ty) =>
+      pure (Callee.syscall n.getNat, id, binders, eff, ty)
+    | _ => throwUnsupportedSyntax
+  requireModule stx "mp extern"
+  liftCoreM (refuseTacticBlocks stx "mp extern")
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
-  if declaredEffects stx[6] == some [] then throwErrorAt id "an extern has at least one class"
+  let declared? := declaredEffects eff
+  if declared? == some [] then throwErrorAt id "an extern has at least one class"
   let (params, result) ← liftTermElabM <| withSealedBodies do
     let go : CheckM (List (Name × MTy) × MTy) := do
-      let params ← readParams binders
+      let params ← readParams (binders.map (·.raw))
       for (x, ty) in params do
         unless ty matches .scalar _ do
           throwErrorAt id "the parameter `{x}` of an extern is a scalar"
@@ -71,26 +80,13 @@ def declareExtern (stx : Syntax) (callee : Callee) : CommandElabM Unit := do
   liftTermElabM (addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr sig) (expose := true))
   let decl : FnDecl :=
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
-      effects := (declaredEffects stx[6]).getD [name],
-      caps := { gated := (declaredEffects stx[6]).isSome } }
+      effects := declared?.getD [name], caps := { gated := declared?.isSome } }
   modifyEnv fun env => declExt.addEntry env decl
   -- the triple of a call, which callers' specifications read: one event of the extern's name
   if let some (some (stmt, proof), _) ← liftTermElabM (externTriple name decl) then
     let tripleName := rootIdent (name ++ `triple)
     withStdWP <| elabGenerated (← `(public theorem $tripleName : $stmt := $proof))
       [name ++ `triple]
-
-@[command_elab mpExternC] def elabMpExternC : CommandElab := fun stx => do
-  let sym := stx[3].isStrLit?.getD ""
-  requireModule stx "mp extern"
-  liftCoreM (refuseTacticBlocks stx "mp extern")
-  declareExtern stx (.externC sym)
-
-@[command_elab mpExternSyscall] def elabMpExternSyscall : CommandElab := fun stx => do
-  let number := stx[3].isNatLit?.getD 0
-  requireModule stx "mp extern"
-  liftCoreM (refuseTacticBlocks stx "mp extern")
-  declareExtern stx (.syscall number)
 
 /-- A program declared in this module: its entry and the modules whose units it links. This is
 data. -/
@@ -147,19 +143,20 @@ deriving instance ToExpr for Link.ProgramEntry
 @[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => failClosed do
   requireModule stx "mp program"
   liftCoreM (refuseTacticBlocks stx "mp program")
-  let id : Ident := ⟨stx[2]⟩
+  let `(mp program $id:ident $[$unitsClause:mpUnits]? ($_:ident : $rootStx) init $initId:ident
+      step $stepId:ident invariant $inv) := stx
+    | throwUnsupportedSyntax
   let name := (← getCurrNamespace) ++ id.getId
   refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves]
     m!"the names of the program `{name}` and of its invariant's statements"
-  let listed : Array Ident := match stx[3].getOptional? with
-    | some units => units[2].getSepArgs.map (⟨·⟩)
-    | none => #[]
-  let rootStx : Term := ⟨stx[7]⟩
+  let listed : Array Ident := (unitsClause.map fun
+    | `(mpUnits| units [$modules,*]) => modules.getElems
+    | _ => #[]).getD #[]
   let root ← liftTermElabM <| withSealedBodies do
     let go : CheckM MTy := checkType rootStx
     go.run' 0
-  let init ← reactorFn ⟨stx[10]⟩ root
-  let step ← reactorFn ⟨stx[12]⟩ root
+  let init ← reactorFn initId root
+  let step ← reactorFn stepId root
   -- the listed modules, which must be imported, then the current module
   let env ← getEnv
   let mut linked : List Name := []
@@ -173,7 +170,6 @@ deriving instance ToExpr for Link.ProgramEntry
     { name := toString name, root := root.core, init := init.sym, step := step.sym }
   -- the invariant, which `init` establishes and `step` preserves, over normal forms, made before
   -- the program is recorded
-  let inv : Term := ⟨stx[14]⟩
   let rootTy ← liftTermElabM root.lean
   elabGenerated (← `(public def $(rootIdent (name ++ `Invariant)) : $rootTy → Prop := $inv))
     [name ++ `Invariant]
@@ -214,24 +210,27 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
     return ({ interface, object, generics, instances, cImports, imports }, unproved)
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
-  let id : Ident := ⟨stx[2]⟩
-  let path := stx[3].isStrLit?.getD ""
+  let `(mp build $id:ident $pathLit:str $[$objs:mpCObjects]? $[$allowUnproved:mpUnproved]?
+      $[$target:mpTarget]?) := stx
+    | throwUnsupportedSyntax
+  let path := pathLit.getString
   let name ← liftCoreM (realizeGlobalConstNoOverload id)
   let some declared := (programExt.getState (← getEnv)).find? name
     | throwErrorAt id "`{name}` is not a Millipede program"
-  let targetName := (stx[6].getOptional?.map fun target => target[1].isStrLit?.getD "").getD
-    defaultTarget
+  let targetName := (target.map fun
+    | `(mpTarget| target $name:str) => name.getString
+    | _ => "").getD defaultTarget
   let some toolchain := toolchainNamed? targetName
     | throwErrorAt stx "`{targetName}` is not a target; the targets are {toolchains.map (·.name)}"
   let linked ← declared.units.mapM (linkedUnit stx toolchain)
   let unproved := linked.flatMap (·.2)
-  unless unproved.isEmpty || !stx[5].isNone do
+  unless unproved.isEmpty || allowUnproved.isSome do
     throwErrorAt stx "the theorems of {unproved} are not all proved, so the program is not built; \
       `mp build p \"path\" unproved` builds an executable that no theorem covers"
   -- a C object is a unit that declares nothing
-  let cPaths : Array String := match stx[4].getOptional? with
-    | some objs => objs[2].getSepArgs.filterMap (·.isStrLit?)
-    | none => #[]
+  let cPaths : Array String := (objs.map fun
+    | `(mpCObjects| c [$paths,*]) => paths.getElems.map (·.getString)
+    | _ => #[]).getD #[]
   let cUnits ← cPaths.toList.mapM fun (cPath : String) => do
     let object ← Emit.readObjectFile ⟨cPath⟩
     return ({ object, interface := { name := cPath, exports := [] } } : CompiledUnit)

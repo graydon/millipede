@@ -3,6 +3,7 @@ module
 public import Millipede.Meta.Generic
 public import Millipede.Meta.Ghost
 public import Millipede.Meta.Units
+public import Millipede.Meta.Cap
 public meta import Millipede.Meta.Generic
 public meta import Millipede.Meta.Ghost
 public meta import Millipede.Meta.Units
@@ -63,7 +64,7 @@ declared in the module that defines `decl`, so that its layout, which every stat
 value of the type reads, is the one its module gave it, whatever instances other modules add. -/
 def ownedData (decl : Name) : MetaM Unit := do
   -- a capability token has no layout: the elaborator erases it before Core
-  if decl == `Millipede.Cap then return
+  if decl == ``Millipede.Cap then return
   withTypeParams decl fun _ self => do
     let some inst ← synthInstance? (mkApp (mkConst ``Millipede.Data) self)
       | throwError "`{decl}` has no `Data` instance; its module derives one with `deriving Data`"

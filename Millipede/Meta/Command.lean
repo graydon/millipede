@@ -94,6 +94,44 @@ syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)*
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
 
+/-- The parts of an `mp def` command, read from its syntax. This is data. -/
+structure MpDefView where
+  /-- whether the function is marked `inline` -/
+  inline : Bool
+  /-- the function's name as written -/
+  id : Ident
+  /-- the parameters -/
+  binders : Array Syntax
+  /-- the classes of the `effects` clause, when there is one -/
+  effects? : Option (List Name)
+  /-- the precondition of the `requires` clause -/
+  requires? : Option Term
+  /-- the postcondition of the `ensures` clause -/
+  ensures? : Option Term
+  /-- the bound of the `cost` clause -/
+  cost? : Option Term
+  /-- the result type -/
+  result : Term
+  /-- the body -/
+  body : Term
+
+/-- Read an `mp def` command. -/
+def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
+  let `(mp def $[$inl:mpInline]? $id:ident $binders* $[$eff:mpEffects]? $[$pre:mpRequires]?
+      $[$post:mpEnsures]? $[$bound:mpCost]? : $result := $body) := stx
+    | throwUnsupportedSyntax
+  let requires? ← pre.mapM fun
+    | `(mpRequires| requires $p) => pure p
+    | _ => throwUnsupportedSyntax
+  let ensures? ← post.mapM fun
+    | `(mpEnsures| ensures $q) => pure q
+    | _ => throwUnsupportedSyntax
+  let cost? ← bound.mapM fun
+    | `(mpCost| cost $n) => pure n
+    | _ => throwUnsupportedSyntax
+  return { inline := inl.isSome, id, binders := binders.map (·.raw),
+           effects? := declaredEffects eff, requires?, ensures?, cost?, result, body }
+
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
 `import all`, because such a file sees the bodies of the functions it imports, and while a syntax
 extension that `mp` does not admit is in force (`refuseForeignSyntax`). A file that only links,
@@ -1457,15 +1495,14 @@ partial def bodyElems (body : Term) : TermElabM (List Syntax) := do
 def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
   let mut out := #[]
   for b in binders do
-    unless b.isOfKind ``Lean.Parser.Term.explicitBinder do
-      throwErrorAt b "a parameter is written `(x : T)`"
-    unless b[2].getNumArgs == 2 do throwErrorAt b "a parameter needs a type"
-    for x in b[1].getArgs do
+    let `(bracketedBinder| ($xs* : $ty)) := b
+      | throwErrorAt b "a parameter is written `(x : T)`, with a type"
+    for x in xs do
       -- a cursor parameter is its slice and its window
-      if let some ps ← cursorParams? x.getId ⟨b[2][1]⟩ checkType then
+      if let some ps ← cursorParams? x.raw.getId ty checkType then
         out := out ++ ps.toArray
       else
-        out := out.push (x.getId, ← checkType ⟨b[2][1]⟩)
+        out := out.push (x.raw.getId, ← checkType ty)
   return out.toList
 
 /-- The Lean type of what the normal form gives back: the result, paired with the final values of
@@ -1815,17 +1852,16 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
   liftCoreM (refuseTacticBlocks stx "mp def")
-  let inline := !stx[2].isNone
-  let id : Ident := ⟨stx[3]⟩
+  let view ← MpDefView.read stx
+  let id := view.id
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
-  let requires? : Option Term := stx[6].getOptional?.map fun r => ⟨r[1]⟩
-  let ensures? : Option Term := stx[7].getOptional?.map fun e => ⟨e[1]⟩
+  let requires? := view.requires?
   -- a generic function is checked once, with its section variables as its parameters
-  let generic ← genericVars (stx[4].getArgs.push stx[10])
+  let generic ← genericVars (view.binders.push view.result)
   setGenericScope generic
   let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
-    checkMpDef name stx[4].getArgs ⟨stx[10]⟩ ⟨stx[12]⟩ ensures?.isSome inline
+    checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
   let instanceCalls ← liftCoreM takeInstances
   let info : LocalFn := { info with generic, instanceCalls,
                                     instances := instanceCalls.map (·.request),
@@ -1833,13 +1869,13 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- a function that calls an extern, directly or through a callee, has an effect set and no
   -- pure normal form
   let info := { info with
-    effects := ← liftCoreM (effectSet name info.callees (declaredEffects stx[5]))
+    effects := ← liftCoreM (effectSet name info.callees view.effects?)
     hasRequires := requires?.isSome && generic.isEmpty }
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
   -- normal form, whose proofs cost little
   let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
       pure ({ info with hasEnsures := true }, some (← `(True)))
-    else pure (info, ensures?)
+    else pure (info, view.ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
@@ -1862,7 +1898,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)
     else pure none
   if let some (_, nf) := typed? then defineNormalForm info.toFnDecl nf
-  let cost? : Option Term := stx[8].getOptional?.map fun c => ⟨c[1]⟩
+  let cost? := view.cost?
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
   let info ← if generic.isEmpty then declareCost info cost?
@@ -1904,13 +1940,13 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
 
 @[command_elab mpProve] def elabMpProve : CommandElab := fun stx => failClosed do
   requireModule stx "mp prove"
-  let id : Ident := ⟨stx[2]⟩
+  let `(mp prove $id:ident by $proof:tacticSeq) := stx | throwUnsupportedSyntax
   let some decl ← liftCoreM (resolveFn? id)
     | throwErrorAt id "`{id.getId}` is not a Millipede function"
   let some info := findLocal? (← getEnv) decl.name
     | throwErrorAt id "`{decl.name}` is defined in another module, which proves its theorems"
   let name := info.name
-  let tac ← `(tactic| ($(⟨← withBodyIdent info.toFnDecl stx[4]⟩):tacticSeq))
+  let tac ← `(tactic| ($(⟨← withBodyIdent info.toFnDecl proof⟩):tacticSeq))
   setGenericScope info.generic
   withOwnBodies info.toFnDecl do
     if !info.hasNormalForm || (info.effectful && (← hasTheorem (name ++ `spec))) then

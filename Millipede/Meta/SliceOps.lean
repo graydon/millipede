@@ -113,6 +113,11 @@ instance {lo₀ hi₀ : Nat} : Data (Window lo₀ hi₀) :=
 @[reducible, spec] def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
   Op.ghost _ fun h => pure ⟨lo, hi, h⟩
 
+/-- A cursor over a slice of `α`: the slice it reads and its window into it. `mp def` recognises
+this type in a parameter `(c : &mut Cursor α)`, which stands for the slice and the window as two
+parameters. -/
+def Cursor (α : Type) : Type := (data : Slice α) × Window 0 data.len
+
 /-- A window as the bounds of the windows it narrows to, which a function that takes a cursor
 starts from. -/
 def Window.start {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : Window w.lo w.hi :=

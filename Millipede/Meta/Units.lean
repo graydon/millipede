@@ -14,9 +14,9 @@ this unit. A unit is a type index, which the elaborator compares and erases, so 
 `mp def` lets `+`, `-` and `%` and the comparisons take two quantities of one unit, multiplies
 and divides a quantity by a plain number, and divides two quantities of one unit into a plain
 number. Multiplying two quantities is refused, because there is no algebra of dimensions.
-`Q.conv v q` converts `q` to the unit `v` of the same dimension, multiplying by the exact factor
-from a coarse unit to a fine one, which carries the obligation that the product fits, or
-dividing by it from a fine unit to a coarse one, which rounds down.
+`Q.conv q` converts `q` to the unit of the same dimension that its context expects, multiplying
+by the exact factor from a coarse unit to a fine one, which carries the obligation that the product
+fits, or dividing by it from a fine unit to a coarse one, which rounds down.
 -/
 
 @[expose] public section
@@ -46,5 +46,12 @@ instance {D : Type} {u : Measure D} : Data (Q u) where
 /-- The encoding of a quantity, which the proofs of `f.denote_eq` rewrite with. -/
 @[simp] theorem Q.toVal_eq {D : Type} {u : Measure D} (q : Q u) :
     Data.toVal q = Core.Val.agg [Data.toVal q.val] := (rfl)
+
+/-- The quantity `q` in the unit `v`: its number of base units divided by the base units in one
+`v`, rounded down and wrapped to a word. `mp def` recognises a call of this function, refuses
+units of different dimensions or scales that do not divide, and adds the obligation that a product
+fits in a word, so a checked body never wraps. -/
+def Q.conv {D : Type} {u v : Measure D} (q : Q u) : Q v :=
+  ⟨(q.val.toNat * u.perBase / v.perBase).toUInt64⟩
 
 end Millipede

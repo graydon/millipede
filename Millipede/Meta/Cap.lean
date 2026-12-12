@@ -32,4 +32,8 @@ structure Cap (cls : String) where
 /-- A token is linear: it is passed on or dropped exactly once. -/
 instance Cap.instLinear {cls : String} : Linear (Cap cls) := ⟨⟩
 
+/-- The token of class `narrower` that a body derives from the token `t` it borrows. `mp def`
+recognises a call of this function and checks that the class of `t` covers `narrower`. -/
+def Cap.narrow {cls narrower : String} (_t : Cap cls) : Cap narrower := ⟨()⟩
+
 end Millipede

@@ -94,8 +94,9 @@ def sliceType? (stx : Term) (elem : Term → SliceM MTy) : SliceM (Option MTy) :
 and its window `c`. -/
 def cursorParams? (c : Name) (stx : Term) (elem : Term → SliceM MTy) :
     SliceM (Option (List (Name × MTy))) := do
-  let `(&mut $f $t) := stx | return none
-  unless f.raw.isIdent && f.raw.getId == `Cursor do return none
+  let `(&mut $f:ident $t) := stx | return none
+  unless (← try resolveGlobalConstNoOverload f catch _ => pure .anonymous) == ``Millipede.Cursor do
+    return none
   let data := cursorData c
   return some [(data, .slice false (← elem t)), (c, .ref true (.window data))]
 

@@ -282,18 +282,22 @@ def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if s == .usize && stx.isNatLit?.isNone && (← sizeParamName? v).isSome then return .lit s v
   throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
 
-/-- The Millipede function or extern that an identifier names: a Lean constant with a record, or
-a record whose name is the identifier in the current namespace or an enclosing one. A function
-that calls an extern has no normal form, so no Lean constant of its name. -/
-def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
-  let env ← getEnv
-  if let some n ← (try pure (some (← realizeGlobalConstNoOverload f)) catch _ => pure none) then
-    if let some info := findFn? env n then return some info
-  let ns ← getCurrNamespace
-  let comps := ns.components
-  let candidates : List Name := (List.range (comps.length + 1)).reverse.map fun k =>
-    (comps.take k).foldl Name.append .anonymous ++ f.getId
-  return candidates.findSome? (findFn? env)
+/-- The constant that the callee `f` of a call names as Lean resolves it, or none when it names no
+single constant. A built-in such as `min` or `replace` is recognised by this constant, so it is
+recognised under any name that `open` gives it. A variable of `ctx` shadows every constant, as in
+Lean, and a body does not call a variable. -/
+def calleeConst? (ctx : CheckCtx) (f : Ident) : CheckM (Option Name) := do
+  let head := f.getId.components.headD .anonymous
+  if (ctx.find? head).isSome then
+    throwErrorAt f "`{head}` is a variable, which shadows every function of its name and is not \
+      called"
+  try some <$> resolveGlobalConstNoOverload f catch _ => pure none
+
+/-- The run-time value `e` and the static bound `N` of an expression `min e N`, which bounds a
+loop or a value known only at run time. -/
+def minArgs? (ctx : CheckCtx) (stx : Term) : CheckM (Option (Term × Term)) := do
+  let `($f:ident $e $n) := stx | return none
+  return if (← calleeConst? ctx f) == some ``Min.min then some (e, n) else none
 
 /-- The expression that reads a variable. A reference variable or an alias reads the place it
 names. -/
@@ -417,8 +421,6 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
   | `(($t)) => checkExpr ctx t expected
   | `(($t : $ty)) => checkExpr ctx t (some (← checkType ty))
   | `(()) => return .unit
-  | `(true) => return .lit .bool 1
-  | `(false) => return .lit .bool 0
   | `($a + $b) => arith ctx .add a b expected
   | `($a - $b) => arith ctx .sub a b expected
   | `($a * $b) => arith ctx .mul a b expected
@@ -440,10 +442,8 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
   | `($a ≠ $b) => compare ctx .ne a b false
   | `($a < $b) => compare ctx .lt a b false
   | `($a ≤ $b) => compare ctx .le a b false
-  | `($a <= $b) => compare ctx .le a b false
   | `($a > $b) => compare ctx .lt a b true
   | `($a ≥ $b) => compare ctx .le a b true
-  | `($a >= $b) => compare ctx .le a b true
   | `($a && $b) =>
     return .and (← checkExpr ctx a (some .bool)) (← checkExpr ctx b (some .bool))
   | `($a || $b) =>
@@ -499,7 +499,7 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
     match ← ctorApp? ctx (← `(.$c)) args expected with
     | some e => return e
     | none => throwErrorAt c "unknown constructor"
-  | `($a[$i]) => return .read (← checkPlace ctx stx)
+  | `($_[$_]) => return .read (← checkPlace ctx stx)
   | `($e.$f:ident) => checkMember ctx stx e f.getId
   | `(← $_) => throwErrorAt stx "`←` is not part of Millipede; a call is written without it"
   | `($f:ident $args*) => checkApp ctx stx f args expected
@@ -658,18 +658,19 @@ partial def accessorPlace? (ctx : CheckCtx) (stx : Syntax) (f : Ident) (args : A
 /-- Check an application: a call of an earlier `mp def`, or `min e n`. -/
 partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Term)
     (expected : Option MTy) : CheckM Ex := do
-  if f.getId == `min && args.size == 2 then
+  let callee? ← calleeConst? ctx f
+  if callee? == some ``Min.min && args.size == 2 then
     let a ← checkExpr ctx args[0]! expected
     let s ← expectScalar args[0]! a.ty "the operand of min"
     let n ← evalStaticNat args[1]!
     return .minLit a s n
-  if f.getId == `replace then
+  if callee? == some ``Millipede.replace then
     throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
-  if (f.getId == `Q.conv || f.getId == `Millipede.Q.conv) && args.size == 1 then
+  if callee? == some ``Millipede.Q.conv && args.size == 1 then
     let some target := expected
       | throwErrorAt stx "the unit that `Q.conv` converts to must be known from its context"
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
-  if (f.getId == `Cap.narrow || f.getId == narrowName) && args.size == 1 then
+  if callee? == some narrowName && args.size == 1 then
     return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
   if let some e ← ctorApp? ctx f args expected then
     return e
@@ -898,7 +899,7 @@ partial def refAlias? (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) 
 partial def letStmt (ctx : CheckCtx) (x : Name) (t? : Option Term) (e : Term) (mutable : Bool) :
     CheckM (St × CheckCtx) := do
   if let `($f:ident $args*) := e then
-    if f.getId == `replace && args.size == 2 then
+    if (← calleeConst? ctx f) == some ``Millipede.replace && args.size == 2 then
       return ← replaceStmt ctx x t? args[0]! args[1]! mutable
   let ty? ← t?.mapM checkType
   let ex ← checkExpr ctx e ty?
@@ -967,22 +968,22 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   -- the counter's type: the lower bound's, or the run-time part of the upper bound's
   let (loE, s) ← do
     if isNumeral lo then
-      let s ← match hi with
-        | `(min $e $_) => do
+      let s ← match ← minArgs? ctx hi with
+        | some (e, _) => do
           let e' ← checkExpr ctx e none
           expectScalar e e'.ty "the bound of a loop"
-        | _ => pure .usize
+        | none => pure .usize
       pure (← checkExpr ctx lo (some (.scalar s)), s)
     else
       let loE ← checkExpr ctx lo none
       pure (loE, ← expectScalar lo loE.ty "the counter of a loop")
   if s == .bool then throwErrorAt lo "the counter of a loop is a size, a word or a byte"
-  let (hiE, limit) ← match hi with
-    | `(min $e $n) =>
+  let (hiE, limit) ← match ← minArgs? ctx hi with
+    | some (e, n) =>
       let e ← checkExpr ctx e (some (.scalar s))
       let n ← evalStaticNat n
       pure (Ex.minLit e s n, n)
-    | _ =>
+    | none =>
       let n ← try evalStaticNat hi catch _ =>
         throwErrorAt hi "the upper bound of a loop must be known before the program runs; \
           a bound known only at run time is written `min e N`"

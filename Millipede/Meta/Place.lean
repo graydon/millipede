@@ -28,14 +28,21 @@ namespace Millipede.Meta
 
 open Lean
 
-/-- The accessor that the identifier `f` names, found through its precondition `f.Pre` as Lean
-resolves names, so an accessor of another module is named as its functions are. -/
-def resolveAccessor? (f : Syntax) : CoreM (Option FnDecl) := do
+/-- The Millipede function, extern or accessor that the identifier `f` names, as Lean resolves
+names. An extern, an accessor and a generic function that calls an extern have no Lean constant of
+their own name, so a name that resolves to no constant is resolved as the signature `f.sig`, which
+every function has. -/
+def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
   unless f.isIdent do return none
-  let pre ← try pure (some (← realizeGlobalConstNoOverload (mkIdentFrom f (f.getId ++ `Pre))))
-    catch _ => pure none
-  let env ← getEnv
-  return pre.bind fun n => (findFn? env n.getPrefix).filter (·.accessor?.isSome)
+  let name? ← match ← (try resolveGlobalConst f catch _ => pure []) with
+    | [] => try pure (some (← resolveGlobalConstNoOverload (mkIdentFrom f (f.getId ++ `sig))).getPrefix)
+        catch _ => pure none
+    | names => some <$> ensureNonAmbiguous f names
+  return name?.bind (findFn? (← getEnv))
+
+/-- The accessor that the identifier `f` names, as Lean resolves names. -/
+def resolveAccessor? (f : Syntax) : CoreM (Option FnDecl) :=
+  return (← resolveFn? f).filter (·.accessor?.isSome)
 
 /-- The `require` statements of the accessors used by the statement being checked, newest
 first. The checker of a block collects them around each statement. -/

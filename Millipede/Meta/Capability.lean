@@ -42,15 +42,17 @@ open Millipede.Core
 syntax mpEffects := &" effects " "[" ident,* "]"
 
 /-- The classes an optional `effects` clause names. -/
-def declaredEffects (stx : Syntax) : Option (List Name) :=
-  stx.getOptional?.map fun clause => clause[2].getSepArgs.toList.map (·.getId)
+def declaredEffects (clause? : Option (TSyntax ``mpEffects)) : Option (List Name) :=
+  clause?.map fun
+    | `(mpEffects| effects [$classes,*]) => classes.getElems.toList.map (·.getId)
+    | _ => []
 
-/-- The name under which `Cap.narrow` is a call in the typed body before the erasure. -/
-def narrowName : Name := `Millipede.Cap.narrow
+/-- The constant `Cap.narrow`, which a call names in the checked body before the erasure. -/
+def narrowName : Name := ``Millipede.Cap.narrow
 
 /-- Whether `ty` is a capability token type `Cap c`. -/
 def MTy.isCap : MTy → Bool
-  | .struct head _ => head.decl == `Millipede.Cap
+  | .struct head _ => head.decl == ``Millipede.Cap
   | _ => false
 
 /-- Whether `ty` is a token type `Cap c` or a shared reference to one, which a parameter, a local
@@ -61,7 +63,7 @@ def MTy.holdsCap : MTy → Bool
 
 /-- Whether a token type occurs anywhere in `ty`. -/
 partial def MTy.mentionsCap : MTy → Bool
-  | .struct head fields => head.decl == `Millipede.Cap || fields.any (·.2.mentionsCap)
+  | .struct head fields => head.decl == ``Millipede.Cap || fields.any (·.2.mentionsCap)
   | .enum _ ctors => ctors.any (·.2.any MTy.mentionsCap)
   | .arr elem _ | .ref _ elem => elem.mentionsCap
   | .result a b | .pair a b => a.mentionsCap || b.mentionsCap

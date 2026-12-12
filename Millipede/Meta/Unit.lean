@@ -204,8 +204,9 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
         instances := unit.instances, cImports := unit.cImports, imports := unit.imports }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
-  let path := stx[3].isStrLit?.getD ""
-  match stx[2].getOptional? with
+  let `(mp emit $[$module?:ident]? $pathLit:str) := stx | throwUnsupportedSyntax
+  let path := pathLit.getString
+  match module? with
   | none =>
     let some toolchain := (← requestedTargets stx).head?.bind toolchainNamed?
       | throwErrorAt stx "`mp.targets` lists no target"

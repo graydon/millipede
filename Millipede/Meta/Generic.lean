@@ -43,17 +43,20 @@ def genericVars (signature : Array Syntax) : CommandElabM (List (Name × Generic
   let named := signature.toList.flatMap identsIn
   let mut params := #[]
   for binder in (← getScope).varDecls do
-    let binder := binder.raw
-    unless binder.getNumArgs ≥ 3 && binder[2].getNumArgs == 2 do continue
-    let ty := binder[2][1]
-    let kind? : Option (String → GenericParam) :=
-      if ty.isOfKind ``Lean.Parser.Term.type then some .type
-      else if ty.isIdent && ty.getId == `Nat then some .size
-      else none
+    let some (xs, ty) := match binder with
+        | `(bracketedBinder| {$xs* : $ty}) | `(bracketedBinder| ($xs* : $ty)) => some (xs, ty)
+        | _ => none
+      | continue
+    let kind? : Option (String → GenericParam) ← match ty with
+      | `(Type) => pure (some .type)
+      | `($n:ident) => do
+        let n ← try liftCoreM (resolveGlobalConstNoOverload n) catch _ => pure .anonymous
+        pure (if n == ``Nat then some .size else none)
+      | _ => pure none
     let some kind := kind? | continue
-    for x in binder[1].getArgs do
-      if x.isIdent && named.contains x.getId then
-        params := params.push (x.getId, kind (toString x.getId))
+    for x in xs do
+      if x.raw.isIdent && named.contains x.raw.getId then
+        params := params.push (x.raw.getId, kind (toString x.raw.getId))
   return params.toList
 
 /-- Run `x` with the Lean names of the parameters `params` in scope, and without any after. -/

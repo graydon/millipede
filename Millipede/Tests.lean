@@ -43,3 +43,4 @@ public import Millipede.Tests.MetaRefLet
 public import Millipede.Tests.MetaPlace
 public import Millipede.Tests.MetaSlice
 public import Millipede.Tests.MetaJoin
+public import Millipede.Tests.MetaNames
