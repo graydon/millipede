@@ -110,6 +110,8 @@ theorem link_facts : link.Facts where
     ⟨fun abs => by rw [abs] at width; simp [Linker.fieldWidth] at width, by rw [width]; exact fits⟩
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
+  cCall_appends _ _ _ isC := nomatch isC
+  cCall_keepsRegions _ _ _ isC := nomatch isC
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide
 

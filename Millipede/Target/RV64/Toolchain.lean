@@ -91,6 +91,8 @@ abbrev link : Link.LinkTarget where
   entryCode := "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
   loadEnv := machEnv
   start := startState
+  -- the machine has no call of C on this target, so no address holds a C entry
+  cMade _ _ _ _ := False
 
 /-- The toolchain of RISC-V 64 Linux. -/
 abbrev linuxToolchain : Toolchain := link.toolchain

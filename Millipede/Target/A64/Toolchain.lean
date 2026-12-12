@@ -83,6 +83,8 @@ abbrev link : Link.LinkTarget where
   entryCode := "A64.reactorInstrs, run by Millipede.A64.reactorRun"
   loadEnv := machEnv
   start := startState
+  -- the machine has no call of C on this target, so no address holds a C entry
+  cMade _ _ _ _ := False
 
 /-- The toolchain of AArch64 Linux. -/
 abbrev linuxToolchain : Toolchain := link.toolchain
