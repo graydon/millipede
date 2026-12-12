@@ -262,32 +262,53 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     · cases checked
   · simp [distinct] at checked
 
-/-- **A linked program of Millipede modules calls no C function.** When the units of a program's
-compiles link, each unit lists no C function: a C function must be defined by some unit's object,
-which defines only what the unit declares, and must be declared by no unit. -/
+/-- **A C function a program of Millipede modules and C objects calls is defined by a C object.**
+The program's units are the C objects, which declare no function, followed by the units of its
+compiles. When they link, each C function a compiled unit calls is declared by no unit and defined
+by the object of some C object: the object of a compiled unit defines only what the unit declares,
+by `Driver.compileUnit_defines`, and the link refuses a C function a unit declares. So the
+functions the program's Millipede units call and define are separate from its C functions: no
+symbol of a Millipede function is a C function's. -/
+theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
+    {steps : List CompileStep} (compiles : Steps toolchain units steps)
+    {entry : ProgramEntry} {built : Build}
+    (links : linkUnits toolchain (cUnits ++ units) entry = .ok built) :
+    ∀ step ∈ steps, ∀ sym ∈ step.unit.cImports,
+      sym ∉ declaredSymbols (cUnits ++ units) ∧
+        ∃ c ∈ cUnits, sym ∈ c.object.definedGlobals := by
+  intro step member sym imported
+  obtain ⟨-, resolved⟩ := linkUnits_symbols links
+  have unitMember : step.unit ∈ cUnits ++ units := by
+    rw [compiles.units]; exact List.mem_append_right _ (List.mem_map_of_mem member)
+  obtain ⟨notDeclared, other, otherMember, defined⟩ := resolved step.unit unitMember sym imported
+  refine ⟨notDeclared, ?_⟩
+  rcases List.mem_append.mp otherMember with isC | isStep
+  · exact ⟨other, isC, defined⟩
+  · exfalso
+    rw [compiles.units] at isStep
+    obtain ⟨otherStep, otherStepMember, rfl⟩ := List.mem_map.mp isStep
+    obtain ⟨index, found⟩ := List.getElem?_of_mem otherStepMember
+    obtain ⟨decl, declMember, named⟩ :=
+      Driver.compileUnit_defines (compiles.compile index otherStep found).compiled sym defined
+    apply notDeclared
+    rw [declaredSymbols, ← named]
+    exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨otherStep.unit,
+      List.mem_append_right _ (by rw [compiles.units]; exact List.mem_map_of_mem otherStepMember),
+      declMember⟩)
+
+/-- **A linked program of Millipede modules alone calls no C function.** With no C object, each
+unit lists no C function: a C function must be defined by a C object. -/
 theorem Steps.noC {toolchain : Toolchain}
     {units : List CompiledUnit} {steps : List CompileStep}
     (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
     (links : linkUnits toolchain units entry = .ok built) :
     ∀ step ∈ steps, step.unit.cImports = [] := by
   intro step member
-  obtain ⟨-, resolved⟩ := linkUnits_symbols links
   cases imports : step.unit.cImports with
   | nil => rfl
   | cons sym rest =>
-    exfalso
-    have unitMember : step.unit ∈ units := by
-      rw [compiles.units]; exact List.mem_map_of_mem member
-    obtain ⟨notDeclared, other, otherMember, defined⟩ :=
-      resolved step.unit unitMember sym (by rw [imports]; exact List.mem_cons_self)
-    rw [compiles.units] at otherMember
-    obtain ⟨otherStep, otherStepMember, rfl⟩ := List.mem_map.mp otherMember
-    obtain ⟨index, found⟩ := List.getElem?_of_mem otherStepMember
-    obtain ⟨decl, declMember, named⟩ :=
-      Driver.compileUnit_defines (compiles.compile index otherStep found).compiled sym defined
-    apply notDeclared
-    rw [declaredSymbols, ← named, compiles.units]
-    exact List.mem_map_of_mem (List.mem_flatMap.mpr
-      ⟨otherStep.unit, List.mem_map_of_mem otherStepMember, declMember⟩)
+    obtain ⟨-, c, cMember, -⟩ := compiles.cDefined (cUnits := []) (by simpa using links) step member
+      sym (by rw [imports]; exact List.mem_cons_self)
+    cases cMember
 
 end Millipede.Link

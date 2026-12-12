@@ -74,11 +74,29 @@ module and the reactor, by `Millipede.Link.programBuilt`.
 
 The headline covers programs that call no C. The theorems of a function and of a module,
 `Millipede.Link.FnBuild.realises` and `Millipede.Link.UnitBuild.realises`, hold for functions that
-call C functions that are the program's, `Millipede.Link.ProgramCode.CFn`, but the link does not
-give a program one, for two reasons. `Millipede.Link.linkUnits` takes no object that defines a C
-function, so `Millipede.Link.Steps.noC` shows that a linked program calls none, and the machine
-environment of a loaded program, `Millipede.Link.LinkTarget.loadEnv`, has no C entries, which the
-link would have to place at the addresses it gives the symbols. And `Millipede.Driver.bounds`
-leaves the bounds of a function that calls C unbounded, because a C function has no declaration,
-so such a program has no stack bound and the machine may fault at the end of its stack; `mp extern
-c` has no `cost` and `stack` to declare it with.
+call C functions that are the program's, `Millipede.Link.ProgramCode.CFn`, and the headline for a
+program with C is stated, not proved:
+
+- `Millipede.Link.Headline.CStatement`: for every program whose units call C, with its C units
+  linked in the same call of `linkUnits`, every oracle, loader start, table of C addresses `cAddr`
+  whose entries `CEntry.ofSig` makes (`CLinked`, `LinkTarget.semanticsC`) and that is apart from
+  the Millipede symbols' addresses (`CApart`), the machine's run has the four properties of
+  `Headline.Holds`. The trusted assumption is explicit and is not a hypothesis of the theorem but the
+  machine model's: a call of a C address is one step that makes one extern call, as
+  `Millipede.Link.Pending.CCall.Statement` states and proves, so the C code is assumed to conform to the C
+  convention (`DECISIONS.md` 31). `Millipede.Link.Headline.Statement` is the case of no C unit and no call. What
+  blocks it: the proof of the reactor and the passes for the machine environment `withC env
+  entries`, in place of `loadEnv`, which is `Compose.link_headline`'s `ReactorCode` and `Realises`
+  facts over `ProgramCode.env`, whose `noC` field must come from `CApart` and the loaded symbol
+  addresses, and `ProgramCode.CFn`'s `made`, `entry` and `stackRoom` fields, which come from
+  `CLinked`, from `Steps.cDefined` (each C import of a Millipede unit is defined by a C unit and
+  declared by no Millipede unit) and from the declared `stack` of the C function.
+- The stack and step bounds of a program with C. `Millipede.Driver.bounds` leaves the bounds of a
+  function that calls C unbounded until `mp extern c` declares a `cost` and a `stack`, which
+  branch `cextern` adds; the bounds of that theorem are `built.stackBound` and `built.stepBound`, so
+  they hold once `Driver.bounds` reads those declarations, and are absent without them.
+- A link that leaves the C symbols unresolved for a loader to supply. `linkUnits` accepts C
+  functions as units that declare nothing, linked in the same call (the stand-in for the system
+  linker's step, `Tests/CLink.lean`), and `Steps.noC` now says that without C units no unit calls C;
+  the object linker has no absolute addresses for C symbols, and without them the linked image
+  cannot reach a C function placed elsewhere.
