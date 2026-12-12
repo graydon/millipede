@@ -267,7 +267,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
         -- made it
         let recorded := contractFn? env c == some fn && (findFn? env fn).isSome &&
           env.getModuleIdxFor? c == env.getModuleIdxFor? (fn ++ `sig)
-        -- after the parameters of a generic function, as `genericBinders` binds them
+        -- after the parameters of a generic function, as `withGenericVars` binds them
         let generic := ((findFn? env fn).map (genericBinderNames ·)).getD #[]
         let peeled := (List.range generic.size).foldl (init := info.type) fun e _ =>
           match e with

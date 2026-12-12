@@ -355,14 +355,27 @@ partial def shapeHash (e : Expr) : StateM (Std.HashMap Expr UInt64) UInt64 := do
   modify (·.insert e h)
   return h
 
-/-- `e` pretty-printed on one line, or its size when that is longer than `limit` characters. -/
+/-- `e` with the macro scopes erased from the names of its binders, which the elaborator numbers
+by its own state, so that they print as the pretty-printer shows them. -/
+partial def eraseBinderScopes (e : Expr) : Expr :=
+  e.replace fun
+    | .lam n t b bi => some (.lam n.eraseMacroScopes (eraseBinderScopes t) (eraseBinderScopes b) bi)
+    | .forallE n t b bi =>
+      some (.forallE n.eraseMacroScopes (eraseBinderScopes t) (eraseBinderScopes b) bi)
+    | .letE n t v b nd => some (.letE n.eraseMacroScopes (eraseBinderScopes t)
+        (eraseBinderScopes v) (eraseBinderScopes b) nd)
+    | _ => none
+
+/-- `e` pretty-printed on one line, or its size when that is longer than `limit` characters. A
+term that names a constant of the module itself, which the library alone that it is printed
+against lacks, is printed as its raw term, with the binders' macro scopes erased. -/
 def render (env : Environment) (e : Expr) (limit : Nat := 300) : IO String := do
   let options : Options := ({} : Options).set `format.width (100000 : Nat)
   let ctx : Core.Context := { fileName := "", fileMap := default, maxHeartbeats := 0, options }
   let text ← try
       let (fmt, _) ← (Meta.MetaM.run' (PrettyPrinter.ppExpr e)).toIO ctx { env }
       pure ((toString fmt).replace "\n" " ")
-    catch _ => pure (toString e)
+    catch _ => pure (toString (eraseBinderScopes e))
   return if text.length ≤ limit then text else s!"<{text.length} characters>"
 
 /-- What the line of the constant `info` prints: its statement, and its value's when it is a

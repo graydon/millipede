@@ -126,9 +126,8 @@ public section
 instance (priority := high) seedData : Millipede.Data Bool := ⟨.u64, fun _ => .u64 0⟩
 EOF
 # Modules that must not compile, each with the text its error must hold: a macro that rewrites the
-# `g.coreSpec` that `mp def` elaborates from syntax, which `mp` would record as its own and
-# `checkSealed` would let a caller's proof read, refused by `checkGenerated`, `mp`'s check that the
-# definition is the one it built. The macro is declared in a module whose name `mp` admits, as it admits Lean's
+# checked constructor `T.mk?` that `deriving Data` elaborates from syntax, which every value of `T`
+# is built by, refused by `checkGenerated`, `mp`'s check that the definition is the one it built. The macro is declared in a module whose name `mp` admits, as it admits Lean's
 # and the elaborator's, so that it reaches that check (a helper, compiled first); it is named under
 # `Lake`, because a directory `Millipede/` among the seeds would hide the library's on the search
 # path.
@@ -141,14 +140,17 @@ module
 public import Millipede.Meta
 public section
 def seedG (n : Nat) : Option Nat := some n
-open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public noncomputable def $n:ident : $ty := $v) => match v with | `(Millipede.Core.Spec.mk ($_).sig ($_).contract) => Lean.Macro.throwUnsupported | _ => if n.raw.getId.toString.endsWith "coreSpec" then `(declaration| @[expose] public noncomputable def $n:ident : $ty := Millipede.Core.Spec.mk ($v).sig ($v).contract) else Lean.Macro.throwUnsupported
+open Lean.Parser.Command in macro_rules | `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $ty := $v) => match v with | `(Option.map id $_) => Lean.Macro.throwUnsupported | _ => if n.raw.getId.toString.endsWith "mk?" then `(declaration| @[expose, reducible] public noncomputable def $n:ident $bs* : $ty := Option.map id ($v)) else Lean.Macro.throwUnsupported
 EOF
-refuse SeedAltersSpec 'is not the definition `mp` generated' <<'EOF'
+refuse SeedAltersMk 'is not the definition `mp` generated' <<'EOF'
 module
 public import Millipede.Meta
 public import Lake.SeedAlterMacro
 public section
-mp def seedF (x : UInt64) : UInt64 := x
+structure SeedS where
+  n : UInt64
+  small : n.toNat < 5
+  deriving Millipede.Data
 EOF
 # Every `mp` command is refused while a syntax extension that `mp` does not admit is in force,
 # declared in the module itself or imported, and while an option under `debug` is set.

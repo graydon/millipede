@@ -23,9 +23,6 @@ Each statement is built as a term, with `mkForallFVars`, `mkLambdaFVars` and `mk
 parts the user wrote and elaborated, so no macro can change it. The binders are named as the
 statements name them in a message, and the hygienic names among them are made in a quotation
 context named after the function, so an edit of a body leaves the public statements as they were.
-The one statement still elaborated from syntax is the `coreSpec` of a function without effects,
-because the names that elaboration gives its anonymous binders show in the stored statements that
-`scripts/test-generated.sh` compares.
 
 The public part of a module lists the axioms each declaration depends on, so every normal form and
 theorem depends on the same three, `standardAxioms`. Lean exports every lemma it makes on demand,
@@ -60,9 +57,8 @@ def elabGenerated (cmd : Syntax) (defines : List Name := []) : CommandElabM Unit
 exactly the value that the term elaborator makes of `value` under `binders`, and the type `type?`
 under them when it is given, or else that value's type. A command macro can rewrite the
 declaration `elabGenerated` elaborates before it is elaborated, but not this term, which is
-elaborated directly; so a statement that `mp` records or trusts as its own and makes from syntax
-(`g.coreSpec` without effects, a checked constructor, a program's statements) is the one `mp`
-built. A term macro would change both alike, which is why `requireModule` refuses every `mp`
+elaborated directly; so a statement that `mp` records or trusts as its own and makes from syntax,
+a checked constructor or a program's statements, is the one `mp` built. A term macro would change both alike, which is why `requireModule` refuses every `mp`
 command while one that `mp` does not admit is in force. The statements that `mp` builds as terms
 need no such check. -/
 def checkGenerated (name : Name) (binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder))
@@ -574,73 +570,53 @@ def effectSpecExpr (info : FnDecl) (sig : Expr) : TermElabM Expr := do
     mkLambdaFVars #[width] inner
   mkAppM ``Millipede.Effect.spec #[sig, vals, preFn, enc, postFn]
 
-/-- The Lean type of what the normal form gives back: the result, paired with the final values of
-the `&mut` parameters when there are any. -/
-def FnDecl.nfResult (info : FnDecl) : TermElabM Term := do
-  let r ← info.result.lean
-  let fs ← info.finals.mapM fun (_, t) => t.lean
-  -- an effectful function gives back the world after the call last
-  let fs ← if info.effectful then pure (fs ++ [← `(Millipede.World)]) else pure fs
-  match fs.reverse with
-  | [] => pure r
-  | last :: earlier =>
-    let tail ← earlier.foldlM (fun acc t => `($t × $acc)) last
-    `($r × $tail)
+/-- `∃ x₁ … xₙ, body xs` over the parameters `params`, each of its Lean type. -/
+def existsParams (params : List (Name × MTy)) (body : Array Expr → TermElabM Expr) :
+    TermElabM Expr :=
+  withParamVars params fun xs => do
+    xs.foldrM (init := ← body xs) fun x acc => do mkAppM ``Exists #[← mkLambdaFVars #[x] acc]
 
-/-- The `CallResult` that the Core meaning gives back for a normal-form result `r` and a world:
-the encoded result, the encoded final values of the `&mut` parameters, and the world. -/
-def callResultTerm (info : FnDecl) (r world : Term) : TermElabM Term := do
-  let k := info.finals.length
-  let parts ← tupleParts r (if info.effectful then k + 1 else k)
-  let result := parts[0]!
-  let finals ← parts[1:k + 1].toArray.mapM fun t => `(Millipede.Data.toVal $t)
-  -- the world after the call of an effectful function is the last component
-  let world := if info.effectful then parts.back! else world
-  `(({ result := Millipede.Data.toVal $result, finals := [$finals,*], world := $world } :
-      Millipede.Core.CallResult))
+/-- The postcondition of `f.coreSpec` over the arguments `args`, the world before the call and
+what the call gives back, `r`: the call gives the normal form's result wherever there is one, and
+with an `ensures` clause, what it gives back encodes a result that meets `f.Post`. A function that
+calls an extern without a normal form promises nothing. -/
+def ensuresBody (info : FnDecl) (args world r : Expr) : TermElabM Expr := do
+  if info.effectful then return Lean.mkConst ``True
+  let callGives (res : Expr) : TermElabM Expr := do mkEq r (← callResultExpr info res world)
+  let agree ← withParamVars info.params fun xs => do
+    withLocalDeclD `__mp_res (← info.nfResultExpr) fun res => do
+      let some_ ← mkEq (← appExpr (Lean.mkConst info.name) xs) (← mkAppM ``Option.some #[res])
+      let gives ← mkForallFVars #[res] (← mkImp some_ (← callGives res))
+      mkForallFVars xs (← mkImp (← mkEq args (← valsExpr xs)) gives)
+  if !info.hasEnsures then return agree
+  let meets ← existsParams info.params fun xs => do
+    let gives ← withLocalDeclD `__mp_res (← info.nfResultExpr) fun res => do
+      let holds ← appExpr (Lean.mkConst (info.name ++ `Post))
+        (xs ++ (← tuplePartExprs res info.finals.length))
+      mkLambdaFVars #[res] (← mkAppM ``And #[← callGives res, holds])
+    mkAppM ``And #[← mkEq args (← valsExpr xs), ← mkAppM ``Exists #[gives]]
+  mkAppM ``And #[agree, meets]
 
-/-- Define `f.coreSpec` of a function that has no effectful normal form, `Core.Spec.mk` of its
-signature and its contract over Core values: the precondition holds of arguments that encode Lean
-values meeting `f.Pre`, and the postcondition says that a call gives the normal form's result
-wherever there is one and, with an `ensures` clause, that what the call gives back encodes a
-result meeting `f.Post`. A function that calls an extern without a normal form promises nothing.
-The definition is elaborated from syntax, and `checkGenerated` checks that no macro changed it. -/
-def defineContractSpec (info : FnDecl) : CommandElabM Unit := do
-  let name := info.name
-  let xs := info.paramIdents
-  let pre := mkCIdent (name ++ `Pre)
-  let post := mkCIdent (name ++ `Post)
-  let (gBinders, sig) ← liftTermElabM do
-    let sig : Term ← if info.generic.isEmpty then pure (mkCIdent (name ++ `sig))
-      else `(Millipede.Core.Sig.inst $(← instArgsTerm info) $(mkCIdent (name ++ `sig)))
-    return (← genericBinders info, sig)
-  let valTerms ← xs.mapM fun x => `(Millipede.Data.toVal $x:ident)
-  let args := mkIdent `__mp_args
-  let world := mkIdent `__mp_world
-  let r := mkIdent `__mp_r
-  let argsEq ← `($args = [$valTerms,*])
-  let withArgs (body : Term) : CommandElabM Term :=
-    info.params.foldrM (init := body) fun (x, ty) acc => do
-      `(∃ $(mkIdent x):ident : $(← liftTermElabM ty.lean), $acc)
-  let reqBody ← withArgs (← `($argsEq ∧ $pre $xs*))
-  let res := mkIdent `__mp_res
-  let resParts ← liftTermElabM (tupleParts res info.finals.length)
-  let call ← liftTermElabM (callResultTerm info res world)
-  let ensBody ← withArgs (← `($argsEq ∧ ∃ $res:ident : $(← liftTermElabM info.nfResult),
-      $r = $call ∧ $post $xs* $resParts*))
-  -- a function with a normal form also promises the normal form's result, wherever there is one
-  let agree ← info.params.foldrM (init := ← `($argsEq → ∀ $res:ident : $(← liftTermElabM info.nfResult),
-      $(← appIdents (mkCIdent name) xs) = some $res → $r = $call)) fun (x, ty) acc => do
-    `(∀ $(mkIdent x):ident : $(← liftTermElabM ty.lean), $acc)
-  let ensuresFn ← match info.effectful, info.hasEnsures with
-    | false, true => `(fun _ $args:ident $world:ident $r:ident => $agree ∧ $ensBody)
-    | false, false => `(fun _ $args:ident $world:ident $r:ident => $agree)
-    | true, _ => `(fun _ _ _ _ => True)
-  let specValue ← `(Millipede.Core.Spec.mk $sig
-      (Millipede.Core.Contract.mk (fun _ $args:ident => $reqBody) $ensuresFn))
-  elabGenerated (← `(@[expose] public noncomputable def $(rootIdent (name ++ `coreSpec)) $gBinders* :
-    Millipede.Core.Spec := $specValue)) [name ++ `coreSpec]
-  checkGenerated (name ++ `coreSpec) gBinders (← `(($specValue : Millipede.Core.Spec)))
+/-- The `coreSpec` of a function that has no effectful normal form, `Core.Spec.mk` of its signature
+`sig` and its contract over Core values: the precondition holds of arguments that encode Lean
+values meeting `f.Pre`, and the postcondition is `ensuresBody`. -/
+def contractSpecExpr (info : FnDecl) (sig : Expr) : TermElabM Expr := do
+  let width := Lean.mkConst ``Millipede.Core.Width
+  let valList := mkApp (Lean.mkConst ``List [.zero]) (Lean.mkConst ``Millipede.Core.Val)
+  let requires ← withLocalDeclD (← hiddenBinder `x) width fun w => do
+    withLocalDeclD `__mp_args valList fun args => do
+      mkLambdaFVars #[w, args] (← existsParams info.params fun xs => do
+        mkAppM ``And #[← mkEq args (← valsExpr xs), ← appExpr (Lean.mkConst (info.name ++ `Pre)) xs])
+  -- a function that promises nothing names none of its binders
+  let named (n : Name) : TermElabM Name := if info.effectful then hiddenBinder `x else pure n
+  let decls : Array (Name × (Array Expr → TermElabM Expr)) := #[
+    (← hiddenBinder `x, fun _ => pure width), (← named `__mp_args, fun _ => pure valList),
+    (← named `__mp_world, fun _ => pure (Lean.mkConst ``Millipede.World)),
+    (← named `__mp_r, fun _ => pure (Lean.mkConst ``Millipede.Core.CallResult))]
+  let ensures ← withLocalDeclsD decls fun vars => do
+    mkLambdaFVars vars (← ensuresBody info vars[1]! vars[2]! vars[3]!)
+  mkAppM ``Millipede.Core.Spec.mk
+    #[sig, ← mkAppM ``Millipede.Core.Contract.mk #[requires, ensures]]
 
 /-- Define `f.specs`, the callees' specs by symbol, and `f.SafeGoal` and `f.Contract`, the
 statements of the function's obligations and contract in the shapes of `Core.Fn.Safe` and
@@ -674,16 +650,15 @@ its parameters as arguments of, and then `defineObligations`. -/
 def defineCoreStatements (info : LocalFn) : CommandElabM Unit := do
   let name := info.name
   let decl := info.toFnDecl
-  if info.effectful && info.hasNormalForm then
-    liftTermElabM do
-      let (type, value) ← withGenericVars decl true fun gs => do
-        let sig := Lean.mkConst (name ++ `sig)
-        let sig ← if gs.isEmpty then pure sig
-          else mkAppM ``Millipede.Core.Sig.inst #[← instArgsExpr decl, sig]
-        return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Spec),
-          ← mkLambdaFVars gs (← effectSpecExpr decl sig))
-      addStatement (name ++ `coreSpec) type value (expose := true) (noncomputable_ := true)
-  else defineContractSpec decl
+  liftTermElabM do
+    let (type, value) ← withGenericVars decl true fun gs => do
+      let sig := Lean.mkConst (name ++ `sig)
+      let sig ← if gs.isEmpty then pure sig
+        else mkAppM ``Millipede.Core.Sig.inst #[← instArgsExpr decl, sig]
+      let spec ← if info.effectful && info.hasNormalForm then effectSpecExpr decl sig
+        else contractSpecExpr decl sig
+      return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Spec), ← mkLambdaFVars gs spec)
+    addStatement (name ++ `coreSpec) type value (expose := true) (noncomputable_ := true)
   -- record that `mp` made this `coreSpec`, so that a caller's proof may read it from an importing
   -- module, as it reads `g.Agrees`
   modifyEnv fun env => recordContract env (name ++ `coreSpec) name

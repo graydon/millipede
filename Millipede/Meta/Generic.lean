@@ -216,17 +216,6 @@ normal form is. A caller's statements cite the callee's statements at the argume
 instance it calls, under the instance's symbol, and Lean instantiates them.
 -/
 
-/-- The binders of the parameters of the generic function `info`: `{T : Type} [Data T]` for a type
-parameter and `{n : Nat}` for a size parameter. -/
-def genericBinders (info : FnDecl) :
-    TermElabM (Array (TSyntax ``Lean.Parser.Term.bracketedBinder)) :=
-  info.generic.toArray.flatMapM fun (name, param) => do
-    let x := mkIdent name
-    match param with
-    | .type _ => return #[← `(bracketedBinder| {$x : Type}),
-        ← `(bracketedBinder| [$(mkCIdent ``Millipede.Data) $x])]
-    | .size _ => return #[← `(bracketedBinder| {$x : Nat})]
-
 /-- The names that `intro` gives the binders of `genericBinders`, in order. -/
 def genericBinderNames (info : FnDecl) : Array Ident :=
   info.generic.toArray.flatMap fun (name, param) =>
@@ -237,15 +226,6 @@ def genericBinderNames (info : FnDecl) : Array Ident :=
 /-- The names that `intro` gives the hypotheses of `genericHyps`, in order. -/
 def genericHypNames (info : FnDecl) : Array Ident :=
   info.generic.toArray.map fun (name, _) => mkIdent (name.appendAfter "_fits")
-
-/-- The arguments of the instance that the statements of the generic function `info` are about,
-as a Lean term over its parameters: `Data.ty T` for a type parameter and `n` for a size. -/
-def instArgsTerm (info : FnDecl) : TermElabM Term := do
-  let args ← info.generic.toArray.mapM fun (name, param) =>
-    match param with
-    | .type _ => `(Millipede.Core.GenericArg.type ($(mkCIdent ``Millipede.Data.ty) $(mkIdent name)))
-    | .size _ => `(Millipede.Core.GenericArg.size $(mkIdent name))
-  `([$args,*])
 
 /-- The named arguments that instantiate a statement of the generic function `generic` at the
 arguments of `call`. -/
