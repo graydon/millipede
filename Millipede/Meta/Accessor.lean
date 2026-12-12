@@ -26,15 +26,6 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 
-/-- Whether a type or a term is written as a reference, `&mut t` or `&t`: the result type that makes
-an `mp def` an accessor, and the form of an accessor's body. -/
-partial def isRefResult (stx : Term) : Bool :=
-  match stx with
-  | `(($t)) => isRefResult t
-  | `(&[$_]) | `(&mut [$_]) => false
-  | `(&mut $_) | `(&$_) => true
-  | _ => false
-
 /-- Check that the place `p` of an accessor with parameters `params`, in which parameter `k` is the
 variable with unique id `k`, is a path into a reference parameter whose indices are value
 parameters, each used once, or numerals. Returns the ids of the value parameters it uses. -/
@@ -71,7 +62,7 @@ def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Te
     let mut ctx : CheckCtx := { vars := [], result, inLoop := false }
     for (x, ty) in params do
       ctx := (← bindVar ctx x ty (ty matches .ref true _)).2
-    unless isRefResult bodyStx do
+    unless (← refType? bodyStx).isSome do
       throwErrorAt bodyStx "the body of an accessor is the place it names, `&mut p` or `&p`"
     let (body, reqs) ← withRequires (checkExpr ctx bodyStx (some result))
     unless reqs.isEmpty do
@@ -87,7 +78,7 @@ def checkAccessor (name : Name) (binders : Array Syntax) (resultStx bodyStx : Te
 to `elabMpDef`. -/
 @[command_elab mpDef] def elabAccessor : CommandElab := fun stx => do
   let view ← MpDefView.read stx
-  unless isRefResult view.result do throwUnsupportedSyntax
+  unless (← refType? view.result).isSome do throwUnsupportedSyntax
   failClosed do
   requireModule stx "mp def"
   let id := view.id

@@ -168,7 +168,9 @@ def evalStaticNat (stx : Term) : CheckM Nat := do
 mutual
 /-- The Millipede type of a Lean type: a scalar, `Unit`, `Arr`, `Result`, a pair, a structure or
 an enum, whose fields and constructors' fields are Millipede types, applied to its indices, or a
-refinement type. A structure's fields whose types are propositions are ghost data and left out. -/
+refinement type. A structure's fields whose types are propositions are ghost data and left out.
+Each of these is recognised by its constant, so an alias of one, by `open … renaming` or an
+`abbrev`, is the same type. -/
 partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   let e ← instantiateMVars e
   if let some ty ← paramTy? e then return ty
@@ -189,10 +191,13 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   | some c, _ =>
     let env ← getEnv
     unless isStructure env c || (env.find? c matches some (.inductInfo _)) do
-      -- a refinement type is a structure of one field, its value
+      -- a refinement type, an `abbrev` of a `Subtype`, is a structure of one field, its value
       if args.isEmpty then
         if let some base ← refinementBase? c then
           return .struct { decl := c } [(`val, ← mtyOfExpr base)]
+      -- any other reducible definition, such as an `abbrev` of a Millipede type, is that type
+      if let some ty ← withReducible (unfoldDefinition? e) then
+        unless ty.isAppOf ``Subtype do return ← mtyOfExpr ty
       throwError "`{c}` is not a Millipede type"
     let params := (← getConstInfoInduct c).numParams
     unless args.size == params do
@@ -215,21 +220,16 @@ partial def userTyOf (head : TyHead) : MetaM MTy := do
   return .enum head ctors
 end
 
-/-- Read a type written in a signature or a `let`: a reference type `&mut T` or `&T`, or a Lean
-type that is a Millipede type. -/
+/-- The Millipede type of `e`, the type that Lean elaborates `stx` to, with an error at `stx`. -/
+def mtyAt (stx : Syntax) (e : Expr) : MetaM MTy :=
+  try mtyOfExpr e catch ex => throwErrorAt stx ex.toMessageData
+
+/-- Read a type written in a signature or a `let`: a slice type, a reference type `&mut T` or `&T`,
+or a Lean type that is a Millipede type, which Lean elaborates and `mtyOfExpr` reads. -/
 partial def checkType (stx : Term) : CheckM MTy := do
-  match stx with
-  | `(($t)) => checkType t
-  | `(&[$_]) | `(&mut [$_]) => return (← sliceType? stx checkType).get!
-  -- `&Cap c` is `&(Cap c)`, though Lean reads it as `&Cap` applied to `c`
-  | `(&mut $t $args*) => return .ref true (← checkType (← `($t $args*)))
-  | `(&$t $args*) => return .ref false (← checkType (← `($t $args*)))
-  | `(&mut $t) => return .ref true (← checkType t)
-  | `(&$t) => return .ref false (← checkType t)
-  | _ =>
-    let e ← elabType stx
-    synthesizeSyntheticMVarsNoPostponing
-    try mtyOfExpr e catch ex => throwErrorAt stx ex.toMessageData
+  if let some ty ← sliceType? stx checkType then return ty
+  if let some (exclusive, target) ← refType? stx then return .ref exclusive (← checkType target)
+  mtyAt stx (← elabTypeAt stx)
 
 /-! ## Expressions -/
 

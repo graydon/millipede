@@ -38,26 +38,18 @@ partial def identsIn (stx : Syntax) : List Name :=
   if stx.isIdent then [stx.getId] else stx.getArgs.toList.flatMap identsIn
 
 /-- The parameters of the function whose binders and result type are `signature`: the section
-variables of type `Type` or `Nat` that the signature names, in the order they are declared. -/
+variables that the signature names and whose types Lean elaborates to `Type` or `Nat`, in the
+order they are declared. -/
 def genericVars (signature : Array Syntax) : CommandElabM (List (Name × GenericParam)) := do
   let named := signature.toList.flatMap identsIn
-  let mut params := #[]
-  for binder in (← getScope).varDecls do
-    let some (xs, ty) := match binder with
-        | `(bracketedBinder| {$xs* : $ty}) | `(bracketedBinder| ($xs* : $ty)) => some (xs, ty)
-        | _ => none
-      | continue
-    let kind? : Option (String → GenericParam) ← match ty with
-      | `(Type) => pure (some .type)
-      | `($n:ident) => do
-        let n ← try liftCoreM (resolveGlobalConstNoOverload n) catch _ => pure .anonymous
-        pure (if n == ``Nat then some .size else none)
-      | _ => pure none
-    let some kind := kind? | continue
-    for x in xs do
-      if x.raw.isIdent && named.contains x.raw.getId then
-        params := params.push (x.raw.getId, kind (toString x.raw.getId))
-  return params.toList
+  runTermElabM fun vars => vars.toList.filterMapM fun x => do
+    let decl ← x.fvarId!.getDecl
+    unless named.contains decl.userName do return none
+    let ty ← whnfR (← instantiateMVars decl.type)
+    let name := toString decl.userName
+    if ty.isType0 then return some (decl.userName, .type name)
+    if ty.isConstOf ``Nat then return some (decl.userName, .size name)
+    return none
 
 /-- Run `x` with the Lean names of the parameters `params` in scope, and without any after. -/
 def withGenericScope {α : Type} (params : List (Name × GenericParam)) (x : CommandElabM α) :

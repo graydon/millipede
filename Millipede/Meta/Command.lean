@@ -1499,7 +1499,7 @@ def readParams (binders : Array Syntax) : CheckM (List (Name × MTy)) := do
       | throwErrorAt b "a parameter is written `(x : T)`, with a type"
     for x in xs do
       -- a cursor parameter is its slice and its window
-      if let some ps ← cursorParams? x.raw.getId ty checkType then
+      if let some ps ← cursorParams? x.raw.getId ty mtyOfExpr then
         out := out ++ ps.toArray
       else
         out := out.push (x.raw.getId, ← checkType ty)
