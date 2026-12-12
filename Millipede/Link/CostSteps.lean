@@ -1,0 +1,139 @@
+module
+
+public import Millipede.Link.CoreChain
+public import Millipede.Compile.LinTicks
+
+/-!
+# The machine steps of a function
+
+`flat_realises_within` bounds the machine steps of the code of a compiled Flat function: when Lin
+runs the allocated function in a number of steps that `TickBounded` bounds by the units of cost it
+charges, selected code takes at most twice the selected instructions for each of them, and a
+callee's steps for each call, by `Backend.select_correct_within`. `core_realises_within` joins it
+with `Lower.statement`, which bounds the units of cost of the Flat run by `Core.Exp.stepBound` of
+the body, so the machine steps of a Core function are bounded by `machineBound`.
+
+`TickBounded` is proved from the build's check that every cycle of the allocated code charges
+cost, `Lin.tickSpan`, by `tickBounded_of_span`.
+-/
+
+@[expose] public section
+
+namespace Millipede.Link
+
+open Millipede.Lin (Loc)
+
+/-- A Lin function takes few steps for each unit of cost it charges: whenever it returns, it
+returns after at most `span` steps before the first unit of cost, between two units, and after the
+last. This is a `Prop`. -/
+def TickBounded {R : Type} [DecidableEq R] (allocated : Lin.Fn R) (span : Nat) : Prop :=
+  ∀ (setting : Lin.Setting R 64) (args : List (Word 64)) (mem : Memory) (world : World)
+    (out : Lin.Returned 64), allocated.Runs setting args mem world out →
+    ∃ steps, steps ≤ (out.cost + 1) * span ∧
+      allocated.run setting args mem world steps = some (.returned out)
+
+/-- **The check of the build bounds the steps of a function**: when every cycle of the allocated
+code charges cost, a function that returns does so in at most `cost + 1` spans of steps. -/
+theorem tickBounded_of_span {R : Type} [DecidableEq R] {allocated : Lin.Fn R} {span : Nat}
+    (checked : Lin.tickSpan allocated.code = some span) : TickBounded allocated span :=
+  let ⟨_, ranked⟩ := Lin.tickSpan_ranked checked
+  fun _ _ _ _ _ runs => Lin.Fn.runs_bounded ranked runs
+
+/-- The machine steps that a function whose Flat run charges at most `ticks` units of cost may
+take: each of the `(ticks + 1) * span + 1` steps of Lin takes at most two machine steps for each of
+the `length` instructions of the selected code and at most `limit` for a call. This is data. -/
+def machineBound (ticks span length limit : Nat) : Nat :=
+  ((ticks + 1) * span + 1) * (2 * length + limit)
+
+/-- The machine steps of a call are at most `machineBound` when its Lin steps are bounded by the
+units of cost. -/
+theorem machineBound_mono {ticks ticks' span length length' limit limit' : Nat}
+    (ticksLe : ticks ≤ ticks') (lengthLe : length ≤ length') (limitLe : limit ≤ limit') :
+    machineBound ticks span length limit ≤ machineBound ticks' span length' limit' :=
+  Nat.mul_le_mul (Nat.succ_le_succ (Nat.mul_le_mul_right _ (Nat.succ_le_succ ticksLe)))
+    (by omega)
+
+/-- The meaning a Flat function gives a call as `flatMeaning` says, with the cost the run charges at
+most `ticks`. -/
+def flatMeaningWithin (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
+    (allocated : Lin.Fn (Lin.Loc L.Reg)) (ticks : Nat) (sp : BitVec 64) (machMem : Memory)
+    (world : World) (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+  let frame : Backend.Frame L.Reg := L.frameOf allocated
+  let dataAddr : Nat := L.dataAddrAt frame sp
+  ∃ (fuel : Nat) (out : Flat.Returned 64),
+    flatFn.run ctx fuel dataAddr world args
+        (Backend.withMachineBlock linMem machMem dataAddr frame.dataBytes) = .returned out ∧
+    out.cost ≤ ticks ∧ outcome = out.outcome
+
+/-- **The machine code of a compiled Flat function realises its Flat meaning in few steps**, when
+Lin runs the allocated function in steps bounded by its units of cost and the symbols it calls
+realise their meanings each within a cost. The steps are at most `machineBound` of the units of
+cost the Flat run charges, which `Lower.statement` bounds. -/
+theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    {calls : CallEnv 64} {cost : String → Option Nat} {span ticks limit : Nat}
+    (compiled : FlatCompiled flatFn allocated env placement)
+    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code))
+    (checked : Lin.tickSpan allocated.code = some span)
+    (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code, ∃ bound, cost sym = some bound ∧ bound ≤ limit)
+    {bound : Nat}
+    (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
+      machineBound ticks span instrs.length limit ≤ bound) :
+    L.RealisesWithin env placement.code placement.codeBase (L.stackNeed placement allocated)
+      (some bound)
+      (flatMeaningWithin L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env }
+        flatFn allocated ticks) := by
+  obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
+  rintro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
+    ⟨fuel, out, ran, costLe, rfl⟩
+  -- Lin returns what Flat returns, under the setting `linMeaning` uses with zero junk words
+  let setting : Lin.Setting (Lin.Loc L.Reg) 64 :=
+    { oracle := L.oracle env, syscalls := L.syscalls env, calls := calls,
+      dataAddr := L.dataAddrAt (L.frameOf allocated) sp, junk := fun _ _ => 0,
+      clobbered := L.kit.conv.callClobbers }
+  have runs : Lin.Fn.Runs setting allocated args
+      (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
+        (L.frameOf allocated).dataBytes) (L.world entry) out :=
+    Backend.runFn_sound (by decide) ⟨_, _, compiled.backend⟩
+      ⟨_, _, { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl,
+               srcKeeps := fun _ => rfl, dstClobbers := fun _ clobbers => clobbers }⟩
+      ⟨args, _, L.world entry⟩ out (Linearize.correct 64 ⟨_, _, ⟨args, _, L.world entry⟩⟩ flatFn fuel out ran)
+  obtain ⟨linSteps, linLe, linRun⟩ := tickBounded_of_span checked _ _ _ _ _ runs
+  obtain ⟨steps, final, stepped, exit, inside, stepsLe⟩ := proved.selectWithin allocated instrs asm env
+    placement bytes calls cost linSteps selected assembled aligned patched placed callees entry sp
+    retAddr args linMem hidden out.outcome codeIn entryOk view defined
+    ⟨fun _ _ => 0, out, linRun, runs.2, rfl⟩
+  refine ⟨steps, final, stepped, exit, inside, fun b hb => ?_⟩
+  obtain rfl : bound = b := Option.some.inj hb
+  have := stepsLe limit limitHolds
+  have := boundHolds instrs selected
+  have ticksLe : (out.cost + 1) * span ≤ (ticks + 1) * span := Nat.mul_le_mul_right _ (by omega)
+  have linLe : (linSteps + 1) * (2 * instrs.length + limit) ≤
+      machineBound ticks span instrs.length limit :=
+    Nat.mul_le_mul_right _ (by omega)
+  omega
+
+/-- **The machine code of a compiled Core function realises its Core meaning in few steps**, when
+the symbols it calls realise theirs each within a cost and Lin runs the allocated function in steps
+bounded by its units of cost. The steps are at most `machineBound` of `Exp.stepBound` of the body,
+by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
+theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+    {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
+    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
+    {cost : String → Option Nat} {span limit bound : Nat}
+    (compiled : CoreCompiled core f flatFn allocated env placement calls)
+    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code))
+    (checked : Lin.tickSpan allocated.code = some span)
+    (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code,
+      ∃ bound, cost sym = some bound ∧ bound ≤ limit)
+    (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
+      machineBound (f.body.stepBound .w64) span instrs.length limit ≤ bound) :
+    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated)
+      (some bound) f.sig (f.meaning core) :=
+  core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
+      codeIn entryOk view defined ran costLe =>
+    flat_realises_within proved compiled.compiled callees checked limitHolds boundHolds entry sp
+      retAddr args linMem hidden out codeIn entryOk view defined
+      ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
+
+end Millipede.Link

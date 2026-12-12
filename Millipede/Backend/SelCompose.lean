@@ -205,13 +205,7 @@ executable memory realise the function's Lin meaning, with the stack `stackNeed`
 the symbols its calls name realise theirs. It is `select_correct_within` without the bound on
 steps. -/
 theorem select_correct (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
-    t.SelectCorrect := by
-  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
-    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨linSteps, within⟩ := t.linMeaning_within hmeaning
-  obtain ⟨steps, final, ran, exit, inside, -⟩ := select_correct_within t laws patterns fn instrs
-    asm env placement bytes calls _ linSteps hsel hasm haligned hpatch hpiece hcallees.within
-    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined within
-  exact ⟨steps, final, ran, exit, inside⟩
+    t.SelectCorrect :=
+  (select_correct_within t laws patterns).selectCorrect
 
 end Millipede.Backend

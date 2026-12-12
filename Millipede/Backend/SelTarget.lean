@@ -561,6 +561,16 @@ def SelectCorrectWithin : Prop :=
       ∀ limit, (∀ sym ∈ callSyms fn.code, ∃ bound, cost sym = some bound ∧ bound ≤ limit) →
         steps ≤ (linSteps + 1) * (2 * instrs.length + limit)
 
+/-- Selection correct in few steps is selection correct. -/
+theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect := by
+  intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
+    entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
+  obtain ⟨linSteps, linWithin⟩ := t.linMeaning_within hmeaning
+  obtain ⟨steps, final, ran, exit, inside, -⟩ := within fn instrs asm env placement bytes calls
+    _ linSteps hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem
+    hidden outcome hcode hentry hview hdefined linWithin
+  exact ⟨steps, final, ran, exit, inside⟩
+
 /-! ## What a target proves -/
 
 /-- The address of the instruction of index `pc` of an assembled function in placed code. -/

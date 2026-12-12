@@ -773,6 +773,17 @@ callee's cost is not part of it.
 What is not proved is that the machine code of a function takes at most its declared cost. That is
 `Pending.Cost.Statement`, and the step bound of the headline rests on it.
 
+The cost is declared to prevent denial of service: an attacker must not be able to amplify the
+machine work of a program beyond a function, linear in the input magnitudes, that the build
+computes and checks. It is not meant to be tight, so the proof takes the most generous bound that
+is simple. `Backend.select_correct_within` bounds the machine steps by `(n + 1)` times the steps
+of one instruction of Lin, which is twice the selected code and, for a call, the callee's cost, for
+a run of `n` instructions of Lin, for every target from its laws. `Lin.tickSpan` and
+`Lin.Fn.runs_bounded` bound `n` by `(cost + 1) * span` when every cycle of the allocated code
+charges cost, `Lower.statement` bounds the cost by `Exp.stepBound`, and `Link.core_realises_within`
+joins them into `Link.machineBound`. The build does not yet declare that bound, because the word
+loops of `Lower.wordLoop` have no `tick`; see `doc/claims/link.md`.
+
 ## Open claims
 
 The library defines each statement it needs but has not proved as a definition ending in `Statement`

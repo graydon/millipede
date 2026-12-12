@@ -7,6 +7,7 @@ public import Millipede.Link.Headline
 public import Millipede.Link.Compose
 public import Millipede.Link.Modules
 public import Millipede.Link.CoreChain
+public import Millipede.Link.CostSteps
 public import Millipede.Link.Canonical
 public import Millipede.Link.Determined
 public import Millipede.Link.CanonicalRealise
