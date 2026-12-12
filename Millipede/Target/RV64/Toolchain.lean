@@ -33,29 +33,34 @@ def zeroedRegs : List Reg :=
   [.ra, .gp, .tp, .t0, .t1, .t2, .s0, .s1, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .s2, .s3,
    .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11, .t3, .t4, .t5, .t6]
 
+/-- The `count` stores of `zero` of `width` bytes at `sp + start + width * i`. -/
+def zeroStores (width : Flat.Width) (start count : Nat) : List Instr :=
+  (List.range count).flatMap fun i =>
+    let at_ := addressFor .sp (start + width.bytes * i)
+    at_.code ++ [.store width .zero at_.base at_.offset]
+
 /-- The stores of `zero` that clear the `rootBytes` bytes at `sp`: words, then single bytes. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
-  let byteAt (width : Flat.Width) (offset : Nat) : List Instr :=
-    let at_ := addressFor .sp offset
-    at_.code ++ [.store width .zero at_.base at_.offset]
-  (List.range (rootBytes / 8)).flatMap (fun i => byteAt .w8 (8 * i)) ++
-    (List.range (rootBytes % 8)).flatMap fun i => byteAt .w1 (8 * (rootBytes / 8) + i)
+  zeroStores .w8 0 (rootBytes / 8) ++ zeroStores .w1 (8 * (rootBytes / 8)) (rootBytes % 8)
+
+/-- The instructions of the reactor before it calls `init`: zero every register, push a frame
+record with a null link, and reserve and zero the root. -/
+def reactorPrefix (rootBytes : Nat) : List Instr :=
+  zeroedRegs.map (fun r => .imm .addi r .zero 0) ++ pushRecord ++
+    moveSp true (roundUp16 rootBytes) ++ zeroRoot rootBytes
 
 /-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
 def reactorInstrs (stub : ReactorStub) : List Instr :=
-  zeroedRegs.map (fun r => .imm .addi r .zero 0) ++
-  pushRecord ++
-  moveSp true (roundUp16 stub.rootBytes) ++ zeroRoot stub.rootBytes ++
-  [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
+  reactorPrefix stub.rootBytes ++
+    [.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
 
 /-- The bytes of stack the reactor's frame occupies: the frame record and the root. -/
 def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
-  let instrs := reactorInstrs { init := "", step := "", rootBytes }
-  ((instrs.takeWhile (· != .label 0)).length, 3)
+  ((reactorPrefix rootBytes).length + 2, 3)
 
 /-- The number of machine instructions selection and assembly give an allocated function. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
@@ -83,7 +88,7 @@ abbrev link : Link.LinkTarget where
   stubStack := reactorStack
   stubSteps := reactorSteps
   codeLength := codeLength
-  entryCode := "RV64.reactorInstrs, run by no theorem yet (doc/claims/rv64.md)"
+  entryCode := "RV64.reactorInstrs, run by Millipede.RV64.prologue_state, Millipede.RV64.reactor_enter and Millipede.RV64.reactorRun"
   loadEnv := machEnv
   start := startState
 

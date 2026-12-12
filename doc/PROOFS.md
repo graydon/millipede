@@ -127,9 +127,13 @@ a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd
 `placeFns` aligns each function's offset, `placeRun` aligns each section, and the loader refuses a
 bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
 from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
-x86-64 is the run of the reactor's own instructions, `Link/Stub.lean` and
-`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and
-`Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
+per target is the run of the reactor's own instructions and the facts. x86-64 has
+`Link/Stub.lean` and `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun
+X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
+RISC-V 64 has `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun : ReactorRun RV64.link`,
+and `Target/RV64/LinkFacts.lean`, which proves `RV64.link_facts : RV64.link.Facts`. `RV64.link`
+is defined in `Target/RV64/Toolchain.lean`, and `RV64.linuxToolchain` and `RV64.linux` are its
+`toolchain` and `target`.
 
 ### The theorem for x86-64 Linux
 
@@ -137,7 +141,10 @@ x86-64 is the run of the reactor's own instructions, `Link/Stub.lean` and
 for a `LinkTarget` `L` from `L.Facts`, `PassClaims L` and a proof that the machine simulates the
 reactor given `ReactorCode.Holds L`. `Link.Compose.x64_headline` in
 `Millipede/Target/X64/ReactorRun.lean` is its instance, `Headline.Statement X64.linux` from `PassClaims X64.link`, a structure of one
-claim. The proof is the following chain:
+claim. `Link.Compose.rv64_headline` in `Millipede/Target/RV64/ReactorRun.lean` is the instance
+`Headline.Statement RV64.linux` from `PassClaims RV64.link`. It depends on the axioms that
+`bv_decide` adds for the encoding lemmas of `Target/RV64/RoundTrip.lean` and
+`RoundTripReloc.lean`, which `Tests/Axioms.lean` lists in full. The proof is the following chain:
 
 ```
 PassClaims L  +  L.Facts
@@ -762,7 +769,13 @@ pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and ca
 `stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
 stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
 `Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
-A target of another machine proves its own stub's runs and states them so.
+`RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
+prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
+record, reserve the root and zero it, counted by `RunsIn.machine_exact`), the call of `init` or
+`step` (`reactor_enter`, which is the target's `call_step` read at the reactor's code by
+`ReactorCode.call_enters` of `Link/ReactorCall.lean`), and the jump back to the loop (`j_step` of
+`Target/RV64/SelLaws.lean`). A target of another machine proves its own stub's runs and states them
+so.
 
 ## Cost and stack bounds
 
@@ -810,7 +823,7 @@ The headline also has limits that no claim states. It covers programs that call 
 x86-64 machine environment has no C entries. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
-is proved for x86-64 Linux only, and for the other targets selection and encoding are proved but the
+is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the
 reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
@@ -874,6 +887,9 @@ under `Millipede/` that holds each.
 | `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
+| `Link.Compose.rv64_headline` | `Target/RV64/ReactorRun.lean` | the headline for RISC-V 64 Linux, from `PassClaims` |
+| `RV64.link_facts` | `Target/RV64/LinkFacts.lean` | what the composition needs of RISC-V 64 |
+| `RV64.reactorRun` | `Target/RV64/ReactorRun.lean` | RISC-V 64 runs its own reactor |
 | `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise, for a `LinkTarget` |
 | `Sim.ForwardSim.prefixTraces_iff`, `safe` | `Link/Simulation.lean` | traces and safety from a simulation |
 | `Link.LinkTarget.semantics_deterministic` | `Link/Compose.lean` | a machine that is a step function is deterministic |
