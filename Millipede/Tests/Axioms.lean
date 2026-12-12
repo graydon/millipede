@@ -66,8 +66,14 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 /-- info: 'Millipede.X64.assemble_holds' depends on axioms: [propext] -/
 #guard_msgs in #print axioms Millipede.X64.assemble_holds
 
-/-- info: 'Millipede.X64.machineSemantics_deterministic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Millipede.X64.machineSemantics_deterministic
+/-- info: 'Millipede.Link.LinkTarget.semantics_deterministic' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.LinkTarget.semantics_deterministic
+
+/-- info: 'Millipede.X64.link_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.X64.link_facts
+
+/-- info: 'Millipede.Link.Compose.link_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.link_headline
 
 /-- info: 'Millipede.Link.flat_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.flat_realises
@@ -111,7 +117,7 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 /-- info: 'Millipede.Link.realisesCore_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.realisesCore_canonical
 
-/-- info: 'Millipede.Link.stepN_events' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Millipede.Link.stepN_events' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.stepN_events
 
 /-- info: 'Millipede.Link.prologue_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/

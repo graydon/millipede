@@ -105,7 +105,7 @@ def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
 
 /-- A machine given by its step function as a semantics: a step is one machine step, its events
 are the ones it appends to the world, and the machine has halted when the process has exited. -/
-def stepSemantics {State : Type} (step : State → Option State) (world : State → World)
+abbrev stepSemantics {State : Type} (step : State → Option State) (world : State → World)
     (exited : State → Bool) : Sim.Semantics where
   State := State
   Step state events next := step state = some next ∧ world next = world state ++ events

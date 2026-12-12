@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.Machine
+public import Millipede.Target.X64.Toolchain
 public import Millipede.Target.X64.CallEntry
 
 /-!

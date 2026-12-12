@@ -14,12 +14,15 @@ public import Millipede.Target.X64.Sem
 public import Millipede.Target.X64.RegConv
 public import Millipede.Backend.Pipeline
 public import Millipede.Backend.Toolchain
+public import Millipede.Link.Target
+public import Millipede.Target.X64.Target
 
 /-!
 # The x86-64 Linux target
 
-`X64.linuxToolchain` is the toolchain of x86-64 Linux, `X64.machineModel` the trusted model of
-the machine, and `X64.linux` joins the two.
+`X64.link` is x86-64 Linux as a `LinkTarget`: x86-64 under the System V convention with the data
+the link adds. `X64.linuxToolchain` is its toolchain and `X64.linux` its target, which joins the
+toolchain with the trusted model of the machine.
 -/
 
 @[expose] public section
@@ -61,46 +64,10 @@ def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
   let instrs ← select fn
   return (instrs.filter fun | .label _ => false | _ => true).length
 
-/-- The object of the reactor, which defines `_start` and imports `init` and `step`. -/
-def reactorObject (stub : ReactorStub) : Except String Obj.Object := do
-  if 2 ^ 31 ≤ rootReserve stub.rootBytes then throw "the root is too large for the reactor's frame"
-  let asm ← assemble (reactorInstrs stub)
-  Backend.placeObject textLayout [("_start", asm)] [stub.init, stub.step]
-
-/-- The toolchain of x86-64 Linux. -/
-def linuxToolchain : Toolchain where
-  name := "x86_64-linux"
-  width := Core.Width.w64
-  syscalls := SyscallSpec.linux
-  syscallAgrees := SyscallSpec.linuxAgrees .w64
-  Reg := Reg
-  allocate := Backend.run regConv
-  emit := emitModule
-  frameBytes := fun fn => (Frame.ofFn fn).stackBytes
-  objectFormat := .elf .x86_64
-  os := Os.linux
-  entryStub := reactorObject
-  stubStack := reactorStack
-  stubSteps := reactorSteps
-  costModel := Backend.costModel
-  codeLength := codeLength
-  exits := fun call => match call.name with
-    | .syscall number => linuxSyscallExits number
-    | .cfn _ => false
-  entryCode := "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
-
 /-- What the machine runs a loaded program against: its executable regions, the system calls of
 Linux and the oracle. No C function is linked yet, so the program has no C entries. -/
 def machEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=
   { code := loaded.executableRegions, cEntries := [], syscalls := SyscallSpec.linux, oracle }
-
-/-- The x86-64 machine as a semantics. A step is one step of `X64.step`, and its events are the
-ones it appends to the world. The machine has halted when the process has exited. -/
-def machineSemantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics where
-  State := MachState
-  Step state events next := step (machEnv oracle loaded) state = some next ∧
-    next.world = state.world ++ events
-  Halted state := state.exitStatus.isSome
 
 /-- The state Linux starts a loaded program in, as the model has it: `rip` at the entry, `rsp` at
 the top of the stack, every other register and flag undefined, and no events. -/
@@ -109,28 +76,26 @@ def startState (loaded : Loader.Loaded) : MachState :=
     rip := BitVec.ofNat 64 loaded.entry, flags := Flags.undefined, mem := loaded.memory,
     world := [] }
 
-/-- The machine model of x86-64 Linux. -/
-def machineModel : MachineModel where
-  semantics := machineSemantics
-  start _ loaded := startState loaded
-  stackPointer _ _ state := ((state.regs .rsp).map BitVec.toNat).getD 0
+/-- The x86-64 Linux target: x86-64 under the System V convention with the data the link adds. -/
+abbrev link : Link.LinkTarget where
+  toSelTarget := target
+  inhabited := (inferInstance : Inhabited Reg)
+  name := "x86_64-linux"
+  textLayout := textLayout
+  reactorInstrs := reactorInstrs
+  rootFits stub := decide (rootReserve stub.rootBytes < 2 ^ 31)
+  stubStack := reactorStack
+  stubSteps := reactorSteps
+  codeLength := codeLength
+  entryCode := "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
+  loadEnv := machEnv
+  start := startState
 
-/-- The x86-64 machine is deterministic: `X64.step` is a function, and the events of a step are
-the part of the world it appends. -/
-theorem machineSemantics_deterministic (oracle : Oracle) (loaded : Loader.Loaded) :
-    (machineSemantics oracle loaded).Deterministic where
-  step := by
-    intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
-    have same : next₁ = next₂ := Option.some.inj (step₁.symm.trans step₂)
-    subst same
-    exact ⟨List.append_cancel_left (world₁.symm.trans world₂), rfl⟩
-  haltedNoStep := by
-    intro state next events halted ⟨stepped, _⟩
-    simp [machineSemantics] at halted
-    simp [step, halted] at stepped
+/-- The toolchain of x86-64 Linux. -/
+abbrev linuxToolchain : Toolchain := link.toolchain
 
 /-- The target x86-64 Linux. -/
-def linux : Target := { toolchain := linuxToolchain, machine := machineModel }
+abbrev linux : Target := link.target
 
 end X64
 

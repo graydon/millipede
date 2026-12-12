@@ -1,0 +1,146 @@
+module
+
+public import Millipede.Backend.Toolchain
+public import Millipede.Link.Program
+public import Millipede.Backend.SelTarget
+public import Millipede.Backend.Emit
+public import Millipede.Backend.Pipeline
+
+/-!
+# What the composition of the link needs of a target
+
+A `LinkTarget` is a `SelTarget`, the machine and the selector that `Backend.select_correct` is
+proved for, with what the link adds: how the object is laid out, the reactor's instructions, and
+how the loader starts the machine. The toolchain and the machine model of the target's headline
+theorem are derived from it, so the register type of the toolchain is the selector's and the
+composition of `Millipede.Link` is stated once, over a `LinkTarget`, for every target of Linux.
+
+`LinkTarget.Facts` lists what the composition needs of a target beyond the data. Each is a fact
+about the target's machine, assembler or loader, and none is about the passes before selection.
+-/
+
+@[expose] public section
+
+namespace Millipede.Link
+
+open Millipede.Lin (Loc)
+open Millipede.Backend
+
+/-- The events of a step, cut where the process ends: none, or one event that ends the process
+exactly when the step leaves the process ended. -/
+def StepEvents (events : List Event) (ended : Bool) : Prop :=
+  Reactor.cutAtExit linuxExits events = (events, ended)
+
+/-- What the composition needs of a Linux target: the selector's machine and the link's data.
+This is data, one value per target. -/
+structure LinkTarget extends SelTarget where
+  [inhabited : Inhabited Reg]
+  /-- the target's name, such as `x86_64-linux` -/
+  name : String
+  /-- how code is laid out in an object, which also names the machine of the object format -/
+  textLayout : TextLayout
+  /-- the instructions of the reactor, `_start`: it keeps the root in its frame, sets it to zero,
+  calls `init` on it and then calls `step` on it forever -/
+  reactorInstrs : ReactorStub → List Instr
+  /-- whether the reactor's frame can hold the root -/
+  rootFits : ReactorStub → Bool
+  /-- the bytes of stack the reactor's own frame occupies, for a root of the given size -/
+  stubStack : Nat → Nat
+  /-- the instructions the reactor runs up to calling `init`, and around each call of `step` -/
+  stubSteps : Nat → Nat × Nat
+  /-- the number of instructions selection gives for an allocated function -/
+  codeLength : Lin.Fn (Loc Reg) → Except String Nat
+  /-- the reactor's entry code and the theorems that run it, as the ledger names them -/
+  entryCode : String
+  /-- what the machine runs a loaded program against -/
+  loadEnv : Oracle → Loader.Loaded → Env
+  /-- the state the loader starts the machine in -/
+  start : Loader.Loaded → State
+
+namespace LinkTarget
+
+attribute [instance] LinkTarget.inhabited
+
+variable (L : LinkTarget)
+
+/-- The toolchain of a Linux target: the backend's passes against the selector's convention, the
+selector and the assembler, the ELF format of the object's machine, and the reactor's object, which
+holds the assembled reactor as `_start` and imports `init` and `step`. -/
+abbrev toolchain : Toolchain where
+  name := L.name
+  width := Core.Width.w64
+  syscalls := SyscallSpec.linux
+  syscallAgrees := SyscallSpec.linuxAgrees .w64
+  Reg := L.Reg
+  allocate := run L.kit.conv
+  emit := emitModule L.textLayout fun fn => do L.assemble (← L.kit.select fn)
+  frameBytes fn := (L.frameOf fn).stackBytes
+  objectFormat := .elf L.textLayout.machine
+  os := Os.linux
+  entryStub stub := do
+    if !L.rootFits stub then throw "the root is too large for the reactor's frame"
+    let asm ← L.assemble (L.reactorInstrs stub)
+    placeObject L.textLayout [("_start", asm)] [stub.init, stub.step]
+  stubStack := L.stubStack
+  stubSteps := L.stubSteps
+  costModel := costModel
+  codeLength := L.codeLength
+  exits := linuxExits
+  entryCode := L.entryCode
+
+/-- The machine of a Linux target as a semantics: a step is one machine step, its events are the
+ones it appends to the world, and the machine has halted when the process has exited. -/
+abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+  stepSemantics (L.step (L.loadEnv oracle loaded)) L.world (fun state => (L.exitStatus state).isSome)
+
+/-- The machine model of a Linux target. -/
+def machineModel : MachineModel where
+  semantics := L.semantics
+  start _ loaded := L.start loaded
+  stackPointer _ _ state := ((L.regs state L.sp).map BitVec.toNat).getD 0
+
+/-- The target of a Linux target's headline theorem. -/
+def target : Target := { toolchain := L.toolchain, machine := L.machineModel }
+
+/-- What the composition needs a Linux target to prove, beyond its data. This is proof-only
+evidence about the target's machine, assembler and loader, and none of it is about the passes
+before selection. -/
+structure Facts : Prop where
+  /-- selection is correct, as `Backend.select_correct` proves it from the target's laws -/
+  select : L.SelectCorrect
+  /-- a call leaves at most the 16 bytes of a frame record on the stack -/
+  retBytes_le : L.retBytes ≤ 16
+  /-- an ended process takes no step -/
+  ended : ∀ env state, (L.exitStatus state).isSome → L.step env state = none
+  /-- on the machine a program is loaded into, a step from a running state adds at most one event,
+  the event of a system call, which ends the process exactly when Linux's `exit` or `exit_group`
+  does -/
+  stepEvents : ∀ oracle loaded state next, L.step (L.loadEnv oracle loaded) state = some next →
+    L.exitStatus state = none ∧ ∃ events, L.world next = L.world state ++ events ∧
+      StepEvents events (L.exitStatus next).isSome
+  /-- a loaded program's machine runs against its oracle and the system calls of Linux, fetches
+  from the executable regions of the loaded state, and has no entry of a C function -/
+  loadEnv_oracle : ∀ oracle loaded, L.oracle (L.loadEnv oracle loaded) = oracle
+  loadEnv_syscalls : ∀ oracle loaded, L.syscalls (L.loadEnv oracle loaded) = SyscallSpec.linux
+  loadEnv_executable : ∀ oracle loaded addr count,
+    L.executable (L.loadEnv oracle loaded) addr count =
+      (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
+  loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
+  /-- the first instruction of an assembled function is at its first byte -/
+  offset_zero : ∀ instrs asm, L.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
+  /-- the relocations of assembled code patch fields inside the code, and none is absolute, so
+  the field of each is the same wherever the loader puts the image -/
+  relocs : ∀ instrs asm, L.assemble instrs = .ok asm → ∀ reloc ∈ asm.relocs,
+    reloc.kind ≠ .abs64 ∧ reloc.offset + Linker.fieldWidth reloc.kind ≤ asm.bytes.length
+  /-- the target's patch of assembled code is the linker's -/
+  patch_eq : ∀ instrs asm placement, L.assemble instrs = .ok asm →
+    L.patch placement asm = patchedBytes placement asm
+  /-- functions are placed at multiples of a positive alignment -/
+  fnAlign_pos : 0 < L.textLayout.fnAlign
+  /-- the generic placement proof does not yet show that the linker and the loader place code at
+  multiples of `codeAlign`, so a target's code may be placed at any address -/
+  codeAlign_one : L.codeAlign = 1
+
+end LinkTarget
+
+end Millipede.Link
