@@ -467,10 +467,10 @@ theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
           by rw [rootNat]; omega⟩)
 
 /-- The reactor's instructions, with the size of the root as the run has it. -/
-theorem instrs_eq {run : HeadlineRun} (stub : ReactorStub) (same : stub = run.stub := by rfl) :
-    reactorInstrs stub = prologue run.rootBytes ++
-      [.bl stub.init, .label 0, .addImm .x0 .sp 0, .bl stub.step, .b 0] := by
-  subst same; exact reactorInstrs_eq _
+theorem instrs_eq (run : HeadlineRun) :
+    reactorInstrs run.stub = prologue run.rootBytes ++
+      [.bl run.stub.init, .label 0, .addImm .x0 .sp 0, .bl run.stub.step, .b 0] :=
+  reactorInstrs_eq _
 
 /-- The reactor's loop starts with a label, which takes no bytes, so the instruction after it is
 where the label is. -/
@@ -478,7 +478,7 @@ theorem addr_label {run : HeadlineRun} (code : ReactorCode link run) :
     SelTarget.codeAddr code.placement code.asm ((prologue run.rootBytes).length + 2) =
       loopAddr code := by
   have labelAt : (reactorInstrs run.stub)[(prologue run.rootBytes).length + 1]? = some (.label 0) := by
-    rw [instrs_eq run.stub, List.getElem?_append_right (by omega)]; simp
+    rw [instrs_eq run, List.getElem?_append_right (by omega)]; simp
   rw [loopAddr, FixedAsm.codeAddr_succ (placedFixed (code.placed code.codeIn)).assembled labelAt]
   simp [fixedAsm]
 
@@ -494,10 +494,10 @@ theorem stepEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
   have retZero : link.retBytes = 0 := rfl
   have moveAt : (reactorInstrs run.stub)[(prologue run.rootBytes).length + 2]? =
       some (.addImm .x0 .sp 0) := by
-    rw [instrs_eq run.stub, List.getElem?_append_right (by omega)]; simp
+    rw [instrs_eq run, List.getElem?_append_right (by omega)]; simp
   have callAt : (reactorInstrs run.stub)[(prologue run.rootBytes).length + 3]? =
       some (.bl code.step.sym) := by
-    rw [instrs_eq run.stub, List.getElem?_append_right (by omega), code.stepSym]; simp
+    rw [instrs_eq run, List.getElem?_append_right (by omega), code.stepSym]; simp
   have placed := code.placed frame.code
   have sp : state.regs .sp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
   have pcMove : state.pc = SelTarget.codeAddr code.placement code.asm
@@ -555,7 +555,7 @@ theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.targ
   intro state frame atRet
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := link) assumptions.loads
   have jumpAt : (reactorInstrs run.stub)[(prologue run.rootBytes).length + 4]? = some (.b 0) := by
-    rw [instrs_eq run.stub, List.getElem?_append_right (by omega)]; simp
+    rw [instrs_eq run, List.getElem?_append_right (by omega)]; simp
   have stepped : target.stepCode (reactorInstrs run.stub) ((prologue run.rootBytes).length + 4)
       state = some { pc := (prologue run.rootBytes).length + 1, state := state } := by
     simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop]
