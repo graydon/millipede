@@ -3,14 +3,14 @@ module
 public import Millipede.Link.CoreChain
 public import Millipede.Link.Compiled
 public import Millipede.Link.Canonical
-public import Millipede.Link.Reactor
+public import Millipede.Target.X64.ReactorRun
 public import Millipede.Tests.E2EPrograms
 public import Millipede.Core.LayoutProofs
 public import Millipede.Core.SemProofs
 import Millipede.Meta.ProofTactics
 meta import Millipede.Link.CoreChain
 meta import Millipede.Link.Canonical
-meta import Millipede.Link.Reactor
+meta import Millipede.Target.X64.ReactorRun
 meta import Millipede.Tests.E2EPrograms
 
 /-!

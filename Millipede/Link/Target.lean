@@ -118,6 +118,10 @@ structure Facts : Prop where
   stepEvents : ∀ oracle loaded state next, L.step (L.loadEnv oracle loaded) state = some next →
     L.exitStatus state = none ∧ ∃ events, L.world next = L.world state ++ events ∧
       StepEvents events (L.exitStatus next).isSome
+  /-- a run of the machine keeps the code placed in memory, because a step writes only what may be
+  written and keeps the accessible regions -/
+  codeKept : ∀ env steps state next code, L.stepN env steps state = some next →
+    L.CodeIn env (L.mem state) code → L.CodeIn env (L.mem next) code
   /-- a loaded program's machine runs against its oracle and the system calls of Linux, fetches
   from the executable regions of the loaded state, and has no entry of a C function -/
   loadEnv_oracle : ∀ oracle loaded, L.oracle (L.loadEnv oracle loaded) = oracle

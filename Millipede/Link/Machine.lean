@@ -20,6 +20,13 @@ the events they add.
 
 namespace Millipede.Link
 
+/-- The subtraction of numbers whose difference does not wrap. -/
+theorem ofNat_sub_ofNat {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ 64) :
+    BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a - b) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
+  omega
+
 /-- Events whose cut keeps them all and finds no end are followed by the cut of what comes after
 them. -/
 theorem cutAtExit_append {exits : ExternCall → Bool} :

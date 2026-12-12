@@ -119,23 +119,24 @@ headline (`LinkTarget.target`) are derived from it.
 
 `LinkTarget.Facts` is the proof a target gives: that selection is correct (`SelectCorrect`), that an
 ended process takes no step and a step adds at most one event, which ends the process exactly when
-Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), and what the
-assembler and the linker give (`offset_zero`, `relocs`, `patch_eq`), and that the alignment of
-functions is positive, divides the page size and is a multiple of the alignment the target's code
-needs (`fnAlign_pos`, `fnAlign_dvd_page`, `codeAlign_dvd`). The link then places code at aligned
-addresses for every target, because `placeFns` aligns each function's offset, `placeRun` aligns each
-section, and the loader refuses a bias that is not page aligned (`FnAt.aligned`,
-`Elf.load_bias_aligned`). Every theorem of `Link/` from `flat_realises` to `programBuilt` is stated
-for a `LinkTarget` and takes `Facts`. What stays x86-64 is the run of the reactor's own
-instructions, `Link/Stub.lean` and `Link/Reactor.lean`, which proves `ReactorSim X64.linux`, and
+Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), that a run
+keeps the code placed (`codeKept`), and what the assembler and the linker give (`offset_zero`,
+`relocs`, `patch_eq`), and that the alignment of functions is positive, divides the page size and is
+a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd_page`,
+`codeAlign_dvd`). The link then places code at aligned addresses for every target, because
+`placeFns` aligns each function's offset, `placeRun` aligns each section, and the loader refuses a
+bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
+from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
+x86-64 is the run of the reactor's own instructions, `Link/Stub.lean` and
+`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and
 `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
 
 ### The theorem for x86-64 Linux
 
 `Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
 for a `LinkTarget` `L` from `L.Facts`, `PassClaims L` and a proof that the machine simulates the
-reactor given `ReactorCode.Holds L`. `Link.Compose.x64_headline` in `Millipede/Link/Reactor.lean`
-is its instance, `Headline.Statement X64.linux` from `PassClaims X64.link`, a structure of one
+reactor given `ReactorCode.Holds L`. `Link.Compose.x64_headline` in
+`Millipede/Target/X64/ReactorRun.lean` is its instance, `Headline.Statement X64.linux` from `PassClaims X64.link`, a structure of one
 claim. The proof is the following chain:
 
 ```
@@ -143,7 +144,7 @@ PassClaims L  +  L.Facts
    │  reactorCode_holds                  (Link/Built.lean)
    ▼
 ReactorCode.Holds L      the reactor's code and the code of init and step are placed and realise
-   │  reactorSim                         (Link/Reactor.lean, x86-64)
+   │  reactorSim                         (Link/Reactor.lean, from ReactorRun L)
    ▼
 ReactorSim L.target  +  LinkTarget.semantics_deterministic
    │  Compose.headline                   (Link/Compose.lean)
@@ -746,11 +747,22 @@ a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_event
 `Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
 reactor cuts a call's events.
 
-`reactorSim` in `Link/Reactor.lean` builds the simulation from these. Its `Match` relates the
-reactor before `init` with the state the loader gives, the reactor between calls of `step` with the
-machine at the loop's label and the root in the reactor's frame, and an ended reactor with an ended
-machine. Each reactor step is answered by the reactor's own instructions and the callee's run, which
-`RealisesCore` of `init` or `step` gives.
+`reactorSim` in `Link/Reactor.lean` builds the simulation for every `LinkTarget` from a
+`ReactorRun L`, which says what the target proves about running its own reactor. Its `Match`
+relates the reactor before `init` with the state the loader gives, the reactor between calls of
+`step` with the machine at the loop's address and the root in the reactor's frame, and an ended
+reactor with an ended machine. Each reactor step is answered by the reactor's own instructions and
+the callee's run, which `RealisesCore` of `init` or `step` gives, in `call_answers`.
+
+A `ReactorRun L` holds the address of the loop and the address `step` returns to, the number of
+instructions between that return and the loop, that the frame holds the root, and four proofs:
+`start`, that the loader starts the machine with the process running, no event and the stack
+pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and call enter `init`
+(`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
+`stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
+stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
+`Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
+A target of another machine proves its own stub's runs and states them so.
 
 ## Cost and stack bounds
 
@@ -857,10 +869,11 @@ under `Millipede/` that holds each.
 |---|---|---|
 | `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
 | `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, from its `Facts`, `PassClaims` and `ReactorSim` |
-| `Link.Compose.x64_headline` | `Link/Reactor.lean` | the headline for x86-64 Linux, from `PassClaims` |
+| `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
-| `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor |
+| `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
+| `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
 | `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise, for a `LinkTarget` |
 | `Sim.ForwardSim.prefixTraces_iff`, `safe` | `Link/Simulation.lean` | traces and safety from a simulation |
 | `Link.LinkTarget.semantics_deterministic` | `Link/Compose.lean` | a machine that is a step function is deterministic |

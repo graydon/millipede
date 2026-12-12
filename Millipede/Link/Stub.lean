@@ -260,13 +260,6 @@ structure ReactorLayout.InFrame (layout : ReactorLayout) (state : MachState) : P
 
 /-! ## The prologue -/
 
-/-- The subtraction of numbers whose difference does not wrap. -/
-theorem ofNat_sub_ofNat {a b : Nat} (le : b ≤ a) (lt : a < 2 ^ 64) :
-    BitVec.ofNat 64 a - BitVec.ofNat 64 b = BitVec.ofNat 64 (a - b) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
-  omega
-
 /-- A move of a constant is one counted step. -/
 theorem CodeRun.movRI {code : List Instr} {low high pc : Nat} {state : MachState} {dst : Reg}
     {imm : Nat} (hget : code[pc]? = some (.movRI dst imm)) (inBounds : RspIn low high state) :

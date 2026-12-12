@@ -200,6 +200,9 @@ theorem link_facts : link.Facts where
     show step env state = none
     simp [step, halted]
   stepEvents _ _ _ _ stepped := step_events rfl stepped
+  codeKept env steps _ _ _ ran codeIn :=
+    codeIn_iff.mp (CodeIn.of_kept (codeIn_iff.mpr codeIn) (MemKept.of_stepN steps
+      ((Sel.stepN_eq env steps _).trans ran)))
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl
   loadEnv_executable _ _ _ _ := rfl

@@ -20,8 +20,8 @@ The four properties then follow from the theorems of `Millipede.Link.Simulation`
 
 For a `LinkTarget`, `Millipede.Link.reactorCode_holds` proves `ReactorCode.Holds` from the claims of
 the passes, a target's own proof gives `ReactorSim` from it, and `Millipede.Link.Compose.link_headline`
-joins the two. For x86-64 Linux the proof is `Millipede.Link.reactorSim`, and
-`Millipede.Link.Compose.x64_headline` is the theorem.
+joins the two. For a Linux target the proof is `Millipede.Link.reactorSim`, from the target's
+`ReactorRun`, and `Millipede.Link.Compose.x64_headline` is the theorem for x86-64.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
