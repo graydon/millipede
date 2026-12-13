@@ -6,14 +6,14 @@ public import Millipede.Core.Events
 # The inference of event budgets
 
 A class is a name such as `"stdio.out"`, and an event is of class `c` when its extern lists `c`
-among its classes. The classes an extern lists are closed under prefixes, so an extern of
-`"stdio.out"` lists `"stdio"` too, and a budget of `"stdio"` counts the events of every class
-under it. A function's budgets give, for each class, the most events of that class one call
+among its classes. The elaborator closes the classes an extern declares under prefixes, so an
+extern of `"stdio.out"` lists `"stdio"` too, and a budget of `"stdio"` counts the events of every
+class under it. A function's budgets give, for each class, the most events of that class one call
 appends, and a class a function's budgets do not name has none.
 
 The budgets of a function are inferred from its Core term and what it calls, which `Scope` holds:
 the classes of each extern and the budgets of each Millipede function. `Scope.infer` gives, for
-each class that a callee names, the event bound of the term in which a call of a Millipede function
+each class that an extern or a callee names, the event bound of the term in which a call of a Millipede function
 weighs its budget of that class and an extern call weighs one when its extern lists the class.
 `Scope.check` checks declared budgets against the term in the same way, and `fn_within` proves
 that a function whose check passes keeps its budget of every class, under a classification of all
