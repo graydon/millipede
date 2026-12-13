@@ -17,7 +17,7 @@ adds its functions' costs along its chain of calls, 16,384 steps for a run of 12
 product would be 8,388,608.
 
 The suite catches a seeded bug: making `Lin.cyclePerTick` count every call, as if every call lay on
-a cycle, makes the tests of `straight`, `twoCalls`, `fourTicks` and `multi` fail.
+a cycle, makes the tests of `straight`, `twoCalls` and `fourTicks` fail.
 -/
 
 namespace Millipede.Tests.LinCalls
