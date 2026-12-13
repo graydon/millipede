@@ -12,19 +12,20 @@
 # swapped in a callee and in a caller, rbx not restored, rsp misaligned at a call into C, and the
 # wrong pointer returned for a hidden result.
 #
-# The AArch64 and RISC-V 64 targets run the direction in which a Millipede function calls C, with
-# scripts/abi/harness-fixed.c under qemu-aarch64 and qemu-riscv64: the C callees check the eight
-# words in the argument registers, the stack words after them, the stack alignment and the bytes of
-# narrow and structure arguments, and a trampoline fills the caller-saved registers with garbage on
+# The AArch64 and RISC-V 64 targets run both directions with scripts/abi/harness-fixed.c under
+# qemu-aarch64 and qemu-riscv64. C calls the Millipede functions as on x86-64, and the C callees
+# of the other direction check the eight words in the argument registers, the stack words after
+# them, the stack alignment and the bytes of narrow and structure arguments, and a trampoline fills the caller-saved registers with garbage on
 # return, so a caller that relies on more than the convention promises computes a wrong value. A C
 # function that returns through a hidden result pointer checks that the pointer, which AAPCS64
 # passes in x8 and the RISC-V convention as the first word, points into the caller's frame, and
 # neither convention gives it back. The harness also calls each Millipede function with canaries in
-# the callee-saved registers. Four bugs are seeded into the compiled objects of each target with
-# scripts/abi/seed.py: the first two argument registers exchanged, a callee-saved register not
-# restored, the stack pointer off by 8 at a call into C, and the hidden result pointer passed in
-# another register. A Millipede function that calls an imported function at a signature with a
-# hidden result is left out, because such a call keeps Millipede's word convention.
+# the callee-saved registers. Bugs are seeded into the compiled objects of each target with
+# scripts/abi/seed.py: the first two argument registers exchanged in a callee and in a caller, a
+# callee-saved register not restored, the stack pointer off by 8 at a call into C, and the hidden
+# result pointer passed in another register, on RISC-V also in a call of an imported function. On
+# AArch64 a case is left out when a Millipede function of it takes or passes a hidden result
+# pointer, because Millipede's word convention passes it in x0 and AAPCS64 in x8.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -88,13 +89,15 @@ for seed in "${seeds[@]}"; do
   fi
 done
 
-# The seeds of the fixed-width targets: the bug, the function, and the start of the line the
-# harness must print.
+# The seeds of the fixed-width targets: the architectures it applies to, the bug, the function,
+# and the start of the line the harness must print.
 fixed_seeds=(
-  "swap-args mp_x_call2 FAIL c_take2: argument"
-  "clobber-saved mp_x_call2 FAIL mp_x_call2: callee-saved"
-  "misalign mp_x_call2 FAIL c_take2: sp % 16"
-  "hidden-pointer mp_x_triple FAIL c_triple: hidden result pointer"
+  "aarch64,riscv64 swap-args mp_args2 FAIL mp_args2: result"
+  "aarch64,riscv64 swap-args mp_x_call2 FAIL c_take2: argument"
+  "aarch64,riscv64 clobber-saved mp_x_call2 FAIL mp_x_call2: callee-saved"
+  "aarch64,riscv64 misalign mp_x_call2 FAIL c_take2: sp % 16"
+  "aarch64,riscv64 hidden-pointer mp_x_triple FAIL c_triple: hidden result pointer"
+  "riscv64 hidden-pointer mp_y_triple FAIL cimp_triple: hidden result pointer"
 )
 fixed_summary=""
 
@@ -115,9 +118,11 @@ run_fixed() {
     fail "on $target: $(tail -1 "$dir/out")"
     grep '^FAIL' "$dir/out" | sed "s/^/  /"
   fi
-  local caught_here=0
+  local caught_here=0 seeded_here=0
   for seed in "${fixed_seeds[@]}"; do
-    read -r bug function expected <<<"$seed"
+    read -r arches bug function expected <<<"$seed"
+    [[ ",$arches," == *",$arch,"* ]] || continue
+    seeded_here=$((seeded_here + 1))
     rm -rf "$dir/seeded" && cp -r "$dir/obj" "$dir/seeded"
     if ! python3 scripts/abi/seed.py "$bug" "$dir/obj/$function.o" "$dir/seeded/$function.o" \
         "$function" "$arch" >/dev/null; then
@@ -135,7 +140,7 @@ run_fixed() {
   done
   fixed_summary="$fixed_summary; $target: $(tail -1 "$dir/out" | sed 's/^abi harness: //'),"
   fixed_summary="$fixed_summary ${#fixed_cases[@]} cases,"
-  fixed_summary="$fixed_summary $caught_here of ${#fixed_seeds[@]} seeded bugs caught"
+  fixed_summary="$fixed_summary $caught_here of $seeded_here seeded bugs caught"
 }
 
 # The objects of directory $2 are linked with the harness of architecture $3 into the executable
