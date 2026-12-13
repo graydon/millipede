@@ -17,3 +17,4 @@ public import Millipede.Compile.InlineProofs
 public import Millipede.Compile.InlineFrame
 public import Millipede.Compile.InlineCall
 public import Millipede.Compile.LabelSound
+public import Millipede.Compile.LabelSoundState
