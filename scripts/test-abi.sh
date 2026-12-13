@@ -15,11 +15,11 @@
 # The AArch64 and RISC-V 64 targets run both directions with scripts/abi/harness-fixed.c under
 # qemu-aarch64 and qemu-riscv64. C calls the Millipede functions as on x86-64, and the C callees
 # of the other direction check the eight words in the argument registers, the stack words after
-# them, the stack alignment and the bytes of narrow and structure arguments, and a trampoline fills the caller-saved registers with garbage on
-# return, so a caller that relies on more than the convention promises computes a wrong value. A C
-# function that returns through a hidden result pointer checks that the pointer, which AAPCS64
-# passes in x8 and the RISC-V convention as the first word, points into the caller's frame, and
-# neither convention gives it back. The harness also calls each Millipede function with canaries in
+# them, the stack alignment and the bytes of narrow and structure arguments, and a trampoline
+# fills the caller-saved registers with garbage on return, so a caller that relies on more than
+# the convention promises computes a wrong value. A C function that returns through a hidden
+# result pointer checks that the pointer, which AAPCS64 passes in x8 and the RISC-V convention as
+# the first word, points into the caller's frame, and neither convention gives it back. The harness also calls each Millipede function with canaries in
 # the callee-saved registers. Bugs are seeded into the compiled objects of each target with
 # scripts/abi/seed.py: the first two argument registers exchanged in a callee and in a caller, a
 # callee-saved register not restored, the stack pointer off by 8 at a call into C, and the hidden

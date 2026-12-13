@@ -1813,8 +1813,7 @@ On AArch64 it does not, because AAPCS64 passes the pointer in `x8` and the other
 Conforming changes what the theorem says a call is: the argument registers in `SelTarget.ArgsAt`,
 and so in `EntryOk`, `Realises` and every statement of `Link/` that carries them, depend on the
 callee's signature. That change is left for later, since the statements it touches are those that
-the work on the cost claim and on generic instances edits now, and `doc/agents/NEXT.md` gives its
-design. Until then the AArch64 harness leaves out the five cases whose Millipede function takes or
+the work on the cost claim and on generic instances edits now. Until then the AArch64 harness leaves out the five cases whose Millipede function takes or
 passes a hidden pointer.
 
 The fixed-width harness runs both directions. Its `abi_enter` keeps the caller's registers in
@@ -1824,7 +1823,8 @@ arguments where C put them. Its seeds apply per architecture.
 `mp build` gets no syntax for C functions at absolute addresses. `linkUnits` takes them, and
 `Tests/CLink.lean` links and runs a program so on the machine model of each Linux target, but
 nothing places C code at a fixed address of an executable that Millipede's linker writes, so no
-test could run a program built that way.
+test could run a program built that way. `doc/agents/NEXT.md` gives the design of the AArch64 change.
+
 ## Tests that import programs
 
 A module of `Millipede.Tests` that imported a module of `Millipede/Lib/` or `Millipede/Examples/`

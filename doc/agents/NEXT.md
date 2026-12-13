@@ -39,8 +39,8 @@ and the headline for a program that calls C, `Link.Headline.CStatement`, by
 - On AArch64 a Millipede function whose result goes through a hidden pointer takes the pointer as
   its first word and passes it so to a callee, where AAPCS64 passes it in `x8` and the other words
   from `x0`. C cannot call such a function, and a C function imported as a Millipede function at
-  such a signature gets its words in the wrong registers. RISC-V and x86-64 conform. The fix makes
-  the argument registers a function of the callee's signature. `Lin.Fn` records whether its
+  such a signature gets its words in the wrong registers, while RISC-V and x86-64 conform. The fix
+  makes the argument registers a function of the callee's signature. `Lin.Fn` records whether its
   result goes through a hidden pointer, from `lower`, and the kit gives the argument registers of
   each kind, `x8` and then `x0` to `x7` for a hidden result on AArch64, which `kit.hidden` already
   names. `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the callee's kind, the

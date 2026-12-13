@@ -287,9 +287,11 @@ laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_
 `ExitOk.of_cCallHidden`. The premise `CalleesRealise.hiddenAt` asks that the listed callees be
 exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
 `FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
-`DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
-in both directions, and `Tests/CCallTargets.lean` runs a selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
-as the RISC-V psABI has it, is not checked.
+`DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh` checks it in both
+directions against gcc on x86-64 and AArch64 and clang on RISC-V, apart from the calls with a hidden
+result pointer on AArch64, and `Tests/CCallTargets.lean` runs a selected call on each model. The
+conformance of C that expects its 32-bit arguments sign-extended, as the RISC-V psABI has it, is
+not checked.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
@@ -943,13 +945,13 @@ the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 
 target and proved for x86-64, AArch64 and RISC-V 64 Linux.
 
 The headline also has limits that no claim states. A C function enters it as an entry of the
-machine whose call is one step, so the theorem says nothing of the C code's own instructions, and
-`Driver.bounds` makes the bounds of a function that calls a C function that declares less than both
-its cost and its stack unbounded, so such a program has no stack or step bound. It covers programs
-of concrete modules, because `Separate` does not list the units of the instances of generic
-functions, whose compiles `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks
-against their declarations. It is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
-def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
+machine whose call is one step, so the theorem says nothing of the C code's own instructions. A
+function that calls a C function that declares less than both its cost and its stack has unbounded
+bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline covers
+programs of concrete modules, because `Separate` does not list the units of the instances of
+generic functions, whose compiles `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean`
+checks against their declarations. It is proved for x86-64, AArch64 and RISC-V 64 Linux. A
+program's `SourceObligations` are not yet assembled from what `mp def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
 ## Statements that were false
 

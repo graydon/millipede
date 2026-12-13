@@ -19,8 +19,8 @@
    called through `extern c` follows each target's convention.
 
    Every Millipede function is declared weak, so a case that was refused or not compiled has a null
-   address and is left out. The harness prints a FAIL line for each failed check and exits with status 1 when
-   any check fails. */
+   address and is left out. The harness prints a FAIL line for each failed check and exits with
+   status 1 when any check fails. */
 typedef unsigned long uint64_t;
 typedef unsigned char uint8_t;
 typedef unsigned long size_t;
@@ -525,9 +525,9 @@ static uint64_t arg(int i) {
 #define DIRTY 0xA5A5A5A500000000ull
 
 /* C calls each Millipede function of the first direction and checks its results, the memory it
-   writes and the callee-saved registers. On RISC-V a function whose result goes through a hidden
-   pointer is also called with the pointer as an explicit first word, as the psABI passes it, to
-   check that it writes only the words the pointer points at. */
+   writes and the callee-saved registers. On RISC-V `mp_ret_triple` is also called with its hidden
+   result pointer as an explicit first word, as the psABI passes it, to check that it writes only
+   the words the pointer points at. */
 static void test_c_calls_millipede(void) {
   uint64_t a[8];
   for (int i = 0; i < 8; i++) a[i] = arg(i);

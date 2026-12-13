@@ -1045,7 +1045,9 @@ tested:
   function.
 - AArch64 Linux and RISC-V 64 Linux have their instruction selection and their encoders proved, and
   their programs are run under qemu and compared with the x86-64 runs. The headline theorem is
-  proved for both from the same open claims as for x86-64.
+  proved for both, resting also on the axioms that `bv_decide` adds for their encoding lemmas. On
+  AArch64 a function whose result goes through a hidden pointer takes that pointer as its first
+  argument word, where AAPCS64 passes it in `x8`, so C cannot call such a function.
 - arm64 macOS makes its system calls through libSystem, and its Mach-O files are checked with the
   LLVM tools, since no macOS machine runs the tests.
 - x86-64 Windows makes its system calls through kernel32, and its PE executables are run under

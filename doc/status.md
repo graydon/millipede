@@ -3,9 +3,9 @@
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
 `Millipede.Link.Compose.x64_headline` proves it with no open claim, and
 `Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, with none either, which
-`Millipede.Link.Compose.a64_cheadline` and `Millipede.Link.Compose.rv64_cheadline` prove for
-AArch64 and RISC-V 64. The compiler builds
+`Millipede.Link.Headline.CStatement`, with none either. `Millipede.Link.Compose.a64_cheadline` and
+`Millipede.Link.Compose.rv64_cheadline` prove the form with C for AArch64 and RISC-V 64, resting
+also on the axioms `bv_decide` adds. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 

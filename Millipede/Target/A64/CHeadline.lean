@@ -29,7 +29,8 @@ theorem link_cfacts : link.CFacts where
     rfl
   made oracle loaded _ entry member alone below _ _ ofSig := by
     have found := (machEnv oracle loaded).cEntryAt_withC_alone member alone below
-    exact ⟨⟨entry, found, ofSig⟩, _, by show (Backend.MachEnv.cEntryAt _ _).map _ = _; rw [found]; rfl⟩
+    exact ⟨⟨entry, found, ofSig⟩, _,
+      by show (Backend.MachEnv.cEntryAt _ _).map _ = _; rw [found]; rfl⟩
   ccall := Link.Compose.a64_ccall
 
 end Millipede.A64
@@ -37,8 +38,9 @@ end Millipede.A64
 namespace Millipede.Link
 
 /-- **The headline theorem of AArch64 Linux for programs that call C**: it is
-`Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates the
-source reactor, and whose entries of C functions `A64.link_cfacts` proves what it needs of. -/
+`Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates the source
+reactor, and for whose entries of C functions `A64.link_cfacts` proves what the composition
+needs. -/
 theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
   Compose.link_cheadline A64.link_facts A64.link_cfacts
     (reactorSim A64.link_facts A64.reactorRun)
