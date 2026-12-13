@@ -140,7 +140,7 @@ structure LoadedLink where
   /-- `link` gave the image -/
   linked : link objects opts = .ok image
   /-- the link resolves the symbols so -/
-  resolved : resolve (imageLayout objects opts) opts.externs 0 [] objects = .ok resolution
+  resolved : resolve (imageLayout objects opts) 0 opts.cExports objects = .ok resolution
   /-- the loader starts the image in the state of the image -/
   state : loaded = Loaded.ofImage config image
   /-- no two mappings overlap -/
@@ -477,9 +477,11 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   stubOk : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub
   /-- the linked objects are the units' and the reactor's -/
   objects : built.objects = units.map (·.object) ++ [stub]
-  /-- the linker gives the image from the units' objects and the reactor's -/
+  /-- the linker gives the image from the units' objects and the reactor's, with the C functions
+  given at their addresses -/
   linked : Linker.link (units.map (·.object) ++ [stub])
-    ({ entry := "_start", machine := L.textLayout.machine } : LinkOptions) = .ok built.image
+    ({ entry := "_start", machine := L.textLayout.machine, cSymbols := built.cSymbols } :
+      LinkOptions) = .ok built.image
   /-- the image fits the fields of an executable -/
   fits : Elf.imageFits built.image = true
   /-- the executable is the image's -/
@@ -497,12 +499,13 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
 
 /-- The link of units for a Linux target gives what `LinuxLinked` lists. -/
 theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
-    {built : Build} (links : linkUnits L.toolchain units entry = .ok built) :
+    {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits L.toolchain units entry cSymbols = .ok built) :
     Nonempty (LinuxLinked L units entry built) := by
   simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
     exists_false, and_false, false_or] at links
-  obtain ⟨-, -, -, -, init, initOk, step, stepOk, ⟨-, stub, stubOk, image, imageOk,
-    built'⟩⟩ := links
+  obtain ⟨_, _, _, _, init, initOk, step, stepOk, _, stub, stubOk, image, imageOk, ended⟩ := links
+  obtain ⟨-, built'⟩ := ended.resolve_right not_false
   simp only [pure, Except.pure, Except.ok.injEq] at built'
   subst built'
   -- each entry function is declared with the reactor's signature
@@ -626,7 +629,8 @@ structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep
   /-- the linked objects are the C units', the units' and the reactor's -/
   objects : link.objects = (run.cUnits ++ run.units).map (·.object) ++ [linux.stub]
   /-- the link is asked for the reactor's entry on the target's machine -/
-  opts : link.opts = { entry := "_start", machine := L.textLayout.machine }
+  opts : link.opts =
+    { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
   /-- the image is the build's -/
   image : link.image = run.built.image
   /-- the loader is configured as the run's -/
@@ -677,12 +681,15 @@ theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
   have resolved := link.link.resolved
   rw [link.opts, link.objects, ← link.linux.objects] at resolved
   simp only [program, LoadedLink.symbolAddr, LoadedLink.bias, Build.cAddress, symbolAddress,
-    link.image, link.config]
-  rw [show Linker.imageLayout run.built.objects { entry := L.toolchain.entrySymbol } =
-    Linker.imageLayout run.built.objects { entry := "_start", machine := L.textLayout.machine }
+    symbolExports, exportAddress, link.image, link.config]
+  rw [show Linker.imageLayout run.built.objects
+      { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } =
+    Linker.imageLayout run.built.objects
+      { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
     from rfl]
   have sameFind : (fun ex : Export => ex.name == sym) = fun ex => decide (ex.name = sym) := rfl
   cases found : List.find? (fun ex => decide (ex.name = sym)) link.link.resolution.exports <;>
+    simp [LinkOptions.cExports] at resolved ⊢ <;>
     simp [resolved, Except.toOption, sameFind, found, Nat.add_comm]
 
 variable {link : RunLink L run steps}
@@ -807,11 +814,13 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   have loads := assumptions.loads
   rw [linux.executable] at loads
   have formatLinked : (ObjectFormat.elf L.textLayout.machine).link
-      ((run.cUnits ++ run.units).map (·.object) ++ [linux.stub]) { entry := "_start" } =
-        .ok run.built.image := by
+      ((run.cUnits ++ run.units).map (·.object) ++ [linux.stub])
+        { entry := "_start", cSymbols := run.built.cSymbols } = .ok run.built.image := by
     simp only [ObjectFormat.elf, bind, Except.bind]
-    rw [show ({ ({ entry := "_start" } : LinkOptions) with machine := L.textLayout.machine } :
-      LinkOptions) = { entry := "_start", machine := L.textLayout.machine } from rfl, linux.linked]
+    rw [show ({ ({ entry := "_start", cSymbols := run.built.cSymbols } : LinkOptions) with
+        machine := L.textLayout.machine } : LinkOptions) =
+      { entry := "_start", machine := L.textLayout.machine, cSymbols := run.built.cSymbols }
+      from rfl, linux.linked]
     simp [linux.fits, pure, Except.pure]
   have state := (ObjectFormat.elf_verified L.textLayout.machine).loadLinked _ _ _ formatLinked _ _ loads
   obtain ⟨disjoint, sized⟩ := Elf.load_mappings (machine := L.textLayout.machine) loads

@@ -1395,6 +1395,22 @@ The statement as first written was false, and was fixed rather than proved under
 system linker meets. `linkUnits` still refuses `init` and `step` without bounded stacks when no unit
 calls C. The proof no longer needs that refusal, but it keeps a stack bound for every program
 without C, so the headline's stack property is not vacuous for them.
+
+C functions at given addresses. `Linker.LinkOptions.cSymbols` replaces `externs`, a list of names
+that nothing filled. It gives each C function that no object defines with its address, and the
+resolution starts from these as exports. An import of one then resolves to its address, an object
+that defines one is refused as a second definition, and `resolve_find` holds unchanged.
+`linkUnits` takes the list, defaulting to none. It accepts a C import that an object defines or that
+is given an address, and it refuses a symbol a unit declares at the address of a C function a unit
+calls. `Build.cAddress_apart` proves from that check what the hypothesis `CApart` assumed, so the
+hypothesis is gone from `Headline.CStatement`. The address is in the image's addresses, and the
+load bias moves it with the image, as when the system linker places C code in the same image.
+
+`cUnits` stays in the statement. `mp build … c [objects]` links C objects as units, and
+`scripts/test-examples.sh` builds three examples so. Dropping `cUnits` would leave those programs
+outside the theorem, which would weaken it. The statement takes both: C objects and C functions at
+addresses.
+
 ## Event budgets
 
 - A budget counts the events of one class, and an event is of class `c` when its extern lists

@@ -316,7 +316,8 @@ theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts) (claims : Pass
       (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) config.stackTop
       built.stackBound built.stepBound := Compose.link_run proved claims reactorSim
     (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],
-              entries := [] }) assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
+              cSymbols := [], entries := [] })
+    assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
   rw [proved.withC_nil] at holds
   exact holds
 

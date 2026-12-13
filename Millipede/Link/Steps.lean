@@ -240,12 +240,15 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
 /-! ## What the link checks -/
 
 /-- What `linkUnits` checks of the units' symbols: each is declared by one unit, and each C
-function a unit calls is declared by no unit and defined by the object of some unit. -/
+function a unit calls is declared by no unit and defined by the object of some unit or given an
+address. -/
 theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
-    {entry : ProgramEntry} {built : Build} (links : linkUnits toolchain units entry = .ok built) :
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
     (declaredSymbols units).Nodup ∧ ∀ unit ∈ units, ∀ sym ∈ unit.cImports,
-      sym ∉ declaredSymbols units ∧ ∃ other ∈ units, sym ∈ other.object.definedGlobals := by
-  have checked : checkSymbols units = .ok () := by
+      sym ∉ declaredSymbols units ∧ ((∃ other ∈ units, sym ∈ other.object.definedGlobals) ∨
+        ∃ addr, (sym, addr) ∈ cSymbols) := by
+  have checked : checkSymbols units cSymbols = .ok () := by
     simp only [linkUnits, bind, Except.bind] at links
     split at links; · cases links
     split at links; · cases links
@@ -258,32 +261,61 @@ theorem linkUnits_symbols {toolchain : Toolchain} {units : List CompiledUnit}
     · rename_i none
       have := List.filterMap_eq_nil_iff.mp
         (List.flatMap_eq_nil_iff.mp none unit member) sym imported
-      by_cases declared : sym ∈ declaredSymbols units <;> simp_all
+      by_cases declared : sym ∈ declaredSymbols units
+      · simp_all
+      · by_cases given : cSymbols.any (·.1 == sym) = true
+        · obtain ⟨⟨name, addr⟩, member, same⟩ := List.any_eq_true.mp given
+          simp only [beq_iff_eq] at same
+          exact ⟨declared, Or.inr ⟨addr, same ▸ member⟩⟩
+        · simp_all
     · cases checked
   · simp [distinct] at checked
 
-/-- **A C function a program of Millipede modules and C objects calls is defined by a C object.**
-The program's units are the C objects, which declare no function, followed by the units of its
-compiles. When they link, each C function a compiled unit calls is declared by no unit and defined
-by the object of some C object: the object of a compiled unit defines only what the unit declares,
-by `Driver.compileUnit_defines`, and the link refuses a C function a unit declares. So the
-functions the program's Millipede units call and define are separate from its C functions: no
-symbol of a Millipede function is a C function's. -/
+/-- **The link keeps Millipede's symbols apart from C's**: no symbol a unit declares is at the
+address the link gives a C function a unit calls. -/
+theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
+    built.cSymbols = cSymbols ∧ ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units,
+      ∀ c ∈ unit.cImports, ∀ addr,
+        symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols } sym = some addr →
+          symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols } c ≠ some addr := by
+  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at links
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
+  obtain ⟨apart, built'⟩ := ended.resolve_right not_false
+  simp only [pure, Except.pure, Except.ok.injEq] at built'
+  subst built'
+  refine ⟨rfl, fun sym declared unit member c imported addr placed same => ?_⟩
+  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp apart sym declared)
+    unit member) c imported
+  simp [placed, same] at this
+
+/-- **A C function a program of Millipede modules and C objects calls is a C object's or given an
+address.** The program's units are the C objects, which declare no function, followed by the units
+of its compiles. When they link, each C function a compiled unit calls is declared by no unit and
+defined by the object of some C object or given an address: the object of a compiled unit defines
+only what the unit declares, by `Driver.compileUnit_defines`, and the link refuses a C function a
+unit declares. So the functions the program's Millipede units call and define are separate from
+its C functions: no symbol of a Millipede function is a C function's. -/
 theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
     {steps : List CompileStep} (compiles : Steps toolchain units steps)
-    {entry : ProgramEntry} {built : Build}
-    (links : linkUnits toolchain (cUnits ++ units) entry = .ok built) :
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain (cUnits ++ units) entry cSymbols = .ok built) :
     ∀ step ∈ steps, ∀ sym ∈ step.unit.cImports,
       sym ∉ declaredSymbols (cUnits ++ units) ∧
-        ∃ c ∈ cUnits, sym ∈ c.object.definedGlobals := by
+        ((∃ c ∈ cUnits, sym ∈ c.object.definedGlobals) ∨ ∃ addr, (sym, addr) ∈ cSymbols) := by
   intro step member sym imported
   obtain ⟨-, resolved⟩ := linkUnits_symbols links
   have unitMember : step.unit ∈ cUnits ++ units := by
     rw [compiles.units]; exact List.mem_append_right _ (List.mem_map_of_mem member)
-  obtain ⟨notDeclared, other, otherMember, defined⟩ := resolved step.unit unitMember sym imported
+  obtain ⟨notDeclared, given⟩ := resolved step.unit unitMember sym imported
   refine ⟨notDeclared, ?_⟩
+  obtain ⟨other, otherMember, defined⟩ | given := given
+  rotate_left
+  · exact Or.inr given
   rcases List.mem_append.mp otherMember with isC | isStep
-  · exact ⟨other, isC, defined⟩
+  · exact Or.inl ⟨other, isC, defined⟩
   · exfalso
     rw [compiles.units] at isStep
     obtain ⟨otherStep, otherStepMember, rfl⟩ := List.mem_map.mp isStep
@@ -296,8 +328,9 @@ theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit
       List.mem_append_right _ (by rw [compiles.units]; exact List.mem_map_of_mem otherStepMember),
       declMember⟩)
 
-/-- **A linked program of Millipede modules alone calls no C function.** With no C object, each
-unit lists no C function: a C function must be defined by a C object. -/
+/-- **A linked program of Millipede modules alone calls no C function.** With no C object and no
+address given, each unit lists no C function: a C function must be defined by a C object or given
+an address. -/
 theorem Steps.noC {toolchain : Toolchain}
     {units : List CompiledUnit} {steps : List CompileStep}
     (compiles : Steps toolchain units steps) {entry : ProgramEntry} {built : Build}
@@ -307,8 +340,9 @@ theorem Steps.noC {toolchain : Toolchain}
   cases imports : step.unit.cImports with
   | nil => rfl
   | cons sym rest =>
-    obtain ⟨-, c, cMember, -⟩ := compiles.cDefined (cUnits := []) (by simpa using links) step member
-      sym (by rw [imports]; exact List.mem_cons_self)
-    cases cMember
+    obtain ⟨-, ⟨c, cMember, -⟩ | ⟨addr, given⟩⟩ := compiles.cDefined (cUnits := [])
+      (by simpa using links) step member sym (by rw [imports]; exact List.mem_cons_self)
+    · cases cMember
+    · cases given
 
 end Millipede.Link
