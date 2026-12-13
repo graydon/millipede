@@ -605,4 +605,10 @@ reactor. -/
 theorem a64_headline (claims : PassClaims A64.link) : Headline.Statement A64.linux :=
   Compose.link_headline A64.link_facts claims (reactorSim A64.link_facts A64.reactorRun)
 
+/-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
+address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
+`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+theorem a64_ccall : Pending.CCall.Statement A64.link :=
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
+
 end Millipede.Link.Compose

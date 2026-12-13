@@ -225,7 +225,8 @@ Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
 Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
 follows the parameters one at a time over references, slices of any element, the hidden result
-pointer and results of one or two words, and for x86-64 by `Compose.x64_ccall`, so that
+pointer and results of one or two words, and for each target by `Compose.x64_ccall`,
+`Compose.a64_ccall` and `Compose.rv64_ccall` through `Pending.CCall.of_table`, so that
 `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
 `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
 exclusive reference, a byte slice and a result wider than its type. The cost and stack
@@ -1013,7 +1014,7 @@ under `Millipede/` that holds each.
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
 | `Headline.CStatement`, `CApart`, `CLinked` | `Link/CTable.lean` | the headline with C, stated |
-| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |

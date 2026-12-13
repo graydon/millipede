@@ -641,4 +641,10 @@ reactor. -/
 theorem Compose.rv64_headline (claims : PassClaims RV64.link) : Headline.Statement RV64.linux :=
   Compose.link_headline RV64.link_facts claims (reactorSim RV64.link_facts RV64.reactorRun)
 
+/-- **The machine's call of C on RISC-V 64 is Core's extern call.** The entry the table marks at an
+address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
+`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+theorem Compose.rv64_ccall : Pending.CCall.Statement RV64.link :=
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
+
 end Millipede.Link

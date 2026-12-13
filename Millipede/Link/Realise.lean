@@ -306,6 +306,21 @@ theorem Pending.CCall.of_ofSig {L : LinkTarget}
   obtain ⟨entry, ofSig, rfl⟩ := means env addr sym sig meaning made called
   exact Lower.Sim.cCallMeaning_realises (L.oracle env) ofSig core free
 
+/-- **The claim holds of a target that keeps a table of C entries.** When the target marks an
+address as a function's C entry exactly when its table holds there the entry `CEntry.ofSig` makes,
+and the machine's call of an address means `cCallMeaning` of the table's entry there, the claim
+holds by `Pending.CCall.of_ofSig`. Every target's machine keeps such a table. -/
+theorem Pending.CCall.of_table {L : LinkTarget} (entryAt : L.Env → Nat → Option CEntry)
+    (made : ∀ env addr sym sig, L.cMade env addr sym sig →
+      ∃ entry, entryAt env addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry)
+    (call : ∀ env addr, L.cCall env addr = (entryAt env addr).map (cCallMeaning (L.oracle env))) :
+    Pending.CCall.Statement L :=
+  Pending.CCall.of_ofSig fun env addr sym sig meaning isMade called => by
+    obtain ⟨entry, found, ofSig⟩ := made env addr sym sig isMade
+    rw [call, found] at called
+    cases called
+    exact ⟨entry, ofSig, rfl⟩
+
 /-- A C function of the program, from the claim: the machine's entry at the symbol's address is the
 table's for the function, and its stack holds its return address. -/
 theorem ProgramCode.CFn.of_claim {L : LinkTarget} (claim : Pending.CCall.Statement L)
