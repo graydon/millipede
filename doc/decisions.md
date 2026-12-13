@@ -1791,3 +1791,29 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
 - A generic function may have a precondition, which its normal form tests as a concrete one's
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
+
+## Tests that import programs
+
+A module of `Millipede.Tests` that imported a module of `Millipede/Lib/` or `Millipede/Examples/`
+failed with "invalid environment extension, 'Millipede.Meta.declExt' has already been used", so
+checks that need a type of the library of arenas lived in the examples.
+
+- The cause is two copies of the elaborator's native code in one process. Lake loads, for a
+  precompiled module, the shared library of each precompiled module it imports, such as
+  `millipede_Millipede_Meta_Registry.so`. A module of `MillipedeLib`, which is not precompiled,
+  needs the native code of `Millipede` too, and Lake gives it the whole library
+  `libmillipede_Millipede.so`. A precompiled test that imports `Lib/Bytes.lean` therefore loads
+  both, and each copy has its own flag that its initialisers ran, so the second registers `declExt`
+  again and Lean refuses the duplicate name. Nothing is wrong with how `declExt` is initialised:
+  every persistent extension would fail the same way, `declExt` is only the first.
+- The fix is the library `MillipedeTestsPrograms` of `lakefile.toml`, whose root is
+  `Millipede.Tests.Programs` and whose modules are under `Millipede/Tests/Programs/`. It is not
+  precompiled, so a test in it loads only the whole library, as an example does, and it is declared
+  last, so Lake places these modules in it rather than in `Millipede`. `Millipede.Tests` does not
+  import it, and the gate builds it as "build program tests". Its tests run in the interpreter,
+  which is fast enough for checks of refusals and for proofs by the kernel. The precompilation of
+  every other library is unchanged.
+- `Tests/Programs/Network.lean` holds the refusal of a little-endian field where a big-endian one
+  is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
+  `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
+  `Millipede/Tests/Programs.lean`.
