@@ -12,14 +12,15 @@
    argument is the one the Millipede caller was built to pass: eight words arrive in the argument
    registers x0 to x7 or a0 to a7, and the ninth and tenth on the stack.
 
-   The cases are those of the second direction of scripts/abi/harness.c that need no hidden result
-   pointer. A function whose result goes through one is left out: AAPCS64 passes the pointer in x8
-   and Millipede's word convention in the first argument register, so a call of such a C function is
-   no conforming call on AArch64, and the machine model has no entry for it.
+   The cases are those of scripts/abi/harness.c in both directions. On AArch64 a case whose
+   Millipede function takes or passes a hidden result pointer is not compiled, because Millipede's
+   word convention passes that pointer in x0 and AAPCS64 in x8, while the RISC-V convention passes it
+   as the first word, as Millipede does. A C function that returns through a hidden pointer and is
+   called through `extern c` follows each target's convention.
 
-   Every Millipede function is declared weak, so a case the compiler refused has a null address and
-   is left out. The harness prints a FAIL line for each failed check and exits with status 1 when
-   any check fails. */
+   Every Millipede function is declared weak, so a case that was refused or not compiled has a null
+   address and is left out. The harness prints a FAIL line for each failed check and exits with
+   status 1 when any check fails. */
 typedef unsigned long uint64_t;
 typedef unsigned char uint8_t;
 typedef unsigned long size_t;
@@ -108,9 +109,10 @@ static uint64_t fold(const uint64_t *words, int n) {
 /* ---- Entering Millipede: canaries in the callee-saved registers ---- */
 
 /* `abi_enter` is called with the arguments of the Millipede function `abi_target`. It saves the
-   caller's callee-saved registers, loads the canaries, calls the target, stores the registers into
-   `abi_after` and the stack pointer after the call into `abi_sp_after`, restores the caller's, and
-   returns the target's result registers. */
+   caller's callee-saved registers and return address in `abi_saved` rather than on the stack, so
+   the callee finds its stack arguments where the C caller put them, loads the canaries, calls the
+   target, stores the registers into `abi_after` and the stack pointer after the call into
+   `abi_sp_after`, restores the caller's, and returns the target's result registers. */
 void *abi_target;
 uint64_t abi_sp_before, abi_sp_after;
 #if defined(__aarch64__)
@@ -122,7 +124,7 @@ static const char *const saved_names[NSAVED] = {"x19", "x20", "x21", "x22", "x23
 static const char *const saved_names[NSAVED] = {"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7",
                                                 "s8", "s9", "s10", "s11"};
 #endif
-uint64_t abi_after[NSAVED];
+uint64_t abi_after[NSAVED], abi_saved[NSAVED + 1];
 uint64_t abi_canary[NSAVED] = {
   0xC0DE0000000000B1ull, 0xC0DE0000000000B2ull, 0xC0DE0000000000B3ull, 0xC0DE0000000000B4ull,
   0xC0DE0000000000B5ull, 0xC0DE0000000000B6ull, 0xC0DE0000000000B7ull, 0xC0DE0000000000B8ull,
@@ -134,9 +136,9 @@ uint64_t abi_canary[NSAVED] = {
 #if defined(__aarch64__)
 __asm__(
   "  .text\n  .globl abi_enter\n  .type abi_enter,%function\nabi_enter:\n"
-  "  stp x29, x30, [sp, #-96]!\n"
-  "  stp x19, x20, [sp, #16]\n  stp x21, x22, [sp, #32]\n  stp x23, x24, [sp, #48]\n"
-  "  stp x25, x26, [sp, #64]\n  stp x27, x28, [sp, #80]\n"
+  "  adrp x16, abi_saved\n  add x16, x16, :lo12:abi_saved\n"
+  "  stp x19, x20, [x16]\n  stp x21, x22, [x16, #16]\n  stp x23, x24, [x16, #32]\n"
+  "  stp x25, x26, [x16, #48]\n  stp x27, x28, [x16, #64]\n  stp x29, x30, [x16, #80]\n"
   "  adrp x16, abi_canary\n  add x16, x16, :lo12:abi_canary\n"
   "  ldp x19, x20, [x16]\n  ldp x21, x22, [x16, #16]\n  ldp x23, x24, [x16, #32]\n"
   "  ldp x25, x26, [x16, #48]\n  ldp x27, x28, [x16, #64]\n  ldr x29, [x16, #80]\n"
@@ -147,16 +149,17 @@ __asm__(
   "  adrp x16, abi_after\n  add x16, x16, :lo12:abi_after\n"
   "  stp x19, x20, [x16]\n  stp x21, x22, [x16, #16]\n  stp x23, x24, [x16, #32]\n"
   "  stp x25, x26, [x16, #48]\n  stp x27, x28, [x16, #64]\n  str x29, [x16, #80]\n"
-  "  ldp x19, x20, [sp, #16]\n  ldp x21, x22, [sp, #32]\n  ldp x23, x24, [sp, #48]\n"
-  "  ldp x25, x26, [sp, #64]\n  ldp x27, x28, [sp, #80]\n"
-  "  ldp x29, x30, [sp], #96\n  ret\n");
+  "  adrp x16, abi_saved\n  add x16, x16, :lo12:abi_saved\n"
+  "  ldp x19, x20, [x16]\n  ldp x21, x22, [x16, #16]\n  ldp x23, x24, [x16, #32]\n"
+  "  ldp x25, x26, [x16, #48]\n  ldp x27, x28, [x16, #64]\n  ldp x29, x30, [x16, #80]\n"
+  "  ret\n");
 #else
 __asm__(
   "  .text\n  .globl abi_enter\n  .type abi_enter,@function\nabi_enter:\n"
-  "  addi sp, sp, -112\n  sd ra, 0(sp)\n"
-  "  sd s0, 8(sp)\n  sd s1, 16(sp)\n  sd s2, 24(sp)\n  sd s3, 32(sp)\n  sd s4, 40(sp)\n"
-  "  sd s5, 48(sp)\n  sd s6, 56(sp)\n  sd s7, 64(sp)\n  sd s8, 72(sp)\n  sd s9, 80(sp)\n"
-  "  sd s10, 88(sp)\n  sd s11, 96(sp)\n"
+  "  la t0, abi_saved\n"
+  "  sd s0, 0(t0)\n  sd s1, 8(t0)\n  sd s2, 16(t0)\n  sd s3, 24(t0)\n  sd s4, 32(t0)\n"
+  "  sd s5, 40(t0)\n  sd s6, 48(t0)\n  sd s7, 56(t0)\n  sd s8, 64(t0)\n  sd s9, 72(t0)\n"
+  "  sd s10, 80(t0)\n  sd s11, 88(t0)\n  sd ra, 96(t0)\n"
   "  la t0, abi_canary\n"
   "  ld s0, 0(t0)\n  ld s1, 8(t0)\n  ld s2, 16(t0)\n  ld s3, 24(t0)\n  ld s4, 32(t0)\n"
   "  ld s5, 40(t0)\n  ld s6, 48(t0)\n  ld s7, 56(t0)\n  ld s8, 64(t0)\n  ld s9, 72(t0)\n"
@@ -168,11 +171,11 @@ __asm__(
   "  sd s0, 0(t1)\n  sd s1, 8(t1)\n  sd s2, 16(t1)\n  sd s3, 24(t1)\n  sd s4, 32(t1)\n"
   "  sd s5, 40(t1)\n  sd s6, 48(t1)\n  sd s7, 56(t1)\n  sd s8, 64(t1)\n  sd s9, 72(t1)\n"
   "  sd s10, 80(t1)\n  sd s11, 88(t1)\n"
-  "  ld ra, 0(sp)\n"
-  "  ld s0, 8(sp)\n  ld s1, 16(sp)\n  ld s2, 24(sp)\n  ld s3, 32(sp)\n  ld s4, 40(sp)\n"
-  "  ld s5, 48(sp)\n  ld s6, 56(sp)\n  ld s7, 64(sp)\n  ld s8, 72(sp)\n  ld s9, 80(sp)\n"
-  "  ld s10, 88(sp)\n  ld s11, 96(sp)\n"
-  "  addi sp, sp, 112\n  ret\n");
+  "  la t1, abi_saved\n"
+  "  ld s0, 0(t1)\n  ld s1, 8(t1)\n  ld s2, 16(t1)\n  ld s3, 24(t1)\n  ld s4, 32(t1)\n"
+  "  ld s5, 40(t1)\n  ld s6, 48(t1)\n  ld s7, 56(t1)\n  ld s8, 64(t1)\n  ld s9, 72(t1)\n"
+  "  ld s10, 80(t1)\n  ld s11, 88(t1)\n  ld ra, 96(t1)\n"
+  "  ret\n");
 #endif
 extern char abi_enter[];
 
@@ -256,7 +259,8 @@ __asm__(
   "  TRAMP cimp_small, 4, small_impl\n  TRAMP cimp_wide, 5, wide_impl\n"
   "  TRAMP cimp_slice, 1, slice_impl\n  TRAMP cimp_slice_late, 1, slice_late_impl\n"
   "  TRAMP cimp_param_small, 1, param_small_impl\n"
-  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n");
+  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n"
+  "  TRAMP cimp_triple, 6, triple_impl\n  TRAMP cimp_hidden8, 6, hidden8_impl\n");
 #else
 __asm__(
   "  .macro TRAMP name, mode, impl, n=0\n"
@@ -299,7 +303,8 @@ __asm__(
   "  TRAMP cimp_small, 4, small_impl\n  TRAMP cimp_wide, 5, wide_impl\n"
   "  TRAMP cimp_slice, 1, slice_impl\n  TRAMP cimp_slice_late, 1, slice_late_impl\n"
   "  TRAMP cimp_param_small, 1, param_small_impl\n"
-  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n");
+  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n"
+  "  TRAMP cimp_triple, 6, triple_impl\n  TRAMP cimp_hidden8, 6, hidden8_impl\n");
 #endif
 
 /* The word every Millipede caller was given, which its C callee checks its arguments against. */
@@ -409,6 +414,14 @@ struct T3 hidden7_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t 
   return (struct T3){take_impl(a, b, c, d, e, f, g, 0, 0, 0), f, g};
 }
 
+struct T3 hidden8_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
+                       uint64_t g, uint64_t h) {
+  check(tr_hidden >= tr_sp && tr_hidden < tr_sp + 4096, tr_name, "hidden result pointer",
+        tr_hidden, tr_sp);
+  tr_n = 8;
+  return (struct T3){take_impl(a, b, c, d, e, f, g, h, 0, 0), f, h};
+}
+
 struct P2 pair_impl(uint64_t a, uint64_t b) {
   ENTER();
   EQ(w, "argument 1", a, g_x);
@@ -465,12 +478,215 @@ uint64_t param_small_impl(struct B2 s, uint64_t x) {
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
-  mp_x_bytes, mp_x_void, mp_x_ref, mp_x_pair, mp_x_triple, mp_x_hidden7, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small,
+  mp_x_bytes, mp_x_void, mp_x_ref, mp_x_pair, mp_x_triple, mp_x_hidden7, mp_y_triple, mp_y_hidden8, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small,
   mp_y_wide, mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
 MP uint64_t mp_z_outer(uint64_t, uint64_t);
 
+struct A4 { uint64_t v[4]; };
+struct E2 { uint64_t tag; union { uint64_t w; uint8_t b; } u; };
+typedef uint64_t words8(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                        uint64_t);
+MP words8 mp_args0, mp_args1, mp_args2, mp_args3, mp_args4, mp_args5, mp_args6, mp_args7,
+  mp_args8;
+MP uint64_t mp_mixed(uint8_t, _Bool, uint64_t, size_t, uint8_t, _Bool, uint8_t, uint64_t);
+MP uint64_t mp_unit_param(uint64_t, uint64_t);
+MP uint8_t mp_ret_u8(uint64_t);
+MP _Bool mp_ret_bool(uint64_t, uint64_t);
+MP struct P2 mp_ret_pair(uint64_t, uint64_t);
+MP struct B2 mp_ret_small(uint8_t, uint8_t);
+MP struct WB mp_ret_wide(uint64_t, uint8_t);
+MP struct E2 mp_ret_enum(uint64_t, uint8_t, _Bool);
+MP struct T3 mp_ret_triple(uint64_t, uint64_t, uint64_t);
+MP struct T3 mp_ret_hidden8(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                            uint64_t);
+MP struct A4 mp_ret_arr(uint64_t);
+MP uint64_t mp_param_small(struct B2, uint64_t);
+MP void mp_ref_add(uint64_t *, uint64_t);
+MP uint64_t mp_ref_read(const uint64_t *);
+MP void mp_ref_u8(uint8_t *);
+MP void mp_ref_field(struct T3 *, uint64_t);
+MP uint64_t mp_slice_sum(const uint64_t *, size_t);
+MP void mp_slice_fill(uint8_t *, size_t, uint8_t), mp_slice_fill2(uint8_t *, size_t, uint8_t);
+MP uint64_t mp_slice_late(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, const uint64_t *,
+                          size_t);
+MP uint64_t mp_slice_stack(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           const uint8_t *, size_t, uint64_t);
+
 /* `CASE(f) { … }` runs the block when the compiler accepted `f`. */
 #define CASE(fn) if ((void *)(fn) != 0)
+
+/* Distinct words for argument i, with high and low bits set. */
+static uint64_t arg(int i) {
+  return 0x1000000000000000ull * (uint64_t)(i + 1) + 0x1111ull * (uint64_t)(i + 3);
+}
+
+/* Garbage for the upper bits of the word of a byte argument, which the convention leaves
+   undefined. */
+#define DIRTY 0xA5A5A5A500000000ull
+
+/* C calls each Millipede function of the first direction and checks its results, the memory it
+   writes and the callee-saved registers. On RISC-V `mp_ret_triple` is also called with its hidden
+   result pointer as an explicit first word, as the psABI passes it, to check that it writes only
+   the words the pointer points at. */
+static void test_c_calls_millipede(void) {
+  uint64_t a[8];
+  for (int i = 0; i < 8; i++) a[i] = arg(i);
+  /* `mp_args{n}` is called with eight words, of which it reads the first n, as C allows. */
+  words8 *const args[9] = {mp_args0, mp_args1, mp_args2, mp_args3, mp_args4, mp_args5,
+                           mp_args6, mp_args7, mp_args8};
+  for (int n = 0; n <= 8; n++) {
+    char name[16] = "mp_args0";
+    name[7] = (char)('0' + n);
+    CASE(args[n]) {
+      EQ(name, "result", VIA_AS(words8 *, args[n])(a[0], a[1], a[2], a[3], a[4], a[5], a[6],
+                                                   a[7]), fold(a, n));
+      saved_ok(name);
+    }
+  }
+  CASE(mp_mixed) {
+    uint64_t want = FOLD(0xAB, 1, a[2], a[3], 0xCD, 0, 0xEF, a[7]);
+    EQ("mp_mixed", "result", VIA(mp_mixed)(0xAB, 1, a[2], a[3], 0xCD, 0, 0xEF, a[7]), want);
+    saved_ok("mp_mixed");
+    EQ("mp_mixed", "result with garbage above the bytes",
+       VIA_AS(words8 *, mp_mixed)(DIRTY | 0xAB, DIRTY | 1, a[2], a[3], DIRTY | 0xCD, DIRTY | 0,
+                                  DIRTY | 0xEF, a[7]), want);
+    saved_ok("mp_mixed");
+  }
+  CASE(mp_unit_param) {
+    EQ("mp_unit_param", "result", VIA(mp_unit_param)(a[0], a[1]), fold(a, 2));
+    saved_ok("mp_unit_param");
+  }
+  CASE(mp_ret_u8) {
+    EQ("mp_ret_u8", "result", VIA(mp_ret_u8)(0x1234567890ABCDEFull), 0xEF);
+    saved_ok("mp_ret_u8");
+  }
+  CASE(mp_ret_bool) {
+    /* Read the result as a byte, whose bits 1 to 7 must be zero. */
+    typedef uint8_t (*byte2)(uint64_t, uint64_t);
+    EQ("mp_ret_bool", "result of 3 < 5", VIA_AS(byte2, mp_ret_bool)(3, 5), 1);
+    saved_ok("mp_ret_bool");
+    EQ("mp_ret_bool", "result of 5 < 3", VIA_AS(byte2, mp_ret_bool)(5, 3), 0);
+    saved_ok("mp_ret_bool");
+  }
+  CASE(mp_ret_pair) {
+    struct P2 r = VIA(mp_ret_pair)(a[0], a[1]);
+    saved_ok("mp_ret_pair");
+    EQ("mp_ret_pair", "field 0", r.a, a[0] * 3);
+    EQ("mp_ret_pair", "field 1", r.b, a[1] + 1);
+  }
+  CASE(mp_ret_small) {
+    struct B2 r = VIA(mp_ret_small)(0x12, 0x34);
+    saved_ok("mp_ret_small");
+    EQ("mp_ret_small", "field 0", r.a, 0x34);
+    EQ("mp_ret_small", "field 1", r.b, 0x12);
+  }
+  CASE(mp_ret_wide) {
+    struct WB r = VIA(mp_ret_wide)(a[0], 0x77);
+    saved_ok("mp_ret_wide");
+    EQ("mp_ret_wide", "field 0", r.w, a[0]);
+    EQ("mp_ret_wide", "field 1", r.b, 0x77);
+  }
+  CASE(mp_ret_enum) {
+    struct E2 r = VIA(mp_ret_enum)(a[0], 0x66, 1);
+    saved_ok("mp_ret_enum");
+    EQ("mp_ret_enum", "tag of constructor 0", r.tag, 0);
+    EQ("mp_ret_enum", "payload word", r.u.w, a[0]);
+    r = VIA(mp_ret_enum)(a[0], 0x66, 0);
+    saved_ok("mp_ret_enum");
+    EQ("mp_ret_enum", "tag of constructor 1", r.tag, 1);
+    EQ("mp_ret_enum", "payload byte", r.u.b, 0x66);
+  }
+  CASE(mp_ret_triple) {
+    struct T3 r = VIA(mp_ret_triple)(a[0], a[1], a[2]);
+    saved_ok("mp_ret_triple");
+    EQ("mp_ret_triple", "field 0", r.a, a[2]);
+    EQ("mp_ret_triple", "field 1", r.b, a[0]);
+    EQ("mp_ret_triple", "field 2", r.c, a[1]);
+#if defined(__riscv)
+    struct { uint64_t before; struct T3 t; uint64_t after; } buf = {1, {0, 0, 0}, 2};
+    typedef void (*hidden3)(struct T3 *, uint64_t, uint64_t, uint64_t);
+    VIA_AS(hidden3, mp_ret_triple)(&buf.t, a[0], a[1], a[2]);
+    saved_ok("mp_ret_triple");
+    EQ("mp_ret_triple", "field 0 through the hidden pointer", buf.t.a, a[2]);
+    EQ("mp_ret_triple", "word before the result", buf.before, 1);
+    EQ("mp_ret_triple", "word after the result", buf.after, 2);
+#endif
+  }
+  CASE(mp_ret_hidden8) {
+    struct T3 r = VIA(mp_ret_hidden8)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    saved_ok("mp_ret_hidden8");
+    EQ("mp_ret_hidden8", "field 0, the fold", r.a, fold(a, 8));
+    EQ("mp_ret_hidden8", "field 1, argument 6", r.b, a[5]);
+    EQ("mp_ret_hidden8", "field 2, argument 8", r.c, a[7]);
+  }
+  CASE(mp_ret_arr) {
+    struct A4 r = VIA(mp_ret_arr)(a[0]);
+    saved_ok("mp_ret_arr");
+    for (int i = 0; i < 4; i++) EQ("mp_ret_arr", "element", r.v[i], a[0] + i);
+  }
+  CASE(mp_param_small) {
+    EQ("mp_param_small", "result", VIA(mp_param_small)((struct B2){0x21, 0x43}, a[0]),
+       FOLD(0x21, 0x43, a[0]));
+    saved_ok("mp_param_small");
+    /* The structure is one word with garbage above its two bytes. */
+    typedef uint64_t (*words2)(uint64_t, uint64_t);
+    EQ("mp_param_small", "result with garbage above the structure",
+       VIA_AS(words2, mp_param_small)(DIRTY | 0x4321, a[0]), FOLD(0x21, 0x43, a[0]));
+    saved_ok("mp_param_small");
+  }
+  CASE(mp_ref_add) {
+    uint64_t r[3] = {11, a[0], 13};
+    VIA(mp_ref_add)(&r[1], a[1]);
+    saved_ok("mp_ref_add");
+    EQ("mp_ref_add", "the referenced word", r[1], a[0] + a[1]);
+    EQ("mp_ref_add", "the word before", r[0], 11);
+    EQ("mp_ref_add", "the word after", r[2], 13);
+  }
+  CASE(mp_ref_read) {
+    EQ("mp_ref_read", "result", VIA(mp_ref_read)(&a[3]), a[3]);
+    saved_ok("mp_ref_read");
+  }
+  CASE(mp_ref_u8) {
+    uint8_t b[8] = {0xA0, 0xA1, 0xA2, 0xF3, 0xA4, 0xA5, 0xA6, 0xA7};
+    VIA(mp_ref_u8)(&b[3]);
+    saved_ok("mp_ref_u8");
+    for (int i = 0; i < 8; i++)
+      EQ("mp_ref_u8", "byte", b[i], i == 3 ? (uint8_t)(0xF3 + 0x11) : 0xA0 + i);
+  }
+  CASE(mp_ref_field) {
+    struct T3 t = {1, 2, 3};
+    VIA(mp_ref_field)(&t, a[4]);
+    saved_ok("mp_ref_field");
+    EQ("mp_ref_field", "field 0", t.a, 1);
+    EQ("mp_ref_field", "field 1", t.b, a[4]);
+    EQ("mp_ref_field", "field 2", t.c, 3);
+  }
+  CASE(mp_slice_sum) for (size_t n = 0; n <= 8; n += 4) {
+    EQ("mp_slice_sum", "result", VIA(mp_slice_sum)(a, n), fold(a, (int)n));
+    saved_ok("mp_slice_sum");
+  }
+  void (*const fills[2])(uint8_t *, size_t, uint8_t) = {mp_slice_fill, mp_slice_fill2};
+  for (int f = 0; f < 2; f++) CASE(fills[f]) {
+    const char *name = f == 0 ? "mp_slice_fill" : "mp_slice_fill2";
+    uint8_t b[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    VIA_AS(void (*)(uint8_t *, size_t, uint8_t), fills[f])(&b[2], 4, 0x40);
+    saved_ok(name);
+    for (int i = 0; i < 8; i++) EQ(name, "byte", b[i], i >= 2 && i < 6 ? 0x40 + i - 2 : 1);
+  }
+  CASE(mp_slice_late) {
+    EQ("mp_slice_late", "result", VIA(mp_slice_late)(a[0], a[1], a[2], a[3], a[4], &a[5], 3),
+       FOLD(a[0], a[1], a[2], a[3], a[4], 3, a[5], a[6]));
+    saved_ok("mp_slice_late");
+  }
+  CASE(mp_slice_stack) {
+    /* Nine words: the last goes on the stack. */
+    const uint8_t bytes[2] = {0x9C, 0x9D};
+    EQ("mp_slice_stack", "result",
+       VIA(mp_slice_stack)(a[0], a[1], a[2], a[3], a[4], a[5], bytes, 2, a[7]),
+       FOLD(a[0], a[1], a[2], a[3], a[4], a[5], 2, 0x9C, a[7]));
+    saved_ok("mp_slice_stack");
+  }
+}
 
 /* A Millipede function of one word that calls C, with the word it is given and its result. */
 struct out { const char *name; word1 *fn; uint64_t x, want; };
@@ -495,6 +711,8 @@ static void test_millipede_calls_c(void) {
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},
     {"mp_x_triple", mp_x_triple, x, FOLD(x + 100, 202, 303, x)},
     {"mp_x_hidden7", mp_x_hidden7, x, FOLD(fold(o, 7), o[5], o[6], x)},
+    {"mp_y_triple", mp_y_triple, x, FOLD(x + 100, 202, 303, x)},
+    {"mp_y_hidden8", mp_y_hidden8, x, FOLD(fold(o, 8), o[5], o[7], x)},
     {"mp_y_take8", mp_y_take8, x, fold(o, 8) + x}, {"mp_y_take7", mp_y_take7, x, fold(o, 7) + x},
     {"mp_y_pair", mp_y_pair, x, FOLD(x * 3, 6, x)},
     {"mp_y_small", mp_y_small, x, FOLD(0x34, 0x12, x)},
@@ -522,6 +740,7 @@ static void test_millipede_calls_c(void) {
 }
 
 int harness_main(void) {
+  test_c_calls_millipede();
   test_millipede_calls_c();
   say("abi harness: "); say_num(checks, 10); say(" checks, "); say_num(failures, 10);
   say(" failed\n");

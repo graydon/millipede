@@ -181,6 +181,19 @@ theorem cCallMeaning_outcome {oracle : Oracle} {entry : CEntry} {world : World}
     exact ⟨⟨_, rfl⟩, Memory.writeBuffers_regions _ _ _ _⟩
   · cases called
 
+/-- The one event a call of a C function appends is a call of that function. -/
+theorem cCallMeaning_event {oracle : Oracle} {entry : CEntry} {world : World}
+    {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+    (called : cCallMeaning oracle entry world args mem = some outcome) :
+    ∃ event : Event, outcome.world = world ++ [event] ∧ event.call.name = .cfn entry.symbol := by
+  unfold cCallMeaning at called
+  simp only at called
+  split at called
+  · simp only [Option.some.injEq] at called
+    subst called
+    exact ⟨_, rfl, rfl⟩
+  · cases called
+
 /-- A `mapM` into `Option` gives a list exactly when it gives each element's image at its index. -/
 theorem mapM_some_iff {α β : Type} {f : α → Option β} : ∀ {xs : List α} {ys : List β},
     xs.mapM f = some ys ↔
