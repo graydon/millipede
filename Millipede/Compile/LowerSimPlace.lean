@@ -563,11 +563,12 @@ theorem read_sim (width : Width) (p : Core.Place) : ExpSim width (.read p) := by
   obtain ⟨rfl, ⟨fst₁, found⟩, -⟩ := before.placeFound rOk typedP ‹_›
   have src := found.at_.srcOk (found.fresh.inv (before.inv.tick)) found.below hget
   rw [← lowCode]
-  refine before.stores chkTy.symm found.fresh ⟨grows_resolvePlace _ _ _ _ _ rOk,
+  refine before.storesCharged chkTy.symm found.fresh ⟨grows_resolvePlace _ _ _ _ _ rOk,
     grows_copy _ _ _ _ _ _ _ copyOk⟩ (fun unit => (unit ▸ src.holds).unit) fun ready => ?_
   rw [before.inv.scopeWidth] at copyOk
-  obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (src.copyReady ready) copyOk
-  exact ⟨fst₂, found.reach.seq reach, stored⟩
+  obtain ⟨fst₂, charged, le, reach, stored⟩ :=
+    copy_stored (ctx := run.flat) (src.copyReady ready) copyOk
+  exact ⟨fst₂, charged, by omega, found.reach.seq reach, stored⟩
 
 /-! ## The length of a place -/
 
@@ -623,7 +624,7 @@ theorem len_sim (width : Width) (p : Core.Place) : ExpSim width (.len p) := by
         (.word op) :=
       ⟨show SrcAt _ _ _ _ (.word op) from ⟨by simp [Ty.admits, Scalar.size, lt], n, rfl, opEval⟩,
         fun k hk => by cases op <;> simp_all [srcSlots], by simp, by simp⟩
-    exact copy_stored (ctx := run.flat) (src.copyReady ready) copyOk
+    exact copy_stored_flat (ctx := run.flat) (src.copyReady ready) copyOk (by simp)
   rcases r with ⟨code, loc, ty⟩; rcases c with ⟨cty', place, writable⟩
   simp only at rest cty pairLoc holds; subst cty
   cases cty' <;> (try simp only [M.refuse_ok] at rest)
@@ -892,7 +893,7 @@ theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m�
     (BitVec.ofNat width.bits (a.home.addr + (a.start + a.lo) * elem.size width))) }
   let f₈ : Flat.State width.bits := { f₇ with frame := (f₇.frame.set (L + 1 + 1)
     (BitVec.ofNat width.bits (a.hi - a.lo))) }
-  obtain ⟨fst', reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := m) (fst := f₈)
+  obtain ⟨fst', reach, stored⟩ := copy_stored_flat (ctx := run.flat) (alloc := m) (fst := f₈)
     (ty := .slice ex elem) (mid := { m₅ with nextSlot := m₅.nextSlot + 1 + 1 + 1 })
     (v := .slice a.array (a.start + a.lo) (a.hi - a.lo)) (src := .pair (L + 1))
     { bits, grows := by simp only; omega
@@ -905,6 +906,7 @@ theorem SliceTail.stored {width : Width} {run : Run width} {scope : Scope} {m m�
       pairApart := fun f g hf hg => by
         cases hf; subst hg; have := (ready.dest.below (g + 1) (by simp [destSlots])).1; omega
       memApart := fun _ _ _ _ h => nomatch h } (by cases ex <;> cases dest <;> exact c3Ok)
+    (by simp)
   refine ⟨fst', Reaches.seqs_cons reach₅ (Reaches.seqs_cons (Reaches.bin_to lenVal)
     (Reaches.seqs_cons (Reaches.mov_to (by simp [Frame.set_slots, show ptr ≠ L by omega, L, ptrEq]))
     (Reaches.seqs_cons (Reaches.mov_to (by simp [Frame.set_slots])) reach))),

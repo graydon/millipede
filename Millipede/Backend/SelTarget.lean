@@ -421,10 +421,11 @@ theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
 allowed more stack hides more of the caller's memory from the meaning, which the smaller
 realisation reads as hidden bytes that keep their values, and its stack pointer stays within the
 smaller region, which the larger contains. -/
-theorem Realises.mono_need {env : t.Env} {code : List CodePiece} {addr need need' : Nat}
+theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr need need' : Nat}
+    {cost : Option Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (more : need ≤ need') (realises : t.Realises env code addr need meaning) :
-    t.Realises env code addr need' meaning := by
+    (more : need ≤ need') (realises : t.RealisesWithin env code addr need cost meaning) :
+    t.RealisesWithin env code addr need' cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
   -- the bytes the larger call hides, its stack among them
   let hidden' : Nat → Bool := fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a
@@ -449,10 +450,10 @@ theorem Realises.mono_need {env : t.Env} {code : List CodePiece} {addr need need
         have := room (i + (need' - need)) (by have := entryOk.stackRoom.1; omega)
         rwa [show sp.toNat + t.retBytes - need' + (i + (need' - need)) =
           sp.toNat + t.retBytes - need + i by have := entryOk.stackRoom.1; omega] at this⟩ }
-  obtain ⟨steps, final, ran, exit, within⟩ :=
+  obtain ⟨steps, final, ran, exit, within, bounded⟩ :=
     realises entry sp retAddr args linMem hidden' outcome codeIn entryOk' (sameView ▸ view) defined
       holds
-  refine ⟨steps, final, ran, ?_, fun k state le ran' => ?_⟩
+  refine ⟨steps, final, ran, ?_, fun k state le ran' => ?_, bounded⟩
   · rcases exit with exit | early
     · refine Or.inl { exit with mem := fun a outside => ?_, readable := fun a readable => ?_ }
       · have small : inRange (sp.toNat + t.retBytes - need) need a = false := by

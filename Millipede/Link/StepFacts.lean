@@ -178,19 +178,15 @@ structure DeclCovers (toolchain : Toolchain) (known : List Decl) (fn : CompiledF
   sig : decl.sig = own.sig
   /-- at least the stack -/
   stack : own.stack ≤ decl.stack
-  /-- at least the bound on the instructions -/
+  /-- at least the bound on the instructions, when it is a number -/
   cost : decl.bounded = true → decl.cost.terms = [] →
-    ∃ b, bounds toolchain known fn = .ok b ∧ b.bounded = true ∧ b.cost.terms = [] ∧
-      b.cost.const ≤ decl.cost.const
+    own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ decl.cost.const
 
 /-- The declaration `declare` computes covers itself. -/
 theorem declare_covers {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
     DeclCovers toolchain known fn decl decl := by
-  obtain ⟨b, boundsOk, rfl⟩ := declare_ok declared
-  refine ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨b, boundsOk, bounded, ?_, ?_⟩⟩
-  · simpa [roundLin] using constant
-  · exact le_powerOfTwoAbove _
+  exact ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩⟩
 
 end Millipede.Driver
 
@@ -277,7 +273,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk
     exact ⟨fn, decl, decl, fnOk, exported, declOk, Driver.declare_covers declOk⟩
-  | inst owner request generic member held knownOk moduleIs noInstances compiled =>
+  | inst owner request generic member held knownOk moduleIs noInstances compiled costCovered =>
     obtain ⟨imports, module, instances, unit⟩ := step
     simp only at moduleIs noInstances compiled ⊢
     obtain ⟨build, rfl⟩ := Driver.compileInstance_ok compiled
@@ -336,8 +332,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
       refine ⟨build.fn, own, build.promised, build.compiledFn, rfl,
         by simpa [CompileStep.known] using declOk, ?_⟩
       refine ⟨?_, sigIs.trans ownSig.symm, ownStack ▸ build.stackWithin,
-        fun bounded constant => ⟨build.actual, by simpa [CompileStep.known] using build.bounded,
-          build.knownWithin bounded, build.costWithin.1, build.costWithin.2⟩⟩
+        costCovered build own declOk⟩
       rw [ownName, coreIs]
       simp [Driver.InstanceBuild.instFn, Driver.instanceFn]
 

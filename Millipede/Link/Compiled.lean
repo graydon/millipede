@@ -9,7 +9,7 @@ The theorems of this file read `Driver.compileUnit` and say what a compile that 
 checked of the module and what the unit holds. `compileUnit_facts` takes a successful compile
 apart into its stages. `checkImports_callees` says that each function calls only functions before
 it and declared imports that are not generic, `recheckFns_mem` that each function after the Core
-passes passes the checks `lower` assumes, and `compileUnit_cImports` that the unit lists every C
+passes passes the checks `lower` assumes, and `cImports_externs` that the unit lists every C
 function a function calls after the Core passes. `checkDefines_mem` says that an object the compile checked defines no global
 symbol the unit does not declare.
 -/
@@ -425,30 +425,19 @@ theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {p
   ⟨facts.published, by simpa using List.find?_some facts.core,
     List.mem_of_find?_eq_some facts.core⟩
 
-/-- A unit that lists no C function has functions that, after the Core passes, call none. -/
-theorem compileUnit_cImports {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} {parts : UnitParts toolchain}
-    (compiled : compileUnit toolchain imports module = .ok unit)
-    (partsOk : compileUnitParts toolchain imports module = .ok parts) (none : unit.cImports = []) :
-    ∀ fn ∈ parts.rewritten.fns, Lower.externSites fn.body = [] := by
-  obtain ⟨parts', partsOk', -, -, listed, -⟩ := (compileUnit_facts compiled).parts
-  rw [partsOk] at partsOk'
-  cases partsOk'
+/-- A unit that lists the C functions of a module, and lists none, has functions that call none. -/
+theorem cImports_none {unit : CompiledUnit} {module : Module}
+    (listed : unit.cImports = cImports module) (none : unit.cImports = []) :
+    ∀ fn ∈ module.fns, Lower.externSites fn.body = [] := by
   intro fn member
   rw [none, cImports] at listed
   have := List.flatMap_eq_nil_iff.mp listed.symm fn member
   simpa using this
 
-/-- A C function a function of a unit calls, after the Core passes, is one the unit lists. -/
-theorem compileUnit_externs {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} {parts : UnitParts toolchain}
-    (compiled : compileUnit toolchain imports module = .ok unit)
-    (partsOk : compileUnitParts toolchain imports module = .ok parts) {fn : Fn}
-    (member : fn ∈ parts.rewritten.fns) {sym : String}
+/-- A C function a function of a module calls is one a unit that lists those of the module lists. -/
+theorem cImports_externs {unit : CompiledUnit} {module : Module}
+    (listed : unit.cImports = cImports module) {fn : Fn} (member : fn ∈ module.fns) {sym : String}
     (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports := by
-  obtain ⟨parts', partsOk', -, -, listed, -⟩ := (compileUnit_facts compiled).parts
-  rw [partsOk] at partsOk'
-  cases partsOk'
   rw [listed, cImports]
   exact List.mem_flatMap.mpr ⟨fn, member, extern⟩
 

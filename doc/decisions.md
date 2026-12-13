@@ -1528,7 +1528,8 @@ result goes through a hidden pointer, and an unlisted symbol is not. This is the
 `CalleesRealise` and `CalleesWithin`, which take the list as a parameter. `FnBuild.calleesWithin`
 proves it from the C functions the body calls and from the functions it calls realising their
 declarations, since a symbol a body calls as a function could otherwise be such a C entry. For that
-reason `Pending.Cost.Statement` takes the latter as a premise.
+reason `FnBuild.coreWithin`, which replaced the claim `Pending.Cost.Statement`, takes the latter
+as a premise.
 
 A call of an imported function at such a signature keeps the word convention, because the callee
 is taken to be Millipede code. x86-64 needs no change, because the SysV convention passes the
@@ -1661,6 +1662,28 @@ check's hints include.
   their rules for one more event. They cost about 40 lines, and a monitor states the same protocols
   more directly, so the line server uses a monitor.
 
+## Declared costs from the code
+
+- The loops that copy or zero an aggregate wider than 64 bytes charge one unit of cost for each
+  word, so every cycle of a function's code charges cost and `Lin.tickSpan` exists for every
+  function `lower` accepts. The compile refuses a function without it.
+- `Lower.statement` bounds a run's cost by `Lower.tickBound`, `(work + 1) * (stepBound + 2)`, with
+  `work` the words of all the function's copy and zero loops, `Flat.Fn.work`. The sum over the
+  whole function is cruder than the most a node copies, but it needs no argument about which
+  types a node copies, because the lowering counts it.
+- A function's declared cost is `costFactor * (2 * length + c)`, with `costFactor` one more than
+  the Lin steps `tickBound` units of cost allow and `c` the sum of the declared costs of the callees
+  of every call instruction of the code, each call counted. It is `machineBound` with the largest
+  callee replaced by the sum, which is simpler to read back than a maximum. The bound multiplies
+  along chains of calls; `NEXT.md` says how counting calls would make it add.
+- `checkCodeLength` keeps its check against the cost model, because a generic declaration bounds
+  its instances under that model, and the check of an instance compares its cost under the model,
+  `Driver.modelCost`, with that declaration. Instances lie outside the headline.
+- `Link.Pending.Cost.Statement` and `PassClaims` are gone rather than kept as proved statements.
+  The claim assumed of the callees only that each realises its declaration or is a C function,
+  while the proof needs what `FnBuild.realises` already has, that the functions its body calls
+  realise their declarations, so `FnBuild.coreWithin` takes those hypotheses and concludes what the
+  claim did.
 ## Layout descriptions (F3)
 
 Byte-order fields, bitfields, flag sets and tables computed from a specification are built, each
@@ -1768,3 +1791,29 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
 - A generic function may have a precondition, which its normal form tests as a concrete one's
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
+
+## Tests that import programs
+
+A module of `Millipede.Tests` that imported a module of `Millipede/Lib/` or `Millipede/Examples/`
+failed with "invalid environment extension, 'Millipede.Meta.declExt' has already been used", so
+checks that need a type of the library of arenas lived in the examples.
+
+- The cause is two copies of the elaborator's native code in one process. Lake loads, for a
+  precompiled module, the shared library of each precompiled module it imports, such as
+  `millipede_Millipede_Meta_Registry.so`. A module of `MillipedeLib`, which is not precompiled,
+  needs the native code of `Millipede` too, and Lake gives it the whole library
+  `libmillipede_Millipede.so`. A precompiled test that imports `Lib/Bytes.lean` therefore loads
+  both, and each copy has its own flag that its initialisers ran, so the second registers `declExt`
+  again and Lean refuses the duplicate name. Nothing is wrong with how `declExt` is initialised:
+  every persistent extension would fail the same way, `declExt` is only the first.
+- The fix is the library `MillipedeTestsPrograms` of `lakefile.toml`, whose root is
+  `Millipede.Tests.Programs` and whose modules are under `Millipede/Tests/Programs/`. It is not
+  precompiled, so a test in it loads only the whole library, as an example does, and it is declared
+  last, so Lake places these modules in it rather than in `Millipede`. `Millipede.Tests` does not
+  import it, and the gate builds it as "build program tests". Its tests run in the interpreter,
+  which is fast enough for checks of refusals and for proofs by the kernel. The precompilation of
+  every other library is unchanged.
+- `Tests/Programs/Network.lean` holds the refusal of a little-endian field where a big-endian one
+  is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
+  `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
+  `Millipede/Tests/Programs.lean`.

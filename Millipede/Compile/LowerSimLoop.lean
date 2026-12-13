@@ -274,6 +274,8 @@ structure LoopRun.Ok {width : Width} (r : LoopRun width) : Prop where
   sim : ExpSim width r.body
   /-- the data block holds everything the loop allocates -/
   fits : r.low.after.dataMax ≤ r.run.dataBytes
+  /-- the function's `work` counts the word loops of the loop -/
+  workFits : r.low.after.work ≤ r.run.work
   /-- the body's type -/
   typed : ∃ tyBody, Check.typeOf r.bodyCtx r.body = .ok tyBody
   /-- the body passed the borrow checker -/
@@ -332,7 +334,7 @@ theorem CounterHome.grows {width : Width} {ty : Scalar} {borrowed : Bool} {c : L
   unfold CounterHome at h
   split at h
   · obtain ⟨off, a, t, w, alloc, rfl, inBody, -⟩ := h
-    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩
+    exact inBody ▸ (grows_allocData _ _ _ _ _ alloc).trans ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
   · exact h.2.2 ▸ Alloc.Grows.refl _
 
 /-- The three slots after the bounds' code are new, and the counter's home is allocated after
@@ -341,7 +343,7 @@ theorem LoopRun.Ok.grows (ok : r.Ok) :
     Alloc.Grows r.low.before r.code.afterHi ∧ Alloc.Grows r.code.afterHi r.code.inBody ∧
       Alloc.Grows r.code.inBody r.code.afterBody :=
   ⟨(grows_atomOperand _ _ _ _ _ ok.code.lo).trans (grows_atomOperand _ _ _ _ _ ok.code.hi),
-    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ :
+    (⟨by simp [LoopCode.afterSlots], Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩ :
       Alloc.Grows r.code.afterHi r.code.afterSlots).trans ok.code.home.grows,
     lowerExp_grows _ _ _ _ _ _ ok.code.body⟩
 
@@ -579,7 +581,8 @@ theorem LoopRun.Head.next (ok : r.Ok) (head : r.Head i st fst) (below : i < r.up
   obtain ⟨tyBody, typed⟩ := ok.typed
   -- the body simulates from the state after the store
   obtain ⟨fuel, finish⟩ := ok.sim r.run r.bodyLow (r.bodyChk tyBody) _ fstS outB
-    ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits, typed, ok.borrowed,
+    ⟨ok.code.body, by simpa [ok.code.after, LoopRun.bodyLow] using ok.fits,
+      by simpa [ok.code.after, LoopRun.bodyLow] using ok.workFits, typed, ok.borrowed,
       ok.bodyAgrees, ok.callees, ent.inv,
       fun visit mem => sound visit (.inl mem), fun _ _ => DestOk.none⟩ evalBody
   simp only [evalBody, Option.map_some, Outcome.pop] at iterate
@@ -709,7 +712,8 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     let r : LoopRun width := ⟨run, low, chk, c, ty, lo, hi, limit, body, fst, out, h⟩
     have fresh : low.before.nextSlot ≤ c.afterHi.nextSlot := (growsLo.trans growsHi).slots
     have ok : r.Ok :=
-      { code := codeOk, sim, fits := before.fits, typed := ⟨tyBody, typed⟩
+      { code := codeOk, sim, fits := before.fits, workFits := before.workFits
+        typed := ⟨tyBody, typed⟩
         borrowed := by
           obtain ⟨_, h⟩ := before.borrowed
           simp only [Borrow.borrowExp, except_bind_ok] at h

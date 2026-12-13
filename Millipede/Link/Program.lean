@@ -3,6 +3,7 @@ module
 public import Millipede.Core.Sem
 public import Millipede.Core.Layout
 public import Millipede.Compile.Driver
+public import Millipede.Compile.InstanceProofs
 public import Millipede.Link.Simulation
 
 /-!
@@ -303,12 +304,25 @@ def CompileStep.separable (module : Core.Module) : Bool :=
   (module.fns.all (·.params.isEmpty) && module.instances.all (·.closed)) ||
     module.fns.all (!·.params.isEmpty)
 
+/-- **The open claim on the cost of instances.** The code of an instance of a generic function
+that `Driver.compileInstance` accepts costs at most what the instance's declaration bounds a call
+by: when that declaration bounds it by a number, so does the declaration `Driver.declare` computes
+from the code, by one no larger. The driver checks the instance's cost under its cost model against
+the declaration, and not the bound computed from its code, so this is a claim, which each compile
+of an instance in `Separate` assumes of its instance. -/
+def InstanceCost.Statement (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
+    (request : Core.Instance) : Prop :=
+  ∀ (build : Driver.InstanceBuild toolchain known owner request) (own : Core.Decl),
+    Driver.declare toolchain known build.fn = .ok own → build.promised.bounded = true →
+    build.promised.cost.terms = [] →
+    own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ build.promised.cost.const
+
 /-- How a compile gives its unit, after the units `units`. A module is compiled by
 `Driver.compileUnit`, which computes the declarations of the instances it calls. An instance of a
 generic function is compiled by `Driver.compileInstance` in the unit `owner` that defines the
 function, one of `units`, against the declarations `Driver.instanceKnown` reads from that unit, as
 the module of its one function, which calls each instance the generic body calls at the instance's
-arguments. This is proof-only evidence. -/
+arguments, and its cost is assumed by `InstanceCost.Statement`. This is proof-only evidence. -/
 inductive CompileStep.Compiles (toolchain : Toolchain) (units : List CompiledUnit) :
     CompileStep → Prop where
   /-- a module, compiled against its imports -/
@@ -326,6 +340,7 @@ inductive CompileStep.Compiles (toolchain : Toolchain) (units : List CompiledUni
       step.module = Driver.instanceModule (Driver.instanceFn owner generic request.symbol request) →
       step.instances = [] →
       Driver.compileInstance toolchain step.imports owner request = .ok step.unit →
+      InstanceCost.Statement toolchain step.imports owner request →
       CompileStep.Compiles toolchain units step
 
 /-- A compile after the units `units`: it is compiled against declarations of those units only,
