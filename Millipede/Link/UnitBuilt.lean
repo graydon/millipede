@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Link.Realise
+public import Millipede.Link.StepFacts
 import Millipede.Object.LinkProofs
 
 /-!
@@ -25,7 +26,7 @@ namespace Millipede.Link
 
 open Millipede.Core
 open Millipede.Driver (checkCodeCalls checkDataAlign checkPublishedCalls compiledFn declare
-  CompiledFn UnitParts)
+  CompiledFn UnitParts DeclCovers)
 
 /-! ## What the setting places -/
 
@@ -47,24 +48,24 @@ structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileS
         addr % L.codeAlign = 0 ∧ L.patch (program.placementAt addr) asm = some bytes ∧
         ⟨addr, bytes⟩ ∈ program.code
   /-- each declaration gives its symbol's signature, stack and cost -/
-  decls : ∀ decl ∈ step.unit.interface.exports ++ step.imports,
+  decls : ∀ decl ∈ step.unit.interface.exports ++ step.known,
     program.sigs decl.name = some decl.sig ∧ program.symbolStack decl.name = decl.stack ∧
       program.symbolCost decl.name = decl.bound
   /-- the machine's system calls are the toolchain's -/
   syscalls : L.syscalls program.env = L.toolchain.syscalls
 
-/-- What the theorem of one module's compile assumes: the module is concrete, its functions have
-distinct names, it compiles to its unit, the setting gives a C function the unit calls the stack the
-compile charges it, and the setting places the module and gives its symbols and the bodies its
-imports publish their meanings. The link gives each of these.
+/-- What the theorem of one compile assumes: it is a compile of a program, of a module or of an
+instance, none of whose functions is generic, its functions have distinct names, the setting gives
+a C function the unit calls the stack the compile charges it, and the setting places the module and
+gives its symbols and the bodies its imports publish their meanings. The link gives each of these.
 This is proof-only evidence. -/
 structure UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
-  /-- the module defines no generic function and calls no instance -/
-  concrete : Driver.concrete step.module = true
+  /-- it gives its unit as a compile of a program does -/
+  compiles : ∃ parts, StepFacts L.toolchain step parts
+  /-- its functions are not generic -/
+  concrete : ∀ f ∈ step.module.fns, f.params.isEmpty = true
   /-- its functions have distinct names -/
   distinct : (step.module.fns.map (·.name)).Nodup
-  /-- it compiles to its unit -/
-  compiled : Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit
   /-- a C function the unit calls has the stack of a call of C that its compile charges -/
   cStack : ∀ sym ∈ step.unit.cImports, program.symbolStack sym = Driver.cStack
   /-- the setting places the module -/
@@ -197,34 +198,6 @@ theorem borrow_module_fn {width : Width} {m : Module} (checked : Borrow.module w
     · assumption
     · exact ih checked f inRest
 
-/-- A function's calls pass `checkFnCalls` only when their signatures pass `checkCallSigs`. -/
-theorem checkFnCalls_sigs {scope : Driver.CallScope} {fn : Fn}
-    (checked : Driver.checkFnCalls scope fn = .ok ()) :
-    Driver.checkCallSigs scope fn (Lower.callSites fn.body) = .ok () := by
-  unfold Driver.checkFnCalls at checked
-  split at checked
-  · cases checked
-  · exact checked
-
-/-- Each call that passes `checkCallSigs` is made at the signature of a function or instance
-before the function, or at the declaration's when the callee is none of those. -/
-theorem checkCallSigs_mem {scope : Driver.CallScope} {fn : Fn} :
-    ∀ {sites : List (String × Sig)}, Driver.checkCallSigs scope fn sites = .ok () →
-      ∀ sym sig, (sym, sig) ∈ sites →
-        ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym = some sig ∨
-          ∃ decl, Decl.find? scope.imports sym = some decl ∧ decl.sig = sig
-  | [], _, _, _, member => by cases member
-  | (sym', sig') :: rest, checked, sym, sig, member => by
-    simp only [Driver.checkCallSigs] at checked
-    rcases List.mem_cons.mp member with same | inRest
-    · cases same
-      repeat' split at checked
-      all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
-    · have restOk : Driver.checkCallSigs scope fn rest = .ok () := by
-        repeat' split at checked
-        all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
-      exact checkCallSigs_mem restOk sym sig inRest
-
 /-- A symbol a list of functions gives a signature in `lookup` is one of the functions'. -/
 theorem lookup_fns {sym : String} {sig : Sig} :
     ∀ {fns : List Fn}, (fns.map fun f => (f.name, f.sig)).lookup sym = some sig →
@@ -256,12 +229,12 @@ theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Inst
       List.any_eq_false, beq_iff_eq] at this
     grind [List.contains_iff_mem]
 
-/-- Each function a body that an import publishes calls is declared by an import, when the
-imports pass `checkPublishedCalls`. -/
+/-- Each function a body that an import publishes calls is declared by an import that is not
+generic, when the imports pass `checkPublishedCalls`. -/
 theorem checkPublishedCalls_mem {imports : List Decl}
     (checked : checkPublishedCalls imports = .ok ()) :
     ∀ decl ∈ imports, ∀ body, decl.inlineBody = some body →
-      ∀ sym ∈ body.body.callees, ∃ other ∈ imports, other.name = sym := by
+      ∀ sym ∈ body.body.callees, ∃ other ∈ imports, other.name = sym ∧ other.generic = none := by
   intro decl member body published sym called
   unfold checkPublishedCalls at checked
   split at checked
@@ -295,40 +268,6 @@ theorem lower_fns {width : Width} {module : Module} {flatModule : Flat.Module}
     assumption
 
 /-! ## Declarations -/
-
-/-- What `declareFns` gives the function at each position of a list none of which is generic:
-its compiled form and the declaration at that position, computed against the declarations before
-it. -/
-theorem declareFns_at {toolchain : Toolchain} {scope : Driver.DeclScope toolchain} :
-    ∀ {known : Driver.KnownDecls} {fns : List Fn} {decls : List Decl},
-      (∀ fn ∈ fns, fn.params.isEmpty = true) →
-      Driver.declareFns toolchain scope known fns = .ok decls →
-      ∀ index src, fns[index]? = some src → ∃ (fn : CompiledFn toolchain) (decl : Decl),
-        compiledFn toolchain scope.parts src = .ok fn ∧ decls[index]? = some decl ∧
-          declare toolchain (known.exports ++ decls.take index ++ scope.imports ++ known.instances)
-            fn = .ok decl
-  | _, [], _, _, _, _, _, found => by cases found
-  | known, published :: rest, decls, concrete, declared, index, src, found => by
-    simp only [Driver.declareFns, concrete published List.mem_cons_self, ↓reduceIte, bind,
-      Except.bind] at declared
-    split at declared; · cases declared
-    rename_i fn fnOk
-    split at declared; · cases declared
-    rename_i decl declOk
-    split at declared; · cases declared
-    rename_i later laterOk
-    simp only [pure, Except.pure, Except.ok.injEq] at declared
-    subst declared
-    cases index with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
-      subst found
-      exact ⟨fn, decl, fnOk, rfl, by simpa using Driver.stage_ok declOk⟩
-    | succ index =>
-      obtain ⟨fn', decl', fnOk', found', declOk'⟩ :=
-        declareFns_at (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk index
-          src (by simpa using found)
-      exact ⟨fn', decl', fnOk', by simpa using found', by simpa [List.append_assoc] using declOk'⟩
 
 /-- The stack a declaration gives a function is its frame and the largest stack that the
 declarations before it give the functions its code calls, `cStack` for a function without one. -/
@@ -376,18 +315,16 @@ theorem dataAddrAt_aligned {L : LinkTarget} (frame : Backend.Frame L.Reg) {sp : 
 
 variable {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
 
-/-- The functions of a concrete module are not generic. -/
+/-- The functions of the module are not generic. -/
 theorem UnitSetting.fnsConcrete (setting : UnitSetting program step) :
-    ∀ f ∈ step.module.fns, f.params.isEmpty = true := by
-  have concrete := setting.concrete
-  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
-  exact concrete.2
+    ∀ f ∈ step.module.fns, f.params.isEmpty = true :=
+  setting.concrete
 
 /-- The declarations a function of a module is declared against give their symbols' stacks and
 costs. -/
 theorem UnitSetting.known_decl (setting : UnitSetting program step) {index : Nat} {sym : String}
     {d : Decl}
-    (found : Decl.find? (step.unit.interface.exports.take index ++ step.imports) sym = some d) :
+    (found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym = some d) :
     d.name = sym ∧ program.symbolStack sym = d.stack ∧ program.symbolCost sym = d.bound := by
   have named : d.name = sym := by simpa using List.find?_some found
   have member := List.mem_of_find?_eq_some found
@@ -402,18 +339,18 @@ theorem UnitSetting.known_decl (setting : UnitSetting program step) {index : Nat
 among those the function at the position is declared against. -/
 theorem UnitSetting.known_of (setting : UnitSetting program step) {index : Nat} {sym : String}
     (defined : sym ∈ (step.module.fns.take index).map (·.name) ∨
-      ∃ decl ∈ step.imports, decl.name = sym) :
-    ∃ d, Decl.find? (step.unit.interface.exports.take index ++ step.imports) sym = some d := by
-  suffices ∃ d ∈ step.unit.interface.exports.take index ++ step.imports, d.name = sym by
+      ∃ decl ∈ step.known, decl.name = sym) :
+    ∃ d, Decl.find? (step.unit.interface.exports.take index ++ step.known) sym = some d := by
+  suffices ∃ d ∈ step.unit.interface.exports.take index ++ step.known, d.name = sym by
     obtain ⟨d, member, named⟩ := this
-    cases found : Decl.find? (step.unit.interface.exports.take index ++ step.imports) sym with
+    cases found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym with
     | some d' => exact ⟨d', rfl⟩
     | none =>
       have := List.find?_eq_none.mp found d member
       simp [named] at this
   rcases defined with early | ⟨decl, imported, named⟩
-  · rw [List.map_take, ← Driver.compileUnit_names setting.concrete setting.compiled,
-      ← List.map_take] at early
+  · obtain ⟨_, stepFacts⟩ := setting.compiles
+    rw [List.map_take, ← stepFacts.names, ← List.map_take] at early
     obtain ⟨d, member, named⟩ := List.mem_map.mp early
     exact ⟨d, List.mem_append_left _ member, named⟩
   · exact ⟨decl, List.mem_append_right _ imported, named⟩
@@ -439,25 +376,17 @@ theorem inlined_names (imports : List Decl) (fns : List Fn) :
 checked, the declarations of its functions in order, and its functions after the Core passes.
 This is proof-only evidence. -/
 structure Compiled {L : LinkTarget} (step : CompileStep) (parts : UnitParts L.toolchain) : Prop where
-  /-- the compile up to the object gives `parts` -/
-  partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts
-  /-- what the compile checked -/
-  facts : Driver.PartsFacts L.toolchain step.imports step.module parts
-  /-- the declarations of the module's functions -/
-  declared : Driver.declareFns L.toolchain ⟨parts, step.imports, step.module⟩ ⟨[], []⟩
-    step.module.fns = .ok step.unit.interface.exports
+  /-- what the compile gives -/
+  stepFacts : StepFacts L.toolchain step parts
   /-- the module's functions after the Core passes -/
   rewritten : parts.rewritten.fns = inlined step.imports step.module.fns
 
-/-- The compile of a concrete module gives it as `Compiled` says. -/
+/-- The compile of a module none of whose functions is generic gives it as `Compiled` says. -/
 theorem UnitSetting.compiledParts (setting : UnitSetting program step) :
     ∃ parts : UnitParts L.toolchain, Compiled step parts := by
-  obtain ⟨parts, partsOk, facts, -, -, instances, instancesOk, declared⟩ :=
-    (Driver.compileUnit_facts setting.compiled).parts
-  rw [Driver.importedInstances_concrete setting.concrete] at instancesOk
-  cases instancesOk
-  refine ⟨parts, partsOk, facts, declared, ?_⟩
-  rw [facts.rewritten]
+  obtain ⟨parts, stepFacts⟩ := setting.compiles
+  refine ⟨parts, stepFacts, ?_⟩
+  rw [stepFacts.facts.rewritten]
   simp only [Inline.module, Driver.concreteModule, inlined,
     List.filter_eq_self.mpr setting.fnsConcrete]
   rfl
@@ -473,26 +402,31 @@ theorem distinct (setting : UnitSetting program step) (compiled : Compiled step 
   exact setting.distinct
 
 /-- The function at one position of a module as its compile gives it: its definition, its
-compiled form, whose term after the Core passes is the inliner's output from it, and its
-declaration, which is the unit's at that position and computed against the declarations before
-it and the imports. This is a mix: the first three fields are data, the rest proofs. -/
+compiled form, whose term after the Core passes is the inliner's output from it, the declaration
+`declare` computes for it against the declarations before it and those of the compile, and the
+unit's declaration at that position, which covers it. This is a mix: the first four fields are
+data, the rest proofs. -/
 structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) where
   /-- the function as its module defines it -/
   src : Fn
   /-- its compiled form -/
   fn : CompiledFn L.toolchain
-  /-- its declaration -/
+  /-- the declaration computed from its code -/
+  own : Decl
+  /-- the unit's declaration of it -/
   decl : Decl
   /-- it is the module's function at the position -/
   found : step.module.fns[index]? = some src
   /-- the compile gives its compiled form -/
   compiled : compiledFn L.toolchain parts src = .ok fn
-  /-- its declaration is the unit's at the position -/
+  /-- the unit's declaration is at the position -/
   exported : step.unit.interface.exports[index]? = some decl
-  /-- its declaration is computed against the declarations before it and the imports -/
+  /-- the declaration computed from its code is against the declarations before it and those of
+  the compile -/
   declared :
-    declare L.toolchain (step.unit.interface.exports.take index ++ step.imports) fn =
-      .ok decl
+    declare L.toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own
+  /-- the unit's declaration covers it -/
+  covers : DeclCovers L.toolchain (step.unit.interface.exports.take index ++ step.known) fn own decl
   /-- its term after the Core passes is the inliner's output from it -/
   core : fn.core = inlinedAt step.imports step.module.fns index src
 
@@ -500,8 +434,8 @@ structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) 
 theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
     {src : Fn} (found : step.module.fns[index]? = some src) :
     ∃ fnAt : At step parts index, fnAt.src = src := by
-  obtain ⟨fn, decl, fnOk, exported, declOk⟩ :=
-    declareFns_at setting.fnsConcrete compiled.declared index src found
+  obtain ⟨fn, own, decl, fnOk, exported, declOk, covers⟩ :=
+    compiled.stepFacts.declared index src found (setting.fnsConcrete src (List.mem_of_getElem? found))
   have core : fn.core = inlinedAt step.imports step.module.fns index src := by
     have rewrittenAt : parts.rewritten.fns[index]? =
         some (inlinedAt step.imports step.module.fns index src) := by
@@ -510,7 +444,7 @@ theorem at_ (setting : UnitSetting program step) (compiled : Compiled step parts
       (test := (·.name == src.name)) (fun other => by simp [inlinedAt])
     rw [(Driver.compiledFn_facts fnOk).core] at this
     exact Option.some.inj this
-  exact ⟨⟨src, fn, decl, found, fnOk, exported, by simpa using declOk, core⟩, rfl⟩
+  exact ⟨⟨src, fn, own, decl, found, fnOk, exported, declOk, covers, core⟩, rfl⟩
 
 /-- Each function of a module after the Core passes has its signature in the setting. -/
 theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled step parts) :
@@ -526,22 +460,30 @@ theorem rewritten_sig (setting : UnitSetting program step) (compiled : Compiled 
     obtain ⟨named, signed, -⟩ := Driver.declare_name fnAt.declared
     have decls := setting.placed.decls fnAt.decl
       (List.mem_append_left _ (List.mem_of_getElem? fnAt.exported))
-    rw [named, signed, fnAt.core, found] at decls
+    rw [fnAt.covers.name, fnAt.covers.sig, named, signed, fnAt.core, found] at decls
     exact decls.1
 
 /-- The calls of the function at a position of a module, after the Core passes, pass
-`checkFnCalls` against the functions before it and the imports. -/
+`checkFnCalls` against the functions before it and the declarations of the compile. -/
 theorem recheck (setting : UnitSetting program step) (compiled : Compiled step parts) {index : Nat}
     (fnAt : At step parts index) :
-    Driver.checkFnCalls ⟨step.imports, parts.rewritten, parts.rewritten.fns.take index, []⟩
+    Driver.checkFnCalls ⟨step.known, parts.rewritten, parts.rewritten.fns.take index, []⟩
       fnAt.fn.core = .ok () := by
-  have calls :=
-    compiled.facts.recheckedCalls [] (Driver.importedInstances_concrete setting.concrete)
+  have calls := compiled.stepFacts.facts.recheckedCalls step.instances compiled.stepFacts.instances
+  -- the module defines no generic function, so it calls no instance of its own
   have own : Driver.ownInstances step.imports step.module = [] := by
-    have concrete := setting.concrete
-    simp only [Driver.concrete, Bool.and_eq_true, List.isEmpty_iff] at concrete
-    simp [Driver.ownInstances, concrete.1]
-  rw [own, List.append_nil] at calls
+    refine List.filterMap_eq_nil_iff.mpr fun request _ => ?_
+    split
+    · rename_i defined
+      simp only [Driver.instanceSig]
+      obtain ⟨g, gMember, named⟩ := List.any_eq_true.mp defined
+      cases found : step.module.fns.find? (·.name == request.generic) with
+      | none => simp at found; exact absurd gMember (found g · |>.elim (by simpa using named))
+      | some f =>
+        have plain := setting.fnsConcrete f (List.mem_of_find?_eq_some found)
+        simp [plain]
+    · rfl
+  rw [own] at calls
   have concrete : ∀ g ∈ parts.rewritten.fns, g.params.isEmpty = true := by
     intro g member
     rw [compiled.rewritten] at member
@@ -555,23 +497,22 @@ theorem recheck (setting : UnitSetting program step) (compiled : Compiled step p
       exact setting.fnsConcrete src (List.mem_of_getElem? srcFound)
   have coreAt : parts.rewritten.fns[index]? = some fnAt.fn.core := by
     simp [compiled.rewritten, inlined, List.getElem?_mapIdx, fnAt.found, fnAt.core]
-  simpa using Driver.checkFnsCalls_at concrete calls index fnAt.fn.core coreAt
+  simpa [CompileStep.known] using Driver.checkFnsCalls_at concrete calls index fnAt.fn.core coreAt
 
 /-- Each function the function at a position of a module calls after the Core passes is a
-function of the module before it or a declaration of the compile. -/
+function of the module before it or a declaration of the compile that is not generic. -/
 theorem core_callees (setting : UnitSetting program step) (compiled : Compiled step parts)
     {index : Nat} (fnAt : At step parts index) :
-    ∀ sym ∈ fnAt.fn.core.body.callees,
-      sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym := by
+    ∀ sym ∈ fnAt.fn.core.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
+      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none := by
   intro sym member
-  have defines := Driver.checkFnCalls_defines (compiled.recheck setting fnAt) member
-  simp only [Driver.CallScope.defines, Bool.or_eq_true, List.any_eq_true, beq_iff_eq,
-    List.not_mem_nil, false_and, exists_false, or_false] at defines
-  rcases defines with ⟨g, early, named⟩ | ⟨decl, imported, named⟩
+  rcases Driver.checkFnCalls_callees (compiled.recheck setting fnAt) member with
+    early | inScope | imported
   · left
     rw [List.map_take, ← inlined_names step.imports, ← compiled.rewritten, ← List.map_take]
-    exact List.mem_map.mpr ⟨g, early, named⟩
-  · exact Or.inr ⟨decl, imported, named⟩
+    simpa using early
+  · simp at inScope
+  · exact Or.inr imported
 
 end Compiled
 
@@ -594,24 +535,21 @@ theorem UnitSetting.checked (setting : UnitSetting program step)
     {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
     Inline.checked .w64 (callableAt step index) f := by
-  have types := check_module_at compiled.facts.checked.1 index f
+  have types := check_module_at compiled.stepFacts.facts.checked.1 index f
     (by rw [setting.concreteFns]; exact found)
-  have borrows := borrow_module_fn compiled.facts.checked.2 f
+  have borrows := borrow_module_fn compiled.stepFacts.facts.checked.2 f
     (by rw [setting.concreteFns]; exact List.mem_of_getElem? found)
   rw [setting.concreteFns] at types
   exact ⟨types, borrows⟩
 
-/-- Each function a function of a concrete module calls, as the module defines it, is a function
-before it or a declaration of the compile. -/
+/-- Each function a function of the module calls, as the module defines it, is a function before
+it or a declaration of the compile that is not generic. -/
 theorem UnitSetting.src_callees (setting : UnitSetting program step)
     {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat} {f : Fn}
     (found : step.module.fns[index]? = some f) :
-    ∀ sym ∈ f.body.callees,
-      sym ∈ (step.module.fns.take index).map (·.name) ∨ ∃ decl ∈ step.imports, decl.name = sym := by
-  obtain ⟨instances, instancesOk, importsOk⟩ := compiled.facts.importsOk
-  rw [Driver.importedInstances_concrete setting.concrete] at instancesOk
-  cases instancesOk
-  simpa using Driver.checkImports_callees setting.concrete importsOk index f found
+    ∀ sym ∈ f.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
+      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none :=
+  compiled.stepFacts.callees setting.fnsConcrete index f found
 
 /-- Each `inline` function the inliner may substitute into the function at a position of a
 module is a body an import publishes or a function of the module before it. -/

@@ -226,7 +226,7 @@ def cApart (units : List CompiledUnit) (addr : String → Option Nat) : Bool :=
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
 each C function a unit calls must be defined by an object or given an address in `cSymbols`, and
 declared by no unit, no symbol a unit declares may be at a C function's address, `init` and
-`step` must be declared by some unit with the reactor's signature, and with bounded stacks when no
+`step` must be declared by some unit with the reactor's signature and not be generic, and with bounded stacks when no
 unit calls C on a system whose system calls the program makes itself, the root must have a
 starting value written as zero bytes and be passed by reference, and the program's bounds come
 from the declarations of `init` and `step` and the reactor's own. -/
@@ -239,8 +239,8 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
     match Core.Decl.find? decls sym with
     | none => .error s!"link: no unit declares {sym}"
     | some decl =>
-      if decl.sig = entry.reactorSig then .ok decl
-      else .error s!"link: {sym} does not have the signature (&mut root) → Unit"
+      if decl.sig = entry.reactorSig ∧ decl.generic = none then .ok decl
+      else .error s!"link: {sym} is generic or does not have the signature (&mut root) → Unit"
   let init ← declOf entry.init
   let step ← declOf entry.step
   if toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
@@ -278,40 +278,78 @@ def Build.ledger (built : Build) (toolchain : Toolchain) (units : List CompiledU
 
 /-! ## Programs built from separately compiled modules -/
 
-/-- One compile of a program's module: the declarations it is compiled against, the module and
-its unit. This is data. -/
+/-- One compile of a program: the declarations it is compiled against, the module, the
+declarations of the instances the module calls and its unit. The compile of a module computes the
+declarations of the instances from the generic declarations among its imports, and an instance is
+compiled as a module of one function. This is data. -/
 structure CompileStep where
   /-- the declarations the module is compiled against -/
   imports : List Core.Decl
   /-- the module -/
   module : Core.Module
+  /-- the declarations of the instances the module calls, which its compile computes -/
+  instances : List Core.Decl := []
   /-- the unit its compile gives -/
   unit : CompiledUnit
 
-/-- A module's compile after the units `units`: the module defines no generic function and calls
-no instance, it is compiled against declarations of those units only, and its compile gives its
-unit. This is proof-only evidence. -/
+/-- The declarations a compile's calls are checked against: its imports and the instances its
+module calls. -/
+def CompileStep.known (step : CompileStep) : List Core.Decl := step.imports ++ step.instances
+
+/-- Whether a module is one the headline covers as it is: its functions are not generic and it
+calls instances only at arguments without placeholders, or all its functions are generic, so its
+unit holds no code and declares only generic functions. -/
+def CompileStep.separable (module : Core.Module) : Bool :=
+  (module.fns.all (·.params.isEmpty) && module.instances.all (·.closed)) ||
+    module.fns.all (!·.params.isEmpty)
+
+/-- How a compile gives its unit, after the units `units`. A module is compiled by
+`Driver.compileUnit`, which computes the declarations of the instances it calls. An instance of a
+generic function is compiled by `Driver.compileInstance` in the unit `owner` that defines the
+function, one of `units`, against the declarations `Driver.instanceKnown` reads from that unit, as
+the module of its one function, which calls each instance the generic body calls at the instance's
+arguments. This is proof-only evidence. -/
+inductive CompileStep.Compiles (toolchain : Toolchain) (units : List CompiledUnit) :
+    CompileStep → Prop where
+  /-- a module, compiled against its imports -/
+  | module {step : CompileStep} :
+      CompileStep.separable step.module = true →
+      Driver.importedInstances toolchain.width step.imports step.module.instances =
+        .ok step.instances →
+      Driver.compileUnit toolchain step.imports step.module = .ok step.unit →
+      CompileStep.Compiles toolchain units step
+  /-- an instance, compiled in its owner's unit -/
+  | inst {step : CompileStep} (owner : CompiledUnit) (request : Core.Instance) (generic : Core.Fn) :
+      owner ∈ units →
+      owner.generics.find? (·.name == request.generic) = some generic →
+      Driver.instanceKnown toolchain owner request = .ok step.imports →
+      step.module = Driver.instanceModule (Driver.instanceFn owner generic request.symbol request) →
+      step.instances = [] →
+      Driver.compileInstance toolchain step.imports owner request = .ok step.unit →
+      CompileStep.Compiles toolchain units step
+
+/-- A compile after the units `units`: it is compiled against declarations of those units only,
+the instances its module calls among them, and gives its unit as `Compiles` says. This is
+proof-only evidence. -/
 structure CompileStep.After (toolchain : Toolchain) (units : List CompiledUnit)
     (step : CompileStep) : Prop where
-  /-- the module defines no generic function and calls no instance -/
-  concrete : Driver.concrete step.module = true
   /-- it is compiled against declarations of the units before it -/
-  imports : ∀ decl ∈ step.imports, decl ∈ CompiledUnit.exports units
-  /-- its compile gives its unit -/
-  compiled : Driver.compileUnit toolchain step.imports step.module = .ok step.unit
+  imports : ∀ decl ∈ step.known, decl ∈ CompiledUnit.exports units
+  /-- it gives its unit -/
+  compiles : step.Compiles toolchain units
 
 /-- A program compiled one module at a time, as the theorem sees it: `meaning` gives, for each
 oracle, the source meanings of the functions of the modules so far, and `units` their compiled
 units, in link order. Each module is compiled by `Driver.compileUnit` against declarations of
 earlier units only, and its functions' meanings extend those of the earlier modules. Nothing here
 joins the bodies of several modules: each step adds one module, seen by its compile only through
-the declarations it imports. The modules are concrete, because the units of the instances of
-generic functions are compiled apart from the modules, by `Driver.withInstances`. This is
+the declarations it imports, or the instance of a generic function that `Driver.withInstances`
+compiles in the unit of an earlier module, whose meaning is the instance's function. This is
 proof-only evidence. -/
 inductive Separate (toolchain : Toolchain) : (Oracle → Core.Env) → List CompiledUnit → Prop where
   /-- the program with no modules -/
   | empty : Separate toolchain (fun _ _ _ _ => none) []
-  /-- one more module, compiled against declarations of the units before it -/
+  /-- one more module or instance, compiled against declarations of the units before it -/
   | add {meaning : Oracle → Core.Env} {units : List CompiledUnit} (step : CompileStep) :
       Separate toolchain meaning units → step.After toolchain units →
       Separate toolchain (fun oracle => moduleEnv toolchain.width oracle (meaning oracle) step.module)

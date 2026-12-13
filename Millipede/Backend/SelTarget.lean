@@ -417,6 +417,56 @@ theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
       realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
     ⟨steps, final, ran, exit, inside, fun _ none => by cases none⟩
 
+/-- **Code that realises a meaning within some bytes of stack realises it within more.** A call
+allowed more stack hides more of the caller's memory from the meaning, which the smaller
+realisation reads as hidden bytes that keep their values, and its stack pointer stays within the
+smaller region, which the larger contains. -/
+theorem Realises.mono_need {env : t.Env} {code : List CodePiece} {addr need need' : Nat}
+    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    (more : need ≤ need') (realises : t.Realises env code addr need meaning) :
+    t.Realises env code addr need' meaning := by
+  intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
+  -- the bytes the larger call hides, its stack among them
+  let hidden' : Nat → Bool := fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a
+  have inside : ∀ a, inRange (sp.toNat + t.retBytes - need) need a = true →
+      inRange (sp.toNat + t.retBytes - need') need' a = true := by
+    have := entryOk.stackRoom.1
+    intro a within
+    simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at within ⊢
+    omega
+  have sameView : (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) =
+      fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a := by
+    funext a
+    cases small : inRange (sp.toNat + t.retBytes - need) need a
+    · simp [hidden']
+    · simp [hidden', inside a small]
+  have entryOk' : t.EntryOk addr args retAddr need entry sp :=
+    { entryOk with
+      stackRoom := ⟨Nat.le_trans more entryOk.stackRoom.1, by
+        have room := entryOk.stackRoom.2
+        simp only [Memory.writable, List.all_eq_true, List.mem_range] at room ⊢
+        intro i lt
+        have := room (i + (need' - need)) (by have := entryOk.stackRoom.1; omega)
+        rwa [show sp.toNat + t.retBytes - need' + (i + (need' - need)) =
+          sp.toNat + t.retBytes - need + i by have := entryOk.stackRoom.1; omega] at this⟩ }
+  obtain ⟨steps, final, ran, exit, within⟩ :=
+    realises entry sp retAddr args linMem hidden' outcome codeIn entryOk' (sameView ▸ view) defined
+      holds
+  refine ⟨steps, final, ran, ?_, fun k state le ran' => ?_⟩
+  · rcases exit with exit | early
+    · refine Or.inl { exit with mem := fun a outside => ?_, readable := fun a readable => ?_ }
+      · have small : inRange (sp.toNat + t.retBytes - need) need a = false := by
+          cases small : inRange (sp.toNat + t.retBytes - need) need a
+          · rfl
+          · rw [inside a small] at outside; cases outside
+        rw [exit.mem a small]
+        simp [hidden', outside]
+      · obtain ⟨readable, notHidden⟩ := exit.readable a readable
+        exact ⟨readable, by simp only [hidden', Bool.or_eq_false_iff] at notHidden; exact notHidden.1⟩
+    · exact Or.inr early
+  · obtain ⟨sp', spIs, low, high⟩ := within k state le ran'
+    exact ⟨sp', spIs, by omega, high⟩
+
 /-- The address of the data block of a selected function whose stack pointer at entry is `sp`. -/
 def dataAddrAt (frame : Frame t.Reg) (sp : BitVec 64) : Nat :=
   sp.toNat + t.retBytes - frame.stackBytes + frame.dataOffset
