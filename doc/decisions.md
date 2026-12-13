@@ -1367,3 +1367,56 @@ No example is refused.
 A `borrow2` of places that hold references is accepted by the checks but its value cannot be kept
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
+
+## Write cursors
+
+- A writer is a cursor whose slice is exclusive. A parameter `(w : &mut Writer T)` is the two
+  parameters `(w_data : &mut [T])` and `(w : &mut Window)`, so a writer has the cursor's calling
+  convention, its recast of the window at a call and its final type `Window w.lo w.hi`, which says
+  that the position, the window's `lo`, only advances. `cursorParams?`, `cursorOf?`, `cursorArgs`
+  and the members of `Meta/Slice.lean` take a kind, read, write or sticky, rather than a second
+  copy of each function being written for writers.
+- A local writer `let mut w := buf.writer` names the array variable, the array of a `&mut`
+  parameter or the exclusive slice parameter it writes as its data, rather than binding an
+  exclusive slice to a local, which Core's checks refuse. `w.put b` is the assignment of element
+  `w.pos` of that place, then of the window, so Core and the borrow checker see only places they
+  already know.
+- A contract names `w.written`, the elements of the slice before the position, each byte or word
+  read as its natural number, as a contract reads every byte. It is computed from the slice and the
+  window, so a writer has no ghost state. `written_put` and `written_put_after` say what a write
+  does to it, and `length_written` is instantiated for every `written` that `grind` sees, so a
+  contract that states what a call appends also tells the caller where the position ends.
+- The window's type says that a writer's end does not grow, but a caller needs to know that it does
+  not move at all, to show that there is room for what it writes after a call. The postcondition of
+  every function that takes a writer therefore has the conjunct `w'.end = w.end`, which
+  `writerFacts` adds and the automation proves, and a function without `ensures` is given one. A
+  loop that writes keeps the end in its invariant. A type that fixed the end would have needed a
+  second window code in the typed terms, which `Typed.Code` and its soundness proof do not have.
+- A call that lends an exclusive slice writes the callee's elements back with `Op.spanWrite`,
+  which `vcgen` reads by the triple `spanWrite_spec` rather than by unfolding it, so the array
+  after the call is a variable with one equation. Unfolded, the array after the call holds the
+  array before it twice, so a function that lends one writer to several calls in a row, as every
+  serialiser does, had terms that doubled with each call, and four calls took minutes.
+- `w.end` is the window's `hi`, an `abbrev` that Lean parses after a dot although `end` is a
+  keyword. `w.len` is the room left, as it is for a cursor.
+- A writer refuses `advance`, `dropBack`, `take`, `rest`, `peek` and `w[i]`, because a position
+  that moved without a write would make `w.written` hold bytes that no `put` wrote. A writer is not
+  lent to a cursor parameter, nor a cursor to a writer parameter.
+- Sticky failure is a second type over the same representation. `Sticky T` is a writer and a flag
+  `w_ok : &mut Bool`, a third parameter, so a sticky writer is lent to a writer parameter as its
+  writer, which lets a field of known size be written with obligations after one test of room. A
+  single type with the flag in every writer would add a parameter to every call and a conjunct
+  about the flag to every contract that has no use for it.
+- `w.put b` of a sticky writer is a call of `Millipede.Lib.Writer.stickyPut`, an `inline` function
+  whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
+  automation could not take apart: two writes in a row were not proved and four took minutes
+  before failing. The call is read through its contract, `ok' → ok ∧ w'.written = w.written ++
+  [b]`, which is the fixed lemma of sticky failure, and a run of writes composes it by list
+  concatenation. A module that writes through a sticky writer therefore imports
+  `Millipede.Lib.Writer`, and a precompiled module, which every test is, cannot, so the sticky
+  writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+- The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
+  assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
+  function's own contract states `w'.ok → w.ok` when its callers need it.
+- `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
+  is linear and so cannot be ignored.

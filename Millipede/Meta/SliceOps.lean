@@ -278,24 +278,27 @@ def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) 
 
 open Std.WP in
 /-- The array a call gives back for an exclusive slice is the array it lent with the slice's
-elements replaced. `vcgen` reads the write-back by this triple, so its result is a variable with
+elements replaced, and the slice's elements alone when the span is the whole array, as it is for a
+writer lent whole. `vcgen` reads the write-back by this triple, so its result is a variable with
 this equation: unfolded, the result would hold the array lent twice, and a run of calls that lend
 one slice would double the terms of the proof with each call. -/
 @[spec] theorem spanWrite_spec {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
     Std.WP.Triple (spanWrite a sp new) (sp.start + sp.len ≤ n ∧ new.len = sp.len)
-      (fun r => (sp.start = 0 → sp.len = n → r.toList = new.toList) ∧
-        r.toList = a.toList.take sp.start ++ new.toList ++ a.toList.drop (sp.start + sp.len))
+      (fun r => if sp.start = 0 ∧ sp.len = n then r.toList = new.toList
+        else r.toList = a.toList.take sp.start ++ new.toList ++ a.toList.drop (sp.start + sp.len))
       Lean.Order.bot := by
   vcgen [spanWrite, splice]
   all_goals grind [Slice.toList_toVector]
 
 open Std.WP in
-/-- The elements a call passes for an exclusive slice are those of its span, and all the array's
-when the span is the whole array, as it is for a writer lent whole. -/
+/-- The elements a call passes for a slice are those of its span, and all the array's when the span
+is the whole array. The case of the whole array keeps `take` and `drop` out of the proofs of
+functions that lend a writer whole to several calls, which `grind` would otherwise rewrite at
+length. -/
 @[spec] theorem spanElems_spec {α : Type} {n : Nat} (a : Arr α n) (sp : Span) :
     Std.WP.Triple (spanElems a sp) (sp.start + sp.len ≤ n ∧ n ≤ sizeMax)
-      (fun s => (sp.start = 0 → sp.len = n → s.toList = a.toList) ∧
-        s.toList = (a.toList.drop sp.start).take sp.len)
+      (fun s => if sp.start = 0 ∧ sp.len = n then s.toList = a.toList
+        else s.toList = (a.toList.drop sp.start).take sp.len)
       Lean.Order.bot := by
   vcgen [spanElems, sliceArr]
   all_goals

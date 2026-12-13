@@ -58,6 +58,14 @@ sizes. It is the natural output side of derived serialisation, which as proposed
 `Arr UInt8 N`. Prior art includes BoringSSL's CBB, Rust's `bytes::BufMut` and the serialisers of
 LowParse in Low*.
 
+Status: built. A writer is a cursor whose slice is exclusive, and a local writer writes an array
+variable or an exclusive slice parameter in place rather than holding the slice in a local
+(`Millipede/Meta/Slice.lean`). `w.written` and the lemmas that `grind` reads it with are in
+`Millipede/Meta/SliceOps.lean`. The window's type says only that the end does not grow, so every
+function that takes a writer also states `w'.end = w.end`, which the elaborator adds and the
+automation proves. `Millipede/Tests/MetaWriter.lean` tests writers, and
+`Millipede/Examples/WireA.lean` and `WireB.lean` serialise DNS-style responses with them.
+
 ### Disjoint splits and chunks of an exclusive slice
 
 In-place algorithms often work on two parts of one buffer at once. A merge reads one half while it
@@ -411,6 +419,13 @@ concatenation of every `put`. A serialiser of many fields then has a body with n
 one test at the end, and the bounds proof moves from every write to one `if`. This combines the
 write cursor with a relation-preserving flag and adds nothing of its own. Prior art is Go's
 `bufio.Writer` and the sticky flags of IEEE 754.
+
+Status: built as a second type over the writer's representation, `Sticky T`, which is a writer and
+a flag `w_ok` and is lent to a writer parameter as its writer. Its `put` is a call of the `inline`
+function `Millipede.Lib.Writer.stickyPut`, whose contract `ok' → ok ∧ w'.written = w.written ++ [b]`
+is the fixed lemma, so a module that uses it imports `Millipede/Lib/Writer.lean`. `w.finish` gives
+`ok w.pos` or `err ()`. The flag only falls because nothing else writes it, which no type states.
+`answerSticky` of `Millipede/Examples/WireB.lean` writes a header in the sticky style.
 
 ### Fields with a transition relation
 
