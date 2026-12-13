@@ -123,6 +123,10 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let some result := result? | return some (none, generic)
   let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
     $result)
+  -- an extern with a contract gives back a result that meets it where its event meets it
+  let contract := (← getEnv).contains (c ++ `Assumption)
+  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
+    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* ($v).1)
   let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig))
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
@@ -132,14 +136,19 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
     `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
   let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
     Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
-      (fun $v:ident => $post) Lean.Order.bot)
+      (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
+  let event ← `(by
+    obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+    show $post
+    revert __mp_hr __mp_he __mp_hw
+    $atWidths:tactic)
+  let proved ← if contract then
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
+    else pure event
   let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
     Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $atWidths:tactic)
-      (fun $v:ident __mp_hv => by
-        obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
-        show $post
-        revert __mp_hr __mp_he __mp_hw
-        $atWidths:tactic))
+      (fun $v:ident __mp_hv => $proved))
   return some (some (stmt, proof), generic)
 
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
@@ -316,8 +325,9 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
   let env ← getEnv
-  let contracts := (callees.eraseDups.filter (fun c => env.contains (c ++ `Pre))).flatMap fun c =>
-    [mkCIdent (c ++ `Pre), mkCIdent (c ++ `Post)]
+  -- an extern with a contract has a postcondition and no precondition
+  let contracts := callees.eraseDups.flatMap fun c =>
+    ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
   let contracts := contracts.toArray
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>

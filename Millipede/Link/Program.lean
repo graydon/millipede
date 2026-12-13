@@ -226,6 +226,17 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
                (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
              else none }
 
+/-- The ledger of the executable `linkUnits` built for `entry` from `units`, named after the
+program. It names no theorem, because none covers the executable's bytes yet, and no system calls
+or extern contracts, which the caller adds. -/
+def Build.ledger (built : Build) (toolchain : Toolchain) (units : List CompiledUnit)
+    (entry : ProgramEntry) : Ledger.Ledger :=
+  { program := entry.name, executable := entry.name, size := built.executable.length,
+    syscalls := [], cFunctions := Driver.cFunctions units,
+    models := Ledger.loaderModel toolchain.objectFormat.name :: Ledger.leanModels,
+    theoremName := none, entryCode := toolchain.entryCode, stackBound := built.stackBound,
+    instructionBound := built.stepBound.map toString, assumptions := [Ledger.stackAssumption] }
+
 /-! ## Programs built from separately compiled modules -/
 
 /-- One compile of a program's module: the declarations it is compiled against, the module and

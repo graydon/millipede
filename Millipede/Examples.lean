@@ -9,3 +9,5 @@ public import Millipede.Examples.MultiSame
 public import Millipede.Examples.Tokens
 public import Millipede.Examples.CapUpper
 public import Millipede.Examples.CursorB
+public import Millipede.Examples.LineProto
+public import Millipede.Examples.LineServer
