@@ -13,10 +13,17 @@ to it carries the obligation that the diagram allows the move, which `mp def` de
 the `match` that fixes the state before it, and each function lent a connection publishes in
 `f.keeps` that its state only moved along the diagram.
 
+The server reaches the world through two C functions: `send` answers a peer with a control
+segment and gives 0 when it went out, and `recvSeg` reads the next segment. `accept` answers an
+opening segment before it takes the slot, and it is marked `atomic`: it returns `err` when the
+slot is not idle or the answer did not go out, and then leaves the connection as it was, though the
+world holds the failed send. `handle` applies a segment to a connection, so it calls the world too,
+and its `keeps` is proved through the relation that `accept`'s postcondition carries.
+
 `drain` charges the bytes of a segment to a work budget, one unit each, so its declaration says
-that it only spent the budget, and `credit` counts them on an open connection. `handle` applies a
-segment to a connection. `Millipede.Examples.ConnB` keeps a table of these connections in a
-server's root, through their declarations alone.
+that it only spent the budget, and `credit` counts them on an open connection.
+`Millipede.Examples.ConnB` keeps a table of these connections in a server's root, through their
+declarations alone.
 -/
 
 set_option experimental.vcgen true
@@ -58,6 +65,14 @@ inductive ConnState.Step : ConnState → ConnState → Prop where
 
 mp guard ConnState step ConnState.Step
 
+-- answer the peer of connection `id` with a control segment of kind `kind`, giving 0 when it went
+-- out
+mp extern c "mp_send" send (kind : UInt64) (id : UInt64) stack 32 cost 64 : UInt64
+-- read the next segment from `fd`, packed in a word: its kind in the low byte, where 1 opens, 2
+-- acknowledges, 3 resets, 4 closes and 5 carries data, the slot of its connection in the next byte,
+-- and the bytes of data it carries above them
+mp extern c "mp_recvseg" recvSeg (fd : UInt64) stack 32 cost 64 : UInt64
+
 /-- A closed connection never moves again. -/
 theorem ConnState.closed_stays {s : ConnState}
     (h : Guard.Reach ConnState.Step .closed s) : s = .closed :=
@@ -75,14 +90,17 @@ structure Conn where
 
 mp guard Conn
 
--- accept a connection with identifier `id` into an idle slot, and say whether the slot was idle
-mp def accept (c : &mut Conn) (id : UInt64) : Bool := do
+-- accept a connection with identifier `id` into an idle slot once its answer has gone out;
+-- otherwise leave the slot as it was
+mp def atomic accept (c : &mut Conn) (id : UInt64) : Result Unit Unit := do
   match c.state with
   | .idle =>
+    let sent := send 1 id
+    if sent != 0 then return err ()
     c.id := id
     c.state := .synRcvd
-    return true
-  | _ => return false
+    return ok ()
+  | _ => return err ()
 
 -- the peer's acknowledgement establishes an opening connection
 mp def acknowledge (c : &mut Conn) : Unit := do
@@ -121,23 +139,15 @@ mp def credit (c : &mut Conn) (n : UInt64) : Unit := do
   | .established => c.bytes := c.bytes +% n
   | _ => return
 
-/-- A segment received for a connection. This is data. -/
-structure Segment where
-  /-- what the segment does: 1 opens, 2 acknowledges, 3 resets, 4 closes, 5 carries data, and
-  anything else is no segment -/
-  kind : UInt8
-  /-- the slot of the connection it is for -/
-  slot : UInt64
-  /-- the bytes of data it carries -/
-  len : UInt64
-  deriving Data
-
 -- apply a segment of kind `kind` to the connection `c`, of which `got` bytes of data were paid
--- for, and say whether it accepted a connection with identifier `id`
-mp def handle (c : &mut Conn) (kind : UInt8) (id : UInt64) (got : UInt64) : Bool := do
+-- for, and say whether it accepted a connection with identifier `id`; an opening segment is
+-- answered through the world
+mp def handle (c : &mut Conn) (kind : UInt64) (id : UInt64) (got : UInt64) : Bool := do
   let mut took := false
   if kind == 1 then
-    took := accept (&mut c) id
+    match accept (&mut c) id with
+    | ok _ => took := true
+    | err _ => took := false
   else if kind == 2 then
     acknowledge (&mut c)
   else if kind == 3 then
