@@ -85,6 +85,9 @@ structure FnDecl where
   the place over the parameters, in which parameter `k` is the variable with unique id `k`, and
   whether the accessor has a `requires` clause, which each use then tests -/
   accessor? : Option (Pl × Bool) := none
+  /-- whether the function is marked `atomic`, so that its postcondition says that an `err`
+  leaves each exclusive parameter as it was, which a caller's check of atomicity reads -/
+  atomic : Bool := false
   deriving Inhabited
 
 /-- Whether the function calls an extern, directly or through its callees; such a function has

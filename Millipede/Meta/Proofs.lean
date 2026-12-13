@@ -24,12 +24,14 @@ open Millipede.Core
 /-- The loops of a block, in the order `vcgen` meets them, each with whether it carries the world,
 as a loop of an effectful function that calls the world does. -/
 partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
-  b.foldlM (init := []) fun acc st => return acc ++ (← match st with
-    | .ite _ t e => return (← loopWorlds effectful t) ++ (← loopWorlds effectful e)
-    | .loop _ _ _ _ _ _ body => do
-      let world := effectful && (← (blockCallees body).anyM isEffectful)
-      return world :: (← loopWorlds effectful body)
-    | _ => pure [])
+  b.foldlM (init := []) fun acc st => do
+    -- each arm gives its value with `pure`, since a `return` in an arm would leave the fold's step
+    let loops ← match st with
+      | .ite _ t e => pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
+      | .loop _ _ _ _ _ _ body =>
+        pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: (← loopWorlds effectful body))
+      | _ => pure []
+    return acc ++ loops
 
 /-- The `simp` arguments naming `names`. -/
 def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
@@ -304,14 +306,14 @@ elab "mp_first_error " tac:tactic : tactic =>
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
-of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. `vcgen`
+of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
 reads each `if` followed by more statements with `Spec.bind_ite`, so the conditions grow linearly
 with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of `effectHyps`.
 The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its proofs in
 place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
 result, which `checkSealed` refuses. A loop that carries the world carries it first. -/
-def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
-    TermElabM (TSyntax `tactic) := do
+def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
+    (invariants? : Option (Array Term) := none) : TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
@@ -323,7 +325,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
   -- a loop that carries the world keeps it an extension of the world before the call
-  let invTerms ← loops.toArray.mapM fun
+  let invTerms ← invariants?.getDM <| loops.toArray.mapM fun
     | false => `(fun _ _ _ => True)
     | true => `(fun _ _ __mp_s => ∃ __mp_ev, __mp_s.2.1 = $(mkIdent `__mp_world) ++ __mp_ev)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
@@ -342,7 +344,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
   let (haves, joinParams) ← joinFacts info callees
   let lemmas := lemmas ++ joinParams ++ fxFacts
   let grind ← `(tactic| grind (abstractProof := false) [$lemmas,*])
-  let vc ← if loops.isEmpty then
+  let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
