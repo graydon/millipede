@@ -8,7 +8,7 @@ public import Std.Tactic.Do
 A program is compiled one part at a time, where a part is a function of a module, and each part
 is proved to realise the declaration of its symbol assuming only that the symbols it calls
 realise theirs. To realise a declaration is to behave at the machine level as the declaration
-says, which `X64.Realises` makes precise for x86-64. This file holds the step that joins those
+says, which `Backend.SelTarget.Realises` makes precise. This file holds the step that joins those
 theorems: when every symbol a part calls is defined by an earlier part or is a C function whose
 realisation is trusted, every part realises its declaration.
 

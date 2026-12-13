@@ -481,19 +481,40 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
       (Lean.mkConst ``Bool.true)
     mkForallFVars (gs ++ xs) (← mkImp some_ (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs))
 
+/-- The clause of atomicity of a function marked `atomic`, as a contract over its parameters, its
+result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
+def atomicClause (info : FnDecl) : TermElabM Expr := do
+  let eqs ← info.finals.mapM fun (x, _) => `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
+  let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
+  let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)
+  let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
+  elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
+
+/-- The statement `f.atomic` of a function marked `atomic`: where the precondition holds, the
+normal form `fn` gives a result that meets the clause of atomicity. -/
+def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
+  let atomic ← atomicClause info
+  withParamVars info.params fun xs => do
+    let post (r : Expr) : TermElabM Expr := do
+      return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
+    let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
+      post
+    mkForallFVars xs triple
+
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
     m Term :=
   if xs.isEmpty then pure f else `($f $xs*)
 
 /-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
-states `specStatement`, and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state
-`f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
+states `specStatement`, `f.atomic` states `atomicStatement`, and `f.safe`, `f.contract`,
+`f.denote_eq` and `f.cost_le` state `f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
 def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
   let goal (part : Name) : TermElabM (Option Expr) := pure (some (mkConst (decl.name ++ part)))
   match thm with
   | .str _ "spec" => return some (← specStatement decl)
   | .str _ "pre_of_isSome" => return some (← preOfSomeStatement decl)
+  | .str _ "atomic" => if decl.atomic then return some (← atomicStatement decl) else return none
   | .str _ "safe" => goal `SafeGoal
   | .str _ "contract" => goal `Contract
   | .str _ "denote_eq" => goal `DenoteEq

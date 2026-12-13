@@ -238,12 +238,13 @@ namespace ReactorCode
 
 variable {L : LinkTarget} {run : HeadlineRun}
 
-/-- The stack the loader gives and the reactor's frame lie as `StackFits` says. -/
-theorem stackFits (runs : ReactorRun L) (assumptions : run.Assumptions L.target)
-    (code : ReactorCode L run) : StackFits L run := by
+/-- The stack the loader gives and the reactor's frame lie as `StackFits` says, when the frame
+holds the root. -/
+theorem stackFits (holds : ∀ rootBytes, rootBytes ≤ L.stubStack rootBytes)
+    (assumptions : run.Assumptions L.target) (code : ReactorCode L run) : StackFits L run := by
   obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := L) assumptions.loads
   have fits := code.initCode.fits
-  have holds := runs.frameHoldsRoot run.rootBytes
+  have holds := holds run.rootBytes
   refine ⟨sized, ?_, below, ?_, ?_⟩ <;> simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow] at * <;>
     omega
 
@@ -420,7 +421,7 @@ theorem answers (proved : L.Facts) (adds : L.StepsAddEvent (run.env L)) (runs : 
       code.Match (runs.loopAddr code) next state' ∧
       (∀ bound, run.built.stepBound = some bound → steps ≤ bound) ∧
       L.SpWithin (run.env L) state steps code.lowest run.config.stackTop := by
-  have fits := code.stackFits runs assumptions
+  have fits := code.stackFits runs.frameHoldsRoot assumptions
   have rootBelow : run.rootAddr L ≤ run.config.stackTop := by
     have := fits.root; omega
   have lowestBelow : code.lowest ≤ run.rootAddr L - code.init.need ∧
@@ -549,7 +550,7 @@ theorem match_spIn (runs : ReactorRun L) (assumptions : run.Assumptions L.target
     (code : ReactorCode L run) {source : Reactor.State} {state : L.State}
     (matched : code.Match (runs.loopAddr code) source state) :
     L.SpIn code.lowest run.config.stackTop state := by
-  have fits := code.stackFits runs assumptions
+  have fits := code.stackFits runs.frameHoldsRoot assumptions
   have rootBelow : run.rootAddr L ≤ run.config.stackTop := by have := fits.root; omega
   have rootNat : (BitVec.ofNat 64 (run.rootAddr L)).toNat = run.rootAddr L := by
     simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by have := fits.below; omega)]

@@ -34,6 +34,15 @@ structure CFunction where
   stack : Option Nat
   deriving DecidableEq, Repr
 
+/-- An assumption about the world that an extern's contract states: every answer the extern gives
+meets the contract. This is data. -/
+structure ExternContract where
+  /-- the extern, as its C symbol or system call and its Lean name -/
+  callee : String
+  /-- the contract, as Lean prints its statement -/
+  statement : String
+  deriving DecidableEq, Repr
+
 /-- The ledger of one executable. This is data the driver fills from the build. -/
 structure Ledger where
   /-- the name of the program, as `mp program` declares it -/
@@ -59,6 +68,8 @@ structure Ledger where
   instructionBound : Option String
   /-- assumptions about the world stronger than every real run satisfies -/
   assumptions : List String
+  /-- the contracts of the externs that the program's proofs may assume of the world -/
+  externContracts : List ExternContract := []
   deriving DecidableEq, Repr
 
 /-- The loader model of an object format, by the format's name, with the test that backs it by
@@ -104,6 +115,11 @@ def Ledger.render (ledger : Ledger) : String :=
   line "instruction bound per step" (ledger.instructionBound.getD "none") ++
   String.join (ledger.models.map fun model =>
     line "trusted model" (model.name ++ "; evidence " ++ model.evidence)) ++
-  String.join (ledger.assumptions.map (line "assumption"))
+  String.join (ledger.assumptions.map (line "assumption")) ++
+  String.join (ledger.externContracts.map fun contract =>
+    line "extern contract" (contract.callee ++ ": " ++ contract.statement))
+
+/-- The assumption about the stack that the loader models make of every executable. -/
+def stackAssumption : String := "the stack lies above the first page and below 2^47"
 
 end Millipede.Ledger

@@ -4,6 +4,8 @@
 # audited edit of this guard file (doc/decisions.md, Modularity). One path per line; a line that
 # starts with `#` is a comment.
 Millipede/Meta/Accessor.lean
+Millipede/Meta/Atomic.lean
+Millipede/Meta/AtomicRules.lean
 Millipede/Meta/Cap.lean
 Millipede/Meta/Capability.lean
 Millipede/Meta/Check.lean
@@ -17,6 +19,8 @@ Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
 Millipede/Meta/Indices.lean
 Millipede/Meta/Ir.lean
+Millipede/Meta/Label.lean
+Millipede/Meta/Labeled.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean
