@@ -50,8 +50,10 @@ variable {n : Nat}
 def toList (v : Vec T n) : List T := v.data.toList.take v.count.toNat
 
 /-- A vector holds at most `n` elements. -/
-@[grind .] theorem length_toList_le (v : Vec T n) : v.toList.length ≤ n := by
+theorem length_toList_le (v : Vec T n) : v.toList.length ≤ n := by
   simp [toList, v.fits.1]
+
+grind_pattern length_toList_le => v.toList
 
 /-! The representation, which the proofs of this module unfold and a caller never sees. -/
 
