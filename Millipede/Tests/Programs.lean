@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Tests.Programs.GenericHeadline
 public import Millipede.Tests.Programs.Network
 
 /-!

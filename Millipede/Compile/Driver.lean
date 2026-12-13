@@ -166,6 +166,8 @@ def checkCallSigs (scope : CallScope) (fn : Core.Fn) :
       | some decl =>
         if decl.sig ≠ sig then
           throw s!"{fn.name} calls {sym} at a signature that differs from the declaration of {sym}"
+        if decl.generic.isSome then
+          throw s!"{fn.name} calls the generic function {sym}, which is called only as an instance"
     checkCallSigs scope fn rest
 
 /-- Check that each callee of a function is defined before it or declared, at its signature. -/
@@ -200,12 +202,12 @@ def checkImports (imports : List Core.Decl) (module : Core.Module) : Except Stri
   | .ok (), .ok () =>
     checkFnsCalls { imports, module, earlier := [], instances := opened } module.fns
 
-/-- Check that each body an import publishes calls only functions the imports declare, so that the
-module is compiled against the declarations of every function a body it may inline calls, whether
-or not the inliner can substitute it. -/
+/-- Check that each body an import publishes calls only functions the imports declare, and none
+that is generic, so that the module is compiled against the declarations of every function a body
+it may inline calls, whether or not the inliner can substitute it. -/
 def checkPublishedCalls (imports : List Core.Decl) : Except String Unit :=
   match ((imports.filterMap (·.inlineBody)).flatMap (·.body.callees)).find?
-      fun sym => !imports.any (·.name == sym) with
+      fun sym => !imports.any fun decl => decl.name == sym && decl.generic.isNone with
   | some sym => .error s!"an inline function the module imports calls {sym}, which no \
       declaration the module is compiled with declares"
   | none => .ok ()
@@ -676,6 +678,20 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   return { object := parts.object, interface := { name := promised.name, exports := [promised] },
            cImports := cImports parts.rewritten }
 
+/-- The declarations the instance `request` of a generic function of the unit `owner` is compiled
+against: the owner's own exports, the declarations its module was compiled against, which the unit
+records, and the instances the body calls at the instance's arguments, each instantiated from a
+generic declaration among the first two. No other unit's are among them, so an instance compiles
+alike whatever else the program links. -/
+def instanceKnown (toolchain : Toolchain) (owner : CompiledUnit) (request : Core.Instance) :
+    Except String (List Core.Decl) := do
+  let visible := owner.interface.exports ++ owner.imports
+  let nested ← (nestedInstances owner request).filterMapM fun callee =>
+    match Core.Decl.find? visible callee.generic with
+    | some decl => some <$> decl.instantiate toolchain.width callee.args
+    | none => pure none
+  return visible ++ nested
+
 /-- The unit among `units` that defines the generic function of `request`, by its position. -/
 def instanceOwner (units : List CompiledUnit) (request : Core.Instance) : Except String Nat :=
   match units.findIdx? (·.generics.any (·.name == request.generic)) with
@@ -702,7 +718,8 @@ those instances call at their arguments, round after round, reading only the lis
 record. It compiles each instance once in the unit that defines its generic function, against the
 declarations of that unit, those its module was compiled against, which the unit records, and the
 instances the body calls, and no others. Each instance's unit follows the unit that defines its
-generic function. An instance whose generic function no unit defines is refused, and so are
+generic function and the units of the instances it calls, so that the units are in link order. An
+instance whose generic function no unit defines is refused, and so are
 instances that do not close within one round per generic function. -/
 def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
     Except String (List CompiledUnit) := do
@@ -711,17 +728,14 @@ def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
   let requests ← closeInstances units rounds called called
   let compiled ← requests.mapM fun request => do
     let owner ← instanceOwner units request
-    -- the owner's own exports, the declarations its module was compiled against and the
-    -- instances the body calls, and no other unit's, so an instance compiles alike whatever
-    -- else the program links
     let unit := units[owner]!
-    let visible := unit.interface.exports ++ unit.imports
-    let nested ← (nestedInstances unit request).filterMapM fun callee =>
-      match Core.Decl.find? visible callee.generic with
-      | some decl => some <$> decl.instantiate toolchain.width callee.args
-      | none => pure none
-    return (owner, ← compileInstance toolchain (visible ++ nested) unit request)
+    return (owner, request, ← compileInstance toolchain (← instanceKnown toolchain unit request) unit
+      request)
+  -- the instances of one owner in the order of their generic functions, so that an instance
+  -- follows those it calls, since a generic function calls only functions before it
   return units.zipIdx.flatMap fun (unit, i) =>
-    unit :: compiled.filterMap fun (owner, inst) => if owner == i then some inst else none
+    unit :: ((compiled.filter (·.1 == i)).mergeSort fun a b =>
+      unit.generics.findIdx (·.name == a.2.1.generic) ≤
+        unit.generics.findIdx (·.name == b.2.1.generic)).map (·.2.2)
 
 end Millipede.Driver

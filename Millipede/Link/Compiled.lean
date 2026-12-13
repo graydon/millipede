@@ -8,11 +8,10 @@ public import Millipede.Compile.Driver
 The theorems of this file read `Driver.compileUnit` and say what a compile that gives a unit has
 checked of the module and what the unit holds. `compileUnit_facts` takes a successful compile
 apart into its stages. `checkImports_callees` says that each function calls only functions before
-it and declared imports, `recheckFns_mem` that each function after the Core passes passes the
-checks `lower` assumes, `compileUnit_names` that the unit declares exactly the module's functions,
-in order, and `compileUnit_cImports` that the unit lists every C function a function calls after
-the Core passes. `compileUnit_defines` says that the object defines no global symbol the unit
-does not declare.
+it and declared imports that are not generic, `recheckFns_mem` that each function after the Core
+passes passes the checks `lower` assumes, and `cImports_externs` that the unit lists every C
+function a function calls after the Core passes. `checkDefines_mem` says that an object the compile checked defines no global
+symbol the unit does not declare.
 -/
 
 @[expose] public section
@@ -143,30 +142,81 @@ theorem checkFnsCalls_at :
           checked index other found
         simpa [List.take_succ_cons, List.append_assoc] using later
 
-/-- **A concrete module's functions call only functions before them and declared imports.** When
-`checkImports` accepts a module with no generic function and no instance, each symbol a
-function's body calls is the symbol of a function of the module before it or of a declaration
-the module is compiled with. -/
+/-- A function's calls pass `checkFnCalls` only when their signatures pass `checkCallSigs`. -/
+theorem checkFnCalls_sigs {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ()) :
+    checkCallSigs scope fn (Lower.callSites fn.body) = .ok () := by
+  unfold checkFnCalls at checked
+  split at checked
+  · cases checked
+  · exact checked
+
+/-- Each call that passes `checkCallSigs` is made at the signature of a function or instance
+before the function, or at the declaration's when the callee is none of those, which is not
+generic. -/
+theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
+    ∀ {sites : List (String × Sig)}, checkCallSigs scope fn sites = .ok () →
+      ∀ sym sig, (sym, sig) ∈ sites →
+        ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym = some sig ∨
+          ∃ decl, Decl.find? scope.imports sym = some decl ∧ decl.sig = sig ∧ decl.generic = none
+  | [], _, _, _, member => by cases member
+  | (sym', sig') :: rest, checked, sym, sig, member => by
+    simp only [checkCallSigs] at checked
+    rcases List.mem_cons.mp member with same | inRest
+    · cases same
+      repeat' split at checked
+      all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+    · have restOk : checkCallSigs scope fn rest = .ok () := by
+        repeat' split at checked
+        all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
+      exact checkCallSigs_mem restOk sym sig inRest
+
+/-- A function whose calls pass `checkFnCalls` calls only functions before it, instances in its
+scope and declarations that are not generic. -/
+theorem checkFnCalls_callees {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ())
+    {sym : String} (member : sym ∈ fn.body.callees) :
+    sym ∈ scope.earlier.map (·.name) ∨ sym ∈ scope.instances.map (·.1) ∨
+      ∃ decl ∈ scope.imports, decl.name = sym ∧ decl.generic = none := by
+  rw [← callSites_callees] at member
+  obtain ⟨⟨sym', sig⟩, site, rfl⟩ := List.mem_map.mp member
+  rcases checkCallSigs_mem (checkFnCalls_sigs checked) sym' sig site with own | ⟨decl, found, -, plain⟩
+  · obtain ⟨before, after, split, -⟩ := List.lookup_eq_some_iff.mp own
+    have : sym' ∈ ((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).map Prod.fst := by
+      rw [split]; simp
+    simp only [List.map_append, List.map_map, List.mem_append] at this
+    rcases this with early | inScope
+    · exact Or.inl (by simpa using early)
+    · exact Or.inr (Or.inl inScope)
+  · exact Or.inr (Or.inr ⟨decl, List.mem_of_find?_eq_some found,
+      by simpa using List.find?_some found, plain⟩)
+
+/-- **The functions of a module of functions that are not generic call only functions before
+them and declared imports.** When `checkImports` accepts a module none of whose functions is
+generic and which calls instances only at closed arguments, each symbol a function's body calls is
+the symbol of a function of the module before it or of a declaration the module is compiled with
+that is not generic. -/
 theorem checkImports_callees {imports : List Decl} {module : Module}
-    (concrete : Driver.concrete module = true)
+    (concrete : module.fns.all (·.params.isEmpty) = true)
+    (closed : module.instances.all (·.closed) = true)
     (checked : checkImports imports module = .ok ()) (index : Nat) (fn : Fn)
     (found : module.fns[index]? = some fn) :
-    ∀ sym ∈ fn.body.callees,
-      sym ∈ (module.fns.take index).map (·.name) ∨ ∃ decl ∈ imports, decl.name = sym := by
+    ∀ sym ∈ fn.body.callees, sym ∈ (module.fns.take index).map (·.name) ∨
+      ∃ decl ∈ imports, decl.name = sym ∧ decl.generic = none := by
   intro sym member
-  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
+  simp only [List.all_eq_true] at concrete closed
   unfold checkImports at checked
-  -- a concrete module calls no instance, so no instance with placeholders is in scope
-  simp only [List.isEmpty_iff.mp concrete.1, List.filter_nil, List.filterMap_nil] at checked
+  -- every instance the module calls is closed, so none with placeholders is in scope
+  have opened : (module.instances.filter fun request =>
+      !request.closed && !module.fns.any (·.name == request.generic)) = [] :=
+    List.filter_eq_nil_iff.mpr fun request member => by simp [closed request member]
+  simp only [opened, List.filterMap_nil] at checked
   split at checked
   · cases checked
   · cases checked
-  · have defines := checkFnCalls_defines (checkFnsCalls_at concrete.2 checked index fn found) member
-    simp only [CallScope.defines, List.nil_append, Bool.or_eq_true, List.any_eq_true,
-      beq_iff_eq, List.not_mem_nil, false_and, exists_false, or_false] at defines
-    rcases defines with ⟨earlier, member, named⟩ | ⟨decl, member, named⟩
-    · exact Or.inl (List.mem_map.mpr ⟨earlier, member, named⟩)
-    · exact Or.inr ⟨decl, member, named⟩
+  · rcases checkFnCalls_callees (checkFnsCalls_at concrete checked index fn found) member with
+      early | inScope | imported
+    · exact Or.inl (by simpa using early)
+    · simp at inScope
+    · exact Or.inr imported
 
 /-! ## One module -/
 
@@ -375,94 +425,28 @@ theorem compiledFn_core {toolchain : Toolchain} {parts : UnitParts toolchain} {p
   ⟨facts.published, by simpa using List.find?_some facts.core,
     List.mem_of_find?_eq_some facts.core⟩
 
-/-- The declarations `declareFns` gives functions none of which is generic have their names, in
-order, and each body one publishes is one of the functions. -/
-theorem declareFns_names {toolchain : Toolchain} {scope : DeclScope toolchain} :
-    ∀ {known : KnownDecls} {fns : List Fn} {decls : List Decl},
-      (∀ fn ∈ fns, fn.params.isEmpty = true) →
-      declareFns toolchain scope known fns = .ok decls →
-      decls.map (·.name) = fns.map (·.name) ∧
-        ∀ decl ∈ decls, ∀ body, decl.inlineBody = some body → body ∈ fns
-  | _, [], _, _, declared => by
-    simp only [declareFns, Except.ok.injEq] at declared
-    subst declared
-    simp
-  | known, published :: rest, decls, concrete, declared => by
-    simp only [declareFns, concrete published List.mem_cons_self, ↓reduceIte, bind,
-      Except.bind] at declared
-    split at declared; · cases declared
-    rename_i fn fnOk
-    split at declared; · cases declared
-    rename_i decl declOk
-    split at declared; · cases declared
-    rename_i later laterOk
-    simp only [pure, Except.pure, Except.ok.injEq] at declared
-    subst declared
-    obtain ⟨named, -, body⟩ := declare_name (stage_ok declOk)
-    obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
-    obtain ⟨laterNamed, laterBodies⟩ :=
-      declareFns_names (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk
-    refine ⟨by simp [named, coreName, laterNamed], fun other member published' found => ?_⟩
-    rcases List.mem_cons.mp member with rfl | inLater
-    · rw [body] at found
-      split at found
-      · cases found
-        rw [samePublished]
-        exact List.mem_cons_self
-      · cases found
-    · exact List.mem_cons_of_mem _ (laterBodies other inLater published' found)
-
-/-- **A concrete module's unit declares exactly its functions**, in order. -/
-theorem compileUnit_names {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} (concrete : Driver.concrete module = true)
-    (compiled : compileUnit toolchain imports module = .ok unit) :
-    unit.interface.exports.map (·.name) = module.fns.map (·.name) := by
-  obtain ⟨parts, _, _, _, _, instances, -, declared⟩ := (compileUnit_facts compiled).parts
-  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
-  exact (declareFns_names concrete.2 declared).1
-
-/-- Each body a concrete module's unit publishes is a function of the module. -/
-theorem compileUnit_published {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} (concrete : Driver.concrete module = true)
-    (compiled : compileUnit toolchain imports module = .ok unit) :
-    ∀ decl ∈ unit.interface.exports, ∀ body, decl.inlineBody = some body → body ∈ module.fns := by
-  obtain ⟨parts, _, _, _, _, instances, -, declared⟩ := (compileUnit_facts compiled).parts
-  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
-  exact (declareFns_names concrete.2 declared).2
-
-/-- A unit that lists no C function has functions that, after the Core passes, call none. -/
-theorem compileUnit_cImports {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} {parts : UnitParts toolchain}
-    (compiled : compileUnit toolchain imports module = .ok unit)
-    (partsOk : compileUnitParts toolchain imports module = .ok parts) (none : unit.cImports = []) :
-    ∀ fn ∈ parts.rewritten.fns, Lower.externSites fn.body = [] := by
-  obtain ⟨parts', partsOk', -, -, listed, -⟩ := (compileUnit_facts compiled).parts
-  rw [partsOk] at partsOk'
-  cases partsOk'
+/-- A unit that lists the C functions of a module, and lists none, has functions that call none. -/
+theorem cImports_none {unit : CompiledUnit} {module : Module}
+    (listed : unit.cImports = cImports module) (none : unit.cImports = []) :
+    ∀ fn ∈ module.fns, Lower.externSites fn.body = [] := by
   intro fn member
   rw [none, cImports] at listed
   have := List.flatMap_eq_nil_iff.mp listed.symm fn member
   simpa using this
 
-/-- A C function a function of a unit calls, after the Core passes, is one the unit lists. -/
-theorem compileUnit_externs {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} {parts : UnitParts toolchain}
-    (compiled : compileUnit toolchain imports module = .ok unit)
-    (partsOk : compileUnitParts toolchain imports module = .ok parts) {fn : Fn}
-    (member : fn ∈ parts.rewritten.fns) {sym : String}
+/-- A C function a function of a module calls is one a unit that lists those of the module lists. -/
+theorem cImports_externs {unit : CompiledUnit} {module : Module}
+    (listed : unit.cImports = cImports module) {fn : Fn} (member : fn ∈ module.fns) {sym : String}
     (extern : sym ∈ (Lower.externSites fn.body).map (·.1)) : sym ∈ unit.cImports := by
-  obtain ⟨parts', partsOk', -, -, listed, -⟩ := (compileUnit_facts compiled).parts
-  rw [partsOk] at partsOk'
-  cases partsOk'
   rw [listed, cImports]
   exact List.mem_flatMap.mpr ⟨fn, member, extern⟩
 
-/-- The object of a unit defines, as global symbols, only the functions the unit declares. -/
-theorem compileUnit_defines {toolchain : Toolchain} {imports : List Decl} {module : Module}
-    {unit : CompiledUnit} (compiled : compileUnit toolchain imports module = .ok unit) :
-    ∀ sym ∈ unit.object.definedGlobals, ∃ decl ∈ unit.interface.exports, decl.name = sym := by
+/-- An object that passes `checkDefines` defines, as global symbols, only the functions of the
+declarations. -/
+theorem checkDefines_mem {object : Obj.Object} {exports : List Decl}
+    (defines : checkDefines object exports = .ok ()) :
+    ∀ sym ∈ object.definedGlobals, ∃ decl ∈ exports, decl.name = sym := by
   intro sym member
-  have defines := (compileUnit_facts compiled).defines
   unfold checkDefines at defines
   split at defines
   · rename_i none

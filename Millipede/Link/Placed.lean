@@ -473,6 +473,10 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   initSig : init.sig = entry.reactorSig
   /-- `step` has the reactor's signature -/
   stepSig : step.sig = entry.reactorSig
+  /-- `init` is not generic -/
+  initPlain : init.generic = none
+  /-- `step` is not generic -/
+  stepPlain : step.generic = none
   /-- the reactor's object is built so -/
   stubOk : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub
   /-- the linked objects are the units' and the reactor's -/
@@ -513,11 +517,12 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
       (match Core.Decl.find? (CompiledUnit.exports units) sym with
         | none => Except.error (toString "link: no unit declares " ++ toString sym)
         | some decl =>
-          if decl.sig = entry.reactorSig then Except.ok decl
+          if decl.sig = entry.reactorSig ∧ decl.generic = none then Except.ok decl
           else Except.error (toString "link: " ++ toString sym ++
-            toString " does not have the signature (&mut root) → Unit")) = .ok decl →
+            toString " is generic or does not have the signature (&mut root) → Unit")) =
+        .ok decl →
       Core.Decl.find? (CompiledUnit.exports units) sym = some decl ∧
-        decl.sig = entry.reactorSig := by
+        decl.sig = entry.reactorSig ∧ decl.generic = none := by
     intro sym decl ok
     split at ok
     · cases ok
@@ -526,8 +531,8 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
       · cases ok
         exact ⟨found, by assumption⟩
       · cases ok
-  obtain ⟨initFound, initSig⟩ := declOf initOk
-  obtain ⟨stepFound, stepSig⟩ := declOf stepOk
+  obtain ⟨initFound, initSig, initPlain⟩ := declOf initOk
+  obtain ⟨stepFound, stepSig, stepPlain⟩ := declOf stepOk
   simp only [LinkTarget.toolchain, ObjectFormat.elf, Bytes.bind_eq_ok, Bytes.ite_eq_ok,
     Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or, pure, Except.pure,
     Except.ok.injEq] at imageOk
@@ -535,7 +540,8 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
   have stubOk' : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub := by
     simpa only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok,
       false_and, exists_false, and_false, false_or] using stubOk
-  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, stubOk', rfl, linked,
+  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, initPlain, stepPlain, stubOk',
+    rfl, linked,
     by simpa using fits, rfl, rfl, fun bound bounded => ?_, fun bound bounded => ?_⟩⟩
   · simp only [Bool.and_eq_true] at bounded
     split at bounded
@@ -593,7 +599,7 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
   /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
   stacks fit, with the reactor's frame, the stack region and the stack bound -/
   entries : ∀ sym, sym = run.entry.init ∨ sym = run.entry.step →
-    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym) ∧
+    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
       (∃ addr, program.symbolAddr sym = some addr) ∧
       program.sigs sym = some run.entry.reactorSig ∧
       L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧
@@ -727,18 +733,19 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
     rw [link.compiles.units]; exact List.mem_map_of_mem (List.mem_of_getElem? found)
   refine ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_,
     by rw [show link.program.env = run.env L from rfl, linked.syscalls]⟩
-  · obtain ⟨parts', partsOk', facts, objectIs, -⟩ := (Driver.compileUnit_facts after.compiled).parts
+  · obtain ⟨parts', stepFacts⟩ := after.compiles.facts
+    have partsOk' := stepFacts.partsOk
     rw [partsOk] at partsOk'
     cases partsOk'
     obtain ⟨instrs, asm, selected, assembled, fn, named, rfl, placed⟩ :=
-      emitModule_fn proved facts.emitted member
-    rw [← objectIs] at placed
+      emitModule_fn proved stepFacts.facts.emitted member
+    rw [← stepFacts.object] at placed
     obtain ⟨addr, bytes, symbolIs, aligned, patched, piece⟩ :=
       fn_code proved found placed (proved.relocs instrs _ assembled)
     -- the function's symbol is one its unit declares, so no C entry is at its address
     have defined : fn.name ∈ step.unit.object.definedGlobals :=
       List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨placed.symbol, by simp⟩, rfl⟩
-    obtain ⟨decl, declMember, declName⟩ := Driver.compileUnit_defines after.compiled _ defined
+    obtain ⟨decl, declMember, declName⟩ := Driver.checkDefines_mem stepFacts.defines _ defined
     have declared : fn.name ∈ declaredSymbols (run.cUnits ++ run.units) := by
       rw [declaredSymbols, link.exports_eq, ← declName]
       exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨step.unit, stepUnit, declMember⟩)
@@ -757,34 +764,29 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
           ⟨unit, ((List.take_sublist index steps).map _).subset unitMem, declMem⟩
     simp [program, link.find_decl exported]
 
-/-- A symbol a unit declares names a function of a compile's module, which the program places. -/
+/-- A symbol a unit declares of a function that is not generic names a function of a compile's
+module, which the program places. -/
 theorem decl_placed (proved : L.Facts) (linked : run.CLinked L) {decl : Core.Decl}
-    (member : decl ∈ CompiledUnit.exports run.units) :
-    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = decl.name) ∧
+    (member : decl ∈ CompiledUnit.exports run.units) (plain : decl.generic = none) :
+    (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = decl.name ∧ f.params.isEmpty = true) ∧
       ∃ addr, link.program.symbolAddr decl.name = some addr := by
   obtain ⟨unit, unitMem, declMem⟩ := List.mem_flatMap.mp member
   rw [link.compiles.units] at unitMem
   obtain ⟨step, stepMem, rfl⟩ := List.mem_map.mp unitMem
   obtain ⟨index, found⟩ := List.getElem?_of_mem stepMem
-  have after := link.compiles.compile index step found
-  have named : decl.name ∈ step.module.fns.map (·.name) := by
-    rw [← Driver.compileUnit_names after.concrete after.compiled]
-    exact List.mem_map_of_mem declMem
-  obtain ⟨f, fMem, fName⟩ := List.mem_map.mp named
-  refine ⟨⟨step, stepMem, f, fMem, fName⟩, ?_⟩
+  obtain ⟨parts, stepFacts⟩ := (link.compiles.compile index step found).compiles.facts
+  -- the declaration is the unit's at a position, of the module's function there
+  obtain ⟨position, declAt⟩ := List.getElem?_of_mem declMem
+  obtain ⟨f, fFound, concrete⟩ := stepFacts.generic position decl declAt plain
+  have fName : f.name = decl.name := by
+    have := congrArg (·[position]?) stepFacts.names
+    simpa [declAt, fFound] using this.symm
+  refine ⟨⟨step, stepMem, f, List.mem_of_getElem? fFound, fName, concrete⟩, ?_⟩
   -- the compile gives the function code, which the program places
-  obtain ⟨parts, partsOk, -, -, -, instances, instancesOk, declared⟩ :=
-    (Driver.compileUnit_facts after.compiled).parts
-  rw [Driver.importedInstances_concrete after.concrete] at instancesOk
-  cases instancesOk
-  have concrete := after.concrete
-  simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
-  obtain ⟨position, fFound⟩ := List.getElem?_of_mem fMem
-  obtain ⟨compiled, -, compiledOk, -, -⟩ := declareFns_at concrete.2 declared position f fFound
+  obtain ⟨compiled, -, -, compiledOk, -⟩ := stepFacts.declared position f fFound concrete
   have allocated := (Driver.compiledFn_facts compiledOk).allocated
-  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced proved linked found).code parts partsOk
-    compiled.allocated
-    (List.mem_of_find?_eq_some allocated)
+  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced proved linked found).code parts stepFacts.partsOk
+    compiled.allocated (List.mem_of_find?_eq_some allocated)
   have sameName := List.find?_some allocated
   simp only [decide_eq_true_eq] at sameName
   rw [sameName, fName] at symbolIs
@@ -869,14 +871,15 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
       exact List.mem_map_of_mem (f := Core.Decl.name) member
     simp [RunLink.program, none]
   · intro sym isEntry
-    obtain ⟨decl, found, sig, stackLe⟩ : ∃ decl,
+    obtain ⟨decl, found, sig, stackLe, plain⟩ : ∃ decl,
         Core.Decl.find? (CompiledUnit.exports run.units) sym = some decl ∧
-          decl.sig = run.entry.reactorSig ∧ decl.stack ≤ max linux.init.stack linux.step.stack := by
+          decl.sig = run.entry.reactorSig ∧ decl.stack ≤ max linux.init.stack linux.step.stack ∧
+          decl.generic = none := by
       rcases isEntry with rfl | rfl
-      · exact ⟨_, initFound, linux.initSig, Nat.le_max_left _ _⟩
-      · exact ⟨_, stepFound, linux.stepSig, Nat.le_max_right _ _⟩
+      · exact ⟨_, initFound, linux.initSig, Nat.le_max_left _ _, linux.initPlain⟩
+      · exact ⟨_, stepFound, linux.stepSig, Nat.le_max_right _ _, linux.stepPlain⟩
     have named : decl.name = sym := by simpa using List.find?_some found
-    obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved linked (List.mem_of_find?_eq_some found)
+    obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved linked (List.mem_of_find?_eq_some found) plain
     rw [named] at fnIn addrIn
     have codeStack := linux.codeStack
     have fits := assumptions.stackFits
