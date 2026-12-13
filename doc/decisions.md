@@ -1436,3 +1436,61 @@ addresses.
   classes, which would leave no single classification, so such a program is outside the theorem.
 - `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
   event bound both instantiate it.
+
+## Labels and constant time
+
+Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of
+`Millipede/Meta/Labeled.lean` is an abbreviation of `T`, so `mtyOfExpr` erases it and the type
+checker never compares labels. A label needs an order rather than equality, and putting it in
+`MTy` would have made every comparison of types decide flows. `checkLabels` of
+`Millipede/Meta/Label.lean` reads the labels from the binders' syntax, walks the typed body once
+after the linearity check, and publishes the labels of the parameters and the result in
+`FnDecl.labels`. An importer's calls are checked against that side table, and nothing after the
+check sees a label.
+
+A lattice is a Lean type with an instance of `LabelLattice`, which gives a decidable order, a join,
+the least label, whether the labels are of integrity, and the class of capability a release needs.
+The labels of one function come from one lattice, and a function with labels from two is refused.
+The library gives `Secrecy`, with `Secret` and `Public`, and `Trust` for integrity.
+
+A label written on a parameter, the result or a `let` is fixed. The label of any other variable is
+inferred as the join of everything assigned to it under the program counter of the assignment, so
+`let mut acc := 0` takes a secret label when a secret is folded into it. A label on a type
+ascription is refused, because an ascription is not a binder and its label would be lost. A loop's
+body is walked again until no label changes, at most 64 times.
+
+A `return`, `break` or `continue` under a secret program counter raises the label of everything
+after it, since whether the later code runs shows the condition. A call of a function that reaches
+the world is refused under a secret program counter, since the event of the call shows that it was
+made. A reference parameter has the label of its target, and a slice's length is public, because
+the language has no way to write a label on it.
+
+`declassify` lowers a secrecy label to the least label and `endorse` lowers an integrity label.
+Each refuses the other kind of lattice. When the lattice names a class of capability, the release
+takes a token of that class first, which `labelCall?` checks as a borrow. Both are kept as calls of
+their constants until the check, which reads and removes them.
+
+There is no label polymorphism. A function generic over a label needs the same machinery as unit
+polymorphism, which is deferred, and the examples need none. `ctSelect` is written twice, once in
+the tests and once in the example, because it cannot be generic.
+
+Constant-time mode is an option, `set_option mp.constantTime true`, and it is recorded in
+`FnDecl.labels`. It refuses a secret branch condition, loop bound, `match` scrutinee, array index,
+slice bound and operand of `&&` or `||`. It also refuses a secret operand of an operation in
+`ctVariableLatency`, and a secret argument of a function that was not checked in the mode. An
+extern's labels are trusted, as its contract is. The list of variable-latency operations belongs
+to the target, `Toolchain.variableLatency`, but the elaborator does not know the target, so it
+refuses the union of the targets' lists. A test checks that every target's list is in it.
+
+Noninterference is stated, as `Core.Noninterference.Statement` of
+`Millipede/Core/Noninterference.lean`, and not proved. Its premise is the judgment `FnLabelled`,
+which labels every cell of the store, and nothing decides it for a compiled function, because the
+labels are erased before Core. A Core-level checker needs five things. The elaborator emits a
+label for every binder of the Core term, including the temporaries its lowering introduces, and a
+reference is labelled by its target. `Core.Decl` carries the labels of each callee, as
+`CallLabels`, so that a call is checked against what its declaration publishes. A function
+`Core.checkLabels` decides `FnLabelled` from these labels, and a soundness lemma shows that it
+does. The proof of the statement follows the run as `Borrow.NoAlias.statement` does, relating two
+runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
+changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
+semantics on pairs of secrets and compares step counts, and the machine model is not run.
