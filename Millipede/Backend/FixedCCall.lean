@@ -135,6 +135,42 @@ theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracl
     exact ⟨by simpa [Memory.readable, mem] using machReadable, notHidden⟩
   · simpa [Memory.writable, mem] using writable a h
 
+/-- **The state a call of C returns in, without the result words**, as `ExitOk.of_cCall` says, for a
+function that returns through a hidden pointer on a target whose convention does not give it
+back: the caller reads no result register. -/
+theorem ExitOk.of_cCallHidden (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracle}
+    {entry : CEntry} {state final : t.State} {sp retAddr : BitVec 64}
+    {args : List (BitVec 64)} {linMem : Memory} {hidden : Nat → Bool}
+    {outcome machOut : CallOutcome 64}
+    (view : MemView linMem (t.mem state)
+      (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
+    (called : cCallMeaning oracle entry (t.world state) args linMem = some outcome)
+    (machine : cCallMeaning oracle entry (t.world state) args (t.mem state) = some machOut)
+    (pc : t.pc final = retAddr) (running : t.exitStatus final = none)
+    (spKept : t.regs final t.sp = some sp)
+    (kept : ∀ r ∈ t.keptRegs, t.regs final r = t.regs state r)
+    (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
+    (defined : ∀ a, t.undef final a = false) :
+    t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) retAddr t.retBytes hidden
+      { outcome with results := [] } final := by
+  have noStack : ∀ low a, inRange low t.retBytes a = false := by simp [inRange, noRet]
+  simp only [noStack, Bool.or_false] at view
+  obtain ⟨machOut', machine', -, sameWorld, regions, visible, hiddenBytes, readable, writable⟩ :=
+    cCallMeaning_view view called
+  obtain rfl : machOut' = machOut := Option.some.inj (machine'.symm.trans machine)
+  refine { pc, running, spKept := ?_, kept, results := fun _ h => absurd h (Nat.not_lt_zero _),
+           world := world.trans sameWorld, mem := fun a _ => ?_, regions := ?_, defined,
+           readable := fun a h => ?_, writable := fun a h => ?_ }
+  · rw [spKept]; simp [noRet]
+  · rw [mem]
+    cases isHidden : hidden a
+    · simpa using visible a isHidden
+    · simpa using hiddenBytes a isHidden
+  · rw [mem, regions]
+  · obtain ⟨machReadable, notHidden⟩ := readable a h
+    exact ⟨by simpa [Memory.readable, mem] using machReadable, notHidden⟩
+  · simpa [Memory.writable, mem] using writable a h
+
 end SelTarget
 
 end Millipede.Backend

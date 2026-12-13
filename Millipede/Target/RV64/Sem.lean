@@ -164,7 +164,9 @@ def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : Bi
 
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with the
 argument words from the argument registers and then from the stack from `sp` up, then a return to
-`next` as `returned` says. The call is stuck unless `sp` is 16-byte aligned. -/
+`next` as `returned` says. A function whose result goes through a hidden pointer takes that
+pointer as its first word and does not give it back, so no result register holds a word after
+it. The call is stuck unless `sp` is 16-byte aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let sp ← state.get .sp
@@ -173,7 +175,7 @@ def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64
   let stackArgs ← (List.range (entry.arity - cArgRegs.length)).mapM fun i =>
     state.load .w8 .sp (8 * (i : Nat) : Int)
   let outcome ← cCallMeaning env.oracle entry state.world (regArgs ++ stackArgs) state.mem
-  return state.returned outcome next
+  return state.returned (if entry.hiddenResult then { outcome with results := [] } else outcome) next
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState

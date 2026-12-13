@@ -46,6 +46,30 @@ Deferred or cut:
 - Index-linked lists, scoped acquisition and a bit-level cursor for compression are candidates for
   the last phase, if capacity remains. Range types, fixed point and register blocks are left out.
 
+## Results for the owner
+
+Each line gives the lead's verdict and what the agent judged, briefly.
+
+- F7, event budgets: keep. It is proved down to the machine in about 540 lines and reports real
+  bounds on existing code, such as 84 writes per step for `httpStep`. Its weak point is that
+  extern classes must agree across modules, and nothing checks that yet.
+- F8, labels and constant time: keep. ChaCha20 and a constant-time comparison check with no
+  annotations inside the bodies. Labels live in a table of `FnDecl`, not in `MTy`. Without label
+  polymorphism, helpers are written twice, which is the first thing a large program would miss.
+  Noninterference is the open claim `Core.Noninterference.Statement`, and it needs a checker over
+  Core before it can be proved.
+- F6, failure atomicity: keep. It is proved, and a caller's invariant proof sees only the `ok`
+  path. It does not cover slices, generic functions or effectful functions, and real servers will
+  want atomic slices.
+- F4, extern contracts, trace invariant and monitors: keep. The line server's conformance to its
+  protocol is proved down to the machine, with extern contracts as hypotheses on the oracle and
+  listed in the ledger. `grind` does not run monitors, so contracts state the shape of each step's
+  events and a short proof by hand runs the monitor.
+- N2, the C headline: proved for x86-64, and the link checks C addresses. The statement as first
+  written was false in three ways, and each was fixed rather than weakened.
+- N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
+  generic interfaces.
+
 ## Phases
 
 Phase 1 runs twelve agents at once, each in its own worktree:

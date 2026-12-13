@@ -81,6 +81,7 @@ def Allocation.apply (alloc : Allocation M) (fn : Fn Nat) : Fn M where
   dataBytes := fn.dataBytes
   stackSlots := alloc.stackSlots
   code := alloc.code.filterMap id
+  cHidden := fn.cHidden
 
 /-- The slots live before the instruction at `pc`. -/
 def liveAt (live : List (List Nat)) (pc : Nat) : List Nat := live.getD pc []

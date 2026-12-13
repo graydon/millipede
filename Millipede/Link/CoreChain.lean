@@ -309,7 +309,8 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
+    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+      allocated.cHidden) :
     RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) none
       f.sig (f.meaning core) :=
   core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost

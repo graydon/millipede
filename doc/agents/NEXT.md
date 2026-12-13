@@ -31,18 +31,18 @@ The layers below the link handle C calls on every target. The C conformance assu
 `Link.ProgramCode.CFn`, and `mp extern c` takes `cost` and `stack` clauses that bound its callers
 and that the ledger lists.
 
-`Link.Pending.CCall.Statement` is proved for x86-64 by `Link.Compose.x64_ccall`, from
-`Lower.Sim.cCallMeaning_realises`, and the headline for a program that calls C,
-`Link.Headline.CStatement`, by `Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for
-any Linux target that proves `LinkTarget.CFacts`.
+`Link.Pending.CCall.Statement` is proved for x86-64, AArch64 and RISC-V 64 by
+`Link.Compose.x64_ccall`, `a64_ccall` and `rv64_ccall`, from `Lower.Sim.cCallMeaning_realises`,
+and the headline for a program that calls C, `Link.Headline.CStatement`, by
+`Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for any Linux target that proves
+`LinkTarget.CFacts`.
 
-- Prove `LinkTarget.CFacts` for AArch64 and RISC-V once their `Pending.CCall.Statement` is proved;
+- Prove `LinkTarget.CFacts` for AArch64 and RISC-V, whose `Pending.CCall.Statement` is proved;
   the rest of `X64.link_cfacts` is a lookup by address.
 - `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
   give them, so a program built from Lean still links its C functions as objects.
-- Prove `Pending.CCall.Statement` for AArch64 and RISC-V with `Pending.CCall.of_ofSig`, which
-  should be short now that both machines call C.
-- A C function that returns through a hidden result pointer cannot be called on AArch64 or
-  RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
-  it, while Millipede's word convention passes it as the first argument and expects it back.
-  `doc/claims/abi.md` records the gap.
+- A call of an imported Millipede function at a signature with a hidden result keeps the word
+  convention on AArch64 and RISC-V, which differs from AAPCS64 and the RISC-V convention. That
+  is right for a Millipede callee, and wrong for a C function imported that way. `mp_y_triple`
+  and `mp_y_hidden8` of `Tests/AbiCases.lean` are left out of the fixed-width harness for this
+  reason. A call through `extern c` follows the platform's convention.

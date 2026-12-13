@@ -307,6 +307,21 @@ theorem Pending.CCall.of_ofSig {L : LinkTarget}
   obtain ⟨entry, ofSig, rfl⟩ := means env addr sym sig meaning made called
   exact Lower.Sim.cCallMeaning_realises (L.oracle env) ofSig core free
 
+/-- **The claim holds of a target that keeps a table of C entries.** When the target marks an
+address as a function's C entry exactly when its table holds there the entry `CEntry.ofSig` makes,
+and the machine's call of an address means `cCallMeaning` of the table's entry there, the claim
+holds by `Pending.CCall.of_ofSig`. Every target's machine keeps such a table. -/
+theorem Pending.CCall.of_table {L : LinkTarget} (entryAt : L.Env → Nat → Option CEntry)
+    (made : ∀ env addr sym sig, L.cMade env addr sym sig →
+      ∃ entry, entryAt env addr = some entry ∧ CEntry.ofSig addr sym sig = .ok entry)
+    (call : ∀ env addr, L.cCall env addr = (entryAt env addr).map (cCallMeaning (L.oracle env))) :
+    Pending.CCall.Statement L :=
+  Pending.CCall.of_ofSig fun env addr sym sig meaning isMade called => by
+    obtain ⟨entry, found, ofSig⟩ := made env addr sym sig isMade
+    rw [call, found] at called
+    cases called
+    exact ⟨entry, ofSig, rfl⟩
+
 /-- A C function of the program, from the claim: the machine's entry at the symbol's address is the
 table's for the function, and its stack holds its return address. -/
 theorem ProgramCode.CFn.of_claim {L : LinkTarget} (claim : Pending.CCall.Statement L)
@@ -420,14 +435,71 @@ namespace FnBuild
 
 variable {L : LinkTarget} {program : ProgramCode L}
 
+/-- `lower` lists the C functions a body calls at a signature whose result goes through a hidden
+pointer. -/
+theorem lowerFn_cHidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+    (lowered : Lower.lowerFn width f = .ok flatFn) :
+    flatFn.cHidden = Lower.hiddenExterns width f.body := by
+  simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure] at lowered
+  repeat' split at lowered
+  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
+  cases lowered
+  rfl
+
+/-- The backend keeps that list. -/
+theorem runFn_cHidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
+    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
+    (ok : Backend.runFn conv fn = .ok allocated) : allocated.cHidden = fn.cHidden := by
+  simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
+  split at ok; · cases ok
+  split at ok; · cases ok
+  rename_i allocatedOk
+  split at ok; · cases ok
+  cases ok
+  simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure] at allocatedOk
+  repeat' split at allocatedOk
+  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
+  cases allocatedOk
+  rfl
+
+/-- The symbols a function's code lists as calls of C functions that return through a hidden
+pointer are those its body after the inliner calls at such a signature. -/
+theorem cHidden_eq (fn : FnBuild program) :
+    fn.allocated.cHidden = Lower.hiddenExterns .w64 fn.core.body := by
+  rw [runFn_cHidden fn.compiled.backend]; exact lowerFn_cHidden fn.lowered
+
+/-- A symbol is listed as a call of a C function that returns through a hidden pointer when the
+body calls it at a signature whose result goes through one. -/
+theorem mem_hiddenExterns {body : Core.Exp} {sym : String} :
+    (Lower.hiddenExterns .w64 body).contains sym = true ↔
+      ∃ sig, (sym, sig) ∈ externSites body ∧ Lower.Convention.hiddenOf .w64 sig = true := by
+  simp [Lower.hiddenExterns, List.mem_map, List.mem_filter]
+
 /-- The code of the symbols a function's code calls realises the environment of the program, as
 `SelectCorrect` asks, each within its symbol's cost, when each of those symbols realises its
-declaration or is a C function. A C function's meaning is the machine's model of it, which carries
+declaration or is a C function, the functions its body calls realise their declarations, and its C
+functions are the program's. A C function's meaning is the machine's model of it, which carries
 no step count. -/
 theorem calleesWithin (proved : L.Facts) (fn : FnBuild program)
-    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym) :
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym)
+    (facts : FnFacts program fn) (sources : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     L.CalleesWithin program.env (program.placementAt fn.addr) program.calls program.symbolCost
-      (Backend.callSyms fn.allocated.code) where
+      (Backend.callSyms fn.allocated.code) fn.allocated.cHidden where
+  hiddenAt _ sym member addr found := by
+    have found' : program.symbolAddr sym = some addr := found
+    rw [fn.cHidden_eq, mem_hiddenExterns]
+    constructor
+    · rintro ⟨sig, site, hidden⟩
+      rw [proved.cHidden_made _ _ _ _ ((facts.externs _ sig site).made addr found')]
+      exact hidden
+    · intro hidden
+      rcases fn.codeCalls sym member with called | extern
+      · have noC := (sources sym (List.mem_append_left _ called)).noC addr found'
+        have := proved.cHidden_cCall _ _ hidden
+        rw [noC] at this; cases this
+      · obtain ⟨⟨_, sig⟩, site, rfl⟩ := List.mem_map.mp extern
+        rw [proved.cHidden_made _ _ _ _ ((facts.externs _ sig site).made addr found')] at hidden
+        exact ⟨sig, site, hidden⟩
   realise sym member addr found notC := by
     rcases callees sym member with realised | ⟨sig, -, ⟨meaning, isC⟩, -, -⟩
     · exact realised.code addr found
@@ -461,12 +533,14 @@ theorem calleesWithin (proved : L.Facts) (fn : FnBuild program)
     · exact room
 
 /-- The code of the symbols a function's code calls realises the environment of the program, as
-`SelectCorrect` asks, when each of those symbols realises its declaration or is a C function. -/
+`SelectCorrect` asks, when each of those symbols realises its declaration or is a C function, the
+functions its body calls realise their declarations, and its C functions are the program's. -/
 theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
-    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym) :
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym)
+    (facts : FnFacts program fn) (sources : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
-      (Backend.callSyms fn.allocated.code) :=
-  (fn.calleesWithin proved callees).toRealise
+      (Backend.callSyms fn.allocated.code) fn.allocated.cHidden :=
+  (fn.calleesWithin proved callees facts sources).toRealise
 
 /-- A symbol a function's body calls after the inliner is among the functions its body calls. -/
 theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig : Core.Sig}
@@ -539,8 +613,8 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
       (program.placementAt fn.addr).codeBase (L.stackNeed (program.placementAt fn.addr) fn.allocated)
       (program.symbolCost fn.src.name) fn.core.sig (fn.core.meaning program.coreCtx) := by
   have compiled := fn.coreCompiled facts callees
-  have within := fn.calleesWithin proved fun sym member =>
-    fn.callee_of_code facts callees sym (List.mem_append_left _ member)
+  have within := fn.calleesWithin proved (fun sym member =>
+    fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees
   rw [fn.cost]
   cases isBound : fn.decl.bound with
   | none => exact core_realises proved Lower.statement compiled within.toRealise

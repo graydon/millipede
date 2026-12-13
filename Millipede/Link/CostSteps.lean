@@ -74,7 +74,8 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv 64} {cost : String → Option Nat} {span ticks limit : Nat}
     (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code))
+    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
+      allocated.cHidden)
     (checked : Lin.tickSpan allocated.code = some span)
     (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code, ∃ bound, cost sym = some bound ∧ bound ≤ limit)
     {bound : Nat}
@@ -123,7 +124,8 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
     {cost : String → Option Nat} {span limit bound : Nat}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code))
+    (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
+      allocated.cHidden)
     (checked : Lin.tickSpan allocated.code = some span)
     (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ limit)

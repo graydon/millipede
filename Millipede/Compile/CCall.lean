@@ -104,7 +104,20 @@ def CEntry.ofSig (addr : Nat) (symbol : String) (sig : Core.Sig) : Except String
   let conv ← Lower.Convention.ofSig .w64 sig
   return { addr, symbol, arity := conv.argWords, buffers := Lower.cBuffers .w64 sig conv,
            resultWords := conv.resultWords, argBytes := conv.argBytes .w64,
-           hiddenResult := match conv.result with | .hidden _ => true | _ => false }
+           hiddenResult := conv.result.isHidden }
+
+/-- The entry of a C function passes a hidden result pointer exactly when its signature's
+convention does. -/
+theorem CEntry.ofSig_hiddenResult {addr : Nat} {symbol : String} {sig : Core.Sig} {entry : CEntry}
+    (made : CEntry.ofSig addr symbol sig = .ok entry) :
+    entry.hiddenResult = Lower.Convention.hiddenOf .w64 sig := by
+  simp only [CEntry.ofSig, bind, Except.bind, pure, Except.pure] at made
+  unfold Lower.Convention.hiddenOf
+  split at made
+  · cases made
+  · rename_i conv ofSig
+    cases made
+    simp [ofSig]
 
 /-- The argument words with each reduced to its low bytes, as many as `argBytes` gives for it. -/
 def maskWords : List Nat → List Nat → List Nat

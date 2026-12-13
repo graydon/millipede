@@ -232,7 +232,8 @@ Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
 Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
 follows the parameters one at a time over references, slices of any element, the hidden result
-pointer and results of one or two words, and for x86-64 by `Compose.x64_ccall`, so that
+pointer and results of one or two words, and for each target by `Compose.x64_ccall`,
+`Compose.a64_ccall` and `Compose.rv64_ccall` through `Pending.CCall.of_table`, so that
 `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
 `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
 exclusive reference, a byte slice and a result wider than its type. The cost and stack
@@ -273,10 +274,18 @@ caller-saved registers, `x0` to `x18`, `x30` and the flags or `ra`, `t0` to `t6`
 and keeps `sp`, `x19` to `x29` or `s0` to `s11`. `A64.ccall_step` and `RV64.ccall_step`
 prove that the selector's call matches it, from `SelTarget.cCallMeaning_view` and
 `ExitOk.of_cCall` of `Backend/FixedCCall.lean`, which hold for every target whose call keeps no
-return address on the stack. The step is one machine step, as `ccall_step` states. A64 and RV64
-take no entry whose result goes through a hidden pointer, `MachEnv.cEntryAt`, because AAPCS64
-passes the pointer in `x8` and the psABI in `a0` and neither returns it, as the word convention
-of `CEntry` does, so `LinkTarget.cMade` fails for such a function. What the models trust beyond
+return address on the stack. The step is one machine step, as `ccall_step` states. A function whose result goes
+through a hidden pointer is an entry too. On A64 `callC` takes the pointer from `x8` and the other
+words from `x0`, on RV64 from `a0` as the first word, and on both it gives no result word back.
+A kit's `hidden` names the registers such a function takes its words from. A Lin function lists,
+in `cHidden`, the C functions it calls at such a signature: `lower` computes the list
+(`Lower.hiddenExterns`), and Linearize and the backend keep it. For a listed callee the selector
+emits `selectCallHidden`, which moves the words to those registers and calls, refusing a destination
+live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove it from the
+laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_step` prove with
+`ExitOk.of_cCallHidden`. The premise `CalleesRealise.hiddenAt` asks that the listed callees be
+exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
+`FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
 `DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
 in the direction of a Millipede function that calls C, and `Tests/CCallTargets.lean` runs a
 selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
@@ -943,8 +952,7 @@ its cost and its stack unbounded, so the stack of such a program is not bounded 
 fault at its stack's end. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
-is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the
-reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
+is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
 ## Statements that were false
@@ -1025,7 +1033,7 @@ under `Millipede/` that holds each.
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
 | `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
-| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
