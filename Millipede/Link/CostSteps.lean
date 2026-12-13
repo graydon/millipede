@@ -127,7 +127,7 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ limit)
     (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
-      machineBound (f.body.stepBound .w64) span instrs.length limit ≤ bound) :
+      machineBound (Lower.tickBound .w64 f flatFn) span instrs.length limit ≤ bound) :
     RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated)
       (some bound) f.sig (f.meaning core) :=
   core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost

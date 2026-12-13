@@ -363,7 +363,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     (lowered : lowerFn width f = .ok flatFn)
     (premises : Premises width core flat f flatFn dataAddr free) :
     Realises width free f.sig (f.meaning core)
-      (Runs width flat flatFn dataAddr (f.body.stepBound width)) := by
+      (Runs width flat flatFn dataAddr (tickBound width f flatFn)) := by
   intro conv convOk vals world r words mem small view freeOk called
   simp only [lowerFn, convOk, bind, Except.bind, pure, Except.pure] at lowered
   split at lowered; · cases lowered
@@ -525,7 +525,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   · -- every unit of Flat's cost is a node of Core's run, whose steps stay within the bound
     have steps := Exp.eval_steps_le core f.body _ out evalBody
     rw [invF.cost, premises.sameWidth] at *
-    simpa using steps
+    exact Nat.le_trans (by simpa using steps) (stepBound_le_tickBound width f flatFn)
   · -- the result, through the hidden pointer when there is one, the first word
     rw [resultRepresents_words (w := e.run.hidden) fun b h => by
       obtain ⟨rest, hw, -⟩ := ok.hiddenSpan h; show e.words.head? = _; rw [hw]; rfl]

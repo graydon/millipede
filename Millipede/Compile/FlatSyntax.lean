@@ -92,6 +92,9 @@ structure Fn where
   dataAlign : Nat := 8
   /-- the body -/
   body : Stmt
+  /-- a bound on the units of cost the copy and zero loops of the body charge for one node of
+  the Core term it was lowered from, which `Lower.tickBound` reads -/
+  work : Nat := 0
   deriving Repr, Inhabited
 
 /-- A Flat module: its functions and the symbols of the functions it calls but does not
