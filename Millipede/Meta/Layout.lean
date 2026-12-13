@@ -25,6 +25,13 @@ gives each constructor the bit of its position, and the inline functions `S.sing
 `S.erase`, `S.contains`, `S.union` and `S.inter`, whose contracts state the set they give as the
 model `Flags.model : Flags E → E → Bool`. A function that takes a constructor tests it with a
 `match` whose arms each use the constructor's own mask.
+
+`mp table t : Arr T N := spec` declares the Lean constant `t` with the value `spec`, usually
+`Arr.ofFn f`, and publishes `t.get : t[i] = …`, the element `i` of `spec`, so a proof cites the
+specification and never the entries. It computes the entries with the kernel when the module is
+elaborated and defines `t.make ()`, which builds the table from those entries as literals and
+ensures `result = t`, which the kernel checks by evaluating `spec`. Core has no read-only data, so
+a program builds the table once, as part of its root, and passes it by reference.
 -/
 
 @[expose] public meta section
@@ -278,6 +285,80 @@ def elabFlagsDecl (setId enumId : Ident) : CommandElabM Unit := do
   requireModule stx "mp flags"
   let `(mp flags $setId:ident : $enumId:ident) := stx | throwUnsupportedSyntax
   elabFlagsDecl setId enumId
+
+/-! ## Tables -/
+
+/-- `mp table t : Arr T N := spec` declares a table computed when the module is elaborated. -/
+syntax (name := mpTable) "mp " "table " ident " : " term " := " term : command
+
+/-- The elements of the list `e`, each a natural number, as the kernel evaluates them. -/
+partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) := do
+  let whnfK (e : Expr) : MetaM Expr := do
+    match Kernel.whnf (← getEnv) {} e with
+    | .ok e => pure e
+    | .error _ => throwError "the kernel does not evaluate{indentExpr e}"
+  let e ← whnfK e
+  if e.isAppOfArity ``List.nil 1 then return acc
+  unless e.isAppOfArity ``List.cons 3 do
+    throwError "the entries of a table do not evaluate to a list:{indentExpr e}"
+  let head ← whnfK e.appFn!.appArg!
+  let some n := head.rawNatLit? <|> head.nat?
+    | throwError "an entry of a table does not evaluate to a number:{indentExpr head}"
+  kernelNats e.appArg! (acc.push n)
+
+@[command_elab mpTable] def elabMpTable : CommandElab := fun stx => failClosed do
+  requireModule stx "mp table"
+  let `(mp table $id:ident : $ty := $spec) := stx | throwUnsupportedSyntax
+  -- the element type and the length, from the elaborated type
+  let (elem, n) ← liftTermElabM do
+    let tyE ← whnfR (← elabType ty)
+    let args := tyE.getAppArgs
+    unless (tyE.isAppOfArity ``Millipede.Arr 2 || tyE.isAppOfArity ``Vector 2) do
+      throwErrorAt ty "a table is an `Arr T N`"
+    let elem ← if args[0]!.isConstOf ``UInt64 then pure ``UInt64
+      else if args[0]!.isConstOf ``UInt8 then pure ``UInt8
+      else throwErrorAt ty "the entries of a table are `UInt64` or `UInt8`"
+    let len ← reduceStatic args[1]!
+    let some n := len.nat? <|> len.rawNatLit? | throwErrorAt ty "the length of a table is a number"
+    return (elem, n)
+  unless 0 < n && n ≤ 65536 do
+    throwErrorAt ty "a table has between one and 65536 entries"
+  elabCommand (← `(
+    /-- A table that `mp table` declared. -/
+    @[expose] public def $id : $ty := $spec))
+  -- entry `i` is `f i` of a specification `Arr.ofFn f`, and entry `i` of any other
+  let (i, h) := (mkIdent `i, mkIdent `h)
+  let fn? : Option Term := match spec with
+    | `(Arr.ofFn $f) | `(Millipede.Arr.ofFn $f) => some f
+    | _ => none
+  if let some f := fn? then
+    elabCommand (← `(
+      /-- Entry `i` of the table is the specification at `i`. -/
+      public theorem $(mkIdent (id.getId ++ `get)) ($i : Nat) ($h : $i < $(numLit n)) :
+          ($id)[$i] = $f $i := Millipede.Arr.getElem_ofFn $f $i $h))
+  else
+    elabCommand (← `(
+      /-- Entry `i` of the table is entry `i` of its specification. -/
+      public theorem $(mkIdent (id.getId ++ `get)) ($i : Nat) ($h : $i < $(numLit n)) :
+          ($id)[$i] = ($spec : $ty)[$i] := (rfl)))
+  -- the entries, as numbers, which the kernel computes from the specification
+  let entries ← liftTermElabM do
+    let list ← elabTerm (← `(List.map $(mkIdent (elem ++ `toNat)) (Vector.toList $id))) none
+    kernelNats (← instantiateMVars list)
+  let lits := entries.map numLit
+  let u := mkIdent `u
+  let result := mkIdent `result
+  let make := mkIdent (id.getId ++ `make)
+  elabCommand (← `(
+    set_option maxRecDepth 100000 in
+    set_option mp.autoProve false in
+    mp def $make:ident ($u : Unit) ensures $result = $id : $ty := #v[$lits,*]))
+  elabCommand (← `(
+    set_option maxRecDepth 100000 in
+    mp prove $make by
+      intro $u:ident
+      vcgen [$make:ident]
+      all_goals exact rfl))
 
 @[command_elab mpBitfield] def elabMpBitfield : CommandElab := fun stx => failClosed do
   requireModule stx "mp bitfield"

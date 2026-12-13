@@ -631,7 +631,7 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
     let base ← checkPlace ctx a
     match base.ty with
     | .arr elem _ | .slice _ elem =>
-      let i ← checkExpr ctx i (some .usize)
+      let i ← byteIndex? ctx base.ty i <|> checkExpr ctx i (some .usize)
       return .index base i elem
     | ty => throwErrorAt a "only an array is indexed, but this has type {ty.display}"
   | `($e.$f:ident) =>
@@ -645,6 +645,15 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
       | throwErrorAt stx "this is not a place, which is a variable or a part of one"
     return p
   | _ => throwErrorAt stx "this is not a place, which is a variable or a part of one"
+
+/-- A byte `i` that indexes an array of at least 256 elements, converted to a size, which needs
+no obligation because every byte is in range; fails for any other index. -/
+partial def byteIndex? (ctx : CheckCtx) (ty : MTy) (i : Term) : CheckM Ex := do
+  let .arr _ n := ty | failure
+  unless 256 ≤ n && !isNumeral i do failure
+  let e ← checkExpr ctx i none
+  unless e.ty == .u8 do failure
+  return .un .toUsize .u8 .usize e
 
 /-- The place a use of an accessor names, or none when `f` names no accessor. -/
 partial def accessorPlace? (ctx : CheckCtx) (stx : Syntax) (f : Ident) (args : Array Term) :

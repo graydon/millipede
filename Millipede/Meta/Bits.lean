@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Meta.Data
+public import Millipede.Meta.Ops
 
 /-!
 # Fields of bits
@@ -189,5 +190,17 @@ theorem model_inter (a b : Flags E) (y : E) :
   simp [model]
 
 end Flags
+
+/-! ## Tables -/
+
+/-- The array of `f 0`, …, `f (n - 1)`, built by structural recursion so that the kernel evaluates
+it, which `mp table` checks its table against. -/
+def Arr.ofFn {α : Type} {n : Nat} (f : Nat → α) : Arr α n :=
+  ⟨((List.range n).map f).toArray, by simp⟩
+
+/-- Element `i` of `Arr.ofFn f` is `f i`. -/
+@[simp] theorem Arr.getElem_ofFn {α : Type} {n : Nat} (f : Nat → α) (i : Nat) (h : i < n) :
+    (Arr.ofFn f : Arr α n)[i] = f i := by
+  simp [Arr.ofFn]
 
 end Millipede
