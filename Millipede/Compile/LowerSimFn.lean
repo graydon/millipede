@@ -46,16 +46,17 @@ structure ReturnReady {width : Width} (run : Run width) (scope : Scope) (alloc m
   /-- `emitReturn` is lowered after the term began -/
   below : alloc.nextSlot ≤ mid.nextSlot
 
-/-- `emitReturn` returns words that represent the value, and keeps `Inv`. A value of no bytes
-returns no word; a scalar in an operand is its own word; the bytes of a value of one or two words
-are read into words by `bytesToWord`; and a wider value is copied into the hidden buffer, whose
-address is returned. -/
+/-- `emitReturn` returns words that represent the value, and keeps `Inv` but for the cost of its
+word loops. A value of no bytes returns no word; a scalar in an operand is its own word; the
+bytes of a value of one or two words are read into words by `bytesToWord`; and a wider value is
+copied into the hidden buffer, whose address is returned. -/
 theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
     {st : State} {fst : Flat.State width.bits} {src : Src} {v : Val} {code : Flat.Stmt}
     (ready : ReturnReady run scope alloc mid st fst src v)
     (lowered : emitReturn scope src mid = .ok (code, after)) :
-    ∃ vals fst', Ends run.flat code fst (.ret vals fst') ∧ Returns run scope v vals fst'.mem ∧
-      Inv run scope alloc st fst' := by
+    ∃ vals fst' charged, charged ≤ after.work ∧ fst'.cost = fst.cost ∧
+      Ends run.flat code fst (.ret vals { fst' with cost := fst'.cost + charged }) ∧
+      Returns run scope v vals fst'.mem ∧ Inv run scope alloc st fst' := by
   obtain ⟨inv, holds, srcBelow, hiddenApart, cls, below⟩ := ready
   have bits := inv.runOk.bits
   have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
@@ -71,7 +72,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       rcases shape with ⟨h, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos, -⟩ | ⟨-, pos⟩ <;>
         simp_all [Ty.size, Ty.shape]
     obtain ⟨rfl, -⟩ := by simpa only [emitReturn, this, M.pure_ok, Prod.mk.injEq] using lowered
-    exact ⟨[], fst, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
+    exact ⟨[], fst, 0, Nat.zero_le _, rfl, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
       inv⟩
   | word op =>
     obtain ⟨admits, n, hw, opWord⟩ := holds
@@ -85,7 +86,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [size] at * <;> first
         | exact h | omega
     obtain ⟨rfl, -⟩ := by simpa only [emitReturn, one, M.pure_ok, Prod.mk.injEq] using lowered
-    refine ⟨_, fst, Ends.ret fst [op], ?_, inv⟩
+    refine ⟨_, fst, 0, Nat.zero_le _, rfl, Ends.ret fst [op], ?_, inv⟩
     simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
       List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (bits ▸
       Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s) : n < 2 ^ width.bits),
@@ -100,7 +101,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     rcases shape with ⟨none, zero⟩ | ⟨words, pos, le⟩ | ⟨words, pos, le⟩ | ⟨hidden, gt⟩
     · -- a value of no bytes returns no word
       simp only [emitReturn, none, M.pure_ok, Prod.mk.injEq] at lowered
-      exact ⟨[], fst, lowered.1 ▸ Ends.ret fst [], by
+      exact ⟨[], fst, 0, Nat.zero_le _, rfl, lowered.1 ▸ Ends.ret fst [], by
         simp [Returns, resultRepresents, none, enc, zero, Memory.readBytes], inv⟩
     rotate_right
     · -- a wider value is copied into the hidden buffer, whose address is returned
@@ -116,14 +117,14 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have hiddenAt : (fst.frame.slots scope.hiddenSlot).toNat = run.hidden := by
         rw [hiddenWord, BitVec.toNat_ofNat, bits, Nat.mod_eq_of_lt (by omega)]
       have := hiddenApart t o rfl hidden pos
-      obtain ⟨fst₂, reach, fresh⟩ := copyBytes_reaches (ctx := run.flat)
+      obtain ⟨fst₂, charged, le, reach, fresh⟩ := copyBytes_reaches (ctx := run.flat)
         (slots := ⟨t, o, scope.hiddenSlot, 0⟩)
         (copy := ⟨(fst.frame.slots t).toNat + o, run.hidden, scope.resultTy.size width, fst.mem⟩)
         copied
         { bits, srcBelow := tBelow, dstBelow := hiddenBelow
           ok := ⟨fitsAddr (by omega), hiddenFits, readable, hiddenWritable, by dsimp only; omega⟩
           mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-      refine ⟨_, fst₂, Ends.seq_normal reach (Ends.ret fst₂ _), ?_,
+      refine ⟨_, fst₂, charged, by omega, fresh.cost, Ends.seq_normal reach (Ends.ret _ _), ?_,
         (fresh.mono below).inv (inv.writeApart (by simpa [readBytes_length] using apart)
           fun a lo hi => .inr (inside a lo (by simpa [readBytes_length] using hi)).2)⟩
       have written := readBytes_length .. ▸ readBytes_writeBytes_self fst.mem run.hidden
@@ -146,7 +147,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
               (len := min (scope.resultTy.size width) 8) (by omega) }
     · simp only [↓reduceIte, M.pure_ok] at lowered
       obtain ⟨rfl, rfl⟩ := lowered
-      refine ⟨_, fst₂, Ends.seq_normal reach₁ (Ends.ret fst₂ _), ?_, (fresh₁.mono below).inv inv⟩
+      refine ⟨_, fst₂, 0, Nat.zero_le _, fresh₁.cost, Ends.seq_normal reach₁ (Ends.ret fst₂ _), ?_,
+        (fresh₁.mono below).inv inv⟩
       simp only [Returns, resultRepresents, words, enc, (resultWords_read _ _ _).1,
         List.map_cons, List.map_nil, Flat.Operand.eval, r1Word, BitVec.toNat_ofNat, bits,
         Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)), beq_self_eq_true]
@@ -163,7 +165,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
             rw [tSame, fresh₁.mem, ← Nat.add_assoc]
             exact readable_within readable (by omega) }
       have r1Kept := fresh₂.slots mid.nextSlot (by omega)
-      refine ⟨_, fst₃, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
+      refine ⟨_, fst₃, 0, Nat.zero_le _, fresh₂.cost.trans fresh₁.cost, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
         ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
       simp only [Returns, resultRepresents, words, enc, fresh₁.mem, (resultWords_read _ _ _).2,
         show min (scope.resultTy.size width) 8 = 8 by omega, List.map_cons, List.map_nil,
@@ -379,6 +381,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   obtain ⟨ret, a₄, retOk, runOk⟩ := M.bind_ok.1 runOk
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 runOk
   have dataBytes : flatFn.dataBytes = Layout.roundUp a₄.dataMax a₄.dataAlign := by rw [← lowered]
+  have work : flatFn.work = a₄.work := by rw [← lowered]
   -- the Core call: the entry cells, the body's run, its result and the final values
   simp only [Fn.meaning] at called
   split at called <;> try (cases called; done)
@@ -453,6 +456,7 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
       { cells := en.params.reverse ++ en.targets.reverse, world, steps := 0 } fst₂ :=
     { lowered := bodyOk
       fits := fitsAt _ g₄
+      workFits := by show _ ≤ flatFn.work; rw [work]; exact g₄.work
       typed
       borrowed := ⟨_, borrowOk⟩
       agrees := ⟨rfl, by simp [ctx, List.map_reverse, Function.comp_def, paramTys]; rfl, rfl, rfl,
@@ -477,8 +481,9 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   let sc : Scope :=
     { width, vars := params.vars.reverse, inLoop := false, resultTy := f.sig.result,
       result := conv.result, hiddenSlot := 0 }
-  obtain ⟨vals', fstF, ends, returns, invF⟩ : ∃ vals' fstF,
-      Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' fstF) ∧
+  obtain ⟨vals', fstF, charged, le, ends, returns, invF⟩ : ∃ vals' fstF charged,
+      charged ≤ flatFn.work ∧
+      Ends flat (seqs [bodyCode, ret]) fst₂ (.ret vals' { fstF with cost := fstF.cost + charged }) ∧
       Returns e.run sc result vals' fstF.mem ∧ Inv e.run sc a₂ out.state fstF := by
     change Finish e.run _ a₂ tyB dest fst₂ out (Flat.exec flat fuel bodyCode fst₂) at finish
     cases hx : Flat.exec flat fuel bodyCode fst₂ <;> rw [hx] at finish
@@ -491,11 +496,11 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
         obtain ⟨⟨t, ht, unitOk⟩, invB, holdsB⟩ := sig
         have kept := keeps.reads destOk
         obtain rfl := tyIs t ht
-        obtain ⟨vals', fstF, endsR, returns, invF⟩ := emitReturn_ends
+        obtain ⟨vals', fstF, charged, le, -, endsR, returns, invF⟩ := emitReturn_ends
           (tempReady ⟨invB, destOk.reframe kept, fitsAt _ (g₃.trans g₄)⟩ srcIs
             (fun h => ⟨noneUnit h, unitOk (noneUnit h)⟩)
             (fun cell hc => holdsB _ cell ht hc) (Entry.ofSig_classes convOk).2 g₃.slots) retOk
-        exact ⟨vals', fstF, Ends.seqs_cons ⟨fuel, hx⟩ endsR, returns, invF⟩
+        exact ⟨vals', fstF, charged, work ▸ le, Ends.seqs_cons ⟨fuel, hx⟩ endsR, returns, invF⟩
       | _ => rw [hs] at sig; exact sig.elim
     case branch d fstB =>
       obtain ⟨-, sigs, -⟩ := finish
@@ -503,10 +508,12 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     case ret vals' fstF =>
       obtain ⟨v, hs, returns, invF⟩ := finish
       obtain rfl : v = result := by simpa [hs, Signal.result] using sigResult
-      exact ⟨vals', fstF, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp), returns, invF⟩
+      exact ⟨vals', fstF, 0, Nat.zero_le _, Ends.seqs_stop (ys := [ret]) ⟨by simp, fuel, hx⟩ (by simp),
+        returns, invF⟩
     all_goals exact finish.elim
   -- the whole run of the lowered function returns those words
-  obtain ⟨-, fuelAll, ran⟩ : Ends flat flatFn.body e.start (.ret vals' fstF) := by
+  obtain ⟨-, fuelAll, ran⟩ :
+      Ends flat flatFn.body e.start (.ret vals' { fstF with cost := fstF.cost + charged }) := by
     rw [show flatFn.body = _ from (congrArg Flat.Fn.body lowered).symm]
     exact Ends.seqs_cons reachP (Ends.seqs_cons reachQ (Ends.seqs_cons reachI ends))
   have len : vals'.length = flatFn.results := by
@@ -514,18 +521,24 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
   have params' : (words.map (BitVec.ofNat width.bits)).length = flatFn.params := by
     rw [List.length_map, ok.parts.1, ← lowered]
   refine ⟨⟨vals', leaveFrame fstF.mem dataAddr flatFn.dataBytes, fstF.world⟩,
-    ⟨fuelAll, fstF.cost, ?_, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
+    ⟨fuelAll, fstF.cost + charged, ?_, ?_⟩, ⟨invF.world, ?_, ?_, ?_, fun a nf ns => invF.untouched a nf ns⟩⟩
   · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
       enterFrame_ok (fun a lo hi => freeOk a (premises.placed.2.1 a lo hi))]
     have ran' : Flat.exec flat fuelAll flatFn.body
         { frame := Flat.Frame.entry (words.map (BitVec.ofNat width.bits)) dataAddr,
           mem := { mem with regions := frameRegion dataAddr flatFn.dataBytes :: mem.regions },
-          world, cost := 0 } = .ret vals' fstF := ran
+          world, cost := 0 } = .ret vals' { fstF with cost := fstF.cost + charged } := ran
     simp [ran', len]
-  · -- every unit of Flat's cost is a node of Core's run, whose steps stay within the bound
-    have steps := Exp.eval_steps_le core f.body _ out evalBody
-    rw [invF.cost, premises.sameWidth] at *
-    exact Nat.le_trans (by simpa using steps) (stepBound_le_tickBound width f flatFn)
+  · -- Flat's cost is at most `work + 1` units for each node of Core's run, whose steps stay
+    -- within the bound, and at most `work` more for the return
+    have steps : out.state.steps ≤ f.body.stepBound width := by
+      simpa [premises.sameWidth] using Exp.eval_steps_le core f.body _ out evalBody
+    have cost : fstF.cost + 1 + charged ≤ (flatFn.work + 1) * (out.state.steps + 1) :=
+      charge_le invF.cost le
+    have := Nat.mul_le_mul_left (flatFn.work + 1)
+      (show out.state.steps + 1 ≤ f.body.stepBound width + 2 by omega)
+    show _ ≤ (flatFn.work + 1) * (f.body.stepBound width + 2)
+    omega
   · -- the result, through the hidden pointer when there is one, the first word
     rw [resultRepresents_words (w := e.run.hidden) fun b h => by
       obtain ⟨rest, hw, -⟩ := ok.hiddenSpan h; show e.words.head? = _; rw [hw]; rfl]

@@ -39,10 +39,14 @@ theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk (before.inv.runOk.coreWidth ▸ value)
   obtain rfl := atomSrc_typed (t := low.scope.resultTy) before.agrees
     (by rw [← before.agrees.result]; exact typed_ret before.typed) srcOk
-  obtain ⟨vals, fst₂, ends, returns, inv₂⟩ := emitReturn_ends
+  obtain ⟨vals, fst₂, charged, le, cost, ends, returns, inv₂⟩ := emitReturn_ends
     (found.returnReady inv before.agrees.resultClass (grows_atomSrc _ _ _ _ _ srcOk).slots) retOk
   obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
-  exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, inv₂⟩⟩
+  -- the word loops of the copy into the hidden buffer are paid for by the step of `return`
+  have paid := inv₂.withCost (cost := fst₂.cost + charged) (by
+    simpa [cost, found.fresh.cost, State.tick] using
+      charge_le before.inv.cost (Nat.le_trans le before.workFits))
+  exact ⟨fuel, by rw [← lowCode, ran]; exact ⟨v, rfl, returns, paid⟩⟩
 
 /-! ## The composition -/
 

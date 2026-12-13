@@ -226,7 +226,8 @@ def Holds (width : Width) (homeOf : Path → Option PathHome) (fst : Flat.State 
 
 /-- What is fixed for one run of a lowered function: the contexts, where its data block lies, the
 free stack, the caller's memory and the spans it passed, the cells of the targets of its
-reference and slice parameters, and the address of the hidden result buffer. This is data. -/
+reference and slice parameters, the address of the hidden result buffer, and the function's
+`work`. This is data. -/
 structure Run (width : Width) where
   /-- the Core context -/
   core : Core.Ctx
@@ -246,6 +247,8 @@ structure Run (width : Width) where
   targets : List Cell
   /-- the address of the hidden result buffer, or 0 when there is none -/
   hidden : Nat
+  /-- the function's `work`, which bounds the cost of one node's own word loops -/
+  work : Nat
 
 /-- The cells of the store, innermost first: the variables in scope, then the parameters'
 targets. -/
@@ -371,8 +374,8 @@ structure Inv {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
   /-- every reference in the store points at a cell older than its own, so dropping the newest
   cell leaves no reference to it -/
   refsDown : Borrow.NoAlias.pointsDown st = true
-  /-- the cost Flat has charged is the number of steps Core has counted -/
-  cost : fst.cost = st.steps
+  /-- the cost Flat has charged is at most `work + 1` units for each step Core has counted -/
+  cost : fst.cost ≤ (run.work + 1) * st.steps
 
 /-! ## Destinations -/
 
@@ -562,6 +565,8 @@ structure Before {width : Width} (run : Run width) (low : Lowered) (chk : Checke
   lowered : lowerExp low.scope e low.dest low.before = .ok (low.code, low.after)
   /-- the data block holds everything the term allocates -/
   fits : low.after.dataMax ≤ run.dataBytes
+  /-- the function's `work` counts the word loops of the term -/
+  workFits : low.after.work ≤ run.work
   /-- the term passed the type checker -/
   typed : Check.typeOf chk.ctx e = .ok chk.ty
   /-- the term passed the borrow checker -/

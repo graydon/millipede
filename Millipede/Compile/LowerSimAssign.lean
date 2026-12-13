@@ -117,6 +117,11 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
     have := (inv.pathValue hh).1
     rw [addr pos]; omega
 
+/-- Setting a value at a path keeps the steps. -/
+theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
+    st'.steps = st.steps := by
+  unfold State.set at h; split at h <;> (try split at h) <;> cases h <;> rfl
+
 /-- An assignment simulates when its right side does. The right side runs into a temporary, a
 fresh destination as a `let`'s home; when it finishes normally, the place is resolved in the
 state after it, the temporary is copied to the place's home, and the place holds the value as
@@ -154,6 +159,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     (fun t' ht => (someR t' ht).1)
     (fun fstH inv dest =>
       { lowered := cOk, fits := Nat.le_trans (g₄.trans g₅).size fitsAll, typed := typedR
+        workFits := Nat.le_trans (g₄.trans g₅).work before.workFits
         borrowed := ⟨_, borrowR⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within), inv, dest
         sound := fun visit mem => before.sound visit (by
@@ -166,7 +172,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     simp only [Option.some.injEq] at eval
     exact eval ▸ stops (by simp)
   | normal v =>
-    obtain ⟨fstR, cont, keepsB, invR, htR, unitImp, keptR, holdsR⟩ := normal v rfl
+    obtain ⟨fstR, cont, keepsB, invR, slack, htR, unitImp, keptR, holdsR⟩ := normal v rfl
     have chkUnit := (someR t htR).2
     -- Core resolves the place after the right side and sets it
     cases hres : p.resolve run.core.width stR with
@@ -194,7 +200,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     have tempBelow : ∀ n ∈ srcSlots ts, n < a₃.nextSlot := fun n h =>
       Nat.lt_of_lt_of_le (temp.dest.below n (srcIn n h)).1 g₃.slots
     -- the copy to the place's home
-    obtain ⟨fstC, reachC, stored⟩ := copy_stored (ctx := run.flat)
+    obtain ⟨fstC, charged, le, reachC, stored⟩ := copy_stored (ctx := run.flat)
       { bits, grows := Nat.le_refl _, holds := srcR.fresh found.fresh tempBelow
         srcBelow := fun n h => Nat.lt_of_lt_of_le (tempBelow n h) g₄.slots
         destBelow := fun n h => (destP.below n (destReads_slots h).1).1, fits := destP.fits
@@ -225,6 +231,10 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     obtain ⟨-, fuel, ex⟩ := cont (Reaches.seqs_cons (ss := [cc]) found.reach reachC).ends
     refine ⟨fuel, ?_⟩
     rw [ex, chkUnit]
-    exact finish_unit (invC.realloc before.inv.allocated) keepsAll (before.dest .unit chkUnit)
+    -- the copy's word loops are paid for by the room the right side's run left
+    have invPaid := (invC.realloc before.inv.allocated).withCost (cost := fstC.cost + charged) (by
+      have := g₅.work; have := before.workFits
+      simp only [stored.cost, found.fresh.cost, State.set_steps hset] at slack ⊢; omega)
+    exact finish_unit invPaid ⟨keepsAll.slots, keepsAll.bytes⟩ (before.dest .unit chkUnit)
 
 end Millipede.Lower.Sim
