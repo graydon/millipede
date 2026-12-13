@@ -839,7 +839,8 @@ stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.rea
 `Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
 `RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
 prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
-record, reserve the root and zero it, counted by `RunsIn.machine_exact`), the call of `init` or
+record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
+`RV64.oneStep`), the call of `init` or
 `step` (`reactor_enter`, which is the target's `call_step` read at the reactor's code by
 `ReactorCode.call_enters` of `Link/ReactorCall.lean`), and the jump back to the loop (`j_step` of
 `Target/RV64/SelLaws.lean`). A target of another machine proves its own stub's runs and states them
@@ -852,8 +853,8 @@ root, a move of the root's address into `x0`, and `bl init`, then the loop of th
 step` and `b` back to the label. `A64.prologue_runs` runs the prologue as one piece of plain
 instructions, which `SelTarget.RunsIn.machine_le` of `Backend/SelCount.lean` turns into a run of the
 machine of at most as many steps as the piece has instructions, from `A64.oneStep`, that each
-instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a callee
-with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.oneStep`.
+plain instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a
+callee with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.codeStep`.
 
 ## Cost and stack bounds
 

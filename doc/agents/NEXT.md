@@ -56,6 +56,3 @@ and that the ledger lists. The headlines still cover only programs that call no 
 - `Link/Stub.lean` keeps three definitions that duplicate the generic ones of `ReactorRun`, joined
   by lemmas in `Target/X64/ReactorRun.lean`. Restating the x86-64 stub proof over `ReactorCode`
   removes them.
-- `Backend/SelCount.lean`'s `OneStep` does not fit RISC-V, where a taken long branch is two steps,
-  so RISC-V proves its plain runs with a local `machine_exact`. Stating `OneStep` for plain steps
-  only would let both targets share it.

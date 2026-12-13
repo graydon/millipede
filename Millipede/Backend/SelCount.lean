@@ -6,8 +6,8 @@ public import Millipede.Backend.FixedAsmRuns
 /-!
 # Counted runs of placed code
 
-A target whose instructions each take at most one machine step counts the steps of a piece of
-straight code: `RunsIn.machine_le` runs a piece that the placed bytes hold in at most as many
+A target whose plain instructions each take at most one machine step counts the steps of a piece
+of straight code: `RunsIn.machine_le` runs a piece that the placed bytes hold in at most as many
 steps as the piece has instructions, where `CodeStepsIn.machine` gives no count. A reactor that
 meets a bound on its own instructions needs the count.
 -/
@@ -37,13 +37,15 @@ theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
     obtain rfl : k = 0 := by omega
     cases hrun; rfl⟩
 
-/-- A step of `stepCode` at the address of its instruction takes at most one machine step, as it
-does when each instruction of the target takes one. -/
+/-- A plain instruction at its address takes at most one machine step, to the state `exec` gives at
+the address of the next instruction, as it does when each plain instruction of the target is one
+machine instruction. -/
 def OneStep (t : SelTarget) : Prop :=
-  ∀ env placement instrs asm state pc (next : t.CodeStep),
+  ∀ env placement instrs asm state pc instr after,
     t.Placed env placement instrs asm (t.mem state) → t.exitStatus state = none →
-    t.pc state = codeAddr placement asm pc → t.stepCode instrs pc state = some next →
-    t.RunsToIn env state (t.withPc next.state (codeAddr placement asm next.pc)) 1
+    t.pc state = codeAddr placement asm pc → instrs[pc]? = some instr → t.ctl instr = .plain →
+    t.exec state instr = some after →
+    t.RunsToIn env state (t.withPc after (codeAddr placement asm (pc + 1))) 1
 
 /-- **A run of a piece without jumps that the placed bytes hold is a run of the machine of at
 most as many steps as the piece has instructions**, between the addresses of its first
@@ -64,14 +66,11 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
   | cons instr rest state middle final bound plain ran _ ih =>
     intro start at_ placed running
     have split := PieceAt.append (first := [instr]) at_
-    have stepped := stepCode_plain (code := instrs) (pc := start)
-      (by simpa using split.1 0 (by simp)) plain ran
-    have hstepAt := stepCode_withPc laws instrs start state (codeAddr placement asm start)
-    rw [stepped, Option.map_some] at hstepAt
     obtain ⟨first, hle, hfirst, hinner⟩ := one env placement instrs asm
-      (t.withPc state (codeAddr placement asm start)) start _
+      (t.withPc state (codeAddr placement asm start)) start instr _
       (by rw [laws.mem_withPc]; exact placed) (by rw [laws.exitStatus_withPc]; exact running)
-      (laws.pc_withPc _ _) hstepAt
+      (laws.pc_withPc _ _) (by simpa using split.1 0 (by simp)) plain
+      (by rw [laws.exec_withPc _ _ _ plain, ran]; rfl)
     simp only [laws.withPc_withPc] at hfirst
     have hkept := MemKept.of_stepN laws first hfirst
     rw [laws.mem_withPc, laws.mem_withPc] at hkept

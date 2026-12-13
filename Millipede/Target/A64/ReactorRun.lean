@@ -559,8 +559,7 @@ theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.targ
   have stepped : target.stepCode (reactorInstrs run.stub) ((prologue run.rootBytes).length + 4)
       state = some { pc := (prologue run.rootBytes).length + 1, state := state } := by
     simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop]
-  obtain ⟨steps, fewer, ran, keeps⟩ := oneStep (run.env link) code.placement _ code.asm state _ _
-    (code.placed frame.code) frame.running atRet stepped
+  obtain ⟨steps, fewer, ran, keeps⟩ := codeStep (code.placed frame.code) frame.running atRet stepped
   have spIn : target.SpIn (run.rootAddr link) (run.rootAddr link) state := by
     have rootNat : (BitVec.ofNat 64 (run.rootAddr link)).toNat = run.rootAddr link := by
       simp only [BitVec.toNat_ofNat]
@@ -582,7 +581,7 @@ theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) : 
 
 /-- **AArch64 runs its own reactor.** The prologue is `prologue_runs` and the calls are
 `call_entered`, whose steps the instructions of the reactor add up to, and the jump back to the
-loop's label is one step of `oneStep`. -/
+loop's label is one step of `codeStep`. -/
 def reactorRun : ReactorRun link where
   loopAddr code := loopAddr code
   stepRet code := stepRet code

@@ -3,6 +3,7 @@ module
 public import Millipede.Link.Reactor
 public import Millipede.Link.ReactorCall
 public import Millipede.Link.Built
+public import Millipede.Backend.SelCount
 public import Millipede.Target.RV64.LinkFacts
 public import Millipede.Target.RV64.SelPatternsEnter
 
@@ -12,7 +13,7 @@ public import Millipede.Target.RV64.SelPatternsEnter
 `RV64.reactorRun` proves `ReactorRun RV64.link`: the run of the instructions of
 `RV64.reactorInstrs` on the RISC-V machine model. The prologue sets every register to zero, pushes
 a frame record with a null link, reserves the root and sets it to zero, and is a run of plain
-instructions, whose steps `RunsIn.machine_exact` counts. The call of `init` or `step` puts the
+instructions, whose steps `RunsIn.machine_le` counts. The call of `init` or `step` puts the
 root's address in `a0`, which is one step, and then calls, which is `ReactorCode.call_enters` of
 `Link/ReactorCall.lean` for the target's `call_step`. The jump back to the loop is `j_step`.
 `Compose.rv64_headline` is the headline theorem of RISC-V 64 Linux, `Compose.link_headline` for
@@ -38,57 +39,9 @@ open Millipede.Backend.SelTarget (SpWithin SpIn codeAddr PieceAt stepN)
 @[simp] theorem link_stubStack : link.stubStack = reactorStack := rfl
 @[simp] theorem link_stubSteps : link.stubSteps = reactorSteps := rfl
 
-/-! ## Counted runs of plain code -/
-
-/-- **A run of plain instructions that the placed bytes hold is a run of the machine of as many
-steps as the piece has instructions**, between the addresses of its first instruction and of the
-one after its last, keeping the stack pointer in bounds. -/
-theorem RunsIn.machine_exact {env : target.Env} {placement : Placement}
-    {instrs : List target.Instr} {asm : AsmOut} {low high : Nat} {piece : List target.Instr} {state final : target.State}
-    (run : target.RunsIn low high piece state final) :
-    ∀ {start : Nat}, PieceAt instrs piece start →
-    target.Placed env placement instrs asm state.mem → state.exitStatus = none →
-    target.stepN env piece.length (target.withPc state (codeAddr placement asm start)) =
-        some (target.withPc final (codeAddr placement asm (start + piece.length))) ∧
-      target.SpWithin env (target.withPc state (codeAddr placement asm start)) piece.length low
-        high := by
-  induction run with
-  | nil state bound =>
-    intro start _ _ _
-    exact ⟨rfl, SpWithin.zero (bound.of_sp (by rw [laws.regs_withPc]))⟩
-  | cons instr rest state middle final bound plain ran _ ih =>
-    intro start at_ placed running
-    have split := PieceAt.append (first := [instr]) at_
-    have get : instrs[start]? = some instr := by simpa using split.1 0 (by simp)
-    have stepped : target.step env (target.withPc state (codeAddr placement asm start)) =
-        some (target.withPc middle (codeAddr placement asm (start + 1))) := by
-      have := plain_step (env := env) (placement := placement) (asm := asm) (instrs := instrs)
-        (state := target.withPc state (codeAddr placement asm start)) (pc := start)
-        (after := target.withPc middle (codeAddr placement asm start)) (instr := instr)
-        (by
-          show target.Placed env placement instrs asm
-            (target.mem (target.withPc state (codeAddr placement asm start)))
-          rw [laws.mem_withPc]; exact placed)
-        ((laws.exitStatus_withPc state (codeAddr placement asm start)).trans running)
-        (laws.pc_withPc state (codeAddr placement asm start)) get plain (by rw [laws.exec_withPc _ _ _ plain, ran]; rfl)
-      simpa [target] using this
-    have placed' : target.Placed env placement instrs asm middle.mem :=
-      placed.of_kept (laws.exec_kept _ _ _ ran)
-    obtain ⟨hrest, hwithin⟩ := ih (start := start + 1) (by simpa using split.2) placed'
-      ((laws.exec_exitStatus _ _ _ ran).trans running)
-    refine ⟨?_, ?_⟩
-    · simp only [List.length_cons, stepN, stepped, Option.bind_some]
-      rw [show start + (rest.length + 1) = start + 1 + rest.length by omega]
-      exact hrest
-    · intro k reached hk hreach
-      cases k with
-      | zero =>
-        simp only [stepN, Option.some.injEq] at hreach
-        subst hreach
-        exact bound.of_sp (by rw [laws.regs_withPc])
-      | succ j =>
-        simp only [stepN, stepped, Option.bind_some] at hreach
-        exact hwithin j reached (by simp at hk; omega) hreach
+/-- Each plain instruction of RISC-V is one machine step. -/
+theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+  Backend.SelTarget.runs_one_le (plain_step placed hrun hpc hget plain ran)
 
 /-! ## The prologue's pieces -/
 
@@ -539,15 +492,15 @@ theorem reactor_prologue (assumptions : run.Assumptions link.target) (code : Rea
       (stackLow := run.config.stackTop - run.config.stackSize) (rb := run.rootBytes) sp
       (by omega) below writableStart
   have placed := reactor_placed code (mem := start.mem) code.codeIn
-  obtain ⟨ran, within⟩ := RunsIn.machine_exact (env := run.env link) (placement := code.placement)
-    (instrs := reactorInstrs run.stub) (asm := code.asm) runPrefix (start := 0)
-    (reactorInstrs_pieceAt run.stub) placed rfl
+  obtain ⟨steps, fewer, ran, within⟩ := Backend.SelTarget.RunsIn.machine_le laws oneStep
+    (env := run.env link) (placement := code.placement) (instrs := reactorInstrs run.stub)
+    (asm := code.asm) runPrefix (start := 0) (reactorInstrs_pieceAt run.stub) placed rfl
   have atStart : target.withPc start (codeAddr code.placement code.asm 0) = start := by
     rw [code.start]; exact laws.withPc_pc start
   rw [atStart] at ran within
   rw [Nat.zero_add] at ran
-  refine ⟨_, target.withPc final (codeAddr code.placement code.asm (reactorPrefix run.rootBytes).length),
-    Nat.le_refl _, ran, ?_, laws.pc_withPc final _, ?_, ?_, within⟩
+  refine ⟨steps, target.withPc final (codeAddr code.placement code.asm (reactorPrefix run.rootBytes).length),
+    fewer, ran, ?_, laws.pc_withPc final _, ?_, ?_, within⟩
   · refine ⟨?_, ?_, fun r member => ?_, ?_, fun _ => rfl, ?_⟩
     · exact writes.exitStatus
     · exact spFinal
