@@ -328,6 +328,8 @@ def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : F
     elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
       $preserves)) [name ++ `StepPreserves]
     checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
+  -- the relation of the root's guards, which every step keeps
+  programRelation name root rootTy step
   let contracts := externContracts (← getEnv)
   defineAssumed name contracts
   if let some clause := traceClause then
