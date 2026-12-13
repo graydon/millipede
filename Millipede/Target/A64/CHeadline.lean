@@ -36,11 +36,11 @@ end Millipede.A64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of AArch64 Linux for programs that call C**, from the claims of the
-passes: it is `Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates
-the source reactor and whose entries of C functions `A64.link_cfacts` proves what it needs of. -/
-theorem Compose.a64_cheadline (claims : PassClaims A64.link) : Headline.CStatement A64.link :=
-  Compose.link_cheadline A64.link_facts A64.link_cfacts claims
+/-- **The headline theorem of AArch64 Linux for programs that call C**: it is
+`Compose.link_cheadline` for `A64.link`, whose machine `reactorSim` proves simulates the
+source reactor, and whose entries of C functions `A64.link_cfacts` proves what it needs of. -/
+theorem Compose.a64_cheadline : Headline.CStatement A64.link :=
+  Compose.link_cheadline A64.link_facts A64.link_cfacts
     (reactorSim A64.link_facts A64.reactorRun)
 
 end Millipede.Link

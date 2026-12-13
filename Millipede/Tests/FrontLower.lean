@@ -204,7 +204,7 @@ def readInto : Core.Fn where
 #guard [0, 2, 5, 10, 2 ^ 64 - 1].all fun n => agreeScalar [capped] [.u64 n]
 #guard flatWords [capped] [2] == some [204]
 
--- The cost a Flat run charges is the number of Core nodes the source evaluates.
+-- A function without word loops charges one unit of cost for each Core node it evaluates.
 #guard ((runFlat [capped] [10]).map (·.cost)) ==
   ((capped.body.eval { width := .w64, env := fun _ _ _ => none, oracle }
       { cells := [.u64 10], world := [], steps := 0 }).map (·.state.steps))

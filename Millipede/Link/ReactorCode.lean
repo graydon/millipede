@@ -15,7 +15,7 @@ build and the loader place for a run of the headline theorem: the reactor's code
 patched to reach `init` and `step`, and the code of `init` and `step`, which realises their Core
 meanings within their declared stack and cost. A target's proof that its machine simulates the
 reactor, `ReactorSim`, starts from `ReactorCode.Holds`, and `Millipede.Link.reactorCode_holds`
-proves it from the claims of the passes.
+proves it from the theorems of the passes.
 
 A run, `HeadlineRun`, may call C functions, whose entries its machine holds, `withC`.
 `HeadlineRun.CLinked` is what the proofs need of that machine: it runs the loaded program's code
