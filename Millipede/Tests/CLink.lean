@@ -2,8 +2,12 @@ module
 
 public import Millipede.Link.CTable
 public import Millipede.Tests.E2EPrograms
+public import Millipede.Tests.A64
+public import Millipede.Tests.RV64
 meta import Millipede.Link.CTable
 meta import Millipede.Tests.E2EPrograms
+meta import Millipede.Tests.A64
+meta import Millipede.Tests.RV64
 
 /-!
 # A program that calls C, on the machine model
@@ -23,6 +27,8 @@ machine's run must have the same events and exit with status 42.
 Seeding a bug in the table, an address one byte off, makes the call run the object's own bytes as
 Millipede code, which the model does not treat as C, and the guards on the events and the exit
 status fail. That is why `Link.Headline.CStatement` takes the table at the build's addresses.
+`a64RunAt` and `rv64RunAt` run the same module, compiled for AArch64 and RISC-V 64, on their
+machine models with the entries their `withC` places, with the same results.
 `cHeadlineAssumptionsHold` checks the premises of `Link.Compose.x64_cheadline`, the headline for
 this program, that a computation decides.
 -/
@@ -99,8 +105,8 @@ def sourceEvents : Nat → Link.Reactor.State → List Event × Bool
            answer := { result := 0, bytesOut := [] } }], true)
 
 /-- Where the system places `c_twice` when no object defines it, in the image's addresses: below
-the image, within reach of a call. -/
-def cAddr : Nat := 0x300000
+the image, within reach of a call on every target, which on RISC-V is a megabyte. -/
+def cAddr : Nat := 0x3f0000
 
 /-- The C entries for the program: the address of `c_twice` as the linker placed the stand-in for
 the system linker's C object, shifted by `skew` bytes, with the signature's entry. -/
@@ -189,6 +195,39 @@ def runAt (skew : Nat) : Option MachineRun := do
 #guard match Driver.compileUnit X64.linuxToolchain [] cfnModule with
   | .ok unit => (Link.linkUnits X64.linuxToolchain [unit] entry).toOption.isNone
   | .error _ => false
+
+/-- The run on the AArch64 model of the program compiled for AArch64 and linked with `c_twice` given
+at `cAddr`, with its entry `skew` bytes off. -/
+def a64RunAt (skew : Nat) : Option MachineRun.Run := do
+  let unit ← (Driver.compileUnit A64.linuxToolchain [] cfnModule).toOption
+  let built ← (Link.linkUnits A64.linuxToolchain [unit] entry [("c_twice", cAddr)]).toOption
+  let loaded ← (Elf.load .aarch64 loadConfig built.executable).toOption
+  let entries ← (Link.cEntries (fun sym => (built.cAddress A64.linuxToolchain loadConfig sym).map
+    (· + skew)) calls).toOption
+  let env := A64.link.withC (A64.machEnv oracle loaded) entries
+  return MachineRun.runMachine (A64Run.machine env) 10000 (A64.startState loaded)
+    loadConfig.stackTop 0
+
+/-- The same run on the RISC-V 64 model. -/
+def rv64RunAt (skew : Nat) : Option MachineRun.Run := do
+  let unit ← (Driver.compileUnit RV64.linuxToolchain [] cfnModule).toOption
+  let built ← (Link.linkUnits RV64.linuxToolchain [unit] entry [("c_twice", cAddr)]).toOption
+  let loaded ← (Elf.load .riscv64 loadConfig built.executable).toOption
+  let entries ← (Link.cEntries (fun sym => (built.cAddress RV64.linuxToolchain loadConfig sym).map
+    (· + skew)) calls).toOption
+  let env := RV64.link.withC (RV64.machEnv oracle loaded) entries
+  return MachineRun.runMachine (RV64Run.machine env) 10000 (RV64.startState loaded)
+    loadConfig.stackTop 0
+
+-- On AArch64 and RISC-V 64 the machine with the build's entries, `A64.link.withC` and
+-- `RV64.link.withC` as `Link.Compose.a64_cheadline` and `rv64_cheadline` take it, runs the source's
+-- events, and an entry a byte off does not.
+#guard (a64RunAt 0).map (·.exitStatus) = some (some 42)
+#guard (a64RunAt 0).map (·.events) = expected
+#guard (a64RunAt 1).map (·.events) ≠ expected
+#guard (rv64RunAt 0).map (·.exitStatus) = some (some 42)
+#guard (rv64RunAt 0).map (·.events) = expected
+#guard (rv64RunAt 1).map (·.events) ≠ expected
 
 -- Two calls of `c_twice` at two signatures have one address, and the table refuses them.
 #guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with

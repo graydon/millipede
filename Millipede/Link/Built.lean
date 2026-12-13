@@ -60,10 +60,10 @@ theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps : List 
     (List.mem_map_of_mem (f := fun s : CompileStep => s.module.fns.map (·.name)) member)
   exact sublist.nodup (by simpa [stepNames, List.flatMap] using distinct)
 
-/-- A declaration a compile is made against names a function of an earlier compile. -/
+/-- A declaration a compile is made against is one of an earlier compile. -/
 theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun}
     {steps : List CompileStep} (linked : StepsLinked L run steps) {index : Nat} {step : CompileStep}
-    (found : steps[index]? = some step) {decl : Core.Decl} (member : decl ∈ step.imports) :
+    (found : steps[index]? = some step) {decl : Core.Decl} (member : decl ∈ step.known) :
     ∃ earlier < index, ∃ step', steps[earlier]? = some step' ∧
       decl ∈ step'.unit.interface.exports := by
   have exported := (linked.compiles.compile index step found).imports decl member
@@ -77,15 +77,17 @@ theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun}
   rw [List.getElem?_take_of_lt lt] at foundEarlier
   exact ⟨earlier, lt, step', foundEarlier, declMember⟩
 
-/-- In the setting of a run, the symbol of each function of a compile means the function. -/
+/-- In the setting of a run, the symbol of each function of a compile that is not generic means
+the function. -/
 theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun}
     {steps : List CompileStep} (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) {step : CompileStep}
     (member : step ∈ steps) :
-    ∀ f ∈ step.module.fns, built.program.core f.name = f.meaning built.program.coreCtx := by
-  intro f fMember
+    ∀ f ∈ step.module.fns, f.params.isEmpty = true →
+      built.program.core f.name = f.meaning built.program.coreCtx := by
+  intro f fMember plain
   rw [ProgramCode.coreCtx, built.core, built.env, linked.linked.oracle]
-  exact linked.means.self run.oracle step member f fMember
+  exact linked.means.self run.oracle step member f fMember plain
 
 /-- **A C function a function of a compile calls is one of the program's**, at the signature of the
 call: the run's machine has the entry the table makes for it at its symbol's address, whose call is
@@ -106,8 +108,11 @@ theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   -- the C function is one a unit calls, which no unit declares
   have imported : sym ∈ step.unit.cImports := by
     obtain ⟨index, found⟩ := List.getElem?_of_mem member
-    have after := linked.compiles.compile index step found
-    exact Driver.compileUnit_externs after.compiled partsOk fnMember
+    obtain ⟨parts', stepFacts⟩ := (linked.compiles.compile index step found).compiles.facts
+    have partsOk' := stepFacts.partsOk
+    rw [partsOk] at partsOk'
+    cases partsOk'
+    exact Driver.cImports_externs stepFacts.cImports fnMember
       (List.mem_map_of_mem (f := Prod.fst) site)
   refine ⟨fun addr' placed' => ?_, ⟨meaning, isC⟩, fun meaning' isC' free => ?_, ?_⟩
   · rw [placed] at placed'
@@ -123,60 +128,64 @@ theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     exact Nat.le_trans proved.retBytes_le (by decide)
 
 /-- **The link composes the theorems of the modules.** Every function of every compile of a
-linked program realises its declaration. The proof is by induction on a compile's position: the
-declarations it is compiled against are exports of earlier units, whose functions realise theirs
-by the induction hypothesis, and the compile's own symbols mean its functions by
-`Separate.steps`, so `UnitBuild.realises` applies to the build `unitBuilt` gives. -/
+linked program that is not generic realises its declaration. The proof is by induction on a
+compile's position: the declarations it is compiled against that are not generic are exports of
+earlier units of functions that are not generic, which realise theirs by the induction hypothesis,
+and the compile's own symbols mean its functions by `Separate.steps`, so `UnitBuild.realises`
+applies to the build `unitBuilt` gives. A compile with a function that is not generic has no
+generic function, as `StepFacts.concrete` says. -/
 theorem realise_steps {L : LinkTarget} (proved : L.Facts)
     {run : HeadlineRun} {steps : List CompileStep} (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) :
-    ∀ step ∈ steps, ∀ f ∈ step.module.fns, built.program.Realises f.name := by
+    ∀ step ∈ steps, ∀ f ∈ step.module.fns, f.params.isEmpty = true →
+      built.program.Realises f.name := by
   -- every function of a compile at a position below `bound` realises its declaration
   have below : ∀ (bound index : Nat) (step : CompileStep), index < bound →
-      steps[index]? = some step → ∀ f ∈ step.module.fns, built.program.Realises f.name := by
+      steps[index]? = some step → ∀ f ∈ step.module.fns, f.params.isEmpty = true →
+        built.program.Realises f.name := by
     intro bound
     induction bound with
     | zero => intro _ _ lt; omega
     | succ bound ih =>
-      intro index step lt found
+      intro index step lt found f fMember plain
       have member := List.mem_of_getElem? found
       have after := linked.compiles.compile index step found
+      obtain ⟨parts, stepFacts⟩ := after.compiles.facts
+      have concrete := stepFacts.concrete fMember plain
       -- the symbol of each body an import publishes means the body
       have means : UnitMeans built.program step :=
-        { own := built.own linked member
+        { own := fun g gMember => built.own linked member g gMember (concrete g gMember)
           published := fun decl declMember body published => by
-            obtain ⟨earlier, -, step', found', exported⟩ := linked.import_earlier found declMember
-            have after' := linked.compiles.compile earlier step' found'
-            exact built.own linked (List.mem_of_getElem? found') body
-              (Driver.compileUnit_published after'.concrete after'.compiled
-                decl exported body published) }
-      -- each import is a function of an earlier compile, which realises its declaration
-      have imports : ∀ decl ∈ step.imports, built.program.Realises decl.name := by
-        intro decl declMember
+            obtain ⟨earlier, -, step', found', exported⟩ :=
+              linked.import_earlier found (List.mem_append_left _ declMember)
+            obtain ⟨_, facts'⟩ := (linked.compiles.compile earlier step' found').compiles.facts
+            obtain ⟨bodyMember, bodyPlain⟩ := facts'.published decl exported body published
+            exact built.own linked (List.mem_of_getElem? found') body bodyMember bodyPlain }
+      -- each declaration of the compile that is not generic is of a function of an earlier
+      -- compile that is not generic, which realises its declaration
+      have imports : ∀ decl ∈ step.known, decl.generic = none →
+          built.program.Realises decl.name := by
+        intro decl declMember declPlain
         obtain ⟨earlier, earlierLt, step', found', exported⟩ :=
           linked.import_earlier found declMember
-        have after' := linked.compiles.compile earlier step' found'
-        have names := Driver.compileUnit_names after'.concrete after'.compiled
-        have named : decl.name ∈ step'.module.fns.map (·.name) := by
-          rw [← names]; exact List.mem_map_of_mem exported
-        obtain ⟨f, fMember, same⟩ := List.mem_map.mp named
-        exact same ▸ ih earlier step' (by omega) found' f fMember
+        obtain ⟨_, facts'⟩ := (linked.compiles.compile earlier step' found').compiles.facts
+        obtain ⟨position, declAt⟩ := List.getElem?_of_mem exported
+        obtain ⟨g, gFound, gPlain⟩ := facts'.generic position decl declAt declPlain
+        have named : g.name = decl.name := by
+          have := congrArg (·[position]?) facts'.names
+          simpa [declAt, gFound] using this.symm
+        exact named ▸ ih earlier step' (by omega) found' g (List.mem_of_getElem? gFound) gPlain
       obtain ⟨unit, rfl⟩ := unitBuilt
-        { concrete := after.concrete, distinct := linked.distinct step member,
-          compiled := after.compiled,
+        { compiles := ⟨parts, stepFacts⟩, concrete, distinct := linked.distinct step member,
           cStack := fun sym imported => built.cStack sym (linked.cImports step member sym imported),
           placed := built.units _ member, means }
       have realised := unit.realises proved
-        { compiled := after.compiled,
-          externs := fun parts partsOk fn fnMember sym sig site =>
+        { externs := fun parts partsOk fn fnMember sym sig site =>
             built.cFn proved linked member partsOk fnMember site
           syscalls := (built.units _ member).syscalls, means, imports }
-      intro f fMember
       -- the module is concrete, so each of its functions has a build
-      have concrete := after.concrete
-      simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
       replace fMember : f ∈ unit.step.module.fns.filter (·.params.isEmpty) :=
-        List.mem_filter.mpr ⟨fMember, concrete.2 f fMember⟩
+        List.mem_filter.mpr ⟨fMember, plain⟩
       rw [← unit.srcs] at fMember
       obtain ⟨fn, fnMember, rfl⟩ := List.mem_map.mp fMember
       exact realised fn fnMember
@@ -201,10 +210,10 @@ theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (stepsFit : ∀ bound, run.built.stepBound = some bound →
       ∃ cost, built.program.symbolCost sym = some cost ∧ stubSteps + cost ≤ bound) :
     ∃ addr, EntryCode L run built.placement stubSteps (built.callee sym addr) := by
-  obtain ⟨⟨step, stepMember, f, fMember, named⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
+  obtain ⟨⟨step, stepMember, f, fMember, named, plain⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
     built.entries sym isEntry
   subst named
-  have realised := realise_steps proved built linked step stepMember f fMember
+  have realised := realise_steps proved built linked step stepMember f fMember plain
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit, built.env ▸ realised.noC addr placed⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
@@ -288,9 +297,12 @@ theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : He
     exact proved.stepEvents _ _
   · intro steps compiles step member parts partsOk fn fnMember site siteMember
     obtain ⟨index, found⟩ := List.getElem?_of_mem member
-    have after := compiles.compile index step found
-    rw [Driver.compileUnit_cImports after.compiled partsOk (compiles.noC links step member) fn
-      fnMember] at siteMember
+    obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
+    have partsOk' := stepFacts.partsOk
+    rw [partsOk] at partsOk'
+    cases partsOk'
+    rw [Driver.cImports_none stepFacts.cImports (compiles.noC links step member) fn fnMember]
+      at siteMember
     cases siteMember
   · intro addr sym sig meaning core free made called
     rw [env, proved.loadEnv_noC] at called

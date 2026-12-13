@@ -23,6 +23,20 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   AArch64 and RISC-V 64 Linux with no further assumption, by `Millipede.Link.Compose.x64_headline`,
   `Millipede.Link.Compose.a64_headline` and `Millipede.Link.Compose.rv64_headline`, and stays a
   statement because it is stated for every target.
+- `Millipede.Link.InstanceCost.Statement`: the code of an instance of a generic function that
+  `Millipede.Driver.compileInstance` accepts costs at most what the instance's declaration bounds
+  a call by: when that declaration bounds it by a number, the declaration
+  `Millipede.Driver.declare` computes from the code bounds it by one no larger. Each compile of an
+  instance in `Millipede.Link.Separate`, `Millipede.Link.CompileStep.Compiles.inst`, assumes it of
+  its instance, so the headline covers a program with instances only when it holds of each. It is
+  false in general: the declaration of a generic function bounds its cost under the cost model,
+  `Millipede.Driver.modelCost`, while the declaration from code is `Driver.costFactor` times twice
+  the selected code, which is larger for small bodies. `Millipede/Tests/Programs/GenericHeadline.lean`
+  computes it, and it fails for the three instances of the program `generic`, by a factor of about
+  six, and for three of the six instances of `stack`. What blocks it is the driver: once the
+  declaration of a generic function bounds the cost from code, as `Driver.bounds` does for a
+  function that is not generic, `compileInstance` can check the instance's code against it and the
+  claim follows from that check, as `Millipede.Driver.InstanceBuild` records the stack's.
 - `Millipede.Link.Pending.CCall.Statement`: a C entry that the target's table makes from a
   function's symbol and signature, whose call is one step that makes one extern call against the
   oracle, realises Core's extern call of that function at that signature, up to the bytes above a
@@ -47,8 +61,9 @@ address of a C function a unit calls, so `Millipede.Link.Build.cAddress_apart` p
 hypothesis `CApart` used to assume. The trusted assumption is the machine
 model's, not a hypothesis: a call of a C entry is one step that makes one extern call, so the C code
 is assumed to conform to the C convention (`DECISIONS.md` 31). `Compose.link_cheadline` proves it
-for any Linux target from `LinkTarget.CFacts`, which x86-64 proves as `X64.link_cfacts`; AArch64
-and RISC-V wait on their `Millipede.Link.Pending.CCall.Statement`. Both headlines are
+for any Linux target from `LinkTarget.CFacts`, which x86-64, AArch64 and RISC-V 64 prove as
+`X64.link_cfacts`, `A64.link_cfacts` and `RV64.link_cfacts`, so `Millipede.Link.Compose.a64_cheadline`
+and `Millipede.Link.Compose.rv64_cheadline` prove it for those targets. Both headlines are
 `Millipede.Link.Compose.link_run` for one run, whose machine `HeadlineRun.CLinked` describes, and
 `Millipede.Link.Headline.Statement` is the run with no C unit and no entry.
 
