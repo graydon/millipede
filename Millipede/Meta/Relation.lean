@@ -185,7 +185,7 @@ def lendTo (fn : Name) (p : Pl) : StateT GuardScan MetaM Unit := do
     let env ← getEnv
     let some decl := findFn? env fn | throwError "`{fn}` is not a Millipede function"
     if decl.writesFrozen then modify ({ · with writesFrozen := true })
-    else unless decl.effectful || env.contains (fn ++ `keeps) do
+    else unless env.contains (fn ++ `keeps) do
       throwError "`{placeText p}` holds guarded data, but `{fn}` publishes no relation for it: \
         it is not one of the operations of the guard of {p.ty.display}, and its declaration \
         has no `keeps`"
@@ -272,39 +272,69 @@ def leanTypeOf (ty : MTy) : TermElabM Expr := do
   synthesizeSyntheticMVarsNoPostponing
   instantiateMVars e
 
-/-- Whether a function publishes `keeps`: it has no effect, is not generic, writes no frozen
-field, and is lent a guarded place. -/
+/-- Whether a function publishes `keeps`: it is not generic, writes no frozen field, has a normal
+form, and is lent a guarded place. An effectful function has one when it states its trace
+contract, which `mp def` gives it as `ensures True` when it states none. -/
 def publishesKeeps (decl : FnDecl) : MetaM Bool := do
-  if decl.effectful || !decl.generic.isEmpty || decl.writesFrozen then return false
+  if !decl.generic.isEmpty || decl.writesFrozen || (decl.effectful && !decl.hasEnsures) then
+    return false
   return !(← guardedFinals decl.params).isEmpty
+
+/-- The relation `Guarded.rel x x'` between the first and final values of each guarded place lent
+to `decl`, a conjunction over the parameters `xs` and the final values that `part k` gives. -/
+def keepsRels (decl : FnDecl) (xs : Array Expr) (part : Nat → MetaM Expr) : MetaM Expr := do
+  let rels ← (← guardedFinals decl.params).mapM fun (k, x) => do
+    let some (_, i) := (decl.params.map (·.1)).zipIdx.find? (·.1 == x)
+      | throwError "`mp` lost the parameter `{x}`"
+    mkAppM ``Millipede.Guarded.rel #[xs[i]!, ← part k]
+  rels.dropLast.foldrM (init := rels.getLast!) fun a acc => mkAppM ``And #[a, acc]
 
 /-- The statement `f.keeps` of the function `decl`, stated of the definition `fn` that holds its
 normal form: where it gives a result, the final value of each guarded place it was lent is
-related to the place's first value. -/
+related to the place's first value. An effectful function's holds of every run whose callees meet
+their contracts, from every world, for arguments that fit its signature and meet its
+precondition, since an effectful callee's relation is part of its postcondition, which holds only
+there. -/
 def keepsStatement (decl : FnDecl) (fn : Name := decl.name) : TermElabM Expr := do
-  let guarded ← guardedFinals decl.params
   let finals := finalsOf decl.params
-  let rec bind : List (Name × MTy) → Array Expr → TermElabM Expr
-    | [], xs => do
-      let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM leanTypeOf
-      let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
-      withLocalDeclD `r resTy fun r => do
-        -- the components of `r`: the result and the final values, right-nested
-        let mut parts : Array Expr := #[]
-        let mut rest := r
-        for _ in [0:finals.length] do
-          rest ← mkAppM ``Prod.snd #[rest]
-          parts := parts.push rest
-        let part (k : Nat) : TermElabM Expr :=
-          if k + 1 == finals.length then pure parts[k]! else mkAppM ``Prod.fst #[parts[k]!]
-        let rels ← guarded.mapM fun (k, x) => do
-          let some (_, i) := (decl.params.map (·.1)).zipIdx.find? (·.1 == x)
-            | throwError "`mp` lost the parameter `{x}`"
-          mkAppM ``Millipede.Guarded.rel #[xs[i]!, ← part k]
-        let conj ← rels.dropLast.foldrM (init := rels.getLast!) fun a acc => mkAppM ``And #[a, acc]
-        let eq ← mkEq (mkAppN (mkConst fn) xs) (← mkAppM ``Option.some #[r])
-        mkForallFVars (xs.push r) (.forallE `h eq conj .default)
-    | (x, ty) :: rest, xs => do withLocalDeclD x (← leanTypeOf ty) fun v => bind rest (xs.push v)
-  bind decl.params #[]
+  -- the components of what the normal form gives back after the result: the final values, and
+  -- the world last for an effectful function
+  let tail := finals.length + if decl.effectful then 1 else 0
+  let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM leanTypeOf
+  let tys := if decl.effectful then tys.push (mkConst ``Millipede.World) else tys
+  let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
+  let conclusion (lead xs : Array Expr) : TermElabM Expr :=
+    withLocalDeclD `r resTy fun r => do
+      let mut parts : Array Expr := #[]
+      let mut rest := r
+      for _ in [0:tail] do
+        rest ← mkAppM ``Prod.snd #[rest]
+        parts := parts.push rest
+      let part (k : Nat) : MetaM Expr :=
+        if k + 1 == tail then pure parts[k]! else mkAppM ``Prod.fst #[parts[k]!]
+      let eq ← mkEq (mkAppN (mkConst fn) (lead ++ xs)) (← mkAppM ``Option.some #[r])
+      mkForallFVars #[r] (.forallE `h eq (← keepsRels decl xs part) .default)
+  let rec overParams (k : Array Expr → TermElabM Expr) : List (Name × MTy) → Array Expr → TermElabM Expr
+    | [], xs => k xs
+    | (x, ty) :: rest, xs => do
+      withLocalDeclD x (← leanTypeOf ty) fun v => overParams k rest (xs.push v)
+  unless decl.effectful do
+    return ← overParams (fun xs => do mkForallFVars xs (← conclusion #[] xs)) decl.params #[]
+  withLocalDeclD `__mp_ctx (mkConst ``Millipede.Core.Ctx) fun ctx => do
+    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+    let meets ← mkAppM ``Millipede.Core.Env.Meets
+      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, mkConst (decl.name ++ `specs)]
+    withLocalDeclD `__mp_world (mkConst ``Millipede.World) fun world => do
+      let overArgs (xs : Array Expr) : TermElabM Expr := do
+        let vals ← mkListLit (mkConst ``Millipede.Core.Val)
+          (← xs.toList.mapM (mkAppM ``Millipede.Data.toVal #[·]))
+        let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
+          #[mkConst (decl.name ++ `sig), width, vals]) (mkConst ``Bool.true)
+        let pre := mkAppN (mkConst (decl.name ++ `Pre)) xs
+        let inner ← conclusion #[ctx, world] xs
+        let body := Expr.forallE `h admits (.forallE `h pre inner .default) .default
+        mkForallFVars xs body
+      let stmt ← overParams overArgs decl.params #[]
+      mkForallFVars #[ctx] (.forallE `h meets (← mkForallFVars #[world] stmt) .default)
 
 end Millipede.Meta

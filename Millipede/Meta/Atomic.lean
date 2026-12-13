@@ -93,6 +93,9 @@ structure LoopHint where
   /-- whether the body may `return`; a loop that cannot has a state whose returned value is of
   type `Empty` -/
   returns : Bool
+  /-- whether the loop carries the world, first among its variables, as a loop of an effectful
+  function does when its body calls the world -/
+  world : Bool := false
 
 /-- What the check reads of the function. This is data. -/
 structure Ctx where
@@ -106,6 +109,8 @@ structure Ctx where
   scope : List Nat
   /-- the function, for a refusal -/
   fn : Name
+  /-- whether the function is effectful, so that a loop whose body calls the world carries it -/
+  effectful : Bool := false
 
 /-- The check, which collects the hints of the loops it meets. -/
 abbrev M := StateT (Array LoopHint) MetaM
@@ -268,8 +273,9 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
       head := head'
     let carried := carriedIds c body
     let params := c.params.filterMap fun (pid, x) => (carried.idxOf? pid).map (·, x)
+    let world ← if c.effectful then (blockCallees body).anyM (isEffectful ·) else pure false
     let hint : LoopHint :=
-      { clean := head.clean, carried := carried.length, params, returns := hasReturn body }
+      { clean := head.clean, carried := carried.length, params, returns := hasReturn body, world }
     modify (·.push hint)
     let f ← block inner head false body
     return { next? := some (f.brks.foldl Dirt.join head) }
@@ -306,9 +312,8 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  unless info.generic.isEmpty && !info.effectful do
-    throwError "`{info.name}` is marked `atomic`, which a generic function or one that calls an \
-      extern cannot be yet"
+  unless info.generic.isEmpty do
+    throwError "`{info.name}` is marked `atomic`, which a generic function cannot be yet"
   if info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwError "`{info.name}` is marked `atomic`, so it takes no exclusive slice or cursor, whose \
       final value is not of its parameter's type"
@@ -316,18 +321,35 @@ def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array Loop
     if ty matches .ref true _ then some (id, x) else none
   if params.isEmpty then
     throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to keep"
+  let env ← getEnv
   let c : Ctx :=
-    { env := ← getEnv, params, tracked := params.map (·.1), scope := ids, fn := info.name }
+    { env, params, tracked := params.map (·.1), scope := ids, fn := info.name,
+      effectful := info.effectful }
   let (_, hints) ← (block c {} true body).run #[]
   return hints
 
+/-- The clause of an effectful function that publishes `keeps`, as a contract over its
+parameters, its result and the final values of its exclusive parameters: `Guarded.rel p p'` for
+each guarded place `p` it is lent. A caller reads an effectful callee's relation from it, because
+the caller's normal form reads the callee through its postcondition alone. -/
+def keepsClause (info : FnDecl) : TermElabM Expr := do
+  let rels ← (← guardedFinals info.params).toArray.mapM fun (_, x) =>
+    `(Millipede.Guarded.rel $(mkIdent x) $(mkIdent (x.appendAfter "'")))
+  let stx ← rels.pop.foldrM (init := rels.back!) fun t acc => `($t ∧ $acc)
+  let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
+  elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
+
 /-- The postcondition `post` of `info`, conjoined with its clause of atomicity when it is marked
-`atomic`. -/
+`atomic`, and then with `keepsClause` when it is effectful and publishes `keeps`. -/
 def withClause (info : FnDecl) (post : Expr) : TermElabM Expr := do
-  unless info.atomic do return post
-  let atomic ← atomicClause info
-  lambdaBoundedTelescope post (info.params.length + 1 + info.finals.length) fun vars q => do
-    mkLambdaFVars vars (mkAnd q (mkAppN atomic vars).headBeta)
+  let mut clauses := #[]
+  if info.atomic then clauses := clauses.push (← atomicClause info)
+  if info.effectful && (← publishesKeeps info) then clauses := clauses.push (← keepsClause info)
+  if clauses.isEmpty then return post
+  let n := info.params.length + 1 + info.finals.length
+  -- an effectful function's postcondition also takes the trace, the events and the width
+  lambdaTelescope post fun vars q => do
+    mkLambdaFVars vars (clauses.foldl (fun acc c => mkAnd acc (mkAppN c vars[:n]).headBeta) q)
 
 /-- The invariant of a loop for the proof of `f.atomic`. Every iteration starts with no value
 returned. When no write may have happened at the loop's head, the exclusive parameters it carries
@@ -335,13 +357,16 @@ keep their values there and when it returns `err`; otherwise it never returns `e
 def invariant (hint : LoopHint) : TermElabM Term := do
   let s := mkIdent `__mp_s
   let suff := mkIdent `__mp_suff
-  -- the carried variable at position `i`, of the right-nested tuple of `hint.carried`
+  -- the carried variable at position `i`, of the right-nested tuple of `carried`, after the
+  -- world when the loop carries it
+  let shift := if hint.world then 1 else 0
+  let carried := hint.carried + shift
   let proj (i : Nat) : TermElabM Term := do
     let mut t ← `(($s).2)
     for _ in [0:i] do t ← `(($t).2)
-    if hint.carried > 1 && i + 1 < hint.carried then t ← `(($t).1)
+    if carried > 1 && i + 1 < carried then t ← `(($t).1)
     return t
-  let eqs ← hint.params.mapM fun (i, x) => do `($(← proj i) = $(mkIdent x))
+  let eqs ← hint.params.mapM fun (i, x) => do `($(← proj (i + shift)) = $(mkIdent x))
   let kept ← eqs.foldlM (init := ← `(True)) fun acc t => `($acc ∧ $t)
   let fresh ← `(($suff ≠ [] → ($s).1 = none))
   match hint.clean, hint.returns with
@@ -359,15 +384,37 @@ def prove (info : LocalFn) (hints : Array LoopHint) : CommandElabM (Option Messa
   let tac ← liftTermElabM do
     let invs ← hints.mapM invariant
     let auto ← autoTactic decl [] info.callees (some invs)
-    `(tactic| (intro $(decl.paramIdents)*; $auto:tactic))
+    -- the automation of an effectful function introduces its arguments itself
+    if decl.effectful then pure auto else `(tactic| (intro $(decl.paramIdents)*; $auto:tactic))
   tryProve (info.name ++ `atomic) (atomicStatement decl) tac (some (atomicStatement decl hidden))
 
-/-- The tactic that proves the specification of `info` with `tac`: when `f.atomic` is proved, it
-splits the postcondition with `Atomic.post_and`, so `tac` proves the `ensures` clause alone. -/
+/-- The tactic that proves the specification of `info` with `tac`: it splits off each clause
+that `withClause` conjoined to the postcondition and that is proved as its own theorem, `f.atomic`
+or an effectful function's `f.keeps`, with `Atomic.post_and` or `Effect.post_and`, so `tac` proves
+the `ensures` clause alone. -/
 def specTactic (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (TSyntax `tactic) := do
-  unless info.atomic && (← hasTheorem (info.name ++ `atomic)) do return tac
   let xs := info.paramIdents
-  let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) xs
-  `(tactic| (intro $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $xs*; $tac:tactic))
+  let atomic := info.atomic && (← hasTheorem (info.name ++ `atomic))
+  unless info.effectful do
+    unless atomic do return tac
+    let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) xs
+    return ← `(tactic|
+      (intro $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $xs*; $tac:tactic))
+  let keeps := (← liftTermElabM (publishesKeeps info)) && (← hasTheorem (info.name ++ `keeps))
+  let (ctx, meets, world, admits) :=
+    (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world, mkIdent `__mp_admits)
+  let args := #[ctx, meets, world] ++ xs ++ #[admits]
+  -- the clause conjoined last is split off first
+  let mut refines : Array (TSyntax `tactic) := #[]
+  if keeps then
+    let keeps ← appIdents (mkCIdent (info.name ++ `keeps)) args
+    refines := refines.push (← `(tactic| refine Millipede.Effect.post_and ?_ $keeps))
+  if atomic then
+    let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) args
+    refines := refines.push (← `(tactic| refine Millipede.Effect.post_and ?_
+      (fun __mp_hpre __mp_r __mp_hr =>
+        Millipede.Triple.post_of_eq_some __mp_r $atomic (fun _ => __mp_hpre) __mp_hr)))
+  if refines.isEmpty then return tac
+  `(tactic| (intro $args*; $refines;*; revert $args*; $tac:tactic))
 
 end Millipede.Meta.Atomic

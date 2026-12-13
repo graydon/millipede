@@ -435,6 +435,24 @@ def addStatement (name : Name) (type value : Expr) (expose : Bool)
   enableRealizationsForConst name
   unless expose do addEqnLemmas name
 
+/-- A triple about an effectful function's normal form `fn` from its precondition to `post`, which
+reads the run's context, the world before the call, the arguments and the result: for every run
+whose callees meet their contracts, every world, and arguments that fit the signature. -/
+def effectStatement (info : FnDecl) (fn : Name)
+    (post : Expr → Expr → Array Expr → Expr → TermElabM Expr) : TermElabM Expr :=
+  withLocalDeclD `__mp_ctx (Lean.mkConst ``Millipede.Core.Ctx) fun ctx => do
+    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+    let meets ← mkAppM ``Millipede.Core.Env.Meets
+      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, Lean.mkConst (info.name ++ `specs)]
+    withLocalDeclD `__mp_world (Lean.mkConst ``Millipede.World) fun world =>
+    withParamVars info.params fun xs => do
+      -- for arguments of the signature's types, as every call passes
+      let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
+        #[Lean.mkConst (info.name ++ `sig), width, ← valsExpr xs]) (Lean.mkConst ``Bool.true)
+      let triple ← tripleExpr (← appExpr (Lean.mkConst fn) (#[ctx, world] ++ xs))
+        (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs) (post ctx world xs)
+      mkForallFVars #[ctx] (← mkImp meets (← mkForallFVars (#[world] ++ xs) (← mkImp admits triple)))
+
 /-- The statement `f.spec` of a function: for all arguments, and for every value of the
 parameters of a generic function, the normal form meets the postcondition when the precondition
 holds. The proofs of the function's own theorems state it of the definition `fn` that holds the
@@ -446,25 +464,14 @@ def specStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
   let pre := Lean.mkConst (info.name ++ `Pre)
   let post := Lean.mkConst (info.name ++ `Post)
   if info.effectful then
-    return ← withLocalDeclD `__mp_ctx (Lean.mkConst ``Millipede.Core.Ctx) fun ctx => do
-    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
-    let meets ← mkAppM ``Millipede.Core.Env.Meets
-      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, Lean.mkConst (info.name ++ `specs)]
-    withLocalDeclD `__mp_world (Lean.mkConst ``Millipede.World) fun world =>
-    withParamVars info.params fun xs => do
-      -- for arguments of the signature's types, as every call passes
-      let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
-        #[Lean.mkConst (info.name ++ `sig), width, ← valsExpr xs]) (Lean.mkConst ``Bool.true)
-      let postFn (r : Expr) : TermElabM Expr := do
-        let parts ← tuplePartExprs r (info.finals.length + 1)
-        let events ← withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
-          let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
-          let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
-          mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
-        mkAppM ``Exists #[events]
-      let triple ← tripleExpr (← appExpr (Lean.mkConst fn) (#[ctx, world] ++ xs)) (← appExpr pre xs)
-        postFn
-      mkForallFVars #[ctx] (← mkImp meets (← mkForallFVars (#[world] ++ xs) (← mkImp admits triple)))
+    return ← effectStatement info fn fun ctx world xs r => do
+      let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+      let parts ← tuplePartExprs r (info.finals.length + 1)
+      let events ← withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
+        let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
+        let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
+        mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
+      mkAppM ``Exists #[events]
   -- a generic function's specification holds for every value of its parameters
   withGenericVars info false fun gs => withParamVars info.params fun xs => do
     let postFn (r : Expr) : TermElabM Expr := do
@@ -491,9 +498,16 @@ def atomicClause (info : FnDecl) : TermElabM Expr := do
   elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
 
 /-- The statement `f.atomic` of a function marked `atomic`: where the precondition holds, the
-normal form `fn` gives a result that meets the clause of atomicity. -/
+normal form `fn` gives a result that meets the clause of atomicity. An effectful function's is
+stated as its specification is, and says nothing of the world, which an `err` may have
+advanced. -/
 def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
   let atomic ← atomicClause info
+  -- an effectful function's holds as its specification does, and the world may have advanced
+  if info.effectful then
+    return ← effectStatement info fn fun _ _ xs r => do
+      let parts ← tuplePartExprs r (info.finals.length + 1)
+      return (mkAppN atomic (xs ++ parts.pop)).headBeta
   withParamVars info.params fun xs => do
     let post (r : Expr) : TermElabM Expr := do
       return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta

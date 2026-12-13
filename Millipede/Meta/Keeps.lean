@@ -28,8 +28,11 @@ open Lean Elab Command Term Meta
 
 /-- The tactic that proves `f.keeps`, stated of the definition that holds `f`'s body: a
 partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops relates each
-carried value of a guarded parameter's type to that parameter, then `grind`. A call of a callee
-that publishes `keeps` is read with it and any other call with the triple that promises nothing. -/
+carried value of a guarded parameter's type to that parameter, then `grind`. A call of a pure
+callee that publishes `keeps` is read with it and any other pure call with the triple that
+promises nothing. An effectful function's calls of the world are read with the triples its
+specification's proof uses, whose postconditions hold an effectful callee's relation, and their
+preconditions are the obligations that this proof shares with that one. -/
 def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     TermElabM (TSyntax `tactic) := do
   let env ← getEnv
@@ -42,7 +45,7 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let inv ← `(fun _ _ $s => $invBody)
   let invs ← (Array.replicate loops inv).mapM fun t =>
     `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
-  -- each callee as a triple that `vcgen` reads at a call, and its `keeps` for `grind`
+  -- each pure callee as a triple that `vcgen` reads at a call, and its `keeps` for `grind`
   let mut haves : Array (TSyntax `tactic) := #[]
   let mut specs : Array Ident := #[]
   let mut grindArgs : Array (TSyntax ``Lean.Parser.Tactic.grindParam) := #[]
@@ -68,22 +71,44 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
   for n in ops ++ #[``Option.bind_eq_some_iff, ``Option.pure_def] do
     grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
-  -- each join is read with `Guard.bind_ite_tracks`, which tracks the places lent together
+  -- each join is read with `Guard.bind_ite_tracks`, or `Guard.bindJoin_tracks` when it calls the
+  -- world, which track the places lent together
   let lent := (← guardedFinals info.params).toArray.map fun (_, x) => mkIdent x
   let places ← lent.pop.foldrM (init := lent.back!) fun x acc => `(Millipede.Guard.Both.mk $x $acc)
   let join := mkIdent `__mp_join
   haves := haves.push (← `(tactic| have $join := @Millipede.Guard.bind_ite_tracks _ $places))
-  let vcArgs ← (#[f, join] ++ specs).mapM fun i =>
-    `(Lean.Parser.Tactic.simpLemma| $i:ident)
+  let mut joins := #[f, join]
+  -- an effectful function reads its calls of the world as its specification's proof does
+  let mut setup : Array (TSyntax `tactic) := #[]
+  let mut intro ← if xs.isEmpty then `(tactic| skip) else `(tactic| intro $xs*)
+  let mut finish : Array (TSyntax `tactic) := #[]
+  if info.effectful then
+    let joinFx := mkIdent `__mp_joinFx
+    haves := haves.push (← `(tactic| have $joinFx := @Millipede.Guard.bindJoin_tracks _ $places))
+    joins := joins.push joinFx
+    let (fxSetup, _, fxIds, _) ← effectHyps info callees
+    let admitArgs ← admitLemmas info callees
+    let (ctx, meets, world) := (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world)
+    let (admits, pre) := (mkIdent `__mp_admits, mkIdent `__mp_pre)
+    setup := #[← `(tactic| try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*] at $admits:ident)] ++
+      fxSetup
+    joins := joins ++ fxIds
+    intro ← `(tactic| intro $ctx $meets $world $xs* $admits $pre)
+    finish := #[← `(tactic| all_goals (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*]))]
+    -- the precondition and the contracts of the callees, whose postconditions hold their relations
+    let contracts := (info.name ++ `Pre) :: callees.eraseDups.flatMap fun c =>
+      [c ++ `Pre, c ++ `Post].filter env.contains
+    for n in contracts do
+      grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
+  let vcArgs ← (joins ++ specs).mapM fun i => `(Lean.Parser.Tactic.simpLemma| $i:ident)
   let vc ← if loops == 0 then `(tactic| vcgen [$vcArgs,*])
     else `(tactic| vcgen [$vcArgs,*] invariants $invs*)
-  let intro ← if xs.isEmpty then `(tactic| skip) else `(tactic| intro $xs*)
   let grind ← `(tactic| grind (abstractProof := false) [$grindArgs,*])
-  let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ haves ++
+  let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
     #[vc, ← `(tactic| all_goals (try exact $inv:term)),
       ← `(tactic| all_goals
-        (try simp only [Millipede.Guard.Tracks.holds, and_true, true_and] at *)),
-      ← `(tactic| all_goals $grind:tactic)]
+        (try simp only [Millipede.Guard.Tracks.holds, and_true, true_and] at *))] ++ finish ++
+    #[← `(tactic| all_goals $grind:tactic)]
   `(tactic| mp_first_error ($tacs;*))
 
 /-- The parameters lent by `&mut` whose types hold guarded data without a guard of their own. -/
@@ -226,8 +251,10 @@ def guardFields (c : Name) (ty : MTy) (frozen : Array Ident) : CommandElabM Unit
 /-! ## Programs -/
 
 /-- Check the reactor functions of the program `name` against the guards of its root: `step` writes
-no frozen field, and when the root is guarded and `step` has a normal form, publish
-`name.StepKeeps`, the relation between the root before and after a step, proved by `step.keeps`. -/
+no frozen field, and when the root is guarded and `step` publishes `keeps`, publish
+`name.StepKeeps`, the relation between the root before and after a step, proved by `step.keeps`.
+An effectful step's relation holds from a root that fits its signature and meets its
+precondition, which `Runs.rel` reads. -/
 def programRelation (name : Name) (root : MTy) (rootTy : Term) (step : FnDecl) :
     CommandElabM Unit := do
   if step.writesFrozen then
@@ -238,18 +265,31 @@ def programRelation (name : Name) (root : MTy) (rootTy : Term) (step : FnDecl) :
   | .holds => throwError "the root's type, {root.display}, holds guarded data, so it needs a \
       guard of its own, `mp guard`"
   | _ => pure ()
-  if step.effectful then return
+  unless ← liftTermElabM (publishesKeeps step) do return
   let stmtName := name ++ `StepKeeps
   let thmName := name ++ `step_keeps
   for n in [stmtName, thmName] do
     if (← getEnv).contains n then
       throwError "`{n}` is already declared; the names of the program `{name}`'s relation are \
         reserved for `mp`"
-  let stmt ← `(∀ (r : $rootTy) (r' : Unit × $rootTy), $(mkCIdent step.name) r = some r' →
-    Millipede.Guarded.rel r r'.2)
+  let stepFn := mkCIdent step.name
+  -- an effectful step relates the root before and after a step from a root that fits its
+  -- signature and meets its precondition, in every run whose callees meet their contracts
+  let stmt ← if step.effectful then
+      `(∀ (ctx : Millipede.Core.Ctx), ctx.env.Meets ctx.width $(mkCIdent (step.name ++ `specs)) →
+        ∀ (w : Millipede.World) (r : $rootTy),
+          Millipede.Guard.Ready $(mkCIdent (step.name ++ `sig)) $(mkCIdent (step.name ++ `Pre))
+            ctx.width r → ∀ (out : Unit × $rootTy × Millipede.World),
+          $stepFn ctx w r = some out → Millipede.Guarded.rel r out.2.1)
+    else `(∀ (r : $rootTy) (r' : Unit × $rootTy), $stepFn r = some r' →
+      Millipede.Guarded.rel r r'.2)
+  let keeps := mkCIdent (step.name ++ `keeps)
+  let proof ← if step.effectful then
+      `(fun ctx meets w r ready => $keeps ctx meets w r ready.1 ready.2)
+    else pure keeps
   elabGenerated (← `(public def $(rootIdent stmtName) : Prop := $stmt)) [stmtName]
   checkGenerated stmtName #[] stmt (← `(Prop))
-  elabGenerated (← `(public theorem $(rootIdent thmName) : $(mkCIdent stmtName) :=
-    $(mkCIdent (step.name ++ `keeps)))) [thmName]
+  elabGenerated (← `(public theorem $(rootIdent thmName) : $(mkCIdent stmtName) := $proof))
+    [thmName]
 
 end Millipede.Meta

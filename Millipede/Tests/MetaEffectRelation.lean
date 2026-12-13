@@ -1,0 +1,139 @@
+module
+
+public import Millipede.Meta
+
+set_option experimental.vcgen true
+
+@[expose] public section
+
+namespace MetaEffectRelation
+
+open Millipede
+
+mp extern c "mp_tick" tick (x : UInt64) stack 32 cost 64 : UInt64
+
+/-- A counter that only rises. This is data. -/
+structure Tally where
+  val : UInt64
+  deriving Data
+
+mp def Tally.raise (m : &mut Tally) (v : UInt64)
+    ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat : Unit := do
+  if m.val < v then
+    m.val := v
+
+mp guard Tally ops [Tally.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
+
+/-- A counter and a word. This is data. -/
+structure Counters where
+  hits : Tally
+  misses : UInt64
+  deriving Data
+
+mp guard Counters
+
+-- an effectful function lent the counters, through an extern, a join and a loop that carries
+-- the world
+mp def observe (c : &mut Counters) : Unit := do
+  let v := tick 0
+  Tally.raise (&mut c.hits) v
+  if v == 3 then
+    c.misses := c.misses +% 1
+  let w := tick 1
+  for _ in 0...<4 do
+    let u := tick w
+    Tally.raise (&mut c.hits) u
+
+#check (observe.keeps : ∀ ctx, ctx.env.Meets ctx.width observe.specs → ∀ world c,
+  observe.sig.admitsArgs ctx.width [Data.toVal c] = true → observe.Pre c →
+  ∀ r, observe ctx world c = some r → Guarded.rel c r.2.1)
+
+-- an effectful caller reads the relation of an effectful callee from its postcondition, across
+-- a join that calls the world
+mp def observeTwice (c : &mut Counters) : Unit := do
+  observe (&mut c)
+  if c.misses == 2 then
+    observe (&mut c)
+  observe (&mut c)
+
+#check (observeTwice.keeps)
+#check (observeTwice.spec)
+
+/-! ## A program whose step calls the world -/
+
+/-- The root of a ticker. This is data. -/
+structure Root where
+  limit : UInt64
+  counts : Counters
+  deriving Data
+
+mp guard Root frozen [limit]
+
+mp def rootInit (r : &mut Root) : Unit := do
+  r.limit := 10
+  let _ := tick 2
+
+mp def rootStep (r : &mut Root) : Unit := do
+  if r.counts.misses < r.limit then
+    observe (&mut r.counts)
+
+mp program ticker (root : Root) init rootInit step rootStep invariant fun r => r.limit = 10
+
+#check (ticker.step_keeps : ticker.StepKeeps)
+
+-- the frozen field keeps its value, and the counter only rises, across steps that call the world
+example (ctx : Core.Ctx) (meets : ctx.env.Meets ctx.width rootStep.specs) (a b : Root × World)
+    (h : Runs (rootStep ctx) (Guard.Ready rootStep.sig rootStep.Pre ctx.width) a b) :
+    b.1.limit = a.1.limit ∧ a.1.counts.hits.val ≤ b.1.counts.hits.val := by
+  have rel := h.rel (ticker.step_keeps ctx meets)
+  simp only [Root.guarded_rel, Counters.guarded_rel, Tally.guarded_rel] at rel
+  exact ⟨rel.1.symm, UInt64.le_iff_toNat_le.mpr rel.2⟩
+
+/-! ## Failure atomicity of effectful functions -/
+
+/-- A small table. This is data. -/
+structure Cells where
+  vals : Arr UInt64 4
+  used : Arr Bool 4
+  deriving Data
+
+-- ask the world for a slot, and fill it only when the answer names a free one; on `err` the
+-- table is as it was, though the world has advanced by the call
+mp def atomic claim (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+  let k := tick v
+  if k ≥ 4 then return err ()
+  let i := k.toUsize
+  if c.used[i] then return err ()
+  c.used[i] := true
+  c.vals[i] := v
+  return ok ()
+
+#check (claim.atomic)
+#check (claim.spec)
+
+-- an atomic caller of an effectful atomic function, which validates in a loop that calls the
+-- world before it commits
+mp def atomic claimAll (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+  for _ in 0...<2 do
+    let k := tick v
+    if k == 0 then return err ()
+  match claim (&mut c) v with
+  | err e => return err e
+  | ok _ =>
+    c.vals[0] := v
+    return ok ()
+
+#check (claimAll.atomic)
+#check (claimAll.spec)
+
+/-! ## Refusals -/
+
+/-- error: `MetaEffectRelation.late` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c.vals[0]`; validate before the first write, and call an atomic function last or `match` on its result -/
+#guard_msgs in
+mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+  c.vals[0] := v
+  let k := tick v
+  if k == 0 then return err ()
+  return ok ()
+
+end MetaEffectRelation

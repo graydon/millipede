@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Meta.Loop
+public import Millipede.Meta.Effect
 
 /-!
 # Places that change only along a relation
@@ -157,6 +157,34 @@ theorem triple_true {α : Type} {x : Option α} :
     Std.WP.Triple x True (fun _ => True) (fun _ => True) :=
   triple_of_post fun _ _ => trivial
 
+/-! ## Effectful functions -/
+
+open Std.WP in
+/-- A total-correctness triple gives the partial-correctness triple of the same conditions. The
+proof of an effectful function's `keeps` reads a call of an effectful callee that publishes
+`keeps` this way, from the triple of the callee's specification. -/
+theorem triple_partial {α : Type} {x : Option α} {pre : Prop} {post : α → Prop}
+    (h : Std.WP.Triple x pre post Lean.Order.bot) : Std.WP.Triple x pre post (fun _ => True) := by
+  constructor
+  intro hpre
+  obtain ⟨r, rfl, hpost⟩ := Triple.option_some h hpre
+  exact hpost
+
+open Std.WP in
+/-- What follows a join of an effectful normal form, whose branches give back the world first,
+keeps the relation when the join's result tracks the places lent `p` and what follows keeps it
+from every result that does. It is `bind_ite_tracks` for a join that calls the world. -/
+theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α] {w : World}
+    {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop}
+    {epost : Unit → Prop} :
+    Triple (Effect.bindJoin w x k)
+      (Lean.Order.meet (wp x (fun r => Tracks.holds p r.2) epost)
+        (∀ w' a, Tracks.holds p a → wp (k w' a) post epost)) post epost := by
+  constructor
+  cases x <;> simp [Effect.bindJoin]
+  · intro h _; exact h
+  · intro h hk; exact hk _ _ h
+
 end Guard
 
 /-- An array of a guarded type relates its elements one by one. -/
@@ -191,6 +219,44 @@ follows, which F* calls witness and recall. -/
 theorem Steps.recall {σ : Type} [Guarded σ] {step : σ → Option (Unit × σ)} {a b : σ}
     {P : σ → Prop} (keeps : ∀ r r', step r = some r' → Guarded.rel r r'.2)
     (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Steps step a b) (ha : P a) : P b :=
+  stable _ _ (h.rel keeps) ha
+
+/-- What the relation of an effectful step assumes of the root before the step: it fits the
+signature `sig` at the width `width` and meets the precondition `pre`, as the program's invariant
+gives at every step. This is proof-only. -/
+def Guard.Ready {σ : Type} [Data σ] (sig : Core.Sig) (pre : σ → Prop) (width : Core.Width) (r : σ) :
+    Prop :=
+  sig.admitsArgs width [Data.toVal r] = true ∧ pre r
+
+/-- The roots and worlds that `b` follows from `a` by zero or more calls of an effectful step,
+`step`, each from a root that `ready` admits. For a program `p`, `step` is the normal form of its
+step function at one context of a run, and `ready` is `Guard.Ready` of its signature and precondition,
+which is what `p.step_keeps` assumes. -/
+inductive Runs {σ : Type} (step : World → σ → Option (Unit × σ × World)) (ready : σ → Prop) :
+    σ × World → σ × World → Prop where
+  /-- a root and world follow from themselves -/
+  | refl (a : σ × World) : Runs step ready a a
+  /-- a root and world follow from ones they follow from by one more step from a ready root -/
+  | tail {a : σ × World} {b : σ} {w : World} {r : Unit × σ × World} :
+    Runs step ready a (b, w) → ready b → step w b = some r → Runs step ready a (r.2.1, r.2.2)
+
+/-- When each step from a ready root relates the root before it to the root after it, so do any
+number of steps. -/
+theorem Runs.rel {σ : Type} [Guarded σ] {step : World → σ → Option (Unit × σ × World)}
+    {ready : σ → Prop} {a b : σ × World}
+    (keeps : ∀ w r, ready r → ∀ out, step w r = some out → Guarded.rel r out.2.1)
+    (h : Runs step ready a b) : Guarded.rel a.1 b.1 := by
+  induction h with
+  | refl => exact Guarded.refl _
+  | tail _ ready s ih => exact Guarded.trans ih (keeps _ _ ready _ s)
+
+/-- A predicate that the relation keeps, once it holds of a root, holds of the root after any
+number of effectful steps, whatever the world answered. -/
+theorem Runs.recall {σ : Type} [Guarded σ] {step : World → σ → Option (Unit × σ × World)}
+    {ready : σ → Prop} {a b : σ × World} {P : σ → Prop}
+    (keeps : ∀ w r, ready r → ∀ out, step w r = some out → Guarded.rel r out.2.1)
+    (stable : ∀ x y, Guarded.rel x y → P x → P y) (h : Runs step ready a b) (ha : P a.1) :
+    P b.1 :=
   stable _ _ (h.rel keeps) ha
 
 end Millipede
