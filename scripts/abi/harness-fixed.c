@@ -200,8 +200,11 @@ static void saved_ok(const char *where) {
    `tr_name` and `tr_n`, and calls `impl` with the stack as it found it, so the arguments on the
    stack reach `impl` too. It then fills every caller-saved register except the result registers with
    garbage: mode 0 for no result, 1 for one word, 2 for two words, 3 for a byte or Bool, 4 for two
-   bytes, 5 for a word and a byte. */
-uint64_t tr_sp, tr_ret, tr_n;
+   bytes, 5 for a word and a byte, 6 for a result through a hidden pointer, which the convention does
+   not give back. Mode 6 records the hidden pointer, in `x8` on AArch64 and `a0` on RISC-V, in
+   `tr_hidden`, and passes `tr_spare` in its place when it does not point into the caller's frame,
+   so a wrong pointer fails a check instead of the process. */
+uint64_t tr_sp, tr_ret, tr_n, tr_hidden, tr_spare[4];
 const char *tr_name;
 #if defined(__aarch64__)
 __asm__(
@@ -218,13 +221,16 @@ __asm__(
   "  mov x16, #\\n\n  adrp x17, tr_n\n  str x16, [x17, :lo12:tr_n]\n"
   "  adrp x16, \\name\\()_str\n  add x16, x16, :lo12:\\name\\()_str\n"
   "  adrp x17, tr_name\n  str x16, [x17, :lo12:tr_name]\n"
+  "  .if \\mode == 6\n  adrp x17, tr_hidden\n  str x8, [x17, :lo12:tr_hidden]\n"
+  "  mov x16, sp\n  sub x16, x8, x16\n  cmp x16, #4095\n  b.ls 1f\n"
+  "  adrp x8, tr_spare\n  add x8, x8, :lo12:tr_spare\n1:\n  .endif\n"
   "  bl \\impl\n"
   "  movz x9, #0xBAD0\n  movk x9, #0xBAD0, lsl #16\n  movk x9, #0xBAD0, lsl #32\n"
   "  movk x9, #0xBAD0, lsl #48\n"
   "  mov x2, x9\n  mov x3, x9\n  mov x4, x9\n  mov x5, x9\n  mov x6, x9\n  mov x7, x9\n"
   "  mov x8, x9\n  mov x10, x9\n  mov x11, x9\n  mov x12, x9\n  mov x13, x9\n  mov x14, x9\n"
   "  mov x15, x9\n  mov x16, x9\n  mov x17, x9\n  mov x18, x9\n"
-  "  .if \\mode == 0\n  mov x0, x9\n  mov x1, x9\n  .endif\n"
+  "  .if \\mode == 0 || \\mode == 6\n  mov x0, x9\n  mov x1, x9\n  .endif\n"
   "  .if \\mode == 1\n  mov x1, x9\n  .endif\n"
   "  .if \\mode == 3\n  and x0, x0, #0xff\n  movz x10, #0x5A5A, lsl #48\n  orr x0, x0, x10\n"
   "  mov x1, x9\n  .endif\n"
@@ -249,7 +255,8 @@ __asm__(
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
   "  TRAMP cimp_small, 4, small_impl\n  TRAMP cimp_wide, 5, wide_impl\n"
   "  TRAMP cimp_slice, 1, slice_impl\n  TRAMP cimp_slice_late, 1, slice_late_impl\n"
-  "  TRAMP cimp_param_small, 1, param_small_impl\n");
+  "  TRAMP cimp_param_small, 1, param_small_impl\n"
+  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n");
 #else
 __asm__(
   "  .macro TRAMP name, mode, impl, n=0\n"
@@ -262,11 +269,13 @@ __asm__(
   "  la t1, tr_sp\n  sd sp, 0(t1)\n  la t1, tr_ret\n  sd ra, 0(t1)\n"
   "  li t0, \\n\n  la t1, tr_n\n  sd t0, 0(t1)\n"
   "  la t0, \\name\\()_str\n  la t1, tr_name\n  sd t0, 0(t1)\n"
+  "  .if \\mode == 6\n  la t1, tr_hidden\n  sd a0, 0(t1)\n  sub t0, a0, sp\n  li t1, 4096\n"
+  "  bltu t0, t1, 1f\n  la a0, tr_spare\n1:\n  .endif\n"
   "  call \\impl\n"
   "  li t0, 0x2AD02AD02AD02AD0\n"
   "  mv a2, t0\n  mv a3, t0\n  mv a4, t0\n  mv a5, t0\n  mv a6, t0\n  mv a7, t0\n"
   "  mv t1, t0\n  mv t2, t0\n  mv t3, t0\n  mv t4, t0\n  mv t5, t0\n  mv t6, t0\n"
-  "  .if \\mode == 0\n  mv a0, t0\n  mv a1, t0\n  .endif\n"
+  "  .if \\mode == 0 || \\mode == 6\n  mv a0, t0\n  mv a1, t0\n  .endif\n"
   "  .if \\mode == 1\n  mv a1, t0\n  .endif\n"
   "  .if \\mode == 3\n  andi a0, a0, 255\n  li t1, 0x5A5A5A5A5A5A5A00\n  or a0, a0, t1\n"
   "  mv a1, t0\n  .endif\n"
@@ -289,7 +298,8 @@ __asm__(
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
   "  TRAMP cimp_small, 4, small_impl\n  TRAMP cimp_wide, 5, wide_impl\n"
   "  TRAMP cimp_slice, 1, slice_impl\n  TRAMP cimp_slice_late, 1, slice_late_impl\n"
-  "  TRAMP cimp_param_small, 1, param_small_impl\n");
+  "  TRAMP cimp_param_small, 1, param_small_impl\n"
+  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n");
 #endif
 
 /* The word every Millipede caller was given, which its C callee checks its arguments against. */
@@ -377,6 +387,28 @@ void ref_impl(uint64_t *p, uint64_t d) {
   *p += d;
 }
 
+struct T3 { uint64_t a, b, c; };
+
+/* `c_triple` and `c_hidden7` return three words through the hidden result pointer, which must
+   point into the caller's frame. */
+struct T3 triple_impl(uint64_t a, uint64_t b, uint64_t c) {
+  ENTER();
+  check(tr_hidden >= tr_sp && tr_hidden < tr_sp + 4096, w, "hidden result pointer", tr_hidden,
+        tr_sp);
+  EQ(w, "argument 1", a, g_x);
+  EQ(w, "argument 2", b, 2);
+  EQ(w, "argument 3", c, 3);
+  return (struct T3){a + 100, b + 200, c + 300};
+}
+
+struct T3 hidden7_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
+                       uint64_t g) {
+  check(tr_hidden >= tr_sp && tr_hidden < tr_sp + 4096, tr_name, "hidden result pointer",
+        tr_hidden, tr_sp);
+  tr_n = 7;
+  return (struct T3){take_impl(a, b, c, d, e, f, g, 0, 0, 0), f, g};
+}
+
 struct P2 pair_impl(uint64_t a, uint64_t b) {
   ENTER();
   EQ(w, "argument 1", a, g_x);
@@ -433,7 +465,7 @@ uint64_t param_small_impl(struct B2 s, uint64_t x) {
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
-  mp_x_bytes, mp_x_void, mp_x_ref, mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small,
+  mp_x_bytes, mp_x_void, mp_x_ref, mp_x_pair, mp_x_triple, mp_x_hidden7, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small,
   mp_y_wide, mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
 MP uint64_t mp_z_outer(uint64_t, uint64_t);
 
@@ -461,6 +493,8 @@ static void test_millipede_calls_c(void) {
     {"mp_x_bytes", mp_x_bytes, x, FOLD(1, 2, 3, 4, 5) + (uint8_t)(x + 7)},
     {"mp_x_void", mp_x_void, x, x + 1},
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},
+    {"mp_x_triple", mp_x_triple, x, FOLD(x + 100, 202, 303, x)},
+    {"mp_x_hidden7", mp_x_hidden7, x, FOLD(fold(o, 7), o[5], o[6], x)},
     {"mp_y_take8", mp_y_take8, x, fold(o, 8) + x}, {"mp_y_take7", mp_y_take7, x, fold(o, 7) + x},
     {"mp_y_pair", mp_y_pair, x, FOLD(x * 3, 6, x)},
     {"mp_y_small", mp_y_small, x, FOLD(0x34, 0x12, x)},

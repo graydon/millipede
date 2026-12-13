@@ -25,9 +25,14 @@ def callsC (name : String) : Bool :=
   (name.startsWith "mp_x_" || name.startsWith "mp_y_" || name.startsWith "mp_z") &&
     name != "mp_y_triple" && name != "mp_y_hidden8"
 
+/-- Whether a case is one the x86-64 harness has callees for: all but the C functions with a
+hidden result pointer that only the harness of the fixed-width targets defines. -/
+def x64Case (name : String) : Bool :=
+  name != "mp_x_triple" && name != "mp_x_hidden7"
+
 /-- The toolchain of a target, and whether a case is compiled for it. -/
 def target? : String → Option (Toolchain × (String → Bool))
-  | "x86_64-linux" => some (X64.linuxToolchain, fun _ => true)
+  | "x86_64-linux" => some (X64.linuxToolchain, x64Case)
   | "aarch64-linux" => some (A64.linuxToolchain, callsC)
   | "riscv64-linux" => some (RV64.linuxToolchain, callsC)
   | _ => none
