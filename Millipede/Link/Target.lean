@@ -161,8 +161,7 @@ structure Facts : Prop where
       (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
   /-- placing no entry of a C function in a loaded program's machine leaves it as it is -/
-  withC_nil : ∀ oracle loaded, L.withC (L.loadEnv oracle loaded) [] = L.loadEnv oracle loaded := by
-    intros; rfl
+  withC_nil : ∀ oracle loaded, L.withC (L.loadEnv oracle loaded) [] = L.loadEnv oracle loaded
   /-- the call of a C entry only appends events to the world and keeps the accessible regions -/
   cCall_appends : ∀ env addr meaning, L.cCall env addr = some meaning →
     ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world

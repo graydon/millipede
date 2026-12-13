@@ -232,6 +232,7 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
 
 /-- **x86-64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
+  withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target Sel.laws Sel.patterns
   codeLength_ge fn count instrs counted selected := by
     have selected : X64.select fn = .ok instrs := selected

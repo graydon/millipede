@@ -1395,3 +1395,28 @@ The statement as first written was false, and was fixed rather than proved under
 system linker meets. `linkUnits` still refuses `init` and `step` without bounded stacks when no unit
 calls C. The proof no longer needs that refusal, but it keeps a stack bound for every program
 without C, so the headline's stack property is not vacuous for them.
+## Event budgets
+
+- A budget counts the events of one class, and an event is of class `c` when its extern lists
+  `c`. The classes an extern lists are those it declares and each class they begin with, so a
+  budget of `stdio` counts the events of `stdio.out` and `stdio.in`, as a token of `stdio` covers
+  both. An extern that declares no class lists only its own name, so a namespace is never a
+  class.
+- The budgets live in `FnDecl.budgets?`, which only the elaborator reads. The link needs no field
+  of `Core.Decl`, because the bound per reactor step is the larger of the budgets of `init` and
+  `step` and `Link.Headline.events_within` takes the budgets of every symbol as a function. The
+  compile reads nothing of them, since an event is the same in Core and on the machine.
+- A function publishes its declared budget for each class it declares and its inferred budget for
+  every other class with an event, and a class it does not name has none. So a caller that reads
+  a callee's budgets by lookup reads zero exactly where the callee has no event, and
+  `Events.Scope.weight_of_not_mem` proves that a class neither the externs nor the callees name
+  weighs nothing.
+- A generic function that reaches the world publishes no budget, and its callers publish none and
+  refuse an `events` clause, because the body of its instance is not checked against a budget yet.
+- The program-level theorem assumes `Link.Checked`, that each function of each module passes its
+  check against one classification of externs and one budget per symbol, as the headline theorem
+  assumes `SourceObligations` of each function. `mp def` proves each function's check as
+  `f.events_le`. The elaborator does not yet refuse two declarations of one extern with different
+  classes, which would leave no single classification, so such a program is outside the theorem.
+- `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
+  event bound both instantiate it.
