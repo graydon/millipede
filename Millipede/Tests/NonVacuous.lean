@@ -40,31 +40,24 @@ open Millipede Link
 
 /-! ## Checks and what they imply -/
 
-/-- Whether code is placed in a memory as `X64.CodePlaced` says. -/
-def codePlacedCheck (env : X64.MachEnv) (mem : Memory) (placement : Backend.Placement)
-    (bytes : List UInt8) : Bool :=
-  mem.readBytes placement.codeBase bytes.length == bytes &&
-    X64.executable env placement.codeBase bytes.length &&
-    (List.range bytes.length).all (fun i => !mem.writable (placement.codeBase + i) 1) &&
-    decide (placement.codeBase + bytes.length < 2 ^ 64)
+/-- Whether a piece of code is placed in a memory, as `X64.target.CodePlaced` says. -/
+def codePlacedCheck (env : X64.MachEnv) (mem : Memory) (piece : Backend.CodePiece) : Bool :=
+  mem.readBytes piece.base piece.bytes.length == piece.bytes &&
+    X64.executable env piece.base piece.bytes.length &&
+    (List.range piece.bytes.length).all (fun i => !mem.writable (piece.base + i) 1) &&
+    decide (piece.base + piece.bytes.length < 2 ^ 64)
 
-theorem codePlaced_of_check {env : X64.MachEnv} {mem : Memory} {placement : Backend.Placement}
-    {bytes : List UInt8} (check : codePlacedCheck env mem placement bytes = true) :
-    X64.CodePlaced env mem placement bytes := by
-  simp only [codePlacedCheck, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range,
-    Bool.not_eq_true', decide_eq_true_eq] at check
-  obtain ⟨⟨⟨bytesAt, fetchable⟩, readOnly⟩, noWrap⟩ := check
-  exact ⟨bytesAt, fetchable, readOnly, noWrap⟩
-
-/-- Whether every piece of code is placed in a memory, as `X64.CodeIn` says. -/
+/-- Whether every piece of code is placed in a memory, as `X64.target.CodeIn` says. -/
 def codeInCheck (env : X64.MachEnv) (mem : Memory) (code : List Backend.CodePiece) : Bool :=
-  code.all fun piece => codePlacedCheck env mem
-    { codeBase := piece.base, symbolAddr := fun _ => none, symbolStack := fun _ => 0 } piece.bytes
+  code.all (codePlacedCheck env mem)
 
 theorem codeIn_of_check {env : X64.MachEnv} {mem : Memory} {code : List Backend.CodePiece}
-    (check : codeInCheck env mem code = true) : X64.CodeIn env mem code := by
-  simp only [codeInCheck, List.all_eq_true] at check
-  exact fun piece member => codePlaced_of_check (check piece member)
+    (check : codeInCheck env mem code = true) : X64.target.CodeIn env mem code := by
+  simp only [codeInCheck, codePlacedCheck, List.all_eq_true, Bool.and_eq_true, beq_iff_eq,
+    List.mem_range, Bool.not_eq_true', decide_eq_true_eq] at check
+  exact fun piece member =>
+    have ⟨⟨⟨bytesAt, fetchable⟩, readOnly⟩, noWrap⟩ := check piece member
+    ⟨bytesAt, fetchable, readOnly, noWrap⟩
 
 /-- The allocated function, when the stages after `lower` accept a Flat function and its patched
 bytes are among the placement's code, as `Link.FlatCompiled` says. -/
@@ -119,11 +112,10 @@ def corePremisesCheck (f : Core.Fn) (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.
     16 % flatFn.dataAlign == 0 && flatFn.dataBytes == (X64.link.frameOf allocated).dataBytes
 
 /-- The data block of a frame entered with an aligned stack is aligned to 16 bytes. -/
-theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64} {need : Nat}
-    (fits : frame.stackBytes ≤ need) (room : need ≤ rsp.toNat)
-    (aligned : (rsp.toNat + 8) % 16 = 0) : X64.dataAddrAt frame rsp % 16 = 0 := by
-  simp only [X64.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset, Backend.Frame.bodyBytes,
-    Backend.Frame.dataOffset, Backend.roundUp16] at fits ⊢
+theorem dataAddrAt_aligned {frame : X64.Frame} {rsp : BitVec 64}
+    (aligned : (rsp.toNat + 8) % 16 = 0) : X64.target.dataAddrAt frame rsp % 16 = 0 := by
+  simp only [Backend.SelTarget.dataAddrAt, X64.target, Backend.Frame.stackBytes,
+    Backend.Frame.rbpOffset, Backend.Frame.bodyBytes, Backend.Frame.dataOffset, Backend.roundUp16]
   omega
 
 theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
@@ -142,7 +134,7 @@ theorem coreCompiled_of_check {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn}
   refine { sameWidth := width, sameOracle := oracle, placed := ⟨?_, ?_, ?_⟩, callees := ?_,
            externs := ?_, syscalls := syscalls, checked := ⟨?_, ?_⟩, calleesRefFree := ?_ }
   · -- the block is aligned to 16 bytes, which its alignment divides
-    have sixteen := dataAddrAt_aligned fits room aligned
+    have sixteen := dataAddrAt_aligned (frame := X64.link.frameOf allocated) aligned
     exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans (Nat.dvd_of_mod_eq_zero divides)
       (Nat.dvd_of_mod_eq_zero sixteen))
   · exact fun _ above below => dataBlock_in_callStack fits room above (sameBytes ▸ below)
@@ -171,34 +163,35 @@ theorem syscallAgrees_exit :
   | nil => simp [SyscallSpec.linux]
   | cons cls rest => simp [SyscallSpec.linux]
 
-/-- Whether a machine state is at the entry of the code at `addr` as `X64.EntryOk` says. -/
+/-- Whether a machine state is at the entry of the code at `addr` as `X64.target.EntryOk` says. -/
 def entryOkCheck (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)
     (state : X64.MachState) (rsp : BitVec 64) : Bool :=
+  let t := X64.target
+  let regArgs := t.kit.conv.args
   state.rip == BitVec.ofNat 64 addr && state.exitStatus.isNone && state.regs .rsp == some rsp &&
     (rsp.toNat + 8) % 16 == 0 && state.load 8 (X64.rspMem 0) == some retAddr &&
     (List.range args.length).all (fun i =>
-      if i < X64.argRegs.length then state.regs (X64.argRegs.getD i .rax) == some (args.getD i 0)
-      else state.load 8 (X64.rspMem (8 * (i - X64.argRegs.length + 1))) == some (args.getD i 0)) &&
-    (X64.Reg.rbp :: X64.calleeSaved).all (fun r => (state.regs r).isSome) &&
+      if h : i < regArgs.length then t.regs state regArgs[i] == some (args.getD i 0)
+      else t.wordAt state (rsp + BitVec.ofNat 64 t.retBytes) (8 * (i - regArgs.length)) == some (args.getD i 0)) &&
+    t.keptRegs.all (fun r => (t.regs state r).isSome) &&
     decide (need ≤ rsp.toNat) && state.mem.writable (rsp.toNat + 8 - need) need &&
     decide (rsp.toNat + 8 < 2 ^ 64)
 
 theorem entryOk_of_check {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64}
     {need : Nat} {state : X64.MachState} {rsp : BitVec 64}
     (check : entryOkCheck addr args retAddr need state rsp = true) :
-    X64.EntryOk addr args retAddr need state rsp := by
+    X64.target.EntryOk addr args retAddr need state rsp := by
   simp only [entryOkCheck, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
-    List.all_eq_true, List.mem_range, decide_eq_true_eq, List.mem_cons] at check
+    List.all_eq_true, List.mem_range, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨rip, running⟩, rspAt⟩, aligned⟩, retAt⟩, argsOk⟩, saved⟩, room⟩, writable⟩,
     noWrap⟩ := check
-  refine ⟨rip, running, rspAt, aligned, retAt, fun i lt lt' => ?_, fun i lt ge => ?_,
-    fun r member => saved r (List.mem_cons.mp member), ⟨room, writable⟩, noWrap⟩
+  refine ⟨rip, running, rspAt, aligned, retAt, ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, saved,
+    ⟨room, writable⟩, noWrap⟩
   · have := argsOk i lt'
-    simp only [lt, ite_true, beq_iff_eq] at this
-    simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt, List.getElem?_eq_getElem lt']
-      using this
+    simp only [lt, dite_true, beq_iff_eq] at this
+    simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt'] using this
   · have := argsOk i lt
-    simp only [Nat.not_lt.mpr ge, ite_false, beq_iff_eq] at this
+    simp only [Nat.not_lt.mpr ge, dite_false, beq_iff_eq] at this
     simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt] using this
 
 /-- The memory Lin sees at a call whose only accessible bytes are a run at `base`, which the
@@ -326,7 +319,7 @@ def premisesHold (calls root : Nat) : Bool :=
     match flatCompiledCheck ex.flatFn ex.placement with
     | none => false
     | some allocated =>
-      let need : Nat := X64.stackNeed ex.placement allocated
+      let need : Nat := X64.target.stackNeed ex.placement allocated
       let stack : Nat → Bool := callStack X64.link ex.rsp need
       let linMem : Memory := runView ex.entry.mem ex.root.toNat 8
       corePremisesCheck countdownStep ex.flatFn allocated &&
@@ -416,11 +409,11 @@ def callExample : Option CallExample := do
   return { callerCalls := Backend.callSyms caller.code, placement, env, entry, rsp, retAddr, root,
            final }
 
-/-- Whether the facts `X64.CalleesRealise` asks of the canonical environment hold at a real call
+/-- Whether the facts `X64.target.CalleesRealise` asks of the canonical environment hold at a real call
 with a nonempty outcome: the callee is among the symbols the caller's code calls, which are the
 only ones `CalleesRealise` speaks of, the canonical environment gives an outcome, in which the
 root holds 41, that outcome extends the world and keeps the regions, the callee may use at least
-the word of its return address, and the machine returns from the callee as `X64.ExitOk` says of
+the word of its return address, and the machine returns from the callee as `X64.target.ExitOk` says of
 that outcome, with Lin seeing only the root. -/
 def calleeFactsHold : Bool :=
   match callExample with
@@ -712,15 +705,15 @@ def stubPlacedCheck (run : HeadlineRun) (placement : Backend.Placement) (asm : X
     (bytes : List UInt8) : Bool :=
   (X64.assemble (X64.reactorInstrs run.stub)).toOption == some asm && X64.patchedBytes placement asm == some bytes &&
     decide ((⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code) &&
-    X64.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
+    Backend.SelTarget.codeAddr placement asm 0 == BitVec.ofNat 64 run.loaded.entry &&
     codeInCheck (run.env X64.link) run.loaded.memory placement.code
 
 theorem stubPlaced_of_check {run : HeadlineRun} {placement : Backend.Placement} {asm : X64.AsmOut}
     {bytes : List UInt8} (check : stubPlacedCheck run placement asm bytes = true) :
     X64.assemble (X64.reactorInstrs run.stub) = .ok asm ∧ X64.patchedBytes placement asm = some bytes ∧
       (⟨placement.codeBase, bytes⟩ : Backend.CodePiece) ∈ placement.code ∧
-      X64.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
-      X64.CodeIn (run.env X64.link) run.loaded.memory placement.code := by
+      Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry ∧
+      X64.target.CodeIn (run.env X64.link) run.loaded.memory placement.code := by
   simp only [stubPlacedCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨assembled, patched⟩, piece⟩, start⟩, code⟩ := check
   refine ⟨?_, patched, piece, start, codeIn_of_check code⟩

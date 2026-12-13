@@ -10,8 +10,8 @@ stack, when the symbols its own calls name realise theirs. The proof, in `Millip
 of it. A target proves its `Laws`, the facts of its machine model and registers, and its
 `Patterns`, each piece of its selector run on the model.
 
-`Millipede.X64.select_correct` proves `Millipede.X64.SelectCorrect`, the statement the linker's
-proofs use, from the generic theorem for `X64.target` through `X64.realises_iff`. A symbol at the
+`Millipede.X64.select_correct` is the generic theorem for `X64.target`, which the linker's proofs
+use. A symbol at the
 entry of a C function realises its meaning when Lin's call environment gives what
 `Millipede.cCallMeaning` gives, the call that the machine model makes in one step and trusts
 the C function to keep. `Millipede.A64.select_correct` and `Millipede.RV64.select_correct` prove

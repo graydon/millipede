@@ -293,19 +293,19 @@ and the link composes the modules in order.
 
 ### Realising a meaning on the machine
 
-`X64.Realises` in `Target/X64/SelectCorrect.lean` is the basic statement about a piece of machine
-code. It says that the code at an address realises a meaning using some bytes of stack. From every
-entry state under the C convention, `X64.EntryOk`, in which the code is placed and no byte is
+`Backend.SelTarget.Realises` in `Backend/SelTarget.lean` is the basic statement about a piece of
+machine code. It says that the code at an address realises a meaning using some bytes of stack.
+From every entry state under the C convention, `EntryOk`, in which the code is placed and no byte is
 undefined, and for every outcome the meaning gives, the machine runs to one of two ends:
 
-- `X64.ExitOk`, a return to the return address with `rsp` popped, `rbp` and the callee-saved
-  registers as at entry, the result words in `rax` and `rdx`, the outcome's events, and every byte
+- `ExitOk`, a return to the return address with the stack pointer popped, the frame pointer and
+  the callee-saved registers as at entry, the result words in the result registers, the outcome's events, and every byte
   outside the call's stack as the outcome says, except bytes the caller hides, which keep their
   values;
-- `X64.ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
+- `ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
   outcome's events.
 
-In both cases `X64.RspWithin` holds, so the stack pointer never goes below the bytes of stack the
+In both cases `SpWithin` holds, so the stack pointer never goes below the bytes of stack the
 statement allows.
 
 The meaning reads memory as Lin sees it, with the call's own stack hidden, so the caller's memory
@@ -755,9 +755,8 @@ prologue, and `run_composes` answers one Lin instruction at a time with `selectS
 the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
 
 x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
-`X64.select_correct` in `Target/X64/SelProof.lean` restates the generic theorem in the spelling
-`X64.SelectCorrect` that the linker's proofs read, through `X64.realises_iff`. AArch64 and RISC-V
-prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
+`X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
+the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
 selection achieves, though the cost claim below is about the length of selected code.
 
 ## The assembler and the encoders
@@ -862,8 +861,8 @@ callee with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64
 
 A function's declared stack is its frame and the largest declared stack of its callees, which
 `Driver.bounds` of `Millipede/Compile/Driver.lean` computes. A function's code realises its meaning
-within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
-`X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
+within `need` bytes of stack, `SpWithin`, and `FnBuild` records that `need`, which is
+`stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
 frame to the larger stack of `init` and `step`, and on Linux refuses `init` and `step` without
 bounded stacks when no unit calls C. A C function that declares its cost and stack with
 `mp extern c` bounds its callers by them, so a program whose C functions all declare both has

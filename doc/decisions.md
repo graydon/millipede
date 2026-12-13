@@ -1152,8 +1152,6 @@ do what a C compiler would do, and preserve modularity.
   bytes of it, or in a link register, and the code of a function sits at an address aligned as the
   machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
   `SelTarget.Laws` and `SelTarget.Patterns`, and `Backend.select_correct` proves the rest once.
-  x86-64 keeps its own spelling of the statement, `X64.SelectCorrect`, which the linker's proofs
-  read, and `X64.realises_iff` translates it.
 - Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
   caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
   the moves of the parameters would write before they read them.
