@@ -399,12 +399,6 @@ and exit charge at most `flatFn.work` each. This is data. -/
 def tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) : Nat :=
   (flatFn.work + 1) * (f.body.stepBound width + 2)
 
-/-- The step bound of a function's body is within its tick bound. -/
-theorem stepBound_le_tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) :
-    f.body.stepBound width ≤ tickBound width f flatFn := by
-  exact Nat.le_trans (Nat.le_add_right _ 2)
-    (Nat.le_mul_of_pos_left (f.body.stepBound width + 2) (Nat.succ_pos flatFn.work))
-
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
 `free`, and the run charges at most `tickBound` units of cost, because each node of Core's run is

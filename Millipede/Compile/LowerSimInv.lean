@@ -18,6 +18,10 @@ finds, and a value in memory is its encoding with references as addresses, `Ty.e
 `Inv` also keeps what a call must leave of the caller's memory, and that every reference points
 at an older cell, so the end of a scope leaves no reference to it. Only `Allocated` depends on
 the allocation state, and `Inv.realloc` moves `Inv` to a later one.
+
+`Inv.cost` bounds the cost Flat has charged by `work + 1` units for each step Core has counted,
+where `work`, the function's, bounds the iterations of the word loops of any one node's code: a
+node's tick and its own word loops are paid for by its step.
 -/
 
 @[expose] public section

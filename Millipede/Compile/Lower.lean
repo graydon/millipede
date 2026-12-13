@@ -30,7 +30,7 @@ copies or zeroes a run of bytes longer than `unrollLimit`, one 8-byte word at a 
 more. The allocation state counts the iterations of all those loops, which `lowerFn` records as
 the function's `work`. A node's own copies and zeroes run at most once each time the node does,
 so a Flat run charges at most `work + 1` units for each Core node the source evaluates, and its
-entry and exit at most `work` more.
+return at most `work` more.
 -/
 
 @[expose] public section

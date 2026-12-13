@@ -14,7 +14,9 @@ guarantee at every visit of its run from `Borrow.NoAlias.statement` and
 fresh storage as it shows a `let`'s variable's home. A body that falls through leaves its value
 there and `emitReturn` returns it, and a body that returns returns itself; either way the words
 and memory represent the result, the targets' cells hold the final values, and `Inv` keeps the
-caller's memory outside the free stack and the exclusive spans.
+caller's memory outside the free stack and the exclusive spans. The entry charges nothing, `Inv`
+bounds the body's cost by `work + 1` units for each of its steps, and `emitReturn` charges at
+most `work` more, so the run's cost is within `tickBound`.
 -/
 
 @[expose] public section
