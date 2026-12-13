@@ -2,6 +2,30 @@ module
 
 public import Millipede.Meta
 
+/-!
+# Relations and atomicity of effectful, generic and slice functions
+
+`observe` is lent guarded counters and calls the world through an extern, a join and a loop that
+carries the world, and `mp def` proves its `keeps` over the effectful normal form. `observeTwice`
+calls it three times, and its proof reads the callee's relation from the callee's postcondition.
+`ticker` is a program whose step calls the world, so it publishes `ticker.StepKeeps`, which the
+example after it reads across every step of a run with `Runs.rel`.
+
+`claim` is atomic and asks the world before it validates, so on `err` its table is as it was while
+the world has advanced, and `claimAll` validates in a loop that calls the world before it calls
+`claim` last. `raiseAll` is generic over a length and publishes `keeps` for every length, which
+`raiseRow` reads at length 2, and `fillIf` is atomic for every element type and length, which
+`fillFour` reads at one instance. `putAt` and `zeroIfSmall` are atomic over an exclusive slice,
+whose clause says the array it gives back is the slice's own elements.
+
+The refusals name the write before an `err` in an effectful function, a slice lent to an atomic
+callee, and a write through a slice lent to a function that is not atomic. `#mp_open` confirms
+that every theorem of the module is proved.
+
+The suite catches a seeded bug: when `withClause` left the relation out of an effectful function's
+postcondition, `observeTwice.keeps` and `rootStep.keeps` were left unproved and the build failed.
+-/
+
 set_option experimental.vcgen true
 
 @[expose] public section

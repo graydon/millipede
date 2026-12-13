@@ -17,10 +17,23 @@ the write and the return that may follow it.
 
 The postcondition of an atomic function is its `ensures` clause conjoined with
 `∀ e, result = err e → p' = p` for each exclusive parameter `p`, so a caller in any module reads
-the guarantee from the declaration. `mp def` proves that clause as its own theorem `f.atomic`, a
+the guarantee from the declaration. An exclusive slice `s` gives back an array of its length, and
+its clause is `s' = s.toVector`. `mp def` proves that clause as its own theorem `f.atomic`, a
 triple, by `vcgen` with an invariant for each loop that the check computes from where the writes
 lie, and proves the specification `f.spec` from `f.atomic` with `Atomic.post_and`, so the
-automation or `mp prove f` proves the `ensures` clause alone.
+automation or `mp prove f` proves the `ensures` clause alone. A generic function's holds for
+every value of its parameters.
+
+An effectful function may be atomic too. Its clause speaks of its exclusive parameters alone: on
+`err` they are as they were, while the world may have advanced, since a call of the world before
+the validation that fails is not undone. Its `f.atomic` is stated as its specification is, and a
+loop whose body calls the world carries the world first. The postcondition of an effectful
+function that publishes `keeps` holds the relation of each guarded place it is lent as well,
+`withClause` conjoins it last, and `specTactic` splits both clauses off with `Effect.post_and`.
+
+A call that lends an exclusive slice of a tracked place writes that place. An atomic function
+does not lend one to an atomic callee: the callee's clause gives back the slice's elements
+unchanged, and the proof does not read that writing them back leaves the place as it was.
 -/
 
 @[expose] public meta section

@@ -18,9 +18,14 @@ elements one by one.
 `f.keeps`, which says that the place's final value is related to its first. Its proof is one run
 of `vcgen` over a partial-correctness triple, whose loop invariant `Tracks.holds` relates every
 carried value of the place's type to the place's first value, and which `bind_ite_tracks` carries
-across each `if` followed by more statements. `mp program` publishes the same
-relation between the root before and after a step, and `Steps.recall` carries a predicate that the
-relation keeps from one step to every later one.
+across each `if` followed by more statements, and `bindJoin_tracks` across a join that calls the
+world. An effectful function's `f.keeps` holds of every run whose callees meet their contracts,
+and its caller reads it from the function's postcondition, which holds the relation too.
+`mp program` publishes the same relation between the root before and after a step, and
+`Steps.recall` carries a predicate that the relation keeps from one step to every later one. For
+a step that calls the world, a run is `Runs`, whose steps each start from a root that
+`Guard.Ready` covers, and `Runs.recall` carries the predicate along it whatever the world
+answers.
 -/
 
 @[expose] public section

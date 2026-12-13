@@ -764,9 +764,9 @@ do what a C compiler would do, and preserve modularity.
   with their normal forms under the same oracle.
 - The Core contract of an effectful function is `Effect.spec`. It quantifies over every tuple of
   Lean arguments whose encodings are the arguments, so a caller needs no injectivity of encodings
-  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this for
-  scalars, `Unit` and pairs of them. A caller that reads the postcondition of a callee whose result
-  is a structure is not supported yet.
+  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this
+  from `Data.Inj`, which scalars, `Unit`, arrays, pairs, results and every structure and enum that
+  `deriving Data` covers have.
 - The `ensures` clause of an effectful function may name `trace`, the world before the call,
   `events`, the events the call appends, and `width`, the width of a word. An extern call's event
   holds words, and on a 32-bit target a 64-bit argument takes two of them, so a contract about
@@ -1768,3 +1768,60 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
 - A generic function may have a precondition, which its normal form tests as a concrete one's
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
+
+## Relations and atomicity of effectful, generic and slice functions (G2)
+
+- An effectful function that is lent a guarded place publishes `f.keeps` over its effectful
+  normal form `f ctx world xs`. It is a partial-correctness statement: for every context whose
+  environment meets the callees' specifications, every world, and arguments that fit the signature
+  and meet the precondition, a result the normal form gives relates each guarded place's final
+  value to its first. It holds whatever the world answers. The hypotheses are those of `f.spec`,
+  because the proof reads each effectful callee through the triple of the callee's specification,
+  which needs them.
+- The relation of an effectful function is conjoined to its postcondition, last, after the
+  `ensures` clause and the clause of atomicity. A caller in any module reads a callee's relation
+  from the callee's declaration, as it reads the rest of its contract, since the normal form calls
+  the callee's meaning and never its normal form. `f.spec` is proved from `f.keeps` with
+  `Effect.post_and`, so the automation still proves the `ensures` clause alone.
+- An effectful function without a normal form publishes nothing, so a guarded place is never lent
+  to it. That is a generic effectful function, which has no trace contract.
+- A program whose step is effectful publishes `p.StepKeeps` with the step's arguments covered by
+  `Guard.Ready`, the admission of the root and the precondition. `Runs` is a run of such steps,
+  each from a root that `Guard.Ready` covers, and `Runs.rel` and `Runs.recall` carry the relation
+  and any predicate it keeps along a run, whatever the world answers. A run needs `Guard.Ready` at
+  each step because the relation is proved only there. A step preserves the root's admission
+  through its own postcondition, which the run does not assume.
+- An effectful program's trace invariant reads the relation from `step.Post`, which `ReactorTraces`
+  hands to the obligation of preservation. So a frozen field in the root proves a trace invariant
+  over it without unfolding the step, as `ConnB` shows.
+- An effectful function may be marked `atomic`. Its clause is the same as a pure function's: on
+  `err`, each exclusive parameter is as it was. The world is not in the clause, and an `err` may
+  follow a call of the world that already happened, so the world may have advanced. Failure
+  atomicity is a statement about the memory a function is lent, and an event that went out stays
+  out. A caller that needs to know whether an event happened reads it from the trace contract.
+- The proof of an effectful `f.atomic` is a total triple stated as the specification is. A loop
+  whose body calls the world carries the world first, so the invariant's projections shift by one.
+- Reading the final values of effectful calls needs the encodings of struct values to be
+  injective, `Data.Inj`, and the admission of struct arguments computed by earlier calls,
+  `Data.Fits`, which holds of every type that holds no `usize`. `deriving Data` proves both of a
+  structure or enum whose fields have them, and leaves out an instance whose proof fails. A struct
+  that holds a `usize` and comes back from one effectful call is passed to another only when its
+  admission follows from the caller's own arguments, because `Effect.spec` does not give the
+  admission of what a call gives back.
+- A generic function that calls no extern publishes `keeps` and may be `atomic`. Both statements
+  hold for every value of its type and size parameters, which they bind first, implicitly, as its
+  specification does. A caller reads a generic callee's `keeps` at the instance it calls, binding
+  the instance's arguments explicitly. A generic effectful function has no normal form, so it has
+  neither.
+- An exclusive slice parameter `s` of an atomic function gives back an array of its length, so its
+  clause is `s' = s.toVector`, and a loop's invariant states the same of the array it carries.
+- A call that lends an exclusive slice of a tracked place, or a tracked slice itself, writes that
+  place, so a return of `err` after it is refused by the check rather than left to the proof.
+- An atomic function does not lend a slice of an exclusive parameter to an atomic callee. On `err`
+  the callee gives back the slice's elements unchanged, and the caller would need that writing them
+  back with `splice` leaves the array as it was, `take lo l ++ (l.drop lo).take (hi - lo) ++
+  l.drop hi = l`, read through the dependent type of the final value. `grind` does not find it, and
+  a rule the automation reads for it is what is missing. Lending all of the place by `&mut` to an
+  atomic callee works.
+- A cursor's final window is not of its parameter's type, and no clause states that it is
+  unchanged, so an atomic function takes no cursor.

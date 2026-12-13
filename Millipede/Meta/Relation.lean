@@ -25,7 +25,8 @@ a lent place only through a write that these checks see.
 `guardedAssign?` checks an assignment as the checker of a body meets it, and `scanGuarded` checks
 the typed body after it, for the borrows, `replace`s and slices that the assignment check does
 not see, and finds whether the function writes a frozen field. `keepsStatement` states the
-theorem `f.keeps`.
+theorem `f.keeps`, which an effectful function publishes when it has a normal form, and a generic
+one when it calls no extern.
 -/
 
 @[expose] public meta section
@@ -272,8 +273,8 @@ def leanTypeOf (ty : MTy) : TermElabM Expr := do
   synthesizeSyntheticMVarsNoPostponing
   instantiateMVars e
 
-/-- Whether a function publishes `keeps`: it is not generic, writes no frozen field, has a normal
-form, and is lent a guarded place. An effectful function has one when it states its trace
+/-- Whether a function publishes `keeps`: it writes no frozen field, has a normal form, and is lent
+a guarded place. An effectful function has one when it is not generic and states its trace
 contract, which `mp def` gives it as `ensures True` when it states none. -/
 def publishesKeeps (decl : FnDecl) : MetaM Bool := do
   if decl.writesFrozen || (decl.effectful && !decl.hasEnsures) then

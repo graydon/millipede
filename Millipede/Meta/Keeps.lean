@@ -6,18 +6,22 @@ public meta import Millipede.Meta.Proofs
 /-!
 # `f.keeps`, the guards and the relation of a program's steps
 
-`mp def` proves `f.keeps` of each function that is lent a guarded place and has no effect and no
-frozen write, with `keepsTactic`. The proof is one run of `vcgen` over a partial-correctness
-triple, whose loop invariant relates every carried value of a lent place's type to the place's
-first value, as does each join after an `if`, and `grind` then reads each callee's `keeps` at a
-call.
+`mp def` proves `f.keeps` of each function that is lent a guarded place and writes no frozen
+field, with `keepsTactic`. The proof is one run of `vcgen` over a partial-correctness triple, whose
+loop invariant relates every carried value of a lent place's type to the place's first value, as
+does each join after an `if`, and `grind` then reads each pure callee's `keeps` at a call, a
+generic one's at the instance called. An effectful function's proof reads its effectful callees
+as the proof of its specification does, through the triples of their specifications, whose
+postconditions hold their relations, and its arguments fit its signature and meet its
+precondition, which those triples need.
 
 The functions `guardOps`, `guardTransitions` and `guardFields` make what `mp guard` declares: the
 instance `Guarded T` and the equation `T.guarded_rel`, which `grind` unfolds the relation with, and
 for a type with operations each operation's `keeps`, proved from its contract. `programRelation`
 refuses a `step` that writes a frozen field, and when the root is guarded and `step` has a normal
 form it publishes `p.StepKeeps`, the relation between the root before and after a step, which
-`Steps.recall` carries across any number of steps.
+`Steps.recall` carries across any number of steps, or `Runs.recall` for a step that calls the
+world.
 -/
 
 @[expose] public meta section
