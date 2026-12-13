@@ -38,10 +38,8 @@ any Linux target that proves `LinkTarget.CFacts`.
 
 - Prove `LinkTarget.CFacts` for AArch64 and RISC-V once their `Pending.CCall.Statement` is proved;
   the rest of `X64.link_cfacts` is a lookup by address.
-- Let `linkUnits` leave C symbols unresolved, with absolute addresses given in `LinkOptions`.
-  Today a C function must be a unit that declares nothing, linked in the same call, which
-  `Tests/CLink.lean` uses as a stand-in for the system linker. That means changing
-  `Linker.resolve` and its proofs in `LinkProofs`.
+- `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
+  give them, so a program built from Lean still links its C functions as objects.
 - Prove `Pending.CCall.Statement` for AArch64 and RISC-V with `Pending.CCall.of_ofSig`, which
   should be short now that both machines call C.
 - A C function that returns through a hidden result pointer cannot be called on AArch64 or

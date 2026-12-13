@@ -148,10 +148,10 @@ theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × C
     exact (Except.ok.inj ok').symm
 
 /-- **The headline theorem for programs that call C.** For every program a target compiles one
-module at a time and links with C units, every oracle and every way the loader starts the
-executable, when the machine's environment holds the entries `cEntries` makes for the signatures
-at which the program calls C, at the addresses the link gives the C functions, and these are apart
-from Millipede's code, the machine's run has the four properties of `Headline.Holds` against the
+module at a time and links with C functions, C objects or C functions at given addresses, every
+oracle and every way the loader starts the executable, when the machine's environment holds the
+entries `cEntries` makes for the signatures at which the program calls C, at the addresses the
+link gives the C functions, the machine's run has the four properties of `Headline.Holds` against the
 source reactor. The assumption about C is the machine model's: the code of each C function is not
 run, and a call of it is one step that makes one extern call, the oracle's answer, with the
 buffers of its references and slices read and the answer's bytes written to the exclusive ones;

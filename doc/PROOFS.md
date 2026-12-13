@@ -246,9 +246,11 @@ them. A C function is an external symbol, as the design has it: Millipede's link
 relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
 the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
 supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
-there (`cEntries`, at the build's addresses `Build.cAddress`) and that the addresses are apart
-from Millipede's code (`CApart`), and takes conformance to the C convention, `DECISIONS.md` 31, as
-the machine model's one step. That route was chosen over linking C objects as opaque code regions,
+there (`cEntries`, at the build's addresses `Build.cAddress`), and takes conformance to the C
+convention, `DECISIONS.md` 31, as the machine model's one step. That the addresses are apart from
+Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is either an object
+the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
+from as an export. That route was chosen over linking C objects as opaque code regions,
 because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
 `Headline.CStatement` is the headline under them, proved for x86-64 by `Compose.x64_cheadline`.
 `Steps.noC` shows that a program linked from Millipede units alone calls no C, and
@@ -1024,7 +1026,7 @@ under `Millipede/` that holds each.
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
-| `Headline.CStatement`, `cEntries`, `CApart` | `Link/CTable.lean` | the headline with C, stated, and the table of entries |
+| `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
 | `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |

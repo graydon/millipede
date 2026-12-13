@@ -10,10 +10,10 @@ public import Millipede.Link.CTable
 passes, the target's proof that its machine simulates the reactor, and `LinkTarget.CFacts`, what the
 target proves of the entries of C functions placed in its machine. It is `Compose.link_run` for the
 run whose machine holds the entries the table makes, and `HeadlineRun.CLinked.of_table` gives that
-run what `CLinked` asks: an address no entry is at is no C entry, so no Millipede function is one,
-by `Build.cAddress_apart`; each C function a compile calls is among the table's calls, by `CallSites`, so its
-entry is at its symbol's address, alone there, by `cEntries_facts`; and the machine's call of an
-entry is Core's extern call, by the target's `Pending.CCall.Statement`.
+run what `CLinked` asks: an address no entry is at is no C entry, so no Millipede function is
+one, by `Build.cAddress_apart`; each C function a compile calls is among the table's calls, by
+`CallSites`, so its entry is at its symbol's address, alone there, by `cEntries_facts`; and the
+machine's call of an entry is Core's extern call, by the target's `Pending.CCall.Statement`.
 -/
 
 @[expose] public section
