@@ -29,17 +29,15 @@ is simple to prove is preferred to a tight one.
 
 The layers below the link handle C calls on every target. The C conformance assumption is
 `Link.ProgramCode.CFn`, and `mp extern c` takes `cost` and `stack` clauses that bound its callers
-and that the ledger lists. The headlines still cover only programs that call no C.
+and that the ledger lists.
 
 `Link.Pending.CCall.Statement` is proved for x86-64 by `Link.Compose.x64_ccall`, from
-`Lower.Sim.cCallMeaning_realises`. The headline for a program that calls C is stated as
-`Link.Headline.CStatement` in `Link/CTable.lean` and is not proved.
+`Lower.Sim.cCallMeaning_realises`, and the headline for a program that calls C,
+`Link.Headline.CStatement`, by `Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for
+any Linux target that proves `LinkTarget.CFacts`.
 
-- Prove `Headline.CStatement` by running `Compose.link_headline` over the machine environment
-  `withC env entries` in place of `loadEnv`. `ProgramCode.noC` then comes from `CApart`, and the
-  fields `made`, `entry` and `stackRoom` of `ProgramCode.CFn` come from `CLinked`,
-  `Steps.cDefined` and the C function's declared `stack`. `Headline.Statement` should then follow
-  as the case with no C.
+- Prove `LinkTarget.CFacts` for AArch64 and RISC-V once their `Pending.CCall.Statement` is proved;
+  the rest of `X64.link_cfacts` is a lookup by address.
 - Let `linkUnits` leave C symbols unresolved, with absolute addresses given in `LinkOptions`.
   Today a C function must be a unit that declares nothing, linked in the same call, which
   `Tests/CLink.lean` uses as a stand-in for the system linker. That means changing

@@ -1368,6 +1368,34 @@ A `borrow2` of places that hold references is accepted by the checks but its val
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
 
+## The headline for programs that call C (N2)
+
+`Headline.CStatement` is proved for x86-64 by `Compose.x64_cheadline`. One proof serves both
+headlines: `Compose.link_run` gives the four properties for one run, `HeadlineRun`, which carries
+its C units and the entries its machine holds, from `HeadlineRun.CLinked`, what the chain needs of
+that machine. `Headline.Statement` is the run with no C, whose `CLinked` comes from the target's
+`Facts`, and `Headline.CStatement` the run with the table's entries, whose `CLinked` comes from the
+table's hypotheses and `LinkTarget.CFacts`. `CLinked` is per run rather than a second set of
+target-wide facts so that AArch64 and RISC-V, which have no proof of their call of C yet, keep
+their headline without one.
+
+The statement as first written was false, and was fixed rather than proved under weaker terms:
+
+- It took any table of addresses. It now takes the build's, `Build.cAddress`, and `Tests/CLink.lean`
+  shows a table one byte off giving a different trace.
+- It asked only that the stack region hold the stack bound, and a program that calls C has none, so
+  a tiny stack region met it. Both headlines now ask that the stack region hold
+  `Build.codeStack`, the reactor's frame and the larger declared stack of `init` and `step`, which
+  is the stack bound whenever there is one. A C function is charged `Driver.cStack`, the return
+  address, since the model's call of it is one step.
+- It allowed two entries at one address, two symbols or one symbol at two signatures, which a
+  lookup by address cannot tell apart. `cEntries` now refuses such a table.
+
+`CAssumptions` also asks that the C units declare no Millipede function, which the stand-in for the
+system linker meets. `linkUnits` still refuses `init` and `step` without bounded stacks when no unit
+calls C. The proof no longer needs that refusal, but it keeps a stack bound for every program
+without C, so the headline's stack property is not vacuous for them.
+
 ## Labels and constant time
 
 Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of

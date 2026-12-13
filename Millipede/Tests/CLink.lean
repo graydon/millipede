@@ -20,7 +20,9 @@ machine's run must have the same events and exit with status 42.
 
 Seeding a bug in the table, an address one byte off, makes the call run the object's own bytes as
 Millipede code, which the model does not treat as C, and the guards on the events and the exit
-status fail.
+status fail. That is why `Link.Headline.CStatement` takes the table at the build's addresses.
+`cHeadlineAssumptionsHold` checks the premises of `Link.Compose.x64_cheadline`, the headline for
+this program, that a computation decides.
 -/
 
 namespace Millipede.Tests.CLink
@@ -123,6 +125,38 @@ def expected : Option (List Event) :=
 #guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
   | some built => (table built 0).map (·.map (·.symbol)) = some ["c_twice"] ∧
       (table built 0).map (·.map (·.arity)) = some [1]
+  | none => False
+
+/-- The calls of C the program makes: `c_twice` at its signature. -/
+def calls : List (String × Sig) := [("c_twice", twiceSig)]
+
+/-- Whether the premises of `Link.Compose.x64_cheadline` that a computation decides hold for the
+program: the C unit declares nothing, the units link and load, the entries are the build's, no
+symbol a Millipede unit declares is at the address of a C function it calls (`Link.CApart`), and
+the stack of the code fits the stack region. -/
+def cHeadlineAssumptionsHold : Bool := Option.isSome do
+  let all ← units.toOption
+  let built ← (Link.linkUnits X64.linuxToolchain all entry).toOption
+  let _ ← (Elf.load .x86_64 loadConfig built.executable).toOption
+  let address := built.cAddress X64.linuxToolchain loadConfig
+  let _ ← (Link.cEntries address calls).toOption
+  let apart := (Link.declaredSymbols all).all fun sym => calls.all fun site =>
+    address sym != address site.1 || address sym == none
+  if twiceUnit.interface.exports.isEmpty && apart && built.codeStack ≤ loadConfig.stackSize
+  then some () else none
+
+#guard cHeadlineAssumptionsHold
+
+-- A program with C has no stack bound, so the premise on the stack is on the code's own stack,
+-- which is positive.
+#guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
+  | some built => built.stackBound = none ∧ 0 < built.codeStack
+  | none => False
+
+-- Two calls of `c_twice` at two signatures have one address, and the table refuses them.
+#guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
+  | some built => (Link.cEntries (built.cAddress X64.linuxToolchain loadConfig)
+      [("c_twice", twiceSig), ("c_twice", ⟨[.u64, .u64], .u64⟩)]).toOption.isNone
   | none => False
 
 end Millipede.Tests.CLink

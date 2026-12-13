@@ -632,9 +632,7 @@ def headlineAssumptionsHold (program : TestProgram) : Bool :=
     Reactor.start .w64 program.entry == some (.beforeInit (.u64 0) []) &&
       (Elf.load .x86_64 loadConfig built.executable).toOption.isSome &&
       decide (4096 ≤ loadConfig.stackTop - loadConfig.stackSize ∧ loadConfig.stackTop ≤ 2 ^ 47) &&
-      match built.stackBound with
-      | some bound => decide (bound ≤ loadConfig.stackSize)
-      | none => true
+      decide (built.codeStack ≤ loadConfig.stackSize)
 
 #guard headlineAssumptionsHold countdown
 #guard headlineAssumptionsHold bumper
@@ -685,11 +683,12 @@ def entryCodeCheck (run : HeadlineRun) (placement : Backend.Placement) (stubStep
     (match run.built.stackBound with
       | some bound => decide (X64.reactorStack run.rootBytes + callee.need ≤ bound)
       | none => true) &&
-    match run.built.stepBound with
+    (match run.built.stepBound with
     | some bound => match callee.cost with
       | some cost => decide (stubSteps + cost ≤ bound)
       | none => false
-    | none => true
+    | none => true) &&
+    (X64.link.cCall (run.env X64.link) callee.addr).isNone
 
 theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {stubSteps : Nat}
     {callee : Callee} (check : entryCodeCheck run placement stubSteps callee = true)
@@ -698,8 +697,9 @@ theorem entryCode_of_check {run : HeadlineRun} {placement : Backend.Placement} {
       run.entry.reactorSig callee.meaning) :
     EntryCode X64.link run placement stubSteps callee := by
   simp only [entryCodeCheck, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at check
-  obtain ⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩ := check
-  refine ⟨meaning, placed, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_⟩
+  obtain ⟨⟨⟨⟨⟨placed, room⟩, fits⟩, stack⟩, steps⟩, noC⟩ := check
+  refine ⟨meaning, placed, realises, room, fits, fun bound hasBound => ?_, fun bound hasBound => ?_,
+    Option.isNone_iff_eq_none.mp noC⟩
   · simpa [hasBound] using stack
   · rw [hasBound] at steps
     cases costIs : callee.cost with
@@ -735,7 +735,7 @@ def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
   let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
-    loaded, .ended []⟩
+    loaded, .ended [], [], []⟩
   let objects := built.objects
   let asm ← (X64.assemble (X64.reactorInstrs run.stub)).toOption
   let codeBase ← linkedAddr objects "_start"
