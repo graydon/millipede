@@ -10,6 +10,13 @@ The simulation of a compound term runs its parts one after another, each lowered
 allocation state, and this file holds what every such proof uses: taking a lowering step apart,
 running a Flat sequence, moving `Inv`, `Keeps` and `Finish` across a part that writes no
 destination, and `OnlyFresh`, code that changes only temporaries.
+
+Flat's semantics never reads the cost, so a run from a state with `d` more cost is the same run
+with `d` more cost in its outcome, `exec_addCost`. A node's code charges its tick and then the
+iterations of its own word loops, at most `run.work` more, which `charge_le` fits into the
+`run.work + 1` units `Inv.cost` allows for the node's step; `Inv.withCost` and `Finish.charge`
+move `Inv` and `Finish` to the state with that cost, and `Finish.uncharge` back to a state with
+less, as when a part runs from a state charged ahead with the cost of code after it.
 -/
 
 @[expose] public section
@@ -88,6 +95,48 @@ theorem exec_tick {width : Nat} {ctx : Flat.Ctx width} {fuel n : Nat} {rest : Fl
     (fuel + 1) rest { st with cost := st.cost + n } := by
   simp only [Flat.exec, Flat.execSimple]
 
+/-- An outcome with `d` more cost charged in its state. -/
+def _root_.Millipede.Flat.Outcome.addCost {width : Nat} (d : Nat) :
+    Flat.Outcome width → Flat.Outcome width
+  | .normal st => .normal { st with cost := st.cost + d }
+  | .branch depth st => .branch depth { st with cost := st.cost + d }
+  | .ret vals st => .ret vals { st with cost := st.cost + d }
+  | o => o
+
+/-- **A run does not read the cost.** A run from a state with `d` more cost is the run from the
+state, with `d` more cost in its outcome. The proof follows `Flat.exec`, statement by
+statement. -/
+theorem exec_addCost {width : Nat} (ctx : Flat.Ctx width) (d : Nat) :
+    ∀ (fuel : Nat) (code : Flat.Stmt) (st : Flat.State width),
+      Flat.exec ctx fuel code { st with cost := st.cost + d } =
+        (Flat.exec ctx fuel code st).addCost d
+  | 0, _, _ => rfl
+  | fuel + 1, code, st => by
+    have ih := exec_addCost ctx d fuel
+    cases code
+    case seq first second =>
+      simp only [Flat.exec, ih first st]
+      cases Flat.exec ctx fuel first st <;> simp [Flat.Outcome.addCost, ih]
+    case ite cond a b =>
+      simp only [Flat.exec, ih]; split <;> rfl
+    case block body | loop body =>
+      simp only [Flat.exec, ih body st]
+      rcases Flat.exec ctx fuel body st with _ | ⟨_ | _, _⟩ <;>
+        simp [Flat.Outcome.addCost, ih]
+    case call sym args dsts =>
+      simp only [Flat.exec, Flat.execSimple, Flat.finishCall]
+      split <;> (try split) <;> rfl
+    case syscall args dst =>
+      simp only [Flat.exec, Flat.execSimple, Flat.finishCall]
+      split <;> (try split) <;> rfl
+    case load =>
+      simp only [Flat.exec, Flat.execSimple]; split <;> rfl
+    case store =>
+      simp only [Flat.exec, Flat.execSimple]; split <;> rfl
+    case tick n =>
+      simp only [Flat.exec, Flat.execSimple, Flat.Outcome.addCost, Nat.add_right_comm]
+    all_goals rfl
+
 /-! ## Moving `Inv` -/
 
 /-- `Allocated` holds of every later allocation state whose data-block top is within its size. -/
@@ -104,10 +153,21 @@ theorem Inv.realloc (inv : Inv run scope a st fst) (allocated : Allocated run sc
     scope b st fst :=
   { inv with allocated }
 
+/-- A node's step of Core pays for its tick and at most `work` more units of its own code. -/
+theorem charge_le {work cost steps more : Nat} (h : cost ≤ (work + 1) * steps)
+    (le : more ≤ work) : cost + 1 + more ≤ (work + 1) * (steps + 1) := by
+  rw [Nat.mul_succ]; omega
+
+/-- `Inv` holds of the Flat state with any cost within what Core's steps allow, because no other
+part of it reads the cost. -/
+theorem Inv.withCost (inv : Inv run scope alloc st fst) {cost : Nat}
+    (le : cost ≤ (run.work + 1) * st.steps) : Inv run scope alloc st { fst with cost } :=
+  { inv with cost := le }
+
 /-- Counting a Core step and charging one unit of Flat cost keep `Inv`. -/
 theorem Inv.tick (inv : Inv run scope alloc st fst) : Inv run scope alloc st.tick
     { fst with cost := fst.cost + 1 } :=
-  { inv with cost := by simp [State.tick, inv.cost] }
+  { inv with cost := by simpa [State.tick] using charge_le inv.cost (Nat.zero_le run.work) }
 
 /-- Whether a cell holds a value depends only on the cell's slots and on memory. -/
 theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
@@ -186,6 +246,32 @@ theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
     (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Finish run scope alloc ty  dest
     fst₀ out o := by
   cases o <;> first | exact h | exact ⟨h.1.restart frame mem, h.2⟩
+
+/-- A term finishes normally at a state with more cost, within what Core's steps allow. -/
+theorem Finish.charge (h : Finish run scope alloc ty dest fst₀ out (.normal fst)) {d : Nat}
+    (le : fst.cost + d ≤ (run.work + 1) * out.state.steps) :
+    Finish run scope alloc ty dest fst₀ out (.normal { fst with cost := fst.cost + d }) := by
+  obtain ⟨keeps, rest⟩ := h
+  refine ⟨⟨keeps.slots, keeps.bytes⟩, ?_⟩
+  revert rest; split
+  · exact fun ⟨typed, inv, holds⟩ => ⟨typed, inv.withCost le, holds⟩
+  · exact id
+
+/-- A term finishes as it does at a state with more cost at the state with less. -/
+theorem Finish.uncharge {d : Nat} (h : Finish run scope alloc ty dest fst₀ out (o.addCost d)) :
+    Finish run scope alloc ty dest fst₀ out o := by
+  match o, h with
+  | .normal fst, ⟨keeps, rest⟩ =>
+    refine ⟨⟨keeps.slots, keeps.bytes⟩, ?_⟩
+    revert rest; split
+    · exact fun ⟨typed, inv, holds⟩ =>
+        ⟨typed, by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost), holds⟩
+    · exact id
+  | .branch depth fst, ⟨keeps, sig, inv⟩ =>
+    exact ⟨⟨keeps.slots, keeps.bytes⟩, sig,
+      by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost)⟩
+  | .ret vals fst, ⟨v, sig, returns, inv⟩ =>
+    exact ⟨v, sig, returns, by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost)⟩
 
 /-- What a term whose code runs a prefix and then a part needs of the prefix. This is proof-only
 evidence. -/

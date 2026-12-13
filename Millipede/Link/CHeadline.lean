@@ -95,16 +95,16 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
   · intro addr sym sig meaning core free made isC
     exact cProved.ccall _ addr sym sig meaning core free made isC
 
-/-- **The headline theorem for programs that call C, of a Linux target**, from the claims of the
+/-- **The headline theorem for programs that call C, of a Linux target**, from the theorems of the
 passes, the target's proof that its machine simulates the reactor and what it proves of the
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
 theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (claims : PassClaims L) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
-  exact Compose.link_run proved claims reactorSim
+  exact Compose.link_run proved reactorSim
     (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
               entries })
     assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions)

@@ -378,17 +378,23 @@ structure Premises (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f 
     (∀ v ∈ passed, Borrow.NoAlias.refFree v = true) → core.env sym passed world = some r →
       Borrow.NoAlias.refFree r.result = true ∧ ∀ v ∈ r.finals, Borrow.NoAlias.refFree v = true
 
+/-- The units of cost a run of a lowered function may charge: each node of Core's run charges one
+unit and the copy and zero loops of its own code at most `flatFn.work`, and the function's entry
+and exit charge at most `flatFn.work` each. This is data. -/
+def tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) : Nat :=
+  (flatFn.work + 1) * (f.body.stepBound width + 2)
+
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
-`free`, and the run charges at most the units of cost that bound the steps of the function's body,
-`Exp.stepBound`, because each node of Core's run is one unit of cost in Flat's. -/
+`free`, and the run charges at most `tickBound` units of cost, because each node of Core's run is
+one unit of cost in Flat's and its copy and zero loops a bounded number more. -/
 def Statement : Prop :=
   ∀ (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn) (flatFn : Flat.Fn)
     (dataAddr : Nat) (free : Nat → Bool),
     lowerFn width f = .ok flatFn →
     Premises width core flat f flatFn dataAddr free →
     Realises width free f.sig (f.meaning core)
-      (Runs width flat flatFn dataAddr (f.body.stepBound width))
+      (Runs width flat flatFn dataAddr (tickBound width f flatFn))
 
 /-- Arguments that words and memory represent hold no reference, because each has an
 encoding. -/

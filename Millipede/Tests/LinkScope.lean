@@ -18,14 +18,14 @@ earlier whole-program premise, by name.
 open Millipede Millipede.Link
 
 /--
-info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (claims : FnClaims L)
-  (fn : FnBuild program) (facts : FnFacts program fn)
-  (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) : program.Realises fn.src.name
+info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (fn : FnBuild program)
+  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) :
+  program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
 /--
-info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (claims : FnClaims L)
+info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
   (unit : UnitBuild program) (linked : UnitLinked program unit.step) (fn : FnBuild program) :
   fn ∈ unit.fns → program.Realises fn.src.name
 -/

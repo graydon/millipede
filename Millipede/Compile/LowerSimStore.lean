@@ -80,7 +80,7 @@ theorem Inv.update {i : Nat} (inv : Inv run scope alloc st fst₀)
         rcases ((inv.spans c (List.mem_of_getElem? hc) t ht).2.2 w).2 a ct with
           free | ⟨span, mem, ex, contains⟩ <;> simp_all
       world := write.world.trans inv.world
-      cost := write.cost.trans inv.cost
+      cost := write.cost ▸ inv.cost
       hidden := fun n h => by
         rw [write.slots n (.inr h) fun c' hc' inC => (inv.allocated.slots n
           (List.mem_flatMap.2 ⟨c', List.mem_of_getElem? hc', inC⟩)).2 h]
@@ -152,6 +152,15 @@ theorem Stored.keeps (stored : Stored (homeIn run scope) alloc ty v fst₀ fst d
       ⟨effectiveAddr (fst₀.frame.slots a) o, ty.size width, true⟩ rfl
     exact Classical.byContradiction fun ne => by
       have := writeBytes_changed (fresh.mem ▸ ne); simp [Span.contains] at outside; omega
+
+/-- Code that stores a value keeps the cost. -/
+theorem Stored.cost {homeOf : Path → Option PathHome}
+    (stored : Stored homeOf alloc ty v fst₀ fst dest) : fst.cost = fst₀.cost := by
+  cases dest with
+  | none => exact OnlyFresh.cost stored
+  | slot n => obtain ⟨_, fresh, -⟩ := stored; exact fresh.cost
+  | pair n => obtain ⟨_, _, fresh, -⟩ := stored; exact fresh.cost
+  | mem a o => obtain ⟨_, _, fresh⟩ := stored; exact fresh.cost
 
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :

@@ -124,7 +124,7 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
           Nat.mod_eq_of_lt (pow ▸ (fst.frame.slots alloc.nextSlot).isLt)] at rawMod
         exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, BitVec.eq_of_toNat_eq (by
           simp [rawMod, pow, Nat.mod_eq_of_lt nSmall])⟩
-    obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (alloc := alloc) (mid := mid)
+    obtain ⟨fst₂, reach, stored⟩ := copy_stored_flat (ctx := run.flat) (alloc := alloc) (mid := mid)
       (fst := fst₁) (ty := .scalar s) (v := .scalar s n) (src := .word (.slot alloc.nextSlot))
       { bits, grows := by omega, holds := ⟨by simp [Ty.admits, lt], n, rfl, by simp [slotEq]⟩
         srcBelow := by simp [srcSlots]; omega
@@ -132,7 +132,7 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
         room := fun a o h pos => by
           subst h; rw [fresh.slots a (destBelow a (by simp [destReads])), fresh.mem]
           exact DestOk.room ready pos
-        pairApart := nofun, memApart := nofun } lowered
+        pairApart := nofun, memApart := nofun } lowered (by simp)
     exact ⟨fst₂, mask.seq reach, Stored.prefix fresh destBelow stored⟩
   · -- an aggregate is written as its words' low bytes, and nothing is masked
     have noMask : maskOf width ty ((List.range count).map (alloc.nextSlot + ·)) = .skip := by
