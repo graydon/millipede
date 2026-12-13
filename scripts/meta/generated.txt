@@ -194,6 +194,335 @@ Millipede.Examples.put.specs : Millipede.Core.Specs #91116433023271488 := fun sy
 _private.Millipede.Examples.CapUpper.0.Millipede.Examples.put.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CapUpper.0.Millipede.Examples.put.core_body✝ #11314658855290547992
 _private.Millipede.Examples.CapUpper.0.Millipede.Examples.put.core_body._@.Millipede.Examples.CapUpper._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <805 characters> #6105245860723455064
 _private.Millipede.Examples.CapUpper.0.Millipede.Examples.put_body._@.Millipede.Examples.CapUpper._hyg.1 : Millipede.Core.Ctx → Millipede.World → UInt64 → Option (Prod Unit Millipede.World) #4244660665921636907 := <514 characters> #14855455449366660272
+## Millipede.Examples.CtA Millipede.Examples.Ct.addWords
+Millipede.Examples.Ct.addWords : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #18121547944425465097 := fun t s => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords_body✝ t s #739893673212593325
+Millipede.Examples.Ct.addWords.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <535 characters> #136806790574297557
+Millipede.Examples.Ct.addWords.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core width     Millipede.Examples.Ct.addWords.specs Millipede.Examples.Ct.addWords.coreSpec #14278901078844677706
+Millipede.Examples.Ct.addWords.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.addWords.cost #12189965915167294414
+Millipede.Examples.Ct.addWords.DenoteEq : Prop #16206377925492777055 := <306 characters> #13437146861079092130
+Millipede.Examples.Ct.addWords.Post : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Unit → Millipede.Arr UInt64 16 → Prop #15382319221399937461 := fun t s result s' => True #1214853174559056146
+Millipede.Examples.Ct.addWords.Pre : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Prop #9991372273372162467 := fun t s => True #10664690746439059819
+Millipede.Examples.Ct.addWords.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core width     Millipede.Examples.Ct.addWords.specs Millipede.Examples.Ct.addWords.coreSpec #6230133612310011993
+Millipede.Examples.Ct.addWords.contract : Millipede.Examples.Ct.addWords.Contract #14289591300916786642
+Millipede.Examples.Ct.addWords.coreSpec : Millipede.Core.Spec #15653003677477802974 := <959 characters> #9918818331619193623
+Millipede.Examples.Ct.addWords.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
+Millipede.Examples.Ct.addWords.cost_le : Millipede.Examples.Ct.addWords.CostLe #14323033166437265357
+Millipede.Examples.Ct.addWords.denote_eq : Millipede.Examples.Ct.addWords.DenoteEq #1943881492891564627
+Millipede.Examples.Ct.addWords.pre_of_isSome : (t s : Millipede.Arr UInt64 16) →   Eq (Option.isSome (Millipede.Examples.Ct.addWords t s)) Bool.true → Millipede.Examples.Ct.addWords.Pre t s #16512691764163929673
+Millipede.Examples.Ct.addWords.safe : Millipede.Examples.Ct.addWords.SafeGoal #15655498184225908144
+Millipede.Examples.Ct.addWords.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.ref Bool.false ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 16))       (List.cons (Millipede.Core.Ty.ref Bool.true ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 16))         List.nil),   result := Millipede.Core.Ty.unit } #17286428054240030057
+Millipede.Examples.Ct.addWords.spec : ∀ (t s : Millipede.Arr UInt64 16),   Std.WP.Triple (Millipede.Examples.Ct.addWords t s) (Millipede.Examples.Ct.addWords.Pre t s)     (fun __mp_r => Millipede.Examples.Ct.addWords.Post t s __mp_r.fst __mp_r.snd) Lean.Order.bot #14471034305832486938
+Millipede.Examples.Ct.addWords.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core_body✝ #18405831154586931341
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1509 characters> #2982733695588710208
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.addWords_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #18121547944425465097 := <596 characters> #7949567426179387986
+## Millipede.Examples.CtA Millipede.Examples.Ct.chachaBlock
+Millipede.Examples.Ct.chachaBlock : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #18121547944425465097 := fun input out => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock_body✝ input out #12398650151239970891
+Millipede.Examples.Ct.chachaBlock.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <583 characters> #5414585757941277146
+Millipede.Examples.Ct.chachaBlock.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock.core width     Millipede.Examples.Ct.chachaBlock.specs Millipede.Examples.Ct.chachaBlock.coreSpec #2680384538037793076
+Millipede.Examples.Ct.chachaBlock.CostLe : Prop #16206377925492777055 := <451 characters> #11795052794667642018
+Millipede.Examples.Ct.chachaBlock.DenoteEq : Prop #16206377925492777055 := <504 characters> #10254907271897457068
+Millipede.Examples.Ct.chachaBlock.Post : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Unit → Millipede.Arr UInt64 16 → Prop #15382319221399937461 := fun input out result out' => True #1214853174559056146
+Millipede.Examples.Ct.chachaBlock.Pre : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Prop #9991372273372162467 := fun input out => True #10664690746439059819
+Millipede.Examples.Ct.chachaBlock.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock.core width     Millipede.Examples.Ct.chachaBlock.specs Millipede.Examples.Ct.chachaBlock.coreSpec #4168570219117272591
+Millipede.Examples.Ct.chachaBlock.contract : Millipede.Examples.Ct.chachaBlock.Contract #8804166949330316686
+Millipede.Examples.Ct.chachaBlock.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1004 characters> #4961704774942096700
+Millipede.Examples.Ct.chachaBlock.cost : Nat #17138770655250818868 := 1048576 #11969639514994889960
+Millipede.Examples.Ct.chachaBlock.cost_le : Millipede.Examples.Ct.chachaBlock.CostLe #6892414788981620262
+Millipede.Examples.Ct.chachaBlock.denote_eq : Millipede.Examples.Ct.chachaBlock.DenoteEq #4580844722764129005
+Millipede.Examples.Ct.chachaBlock.pre_of_isSome : (input out : Millipede.Arr UInt64 16) →   Eq (Option.isSome (Millipede.Examples.Ct.chachaBlock input out)) Bool.true →     Millipede.Examples.Ct.chachaBlock.Pre input out #345481789982461931
+Millipede.Examples.Ct.chachaBlock.safe : Millipede.Examples.Ct.chachaBlock.SafeGoal #14412227349757659441
+Millipede.Examples.Ct.chachaBlock.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.ref Bool.false ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 16))       (List.cons (Millipede.Core.Ty.ref Bool.true ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 16))         List.nil),   result := Millipede.Core.Ty.unit } #17286428054240030057
+Millipede.Examples.Ct.chachaBlock.spec : ∀ (input out : Millipede.Arr UInt64 16),   Std.WP.Triple (Millipede.Examples.Ct.chachaBlock input out) (Millipede.Examples.Ct.chachaBlock.Pre input out)     (fun __mp_r => Millipede.Examples.Ct.chachaBlock.Post input out __mp_r.fst __mp_r.snd) Lean.Order.bot #8534846451839297171
+Millipede.Examples.Ct.chachaBlock.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Ct.doubleRounds") (Option.some Millipede.Examples.Ct.doubleRounds.coreSpec)     (ite (Eq sym "Millipede.Examples.Ct.addWords") (Option.some Millipede.Examples.Ct.addWords.coreSpec) Option.none) #5038698130501608016
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock.core_body✝ #15184925073459904977
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2269 characters> #14611687468694448988
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaBlock_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Arr UInt64 16 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #18121547944425465097 := <385 characters> #8786528077871925044
+## Millipede.Examples.CtA Millipede.Examples.Ct.chachaState
+Millipede.Examples.Ct.chachaState : Millipede.Arr UInt64 8 →   UInt64 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #1995175287891200267 := fun key counter nonce s => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState_body✝ key counter nonce s #10144796056040535768
+Millipede.Examples.Ct.chachaState.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <815 characters> #1688720365491106502
+Millipede.Examples.Ct.chachaState.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core width     Millipede.Examples.Ct.chachaState.specs Millipede.Examples.Ct.chachaState.coreSpec #14549220149598155006
+Millipede.Examples.Ct.chachaState.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.chachaState.cost #2764322129703276328
+Millipede.Examples.Ct.chachaState.DenoteEq : Prop #16206377925492777055 := <312 characters> #12308065087367901960
+Millipede.Examples.Ct.chachaState.Post : Millipede.Arr UInt64 8 →   UInt64 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Unit → Millipede.Arr UInt64 16 → Prop #10886645684915785496 := fun key counter nonce s result s' => True #15352975427503814646
+Millipede.Examples.Ct.chachaState.Pre : Millipede.Arr UInt64 8 → UInt64 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Prop #13762168226159788239 := fun key counter nonce s => True #11109712409412435948
+Millipede.Examples.Ct.chachaState.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core width     Millipede.Examples.Ct.chachaState.specs Millipede.Examples.Ct.chachaState.coreSpec #7078889240119605005
+Millipede.Examples.Ct.chachaState.contract : Millipede.Examples.Ct.chachaState.Contract #8958477537278684561
+Millipede.Examples.Ct.chachaState.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1509 characters> #14709159727262039332
+Millipede.Examples.Ct.chachaState.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+Millipede.Examples.Ct.chachaState.cost_le : Millipede.Examples.Ct.chachaState.CostLe #15122961842253114217
+Millipede.Examples.Ct.chachaState.denote_eq : Millipede.Examples.Ct.chachaState.DenoteEq #5772054503721364812
+Millipede.Examples.Ct.chachaState.pre_of_isSome : (key : Millipede.Arr UInt64 8) →   (counter : UInt64) →     (nonce : Millipede.Arr UInt64 3) →       (s : Millipede.Arr UInt64 16) →         Eq (Option.isSome (Millipede.Examples.Ct.chachaState key counter nonce s)) Bool.true →           Millipede.Examples.Ct.chachaState.Pre key counter nonce s #17853742567280064857
+Millipede.Examples.Ct.chachaState.safe : Millipede.Examples.Ct.chachaState.SafeGoal #15898941637914896993
+Millipede.Examples.Ct.chachaState.sig : Millipede.Core.Sig #2713158258867833678 := <487 characters> #5334756869771764809
+Millipede.Examples.Ct.chachaState.spec : <367 characters> #10502583407264407066
+Millipede.Examples.Ct.chachaState.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core_body✝ #16748086404854572232
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3960 characters> #12374058927370861650
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.chachaState_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Arr UInt64 8 →   UInt64 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #1995175287891200267 := <1344 characters> #65494662379595516
+## Millipede.Examples.CtA Millipede.Examples.Ct.ctEqBytes
+Millipede.Examples.Ct.ctEqBytes : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option UInt64 #7854022164113923743 := fun a b => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes_body✝ a b #6736507276505702766
+Millipede.Examples.Ct.ctEqBytes.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <478 characters> #12210961430619969193
+Millipede.Examples.Ct.ctEqBytes.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes.core width     Millipede.Examples.Ct.ctEqBytes.specs Millipede.Examples.Ct.ctEqBytes.coreSpec #3196141105373327963
+Millipede.Examples.Ct.ctEqBytes.CostLe : Prop #16206377925492777055 := <339 characters> #425129025379500272
+Millipede.Examples.Ct.ctEqBytes.DenoteEq : Prop #16206377925492777055 := <399 characters> #17776272758960728370
+Millipede.Examples.Ct.ctEqBytes.Post : Millipede.Slice UInt8 → Millipede.Slice UInt8 → UInt64 → Prop #14638306069815093054 := fun a b result => True #7562667375800204612
+Millipede.Examples.Ct.ctEqBytes.Pre : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Prop #13926730161587207964 := fun a b => True #13262546192078441031
+Millipede.Examples.Ct.ctEqBytes.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes.core width     Millipede.Examples.Ct.ctEqBytes.specs Millipede.Examples.Ct.ctEqBytes.coreSpec #8751214653297031372
+Millipede.Examples.Ct.ctEqBytes.contract : Millipede.Examples.Ct.ctEqBytes.Contract #17000953783467793646
+Millipede.Examples.Ct.ctEqBytes.coreSpec : Millipede.Core.Spec #15653003677477802974 := <864 characters> #8873588205820696311
+Millipede.Examples.Ct.ctEqBytes.cost : Nat #17138770655250818868 := 1048576 #11969639514994889960
+Millipede.Examples.Ct.ctEqBytes.cost_le : Millipede.Examples.Ct.ctEqBytes.CostLe #957421619456796149
+Millipede.Examples.Ct.ctEqBytes.denote_eq : Millipede.Examples.Ct.ctEqBytes.DenoteEq #5333555620602368394
+Millipede.Examples.Ct.ctEqBytes.pre_of_isSome : (a b : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Examples.Ct.ctEqBytes a b)) Bool.true → Millipede.Examples.Ct.ctEqBytes.Pre a b #5208627056587657507
+Millipede.Examples.Ct.ctEqBytes.safe : Millipede.Examples.Ct.ctEqBytes.SafeGoal #11986994094922238893
+Millipede.Examples.Ct.ctEqBytes.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8))       (List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #535435071882451706
+Millipede.Examples.Ct.ctEqBytes.spec : ∀ (a b : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Examples.Ct.ctEqBytes a b) (Millipede.Examples.Ct.ctEqBytes.Pre a b)     (fun __mp_r => Millipede.Examples.Ct.ctEqBytes.Post a b __mp_r) Lean.Order.bot #2505997874816431525
+Millipede.Examples.Ct.ctEqBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Ct.ctIsZero") (Option.some Millipede.Examples.Ct.ctIsZero.coreSpec) Option.none #2392570320061283823
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes.core_body✝ #11991272925108630437
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4386 characters> #15286798056549020355
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctEqBytes_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Slice UInt8 → Millipede.Slice UInt8 → Option UInt64 #7854022164113923743 := <1172 characters> #4022393660209403416
+## Millipede.Examples.CtA Millipede.Examples.Ct.ctIsZero
+Millipede.Examples.Ct.ctIsZero : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero_body✝ x #1451390270758815756
+Millipede.Examples.Ct.ctIsZero.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <392 characters> #4953934887900591064
+Millipede.Examples.Ct.ctIsZero.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core width     Millipede.Examples.Ct.ctIsZero.specs Millipede.Examples.Ct.ctIsZero.coreSpec #16411136956039091419
+Millipede.Examples.Ct.ctIsZero.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.ctIsZero.cost #4023045340840517315
+Millipede.Examples.Ct.ctIsZero.DenoteEq : Prop #16206377925492777055 := <306 characters> #7656419171898333544
+Millipede.Examples.Ct.ctIsZero.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+Millipede.Examples.Ct.ctIsZero.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+Millipede.Examples.Ct.ctIsZero.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core width     Millipede.Examples.Ct.ctIsZero.specs Millipede.Examples.Ct.ctIsZero.coreSpec #208101847250254489
+Millipede.Examples.Ct.ctIsZero.contract : Millipede.Examples.Ct.ctIsZero.Contract #3657531228378888902
+Millipede.Examples.Ct.ctIsZero.coreSpec : Millipede.Core.Spec #15653003677477802974 := <676 characters> #14081040649972189529
+Millipede.Examples.Ct.ctIsZero.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+Millipede.Examples.Ct.ctIsZero.cost_le : Millipede.Examples.Ct.ctIsZero.CostLe #5481764678325110041
+Millipede.Examples.Ct.ctIsZero.denote_eq : Millipede.Examples.Ct.ctIsZero.DenoteEq #3874963324301718620
+Millipede.Examples.Ct.ctIsZero.pre_of_isSome : (x : UInt64) → Eq (Option.isSome (Millipede.Examples.Ct.ctIsZero x)) Bool.true → Millipede.Examples.Ct.ctIsZero.Pre x #15456575697290379057
+Millipede.Examples.Ct.ctIsZero.safe : Millipede.Examples.Ct.ctIsZero.SafeGoal #4824018545549313315
+Millipede.Examples.Ct.ctIsZero.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+Millipede.Examples.Ct.ctIsZero.spec : ∀ (x : UInt64),   Std.WP.Triple (Millipede.Examples.Ct.ctIsZero x) (Millipede.Examples.Ct.ctIsZero.Pre x)     (fun __mp_r => Millipede.Examples.Ct.ctIsZero.Post x __mp_r) Lean.Order.bot #5551366848446936258
+Millipede.Examples.Ct.ctIsZero.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core_body✝ #16786319127868592762
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1164 characters> #8338991186643231967
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctIsZero_body._@.Millipede.Examples.CtA._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.shr 64 (instHOrOfOrOp.hOr x (instHSub.hSub 0 x)) 63   instAlternativeOption.pure (instHSub.hSub x 1) #5577388559767467889
+## Millipede.Examples.CtA Millipede.Examples.Ct.ctSelect
+Millipede.Examples.Ct.ctSelect : UInt64 → UInt64 → UInt64 → Option UInt64 #1475271828328239518 := fun mask a b => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect_body✝ mask a b #9647967886791538330
+Millipede.Examples.Ct.ctSelect.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <550 characters> #3185898174107223295
+Millipede.Examples.Ct.ctSelect.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core width     Millipede.Examples.Ct.ctSelect.specs Millipede.Examples.Ct.ctSelect.coreSpec #2394470506538844320
+Millipede.Examples.Ct.ctSelect.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.ctSelect.cost #11546024307361663423
+Millipede.Examples.Ct.ctSelect.DenoteEq : Prop #16206377925492777055 := <306 characters> #15916180305083270695
+Millipede.Examples.Ct.ctSelect.Post : UInt64 → UInt64 → UInt64 → UInt64 → Prop #9208619151958459179 := fun mask a b result => True #2988168467615417752
+Millipede.Examples.Ct.ctSelect.Pre : UInt64 → UInt64 → UInt64 → Prop #10164896613321547851 := fun mask a b => True #8440603334714103805
+Millipede.Examples.Ct.ctSelect.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core width     Millipede.Examples.Ct.ctSelect.specs Millipede.Examples.Ct.ctSelect.coreSpec #4573285474723595600
+Millipede.Examples.Ct.ctSelect.contract : Millipede.Examples.Ct.ctSelect.Contract #240270783009376053
+Millipede.Examples.Ct.ctSelect.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1080 characters> #17108904365242222828
+Millipede.Examples.Ct.ctSelect.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+Millipede.Examples.Ct.ctSelect.cost_le : Millipede.Examples.Ct.ctSelect.CostLe #3892431884214436099
+Millipede.Examples.Ct.ctSelect.denote_eq : Millipede.Examples.Ct.ctSelect.DenoteEq #1738096562092724853
+Millipede.Examples.Ct.ctSelect.pre_of_isSome : (mask a b : UInt64) →   Eq (Option.isSome (Millipede.Examples.Ct.ctSelect mask a b)) Bool.true → Millipede.Examples.Ct.ctSelect.Pre mask a b #11324812301041218137
+Millipede.Examples.Ct.ctSelect.safe : Millipede.Examples.Ct.ctSelect.SafeGoal #4550190468555967880
+Millipede.Examples.Ct.ctSelect.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)         (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil)),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #17774557595773992408
+Millipede.Examples.Ct.ctSelect.spec : ∀ (mask a b : UInt64),   Std.WP.Triple (Millipede.Examples.Ct.ctSelect mask a b) (Millipede.Examples.Ct.ctSelect.Pre mask a b)     (fun __mp_r => Millipede.Examples.Ct.ctSelect.Post mask a b __mp_r) Lean.Order.bot #2411871201000528540
+Millipede.Examples.Ct.ctSelect.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core_body✝ #9541392062296228560
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1209 characters> #868579032447867564
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.ctSelect_body._@.Millipede.Examples.CtA._hyg.1 : UInt64 → UInt64 → UInt64 → Option UInt64 #1475271828328239518 := fun mask a b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure     (instHOrOfOrOp.hOr (instHAndOfAndOp.hAnd a mask) (instHAndOfAndOp.hAnd b (instComplementUInt64.complement mask))) #9594827124675812440
+## Millipede.Examples.CtA Millipede.Examples.Ct.doubleRounds
+Millipede.Examples.Ct.doubleRounds : Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #2625971397886745209 := fun s => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds_body✝ s #5434059924565322032
+Millipede.Examples.Ct.doubleRounds.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <493 characters> #10864065332098332928
+Millipede.Examples.Ct.doubleRounds.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds.core width     Millipede.Examples.Ct.doubleRounds.specs Millipede.Examples.Ct.doubleRounds.coreSpec #2926446004310604838
+Millipede.Examples.Ct.doubleRounds.CostLe : Prop #16206377925492777055 := <354 characters> #6067061330579925587
+Millipede.Examples.Ct.doubleRounds.DenoteEq : Prop #16206377925492777055 := <413 characters> #13235405364002752355
+Millipede.Examples.Ct.doubleRounds.Post : Millipede.Arr UInt64 16 → Unit → Millipede.Arr UInt64 16 → Prop #1495667448282994405 := fun s result s' => True #4554758289375482869
+Millipede.Examples.Ct.doubleRounds.Pre : Millipede.Arr UInt64 16 → Prop #14168338672886408894 := fun s => True #17545096320729689741
+Millipede.Examples.Ct.doubleRounds.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds.core width     Millipede.Examples.Ct.doubleRounds.specs Millipede.Examples.Ct.doubleRounds.coreSpec #8466152507489840785
+Millipede.Examples.Ct.doubleRounds.contract : Millipede.Examples.Ct.doubleRounds.Contract #9185619543372628354
+Millipede.Examples.Ct.doubleRounds.coreSpec : Millipede.Core.Spec #15653003677477802974 := <803 characters> #8867490504687723044
+Millipede.Examples.Ct.doubleRounds.cost : Nat #17138770655250818868 := 524288 #9817971384868676778
+Millipede.Examples.Ct.doubleRounds.cost_le : Millipede.Examples.Ct.doubleRounds.CostLe #1444335708592401570
+Millipede.Examples.Ct.doubleRounds.denote_eq : Millipede.Examples.Ct.doubleRounds.DenoteEq #9694102681789116631
+Millipede.Examples.Ct.doubleRounds.pre_of_isSome : (s : Millipede.Arr UInt64 16) →   Eq (Option.isSome (Millipede.Examples.Ct.doubleRounds s)) Bool.true → Millipede.Examples.Ct.doubleRounds.Pre s #14599991992218393412
+Millipede.Examples.Ct.doubleRounds.safe : Millipede.Examples.Ct.doubleRounds.SafeGoal #9459825132758300376
+Millipede.Examples.Ct.doubleRounds.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.ref Bool.true ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 16)) List.nil,   result := Millipede.Core.Ty.unit } #6775262870330932506
+Millipede.Examples.Ct.doubleRounds.spec : ∀ (s : Millipede.Arr UInt64 16),   Std.WP.Triple (Millipede.Examples.Ct.doubleRounds s) (Millipede.Examples.Ct.doubleRounds.Pre s)     (fun __mp_r => Millipede.Examples.Ct.doubleRounds.Post s __mp_r.fst __mp_r.snd) Lean.Order.bot #12625013701511411694
+Millipede.Examples.Ct.doubleRounds.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Ct.quarterRound") (Option.some Millipede.Examples.Ct.quarterRound.coreSpec)     Option.none #14814048685733586871
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds.core_body✝ #4875392257971479997
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <12432 characters> #15484598418776125400
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.doubleRounds_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #2625971397886745209 := <1284 characters> #14947422839740852209
+## Millipede.Examples.CtA Millipede.Examples.Ct.quarterRound
+Millipede.Examples.Ct.quarterRound : Millipede.Arr UInt64 16 →   Millipede.usize → Millipede.usize → Millipede.usize → Millipede.usize → Option (Prod Unit (Millipede.Arr UInt64 16)) #210759210796192753 := fun s a b c d => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound_body✝ s a b c d #11264435314618692247
+Millipede.Examples.Ct.quarterRound.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <791 characters> #3277477504267268478
+Millipede.Examples.Ct.quarterRound.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound.core width     Millipede.Examples.Ct.quarterRound.specs Millipede.Examples.Ct.quarterRound.coreSpec #11615244805665691451
+Millipede.Examples.Ct.quarterRound.CostLe : Prop #16206377925492777055 := <343 characters> #5322232655086474907
+Millipede.Examples.Ct.quarterRound.DenoteEq : Prop #16206377925492777055 := <401 characters> #6422181452353078882
+Millipede.Examples.Ct.quarterRound.Post : Millipede.Arr UInt64 16 →   Millipede.usize → Millipede.usize → Millipede.usize → Millipede.usize → Unit → Millipede.Arr UInt64 16 → Prop #7953223519569958076 := fun s a b c d result s' => True #17206707885458420585
+Millipede.Examples.Ct.quarterRound.Pre : Millipede.Arr UInt64 16 → Millipede.usize → Millipede.usize → Millipede.usize → Millipede.usize → Prop #18028175863172999760 := fun s a b c d => And (instLTNat.lt a 16) (And (instLTNat.lt b 16) (And (instLTNat.lt c 16) (instLTNat.lt d 16))) #10204049727547944563
+Millipede.Examples.Ct.quarterRound.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound.core width     Millipede.Examples.Ct.quarterRound.specs Millipede.Examples.Ct.quarterRound.coreSpec #2541493910614102950
+Millipede.Examples.Ct.quarterRound.contract : Millipede.Examples.Ct.quarterRound.Contract #1224374972143183199
+Millipede.Examples.Ct.quarterRound.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1587 characters> #8717844486667214438
+Millipede.Examples.Ct.quarterRound.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
+Millipede.Examples.Ct.quarterRound.cost_le : Millipede.Examples.Ct.quarterRound.CostLe #17809925386933801546
+Millipede.Examples.Ct.quarterRound.denote_eq : Millipede.Examples.Ct.quarterRound.DenoteEq #18142584605980616505
+Millipede.Examples.Ct.quarterRound.pre_of_isSome : (s : Millipede.Arr UInt64 16) →   (a b c d : Millipede.usize) →     Eq (Option.isSome (Millipede.Examples.Ct.quarterRound s a b c d)) Bool.true →       Millipede.Examples.Ct.quarterRound.Pre s a b c d #9547535026964647443
+Millipede.Examples.Ct.quarterRound.safe : Millipede.Examples.Ct.quarterRound.SafeGoal #9764386485096142908
+Millipede.Examples.Ct.quarterRound.sig : Millipede.Core.Sig #2713158258867833678 := <474 characters> #8731675717313172113
+Millipede.Examples.Ct.quarterRound.spec : ∀ (s : Millipede.Arr UInt64 16) (a b c d : Millipede.usize),   Std.WP.Triple (Millipede.Examples.Ct.quarterRound s a b c d) (Millipede.Examples.Ct.quarterRound.Pre s a b c d)     (fun __mp_r => Millipede.Examples.Ct.quarterRound.Post s a b c d __mp_r.fst __mp_r.snd) Lean.Order.bot #18104864393804725086
+Millipede.Examples.Ct.quarterRound.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.Examples.Ct.rotl32") (Option.some Millipede.Examples.Ct.rotl32.coreSpec) Option.none #13958761090332946527
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound.core_body✝ #17875910425740467576
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <10538 characters> #11468666548305127193
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.quarterRound_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Arr UInt64 16 →   Millipede.usize → Millipede.usize → Millipede.usize → Millipede.usize → Option (Prod Unit (Millipede.Arr UInt64 16)) #210759210796192753 := <2060 characters> #10622645248824576945
+## Millipede.Examples.CtA Millipede.Examples.Ct.rotl32
+Millipede.Examples.Ct.rotl32 : UInt64 → UInt64 → Option UInt64 #14506744555086010710 := fun x n => _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32_body✝ x n #2253317987823053670
+Millipede.Examples.Ct.rotl32.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <459 characters> #9793345853577617524
+Millipede.Examples.Ct.rotl32.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core width     Millipede.Examples.Ct.rotl32.specs Millipede.Examples.Ct.rotl32.coreSpec #11130221360014807573
+Millipede.Examples.Ct.rotl32.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.rotl32.cost #17546215369433381872
+Millipede.Examples.Ct.rotl32.DenoteEq : Prop #16206377925492777055 := <302 characters> #17273909905351664507
+Millipede.Examples.Ct.rotl32.Post : UInt64 → UInt64 → UInt64 → Prop #10164896613321547851 := fun x n result => True #8440603334714103805
+Millipede.Examples.Ct.rotl32.Pre : UInt64 → UInt64 → Prop #17978293223007028658 := fun x n => instLTNat.lt n.toNat 32 #13304884009573563028
+Millipede.Examples.Ct.rotl32.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core width     Millipede.Examples.Ct.rotl32.specs Millipede.Examples.Ct.rotl32.coreSpec #6528410810871889663
+Millipede.Examples.Ct.rotl32.contract : Millipede.Examples.Ct.rotl32.Contract #13205593756506296557
+Millipede.Examples.Ct.rotl32.coreSpec : Millipede.Core.Spec #15653003677477802974 := <844 characters> #11099198004619706704
+Millipede.Examples.Ct.rotl32.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+Millipede.Examples.Ct.rotl32.cost_le : Millipede.Examples.Ct.rotl32.CostLe #11443597723433748339
+Millipede.Examples.Ct.rotl32.denote_eq : Millipede.Examples.Ct.rotl32.DenoteEq #8267400818497265988
+Millipede.Examples.Ct.rotl32.pre_of_isSome : (x n : UInt64) → Eq (Option.isSome (Millipede.Examples.Ct.rotl32 x n)) Bool.true → Millipede.Examples.Ct.rotl32.Pre x n #13986290722761651594
+Millipede.Examples.Ct.rotl32.safe : Millipede.Examples.Ct.rotl32.SafeGoal #1377287195116755963
+Millipede.Examples.Ct.rotl32.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #12140965997514384945
+Millipede.Examples.Ct.rotl32.spec : ∀ (x n : UInt64),   Std.WP.Triple (Millipede.Examples.Ct.rotl32 x n) (Millipede.Examples.Ct.rotl32.Pre x n)     (fun __mp_r => Millipede.Examples.Ct.rotl32.Post x n __mp_r) Lean.Order.bot #18122506906865142162
+Millipede.Examples.Ct.rotl32.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core_body✝ #6420377362171870095
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32.core_body._@.Millipede.Examples.CtA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1485 characters> #10458689137974590622
+_private.Millipede.Examples.CtA.0.Millipede.Examples.Ct.rotl32_body._@.Millipede.Examples.CtA._hyg.1 : UInt64 → UInt64 → Option UInt64 #14506744555086010710 := <435 characters> #4515926038239996003
+## Millipede.Examples.CtB Millipede.Examples.Ct.checkTag
+Millipede.Examples.Ct.checkTag : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Option Bool #16332048215325832783 := fun key nonce msg received =>   _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag_body✝ key nonce msg received #16370750752643331559
+Millipede.Examples.Ct.checkTag.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <768 characters> #4370504854180381991
+Millipede.Examples.Ct.checkTag.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag.core width     Millipede.Examples.Ct.checkTag.specs Millipede.Examples.Ct.checkTag.coreSpec #13777578326904367869
+Millipede.Examples.Ct.checkTag.CostLe : Prop #16206377925492777055 := <450 characters> #14634996988326264916
+Millipede.Examples.Ct.checkTag.DenoteEq : Prop #16206377925492777055 := <488 characters> #11647823909133411609
+Millipede.Examples.Ct.checkTag.Post : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Bool → Prop #4805316016604925330 := fun key nonce msg received result => True #13533112358524190674
+Millipede.Examples.Ct.checkTag.Pre : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Prop #8412131284406287022 := fun key nonce msg received => True #8493863972758462865
+Millipede.Examples.Ct.checkTag.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag.core width     Millipede.Examples.Ct.checkTag.specs Millipede.Examples.Ct.checkTag.coreSpec #15832655445523298774
+Millipede.Examples.Ct.checkTag.contract : Millipede.Examples.Ct.checkTag.Contract #15835620506017410237
+Millipede.Examples.Ct.checkTag.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1421 characters> #7127089787245768721
+Millipede.Examples.Ct.checkTag.cost : Nat #17138770655250818868 := 4398046511104 #3907510801123910056
+Millipede.Examples.Ct.checkTag.cost_le : Millipede.Examples.Ct.checkTag.CostLe #438351205740481981
+Millipede.Examples.Ct.checkTag.denote_eq : Millipede.Examples.Ct.checkTag.DenoteEq #16627273240310533873
+Millipede.Examples.Ct.checkTag.pre_of_isSome : <311 characters> #10495923600486158874
+Millipede.Examples.Ct.checkTag.safe : Millipede.Examples.Ct.checkTag.SafeGoal #17623082176432878413
+Millipede.Examples.Ct.checkTag.sig : Millipede.Core.Sig #2713158258867833678 := <551 characters> #6383749094610204395
+Millipede.Examples.Ct.checkTag.spec : <370 characters> #6838841615460331732
+Millipede.Examples.Ct.checkTag.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Ct.macTag") (Option.some Millipede.Examples.Ct.macTag.coreSpec)     (ite (Eq sym "Millipede.Examples.Ct.ctEqBytes") (Option.some Millipede.Examples.Ct.ctEqBytes.coreSpec) Option.none) #4709928741037304564
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag.core_body✝ #2608006495942352633
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <4974 characters> #13652757444115248365
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.checkTag_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Option Bool #16332048215325832783 := <795 characters> #13559776352849473175
+## Millipede.Examples.CtB Millipede.Examples.Ct.macTag
+Millipede.Examples.Ct.macTag : Millipede.Arr UInt64 8 →   Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Option (Prod Unit (Millipede.Arr UInt8 8)) #3671829185780599476 := fun key nonce msg tag => _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag_body✝ key nonce msg tag #5070081459973031009
+Millipede.Examples.Ct.macTag.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <809 characters> #2436222806636943953
+Millipede.Examples.Ct.macTag.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag.core width     Millipede.Examples.Ct.macTag.specs Millipede.Examples.Ct.macTag.coreSpec #3564356983798230264
+Millipede.Examples.Ct.macTag.CostLe : Prop #16206377925492777055 := <533 characters> #13222865318345094761
+Millipede.Examples.Ct.macTag.DenoteEq : Prop #16206377925492777055 := <587 characters> #12251729890102482579
+Millipede.Examples.Ct.macTag.Post : Millipede.Arr UInt64 8 →   Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Unit → Millipede.Arr UInt8 8 → Prop #1705366194646332259 := fun key nonce msg tag result tag' => True #10742932662504911832
+Millipede.Examples.Ct.macTag.Pre : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Prop #8412131284406287022 := fun key nonce msg tag => True #8493863972758462865
+Millipede.Examples.Ct.macTag.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag.core width     Millipede.Examples.Ct.macTag.specs Millipede.Examples.Ct.macTag.coreSpec #9309826892482568873
+Millipede.Examples.Ct.macTag.contract : Millipede.Examples.Ct.macTag.Contract #13818166193335406145
+Millipede.Examples.Ct.macTag.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1491 characters> #2166041703552913840
+Millipede.Examples.Ct.macTag.cost : Nat #17138770655250818868 := 2199023255552 #15766626595146205428
+Millipede.Examples.Ct.macTag.cost_le : Millipede.Examples.Ct.macTag.CostLe #5275822269426562905
+Millipede.Examples.Ct.macTag.denote_eq : Millipede.Examples.Ct.macTag.DenoteEq #8872639483897262396
+Millipede.Examples.Ct.macTag.pre_of_isSome : (key : Millipede.Arr UInt64 8) →   (nonce : Millipede.Arr UInt64 3) →     (msg : Millipede.Slice UInt8) →       (tag : Millipede.Arr UInt8 8) →         Eq (Option.isSome (Millipede.Examples.Ct.macTag key nonce msg tag)) Bool.true →           Millipede.Examples.Ct.macTag.Pre key nonce msg tag #15932650179802278252
+Millipede.Examples.Ct.macTag.safe : Millipede.Examples.Ct.macTag.SafeGoal #13714418196268253645
+Millipede.Examples.Ct.macTag.sig : Millipede.Core.Sig #2713158258867833678 := <521 characters> #7145223481741722830
+Millipede.Examples.Ct.macTag.spec : <355 characters> #7482934608781481006
+Millipede.Examples.Ct.macTag.specs : Millipede.Core.Specs #91116433023271488 := <352 characters> #5285079292984697731
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag.core_body✝ #11581034307748280543
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <7734 characters> #13673405604882042475
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.macTag_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Arr UInt64 8 →   Millipede.Arr UInt64 3 → Millipede.Slice UInt8 → Millipede.Arr UInt8 8 → Option (Prod Unit (Millipede.Arr UInt8 8)) #3671829185780599476 := <1394 characters> #14143423085371816403
+## Millipede.Examples.CtB Millipede.Examples.Ct.oneTimeKey
+Millipede.Examples.Ct.oneTimeKey : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #5954479485056178526 := fun key nonce otk => _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey_body✝ key nonce otk #2691000200867474310
+Millipede.Examples.Ct.oneTimeKey.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <719 characters> #322390752448713876
+Millipede.Examples.Ct.oneTimeKey.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey.core width     Millipede.Examples.Ct.oneTimeKey.specs Millipede.Examples.Ct.oneTimeKey.coreSpec #12184305191479850803
+Millipede.Examples.Ct.oneTimeKey.CostLe : Prop #16206377925492777055 := <452 characters> #2220361153597853330
+Millipede.Examples.Ct.oneTimeKey.DenoteEq : Prop #16206377925492777055 := <506 characters> #8136029884922550972
+Millipede.Examples.Ct.oneTimeKey.Post : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Unit → Millipede.Arr UInt64 16 → Prop #1277478820978065011 := fun key nonce otk result otk' => True #2369705625003320967
+Millipede.Examples.Ct.oneTimeKey.Pre : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Prop #11663873375740008651 := fun key nonce otk => True #16442571453354685796
+Millipede.Examples.Ct.oneTimeKey.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey.core width     Millipede.Examples.Ct.oneTimeKey.specs Millipede.Examples.Ct.oneTimeKey.coreSpec #12252963101538482957
+Millipede.Examples.Ct.oneTimeKey.contract : Millipede.Examples.Ct.oneTimeKey.Contract #16933341685898869577
+Millipede.Examples.Ct.oneTimeKey.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1273 characters> #10593941116212922877
+Millipede.Examples.Ct.oneTimeKey.cost : Nat #17138770655250818868 := 2097152 #16548397958879395332
+Millipede.Examples.Ct.oneTimeKey.cost_le : Millipede.Examples.Ct.oneTimeKey.CostLe #8689423813280394315
+Millipede.Examples.Ct.oneTimeKey.denote_eq : Millipede.Examples.Ct.oneTimeKey.DenoteEq #6965336877924895591
+Millipede.Examples.Ct.oneTimeKey.pre_of_isSome : (key : Millipede.Arr UInt64 8) →   (nonce : Millipede.Arr UInt64 3) →     (otk : Millipede.Arr UInt64 16) →       Eq (Option.isSome (Millipede.Examples.Ct.oneTimeKey key nonce otk)) Bool.true →         Millipede.Examples.Ct.oneTimeKey.Pre key nonce otk #16624037396926523452
+Millipede.Examples.Ct.oneTimeKey.safe : Millipede.Examples.Ct.oneTimeKey.SafeGoal #12265240390783108029
+Millipede.Examples.Ct.oneTimeKey.sig : Millipede.Core.Sig #2713158258867833678 := <410 characters> #180207741865159881
+Millipede.Examples.Ct.oneTimeKey.spec : <325 characters> #10410138221796463756
+Millipede.Examples.Ct.oneTimeKey.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Ct.chachaState") (Option.some Millipede.Examples.Ct.chachaState.coreSpec)     (ite (Eq sym "Millipede.Examples.Ct.chachaBlock") (Option.some Millipede.Examples.Ct.chachaBlock.coreSpec)       Option.none) #359560902494583618
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey.core_body✝ #12283397787478807471
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <5078 characters> #11123719920558482342
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.oneTimeKey_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Arr UInt64 8 → Millipede.Arr UInt64 3 → Millipede.Arr UInt64 16 → Option (Prod Unit (Millipede.Arr UInt64 16)) #5954479485056178526 := <966 characters> #10517899816941350686
+## Millipede.Examples.CtB Millipede.Examples.Ct.polyHash
+Millipede.Examples.Ct.polyHash : UInt64 → Millipede.Slice UInt8 → Option UInt64 #5282117870241560341 := fun r msg => _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash_body✝ r msg #14019296951888046068
+Millipede.Examples.Ct.polyHash.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <496 characters> #11326954069762545894
+Millipede.Examples.Ct.polyHash.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core width     Millipede.Examples.Ct.polyHash.specs Millipede.Examples.Ct.polyHash.coreSpec #2915983589457186819
+Millipede.Examples.Ct.polyHash.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.polyHash.cost #3769055640471302832
+Millipede.Examples.Ct.polyHash.DenoteEq : Prop #16206377925492777055 := <306 characters> #7977600059608652223
+Millipede.Examples.Ct.polyHash.Post : UInt64 → Millipede.Slice UInt8 → UInt64 → Prop #15814786915688447905 := fun r msg result => True #15381072164136624436
+Millipede.Examples.Ct.polyHash.Pre : UInt64 → Millipede.Slice UInt8 → Prop #18153841901998415984 := fun r msg => True #4423602987836912815
+Millipede.Examples.Ct.polyHash.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core width     Millipede.Examples.Ct.polyHash.specs Millipede.Examples.Ct.polyHash.coreSpec #1343851427809325669
+Millipede.Examples.Ct.polyHash.contract : Millipede.Examples.Ct.polyHash.Contract #4883130693922788894
+Millipede.Examples.Ct.polyHash.coreSpec : Millipede.Core.Spec #15653003677477802974 := <886 characters> #9911305107024105825
+Millipede.Examples.Ct.polyHash.cost : Nat #17138770655250818868 := 1099511627776 #14446848240882078144
+Millipede.Examples.Ct.polyHash.cost_le : Millipede.Examples.Ct.polyHash.CostLe #10839633343547719553
+Millipede.Examples.Ct.polyHash.denote_eq : Millipede.Examples.Ct.polyHash.DenoteEq #10438083422649865760
+Millipede.Examples.Ct.polyHash.pre_of_isSome : (r : UInt64) →   (msg : Millipede.Slice UInt8) →     Eq (Option.isSome (Millipede.Examples.Ct.polyHash r msg)) Bool.true → Millipede.Examples.Ct.polyHash.Pre r msg #3172347010428030653
+Millipede.Examples.Ct.polyHash.safe : Millipede.Examples.Ct.polyHash.SafeGoal #4554494715083685101
+Millipede.Examples.Ct.polyHash.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #6027366632515432745
+Millipede.Examples.Ct.polyHash.spec : ∀ (r : UInt64) (msg : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Examples.Ct.polyHash r msg) (Millipede.Examples.Ct.polyHash.Pre r msg)     (fun __mp_r => Millipede.Examples.Ct.polyHash.Post r msg __mp_r) Lean.Order.bot #14843029630572341149
+Millipede.Examples.Ct.polyHash.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core_body✝ #1577616260181257652
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1885 characters> #11613688727551784490
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.polyHash_body._@.Millipede.Examples.CtB._hyg.1 : UInt64 → Millipede.Slice UInt8 → Option UInt64 #5282117870241560341 := <536 characters> #6341610464064428423
+## Millipede.Examples.CtB Millipede.Examples.Ct.sendChecked
+Millipede.Examples.Ct.sendChecked : Millipede.Core.Ctx → Millipede.World → UInt64 → UInt64 → Option (Prod Unit Millipede.World) #16080436812417145243 := fun __mp_ctx __mp_world slot msg =>   _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked_body✝ __mp_ctx __mp_world slot msg #15591167585092599490
+Millipede.Examples.Ct.sendChecked.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMeaning → Prop #5639795950913945933 := <540 characters> #12956775313049813965
+Millipede.Examples.Ct.sendChecked.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked.core width     Millipede.Examples.Ct.sendChecked.specs Millipede.Examples.Ct.sendChecked.coreSpec #10969762843266687339
+Millipede.Examples.Ct.sendChecked.CostLe : Prop #16206377925492777055 := <389 characters> #16222581028324679190
+Millipede.Examples.Ct.sendChecked.DenoteEq : Prop #16206377925492777055 := <361 characters> #8419990243143816027
+Millipede.Examples.Ct.sendChecked.Post : UInt64 → UInt64 → Unit → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4363295094074471046 := fun slot msg result trace events width => True #9794047565271190011
+Millipede.Examples.Ct.sendChecked.Pre : UInt64 → UInt64 → Prop #17978293223007028658 := fun slot msg => True #13457857105434062386
+Millipede.Examples.Ct.sendChecked.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked.core width     Millipede.Examples.Ct.sendChecked.specs Millipede.Examples.Ct.sendChecked.coreSpec #5765201424736449312
+Millipede.Examples.Ct.sendChecked.contract : Millipede.Examples.Ct.sendChecked.Contract #15998965236793570366
+Millipede.Examples.Ct.sendChecked.coreSpec : Millipede.Core.Spec #15653003677477802974 := <497 characters> #1668594520368863553
+Millipede.Examples.Ct.sendChecked.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+Millipede.Examples.Ct.sendChecked.cost_le : Millipede.Examples.Ct.sendChecked.CostLe #13650981347645345061
+Millipede.Examples.Ct.sendChecked.denote_eq : Millipede.Examples.Ct.sendChecked.DenoteEq #4883781709708991262
+Millipede.Examples.Ct.sendChecked.safe : Millipede.Examples.Ct.sendChecked.SafeGoal #6579033350603189694
+Millipede.Examples.Ct.sendChecked.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil),   result := Millipede.Core.Ty.unit } #17159880742773638927
+Millipede.Examples.Ct.sendChecked.spec : <853 characters> #5636593940383124898
+Millipede.Examples.Ct.sendChecked.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked.core_body✝ #1204009948062173591
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2315 characters> #18107099226408372038
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.sendChecked_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Ctx → Millipede.World → UInt64 → UInt64 → Option (Prod Unit Millipede.World) #16080436812417145243 := <1142 characters> #15432798084358401337
+## Millipede.Examples.CtB Millipede.Examples.Ct.wordBytes
+Millipede.Examples.Ct.wordBytes : UInt64 → Millipede.Arr UInt8 8 → Option (Prod Unit (Millipede.Arr UInt8 8)) #10351833040356512608 := fun h out => _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes_body✝ h out #9491896705663859700
+Millipede.Examples.Ct.wordBytes.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <575 characters> #14089517954350369373
+Millipede.Examples.Ct.wordBytes.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core width     Millipede.Examples.Ct.wordBytes.specs Millipede.Examples.Ct.wordBytes.coreSpec #12686682780456611818
+Millipede.Examples.Ct.wordBytes.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Ct.wordBytes.cost #855955370524561525
+Millipede.Examples.Ct.wordBytes.DenoteEq : Prop #16206377925492777055 := <308 characters> #1431104066823038142
+Millipede.Examples.Ct.wordBytes.Post : UInt64 → Millipede.Arr UInt8 8 → Unit → Millipede.Arr UInt8 8 → Prop #4961096959238994725 := fun h out result out' => True #13936065195547690604
+Millipede.Examples.Ct.wordBytes.Pre : UInt64 → Millipede.Arr UInt8 8 → Prop #15989224677764357808 := fun h out => True #14906170175302678175
+Millipede.Examples.Ct.wordBytes.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core width     Millipede.Examples.Ct.wordBytes.specs Millipede.Examples.Ct.wordBytes.coreSpec #8643648141771747299
+Millipede.Examples.Ct.wordBytes.contract : Millipede.Examples.Ct.wordBytes.Contract #2456772159032590247
+Millipede.Examples.Ct.wordBytes.coreSpec : Millipede.Core.Spec #15653003677477802974 := <987 characters> #4029482442677420875
+Millipede.Examples.Ct.wordBytes.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+Millipede.Examples.Ct.wordBytes.cost_le : Millipede.Examples.Ct.wordBytes.CostLe #16673173582061079238
+Millipede.Examples.Ct.wordBytes.denote_eq : Millipede.Examples.Ct.wordBytes.DenoteEq #2974578340633624308
+Millipede.Examples.Ct.wordBytes.pre_of_isSome : (h : UInt64) →   (out : Millipede.Arr UInt8 8) →     Eq (Option.isSome (Millipede.Examples.Ct.wordBytes h out)) Bool.true → Millipede.Examples.Ct.wordBytes.Pre h out #2777523040721542132
+Millipede.Examples.Ct.wordBytes.safe : Millipede.Examples.Ct.wordBytes.SafeGoal #15986466874486978475
+Millipede.Examples.Ct.wordBytes.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.ref Bool.true ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8).arr 8))         List.nil),   result := Millipede.Core.Ty.unit } #4275362438800305384
+Millipede.Examples.Ct.wordBytes.spec : ∀ (h : UInt64) (out : Millipede.Arr UInt8 8),   Std.WP.Triple (Millipede.Examples.Ct.wordBytes h out) (Millipede.Examples.Ct.wordBytes.Pre h out)     (fun __mp_r => Millipede.Examples.Ct.wordBytes.Post h out __mp_r.fst __mp_r.snd) Lean.Order.bot #300613961827893025
+Millipede.Examples.Ct.wordBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core_body✝ #3839632633250928736
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes.core_body._@.Millipede.Examples.CtB._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1777 characters> #204615907918709558
+_private.Millipede.Examples.CtB.0.Millipede.Examples.Ct.wordBytes_body._@.Millipede.Examples.CtB._hyg.1 : UInt64 → Millipede.Arr UInt8 8 → Option (Prod Unit (Millipede.Arr UInt8 8)) #10351833040356512608 := <663 characters> #93876810091150148
 ## Millipede.Examples.CursorA Millipede.Examples.Cursor.digit
 Millipede.Examples.Cursor.digit : (c_data : Millipede.Slice UInt8) →   (c : Millipede.Window 0 c_data.len) → Option (Prod UInt64 (Millipede.Window c.lo c.hi)) #11612188548364681387 := fun c_data c => _private.Millipede.Examples.CursorA.0.Millipede.Examples.Cursor.digit_body✝ c_data c #7808349540192942345
 Millipede.Examples.Cursor.digit.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <617 characters> #8073740560664689527
@@ -3422,6 +3751,226 @@ Millipede.TestJoin.useInBranch.specs : Millipede.Core.Specs #91116433023271488 :
 _private.Millipede.Tests.MetaJoin.0.Millipede.TestJoin.useInBranch.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaJoin.0.Millipede.TestJoin.useInBranch.core_body✝ #14761162027281703818
 _private.Millipede.Tests.MetaJoin.0.Millipede.TestJoin.useInBranch.core_body._@.Millipede.Tests.MetaJoin._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2257 characters> #8093402334269016765
 _private.Millipede.Tests.MetaJoin.0.Millipede.TestJoin.useInBranch_body._@.Millipede.Tests.MetaJoin._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := <560 characters> #13425583118364728678
+## Millipede.Tests.MetaLabels MetaLabels.accumulate
+MetaLabels.accumulate : Millipede.Arr UInt64 4 → Option UInt64 #12435742897173293521 := fun a => _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate_body✝ a #4333014558566158452
+MetaLabels.accumulate.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <387 characters> #2760345504782536739
+MetaLabels.accumulate.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core width     MetaLabels.accumulate.specs MetaLabels.accumulate.coreSpec #16258392012926837609
+MetaLabels.accumulate.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.accumulate.cost #4045870807327970479
+MetaLabels.accumulate.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.accumulate.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core) #9751816798053264853
+MetaLabels.accumulate.Post : Millipede.Arr UInt64 4 → UInt64 → Prop #1536841206695319543 := fun a result => True #8686635223622913194
+MetaLabels.accumulate.Pre : Millipede.Arr UInt64 4 → Prop #14346502283974334280 := fun a => True #15789927513841847947
+MetaLabels.accumulate.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core width     MetaLabels.accumulate.specs MetaLabels.accumulate.coreSpec #12044497580811464811
+MetaLabels.accumulate.contract : MetaLabels.accumulate.Contract #16455236992799765746
+MetaLabels.accumulate.coreSpec : Millipede.Core.Spec #15653003677477802974 := <647 characters> #10291298001034356700
+MetaLabels.accumulate.cost : Nat #17138770655250818868 := 512 #9261495517617903407
+MetaLabels.accumulate.cost_le : MetaLabels.accumulate.CostLe #7189271195827771251
+MetaLabels.accumulate.denote_eq : MetaLabels.accumulate.DenoteEq #10806687838291775829
+MetaLabels.accumulate.pre_of_isSome : (a : Millipede.Arr UInt64 4) → Eq (Option.isSome (MetaLabels.accumulate a)) Bool.true → MetaLabels.accumulate.Pre a #10224611585448492709
+MetaLabels.accumulate.safe : MetaLabels.accumulate.SafeGoal #7953555245601735668
+MetaLabels.accumulate.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.ref Bool.false ((Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64).arr 4)) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #10776107465300592079
+MetaLabels.accumulate.spec : ∀ (a : Millipede.Arr UInt64 4),   Std.WP.Triple (MetaLabels.accumulate a) (MetaLabels.accumulate.Pre a)     (fun __mp_r => MetaLabels.accumulate.Post a __mp_r) Lean.Order.bot #1103619590782155969
+MetaLabels.accumulate.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core_body✝ #1981718951529680986
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1146 characters> #2713687218172407566
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.accumulate_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Arr UInt64 4 → Option UInt64 #12435742897173293521 := <467 characters> #6321264085276648195
+## Millipede.Tests.MetaLabels MetaLabels.copyOut
+MetaLabels.copyOut : UInt64 → UInt64 → Option (Prod Unit UInt64) #13588393454589382396 := fun k out => _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut_body✝ k out #17862632196166681621
+MetaLabels.copyOut.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <529 characters> #13475243362377537805
+MetaLabels.copyOut.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core width     MetaLabels.copyOut.specs MetaLabels.copyOut.coreSpec #18365950045622986932
+MetaLabels.copyOut.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.copyOut.cost #15831855632049527556
+MetaLabels.copyOut.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.copyOut.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core) #7161416182116301051
+MetaLabels.copyOut.Post : UInt64 → UInt64 → Unit → UInt64 → Prop #9204112565412677234 := fun k out result out' => True #8670925244188945892
+MetaLabels.copyOut.Pre : UInt64 → UInt64 → Prop #17978293223007028658 := fun k out => True #13457857105434062386
+MetaLabels.copyOut.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core width MetaLabels.copyOut.specs     MetaLabels.copyOut.coreSpec #8591995913840951307
+MetaLabels.copyOut.contract : MetaLabels.copyOut.Contract #10367759519499492034
+MetaLabels.copyOut.coreSpec : Millipede.Core.Spec #15653003677477802974 := <952 characters> #17976669479559117978
+MetaLabels.copyOut.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaLabels.copyOut.cost_le : MetaLabels.copyOut.CostLe #14092819324121779798
+MetaLabels.copyOut.denote_eq : MetaLabels.copyOut.DenoteEq #445842324593911433
+MetaLabels.copyOut.pre_of_isSome : (k out : UInt64) → Eq (Option.isSome (MetaLabels.copyOut k out)) Bool.true → MetaLabels.copyOut.Pre k out #8463663240091588833
+MetaLabels.copyOut.safe : MetaLabels.copyOut.SafeGoal #7714774824708129492
+MetaLabels.copyOut.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.ref Bool.true (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)) List.nil),   result := Millipede.Core.Ty.unit } #6064555046227108134
+MetaLabels.copyOut.spec : ∀ (k out : UInt64),   Std.WP.Triple (MetaLabels.copyOut k out) (MetaLabels.copyOut.Pre k out)     (fun __mp_r => MetaLabels.copyOut.Post k out __mp_r.fst __mp_r.snd) Lean.Order.bot #17537008581760974014
+MetaLabels.copyOut.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core_body✝ #1376613979528454263
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <544 characters> #7681854287270765760
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.copyOut_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → UInt64 → Option (Prod Unit UInt64) #13588393454589382396 := fun k out =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   have out := instHXorOfXorOp.hXor k 1;   instAlternativeOption.pure { fst := Unit.unit, snd := out } #7449986812411518480
+## Millipede.Tests.MetaLabels MetaLabels.ctEq4
+MetaLabels.ctEq4 : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Option UInt64 #8255777359968363561 := fun a b => _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4_body✝ a b #8891596273067668649
+MetaLabels.ctEq4.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <427 characters> #4540328137342437621
+MetaLabels.ctEq4.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core width MetaLabels.ctEq4.specs     MetaLabels.ctEq4.coreSpec #1583792870976789565
+MetaLabels.ctEq4.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.ctEq4.cost #4673597698256980978
+MetaLabels.ctEq4.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.ctEq4.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core) #4698954900194812360
+MetaLabels.ctEq4.Post : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → UInt64 → Prop #1342175627531783619 := fun a b result => True #9538876651316244209
+MetaLabels.ctEq4.Pre : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Prop #10741787811320752953 := fun a b => True #3404289796842776111
+MetaLabels.ctEq4.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core width MetaLabels.ctEq4.specs     MetaLabels.ctEq4.coreSpec #16632159191517537663
+MetaLabels.ctEq4.contract : MetaLabels.ctEq4.Contract #17070854683611916459
+MetaLabels.ctEq4.coreSpec : Millipede.Core.Spec #15653003677477802974 := <812 characters> #12943527182985671938
+MetaLabels.ctEq4.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+MetaLabels.ctEq4.cost_le : MetaLabels.ctEq4.CostLe #14527805628742759629
+MetaLabels.ctEq4.denote_eq : MetaLabels.ctEq4.DenoteEq #18289071141775426164
+MetaLabels.ctEq4.pre_of_isSome : (a b : Millipede.Arr UInt64 4) → Eq (Option.isSome (MetaLabels.ctEq4 a b)) Bool.true → MetaLabels.ctEq4.Pre a b #15094339268259454689
+MetaLabels.ctEq4.safe : MetaLabels.ctEq4.SafeGoal #17492183095258463011
+MetaLabels.ctEq4.sig : Millipede.Core.Sig #2713158258867833678 := <320 characters> #8315886705330215241
+MetaLabels.ctEq4.spec : ∀ (a b : Millipede.Arr UInt64 4),   Std.WP.Triple (MetaLabels.ctEq4 a b) (MetaLabels.ctEq4.Pre a b) (fun __mp_r => MetaLabels.ctEq4.Post a b __mp_r)     Lean.Order.bot #4850709709831617377
+MetaLabels.ctEq4.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core_body✝ #6937791983023292827
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1748 characters> #10714516945404016592
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctEq4_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Option UInt64 #8255777359968363561 := <514 characters> #13913574610412170638
+## Millipede.Tests.MetaLabels MetaLabels.ctSelect
+MetaLabels.ctSelect : UInt64 → UInt64 → UInt64 → Option UInt64 #1475271828328239518 := fun mask a b => _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect_body✝ mask a b #10147367581363478948
+MetaLabels.ctSelect.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <528 characters> #5039678772815308888
+MetaLabels.ctSelect.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core width     MetaLabels.ctSelect.specs MetaLabels.ctSelect.coreSpec #53541499874603708
+MetaLabels.ctSelect.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.ctSelect.cost #1552565750308937629
+MetaLabels.ctSelect.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.ctSelect.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core) #703234373709633291
+MetaLabels.ctSelect.Post : UInt64 → UInt64 → UInt64 → UInt64 → Prop #9208619151958459179 := fun mask a b result => True #2988168467615417752
+MetaLabels.ctSelect.Pre : UInt64 → UInt64 → UInt64 → Prop #10164896613321547851 := fun mask a b => True #8440603334714103805
+MetaLabels.ctSelect.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core width MetaLabels.ctSelect.specs     MetaLabels.ctSelect.coreSpec #9756669962809923645
+MetaLabels.ctSelect.contract : MetaLabels.ctSelect.Contract #9481212154911316469
+MetaLabels.ctSelect.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1047 characters> #3971563282576571322
+MetaLabels.ctSelect.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+MetaLabels.ctSelect.cost_le : MetaLabels.ctSelect.CostLe #10775000822181622615
+MetaLabels.ctSelect.denote_eq : MetaLabels.ctSelect.DenoteEq #8523563872822554594
+MetaLabels.ctSelect.pre_of_isSome : (mask a b : UInt64) → Eq (Option.isSome (MetaLabels.ctSelect mask a b)) Bool.true → MetaLabels.ctSelect.Pre mask a b #4145399882295301343
+MetaLabels.ctSelect.safe : MetaLabels.ctSelect.SafeGoal #9804825110235953019
+MetaLabels.ctSelect.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)         (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil)),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #17774557595773992408
+MetaLabels.ctSelect.spec : ∀ (mask a b : UInt64),   Std.WP.Triple (MetaLabels.ctSelect mask a b) (MetaLabels.ctSelect.Pre mask a b)     (fun __mp_r => MetaLabels.ctSelect.Post mask a b __mp_r) Lean.Order.bot #15633479698849365648
+MetaLabels.ctSelect.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core_body✝ #5579721844133900401
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1198 characters> #5739126850234135818
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.ctSelect_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → UInt64 → UInt64 → Option UInt64 #1475271828328239518 := fun mask a b =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure     (instHOrOfOrOp.hOr (instHAndOfAndOp.hAnd a mask) (instHAndOfAndOp.hAnd b (instComplementUInt64.complement mask))) #9594827124675812440
+## Millipede.Tests.MetaLabels MetaLabels.earlyEq4
+MetaLabels.earlyEq4 : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Option UInt64 #8255777359968363561 := fun a b => _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4_body✝ a b #371686586563604362
+MetaLabels.earlyEq4.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <433 characters> #8427461904896997095
+MetaLabels.earlyEq4.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core width     MetaLabels.earlyEq4.specs MetaLabels.earlyEq4.coreSpec #9382644572354731148
+MetaLabels.earlyEq4.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.earlyEq4.cost #165652124212395539
+MetaLabels.earlyEq4.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.earlyEq4.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core) #7193129923492684851
+MetaLabels.earlyEq4.Post : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → UInt64 → Prop #1342175627531783619 := fun a b result => True #9538876651316244209
+MetaLabels.earlyEq4.Pre : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Prop #10741787811320752953 := fun a b => True #3404289796842776111
+MetaLabels.earlyEq4.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core width MetaLabels.earlyEq4.specs     MetaLabels.earlyEq4.coreSpec #11330229982702669852
+MetaLabels.earlyEq4.contract : MetaLabels.earlyEq4.Contract #1928906514069332466
+MetaLabels.earlyEq4.coreSpec : Millipede.Core.Spec #15653003677477802974 := <821 characters> #8757602592291921685
+MetaLabels.earlyEq4.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+MetaLabels.earlyEq4.cost_le : MetaLabels.earlyEq4.CostLe #5293847055426676241
+MetaLabels.earlyEq4.denote_eq : MetaLabels.earlyEq4.DenoteEq #18293942134542564515
+MetaLabels.earlyEq4.pre_of_isSome : (a b : Millipede.Arr UInt64 4) → Eq (Option.isSome (MetaLabels.earlyEq4 a b)) Bool.true → MetaLabels.earlyEq4.Pre a b #14256725667210861981
+MetaLabels.earlyEq4.safe : MetaLabels.earlyEq4.SafeGoal #6249312745017322010
+MetaLabels.earlyEq4.sig : Millipede.Core.Sig #2713158258867833678 := <320 characters> #8315886705330215241
+MetaLabels.earlyEq4.spec : ∀ (a b : Millipede.Arr UInt64 4),   Std.WP.Triple (MetaLabels.earlyEq4 a b) (MetaLabels.earlyEq4.Pre a b)     (fun __mp_r => MetaLabels.earlyEq4.Post a b __mp_r) Lean.Order.bot #14086351838986569456
+MetaLabels.earlyEq4.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core_body✝ #6440493884367696192
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1560 characters> #6272914533402805943
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.earlyEq4_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Arr UInt64 4 → Millipede.Arr UInt64 4 → Option UInt64 #8255777359968363561 := <548 characters> #18358845108033863727
+## Millipede.Tests.MetaLabels MetaLabels.mix
+MetaLabels.mix : UInt64 → UInt64 → Option UInt64 #14506744555086010710 := fun k n => _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix_body✝ k n #9174579427437424142
+MetaLabels.mix.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <431 characters> #124196360502797841
+MetaLabels.mix.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core width MetaLabels.mix.specs     MetaLabels.mix.coreSpec #13021876617629419945
+MetaLabels.mix.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.mix.cost #2830450232076835613
+MetaLabels.mix.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.mix.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core) #911977906021370004
+MetaLabels.mix.Post : UInt64 → UInt64 → UInt64 → Prop #10164896613321547851 := fun k n result => True #8440603334714103805
+MetaLabels.mix.Pre : UInt64 → UInt64 → Prop #17978293223007028658 := fun k n => True #13457857105434062386
+MetaLabels.mix.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core width MetaLabels.mix.specs     MetaLabels.mix.coreSpec #15846224500840459313
+MetaLabels.mix.contract : MetaLabels.mix.Contract #16345702754854827814
+MetaLabels.mix.coreSpec : Millipede.Core.Spec #15653003677477802974 := <802 characters> #4934469352649336299
+MetaLabels.mix.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaLabels.mix.cost_le : MetaLabels.mix.CostLe #5840556097329262777
+MetaLabels.mix.denote_eq : MetaLabels.mix.DenoteEq #18429093401906922145
+MetaLabels.mix.pre_of_isSome : (k n : UInt64) → Eq (Option.isSome (MetaLabels.mix k n)) Bool.true → MetaLabels.mix.Pre k n #17872412934836453819
+MetaLabels.mix.safe : MetaLabels.mix.SafeGoal #3771170434641857994
+MetaLabels.mix.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #12140965997514384945
+MetaLabels.mix.spec : ∀ (k n : UInt64),   Std.WP.Triple (MetaLabels.mix k n) (MetaLabels.mix.Pre k n) (fun __mp_r => MetaLabels.mix.Post k n __mp_r)     Lean.Order.bot #18294786550672639675
+MetaLabels.mix.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core_body✝ #15413461227492100896
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.mix.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <437 characters> #16891908589723620034
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.mix_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → UInt64 → Option UInt64 #14506744555086010710 := fun k n =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure (instHAdd.hAdd k n) #12167265175954843940
+## Millipede.Tests.MetaLabels MetaLabels.open
+MetaLabels.open : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaLabels.0.MetaLabels.open_body✝ x #9941302396435708686
+MetaLabels.open.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <362 characters> #3854481222468854830
+MetaLabels.open.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core width MetaLabels.open.specs     MetaLabels.open.coreSpec #11923764760588180802
+MetaLabels.open.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.open.cost #9374851808948716890
+MetaLabels.open.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.open.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core) #2596895582682306094
+MetaLabels.open.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+MetaLabels.open.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+MetaLabels.open.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core width MetaLabels.open.specs     MetaLabels.open.coreSpec #16944396050987185381
+MetaLabels.open.contract : MetaLabels.open.Contract #1514517602034070650
+MetaLabels.open.coreSpec : Millipede.Core.Spec #15653003677477802974 := <619 characters> #6404191063224122609
+MetaLabels.open.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaLabels.open.cost_le : MetaLabels.open.CostLe #16542643666762199759
+MetaLabels.open.denote_eq : MetaLabels.open.DenoteEq #17706908746712987231
+MetaLabels.open.pre_of_isSome : (x : UInt64) → Eq (Option.isSome (MetaLabels.open x)) Bool.true → MetaLabels.open.Pre x #2941850677781306086
+MetaLabels.open.safe : MetaLabels.open.SafeGoal #13237564789376473167
+MetaLabels.open.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+MetaLabels.open.spec : ∀ (x : UInt64),   Std.WP.Triple (MetaLabels.open x) (MetaLabels.open.Pre x) (fun __mp_r => MetaLabels.open.Post x __mp_r) Lean.Order.bot #11748236748765638124
+MetaLabels.open.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core_body✝ #4292946585027477431
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.open.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := { name := "MetaLabels.open",   sig :=     { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,       result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 },   body := Millipede.Core.Exp.atom (Millipede.Core.Atom.var 0) } #11232300497553022825
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.open_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure x #3974168481130680192
+## Millipede.Tests.MetaLabels MetaLabels.pick
+MetaLabels.pick : Bool → UInt64 → Option UInt64 #17222486514692506702 := fun c k => _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick_body✝ c k #5625179434016071616
+MetaLabels.pick.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <440 characters> #7210539263035406712
+MetaLabels.pick.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core width MetaLabels.pick.specs     MetaLabels.pick.coreSpec #8299076933814859052
+MetaLabels.pick.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.pick.cost #17301451358562872541
+MetaLabels.pick.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.pick.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core) #5623048403097326470
+MetaLabels.pick.Post : Bool → UInt64 → UInt64 → Prop #1261391163595229034 := fun c k result => True #7908101788971086371
+MetaLabels.pick.Pre : Bool → UInt64 → Prop #2501503004707577195 := fun c k => True #11957436351897850510
+MetaLabels.pick.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core width MetaLabels.pick.specs     MetaLabels.pick.coreSpec #12086663171934518830
+MetaLabels.pick.contract : MetaLabels.pick.Contract #18385753763709340218
+MetaLabels.pick.coreSpec : Millipede.Core.Spec #15653003677477802974 := <810 characters> #5886728123446913850
+MetaLabels.pick.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaLabels.pick.cost_le : MetaLabels.pick.CostLe #17630689854403664007
+MetaLabels.pick.denote_eq : MetaLabels.pick.DenoteEq #10753035265825484380
+MetaLabels.pick.pre_of_isSome : (c : Bool) → (k : UInt64) → Eq (Option.isSome (MetaLabels.pick c k)) Bool.true → MetaLabels.pick.Pre c k #7554579926664940533
+MetaLabels.pick.safe : MetaLabels.pick.SafeGoal #5008415703730748055
+MetaLabels.pick.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.bool)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #8738218062605703095
+MetaLabels.pick.spec : ∀ (c : Bool) (k : UInt64),   Std.WP.Triple (MetaLabels.pick c k) (MetaLabels.pick.Pre c k) (fun __mp_r => MetaLabels.pick.Post c k __mp_r)     Lean.Order.bot #610107749509295815
+MetaLabels.pick.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core_body✝ #16482527337940242314
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.pick.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <493 characters> #6523211652386656180
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.pick_body._@.Millipede.Tests.MetaLabels._hyg.1 : Bool → UInt64 → Option UInt64 #17222486514692506702 := fun c k =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   ite (Eq c Bool.true) (instAlternativeOption.pure k) (instAlternativeOption.pure 0) #3369164807637267870
+## Millipede.Tests.MetaLabels MetaLabels.reveal
+MetaLabels.reveal : UInt64 → Option UInt64 #1595357304459342962 := fun k => _private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal_body✝ k #9361749751345978808
+MetaLabels.reveal.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <366 characters> #9185467853228136108
+MetaLabels.reveal.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core width MetaLabels.reveal.specs     MetaLabels.reveal.coreSpec #1356087168023588848
+MetaLabels.reveal.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core).eval     fun sym => (List.lookup sym (List.cons { fst := "MetaLabels.mix", snd := 128 } List.nil)).getD 0)   MetaLabels.reveal.cost #9312795144107385532
+MetaLabels.reveal.DenoteEq : Prop #16206377925492777055 := <343 characters> #2689747521258461331
+MetaLabels.reveal.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun k result => True #13457857105434062386
+MetaLabels.reveal.Pre : UInt64 → Prop #3301450977233025382 := fun k => True #10381880485415692783
+MetaLabels.reveal.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core width MetaLabels.reveal.specs     MetaLabels.reveal.coreSpec #15132131502894554105
+MetaLabels.reveal.contract : MetaLabels.reveal.Contract #16786938773872329072
+MetaLabels.reveal.coreSpec : Millipede.Core.Spec #15653003677477802974 := <625 characters> #7159548120039205347
+MetaLabels.reveal.cost : Nat #17138770655250818868 := 256 #4451650988981725029
+MetaLabels.reveal.cost_le : MetaLabels.reveal.CostLe #12346716281965665386
+MetaLabels.reveal.denote_eq : MetaLabels.reveal.DenoteEq #14053085054513377329
+MetaLabels.reveal.pre_of_isSome : (k : UInt64) → Eq (Option.isSome (MetaLabels.reveal k)) Bool.true → MetaLabels.reveal.Pre k #10480765506126039675
+MetaLabels.reveal.safe : MetaLabels.reveal.SafeGoal #343720072970059285
+MetaLabels.reveal.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+MetaLabels.reveal.spec : ∀ (k : UInt64),   Std.WP.Triple (MetaLabels.reveal k) (MetaLabels.reveal.Pre k) (fun __mp_r => MetaLabels.reveal.Post k __mp_r)     Lean.Order.bot #17849464165687986147
+MetaLabels.reveal.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "MetaLabels.mix") (Option.some MetaLabels.mix.coreSpec) Option.none #4476211316924535227
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core_body✝ #18204488186695490274
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <668 characters> #12285032856692832376
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.reveal_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun k =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let r ← MetaLabels.mix k 1   instAlternativeOption.pure r #1690427626939542323
+## Millipede.Tests.MetaLabels MetaLabels.trust
+MetaLabels.trust : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust_body✝ x #2457328636558586996
+MetaLabels.trust.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <364 characters> #12873223967285022016
+MetaLabels.trust.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core width MetaLabels.trust.specs     MetaLabels.trust.coreSpec #18335049083188165442
+MetaLabels.trust.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaLabels.trust.cost #2679828261132923280
+MetaLabels.trust.DenoteEq : Prop #16206377925492777055 := (width : Millipede.Core.Width) →   (env : Millipede.Core.Env) →     (oracle : Millipede.Oracle) →       MetaLabels.trust.Agrees         (Millipede.Core.Fn.meaning { width := width, env := env, oracle := oracle }           _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core) #2030389465939241136
+MetaLabels.trust.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+MetaLabels.trust.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+MetaLabels.trust.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core width MetaLabels.trust.specs     MetaLabels.trust.coreSpec #14906678591501072886
+MetaLabels.trust.contract : MetaLabels.trust.Contract #5817236374463176127
+MetaLabels.trust.coreSpec : Millipede.Core.Spec #15653003677477802974 := <622 characters> #3569739559324462645
+MetaLabels.trust.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaLabels.trust.cost_le : MetaLabels.trust.CostLe #15600444557240095592
+MetaLabels.trust.denote_eq : MetaLabels.trust.DenoteEq #15509353276654154969
+MetaLabels.trust.pre_of_isSome : (x : UInt64) → Eq (Option.isSome (MetaLabels.trust x)) Bool.true → MetaLabels.trust.Pre x #1431472475535538637
+MetaLabels.trust.safe : MetaLabels.trust.SafeGoal #1053126591546700408
+MetaLabels.trust.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+MetaLabels.trust.spec : ∀ (x : UInt64),   Std.WP.Triple (MetaLabels.trust x) (MetaLabels.trust.Pre x) (fun __mp_r => MetaLabels.trust.Post x __mp_r)     Lean.Order.bot #1767650165270115574
+MetaLabels.trust.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core_body✝ #15339279121135387942
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.trust.core_body._@.Millipede.Tests.MetaLabels._hyg.1 : Millipede.Core.Fn #14076092813838918936 := { name := "MetaLabels.trust",   sig :=     { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,       result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 },   body := Millipede.Core.Exp.atom (Millipede.Core.Atom.var 0) } #5522067694143133180
+_private.Millipede.Tests.MetaLabels.0.MetaLabels.trust_body._@.Millipede.Tests.MetaLabels._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure x #3974168481130680192
 ## Millipede.Tests.MetaNames MetaNames.Lib.double
 MetaNames.Lib.double : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaNames.0.MetaNames.Lib.double_body✝ x #6619336672821008057
 MetaNames.Lib.double.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <372 characters> #11712490151913064502
