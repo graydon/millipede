@@ -90,11 +90,11 @@ partial def codeOf : MTy → MetaM Expr
     unless isStructure (← getEnv) head.decl || (← refinementBase? head.decl).isSome do
       throwError "`{head.decl}` is not a structure"
     discard <| fields.mapM (codeOf ·.2)
-    let inst ← synthInstance (mkApp (tc ``Millipede.Data) head.type)
-    return mkApp2 (tc ``Typed.Code.mk) head.type inst
+    let t ← head.typeIn
+    return mkApp2 (tc ``Typed.Code.mk) t (← synthInstance (mkApp (tc ``Millipede.Data) t))
   | .enum head _ => do
-    let inst ← synthInstance (mkApp (tc ``Millipede.Data) head.type)
-    return mkApp2 (tc ``Typed.Code.mk) head.type inst
+    let t ← head.typeIn
+    return mkApp2 (tc ``Typed.Code.mk) t (← synthInstance (mkApp (tc ``Millipede.Data) t))
   | .result errTy okTy => do
     let t := mkApp2 (tc ``Millipede.Result) (← leanOf (← codeOf errTy)) (← leanOf (← codeOf okTy))
     let inst ← synthInstance (mkApp (tc ``Millipede.Data) t)
@@ -371,7 +371,7 @@ def shapeOf (ty : MTy) : MetaM Expr := do
         return ← checkEvidence (mkAppN (tc ``Typed.Shape.mk) #[csE, c,
           mkApp3 (tc ``Typed.Shape.partialK) csE c mk,
           mkApp partialVal (← ghostEvidence head.decl (← evidenceTy partialVal))]) fail
-      if !(← getEnv).isConstructor head.decl then pure (cs, ← ctorOf head.type) else
+      if !(← getEnv).isConstructor head.decl then pure (cs, ← ctorOf (← head.typeIn)) else
       -- the payload of a constructor of several fields is the tuple of their values
       let build ← withLocalDeclsDND (tys.toArray.map (`x, ·)) fun xs => do
         mkLambdaFVars xs (← xs.foldrM (init := tc ``Unit.unit) fun x acc => mkAppM ``Prod.mk #[x, acc])
@@ -788,7 +788,7 @@ def instApp (decl : FnDecl) (n : Name) (inst? : Option InstanceCall) : MetaM Exp
   let vals ← (decl.generic.zip call.args).mapM fun ((name, _), arg) => do
     match arg with
     | .type ty => return (name, ← leanOf (← codeOf ty))
-    | .size k => return (name, mkNatLit k)
+    | .size k => return (name, ← natOf k)
   let mut e := mkConst n
   let mut ty ← inferType e
   for _ in [0:2 * vals.length] do
@@ -801,15 +801,23 @@ def instApp (decl : FnDecl) (n : Name) (inst? : Option InstanceCall) : MetaM Exp
     ty := b.instantiate1 v
   return e
 
+/-- The proof that each of the parameters `params` passed by value has a type Core passes by value:
+by evaluation, or, when they name the parameters of a generic body, from what its types fit. -/
+def wfProof (generic : Bool) (params : Expr) : MetaM Expr := do
+  unless generic do return ← reflTrue
+  let ty ← mkEq (mkApp (tc ``Typed.Param.wf) params) (tc ``Bool.true)
+  elabAt (← `(by simp_all [Millipede.Typed.Param.wf, Millipede.Typed.Param.byValueOk,
+    Millipede.Typed.Code.ty, Millipede.Core.Ty.isByRef])) ty
+
 /-- The `Typed.Callee` of a function without effects, at the instance `inst?` when it is
-generic. -/
+generic, whose arguments may name the parameters of the generic body that calls it. -/
 def calleeOf (decl : FnDecl) (inst? : Option InstanceCall) : MetaM Expr := do
-  let params ← paramsOf decl.name [] inst?
+  let params ← mkListLit (tc ``Typed.Param) ((← paramsOf decl.name [] inst?).map (·.1))
   let args := (inst?.map (·.args.toArray)).getD #[]
   let sym := (inst?.map (·.request.symbol)).getD decl.sym
-  return mkApp5 (tc ``Typed.Callee.mk) (← mkListLit (tc ``Typed.Param) (params.map (·.1)))
+  return mkApp5 (tc ``Typed.Callee.mk) params
     (← codeOf (decl.result.instArgs args)) (← instApp decl decl.name inst?) (mkStrLit sym)
-    (← reflTrue)
+    (← wfProof (inst?.any (!·.request.closed)) params)
 
 /-- The callee `fn` without effects as the body calls it, with the proof that it is in the list of
 callees, which records it the first time the body calls it with the windows `windows` lent; none
@@ -1070,6 +1078,19 @@ def decOf (p : Expr) (unfold? : Option Name := none) : MetaM Expr := do
     -- evaluation unfolds the instance
     mkLambdaFVars xs (← mkExpectedTypeHint dec (mkApp (.const ``Decidable []) prop))
 
+/-- The constant `c` applied to its leading implicit arguments, each the local of its name, which
+the parameters of a generic body are: a precondition of a generic function takes them first. -/
+def appScope (c : Name) : MetaM Expr := do
+  let mut e := mkConst c
+  let mut ty ← inferType e
+  while true do
+    let .forallE name _ b bi := ty | break
+    unless bi.isImplicit do break
+    let some x := (← getLCtx).findFromUserName? name | break
+    e := mkApp e x.toExpr
+    ty := b.instantiate1 x.toExpr
+  return e
+
 /-- The obligation that the predicate `p`, decided by `dec`, holds of the atoms `args`, around
 the term `body`. -/
 def guardOn (g : Env) (p dec : Expr) (args : List (Expr → MetaM Expr)) (body : TExp) :
@@ -1092,7 +1113,8 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
       | .unit => pure (atomDen unitAtom)
       | .borrow _ p => peek g p
       | _ => throwError "a typed term does not cover a precondition of an expression"
-    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) vals (← trBlock g tail rest)
+    let p ← appScope pre
+    guardOn g p (← decOf p pre) vals (← trBlock g tail rest)
   | .letDecl id name ty _ (.replace p rhs) :: rest =>
     -- the old value, then the place assigned under it, as `genBlock` builds its Core term
     trPlace g p fun g p => do
@@ -1344,9 +1366,7 @@ where
     | (name, .type _) :: rest, vs, fits =>
       withLocalDecl name .implicit (mkSort Level.one) fun t =>
       withLocalDecl (name.appendAfter "_data") .instImplicit (mkApp (tc ``Millipede.Data) t) fun i => do
-        let byRef := mkApp (tc ``Core.Ty.isByRef) (mkApp2 (tc ``Millipede.Data.ty) t i)
-        go rest (vs.push t |>.push i)
-          (fits.push (name.appendAfter "_fits", ← mkEq byRef (tc ``Bool.false)))
+        go rest (vs.push t |>.push i) (fits ++ (← typeParamHyps name t i))
     | (name, .size _) :: rest, vs, fits =>
       withLocalDecl name .implicit (tc ``Nat) fun n => do
         go rest (vs.push n)
@@ -1382,7 +1402,8 @@ def translate (src : Source) : MetaM Body := do
     let b ← trBlock g true body
     let some pre := pre? | pure b
     -- the precondition is tested first, of the arguments, decided as its definition unfolded is
-    guardOn g (mkConst pre) (← decOf (mkConst pre) pre) (xs.toList.map fun x _ => pure x) b).run ctx
+    let p ← appScope pre
+    guardOn g p (← decOf p pre) (xs.toList.map fun x _ => pure x) b).run ctx
   discard <| joinCodes c resultCode "body and the result"
   -- the list of the callees the body calls, and the proof that each is in it: the head of the
   -- list from it on, under the callees before it
@@ -1495,13 +1516,6 @@ def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
         | _ => false then
       throwError "the partial evaluation left {c}"
   return (type, value)
-
-/-- The proof that each of the parameters `params` passed by value has a type Core passes by value:
-by evaluation, or for a generic body from what its types fit. -/
-def wfProof (generic : Bool) (params : Expr) : MetaM Expr := do
-  unless generic do return ← reflTrue
-  let ty ← mkEq (mkApp (tc ``Typed.Param.wf) params) (tc ``Bool.true)
-  elabAt (← `(by simp_all [Millipede.Typed.Param.wf, Millipede.Typed.Param.byValueOk])) ty
 
 /-- The proof of `f.DenoteEq`, whose statement is `stmt`: `Typed.Exp.agrees` at the typed term
 and at the values of the parameters, in the setting of the statement's width, environment and

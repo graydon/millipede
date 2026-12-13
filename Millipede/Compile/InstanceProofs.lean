@@ -14,7 +14,7 @@ instance's, its signature is the generic signature with the arguments in place o
 parameters, and its bounds are the generic bounds evaluated at the arguments.
 `compileInstance_ok` reads a successful compile back as an `InstanceBuild`, and
 `InstanceBuild.sig` and `InstanceBuild.name` show that the compiled function, `Core.Fn.inst` of
-the generic body, has the symbol and signature the declaration gives, while the fields
+the generic body with its calls of instances renamed to the instances at the arguments, has the symbol and signature the declaration gives, while the fields
 `costWithin` and `stackWithin` say that the bounds of its code are within the declaration's,
 because the compile checks them.
 -/
@@ -35,6 +35,14 @@ namespace Core
 parameters. -/
 @[simp] theorem Fn.inst_sig (sym : String) (args : List GenericArg) (f : Fn) :
     (f.inst sym args).sig = f.sig.inst args := rfl
+
+/-- Renaming the calls of a function keeps its symbol. -/
+@[simp] theorem Fn.renameCalls_name (rename : String → String) (f : Fn) :
+    (f.renameCalls rename).name = f.name := rfl
+
+/-- Renaming the calls of a function keeps its signature. -/
+@[simp] theorem Fn.renameCalls_sig (rename : String → String) (f : Fn) :
+    (f.renameCalls rename).sig = f.sig := rfl
 
 /-- **The declaration of an instance.** When `Decl.instantiate` accepts arguments, the
 declaration is generic, the arguments fit its parameters, and the declaration of the instance
@@ -85,11 +93,12 @@ structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner 
   parts : UnitParts toolchain
   /-- the instance's function, as a module of its own, compiles to them -/
   compiled : compileUnitParts toolchain known
-    (instanceModule (generic.inst promised.name request.args)) = .ok parts
+    (instanceModule (instanceFn owner generic promised.name request)) = .ok parts
   /-- the instance's compiled function -/
   fn : CompiledFn toolchain
   /-- it is the compiled form of the instance's function -/
-  compiledFn : Driver.compiledFn toolchain parts (generic.inst promised.name request.args) = .ok fn
+  compiledFn : Driver.compiledFn toolchain parts (instanceFn owner generic promised.name request) =
+    .ok fn
   /-- the bounds of its code -/
   actual : Bounds
   /-- they are computed from the declarations the compile knows -/
@@ -106,9 +115,10 @@ namespace InstanceBuild
 variable {toolchain : Toolchain} {known : List Core.Decl} {owner : CompiledUnit}
   {request : Core.Instance}
 
-/-- The instance's function, `Core.Fn.inst` of the generic body under the instance's symbol. -/
+/-- The instance's function, `Core.Fn.inst` of the generic body under the instance's symbol,
+calling the instances the body calls at the instance's arguments. -/
 def instFn (build : InstanceBuild toolchain known owner request) : Core.Fn :=
-  build.generic.inst build.promised.name request.args
+  instanceFn owner build.generic build.promised.name request
 
 /-- The compiled instance has the symbol of the instance. -/
 theorem name (build : InstanceBuild toolchain known owner request) :
@@ -117,7 +127,7 @@ theorem name (build : InstanceBuild toolchain known owner request) :
   have named : build.decl.name = request.generic := by
     have := List.find?_some build.declared
     simpa using this
-  simp [instFn, promised, named, Core.Instance.symbol]
+  simp [instFn, instanceFn, promised, named, Core.Instance.symbol]
 
 /-- **The compiled instance has the signature its declaration gives**: the generic signature with
 the arguments in place of the parameters, which is what every caller's compile checks its calls
@@ -125,7 +135,7 @@ against. -/
 theorem sig (build : InstanceBuild toolchain known owner request) :
     build.instFn.sig = build.promised.sig := by
   obtain ⟨_, _, _, promised⟩ := Core.Decl.instantiate_ok build.instantiated
-  simp [instFn, promised, build.sameSig]
+  simp [instFn, instanceFn, promised, build.sameSig]
 
 end InstanceBuild
 

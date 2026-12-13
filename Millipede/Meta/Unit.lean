@@ -76,6 +76,8 @@ structure PublishedUnit where
   object : Option Obj.Object
   /-- the bodies of the module's generic functions, present where the object is -/
   generics : List Core.Fn := []
+  /-- the instances each generic function of the module calls, present where the object is -/
+  genericCalls : List (String × List Core.Instance) := []
   /-- the instances of generic functions the module calls, present where the object is -/
   instances : List Core.Instance := []
   /-- the C functions the module calls, present where the object is -/
@@ -100,7 +102,8 @@ initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap Publish
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
         entries.toArray.map fun unit =>
-          { unit with object := none, generics := [], instances := [], cImports := [],
+          { unit with object := none, generics := [], genericCalls := [], instances := [],
+                      cImports := [],
                       imports := [] }
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
   } fun _ m unit => unit.moduleName == m
@@ -182,8 +185,9 @@ def compileCurrentUnits (ref : Syntax) : CommandElabM (List (String × CompiledU
 def currentUnit (ref : Syntax) (toolchain : Toolchain) : CommandElabM CompiledUnit := do
   let env ← getEnv
   match findUnit? env env.mainModule toolchain.name with
-  | some { interface, object := some object, generics, instances, cImports, imports, .. } =>
-    return { interface, object, generics, instances, cImports, imports }
+  | some { interface, object := some object, generics, genericCalls, instances, cImports, imports,
+      .. } =>
+    return { interface, object, generics, genericCalls, instances, cImports, imports }
   | _ => compileCurrentUnitFor ref toolchain
 
 /-- `mp unit` compiles the current module and publishes its unit. -/
@@ -210,6 +214,7 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
     modifyEnv fun env => unitExt.addEntry env
       { moduleName := env.mainModule, target := target, interface := unit.interface,
         unproved := unprovedFns env, object := some unit.object, generics := unit.generics,
+        genericCalls := unit.genericCalls,
         instances := unit.instances, cImports := unit.cImports, imports := unit.imports }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do

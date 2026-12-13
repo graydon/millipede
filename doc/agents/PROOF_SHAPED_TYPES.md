@@ -241,10 +241,14 @@ of the model, so `push` requires `v.toList.length < n` and ensures
 A user's proofs about queues and stacks become proofs about lists, which `grind` handles well, and
 the modular arithmetic and capacity invariants are proved once in the library. The cost is library
 code only, but its proofs are real work for each container. Two restrictions of the language shape
-it. A generic function calls no other generic function, so a container's operations cannot share
-generic helpers and each is written flat, and a container wider than a word is passed by `&mut`.
-Prior art is Rust's `heapless` crate and the formal containers of SPARK, whose functional models
-this design follows.
+it. An element type holds no `usize`, reference or slice, and a container wider than a word is
+passed by `&mut`. Prior art is Rust's `heapless` crate and the formal containers of SPARK, whose
+functional models this design follows.
+
+Status: the enablers are built. A structure's type and size parameters give its layout, and a
+generic function calls other generic functions, at its own parameters too.
+`Millipede/Examples/StackB.lean` defines `Stack T n` with `push`, `pop` and `peek` on its model
+`toList`, and `scripts/test-multimodule.sh` links and runs a program over `Stack UInt64 32`.
 
 ### Index-linked lists
 

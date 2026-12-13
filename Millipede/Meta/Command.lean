@@ -300,7 +300,7 @@ register_option mp.autoProve : Bool := {
   -- pure normal form
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
-    hasRequires := requires?.isSome && generic.isEmpty
+    hasRequires := requires?.isSome
     atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
   let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
     else pure #[]

@@ -208,12 +208,13 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
 
 /-- The Millipede type of the user type with head `head`: its fields, or its constructors with
-their payloads, none of which depends on the indices. -/
+their payloads, at the type's arguments, of which only its type and size parameters change them. -/
 partial def userTyOf (head : TyHead) : MetaM MTy := do
   let c := head.decl
+  let args := (← head.typeIn).getAppArgs
   if isStructure (← getEnv) c then
-    return .struct head (← (← structFieldTypes c).mapM fun (f, t) => return (f, ← mtyOfExpr t))
-  let ctors ← (← ctorFieldTypes c).mapM fun (ctor, fields) => do
+    return .struct head (← (← structFieldTypesAt c args).mapM fun (f, t) => return (f, ← mtyOfExpr t))
+  let ctors ← (← ctorFieldTypesAt c args).mapM fun (ctor, fields) => do
     match fields with
     | [] => return (ctor, none)
     | [(_, t)] => return (ctor, some (← mtyOfExpr t))

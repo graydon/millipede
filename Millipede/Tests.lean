@@ -31,6 +31,7 @@ public import Millipede.Tests.Generic
 public import Millipede.Tests.A64Samples
 public import Millipede.Tests.A64
 public import Millipede.Tests.MetaGeneric
+public import Millipede.Tests.MetaGenericStruct
 public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck

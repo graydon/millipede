@@ -353,9 +353,9 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
   | some { object := none, .. } =>
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
-  | some { interface, unproved, object := some object, generics, instances, cImports, imports,
-      .. } =>
-    return ({ interface, object, generics, instances, cImports, imports }, unproved)
+  | some { interface, unproved, object := some object, generics, genericCalls, instances, cImports,
+           imports, .. } =>
+    return ({ interface, object, generics, genericCalls, instances, cImports, imports }, unproved)
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let `(mp build $id:ident $pathLit:str $[$objs:mpCObjects]? $[$allowUnproved:mpUnproved]?

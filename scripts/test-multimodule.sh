@@ -952,6 +952,48 @@ if ! echo "$probed" | grep -q 'importer: bodies 0, declarations 2' \
   status=1
 fi
 
+# Generic structures and generic functions that call generic functions. StackA defines `put`,
+# generic over a type and a length; StackB defines `Stack T n` and the generic `push`, `pop`,
+# `peek`, `size` and `tryPush`, where `push` calls `put` and `tryPush` calls `size` and `push`, each
+# at its own type and length; StackC evaluates a postfix expression on a `Stack UInt64 32` and
+# calls only StackB's functions. The driver finds the instances of `push` and `put` at the link,
+# from the lists StackB's and StackA's units record, and compiles each in the unit of its generic
+# function. Both executables must exit with 37, and every theorem of the three modules is proved.
+for module in StackA StackB StackC; do
+  lake build "Millipede.Examples.$module" >>"$work/stack.log" 2>&1 \
+    || { echo "test-multimodule: the stack modules do not build"; grep -E 'error' "$work/stack.log" | head; exit 1; }
+done
+if grep -qE 'is not proved|are not stated|are not all proved' "$work/stack.log"; then
+  echo "test-multimodule: a theorem of the stack program is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/stack.log" | head -3; status=1
+fi
+mkdir -p "$work/stack"
+cat >"$work/stack/emit.lean" <<EOF
+import Millipede.Examples.StackC
+mp emit Millipede.Examples.StackA "$work/stack/a.o"
+mp emit Millipede.Examples.StackB "$work/stack/b.o"
+mp emit Millipede.Examples.StackC "$work/stack/c.o"
+mp build Millipede.Examples.Stack.stack "$work/stack/stack.run"
+EOF
+if lake env lean "$work/stack/emit.lean" >"$work/stack/emit.log" 2>&1 \
+   && gcc -nostdlib -static -o "$work/stack/stack.gcc" "$work/stack/a.o" \
+     "$work"/stack/stack.run.inst*.o "$work/stack/b.o" "$work/stack/c.o" \
+     "$work/stack/stack.run.entry.o"; then
+  ran="$(timeout 10 "$work/stack/stack.run"; echo -n "$? ")$(timeout 10 "$work/stack/stack.gcc"; echo "$?")"
+  if [ "$ran" != "37 37" ]; then
+    echo "test-multimodule: the stack program exited with $ran, not 37 37"; status=1
+  fi
+  instances=$(for o in "$work"/stack/stack.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
+    | sort | tr '\n' ' ')
+  expected_instances='Millipede.Examples.Stack.peek$w$32 Millipede.Examples.Stack.pop$w$32 Millipede.Examples.Stack.push$w$32 Millipede.Examples.Stack.put$w$32 Millipede.Examples.Stack.size$w$32 Millipede.Examples.Stack.tryPush$w$32 '
+  if [ "$instances" != "$expected_instances" ]; then
+    echo "test-multimodule: the stack instances compiled are '$instances', not '$expected_instances'"
+    status=1
+  fi
+else
+  echo "test-multimodule: the stack program does not link:"; head "$work/stack/emit.log"; status=1
+fi
+
 # Indices, units and linearity across modules. MultiIdxA defines a door whose state is a type
 # index, units of time and a linear token; MultiIdxB and MultiIdxC call its functions at those
 # types, and their `#guard_msgs` hold the refusals of a door in the wrong state, a time in the

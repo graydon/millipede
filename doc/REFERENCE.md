@@ -242,8 +242,9 @@ mp def tokStep (r : &mut TokRoot) : Unit := do
 
 ### Type indices
 
-A structure may take parameters, which are type indices. An index distinguishes types without
-changing their layout, because no field's type may depend on it, and the elaborator erases it
+A structure may take parameters, and one that no field's type names is a type index. The others
+are type and size parameters, which give the layout of a generic structure. An index distinguishes types
+without changing their layout, because no field's type depends on it, and the elaborator erases it
 before the core term. Two types are equal when their indices reduce to the same term, and an index
 must be known before the program runs, so a function generic over an index is refused. An index
 is how a type carries a state, as the following functions of `Tests/MetaIndices.lean` open and
@@ -952,11 +953,28 @@ function's symbol and its arguments. The declaration of a generic function holds
 of a generic body that keeps the declaration rebuilds no importer, and the next link compiles the
 instances again.
 
-A type variable stands for a type that is not linear and holds no reference. A generic function is
-not marked `inline` and has no `cost` clause, because its cost is a function of its variables, which
-`mp def` infers. A generic function calls no other generic function, which the compile of its module
-refuses. The normal form of a generic function does not test its precondition, so it has no
-theorem `f.pre_of_isSome`.
+A generic function may call another generic function, at its own variables too, as `push` of
+`Millipede/Examples/StackB.lean` calls `put` at its own `T` and `n`. The unit of its module records
+the instances each generic function calls, and the driver adds the instances that each instance
+calls at its arguments until no new one appears.
+
+A type variable stands for a type that is not linear and holds no reference, slice or `usize`. A
+generic function is not marked `inline` and has no `cost` clause, because its cost is a function of
+its variables, which `mp def` infers.
+
+A structure or enum may have type and size parameters, which the types of its fields name:
+
+```lean
+structure Stack (T : Type) (n : Nat) where
+  data : Arr T n
+  len : usize
+  fits : len ≤ n ∧ n ≤ sizeMax
+  deriving Data
+```
+
+Its Core type follows its fields at the arguments, so `Stack UInt64 32` holds an array of 32 words,
+and its `Data` instance takes the one of `T`. A parameter that no field's type names is a type
+index, which the Core type does not depend on.
 
 ## Programs and building
 
