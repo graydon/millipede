@@ -17,9 +17,15 @@ of the entry, the result in the first result register, and as its world the one 
 of the oracle makes with the ten words in order. The function keeps its parameter in a callee-saved
 register across the call, so a machine that does not keep the callee-saved registers fails.
 
-The checks are non-vacuous: an entry of nine argument words changes the outcome, and an entry whose
-result goes through a hidden pointer is no entry on either target. `scripts/test-abi.sh` runs the same shapes of call
-against gcc-compiled C under qemu.
+A second sample calls `c_hidden`, whose result of three words goes through a hidden pointer into
+the caller's frame, and returns the second word plus its parameter. A check passes when the call
+places the pointer where the target's convention passes it, `x8` on AArch64 and `a0` on RISC-V,
+so the entry writes the words into the frame, and the function returns without reading the pointer
+back, which neither convention gives.
+
+The checks are non-vacuous: an entry of nine argument words changes the outcome, and the second
+sample selected without its list of such calls, so under the word convention, fails on both
+targets. `scripts/test-abi.sh` runs the same shapes of call against gcc-compiled C under qemu.
 -/
 
 @[expose] public section
@@ -46,9 +52,10 @@ def call10 {R : Type} (args : List R) (keep : R) : Fn (Loc R) where
      .bin (.reg (args.headD keep)) .add (.loc (.reg (args.headD keep))) (.loc (.reg keep)),
      .ret [.loc (.reg (args.headD keep))]]
 
-/-- Where the sample places its code and `c_take10`. -/
+/-- Where the samples place their code and their C function, `c_take10` or `c_hidden`. -/
 def placement : Placement :=
-  { codeBase := 0x1000, symbolAddr := fun sym => if sym == "c_take10" then some 0x5000 else none,
+  { codeBase := 0x1000,
+    symbolAddr := fun sym => if sym == "c_take10" || sym == "c_hidden" then some 0x5000 else none,
     symbolStack := fun _ => 64 }
 
 /-- The oracle: every extern call answers the sum of its argument words plus 1000. -/
@@ -56,9 +63,6 @@ def oracle : Oracle := fun _ call => { result := call.args.foldl (· + ·) 1000,
 
 /-- The signature of `c_take10`, ten words in and one word out. -/
 def take10Sig : Core.Sig := ⟨List.replicate 10 .u64, .u64⟩
-
-/-- The signature of a C function whose result of three words goes through a hidden pointer. -/
-def hiddenSig : Core.Sig := ⟨[.u64], .struct (Core.TyList.ofList [.u64, .u64, .u64]) false⟩
 
 /-- The C entry of `c_take10` that `CEntry.ofSig` makes. -/
 def take10 : Option CEntry := (CEntry.ofSig 0x5000 "c_take10" take10Sig).toOption
@@ -107,6 +111,58 @@ def holds (t : SelTarget) (mkEnv : List UInt8 → CEntry → t.Env)
           t.world final == expectedWorld x && t.exitStatus final == none
   | _, _ => false
 
+/-- `mp_hidden3(x)` calls `c_hidden(&block, x)`, whose three result words go through the hidden
+pointer `&block` into its data block, and returns the second word plus `x`. It computes the
+pointer in `scratch` and again after the call, so the call's result location is dead; `keep`
+holds `x` across the call. With `listed` false the function does not list `c_hidden` as such a
+call, so selection calls it under the word convention. -/
+def hidden3 {R : Type} (scratch keep : R) (listed : Bool) : Fn (Loc R) where
+  name := "mp_hidden3"
+  params := [.reg keep]
+  results := 1
+  dataBytes := 24
+  stackSlots := 0
+  code :=
+    [.frameAddr (.reg scratch) 0,
+     .call "c_hidden" [.loc (.reg scratch), .loc (.reg keep)] [.reg scratch],
+     .frameAddr (.reg scratch) 0,
+     .load (.reg scratch) .w8 (.loc (.reg scratch)) 8,
+     .bin (.reg scratch) .add (.loc (.reg scratch)) (.loc (.reg keep)),
+     .ret [.loc (.reg scratch)]]
+  cHidden := if listed then ["c_hidden"] else []
+
+/-- The signature of `c_hidden`: a word in, and three words out through a hidden pointer. -/
+def hiddenSig : Core.Sig := ⟨[.u64], .struct (Core.TyList.ofList [.u64, .u64, .u64]) false⟩
+
+/-- The C entry of `c_hidden` that `CEntry.ofSig` makes. -/
+def hiddenEntry : Option CEntry := (CEntry.ofSig 0x5000 "c_hidden" hiddenSig).toOption
+
+/-- The oracle of `c_hidden`: the three words `x + 1`, `x + 2` and `x + 3` for the word `x`, the
+only word of the call that is no address. -/
+def hiddenOracle : Oracle := fun _ call =>
+  { result := 0,
+    bytesOut := (List.range 3).flatMap fun k =>
+      (List.range 8).map fun j => UInt8.ofNat ((call.args.foldl (· + ·) 0 + k + 1) / 256 ^ j) }
+
+/-- Whether `mp_hidden3`, selected for `t`, run from the entry state `entry` with the C entry
+`c_hidden`, returns `2 x + 2` with the stack pointer and the kept registers as at entry. -/
+def hiddenHolds (t : SelTarget) (mkEnv : List UInt8 → CEntry → t.Env)
+    (mkEntry : List UInt8 → BitVec 64 → t.State) (fn : Fn (Loc t.Reg)) (x : Nat) : Bool :=
+  match hiddenEntry, t.kit.select fn >>= t.assemble with
+  | some entry, .ok asm =>
+    match t.patch placement asm with
+    | none => false
+    | some bytes =>
+      let start := mkEntry bytes (BitVec.ofNat 64 x)
+      match runToReturn t (mkEnv bytes entry) 100 start with
+      | none => false
+      | some final =>
+        t.regs final t.sp == t.regs start t.sp &&
+          t.keptRegs.all (fun r => t.regs final r == t.regs start r) &&
+          (t.kit.conv.results[0]?.bind (t.regs final)) == some (BitVec.ofNat 64 (2 * x + 2)) &&
+          (t.world final).length == 1 && t.exitStatus final == none
+  | _, _ => false
+
 /-! ## AArch64 -/
 
 /-- The AArch64 machine of the sample. -/
@@ -131,11 +187,12 @@ def a64Fn : Fn (Loc A64.Reg) := call10 A64.cArgRegs .x19
 -- the ten words are read in order, so an entry that reads nine does not match the events
 #guard !holds A64.target (fun b e => a64Env b { e with arity := 9 }) a64Entry a64Fn take10 5
 
--- an entry whose result goes through a hidden pointer is no entry on this target
-#guard (CEntry.ofSig 0x5000 "c_hidden" hiddenSig).toOption.map
-  (fun e => (a64Env [] e).cEntryAt 0x5000 |>.isNone) == some true
-#guard (CEntry.ofSig 0x5000 "c_take10" take10Sig).toOption.map
-  (fun e => (a64Env [] e).cEntryAt 0x5000 |>.isSome) == some true
+-- a call of C through a hidden pointer passes it in `x8`, and under the word convention fails
+#guard [0, 7, 0xFFFFFFFFFFFFFFF0].all fun x =>
+  hiddenHolds A64.target (fun b e => { a64Env b e with oracle := hiddenOracle }) a64Entry
+    (hidden3 .x0 .x19 true) x
+#guard !hiddenHolds A64.target (fun b e => { a64Env b e with oracle := hiddenOracle }) a64Entry
+  (hidden3 .x0 .x19 false) 7
 
 /-! ## RISC-V 64 -/
 
@@ -160,10 +217,12 @@ def rv64Fn : Fn (Loc RV64.Reg) := call10 RV64.cArgRegs .s1
 -- the ten words are read in order, so an entry that reads nine does not match the events
 #guard !holds RV64.target (fun b e => rv64Env b { e with arity := 9 }) rv64Entry rv64Fn take10 5
 
--- an entry whose result goes through a hidden pointer is no entry on this target
-#guard (CEntry.ofSig 0x5000 "c_hidden" hiddenSig).toOption.map
-  (fun e => (rv64Env [] e).cEntryAt 0x5000 |>.isNone) == some true
-#guard (CEntry.ofSig 0x5000 "c_take10" take10Sig).toOption.map
-  (fun e => (rv64Env [] e).cEntryAt 0x5000 |>.isSome) == some true
+-- a call of C through a hidden pointer passes it in `a0` and does not read it back, and under
+-- the word convention, which reads it back, fails
+#guard [0, 7, 0xFFFFFFFFFFFFFFF0].all fun x =>
+  hiddenHolds RV64.target (fun b e => { rv64Env b e with oracle := hiddenOracle }) rv64Entry
+    (hidden3 .a1 .s1 true) x
+#guard !hiddenHolds RV64.target (fun b e => { rv64Env b e with oracle := hiddenOracle }) rv64Entry
+  (hidden3 .a1 .s1 false) 7
 
 end Millipede.Tests.CCallTargets
