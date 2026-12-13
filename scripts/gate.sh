@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The gate, which stays green on the main branch. It builds the library, its executables and the
-# Lean tests, runs every scripts/test-*.sh, runs the audit, and records the line counts of
-# scripts/loc.sh in build/loc.txt. It prints each check's result and ends with `gate: green` or
-# `gate: red`.
+# The gate, which stays green on the main branch. It builds the library, its executables, the Lean
+# tests and those of Millipede.Tests.Programs, runs every scripts/test-*.sh, runs the audit, and
+# records the line counts of scripts/loc.sh in build/loc.txt. It prints each check's result and
+# ends with `gate: green` or `gate: red`.
 set -u
 cd "$(dirname "$0")/.."
 mkdir -p build
@@ -23,6 +23,7 @@ run() {
 
 run "build library" lake build Millipede Millipede.Lib Millipede.Examples
 run "build tests" lake build Millipede.Tests
+run "build program tests" lake build Millipede.Tests.Programs
 for test in scripts/test-*.sh; do
   [ -e "$test" ] || continue
   run "$(basename "$test" .sh)" bash "$test"

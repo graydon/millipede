@@ -237,7 +237,7 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
       flatFn.run (flatCtx L env calls) fuel (L.dataAddrAt (L.frameOf allocated) sp) (L.world entry)
         args (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
           (L.frameOf allocated).dataBytes) = .returned ⟨out, flatCost⟩ →
-      flatCost ≤ f.body.stepBound .w64 →
+      flatCost ≤ Lower.tickBound .w64 f flatFn →
       ∃ (steps : Nat) (final : L.State), L.stepN env steps entry = some final ∧
         (L.ExitOk entry sp retAddr (L.stackNeed placement allocated) hidden out final ∨
           L.ExitedEarly out final) ∧

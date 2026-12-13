@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.CoreChain
 public import Millipede.Compile.LinTicks
+public import Millipede.Compile.Driver
 
 /-!
 # The machine steps of a function
@@ -129,7 +130,7 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     (limitHolds : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ limit)
     (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
-      machineBound (f.body.stepBound .w64) span instrs.length limit ≤ bound) :
+      machineBound (Lower.tickBound .w64 f flatFn) span instrs.length limit ≤ bound) :
     RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated)
       (some bound) f.sig (f.meaning core) :=
   core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
@@ -137,5 +138,96 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     flat_realises_within proved compiled.compiled callees checked limitHolds boundHolds entry sp
       retAddr args linMem hidden out codeIn entryOk view defined
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
+
+/-- What the bounds of a compiled function are when the driver computes them: from the length of
+its selected code, its lowered form and the declarations of the functions its code calls. -/
+theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {bounds : Driver.Bounds}
+    (ok : Driver.bounds toolchain known fn = .ok bounds) :
+    ∃ length flatFn, toolchain.codeLength fn.allocated = .ok length ∧
+      Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
+      let factor := Driver.costFactor (Lower.tickBound toolchain.width fn.core flatFn)
+        ((Lin.tickSpan fn.allocated.code).getD 0)
+      let callees := (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
+      let calleeCost := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
+      bounds = { cost := { const := factor * (2 * length) + factor * (calleeCost.map (·.const)).sum,
+                           terms := calleeCost.flatMap fun c => c.terms.map fun t => (t.1, factor * t.2) },
+                 stack := toolchain.frameBytes fn.allocated +
+                   (callees.map fun callee => (callee.map (·.stack)).getD Driver.cStack).foldr max 0,
+                 bounded := callees.all fun callee => callee.any (·.bounded) } := by
+  unfold Driver.bounds at ok
+  simp only [bind, Except.bind, pure, Except.pure] at ok
+  split at ok
+  · simp [throw, throwThe, MonadExceptOf.throw, Except.bind] at ok
+  · split at ok; · cases ok
+    rename_i length lengthOk
+    split at ok; · cases ok
+    rename_i flatFn lowered
+    exact ⟨length, flatFn, lengthOk, lowered, (Except.ok.inj ok).symm⟩
+
+/-- The allocated code of a function the driver accepts charges cost on every cycle. -/
+theorem _root_.Millipede.Driver.checkCodeLength_span {toolchain : Toolchain} {model : Core.CostModel}
+    {core : Core.Fn} {allocated : Lin.Fn (Lin.Loc toolchain.Reg)}
+    (checked : Driver.checkCodeLength toolchain model core allocated = .ok ()) :
+    ∃ span, Lin.tickSpan allocated.code = some span := by
+  unfold Driver.checkCodeLength at checked
+  cases spanIs : Lin.tickSpan allocated.code with
+  | none => simp [spanIs, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at checked
+  | some span => exact ⟨span, rfl⟩
+
+/-- The instructions a declaration bounds a call by, when it bounds them by a number. -/
+def _root_.Millipede.Core.Decl.bound (decl : Core.Decl) : Option Nat :=
+  if decl.bounded && decl.cost.terms.isEmpty then some decl.cost.const else none
+
+/-- A bound rounded up to a power of two is at least the bound. -/
+theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
+  have := Nat.lt_log2_self (n := 2 * n - 1)
+  rw [Nat.pow_succ] at this
+  unfold Driver.powerOfTwoAbove
+  omega
+
+/-- A number of a list is at most its sum. -/
+theorem le_sum_of_mem {xs : List Nat} {x : Nat} (member : x ∈ xs) : x ≤ xs.sum := by
+  induction xs with
+  | nil => cases member
+  | cons y ys ih => rcases List.mem_cons.mp member with rfl | member <;> grind
+
+/-- What a declaration that bounds a call by a number says of the driver's bounds: every function
+the code calls has a declaration that bounds a call by a number, and the cost of a call is at least
+`costFactor` times twice the selected code and the sum of those numbers. -/
+theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {bound : Nat}
+    (declared : Driver.declare toolchain known fn = .ok decl) (isBound : decl.bound = some bound) :
+    ∃ length flatFn, toolchain.codeLength fn.allocated = .ok length ∧
+      Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
+      (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
+        Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
+      Driver.costFactor (Lower.tickBound toolchain.width fn.core flatFn)
+          ((Lin.tickSpan fn.allocated.code).getD 0) *
+        (2 * length + ((Backend.callSyms fn.allocated.code).map fun sym =>
+          ((Core.Decl.find? known sym).map (·.cost.const)).getD 0).sum) ≤ bound := by
+  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
+  split at declared; · cases declared
+  rename_i bounds boundsOk
+  cases declared
+  obtain ⟨length, flatFn, lengthOk, lowered, rfl⟩ := Driver.bounds_ok boundsOk
+  simp only [Core.Decl.bound, Driver.roundLin, List.map_eq_nil_iff, List.isEmpty_iff,
+    Bool.and_eq_true, List.all_eq_true, Option.any_eq_true, List.mem_map, List.flatMap_eq_nil_iff,
+    forall_exists_index, and_imp, forall_apply_eq_imp_iff₂] at isBound
+  split at isBound
+  rotate_left; · cases isBound
+  rename_i isBounded
+  obtain ⟨allBounded, noTerms⟩ := isBounded
+  cases isBound
+  refine ⟨length, flatFn, lengthOk, lowered, fun sym member => ?_, ?_⟩
+  · obtain ⟨callee, found, calleeBounded⟩ := allBounded sym member
+    have calleeTerms := noTerms sym member
+    simp only [found, Option.map_some, Option.getD_some] at calleeTerms
+    exact ⟨callee, found, by simp [Core.Decl.bound, calleeBounded, calleeTerms]⟩
+  · refine Nat.le_trans (Nat.le_of_eq ?_) (le_powerOfTwoAbove _)
+    simp only [List.map_map, Nat.mul_add]
+    congr 3
+    exact List.map_congr_left fun sym _ => by
+      cases found : Core.Decl.find? known sym <;> simp [found]
 
 end Millipede.Link

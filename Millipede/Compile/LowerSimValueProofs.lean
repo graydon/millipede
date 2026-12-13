@@ -51,12 +51,17 @@ theorem finish_after_tick {ty : Option Ty} {dest : Dest} {fst fst' : Flat.State 
 
 /-- A term whose code after its tick runs code that changes only temporaries, and then code that
 stores its value, finishes normally with the value, as Core's term does. `store` gives the run
-of the whole code after the tick and what it stores, from a destination ready for the value. -/
-theorem Before.stores {low : Lowered} {chk : Checked} {e : Exp} {fst fst₁ : Flat.State width.bits}
-    {ty : Ty} {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e st fst)
-    (typed : chk.ty = some ty) (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
+of the whole code after the tick, charged at most the term's word loops more than the state
+`Stored` describes, and what it stores, from a destination ready for the value. -/
+theorem Before.storesCharged {low : Lowered} {chk : Checked} {e : Exp}
+    {fst fst₁ : Flat.State width.bits} {ty : Ty} {mid : Alloc} {rest : Flat.Stmt}
+    (before : Before run low chk e st fst) (typed : chk.ty = some ty)
+    (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
     (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
-    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂, Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧ Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂ charged,
+      charged ≤ low.after.work ∧
+      Reaches run.flat rest { fst with cost := fst.cost + 1 } { fst₂ with cost := fst₂.cost + charged } ∧
+      Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
     ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
       (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
   have start := before.start typed
@@ -64,10 +69,24 @@ theorem Before.stores {low : Lowered} {chk : Checked} {e : Exp} {fst fst₁ : Fl
   have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest :=
     ⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow grows.1), keep.1,
       Nat.le_trans grows.2.size start.fits⟩
-  obtain ⟨fst₂, reach, stored⟩ := store ready
+  obtain ⟨fst₂, charged, le, reach, stored⟩ := store ready
   rw [typed]
-  exact finish_after_tick reach ((stored_finish ready stored unit).after
-    ⟨fresh.keeps, grows.1, start.inv.allocated, fun _ _ => keep.2⟩)
+  refine finish_after_tick reach (((stored_finish ready stored unit).after
+    ⟨fresh.keeps, grows.1, start.inv.allocated, fun _ _ => keep.2⟩).charge ?_)
+  -- the word loops are paid for by the term's step
+  simpa [stored.cost, fresh.cost, State.tick, Outcome.value] using
+    charge_le before.inv.cost (Nat.le_trans le before.workFits)
+
+/-- `Before.storesCharged` for code that charges nothing after the tick. -/
+theorem Before.stores {low : Lowered} {chk : Checked} {e : Exp} {fst fst₁ : Flat.State width.bits}
+    {ty : Ty} {mid : Alloc} {rest : Flat.Stmt} (before : Before run low chk e st fst)
+    (typed : chk.ty = some ty) (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
+    (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
+    (store : StoreReady run low.scope mid st.tick fst₁ ty low.dest → ∃ fst₂, Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧ Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+    ∃ fuel, Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
+      (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) :=
+  before.storesCharged typed fresh grows unit fun ready =>
+    let ⟨fst₂, reach, stored⟩ := store ready; ⟨fst₂, 0, Nat.zero_le _, reach, stored⟩
 
 /-! ## Atoms -/
 
@@ -91,11 +110,12 @@ theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := by
   -- the atom's code, then the copy
   obtain ⟨fst₁, found⟩ := atomSrc_found (before.inv.tick) srcOk value
   rw [← lowCode]
-  refine before.stores chkTy.symm found.fresh ⟨grows_atomSrc _ _ _ _ _ srcOk,
+  refine before.storesCharged chkTy.symm found.fresh ⟨grows_atomSrc _ _ _ _ _ srcOk,
     grows_copy _ _ _ _ _ _ _ copyOk⟩ (fun unit => (unit ▸ found.holds).unit) fun ready => ?_
   rw [before.inv.scopeWidth] at copyOk
-  obtain ⟨fst₂, reach, stored⟩ := copy_stored (ctx := run.flat) (found.copyReady ready) copyOk
-  exact ⟨fst₂, found.reach.seq reach, stored⟩
+  obtain ⟨fst₂, charged, le, reach, stored⟩ :=
+    copy_stored (ctx := run.flat) (found.copyReady ready) copyOk
+  exact ⟨fst₂, charged, by omega, found.reach.seq reach, stored⟩
 
 /-- Every scalar is below `2 ^ 64` on a 64-bit target. -/
 theorem Scalar.size_le_64 (bits : width.bits = 64) (s : Scalar) : s.size width ≤ 2 ^ 64 := by

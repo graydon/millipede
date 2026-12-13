@@ -230,6 +230,7 @@ def run : Run width where
   flat := e.flat
   dataAddr := e.dataAddr
   dataBytes := e.flatFn.dataBytes
+  work := e.flatFn.work
   free := e.free
   entry := e.mem
   spans := e.view.spans
@@ -382,7 +383,7 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
           rw [tok.span] at hs'; cases hs'
           exact exclusiveApart_get apart (i := cs.length - 1 - i) (j := e.args.spans.length)
             (by omega) (app hidx) (by simp [hs]) (by simp)
-      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, cost := rfl,
+      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, cost := by simp [start],
       scopeWidth := rfl
       hidden := fun n hn => by
         simp only [hiddenSlots] at hn; split at hn <;> simp at hn
@@ -485,7 +486,7 @@ theorem FreshHome.ofSlots {width : Width} {run : Run width} {a : Alloc} {slot wc
     (slots : ∀ n ∈ (varCell run.dataAddr nv).slots, slot ≤ n ∧ n < slot + wc)
     (notFrame : ∀ off, nv.home ≠ .frame off) :
     FreshHome run { a with nextSlot := slot } { a with nextSlot := slot + wc } nv :=
-  ⟨⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩, fits, slots,
+  ⟨⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩, fits, slots,
     fun off h => absurd h (notFrame off)⟩
 
 /-- A parameter passed in one word and kept in the data block, of a type of at most a word that
@@ -522,7 +523,7 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
     write
   -- the home's code puts the address of new bytes of the data block in a fresh slot
   have invA : Inv e.run scope a st fst := at_.inv.realloc (at_.inv.allocated.grow
-    ⟨Nat.le_of_lt slotBelow, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩)
+    ⟨Nat.le_of_lt slotBelow, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩)
   have fitsQ := Nat.le_trans g₂.size fits
   obtain ⟨fstQ, reachQ, freshQ, home⟩ := letHome invA (nv := ⟨ty, .frame off, false⟩)
     (.frame off a₁ (fun _ _ h => by subst h; simp [Ty.isByRef] at byRef) notUnit
@@ -551,9 +552,9 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
     natBytes_bytesToNat] at fresh
   obtain ⟨-, invS, holdsS⟩ := stored_fresh ready
     ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, by simpa [effectiveAddr] using fresh⟩
-  obtain ⟨⟨-, top, size, fit, align⟩, fitsH, -, bytesH⟩ := home.fresh a₂ g₂ fits
+  obtain ⟨⟨-, top, size, fit, align, work⟩, fitsH, -, bytesH⟩ := home.fresh a₂ g₂ fits
   refine ⟨fst', (reachQ.seqs_cons reach), at_.next (cls := .word (ty.size width))
-    ⟨invS.realloc at_.inv.allocated, ⟨⟨by simp, top, size, fit, align⟩, fitsH,
+    ⟨invS.realloc at_.inv.allocated, ⟨⟨by simp, top, size, fit, align, work⟩, fitsH,
       by simp [varCell, Cell.slots], bytesH⟩,
       home.holds _ fst' v (by simp [destReads, fresh.slots a₁.nextSlot (by simp)])
         (fun h => absurd h notUnit) holdsS, Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _
@@ -790,6 +791,6 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
   have g := (grows_lowerParams width e.fn.body _ _ _ _ _ _ _ lowered).slots
   rw [show e.scope.vars = [] from rfl, List.append_nil] at inv
   exact ⟨tys, writable, fst', reach, inv.realloc (inv.allocated.grow
-    ⟨by simp at g ⊢; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩)⟩
+    ⟨by simp at g ⊢; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩)⟩
 
 end Millipede.Lower.Sim

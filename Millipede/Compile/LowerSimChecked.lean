@@ -324,7 +324,7 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
           | simpa [*] using compute_mul (ctx := run.flat) computeReady applied
       rw [← code, ← hd]
       refine before.stores chkTy operands.fresh ⟨g₁.trans g₂,
-        after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩⟩ resNotUnit
+        after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩⟩ resNotUnit
         fun ready => ?_
       rw [hd] at ready ⊢
       obtain ⟨fits, writable⟩ := DestOk.room ready (by rw [result_size]; decide)
