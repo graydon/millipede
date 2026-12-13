@@ -601,13 +601,6 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
 
 /-! ## The program a run links -/
 
-/-- A step bound rounded up to a power of two is at least the bound. -/
-theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
-  have := Nat.lt_log2_self (n := 2 * n - 1)
-  rw [Nat.pow_succ] at this
-  unfold Driver.powerOfTwoAbove
-  omega
-
 /-- The link and the load of a run, as the proof of `programBuilt` reads them: the loaded link of
 the units' objects and the reactor's, what the link of a Linux target gives, the program's compiles
 and the distinct symbols of its units. This is a mix: the first two fields are data, the rest

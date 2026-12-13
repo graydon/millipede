@@ -635,10 +635,10 @@ end Millipede.RV64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of RISC-V 64 Linux**, from the claims of the passes: it is
+/-- **The headline theorem of RISC-V 64 Linux**: it is
 `Compose.link_headline` for `RV64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
-theorem Compose.rv64_headline (claims : PassClaims RV64.link) : Headline.Statement RV64.linux :=
-  Compose.link_headline RV64.link_facts claims (reactorSim RV64.link_facts RV64.reactorRun)
+theorem Compose.rv64_headline : Headline.Statement RV64.linux :=
+  Compose.link_headline RV64.link_facts (reactorSim RV64.link_facts RV64.reactorRun)
 
 end Millipede.Link

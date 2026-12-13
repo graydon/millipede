@@ -4,10 +4,10 @@ public import Millipede.Link.Placed
 public import Millipede.Core.SemProofs
 
 /-!
-# The reactor's code, from the claims of the passes
+# The reactor's code, from the theorems of the passes
 
 `reactorCode_holds` proves `ReactorCode.Holds`, that the build and the loader place the reactor's
-code and the code of `init` and `step` as `ReactorCode` says, from the claims of the passes, and
+code and the code of `init` and `step` as `ReactorCode` says, from the theorems of the passes, and
 `Compose.link_headline` joins it with a target's proof that its machine simulates the reactor.
 
 The link and the loader place each module as `UnitPlaced` says and the reactor at the entry, as
@@ -27,15 +27,6 @@ declare, and `Steps.noC` that no unit calls C.
 namespace Millipede.Link
 
 open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock callSyms)
-
-/-- The claims of the passes that the reactor's code rests on. This is proof-only evidence. -/
-structure PassClaims (L : LinkTarget) : Prop where
-  /-- code keeps its declared cost -/
-  cost : Pending.Cost.Statement L
-
-/-- The claims one function's theorem rests on, among the claims of the passes. -/
-theorem PassClaims.fn {L : LinkTarget} (claims : PassClaims L) : FnClaims L :=
-  ⟨claims.cost⟩
 
 /-! ## Composing the modules -/
 
@@ -95,7 +86,7 @@ linked program realises its declaration. The proof is by induction on a compile'
 declarations it is compiled against are exports of earlier units, whose functions realise theirs
 by the induction hypothesis, and the compile's own symbols mean its functions by
 `Separate.steps`, so `UnitBuild.realises` applies to the build `unitBuilt` gives. -/
-theorem realise_steps {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L)
+theorem realise_steps {L : LinkTarget} (proved : L.Facts)
     {run : HeadlineRun} {steps : List CompileStep} (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) :
     ∀ step ∈ steps, ∀ f ∈ step.module.fns, built.program.Realises f.name := by
@@ -135,7 +126,7 @@ theorem realise_steps {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L
           cStack := fun sym imported => by
             simp [linked.compiles.noC linked.links step member] at imported,
           placed := built.units _ member, means }
-      have realised := unit.realises proved claims.fn
+      have realised := unit.realises proved
         { compiled := after.compiled,
           externs := fun parts partsOk fn fnMember sym sig site => by
             simp [Driver.compileUnit_cImports after.compiled partsOk
@@ -165,7 +156,7 @@ def callee (built : ProgramBuilt L run steps) (sym : String) (addr : Nat) : Call
 
 /-- `init` or `step` realises its Core meaning where the build places it, within its stack and its
 cost, by `realise_steps` and `canonical_realisesCore`. -/
-theorem entryCode (proved : L.Facts) (claims : PassClaims L) (built : ProgramBuilt L run steps)
+theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) {sym : String}
     (isEntry : sym = run.entry.init ∨ sym = run.entry.step) {stubSteps : Nat}
     (stepsFit : ∀ bound, run.built.stepBound = some bound →
@@ -174,7 +165,7 @@ theorem entryCode (proved : L.Facts) (claims : PassClaims L) (built : ProgramBui
   obtain ⟨⟨step, stepMember, f, fMember, named⟩, ⟨addr, placed⟩, sigOf, fits, stack⟩ :=
     built.entries sym isEntry
   subst named
-  have realised := realise_steps proved claims built linked step stepMember f fMember
+  have realised := realise_steps proved built linked step stepMember f fMember
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
@@ -185,11 +176,11 @@ theorem entryCode (proved : L.Facts) (claims : PassClaims L) (built : ProgramBui
 end ProgramBuilt
 
 /-- **The build and the loader place the reactor's code and the code of `init` and `step`**, as
-`ReactorCode` says, by the claims of the passes. The link and the loader give the run what
+`ReactorCode` says, by the theorems of the passes. The link and the loader give the run what
 `ProgramBuilt` lists, by `programBuilt`. The program's compiles come from `Separate.steps`, whose
 symbols mean their functions because the link refuses a symbol declared twice, and the code of
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
-theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L) :
+theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
     ReactorCode.Holds L := by
   intro run assumptions
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
@@ -197,9 +188,9 @@ theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (claims : PassClai
   have linked : StepsLinked L run steps := ⟨compiles, mean distinct, assumptions.links⟩
   obtain ⟨built⟩ := programBuilt proved assumptions compiles
   obtain ⟨initAddr, initCode⟩ :=
-    built.entryCode proved claims linked (Or.inl rfl) built.initSteps
+    built.entryCode proved linked (Or.inl rfl) built.initSteps
   obtain ⟨stepAddr, stepCode⟩ :=
-    built.entryCode proved claims linked (Or.inr rfl) built.stepSteps
+    built.entryCode proved linked (Or.inr rfl) built.stepSteps
   exact ⟨{
     placement := built.placement
     asm := built.asm
@@ -217,13 +208,13 @@ theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) (claims : PassClai
     initCode := initCode
     stepCode := stepCode }⟩
 
-/-- **The headline theorem of a Linux target**, from the claims of the passes and the target's
+/-- **The headline theorem of a Linux target**, from the theorems of the passes and the target's
 proof that its machine simulates the reactor: the build and the loader place the reactor and the
 code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`, so the machine simulates
 the source reactor, and it is deterministic. -/
-theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts) (claims : PassClaims L)
+theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
     (reactorSim : ReactorCode.Holds L → ReactorSim L.target) : Headline.Statement L.target :=
-  Compose.headline L.target (reactorSim (reactorCode_holds proved claims))
+  Compose.headline L.target (reactorSim (reactorCode_holds proved))
     (LinkTarget.semantics_deterministic proved)
 
 end Millipede.Link

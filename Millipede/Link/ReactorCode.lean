@@ -14,7 +14,7 @@ build and the loader place for a run of the headline theorem: the reactor's code
 patched to reach `init` and `step`, and the code of `init` and `step`, which realises their Core
 meanings within their declared stack and cost. A target's proof that its machine simulates the
 reactor, `ReactorSim`, starts from `ReactorCode.Holds`, and `Millipede.Link.reactorCode_holds`
-proves it from the claims of the passes.
+proves it from the theorems of the passes.
 
 The file holds what any such proof needs of the call of a callee from the reactor: the root's view
 in memory, when the root passes by reference, what a source call of the reactor gives, and what the

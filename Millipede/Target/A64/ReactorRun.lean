@@ -599,10 +599,10 @@ end Millipede.A64
 
 namespace Millipede.Link.Compose
 
-/-- **The headline theorem of AArch64 Linux**, from the claims of the passes: it is
+/-- **The headline theorem of AArch64 Linux**: it is
 `Compose.link_headline` for `A64.link`, whose machine `reactorSim` proves simulates the source
 reactor. -/
-theorem a64_headline (claims : PassClaims A64.link) : Headline.Statement A64.linux :=
-  Compose.link_headline A64.link_facts claims (reactorSim A64.link_facts A64.reactorRun)
+theorem a64_headline : Headline.Statement A64.linux :=
+  Compose.link_headline A64.link_facts (reactorSim A64.link_facts A64.reactorRun)
 
 end Millipede.Link.Compose
