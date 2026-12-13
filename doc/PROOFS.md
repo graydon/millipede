@@ -436,13 +436,15 @@ gives `UnitLinked.externs` vacuously, because no unit calls C.
 
 `Separate` in `Millipede/Link/Program.lean` describes a program compiled one module at a time, in
 which each module is compiled by `Driver.compileUnit` against declarations of earlier units only,
-and the source meanings are extended by the module's functions. Nothing in it joins the bodies of
-several modules. `Separate.steps` in `Millipede/Link/Steps.lean` lists the compiles in link order.
+and each instance of a generic function by `Driver.compileInstance` in the earlier unit of its
+generic function, as `CompileStep.Compiles` says, and the source meanings are extended by the
+module's or the instance's functions. Nothing in it joins the bodies of several modules.
+`StepFacts` in `Millipede/Link/StepFacts.lean` says what both kinds of compile give the link. `Separate.steps` in `Millipede/Link/Steps.lean` lists the compiles in link order.
 When the units declare distinct symbols, which `linkUnits` checks, it also shows that each
 function's symbol means the function in the meanings of the whole program.
 
-`realise_steps` in `Millipede/Link/Built.lean` proves that every function of every compile realises
-its declaration, by induction on a compile's position in link order:
+`realise_steps` in `Millipede/Link/Built.lean` proves that every function of every compile that is
+not generic realises its declaration, by induction on a compile's position in link order:
 
 ```
 module 1  ──UnitBuild.realises──▶  exports of module 1 realised
@@ -949,9 +951,9 @@ object that defines a C function, and the machine environment of a loaded progra
 C functions, which the link would have to place at the addresses it gives their symbols;
 `Driver.bounds` makes the bounds of a function that calls a C function that declares less than both
 its cost and its stack unbounded, so the stack of such a program is not bounded and the machine may
-fault at its stack's end. It covers programs of concrete modules, because
-`Separate` does not list the units of the instances of generic functions, whose compiles
-`Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
+fault at its stack's end. It covers programs with instances of generic functions only when each
+instance's code costs at most its declaration, the open claim `InstanceCost.Statement` of
+`doc/claims/link.md`, and not a module that defines both generic functions and others. It
 is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
