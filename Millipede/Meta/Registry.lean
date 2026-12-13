@@ -85,6 +85,9 @@ structure FnDecl where
   the place over the parameters, in which parameter `k` is the variable with unique id `k`, and
   whether the accessor has a `requires` clause, which each use then tests -/
   accessor? : Option (Pl × Bool) := none
+  /-- whether the function writes a frozen field of a place it is lent, directly or through a
+  callee, which only `init` and the functions it calls may do -/
+  writesFrozen : Bool := false
   deriving Inhabited
 
 /-- Whether the function calls an extern, directly or through its callees; such a function has

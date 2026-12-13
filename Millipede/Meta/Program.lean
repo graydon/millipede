@@ -215,6 +215,8 @@ deriving instance ToExpr for Link.ProgramEntry
     elabGenerated (← `(public def $(rootIdent (name ++ `StepPreserves)) : Prop :=
       $preserves)) [name ++ `StepPreserves]
     checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
+  -- the relation of the root's guards, which every step keeps
+  programRelation name root rootTy step
   liftTermElabM do
     addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
   modifyEnv fun env => programExt.addEntry env (name, { entry, units })

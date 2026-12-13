@@ -14,8 +14,10 @@ Millipede/Meta/Effect.lean
 Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
+Millipede/Meta/Guard.lean
 Millipede/Meta/Indices.lean
 Millipede/Meta/Ir.lean
+Millipede/Meta/Keeps.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean
@@ -27,6 +29,7 @@ Millipede/Meta/Proofs.lean
 Millipede/Meta/Quantity.lean
 Millipede/Meta/Refine.lean
 Millipede/Meta/Registry.lean
+Millipede/Meta/Relation.lean
 Millipede/Meta/Sealed.lean
 Millipede/Meta/Slice.lean
 Millipede/Meta/SliceOps.lean

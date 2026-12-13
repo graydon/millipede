@@ -5,8 +5,10 @@ public import Millipede.Meta.Ops
 public import Millipede.Meta.Place
 public import Millipede.Meta.Capability
 public import Millipede.Meta.Slice
+public import Millipede.Meta.Relation
 public meta import Lean
 public meta import Millipede.Meta.Slice
+public meta import Millipede.Meta.Relation
 public meta import Millipede.Meta.Place
 public meta import Millipede.Meta.Quantity
 public meta import Millipede.Meta.Capability
@@ -771,6 +773,12 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         return reqs ++ (← checkBlock ctx' rest valueTy)
     let (sliced?, reqs) ← withRequires (sliceStmts? (sliceChecker ctx) stx)
     if let some sts := sliced? then
+      if last && valueTy != .unit then
+        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
+    -- an assignment to a guarded place is refused or tests its transition relation
+    let (guarded?, reqs) ← withRequires (guardedAssign? (sliceChecker ctx) (refuseReadOnly ctx) stx)
+    if let some sts := guarded? then
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)

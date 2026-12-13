@@ -487,8 +487,8 @@ def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs :
   if xs.isEmpty then pure f else `($f $xs*)
 
 /-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
-states `specStatement`, and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state
-`f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
+states `specStatement`, `f.keeps` states `keepsStatement`, and `f.safe`, `f.contract`,
+`f.denote_eq` and `f.cost_le` state `f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
 def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
   let goal (part : Name) : TermElabM (Option Expr) := pure (some (mkConst (decl.name ++ part)))
   match thm with
@@ -498,6 +498,7 @@ def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := 
   | .str _ "contract" => goal `Contract
   | .str _ "denote_eq" => goal `DenoteEq
   | .str _ "cost_le" => goal `CostLe
+  | .str _ "keeps" => return some (← keepsStatement decl)
   | _ => return none
 
 /-- Define the normal form `f` as an alias of `hidden`, the private definition that holds its
