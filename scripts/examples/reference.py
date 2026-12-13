@@ -125,6 +125,21 @@ def http(data):
     return bad, 0
 
 
+def wire(out_len, *rest):
+    rest = list(rest) + [0] * 72
+    header, body = rest[:6], rest[7:7 + min(rest[6], 64)]
+    out_len = min(out_len, 64)
+    encoded = [b for f in header for b in (f // 256, f % 256)]
+    response = encoded + [len(body) // 256, len(body) % 256] + [b % 256 for b in body]
+    results = []
+    for written in (response, encoded):
+        if len(written) <= out_len and len(body) < 65536:
+            results.append(" ".join(map(str, [len(written)] + written)))
+        else:
+            results.append("E")
+    return " ".join(results)
+
+
 CALLS = {
     "kindOf": lambda xs: kind_of(xs[0]),
     "capped": lambda xs: capped(xs[0]),
@@ -134,6 +149,7 @@ CALLS = {
     "cursor": lambda xs: cursor(*xs),
     "bump": bump,
     "pool": pool,
+    "wire": lambda xs: wire(*xs),
 }
 
 name = sys.argv[1]

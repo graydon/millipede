@@ -8,7 +8,9 @@
 # which calls each function through the C calling convention, a cursor as a pointer, a length
 # and a pointer to its window, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
-# input of scripts/examples/upper and scripts/examples/http. The reactor `capUpper` of
+# input of scripts/examples/upper and scripts/examples/http. The corpus `wire` writes DNS-style
+# responses with the writers of Millipede/Examples/WireA.lean and WireB.lean, once with a test of
+# room and once with a sticky writer, and compares the bytes written. The reactor `capUpper` of
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
 # on the inputs of `upper`. Every output and exit status is compared with that of
 # scripts/examples/reference.py.
@@ -53,10 +55,13 @@ import Millipede.Examples.Http
 import Millipede.Examples.CapUpper
 import Millipede.Examples.GenericC
 import Millipede.Examples.CursorB
+import Millipede.Examples.WireB
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
 mp emit Millipede.Examples.CursorB "$clean/examples/cursorb.o"
+mp emit Millipede.Examples.WireA "$clean/examples/wirea.o"
+mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
