@@ -1494,3 +1494,35 @@ does. The proof of the statement follows the run as `Borrow.NoAlias.statement` d
 runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
 changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
 semantics on pairs of secrets and compares step counts, and the machine model is not run.
+## Failure atomicity (F6)
+
+`mp def atomic f …` marks a function whose `err` leaves each exclusive parameter as it was. The
+word follows `def` and `inline`, so it reads as a property of the definition, as `inline` does.
+`FnDecl.atomic` publishes the mark, so a caller in another module reads it from the registry.
+
+The check in `Meta/Atomic.lean` is a dataflow pass over the typed body. Its state is the latest
+write that may have happened and the pending results of atomic calls, which become writes on their
+`ok` path. At a loop's head it iterates to a fixpoint, since a write in one iteration precedes an
+`err` in the next. The check is a filter and a source of hints, and the proof is the evidence: it
+refuses with the write and the `err` it names, and it gives `vcgen` one invariant per loop, which
+says that the carried exclusive parameters are unchanged while no write has happened. A wrong
+check therefore leaves `f.atomic` unproved rather than proving something false, and the seeded bug
+of `Tests/MetaAtomic.lean` shows it.
+
+The clause `∀ e, result = err e → p' = p ∧ …` is conjoined into `f.Post`, so a caller's `vcgen`
+sees it with no new lemma. It is also stated alone as `f.atomic`, proved first, and `f.spec` is
+proved from the `ensures` clause and `f.atomic` by `Atomic.post_and`, so neither the automation nor
+the user proves the clause twice. `f.atomic` is a contract theorem that `contractStatement`
+regenerates, so the checks of sealed theorems accept it. `Atomic.keeps` turns the clause into the
+step that an invariant needs, given the `ok` path alone, as `SessionServer.handle_keeps` uses it.
+
+An atomic function returns a `Result`, has an exclusive parameter, is neither generic nor
+effectful, and takes no exclusive slice or cursor. A slice's final value is not of its parameter's
+type, and the other cases would need their own invariants; each is refused with its reason. There
+is no `mp prove` for `f.atomic`: when the automation fails, the theorem is unproved and `mp prove`
+proves the whole postcondition.
+
+`Proofs.loopWorlds` counted only the last loop of a block, because a `return` in a `match` arm left
+the fold's step. It now counts every loop, so functions with a loop followed by another loop or an
+`if` with a loop prove automatically. It still skips loops inside a `match` arm, which the atomic
+check's hints include.
