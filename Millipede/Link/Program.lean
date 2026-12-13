@@ -140,8 +140,14 @@ structure Build where
   image : Obj.Image
   /-- the bytes of the executable -/
   executable : List UInt8
-  /-- the bytes of stack the program needs below the stack pointer it starts with, when the
-  declarations of `init` and `step` bound their stack -/
+  /-- the C functions no object defines, with the addresses the link gave them -/
+  cSymbols : List (String × Nat)
+  /-- the bytes of stack the reactor's frame and the code of `init` and `step` need below the stack
+  pointer it starts with, as their declarations state it, where a call of a C function that
+  declares no stack is charged its return address only -/
+  codeStack : Nat
+  /-- the bytes of stack the program needs below the stack pointer it starts with, `codeStack`, when
+  the declarations of `init` and `step` bound their stack -/
   stackBound : Option Nat
   /-- a bound on the instructions the machine runs for one call of `init` or `step`, the reactor's
   own instructions included, rounded up to a power of two, when the declarations of `init` and
@@ -165,40 +171,69 @@ def checkRoot (width : Core.Width) (entry : ProgramEntry) : Except String Unit :
 def declaredSymbols (units : List CompiledUnit) : List String :=
   (CompiledUnit.exports units).map (·.name)
 
-/-- Why the C functions the units call cannot be linked: each must be defined by some object and
-declared by no unit, because a symbol a unit declares is Millipede code, which a call of C would
-reach with the wrong meaning. -/
-def cImportProblems (units : List CompiledUnit) : List String :=
+/-- Why the C functions the units call cannot be linked: each must be defined by some object or
+given an address, and declared by no unit, because a symbol a unit declares is Millipede code,
+which a call of C would reach with the wrong meaning. -/
+def cImportProblems (units : List CompiledUnit) (cSymbols : List (String × Nat)) : List String :=
   units.flatMap fun unit => unit.cImports.filterMap fun sym =>
     if sym ∈ declaredSymbols units then
       some s!"link: {sym} is called as a C function, but a Millipede unit defines it"
-    else if !(units.any fun other => other.object.definedGlobals.contains sym) then
-      some s!"link: no object defines the C function {sym}"
+    else if !(units.any fun other => other.object.definedGlobals.contains sym) &&
+        !(cSymbols.any (·.1 == sym)) then
+      some s!"link: no object defines the C function {sym} and no address is given for it"
     else none
 
 /-- Check that no symbol is declared by two units, as `ld` refuses a symbol defined twice, and
-that each C function a unit calls is defined by an object and declared by no unit. -/
-def checkSymbols (units : List CompiledUnit) : Except String Unit :=
+that each C function a unit calls is defined by an object or given an address, and declared by no
+unit. -/
+def checkSymbols (units : List CompiledUnit) (cSymbols : List (String × Nat)) :
+    Except String Unit :=
   let names : List String := declaredSymbols units
   if names.Nodup then
-    match cImportProblems units with
+    match cImportProblems units cSymbols with
     | [] => .ok ()
     | problem :: _ => .error problem
   else
     let twice : List String := names.filter fun name => names.count name > 1
     .error ("link: " ++ twice.headD "" ++ " is defined by more than one unit")
 
+/-- The exports the linker gives `objects` linked with `opts`, the C functions' first, or `none`
+when their symbols do not resolve. -/
+def symbolExports (objects : List Obj.Object) (opts : Linker.LinkOptions) :
+    Option (List Linker.Export) :=
+  (Linker.resolve (Linker.imageLayout objects opts) 0 opts.cExports objects).toOption.map
+    (·.exports)
+
+/-- The address of the first export of `sym`, if any. -/
+def exportAddress (exports : Option (List Linker.Export)) (sym : String) : Option Nat := do
+  let exports ← exports
+  (exports.find? fun ex => ex.name == sym).map (·.addr)
+
+/-- The address, before the load bias, that the linker gives the global symbol `sym` of `objects`
+or the C function `sym` of `opts`, or `none` when the objects do not resolve or no such symbol is
+defined. -/
+def symbolAddress (objects : List Obj.Object) (opts : Linker.LinkOptions) (sym : String) :
+    Option Nat :=
+  exportAddress (symbolExports objects opts) sym
+
+/-- Whether no symbol a unit declares is at the address of a C function a unit calls, so that no
+call of Millipede code is a call of C, given the address of each symbol. -/
+def cApart (units : List CompiledUnit) (addr : String → Option Nat) : Bool :=
+  (declaredSymbols units).all fun sym => units.all fun unit => unit.cImports.all fun c =>
+    addr sym == none || addr sym != addr c
+
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
-each C function a unit calls must be defined by an object and declared by no unit, `init` and
+each C function a unit calls must be defined by an object or given an address in `cSymbols`, and
+declared by no unit, no symbol a unit declares may be at a C function's address, `init` and
 `step` must be declared by some unit with the reactor's signature, and with bounded stacks when no
 unit calls C on a system whose system calls the program makes itself, the root must have a
 starting value written as zero bytes and be passed by reference, and the program's bounds come
 from the declarations of `init` and `step` and the reactor's own. -/
-def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry) :
-    Except String Build := do
+def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry)
+    (cSymbols : List (String × Nat) := []) : Except String Build := do
   checkRoot toolchain.width entry
-  checkSymbols units
+  checkSymbols units cSymbols
   let decls : List Core.Decl := CompiledUnit.exports units
   let declOf (sym : String) : Except String Core.Decl :=
     match Core.Decl.find? decls sym with
@@ -214,13 +249,17 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
   let rootBytes : Nat := entry.root.size toolchain.width
   let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
   let objects : List Obj.Object := units.map (·.object) ++ [stub]
-  let image ← toolchain.objectFormat.link objects { entry := toolchain.entrySymbol }
+  let opts : Linker.LinkOptions := { entry := toolchain.entrySymbol, cSymbols }
+  let image ← toolchain.objectFormat.link objects opts
+  unless cApart units (symbolAddress objects opts) do
+    throw "link: a symbol a unit declares is at the address of a C function"
   let bounded : Bool := init.bounded && step.bounded
   let constant : Bool := init.cost.terms.isEmpty && step.cost.terms.isEmpty
   let stubSteps : Nat × Nat := toolchain.stubSteps rootBytes
-  return { objects, image, executable := toolchain.objectFormat.writeExecutable image,
-           stackBound := if bounded then
-             some (toolchain.stubStack rootBytes + max init.stack step.stack) else none,
+  let codeStack : Nat := toolchain.stubStack rootBytes + max init.stack step.stack
+  return { objects, image, executable := toolchain.objectFormat.writeExecutable image, cSymbols,
+           codeStack,
+           stackBound := if bounded then some codeStack else none,
            stepBound := if bounded && constant then
              some (Driver.powerOfTwoAbove
                (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))

@@ -93,7 +93,7 @@ the target that emits the same events and ends in a matched pair, and the target
 step or a well-founded index decreases, so the target cannot stall while the source runs on.
 
 The machine simulates the reactor when such a simulation exists and starts matched, which is what
-`ReactorSim` in `Millipede/Link/Compose.lean` says, together with the bounds. Each reactor step is
+`BoundedSim` in `Millipede/Link/Compose.lean` says, together with the bounds. Each reactor step is
 answered within the step bound, and the stack pointer stays within the stack bound at every matched
 state and along every answer.
 
@@ -103,8 +103,9 @@ deterministic, `LinkTarget.semantics_deterministic`, and the source reactor neve
 the source can run far enough for the target to reach a matched state by going on. From it,
 `ForwardSim.safe` proves that the machine never gets stuck, `ForwardSim.prefixTraces_iff` that the
 prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
-`ForwardSim.KeepsAlong.holds` the stack bound. `Compose.headline` joins these into
-`Headline.Statement` for any target whose machine is deterministic and simulates the reactor.
+`ForwardSim.KeepsAlong.holds` the stack bound. `Compose.holds` joins these into the four
+properties of `Headline.Holds` for one run whose machine is deterministic and simulates the
+reactor, `BoundedSim`.
 
 ### What the composition needs of a target
 
@@ -156,11 +157,19 @@ PassClaims L  +  L.Facts
 ReactorCode.Holds L      the reactor's code and the code of init and step are placed and realise
    │  reactorSim                         (Link/Reactor.lean, from ReactorRun L)
    ▼
-ReactorSim L.target  +  LinkTarget.semantics_deterministic
-   │  Compose.headline                   (Link/Compose.lean)
+ReactorSim L  +  LinkTarget.semantics_deterministic
+   │  Compose.holds                      (Link/Compose.lean)
    ▼
-Headline.Statement L.target
+Headline.Holds, for each run          Compose.link_run  (Link/Built.lean)
+   │  HeadlineRun.CLinked.of_noC          HeadlineRun.CLinked.of_table, from L.CFacts
+   ▼                                      ▼
+Headline.Statement L.target           Headline.CStatement L   (Link/CHeadline.lean)
 ```
+
+A run, `HeadlineRun`, carries the C units it links and the entries its machine holds, and
+`HeadlineRun.CLinked` is what the chain needs of that machine. A run without C has it from
+`L.Facts`, and a run with C from the table's hypotheses and `L.CFacts`, so one proof gives both
+headlines.
 
 `ReactorCode.Holds` says that for every run the headline is about, the build and the loader place
 the reactor's own code at the entry, patched to reach `init` and `step`, and that the code of `init`
@@ -238,13 +247,15 @@ them. A C function is an external symbol, as the design has it: Millipede's link
 relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
 the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
 supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
-there (`CLinked`) and that the addresses are apart from Millipede's code (`CApart`), and takes
-conformance to the C convention, `DECISIONS.md` 31, as the machine model's one step. That
-route was chosen over linking C objects as opaque code regions, because it keeps the verified linker
-to Millipede's own objects, and C code is anyway trusted. `Headline.CStatement` states the headline
-under them and is not proved: `doc/claims/link.md` lists what it waits for. The headline proved
-today covers programs that call no C, and `Steps.noC` shows that a program linked from Millipede
-units alone calls none; `Steps.cDefined` is the fact with C units among the linked ones.
+there (`cEntries`, at the build's addresses `Build.cAddress`), and takes conformance to the C
+convention, `DECISIONS.md` 31, as the machine model's one step. That the addresses are apart from
+Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is either an object
+the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
+from as an export. That route was chosen over linking C objects as opaque code regions,
+because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
+`Headline.CStatement` is the headline under them, proved for x86-64 by `Compose.x64_cheadline`.
+`Steps.noC` shows that a program linked from Millipede units alone calls no C, and
+`Steps.cDefined` is the fact with C units among the linked ones.
 `Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
 by `linkUnits` for the system linker's C object.
 
@@ -1001,12 +1012,15 @@ under `Millipede/` that holds each.
 | theorem or claim | file | what it says |
 |---|---|---|
 | `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
-| `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, from its `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.link_run` | `Link/Built.lean` | the four properties for one run, with or without C, from `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, the runs without C |
+| `Link.Compose.link_cheadline`, `LinkTarget.CFacts` | `Link/CHeadline.lean` | the headline with C for a `LinkTarget`, from what it proves of C entries |
+| `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux, from `PassClaims` |
 | `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
 | `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux, from `PassClaims` |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
-| `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
+| `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
 | `A64.reactorRun` | `Target/A64/ReactorRun.lean` | AArch64 runs its own reactor |
@@ -1021,7 +1035,7 @@ under `Millipede/` that holds each.
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
-| `Headline.CStatement`, `CApart`, `CLinked` | `Link/CTable.lean` | the headline with C, stated |
+| `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
 | `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |

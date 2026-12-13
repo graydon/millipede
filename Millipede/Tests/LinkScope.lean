@@ -304,7 +304,8 @@ info: @programBuilt : ∀ {L : LinkTarget},
   L.Facts →
     ∀ {run : HeadlineRun},
       HeadlineRun.Assumptions L.target run →
-        ∀ {steps : List CompileStep}, Steps L.toolchain run.units steps → Nonempty (ProgramBuilt L run steps)
+        HeadlineRun.CLinked L run →
+          ∀ {steps : List CompileStep}, Steps L.toolchain run.units steps → Nonempty (ProgramBuilt L run steps)
 -/
 #guard_msgs in #check @programBuilt
 
@@ -328,6 +329,10 @@ fields:
   Millipede.Link.ProgramBuilt.code : self.placement.code = self.program.code
   Millipede.Link.ProgramBuilt.symbols : self.placement.symbolAddr = self.program.symbolAddr
   Millipede.Link.ProgramBuilt.codeIn : L.CodeIn (run.env L) run.loaded.memory self.program.code
+  Millipede.Link.ProgramBuilt.addrs : ∀ (sym : String),
+      self.program.symbolAddr sym = Build.cAddress L.toolchain run.built run.config sym
+  Millipede.Link.ProgramBuilt.cStack : ∀ (sym : String),
+      ¬sym ∈ declaredSymbols run.units → self.program.symbolStack sym = Driver.cStack
   Millipede.Link.ProgramBuilt.entries : ∀ (sym : String),
       sym = run.entry.init ∨ sym = run.entry.step →
         (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym) ∧
@@ -352,6 +357,8 @@ constructor:
     (start : Backend.SelTarget.codeAddr placement asm 0 = BitVec.ofNat 64 run.loaded.entry)
     (code : placement.code = program.code) (symbols : placement.symbolAddr = program.symbolAddr)
     (codeIn : L.CodeIn (run.env L) run.loaded.memory program.code)
+    (addrs : ∀ (sym : String), program.symbolAddr sym = Build.cAddress L.toolchain run.built run.config sym)
+    (cStack : ∀ (sym : String), ¬sym ∈ declaredSymbols run.units → program.symbolStack sym = Driver.cStack)
     (entries :
       ∀ (sym : String),
         sym = run.entry.init ∨ sym = run.entry.step →

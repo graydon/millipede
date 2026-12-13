@@ -71,7 +71,8 @@ theorem inFrame_iff (code : ReactorCode X64.link run) {state : MachState} :
 /-- The call of a callee the reactor needs is the layout's. -/
 theorem callOk (code : ReactorCode X64.link run) {callee : Callee} (reaches : code.CallReaches callee) :
     code.layout.CallOk callee.sym callee.addr callee.need :=
-  ⟨reaches.placed, rfl, reaches.room, reaches.fits, reaches.above⟩
+  ⟨reaches.placed, by simpa [X64.target, cEntryAt, layout] using reaches.noC, reaches.room, reaches.fits,
+    reaches.above⟩
 
 /-- The machine at a callee's entry, reached by `steps` of the reactor's from `state` in the frame,
 is what the target's `Entered` says. -/

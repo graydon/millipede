@@ -12,7 +12,9 @@ meta import Millipede.Tests.E2EPrograms
 in its root, and whose `step` exits with the root. A C function is an external symbol, whose address
 the system linker supplies. Here `twiceObject`, `lea rax, [rdi + rdi]; ret`, stands for that step:
 `Link.linkUnits` links it with the module's unit as a unit that declares nothing, so that the
-module's call reaches an address, and `Build.cAddress` reads that address. The machine model never
+module's call reaches an address, and `Build.cAddress` reads that address. `runAt` links the
+module alone, with `c_twice` given at an address where the system would place it, as
+`Link.linkUnits` takes C functions that no object defines. The machine model never
 runs the object's bytes: it is given the entry `CEntry.ofSig` makes there, by `Link.cEntries`, and
 a call of the address is one step that makes one extern call. The oracle answers `c_twice` with
 twice its argument, so the source reactor emits the call and then an exit with status 42, and the
@@ -20,7 +22,9 @@ machine's run must have the same events and exit with status 42.
 
 Seeding a bug in the table, an address one byte off, makes the call run the object's own bytes as
 Millipede code, which the model does not treat as C, and the guards on the events and the exit
-status fail.
+status fail. That is why `Link.Headline.CStatement` takes the table at the build's addresses.
+`cHeadlineAssumptionsHold` checks the premises of `Link.Compose.x64_cheadline`, the headline for
+this program, that a computation decides.
 -/
 
 namespace Millipede.Tests.CLink
@@ -94,6 +98,10 @@ def sourceEvents : Nat → Link.Reactor.State → List Event × Bool
          { call := { name := .syscall 60, args := [42], bytesIn := [] },
            answer := { result := 0, bytesOut := [] } }], true)
 
+/-- Where the system places `c_twice` when no object defines it, in the image's addresses: below
+the image, within reach of a call. -/
+def cAddr : Nat := 0x300000
+
 /-- The C entries for the program: the address of `c_twice` as the linker placed the stand-in for
 the system linker's C object, shifted by `skew` bytes, with the signature's entry. -/
 def table (built : Link.Build) (skew : Nat) : Option (List CEntry) :=
@@ -123,6 +131,69 @@ def expected : Option (List Event) :=
 #guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
   | some built => (table built 0).map (·.map (·.symbol)) = some ["c_twice"] ∧
       (table built 0).map (·.map (·.arity)) = some [1]
+  | none => False
+
+/-- The calls of C the program makes: `c_twice` at its signature. -/
+def calls : List (String × Sig) := [("c_twice", twiceSig)]
+
+/-- Whether the premises of `Link.Compose.x64_cheadline` that a computation decides hold for the
+program, its C function an object or given at `cSymbols`: the C units declare nothing, the units
+link and load, the entries are the build's, and the stack of the code fits the stack region. -/
+def cHeadlineAssumptionsHold (cUnits : List CompiledUnit) (cSymbols : List (String × Nat)) :
+    Bool := Option.isSome do
+  let unit ← (Driver.compileUnit X64.linuxToolchain [] cfnModule).toOption
+  let built ← (Link.linkUnits X64.linuxToolchain (cUnits ++ [unit]) entry cSymbols).toOption
+  let _ ← (Elf.load .x86_64 loadConfig built.executable).toOption
+  let _ ← (Link.cEntries (built.cAddress X64.linuxToolchain loadConfig) calls).toOption
+  if cUnits.all (·.interface.exports.isEmpty) && built.codeStack ≤ loadConfig.stackSize
+  then some () else none
+
+#guard cHeadlineAssumptionsHold [twiceUnit] []
+#guard cHeadlineAssumptionsHold [] [("c_twice", cAddr)]
+
+-- A program with C has no stack bound, so the premise on the stack is on the code's own stack,
+-- which is positive.
+#guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
+  | some built => built.stackBound = none ∧ 0 < built.codeStack
+  | none => False
+
+/-- The machine's run of the program linked with `c_twice` given at `cAddr`, with its entry
+`skew` bytes off. -/
+def runAt (skew : Nat) : Option MachineRun := do
+  let unit ← (Driver.compileUnit X64.linuxToolchain [] cfnModule).toOption
+  let built ← (Link.linkUnits X64.linuxToolchain [unit] entry [("c_twice", cAddr)]).toOption
+  let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
+  let entries ← table built skew
+  let env := X64.withC (X64.machEnv oracle loaded) entries
+  return runMachine env 10000 (X64.startState loaded) loadConfig.stackTop 0
+
+-- Linked with `c_twice` at an address, with no C object, the run is the source's, and an entry a
+-- byte off makes the call reach no code.
+#guard (runAt 0).map (·.exitStatus) = some (some 42)
+#guard (runAt 0).map (·.events) = expected
+#guard (runAt 1).map (·.events) ≠ expected
+
+-- The link refuses `c_twice` at the address of `cfn_init`, where a call of C would reach
+-- Millipede's code, and a C function that no object defines and no address is given for.
+#guard match Driver.compileUnit X64.linuxToolchain [] cfnModule with
+  | .ok unit =>
+    match Link.linkUnits X64.linuxToolchain [unit] entry [("c_twice", cAddr)] with
+    | .ok built =>
+      match Link.symbolAddress built.objects { entry := "_start", cSymbols := built.cSymbols }
+          "cfn_init" with
+      | some initAddr =>
+        Link.linkUnits X64.linuxToolchain [unit] entry [("c_twice", initAddr)] |>.toOption |>.isNone
+      | none => false
+    | .error _ => false
+  | .error _ => false
+#guard match Driver.compileUnit X64.linuxToolchain [] cfnModule with
+  | .ok unit => (Link.linkUnits X64.linuxToolchain [unit] entry).toOption.isNone
+  | .error _ => false
+
+-- Two calls of `c_twice` at two signatures have one address, and the table refuses them.
+#guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with
+  | some built => (Link.cEntries (built.cAddress X64.linuxToolchain loadConfig)
+      [("c_twice", twiceSig), ("c_twice", ⟨[.u64, .u64], .u64⟩)]).toOption.isNone
   | none => False
 
 end Millipede.Tests.CLink
