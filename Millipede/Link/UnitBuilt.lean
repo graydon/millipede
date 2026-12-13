@@ -424,7 +424,7 @@ structure At (step : CompileStep) (parts : UnitParts L.toolchain) (index : Nat) 
   declared :
     declare L.toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own
   /-- the unit's declaration covers it -/
-  covers : DeclCovers L.toolchain (step.unit.interface.exports.take index ++ step.known) fn own decl
+  covers : DeclCovers own decl
   /-- its term after the Core passes is the inliner's output from it -/
   core : fn.core = inlinedAt step.imports step.module.fns index src
 
@@ -561,8 +561,7 @@ theorem visible_cases {imports : List Decl} {fns : List Fn} {index : Nat} {g : F
 
 /-- A declaration that covers another bounds a call by a number only when the other does, by one
 no larger. -/
-theorem _root_.Millipede.Driver.DeclCovers.bound {known : List Decl} {fn : CompiledFn L.toolchain}
-    {own decl : Decl} (covers : DeclCovers L.toolchain known fn own decl) :
+theorem _root_.Millipede.Driver.DeclCovers.bound {own decl : Decl} (covers : DeclCovers own decl) :
     ∀ n, decl.bound = some n → ∃ b, own.bound = some b ∧ b ≤ n := by
   intro n isSome
   unfold Decl.bound at isSome ⊢

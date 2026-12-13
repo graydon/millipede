@@ -17,9 +17,10 @@ declaration that covers what its code needs.
 
 The declaration a caller reads of a module's function is the one `Driver.declare` computes from
 its code. The declaration of an instance is its generic function's at the instance's arguments,
-whose stack and cost the compile checks to be at least those of the code. `DeclCovers` says what
-both give: the name and signature of the declaration `Driver.declare` computes, a stack at least
-its stack, and a cost at least the bound `Driver.bounds` computes, when there is one.
+whose stack the compile checks to be at least the code's, and whose cost `InstanceCost.Statement`
+claims to be at least the code's. `DeclCovers` says what both give: the name and signature of the
+declaration `Driver.declare` computes, at least its stack, and at least its cost when that is a
+number.
 -/
 
 @[expose] public section
@@ -38,20 +39,6 @@ theorem declareGeneric_ok {toolchain : Toolchain} {known : List Decl} {requests 
   all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
   all_goals subst declared; simp
 
-/-- `declare` gives the bounds of the code, rounded up, under the function's name and signature,
-and a declaration that is not generic. -/
-theorem declare_ok {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
-    {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
-    ∃ b, bounds toolchain known fn = .ok b ∧
-      decl = { name := fn.core.name, sig := fn.core.sig, cost := roundLin b.cost, stack := b.stack,
-               bounded := b.bounded,
-               inlineBody := if fn.published.inline then some fn.published else none } := by
-  simp only [declare, bind, Except.bind, pure, Except.pure] at declared
-  split at declared
-  · cases declared
-  · rename_i b boundsOk
-    exact ⟨b, boundsOk, (Except.ok.inj declared).symm⟩
-
 /-- `declare` succeeds when `bounds` does. -/
 theorem declare_of_bounds {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
     {b : Bounds} (boundsOk : bounds toolchain known fn = .ok b) :
@@ -61,13 +48,6 @@ theorem declare_of_bounds {toolchain : Toolchain} {known : List Decl} {fn : Comp
         inlineBody := if fn.published.inline then some fn.published else none } := by
   simp [declare, bind, Except.bind, boundsOk, pure, Except.pure]
 
-/-- A number rounded up to a power of two is at least the number. -/
-theorem le_powerOfTwoAbove (n : Nat) : n ≤ powerOfTwoAbove n := by
-  have := Nat.lt_log2_self (n := 2 * n - 1)
-  rw [Nat.pow_succ] at this
-  unfold powerOfTwoAbove
-  omega
-
 /-- What `declareFns` gives a list of functions, generic or not: a declaration of each function's
 name, in order, a body published only of a function of the list, and a declaration that is not
 generic only of a function that is not generic. -/
@@ -75,7 +55,8 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
     ∀ {known : KnownDecls} {fns : List Fn} {decls : List Decl},
       declareFns toolchain scope known fns = .ok decls →
       decls.map (·.name) = fns.map (·.name) ∧
-        (∀ decl ∈ decls, ∀ body, decl.inlineBody = some body → body ∈ fns) ∧
+        (∀ decl ∈ decls, ∀ body, decl.inlineBody = some body →
+          body ∈ fns ∧ body.params.isEmpty = true) ∧
         ∀ (index : Nat) (decl : Decl), decls[index]? = some decl → decl.generic = none →
           ∃ src : Fn, fns[index]? = some src ∧ src.params.isEmpty = true
   | _, [], _, declared => by
@@ -103,9 +84,9 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
           split at found
           · cases found
             rw [samePublished]
-            exact List.mem_cons_self
+            exact ⟨List.mem_cons_self, concrete⟩
           · cases found
-        · exact List.mem_cons_of_mem _ (laterBodies other inLater published' found)
+        · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
         | zero => exact ⟨published, rfl, concrete⟩
         | succ index => simpa using laterGeneric index other (by simpa using found) plain
@@ -124,7 +105,7 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
         fun index other found plain => ?_⟩
       · rcases List.mem_cons.mp member with rfl | inLater
         · rw [noBody] at found; cases found
-        · exact List.mem_cons_of_mem _ (laterBodies other inLater published' found)
+        · exact (laterBodies other inLater published' found).imp_left (List.mem_cons_of_mem _)
       · cases index with
         | zero =>
           simp only [List.getElem?_cons_zero, Option.some.injEq] at found
@@ -166,12 +147,10 @@ theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
           src (by simpa using found)
       exact ⟨fn', decl', fnOk', by simpa using found', by simpa [List.append_assoc] using declOk'⟩
 
-/-- A declaration a caller reads of a compiled function `fn` covers what the declaration `own`,
-which `declare` computes from its code against `known`, states: the same name and signature, at
-least its stack, and, when it bounds a call by a number, at least the bound `bounds` computes, which
-is then a number. This is a `Prop`. -/
-structure DeclCovers (toolchain : Toolchain) (known : List Decl) (fn : CompiledFn toolchain)
-    (own decl : Decl) : Prop where
+/-- The declaration `decl` a caller reads of a function covers the declaration `own` that `declare`
+computes from its code: it has the same name and signature, at least its stack, and, when it bounds
+a call by a number, `own` does too, by a number no larger. This is a `Prop`. -/
+structure DeclCovers (own decl : Decl) : Prop where
   /-- the same name -/
   name : decl.name = own.name
   /-- the same signature -/
@@ -182,11 +161,9 @@ structure DeclCovers (toolchain : Toolchain) (known : List Decl) (fn : CompiledF
   cost : decl.bounded = true → decl.cost.terms = [] →
     own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ decl.cost.const
 
-/-- The declaration `declare` computes covers itself. -/
-theorem declare_covers {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
-    {decl : Decl} (declared : declare toolchain known fn = .ok decl) :
-    DeclCovers toolchain known fn decl decl := by
-  exact ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩⟩
+/-- A declaration covers itself. -/
+theorem DeclCovers.refl (decl : Decl) : DeclCovers decl decl :=
+  ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩⟩
 
 end Millipede.Driver
 
@@ -221,9 +198,9 @@ structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitPa
   defines : Driver.checkDefines step.unit.object step.unit.interface.exports = .ok ()
   /-- the unit declares exactly the module's functions, in order -/
   names : step.unit.interface.exports.map (·.name) = step.module.fns.map (·.name)
-  /-- each body the unit publishes is a function of the module -/
+  /-- each body the unit publishes is a function of the module that is not generic -/
   published : ∀ decl ∈ step.unit.interface.exports, ∀ body, decl.inlineBody = some body →
-    body ∈ step.module.fns
+    body ∈ step.module.fns ∧ body.params.isEmpty = true
   /-- a declaration that is not generic is of a function that is not generic -/
   generic : ∀ (index : Nat) (decl : Decl), step.unit.interface.exports[index]? = some decl →
     decl.generic = none → ∃ src : Fn, step.module.fns[index]? = some src ∧ src.params.isEmpty = true
@@ -234,7 +211,7 @@ structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitPa
     ∃ (fn : CompiledFn toolchain) (own decl : Decl), compiledFn toolchain parts src = .ok fn ∧
       step.unit.interface.exports[index]? = some decl ∧
       declare toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own ∧
-      DeclCovers toolchain (step.unit.interface.exports.take index ++ step.known) fn own decl
+      DeclCovers own decl
 
 /-- The module of one function after the Core passes is the inliner's output from it. -/
 theorem instanceModule_rewritten {toolchain : Toolchain} {known : List Decl} {fn : Fn}
@@ -272,7 +249,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     obtain ⟨fn, decl, fnOk, exported, declOk⟩ :=
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk
-    exact ⟨fn, decl, decl, fnOk, exported, declOk, Driver.declare_covers declOk⟩
+    exact ⟨fn, decl, decl, fnOk, exported, declOk, DeclCovers.refl decl⟩
   | inst owner request generic member held knownOk moduleIs noInstances compiled costCovered =>
     obtain ⟨imports, module, instances, unit⟩ := step
     simp only at moduleIs noInstances compiled ⊢
