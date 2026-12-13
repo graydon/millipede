@@ -140,7 +140,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
         fresh := fun a₃ grows fitsAll => by
           have := grows.slots
           simp only at this
-          refine ⟨⟨by omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll, fun n hn => ?_,
+          refine ⟨⟨by omega, grows.top, grows.size, grows.fit, grows.align, grows.work⟩, fitsAll, fun n hn => ?_,
             by simp [homeEq]⟩
           simp only [varCell, homeEq] at hn
           split at hn <;> simp_all [Cell.slots, Ty.isWord] <;> omega
@@ -171,7 +171,7 @@ theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
     have home : ∀ a₃, Alloc.Grows { a with nextSlot := a.nextSlot + 1 } a₃ →
         a₃.dataMax ≤ run.dataBytes → FreshHome run alloc a₃ nv := fun a₃ grows fitsAll => by
       have := grows.slots; have := grows.top; simp only at this
-      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit, grows.align⟩, fitsAll,
+      exact ⟨growsA.trans ⟨by simp only at *; omega, grows.top, grows.size, grows.fit, grows.align, grows.work⟩, fitsAll,
         by simp [vc, Cell.slots], fun off' h => by simp only [homeEq, Home.frame.injEq] at h; omega⟩
     have span := (home _ (Alloc.Grows.refl _) fits).span inv
       (s := ⟨run.dataAddr + off, nv.ty.size width, nv.writable⟩) (by rw [vc]; rfl)
@@ -320,7 +320,9 @@ theorem LetBound.body {before inBody after : Alloc} {st : State} {v : Val} {e : 
 /-- A term whose code, after its tick, computes a new home's address and runs a part into the
 home: the home is a `LetHome` in the state `fstH` after its code; when the part does not finish
 normally, neither does the term; otherwise the code runs on to `fstB`, keeping what every term
-keeps, and the home holds the part's value. `mk` gives the part's `Before` from its state. -/
+keeps, and the home holds the part's value. The part's run is followed from the state charged
+ahead with `run.work` units, which the term's step pays for, so that `fstB`'s cost leaves room
+for the word loops of code after the part. `mk` gives the part's `Before` from its state. -/
 theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : Exp}
     {a aPart aEnd : Alloc} {hc partCode y : Flat.Stmt}
     {ys : List Flat.Stmt} {hd : Dest} {chkP : Checked} {outP : Core.Outcome}
@@ -339,7 +341,8 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
       ∀ v, outP.signal = .normal v → ∃ fstB,
         (∀ {o}, Ends run.flat (seqs (y :: ys)) fstB o → Ends run.flat low.code fst o) ∧
         Keeps run low.scope low.before none .none fst fstB ∧
-        Inv run low.scope aPart outP.state fstB ∧ chkP.ty = some nv.ty ∧
+        Inv run low.scope aPart outP.state fstB ∧
+        fstB.cost + run.work ≤ (run.work + 1) * outP.state.steps ∧ chkP.ty = some nv.ty ∧
         (nv.ty = .unit → v = .unit) ∧
         (∀ n ∈ destReads hd, fstB.frame.slots n = fstH.frame.slots n) ∧
         ∀ cell, destCell fstB nv.ty hd = some cell →
@@ -356,10 +359,18 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
         fun t cell ht hc s hs pos => by
           obtain rfl := tyIs t ht
           have := home.bytesAbove cell hc s hs pos; have := g₀.top; omega)
-  -- the part runs into the home
-  obtain ⟨fuel, fin⟩ := sim run _ chkP st.tick fstH outP (mk fstH ((freshH.inv invT).realloc
-    (before.inv.allocated.grow (g₀.trans gH))) fun t ht => tyIs t ht ▸ home.dest) eval
-  generalize exec : Flat.exec run.flat fuel partCode fstH = o at fin
+  -- the part runs into the home, followed from the state charged ahead
+  have invH := (freshH.inv invT).realloc (before.inv.allocated.grow (g₀.trans gH))
+  have invV : Inv run low.scope aPart st.tick { fstH with cost := fstH.cost + run.work } :=
+    invH.withCost (by
+      simpa [freshH.cost, State.tick] using charge_le before.inv.cost (Nat.le_refl run.work))
+  obtain ⟨fuel, ahead⟩ := sim run _ chkP st.tick _ outP
+    (mk _ invV fun t ht => by
+      obtain rfl := tyIs t ht
+      exact ⟨home.dest.below, home.dest.fits, home.dest.fresh, home.dest.noWrap⟩) eval
+  rw [exec_addCost] at ahead
+  generalize exec : Flat.exec run.flat fuel partCode fstH = o at ahead
+  have fin : Finish run low.scope aPart chkP.ty hd fstH outP o := ahead.uncharge.restart rfl rfl
   have pre : ∀ {o}, Ends run.flat (seqs (partCode :: y :: ys)) fstH o →
       Ends run.flat low.code fst o := fun h => by
     rw [code]; exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons reachH h)
@@ -373,14 +384,15 @@ theorem Before.intoHome {low : Lowered} {chk : Checked} {st : State} {e part : E
     | .ret _ _, ⟨v', signal, returns, inv⟩ =>
       exact ⟨v', signal, returns, inv.realloc before.inv.allocated⟩
     | .normal _, ⟨_, r⟩ => split at r <;> simp_all
-  · match o, fin with
-    | .normal fstB, ⟨k, r⟩ =>
+  · match o, fin, ahead with
+    | .normal fstB, ⟨k, r⟩, ⟨_, rAhead⟩ =>
       obtain ⟨⟨t, ht, unit⟩, inv, holds⟩ := by simpa only [sig] using r
+      obtain ⟨-, invAhead, -⟩ := by simpa only [sig] using rAhead
       obtain rfl := tyIs t ht
-      exact ⟨fstB, fun h => pre (Ends.seqs_cons ⟨fuel, exec⟩ h), keeps k, inv, ht, unit,
-        k.reads home.dest, (holds _ · ht)⟩
-    | .branch _ _, ⟨_, signal, _⟩ => simp [sig] at signal
-    | .ret _ _, ⟨_, signal, _⟩ => simp [sig] at signal
+      exact ⟨fstB, fun h => pre (Ends.seqs_cons ⟨fuel, exec⟩ h), keeps k, inv, invAhead.cost, ht,
+        unit, k.reads home.dest, (holds _ · ht)⟩
+    | .branch _ _, ⟨_, signal, _⟩, _ => simp [sig] at signal
+    | .ret _ _, ⟨_, signal, _⟩, _ => simp [sig] at signal
 
 /-! ## The `let` -/
 
@@ -410,6 +422,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
   have growsBound := lowerExp_grows _ _ _ _ _ _ boundOk
   have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
   have fitsAll : aAfter.dataMax ≤ run.dataBytes := by simpa [after] using before.fits
+  have workAll : aAfter.work ≤ run.work := by simpa [after] using before.workFits
   have soundLet : ∀ visit ∈ (⟨.letIn ty bound body, st⟩ :: (Borrow.NoAlias.visits run.core bound
       st.tick ++ match bound.eval run.core st.tick with
         | some ⟨.normal v, st'⟩ => Borrow.NoAlias.visits run.core body (st'.push v)
@@ -427,6 +440,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
     (fun t ht => (someBound t ht).1)
     (fun fstH inv dest =>
       { lowered := boundOk, fits := Nat.le_trans growsBody.size fitsAll, typed := typedBound
+        workFits := Nat.le_trans growsBody.work workAll
         borrowed := ⟨targets, borrowBound⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within), inv, dest
         sound := fun visit mem =>
@@ -437,7 +451,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
   cases signal with
   | normal v =>
     -- the bound term fell through, with its value in the home
-    obtain ⟨fstB, cont, keepsB, invB, tyB, unitImp, kept, holdsB⟩ := normal v rfl
+    obtain ⟨fstB, cont, keepsB, invB, -, tyB, unitImp, kept, holdsB⟩ := normal v rfl
     have typedBody := (someBound _ tyB).2
     -- the body runs in the scope with the variable
     simp only at eval
@@ -461,7 +475,7 @@ theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
       ⟨keepsB, before.inv.allocated,
         home.fresh aBody growsBound (Nat.le_trans growsBody.size fitsAll),
         invB.realloc before.inv.allocated, home.holds _ fstB v kept unitImp holdsB⟩ simBody sound
-      (fun inv dest => { lowered := bodyOk, fits := fitsAll, typed := typedBody
+      (fun inv dest => { lowered := bodyOk, fits := fitsAll, workFits := workAll, typed := typedBody
                          borrowed := ⟨_, borrowBody⟩, agrees := before.agrees.push ty vhome rfl
                          callees := before.callees.mono (by sites_within), inv, sound, dest })
       before.dest (fun _ h => h) noEscape evalBody

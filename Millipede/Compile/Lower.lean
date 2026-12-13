@@ -23,8 +23,14 @@ slots, or memory at an address. A structure, array or enum is built in memory by
 zeros over all of its bytes, so its padding is zero, and then writing each part at its offset. A
 `match` loads the tag and tests it, and binds a copy of the payload. A loop becomes a Flat `block`
 around a `loop` around a second `block`, so `break` is `br 2` and `continue` is `br 0` from the
-body's own level. Calls follow `Convention.ofSig`. Every Core node first charges one unit of cost
-with `tick`, so the cost a Flat run charges is the number of Core nodes the source evaluates.
+body's own level. Calls follow `Convention.ofSig`.
+
+Every Core node first charges one unit of cost with `tick`, and each iteration of a loop that
+copies or zeroes a run of bytes longer than `unrollLimit`, one 8-byte word at a time, charges one
+more. The allocation state counts the iterations of all those loops, which `lowerFn` records as
+the function's `work`. A node's own copies and zeroes run at most once each time the node does,
+so a Flat run charges at most `work + 1` units for each Core node the source evaluates, and its
+return at most `work` more.
 -/
 
 @[expose] public section
@@ -78,8 +84,8 @@ inductive Src where
   | mem (addr offset : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- What lowering one function keeps track of as it goes: the next unused slot and the data
-block's allocation. This is data. -/
+/-- What lowering one function keeps track of as it goes: the next unused slot, the data block's
+allocation and the iterations of the word loops emitted so far. This is data. -/
 structure Alloc where
   /-- the first slot not yet used -/
   nextSlot : Nat
@@ -89,6 +95,8 @@ structure Alloc where
   dataMax : Nat := 0
   /-- the alignment the data block needs -/
   dataAlign : Nat := 8
+  /-- the iterations of the word loops emitted so far, each of which charges one unit of cost -/
+  work : Nat := 0
 
 /-- The lowering monad: allocation state, and refusal with a message. -/
 abbrev M := StateT Alloc (Except String)
@@ -164,15 +172,21 @@ def pieces (size : Nat) : List (Nat × Flat.Width) :=
 /-- The largest run of bytes copied or zeroed by straight-line code; a longer one uses a loop. -/
 def unrollLimit : Nat := 64
 
+/-- Count `n` more iterations of word loops. -/
+def addWork (n : Nat) : M Unit := modify fun a => { a with work := a.work + n }
+
 /-- Code that runs `pieceCode` over the 8-byte words of a run of `words` words with the address
-slots `addrs` advanced by 8 after each, in a Flat loop. -/
+slots `addrs` advanced by 8 after each, in a Flat loop. Each iteration charges one unit of cost
+after the loop's test, so every cycle of the loop charges, and the allocation state counts the
+`words` iterations. -/
 def wordLoop (words : Nat) (addrs : List Nat) (pieceCode : Flat.Stmt) : M Flat.Stmt := do
   let counter ← freshSlot
   let test ← freshSlot
+  addWork words
   let advance := addrs.map fun a => Flat.Stmt.bin a .add (.slot a) (.imm 8)
   return seqs [.mov counter (.imm 0),
     .block (.loop (seqs ([.bin test .ult (.slot counter) (.imm words),
-      .ite (.slot test) .skip (.br 1), pieceCode] ++ advance ++
+      .ite (.slot test) .skip (.br 1), .tick 1, pieceCode] ++ advance ++
       [.bin counter .add (.slot counter) (.imm 1), .br 0])))]
 
 /-- Code that copies `size` bytes from the address in slot `src` plus `srcOff` to the address in
@@ -915,7 +929,8 @@ def hiddenExterns (width : Width) (body : Exp) : List String :=
   ((externSites body).filter fun site => Convention.hiddenOf width site.2).map (·.1)
 
 /-- Lower one function. The parameter words arrive in slots from 0, the hidden result pointer
-first when there is one. -/
+first when there is one. The function's `work` is the iterations of all its word loops, which
+bounds those of the loops one node runs. -/
 def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
   if width.bits ≠ 64 then throw "lower supports only targets with 64-bit words"
   let conv ← match Convention.ofSig width f.sig with
@@ -940,7 +955,8 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
   | .ok (body, alloc) =>
     return { name := f.name, params := conv.argWords, results := conv.resultWords,
              slots := alloc.nextSlot, dataBytes := Layout.roundUp alloc.dataMax alloc.dataAlign,
-             dataAlign := alloc.dataAlign, body, cHidden := hiddenExterns width f.body }
+             dataAlign := alloc.dataAlign, body, work := alloc.work,
+             cHidden := hiddenExterns width f.body }
 
 /-- The symbols a Flat statement calls. -/
 def stmtCallees : Flat.Stmt → List String

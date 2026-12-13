@@ -140,17 +140,16 @@ and `target`.
 ### The theorems for x86-64 and AArch64 Linux
 
 `Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
-for a `LinkTarget` `L` from `L.Facts`, `PassClaims L` and a proof that the machine simulates the
-reactor given `ReactorCode.Holds L`. `Link.Compose.x64_headline` in
-`Millipede/Target/X64/ReactorRun.lean` is its instance, `Headline.Statement X64.linux` from `PassClaims X64.link`, a structure of one
-claim. `Link.Compose.a64_headline` in `Millipede/Target/A64/ReactorRun.lean` is the instance
-`Headline.Statement A64.linux` from `PassClaims A64.link`, and `Link.Compose.rv64_headline` in
-`Millipede/Target/RV64/ReactorRun.lean` is `Headline.Statement RV64.linux` from
-`PassClaims RV64.link`. Both depend on the axioms that `bv_decide` adds for the encoding lemmas of
+for a `LinkTarget` `L` from `L.Facts` and a proof that the machine simulates the reactor given
+`ReactorCode.Holds L`. `Link.Compose.x64_headline` in `Millipede/Target/X64/ReactorRun.lean` is
+its instance, `Headline.Statement X64.linux`, `Link.Compose.a64_headline` in
+`Millipede/Target/A64/ReactorRun.lean` is `Headline.Statement A64.linux`, and
+`Link.Compose.rv64_headline` in `Millipede/Target/RV64/ReactorRun.lean` is
+`Headline.Statement RV64.linux`, each with no hypothesis. The last two depend on the axioms that `bv_decide` adds for the encoding lemmas of
 their targets, which `Tests/Axioms.lean` lists in full. The proof is the following chain:
 
 ```
-PassClaims L  +  L.Facts
+L.Facts
    │  reactorCode_holds                  (Link/Built.lean)
    ▼
 ReactorCode.Holds L      the reactor's code and the code of init and step are placed and realise
@@ -174,11 +173,11 @@ headlines.
 the reactor's own code at the entry, patched to reach `init` and `step`, and that the code of `init`
 and `step` realises their Core meanings within their declared stack and cost. To realise a meaning
 is to behave at the machine level, under the C convention, as the meaning says. `reactorSim` builds
-the simulation from this, and `reactorCode_holds` proves this from the claims and from
-`programBuilt`, that the link and the loader place each module and the reactor.
+the simulation from this, and `reactorCode_holds` proves this from the theorems of the passes and
+from `programBuilt`, that the link and the loader place each module and the reactor.
 
-The claim of `PassClaims` is `Link.Pending.Cost.Statement`, that compiled code keeps the cost its
-declaration states, described in its own section below. That a checked function gives results of
+That compiled code keeps the cost its declaration states is `Link.FnBuild.coreWithin`, described
+in its own section below. That a checked function gives results of
 its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the section on the
 checks describes.
 
@@ -388,10 +387,12 @@ following picture shows:
 Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
        ──Backend.runFn_sound──▶ Lin over registers ──SelectCorrect──▶ machine code
 
-flat_realises    = Linearize.correct + Backend.runFn_sound + SelectCorrect        (Link/Compose.lean)
-core_realises    = Lower.statement + flat_realises                                (Link/CoreChain.lean)
-FnBuild.realises = Inline.statement + core_realises + realisesCore_canonical
-                   + Pending.Cost.Statement + TypeSound.fn_fits, fn_refFree      (Link/Realise.lean)
+flat_realises        = Linearize.correct + Backend.runFn_sound + SelectCorrect    (Link/Compose.lean)
+core_realises        = Lower.statement + flat_realises                            (Link/CoreChain.lean)
+core_realises_within = core_realises + SelectCorrectWithin + Lin.tickSpan         (Link/CostSteps.lean)
+FnBuild.coreWithin   = core_realises_within + the declared cost                   (Link/Realise.lean)
+FnBuild.realises     = Inline.statement + FnBuild.coreWithin + realisesCore_canonical
+                       + TypeSound.fn_fits, fn_refFree                            (Link/Realise.lean)
 ```
 
 `flat_realises` proves that the machine code of a compiled Flat function realises its Flat meaning
@@ -400,8 +401,8 @@ function after the inliner. Lower's view of memory is the caller's, in which not
 stack below the caller, and Flat runs on that memory with the bytes of the callee's data block taken
 from the machine, so the two memories agree everywhere the caller's memory covers.
 `FnBuild.realises` then relates the function after the inliner to its source by `Inline.statement`,
-turns the realisation into one of the canonical meaning, takes the cost bound from
-`Pending.Cost.Statement`, and takes what fits its signature and no reference from
+turns the realisation into one of the canonical meaning, with the cost bound of
+`FnBuild.coreWithin`, and takes what fits its signature and no reference from
 `TypeSound.fn_fits` and `TypeSound.fn_refFree`. `MeaningFits.representable` of `Link/Fits.lean`
 turns what fits into the representable results `canonical_realises` asks of a callee.
 
@@ -777,7 +778,7 @@ the start of each pattern. A callee is reached only through what `CalleesRealise
 x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
 `X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
 the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
-selection achieves, though the cost claim below is about the length of selected code.
+selection achieves.
 
 ## The assembler and the encoders
 
@@ -889,36 +890,40 @@ bounded stacks when no unit calls C. A C function that declares its cost and sta
 bounded stacks. The stack bound of the headline is therefore proved from the
 realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
-A function's declared cost is `Core.Fn.costBound` of its body after the inliner, with each callee's
-declared cost in place of its name, a C function's being what its `cost` clause declares, under a
-cost model chosen by the widest type the function names, `Backend.costModel`. The bound is rounded
-up to a power of two, and it is a generous bound meant to rule out denial of service. `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run
-takes at most `Exp.stepBound` steps. The compile refuses a function whose selected code is longer
-than the cost model allows for one pass over its body, by `Driver.checkCodeLength`.
+A function's declared cost is `Driver.costFactor` times twice the length of its selected code,
+plus `Driver.costFactor` times the declared cost of the callee of each call in the code, a C
+function's being what its `cost` clause declares, rounded up to a power of two by `Driver.bounds`.
+The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the function and
+`span` is `Lin.tickSpan` of its allocated code. It is a generous bound meant to rule out denial of
+service: an attacker must not be able to amplify the machine work of a program beyond a number the
+build computes and checks. The compile refuses a function some cycle of whose allocated code charges
+no cost, and one whose selected code is longer than its cost model allows for one pass over its
+body, by `Driver.checkCodeLength`.
 
-`Lower.statement` proves that the Flat run of a lowered function charges at most `Exp.stepBound` of
-its body units of cost, because `Lower.Sim.Inv.cost` keeps the cost Flat has charged equal to the
-steps Core has counted, and `Lower.Runs` carries the bound. A call charges one unit and its
-callee's cost is not part of it.
+`Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run takes at most `Exp.stepBound`
+steps. Every node of a lowered term charges one unit of cost, and each iteration of the loops that
+copy or zero an aggregate wider than 64 bytes charges one more, so that every cycle of the code
+charges cost. `Lower.statement` proves that the Flat run of a lowered function charges at most
+`Lower.tickBound`, `(work + 1) * (stepBound + 2)` with `work` the iterations of all the
+function's copy and zero loops, `Flat.Fn.work`. `Lower.Sim.Inv.cost` keeps the cost Flat has
+charged within `work + 1` units for each step Core has counted, because a node's own copies run
+at most `work` iterations. An assignment copies after its right side runs, so the proof follows
+the right side from a state charged `work` units more, which changes nothing else because a Flat
+run never reads its cost.
+
+`Backend.select_correct_within` bounds the machine steps by `(n + 1)` times the steps of one
+instruction of Lin, which is twice the selected code and, for a call, the largest cost of a callee,
+for a run of `n` instructions of Lin, for every target from its laws. `Lin.tickSpan_ranked` and
+`Lin.Fn.runs_bounded` bound `n` by `(cost + 1) * span`, and `Link.core_realises_within` joins these
+with `Lower.statement` into `Link.machineBound`, which is `costFactor` times twice the selected
+code and the largest callee cost. `Link.FnBuild.coreWithin` reads the declaration back with
+`Driver.declare_bound` and proves that the code of a function realises its meaning within its
+declared cost, so the step bound of the headline is proved.
 
 The declared cost and stack of a C function are trusted, and `Driver.cFunctions` lists them for the
 ledger of an executable, with `undeclared` for a C function that declares less than both.
 `Tests/MetaCExtern.lean` checks the declared cost and stack of callers of C functions and the
 ledger's list.
-
-What is not proved is that the machine code of a function takes at most its declared cost. That is
-`Pending.Cost.Statement`, and the step bound of the headline rests on it.
-
-The cost is declared to prevent denial of service: an attacker must not be able to amplify the
-machine work of a program beyond a function, linear in the input magnitudes, that the build
-computes and checks. It is not meant to be tight, so the proof takes the most generous bound that
-is simple. `Backend.select_correct_within` bounds the machine steps by `(n + 1)` times the steps
-of one instruction of Lin, which is twice the selected code and, for a call, the callee's cost, for
-a run of `n` instructions of Lin, for every target from its laws. `Lin.tickSpan` and
-`Lin.Fn.runs_bounded` bound `n` by `(cost + 1) * span` when every cycle of the allocated code
-charges cost, `Lower.statement` bounds the cost by `Exp.stepBound`, and `Link.core_realises_within`
-joins them into `Link.machineBound`. The build does not yet declare that bound, because the word
-loops of `Lower.wordLoop` have no `tick`; see `doc/claims/link.md`.
 
 ## Open claims
 
@@ -929,22 +934,13 @@ definitions because tests evaluate them: `Lower.Statement` by `Lower.statement`,
 `Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`, `Inline.Statement` by `Inline.statement`
 and `Inline.Call.Statement` by `Inline.call_statement`. The open ones are the following.
 
-`Link.Pending.Cost.Statement` in `Link/Realise.lean` says that the code of a function takes at most
-the instructions its declaration bounds a call by. The Flat side of it is proved by `Lower.statement`.
-It is blocked by two proofs on the machine side that no claim of the passes states: that the
-selected code between two units of cost takes at most the instructions the cost model gives a
-node, which the length check does not give because it sums the code of every branch of a choice
-where the bound counts the larger one, and that the calls a run makes of each callee stay within
-`Exp.callCount`, which Core's semantics does not record. Its evidence is the runs of the machine
-model in `Tests/E2EPrograms.lean`.
-
 `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
 executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event
 of the system call and returns as the System V convention says. It is blocked by a proof that runs
 the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
 
-`Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
-Linux and only from `PassClaims`, which rests on the first claim above.
+`Headline.Statement` itself is listed in `doc/claims/link.md`, because it is stated for every
+target and proved for x86-64, AArch64 and RISC-V 64 Linux.
 
 The headline also has limits that no claim states. It covers programs that call no C. The
 composition of the functions and the modules is stated for programs that call C, by
@@ -956,8 +952,7 @@ its cost and its stack unbounded, so the stack of such a program is not bounded 
 fault at its stack's end. It covers programs of concrete modules, because
 `Separate` does not list the units of the instances of generic functions, whose compiles
 `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
-is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the
-reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
+is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
 ## Statements that were false
@@ -1014,19 +1009,19 @@ under `Millipede/` that holds each.
 | theorem or claim | file | what it says |
 |---|---|---|
 | `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
-| `Link.Compose.link_run` | `Link/Built.lean` | the four properties for one run, with or without C, from `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.link_run` | `Link/Built.lean` | the four properties for one run, with or without C, from `Facts` and `ReactorSim` |
 | `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, the runs without C |
 | `Link.Compose.link_cheadline`, `LinkTarget.CFacts` | `Link/CHeadline.lean` | the headline with C for a `LinkTarget`, from what it proves of C entries |
-| `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux, from `PassClaims` |
-| `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
-| `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux, from `PassClaims` |
+| `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux |
+| `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux |
+| `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
 | `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
 | `A64.reactorRun` | `Target/A64/ReactorRun.lean` | AArch64 runs its own reactor |
-| `Link.Compose.rv64_headline` | `Target/RV64/ReactorRun.lean` | the headline for RISC-V 64 Linux, from `PassClaims` |
+| `Link.Compose.rv64_headline` | `Target/RV64/ReactorRun.lean` | the headline for RISC-V 64 Linux |
 | `RV64.link_facts` | `Target/RV64/LinkFacts.lean` | what the composition needs of RISC-V 64 |
 | `RV64.reactorRun` | `Target/RV64/ReactorRun.lean` | RISC-V 64 runs its own reactor |
 | `Link.reactorCode_holds` | `Link/Built.lean` | the reactor and `init` and `step` are placed and realise, for a `LinkTarget` |
@@ -1047,6 +1042,7 @@ under `Millipede/` that holds each.
 | `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
 | `Link.realise_parts` | `Link/Modules.lean` | parts compose in order |
 | `Link.core_realises` | `Link/CoreChain.lean` | Core to the machine for one function |
+| `Link.core_realises_within`, `FnBuild.coreWithin` | `Link/CostSteps.lean`, `Link/Realise.lean` | a function's code keeps its declared cost |
 | `Link.flat_realises` | `Link/Compose.lean` | Flat to the machine for one function |
 | `Link.canonical_realises`, `realisesCore_canonical` | `Link/CanonicalRealise.lean` | the canonical environment on both sides of a call |
 | `Link.represents_agree` | `Link/Determined.lean` | what a call leaves is determined |
@@ -1062,7 +1058,7 @@ under `Millipede/` that holds each.
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
 | `Inline.statement`, `call_statement` | `Compile/InlineCall.lean` | the inliner keeps meanings |
 | `Inline.eval_raise` | `Compile/InlineFrame.lean` | a run moved up the store runs the same way |
-| `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings |
+| `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings and charges at most `Lower.tickBound` |
 | `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
 | `Linearize.correct` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns |
@@ -1081,6 +1077,5 @@ under `Millipede/` that holds each.
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
-| `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

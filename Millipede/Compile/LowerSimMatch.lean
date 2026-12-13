@@ -274,6 +274,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
       have growsBind := grows_copy _ _ _ _ _ _ _ bindOk
       have growsBody := lowerExp_grows _ _ _ _ _ _ bodyOk
       have fitsAll : aBody.dataMax ≤ run.dataBytes := Nat.le_trans g₁'.size before.fits
+      have workAll : aBody.work ≤ run.work := Nat.le_trans g₁'.work before.workFits
       have freshA := freshL.trans (freshT.mono gM.slots)
       have invA := (freshA.inv invT).realloc (invT.allocated.grow gM₀)
       obtain ⟨fstH, reachH, freshH, home⟩ := letHome invA (nv := nv) (homeShape homeOk destOk)
@@ -291,7 +292,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
           (payloads.shapes width)) = eh.addr + Layout.payloadOffset width
           (payloads.shapes width) := by rw [aSame, ← addrEq]; omega
       rw [sw] at bindOk
-      obtain ⟨fstB, reachB, stored⟩ := copy_stored (ctx := run.flat) (v := payload) (ty := pty)
+      obtain ⟨fstB, charged, le, reachB, stored⟩ := copy_stored (ctx := run.flat) (v := payload)
+        (ty := pty)
         (src := .mem a (o + Layout.payloadOffset width (payloads.shapes width))) (dest := hd)
         { bits, grows := Nat.le_refl _, fits := home.dest.fits
           holds := ⟨pb, penc, fun _ => by rw [srcAt]; omega, by rw [srcAt, memH]; exact payReadable,
@@ -316,6 +318,12 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
       have unitImp : pty = .unit → payload = .unit := fun h => by
         subst h; cases payload <;> simp_all [Ty.encodeIn]
       obtain ⟨keepsB, -, invB, holdsB⟩ := stored_finish readyH stored unitImp
+      -- the arm runs from the state charged for the copy's word loops, which the step pays for
+      let fstR : Flat.State width.bits := { fstB with cost := fstB.cost + charged }
+      have invR : Inv run low.scope low.before st.tick fstR :=
+        (invB.realloc before.inv.allocated).withCost (by
+          simpa [stored.cost, freshH.cost, freshA.cost, freshT.cost, State.tick] using charge_le
+            before.inv.cost (show charged ≤ run.work by have := growsBody.work; omega))
       -- the payload is bound as a `let` binds its value
       have keepsH : Keeps run low.scope low.before none .none fst fstH :=
         (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ :
@@ -333,19 +341,20 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
         rw [← before.inv.cells.1]
         refine (before.sound _ (visits_self _ _ _)).2 v' outArm.state.pop ?_
         rw [evalMatch]; simp [Outcome.pop, sig]
-      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode)
-        (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
-        ⟨keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
+      have keepsR : Keeps run low.scope low.before none .none fst fstB :=
+        keepsH.then (Keeps.fromFresh keepsB (gM₀.trans growsHome)
           (fun n hn => Nat.le_trans gM₀.slots (home.slotsAbove n hn))
           (fun t cell ht hc s hs pos => by
-            cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega)),
-          before.inv.allocated,
+            cases ht; have := home.bytesAbove cell hc s hs pos; have := gM₀.top; omega))
+      obtain ⟨fuelBody, fin⟩ := LetBound.body (after := aBody) (code := bodyCode) (fstB := fstR)
+        (chkB := ⟨chk.ctx.push pty .payload, tk, chk.loans, chk.liveAfter⟩)
+        ⟨⟨keepsR.slots, keepsR.bytes⟩, before.inv.allocated,
           (home.fresh aBind growsBind (Nat.le_trans growsBody.size fitsAll)).mono gM₀,
-          invB.realloc before.inv.allocated,
-          home.holds _ fstB payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
+          invR, home.holds _ fstR payload (keepsB.reads home.dest) unitImp (holdsB _ · rfl)⟩
         (at_.sim width simArms) soundArm
         (fun inv dest =>
-          { lowered := bodyOk, fits := fitsAll, typed := typedArm, borrowed := ⟨_, borrowArm⟩
+          { lowered := bodyOk, fits := fitsAll, workFits := workAll, typed := typedArm
+            borrowed := ⟨_, borrowArm⟩
             agrees := before.agrees.push pty vhome rfl
             callees := before.callees.mono ⟨fun x m => by simpa [callSites] using at_.calls x m,
               fun x m => by simpa [externSites] using at_.externs x m,
