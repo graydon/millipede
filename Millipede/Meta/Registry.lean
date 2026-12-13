@@ -282,7 +282,7 @@ def hiddenName (env : Environment) (name : Name) : Name := hiddenNameIn env.main
 one. -/
 def fnModule (env : Environment) (name : Name) : Name :=
   match env.getModuleIdxFor? (name ++ `sig) with
-  | some i => env.header.moduleNames[i.toNat]!
+  | some i => env.header.modules[i.toNat]!.module
   | none => env.mainModule
 
 /-- The constants that hold the function `f`'s bodies: its Core term and its normal form, each with
@@ -297,7 +297,7 @@ def bodyConsts (env : Environment) (info : FnDecl) : List Name :=
 /-- Whether `c` comes from a module of Lean itself, which no Millipede function precedes. -/
 def isLeanConst (env : Environment) (c : Name) : Bool :=
   match env.getModuleIdxFor? c with
-  | some idx => [`Init, `Std, `Lean].contains (env.header.moduleNames[idx.toNat]!).getRoot
+  | some idx => [`Init, `Std, `Lean].contains (env.header.modules[idx.toNat]!).module.getRoot
   | none => false
 
 end Millipede.Meta

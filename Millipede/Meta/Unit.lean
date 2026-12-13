@@ -118,7 +118,7 @@ def findPublishedDecl? (env : Environment) (sym : String) (target : String := de
   let (_, info) ← (declExt.getState env).toList.find? fun (_, info) =>
     info.extern?.isNone && info.sym == sym
   let idx ← env.getModuleIdxFor? (info.name ++ `sig)
-  let unit ← findUnit? env env.header.moduleNames[idx.toNat]! target
+  let unit ← findUnit? env env.header.modules[idx.toNat]!.module target
   Decl.find? unit.interface.exports sym
 
 /-- The declarations of the C functions that the functions in `fns` call, each from the bounds
