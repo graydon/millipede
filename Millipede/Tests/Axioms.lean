@@ -34,11 +34,17 @@ here, as `sorryAx` or the axiom's name. `scripts/audit.sh` builds this file.
 /-- info: 'Millipede.Sim.ForwardSim.BoundedBy.costRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Sim.ForwardSim.BoundedBy.costRun
 
-/-- info: 'Millipede.Link.Compose.headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms Millipede.Link.Compose.headline
+/-- info: 'Millipede.Link.Compose.link_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.link_run
+
+/-- info: 'Millipede.Link.Compose.link_cheadline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.link_cheadline
 
 /-- info: 'Millipede.Link.Compose.x64_headline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Compose.x64_headline
+
+/-- info: 'Millipede.Link.Compose.x64_cheadline' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Compose.x64_cheadline
 
 -- The headline for AArch64 also rests on the axioms `bv_decide` adds for the lemmas on the packing
 -- of instruction encodings, which doc/claims/a64.md names.
