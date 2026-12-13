@@ -155,6 +155,11 @@ structure Facts : Prop where
   cCall_keepsRegions : ∀ env addr meaning, L.cCall env addr = some meaning →
     ∀ world args mem outcome, meaning world args mem = some outcome →
       outcome.mem.regions = mem.regions
+  /-- a C entry made for a signature returns through a hidden pointer exactly when the signature's
+  result does, and only a C entry does -/
+  cHidden_made : ∀ env addr sym sig, L.cMade env addr sym sig →
+    L.cHiddenAt env addr = Lower.Convention.hiddenOf .w64 sig
+  cHidden_cCall : ∀ env addr, L.cHiddenAt env addr = true → (L.cCall env addr).isSome
   /-- the first instruction of an assembled function is at its first byte -/
   offset_zero : ∀ instrs asm, L.assemble instrs = .ok asm → asm.offsets.getD 0 0 = 0
   /-- the relocations of assembled code patch fields inside the code, and none is absolute, so

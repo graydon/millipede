@@ -80,12 +80,13 @@ theorem realises_iff {env : MachEnv} {code : List CodePiece} {addr need : Nat}
 
 /-- x86-64's callees meet Lin's call environment as the target's do. -/
 theorem calleesRealise_iff {env : MachEnv} {placement : Placement} {calls : CallEnv 64}
-    {syms : List String} :
-    CalleesRealise env placement calls syms ↔ target.CalleesRealise env placement calls syms := by
+    {syms hidden : List String} :
+    CalleesRealise env placement calls syms ↔ target.CalleesRealise env placement calls syms hidden := by
   constructor
   · intro h
     refine ⟨fun sym hs addr ha hc => realises_iff.mp (h.realise sym hs addr ha ?_),
-      fun sym hs addr meaning ha hc => ?_, h.appends, h.keepsRegions, h.stackRoom⟩
+      fun sym hs addr meaning ha hc => ?_, h.appends, h.keepsRegions, h.stackRoom,
+      fun some => by cases some⟩
     · simpa [target] using hc
     · simp only [target, Option.map_eq_some_iff] at hc
       obtain ⟨entry, he, rfl⟩ := hc

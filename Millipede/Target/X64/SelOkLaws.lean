@@ -176,6 +176,8 @@ theorem laws : target.Laws where
   results_nodup := (by decide); calleeSaved_ok := (by decide); temp_scratch := (by decide)
   resultScratch_scratch := (by decide); moveScratch_scratch := (by decide)
   temp_ne_moveScratch := (by decide)
+  hidden_nodup _ h := by cases h
+  hidden_ok _ h := by cases h
   frameConv_calleeSaved := rfl; frameConv_argRegCount := rfl; frameConv_saves := rfl
   frameConv_syscall _ _ := rfl
   -- how the target sees control

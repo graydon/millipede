@@ -92,6 +92,8 @@ structure Fn where
   dataAlign : Nat := 8
   /-- the body -/
   body : Stmt
+  /-- the symbols of the C functions it calls whose result goes through a hidden pointer -/
+  cHidden : List String := []
   deriving Repr, Inhabited
 
 /-- A Flat module: its functions and the symbols of the functions it calls but does not

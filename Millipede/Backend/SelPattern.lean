@@ -344,6 +344,22 @@ theorem parallelMove_noLabels {t : SelTarget} (patterns : t.Patterns)
   cases h
   exact NoLabels.flatMap fun move _ => patterns.moveTo_noLabels _ _
 
+/-- The pattern of a call is an ordinary call's, or the pattern of a call of a C function whose
+result goes through a hidden pointer when the target has one. -/
+theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym : String}
+    {args : List (Src (Spot t.Reg))} {dsts : List (Loc t.Reg)} {pat : List t.Instr}
+    (h : t.kit.selectCallAt ctx pc sym args dsts = .ok pat) :
+    ((t.kit.hidden.isSome → ctx.cHidden.contains sym = false) ∧
+      t.kit.selectCall ctx sym args (dsts.map ctx.spot) = .ok pat) ∨
+      ∃ regs, t.kit.hidden = some regs ∧ ctx.cHidden.contains sym = true ∧
+        t.kit.selectCallHidden ctx pc regs sym args dsts = .ok pat := by
+  unfold SelKit.selectCallAt at h
+  split at h
+  · split at h
+    · exact .inr ⟨_, ‹_›, ‹_›, h⟩
+    · exact .inl ⟨fun _ => Bool.eq_false_iff.mpr ‹_›, h⟩
+  · exact .inl ⟨fun hs => by simp_all, h⟩
+
 /-- The only label in the pattern of an instruction at `pc` is the instruction's own, when it is
 a label, or the pattern's fresh label `freshBase + pc`. -/
 theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
@@ -360,9 +376,20 @@ theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
     · exact .inl no
     · exact .inr no
     · exact absurd isLabel (no i mem x)
-  cases instr <;>
-    simp only [SelKit.selectInstr, SelKit.selectCall, SelKit.selectSyscall, SelKit.selectRet,
-      bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h <;>
+  cases instr
+  case call =>
+    refine .inr (.inr ?_)
+    rcases selectCallAt_cases h with ⟨-, h⟩ | ⟨_, -, -, h⟩ <;>
+      simp only [SelKit.selectCall, SelKit.selectCallHidden, bind, Except.bind, pure, Except.pure,
+        SelCtx.refuse] at h <;>
+      (repeat (split at h <;> try (cases h; done))) <;> cases h <;>
+      (repeat' apply NoLabels.append) <;> first
+        | exact NoLabels.flatMap fun _ _ => moveNo _ _
+        | exact parallelMove_noLabels patterns ‹_›
+        | exact stop _ (laws.ctl_call _)
+  all_goals
+    simp only [SelKit.selectInstr,
+      SelKit.selectSyscall, SelKit.selectRet, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h <;>
     (repeat (split at h <;> try (cases h; done))) <;>
     (try simp only [Except.ok.injEq] at h) <;> (try subst h)
   case bin => exact .inr (.inl (patterns.bin_labels _ _ _ _ _ _ i mem x isLabel))
