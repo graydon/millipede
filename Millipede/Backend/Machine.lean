@@ -27,12 +27,9 @@ structure MachEnv where
   /-- the oracle that answers extern calls -/
   oracle : Oracle
 
-/-- The entry of a C function at `addr` that a call of it reaches, if any. The standard conventions
-of the fixed-width targets, AAPCS64 and the RISC-V psABI, do not return the hidden result pointer
-that the word convention of `CEntry` returns, so a function with a hidden result is no entry: a
-call of its address is a call of ordinary code. -/
+/-- The entry of a C function at `addr` that a call of it reaches, if any. -/
 def MachEnv.cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
-  env.cEntries.find? fun entry => entry.addr == (BitVec.ofNat 64 addr).toNat && !entry.hiddenResult
+  env.cEntries.find? fun entry => entry.addr == (BitVec.ofNat 64 addr).toNat
 
 /-- The entry a call of an address reaches does not depend on the address's representation. -/
 @[simp] theorem MachEnv.cEntryAt_ofNat (env : MachEnv) (addr : Nat) :

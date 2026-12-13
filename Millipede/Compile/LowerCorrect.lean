@@ -312,21 +312,6 @@ where
     | .nil => []
     | .cons arm rest => callSites arm ++ armSites rest
 
-/-- The calls of C functions a term makes, with their symbols and signatures. -/
-def externSites : Exp → List (String × Sig)
-  | .call (.externC sym) sig _ => [(sym, sig)]
-  | .letIn _ a b | .seq a b | .ite _ a b => externSites a ++ externSites b
-  | .assign _ rhs => externSites rhs
-  | .loop _ _ _ _ body => externSites body
-  | .matchEnum _ arms => armSites arms
-  | .switch _ _ arms dflt => armSites arms ++ externSites dflt
-  | _ => []
-where
-  /-- The calls of C functions the arms of a `match` make. -/
-  armSites : ExpList → List (String × Sig)
-    | .nil => []
-    | .cons arm rest => externSites arm ++ armSites rest
-
 /-- The system calls a term makes, with their numbers and signatures. -/
 def syscallSites : Exp → List (Nat × Sig)
   | .call (.syscall number) sig _ => [(number, sig)]

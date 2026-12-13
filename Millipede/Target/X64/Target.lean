@@ -44,6 +44,7 @@ def target : Backend.SelTarget where
   syscalls := (·.syscalls)
   executable := executable
   cCall env addr := (cEntryAt env addr).map (cCallMeaning env.oracle)
+  cHiddenAt env addr := (cEntryAt env addr).any (·.hiddenResult)
   step := step
   pc := (·.rip)
   withPc state rip := { state with rip }

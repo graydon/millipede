@@ -14,3 +14,4 @@ public import Millipede.Examples.SessionServer
 public import Millipede.Examples.LineProto
 public import Millipede.Examples.LineServer
 public import Millipede.Examples.Meter
+public import Millipede.Examples.Bounds

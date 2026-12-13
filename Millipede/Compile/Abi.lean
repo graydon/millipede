@@ -71,6 +71,11 @@ def ResultClass.wordCount : ResultClass → Nat
   | .words count _ => count
   | .hidden _ => 1
 
+/-- Whether a result of a class goes through a hidden pointer. -/
+def ResultClass.isHidden : ResultClass → Bool
+  | .hidden _ => true
+  | _ => false
+
 /-- The number of argument words of a call, the hidden pointer included. -/
 def Convention.argWords (conv : Convention) : Nat :=
   (match conv.result with | .hidden _ => 1 | _ => 0) + (conv.params.map (·.wordCount)).sum
@@ -153,5 +158,12 @@ def Convention.ofSig (width : Width) (sig : Sig) : Except String Convention := d
   let params ← paramClasses width 0 sig.params
   let result ← ResultClass.ofTy width sig.result
   return { params, result }
+
+/-- Whether a call of a function of signature `sig` passes a hidden result pointer, which is false
+for a signature that cannot cross a call. -/
+def Convention.hiddenOf (width : Width) (sig : Sig) : Bool :=
+  match Convention.ofSig width sig with
+  | .ok conv => conv.result.isHidden
+  | .error _ => false
 
 end Millipede.Lower

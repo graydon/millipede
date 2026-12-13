@@ -106,7 +106,11 @@ source reactor cuts a call's events.
 The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
 that the selected and assembled code of a Lin function realises the function's Lin meaning on the
 machine, C and system calls included, and `Millipede.Link.flat_realises` joins it with
-`Millipede.Linearize.correct` and `Millipede.Backend.runFn_sound`.
+`Millipede.Linearize.correct` and `Millipede.Backend.runFn_sound`. On each target the machine's
+call of a C function is Core's extern call of it, by `Millipede.Link.Compose.x64_ccall`,
+`Millipede.Link.Compose.a64_ccall` and `Millipede.Link.Compose.rv64_ccall`. A call through
+`extern c` of a C function whose result goes through a hidden pointer follows AAPCS64 and the
+RISC-V convention on those targets, by `Millipede.A64.hccall_step` and `Millipede.RV64.hccall_step`.
 
 ## Gaps
 

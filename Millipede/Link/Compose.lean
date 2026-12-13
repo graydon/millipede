@@ -140,7 +140,8 @@ meaning, by the target's `SelectCorrect`. -/
 theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
-    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)) :
+    (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
+      allocated.cHidden) :
     L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
       (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
         allocated) := by

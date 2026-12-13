@@ -1506,6 +1506,31 @@ does. The proof of the statement follows the run as `Borrow.NoAlias.statement` d
 runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
 changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
 semantics on pairs of secrets and compares step counts, and the machine model is not run.
+
+## Calls of C through a hidden result pointer on the fixed-width targets
+
+AAPCS64 passes the hidden result pointer in `x8` and the RISC-V convention passes it as the first
+word, and neither gives it back, where Millipede's word convention passes it first and gives it
+back. A target's kit names, in `hidden`, the registers such a C function takes its words from, and
+selection moves the words there and calls. The pattern copies no result, and it refuses a
+destination live after the call, which holds for every call `lower` makes, since the caller reads
+the result from its own frame. The pointer need not be kept across the call for that reason.
+
+Selection cannot tell such a call from Lin, and on AArch64 the two conventions place the words in
+different registers, so each Lin function lists, in `cHidden`, the C functions it calls at such a
+signature. `lower` fills the list from the `extern c` calls of the body, and Linearize and the
+backend keep it. The list is per function and not per call, because one symbol has one signature.
+
+Selection's proof then needs the list to match the machine: a listed symbol is at an entry whose
+result goes through a hidden pointer, and an unlisted symbol is not. This is the field `hiddenAt` of
+`CalleesRealise` and `CalleesWithin`, which take the list as a parameter. `FnBuild.calleesWithin`
+proves it from the C functions the body calls and from the functions it calls realising their
+declarations, since a symbol a body calls as a function could otherwise be such a C entry. For that
+reason `Pending.Cost.Statement` takes the latter as a premise.
+
+A call of an imported function at such a signature keeps the word convention, because the callee
+is taken to be Millipede code. x86-64 needs no change, because the SysV convention passes the
+pointer first and returns it in `rax`, as the word convention does.
 ## Failure atomicity (F6)
 
 `mp def atomic f …` marks a function whose `err` leaves each exclusive parameter as it was. The
