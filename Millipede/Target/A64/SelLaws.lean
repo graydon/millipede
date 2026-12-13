@@ -11,7 +11,7 @@ public import Millipede.Backend.FixedCCall
 
 `laws` proves `Backend.SelTarget.Laws` for `target`: the model's laws, the register facts, which
 `decide` checks, and `assembledRuns`, that the placed bytes of an assembled function step as its
-instructions do. `oneStep` and `assembledRuns` rest on the shared `FixedAsm.Placed.fetch_plain`, with
+instructions do. `codeStep` and `assembledRuns` rest on the shared `FixedAsm.Placed.fetch_plain`, with
 `fixedAsm_sound` for the assembler's facts and `decode_encodeBytes` to read the fetched bytes back.
 
 `ret_step`, `call_step`, `ccall_step` and `trap_step` are the machine-step fields of
@@ -95,8 +95,11 @@ theorem At.step {env : MachEnv} {placement : Placement} {instrs : List Instr} {a
 address of an instruction of a placed function, the machine takes the step `stepCode` takes, in one
 step or, for a label, none. The proof fetches the instruction's machine instruction with
 `FixedAsm.Placed.fetch_plain`, and a branch reads its label's offset with `FixedAsm.label_offset`. -/
-theorem oneStep : target.OneStep := by
-  intro env placement instrs asm state pc next placed hrun (hpc : state.pc = _) hstep
+theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+    {state : MachState} {pc : Nat} {next : target.CodeStep}
+    (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
+    (hpc : state.pc = SelTarget.codeAddr placement asm pc) (hstep : target.stepCode instrs pc state = some next) :
+    target.RunsToIn env state (target.withPc next.state (SelTarget.codeAddr placement asm next.pc)) 1 := by
   have h := (placedFixed placed).assembled
   have at_ : At env placement instrs asm state pc := ⟨placed, hrun, hpc⟩
   unfold SelTarget.stepCode at hstep
@@ -138,6 +141,10 @@ theorem oneStep : target.OneStep := by
     simp only [exec, execPlain]
     exact Eq.trans (execBasic_withPc state state.pc _ _ _ (by nofun))
       (congrArg (Option.map _) hafter)
+
+/-- Each plain instruction of AArch64 is at most one machine step. -/
+theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+  codeStep placed hrun hpc (SelTarget.stepCode_plain hget plain ran)
 
 /-- A plain instruction keeps the exit status, the events, the regions and every byte that may not
 be written. -/
@@ -211,7 +218,7 @@ theorem laws : target.Laws := by
   case step_kept => exact fun _ _ _ => step_kept
   case assembledRuns =>
     exact fun env placement instrs asm state pc next placed hrun hpc hstep =>
-      (oneStep env placement instrs asm state pc next placed hrun hpc hstep).runsTo (by omega)
+      (codeStep placed hrun hpc hstep).runsTo (by omega)
   case offset_zero => exact fun _ _ h => FixedAsm.offset_zero h
   case call_symbol =>
     exact fun placement instrs asm _ i sym h hpatch hget => FixedAsm.reloc_symbol fixedAsm_sound h

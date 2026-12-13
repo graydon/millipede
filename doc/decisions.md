@@ -1152,8 +1152,6 @@ do what a C compiler would do, and preserve modularity.
   bytes of it, or in a link register, and the code of a function sits at an address aligned as the
   machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
   `SelTarget.Laws` and `SelTarget.Patterns`, and `Backend.select_correct` proves the rest once.
-  x86-64 keeps its own spelling of the statement, `X64.SelectCorrect`, which the linker's proofs
-  read, and `X64.realises_iff` translates it.
 - Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
   caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
   the moves of the parameters would write before they read them.
@@ -1437,6 +1435,20 @@ addresses.
 - `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
   event bound both instantiate it.
 
+## One spelling of each machine fact
+
+Each target states its facts about the machine once, in the generic spelling of
+`Backend.SelTarget` and `LinkTarget`, and keeps no twin in its own spelling.
+
+- `Backend.SelTarget.OneStep` speaks only of plain instructions, which every machine runs in one
+  step. RISC-V takes a long branch in two steps, so it could not give the old statement of every
+  step of `stepCode`. Now all three targets give `OneStep` and get `RunsIn.machine_le` from it.
+- The x86-64 reactor is proved over `ReactorCode`, like AArch64's and RISC-V's. Its prologue runs
+  through `RunsIn`, and its calls through `ReactorCode.call_enters`. `ReactorCode.stackFits` takes
+  the fact that the frame holds the root, so each target proves only that fact.
+- `X64.select_correct` is `Backend.select_correct` for `X64.target`, with no x86-64 spelling of
+  the statement between. The linker's proofs already read the generic one. The tests check the
+  generic premises.
 ## Labels and constant time
 
 Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of

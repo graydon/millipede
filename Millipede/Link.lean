@@ -12,7 +12,6 @@ public import Millipede.Link.Canonical
 public import Millipede.Link.Determined
 public import Millipede.Link.CanonicalRealise
 public import Millipede.Link.Machine
-public import Millipede.Link.Stub
 public import Millipede.Link.ReactorCode
 public import Millipede.Link.Reactor
 public import Millipede.Target.X64.ReactorRun

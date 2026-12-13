@@ -104,18 +104,6 @@ theorem step_at {instrs : List Instr} {asm : AsmOut} {env : MachEnv} {placement 
       Option.bind_eq_bind, Option.bind_some, hrip, BitVec.ofNat_add_ofNat, hnext, Nat.add_assoc]
   · cases hok
 
-/-- Whether `stepCode` runs an instruction as `execPlain` does. -/
-def Instr.isPlainStep : Instr → Bool
-  | .label _ | .jmp _ | .jcc _ _ | .call _ | .leaSym _ _ _ | .ret | .syscall => false
-  | _ => true
-
-/-- `stepCode` on a plain instruction executes it and goes on to the next index. -/
-theorem stepCode_plain (code : List Instr) (pc : Nat) (state : MachState) (instr : Instr)
-    (hget : code[pc]? = some instr) (hplain : instr.isPlainStep = true) :
-    stepCode code pc state =
-      (execPlain state state.rip instr).map fun next => { pc := pc + 1, state := next } := by
-  cases instr <;> simp_all [Instr.isPlainStep, stepCode]
-
 /-- The index `labelIndex` finds holds the label. -/
 theorem labelIndex_get (code : List Instr) (label target : Nat)
     (h : labelIndex code label = some target) : code[target]? = some (.label label) := by
