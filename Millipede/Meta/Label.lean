@@ -8,6 +8,8 @@ public meta import Millipede.Meta.Indices
 public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Slice
 public meta import Millipede.Meta.Labeled
+public import Millipede.Compile.LabelCheck
+public meta import Millipede.Compile.LabelCheck
 
 /-!
 # The label check
@@ -737,5 +739,36 @@ def checkLabels (input : LabelInput) : SliceM Labelled := do
                     constantTime := ct, vars := names, paramVars := paramLabels.map (·.vs),
                     resultVars := resultLabel.vs, checked := true, releases,
                     lattice := some lat.type } }
+
+/-! ## The labels Core's check reads -/
+
+/-- The labels of a function or extern as Core's label check reads them, from its declaration: a
+label is secret when its constant part is above the least label, and it keeps its label variables.
+The capability parameters, which Core does not have, are left out, and a `Unit` result is secret,
+since it shows nothing. -/
+def coreLabels (decl : FnDecl) : FnLabels :=
+  let sig := decl.labels
+  let caps := decl.caps.params.map (·.1)
+  let surface := List.range (decl.params.length + caps.length)
+  let params : List SigLabel := (surface.filter (!caps.contains ·)).map fun k =>
+    { secret := (sig.params[k]?.getD none).isSome, vars := sig.paramVars[k]?.getD [] }
+  { vars := sig.vars.length, params, finals := LabelCheck.exclusiveLabels decl.sig.params params,
+    result := { secret := sig.result.isSome || decl.sig.result == .unit, vars := sig.resultVars },
+    effectful := decl.effectful }
+
+/-- What Core's label check reads of the function `info`, or none when its label check did not
+walk it: its labels, and those of each function and extern its Core term calls, found among the
+functions and instances its body calls. -/
+def coreLabelInfo (env : Environment) (info : LocalFn) : Option LabelInfo := do
+  guard info.labels.checked
+  let decls := info.callees.filterMap (findFn? env)
+  let declOf : Callee → Option FnDecl := fun
+    | .fn sym =>
+      (decls.find? fun d => d.extern?.isNone && d.sym == sym) <|>
+        ((info.instanceCalls.find? (·.request.symbol == sym)).bind (findFn? env ·.fn))
+    | callee => decls.find? (·.extern? == some callee)
+  let callees := (LabelCheck.calleesOf info.body.body).eraseDups.filterMap fun callee =>
+    (declOf callee).map fun d => (callee, coreLabels d)
+  return { own := coreLabels info.toFnDecl, callees, releases := info.labels.releases }
 
 end Millipede.Meta

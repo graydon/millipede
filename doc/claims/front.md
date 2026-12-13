@@ -111,17 +111,13 @@ or the copy out of the hidden buffer stores the result.
   a weaker invariant admits and at which a borrow, a read, a `let` or an enum `match` would
   break it. `Millipede/Tests/BorrowHolesRandom.lean` checks the guarantee, the invariant and
   `Ghost.post` at every visit of runs of random accepted functions.
-- `Millipede.Core.Noninterference.Statement`: every Core function that the judgment
-  `Millipede.Core.Noninterference.FnLabelled` accepts, in an environment whose callees keep the
-  labels they publish, noninterferes. Two runs whose arguments agree on their public parts, from
-  worlds that agree on public events and against oracles that give equal answers to equal public
-  calls, give the same public result, public final values and public events. The lattice is the
-  two labels of `Secrecy`. It is not proved, and nothing yet shows that the label check of
-  `mp def` establishes its premise. That check runs on the elaborator's typed body, and its labels
-  are erased before Core, so no Core term carries them and `FnLabelled` cannot be decided for a
-  compiled function. What blocks it is a Core-level check, which `doc/decisions.md` describes
-  under "Labels and constant time": the elaborator would emit a label for every cell, Core would
-  check them against `FnLabelled`, and the proof would follow the run as
-  `Millipede.Borrow.NoAlias.statement` does. `Millipede/Tests/MetaLabels.lean` checks the
-  constant-time half on one function, whose Core term takes as many steps on five pairs of
-  secrets.
+- `Millipede.LabelSound.Statement`: every Core function that the label check
+  `Millipede.LabelCheck.fnOk` accepts noninterferes at every instantiation of its label variables,
+  in an environment whose functions noninterfere for the labels they publish, keep the world when
+  their labels say they do not reach it, and give back values without references. Two runs whose
+  arguments agree on their public parts, from worlds that agree on public events and against
+  oracles that give equal answers to equal public calls, give the same public events, the same
+  result when it is public, and the same public final values. The compile runs the check on every
+  function that names a label and does not release one, so the claim covers what `mp unit`
+  accepts. It is not proved yet; the proof follows each run of the body, one term at a time, as
+  `Millipede.TypeSound.exp_ok` does.

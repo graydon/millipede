@@ -310,6 +310,7 @@ register_option mp.autoProve : Bool := {
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
     hasRequires := requires?.isSome
     atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
+  let info := { info with body := { info.body with labels := coreLabelInfo (← getEnv) info } }
   let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
     else pure #[]
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a

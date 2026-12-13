@@ -55,7 +55,7 @@ theorem Decl.instantiate_ok {width : Width} {decl : Decl} {args : List GenericAr
       inst = { name := Generic.instanceSymbol decl.name args, sig := decl.sig.inst args,
                cost := .ofNat (decl.cost.eval (Generic.quantity width generic.params args)),
                stack := generic.stack.eval (Generic.quantity width generic.params args),
-               bounded := decl.bounded } := by
+               bounded := decl.bounded, labels := decl.labels } := by
   unfold Decl.instantiate at accepted
   rcases found : decl.generic with _ | generic
   · simp [found, throw_eq_ok] at accepted
