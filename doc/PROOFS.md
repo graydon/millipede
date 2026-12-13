@@ -289,8 +289,7 @@ laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_
 exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
 `FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
 `DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
-in the direction of a Millipede function that calls C, and `Tests/CCallTargets.lean` runs a
-selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
+in both directions, and `Tests/CCallTargets.lean` runs a selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
 as the RISC-V psABI has it, is not checked.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
