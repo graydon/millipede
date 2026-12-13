@@ -253,10 +253,11 @@ it. An element type holds no `usize`, reference or slice, and a container wider 
 passed by `&mut`. Prior art is Rust's `heapless` crate and the formal containers of SPARK, whose
 functional models this design follows.
 
-Status: the enablers are built. A structure's type and size parameters give its layout, and a
-generic function calls other generic functions, at its own parameters too.
-`Millipede/Examples/StackB.lean` defines `Stack T n` with `push`, `pop` and `peek` on its model
-`toList`, and `scripts/test-multimodule.sh` links and runs a program over `Stack UInt64 32`.
+Status: `Vec`, `Ring` and `SortedVec` are built and proved in `Millipede/Lib/`, each counted by a
+word so that containers nest, with stored values passed as `&T`. `SortedVec` orders entries of a
+word key and a value, and its `find` is a binary search of 32 rounds. The timer queue of
+`Millipede/Examples/TimerA.lean` and `TimerB.lean` uses a `Ring` of work and a `SortedVec` of
+deadlines, and proves its reactor's invariant from the containers' contracts by lemmas on lists.
 
 ### Index-linked lists
 
