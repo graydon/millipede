@@ -272,6 +272,13 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   refuseTaken (reservedNames name) m!"the names of `{name}`'s normal form, Core term, signature, \
     contract, statements and theorems"
 
+/-- `set_option mp.autoProve false` leaves the specification of each `mp def` to the `mp prove`
+that follows it, rather than trying the automation first. -/
+register_option mp.autoProve : Bool := {
+  defValue := true
+  descr := "whether `mp def` tries to prove a function's specification by its automation"
+}
+
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
   liftCoreM (refuseTacticBlocks stx "mp def")
@@ -342,10 +349,13 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM do
     autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
-  let specMsg ← if info.hasNormalForm then
+  let tryAuto := info.hasNormalForm && mp.autoProve.get (← getOptions)
+  let specMsg ← if tryAuto then
       proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto) else pure none
+  -- what is left to `mp prove` is reported by it, so it gives no warning here
+  let deferred := info.hasNormalForm && !tryAuto
   let coreMsgs ← if stated then
-      proveCore info info.callees (if info.hasNormalForm then some auto else none)
+      proveCore info info.callees (if tryAuto then some auto else none)
     else recordUnstated info
   sealBodies info.toFnDecl
   setGenericScope []
@@ -356,7 +366,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     -- with the specification proved, no later `mp prove` can prove `f.safe`, so it is an error
     if ← safeLeftWithSpec info then
       logErrorAt id m!"{MessageData.joinSep msgs "\n\n"}"
-    else
+    else unless deferred do
       logWarningAt id m!"{MessageData.joinSep (msgs ++ hint) "\n\n"}"
 
 /-- `tac` with each identifier that names the normal form `f` replaced by the definition that

@@ -1604,3 +1604,60 @@ check's hints include.
 - The past-time operators `Previously`, `Since` and `Historically` are in `Meta/Trace.lean` with
   their rules for one more event. They cost about 40 lines, and a monitor states the same protocols
   more directly, so the line server uses a monitor.
+
+## Layout descriptions (F3)
+
+Byte-order fields, bitfields, flag sets and tables computed from a specification are built, each
+as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
+
+- A byte-order field is a structure `Bytes2 order`, `Bytes4 order` or `Bytes8 order` of `Arr UInt8
+  w`, whose order is a type index, and `BE2` to `LE8` abbreviate the six types. `Lib/Bytes.lean`
+  defines them with `decodeBE`, `encodeBE` and their little-endian forms, and proves the round
+  trip `decodeBE_encodeBE` once for every width.
+- A field is read with `BE2.get x` and made with `BE2.of v`, rather than `x.get` and `x.set v`. The
+  language has no dot-call, and a field is a value of two to eight bytes, so a write replaces the
+  whole field, as `h.totalLen := BE2.of v`, and needs no old value. `of` requires `v < 2^16` or `v <
+  2^32`, and the field of eight bytes requires nothing. The getters of two and four bytes also
+  ensure that the result is below `2^16` or `2^32`, which a caller that adds fields needs and would
+  otherwise prove from `decodeBE_lt`.
+- The three commands are `mp bitfield`, `mp flags` and `mp table`, with the prefix of every
+  command of the language.
+- A bitfield is a `UInt8` or a `UInt64`, since the language has no words of 16 or 32 bits, and its
+  fields cover the word exactly, from the most significant bit down. Reserved bits are a named
+  field, so a declaration states the whole layout and a field that does not fit is refused. Each
+  field `f` of `T` is the model `T.f x : Nat`, `bitsAt` of the word, a getter `T.getF` that returns
+  a `UInt64`, since contracts read words as numbers, and a setter `T.setF` that takes one, requires
+  that it fits and ensures that `f` reads it back and every other field reads as before.
+- The generated proofs cite lemmas proved once in `Meta/Bits.lean`: `toNat_getField`,
+  `toNat_setField`, `bitsAt_setField_same` and `bitsAt_setField_other`. Each declaration proves by
+  `decide` only that a setter's mask clears its field, `ClearMask` over at most 64 bits, and the
+  numeral facts of the offsets. Neither `bv_decide` nor `native_decide` is used.
+- `Flags E` and the lemmas of its model are in `Meta/Bits.lean`, beside the bitfield lemmas, and
+  not in the library, because `mp flags` generates code that names them and the modules of the
+  library are not precompiled. `mp flags S : E` derives `FlagEnum E` from the constructors' order,
+  which needs `E` to derive `DecidableEq`, and generates `S.single`, `S.insert`, `S.erase`,
+  `S.contains`, `S.union` and `S.inter` for that enum, because a function generic over a type index
+  is refused. A constructor's mask is a literal in a `match`. There is no `S.empty`: a function
+  without parameters cannot be called, and the empty set is the literal `⟨0⟩`.
+- `mp table t : Arr T N := spec` defines `t`, the theorem `t.get : t[i] = f i` when `spec` is
+  `Arr.ofFn f`, and the function `t.make ()` that returns the literal array, since Core has no
+  read-only data. A program makes the table once and passes it by reference, and a function that
+  reads it requires `tab = t`. The command computes the entries with the kernel's `whnf`, and
+  `t.make` is proved by `rfl`, so the specification must reduce in the kernel: `crcStep` iterates
+  with `Nat.repeat`, since a loop over `[0:8]` is well-founded recursion, which does not. Entries
+  are `UInt8` or `UInt64`, and a table has from 1 to 65536 of them.
+- A table indexed by an enum, `Table E T`, is not built. An enum has no operation that gives its
+  tag, the example needs none, and a flag set covers the enums that index bits.
+- An array of at least 256 elements accepts an index of type `UInt8`, which the check of
+  `Meta/Check.lean` converts to a size, and any other index is a size as before. The bound is still
+  an obligation of `vcgen`, which the automation of `mp def` proves from the index's type and a
+  proof by hand from `UInt8.toNat_lt`.
+- The option `mp.autoProve`, true by default, can be set false for one `mp def`, which then leaves
+  its specification to the `mp prove` that follows without trying the automation or warning.
+  Every function that the three commands generate uses it, as do the functions of
+  `Lib/Bytes.lean` and the sums of the examples, where a failing `grind` costs seconds and its
+  diagnostics hide the goal.
+- The modules of `Millipede.Tests` are precompiled, and one that imports a module of the library
+  or of the examples fails with an environment extension used twice. So `Tests/MetaLayout.lean`
+  tests the commands alone, and the examples hold the refusal of a little-endian field where a
+  big-endian one is expected and the check value of the CRC.

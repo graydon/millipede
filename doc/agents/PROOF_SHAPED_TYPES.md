@@ -97,6 +97,14 @@ no unaligned word loads, so each costs a few instructions. The type is library c
 index that the elaborator erases, the mechanism that units of measure use. Prior art is sparse's
 `__bitwise` annotation and the `zerocopy::byteorder` types of Rust.
 
+Status: built and proved in `Millipede/Lib/Bytes.lean`. `BE2` to `LE8` are `Bytes2`, `Bytes4` and
+`Bytes8` of an `Order`, a type index. `BE2.get x` ensures `result = decodeBE x.bytes.toList`, and
+below `2^16` for two bytes and `2^32` for four, and `BE2.of v` requires `v < 2^16` and ensures that
+the bytes are `encodeBE 2 v`. The round trip `decodeBE_encodeBE` is proved once for every width.
+A field is made whole by `of` rather than changed by `set`, since a field is a value. The examples
+`Millipede/Examples/Ipv4.lean` and `Udp.lean` read and build IPv4 and UDP headers and refuse a
+little-endian field where a big-endian one is expected.
+
 ### Flag sets and bitfield layouts
 
 Flags, such as open modes, TCP control bits and permission masks, and packed bitfields, such as the
@@ -126,6 +134,16 @@ avoided.
 Flag sets are a library, and bitfield layouts are a command in the elaborator. Both are layout
 descriptions, as derived serialisation is, and byte-order fields belong to the same family. Prior
 art includes Rust's `bitflags`, `enumset` and `bitfield-struct` crates, and the header types of P4.
+
+Status: built and proved. `mp bitfield T : C where f : w …` and `mp flags S : E` are in
+`Millipede/Meta/Layout.lean`, and the lemmas their proofs cite, with `Flags E` and its model, are in
+`Millipede/Meta/Bits.lean`. The fields of a bitfield cover its `UInt8` or `UInt64` exactly. Each
+field has a model `T.f`, a getter `T.getF` and a setter `T.setF`, whose contract states the field
+read back and the frame of every other field, proved by `bitsAt_setField_same` and
+`bitsAt_setField_other` and a `decide` over the mask. A flag set has `single`, `insert`, `erase`,
+`contains`, `union` and `inter`, whose contracts state `Flags.model`, and callers in
+`Millipede/Tests/MetaLayout.lean` prove automatically from them. `Examples/Ipv4.lean` reads the
+version, the header length and the fragment fields of an IPv4 header through them.
 
 ### Running folds over a cursor
 
@@ -262,6 +280,15 @@ elaborator. An enum has no operation that gives its tag, so `t[e]` would elabora
 evaluate the specification for every entry, which is fine for 256 entries and slow for 65536.
 Prior art includes Rust's `enum-map`, CRC tables computed by `const fn`, and the tables that re2c
 generates.
+
+Status: `mp table` and the byte index are built and proved, and `Table E T` is not built.
+`mp table t : Arr T N := Arr.ofFn f`, in `Millipede/Meta/Layout.lean`, computes the entries with the
+kernel, publishes `t.get : t[i] = f i`, and defines `t.make ()`, which returns the literal array,
+since Core has no read-only data. An array of at least 256 elements accepts a `UInt8` index, whose
+bound the automation proves. `Millipede/Examples/Udp.lean` computes the CRC-32 over `crcTab` with
+a contract that states the result as `crcFold`, a fold of `crcUpdate` over the bytes, and checks
+the standard's check value. An enum has no operation that gives its tag, so `Table E T` would need a generated
+`match`, and the example needs none.
 
 ## Integer domains and time
 
