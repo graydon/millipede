@@ -69,6 +69,11 @@ theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.c
 
 grind_pattern rank_le => rank l k
 
+/-- An entry inserted at its rank is in the list, with the entries that were there. -/
+@[grind =] theorem mem_insertIdx_rank {l : List (Keyed T)} {k : Nat} {e x : Keyed T} :
+    x ∈ l.insertIdx (rank l k) e ↔ x = e ∨ x ∈ l :=
+  List.mem_insertIdx (rank_le l k)
+
 /-- The empty list is sorted. -/
 @[simp, grind .] theorem sorted_nil : Sorted ([] : List (Keyed T)) := List.Pairwise.nil
 

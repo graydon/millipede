@@ -55,6 +55,12 @@ theorem length_toList_le (v : Vec T n) : v.toList.length ≤ n := by
 
 grind_pattern length_toList_le => v.toList
 
+/-- Two lists that each end in one element are equal only when their prefixes and their last
+elements are, which a caller needs to read `pop` after `push`. -/
+@[grind →] theorem append_singleton_inj {α : Type} {l l' : List α} {a b : α}
+    (h : l ++ [a] = l' ++ [b]) : l = l' ∧ a = b := by
+  simpa using List.append_inj' h rfl
+
 /-! The representation, which the proofs of this module unfold and a caller never sees. -/
 
 theorem toList_eq (v : Vec T n) : v.toList = v.data.toList.take v.count.toNat := rfl

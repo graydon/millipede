@@ -1958,3 +1958,51 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   function's own contract states `w'.ok → w.ok` when its callers need it.
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
+
+## Containers
+
+- `Vec T n`, `Ring T n` and `SortedVec T n` count their elements with a `UInt64`, and the ghost
+  field of each requires `n ≤ sizeMax`, so the count read as a `usize` is the word's value. A
+  container counted by a word is a type argument, so containers nest, as `Vec (Vec UInt8 4) 3`
+  does.
+- Each container's model is a `List T` named `toList`, and every contract speaks of the model
+  alone, so a caller's proof is a proof about lists. A container's invariant is one ghost field,
+  a conjunction. The ghost field's own `grind` tag does not fire on the terms a caller's goal holds,
+  so each module states `grind_pattern`s that bring the invariant in wherever `toList` or a field
+  it constrains appears.
+- A ghost field's proposition needs a `Decidable` instance, because the structure is rebuilt
+  through `T.mk?`, which tests it. Without one the function is refused as a body not covered by a
+  typed term, so `Keyed.Sorted` has an instance.
+- A function that stores a value takes it as `&T`, because a parameter of type `T` passed by value
+  is refused when `T` is wider than a word, which an element often is.
+- `Ring` keeps the slot of its first element and its count. The slot of the element at position
+  `k` is `slot h k n`, which is `h + k` when that is below `n` and `h + k - n` otherwise, so it
+  needs neither division nor a sum past `2n`. `Ring.index` computes it, and the lemmas
+  `getElem?_toList`, `toList_push` and `toList_pop` read the model through it once for every
+  operation.
+- `SortedVec` holds entries `Keyed T` of a word key and a value in a `Vec`, with the ghost field
+  `Keyed.Sorted`. `Keyed.rank l k` is the number of entries whose key is at most `k`, which is
+  where `insert` puts an entry of key `k`, so entries of equal keys stay in the order they were
+  inserted, and what `upperBound` returns. `find k` looks at the rank of `k - 1`, and its contract
+  says that the entry it finds is the first of key `k`.
+- `upperBound` bisects for a constant 32 rounds, which a loop needs because its bound is fixed
+  before it runs. Its invariant `Keyed.Bisect` keeps the rank between the two ends, and
+  `bisect_rank` closes it from `l.length < 2^32`, which `sizeMax` gives.
+- The lemmas of a container are local `grind` lemmas of its module, with a few public ones that a
+  caller's goals need, such as `length_toList_le` and `sorted_toList`, each with a pattern on
+  `toList`. A caller's automatic proof sees the contracts and these alone.
+- Each module of the library defines only generic functions, so its units are separable and the
+  headline covers its instances. Concrete users, such as `Millipede/Examples/TimerA.lean`, live in
+  other modules.
+- Iteration over a container is a counted loop with a constant bound that breaks when the
+  container is empty, because a loop's count is fixed before it runs. In the timer example both
+  loops take an element from the front, and each loop's proof is an invariant over the loop's state
+  and about ten lines of cases written by hand, named by `vcgen`'s numbering, which changes when
+  the body changes. A generator would hide the bound and the break, but its proof rule would still
+  ask for the invariant, so the evidence does not call for generators.
+- An `if` in a function's body before a loop, as a statement or as an expression, has the loop
+  verified once in each branch, which doubles the cases of a hand-written proof, so `tick`
+  computes the clock in a separate function.
+  In a hand-written proof, an invariant given to `vcgen` is elaborated where a binder of the body
+  may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
+  name the function's parameters apart and close such goals with `assumption`.
