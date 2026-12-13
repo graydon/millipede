@@ -1792,6 +1792,39 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
 
+## C on AArch64 and RISC-V 64 (G1)
+
+AArch64 and RISC-V place the entries of a program's C functions in their machine with
+`Backend.MachEnv.withC`, which both targets share, so that `A64.link_cfacts` and `RV64.link_cfacts`
+are the lookup by address that x86-64 proves, and `Compose.a64_cheadline` and
+`Compose.rv64_cheadline` follow from `Compose.link_cheadline`. A step of either machine adds at most
+one event whether or not it holds entries, because the event of a call of C ends no process, so one
+`step_events` serves the headlines with and without C.
+
+A Millipede function whose result goes through a hidden pointer should take and pass that pointer
+as the platform's C convention does, because `DECISIONS.md` 21 and 24 make every deviation a defect
+and C calls such a function as its convention says. On RISC-V it already does. The convention
+passes the pointer as the first word, as Millipede's word convention does, and leaves the result
+registers undefined after the call, so the pointer that a Millipede function gives back in `a0` is
+allowed, and a Millipede caller never reads the result word of such a call, which `lower` puts in a
+fresh slot that no code reads. `scripts/test-abi.sh` runs both directions on RISC-V with these calls.
+
+On AArch64 it does not, because AAPCS64 passes the pointer in `x8` and the other words from `x0`.
+Conforming changes what the theorem says a call is: the argument registers in `SelTarget.ArgsAt`,
+and so in `EntryOk`, `Realises` and every statement of `Link/` that carries them, depend on the
+callee's signature. That change is left for later, since the statements it touches are those that
+the work on the cost claim and on generic instances edits now. Until then the AArch64 harness leaves out the five cases whose Millipede function takes or
+passes a hidden pointer.
+
+The fixed-width harness runs both directions. Its `abi_enter` keeps the caller's registers in
+static memory instead of on the stack, so that a Millipede function called from C finds its stack
+arguments where C put them. Its seeds apply per architecture.
+
+`mp build` gets no syntax for C functions at absolute addresses. `linkUnits` takes them, and
+`Tests/CLink.lean` links and runs a program so on the machine model of each Linux target, but
+nothing places C code at a fixed address of an executable that Millipede's linker writes, so no
+test could run a program built that way. `doc/agents/NEXT.md` gives the design of the AArch64 change.
+
 ## Tests that import programs
 
 A module of `Millipede.Tests` that imported a module of `Millipede/Lib/` or `Millipede/Examples/`

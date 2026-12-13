@@ -9,8 +9,8 @@ public import Millipede.Target.RV64.Toolchain
 
 `link_facts` proves `LinkTarget.Facts` for `RV64.link`. Selection is correct by `select_correct`, a
 call leaves its return address in `ra` and pushes nothing, an ended process takes no step, and
-`step_events` shows that on a machine without C entries a step adds at most one event, the event of
-a system call, which ends the process exactly when Linux's `exit` or `exit_group` does.
+`step_events` shows that a step adds at most one event, the event of a system call, which ends the
+process exactly when Linux's `exit` or `exit_group` does, or of a call of C, which does not.
 -/
 
 @[expose] public section
@@ -39,11 +39,27 @@ theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity
   unfold linuxSyscallArity at h
   split at h <;> first | omega | cases h
 
-/-- **A step adds at most one event, which ends the process exactly when the step does.** On a
-machine without C entries, a step from a running state either keeps the world and the exit status, or makes a system call, whose one
+/-- **A call of C adds one event, which does not end the process.** The call appends the event of
+its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
+theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {pcNext : BitVec 64}
+    (called : callC env state entry pcNext = some next) :
+    next.exitStatus = state.exitStatus ∧ ∃ event : Event,
+      next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
+  simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
+  obtain ⟨sp, -, rest⟩ := called
+  split at rest
+  · simp at rest
+  simp only [Option.bind_eq_some_iff, Option.some.injEq] at rest
+  obtain ⟨regArgs, -, stackArgs, -, outcome, meant, rfl⟩ := rest
+  obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+  refine ⟨returned_exitStatus .., event, ?_, by simp [Backend.linuxExits, named]⟩
+  split <;> exact grown
+
+/-- **A step adds at most one event, which ends the process exactly when the step does.** A step
+from a running state either keeps the world and the exit status, or makes a system call, whose one
 event ends the process when the call is `exit` or `exit_group`, and the step then records the exit
-status. -/
-theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : MachState}
+status, or calls a C entry, whose one event does not end it. -/
+theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
       ∃ events, next.world = state.world ++ events ∧
@@ -87,10 +103,14 @@ theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : Mach
       obtain ⟨world, exit⟩ := execBasic_world executed
       exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
   | jalRel rd offset =>
-    simp only [exec, Backend.MachEnv.cEntryAt, noC, List.find?_nil, ite_self, pure,
-      Option.some.injEq] at executed
-    subst executed
-    exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
+    simp only [exec] at executed
+    split at executed
+    · -- a call of a C entry adds the event of its extern call
+      obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
+      exact ⟨[event], grown, by simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
+    · simp only [pure, Option.some.injEq] at executed
+      subst executed
+      exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩
   | branchRel cond lhs rhs offset =>
     simp only [exec, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at executed
     obtain ⟨_, -, _, -, rfl⟩ := executed
@@ -119,7 +139,7 @@ theorem link_facts : link.Facts where
     have halted : state.exitStatus.isSome = true := halted
     show step env state = none
     simp [step, halted]
-  stepEvents _ _ _ _ stepped := step_events rfl stepped
+  stepEvents _ _ _ _ stepped := step_events stepped
   codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN laws steps ran)
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl

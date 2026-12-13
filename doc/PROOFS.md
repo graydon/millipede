@@ -251,7 +251,8 @@ Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is
 the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
 from as an export. That route was chosen over linking C objects as opaque code regions,
 because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
-`Headline.CStatement` is the headline under them, proved for x86-64 by `Compose.x64_cheadline`.
+`Headline.CStatement` is the headline under them, proved for x86-64, AArch64 and RISC-V 64 by
+`Compose.x64_cheadline`, `Compose.a64_cheadline` and `Compose.rv64_cheadline`.
 `Steps.noC` shows that a program linked from Millipede units alone calls no C, and
 `Steps.cDefined` is the fact with C units among the linked ones.
 `Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
@@ -286,10 +287,11 @@ laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_
 `ExitOk.of_cCallHidden`. The premise `CalleesRealise.hiddenAt` asks that the listed callees be
 exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
 `FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
-`DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
-in the direction of a Millipede function that calls C, and `Tests/CCallTargets.lean` runs a
-selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
-as the RISC-V psABI has it, is not checked.
+`DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh` checks it in both
+directions against gcc on x86-64 and AArch64 and clang on RISC-V, apart from the calls with a hidden
+result pointer on AArch64, and `Tests/CCallTargets.lean` runs a selected call on each model. The
+conformance of C that expects its 32-bit arguments sign-extended, as the RISC-V psABI has it, is
+not checked.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore
@@ -942,18 +944,14 @@ the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is stated for every
 target and proved for x86-64, AArch64 and RISC-V 64 Linux.
 
-The headline also has limits that no claim states. It covers programs that call no C. The
-composition of the functions and the modules is stated for programs that call C, by
-`ProgramCode.CFn`, but two things keep the link from giving them a headline: `linkUnits` takes no
-object that defines a C function, and the machine environment of a loaded program has no entries of
-C functions, which the link would have to place at the addresses it gives their symbols;
-`Driver.bounds` makes the bounds of a function that calls a C function that declares less than both
-its cost and its stack unbounded, so the stack of such a program is not bounded and the machine may
-fault at its stack's end. It covers programs of concrete modules, because
-`Separate` does not list the units of the instances of generic functions, whose compiles
-`Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
-is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
-def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
+The headline also has limits that no claim states. A C function enters it as an entry of the
+machine whose call is one step, so the theorem says nothing of the C code's own instructions. A
+function that calls a C function that declares less than both its cost and its stack has unbounded
+bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline covers
+programs of concrete modules, because `Separate` does not list the units of the instances of
+generic functions, whose compiles `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean`
+checks against their declarations. It is proved for x86-64, AArch64 and RISC-V 64 Linux. A
+program's `SourceObligations` are not yet assembled from what `mp def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
 ## Statements that were false
 
@@ -1013,6 +1011,8 @@ under `Millipede/` that holds each.
 | `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, the runs without C |
 | `Link.Compose.link_cheadline`, `LinkTarget.CFacts` | `Link/CHeadline.lean` | the headline with C for a `LinkTarget`, from what it proves of C entries |
 | `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux |
+| `Link.Compose.a64_cheadline`, `A64.link_cfacts` | `Target/A64/CHeadline.lean` | the headline with C for AArch64 Linux |
+| `Link.Compose.rv64_cheadline`, `RV64.link_cfacts` | `Target/RV64/CHeadline.lean` | the headline with C for RISC-V 64 Linux |
 | `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux |
 | `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |

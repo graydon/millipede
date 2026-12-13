@@ -19,7 +19,9 @@ the passes, a target's own proof gives `ReactorSim` from it, and `Millipede.Link
 joins the two for every run, with or without C functions. For a Linux target the proof of
 `ReactorSim` is `Millipede.Link.reactorSim`, from the target's `ReactorRun`, and
 `Millipede.Link.Compose.x64_headline` is the theorem for x86-64, and
-`Millipede.Link.Compose.x64_cheadline` its form for programs that call C.
+`Millipede.Link.Compose.x64_cheadline` its form for programs that call C, which
+`Millipede.Link.Compose.a64_cheadline` and `Millipede.Link.Compose.rv64_cheadline` give for AArch64
+and RISC-V 64.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
