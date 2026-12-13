@@ -7,21 +7,18 @@ public import Millipede.Link.Target
 /-!
 # Composing the headline theorem
 
-`Compose.headline` proves the headline theorem of a target from two facts about it. The first,
-`ReactorSim`, is that the machine simulates the source reactor: the simulation starts matched,
-answers each reactor step within the step bound, and keeps the stack pointer within the stack
-bound at every matched state and along every answer. The second is that the machine is
+`Compose.holds` proves the four properties of the headline theorem for one run from two facts
+about it. The first, `BoundedSim`, is that the machine simulates the source reactor: the simulation
+starts matched, answers each reactor step within the step bound, and keeps the stack pointer within
+the stack bound at every matched state and along every answer. The second is that the machine is
 deterministic, which `LinkTarget.semantics_deterministic` proves for every target whose machine is a
-step function.
-
-The four properties then follow from the theorems of `Millipede.Link.Simulation`: safety from
-`ForwardSim.safe`, the trace prefixes from `ForwardSim.prefixTraces_iff`, the step bound from
-`ForwardSim.BoundedBy.costRun`, and the stack bound from `ForwardSim.KeepsAlong.holds`.
+step function. The four properties then follow from the theorems of `Millipede.Link.Simulation`.
 
 For a `LinkTarget`, `Millipede.Link.reactorCode_holds` proves `ReactorCode.Holds` from the claims of
-the passes, a target's own proof gives `ReactorSim` from it, and `Millipede.Link.Compose.link_headline`
-joins the two. For a Linux target the proof is `Millipede.Link.reactorSim`, from the target's
-`ReactorRun`, and `Millipede.Link.Compose.x64_headline` is the theorem for x86-64.
+the passes, a target's own proof gives `ReactorSim` from it, and `Millipede.Link.Compose.link_run`
+joins the two for every run, with or without C functions. For a Linux target the proof of
+`ReactorSim` is `Millipede.Link.reactorSim`, from the target's `ReactorRun`, and
+`Millipede.Link.Compose.x64_headline` is the theorem for x86-64.
 
 `flat_realises` is the composition of one function's passes below `lower`: the machine code of a
 Flat function realises the function's Flat meaning, when its callees realise theirs. It joins
@@ -34,11 +31,11 @@ namespace Millipede.Link
 
 open Sim
 
-/-- The machine of a target whose machine is a step function is deterministic: the step is a
+/-- A machine of a Linux target is deterministic, whatever it runs against: the step is a
 function, the events of a step are the part of the world it appends, and an ended process takes no
 step. -/
-theorem LinkTarget.semantics_deterministic {L : LinkTarget}
-    (proved : L.Facts) (oracle : Oracle) (loaded : Loader.Loaded) : (L.semantics oracle loaded).Deterministic where
+theorem LinkTarget.semantics_deterministic {L : LinkTarget} (proved : L.Facts) (env : L.Env) :
+    (L.semanticsOn env).Deterministic where
   step := by
     intro state next₁ next₂ events₁ events₂ ⟨step₁, world₁⟩ ⟨step₂, world₂⟩
     have same : next₁ = next₂ := Option.some.inj (step₁.symm.trans step₂)
@@ -48,49 +45,43 @@ theorem LinkTarget.semantics_deterministic {L : LinkTarget}
     intro state next events halted ⟨stepped, _⟩
     simp [proved.ended _ _ halted] at stepped
 
-/-- Whether a machine state's stack pointer lies within `bound` bytes below the top of the
-stack. -/
-def StackWithin (target : Target) (oracle : Oracle) (loaded : Loader.Loaded) (stackTop bound : Nat)
-    (state : (target.machine.semantics oracle loaded).State) : Prop :=
-  stackTop - bound ≤ target.machine.stackPointer oracle loaded state ∧
-    target.machine.stackPointer oracle loaded state ≤ stackTop
+/-- Whether a stack pointer lies within `bound` bytes below the top of the stack. -/
+def StackWithin (stackTop bound sp : Nat) : Prop :=
+  stackTop - bound ≤ sp ∧ sp ≤ stackTop
 
-/-- The machine of a target simulates the source reactor: for every run the headline is about, a
-simulation of the reactor by the machine matches the reactor's start with the machine's, answers
-each reactor step within the step bound when there is one, and keeps the stack pointer within the
-stack bound when there is one, at every matched state and along every answer. -/
-def ReactorSim (target : Target) : Prop :=
-  ∀ (meaning : Oracle → Core.Env) (units : List CompiledUnit) (entry : ProgramEntry)
-    (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
-    (loaded : Loader.Loaded) (sourceStart : Reactor.State),
-    Headline.Assumptions target meaning units entry built oracle config loaded sourceStart →
-      ∃ (sim : ForwardSim (sourceReactor target meaning entry oracle)
-          (target.machine.semantics oracle loaded)) (index : sim.Index),
-        sim.Match index sourceStart (target.machine.start oracle loaded) ∧
-          (∀ bound : Nat, built.stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
-          ∀ bound : Nat, built.stackBound = some bound →
-            (∀ {index : sim.Index} {source} {state}, sim.Match index source state →
-              StackWithin target oracle loaded config.stackTop bound state) ∧
-            sim.KeepsAlong (StackWithin target oracle loaded config.stackTop bound)
+/-- A simulation of the source `source` by the machine `machine` that keeps the headline's bounds:
+it matches the source's start with the machine's, answers each source step within the step bound
+when there is one, and keeps the stack pointer within the stack bound when there is one, at every
+matched state and along every answer. This is proof-only evidence. -/
+def BoundedSim (source machine : Semantics) (sourceStart : source.State) (start : machine.State)
+    (stackPointer : machine.State → Nat) (stackTop : Nat) (stackBound stepBound : Option Nat) :
+    Prop :=
+  ∃ (sim : ForwardSim source machine) (index : sim.Index),
+    sim.Match index sourceStart start ∧
+      (∀ bound : Nat, stepBound = some bound → sim.BoundedBy fun _ => bound) ∧
+      ∀ bound : Nat, stackBound = some bound →
+        (∀ {index : sim.Index} {source} {state}, sim.Match index source state →
+          StackWithin stackTop bound (stackPointer state)) ∧
+        sim.KeepsAlong fun state => StackWithin stackTop bound (stackPointer state)
 
-/-- The headline theorem of a target follows from the simulation of the reactor by its machine
-and the determinism of its machine. Safety, the trace prefixes and the step bound follow from the
-simulation by `ForwardSim.safe`, `ForwardSim.prefixTraces_iff` and `ForwardSim.BoundedBy.costRun`,
-and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
-theorem Compose.headline (target : Target) (reactorSim : ReactorSim target)
-    (deterministic : ∀ (oracle : Oracle) (loaded : Loader.Loaded),
-      (target.machine.semantics oracle loaded).Deterministic) :
-    Headline.Statement target := by
-  intro meaning units entry built oracle config loaded sourceStart assumptions
-  obtain ⟨sim, index, matched, bounded, stack⟩ :=
-    reactorSim meaning units entry built oracle config loaded sourceStart assumptions
-  refine ⟨sim.safe (deterministic oracle loaded) matched assumptions.safe,
-    sim.prefixTraces_iff (deterministic oracle loaded) matched assumptions.safe, ?_, ?_⟩
+/-- **The four properties of a run follow from a bounded simulation.** When the machine is
+deterministic and the source never gets stuck, safety and the trace prefixes follow from the
+simulation by `ForwardSim.safe` and `ForwardSim.prefixTraces_iff`, the step bound by
+`ForwardSim.BoundedBy.costRun`, and the stack bound by `ForwardSim.KeepsAlong.holds`. -/
+theorem Compose.holds {source machine : Semantics} {sourceStart : source.State}
+    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
+    {stackBound stepBound : Option Nat}
+    (simulated : BoundedSim source machine sourceStart start stackPointer stackTop stackBound
+      stepBound)
+    (deterministic : machine.Deterministic) (safe : source.Safe sourceStart) :
+    Headline.Holds source machine sourceStart start stackPointer stackTop stackBound stepBound := by
+  obtain ⟨sim, index, matched, bounded, stack⟩ := simulated
+  refine ⟨sim.safe deterministic matched safe, sim.prefixTraces_iff deterministic matched safe,
+    ?_, ?_⟩
   · -- the stack bound holds at matched states and along answers, so at every reachable state
     intro bound hasBound steps trace state run
     obtain ⟨atMatched, keeps⟩ := stack bound hasBound
-    exact ForwardSim.KeepsAlong.holds keeps (deterministic oracle loaded) atMatched steps index
-      matched assumptions.safe run
+    exact ForwardSim.KeepsAlong.holds keeps deterministic atMatched steps index matched safe run
   · -- a costed source run is answered by a machine run of at most its cost
     intro bound hasBound trace last total costRun
     obtain ⟨_, instructions, state, run, -, fewer⟩ :=

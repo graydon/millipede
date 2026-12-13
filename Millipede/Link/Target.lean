@@ -95,18 +95,29 @@ abbrev toolchain : Toolchain where
   exits := linuxExits
   entryCode := L.entryCode
 
-/-- The machine of a Linux target as a semantics: a step is one machine step, its events are the
-ones it appends to the world, and the machine has halted when the process has exited. -/
-abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
-  stepSemantics (L.step (L.loadEnv oracle loaded)) L.world (fun state => (L.exitStatus state).isSome)
+/-- The machine of a Linux target running against `env` as a semantics: a step is one machine
+step, its events are the ones it appends to the world, and the machine has halted when the process
+has exited. -/
+abbrev semanticsOn (env : L.Env) : Sim.Semantics :=
+  stepSemantics (L.step env) L.world (fun state => (L.exitStatus state).isSome)
 
-/-- The machine of a Linux target as a semantics, with the entries of the C functions the program
-links placed in its environment: a call of the address of one is one step that makes one extern
-call. Without entries it is `semantics`. -/
+/-- The machine a loaded program runs on, as a semantics. -/
+abbrev semantics (oracle : Oracle) (loaded : Loader.Loaded) : Sim.Semantics :=
+  L.semanticsOn (L.loadEnv oracle loaded)
+
+/-- The machine a loaded program runs on, as a semantics, with the entries of the C functions the
+program links placed in its environment: a call of the address of one is one step that makes one
+extern call. Without entries it is `semantics`. -/
 abbrev semanticsC (oracle : Oracle) (loaded : Loader.Loaded) (entries : List CEntry) :
     Sim.Semantics :=
-  stepSemantics (L.step (L.withC (L.loadEnv oracle loaded) entries)) L.world
-    (fun state => (L.exitStatus state).isSome)
+  L.semanticsOn (L.withC (L.loadEnv oracle loaded) entries)
+
+/-- On the machine `env`, a step from a running state adds at most one event, the event of an
+extern call, which ends the process exactly when the step leaves it ended. -/
+def StepsAddEvent (env : L.Env) : Prop :=
+  ∀ state next, L.step env state = some next →
+    L.exitStatus state = none ∧ ∃ events, L.world next = L.world state ++ events ∧
+      StepEvents events (L.exitStatus next).isSome
 
 /-- The machine model of a Linux target. -/
 def machineModel : MachineModel where
@@ -149,6 +160,9 @@ structure Facts : Prop where
     L.executable (L.loadEnv oracle loaded) addr count =
       (List.range count).all fun i => loaded.executableRegions.any (·.contains (addr + i))
   loadEnv_noC : ∀ oracle loaded addr, L.cCall (L.loadEnv oracle loaded) addr = none
+  /-- placing no entry of a C function in a loaded program's machine leaves it as it is -/
+  withC_nil : ∀ oracle loaded, L.withC (L.loadEnv oracle loaded) [] = L.loadEnv oracle loaded := by
+    intros; rfl
   /-- the call of a C entry only appends events to the world and keeps the accessible regions -/
   cCall_appends : ∀ env addr meaning, L.cCall env addr = some meaning →
     ∀ world args mem outcome, meaning world args mem = some outcome → world <+: outcome.world

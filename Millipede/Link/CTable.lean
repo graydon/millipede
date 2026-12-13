@@ -3,36 +3,30 @@ module
 public import Millipede.Link.Headline
 public import Millipede.Link.Target
 public import Millipede.Link.Steps
+import Millipede.Object.LinkProofs
 
 /-!
 # C functions in the link
 
 A C function is an external symbol of the program: its code is not Millipede's, and Millipede's
 linker never parses or relocates a C compiler's objects (`DECISIONS.md` 32 and the design's trust
-section). The system linker combines Millipede's object with the C objects, as `scripts/test-abi.sh`
-does, and that step is trusted. The theorem sees the C functions through a table `cAddr` from C
-symbol to the address where the loaded program has its code, which is supplied from outside, the
-way a dynamic loader or a final system link supplies it, and two hypotheses about it:
+section). The theorem sees the C functions through the addresses the link gives their symbols,
+`Build.cAddress`, and the machine's environment holds, at each such address, the entry
+`CEntry.ofSig` makes of the function's signature, so that a call of the address is one step that
+makes one extern call, which the oracle answers. The C code itself is never run: that it conforms
+to the C convention, `DECISIONS.md` 31, is the trusted assumption the entry encodes, and the ledger
+lists it with each function's declared cost and stack.
 
-- the machine's environment holds, at each address, the entry `CEntry.ofSig` makes of the function's
-  signature (`CLinked`), so that a call of the address is one step that makes one extern call, which
-  the oracle answers, and the C code itself is never run: that it conforms to the C convention,
-  `DECISIONS.md` 31, is the trusted assumption the entry encodes, and the ledger lists it with each
-  function's declared cost and stack;
-- the addresses are disjoint from Millipede's placed code (`CApart`), so that `noC` holds of every
-  Millipede symbol.
+`cEntries` makes the table of entries from the signatures at which the program calls each C
+function, `CallSites`, and refuses a table in which one address would be the entry of two
+functions, or of one function at two signatures, since the machine finds an entry by its address
+alone. `CApart` says that no Millipede function sits at a C function's address.
 
-`Headline.CStatement` is the headline theorem under these hypotheses, for programs whose units
-call C, with `Headline.Statement` the case that calls none. `CallSites` says at which signatures the
-program calls each C function, from the compile's `externSites`, and `Steps.cDefined` is the
-link-level fact that, when C objects are among the linked units, the Millipede units' C imports are
-defined by them and declared by no Millipede unit.
-
-Today `linkUnits` accepts C functions as units that declare nothing and define the symbols of their
-functions, linked in the same call, which stands for the system linker's step: the linker places the
-function's bytes, `Build.cAddress` reads where, and the machine model replaces the bytes by the
-entry. A link that leaves C symbols unresolved for a loader to supply needs the object linker to take
-absolute addresses, which it does not yet.
+`Headline.CStatement` is the headline theorem for programs whose units call C, with
+`Headline.Statement` the case that calls none. Today `linkUnits` accepts C functions as units that
+declare nothing and define the symbols of their functions, linked in the same call, which stands
+for the system linker's step: the linker places the function's bytes, `Build.cAddress` reads where,
+and the machine model replaces the bytes by the entry.
 -/
 
 @[expose] public section
@@ -47,15 +41,24 @@ def symbolAddress (objects : List Obj.Object) (opts : Linker.LinkOptions) (sym :
     objects).toOption
   (resolution.exports.find? fun ex => ex.name == sym).map (·.addr)
 
+/-- The entry of the C function `sym` called at `sig`, at the address `addr` gives `sym`, which
+must be below `2^64`. -/
+def cEntryOf (addr : String → Option Nat) (site : String × Core.Sig) : Except String CEntry := do
+  let some address := addr site.1
+    | throw s!"no address for the C function {site.1}"
+  unless address < 2 ^ 64 do
+    throw s!"the address of the C function {site.1} is out of range"
+  CEntry.ofSig address site.1 site.2
+
 /-- The table of C entries for C functions called at signatures: each at the address `addr` gives
-its symbol, `CEntry.ofSig` of the signature. It is refused when a symbol has no address or a
-signature cannot cross a call. -/
+its symbol, `CEntry.ofSig` of the signature. It is refused when a symbol has no address, a
+signature cannot cross a call, or two calls at one address differ in their symbol or signature,
+because the machine finds an entry by its address alone. -/
 def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig)) :
-    Except String (List CEntry) :=
-  calls.mapM fun (sym, sig) => do
-    let some address := addr sym
-      | throw s!"no address for the C function {sym}"
-    CEntry.ofSig address sym sig
+    Except String (List CEntry) := do
+  unless calls.all (fun site => calls.all fun other => addr site.1 != addr other.1 || site == other) do
+    throw "two C functions, or one at two signatures, have one address"
+  calls.mapM (cEntryOf addr)
 
 /-- The address of a C function as a run gives it: where the linker placed its symbol in the
 built image, plus the load bias of a position independent image. -/
@@ -73,63 +76,95 @@ def CallSites (toolchain : Toolchain) (steps : List CompileStep) (calls : List (
     Driver.compileUnitParts toolchain step.imports step.module = .ok parts ∧
       ∃ fn ∈ parts.rewritten.fns, site ∈ Lower.externSites fn.body
 
-/-- **The entries of the machine's C functions are the program's.** A list of entries is the table
-`cEntries` gives for the signatures at which the program's units call C, at the addresses `cAddr`
-gives the C symbols. This is proof-only evidence. -/
-def CLinked (cAddr : String → Option Nat) (calls : List (String × Core.Sig))
-    (entries : List CEntry) : Prop :=
-  cEntries cAddr calls = .ok entries
-
 /-- **The addresses of the C functions are apart from Millipede's code.** No symbol a unit declares
 is at the address of a C function the program calls, so no Millipede function is a C entry. This
 is proof-only evidence. -/
 def CApart (toolchain : Toolchain) (units : List CompiledUnit) (built : Build)
-    (config : Loader.LoadConfig) (cAddr : String → Option Nat)
-    (calls : List (String × Core.Sig)) : Prop :=
+    (config : Loader.LoadConfig) (calls : List (String × Core.Sig)) : Prop :=
   ∀ sym ∈ declaredSymbols units, ∀ site ∈ calls, ∀ addr,
-    built.cAddress toolchain config sym = some addr → cAddr site.1 ≠ some addr
+    built.cAddress toolchain config sym = some addr →
+      built.cAddress toolchain config site.1 ≠ some addr
 
-/-- The assumptions of the headline theorem about a run of a program with C functions: those of
-`Headline.Assumptions`, but the linked units are the C units followed by the units of the modules
-compiled one at a time. This is proof-only evidence. -/
-structure Headline.CAssumptions (target : Target) (meaning : Oracle → Core.Env)
-    (cUnits units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
-    (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
-    (sourceStart : Reactor.State) : Prop where
-  /-- the modules are compiled one at a time -/
-  compiles : Separate target.toolchain meaning units
-  /-- the C units and the modules' units are linked -/
-  links : linkUnits target.toolchain (cUnits ++ units) entry = .ok built
-  /-- the reactor starts in `sourceStart` -/
-  starts : Reactor.start target.toolchain.width entry = some sourceStart
-  /-- the program's obligations hold -/
-  sources : ∃ program : ProgramSpecs, SourceObligations target.toolchain meaning entry program
-  /-- the loader loads the executable -/
-  loads : target.toolchain.objectFormat.load config built.executable = .ok loaded
-  /-- the loader's stack region holds the stack bound -/
-  stackFits : ∀ bound : Nat, built.stackBound = some bound → bound ≤ config.stackSize
+/-! ## The table's entries -/
 
-/-- **The headline theorem for programs that call C**, which is not proved. For every program a
-target compiles one module at a time and links with C units, every oracle, every way the loader
-starts the executable, and every table of C addresses that is apart from Millipede's code and
-whose entries the machine's environment holds, the machine's run has the four properties of
-`Headline.Holds` against the source reactor. The assumption about C is the machine model's: the
-code of each C function is not run, and a call of it is one step that makes one extern call, the
-oracle's answer, with the buffers of its references and slices read and the answer's bytes written
-to the exclusive ones; that the C code does this is its conformance to the C convention,
-`DECISIONS.md` 31, listed in the ledger with each function's declared cost and stack. The stack
-bound and the step bound exist when the declarations bound them, which for a C function takes its
-declared `stack` and `cost`. `doc/claims/link.md` lists what it waits for. -/
+/-- An entry `cEntryOf` makes is at the address of its symbol, below `2^64`, and is the entry
+`CEntry.ofSig` makes there. -/
+theorem cEntryOf_ok {addr : String → Option Nat} {site : String × Core.Sig} {entry : CEntry}
+    (made : cEntryOf addr site = .ok entry) :
+    addr site.1 = some entry.addr ∧ entry.addr < 2 ^ 64 ∧
+      CEntry.ofSig entry.addr site.1 site.2 = .ok entry := by
+  unfold cEntryOf at made
+  cases found : addr site.1 with
+  | none => simp [found, Bytes.throw_eq_ok] at made
+  | some address =>
+    simp only [found, Bytes.ite_eq_ok, Bytes.bind_eq_ok, Bytes.throw_eq_ok] at made
+    obtain ⟨below, ofSig⟩ | ⟨-, _, ⟨⟩, -⟩ := made
+    have same : entry.addr = address := by
+      simp only [CEntry.ofSig, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ofSig
+      obtain ⟨_, -, rfl⟩ := ofSig
+      rfl
+    subst same
+    exact ⟨rfl, below, ofSig⟩
+
+/-- What a table `cEntries` makes holds: each call has an entry at its symbol's address, below
+`2^64`, which `CEntry.ofSig` makes there, each entry is at the address of a call's symbol, and
+two entries at one address are one. This is proof-only evidence. -/
+structure CEntries.Facts (addr : String → Option Nat) (calls : List (String × Core.Sig))
+    (entries : List CEntry) : Prop where
+  /-- each call has its entry -/
+  site : ∀ site ∈ calls, ∃ entry ∈ entries, addr site.1 = some entry.addr ∧
+    entry.addr < 2 ^ 64 ∧ CEntry.ofSig entry.addr site.1 site.2 = .ok entry
+  /-- each entry is at the address of a call's symbol -/
+  placed : ∀ entry ∈ entries, ∃ site ∈ calls, addr site.1 = some entry.addr
+  /-- two entries at one address are one -/
+  unique : ∀ entry ∈ entries, ∀ other ∈ entries, other.addr = entry.addr → other = entry
+
+/-- **A table `cEntries` makes has its facts.** Each entry is the image of a call by `cEntryOf`,
+by `Linker.mapM_ok_result`, and two calls whose symbols have one address are one call, by the
+check of the table, so their entries are one. -/
+theorem cEntries_facts {addr : String → Option Nat} {calls : List (String × Core.Sig)}
+    {entries : List CEntry} (made : cEntries addr calls = .ok entries) :
+    CEntries.Facts addr calls entries := by
+  unfold cEntries at made
+  simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok] at made
+  obtain ⟨distinct, made⟩ | ⟨-, _, ⟨⟩, -⟩ := made
+  simp only [List.all_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at distinct
+  refine ⟨fun site member => ?_, fun entry member => ?_, fun entry member other otherMember same => ?_⟩
+  · obtain ⟨entry, entryMember, ok⟩ := Linker.mapM_ok_mem made site member
+    exact ⟨entry, entryMember, cEntryOf_ok ok⟩
+  · obtain ⟨site, siteMember, ok⟩ := Linker.mapM_ok_result made entry member
+    exact ⟨site, siteMember, (cEntryOf_ok ok).1⟩
+  · obtain ⟨site, siteMember, ok⟩ := Linker.mapM_ok_result made entry member
+    obtain ⟨site', siteMember', ok'⟩ := Linker.mapM_ok_result made other otherMember
+    have sameSite : site' = site := by
+      rcases distinct site' siteMember' site siteMember with apart | same'
+      · exact absurd (by rw [(cEntryOf_ok ok).1, (cEntryOf_ok ok').1, same]) apart
+      · exact same'
+    subst sameSite
+    rw [ok] at ok'
+    exact (Except.ok.inj ok').symm
+
+/-- **The headline theorem for programs that call C.** For every program a target compiles one
+module at a time and links with C units, every oracle and every way the loader starts the
+executable, when the machine's environment holds the entries `cEntries` makes for the signatures
+at which the program calls C, at the addresses the link gives the C functions, and these are apart
+from Millipede's code, the machine's run has the four properties of `Headline.Holds` against the
+source reactor. The assumption about C is the machine model's: the code of each C function is not
+run, and a call of it is one step that makes one extern call, the oracle's answer, with the
+buffers of its references and slices read and the answer's bytes written to the exclusive ones;
+that the C code does this is its conformance to the C convention, `DECISIONS.md` 31, listed in the
+ledger with each function's declared cost and stack. The stack bound and the step bound exist when
+the declarations bound them. -/
 def Headline.CStatement (L : LinkTarget) : Prop :=
   ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit) (entry : ProgramEntry)
     (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
     (loaded : Loader.Loaded) (sourceStart : Reactor.State) (calls : List (String × Core.Sig))
-    (cAddr : String → Option Nat) (entries : List CEntry),
+    (entries : List CEntry),
     Headline.CAssumptions L.target meaning cUnits units entry built oracle config loaded
       sourceStart →
     (∀ steps, Steps L.toolchain units steps → CallSites L.toolchain steps calls) →
-    CLinked cAddr calls entries →
-    CApart L.toolchain (cUnits ++ units) built config cAddr calls →
+    cEntries (built.cAddress L.toolchain config) calls = .ok entries →
+    CApart L.toolchain (cUnits ++ units) built config calls →
       Headline.Holds (sourceReactor L.target meaning entry oracle)
         (L.semanticsC oracle loaded entries) sourceStart (L.start loaded)
         (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)
