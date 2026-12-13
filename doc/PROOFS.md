@@ -129,8 +129,7 @@ a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd
 bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
 from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
 per target is the run of the reactor's own instructions and the facts. x86-64 has
-`Link/Stub.lean` and `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun
-X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
+`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
 AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun : ReactorRun A64.link`,
 and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`. RISC-V 64 has
 `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun : ReactorRun RV64.link`, and
@@ -314,19 +313,19 @@ and the link composes the modules in order.
 
 ### Realising a meaning on the machine
 
-`X64.Realises` in `Target/X64/SelectCorrect.lean` is the basic statement about a piece of machine
-code. It says that the code at an address realises a meaning using some bytes of stack. From every
-entry state under the C convention, `X64.EntryOk`, in which the code is placed and no byte is
+`Backend.SelTarget.Realises` in `Backend/SelTarget.lean` is the basic statement about a piece of
+machine code. It says that the code at an address realises a meaning using some bytes of stack.
+From every entry state under the C convention, `EntryOk`, in which the code is placed and no byte is
 undefined, and for every outcome the meaning gives, the machine runs to one of two ends:
 
-- `X64.ExitOk`, a return to the return address with `rsp` popped, `rbp` and the callee-saved
-  registers as at entry, the result words in `rax` and `rdx`, the outcome's events, and every byte
+- `ExitOk`, a return to the return address with the stack pointer popped, the frame pointer and
+  the callee-saved registers as at entry, the result words in the result registers, the outcome's events, and every byte
   outside the call's stack as the outcome says, except bytes the caller hides, which keep their
   values;
-- `X64.ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
+- `ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
   outcome's events.
 
-In both cases `X64.RspWithin` holds, so the stack pointer never goes below the bytes of stack the
+In both cases `SpWithin` holds, so the stack pointer never goes below the bytes of stack the
 statement allows.
 
 The meaning reads memory as Lin sees it, with the call's own stack hidden, so the caller's memory
@@ -776,9 +775,8 @@ prologue, and `run_composes` answers one Lin instruction at a time with `selectS
 the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
 
 x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
-`X64.select_correct` in `Target/X64/SelProof.lean` restates the generic theorem in the spelling
-`X64.SelectCorrect` that the linker's proofs read, through `X64.realises_iff`. AArch64 and RISC-V
-prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
+`X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
+the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
 selection achieves, though the cost claim below is about the length of selected code.
 
 ## The assembler and the encoders
@@ -836,9 +834,10 @@ stack bound, which the loader's region holds.
 
 The reactor's code, `X64.reactorInstrs` in `Target/X64/Toolchain.lean`, is Millipede's own and
 assembled by Millipede's assembler. It sets up a frame, reserves the root and sets it to zero, calls
-`init`, and then calls `step` in a loop. `Millipede/Link/Stub.lean` runs it on the machine model.
-`prologue_runs` runs the prologue from the state Linux starts the program in, and `call_enters` runs
-a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_events` of
+`init`, and then calls `step` in a loop. `Target/X64/ReactorRun.lean` runs it on the machine model.
+`X64.prologue_state` runs the prologue as a piece of plain instructions, and `X64.reactor_enter`
+runs the move of the root's address and a call into the callee's entry, under the C convention
+that `ReactorCode.Entered` states. `stepN_events` of
 `Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
 reactor cuts a call's events.
 
@@ -856,10 +855,13 @@ pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and ca
 (`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
 `stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
 stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
-`Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
+`Target/X64/ReactorRun.lean` builds them from `X64.prologue_state`, counted by
+`SelTarget.RunsIn.machine_le` from `X64.Sel.oneStep`, and from `X64.reactor_enter`, which is the
+target's `call_step` read at the reactor's code by `ReactorCode.call_enters`.
 `RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
 prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
-record, reserve the root and zero it, counted by `RunsIn.machine_exact`), the call of `init` or
+record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
+`RV64.oneStep`), the call of `init` or
 `step` (`reactor_enter`, which is the target's `call_step` read at the reactor's code by
 `ReactorCode.call_enters` of `Link/ReactorCall.lean`), and the jump back to the loop (`j_step` of
 `Target/RV64/SelLaws.lean`). A target of another machine proves its own stub's runs and states them
@@ -872,15 +874,15 @@ root, a move of the root's address into `x0`, and `bl init`, then the loop of th
 step` and `b` back to the label. `A64.prologue_runs` runs the prologue as one piece of plain
 instructions, which `SelTarget.RunsIn.machine_le` of `Backend/SelCount.lean` turns into a run of the
 machine of at most as many steps as the piece has instructions, from `A64.oneStep`, that each
-instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a callee
-with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.oneStep`.
+plain instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a
+callee with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.codeStep`.
 
 ## Cost and stack bounds
 
 A function's declared stack is its frame and the largest declared stack of its callees, which
 `Driver.bounds` of `Millipede/Compile/Driver.lean` computes. A function's code realises its meaning
-within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
-`X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
+within `need` bytes of stack, `SpWithin`, and `FnBuild` records that `need`, which is
+`stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
 frame to the larger stack of `init` and `step`, and on Linux refuses `init` and `step` without
 bounded stacks when no unit calls C. A C function that declares its cost and stack with
 `mp extern c` bounds its callers by them, so a program whose C functions all declare both has
@@ -1077,7 +1079,7 @@ under `Millipede/` that holds each.
 | `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
-| `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
+| `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
 | `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |

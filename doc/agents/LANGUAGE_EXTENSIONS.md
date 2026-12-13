@@ -219,18 +219,24 @@ automation of `denote_eq` through extern calls. Core's semantics, the passes and
 unchanged, and the contract of an imported function reaches a caller as `g.coreSpec`, whose
 `ensures` would mention the events.
 
-Status: built, except the extern contracts and the invariant of `mp program`. An effectful
-function with an `ensures` clause has the normal form `f ctx world xs`. Its calls of the world
-are `Effect.call`, which is Core's own call of the callee (`Millipede/Meta/Effect.lean`). Its
-contract is `Effect.spec`, and its `ensures` may name `trace`, `events` and `width`. `mp def`
-proves the function's `denote_eq`, `spec`, `safe` and `contract`. An effectful function without
-`ensures` gets the contract `ensures True`, and so a normal form. A call of a Millipede function is read through `g.coreSpec`
-(`Effect.call_triple`). A call of an extern is read through `e.triple`, which `mp extern` proves
-once: the call appends one event of the extern's name. `upperStep`, `writeNumber`, `multiStep`
-and `genStep` of `Millipede/Examples/` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
-tests them. `Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the
-corollary of `Headline.Holds.traces`. `Semantics.Invariant.prefixTraces_always` derives a
-property of every event of the source's traces from a state invariant.
+Status: built. An effectful function with an `ensures` clause has the normal form
+`f ctx world xs`. Its calls of the world are `Effect.call`, which is Core's own call of the callee
+(`Millipede/Meta/Effect.lean`). Its contract is `Effect.spec`, and its `ensures` may name `trace`,
+`events` and `width`. `mp def` proves the function's `denote_eq`, `spec`, `safe` and `contract`.
+An effectful function without `ensures` gets the contract `ensures True`, and so a normal form. A
+call of a Millipede function is read through `g.coreSpec` (`Effect.call_triple`). A call of an
+extern is read through `e.triple`, which `mp extern` proves once: the call appends one event of
+the extern's name. An extern may state `ensures Q` over a result of a word, a byte or `Unit`,
+which defines the assumption `e.Assumption` about its events. The triple gives `Q` where the event
+meets the assumption, and `mp build` lists the contract in the ledger it writes beside the
+executable. `mp program ... trace T` states a trace invariant over the root and the trace, and
+`p.TraceObligations`, which the program proves from the contracts of `init` and `step` under
+`p.Assumed`. `Link.Headline.Holds.prefixTraces_of_invariant` carries a property that the invariant
+gives, closed under prefixes, to the machine's traces of an oracle that meets the assumptions.
+`Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the corollary of
+`Headline.Holds.traces`. `upperStep`, `writeNumber`, `multiStep`, `genStep` and the line server of
+`Millipede/Examples/LineServer.lean` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
+and `MetaTraceContract.lean` test them.
 
 ### Temporal properties of traces
 
@@ -245,8 +251,10 @@ within one step is a safety property because every step is bounded. The library 
 600 lines.
 
 Status: built as `Millipede/Meta/Trace.lean`, with `Always`, `Eventually`, `Until`, `Calls` and
-`PrefixClosed`, and the lemmas that `simp` and `grind` use in contracts. No monitor in the root
-is generated yet.
+`PrefixClosed`, the past-time `Previously`, `Since` and `Historically` with their rules for one
+more event, and the lemmas that `simp` and `grind` use in contracts. A monitor is
+`Trace.Monitor`, described under session types below; its state is a function of the root, so it
+costs nothing at run time without ghost data.
 
 ### Typestate
 
@@ -394,6 +402,15 @@ contracts and type indices. Deadlock freedom of the whole system follows from th
 multiparty session types only when every participant conforms, and proving that theory in Lean
 would take a further 1500 lines or more, which no program needs in order to prove its own
 conformance.
+
+Status: built as a monitor library rather than session types. A protocol is a deterministic
+`Trace.Monitor` over events, whose `Accepts` is closed under prefixes (`accepts_prefixClosed`). A
+program conforms when a function of its root gives the monitor's state after the trace so far,
+`Monitor.Conforms`, which it states as the trace invariant of `mp program`, and `Monitor.gives`
+reads that as acceptance. `Millipede/Examples/LineServer.lean` proves that a line server conforms
+to the protocol of `LineProto.lean`, a greeting, one reply per line and a closing message, and
+`lineServer_conforms` carries this to the machine. Global types, projection and typed channels are
+not built.
 
 ### Capabilities
 

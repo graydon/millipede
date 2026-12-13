@@ -49,12 +49,3 @@ and the headline for a program that calls C, `Link.Headline.CStatement`, by
 - `Pending.Cost.Statement` takes `∀ sym ∈ fn.sourceCalls, program.Realises sym` besides the
   callees of `fn.calls`, which `FnBuild.calleesWithin` needs to show that no symbol the body
   calls as a function is a C entry with a hidden result.
-
-## Cleanup
-
-- `Link/Stub.lean` keeps three definitions that duplicate the generic ones of `ReactorRun`, joined
-  by lemmas in `Target/X64/ReactorRun.lean`. Restating the x86-64 stub proof over `ReactorCode`
-  removes them.
-- `Backend/SelCount.lean`'s `OneStep` does not fit RISC-V, where a taken long branch is two steps,
-  so RISC-V proves its plain runs with a local `machine_exact`. Stating `OneStep` for plain steps
-  only would let both targets share it.

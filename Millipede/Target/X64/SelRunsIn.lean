@@ -7,8 +7,8 @@ public import Millipede.Backend.SelRuns
 /-!
 # Runs of the machine over selected code
 
-The facts about x86-64's runs that the linker's proofs use: runs join (`stepN_add`,
-`RspWithin.append`), and a machine step keeps the code (`MemKept.of_step`, `CodeIn.of_kept`).
+The facts about x86-64's steps that the laws of selection use: a machine step keeps the code
+(`MemKept.of_step`), and a plain instruction does not read `rip` (`execPlain_withRip`).
 -/
 
 @[expose] public section
@@ -18,37 +18,6 @@ namespace Millipede.X64
 open Millipede.Backend
 
 /-! ## Runs of the machine -/
-
-/-- Running `first` steps and then `second` more is running `first + second` steps. -/
-theorem stepN_add (env : MachEnv) (first second : Nat) (state : MachState) :
-    stepN env (first + second) state = (stepN env first state).bind (stepN env second) := by
-  induction first generalizing state with
-  | zero => simp [stepN]
-  | succ first ih => rw [Nat.succ_add]; simp only [stepN]; cases step env state <;> simp [ih]
-
-/-- `rsp` holds a value in `[low, high]`. -/
-def RspIn (low high : Nat) (state : MachState) : Prop :=
-  ∃ rsp : BitVec 64, state.regs .rsp = some rsp ∧ low ≤ rsp.toNat ∧ rsp.toNat ≤ high
-
-/-- A run of no steps keeps `rsp` in bounds when its state does. -/
-theorem RspWithin.zero {env : MachEnv} {state : MachState} {low high : Nat}
-    (hin : RspIn low high state) : RspWithin env state 0 low high := by
-  intro k reached hk hstep
-  obtain rfl : k = 0 := by omega
-  simp only [stepN, Option.some.injEq] at hstep
-  exact hstep ▸ hin
-
-/-- Two runs that keep `rsp` in bounds join into one. -/
-theorem RspWithin.append {env : MachEnv} {state middle : MachState} {first second low high : Nat}
-    (hfirst : RspWithin env state first low high) (hmiddle : stepN env first state = some middle)
-    (hsecond : RspWithin env middle second low high) :
-    RspWithin env state (first + second) low high := by
-  intro k reached hk hstep
-  by_cases hle : k ≤ first
-  · exact hfirst k reached hle hstep
-  · obtain ⟨rest, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hle)
-    rw [stepN_add, hmiddle, Option.bind_some] at hstep
-    exact hsecond rest reached (by omega) hstep
 
 /-! ## Code stays placed -/
 
@@ -175,16 +144,6 @@ theorem MemKept.of_step {env : MachEnv} {state next : MachState}
     obtain ⟨_, hpushed, rfl⟩ := hexec
     exact (MemKept.of_pushOpt hpushed).1
 
-/-- Code placed in memory stays placed when the memory keeps the code. -/
-theorem CodeIn.of_kept {env : MachEnv} {mem mem' : Memory} {code : List CodePiece}
-    (hcode : CodeIn env mem code) (hkept : MemKept mem mem') : CodeIn env mem' code := by
-  intro piece hpiece
-  have hplaced := hcode piece hpiece
-  refine ⟨Eq.trans (List.map_congr_left fun i hi => ?_) hplaced.bytesAt, hplaced.fetchable,
-    fun i hi => ?_, hplaced.noWrap⟩
-  · exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
-  · rw [(SelTarget.access_of_regions hkept.regions _ _).2]; exact hplaced.readOnly i hi
-
 /-! ## Selected code on the machine -/
 
 /-- A plain instruction does not read `rip`, only the next address it is given. -/
@@ -215,21 +174,5 @@ theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (B
 theorem execPlain_exitStatus {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) : next.exitStatus = state.exitStatus :=
   (MemKept.of_execPlain hexec).2
-
-/-- A run of at most one step whose two states have `rsp` in bounds keeps it in bounds. -/
-theorem RspWithin.upToOne {env : MachEnv} {state next : MachState} {steps low high : Nat}
-    (hstart : RspIn low high state) (hrun : stepN env steps state = some next) (hle : steps ≤ 1)
-    (hnext : RspIn low high next) : RspWithin env state steps low high := by
-  intro k reached hk hreached
-  cases k with
-  | zero => simp only [stepN, Option.some.injEq] at hreached; exact hreached ▸ hstart
-  | succ k =>
-    obtain ⟨rfl, rfl⟩ : k = 0 ∧ steps = 1 := by omega
-    rw [hrun, Option.some.injEq] at hreached
-    exact hreached ▸ hnext
-
-/-- The address of the instruction of index `pc` of an assembled function in placed code. -/
-def codeAddr (placement : Placement) (asm : AsmOut) (pc : Nat) : BitVec 64 :=
-  BitVec.ofNat 64 (placement.codeBase + asm.offsets.getD pc 0)
 
 end Millipede.X64

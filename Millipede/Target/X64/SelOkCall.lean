@@ -24,14 +24,14 @@ theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (
     (state : MachState) (i : Nat) (retAddr sp : BitVec 64) :
     target.Placed env placement instrs asm state.mem → instrs[i]? = some .ret →
     state.rip = codeAddr placement asm i → state.exitStatus = none →
-    state.load 8 (rspMem 0) = some retAddr → state.regs .rsp = some sp →
+    state.load 8 (Sel.slotMem 0) = some retAddr → state.regs .rsp = some sp →
     ∃ next, step env state = some next ∧ next.rip = retAddr ∧
       next.regs .rsp = some (sp + BitVec.ofNat 64 8) ∧
       (∀ r, r ≠ .rsp → next.regs r = state.regs r) ∧ next.mem = state.mem ∧
       next.undef = state.undef ∧ next.world = state.world ∧ next.exitStatus = none := by
   intro placed hget hrip hrun hret hsp
   rw [step_at placed hrun hrip hget (by simp) rfl rfl]
-  simp [MachState.load, MachState.addr, rspMem, hsp] at hret
+  simp [MachState.load, MachState.addr, Sel.slotMem, hsp] at hret
   cases hload : state.loadAt 8 sp.toNat <;> simp only [hload, Option.bind_none, Option.bind_some,
     reduceCtorEq] at hret
   simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, hrun]
@@ -76,7 +76,7 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
     state.mem.writable (sp.toNat - 8) 8 = true → (∀ a, state.undef a = false) →
     ∃ next, step env state = some next ∧ next.rip = BitVec.ofNat 64 addr ∧
       next.regs .rsp = some (sp - BitVec.ofNat 64 8) ∧
-      next.load 8 (rspMem 0) = some (codeAddr placement asm (i + 1)) ∧
+      next.load 8 (Sel.slotMem 0) = some (codeAddr placement asm (i + 1)) ∧
       (∀ r, r ∈ argRegs ∨ r ∈ Reg.rbp :: calleeSaved → next.regs r = state.regs r) ∧
       (∀ a, inRange (sp.toNat - 8) 8 a = false → next.mem.bytes a = state.mem.bytes a) ∧
       next.mem.regions = state.mem.regions ∧ (∀ a, next.undef a = false) ∧
@@ -89,7 +89,7 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
     calleeEntry_facts state sp (codeAddr placement asm (i + 1)) addr
   refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_, fun r hr => regs r ?_,
     fun a ha => bytes a ?_, rfl, undef defined, rfl, hrun⟩
-  · rw [rspMem, load_at_rsp held (by omega), calleeEntry_loadAt]
+  · rw [Sel.slotMem, load_at_rsp held (by omega), calleeEntry_loadAt]
     simp only [Nat.add_zero]
     rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) _ writable]; rfl
   · exact (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r (List.mem_append.mpr hr)

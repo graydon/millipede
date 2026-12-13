@@ -27,19 +27,6 @@ namespace Memory
 @[simp] theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).writable at_ size = mem.writable at_ size := rfl
 
-/-- The byte a write of a number leaves: the number's byte inside the range, the old one outside. -/
-theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
-    (mem.writeNat addr count value).bytes a =
-      if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
-      else mem.bytes a :=
-  Backend.SelTarget.writeNat_bytes mem addr count value a
-
-/-- A part of a writable run is writable. -/
-theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
-    (writable : mem.writable addr count = true) (low : addr ≤ at_)
-    (high : at_ + size ≤ addr + count) : mem.writable at_ size = true :=
-  Backend.SelTarget.writable_sub writable low high
-
 end Memory
 
 namespace X64
@@ -99,13 +86,6 @@ theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
     Memory.readable_of_writable writable
   simp [loadAt, loadWord, stored, read, readable, anyUndef, markBytes]
   omega
-
-/-- **A load of bytes apart from a store reads what it read before.** -/
-theorem loadAt_stored_apart (state : MachState) {count addr : Nat} (value : BitVec 64)
-    {at_ size : Nat} (apart : at_ + size ≤ addr ∨ addr + count ≤ at_) :
-    (state.stored count addr value).loadAt size at_ = state.loadAt size at_ :=
-  loadAt_congr rfl (fun i lt => Backend.SelTarget.writeNat_bytes_apart _ _ (by omega))
-    (fun i lt => by rw [stored_undef]; simp only [ite_eq_right_iff]; omega)
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
 theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
