@@ -62,6 +62,11 @@ public structure Header where
   dst : BE4
   deriving Data
 
+-- a field's byte order is part of its type, so a little-endian field is not read as a big-endian one
+/-- error: this expression has type Bytes2 Order.little, but Bytes2 Order.big is expected -/
+#guard_msgs in
+mp def wrongOrder (x : LE2) : UInt64 := BE2.get x
+
 /-- The number a big-endian field of two bytes holds. -/
 @[expose] public def num2 (x : BE2) : Nat := decodeBE x.bytes.toList
 
