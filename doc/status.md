@@ -95,9 +95,9 @@ loader give the setting: `Millipede.Link.LoadedLink.fn_placed` places each funct
 object, and the reactor's, at its symbol's address, patched as the selector's proof assumes.
 `Millipede.Link.reactorCode_holds` gives from these the code of `init` and `step` that
 `Millipede.Link.reactorSim` needs to prove that the machine simulates the source reactor. The
-reactor's own code is proved on the machine model: `Millipede.Link.prologue_runs` runs the
-prologue of `X64.reactorInstrs` from the state Linux starts the program in,
-`Millipede.Link.call_enters` runs a call into the callee's entry, and
+reactor's own code is proved on the machine model: `Millipede.X64.prologue_state` runs the
+prologue of `X64.reactorInstrs`, `Millipede.X64.reactor_enter` runs a call into the callee's
+entry, and
 `Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
 source reactor cuts a call's events.
 

@@ -128,8 +128,7 @@ a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd
 bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
 from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
 per target is the run of the reactor's own instructions and the facts. x86-64 has
-`Link/Stub.lean` and `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun
-X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
+`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
 AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun : ReactorRun A64.link`,
 and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`. RISC-V 64 has
 `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun : ReactorRun RV64.link`, and
@@ -816,9 +815,10 @@ stack bound, which the loader's region holds.
 
 The reactor's code, `X64.reactorInstrs` in `Target/X64/Toolchain.lean`, is Millipede's own and
 assembled by Millipede's assembler. It sets up a frame, reserves the root and sets it to zero, calls
-`init`, and then calls `step` in a loop. `Millipede/Link/Stub.lean` runs it on the machine model.
-`prologue_runs` runs the prologue from the state Linux starts the program in, and `call_enters` runs
-a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_events` of
+`init`, and then calls `step` in a loop. `Target/X64/ReactorRun.lean` runs it on the machine model.
+`X64.prologue_state` runs the prologue as a piece of plain instructions, and `X64.reactor_enter`
+runs the move of the root's address and a call into the callee's entry, under the C convention
+that `ReactorCode.Entered` states. `stepN_events` of
 `Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
 reactor cuts a call's events.
 
@@ -836,7 +836,9 @@ pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and ca
 (`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
 `stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
 stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
-`Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
+`Target/X64/ReactorRun.lean` builds them from `X64.prologue_state`, counted by
+`SelTarget.RunsIn.machine_le` from `X64.Sel.oneStep`, and from `X64.reactor_enter`, which is the
+target's `call_step` read at the reactor's code by `ReactorCode.call_enters`.
 `RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
 prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
 record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
@@ -1055,7 +1057,7 @@ under `Millipede/` that holds each.
 | `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
-| `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
+| `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
 | `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |

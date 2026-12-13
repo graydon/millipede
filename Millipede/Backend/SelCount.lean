@@ -37,6 +37,19 @@ theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
     obtain rfl : k = 0 := by omega
     cases hrun; rfl⟩
 
+/-- A counted run whose first and last states have the stack pointer in bounds keeps it there,
+since the stack pointer of every state before the last is the first's. -/
+theorem RunsToIn.within {t : SelTarget} {env : t.Env} {state final : t.State} {bound low high : Nat}
+    (run : t.RunsToIn env state final bound) (first : t.SpIn low high state)
+    (last : t.SpIn low high final) :
+    ∃ steps ≤ bound, t.stepN env steps state = some final ∧ t.SpWithin env state steps low high :=
+  let ⟨steps, le, ran, keeps⟩ := run
+  ⟨steps, le, ran, fun k reached hk hreach => by
+    by_cases before : k < steps
+    · exact first.of_sp (keeps k reached before hreach)
+    · obtain rfl : k = steps := by omega
+      exact (Option.some.inj (ran.symm.trans hreach)) ▸ last⟩
+
 /-- A plain instruction at its address takes at most one machine step, to the state `exec` gives at
 the address of the next instruction, as it does when each plain instruction of the target is one
 machine instruction. -/

@@ -2,15 +2,16 @@ module
 
 public import Millipede.Target.X64.Target
 public import Millipede.Target.X64.SelRunsIn
-public import Millipede.Backend.SelRuns
+public import Millipede.Backend.SelCount
 
 /-!
 # The laws of the x86-64 machine for selection
 
 `laws : target.Laws` gives what generic selection asks of the x86-64 model: facts about `withPc`,
 which only sets `rip`, register facts that `decide` checks, `X64.MemKept`'s memory laws, and
-`assembledRuns`, which is `X64.assembledRuns` read through `stepCode_eq`. `stepCode_withRip`,
-`stepCode_exitStatus` and `MemKept.of_stepN` then follow from the laws.
+`assembledRuns`, which follows from `codeStep`. `codeStep` reads `X64.assembledRuns` through
+`stepCode_eq` and also gives `oneStep`. `stepCode_withRip`, `stepCode_exitStatus` and
+`MemKept.of_stepN` then follow from the laws.
 -/
 
 @[expose] public section
@@ -88,23 +89,25 @@ theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
     | none => rfl
     | some taken => cases taken <;> simp [Option.map_map, Function.comp_def]
 
-/-- **The assembler's bytes run as its instructions do**, by `X64.assembledRuns`. -/
-theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
-    (state : MachState) (pc : Nat) (next : target.CodeStep)
+/-- **The assembler's bytes run as its instructions do**, in at most one machine step each, by
+`X64.assembledRuns`. -/
+theorem codeStep {env : MachEnv} {placement : Placement} {instrs : List Instr} {asm : AsmOut}
+    {state : MachState} {pc : Nat} {next : target.CodeStep}
     (placed : target.Placed env placement instrs asm state.mem) (hrun : state.exitStatus = none)
     (hrip : state.rip = codeAddr placement asm pc)
     (hstep : target.stepCode instrs pc state = some next) :
-    ∃ steps, steps ≤ 2 ∧ target.stepN env steps state =
-        some { next.state with rip := codeAddr placement asm next.pc } ∧
-      ∀ k inner, k < steps → target.stepN env k state = some inner →
-        inner.regs .rsp = state.regs .rsp := by
+    target.RunsToIn env state { next.state with rip := codeAddr placement asm next.pc } 1 := by
   obtain ⟨step, hstep', rfl⟩ := Option.map_eq_some_iff.mp ((stepCode_eq ..).symm.trans hstep)
   obtain ⟨bytes, code⟩ := assembledAt placed
   obtain ⟨steps, hle, hsteps⟩ := X64.assembledRuns env placement instrs asm bytes state pc step code
     hrun hrip hstep'
-  refine ⟨steps, by omega, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
+  refine ⟨steps, hle, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
   obtain rfl : k = 0 := by omega
   cases h; rfl
+
+/-- Each plain instruction of x86-64 is at most one machine step. -/
+theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget plain ran =>
+  codeStep placed hrun hpc (SelTarget.stepCode_plain hget plain ran)
 
 /-- An assembled function's first instruction is at offset zero. -/
 theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = .ok asm) :
@@ -162,7 +165,7 @@ theorem laws : target.Laws where
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
   step_kept _ _ _ h := X64.MemKept.of_step h
-  assembledRuns := assembledRuns
+  assembledRuns _ _ _ _ _ _ _ placed hrun hpc hstep := (codeStep placed hrun hpc hstep).runsTo (by omega)
   offset_zero := offset_zero
   call_symbol := call_symbol
   resultScratch_kept := .inr rfl

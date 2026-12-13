@@ -50,9 +50,3 @@ and that the ledger lists. The headlines still cover only programs that call no 
   RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
   it, while Millipede's word convention passes it as the first argument and expects it back.
   `doc/claims/abi.md` records the gap.
-
-## Cleanup
-
-- `Link/Stub.lean` keeps three definitions that duplicate the generic ones of `ReactorRun`, joined
-  by lemmas in `Target/X64/ReactorRun.lean`. Restating the x86-64 stub proof over `ReactorCode`
-  removes them.
