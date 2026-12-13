@@ -1,0 +1,408 @@
+module
+
+public import Millipede.Lib.Vec
+
+/-!
+# Sorted vectors
+
+A `SortedVec T n` holds at most `n` entries, each a word key with a value of type `T`, in order of
+their keys, which suits a timer queue ordered by deadline or a table searched by an identifier.
+It is a `Vec (Keyed T) n` with the ghost field that its list is sorted, so the order is a fact
+wherever a sorted vector is read and an obligation only inside this module. Every contract speaks
+of `SortedVec.toList`, the entries in order:
+
+- `insert` puts an entry after every entry whose key is at most its own, at the position
+  `Keyed.rank` gives, so entries with equal keys leave in the order they came;
+- `upperBound` finds that position by binary search, and `find` the first entry with a given key;
+- `get`, `len`, `remove`, `popFirst` and `clear` read and shorten the list as a vector's do.
+
+Binary search runs at most 32 rounds, since a size is below `2^32` and each round halves the range
+left, so its cost is a constant. Its proof keeps the range's length times two to the number of
+rounds below the length of the list, which ends the range in a single position, and
+`Keyed.rank_eq_of_split` turns that position into the rank. `Keyed.sorted_insertIdx` and
+`Keyed.sorted_eraseIdx` keep the list sorted.
+-/
+
+set_option experimental.vcgen true
+
+@[expose] public section
+
+namespace Millipede.Lib
+
+/-- A value of type `T` with a word key. This is data. -/
+structure Keyed (T : Type) where
+  /-- the key the entries are ordered by -/
+  key : UInt64
+  /-- the value -/
+  val : T
+  deriving Data
+
+namespace Keyed
+
+-- the type of the values
+variable {T : Type}
+
+/-- Entries in order of their keys, equal keys allowed. -/
+def Sorted (l : List (Keyed T)) : Prop := l.Pairwise (fun a b => a.key ≤ b.key)
+
+/-- Whether a list is sorted is decided by comparing its keys, so a checked constructor can test
+it. -/
+instance (l : List (Keyed T)) : Decidable (Sorted l) :=
+  inferInstanceAs (Decidable (l.Pairwise (fun a b => a.key ≤ b.key)))
+
+/-- The number of entries whose key is at most `k`, which in a sorted list is the position just
+after the last of them. -/
+def rank (l : List (Keyed T)) (k : Nat) : Nat := l.countP (fun e => e.key.toNat ≤ k)
+
+/-- In a sorted list an entry's key is at most the key of every later entry. -/
+theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Keyed T}
+    (hij : i ≤ j) (ha : l[i]? = some a) (hb : l[j]? = some b) : a.key.toNat ≤ b.key.toNat := by
+  rcases Nat.lt_or_eq_of_le hij with hij | rfl
+  · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp ha
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hb
+    have := List.pairwise_iff_getElem.mp hs i j hi hj hij
+    simpa [UInt64.le_iff_toNat_le] using this
+  · simp_all
+
+/-- The rank is at most the length of the list. -/
+theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
+
+grind_pattern rank_le => rank l k
+
+/-- The empty list is sorted. -/
+@[simp, grind .] theorem sorted_nil : Sorted ([] : List (Keyed T)) := List.Pairwise.nil
+
+/-- A position before which every key is at most `k` and from which every key is above it is the
+rank of `k`. -/
+theorem rank_eq_of_split (l : List (Keyed T)) (k r : Nat) (hr : r ≤ l.length)
+    (hlo : ∀ j e, j < r → l[j]? = some e → e.key.toNat ≤ k)
+    (hhi : ∀ j e, r ≤ j → l[j]? = some e → k < e.key.toNat) : rank l k = r := by
+  -- the list is its first `r` entries, all counted, and the rest, none counted
+  rw [rank, ← List.take_append_drop r l, List.countP_append, List.countP_eq_length.mpr,
+    List.countP_eq_zero.mpr]
+  · simp; omega
+  · intro e he
+    obtain ⟨j, hget⟩ := List.mem_iff_getElem?.mp he
+    rw [List.getElem?_drop] at hget
+    have := hhi _ _ (by omega) hget
+    simp; omega
+  · intro e he
+    obtain ⟨j, hget⟩ := List.mem_iff_getElem?.mp he
+    rw [List.getElem?_take] at hget
+    split at hget
+    · simpa using hlo _ _ (by omega) hget
+    · simp at hget
+
+/-- In a sorted list the key after one above `k` is above `k` too, so no entry counts. -/
+theorem rank_cons_of_lt {a : Keyed T} {l : List (Keyed T)} (hs : Sorted (a :: l)) {k : Nat}
+    (ha : ¬a.key.toNat ≤ k) : rank (a :: l) k = 0 := by
+  simp only [Sorted, List.pairwise_cons] at hs
+  simp only [rank, List.countP_eq_zero, List.mem_cons]
+  rintro e (rfl | he)
+  · simpa using ha
+  · have := hs.1 e he; simp [UInt64.le_iff_toNat_le] at this ⊢; omega
+
+/-- Every entry before the rank of `k` in a sorted list has a key at most `k`. -/
+theorem take_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
+    ∀ e ∈ l.take (rank l k), e.key.toNat ≤ k := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    by_cases ha : a.key.toNat ≤ k
+    · simp only [Sorted, List.pairwise_cons] at hs
+      simp only [rank, List.countP_cons, ha, decide_true, ite_true, List.take_succ_cons,
+        List.mem_cons, forall_eq_or_imp] at ih ⊢
+      exact ⟨trivial, ih hs.2⟩
+    · simp [rank_cons_of_lt hs ha]
+
+/-- Every entry from the rank of `k` on in a sorted list has a key above `k`. -/
+theorem drop_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
+    ∀ e ∈ l.drop (rank l k), k < e.key.toNat := by
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    have hs' := hs
+    simp only [Sorted, List.pairwise_cons] at hs
+    by_cases ha : a.key.toNat ≤ k
+    · simp only [rank, List.countP_cons, ha, decide_true, ite_true, List.drop_succ_cons] at ih ⊢
+      exact ih hs.2
+    · simp only [rank_cons_of_lt hs' ha, List.drop_zero, List.mem_cons]
+      rintro e (rfl | he)
+      · omega
+      · have := hs.1 e he; simp [UInt64.le_iff_toNat_le] at this; omega
+
+/-- What binary search for the rank of `k` knows after `t` rounds, with `lo` and `hi` the range
+left: every entry before `lo` has a key at most `k`, every entry from `hi` on a key above it, and
+the range has halved in each round. -/
+def Bisect (l : List (Keyed T)) (k lo hi t : Nat) : Prop :=
+  lo ≤ hi ∧ hi ≤ l.length ∧ (∀ j e, j < lo → l[j]? = some e → e.key.toNat ≤ k) ∧
+    (∀ j e, hi ≤ j → l[j]? = some e → k < e.key.toNat) ∧ (hi - lo) * 2 ^ t ≤ l.length
+
+/-- Before the first round the range is the whole list. -/
+theorem bisect_init (l : List (Keyed T)) (k : Nat) : Bisect l k 0 l.length 0 := by
+  refine ⟨by omega, by omega, by simp, fun j e hj he => ?_, by simp⟩
+  simp [List.getElem?_eq_none hj] at he
+
+/-- The middle of a range that is not empty is a position of the list. -/
+theorem bisect_mid {l : List (Keyed T)} {k lo hi t : Nat} (h : Bisect l k lo hi t) (hlt : lo < hi) :
+    lo + (hi - lo) / 2 < l.length := by
+  have := h.2.1; omega
+
+/-- A middle entry whose key is at most `k` moves the range's start past it. -/
+theorem bisect_lo {l : List (Keyed T)} (hs : Sorted l) {k lo hi t : Nat} {e : Keyed T}
+    (h : Bisect l k lo hi t) (hlt : lo < hi) (hget : l[lo + (hi - lo) / 2]? = some e)
+    (hle : e.key.toNat ≤ k) : Bisect l k (lo + (hi - lo) / 2 + 1) hi (t + 1) := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨by omega, h2, fun j a hj ha => ?_, h4, ?_⟩
+  · -- an entry before the middle has a key at most the middle's
+    have := hs.key_le (show j ≤ lo + (hi - lo) / 2 by omega) ha hget
+    omega
+  · -- the range left is at most half of the range before
+    have : (hi - (lo + (hi - lo) / 2 + 1)) * 2 ≤ hi - lo := by omega
+    rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm]
+    exact Nat.le_trans (Nat.mul_le_mul_right (2 ^ t) this) h5
+
+/-- A middle entry whose key is above `k` moves the range's end to it. -/
+theorem bisect_hi {l : List (Keyed T)} (hs : Sorted l) {k lo hi t : Nat} {e : Keyed T}
+    (h : Bisect l k lo hi t) (hlt : lo < hi) (hget : l[lo + (hi - lo) / 2]? = some e)
+    (hgt : k < e.key.toNat) : Bisect l k lo (lo + (hi - lo) / 2) (t + 1) := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨by omega, by omega, h3, fun j a hj ha => ?_, ?_⟩
+  · -- an entry from the middle on has a key at least the middle's
+    have := hs.key_le hj hget ha
+    omega
+  · have : (lo + (hi - lo) / 2 - lo) * 2 ≤ hi - lo := by omega
+    rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm]
+    exact Nat.le_trans (Nat.mul_le_mul_right (2 ^ t) this) h5
+
+/-- A round on an empty range leaves it as it is. -/
+theorem bisect_done {l : List (Keyed T)} {k lo hi t : Nat} (h : Bisect l k lo hi t)
+    (hge : ¬lo < hi) : Bisect l k lo hi (t + 1) := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  exact ⟨h1, h2, h3, h4, by rw [show hi - lo = 0 by omega]; simp⟩
+
+/-- After 32 rounds over a list shorter than `2^32` the range is one position, the rank. -/
+theorem bisect_rank {l : List (Keyed T)} {k lo hi : Nat} (h : Bisect l k lo hi 32)
+    (hl : l.length < 2 ^ 32) : rank l k = lo := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  have : hi - lo = 0 := by
+    rcases Nat.eq_zero_or_pos (hi - lo) with h0 | h0
+    · exact h0
+    · have := Nat.mul_le_mul_right (2 ^ 32) h0; omega
+  exact rank_eq_of_split l k lo (by omega) h3 fun j e hj he => h4 j e (by omega) he
+
+/-- Inserting at a position within the list puts the entry between the two parts. -/
+theorem insertIdx_eq_take_drop {α : Type} (l : List α) (i : Nat) (x : α) (h : i ≤ l.length) :
+    l.insertIdx i x = l.take i ++ x :: l.drop i := by
+  apply List.ext_getElem?
+  intro j
+  rw [List.getElem?_insertIdx, List.getElem?_append]
+  simp only [List.length_take, List.getElem?_take, List.getElem?_cons, List.getElem?_drop]
+  grind
+
+/-- Inserting an entry at the rank of its key keeps a list sorted. -/
+theorem sorted_insertIdx {l : List (Keyed T)} (hs : Sorted l) (e : Keyed T) :
+    Sorted (l.insertIdx (rank l e.key.toNat) e) := by
+  -- the entries before the rank have keys at most `e`'s, and those after have larger keys
+  rw [insertIdx_eq_take_drop _ _ _ (rank_le l _)]
+  have ht := take_rank hs e.key.toNat
+  have hd := drop_rank hs e.key.toNat
+  have hs' := hs
+  rw [← List.take_append_drop (rank l e.key.toNat) l] at hs'
+  simp only [Sorted, List.pairwise_append, List.pairwise_cons] at hs' ⊢
+  refine ⟨hs'.1, ⟨fun b hb => ?_, hs'.2.1⟩, fun a ha b hb => ?_⟩
+  · have := hd b hb; simp [UInt64.le_iff_toNat_le]; omega
+  · simp only [List.mem_cons] at hb
+    rcases hb with rfl | hb
+    · have := ht a ha; simp [UInt64.le_iff_toNat_le]; omega
+    · exact hs'.2.2 a ha b hb
+
+/-- Removing an entry keeps a list sorted. -/
+theorem sorted_eraseIdx {l : List (Keyed T)} (hs : Sorted l) (i : Nat) :
+    Sorted (l.eraseIdx i) := hs.sublist (List.eraseIdx_sublist l i)
+
+/-- A position before which every key is below `k` and from which every key is at least `k`:
+the first position where an entry with key `k` can be. -/
+def Below (l : List (Keyed T)) (k i : Nat) : Prop :=
+  (∀ e ∈ l.take i, e.key.toNat < k) ∧ ∀ e ∈ l.drop i, k ≤ e.key.toNat
+
+/-- The first position is where a key of zero can be. -/
+theorem below_zero (l : List (Keyed T)) : Below l 0 0 := by simp [Below]
+
+/-- The rank of `k - 1` is where the key `k` can be. -/
+theorem below_rank {l : List (Keyed T)} (hs : Sorted l) {k : Nat} (hk : 0 < k) :
+    Below l k (rank l (k - 1)) :=
+  ⟨fun e he => by have := take_rank hs (k - 1) e he; omega,
+    fun e he => by have := drop_rank hs (k - 1) e he; omega⟩
+
+/-- When the entry at the position where `k` can be has another key, or there is none, no entry
+has the key `k`. -/
+theorem not_mem_of_below {l : List (Keyed T)} (hs : Sorted l) {k i : Nat} (h : Below l k i)
+    (hne : ∀ e, l[i]? = some e → e.key.toNat ≠ k) : ∀ e ∈ l, e.key.toNat ≠ k := by
+  intro e he
+  rw [← List.take_append_drop i l, List.mem_append] at he
+  rcases he with he | he
+  · have := h.1 e he; omega
+  · -- an entry from `i` on has a key at least the one at `i`, which is above `k`
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp he
+    rw [List.getElem?_drop] at hj
+    have hi : i < l.length := by
+      have := (List.getElem?_eq_some_iff.mp hj).1; omega
+    obtain ⟨a, ha⟩ : ∃ a, l[i]? = some a := ⟨_, List.getElem?_eq_getElem hi⟩
+    have hle := hs.key_le (Nat.le_add_right i j) ha hj
+    have hka : k ≤ a.key.toNat :=
+      h.2 a (List.mem_iff_getElem?.mpr ⟨0, by simpa [List.getElem?_drop] using ha⟩)
+    have := hne a ha
+    omega
+
+end Keyed
+
+/-- At most `n` entries with values of type `T`, in order of their keys. This is data with one
+ghost field. -/
+structure SortedVec (T : Type) (n : Nat) where
+  /-- the entries -/
+  items : Vec (Keyed T) n
+  /-- they are in order of their keys -/
+  sorted : Keyed.Sorted items.toList
+  deriving Data
+
+namespace SortedVec
+
+-- the type of the values
+variable {T : Type}
+-- the most entries a sorted vector holds
+variable {n : Nat}
+
+/-- The entries a sorted vector holds, in order of their keys. -/
+def toList (s : SortedVec T n) : List (Keyed T) := s.items.toList
+
+/-- A sorted vector holds at most `n` entries. -/
+theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
+
+/-- The entries of a sorted vector are sorted. -/
+theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
+
+grind_pattern length_toList_le => s.toList
+grind_pattern sorted_toList => s.toList
+
+/-! The representation, which the proofs of this module unfold and a caller never sees. -/
+
+theorem toList_eq (s : SortedVec T n) : s.toList = s.items.toList := rfl
+
+attribute [local grind =] toList_eq
+
+/-! The operations. -/
+
+mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
+
+mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
+    ensures s.toList[i]? = some result : Keyed T := Vec.get (&s.items) i
+
+set_option mp.autoProve false in
+mp def upperBound (s : &(SortedVec T n)) (k : UInt64)
+    ensures result = Keyed.rank s.toList k : usize := do
+  let mut lo : usize := 0
+  let mut hi : usize := Vec.len (&s.items)
+  for _ in 0...<32 do
+    if lo < hi then
+      let mid := lo + (hi - lo) / 2
+      let e := Vec.get (&s.items) mid
+      if e.key ≤ k then
+        lo := mid + 1
+      else
+        hi := mid
+  lo
+
+mp prove upperBound by
+  intro T n s k
+  have hs := s.sorted_toList
+  have hl : s.toList.length < 2 ^ 32 := by
+    have := s.length_toList_le; have := s.items.fits.2; simp [sizeMax] at *; omega
+  -- each round keeps what `Keyed.Bisect` says of the range left
+  vcgen [upperBound, upperBound.Pre, upperBound.Post] invariants
+    · fun pref _ (st : Option Empty × usize × usize) =>
+        Keyed.Bisect s.toList k.toNat st.2.1 st.2.2 pref.length
+  all_goals try have := Range.split_eq ‹_ = _ ++ _ :: _›
+  all_goals try simp only [Range.toList, List.length_map, List.length_range', List.length_append,
+    List.length_singleton, Scalar.toNat_usize, Vec.len.Post, Vec.get.Pre,
+    Vec.get.Post, upperBound.Post, decide_eq_true_eq, UInt64.le_iff_toNat_le, ← toList_eq] at *
+  case vc1 => trivial
+  case vc2 => subst_vars; exact Keyed.bisect_init _ _
+  case vc3 => exact (Keyed.bisect_rank ‹_› hl).symm
+  case vc5 => exact Keyed.bisect_lo hs ‹_› ‹_› ‹_› ‹_›
+  case vc7 => exact Keyed.bisect_hi hs ‹_› ‹_› ‹_› (by omega)
+  case vc11 => exact Keyed.bisect_done ‹_› ‹_›
+  -- the middle is a position of the list, so its successor is a size
+  all_goals try have := Keyed.bisect_mid ‹_› ‹_›
+  all_goals (try simp only [sizeMax, Scalar.bound_usize] at *); omega
+
+-- the first entry with the key `k`, found by binary search for the rank of `k - 1`
+set_option mp.autoProve false in
+mp def find (s : &(SortedVec T n)) (k : UInt64)
+    ensures (∀ i, result = ok i → (s.toList[i]?.map (·.key.toNat)) = some k ∧
+        ∀ e ∈ s.toList.take i, e.key.toNat < k) ∧
+      (result = err () → ∀ e ∈ s.toList, e.key.toNat ≠ k) : Result Unit usize := do
+  let mut i : usize := 0
+  if 0 < k then
+    i := upperBound (&s) (k - 1)
+  if i < Vec.len (&s.items) then
+    let e := Vec.get (&s.items) i
+    if e.key == k then
+      return ok i
+  return err ()
+
+mp prove find by
+  intro T n s k
+  have hs := s.sorted_toList
+  vcgen [find, find.Pre, find.Post]
+  all_goals simp only [upperBound.Post, Vec.len.Post, Vec.get.Pre, Vec.get.Post, find.Post,
+    ← toList_eq, decide_eq_true_eq, beq_iff_eq, Scalar.toNat_u64, UInt64.lt_iff_toNat_lt,
+    UInt64.toNat_ofNat, Nat.zero_mod] at *
+  -- the position searched is where an entry with the key `k` can be
+  all_goals first
+    | have hb : Keyed.Below s.toList k.toNat 0 := by
+        rw [show k.toNat = 0 by omega]; exact Keyed.below_zero _
+    | have hb : Keyed.Below s.toList k.toNat (Keyed.rank s.toList (k - 1).toNat) := by
+        rw [UInt64.toNat_sub_of_le _ _ (by simp [UInt64.le_iff_toNat_le]; omega)]
+        exact Keyed.below_rank hs (by omega)
+  all_goals subst_vars
+  -- an entry with the key there is the first, and else no entry has it
+  all_goals first
+    | trivial
+    | omega
+    | refine ⟨fun i hi => ?_, fun h => nomatch h⟩
+      cases hi
+      refine ⟨?_, hb.1⟩
+      simp only [‹s.toList[_]? = some _›, Option.map_some]
+    | refine ⟨fun i h => (nomatch h), fun _ => ?_⟩
+      exact Keyed.not_mem_of_below hs hb fun e he => by grind
+
+/-- A list whose first entry is `a` is `a` followed by the list without its first entry. -/
+theorem eq_cons_eraseIdx_zero {l : List (Keyed T)} {a : Keyed T} (h : l[0]? = some a) :
+    l = a :: l.eraseIdx 0 := by
+  cases l <;> simp_all
+
+attribute [local grind .] Keyed.sorted_insertIdx Keyed.sorted_eraseIdx
+attribute [local grind →] eq_cons_eraseIdx_zero
+
+mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toList.length < n
+    ensures s'.toList = s.toList.insertIdx (Keyed.rank s.toList e.key.toNat) e : Unit := do
+  let i := upperBound (&s) e.key
+  Vec.insertAt (&mut s.items) i (&e)
+
+mp def remove (s : &mut (SortedVec T n)) (i : usize) requires i < s.toList.length
+    ensures s.toList[i]? = some result ∧ s'.toList = s.toList.eraseIdx i : Keyed T :=
+  Vec.removeAt (&mut s.items) i
+
+mp def popFirst (s : &mut (SortedVec T n)) requires 0 < s.toList.length
+    ensures s.toList = result :: s'.toList : Keyed T :=
+  Vec.removeAt (&mut s.items) 0
+
+mp def clear (s : &mut (SortedVec T n)) ensures s'.toList = [] : Unit :=
+  Vec.clear (&mut s.items)
+
+end SortedVec
+
+end Millipede.Lib
+
+mp unit
