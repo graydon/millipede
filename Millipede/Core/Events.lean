@@ -34,6 +34,13 @@ def World.count (counted : ExternName → Bool) (world : World) : Nat :=
       World.count counted first + World.count counted second := by
   simp [World.count, List.filter_append]
 
+@[simp] theorem World.count_nil (counted : ExternName → Bool) : World.count counted [] = 0 := rfl
+
+/-- A prefix of a world has at most its counted events. -/
+theorem World.count_le_of_prefix {counted : ExternName → Bool} {first second : World}
+    (isPrefix : first <+: second) : World.count counted first ≤ World.count counted second :=
+  (isPrefix.sublist.filter _).length_le
+
 /-- A call of the symbol `sym` in the environment `env` appends events to the world, at most
 `budget` of which `counted` admits. This is a `Prop`, the trace contract of an event budget. -/
 def Env.Budget (counted : ExternName → Bool) (budget : Nat) (env : Env) (sym : String) : Prop :=

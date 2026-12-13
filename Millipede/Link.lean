@@ -24,3 +24,4 @@ public import Millipede.Link.Built
 public import Millipede.Compile.InstanceProofs
 public import Millipede.Link.Traces
 public import Millipede.Link.CTable
+public import Millipede.Link.Events
