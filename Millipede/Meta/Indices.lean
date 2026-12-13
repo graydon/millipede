@@ -72,14 +72,16 @@ that the type of a data field names, each with its position among the parameters
 `Type` for a type parameter and `Nat` for a size. Every other parameter is a type index. A field's
 type that names a parameter of another kind is refused, because a field's Core type may vary only
 with the types and sizes an instance gives it. -/
-def layoutParamsOf (decl : Name) (params : Array Expr) : MetaM (List (Nat × Core.GenericParam)) := do
+def layoutParamsOf (decl : Name) (params : Array Expr) :
+    MetaM (List (Nat × Core.GenericParam)) := do
   let tys ← if isStructure (← getEnv) decl then
       (getStructureFields (← getEnv) decl).toList.filterMapM fun f => do
         if ← isGhostField decl f then return none
         return some (← instantiateForall (← getConstInfo (decl ++ f)).type params).bindingBody!
     else
       (← getConstInfoInduct decl).ctors.flatMapM fun ctor => do
-        forallTelescope (← instantiateForall (← getConstInfoCtor ctor).type params) fun fields _ =>
+        let ty ← instantiateForall (← getConstInfoCtor ctor).type params
+        forallTelescope ty fun fields _ =>
           fields.toList.mapM inferType
   params.toList.zipIdx.filterMapM fun (p, k) => do
     unless tys.any (·.containsFVar p.fvarId!) do return none
@@ -154,7 +156,8 @@ def ctorFieldTypesAt (decl : Name) (args : Array Expr) :
 `genericScopeExt`, or none where no local has the name. -/
 def scopeVars : MetaM (Array (Option Expr)) := do
   let lctx ← getLCtx
-  return (genericScopeExt.getState (← getEnv)).map fun n => (lctx.findFromUserName? n).map (·.toExpr)
+  return (genericScopeExt.getState (← getEnv)).map fun n =>
+    (lctx.findFromUserName? n).map (·.toExpr)
 
 /-- `ty` with each variable of a generic parameter in scope replaced by the loose bound variable of
 the parameter's position, as a head records its type. -/

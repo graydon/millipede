@@ -927,13 +927,13 @@ do what a C compiler would do, and preserve modularity.
   step of their composition.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
-  marked `inline`. It may call another generic function, at its own parameters too, as the last
-  section, "Generic structures and generic calls", describes.
+  marked `inline`, and it may call another generic function, at its own parameters too.
 - The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
   `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
   every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
-  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
-  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, every Lean
+  value of `T` is a value of `Data.ty T`, and `n` is below `2^32`, as every size of a normal form
+  is. So one proof covers every instance, as for the
   specification. The typed term of a generic body takes the types and sizes, each type's `Data`
   and what they fit as parameters, and its normal form takes the types and sizes alone.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
@@ -955,9 +955,8 @@ do what a C compiler would do, and preserve modularity.
   reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
   two types are equal when their indices reduce to the same term. A field's type may not depend
   on an index, so every index has one Core type and `deriving Data` gives one instance for all of
-  them. A parameter that a field's type names is a type or size parameter and not an index, as
-  "Generic structures and generic calls" describes. An index that names a
-  variable is refused, because a function generic over an index would need unit polymorphism,
+  them. A parameter that a field's type names is a type or size parameter and not an index. An
+  index that names a variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
 - A type is declared linear by `deriving Linear, Data` in its own module, an instance
   `T.instLinear` of the class `Linear` that the `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
@@ -1414,10 +1413,11 @@ by a `let`, so the typing invariant asks a term's value to be of its type only w
   bringing instance units under the headline.
 - The Core statements of a generic function assume, for each type parameter `T`, that every Lean
   value of `T` is a value of `Data.ty T`, the hypothesis `T_admits`, because a call of an instance
-  at `T` passes such values. Every value of a type without `usize` is, so a type argument holds no
-  `usize`, reference or slice, which `Core.Generic.argsFit` checks with `Ty.fitsParam`. A `usize`
-  is a Lean `Nat`, so a type holding one has values that fit no word, and the hypothesis would be
-  false.
+  at `T` passes such values. A `usize` is a Lean `Nat`, so a type that holds one has values too
+  large for a word, and at such a type the hypothesis would be false. A type argument therefore
+  holds no `usize`, reference or slice, which `Core.Generic.argsFit` checks with `Ty.fitsParam`. A
+  `Vec T n` counted by a `usize` is no type argument, while a structure counted by a word is, so a
+  container of containers counts its inner ones by words.
 - A generic function may have a precondition, which its normal form tests as a concrete one's
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.

@@ -12,11 +12,12 @@ constructors with their payloads, and whose encoding gives a structure's fields 
 and payload. The payload of a constructor of several fields is the structure of those fields. It
 also proves `T.layout_ty`, which says that the instance's Core type is the type that `mp def`
 gives values of `T` in Core terms, so the compiler lays them out by the type the encoding is made
-for. A type with type or size parameters, which its fields' types name, gets one instance for every
-value of them given `Data` of each type, whose Core type is that of its fields at those values,
-and a type with indices one instance for every value of them, which its Core type does not depend
-on. A field whose type is a proposition is ghost data, which the instance leaves out, and a structure with ghost data also gets its checked constructor
-`T.mk?`, as `Millipede/Meta/Ghost.lean` describes.
+for. A type with type or size parameters, which its fields' types name, gets one instance for
+every value of them given `Data` of each type, whose Core type is that of its fields at those
+values, and a type with indices one instance for every value of them, which its Core type does
+not depend on. A field whose type is a proposition is ghost data, which the instance leaves out,
+and a structure with ghost data also gets its checked constructor `T.mk?`, as
+`Millipede/Meta/Ghost.lean` describes.
 
 `deriving Linear, Data` declares the type linear: `Linear` comes first, so the `Data` instance
 made after it sets the `linear` flag of the Core type.

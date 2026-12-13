@@ -18,7 +18,11 @@ its specification is proved once for every value of them.
 
 A call of a generic function binds its parameters by matching the parameters' types against the
 arguments' types, and calls the instance under those arguments by its symbol. `mp def` records the
-instances a body calls, which the module's unit lists for the driver.
+instances a body calls, which the module's unit lists for the driver. In a generic function an
+argument may be one of its own parameters, so the instance's arguments name placeholders, and
+the driver renames the call when it compiles each instance of the caller. A user type matches
+another of the same head field by field, so `&(Vec T n)` binds `T` and `n` against
+`&(Vec UInt64 16)`.
 
 `genericScopeExt` holds the Lean names of the parameters while a generic function is checked, so
 the checks and the normal form see the section variables as parameters. It is not persistent.
@@ -317,7 +321,8 @@ def instanceNamedArgs (generic : FnDecl) (call : InstanceCall) :
 parameter of the current function whose placeholder `n` is, or the numeral `n`. -/
 def sizeArgExpr (n : Nat) : MetaM Expr := do
   let some name ← sizeParamName? n | return mkNatLit n
-  let some d := (← getLCtx).findFromUserName? name | throwError "the size `{name}` is not in scope"
+  let some d := (← getLCtx).findFromUserName? name
+    | throwError "the size `{name}` is not in scope"
   return d.toExpr
 
 /-- `fn` applied to the named arguments `named`, or `fn` itself when there are none. -/

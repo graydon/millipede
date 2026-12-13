@@ -26,8 +26,8 @@ variable {n : Nat}
 -- writing an element of an array writes it in the list of the elements
 attribute [local grind =] Vector.toList_set
 
-mp def put (a : &mut (Arr T n)) (i : usize) (x : T) requires i < n ensures a'.toList = a.toList.set i x :
-    Unit := do
+mp def put (a : &mut (Arr T n)) (i : usize) (x : T) requires i < n
+    ensures a'.toList = a.toList.set i x : Unit := do
   a[i] := x
 
 end Millipede.Examples.Stack
