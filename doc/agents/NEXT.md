@@ -44,10 +44,14 @@ and that the ledger lists. The headlines still cover only programs that call no 
   Today a C function must be a unit that declares nothing, linked in the same call, which
   `Tests/CLink.lean` uses as a stand-in for the system linker. That means changing
   `Linker.resolve` and its proofs in `LinkProofs`.
-- A C function that returns through a hidden result pointer cannot be called on AArch64 or
-  RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
-  it, while Millipede's word convention passes it as the first argument and expects it back.
-  `doc/claims/abi.md` records the gap.
+- A call of an imported Millipede function at a signature with a hidden result keeps the word
+  convention on AArch64 and RISC-V, which differs from AAPCS64 and the RISC-V convention. That
+  is right for a Millipede callee, and wrong for a C function imported that way. `mp_y_triple`
+  and `mp_y_hidden8` of `Tests/AbiCases.lean` are left out of the fixed-width harness for this
+  reason. A call through `extern c` follows the platform's convention.
+- `Pending.Cost.Statement` takes `∀ sym ∈ fn.sourceCalls, program.Realises sym` besides the
+  callees of `fn.calls`, which `FnBuild.calleesWithin` needs to show that no symbol the body
+  calls as a function is a C entry with a hidden result.
 
 ## Cleanup
 

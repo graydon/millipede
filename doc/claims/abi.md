@@ -20,14 +20,23 @@ C, and on the host the script shows that it catches five bugs seeded into the co
 The AArch64 and RISC-V 64 targets run the direction in which a Millipede function calls C. The
 cases are those of `Millipede/Tests/AbiCases.lean` named `mp_x_*`, `mp_y_*` and `mp_z`, up to ten
 words, so the ninth and the tenth go on the stack, bytes, `Bool`s, references, byte slices, two
-words and structures of one and two words, linked with `scripts/abi/harness-fixed.c` and run under
-`qemu-aarch64` and `qemu-riscv64`. The C callees check the stack alignment and every argument, a
-trampoline fills the caller-saved registers with garbage on return, and canaries in the
-callee-saved registers show that a Millipede function keeps them. On each target the script shows
-that the harness catches three bugs seeded into the compiled bytes with `scripts/abi/seed.py`.
+words, structures of one and two words, and structures of three words that C returns through a
+hidden pointer, linked with `scripts/abi/harness-fixed.c` and run under `qemu-aarch64` and
+`qemu-riscv64`. The C callees check the stack alignment and every argument, a trampoline fills the
+caller-saved registers with garbage on return, and canaries in the callee-saved registers show that
+a Millipede function keeps them. On each target the script shows that the harness catches four bugs
+seeded into the compiled bytes with `scripts/abi/seed.py`.
 
-These targets leave out the two cases in which a C function returns a result through a hidden
-pointer, `mp_y_triple` and `mp_y_hidden8`, and the direction in which C calls Millipede. AAPCS64
-passes the pointer in `x8` and the psABI in `a0`, and neither returns it, while Millipede's word
-convention passes it as the first argument word and returns it, so such a call is not a call of the
-standard convention on these targets.
+A call of a C function through `extern c` whose result goes through a hidden pointer follows each
+target's convention. AAPCS64 passes the pointer in `x8` and the other words from `x0`, and the
+psABI passes it in `a0` as the first word, and neither gives it back. Selection moves the words
+there, and the caller reads the result from its own frame, never from a result register. The
+cases `mp_x_triple` and `mp_x_hidden7` call such functions, the second with the pointer and seven
+words filling the argument registers. The C callee checks that the pointer points into the caller's
+frame, the trampoline garbles the result registers on return, and the seeded bug `hidden-pointer`,
+which moves the pointer to another register, is caught on both targets.
+
+These targets leave out two kinds of case. In `mp_y_triple` and `mp_y_hidden8`, Millipede calls an
+imported function at such a signature, a call that keeps Millipede's word convention. The other is
+the direction in which C calls Millipede. A call of more argument words than the argument registers
+to a C function with a hidden result is refused.
