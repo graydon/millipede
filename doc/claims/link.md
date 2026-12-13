@@ -83,9 +83,9 @@ machine's run has the four properties of `Headline.Holds`. The trusted assumptio
 model's, not a hypothesis: a call of a C entry is one step that makes one extern call, so the C code
 is assumed to conform to the C convention (`DECISIONS.md` 31). `Compose.link_cheadline` proves it
 for any Linux target from `LinkTarget.CFacts`, which x86-64 proves as `X64.link_cfacts`; AArch64
-and RISC-V wait on their `Pending.CCall.Statement`. Both headlines are
+and RISC-V wait on their `Millipede.Link.Pending.CCall.Statement`. Both headlines are
 `Millipede.Link.Compose.link_run` for one run, whose machine `HeadlineRun.CLinked` describes, and
-`Headline.Statement` is the run with no C unit and no entry.
+`Millipede.Link.Headline.Statement` is the run with no C unit and no entry.
 
 The statement as first written was false in three ways, each now fixed. It took any table of
 addresses rather than the build's, and `Tests/CLink.lean` runs a table one byte off to a
