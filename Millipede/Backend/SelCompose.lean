@@ -126,7 +126,8 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
       run (t.stackNeed image.placement image.fn) headed at_
       (by rw [hstep, Option.map_some, hleave])
     obtain ⟨-, -, costIs⟩ := Lin.step_returned hstep
-    exact ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by rw [costIs, Nat.succ_mul]; omega⟩
+    exact ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by
+      rw [costIs, Nat.succ_mul]; omega⟩
   | running lin' =>
   -- the machine answers Lin's step, reaching the next pattern or ending the process
   obtain ⟨first, mach', ran, within, next, firstLe⟩ : ∃ steps mach', t.CallStepDone image

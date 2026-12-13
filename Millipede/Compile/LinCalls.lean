@@ -17,9 +17,9 @@ instruction by at least the cost of the callee it calls, and rises by at most `p
 unit of cost the instruction charges and by `perStep`. A run that returns then pays its callees at
 most the potential at its entry, `perTick` for each unit of cost and `perStep` for each step, which
 `Backend.select_correct_within` proves of the machine's steps. `callBound` computes a potential
-whose `perTick` is the cost of the calls on cycles and checks it, and `callBound_bounded` proves
-that a potential the check accepts is one. `runSteps_cost_le` says that a run that returns starts
-at an instruction and only adds cost.
+whose `perTick` is at most the cost of the calls on cycles and checks it, and `callBound_bounded`
+proves that a potential the check accepts is one. `runSteps_cost_le` says that a run that
+returns starts at an instruction and only adds cost.
 -/
 
 @[expose] public section
@@ -88,9 +88,9 @@ def reaches (table : Array (List Nat)) (start : List Nat) (target : Nat) : Bool 
         stack := table[pc]! ++ stack
   return false
 
-/-- The rise of the potential per unit of cost that the check tries: the sum of the costs of the
-callees of the calls that lie on a cycle of the code. Every cycle charges at least one unit of
-cost when the code has a `Lin.tickSpan`, so this rise pays for every call of a cycle. -/
+/-- The largest rise of the potential per unit of cost that the check tries: the sum of the costs
+of the callees of the calls that lie on a cycle of the code. Every cycle charges at least one unit
+of cost when the code has a `Lin.tickSpan`, so this rise pays for every call of a cycle. -/
 def cyclePerTick (code : List (Instr L)) (callCost : String → Nat) : Nat :=
   let table := succTable code
   ((List.range code.length).zip code).foldl (fun sum (pc, instr) =>
@@ -140,12 +140,21 @@ structure CallBound where
   perTick : Nat
   deriving DecidableEq, Repr
 
-/-- The bound on the costs of the callees of a function's code, when the check accepts the
-potential it tries with the rise `cyclePerTick`. -/
-def callBound (code : List (Instr L)) (callCost : String → Nat) : Option CallBound :=
-  let perTick := cyclePerTick code callCost
+/-- The bound on the costs of the callees of a function's code with the rise `perTick`, when the
+check accepts the potential it tries. -/
+def callBoundAt (code : List (Instr L)) (callCost : String → Nat) (perTick : Nat) :
+    Option CallBound :=
   let potential := callPotential code callCost perTick
   if checkCalls code callCost potential perTick then some ⟨potential.getD 0 0, perTick⟩ else none
+
+/-- The bound on the costs of the callees of a function's code, with the least rise the check
+accepts among `cyclePerTick` divided by 32, 16, 8, 4, 2 and 1. An iteration of a loop charges a
+unit of cost for each node of its body, so a rise smaller than the cost of its calls pays for
+them. -/
+def callBound (code : List (Instr L)) (callCost : String → Nat) : Option CallBound :=
+  let most := cyclePerTick code callCost
+  ([32, 16, 8, 4, 2, 1].map fun parts => (most + parts - 1) / parts).findSome?
+    (callBoundAt code callCost)
 
 omit [DecidableEq L] in
 /-- **A bound the check accepts is one**: its potential falls along every instruction as
@@ -154,12 +163,13 @@ theorem callBound_bounded {code : List (Instr L)} {callCost : String → Nat} {b
     (h : callBound code callCost = some bound) :
     ∃ potential, CallsBounded code callCost potential bound.perTick 0 ∧
       potential 0 = bound.entry := by
-  unfold callBound at h
+  obtain ⟨perTick, -, h⟩ := List.exists_of_findSome?_eq_some h
+  unfold callBoundAt at h
   dsimp only at h
   split at h
   · rename_i checked
     cases h
-    refine ⟨fun pc => (callPotential code callCost (cyclePerTick code callCost)).getD pc 0,
+    refine ⟨fun pc => (callPotential code callCost perTick).getD pc 0,
       ⟨fun pc instr hget q hq valid => ?_⟩, rfl⟩
     have hpc : pc < code.length := (List.getElem?_eq_some_iff.mp hget).1
     have checkedAt := List.all_eq_true.mp (by simpa only [checkCalls] using checked) pc

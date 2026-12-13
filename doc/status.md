@@ -116,13 +116,14 @@ RISC-V convention on those targets, by `Millipede.A64.hccall_step` and `Milliped
 
 The step bound is a generous bound against denial of service rather than a count. Each
 function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
-`Driver.costFactor` times the declared cost of the callee of each call in its code, rounded up to a
-power of two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
+the declared cost of each callee called outside a loop once and of each callee called in a loop
+once for each unit of cost the function charges, by `Lin.callBound`, rounded up to a power of
+two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
 allocated code for each of the `Lower.tickBound` units of cost the run charges and one span
 more. The compile of a module refuses it when some cycle of a function's allocated code charges
 no cost, or when its selected code is longer than the cost model allows for one pass over its
-body. Because a caller's cost multiplies each callee's by its own factor, the bound grows with the
-depth of calls as a product of factors. The link adds the reactor's own instructions
+body. Declared costs add along a chain of calls, and multiply only where a loop calls a function.
+The link adds the reactor's own instructions
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A C function declares
 its cost and its stack, which are trusted, with `mp extern c`, and a function that calls one that

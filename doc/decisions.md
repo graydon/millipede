@@ -1671,11 +1671,9 @@ check's hints include.
   `work` the words of all the function's copy and zero loops, `Flat.Fn.work`. The sum over the
   whole function is cruder than the most a node copies, but it needs no argument about which
   types a node copies, because the lowering counts it.
-- A function's declared cost is `costFactor * (2 * length + c)`, with `costFactor` one more than
-  the Lin steps `tickBound` units of cost allow and `c` the sum of the declared costs of the callees
-  of every call instruction of the code, each call counted. It is `machineBound` with the largest
-  callee replaced by the sum, which is simpler to read back than a maximum. The bound multiplies
-  along chains of calls; `NEXT.md` says how counting calls would make it add.
+- A function's declared cost is `costFactor * 2 * length` and what its callees may cost, with
+  `costFactor` one more than the Lin steps `tickBound` units of cost allow. The section on
+  additive declared costs says how the callees are counted.
 - `checkCodeLength` keeps its check against the cost model, because a generic declaration bounds
   its instances under that model, and the check of an instance compares its cost under the model,
   `Driver.modelCost`, with that declaration. Instances lie outside the headline.
@@ -1817,3 +1815,35 @@ checks that need a type of the library of arenas lived in the examples.
   is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
   `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
   `Millipede/Tests/Programs.lean`.
+
+## Additive declared costs
+
+A function's declared cost charges each callee by how often the code can call it, so costs add
+along a chain of calls. On the examples, the cost of `multiStep` falls from 134,217,728 to 65,536,
+of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7e25 to 7.0e13.
+
+- `Backend.SelectCorrectWithin` bounds the callees' steps by a potential of the Lin code,
+  `Lin.CallsBounded`, rather than by the largest callee's cost for every step of Lin. The potential
+  falls along each instruction by at least the cost of its callee and rises by at most `perTick`
+  for each unit of cost the instruction charges and by `perStep`. With `perStep` the largest
+  callee's cost and no potential it gives the bound it replaces, so the statement is stronger.
+- A potential is the right certificate because it needs no knowledge of loops: a run reaches an
+  instruction on no cycle at most once, and every cycle charges cost when `Lin.tickSpan` exists.
+  The proof is the same induction over Lin's steps that bounded the steps, with the potential and
+  the cost charged added to what it carries.
+- `Lin.callBound` computes the potential by relaxing longest paths from the last instruction to the
+  first until nothing changes. It tries as `perTick` the sum of the costs of the callees of the
+  calls that lie on a cycle, found by a search from each call, divided by 32, 16, 8, 4, 2 and 1,
+  and keeps the least the check accepts, since an iteration charges a unit for each node of its
+  body. None of this is trusted:
+  `Lin.checkCalls` checks the potential and `Lin.callBound_bounded` proves the check sound. The
+  compile refuses a function whose potential the check rejects, which no function `lower` accepts
+  should have, since the rise is enough for every cycle.
+- The declared cost is `costFactor * 2 * length + entry + perTick * tickBound`, from
+  `Driver.declaredCost` of each callee, and `Link.machineBound` is the same expression. A callee's
+  symbolic terms, which no concrete callee has today, are multiplied by `tickBound + 1`, since a
+  run reaches an instruction at most once between two units of cost.
+- A generic instance is still checked under the cost model, `Driver.modelCost`, against its
+  generic declaration. Checking it under the code's bound would need a generic declaration of that
+  bound, which needs a bound on the length and span of every instance's code, so it is left as
+  `NEXT.md` describes.

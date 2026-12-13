@@ -389,7 +389,8 @@ Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ 
 
 flat_realises        = Linearize.correct + Backend.runFn_sound + SelectCorrect    (Link/Compose.lean)
 core_realises        = Lower.statement + flat_realises                            (Link/CoreChain.lean)
-core_realises_within = core_realises + SelectCorrectWithin + Lin.tickSpan         (Link/CostSteps.lean)
+core_realises_within = core_realises + SelectCorrectWithin + Lin.tickSpan
+                       + Lin.callBound                                            (Link/CostSteps.lean)
 FnBuild.coreWithin   = core_realises_within + the declared cost                   (Link/Realise.lean)
 FnBuild.realises     = Inline.statement + FnBuild.coreWithin + realisesCore_canonical
                        + TypeSound.fn_fits, fn_refFree                            (Link/Realise.lean)
@@ -891,14 +892,16 @@ bounded stacks. The stack bound of the headline is therefore proved from the
 realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
 A function's declared cost is `Driver.costFactor` times twice the length of its selected code,
-plus `Driver.costFactor` times the declared cost of the callee of each call in the code, a C
-function's being what its `cost` clause declares, rounded up to a power of two by `Driver.bounds`.
-The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the function and
-`span` is `Lin.tickSpan` of its allocated code. It is a generous bound meant to rule out denial of
-service: an attacker must not be able to amplify the machine work of a program beyond a number the
-build computes and checks. The compile refuses a function some cycle of whose allocated code charges
-no cost, and one whose selected code is longer than its cost model allows for one pass over its
-body, by `Driver.checkCodeLength`.
+plus what `Lin.callBound` finds its callees may cost, rounded up to a power of two by
+`Driver.bounds`. The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the
+function and `span` is `Lin.tickSpan` of its allocated code. A callee called outside every cycle
+of the allocated code adds its declared cost once, a C function's being what its `cost` clause
+declares, and the callees called on cycles add at most the sum of their costs for each of the
+`ticks` units of cost, so declared costs add along a chain of calls. It is a generous bound meant
+to rule out denial of service: an attacker must not be able to amplify the machine work of a
+program beyond a number the build computes and checks. The compile refuses a function some cycle
+of whose allocated code charges no cost, and one whose selected code is longer than its cost model
+allows for one pass over its body, by `Driver.checkCodeLength`.
 
 `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run takes at most `Exp.stepBound`
 steps. Every node of a lowered term charges one unit of cost, and each iteration of the loops that
@@ -911,12 +914,16 @@ at most `work` iterations. An assignment copies after its right side runs, so th
 the right side from a state charged `work` units more, which changes nothing else because a Flat
 run never reads its cost.
 
-`Backend.select_correct_within` bounds the machine steps by `(n + 1)` times the steps of one
-instruction of Lin, which is twice the selected code and, for a call, the largest cost of a callee,
-for a run of `n` instructions of Lin, for every target from its laws. `Lin.tickSpan_ranked` and
-`Lin.Fn.runs_bounded` bound `n` by `(cost + 1) * span`, and `Link.core_realises_within` joins these
-with `Lower.statement` into `Link.machineBound`, which is `costFactor` times twice the selected
-code and the largest callee cost. `Link.FnBuild.coreWithin` reads the declaration back with
+`Backend.select_correct_within` bounds the machine steps of a run of `n` instructions of Lin that
+charges `cost` units by `(n + 1)` times twice the selected code, plus the steps of the callees,
+for every target from its laws. The callees' steps are bounded by a potential of the Lin code,
+`Lin.CallsBounded`, which falls along each instruction by at least the cost of its callee and rises
+by at most `perTick` for each unit of cost it charges, so they are at most the potential at the
+entry and `perTick` for each unit of cost. `Lin.callBound` computes such a potential, with
+`perTick` at most the sum of the costs of the callees called on cycles, and
+`Lin.callBound_bounded` proves that the check it makes is sound. `Lin.tickSpan_ranked` and `Lin.Fn.runs_bounded` bound `n` by
+`(cost + 1) * span`, and `Link.core_realises_within` joins these with `Lower.statement` into
+`Link.machineBound`. `Link.FnBuild.coreWithin` reads the declaration back with
 `Driver.declare_bound` and proves that the code of a function realises its meaning within its
 declared cost, so the step bound of the headline is proved.
 

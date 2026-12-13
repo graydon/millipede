@@ -328,10 +328,10 @@ the callees may cost: the declared cost of each callee called outside a loop onc
 callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
 `Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
-instruction. The stack is the frame and the callees' largest declared stack. A C function has a declaration among them, which bounds a call only when it declares its
-cost and its stack. A call of a callee that does not bound a call, or of a C function without a
-declaration, makes the bounds unbounded, and charges `cStack` for the stack of a C function
-without one. -/
+instruction. The stack is the frame and the callees' largest declared stack. A C function has a
+declaration among them, which bounds a call only when it declares its cost and its stack. A call
+of a callee that does not bound a call, or of a C function without a declaration, makes the bounds
+unbounded, and charges `cStack` for the stack of a C function without one. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   if let sym :: _ := undeclaredCalls known fn then
@@ -344,10 +344,12 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
   let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
-  let calleeTerms : List Core.LinExpr := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
+  let calleeTerms : List Core.LinExpr :=
+    callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
   let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
   return { cost := { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
-                     terms := calleeTerms.flatMap fun c => c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
+                     terms := calleeTerms.flatMap fun c =>
+                       c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
            stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := callees.all fun callee => callee.any (·.bounded) }
 

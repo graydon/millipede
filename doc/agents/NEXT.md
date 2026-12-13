@@ -8,14 +8,17 @@ blocks it, and `doc/PROOFS.md` describes what is proved.
 
 The headlines for x86-64, AArch64 and RISC-V 64 rest on no open claim of the passes, and the step
 bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
-selected code plus `Driver.costFactor` times each callee's declared cost, because
-`Backend.select_correct_within` charges the largest callee's cost for every step of Lin rather than
-for every call. A chain of calls therefore multiplies the factors of its functions.
+selected code, plus the declared cost of each callee called outside every cycle of its code once,
+plus the sum of the costs of the callees called on cycles for each unit of cost the function may
+charge, by `Lin.callBound`. Costs add along a chain of calls and multiply where a loop calls a
+function, which a real run does too.
 
-- State in `Backend.SelTarget.SelectCorrectWithin` that a run makes at most as many calls as it
-  takes steps of Lin, and charge each call its callee's cost once. A call is a Core node that
-  charges a unit of cost, so the calls of a run are at most `Lower.tickBound`, and the declared
-  cost would add the callees' costs times that bound instead of multiplying them by the factor.
+- A callee called in a loop is paid for each unit of cost the whole function charges, not for each
+  iteration of its loop, so a function that does much work besides a short loop overstates the
+  loop's calls. A rise per unit of cost for each loop would need the loops in Lin's code.
+- The units of cost come from `Lower.tickBound`, in which a loop over a slice counts the large
+  constant that bounds such loops, so a function with such a loop declares a cost that means
+  little. Symbolic loop limits would make the bound linear in the input's length.
 - An instance of a generic function declares the cost its generic declaration computes under the
   cost model, and the compile checks the instance's cost under that model, `Driver.modelCost`, not
   under the bound its code keeps. A generic declaration of the code's bound needs a bound on the

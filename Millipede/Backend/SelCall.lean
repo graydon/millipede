@@ -92,7 +92,8 @@ theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} (place
   exact ⟨steps + more, _, by rw [stepN_add, reached.ran, Option.bind_some]; exact hmore,
     reached.within.append reached.ran within,
     .inl ⟨((placed.placedIn reached.codeIn).of_kept (MemKept.of_stepN laws more hmore)).codeIn,
-      agrees.withPc laws _, laws.pc_withPc _ _⟩, fun callCost le => by have := bound callCost le; omega⟩
+      agrees.withPc laws _, laws.pc_withPc _ _⟩,
+    fun callCost le => by have := bound callCost le; omega⟩
 
 /-- An index past every instruction of a function, where no location is live. -/
 def pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
@@ -1218,8 +1219,9 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
     have around : t.Around image.fn frameAt lin dsts mach _ final after outcome.mem :=
       ⟨agrees, pre, kept, writes, sp, dstOk, fun r hr callee =>
         defs_saved laws hget (by simpa [defsOf] using hr) callee⟩
-    refine ⟨steps, final, fun c le => charge c ▸ stepsLe c le, run, within, .inl ⟨exit.pc, after, runResults,
-      around.agrees_after laws exit.world rfl regions fun loc live => ?_⟩⟩
+    refine ⟨steps, final, fun c le => charge c ▸ stepsLe c le, run, within,
+      .inl ⟨exit.pc, after, runResults,
+        around.agrees_after laws exit.world rfl regions fun loc live => ?_⟩⟩
     -- a destination holds its word, and another live location is one the call keeps
     by_cases hdst : loc ∈ dsts
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hdst

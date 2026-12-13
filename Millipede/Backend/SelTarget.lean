@@ -454,7 +454,8 @@ theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : Ca
     {args : List (BitVec 64)} {linMem : Memory} {outcome : CallOutcome 64}
     (meaning : t.linMeaning oracle syscalls calls fn sp machMem world args linMem outcome) :
     ∃ steps ticks,
-      t.linMeaningWithin oracle syscalls calls fn steps ticks sp machMem world args linMem outcome :=
+      t.linMeaningWithin oracle syscalls calls fn steps ticks sp machMem world args linMem
+        outcome :=
   let ⟨junk, out, ⟨⟨steps, ran⟩, results⟩, same⟩ := meaning
   ⟨steps, out.cost, junk, out, ran, results, same, Nat.le_refl _⟩
 
