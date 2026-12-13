@@ -15,10 +15,11 @@ error. The sticky writer's own `put` calls `Millipede.Lib.Writer.stickyPut`, whi
 module such as this one cannot import, so `Millipede/Examples/WireB.lean` tests it, and this file
 checks the message for a sticky `put` without it.
 
-The suite has caught a seeded bug: when `put` did not advance the position, `putTwo`'s contract
-was not proved, and when `writerFacts` left out that a writer's end stays, `putFour`'s was not.
-Each refusal below is a seeded breach of a rule; deleting its check from `Meta/Slice.lean` makes
-its `#guard_msgs` fail, and a write without room leaves the specification unproved.
+The suite catches seeded bugs. With a `put` that does not advance the position, the contract of
+`putTwo` and of every function after it is unproved, and without the conjunct of `writerFacts`
+that a writer's end stays, the contract of `putFour` is unproved. Each refusal below is a breach
+of a rule, whose `#guard_msgs` fails when its check is deleted from `Meta/Slice.lean`, and a write
+without room leaves the specification unproved.
 -/
 
 set_option experimental.vcgen true

@@ -1791,7 +1791,8 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   not move at all, to show that there is room for what it writes after a call. The postcondition of
   every function that takes a writer therefore has the conjunct `w'.end = w.end`, which
   `writerFacts` adds and the automation proves, and a function without `ensures` is given one. A
-  loop that writes keeps the end in its invariant. A type that fixed the end would have needed a
+  loop that writes keeps the end in its invariant, and the automation finds no such invariant, so
+  `putBytes` of `Millipede/Examples/WireA.lean` gives its own by `mp prove`. A type that fixed the end would have needed a
   second window code in the typed terms, which `Typed.Code` and its soundness proof do not have.
 - `vcgen` reads three operations by triples rather than by unfolding them, so that each result is
   a variable with equations: `Window.mk?`, which builds the window after a `put` or a call,
@@ -1823,9 +1824,9 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   about the flag to every contract that has no use for it.
 - `w.put b` of a sticky writer is a call of `Millipede.Lib.Writer.stickyPut`, an `inline` function
   whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
-  automation could not take apart: two writes in a row were not proved. The call is read through its contract, `ok' → ok ∧ w'.written = w.written ++
-  [b]`, which is the fixed lemma of sticky failure, and a run of writes composes it by list
-  concatenation. A module that writes through a sticky writer therefore imports
+  automation could not take apart: two writes in a row were not proved. The call is read through
+  its contract, `ok' → ok ∧ w'.written = w.written ++ [b]`, which is the fixed lemma of sticky
+  failure, and a run of writes composes it by list concatenation. A module that writes through a sticky writer therefore imports
   `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
   is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
 - The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
