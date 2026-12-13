@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LinSem
+public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Realise
 public import Millipede.Backend.SelectKit
 
@@ -435,27 +435,28 @@ def linMeaning (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world out ∧
     outcome = out.outcome
 
-/-- `linMeaning` for a run of at most `steps` steps of Lin: the function returns within that many
-instructions of Lin. -/
+/-- `linMeaning` for a run of at most `steps` steps of Lin that charges at most `ticks` units of
+cost: the function returns within that many instructions of Lin. -/
 def linMeaningWithin (oracle : Oracle) (syscalls : SyscallSpec) (calls : CallEnv 64)
-    (fn : Lin.Fn (Loc t.Reg)) (steps : Nat) (sp : BitVec 64) (machMem : Memory) (world : World)
-    (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
+    (fn : Lin.Fn (Loc t.Reg)) (steps ticks : Nat) (sp : BitVec 64) (machMem : Memory)
+    (world : World) (args : List (BitVec 64)) (linMem : Memory) (outcome : CallOutcome 64) : Prop :=
   let frame : Frame t.Reg := t.frameOf fn
   let dataAddr : Nat := t.dataAddrAt frame sp
   ∃ (junk : Nat → Loc t.Reg → Word 64) (out : Lin.Returned 64),
     Lin.Fn.run { oracle, syscalls, calls, dataAddr, junk,
                  clobbered := t.kit.conv.callClobbers } fn args
       (withMachineBlock linMem machMem dataAddr frame.dataBytes) world steps = some (.returned out) ∧
-    out.outcome.results.length = fn.results ∧ outcome = out.outcome
+    out.outcome.results.length = fn.results ∧ outcome = out.outcome ∧ out.cost ≤ ticks
 
-/-- A meaning of Lin is one of some number of steps. -/
+/-- A meaning of Lin is one of some number of steps and units of cost. -/
 theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : CallEnv 64}
     {fn : Lin.Fn (Loc t.Reg)} {sp : BitVec 64} {machMem : Memory} {world : World}
     {args : List (BitVec 64)} {linMem : Memory} {outcome : CallOutcome 64}
     (meaning : t.linMeaning oracle syscalls calls fn sp machMem world args linMem outcome) :
-    ∃ steps, t.linMeaningWithin oracle syscalls calls fn steps sp machMem world args linMem outcome :=
+    ∃ steps ticks,
+      t.linMeaningWithin oracle syscalls calls fn steps ticks sp machMem world args linMem outcome :=
   let ⟨junk, out, ⟨⟨steps, ran⟩, results⟩, same⟩ := meaning
-  ⟨steps, junk, out, ran, results, same⟩
+  ⟨steps, out.cost, junk, out, ran, results, same, Nat.le_refl _⟩
 
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls: each one's
 code realises its meaning, or it is the entry of a C function whose call means what the
@@ -544,14 +545,16 @@ def SelectCorrect : Prop :=
       (t.linMeaning (t.oracle env) (t.syscalls env) calls fn)
 
 /-- What selection achieves in machine steps: when the selector accepts a Lin function, the
-patched bytes run it as `SelectCorrect` says, in at most `steps + 1` times the machine steps of one
-instruction of Lin whenever Lin runs it in `steps` instructions: two steps for each instruction of
-the selected code, and for a call as many more as its callee takes, which is at most `limit` when
-every symbol the function calls has a cost within it. -/
+patched bytes run it as `SelectCorrect` says, and whenever Lin runs it in `steps` instructions that
+charge `ticks` units of cost, the machine takes at most two steps for each instruction of the
+selected code for each of them and one more, and for each call as many more as its callee takes.
+The calls are counted by a potential of the code, `Lin.CallsBounded`, against costs `callCost` at
+least those of the callees: at most the potential at the entry, `perTick` for each unit of cost
+and `perStep` for each instruction of Lin. -/
 def SelectCorrectWithin : Prop :=
   ∀ (fn : Lin.Fn (Loc t.Reg)) (instrs : List t.Instr) (asm : AsmOut) (env : t.Env)
     (placement : Placement) (bytes : List UInt8) (calls : CallEnv 64) (cost : String → Option Nat)
-    (linSteps : Nat),
+    (linSteps ticks : Nat),
     t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
     placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
@@ -563,23 +566,26 @@ def SelectCorrectWithin : Prop :=
     MemView linMem (t.mem entry) (fun a => hidden a ||
       inRange (sp.toNat + t.retBytes - t.stackNeed placement fn) (t.stackNeed placement fn) a) →
     (∀ addr, t.undef entry addr = false) →
-    t.linMeaningWithin (t.oracle env) (t.syscalls env) calls fn linSteps sp (t.mem entry)
+    t.linMeaningWithin (t.oracle env) (t.syscalls env) calls fn linSteps ticks sp (t.mem entry)
       (t.world entry) args linMem outcome →
     ∃ (steps : Nat) (final : t.State), t.stepN env steps entry = some final ∧
       (t.ExitOk entry sp retAddr (t.stackNeed placement fn) hidden outcome final ∨
         t.ExitedEarly outcome final) ∧
       t.SpWithin env entry steps (sp.toNat + t.retBytes - t.stackNeed placement fn)
         (sp.toNat + t.retBytes) ∧
-      ∀ limit, (∀ sym ∈ callSyms fn.code, ∃ bound, cost sym = some bound ∧ bound ≤ limit) →
-        steps ≤ (linSteps + 1) * (2 * instrs.length + limit)
+      ∀ (callCost : String → Nat) (potential : Nat → Nat) (perTick perStep : Nat),
+        (∀ sym ∈ callSyms fn.code, ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym) →
+        Lin.CallsBounded fn.code callCost potential perTick perStep →
+        steps ≤ (linSteps + 1) * (2 * instrs.length) + potential 0 + perTick * ticks +
+          perStep * linSteps
 
 /-- Selection correct in few steps is selection correct. -/
 theorem SelectCorrectWithin.selectCorrect (within : t.SelectCorrectWithin) : t.SelectCorrect := by
   intro fn instrs asm env placement bytes calls hsel hasm haligned hpatch hpiece hcallees
     entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨linSteps, linWithin⟩ := t.linMeaning_within hmeaning
+  obtain ⟨linSteps, ticks, linWithin⟩ := t.linMeaning_within hmeaning
   obtain ⟨steps, final, ran, exit, inside, -⟩ := within fn instrs asm env placement bytes calls
-    _ linSteps hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem
+    _ linSteps ticks hsel hasm haligned hpatch hpiece hcallees.within entry sp retAddr args linMem
     hidden outcome hcode hentry hview hdefined linWithin
   exact ⟨steps, final, ran, exit, inside⟩
 

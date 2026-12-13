@@ -603,10 +603,9 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
 
 /-- **A function's code keeps its declared cost.** The code of a function realises the meaning of
 its body after the inliner within the instructions its declaration bounds a call by, when that
-bound is a number, and within no bound otherwise. The declaration is `Driver.costFactor` times
-twice the selected code and the costs of the callees of the code's calls, which is at least
-`machineBound` of `Lower.tickBound`, so `core_realises_within` gives the bound, with the largest
-callee's cost at most the sum of the callees'. -/
+bound is a number, and within no bound otherwise. The declaration is at least `machineBound` of
+`Lower.tickBound` and of the bound `Lin.callBound` finds for the calls against the callees'
+declared costs, so `core_realises_within` gives the bound. -/
 theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     RealisesCore L program.env (program.placementAt fn.addr).code
@@ -621,20 +620,23 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
   | some bound =>
     -- the declaration bounds every callee by a number and the code by its span and length
     obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
-    obtain ⟨length, flatFn, lengthOk, lowered, found, le⟩ := Driver.declare_bound fn.declared isBound
+    obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
+      Driver.declare_bound fn.declared isBound
     obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
     simp only [checked, Option.getD_some] at le
     refine core_realises_within proved Lower.statement compiled within checked
-      (limit := ((Backend.callSyms fn.allocated.code).map fun sym =>
-        ((Core.Decl.find? fn.known sym).map (·.cost.const)).getD 0).sum)
-      (fun sym member => ?_) (fun instrs selected => ?_)
-    · -- each callee's declared cost is one of the summed numbers
+      (fun sym member => ?_) callsOk (fun instrs selected => ?_)
+    · -- each callee's cost is its declared cost
       obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
       exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
-        le_sum_of_mem (List.mem_map.mpr ⟨sym, member, by simp [isCallee]⟩)⟩
+        by simp [Driver.declaredCost, isCallee]⟩
     · -- the selected code is no longer than the length the declaration counts
       have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
-      exact Nat.le_trans (Nat.mul_le_mul_left _ (by omega)) le
+      refine Nat.le_trans ?_ le
+      simp only [machineBound]
+      have := Nat.mul_le_mul_left (((Lower.tickBound .w64 fn.core fn.flatFn) + 1) * span + 1)
+        (show 2 * instrs.length ≤ 2 * length by omega)
+      omega
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives

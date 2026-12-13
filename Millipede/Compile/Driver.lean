@@ -10,7 +10,7 @@ public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
 public import Millipede.Compile.LowerCorrect
-public import Millipede.Compile.LinTicks
+public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Toolchain
 public import Millipede.Backend.Realise
 public import Millipede.Object.Ledger
@@ -309,7 +309,7 @@ def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Core.Decl
 /-- The number a function's instructions are multiplied by in its declared cost: one more than
 the steps of Lin that a run charging `Lower.tickBound` units of cost may take, `span` for each unit
 and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine steps for each
-instruction of the selected code and, for a call, the callee's cost. -/
+instruction of the selected code. -/
 def costFactor (ticks span : Nat) : Nat := (ticks + 1) * span + 1
 
 /-- The Millipede functions that the term of a function calls with no declaration among
@@ -318,13 +318,17 @@ def undeclaredCalls {toolchain : Toolchain} (known : List Core.Decl) (fn : Compi
     List String :=
   fn.core.body.callees.filter fun sym => (Core.Decl.find? known sym).isNone
 
+/-- The declared cost of the callee `sym` among `known`, which a call of it takes at most. -/
+def declaredCost (known : List Core.Decl) (sym : String) : Nat :=
+  ((Core.Decl.find? known sym).map (·.cost.const)).getD 0
+
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
-cost is `costFactor` times twice the length of the selected code, plus `costFactor` times the
-declared cost of the callee of each call in the code, which bounds the machine steps of a call by
-`Link.machineBound`. A function charges at most `Lower.tickBound` units of cost, its code at most
+cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
+the callees may cost: the declared cost of each callee called outside a loop once, and of each
+callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
+`Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
-instruction and the cost of a callee. The stack is the frame and the callees' largest declared
-stack. A C function has a declaration among them, which bounds a call only when it declares its
+instruction. The stack is the frame and the callees' largest declared stack. A C function has a declaration among them, which bounds a call only when it declares its
 cost and its stack. A call of a callee that does not bound a call, or of a C function without a
 declaration, makes the bounds unbounded, and charges `cStack` for the stack of a C function
 without one. -/
@@ -334,14 +338,16 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
     throw s!"{fn.core.name} calls {sym}, which has no declaration"
   let length ← toolchain.codeLength fn.allocated
   let flatFn ← Lower.lowerFn toolchain.width fn.core
-  let factor : Nat := costFactor (Lower.tickBound toolchain.width fn.core flatFn)
-    ((Lin.tickSpan fn.allocated.code).getD 0)
+  let some calls := Lin.callBound fn.allocated.code (declaredCost known)
+    | throw s!"the calls of {fn.core.name} have no bound"
+  let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
+  let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
-  let calleeCost : List Core.LinExpr := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
+  let calleeTerms : List Core.LinExpr := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
   let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
-  return { cost := { const := factor * (2 * length) + factor * (calleeCost.map (·.const)).sum,
-                     terms := calleeCost.flatMap fun c => c.terms.map fun t => (t.1, factor * t.2) },
+  return { cost := { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
+                     terms := calleeTerms.flatMap fun c => c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
            stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := callees.all fun callee => callee.any (·.bounded) }
 
