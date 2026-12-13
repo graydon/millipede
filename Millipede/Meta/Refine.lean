@@ -37,9 +37,10 @@ namespace Op
   ghost (p a) fun h => pure ⟨a, h⟩
 
 /-- A construction with a ghost field gives a value exactly when its proposition holds and the
-rest gives that value. -/
-theorem ghost_eq_some {α : Type} {p : Prop} [Decidable p] {k : p → Option α} {c : α} :
-    ghost p k = some c ↔ ∃ h : p, k h = some c := by
+rest gives that value. The decision of the proposition is found by unification, since a checked
+constructor's instance need not be the one instance search finds where the lemma is used. -/
+theorem ghost_eq_some {α : Type} {p : Prop} {inst : Decidable p} {k : p → Option α} {c : α} :
+    @ghost α p inst k = some c ↔ ∃ h : p, k h = some c := by
   unfold ghost; split <;> simp_all [throw, throwThe, MonadExceptOf.throw]
 
 end Op

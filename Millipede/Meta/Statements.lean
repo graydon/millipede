@@ -140,6 +140,11 @@ def tupleParts (t : Term) (finals : Nat) : MetaM (Array Term) := do
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=
   info.params.toArray.map fun (x, _) => mkIdent x
 
+/-- The names of the type and size parameters of a generic function as identifiers, which its
+theorems bind before its parameters. -/
+def FnDecl.genericIdents (info : FnDecl) : Array Ident :=
+  info.generic.toArray.map fun (x, _) => mkIdent x
+
 /-- The `&mut` parameters of a function, whose final values it gives back, with the types of their
 final values. -/
 def FnDecl.finals (info : FnDecl) : List (Name × MTy) := finalsOf info.params
@@ -491,15 +496,18 @@ def atomicClause (info : FnDecl) : TermElabM Expr := do
   elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
 
 /-- The statement `f.atomic` of a function marked `atomic`: where the precondition holds, the
-normal form `fn` gives a result that meets the clause of atomicity. -/
-def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
+normal form `fn` gives a result that meets the clause of atomicity, for every value of the
+parameters of a generic function. -/
+def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
+  withParamsOf info do
+  withGenericVars info false fun gs => do
   let atomic ← atomicClause info
   withParamVars info.params fun xs => do
     let post (r : Expr) : TermElabM Expr := do
       return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
     let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
       post
-    mkForallFVars xs triple
+    mkForallFVars (gs ++ xs) triple
 
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :

@@ -306,9 +306,9 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  unless info.generic.isEmpty && !info.effectful do
-    throwError "`{info.name}` is marked `atomic`, which a generic function or one that calls an \
-      extern cannot be yet"
+  if info.effectful then
+    throwError "`{info.name}` is marked `atomic`, which a function that calls an extern cannot be \
+      yet"
   if info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwError "`{info.name}` is marked `atomic`, so it takes no exclusive slice or cursor, whose \
       final value is not of its parameter's type"
@@ -359,7 +359,7 @@ def prove (info : LocalFn) (hints : Array LoopHint) : CommandElabM (Option Messa
   let tac ← liftTermElabM do
     let invs ← hints.mapM invariant
     let auto ← autoTactic decl [] info.callees (some invs)
-    `(tactic| (intro $(decl.paramIdents)*; $auto:tactic))
+    `(tactic| (intro $(decl.genericIdents ++ decl.paramIdents)*; $auto:tactic))
   tryProve (info.name ++ `atomic) (atomicStatement decl) tac (some (atomicStatement decl hidden))
 
 /-- The tactic that proves the specification of `info` with `tac`: when `f.atomic` is proved, it
@@ -368,6 +368,7 @@ def specTactic (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (TSyntax `
   unless info.atomic && (← hasTheorem (info.name ++ `atomic)) do return tac
   let xs := info.paramIdents
   let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) xs
-  `(tactic| (intro $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $xs*; $tac:tactic))
+  let all := info.genericIdents ++ xs
+  `(tactic| (intro $all*; refine Millipede.Atomic.post_and ?_ $atomic; revert $all*; $tac:tactic))
 
 end Millipede.Meta.Atomic

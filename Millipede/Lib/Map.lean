@@ -1,0 +1,809 @@
+module
+
+public import Millipede.Meta
+
+/-!
+# A hash map with word keys
+
+`Map V n` maps word keys to values of type `V` in `n` slots, with open addressing and linear
+probing. Its contracts speak of its abstract model, `Map.get m k`, the value of key `k` or `none`,
+and of `Map.size m`, the number of entries, so a program that uses a map reasons about a finite
+map and never about slots or probes.
+
+A key's probe starts at its home slot, the key modulo `n`, and moves one slot at a time, wrapping at
+the end of the row. Each slot is vacant, full or removed. Removing an entry marks its slot removed,
+a tombstone, so the probes of other keys pass over it, and inserting a key fills the first slot
+that is not full on its probe. A probe ends at the key's slot, at a vacant slot or after `n` slots,
+which is the bound every operation's cost carries in any case, so tombstones cost no more in the
+worst case than backward-shift deletion and need no proof that moving entries keeps every probe
+intact.
+
+The invariant `MapWf` is the map's ghost field, so every value of the type meets it and a user
+never states it. It says that each key is in at most one full slot and that no slot between a full
+slot's home and the slot is vacant. The lemma `absent`, that a probe which stops without finding a
+key shows that the map has no entry for it, is the one hard fact about probing, and `probe`'s
+contract `Probed` carries it to every operation. `MapWf.fill`, `MapWf.remove` and `MapWf.vacate`
+show that each write keeps the invariant, and `Map.get_put` and `Map.get_erase` give the model
+after a slot changes.
+
+`insert`, `update` and `remove` are marked `atomic`, so a call that gives `err` leaves the map as
+it was. `insert` gives `err` only when the map has no entry for the key and every slot is full.
+`clear` empties a map, which a program's `init` calls, because the root it is given is arbitrary.
+-/
+
+set_option experimental.vcgen true
+
+@[expose] public section
+
+namespace Millipede.Lib
+
+/-! ## Slots in a row that wraps around -/
+
+/-- The slot `d` places after `h` in a row of `n` slots that wraps around. -/
+def slotAt (h d n : Nat) : Nat := if h + d < n then h + d else h + d - n
+
+/-- How many places after `h` the slot `i` is in a row of `n` slots that wraps around. -/
+def dist (h i n : Nat) : Nat := if h ≤ i then i - h else i + n - h
+
+/-- The home slot of key `k` in a map of `n` slots, where its probe starts. -/
+def homeOf (k n : Nat) : Nat := k % n
+
+section Wrap
+
+-- the slots of a row: the start, an offset, a slot and the row's length
+variable {h d i n : Nat}
+
+theorem slotAt_lt (hh : h < n) (hd : d < n) : slotAt h d n < n := by
+  unfold slotAt; split <;> omega
+
+theorem slotAt_dist (hh : h < n) (hi : i < n) : slotAt h (dist h i n) n = i := by
+  unfold slotAt dist; split <;> split <;> omega
+
+theorem dist_lt (hh : h < n) (hi : i < n) : dist h i n < n := by
+  unfold dist; split <;> omega
+
+theorem dist_slotAt (hh : h < n) (hd : d < n) : dist h (slotAt h d n) n = d := by
+  unfold slotAt dist; split <;> split <;> omega
+
+theorem slotAt_zero (hh : h < n) : slotAt h 0 n = h := by
+  unfold slotAt; split <;> omega
+
+theorem slotAt_succ (hh : h < n) (hd : d < n) :
+    slotAt h (d + 1) n = if slotAt h d n + 1 = n then 0 else slotAt h d n + 1 := by
+  unfold slotAt; split <;> split <;> split <;> omega
+
+theorem homeOf_lt (k : Nat) (hn : 0 < n) : homeOf k n < n := Nat.mod_lt k hn
+
+end Wrap
+
+/-! ## The slots of a map and their invariant -/
+
+-- the number of slots of a map
+variable {n : Nat}
+
+/-- Slot `i` holds an entry. A slot's tag is 0 when it never held one, 1 when it holds one, and 2
+when the entry it held was removed. -/
+def Full (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 1
+
+/-- Slot `i` never held an entry, so a probe that reaches it stops. -/
+def Vacant (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 0
+
+/-- The key of slot `i`, as a number. -/
+def keyOf (keys : Arr UInt64 n) (i : Nat) : Nat := (keys[i]?.getD 0).toNat
+
+instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Full tags i) := by
+  unfold Full; infer_instance
+
+instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Vacant tags i) := by
+  unfold Vacant; infer_instance
+
+/-- The invariant of a map's slots: the row has at least one slot and its length is a size, each
+key is in at most one full slot, and no slot between a full slot's home and the slot itself is
+vacant, so a probe from the home reaches the slot. -/
+def MapWf (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Prop :=
+  (0 < n ∧ n ≤ sizeMax) ∧
+  (∀ i, i < n → ∀ j, j < n → (Full tags i ∧ Full tags j ∧ keyOf keys i = keyOf keys j) → i = j) ∧
+  (∀ i, i < n → Full tags i → ∀ d, d < dist (homeOf (keyOf keys i) n) i n →
+    ¬ Vacant tags (slotAt (homeOf (keyOf keys i) n) d n))
+
+instance (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Decidable (MapWf keys tags) := by
+  unfold MapWf; infer_instance
+
+section Slots
+
+-- the keys and tags of a row of slots, a slot, a key and a tag
+variable {keys : Arr UInt64 n} {tags : Arr UInt8 n} {i j : Nat} {k : Nat} {t : UInt8}
+
+@[simp] theorem full_set (hi : i < n) : Full (tags.set i t hi) j ↔ if i = j then t = 1 else Full tags j := by
+  unfold Full; rw [Vector.getElem?_set]; split <;> simp
+
+@[simp] theorem vacant_set (hi : i < n) :
+    Vacant (tags.set i t hi) j ↔ if i = j then t = 0 else Vacant tags j := by
+  unfold Vacant; rw [Vector.getElem?_set]; split <;> simp
+
+@[simp] theorem keyOf_set {x : UInt64} (hi : i < n) :
+    keyOf (keys.set i x hi) j = if i = j then x.toNat else keyOf keys j := by
+  unfold keyOf; rw [Vector.getElem?_set]; split <;> simp
+
+theorem not_vacant_of_full (h : Full tags i) : ¬ Vacant tags i := by
+  unfold Full Vacant at *; simp [h]
+
+/-- A slot that is not full may take any key. -/
+theorem MapWf.setKey {x : UInt64} (hw : MapWf keys tags) (hi : i < n) (hnot : ¬ Full tags i) :
+    MapWf (keys.set i x hi) tags := by
+  obtain ⟨hsize, huniq, hchain⟩ := hw
+  -- a full slot is not slot `i`, so its key is as it was
+  have hk : ∀ j, Full tags j → keyOf (keys.set i x hi) j = keyOf keys j := fun j hj => by
+    rw [keyOf_set, ite_eq_right_iff.mpr]; rintro rfl; exact absurd hj hnot
+  refine ⟨hsize, fun a ha b hb ⟨hfa, hfb, hab⟩ => huniq a ha b hb ⟨hfa, hfb, ?_⟩,
+    fun a ha hfa d hd => ?_⟩
+  · rwa [hk a hfa, hk b hfb] at hab
+  · rw [hk a hfa] at hd ⊢; exact hchain a ha hfa d hd
+
+/-- Any slot may be marked removed: no slot becomes vacant and no key is added. -/
+theorem MapWf.remove (hw : MapWf keys tags) (hi : i < n) : MapWf keys (tags.set i 2 hi) := by
+  obtain ⟨hsize, huniq, hchain⟩ := hw
+  have hfull : ∀ j, Full (tags.set i 2 hi) j → Full tags j := fun j => by
+    rw [full_set]; split <;> simp_all
+  refine ⟨hsize, fun a ha b hb ⟨hfa, hfb, hab⟩ => huniq a ha b hb ⟨hfull a hfa, hfull b hfb, hab⟩,
+    fun a ha hfa d hd hvac => ?_⟩
+  rw [vacant_set] at hvac
+  split at hvac
+  · simp at hvac
+  · exact hchain a ha (hfull a hfa) d hd hvac
+
+/-- A slot that is not full takes key `k` when no full slot holds `k` and no slot between `k`'s
+home and the slot is vacant. -/
+theorem MapWf.fill (hw : MapWf keys tags) (hi : i < n) (hkey : keyOf keys i = k)
+    (habs : ∀ j, j < n → Full tags j → keyOf keys j ≠ k)
+    (hchain : ∀ d, d < dist (homeOf k n) i n → ¬ Vacant tags (slotAt (homeOf k n) d n)) :
+    MapWf keys (tags.set i 1 hi) := by
+  obtain ⟨hsize, huniq, hold⟩ := hw
+  refine ⟨hsize, fun a ha b hb ⟨hfa, hfb, hab⟩ => ?_, fun a ha hfa d hd hvac => ?_⟩
+  · -- slot `i` holds the only `k`, and two other slots are as they were
+    rw [full_set] at hfa hfb
+    by_cases hai : i = a <;> by_cases hbi : i = b
+    · omega
+    · simp only [hbi, ↓reduceIte] at hfb; subst hai
+      exact absurd (hab ▸ hkey) (habs b hb hfb)
+    · simp only [hai, ↓reduceIte] at hfa; subst hbi
+      exact absurd (hab.symm ▸ hkey) (habs a ha hfa)
+    · simp only [hai, ↓reduceIte] at hfa; simp only [hbi, ↓reduceIte] at hfb; exact huniq a ha b hb ⟨hfa, hfb, hab⟩
+  · -- the slot filled is not vacant, and the others are as they were
+    rw [vacant_set] at hvac
+    split at hvac
+    · simp at hvac
+    · rw [full_set] at hfa
+      by_cases hai : i = a
+      · subst hai; rw [hkey] at hd hvac; exact hchain d hd hvac
+      · simp only [hai, ↓reduceIte] at hfa; exact hold a ha hfa d hd hvac
+
+/-- A slot of a row with no full slot may be marked vacant. -/
+theorem MapWf.vacate (hw : MapWf keys tags) (hi : i < n) (hnone : ∀ j, j < n → ¬ Full tags j) :
+    MapWf keys (tags.set i 0 hi) :=
+  ⟨hw.1, fun a _ _ _ h => by simp at h; grind [Full], fun a ha hfa => by simp at hfa; grind [Full]⟩
+
+/-- A row with no full slot meets the invariant. -/
+theorem MapWf.of_none_full (hsize : 0 < n ∧ n ≤ sizeMax) (hnone : ∀ j, j < n → ¬ Full tags j) :
+    MapWf keys tags :=
+  ⟨hsize, fun a ha _ _ h => absurd h.1 (hnone a ha), fun a ha hfa => absurd hfa (hnone a ha)⟩
+
+end Slots
+
+/-- A map from word keys to values of type `V` in `n` slots, with open addressing and linear
+probing. This is data with a ghost field, the invariant of the slots. -/
+structure Map (V : Type) (n : Nat) where
+  /-- the key of each full slot -/
+  keys : Arr UInt64 n
+  /-- the value of each full slot -/
+  vals : Arr V n
+  /-- whether each slot is vacant (0), full (1) or removed (2) -/
+  tags : Arr UInt8 n
+  /-- every full slot is found by a probe from its key's home -/
+  wf : MapWf keys tags
+  deriving Data
+
+-- the type of the values
+variable {V : Type}
+
+namespace Map
+
+/-- The abstract model of a map: the value of key `k`, or `none` when the map has no entry for
+it. -/
+def get (m : Map V n) (k : Nat) : Option V :=
+  ((List.range n).find? fun i => decide (Full m.tags i ∧ keyOf m.keys i = k)).bind (m.vals[·]?)
+
+/-- The number of entries of a map. -/
+def size (m : Map V n) : Nat := m.tags.toList.count 1
+
+theorem pos (m : Map V n) : 0 < n := m.wf.1.1
+
+theorem le_sizeMax (m : Map V n) : n ≤ sizeMax := m.wf.1.2
+
+/-- Two lists on whose members two predicates agree find the same element. -/
+theorem find?_congr {α : Type} {p q : α → Bool} :
+    ∀ {l : List α}, (∀ x, x ∈ l → p x = q x) → l.find? p = l.find? q
+  | [], _ => rfl
+  | x :: l, h => by
+    simp only [List.find?_cons, h x (by simp)]
+    split
+    · rfl
+    · exact find?_congr fun y hy => h y (by simp [hy])
+
+/-- Two maps whose slots that hold key `k` are the same, with the same values, give `k` the same
+value. -/
+theorem get_congr {m m' : Map V n} {k : Nat}
+    (hs : ∀ i, i < n → (Full m.tags i ∧ keyOf m.keys i = k ↔ Full m'.tags i ∧ keyOf m'.keys i = k))
+    (hv : ∀ i, i < n → Full m.tags i → keyOf m.keys i = k → m.vals[i]? = m'.vals[i]?) :
+    m.get k = m'.get k := by
+  unfold get
+  rw [find?_congr (q := fun i => decide (Full m'.tags i ∧ keyOf m'.keys i = k))
+    (fun i hi => by simp only [List.mem_range] at hi; simp [hs i hi])]
+  cases hf : (List.range n).find? (fun i => decide (Full m'.tags i ∧ keyOf m'.keys i = k)) with
+  | none => rfl
+  | some i =>
+    have hi := List.mem_range.mp (List.mem_of_find?_eq_some hf)
+    have hp := List.find?_some hf
+    simp only [decide_eq_true_eq] at hp
+    simp only [Option.bind_some]
+    exact hv i hi ((hs i hi).mpr hp).1 ((hs i hi).mpr hp).2
+
+/-- A map has no entry for `k` exactly when no full slot holds `k`. -/
+theorem get_eq_none {m : Map V n} {k : Nat} :
+    m.get k = none ↔ ∀ i, i < n → Full m.tags i → keyOf m.keys i ≠ k := by
+  unfold get
+  cases hf : (List.range n).find? (fun i => decide (Full m.tags i ∧ keyOf m.keys i = k)) with
+  | none =>
+    simp only [Option.bind_none, true_iff]
+    intro i hi hfull hkey
+    have := List.find?_eq_none.mp hf i (List.mem_range.mpr hi)
+    simp_all
+  | some i =>
+    have hi := List.mem_range.mp (List.mem_of_find?_eq_some hf)
+    have hp := List.find?_some hf
+    simp only [decide_eq_true_eq] at hp
+    simp only [Option.bind_some, Vector.getElem?_eq_getElem hi, reduceCtorEq, false_iff]
+    exact fun h => h i hi hp.1 hp.2
+
+/-- A full slot gives its key its value. -/
+theorem get_slot {m : Map V n} {i : Nat} (hi : i < n) (hfull : Full m.tags i) :
+    m.get (keyOf m.keys i) = m.vals[i]? := by
+  unfold get
+  cases hf : (List.range n).find? (fun j => decide (Full m.tags j ∧ keyOf m.keys j = keyOf m.keys i)) with
+  | none =>
+    have := List.find?_eq_none.mp hf i (List.mem_range.mpr hi)
+    simp_all
+  | some j =>
+    have hj := List.mem_range.mp (List.mem_of_find?_eq_some hf)
+    have hp := List.find?_some hf
+    simp only [decide_eq_true_eq] at hp
+    -- the slot found holds the same key, so it is slot `i`
+    rw [m.wf.2.1 j hj i hi ⟨hp.1, hfull, hp.2⟩]
+    rfl
+
+/-- A map that differs from `m` only in slot `i`, which holds key `k` with value `v` where `m`'s
+slot `i` was not full or held `k`, gives `k` the value `v` and every other key its value in
+`m`. -/
+theorem get_put {m m' : Map V n} {i k : Nat} {v : V} (hi : i < n)
+    (hsame : ∀ j, j ≠ i → m'.tags[j]? = m.tags[j]? ∧ m'.keys[j]? = m.keys[j]? ∧
+      m'.vals[j]? = m.vals[j]?)
+    (hfull : Full m'.tags i) (hkey : keyOf m'.keys i = k) (hval : m'.vals[i]? = some v)
+    (hold : Full m.tags i → keyOf m.keys i = k) (x : Nat) :
+    m'.get x = if x = k then some v else m.get x := by
+  split
+  · subst_vars; rw [get_slot hi hfull, hval]
+  · -- slot `i` holds neither `x` before nor after, and every other slot is as it was
+    refine (get_congr (fun j _ => ?_) fun j _ hf hk => ?_).symm
+    · by_cases hji : j = i
+      · subst hji
+        constructor
+        · exact fun ⟨hf, hk⟩ => absurd (hk.symm.trans (hold hf)) ‹_›
+        · exact fun ⟨_, hk⟩ => absurd (hk.symm.trans hkey) ‹_›
+      · obtain ⟨ht, hk, -⟩ := hsame j hji
+        simp only [Full, keyOf, ht, hk]
+    · have hji : j ≠ i := by rintro rfl; exact ‹¬ x = k› (hk ▸ hold hf)
+      exact (hsame j hji).2.2.symm
+
+/-- A map that differs from `m` only in slot `i`, which was full and is not, has no entry for the
+key slot `i` held and gives every other key its value in `m`. -/
+theorem get_erase {m m' : Map V n} {i : Nat} (hi : i < n)
+    (hsame : ∀ j, j ≠ i → m'.tags[j]? = m.tags[j]? ∧ m'.keys[j]? = m.keys[j]? ∧
+      m'.vals[j]? = m.vals[j]?)
+    (hfull : Full m.tags i) (hnot : ¬ Full m'.tags i) (x : Nat) :
+    m'.get x = if x = keyOf m.keys i then none else m.get x := by
+  have hslot : ∀ j, j ≠ i → (Full m'.tags j ↔ Full m.tags j) ∧ keyOf m'.keys j = keyOf m.keys j :=
+    fun j hji => by obtain ⟨ht, hk, -⟩ := hsame j hji; simp only [Full, keyOf, ht, hk, true_and]
+  split
+  · -- another slot that held the key would be slot `i`, which holds the key once
+    refine get_eq_none.mpr fun j hj hf hk => ?_
+    have hji : j ≠ i := by rintro rfl; exact hnot hf
+    obtain ⟨hfj, hkj⟩ := hslot j hji
+    exact hji (m.wf.2.1 j hj i hi ⟨hfj.mp hf, hfull, by rw [← hkj, hk]; assumption⟩)
+  · refine (get_congr (fun j _ => ?_) fun j _ hf hk => ?_).symm
+    · by_cases hji : j = i
+      · subst hji
+        exact ⟨fun ⟨_, hk⟩ => absurd hk.symm ‹_›, fun ⟨hf, _⟩ => absurd hf hnot⟩
+      · obtain ⟨hfj, hkj⟩ := hslot j hji
+        rw [hfj, hkj]
+    · have hji : j ≠ i := by rintro rfl; exact ‹¬ x = _› hk.symm
+      exact (hsame j hji).2.2.symm
+
+/-- A map's number of entries after one slot's tag changes from `tags[i]` to `t`. -/
+theorem size_set {m m' : Map V n} {i : Nat} {t : UInt8} (hi : i < n)
+    (htags : m'.tags = m.tags.set i t hi) :
+    m'.size = m.size - (if m.tags[i] = 1 then 1 else 0) + (if t = 1 then 1 else 0) := by
+  unfold size
+  rw [htags, Vector.toList_set, List.count_set (by simpa using hi)]
+  simp [beq_iff_eq]
+
+/-- A map with no full slot has no entries. -/
+theorem get_of_none_full {m : Map V n} (h : ∀ j, j < n → ¬ Full m.tags j) (x : Nat) :
+    m.get x = none :=
+  get_eq_none.mpr fun j hj hf => absurd hf (h j hj)
+
+theorem size_of_none_full {m : Map V n} (h : ∀ j, j < n → ¬ Full m.tags j) : m.size = 0 := by
+  refine List.count_eq_zero.mpr fun hmem => ?_
+  obtain ⟨j, hj, hget⟩ := List.getElem_of_mem hmem
+  exact h j (by simpa using hj) (by simp_all [Full])
+
+/-- A map has at most one entry per slot. -/
+theorem size_le (m : Map V n) : m.size ≤ n := by
+  have := List.count_le_length (a := (1 : UInt8)) (l := m.tags.toList)
+  simpa [size] using this
+
+/-- A map whose every slot is full has `n` entries. -/
+theorem size_eq_of_full {m : Map V n} (h : ∀ i, i < n → Full m.tags i) : m.size = n := by
+  have : m.tags.toList.count 1 = m.tags.toList.length := List.count_eq_length.mpr fun b hb => by
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
+    have := h i (by simpa using hi)
+    simp_all [Full]
+  simpa [size] using this
+
+end Map
+
+/-! ## Probing -/
+
+/-- What a probe for key `k` gives: the full slot that holds `k`, or, when the map has no entry for
+`k`, a slot that is not full where `k` may go, with no vacant slot between its home and it, or `n`
+when every slot is full. -/
+def Probed (m : Map V n) (k r : Nat) : Prop :=
+  (r < n ∧ Full m.tags r ∧ keyOf m.keys r = k) ∨
+  (m.get k = none ∧ r ≤ n ∧
+    (r < n → ¬ Full m.tags r ∧
+      ∀ d, d < dist (homeOf k n) r n → ¬ Vacant m.tags (slotAt (homeOf k n) d n)) ∧
+    (r = n → ∀ i, i < n → Full m.tags i))
+
+/-- A probe for `k` that has passed `d` slots from `k`'s home, none of them vacant or holding `k`,
+and then stops at a vacant slot or after every slot, shows that the map has no entry for `k`. This
+is the lemma that makes probing correct: a full slot that holds `k` lies some distance from the
+home, and every slot before it is not vacant, so the probe would have passed it. -/
+theorem absent {m : Map V n} {k d : Nat} (hd : d ≤ n)
+    (hseen : ∀ e, e < d → ¬ Vacant m.tags (slotAt (homeOf k n) e n) ∧
+      ¬ (Full m.tags (slotAt (homeOf k n) e n) ∧ keyOf m.keys (slotAt (homeOf k n) e n) = k))
+    (hend : d = n ∨ Vacant m.tags (slotAt (homeOf k n) d n)) : m.get k = none := by
+  refine Map.get_eq_none.mpr fun j hj hfull hkey => ?_
+  have hh := homeOf_lt k m.pos
+  -- the slot `j` that holds `k` is `e` places after its home
+  have he := dist_lt hh hj
+  have hslot := slotAt_dist hh hj
+  by_cases hlt : dist (homeOf k n) j n < d
+  · exact (hseen _ hlt).2 (by rw [hslot]; exact ⟨hfull, hkey⟩)
+  · rcases hend with rfl | hvac
+    · omega
+    · rcases Nat.lt_or_eq_of_le (Nat.le_of_not_lt hlt) with hlt' | heq
+      · exact m.wf.2.2 j hj hfull d (by rw [hkey]; exact hlt') (by rw [hkey]; exact hvac)
+      · rw [heq, hslot] at hvac
+        simp_all [Full, Vacant]
+
+/-- The state of a probe for `k` after `d` steps, at slot `i`, with `free` the first slot that was
+not full, or `n`. -/
+def ProbeInv (m : Map V n) (k d i free : Nat) : Prop :=
+  d ≤ n ∧ i = slotAt (homeOf k n) d n ∧ free ≤ n ∧
+  (∀ e, e < d → ¬ Vacant m.tags (slotAt (homeOf k n) e n) ∧
+    ¬ (Full m.tags (slotAt (homeOf k n) e n) ∧ keyOf m.keys (slotAt (homeOf k n) e n) = k)) ∧
+  (free < n → ¬ Full m.tags free ∧ dist (homeOf k n) free n < d) ∧
+  (free = n → ∀ e, e < d → Full m.tags (slotAt (homeOf k n) e n))
+
+/-- A loop over `0...<n` of sizes runs `n` times. -/
+theorem length_range_usize (n : Nat) : ({ lo := 0, hi := n } : Range usize).toList.length = n := by
+  simp [Range.toList]
+
+namespace ProbeInv
+
+-- the map probed, its key and the probe's slots
+variable {m : Map V n} {k d i free : Nat}
+
+/-- A probe starts at the key's home, with no slot passed. -/
+theorem start (hi : i = homeOf k n) : ProbeInv m k 0 i n := by
+  refine ⟨Nat.zero_le _, ?_, Nat.le_refl _, ?_, ?_, ?_⟩
+  · rw [slotAt_zero (homeOf_lt k m.pos), hi]
+  all_goals intros; omega
+
+theorem lt (h : ProbeInv m k d i free) (hd : d < n) : i < n := by
+  rw [h.2.1]; exact slotAt_lt (homeOf_lt k m.pos) hd
+
+/-- The slot after `i`, which wraps to the first. -/
+theorem next (h : ProbeInv m k d i free) (hd : d < n) :
+    (if i + 1 = n then 0 else i + 1) = slotAt (homeOf k n) (d + 1) n := by
+  rw [h.2.1, slotAt_succ (homeOf_lt k m.pos) hd]
+
+/-- A full slot that holds another key is passed. -/
+theorem pass (h : ProbeInv m k d i free) (hd : d < n) (hi : i < n) (hfull : m.tags[i] = 1)
+    (hkey : m.keys[i].toNat ≠ k) :
+    ProbeInv m k (d + 1) (if i + 1 = n then 0 else i + 1) free := by
+  obtain ⟨-, hslot, hfree, hseen, hlt, heq⟩ := h
+  refine ⟨hd, ?_, hfree, fun e he => ?_, fun hf => ?_, fun hf e he => ?_⟩
+  · exact next ⟨Nat.le_of_lt hd, hslot, hfree, hseen, hlt, heq⟩ hd
+  · rcases Nat.lt_succ_iff_lt_or_eq.mp he with he | rfl
+    · exact hseen e he
+    · rw [← hslot]; simp [Full, Vacant, keyOf, Vector.getElem?_eq_getElem hi, hfull, hkey]
+  · exact ⟨(hlt hf).1, by have := (hlt hf).2; omega⟩
+  · rcases Nat.lt_succ_iff_lt_or_eq.mp he with he | rfl
+    · exact heq hf e he
+    · rw [← hslot]; simp [Full, Vector.getElem?_eq_getElem hi, hfull]
+
+/-- A removed slot is passed, and it is where the key goes if it is the first. -/
+theorem skip (h : ProbeInv m k d i free) (hd : d < n) (hi : i < n) (hvac : m.tags[i] ≠ 0)
+    (hfull : m.tags[i] ≠ 1) :
+    ProbeInv m k (d + 1) (if i + 1 = n then 0 else i + 1) (if free = n then i else free) := by
+  obtain ⟨-, hslot, hfree, hseen, hlt, heq⟩ := h
+  refine ⟨hd, ?_, ?_, fun e he => ?_, fun hf => ?_, fun hf e he => ?_⟩
+  · exact next ⟨Nat.le_of_lt hd, hslot, hfree, hseen, hlt, heq⟩ hd
+  · split <;> omega
+  · rcases Nat.lt_succ_iff_lt_or_eq.mp he with he | rfl
+    · exact hseen e he
+    · rw [← hslot]; simp [Full, Vacant, Vector.getElem?_eq_getElem hi, hfull, hvac]
+  · by_cases hn : free = n
+    · simp only [hn, ite_true] at hf ⊢
+      subst hslot
+      refine ⟨by simp [Full, Vector.getElem?_eq_getElem hi, hfull], ?_⟩
+      rw [dist_slotAt (homeOf_lt k m.pos) hd]; omega
+    · simp only [hn, ite_false] at hf ⊢
+      exact ⟨(hlt hf).1, by have := (hlt hf).2; omega⟩
+  · split at hf
+    · omega
+    · have := (hlt (by omega)).1; omega
+
+/-- A probe that reaches a vacant slot gives the first slot that was not full. -/
+theorem vacant (h : ProbeInv m k d i free) (hd : d < n) (hi : i < n) (hvac : m.tags[i] = 0) :
+    Probed m k (if free = n then i else free) := by
+  obtain ⟨-, hslot, hfree, hseen, hlt, heq⟩ := h
+  have hh := homeOf_lt k m.pos
+  have hnone : m.get k = none :=
+    absent (Nat.le_of_lt hd) hseen (.inr (by rw [← hslot]; simp [Vacant, Vector.getElem?_eq_getElem hi, hvac]))
+  refine .inr ⟨hnone, ?_, fun hr => ?_, fun hr => ?_⟩
+  · split <;> omega
+  · split
+    · subst hslot
+      refine ⟨by simp [Full, Vector.getElem?_eq_getElem hi, hvac], fun e he => ?_⟩
+      rw [dist_slotAt hh hd] at he
+      exact (hseen e he).1
+    · have hf : free < n := by omega
+      exact ⟨(hlt hf).1, fun e he => (hseen e (Nat.lt_trans he (hlt hf).2)).1⟩
+  · split at hr <;> omega
+
+/-- A probe that has passed every slot gives the first slot that was not full, or `n` when every
+slot is full. -/
+theorem done (h : ProbeInv m k n i free) : Probed m k free := by
+  obtain ⟨-, -, hfree, hseen, hlt, heq⟩ := h
+  have hh := homeOf_lt k m.pos
+  refine .inr ⟨absent (Nat.le_refl _) hseen (.inl rfl), hfree, fun hf => ?_, fun hf j hj => ?_⟩
+  · exact ⟨(hlt hf).1, fun e he => (hseen e (Nat.lt_trans he (hlt hf).2)).1⟩
+  · have := heq hf _ (dist_lt hh hj)
+    rwa [slotAt_dist hh hj] at this
+
+/-- A probe that reaches the key's slot gives it. -/
+theorem found (hi : i < n) (hfull : m.tags[i] = 1) (hkey : m.keys[i].toNat = k) : Probed m k i :=
+  .inl ⟨hi, by simp [Full, Vector.getElem?_eq_getElem hi, hfull],
+    by simp [keyOf, Vector.getElem?_eq_getElem hi, hkey]⟩
+
+end ProbeInv
+
+theorem full_iff {tags : Arr UInt8 n} {i : Nat} (hi : i < n) : Full tags i ↔ tags[i] = 1 := by
+  simp [Full, Vector.getElem?_eq_getElem hi]
+
+namespace Probed
+
+-- the map probed, its key and the slot the probe gives
+variable {m : Map V n} {k r : Nat}
+
+theorem le (h : Probed m k r) : r ≤ n := by
+  rcases h with ⟨hr, -⟩ | ⟨-, hr, -⟩ <;> omega
+
+/-- A probe that gives a full slot gives the key's slot, whose value is the key's. -/
+theorem get_full (h : Probed m k r) (hr : r < n) (hfull : m.tags[r] = 1) :
+    keyOf m.keys r = k ∧ m.get k = some m.vals[r] := by
+  have hf := (full_iff hr).mpr hfull
+  have hkey : keyOf m.keys r = k := by
+    rcases h with ⟨-, -, hk⟩ | ⟨-, -, hnot, -⟩
+    · exact hk
+    · exact absurd hf (hnot hr).1
+  refine ⟨hkey, ?_⟩
+  rw [← hkey, Map.get_slot hr hf, Vector.getElem?_eq_getElem hr]
+
+/-- A probe that gives `n`, or a slot that is not full, shows that the map has no entry for the
+key. -/
+theorem get_none (h : Probed m k r) (hnot : ∀ hr : r < n, m.tags[r] ≠ 1) : m.get k = none := by
+  rcases h with ⟨hr, hf, -⟩ | ⟨hnone, -⟩
+  · exact absurd ((full_iff hr).mp hf) (hnot hr)
+  · exact hnone
+
+/-- A probe that gives a slot that is not full gives where the key may go. -/
+theorem free (h : Probed m k r) (hr : r < n) (hnot : m.tags[r] ≠ 1) :
+    ∀ d, d < dist (homeOf k n) r n → ¬ Vacant m.tags (slotAt (homeOf k n) d n) := by
+  rcases h with ⟨-, hf, -⟩ | ⟨-, -, hfree, -⟩
+  · exact absurd ((full_iff hr).mp hf) hnot
+  · exact (hfree hr).2
+
+/-- A probe that gives `n` shows that every slot is full. -/
+theorem all_full (h : Probed m k n) : m.size = n := by
+  rcases h with ⟨hr, -⟩ | ⟨-, -, -, hall⟩
+  · omega
+  · exact Map.size_eq_of_full (hall rfl)
+
+/-- The slot that a probe for a key the map has no entry for gives, when it is not full, takes the
+key. -/
+theorem wf_fill {k : UInt64} (h : Probed m k.toNat r) (hr : r < n) (hnot : m.tags[r] ≠ 1) :
+    MapWf (m.keys.set r k hr) (m.tags.set r 1 hr) := by
+  have hnf : ¬ Full m.tags r := fun hf => hnot ((full_iff hr).mp hf)
+  refine (m.wf.setKey hr hnf).fill hr (by simp [keyOf_set]) (fun j hj hf => ?_) (h.free hr hnot)
+  -- a full slot is not slot `r`, and holds a key other than `k`
+  have hjr : r ≠ j := by rintro rfl; exact hnf hf
+  simp only [keyOf_set, hjr, ↓reduceIte]
+  exact Map.get_eq_none.mp (h.get_none fun _ => hnot) j hj hf
+
+end Probed
+
+namespace Map
+
+-- the map before an operation, the slot it changes and the proof that the slot is in the row
+variable {m : Map V n} {i : Nat} {hi : i < n}
+
+/-- Writing the value of a full slot gives its key that value. -/
+theorem get_setVal (hfull : m.tags[i] = 1) {v : V} {w : MapWf m.keys m.tags} (x : Nat) :
+    ({ keys := m.keys, vals := m.vals.set i v hi, tags := m.tags, wf := w } : Map V n).get x =
+      if x = keyOf m.keys i then some v else m.get x :=
+  get_put (m := m) (m' := { keys := m.keys, vals := m.vals.set i v hi, tags := m.tags, wf := w })
+    hi (fun j hj => by simp [Ne.symm hj]) ((full_iff hi).mpr hfull) rfl
+    (by simp) (fun _ => rfl) x
+
+/-- Filling a slot that is not full with key `k` and value `v` gives `k` that value. -/
+theorem get_fill (hnot : m.tags[i] ≠ 1) {k : UInt64} {v : V}
+    {w : MapWf (m.keys.set i k hi) (m.tags.set i 1 hi)} (x : Nat) :
+    ({ keys := m.keys.set i k hi, vals := m.vals.set i v hi, tags := m.tags.set i 1 hi, wf := w } :
+      Map V n).get x = if x = k.toNat then some v else m.get x :=
+  get_put hi (fun j hj => by simp [Ne.symm hj]) (by simp [Full])
+    (by simp [keyOf]) (by simp) (fun hf => absurd ((full_iff hi).mp hf) hnot) x
+
+theorem size_fill (hnot : m.tags[i] ≠ 1) {keys : Arr UInt64 n} {vals : Arr V n}
+    {w : MapWf keys (m.tags.set i 1 hi)} :
+    ({ keys, vals, tags := m.tags.set i 1 hi, wf := w } : Map V n).size = m.size + 1 := by
+  rw [size_set hi rfl]; simp [hnot]
+
+/-- Marking a full slot removed takes its key out of the map. -/
+theorem get_remove (hfull : m.tags[i] = 1) {w : MapWf m.keys (m.tags.set i 2 hi)} (x : Nat) :
+    ({ keys := m.keys, vals := m.vals, tags := m.tags.set i 2 hi, wf := w } : Map V n).get x =
+      if x = keyOf m.keys i then none else m.get x :=
+  get_erase hi (fun j hj => by simp [Ne.symm hj]) ((full_iff hi).mpr hfull)
+    (by simp [Full]) x
+
+theorem size_remove (hfull : m.tags[i] = 1) {w : MapWf m.keys (m.tags.set i 2 hi)} :
+    ({ keys := m.keys, vals := m.vals, tags := m.tags.set i 2 hi, wf := w } : Map V n).size + 1 =
+      m.size := by
+  rw [size_set hi rfl]; simp [hfull]
+  have : 1 ≤ m.size := by
+    unfold size
+    exact List.count_pos_iff.mpr (List.mem_iff_getElem.mpr ⟨i, by simpa using hi, by simp [hfull]⟩)
+  omega
+
+end Map
+
+-- the home slot of key `k`, where its probe starts
+set_option mp.autoProve false in
+mp def home (m : &(Map V n)) (k : UInt64) ensures result = homeOf k n : usize := do
+  let c : usize := n
+  (k % c.toUInt64).toUsize
+
+mp prove home by
+  intro n _ m k
+  have h64 : n < 18446744073709551616 := by have := m.le_sizeMax; unfold sizeMax at this; omega
+  have hlt := Nat.mod_lt k.toNat m.pos
+  have hle := m.le_sizeMax
+  vcgen [home, home.Pre, home.Post]
+  all_goals simp_all [home.Post, homeOf, Scalar.toNat, Nat.mod_eq_of_lt h64]
+  all_goals omega
+
+set_option mp.autoProve false in
+mp def probe (m : &(Map V n)) (k : UInt64) ensures Probed m k result : usize := do
+  let c : usize := n
+  let mut i := home (&m) k
+  let mut free : usize := c
+  for _ in 0...<n do
+    let t := m.tags[i]
+    if t == 0 then
+      if free == c then return i else return free
+    if t == 1 then
+      if m.keys[i] == k then return i
+    else if free == c then
+      free := i
+    i := if i + 1 == c then 0 else i + 1
+  return free
+
+mp prove probe by
+  intro n _ m k
+  vcgen [probe, probe.Pre, probe.Post] invariants
+    · fun pref suff (s : Option Nat × Nat × Nat) =>
+        (suff ≠ [] → s.1 = none) ∧ (s.1 = none → ProbeInv m k.toNat pref.length s.2.1 s.2.2) ∧
+        (∀ r, s.1 = some r → Probed m k.toNat r)
+  all_goals try simp only [beq_iff_eq, List.length_append, List.length_singleton,
+    reduceCtorEq, not_false_eq_true, forall_const, Option.some.injEq, true_and,
+    implies_true, forall_eq', List.cons_ne_nil, Scalar.toNat_usize,
+    Scalar.bound_usize, length_range_usize] at *
+  all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+  -- each step and each return keeps the invariant or meets the postcondition by a lemma above
+  all_goals try grind [ProbeInv.start, ProbeInv.pass, ProbeInv.skip, ProbeInv.vacant,
+    ProbeInv.done, ProbeInv.found, home.Pre, probe.Post, home.Post, m.le_sizeMax]
+  -- the slot read is in the row, since fewer than `n` slots were passed
+  obtain ⟨hnone, hinv, -⟩ := ‹_ = none ∧ _›
+  exact absurd ((hinv hnone).lt (by omega)) ‹_›
+
+-- whether the map has an entry for `k`
+set_option mp.autoProve false in
+mp def contains (m : &(Map V n)) (k : UInt64) ensures (result = true ↔ m.get k ≠ none) : Bool := do
+  let i := probe (&m) k
+  let c : usize := n
+  if i < c then
+    return m.tags[i] == 1
+  return false
+
+mp prove contains by
+  intro n _ m k
+  vcgen [contains, contains.Pre, contains.Post]
+  all_goals simp only [contains.Post, probe.Post, probe.Pre] at *
+  -- a full slot holds the key's entry, and otherwise the map has none
+  case vc2 hprobe _ hr =>
+    by_cases hfull : m.tags[r] = 1
+    · simp [hfull, (hprobe.get_full hr hfull).2]
+    · simp [hfull, hprobe.get_none fun _ => hfull]
+  all_goals grind [Probed.get_none]
+
+-- the value of key `k`, or `err` when the map has none
+set_option mp.autoProve false in
+mp def find (m : &(Map V n)) (k : UInt64)
+    ensures (∀ v, result = ok v → m.get k = some v) ∧ (result = err () → m.get k = none) :
+    Result Unit V := do
+  let i := probe (&m) k
+  let c : usize := n
+  if i < c then
+    if m.tags[i] == 1 then return ok m.vals[i]
+  return err ()
+
+mp prove find by
+  intro n _ m k
+  vcgen [find, find.Pre, find.Post]
+  all_goals simp only [find.Post, probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  -- a full slot holds the key's entry, and otherwise the map has none
+  case vc2 _ hprobe _ hr _ _ =>
+    exact ⟨fun v hv => by cases hv; exact (hprobe.get_full hr ‹_›).2, fun h => nomatch h⟩
+  all_goals grind [Probed.get_none]
+
+-- give key `k` the value `v`, which fails when the map has no entry for `k` and no slot left
+set_option mp.autoProve false in
+mp def atomic insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
+    ensures (result = ok () → (∀ x, m'.get x = if x = k then some v else m.get x) ∧
+        m'.size = if m.get k = none then m.size + 1 else m.size) ∧
+      (result = err () → m.get k = none ∧ m.size = n) : Result Unit Unit := do
+  let i := probe (&m) k
+  let c : usize := n
+  if i == c then return err ()
+  if m.tags[i] == 1 then
+    m.vals[i] := v
+  else
+    m.keys[i] := k
+    m.vals[i] := v
+    m.tags[i] := 1
+  return ok ()
+
+mp prove insert by
+  intro n _ m k v
+  vcgen [insert, insert.Pre, insert.Post]
+  all_goals simp only [insert.Post, probe.Post, probe.Pre, beq_iff_eq] at *
+  -- every slot is full, so the map has no entry for the key and no room for one
+  case vc2 hprobe hr =>
+    subst hr; exact ⟨⟨nofun, fun _ => ⟨hprobe.get_none (by omega), hprobe.all_full⟩⟩, fun _ _ => trivial⟩
+  -- the key's slot takes the new value
+  case vc3 hprobe hr _ _ hfull =>
+    obtain ⟨hkey, hget⟩ := hprobe.get_full hr hfull
+    refine ⟨⟨fun _ => ⟨fun x => ?_, by simp [hget, Map.size]⟩, nofun⟩, nofun⟩
+    rw [Map.get_setVal hfull, hkey]
+  -- a slot that is not full takes the key and the value
+  case vc5 hprobe _ _ _ _ _ _ _ hnot =>
+    have hnone := hprobe.get_none fun _ => hnot
+    exact ⟨⟨fun _ => ⟨fun x => Map.get_fill hnot x, by rw [Map.size_fill hnot]; simp [hnone]⟩, nofun⟩,
+      nofun⟩
+  case vc6 hprobe _ hr _ _ _ hwf _ hnot => exact absurd (hprobe.wf_fill hr hnot) hwf
+  case vc9 _ _ hr hwf _ hnot =>
+    exact absurd (m.wf.setKey hr fun hf => hnot ((full_iff hr).mp hf)) hwf
+  -- the probe gives a slot of the row or `n`
+  all_goals have := ‹Probed m k.toNat r›.le; omega
+
+-- give key `k` the value `v`, which fails when the map has no entry for `k`
+set_option mp.autoProve false in
+mp def atomic update (m : &mut (Map V n)) (k : UInt64) (v : &V)
+    ensures (result = ok () → (∀ x, m'.get x = if x = k then some v else m.get x) ∧
+        m'.size = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
+  let i := probe (&m) k
+  let c : usize := n
+  if i < c then
+    if m.tags[i] == 1 then
+      m.vals[i] := v
+      return ok ()
+  return err ()
+
+mp prove update by
+  intro n _ m k v
+  vcgen [update, update.Pre, update.Post]
+  all_goals simp only [probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  -- the key's slot takes the new value
+  case vc2 hprobe hr _ _ hfull =>
+    refine ⟨fun _ => ⟨fun x => ?_, rfl⟩, nofun⟩
+    rw [Map.get_setVal hfull, (hprobe.get_full hr hfull).1]
+  -- the probe gives a slot that is not full, or `n`, so the map has no entry for the key
+  all_goals first
+    | omega
+    | exact ⟨nofun, fun _ => ‹Probed m k.toNat r›.get_none fun _ => by assumption⟩
+    | exact ⟨nofun, fun _ => ‹Probed m k.toNat r›.get_none fun h => absurd h ‹_›⟩
+
+-- remove the entry of key `k`, which fails when the map has none
+set_option mp.autoProve false in
+mp def atomic remove (m : &mut (Map V n)) (k : UInt64)
+    ensures (result = ok () → (∀ x, m'.get x = if x = k then none else m.get x) ∧
+        m'.size + 1 = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
+  let i := probe (&m) k
+  let c : usize := n
+  if i < c then
+    if m.tags[i] == 1 then
+      m.tags[i] := 2
+      return ok ()
+  return err ()
+
+mp prove remove by
+  intro n _ m k
+  vcgen [remove, remove.Pre, remove.Post]
+  all_goals simp only [remove.Post, probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq,
+    reduceCtorEq, false_implies, implies_true, and_true, true_and, forall_const] at *
+  -- the key's slot is marked removed
+  case vc2 hprobe hr _ _ _ hfull =>
+    refine ⟨fun x => ?_, Map.size_remove hfull⟩
+    rw [Map.get_remove hfull, (hprobe.get_full hr hfull).1]
+  case vc3 _ _ hr hwf _ _ => exact absurd (m.wf.remove hr) hwf
+  -- the probe gives a slot that is not full, or `n`, so the map has no entry for the key
+  all_goals first
+    | omega
+    | exact ‹Probed m k.toNat r›.get_none fun h => by first | assumption | exact absurd h ‹_›
+
+-- remove every entry: mark every slot removed, then vacant
+set_option mp.autoProve false in
+mp def clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) ∧ m'.size = 0 : Unit := do
+  for i in 0...<n do
+    m.tags[i] := 2
+  for i in 0...<n do
+    m.tags[i] := 0
+
+mp prove clear by
+  intro n V m
+  vcgen [clear, clear.Pre, clear.Post] invariants
+    · fun pref _ (s : Option Empty × Map V n) => ∀ j, j < pref.length → s.2.tags[j]? = some 2
+    · fun pref _ (s : Option Empty × Map V n) =>
+        (∀ j, j < n → ¬ Full s.2.tags j) ∧ ∀ j, j < pref.length → s.2.tags[j]? = some 0
+  all_goals simp only [length_range_usize, List.length_append, List.length_singleton,
+    List.length_nil, Scalar.toNat_usize, Nat.sub_zero] at *
+  all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+  -- the first loop marks a slot removed per step, the second marks one vacant, and a map without
+  -- a full slot has no entries
+  all_goals grind [clear.Post, Full, Map.get_of_none_full, Map.size_of_none_full, MapWf.remove,
+    MapWf.vacate, Vector.getElem?_set]
+
+end Millipede.Lib
+
+mp unit
