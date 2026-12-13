@@ -84,6 +84,13 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   convention on those targets.
 - Every agent hit one friction: a test module cannot import a module of `Lib` or `Examples`,
   because the two are built with different precompilation settings.
+- N1, the cost claim: proved, so the headlines for x86-64, AArch64 and RISC-V rest on no open
+  claim of the passes. Word loops now charge cost, and declared costs come from code length. The
+  bound multiplies along call chains, so the three-module `multi` example declares 8,388,608 steps
+  and runs 128. A program with a call depth of ten would get a meaningless bound, so N5 makes the
+  bound additive across calls.
+- G5, tests that import programs: fixed by a test library that is not precompiled. The cause was
+  two copies of the compiler's native code in one process.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
 

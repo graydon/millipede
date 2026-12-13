@@ -17,9 +17,11 @@ A run is followed at every Core term it evaluates. `walk` lists those points in 
 `Core.Exp.eval` reaches them, each with the scope, destination, allocation state and
 borrow checker's loans that `lower` and the checks gave the term, found by running their own
 steps. `execT` runs the Flat body and records the state at each `tick`, and the code of every
-Core term begins with one, so the points and the ticks pair up in order. At each pair the tests
-check `invB` and that the Flat cost equals the Core step count, and they run the term's own
-lowered code from that Flat state and check `beforeB` and `finishB` against the Core outcome.
+Core term begins with one, while none of the three functions copies enough bytes for a word loop,
+whose iterations also tick, so the points and the ticks pair up in order. At each pair the tests
+check `invB` and `Inv.cost`, that the Flat cost is at most `work + 1` units for each Core step,
+and they run the term's own lowered code from that Flat state and check `beforeB` and `finishB`
+against the Core outcome.
 Every construct the three functions use is checked this way: atoms, unary and binary operations,
 reads, borrows, structures, calls, `let`, assignment, sequences, conditionals, loops and
 `return`. `Before.callees` is not evaluated, because it is about every input of a callee.
@@ -410,7 +412,7 @@ def setup (input : CallInput) : Option Call := do
                          resultTy := f.sig.result, result := conv.result, hiddenSlot := 0 }
   let run : Run .w64 :=
     { core := input.core, flat := input.flat, dataAddr := input.dataAddr,
-      dataBytes := flatFn.dataBytes, free := input.free, entry := input.mem,
+      dataBytes := flatFn.dataBytes, work := flatFn.work, free := input.free, entry := input.mem,
       spans := view.spans, targets := (targetCells f.sig.params input.vals view.spans).reverse,
       hidden := if hidden = 1 then input.words.headD 0 else 0 }
   let entry ← entryCells f.sig.params input.vals 0
@@ -456,11 +458,12 @@ def finishAt (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
   | _, _ => false
 
 /-- Every check of one call: the points and ticks pair up, and at each pair `Inv` holds, the
-cost is the step count, and the term's premises and conclusion hold. -/
+cost is within `work + 1` units for each step, and the term's premises and conclusion hold. -/
 def checkCall (call : Call) : Bool :=
   call.points.length == call.ticks.length &&
     (call.points.zip call.ticks).all fun (p, fst) =>
-      fst.cost == p.st.steps && beforeB call p fst && finishAt call p fst
+      decide (fst.cost ≤ (call.run.work + 1) * p.st.steps) && beforeB call p fst &&
+        finishAt call p fst
 
 /-- The constructs of the points of a call, by name, for the record of what was checked. -/
 def kinds (call : Call) : List String :=

@@ -17,7 +17,8 @@ data with. Its table, the remainder of each byte, is computed at elaboration by 
 `crcStep`, eight rounds of the reflected polynomial, and `crcTab.get` states each entry as
 `crcStep` of its index. The loop indexes the table with a byte, which no conversion to a size
 precedes, and whose bound `not_le_xor` gives. The contract states the result as a fold of
-`crcUpdate` over the bytes, the byte-at-a-time definition of the CRC.
+`crcUpdate` over the bytes, the byte-at-a-time definition of the CRC, whose check value
+`Tests/Programs/Network.lean` proves.
 -/
 
 set_option experimental.vcgen true
@@ -151,12 +152,6 @@ mp prove crc32 by
     | rfl
     | rw [List.take_of_length_le (by omega)]
     | omega
-
-/-- The CRC-32 of the ASCII digits one to nine, from the initial value and with the final
-complement the standard fixes, is the standard's check value. -/
-example : crcFold 0xFFFFFFFF [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39] ^^^ 0xFFFFFFFF =
-    0xCBF43926 := by
-  decide +kernel
 
 end Millipede.Examples.Udp
 

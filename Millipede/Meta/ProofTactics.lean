@@ -39,6 +39,7 @@ macro_rules
       | with_reducible exact grows_pure _
       | with_reducible exact grows_refuse _
       | with_reducible exact grows_freshSlot
+      | with_reducible exact grows_addWork _
       | with_reducible exact grows_allocData _ _
       | with_reducible apply grows_bind
       | with_reducible apply grows_withinScope

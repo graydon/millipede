@@ -89,12 +89,12 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
     have gArm := lowerExp_grows _ _ _ _ _ _ armOk'
     have gOthers := lowerCases_grows _ _ _ _ _ _ _ _ _ othersOk
     have grows₁ : Alloc.Grows m a₂ := ⟨by have := gArm.slots; simp only at this; omega,
-      gArm.top, gArm.size, gArm.fit, gArm.align⟩
+      gArm.top, gArm.size, gArm.fit, gArm.align, gArm.work⟩
     refine ready.test (Nat.le_refl _) (ready.casesSmall c (by simp)) fun fst₁ fresh₁ word => ?_
     by_cases same : n = c
     · subst same
       simpa using armOk 0 arm _ _ armCode (by simp [firstCase]) rfl armOk'
-        ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _⟩ gOthers fst₁ fresh₁
+        ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩ gOthers fst₁ fresh₁
     have rest' : firstCase (c :: cs) n = (firstCase cs n).map (· + 1) := by
       simp [firstCase, Ne.symm same]
     simpa [same] using cases_ends cs rest a₂ _ others fst₁ othersOk

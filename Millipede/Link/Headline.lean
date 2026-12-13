@@ -22,7 +22,7 @@ program's obligations establish, the machine's run has four properties.
 
 `Headline.Holds` is these four properties of one run and `Headline.Statement` the claim that
 they hold for every program a target compiles and links. `Millipede.Link.Compose` proves the claim from the
-claims of the passes.
+theorems of the passes.
 -/
 
 @[expose] public section

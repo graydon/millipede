@@ -70,6 +70,7 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     ⟨chk.ctx, tyFirst, chk.loans, chk.liveAfter ++ Borrow.usedLevels chk.ctx second⟩
     st.tick { fst with cost := fst.cost + 1 } _
     { lowered := lowFirst, fits := Nat.le_trans growsSecond.size before.fits, typed := typedFirst
+      workFits := Nat.le_trans growsSecond.work before.workFits
       borrowed := ⟨_, borrowFirst⟩, agrees := before.agrees
       callees := before.callees.mono (by sites_within), inv := before.inv.tick
       sound := fun visit mem => before.sound visit (by
@@ -89,7 +90,7 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     have destSecond := fun t ht => (before.dest t ht).keep keepsFirst growsFirst
     obtain ⟨fuelSecond, finishSecond⟩ := simSecond run ⟨low.scope, low.dest, mid, low.after,
       codeSecond⟩ ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ stFirst fstFirst _
-      { lowered := lowSecond, fits := before.fits
+      { lowered := lowSecond, fits := before.fits, workFits := before.workFits
         typed := by
           subst isSome; simp only at typedSecond
           split at typedSecond <;>
@@ -167,6 +168,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
   obtain ⟨fuel, finish⟩ := sim run ⟨low.scope, low.dest, branchLow.before, branchLow.after,
       branchLow.code⟩ ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ st.tick fst' out
     { lowered := part.lowered, fits := Nat.le_trans part.growsAfter.size before.fits
+      workFits := Nat.le_trans part.growsAfter.work before.workFits
       typed := part.typed, borrowed := part.borrowed, agrees := before.agrees
       callees := before.callees.mono part.sites
       inv := (fresh.inv (before.inv.tick)).realloc (before.inv.allocated.grow part.growsBefore)

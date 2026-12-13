@@ -82,6 +82,7 @@ abbrev link : Link.LinkTarget where
   codeLength := codeLength
   entryCode := "A64.reactorInstrs, run by Millipede.A64.reactorRun"
   loadEnv := machEnv
+  withC := Backend.MachEnv.withC
   start := startState
   -- an address is the entry of a C function when the environment's entry there is made from the
   -- symbol and signature, which excludes a result through a hidden pointer
