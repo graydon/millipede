@@ -312,8 +312,6 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  unless info.generic.isEmpty do
-    throwError "`{info.name}` is marked `atomic`, which a generic function cannot be yet"
   if info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwError "`{info.name}` is marked `atomic`, so it takes no exclusive slice or cursor, whose \
       final value is not of its parameter's type"
@@ -385,7 +383,8 @@ def prove (info : LocalFn) (hints : Array LoopHint) : CommandElabM (Option Messa
     let invs ← hints.mapM invariant
     let auto ← autoTactic decl [] info.callees (some invs)
     -- the automation of an effectful function introduces its arguments itself
-    if decl.effectful then pure auto else `(tactic| (intro $(decl.paramIdents)*; $auto:tactic))
+    if decl.effectful then pure auto else
+      `(tactic| (intro $(decl.genericIdents)* $(decl.paramIdents)*; $auto:tactic))
   tryProve (info.name ++ `atomic) (atomicStatement decl) tac (some (atomicStatement decl hidden))
 
 /-- The tactic that proves the specification of `info` with `tac`: it splits off each clause
@@ -398,8 +397,9 @@ def specTactic (info : FnDecl) (tac : TSyntax `tactic) : CommandElabM (TSyntax `
   unless info.effectful do
     unless atomic do return tac
     let atomic ← appIdents (mkCIdent (info.name ++ `atomic)) xs
+    let gs := info.genericIdents
     return ← `(tactic|
-      (intro $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $xs*; $tac:tactic))
+      (intro $gs* $xs*; refine Millipede.Atomic.post_and ?_ $atomic; revert $gs* $xs*; $tac:tactic))
   let keeps := (← liftTermElabM (publishesKeeps info)) && (← hasTheorem (info.name ++ `keeps))
   let (ctx, meets, world, admits) :=
     (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world, mkIdent `__mp_admits)

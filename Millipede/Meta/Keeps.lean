@@ -51,15 +51,23 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let mut grindArgs : Array (TSyntax ``Lean.Parser.Tactic.grindParam) := #[]
   for c in callees.eraseDups do
     let some d := findFn? env c | continue
-    unless !d.effectful && d.generic.isEmpty do continue
+    if d.effectful then continue
     let ys := (Array.range d.params.length).map fun i => mkIdent (.mkSimple s!"__mp_y{i}")
+    -- a generic callee's parameters are bound first, as its statements bind them
+    let gs := d.genericIdents
+    let gBinders ← d.generic.toArray.mapM fun (g, param) => do
+      let ty ← if param matches .size _ then `(Nat) else `(Type)
+      `(Lean.Parser.Term.funBinder| ($(mkIdent g) : $ty))
+    -- the type of a generic callee's parameter names its parameters, which its use infers
     let binders ← (ys.zip d.params.toArray).mapM fun (y, (_, ty)) => do
-      `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
-    let app ← appIdents (mkCIdent c) ys
+      if d.generic.isEmpty then `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
+      else `(Lean.Parser.Term.funBinder| $y:ident)
+    let binders := gBinders ++ binders
+    let app ← `(@$(mkCIdent c) $gs* $ys*)
     let proof ← if env.contains (c ++ `keeps) then
         let keeps := mkCIdent (c ++ `keeps)
         grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
-        `(Millipede.Guard.triple_of_post ($(← appIdents (mkCIdent (c ++ `keeps)) ys)))
+        `(Millipede.Guard.triple_of_post (@$keeps $gs* $ys*))
       else `(Millipede.Guard.triple_true (x := $app))
     let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
     let value ← if ys.isEmpty then pure proof else `(fun $binders* => $proof)
@@ -80,7 +88,8 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let mut joins := #[f, join]
   -- an effectful function reads its calls of the world as its specification's proof does
   let mut setup : Array (TSyntax `tactic) := #[]
-  let mut intro ← if xs.isEmpty then `(tactic| skip) else `(tactic| intro $xs*)
+  let gs := info.genericIdents
+  let mut intro ← if xs.isEmpty && gs.isEmpty then `(tactic| skip) else `(tactic| intro $gs* $xs*)
   let mut finish : Array (TSyntax `tactic) := #[]
   if info.effectful then
     let joinFx := mkIdent `__mp_joinFx
@@ -128,7 +137,7 @@ def proveKeeps (info : FnDecl) (body : List St) : CommandElabM (Option MessageDa
   let loops := (← liftTermElabM (loopWorlds false body)).length
   let tac ← liftTermElabM (keepsTactic info loops (blockCallees body))
   let hidden := hiddenName (← getEnv) info.name
-  tryProve (info.name ++ `keeps) (keepsStatement info) tac (some (keepsStatement info hidden))
+  tryProve (info.name ++ `keeps) (keepsStatementOf info) tac (some (keepsStatementOf info hidden))
 
 /-! ## `mp guard` -/
 

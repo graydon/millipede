@@ -276,7 +276,7 @@ def leanTypeOf (ty : MTy) : TermElabM Expr := do
 form, and is lent a guarded place. An effectful function has one when it states its trace
 contract, which `mp def` gives it as `ensures True` when it states none. -/
 def publishesKeeps (decl : FnDecl) : MetaM Bool := do
-  if !decl.generic.isEmpty || decl.writesFrozen || (decl.effectful && !decl.hasEnsures) then
+  if decl.writesFrozen || (decl.effectful && !decl.hasEnsures) then
     return false
   return !(← guardedFinals decl.params).isEmpty
 
@@ -294,16 +294,19 @@ normal form: where it gives a result, the final value of each guarded place it w
 related to the place's first value. An effectful function's holds of every run whose callees meet
 their contracts, from every world, for arguments that fit its signature and meet its
 precondition, since an effectful callee's relation is part of its postcondition, which holds only
-there. -/
-def keepsStatement (decl : FnDecl) (fn : Name := decl.name) : TermElabM Expr := do
+there. A pure function's binds first what `overGeneric` binds, the parameters of a generic one. -/
+def keepsStatement (decl : FnDecl) (fn : Name := decl.name)
+    (overGeneric : (Array Expr → TermElabM Expr) → TermElabM Expr := (· #[])) :
+    TermElabM Expr := do
   let finals := finalsOf decl.params
   -- the components of what the normal form gives back after the result: the final values, and
   -- the world last for an effectful function
   let tail := finals.length + if decl.effectful then 1 else 0
-  let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM leanTypeOf
-  let tys := if decl.effectful then tys.push (mkConst ``Millipede.World) else tys
-  let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
-  let conclusion (lead xs : Array Expr) : TermElabM Expr :=
+  let conclusion (lead xs : Array Expr) : TermElabM Expr := do
+    -- the types name the parameters of a generic function, which are in scope only here
+    let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM leanTypeOf
+    let tys := if decl.effectful then tys.push (mkConst ``Millipede.World) else tys
+    let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
     withLocalDeclD `r resTy fun r => do
       let mut parts : Array Expr := #[]
       let mut rest := r
@@ -312,14 +315,16 @@ def keepsStatement (decl : FnDecl) (fn : Name := decl.name) : TermElabM Expr := 
         parts := parts.push rest
       let part (k : Nat) : MetaM Expr :=
         if k + 1 == tail then pure parts[k]! else mkAppM ``Prod.fst #[parts[k]!]
-      let eq ← mkEq (mkAppN (mkConst fn) (lead ++ xs)) (← mkAppM ``Option.some #[r])
+      let eq ← mkEq (← mkAppM fn (lead ++ xs)) (← mkAppM ``Option.some #[r])
       mkForallFVars #[r] (.forallE `h eq (← keepsRels decl xs part) .default)
   let rec overParams (k : Array Expr → TermElabM Expr) : List (Name × MTy) → Array Expr → TermElabM Expr
     | [], xs => k xs
     | (x, ty) :: rest, xs => do
       withLocalDeclD x (← leanTypeOf ty) fun v => overParams k rest (xs.push v)
+  -- a generic function's holds for every value of its parameters
   unless decl.effectful do
-    return ← overParams (fun xs => do mkForallFVars xs (← conclusion #[] xs)) decl.params #[]
+    return ← overGeneric fun gs =>
+      overParams (fun xs => do mkForallFVars (gs ++ xs) (← conclusion #[] xs)) decl.params #[]
   withLocalDeclD `__mp_ctx (mkConst ``Millipede.Core.Ctx) fun ctx => do
     let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
     let meets ← mkAppM ``Millipede.Core.Env.Meets

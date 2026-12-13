@@ -136,4 +136,52 @@ mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   if k == 0 then return err ()
   return ok ()
 
+-- the length of a row
+variable {n : Nat}
+
+-- a generic function lent a row of tallies, whose `keeps` holds for every length
+mp def raiseAll (a : &mut (Arr Tally n)) (v : UInt64) : Unit := do
+  for i in 0...<n do
+    Tally.raise (&mut a[i]) v
+
+#check (raiseAll.keeps)
+
+/-- A row of tallies. This is data. -/
+structure Row where
+  ts : Arr Tally 2
+  deriving Data
+
+mp guard Row
+
+-- a caller lends its row to an instance of it
+mp def raiseRow (r : &mut Row) : Unit := do
+  raiseAll (&mut r.ts) 7
+  raiseAll (&mut r.ts) 9
+
+#check (raiseRow.keeps)
+
+-- the type of the elements of a row
+variable {T : Type}
+
+-- a generic atomic function: it fills the row only when the flag allows it
+mp def atomic fillIf (a : &mut (Arr T n)) (x : T) (ok_ : Bool) : Result Unit Unit := do
+  if !ok_ then return err ()
+  for i in 0...<n do
+    a[i] := x
+  return ok ()
+
+#check (fillIf.atomic)
+#check (fillIf.spec)
+
+-- an atomic caller of an instance of it
+mp def atomic fillFour (a : &mut (Arr UInt64 4)) (v : UInt64) : Result Unit Unit := do
+  if v == 0 then return err ()
+  fillIf (&mut a) v true
+
+#check (fillFour.atomic)
+
+/-- info: every theorem of this module's functions is proved -/
+#guard_msgs in
+#mp_open
+
 end MetaEffectRelation

@@ -140,6 +140,10 @@ def tupleParts (t : Term) (finals : Nat) : MetaM (Array Term) := do
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=
   info.params.toArray.map fun (x, _) => mkIdent x
 
+/-- Identifiers for the parameters of a generic function, which its statements bind first. -/
+def FnDecl.genericIdents (info : FnDecl) : Array Ident :=
+  info.generic.toArray.map fun (x, _) => mkIdent x
+
 /-- The `&mut` parameters of a function, whose final values it gives back, with the types of their
 final values. -/
 def FnDecl.finals (info : FnDecl) : List (Name × MTy) := finalsOf info.params
@@ -501,19 +505,28 @@ def atomicClause (info : FnDecl) : TermElabM Expr := do
 normal form `fn` gives a result that meets the clause of atomicity. An effectful function's is
 stated as its specification is, and says nothing of the world, which an `err` may have
 advanced. -/
-def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
-  let atomic ← atomicClause info
+def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
+  withParamsOf info do
   -- an effectful function's holds as its specification does, and the world may have advanced
   if info.effectful then
+    let atomic ← atomicClause info
     return ← effectStatement info fn fun _ _ xs r => do
       let parts ← tuplePartExprs r (info.finals.length + 1)
       return (mkAppN atomic (xs ++ parts.pop)).headBeta
+  -- a generic function's holds for every value of its parameters
+  withGenericVars info false fun gs => do
+  let atomic ← atomicClause info
   withParamVars info.params fun xs => do
     let post (r : Expr) : TermElabM Expr := do
       return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
     let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
       post
-    mkForallFVars xs triple
+    mkForallFVars (gs ++ xs) triple
+
+/-- The statement `f.keeps` that `keepsStatement` gives, which a generic function's states for
+every value of its parameters. -/
+def keepsStatementOf (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
+  withParamsOf info (keepsStatement info fn (withGenericVars info false))
 
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
@@ -521,7 +534,7 @@ def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs :
   if xs.isEmpty then pure f else `($f $xs*)
 
 /-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
-states `specStatement`, `f.atomic` states `atomicStatement`, `f.keeps` states `keepsStatement`,
+states `specStatement`, `f.atomic` states `atomicStatement`, `f.keeps` states `keepsStatementOf`,
 and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state `f.SafeGoal`, `f.Contract`,
 `f.DenoteEq` and `f.CostLe`. -/
 def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
@@ -534,7 +547,7 @@ def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := 
   | .str _ "contract" => goal `Contract
   | .str _ "denote_eq" => goal `DenoteEq
   | .str _ "cost_le" => goal `CostLe
-  | .str _ "keeps" => return some (← keepsStatement decl)
+  | .str _ "keeps" => return some (← keepsStatementOf decl)
   | _ => return none
 
 /-- Define the normal form `f` as an alias of `hidden`, the private definition that holds its
