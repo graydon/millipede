@@ -12,10 +12,12 @@ constructors with their payloads, and whose encoding gives a structure's fields 
 and payload. The payload of a constructor of several fields is the structure of those fields. It
 also proves `T.layout_ty`, which says that the instance's Core type is the type that `mp def`
 gives values of `T` in Core terms, so the compiler lays them out by the type the encoding is made
-for. A type with parameters gets one instance for every value of them, because its parameters are
-indices that its Core type does not depend on. A field whose type is a proposition is ghost data,
-which the instance leaves out, and a structure with ghost data also gets its checked constructor
-`T.mk?`, as `Millipede/Meta/Ghost.lean` describes.
+for. A type with type or size parameters, which its fields' types name, gets one instance for
+every value of them given `Data` of each type, whose Core type is that of its fields at those
+values, and a type with indices one instance for every value of them, which its Core type does
+not depend on. A field whose type is a proposition is ghost data, which the instance leaves out,
+and a structure with ghost data also gets its checked constructor `T.mk?`, as
+`Millipede/Meta/Ghost.lean` describes.
 
 `deriving Linear, Data` declares the type linear: `Linear` comes first, so the `Data` instance
 made after it sets the `linear` flag of the Core type.
@@ -35,20 +37,24 @@ structure InstanceHead where
   /-- the type applied to its parameters -/
   self : Term
 
-/-- The parameters of the type `decl` as binders, and the type applied to them, for `k` to read
-with the parameters in scope. -/
+/-- The parameters of the type `decl` as binders, each type parameter followed by its `Data`
+instance, and the type applied to them, for `k` to read with the parameters in scope. -/
 def withInstanceHead {α : Type} (decl : Name) (k : InstanceHead → Array Expr → TermElabM α) :
     TermElabM α :=
   withTypeParams decl fun params self => do
-    let binders ← params.mapM fun p => do
-      `(bracketedBinder| {$(mkIdent (← p.fvarId!.getUserName)) : $(← PrettyPrinter.delab (← inferType p))})
+    let types := ((← layoutParamsOf decl params).filter (·.2 matches .type _)).map (·.1)
+    let binders ← params.toList.zipIdx.toArray.flatMapM fun (p, k) => do
+      let x := mkIdent (← p.fvarId!.getUserName)
+      let binder ← `(bracketedBinder| {$x : $(← PrettyPrinter.delab (← inferType p))})
+      if types.contains k then return #[binder, ← `(bracketedBinder| [Millipede.Data $x])]
+      return #[binder]
     k { binders, self := ← PrettyPrinter.delab self } params
 
 /-- The `Data` instance of a structure: its fields in order. -/
 def structDataInstance (decl : Name) : CommandElabM Unit := do
   let x := mkIdent `x
-  let (head, tys, vals, linear) ← liftTermElabM <| withInstanceHead decl fun head _ => do
-    let fields ← structFieldTypes decl
+  let (head, tys, vals, linear) ← liftTermElabM <| withInstanceHead decl fun head params => do
+    let fields ← structFieldTypesAt decl params
     let tys ← fields.mapM fun (_, t) => do `(Millipede.Data.ty $(← PrettyPrinter.delab t))
     let vals ← fields.mapM fun (f, _) => `(Millipede.Data.toVal ($x).$(mkIdent f):ident)
     return (head, tys.toArray, vals.toArray, quote (← linearDecl decl))
@@ -64,8 +70,8 @@ def structDataInstance (decl : Name) : CommandElabM Unit := do
 without a field and the structure of the fields for one with several, and each value as its
 constructor's tag with its payload. -/
 def enumDataInstance (decl : Name) : CommandElabM Unit := do
-  let (head, ctors, linear) ← liftTermElabM <| withInstanceHead decl fun head _ => do
-    let ctors ← (← ctorFieldTypes decl).mapM fun (ctor, fields) => do
+  let (head, ctors, linear) ← liftTermElabM <| withInstanceHead decl fun head params => do
+    let ctors ← (← ctorFieldTypesAt decl params).mapM fun (ctor, fields) => do
       let tys ← fields.mapM fun (_, t) => PrettyPrinter.delab t
       let xs := (List.range fields.length).toArray.map fun k => mkIdent (.mkSimple s!"p{k}")
       return (ctor, tys.toArray, xs)
@@ -147,6 +153,35 @@ def refuseDerivedElsewhere (decl : Name) (cls : String) : CommandElabM Unit := d
     throwError "`{cls}` for `{decl}` is derived in the module that defines `{decl}`, which alone \
       gives the type its layout and its linearity"
 
+/-- Prove `decl.layout_ty`: the Core type of the `Data` instance of `decl` is the type that
+`mp def` gives its values, at every value of the type's parameters. A type with type or size
+parameters has the Core type of its fields with each parameter's placeholder, as a generic body
+names it, at the arguments `Data.ty T` and `n`, which the kernel checks by evaluation. -/
+def layoutTheorem (decl : Name) : TermElabM Unit := do
+  let saved := genericScopeExt.getState (← getEnv)
+  try
+    withDataParams decl fun params self => do
+      let layout ← layoutParamsOf decl params
+      -- the type and size parameters are the parameters of a generic body, in order
+      let names ← layout.mapM fun (k, _) => params[k]!.fvarId!.getUserName
+      modifyEnv (genericScopeExt.setState · names.toArray)
+      let head : TyHead := { decl, type := ← abstractScope self, linear := ← linearDecl decl }
+      let core := toExpr (← userTyOf head).core
+      let args ← layout.mapM fun
+        | (k, .type _) => do
+          mkAppM ``Core.GenericArg.type #[← mkAppOptM ``Data.ty #[some params[k]!, none]]
+        | (k, .size _) => mkAppM ``Core.GenericArg.size #[params[k]!]
+      let core ← if layout.isEmpty then pure core
+        else mkAppM ``Core.Ty.inst #[← mkListLit (mkConst ``Core.GenericArg) args, core]
+      let lhs ← mkAppOptM ``Data.ty #[self, none]
+      let locals := (← getLCtx).getFVars.filter fun x => params.contains x || lhs.containsFVar x.fvarId!
+      let thm := decl ++ `layout_ty
+      let type ← mkForallFVars locals (← mkEq lhs core)
+      let value ← mkLambdaFVars locals (← mkEqRefl lhs)
+      addDecl <| .thmDecl { name := thm, levelParams := [], type, value }
+      enableRealizationsForConst thm
+  finally modifyEnv (genericScopeExt.setState · saved)
+
 /-- Derive `Data` for each of `decls`, and prove that each instance's Core type is the type
 `mp def` uses, at every value of the type's parameters. -/
 def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
@@ -163,14 +198,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
       enumDataInstance decl
     else
       return false
-    -- the instance's Core type is the elaborator's
-    liftTermElabM <| withTypeParams decl fun params self => do
-      let core := (← userTyOf { decl, linear := ← linearDecl decl }).core
-      let ty ← mkForallFVars params (← mkEq (← mkAppOptM ``Data.ty #[self, none]) (toExpr core))
-      let value ← mkLambdaFVars params (← mkEqRefl (toExpr core))
-      let thm := decl ++ `layout_ty
-      addDecl <| .thmDecl { name := thm, levelParams := [], type := ty, value }
-      enableRealizationsForConst thm
+    liftTermElabM <| layoutTheorem decl
   return true
 
 /-- Declare each of `decls` linear, for every value of its parameters. `Data` is derived after

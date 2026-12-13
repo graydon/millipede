@@ -18,7 +18,11 @@ its specification is proved once for every value of them.
 
 A call of a generic function binds its parameters by matching the parameters' types against the
 arguments' types, and calls the instance under those arguments by its symbol. `mp def` records the
-instances a body calls, which the module's unit lists for the driver.
+instances a body calls, which the module's unit lists for the driver. In a generic function an
+argument may be one of its own parameters, so the instance's arguments name placeholders, and
+the driver renames the call when it compiles each instance of the caller. A user type matches
+another of the same head field by field, so `&(Vec T n)` binds `T` and `n` against
+`&(Vec UInt64 16)`.
 
 `genericScopeExt` holds the Lean names of the parameters while a generic function is checked, so
 the checks and the normal form see the section variables as parameters. It is not persistent.
@@ -120,7 +124,48 @@ partial def matchParams (bound : Array (Option MArg)) : MTy → MTy → Option (
   | .ref x pattern, .ref y actual => if x == y then matchParams bound pattern actual else none
   | .result e o, .result e' o' | .pair e o, .pair e' o' => do
     matchParams (← matchParams bound e e') o o'
+  -- a type with type or size parameters binds them through the types of its fields
+  | .struct head fields, .struct head' fields' => do
+    unless head == head' && fields.length == fields'.length do none
+    (fields.zip fields').foldlM (init := bound) fun bound ((_, p), (_, a)) => matchParams bound p a
+  | .enum head ctors, .enum head' ctors' => do
+    unless head == head' && ctors.length == ctors'.length do none
+    (ctors.zip ctors').foldlM (init := bound) fun bound pair => match pair with
+      | ((_, some p), (_, some a)) => matchParams bound p a
+      | ((_, none), (_, none)) => some bound
+      | _ => none
   | pattern, actual => if pattern == actual then some bound else none
+
+/-- The number `n` as a head's type records it: the loose bound variable of the size parameter
+whose placeholder it is, or the numeral. -/
+def sizePattern (n : Nat) : Expr :=
+  if Generic.holeBase ≤ n && n < 2 * Generic.holeBase then .bvar (n - Generic.holeBase)
+  else mkRawNatLit n
+
+/-- The Lean type that a Millipede type given for a type parameter stands for, as a head's type
+records it, with each parameter of the generic function in scope the loose bound variable of its
+position. -/
+partial def MTy.pattern : MTy → Expr
+  | .unit => mkConst ``Unit
+  | .scalar .u64 => mkConst ``UInt64
+  | .scalar .u8 => mkConst ``UInt8
+  | .scalar .bool => mkConst ``Bool
+  | .scalar .usize => mkConst ``Millipede.usize
+  | .arr elem len => mkApp2 (mkConst ``Millipede.Arr) elem.pattern (sizePattern len)
+  | .struct head _ | .enum head _ => head.type
+  | .result e o => mkApp2 (mkConst ``Millipede.Result) e.pattern o.pattern
+  | .pair a b => mkApp2 (mkConst ``Prod [.zero, .zero]) a.pattern b.pattern
+  | .param _ k => .bvar k
+  | _ => mkConst ``Unit
+
+/-- An argument as a head's type records it. -/
+def MArg.pattern : MArg → Expr
+  | .type ty => ty.pattern
+  | .size n => sizePattern n
+
+/-- A head whose type names the parameters, with each replaced by its argument. -/
+def TyHead.instArgs (args : Array MArg) (head : TyHead) : TyHead :=
+  { head with type := head.type.instantiate (args.map (·.pattern)) }
 
 /-- A parameter's type with each parameter replaced by its argument. -/
 partial def MTy.instArgs (args : Array MArg) : MTy → MTy
@@ -137,6 +182,10 @@ partial def MTy.instArgs (args : Array MArg) : MTy → MTy
   | .ref x target => .ref x (target.instArgs args)
   | .result e o => .result (e.instArgs args) (o.instArgs args)
   | .pair a b => .pair (a.instArgs args) (b.instArgs args)
+  | .struct head fields =>
+    .struct (head.instArgs args) (fields.map fun (f, ty) => (f, ty.instArgs args))
+  | .enum head ctors =>
+    .enum (head.instArgs args) (ctors.map fun (c, ty?) => (c, ty?.map (·.instArgs args)))
   | ty => ty
 
 /-- Take the calls of instances recorded since the last call, one for each instance. -/
@@ -176,9 +225,10 @@ def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term)
     | some e => pure e
     | none => check a (some (info.params[i]!.2.instArgs args'))
   let coreArgs : List GenericArg := args'.toList.map (·.core)
-  unless Generic.argsFit (info.generic.map (·.2)) coreArgs do
+  unless Generic.argsFitOpen (info.generic.map (·.2)) coreArgs do
     throwErrorAt stx "the arguments of this instance of `{info.name}` do not fit its parameters; \
-      a type parameter stands for a type that is not linear and not a reference"
+      a type parameter stands for a type that is not linear and holds no reference, slice or \
+      `usize`"
   let request : Instance := { generic := info.sym, args := coreArgs }
   modifyEnv (instanceScratchExt.modifyState ·
     ({ fn := info.name, request, args := args'.toList } :: ·))
@@ -196,12 +246,20 @@ def instanceCost? (env : Environment) (requests : List Instance) (sym : String) 
 
 /-- The bound on the instructions of one call of an instance of the generic function `info`, in
 the cost model of declared bounds, as a function of its parameters, with the declared costs of
-the functions it calls. -/
+the functions it calls; an instance it calls costs its generic function's bound with the
+callee's parameters replaced by the arguments, which may name `info`'s own parameters. -/
 def genericCostOf (env : Environment) (info : LocalFn) : LinExpr :=
+  let params := info.generic.map (·.2)
+  let instanceCost (call : InstanceCall) : LinExpr :=
+    match findFn? env call.fn with
+    | some callee => Generic.substPoly .w64 params (callee.generic.map (·.2)) call.request.args
+        callee.genericCost
+    | none => .ofNat 0
   let ctx : Generic.BoundCtx :=
-    { params := info.generic.map (·.2),
-      node := .ofNat (Millipede.declaredCostModel.node .w64 info.body.body),
-      callee := fun sym => .ofNat (((findSym? env sym).map (·.costBound)).getD 0) }
+    { params, node := .ofNat (Millipede.declaredCostModel.node .w64 info.body.body),
+      callee := fun sym => match info.instanceCalls.find? (·.request.symbol == sym) with
+        | some call => instanceCost call
+        | none => .ofNat (((findSym? env sym).map (·.costBound)).getD 0) }
   .ofNat Millipede.declaredCostModel.entry + Generic.expBound ctx info.body.body
 
 /-! ## The Core statements of generic functions and their callers
@@ -225,17 +283,47 @@ def genericBinderNames (info : FnDecl) : Array Ident :=
 
 /-- The names that `intro` gives the hypotheses of `genericHyps`, in order. -/
 def genericHypNames (info : FnDecl) : Array Ident :=
-  info.generic.toArray.map fun (name, _) => mkIdent (name.appendAfter "_fits")
+  info.generic.toArray.flatMap fun (name, param) =>
+    match param with
+    | .type _ => #[mkIdent (name.appendAfter "_fits"), mkIdent (name.appendAfter "_admits")]
+    | .size _ => #[mkIdent (name.appendAfter "_fits")]
+
+/-- What the Core statements of a generic function assume of each type parameter `t`, given its
+`Data` instance `data`: its Core type is not passed by reference, and the encoding of each of its
+values is a value of that type at every width. `Core.Generic.argsFit` gives both of every type an
+instance is compiled at, since such a type holds no reference and no `usize`. The second is what a
+caller needs to pass a value of the type to a generic callee, whose contract applies to values of
+its parameters' types. Each is named after the parameter. -/
+def typeParamHyps (name : Name) (t data : Expr) : MetaM (Array (Name × Expr)) := do
+  let ty := mkApp2 (mkConst ``Millipede.Data.ty) t data
+  let byRef ← mkEq (mkApp (mkConst ``Millipede.Core.Ty.isByRef) ty) (mkConst ``Bool.false)
+  let admits ← withLocalDeclD `width (mkConst ``Millipede.Core.Width) fun w => do
+    withLocalDeclD `x t fun x => do
+      let val := mkApp3 (mkConst ``Millipede.Data.toVal) t data x
+      mkForallFVars #[w, x] (← mkEq (mkApp3 (mkConst ``Millipede.Core.Ty.admits) w ty val)
+        (mkConst ``Bool.true))
+  return #[(name.appendAfter "_fits", byRef), (name.appendAfter "_admits", admits)]
 
 /-- The named arguments that instantiate a statement of the generic function `generic` at the
 arguments of `call`. -/
 def instanceNamedArgs (generic : FnDecl) (call : InstanceCall) :
     TermElabM (Array (TSyntax ``Lean.Parser.Term.namedArgument)) :=
   (generic.generic.zip call.args).toArray.mapM fun ((name, _), arg) => do
-    let value : Term ← match arg with
-      | .type ty => ty.lean
-      | .size n => pure (quote n)
+    let value : Term ← match arg, ← (match arg with
+        | .size n => sizeParamName? n
+        | .type _ => pure none) with
+      | .type ty, _ => ty.lean
+      | .size _, some name => pure (mkIdent name)
+      | .size n, none => pure (quote n)
     `(Lean.Parser.Term.namedArgument| ($(mkIdent name) := $value))
+
+/-- The value given for a size parameter as a term of the statements: the local of the size
+parameter of the current function whose placeholder `n` is, or the numeral `n`. -/
+def sizeArgExpr (n : Nat) : MetaM Expr := do
+  let some name ← sizeParamName? n | return mkNatLit n
+  let some d := (← getLCtx).findFromUserName? name
+    | throwError "the size `{name}` is not in scope"
+  return d.toExpr
 
 /-- `fn` applied to the named arguments `named`, or `fn` itself when there are none. -/
 def appNamed (fn : Term) (named : Array (TSyntax ``Lean.Parser.Term.namedArgument)) : Term :=

@@ -927,12 +927,13 @@ do what a C compiler would do, and preserve modularity.
   step of their composition.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
-  marked `inline` and calls no other generic function.
+  marked `inline`, and it may call another generic function, at its own parameters too.
 - The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
   `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
   every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
-  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
-  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, every Lean
+  value of `T` is a value of `Data.ty T`, and `n` is below `2^32`, as every size of a normal form
+  is. So one proof covers every instance, as for the
   specification. The typed term of a generic body takes the types and sizes, each type's `Data`
   and what they fit as parameters, and its normal form takes the types and sizes alone.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
@@ -952,9 +953,10 @@ do what a C compiler would do, and preserve modularity.
 
 - An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
   reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
-  two types are equal when their indices reduce to the same term. A field's type may not depend on an index, so every index
-  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
-  variable is refused, because a function generic over an index would need unit polymorphism,
+  two types are equal when their indices reduce to the same term. A field's type may not depend
+  on an index, so every index has one Core type and `deriving Data` gives one instance for all of
+  them. A parameter that a field's type names is a type or size parameter and not an index. An
+  index that names a variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
 - A type is declared linear by `deriving Linear, Data` in its own module, an instance
   `T.instLinear` of the class `Linear` that the `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
@@ -1628,3 +1630,110 @@ check's hints include.
   while the proof needs what `FnBuild.realises` already has, that the functions its body calls
   realise their declarations, so `FnBuild.coreWithin` takes those hypotheses and concludes what the
   claim did.
+## Layout descriptions (F3)
+
+Byte-order fields, bitfields, flag sets and tables computed from a specification are built, each
+as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
+
+- A byte-order field is a structure `Bytes2 order`, `Bytes4 order` or `Bytes8 order` of `Arr UInt8
+  w`, whose order is a type index, and `BE2` to `LE8` abbreviate the six types. `Lib/Bytes.lean`
+  defines them with `decodeBE`, `encodeBE` and their little-endian forms, and proves the round
+  trip `decodeBE_encodeBE` once for every width.
+- A field is read with `BE2.get x` and made with `BE2.of v`, rather than `x.get` and `x.set v`. The
+  language has no dot-call, and a field is a value of two to eight bytes, so a write replaces the
+  whole field, as `h.totalLen := BE2.of v`, and needs no old value. `of` requires `v < 2^16` or `v <
+  2^32`, and the field of eight bytes requires nothing. The getters of two and four bytes also
+  ensure that the result is below `2^16` or `2^32`, which a caller that adds fields needs and would
+  otherwise prove from `decodeBE_lt`.
+- The three commands are `mp bitfield`, `mp flags` and `mp table`, with the prefix of every
+  command of the language.
+- A bitfield is a `UInt8` or a `UInt64`, since the language has no words of 16 or 32 bits, and its
+  fields cover the word exactly, from the most significant bit down. Reserved bits are a named
+  field, so a declaration states the whole layout and a field that does not fit is refused. Each
+  field `f` of `T` is the model `T.f x : Nat`, `bitsAt` of the word, a getter `T.getF` that returns
+  a `UInt64`, since contracts read words as numbers, and a setter `T.setF` that takes one, requires
+  that it fits and ensures that `f` reads it back and every other field reads as before.
+- The generated proofs cite lemmas proved once in `Meta/Bits.lean`: `toNat_getField`,
+  `toNat_setField`, `bitsAt_setField_same` and `bitsAt_setField_other`. Each declaration proves by
+  `decide` only that a setter's mask clears its field, `ClearMask` over at most 64 bits, and the
+  numeral facts of the offsets. Neither `bv_decide` nor `native_decide` is used.
+- `Flags E` and the lemmas of its model are in `Meta/Bits.lean`, beside the bitfield lemmas, and
+  not in the library, because `mp flags` generates code that names them and the modules of the
+  library are not precompiled. `mp flags S : E` derives `FlagEnum E` from the constructors' order,
+  which needs `E` to derive `DecidableEq`, and generates `S.single`, `S.insert`, `S.erase`,
+  `S.contains`, `S.union` and `S.inter` for that enum, because a function generic over a type index
+  is refused. A constructor's mask is a literal in a `match`. There is no `S.empty`: a function
+  without parameters cannot be called, and the empty set is the literal `⟨0⟩`.
+- `mp table t : Arr T N := spec` defines `t`, the theorem `t.get : t[i] = f i` when `spec` is
+  `Arr.ofFn f`, and the function `t.make ()` that returns the literal array, since Core has no
+  read-only data. A program makes the table once and passes it by reference, and a function that
+  reads it requires `tab = t`. The command computes the entries with the kernel's `whnf`, and
+  `t.make` is proved by `rfl`, so the specification must reduce in the kernel: `crcStep` iterates
+  with `Nat.repeat`, since a loop over `[0:8]` is well-founded recursion, which does not. Entries
+  are `UInt8` or `UInt64`, and a table has from 1 to 65536 of them.
+- A table indexed by an enum, `Table E T`, is not built. An enum has no operation that gives its
+  tag, the example needs none, and a flag set covers the enums that index bits.
+- An array of at least 256 elements accepts an index of type `UInt8`, which the check of
+  `Meta/Check.lean` converts to a size, and any other index is a size as before. The bound is still
+  an obligation of `vcgen`, which the automation of `mp def` proves from the index's type and a
+  proof by hand from `UInt8.toNat_lt`.
+- The option `mp.autoProve`, true by default, can be set false for one `mp def`, which then leaves
+  its specification to the `mp prove` that follows without trying the automation or warning.
+  Every function that the three commands generate uses it, as do the functions of
+  `Lib/Bytes.lean` and the sums of the examples, where a failing `grind` costs seconds and its
+  diagnostics hide the goal.
+- The modules of `Millipede.Tests` are precompiled, and one that imports a module of the library
+  or of the examples fails with an environment extension used twice. So `Tests/MetaLayout.lean`
+  tests the commands alone, and the examples hold the refusal of a little-endian field where a
+  big-endian one is expected and the check value of the CRC.
+## Generic structures and generic calls
+
+- A parameter of a structure or enum that the type of a data field names is a type parameter, of
+  type `Type`, or a size parameter, of type `Nat`, and every other parameter is a type index.
+  `Meta.layoutParams` tells them apart from the fields alone, so `Vec T n` with a field `Arr T n`
+  has two layout parameters and `Door s` has one index. A field's type that names a parameter of
+  any other kind is refused, because a field's Core type may vary only with what an instance
+  gives it.
+- `deriving Data` on a type with layout parameters gives one instance that takes `Data T` for each
+  type parameter, so the Core type of `Vec UInt64 16` is the structure of `Arr UInt64 16` and
+  `usize`. The theorem `Vec.layout_ty` states that Core type as `Core.Ty.inst` of the type with
+  placeholders at `Data.ty T` and `n`, which the kernel checks by reduction.
+- The head of a user type in the elaborator keeps its indices and leaves its layout arguments to
+  its fields, which `mtyOfExpr` reads at the arguments given. Its Lean type names a parameter of
+  the generic function being checked as a loose bound variable of the parameter's position, so the
+  head reads alike wherever the parameter is bound, and `TyHead.typeIn` puts the parameter's
+  local back. Matching a parameter's type against an argument's matches the fields of two heads
+  of the same type.
+- A generic function may call another generic function at any arguments, its own type and size
+  parameters among them. Such a call is of an instance whose arguments name the caller's
+  placeholders, and the module lists it with the others. The driver checks the call against the
+  callee's signature at those arguments, and the caller's declaration adds the callee's cost and
+  stack at the caller's quantities, through `Core.Generic.substPoly`. A module that is not generic
+  calls only instances whose arguments have no placeholder.
+- A module's unit records, for each generic function, the instances its body calls, which
+  `Driver.compileUnit` reads off the body when it compiles the module. `Driver.withInstances`
+  starts from the instances the units list without placeholders. For each instance it reads the
+  record of its owner's unit for the generic function and puts the instance's arguments in place
+  of the placeholders. It repeats this until a round finds no new instance, which takes at most one
+  round per generic function, because a generic function calls only functions before it. The
+  driver reads no body of another unit to find instances, only these lists.
+- An instance is compiled from its generic body with each call of an instance renamed to that
+  instance at the instance's arguments, by `Core.Fn.renameCalls`. The compile knows the owner's
+  declarations, those its module was compiled against and the declarations of the instances the
+  body calls, each instantiated from a generic declaration among the first two. So every instance
+  is still compiled in its defining module's unit against that module's declarations.
+- The statements of a generic function's caller cite the callee's statements at the instance's
+  arguments, where a type argument may be a type parameter of the caller. The Core term the
+  statements are about calls the instance under its symbol with placeholders, and the compiled
+  instance calls it under the renamed symbol. No theorem yet connects the two, which is part of
+  bringing instance units under the headline.
+- The Core statements of a generic function assume, for each type parameter `T`, that every Lean
+  value of `T` is a value of `Data.ty T`, the hypothesis `T_admits`, because a call of an instance
+  at `T` passes such values. A `usize` is a Lean `Nat`, so a type that holds one has values too
+  large for a word, and at such a type the hypothesis would be false. A type argument therefore
+  holds no `usize`, reference or slice, which `Core.Generic.argsFit` checks with `Ty.fitsParam`. A
+  `Vec T n` counted by a `usize` is no type argument, while a structure counted by a word is, so a
+  container of containers counts its inner ones by words.
+- A generic function may have a precondition, which its normal form tests as a concrete one's
+  does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
+  parameters, since it names the callees' statements at the instances it calls.

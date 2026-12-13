@@ -513,10 +513,11 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
       (simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
         Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
-        Millipede.Core.TyList.admitsAt, Millipede.Core.Scalar.size, List.length_map,
+        Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
+        List.length_map,
         Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
         Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
-        <;> grind [Millipede.Effect.lt_pow_bits, $calleePre:ident])))
+        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])))
     fun acc (y, (_, ty)) => match ty with
       | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
       | _ => pure acc

@@ -68,7 +68,9 @@ def compileFlatParts (toolchain : Toolchain) (flatModule : Flat.Module) :
 /-! ## Instances -/
 
 /-- The signature of an instance that a module calls, from its generic function in the module or
-its imports, or `none` when there is no such generic function or the arguments do not fit. -/
+its imports, or `none` when there is no such generic function or the arguments do not fit. The
+arguments of an instance that a generic function calls at its own parameters name their
+placeholders. -/
 def instanceSig (imports : List Core.Decl) (module : Core.Module) (request : Core.Instance) :
     Option Core.Sig :=
   let generic : Option (List Core.GenericParam × Core.Sig) :=
@@ -77,22 +79,25 @@ def instanceSig (imports : List Core.Decl) (module : Core.Module) (request : Cor
     | none => (Core.Decl.find? imports request.generic).bind fun decl =>
       decl.generic.map fun g => (g.params, decl.sig)
   generic.bind fun (params, sig) =>
-    if !params.isEmpty && Core.Generic.argsFit params request.args then some (sig.inst request.args)
+    if !params.isEmpty && Core.Generic.argsFitOpen params request.args then
+      some (sig.inst request.args)
     else none
 
-/-- The declaration of each instance among `requests` whose generic function `imports` declares. -/
+/-- The declaration of each instance among `requests` whose generic function `imports` declares
+and whose arguments have no placeholder. -/
 def importedInstances (width : Core.Width) (imports : List Core.Decl)
     (requests : List Core.Instance) : Except String (List Core.Decl) :=
   requests.filterMapM fun request =>
-    match Core.Decl.find? imports request.generic with
-    | some decl => some <$> decl.instantiate width request.args
-    | none => pure none
+    match Core.Decl.find? imports request.generic, request.closed with
+    | some decl, true => some <$> decl.instantiate width request.args
+    | _, _ => pure none
 
-/-- The module compiled after the import checks: concrete functions, with instances as imports. -/
+/-- The module compiled after the import checks: concrete functions, with the instances they may
+call, those without placeholders, as imports. -/
 def concreteModule (imports : List Core.Decl) (module : Core.Module) : Core.Module :=
   { module with
     fns := module.fns.filter (·.params.isEmpty),
-    imports := module.imports ++ module.instances.filterMap fun request =>
+    imports := module.imports ++ (module.instances.filter (·.closed)).filterMap fun request =>
       (instanceSig imports module request).map (request.symbol, ·) }
 
 /-- Whether a module is concrete: it defines no generic function and calls no instance of one. -/
@@ -184,11 +189,16 @@ not define has a declaration of the same signature, a call of a function or inst
 comes after it, and every instance the module calls has a generic function it defines or imports,
 under arguments that fit. -/
 def checkImports (imports : List Core.Decl) (module : Core.Module) : Except String Unit :=
+  -- the instances of imported generic functions with placeholders, which only generic functions
+  -- call and which no declaration declares
+  let opened : List (String × Core.Sig) := (module.instances.filter fun request =>
+      !request.closed && !module.fns.any (·.name == request.generic)).filterMap fun request =>
+    (instanceSig imports module request).map (request.symbol, ·)
   match checkInstances imports module, checkImportSigs imports module.imports with
   | .error message, _ => .error message
   | .ok (), .error message => .error message
   | .ok (), .ok () =>
-    checkFnsCalls { imports, module, earlier := [], instances := [] } module.fns
+    checkFnsCalls { imports, module, earlier := [], instances := opened } module.fns
 
 /-- Check that each body an import publishes calls only functions the imports declare, so that the
 module is compiled against the declarations of every function a body it may inline calls, whether
@@ -369,13 +379,32 @@ def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn to
            stack := bounds.stack, bounded := bounds.bounded,
            inlineBody := if fn.published.inline then some fn.published else none }
 
+/-- The declared cost and stack of a callee of the generic function with parameters `params`, as
+functions of them: a function's own, or for an instance among `requests`, which may name the
+placeholders of `params`, its generic function's at the instance's arguments. -/
+def calleeBounds (width : Core.Width) (known : List Core.Decl) (requests : List Core.Instance)
+    (params : List Core.GenericParam) (sym : String) : Except String (Core.Decl × Core.LinExpr) :=
+  match Core.Decl.find? known sym, requests.find? (·.symbol == sym) with
+  | some callee, _ =>
+    if callee.generic.isSome then .error s!"{sym} is generic and is called only as an instance"
+    else .ok (callee, .ofNat callee.stack)
+  | none, some request =>
+    match Core.Decl.find? known request.generic with
+    | some { generic := some g, cost, sig, bounded, .. } =>
+      let subst := Core.Generic.substPoly width params g.params request.args
+      .ok ({ name := sym, sig, cost := subst cost, stack := 0, bounded }, subst g.stack)
+    | _ => .error s!"{sym} is an instance of {request.generic}, which has no generic declaration"
+  | none, none => .error s!"{sym} has no declaration"
+
 /-- The declaration of a generic function, from its body and the declarations of the functions
-before it, which it may call if they are not generic. Its bounds are functions of the parameters,
-meant to hold for every instance: each node may cost what the cost model gives for the widest type
-the body names, a loop multiplies its body by its bound, and a call adds the callee's declared
-cost. The compile of each instance checks its own bounds against these. -/
-def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.Fn) :
-    Except String Core.Decl := do
+before it, which it may call if they are not generic, and of the instances among `requests` it
+calls. Its bounds are functions of the parameters, meant to hold for every instance: each node may
+cost what the cost model gives for the widest type the body names, a loop multiplies its body by
+its bound, and a call adds the callee's declared cost, which for an instance at the function's
+own parameters is a function of them too. The compile of each instance checks its own bounds
+against these. -/
+def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : List Core.Instance)
+    (fn : Core.Fn) : Except String Core.Decl := do
   let width : Core.Width := toolchain.width
   let sample : List Core.GenericArg := fn.params.map fun
     | .type _ => .type .u64
@@ -384,16 +413,14 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
   unless (fn.inst fn.name sample).closed do
     throw s!"{fn.name} names a placeholder that is none of its parameters"
   let mut bounded : Bool := true
-  let mut calleeStack : Nat := 0
+  let mut calleeStack : Core.LinExpr := .ofNat 0
   let mut calleeCost : List (String × Core.LinExpr) := []
   for sym in fn.body.callees.eraseDups do
-    match Core.Decl.find? known sym with
-    | none => throw s!"{fn.name} calls {sym}, which has no declaration"
-    | some callee =>
-      if callee.generic.isSome then
-        throw s!"{fn.name} is generic and calls the generic function {sym}"
+    match calleeBounds width known requests fn.params sym with
+    | .error message => throw s!"{fn.name} calls {message}"
+    | .ok (callee, stack) =>
       bounded := bounded && callee.bounded
-      calleeStack := max calleeStack callee.stack
+      calleeStack := calleeStack.maxCw stack
       calleeCost := (sym, callee.cost) :: calleeCost
   let types : List Core.Ty := fn.sig.result :: fn.sig.params ++ expTypes fn.body
   let typeWords : List Core.LinExpr := types.map (Core.Generic.wordsPoly width fn.params)
@@ -404,7 +431,7 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (fn : Core.F
     { params := fn.params, node := .ofNat (narrow.node width fn.body) + .ofNat perWord * widest,
       callee := fun sym => (calleeCost.lookup sym).getD (.ofNat 0) }
   let cost : Core.LinExpr := .ofNat narrow.entry + Core.Generic.expBound ctx fn.body
-  let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body + calleeStack) +
+  let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body) + calleeStack +
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
            generic := some { params := fn.params, stack := roundLin stack } }
@@ -539,7 +566,7 @@ def declareFns (toolchain : Toolchain) (scope : DeclScope toolchain) (known : Kn
       let later ← declareFns toolchain scope { known with exports := known.exports ++ [decl] } rest
       return decl :: later
     else
-      let decl ← stage "declare" (declareGeneric toolchain decls published)
+      let decl ← stage "declare" (declareGeneric toolchain decls scope.module.instances published)
       let more ← stage "instances"
         (importedInstances toolchain.width [decl] scope.module.instances)
       let later ← declareFns toolchain scope
@@ -556,9 +583,17 @@ def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except Strin
   | [] => .ok ()
   | sym :: _ => .error s!"emit: the object defines {sym}, which the module does not declare"
 
+/-- For each generic function among `fns`, the instances among `instances` whose symbols its body
+calls. -/
+def genericCallsOf (fns : List Core.Fn) (instances : List Core.Instance) :
+    List (String × List Core.Instance) :=
+  (fns.filter (!·.params.isEmpty)).map fun fn =>
+    (fn.name, instances.filter fun request => fn.body.callees.contains request.symbol)
+
 /-- Compile one module against the declarations of the functions it imports. The unit's interface
 declares every function of the module, in order, and the unit lists the C functions and instances
-the module calls and holds the bodies of its generic functions. -/
+the module calls, holds the bodies of its generic functions and records the instances each of
+them calls. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
@@ -568,7 +603,8 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
   checkDefines parts.object exports
   return { object := parts.object, interface := { name := module.name, exports },
            cImports := cImports parts.rewritten, instances := module.instances.eraseDups,
-           generics := module.fns.filter (!·.params.isEmpty), imports }
+           generics := module.fns.filter (!·.params.isEmpty),
+           genericCalls := genericCallsOf module.fns module.instances.eraseDups, imports }
 
 /-! ## Compiling instances -/
 
@@ -577,13 +613,35 @@ its symbol, importing what it calls. -/
 def instanceModule (fn : Core.Fn) : Core.Module :=
   { name := fn.name, fns := [fn], imports := (Lower.callSites fn.body).eraseDups }
 
+/-- The symbol that an instance at `args` of a generic function of the unit `owner` calls in place
+of `sym`: for an instance `request` that the unit lists, the symbol of `request.inst args`, whose
+arguments have `args` in place of the placeholders of the generic function's parameters, and
+otherwise `sym`. -/
+def instanceCallee (owner : CompiledUnit) (args : List Core.GenericArg) (sym : String) : String :=
+  match owner.instances.find? (·.symbol == sym) with
+  | some request => (request.inst args).symbol
+  | none => sym
+
+/-- The instance `request` of a generic function of the unit `owner`: the body the unit holds at
+the instance's arguments, under the symbol `name`, calling each instance its body calls at the
+same arguments. -/
+def instanceFn (owner : CompiledUnit) (generic : Core.Fn) (name : String)
+    (request : Core.Instance) : Core.Fn :=
+  (generic.inst name request.args).renameCalls (instanceCallee owner request.args)
+
+/-- The instances that the instance `request` of a generic function of the unit `owner` calls: those
+the unit records for the generic function, at the instance's arguments. -/
+def nestedInstances (owner : CompiledUnit) (request : Core.Instance) : List Core.Instance :=
+  ((owner.genericCalls.lookup request.generic).getD []).map (·.inst request.args)
+
 /-- Compile the instance `request` in the unit `owner` that defines its generic function, from
-the body the unit holds, against `known`, the declarations of the functions of `owner`'s module
-and of that module's imports. The instance is compiled as a module of one function under the
-instance's symbol, and its unit declares it by the declaration its callers read,
-`Core.Decl.instantiate`, once its own bounds are checked to be within that declaration's. The
-declaration of the generic function must have the signature of the body the unit holds, so the
-instance has the signature its declaration gives, as `InstanceBuild.sig` proves. -/
+the body the unit holds, against `known`, the declarations of the functions of `owner`'s module,
+of that module's imports and of the instances the body calls at the instance's arguments. The
+instance is compiled as a module of one function under the instance's symbol, and its unit
+declares it by the declaration its callers read, `Core.Decl.instantiate`, once its own bounds are
+checked to be within that declaration's. The declaration of the generic function must have the
+signature of the body the unit holds, so the instance has the signature its declaration gives, as
+`InstanceBuild.sig` proves. -/
 def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) : Except String CompiledUnit := do
   let some decl := Core.Decl.find? owner.interface.exports request.generic
@@ -593,7 +651,7 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   unless decl.sig = generic.sig do
     throw s!"instance: the declaration of {request.generic} differs from its body's signature"
   let promised ← stage "instance" (decl.instantiate toolchain.width request.args)
-  let fn : Core.Fn := generic.inst promised.name request.args
+  let fn : Core.Fn := instanceFn owner generic promised.name request
   let parts ← compileUnitParts toolchain known (instanceModule fn)
   let compiled ← compiledFn toolchain parts fn
   let actual ← stage "declare" (bounds toolchain known compiled)
@@ -610,24 +668,51 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   return { object := parts.object, interface := { name := promised.name, exports := [promised] },
            cImports := cImports parts.rewritten }
 
+/-- The unit among `units` that defines the generic function of `request`, by its position. -/
+def instanceOwner (units : List CompiledUnit) (request : Core.Instance) : Except String Nat :=
+  match units.findIdx? (·.generics.any (·.name == request.generic)) with
+  | some owner => .ok owner
+  | none => .error s!"instance: no unit defines the generic function {request.generic}, whose \
+      instance {request.symbol} is called"
+
+/-- The instances `found`, with those that the instances of `frontier` call at their arguments,
+round after round until a round finds none, within `fuel` rounds. -/
+def closeInstances (units : List CompiledUnit) :
+    Nat → List Core.Instance → List Core.Instance → Except String (List Core.Instance)
+  | 0, _, _ => .error "instance: the instances that generic functions call at their own \
+      parameters do not close within one round per generic function"
+  | fuel + 1, found, frontier => do
+    let nested ← frontier.flatMapM fun request => do
+      return nestedInstances units[← instanceOwner units request]! request
+    match nested.eraseDups.filter (!found.contains ·) with
+    | [] => return found
+    | next => closeInstances units fuel (found ++ next) next
+
 /-- The units of a program with the units of the instances they call: the driver collects the
-instances each unit lists, removes duplicates, and compiles each once in the unit that defines
-its generic function, against the declarations of that unit and those its module was compiled
-against, which the unit records, and no others. Each
-instance's unit follows the unit that defines its generic function, so it comes before every unit
-that calls it in link order. An instance whose generic function no unit defines is refused. -/
+instances each unit lists without placeholders, removes duplicates, and adds the instances that
+those instances call at their arguments, round after round, reading only the lists the units
+record. It compiles each instance once in the unit that defines its generic function, against the
+declarations of that unit, those its module was compiled against, which the unit records, and the
+instances the body calls, and no others. Each instance's unit follows the unit that defines its
+generic function. An instance whose generic function no unit defines is refused, and so are
+instances that do not close within one round per generic function. -/
 def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
     Except String (List CompiledUnit) := do
-  let compiled ← (units.flatMap (·.instances)).eraseDups.mapM fun request => do
-    let defines (unit : CompiledUnit) : Bool := unit.generics.any (·.name == request.generic)
-    let some owner := units.findIdx? defines
-      | throw s!"instance: no unit defines the generic function {request.generic}, whose \
-          instance {request.symbol} is called"
-    -- the owner's own exports and the declarations its module was compiled against, and no
-    -- other unit's, so an instance compiles alike whatever else the program links
+  let called := ((units.flatMap (·.instances)).filter (·.closed)).eraseDups
+  let rounds := (units.map (·.generics.length)).sum + 1
+  let requests ← closeInstances units rounds called called
+  let compiled ← requests.mapM fun request => do
+    let owner ← instanceOwner units request
+    -- the owner's own exports, the declarations its module was compiled against and the
+    -- instances the body calls, and no other unit's, so an instance compiles alike whatever
+    -- else the program links
     let unit := units[owner]!
-    return (owner,
-      ← compileInstance toolchain (unit.interface.exports ++ unit.imports) unit request)
+    let visible := unit.interface.exports ++ unit.imports
+    let nested ← (nestedInstances unit request).filterMapM fun callee =>
+      match Core.Decl.find? visible callee.generic with
+      | some decl => some <$> decl.instantiate toolchain.width callee.args
+      | none => pure none
+    return (owner, ← compileInstance toolchain (visible ++ nested) unit request)
   return units.zipIdx.flatMap fun (unit, i) =>
     unit :: compiled.filterMap fun (owner, inst) => if owner == i then some inst else none
 

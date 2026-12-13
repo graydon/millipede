@@ -23,7 +23,10 @@ of its module holds its body, which only the compile of its instances reads. The
 instance symbols, that the program runs on the machine model as the source
 reactor does, and that an instance of an unknown generic function, an instance whose arguments
 do not fit, an instance whose generic function no unit defines, and an instance whose body's
-signature differs from its declaration's are refused. Seeding a bug in
+signature differs from its declaration's are refused. A module `gD` whose generic function calls
+`gA_fill` at its own parameters checks that the driver finds the instance of `gA_fill` that an
+instance of it calls, and a forged unit whose instances grow without end checks that the search
+stops. Seeding a bug in
 `Core.Ty.inst`, such as leaving the element type of an array as it was, makes the guard on the
 run fail, and removing the duplicate check makes the guard on the number of instance units
 fail.
@@ -292,6 +295,54 @@ def cCallLink : String :=
 -- the unit of an instance lists the C functions its body calls, so a C call that a Millipede
 -- unit's symbol would answer is refused at the link
 #guard cCallLink = "link: cfoo is called as a C function, but a Millipede unit defines it"
+
+/-- The instance of `gA_fill` that a function generic over `T` and `n` calls at its own
+parameters, whose arguments are their placeholders. -/
+def fillOpen : Instance := { generic := "gA_fill", args := [.type tyT, .size (sizeN 1)] }
+
+/-- `gD_fill (a : &mut Arr T n) (x : T) : Unit`, generic over `T` and `n`, which calls `gA_fill`
+at `T` and `n`. -/
+def fillAgain : Fn where
+  name := "gD_fill"
+  sig := ⟨[.ref true (.arr tyT (sizeN 1)), tyT], .unit⟩
+  params := [.type "T", .size "n"]
+  -- `x` is 0, `a` 1
+  body := .call (.fn fillOpen.symbol) ⟨[.ref true (.arr tyT (sizeN 1)), tyT], .unit⟩
+    [.var 1, .var 0]
+
+/-- The instance of `gD_fill` at bytes and 8. -/
+def fillAgainBytes : Instance := { generic := "gD_fill", args := [.type .u8, .size 8] }
+
+/-- The names of the units that the driver links for `gA` and a module `gD` that defines
+`gD_fill` and lists its instance at bytes and 8, or the message that refuses them. -/
+def nestedNames : List String :=
+  let units : Except String (List CompiledUnit) := do
+    let a ← Driver.compileUnit X64.linuxToolchain [] moduleA
+    let d ← Driver.compileUnit X64.linuxToolchain a.interface.exports
+      { name := "gD", fns := [fillAgain], imports := [], instances := [fillOpen, fillAgainBytes] }
+    Driver.withInstances X64.linuxToolchain [a, d]
+  match units with
+  | .ok units => units.map (·.interface.name)
+  | .error message => [message]
+
+-- the instance of `gD_fill` at bytes and 8 calls the instance of `gA_fill` at bytes and 8, which
+-- no unit lists, and the driver finds it and compiles it in the unit of `gA`
+#guard nestedNames = ["gA", "gA_fill$b$8", "gD", "gD_fill$b$8"]
+
+/-- A unit that a forged list makes call an instance of its generic function `gF` at an array of
+two of its type parameter, so each instance calls one at a type twice as large. -/
+def growing : CompiledUnit :=
+  let deeper : Instance := { generic := "gF", args := [.type (.arr tyT 2)] }
+  let fn : Fn := { name := "gF", sig := ⟨[], .unit⟩, params := [.type "T"],
+                   body := .call (.fn deeper.symbol) ⟨[], .unit⟩ [] }
+  { object := default, interface := { name := "gF", exports := [] }, generics := [fn],
+    genericCalls := [("gF", [deeper])],
+    instances := [deeper, { generic := "gF", args := [.type .u8] }] }
+
+-- instances that do not close within one round per generic function are refused
+#guard match Driver.withInstances X64.linuxToolchain [growing] with
+  | .error message => message.startsWith "instance: the instances that generic functions call"
+  | .ok _ => false
 
 -- the symbols of instances differ when an argument differs and agree when all agree
 #guard fillWords.symbol ≠ fillBytes.symbol
