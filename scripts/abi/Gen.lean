@@ -8,10 +8,9 @@ import Millipede.Tests.AbiCases
 /-!
 Compile each case of `Millipede.Tests.AbiCases` with the driver for a target, one module at a
 time against the declarations of the C functions it imports. The target is the second argument,
-`x86_64-linux` when it is missing, `aarch64-linux` or `riscv64-linux`. On the last two only the
-cases in which a Millipede function calls C are compiled, except the two whose C callee returns a
-result through a hidden pointer, because AAPCS64 and the RISC-V psABI neither take it as Millipede
-passes it nor return it. A case `c`
+`x86_64-linux` when it is missing, `aarch64-linux` or `riscv64-linux`. On AArch64 a case is left
+out when a function of its own or an import it declares returns through a hidden pointer, because
+AAPCS64 passes that pointer in `x8` and Millipede's word convention as the first word. A case `c`
 the compiler accepts is written as the ELF relocatable file `DIR/c.o` and its name is listed in
 `DIR/compiled`. A case the compiler refuses is listed in `DIR/refused` with the compiler's
 message, one case per line, the name and the message separated by a tab.
@@ -19,22 +18,22 @@ message, one case per line, the name and the message separated by a tab.
 
 open Millipede
 
-/-- Whether a case is one in which a Millipede function calls C, and its C callee returns no
-hidden result pointer. -/
-def callsC (name : String) : Bool :=
-  (name.startsWith "mp_x_" || name.startsWith "mp_y_" || name.startsWith "mp_z") &&
-    name != "mp_y_triple" && name != "mp_y_hidden8"
+/-- Whether no function of a case and no import it declares returns through a hidden pointer, as a
+case must on AArch64. -/
+def noWordHidden (module : Core.Module) : Bool :=
+  !(module.fns.any (Lower.Convention.hiddenOf .w64 ·.sig) ||
+    module.imports.any (Lower.Convention.hiddenOf .w64 ·.2))
 
 /-- Whether a case is one the x86-64 harness has callees for: all but the C functions with a
 hidden result pointer that only the harness of the fixed-width targets defines. -/
-def x64Case (name : String) : Bool :=
-  name != "mp_x_triple" && name != "mp_x_hidden7"
+def x64Case (module : Core.Module) : Bool :=
+  module.name != "mp_x_triple" && module.name != "mp_x_hidden7"
 
 /-- The toolchain of a target, and whether a case is compiled for it. -/
-def target? : String → Option (Toolchain × (String → Bool))
+def target? : String → Option (Toolchain × (Core.Module → Bool))
   | "x86_64-linux" => some (X64.linuxToolchain, x64Case)
-  | "aarch64-linux" => some (A64.linuxToolchain, callsC)
-  | "riscv64-linux" => some (RV64.linuxToolchain, callsC)
+  | "aarch64-linux" => some (A64.linuxToolchain, noWordHidden)
+  | "riscv64-linux" => some (RV64.linuxToolchain, fun _ => true)
   | _ => none
 
 def main (args : List String) : IO UInt32 := do
@@ -46,7 +45,7 @@ def main (args : List String) : IO UInt32 := do
   let mut refused := ""
   for case in Tests.Abi.cases do
     let module := case.module
-    if wanted module.name then
+    if wanted module then
       match Driver.compileUnit toolchain (Tests.Abi.cDecls module) module with
       | .ok unit =>
         Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") unit.object

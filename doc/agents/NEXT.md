@@ -37,15 +37,22 @@ and that the ledger lists.
 `Link.Pending.CCall.Statement` is proved for x86-64, AArch64 and RISC-V 64 by
 `Link.Compose.x64_ccall`, `a64_ccall` and `rv64_ccall`, from `Lower.Sim.cCallMeaning_realises`,
 and the headline for a program that calls C, `Link.Headline.CStatement`, by
-`Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for any Linux target that proves
-`LinkTarget.CFacts`.
+`Link.Compose.x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
 
-- Prove `LinkTarget.CFacts` for AArch64 and RISC-V, whose `Pending.CCall.Statement` is proved;
-  the rest of `X64.link_cfacts` is a lookup by address.
+- On AArch64 a Millipede function whose result goes through a hidden pointer takes the pointer as
+  its first word and passes it so to a callee, where AAPCS64 passes it in `x8` and the other words
+  from `x0`. C cannot call such a function, and a C function imported as a Millipede function at
+  such a signature gets its words in the wrong registers, while RISC-V and x86-64 conform. The fix
+  makes the argument registers a function of the callee's signature. `Lin.Fn` records whether its
+  result goes through a hidden pointer, from `lower`, and the kit gives the argument registers of
+  each kind, `x8` and then `x0` to `x7` for a hidden result on AArch64, which `kit.hidden` already
+  names. `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the callee's kind, the
+  entry pattern and the allocator's hints read the function's own, and a call of any symbol at a
+  hidden-result signature uses the pattern `selectCallHidden`, whose proof then also covers a
+  Millipede callee that realises its meaning under that kind and whose result word the caller
+  never reads. `ProgramCode.Realises` takes the kind from the symbol's declared signature. The
+  cases that `scripts/abi/Gen.lean` leaves out on AArch64 then come back, with the seed
+  `hidden-pointer` on `mp_y_triple` as on RISC-V.
 - `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
-  give them, so a program built from Lean still links its C functions as objects.
-- A call of an imported Millipede function at a signature with a hidden result keeps the word
-  convention on AArch64 and RISC-V, which differs from AAPCS64 and the RISC-V convention. That
-  is right for a Millipede callee, and wrong for a C function imported that way. `mp_y_triple`
-  and `mp_y_hidden8` of `Tests/AbiCases.lean` are left out of the fixed-width harness for this
-  reason. A call through `extern c` follows the platform's convention.
+  give them. Nothing places C code at a fixed address of an executable that Millipede's linker
+  writes, so such syntax waits for a use that a test can run, such as routines in a boot ROM.

@@ -52,6 +52,15 @@ extern struct result pool_alloc(struct pool8 *p, uint64_t v) __asm__("Millipede.
 extern uint64_t pool_get(const struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.get");
 extern uint64_t pool_free(struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.free");
 
+/* The serialisers of Millipede/Examples/WireA.lean and WireB.lean: a header of six words, and the
+calls that write a response into a slice, a pointer and a length. */
+struct header { uint64_t id, flags, questions, answers, authority, additional; };
+extern struct result wire_answer(uint8_t *out, uint64_t out_len, const struct header *h,
+                                 const uint8_t *body, uint64_t body_len)
+    __asm__("Millipede.Examples.Wire.answer");
+extern struct result wire_answer_sticky(uint8_t *out, uint64_t out_len, const struct header *h)
+    __asm__("Millipede.Examples.Wire.answerSticky");
+
 /* Print a result as the test expects: the value of `ok`, or E for `err`. */
 static void print_result(const char *sep, struct result r) {
   if (r.tag == 0) printf("%s%" PRIu64, sep, r.value);
@@ -76,6 +85,24 @@ static void run_arena(int pool, const uint64_t *nums, int count) {
   printf("\n");
 }
 
+/* Run both serialisers on a line that holds the length of the buffer, up to 64, the six fields of
+   a header, the length of the body and its bytes, and print each result and the bytes it wrote. */
+static void run_wire(const uint64_t *nums) {
+  uint64_t out_len = nums[0] < 64 ? nums[0] : 64;
+  struct header h = {nums[1], nums[2], nums[3], nums[4], nums[5], nums[6]};
+  uint64_t body_len = nums[7] < 64 ? nums[7] : 64;
+  uint8_t body[64], out[64];
+  for (int i = 0; i < 64; i++) body[i] = (uint8_t)nums[i + 8];
+  for (int sticky = 0; sticky < 2; sticky++) {
+    memset(out, 0, sizeof out);
+    struct result r = sticky ? wire_answer_sticky(out, out_len, &h)
+                             : wire_answer(out, out_len, &h, body, body_len);
+    print_result(sticky ? " " : "", r);
+    for (uint64_t i = 0; r.tag == 0 && i < r.value; i++) printf(" %u", out[i]);
+  }
+  printf("\n");
+}
+
 int main(int argc, char **argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: harness NAME < calls\n");
@@ -92,6 +119,10 @@ int main(int argc, char **argv) {
     if (count == 0) continue;
     if (!strcmp(name, "cursor")) {
       run_cursor(nums);
+      continue;
+    }
+    if (!strcmp(name, "wire")) {
+      run_wire(nums);
       continue;
     }
     if (!strcmp(name, "bump") || !strcmp(name, "pool")) {
