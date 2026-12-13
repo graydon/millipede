@@ -31,6 +31,7 @@ public import Millipede.Tests.Generic
 public import Millipede.Tests.A64Samples
 public import Millipede.Tests.A64
 public import Millipede.Tests.MetaGeneric
+public import Millipede.Tests.MetaGenericStruct
 public import Millipede.Tests.RV64Samples
 public import Millipede.Tests.RV64
 public import Millipede.Tests.BuiltCheck
@@ -51,3 +52,9 @@ public import Millipede.Tests.MetaNames
 public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaCExtern
 public import Millipede.Tests.CExternLedger
+public import Millipede.Tests.MetaLayout
+public import Millipede.Tests.MetaLabels
+public import Millipede.Tests.MetaAtomic
+public import Millipede.Tests.MetaTraceContract
+public import Millipede.Tests.MetaEvents
+public import Millipede.Tests.MetaRelation

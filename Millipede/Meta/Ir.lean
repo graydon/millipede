@@ -46,15 +46,19 @@ instance : Inhabited Exp := ⟨.atom .unit⟩
 instance : Inhabited Fn := ⟨{ name := "", sig := default, body := default }⟩
 
 /-- The head of a user type as the elaborator sees it, which is data: the structure or inductive
-that declares it, the arguments it is applied to, and whether it is declared linear. The
-arguments are type indices, which the elaborator compares and `MTy.core` erases, so `Door .opened`
-and `Door .closed`, or `Q ms` and `Q ns`, are different types with one Core type. -/
+that declares it, the arguments it is applied to, and whether it is declared linear. An argument
+that no field's type names is a type index, which the elaborator compares and `MTy.core` erases,
+so `Door .opened` and `Door .closed`, or `Q ms` and `Q ns`, are different types with one Core
+type. An argument that a field's type names is a type or size parameter of the type, as `T` and
+`n` are of `Vec T n`, which the fields' types show, so the head leaves it out of `indices`. -/
 structure TyHead where
   /-- the Lean structure or inductive -/
   decl : Name
   /-- the arguments the type is applied to, reduced, which two types must share to be equal -/
   indices : List Expr := []
-  /-- the Lean type as written, which the normal form names -/
+  /-- the Lean type as written, which the normal form names; a parameter of the generic function
+  being checked is in it as the loose bound variable of its position, so that the head names it
+  alike wherever the parameter is bound -/
   type : Expr := .const decl []
   /-- how the type is written in a message -/
   shown : String := toString decl
@@ -139,10 +143,21 @@ def elemTy : MTy → MTy
   | ty => ty
 
 /-- The Lean type a head stands for: its declaration, or the type as written when it has
-indices, printed with full names. -/
-def headTerm (head : TyHead) : MetaM Term :=
-  if head.indices.isEmpty then pure (mkCIdent head.decl)
-  else withOptions (·.setBool `pp.fullNames true) (PrettyPrinter.delab head.type)
+arguments, printed with full names, in which each parameter of the current generic function is
+named by its variable. -/
+partial def headTerm (head : TyHead) : MetaM Term :=
+  if head.type.getAppNumArgs == 0 then pure (mkCIdent head.decl) else go head.type
+where
+  /-- The term of a type in which loose bound variables are parameters. -/
+  go (e : Expr) : MetaM Term := do
+    if let .bvar k := e then
+      let some name := (genericScopeExt.getState (← getEnv))[k]?
+        | throwError "the type `{head.shown}` names a parameter of no generic function in scope"
+      return mkIdent name
+    if !e.hasLooseBVars then
+      return ← withOptions (·.setBool `pp.fullNames true) (PrettyPrinter.delab e)
+    let .const c _ := e.getAppFn | throwError "the type `{head.shown}` is not an application"
+    `($(mkCIdent c) $(← e.getAppArgs.mapM go)*)
 
 /-- The Lean type that stands for a Millipede type in the normal form. A reference stands for
 the type of its target. -/

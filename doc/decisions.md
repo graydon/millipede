@@ -927,12 +927,13 @@ do what a C compiler would do, and preserve modularity.
   step of their composition.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
-  marked `inline` and calls no other generic function.
+  marked `inline`, and it may call another generic function, at its own parameters too.
 - The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
   `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
   every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
-  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, and `n` is
-  below `2^32`, as every size of a normal form is. So one proof covers every instance, as for the
+  assume what every instance's arguments fit: `Data.ty T` is not passed by reference, every Lean
+  value of `T` is a value of `Data.ty T`, and `n` is below `2^32`, as every size of a normal form
+  is. So one proof covers every instance, as for the
   specification. The typed term of a generic body takes the types and sizes, each type's `Data`
   and what they fit as parameters, and its normal form takes the types and sizes alone.
 - A caller's statements cite a generic callee's statements at the arguments of the instance it
@@ -952,9 +953,10 @@ do what a C compiler would do, and preserve modularity.
 
 - An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
   reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
-  two types are equal when their indices reduce to the same term. A field's type may not depend on an index, so every index
-  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
-  variable is refused, because a function generic over an index would need unit polymorphism,
+  two types are equal when their indices reduce to the same term. A field's type may not depend
+  on an index, so every index has one Core type and `deriving Data` gives one instance for all of
+  them. A parameter that a field's type names is a type or size parameter and not an index. An
+  index that names a variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
 - A type is declared linear by `deriving Linear, Data` in its own module, an instance
   `T.instLinear` of the class `Linear` that the `Data` instance made after it reads. `Linear` must come first, because Lean runs the handlers
@@ -1152,8 +1154,6 @@ do what a C compiler would do, and preserve modularity.
   bytes of it, or in a link register, and the code of a function sits at an address aligned as the
   machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
   `SelTarget.Laws` and `SelTarget.Patterns`, and `Backend.select_correct` proves the rest once.
-  x86-64 keeps its own spelling of the statement, `X64.SelectCorrect`, which the linker's proofs
-  read, and `X64.realises_iff` translates it.
 - Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
   caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
   the moves of the parameters would write before they read them.
@@ -1367,6 +1367,407 @@ No example is refused.
 A `borrow2` of places that hold references is accepted by the checks but its value cannot be kept
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
+
+## The headline for programs that call C (N2)
+
+`Headline.CStatement` is proved for x86-64 by `Compose.x64_cheadline`. One proof serves both
+headlines: `Compose.link_run` gives the four properties for one run, `HeadlineRun`, which carries
+its C units and the entries its machine holds, from `HeadlineRun.CLinked`, what the chain needs of
+that machine. `Headline.Statement` is the run with no C, whose `CLinked` comes from the target's
+`Facts`, and `Headline.CStatement` the run with the table's entries, whose `CLinked` comes from the
+table's hypotheses and `LinkTarget.CFacts`. `CLinked` is per run rather than a second set of
+target-wide facts so that AArch64 and RISC-V, which have no proof of their call of C yet, keep
+their headline without one.
+
+The statement as first written was false, and was fixed rather than proved under weaker terms:
+
+- It took any table of addresses. It now takes the build's, `Build.cAddress`, and `Tests/CLink.lean`
+  shows a table one byte off giving a different trace.
+- It asked only that the stack region hold the stack bound, and a program that calls C has none, so
+  a tiny stack region met it. Both headlines now ask that the stack region hold
+  `Build.codeStack`, the reactor's frame and the larger declared stack of `init` and `step`, which
+  is the stack bound whenever there is one. A C function is charged `Driver.cStack`, the return
+  address, since the model's call of it is one step.
+- It allowed two entries at one address, two symbols or one symbol at two signatures, which a
+  lookup by address cannot tell apart. `cEntries` now refuses such a table.
+
+`CAssumptions` also asks that the C units declare no Millipede function, which the stand-in for the
+system linker meets. `linkUnits` still refuses `init` and `step` without bounded stacks when no unit
+calls C. The proof no longer needs that refusal, but it keeps a stack bound for every program
+without C, so the headline's stack property is not vacuous for them.
+
+C functions at given addresses. `Linker.LinkOptions.cSymbols` replaces `externs`, a list of names
+that nothing filled. It gives each C function that no object defines with its address, and the
+resolution starts from these as exports. An import of one then resolves to its address, an object
+that defines one is refused as a second definition, and `resolve_find` holds unchanged.
+`linkUnits` takes the list, defaulting to none. It accepts a C import that an object defines or that
+is given an address, and it refuses a symbol a unit declares at the address of a C function a unit
+calls. `Build.cAddress_apart` proves from that check what the hypothesis `CApart` assumed, so the
+hypothesis is gone from `Headline.CStatement`. The address is in the image's addresses, and the
+load bias moves it with the image, as when the system linker places C code in the same image.
+
+`cUnits` stays in the statement. `mp build … c [objects]` links C objects as units, and
+`scripts/test-examples.sh` builds three examples so. Dropping `cUnits` would leave those programs
+outside the theorem, which would weaken it. The statement takes both: C objects and C functions at
+addresses.
+
+## Event budgets
+
+- A budget counts the events of one class, and an event is of class `c` when its extern lists
+  `c`. The classes an extern lists are those it declares and each class they begin with, so a
+  budget of `stdio` counts the events of `stdio.out` and `stdio.in`, as a token of `stdio` covers
+  both. An extern that declares no class lists only its own name, so a namespace is never a
+  class.
+- The budgets live in `FnDecl.budgets?`, which only the elaborator reads. The link needs no field
+  of `Core.Decl`, because the bound per reactor step is the larger of the budgets of `init` and
+  `step` and `Link.Headline.events_within` takes the budgets of every symbol as a function. The
+  compile reads nothing of them, since an event is the same in Core and on the machine.
+- A function publishes its declared budget for each class it declares and its inferred budget for
+  every other class with an event, and a class it does not name has none. So a caller that reads
+  a callee's budgets by lookup reads zero exactly where the callee has no event, and
+  `Events.Scope.weight_of_not_mem` proves that a class neither the externs nor the callees name
+  weighs nothing.
+- A generic function that reaches the world publishes no budget, and its callers publish none and
+  refuse an `events` clause, because the body of its instance is not checked against a budget yet.
+- The program-level theorem assumes `Link.Checked`, that each function of each module passes its
+  check against one classification of externs and one budget per symbol, as the headline theorem
+  assumes `SourceObligations` of each function. `mp def` proves each function's check as
+  `f.events_le`. The elaborator does not yet refuse two declarations of one extern with different
+  classes, which would leave no single classification, so such a program is outside the theorem.
+- `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
+  event bound both instantiate it.
+
+## One spelling of each machine fact
+
+Each target states its facts about the machine once, in the generic spelling of
+`Backend.SelTarget` and `LinkTarget`, and keeps no twin in its own spelling.
+
+- `Backend.SelTarget.OneStep` speaks only of plain instructions, which every machine runs in one
+  step. RISC-V takes a long branch in two steps, so it could not give the old statement of every
+  step of `stepCode`. Now all three targets give `OneStep` and get `RunsIn.machine_le` from it.
+- The x86-64 reactor is proved over `ReactorCode`, like AArch64's and RISC-V's. Its prologue runs
+  through `RunsIn`, and its calls through `ReactorCode.call_enters`. `ReactorCode.stackFits` takes
+  the fact that the frame holds the root, so each target proves only that fact.
+- `X64.select_correct` is `Backend.select_correct` for `X64.target`, with no x86-64 spelling of
+  the statement between. The linker's proofs already read the generic one. The tests check the
+  generic premises.
+## Labels and constant time
+
+Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of
+`Millipede/Meta/Labeled.lean` is an abbreviation of `T`, so `mtyOfExpr` erases it and the type
+checker never compares labels. A label needs an order rather than equality, and putting it in
+`MTy` would have made every comparison of types decide flows. `checkLabels` of
+`Millipede/Meta/Label.lean` reads the labels from the binders' syntax, walks the typed body once
+after the linearity check, and publishes the labels of the parameters and the result in
+`FnDecl.labels`. An importer's calls are checked against that side table, and nothing after the
+check sees a label.
+
+A lattice is a Lean type with an instance of `LabelLattice`, which gives a decidable order, a join,
+the least label, whether the labels are of integrity, and the class of capability a release needs.
+The labels of one function come from one lattice, and a function with labels from two is refused.
+The library gives `Secrecy`, with `Secret` and `Public`, and `Trust` for integrity.
+
+A label written on a parameter, the result or a `let` is fixed. The label of any other variable is
+inferred as the join of everything assigned to it under the program counter of the assignment, so
+`let mut acc := 0` takes a secret label when a secret is folded into it. A label on a type
+ascription is refused, because an ascription is not a binder and its label would be lost. A loop's
+body is walked again until no label changes, at most 64 times.
+
+A `return`, `break` or `continue` under a secret program counter raises the label of everything
+after it, since whether the later code runs shows the condition. A call of a function that reaches
+the world is refused under a secret program counter, since the event of the call shows that it was
+made. A reference parameter has the label of its target, and a slice's length is public, because
+the language has no way to write a label on it.
+
+`declassify` lowers a secrecy label to the least label and `endorse` lowers an integrity label.
+Each refuses the other kind of lattice. When the lattice names a class of capability, the release
+takes a token of that class first, which `labelCall?` checks as a borrow. Both are kept as calls of
+their constants until the check, which reads and removes them.
+
+There is no label polymorphism. A function generic over a label needs the same machinery as unit
+polymorphism, which is deferred, and the examples need none. `ctSelect` is written twice, once in
+the tests and once in the example, because it cannot be generic.
+
+Constant-time mode is an option, `set_option mp.constantTime true`, and it is recorded in
+`FnDecl.labels`. It refuses a secret branch condition, loop bound, `match` scrutinee, array index,
+slice bound and operand of `&&` or `||`. It also refuses a secret operand of an operation in
+`ctVariableLatency`, and a secret argument of a function that was not checked in the mode. An
+extern's labels are trusted, as its contract is. The list of variable-latency operations belongs
+to the target, `Toolchain.variableLatency`, but the elaborator does not know the target, so it
+refuses the union of the targets' lists. A test checks that every target's list is in it.
+
+Noninterference is stated, as `Core.Noninterference.Statement` of
+`Millipede/Core/Noninterference.lean`, and not proved. Its premise is the judgment `FnLabelled`,
+which labels every cell of the store, and nothing decides it for a compiled function, because the
+labels are erased before Core. A Core-level checker needs five things. The elaborator emits a
+label for every binder of the Core term, including the temporaries its lowering introduces, and a
+reference is labelled by its target. `Core.Decl` carries the labels of each callee, as
+`CallLabels`, so that a call is checked against what its declaration publishes. A function
+`Core.checkLabels` decides `FnLabelled` from these labels, and a soundness lemma shows that it
+does. The proof of the statement follows the run as `Borrow.NoAlias.statement` does, relating two
+runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
+changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
+semantics on pairs of secrets and compares step counts, and the machine model is not run.
+
+## Calls of C through a hidden result pointer on the fixed-width targets
+
+AAPCS64 passes the hidden result pointer in `x8` and the RISC-V convention passes it as the first
+word, and neither gives it back, where Millipede's word convention passes it first and gives it
+back. A target's kit names, in `hidden`, the registers such a C function takes its words from, and
+selection moves the words there and calls. The pattern copies no result, and it refuses a
+destination live after the call, which holds for every call `lower` makes, since the caller reads
+the result from its own frame. The pointer need not be kept across the call for that reason.
+
+Selection cannot tell such a call from Lin, and on AArch64 the two conventions place the words in
+different registers, so each Lin function lists, in `cHidden`, the C functions it calls at such a
+signature. `lower` fills the list from the `extern c` calls of the body, and Linearize and the
+backend keep it. The list is per function and not per call, because one symbol has one signature.
+
+Selection's proof then needs the list to match the machine: a listed symbol is at an entry whose
+result goes through a hidden pointer, and an unlisted symbol is not. This is the field `hiddenAt` of
+`CalleesRealise` and `CalleesWithin`, which take the list as a parameter. `FnBuild.calleesWithin`
+proves it from the C functions the body calls and from the functions it calls realising their
+declarations, since a symbol a body calls as a function could otherwise be such a C entry. For that
+reason `Pending.Cost.Statement` takes the latter as a premise.
+
+A call of an imported function at such a signature keeps the word convention, because the callee
+is taken to be Millipede code. x86-64 needs no change, because the SysV convention passes the
+pointer first and returns it in `rax`, as the word convention does.
+## Relation-preserving places
+
+A guard belongs to a type, not to a field. `mp guard` declares an instance of `Guarded T` of
+`Millipede/Meta/Guard.lean`, a reflexive and transitive relation, and the elaborator finds it by
+instance search, as it finds `Data`. A structure is guarded field by field: a guarded field by its
+own relation and a field listed after `frozen` by equality. An array of a guarded type relates its
+elements one by one. A field's guard is therefore the guard of the field's type, and two fields of
+one type cannot carry two relations. This keeps the guard out of `MTy`, which every comparison of
+types reads, and it costs nothing in the examples, where each guarded field has a type of its own.
+
+The checks apply only to lent places, those a function reaches through an `&mut` parameter. A
+function's own locals are built freely, because a value reaches a lent place only through a write
+that `guardedAssign?` or `scanGuarded` of `Millipede/Meta/Relation.lean` sees, and those refuse a
+write inside a type with operations and a whole write of a place that holds guarded data. A lent
+place that holds guarded data is lent on only to an operation of its guard, to a function that
+publishes `keeps` for it, or to one that writes a frozen field.
+
+`f.keeps` is proved, not assumed. It is stated of the normal form, so it needs no change to Core
+or to the compile, and `checkSealed` accepts it as a contract statement. Its proof is one run of
+`vcgen` over a partial-correctness triple, whose exception postcondition is `True`, so it needs no
+precondition and no callee's contract beyond the callee's own `keeps`. Every loop takes the
+invariant `Tracks.holds`, which a class computes from the carried state's type, and every `if`
+followed by more statements is read with `Guard.bind_ite_tracks`, which carries the same
+proposition across the join. The proof is therefore linear in the number of `if`s in sequence, as
+the proof of `f.spec` is. `Spec.bind_ite`, which `f.spec` uses, left the facts about a join's
+result to `grind`, which hit its limit on the server's step. `Tracks` relates every carried value
+of a lent place's type to that place, so a function that carries a local of the same type as a
+lent place through a loop or a join has an unprovable invariant and publishes no `keeps`. A
+function that reaches the world or is generic publishes none either, since neither has a normal
+form of the shape the proof reads, and a caller that lends a guarded place to one is refused.
+
+An enum's transition relation is checked by the normal form. The assignment `p := e` to a place
+of such an enum becomes `let old := p; let new := e; require Step old new; p := new`, so the
+obligation is one of `f.spec`, and `grind` decides it in the arm of a `match` that fixed the old
+value. A write-once cell is an enum whose first constructor has no payload, and `mp guard T once`
+declares the transition relation `T.Fill` from that constructor to any value. There is no generic
+`Once T`, because a guard is an instance per type and a generic Millipede structure would need one
+instance per instantiation.
+
+A frozen field may be written by any function, and the write is published as
+`FnDecl.writesFrozen`, which a caller inherits from a callee as it inherits an effect. `mp program`
+refuses a `step` that writes a frozen field, and when the root is guarded it publishes
+`p.StepKeeps` and proves it as `p.step_keeps` from `step.keeps`. `Steps.recall` carries a
+predicate that the relation keeps from one step to every later one.
+
+Permutation-only slices are not built. A slice's final value is typed by the parameter's own
+value, which the guard's instance search does not reach, so `&perm` would need its own path through
+the checks of slices. Sticky failure belongs to the write cursors, and its flag could be a guard
+with operations, as `Budget` is.
+
+A call that lends an element of an array and another place at once is not covered by a typed term
+yet, so `serverStep` charges the work budget before it lends the connection. The admission of a
+callee's arguments now splits a structure's fields of an enum type, as it split an argument of an
+enum type, which `handle` needed.
+## Failure atomicity (F6)
+
+`mp def atomic f …` marks a function whose `err` leaves each exclusive parameter as it was. The
+word follows `def` and `inline`, so it reads as a property of the definition, as `inline` does.
+`FnDecl.atomic` publishes the mark, so a caller in another module reads it from the registry.
+
+The check in `Meta/Atomic.lean` is a dataflow pass over the typed body. Its state is the latest
+write that may have happened and the pending results of atomic calls, which become writes on their
+`ok` path. At a loop's head it iterates to a fixpoint, since a write in one iteration precedes an
+`err` in the next. The check is a filter and a source of hints, and the proof is the evidence: it
+refuses with the write and the `err` it names, and it gives `vcgen` one invariant per loop, which
+says that the carried exclusive parameters are unchanged while no write has happened. A wrong
+check therefore leaves `f.atomic` unproved rather than proving something false, and the seeded bug
+of `Tests/MetaAtomic.lean` shows it.
+
+The clause `∀ e, result = err e → p' = p ∧ …` is conjoined into `f.Post`, so a caller's `vcgen`
+sees it with no new lemma. It is also stated alone as `f.atomic`, proved first, and `f.spec` is
+proved from the `ensures` clause and `f.atomic` by `Atomic.post_and`, so neither the automation nor
+the user proves the clause twice. `f.atomic` is a contract theorem that `contractStatement`
+regenerates, so the checks of sealed theorems accept it. `Atomic.keeps` turns the clause into the
+step that an invariant needs, given the `ok` path alone, as `SessionServer.handle_keeps` uses it.
+
+An atomic function returns a `Result`, has an exclusive parameter, is neither generic nor
+effectful, and takes no exclusive slice or cursor. A slice's final value is not of its parameter's
+type, and the other cases would need their own invariants; each is refused with its reason. There
+is no `mp prove` for `f.atomic`: when the automation fails, the theorem is unproved and `mp prove`
+proves the whole postcondition.
+
+`Proofs.loopWorlds` counted only the last loop of a block, because a `return` in a `match` arm left
+the fold's step. It now counts every loop, so functions with a loop followed by another loop or an
+`if` with a loop prove automatically. It still skips loops inside a `match` arm, which the atomic
+check's hints include.
+## Extern contracts, trace invariants and monitors
+
+- An extern's contract is an assumption about the world, and the proofs never take it as a fact
+  about every oracle. The theorems of the compiler hold for every oracle, so `mp extern ... ensures
+  Q` defines `f.Assumption`, the predicate that an event of `f` answers as `Q` says
+  (`Effect.Answers`), and the extern's triple gives `Q` of a result only where the call's event
+  meets it. A caller states the assumption over its own events, as `Trace.Always f.Assumption
+  events → ...`. The trace corollary assumes that the oracle meets every assumption of the program
+  (`Link.OracleMeets`), and the ledger lists each contract, as DECISIONS 37 asks of every assumption
+  stronger than the weakest model of the world. A contract stated unconditionally in a function's
+  postcondition would make every theorem about the program false of some oracle.
+- A contract reads the result as a number, and the result of an extern with a contract is a word, a
+  byte or `Unit`, which read the same at every width. A `usize` result would need the contract to
+  say which width it means, as the contract of an event's words does, and no example needs it.
+- `p.Assumed` is the conjunction of the assumptions of every extern with a contract that the
+  program's module sees, not only of those its functions call. An extra assumption is about the
+  events of an extern the program never calls, so it only strengthens the hypothesis on the oracle,
+  and gathering the externs a program reaches would need a walk over its units.
+- `mp build` writes the ledger beside the executable, at `path.ledger`, from `Build.ledger`, which
+  `Tests/E2EMain.lean` uses as well. Before this round only the end-to-end test wrote a ledger. The
+  ledger it writes names no theorem, since `mp build` checks no proof of the headline.
+- The trace invariant of `mp program` is stated over the Lean root and the trace, and its
+  obligations, `p.TraceObligations`, over the contracts `init.Post` and `step.Post`, so the program
+  proves it as ordinary Lean with no Core term in sight. `Link.TraceObligations.ofReactor` reads it
+  over Core values. Both `init` and `step` must be effectful, since a pure function has no trace
+  contract; a reactor that makes no extern call has the empty trace and needs no invariant over it.
+  The clause `trace T` comes before `invariant I`, so that a program without it is written as
+  before.
+- A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes, which
+  replaces session types: a program is one participant, and its side of a protocol is the sequence
+  of its events. The monitor's state is a function of the root, `Monitor.Conforms m view`, rather
+  than a field of it, so it costs nothing at run time without ghost data, whose fields are only
+  propositions today. A protocol whose state the root does not determine would keep it in a field.
+- The automation of `mp def` does not compute a monitor over the events of a body: `grind` reaches
+  its limits on the instances a run over five or six events needs. So the line server's contracts
+  state the shape of each step's events, their names, number and the answer of the read, which the
+  automation proves, and `lineServer_traceObligations` runs the monitor over those shapes with
+  `simp`. The automation now also gives `grind` the postcondition of an extern with a contract.
+- The past-time operators `Previously`, `Since` and `Historically` are in `Meta/Trace.lean` with
+  their rules for one more event. They cost about 40 lines, and a monitor states the same protocols
+  more directly, so the line server uses a monitor.
+
+## Layout descriptions (F3)
+
+Byte-order fields, bitfields, flag sets and tables computed from a specification are built, each
+as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
+
+- A byte-order field is a structure `Bytes2 order`, `Bytes4 order` or `Bytes8 order` of `Arr UInt8
+  w`, whose order is a type index, and `BE2` to `LE8` abbreviate the six types. `Lib/Bytes.lean`
+  defines them with `decodeBE`, `encodeBE` and their little-endian forms, and proves the round
+  trip `decodeBE_encodeBE` once for every width.
+- A field is read with `BE2.get x` and made with `BE2.of v`, rather than `x.get` and `x.set v`. The
+  language has no dot-call, and a field is a value of two to eight bytes, so a write replaces the
+  whole field, as `h.totalLen := BE2.of v`, and needs no old value. `of` requires `v < 2^16` or `v <
+  2^32`, and the field of eight bytes requires nothing. The getters of two and four bytes also
+  ensure that the result is below `2^16` or `2^32`, which a caller that adds fields needs and would
+  otherwise prove from `decodeBE_lt`.
+- The three commands are `mp bitfield`, `mp flags` and `mp table`, with the prefix of every
+  command of the language.
+- A bitfield is a `UInt8` or a `UInt64`, since the language has no words of 16 or 32 bits, and its
+  fields cover the word exactly, from the most significant bit down. Reserved bits are a named
+  field, so a declaration states the whole layout and a field that does not fit is refused. Each
+  field `f` of `T` is the model `T.f x : Nat`, `bitsAt` of the word, a getter `T.getF` that returns
+  a `UInt64`, since contracts read words as numbers, and a setter `T.setF` that takes one, requires
+  that it fits and ensures that `f` reads it back and every other field reads as before.
+- The generated proofs cite lemmas proved once in `Meta/Bits.lean`: `toNat_getField`,
+  `toNat_setField`, `bitsAt_setField_same` and `bitsAt_setField_other`. Each declaration proves by
+  `decide` only that a setter's mask clears its field, `ClearMask` over at most 64 bits, and the
+  numeral facts of the offsets. Neither `bv_decide` nor `native_decide` is used.
+- `Flags E` and the lemmas of its model are in `Meta/Bits.lean`, beside the bitfield lemmas, and
+  not in the library, because `mp flags` generates code that names them and the modules of the
+  library are not precompiled. `mp flags S : E` derives `FlagEnum E` from the constructors' order,
+  which needs `E` to derive `DecidableEq`, and generates `S.single`, `S.insert`, `S.erase`,
+  `S.contains`, `S.union` and `S.inter` for that enum, because a function generic over a type index
+  is refused. A constructor's mask is a literal in a `match`. There is no `S.empty`: a function
+  without parameters cannot be called, and the empty set is the literal `⟨0⟩`.
+- `mp table t : Arr T N := spec` defines `t`, the theorem `t.get : t[i] = f i` when `spec` is
+  `Arr.ofFn f`, and the function `t.make ()` that returns the literal array, since Core has no
+  read-only data. A program makes the table once and passes it by reference, and a function that
+  reads it requires `tab = t`. The command computes the entries with the kernel's `whnf`, and
+  `t.make` is proved by `rfl`, so the specification must reduce in the kernel: `crcStep` iterates
+  with `Nat.repeat`, since a loop over `[0:8]` is well-founded recursion, which does not. Entries
+  are `UInt8` or `UInt64`, and a table has from 1 to 65536 of them.
+- A table indexed by an enum, `Table E T`, is not built. An enum has no operation that gives its
+  tag, the example needs none, and a flag set covers the enums that index bits.
+- An array of at least 256 elements accepts an index of type `UInt8`, which the check of
+  `Meta/Check.lean` converts to a size, and any other index is a size as before. The bound is still
+  an obligation of `vcgen`, which the automation of `mp def` proves from the index's type and a
+  proof by hand from `UInt8.toNat_lt`.
+- The option `mp.autoProve`, true by default, can be set false for one `mp def`, which then leaves
+  its specification to the `mp prove` that follows without trying the automation or warning.
+  Every function that the three commands generate uses it, as do the functions of
+  `Lib/Bytes.lean` and the sums of the examples, where a failing `grind` costs seconds and its
+  diagnostics hide the goal.
+- The modules of `Millipede.Tests` are precompiled, and one that imports a module of the library
+  or of the examples fails with an environment extension used twice. So `Tests/MetaLayout.lean`
+  tests the commands alone, and the examples hold the refusal of a little-endian field where a
+  big-endian one is expected and the check value of the CRC.
+## Generic structures and generic calls
+
+- A parameter of a structure or enum that the type of a data field names is a type parameter, of
+  type `Type`, or a size parameter, of type `Nat`, and every other parameter is a type index.
+  `Meta.layoutParams` tells them apart from the fields alone, so `Vec T n` with a field `Arr T n`
+  has two layout parameters and `Door s` has one index. A field's type that names a parameter of
+  any other kind is refused, because a field's Core type may vary only with what an instance
+  gives it.
+- `deriving Data` on a type with layout parameters gives one instance that takes `Data T` for each
+  type parameter, so the Core type of `Vec UInt64 16` is the structure of `Arr UInt64 16` and
+  `usize`. The theorem `Vec.layout_ty` states that Core type as `Core.Ty.inst` of the type with
+  placeholders at `Data.ty T` and `n`, which the kernel checks by reduction.
+- The head of a user type in the elaborator keeps its indices and leaves its layout arguments to
+  its fields, which `mtyOfExpr` reads at the arguments given. Its Lean type names a parameter of
+  the generic function being checked as a loose bound variable of the parameter's position, so the
+  head reads alike wherever the parameter is bound, and `TyHead.typeIn` puts the parameter's
+  local back. Matching a parameter's type against an argument's matches the fields of two heads
+  of the same type.
+- A generic function may call another generic function at any arguments, its own type and size
+  parameters among them. Such a call is of an instance whose arguments name the caller's
+  placeholders, and the module lists it with the others. The driver checks the call against the
+  callee's signature at those arguments, and the caller's declaration adds the callee's cost and
+  stack at the caller's quantities, through `Core.Generic.substPoly`. A module that is not generic
+  calls only instances whose arguments have no placeholder.
+- A module's unit records, for each generic function, the instances its body calls, which
+  `Driver.compileUnit` reads off the body when it compiles the module. `Driver.withInstances`
+  starts from the instances the units list without placeholders. For each instance it reads the
+  record of its owner's unit for the generic function and puts the instance's arguments in place
+  of the placeholders. It repeats this until a round finds no new instance, which takes at most one
+  round per generic function, because a generic function calls only functions before it. The
+  driver reads no body of another unit to find instances, only these lists.
+- An instance is compiled from its generic body with each call of an instance renamed to that
+  instance at the instance's arguments, by `Core.Fn.renameCalls`. The compile knows the owner's
+  declarations, those its module was compiled against and the declarations of the instances the
+  body calls, each instantiated from a generic declaration among the first two. So every instance
+  is still compiled in its defining module's unit against that module's declarations.
+- The statements of a generic function's caller cite the callee's statements at the instance's
+  arguments, where a type argument may be a type parameter of the caller. The Core term the
+  statements are about calls the instance under its symbol with placeholders, and the compiled
+  instance calls it under the renamed symbol. No theorem yet connects the two, which is part of
+  bringing instance units under the headline.
+- The Core statements of a generic function assume, for each type parameter `T`, that every Lean
+  value of `T` is a value of `Data.ty T`, the hypothesis `T_admits`, because a call of an instance
+  at `T` passes such values. A `usize` is a Lean `Nat`, so a type that holds one has values too
+  large for a word, and at such a type the hypothesis would be false. A type argument therefore
+  holds no `usize`, reference or slice, which `Core.Generic.argsFit` checks with `Ty.fitsParam`. A
+  `Vec T n` counted by a `usize` is no type argument, while a structure counted by a word is, so a
+  container of containers counts its inner ones by words.
+- A generic function may have a precondition, which its normal form tests as a concrete one's
+  does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
+  parameters, since it names the callees' statements at the instances it calls.
 
 ## Write cursors
 

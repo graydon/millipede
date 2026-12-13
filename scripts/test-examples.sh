@@ -12,8 +12,10 @@
 # responses with the writers of Millipede/Examples/WireA.lean and WireB.lean, once with a test of
 # room and once with a sticky writer, and compares the bytes written. The reactor `capUpper` of
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
-# on the inputs of `upper`. Every output and exit status is compared with that of
-# scripts/examples/reference.py.
+# on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/LineServer.lean, whose
+# C functions are declared in LineProto.lean, runs on the inputs of scripts/examples/lineServer, and
+# its ledger must list the contract of `mp_readbyte`. Every output and exit status is compared with
+# that of scripts/examples/reference.py.
 #
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
@@ -48,7 +50,8 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
-mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets"
+mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
+  "$clean/line"
 cat >"$work/emit.lean" <<EOF
 import Millipede.Examples.Basic
 import Millipede.Examples.Http
@@ -56,6 +59,7 @@ import Millipede.Examples.CapUpper
 import Millipede.Examples.GenericC
 import Millipede.Examples.CursorB
 import Millipede.Examples.WireB
+import Millipede.Examples.LineServer
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -70,6 +74,9 @@ mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
 mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
 mp emit Millipede.Examples.CapUpper "$clean/capupper/capupper.o"
 mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o"]
+mp emit Millipede.Examples.LineProto "$clean/line/lineproto.o"
+mp emit Millipede.Examples.LineServer "$clean/line/lineserver.o"
+mp build Millipede.Examples.Line.lineServer "$clean/line/lineServer.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
 mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
@@ -137,10 +144,16 @@ for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   fi
 done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
-    run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper); do
+    run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
+    run_reactor "$clean/line" lineServer); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
+# The ledger `mp build` writes beside the line server lists the contract of `readByte` as an
+# assumption about the world.
+if ! grep -q '^extern contract: mp_readbyte' "$clean/line/lineServer.run.ledger"; then
+  echo "test-examples: the ledger of lineServer does not list the contract of mp_readbyte"; status=1
+fi
 # Run the executable of the target $1 under the emulator $2 and print its output and exit status.
 run_target() { timeout 20 $2 "$clean/targets/$1" 2>&1; echo "exit $?"; }
 expect=$(run_target x86_64-linux "")

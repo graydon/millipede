@@ -393,6 +393,35 @@ def xPairFn : Fn where
     .letIn .u64 (.read (.field (.var 1) 1)) <|
     fold [(.u64, 1), (.u64, 0)]
 
+/-- `mp_x_triple(x)` calls the C function `c_triple(x, 2, 3)`, which returns three words through
+the hidden result pointer, and returns the fold of the three words and `x`. -/
+def xTripleFn : Fn where
+  name := "mp_x_triple"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn triple (.call (.externC "c_triple") ⟨[.u64, .u64, .u64], triple⟩
+      [.var 0, word 2, word 3]) <|
+    .letIn .u64 (.read (.field (.var 0) 0)) <|
+    .letIn .u64 (.read (.field (.var 1) 1)) <|
+    .letIn .u64 (.read (.field (.var 2) 2)) <|
+    fold [(.u64, 2), (.u64, 1), (.u64, 0), (.u64, 4)]
+
+/-- `mp_x_hidden7(x)` calls the C function `c_hidden7(x +% 1, …, x +% 7)`, which returns three
+words through the hidden result pointer, so with the pointer the call fills the eight argument
+registers, and returns the fold of the three words and `x`. -/
+def xHidden7Fn : Fn where
+  name := "mp_x_hidden7"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    offsets 7 1 <|
+    .letIn triple (.call (.externC "c_hidden7") ⟨List.replicate 7 .u64, triple⟩
+      ((List.range 7).map fun i => .var (6 - i))) <|
+    .letIn .u64 (.read (.field (.var 0) 0)) <|
+    .letIn .u64 (.read (.field (.var 1) 1)) <|
+    .letIn .u64 (.read (.field (.var 2) 2)) <|
+    -- the fields are at 0 to 2, the triple at 3, the offsets at 4 to 10 and `x` at 11
+    fold [(.u64, 2), (.u64, 1), (.u64, 0), (.u64, 11)]
+
 /-- The signature of `cimp_pair`. -/
 def cimpPairSig : Sig := ⟨[.u64, .u64], .pair .u64 .u64⟩
 
@@ -569,7 +598,8 @@ def cases : List AbiCase := List.map AbiCase.mk <|
     sliceSumFn, sliceFillFn, sliceFill2Fn, sliceLateFn, sliceStackFn].map (single ·) ++
   (List.range 11).map (fun n =>
     single (callWords s!"mp_x_call{n}" (.externC s!"c_take{n}") n)) ++
-  [xMixedFn, xRetU8Fn, xRetBoolFn, xBytesFn, xVoidFn, xRefFn, xPairFn].map (single ·) ++
+  [xMixedFn, xRetU8Fn, xRetBoolFn, xBytesFn, xVoidFn, xRefFn, xPairFn, xTripleFn,
+    xHidden7Fn].map (single ·) ++
   [single (callWords "mp_y_take8" (.fn "cimp_take8") 8)
       [("cimp_take8", ⟨List.replicate 8 .u64, .u64⟩)],
     single (callWords "mp_y_take7" (.fn "cimp_take7") 7)

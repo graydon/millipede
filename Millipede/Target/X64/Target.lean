@@ -44,6 +44,7 @@ def target : Backend.SelTarget where
   syscalls := (·.syscalls)
   executable := executable
   cCall env addr := (cEntryAt env addr).map (cCallMeaning env.oracle)
+  cHiddenAt env addr := (cEntryAt env addr).any (·.hiddenResult)
   step := step
   pc := (·.rip)
   withPc state rip := { state with rip }
@@ -57,7 +58,7 @@ def target : Backend.SelTarget where
   sp := .rsp
   fp := .rbp
   retBytes := 8
-  retAt state retAddr := state.load 8 (rspMem 0) = some retAddr
+  retAt state retAddr := state.load 8 (Sel.slotMem 0) = some retAddr
   trapReady := trapReady
   kit := Sel.kit
   codeAlign := 1

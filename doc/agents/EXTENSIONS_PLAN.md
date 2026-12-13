@@ -46,6 +46,47 @@ Deferred or cut:
 - Index-linked lists, scoped acquisition and a bit-level cursor for compression are candidates for
   the last phase, if capacity remains. Range types, fixed point and register blocks are left out.
 
+## Results for the owner
+
+Each line gives the lead's verdict and what the agent judged, briefly.
+
+- F7, event budgets: keep. It is proved down to the machine in about 540 lines and reports real
+  bounds on existing code, such as 84 writes per step for `httpStep`. Its weak point is that
+  extern classes must agree across modules, and nothing checks that yet.
+- F8, labels and constant time: keep. ChaCha20 and a constant-time comparison check with no
+  annotations inside the bodies. Labels live in a table of `FnDecl`, not in `MTy`. Without label
+  polymorphism, helpers are written twice, which is the first thing a large program would miss.
+  Noninterference is the open claim `Core.Noninterference.Statement`, and it needs a checker over
+  Core before it can be proved.
+- F6, failure atomicity: keep. It is proved, and a caller's invariant proof sees only the `ok`
+  path. It does not cover slices, generic functions or effectful functions, and real servers will
+  want atomic slices.
+- F4, extern contracts, trace invariant and monitors: keep. The line server's conformance to its
+  protocol is proved down to the machine, with extern contracts as hypotheses on the oracle and
+  listed in the ledger. `grind` does not run monitors, so contracts state the shape of each step's
+  events and a short proof by hand runs the monitor.
+- N2, the C headline: proved for x86-64, and the link checks C addresses. The statement as first
+  written was false in three ways, and each was fixed rather than weakened.
+- F1, generic structures and nested generic calls: keep, since the containers need them. The
+  instance set is closed at the link from the lists each unit records. A type argument may not
+  hold a `usize`, which is sound but forbids nesting containers counted by `usize`. No theorem
+  yet joins a caller's placeholder symbol to the renamed symbol the instance is compiled under,
+  so generic instances are not covered by the headline.
+- F3, byte-order fields, bitfields, flag sets and `mp table`: keep. Contracts read field numbers
+  and never bits, and the CRC proof is a fold over the table's specification. Ones'-complement
+  sums still need tactic boilerplate and take about 35 seconds to elaborate. `Table E T` was left
+  out.
+- F5, relation-preserving places: keep. Freshness, terminal states and frozen configuration hold
+  across steps with no invariant. The first wall in a real server is that no `keeps` is published
+  for effectful or generic functions. `&perm` slices were not built.
+- N3, C calls on AArch64 and RISC-V with the hidden result pointer: done, in the shared selection
+  proof. A call of an imported Millipede function at a hidden-result signature still uses the word
+  convention on those targets.
+- Every agent hit one friction: a test module cannot import a module of `Lib` or `Examples`,
+  because the two are built with different precompilation settings.
+- N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
+  generic interfaces.
+
 ## Phases
 
 Phase 1 runs twelve agents at once, each in its own worktree:
@@ -65,7 +106,12 @@ Phase 1 runs twelve agents at once, each in its own worktree:
 | N3 | C calls for AArch64 and RISC-V, and the hidden result pointer | `Target/A64`, `Target/RV64`, `doc/claims/abi.md` |
 | N4 | the cleanups of `NEXT.md` | `Link/Stub.lean`, `Backend/SelCount.lean` |
 
-Phase 2 starts when F1 merges: C1 builds `Vec`, `Ring` and `SortedVec`, and C2 builds `Map`.
+Phase 2 starts when F1 merges: C1 builds `Vec`, `Ring` and `SortedVec`, and C2 builds `Map` and,
+if it fits, `Links`. Beside them, five agents take the gaps the first reports named. G1 proves the
+C headline for AArch64 and RISC-V and fixes hidden-result calls of imported functions. G2 extends
+`keeps` and `atomic` to effectful and generic functions. G3 adds label polymorphism, a label checker
+over Core and the noninterference proof. G4 brings generic instances under the headline. G5 lets
+tests import `Lib` and `Examples`.
 
 Phase 3 writes three programs that use the round's features together and judge them: a small
 message broker or key-value server, a constant-time cipher, and a compressor with a CRC. Then the

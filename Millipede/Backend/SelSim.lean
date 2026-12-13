@@ -186,6 +186,7 @@ structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
     ⟨image.placement.codeBase, bytes⟩ ∈ image.placement.code
   /-- the symbols the function calls realise the call environment, each within its cost -/
   callees : t.CalleesWithin image.env image.placement image.calls image.cost (callSyms image.fn.code)
+    image.fn.cHidden
 
 /-- Every symbol the function calls has a cost, none above `limit`, so a call of one takes at most
 `limit` steps. -/

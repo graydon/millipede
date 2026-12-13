@@ -41,6 +41,18 @@ structure CapSig where
   gated : Bool := false
   deriving Inhabited
 
+/-- The labels of a function's parameters and result, which callers' checks read and nothing
+after the elaborator does. Each is the join of the labels written in the type, reduced, or `none`
+for a type without labels, which has the least label. This is data. -/
+structure LabelSig where
+  /-- the label of each parameter as a caller writes it, capabilities included, in order -/
+  params : List (Option Expr) := []
+  /-- the label of the result -/
+  result : Option Expr := none
+  /-- whether the body was checked in constant-time mode -/
+  constantTime : Bool := false
+  deriving Inhabited
+
 /-- The declaration record of a Millipede function or extern: what a caller's check, its normal
 form and its proofs read of the function. This is data, published to importing modules, and it
 holds no body. -/
@@ -72,6 +84,11 @@ structure FnDecl where
   effects : List Name := []
   /-- the capability parameters and result, which the Core signature leaves out -/
   caps : CapSig := {}
+  /-- the labels of the parameters and result, which the Core signature leaves out -/
+  labels : LabelSig := {}
+  /-- the event budgets, each class with the most events of it that one call appends, declared or
+  inferred; none when a callee has none, and unused for an extern -/
+  budgets? : Option (List (String × Nat)) := some []
   /-- whether the function is marked `inline`, so that its module's interface publishes its
   body -/
   inline : Bool := false
@@ -85,6 +102,12 @@ structure FnDecl where
   the place over the parameters, in which parameter `k` is the variable with unique id `k`, and
   whether the accessor has a `requires` clause, which each use then tests -/
   accessor? : Option (Pl × Bool) := none
+  /-- whether the function writes a frozen field of a place it is lent, directly or through a
+  callee, which only `init` and the functions it calls may do -/
+  writesFrozen : Bool := false
+  /-- whether the function is marked `atomic`, so that its postcondition says that an `err`
+  leaves each exclusive parameter as it was, which a caller's check of atomicity reads -/
+  atomic : Bool := false
   deriving Inhabited
 
 /-- Whether the function calls an extern, directly or through its callees; such a function has

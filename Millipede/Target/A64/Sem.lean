@@ -38,6 +38,10 @@ def syscallAbi : Backend.SyscallAbi Reg :=
 /-- The registers that carry the first argument words of a call of C, in order. -/
 def cArgRegs : List Reg := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
 
+/-- The registers that carry the first argument words of a call of C whose result goes through a
+hidden pointer: AAPCS64 passes the pointer in `x8` and the other words as for any call. -/
+def cHiddenArgRegs : List Reg := .x8 :: cArgRegs
+
 /-- The registers that a call of C may change, besides those that hold its results: the
 caller-saved registers of AAPCS64, `x18` the platform register among them, and the link register. -/
 def callerSavedRegs : List Reg :=
@@ -196,16 +200,19 @@ def MachState.returned (state : MachState) (outcome : CallOutcome 64) (next : Bi
 
 /-- The state after a call of the C function `entry`: one extern call against the oracle, with the
 argument words from the argument registers and then from the stack from `sp` up, then a return to
-`next` as `returned` says. The call is stuck unless `sp` is 16-byte aligned. -/
+`next` as `returned` says. A function whose result goes through a hidden pointer takes that
+pointer from `x8` and does not give it back, so no result register holds a word after it. The
+call is stuck unless `sp` is 16-byte aligned. -/
 def callC (env : MachEnv) (state : MachState) (entry : CEntry) (next : BitVec 64) :
     Option MachState := do
   let sp ← state.regs .sp
   if sp.toNat % 16 != 0 then none
-  let regArgs ← (cArgRegs.take entry.arity).mapM state.regs
-  let stackArgs ← (List.range (entry.arity - cArgRegs.length)).mapM fun i =>
+  let argRegs := if entry.hiddenResult then cHiddenArgRegs else cArgRegs
+  let regArgs ← (argRegs.take entry.arity).mapM state.regs
+  let stackArgs ← (List.range (entry.arity - argRegs.length)).mapM fun i =>
     state.load .w8 .sp (8 * i)
   let outcome ← cCallMeaning env.oracle entry state.world (regArgs ++ stackArgs) state.mem
-  return state.returned outcome next
+  return state.returned (if entry.hiddenResult then { outcome with results := [] } else outcome) next
 
 /-- The state after the instruction at `state.pc`, given the next instruction's address. -/
 def exec (env : MachEnv) (state : MachState) (next : BitVec 64) : MachInstr → Option MachState

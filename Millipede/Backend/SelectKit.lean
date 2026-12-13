@@ -62,6 +62,8 @@ structure SelCtx (R : Type) where
   live : LiveInfo
   /-- the first label the Lin code does not use, from which patterns take their own -/
   freshBase : Nat
+  /-- the C functions with a hidden result pointer the function calls -/
+  cHidden : List String := []
 
 namespace SelCtx
 
@@ -177,6 +179,10 @@ structure SelKit (R I : Type) extends MoveKit R I where
   leave : Frame R → List I
   /-- the return -/
   ret : I
+  /-- the registers a C function whose result goes through a hidden pointer takes its first
+  argument words from, the pointer first, when its convention passes that pointer otherwise than an
+  ordinary call's first word or does not return it -/
+  hidden : Option (List R) := none
 
 namespace SelKit
 
@@ -207,6 +213,29 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
   let resultCode ← kit.parallelMove kit.temp
     ((dsts.zip kit.conv.results).map fun (dst, r) => { dst, src := .loc (.reg r) })
   return kit.stackArgCode args ++ argCode ++ [kit.call sym] ++ resultCode
+
+/-- The pattern of a call of a C function whose result goes through a hidden pointer, on a target
+whose convention passes that pointer otherwise or does not return it: the argument words moved at
+once to the registers `regs` the function takes them from, and the call. The caller does not read
+the pointer back, because it addresses the result in its own frame, so the pattern refuses a
+destination that is live after the call. It also refuses argument words past the registers. -/
+def selectCallHidden (ctx : SelCtx R) (pc : Nat) (regs : List R) (sym : String)
+    (args : List (Src (Spot R))) (dsts : List (Loc R)) : Except String (List I) := do
+  if args.length > kit.conv.args.length || args.length > regs.length then
+    ctx.refuse s!"a call of {sym}, whose result goes through a hidden pointer, with {args.length} argument words"
+  if dsts.any fun dst => ctx.live.liveAfterAt pc (Backend.locIndex kit.regNum kit.regCount dst) then
+    ctx.refuse s!"a call of {sym} whose hidden result pointer is read after it"
+  let argCode ← kit.parallelMove kit.temp (regMoves regs args)
+  return kit.stackArgCode args ++ argCode ++ [kit.call sym]
+
+/-- The pattern of a call: a call of a C function whose result goes through a hidden pointer as
+the target's `hidden` says, when it says so, and otherwise an ordinary call. -/
+def selectCallAt (ctx : SelCtx R) (pc : Nat) (sym : String) (args : List (Src (Spot R)))
+    (dsts : List (Loc R)) : Except String (List I) :=
+  match kit.hidden with
+  | some regs => if ctx.cHidden.contains sym then kit.selectCallHidden ctx pc regs sym args dsts
+    else kit.selectCall ctx sym args (dsts.map ctx.spot)
+  | none => kit.selectCall ctx sym args (dsts.map ctx.spot)
 
 /-- The registers a system call pattern overwrites and must give back: those of `saveOrder` that
 are live after the instruction, except the destination. -/
@@ -241,7 +270,7 @@ def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except Strin
   | .frameAddr dst offset => kit.frameAddr ctx (ctx.spot dst) (ctx.frame.dataOffset + offset)
   | .load dst width addr offset => kit.load ctx (ctx.spot dst) width (ctx.src addr) offset
   | .store width addr offset src => kit.store ctx width (ctx.src addr) offset (ctx.src src)
-  | .call sym args dsts => kit.selectCall ctx sym (args.map ctx.src) (dsts.map ctx.spot)
+  | .call sym args dsts => kit.selectCallAt ctx pc sym (args.map ctx.src) dsts
   | .syscall args dst => kit.selectSyscall ctx pc (args.map ctx.src) (ctx.spot dst)
   | .label l => .ok [kit.label l]
   | .jmp l => .ok [kit.jmp l]
@@ -296,7 +325,7 @@ def locIndex : Loc R → Nat := Backend.locIndex kit.regNum kit.regCount
 def ctxOf [BEq R] (fn : Lin.Fn (Loc R)) : SelCtx R :=
   { name := fn.name, frame := Frame.layout kit.frameConv fn, regNum := kit.regNum,
     live := LiveInfo.ofFn kit.locIndex fn,
-    freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1 }
+    freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1, cHidden := fn.cHidden }
 
 /-- Select a Lin function: check its locations, result words, frame and liveness, and emit its
 prologue and the pattern of each instruction. -/

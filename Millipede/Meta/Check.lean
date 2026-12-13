@@ -5,8 +5,12 @@ public import Millipede.Meta.Ops
 public import Millipede.Meta.Place
 public import Millipede.Meta.Capability
 public import Millipede.Meta.Slice
+public import Millipede.Meta.Label
+public import Millipede.Meta.Relation
 public meta import Lean
+public meta import Millipede.Meta.Label
 public meta import Millipede.Meta.Slice
+public meta import Millipede.Meta.Relation
 public meta import Millipede.Meta.Place
 public meta import Millipede.Meta.Quantity
 public meta import Millipede.Meta.Capability
@@ -206,12 +210,13 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   | _, _ => throwError "this type is not a Millipede type:{indentExpr e}"
 
 /-- The Millipede type of the user type with head `head`: its fields, or its constructors with
-their payloads, none of which depends on the indices. -/
+their payloads, at the type's arguments, of which only its type and size parameters change them. -/
 partial def userTyOf (head : TyHead) : MetaM MTy := do
   let c := head.decl
+  let args := (← head.typeIn).getAppArgs
   if isStructure (← getEnv) c then
-    return .struct head (← (← structFieldTypes c).mapM fun (f, t) => return (f, ← mtyOfExpr t))
-  let ctors ← (← ctorFieldTypes c).mapM fun (ctor, fields) => do
+    return .struct head (← (← structFieldTypesAt c args).mapM fun (f, t) => return (f, ← mtyOfExpr t))
+  let ctors ← (← ctorFieldTypesAt c args).mapM fun (ctor, fields) => do
     match fields with
     | [] => return (ctor, none)
     | [(_, t)] => return (ctor, some (← mtyOfExpr t))
@@ -631,7 +636,7 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
     let base ← checkPlace ctx a
     match base.ty with
     | .arr elem _ | .slice _ elem =>
-      let i ← checkExpr ctx i (some .usize)
+      let i ← byteIndex? ctx base.ty i <|> checkExpr ctx i (some .usize)
       return .index base i elem
     | ty => throwErrorAt a "only an array is indexed, but this has type {ty.display}"
   | `($e.$f:ident) =>
@@ -645,6 +650,15 @@ partial def checkPlace (ctx : CheckCtx) (stx : Term) : CheckM Pl := do
       | throwErrorAt stx "this is not a place, which is a variable or a part of one"
     return p
   | _ => throwErrorAt stx "this is not a place, which is a variable or a part of one"
+
+/-- A byte `i` that indexes an array of at least 256 elements, converted to a size, which needs
+no obligation because every byte is in range; fails for any other index. -/
+partial def byteIndex? (ctx : CheckCtx) (ty : MTy) (i : Term) : CheckM Ex := do
+  let .arr _ n := ty | failure
+  unless 256 ≤ n && !isNumeral i do failure
+  let e ← checkExpr ctx i none
+  unless e.ty == .u8 do failure
+  return .un .toUsize .u8 .usize e
 
 /-- The place a use of an accessor names, or none when `f` names no accessor. -/
 partial def accessorPlace? (ctx : CheckCtx) (stx : Syntax) (f : Ident) (args : Array Term) :
@@ -672,6 +686,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
   if callee? == some narrowName && args.size == 1 then
     return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
+  if let some e ← labelCall? stx callee? args expected (checkExpr ctx) then
+    return e
   if let some e ← ctorApp? ctx f args expected then
     return e
   if let some p ← accessorPlace? ctx stx f args then
@@ -771,6 +787,12 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         return reqs ++ (← checkBlock ctx' rest valueTy)
     let (sliced?, reqs) ← withRequires (sliceStmts? (sliceChecker ctx) stx)
     if let some sts := sliced? then
+      if last && valueTy != .unit then
+        throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
+      return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
+    -- an assignment to a guarded place is refused or tests its transition relation
+    let (guarded?, reqs) ← withRequires (guardedAssign? (sliceChecker ctx) (refuseReadOnly ctx) stx)
+    if let some sts := guarded? then
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
       return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)

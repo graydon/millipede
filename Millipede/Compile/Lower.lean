@@ -895,6 +895,25 @@ def lowerParams (width : Width) (body : Exp) :
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
   | _, _, _, _ => refuse "a signature with the wrong number of parameter classes"
 
+/-- The calls of C functions a term makes, with their symbols and signatures. -/
+def externSites : Exp → List (String × Sig)
+  | .call (.externC sym) sig _ => [(sym, sig)]
+  | .letIn _ a b | .seq a b | .ite _ a b => externSites a ++ externSites b
+  | .assign _ rhs => externSites rhs
+  | .loop _ _ _ _ body => externSites body
+  | .matchEnum _ arms => armSites arms
+  | .switch _ _ arms dflt => armSites arms ++ externSites dflt
+  | _ => []
+where
+  /-- The calls of C functions the arms of a `match` make. -/
+  armSites : ExpList → List (String × Sig)
+    | .nil => []
+    | .cons arm rest => externSites arm ++ armSites rest
+
+/-- The symbols of the C functions a term calls whose result goes through a hidden pointer. -/
+def hiddenExterns (width : Width) (body : Exp) : List String :=
+  ((externSites body).filter fun site => Convention.hiddenOf width site.2).map (·.1)
+
 /-- Lower one function. The parameter words arrive in slots from 0, the hidden result pointer
 first when there is one. -/
 def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
@@ -921,7 +940,7 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
   | .ok (body, alloc) =>
     return { name := f.name, params := conv.argWords, results := conv.resultWords,
              slots := alloc.nextSlot, dataBytes := Layout.roundUp alloc.dataMax alloc.dataAlign,
-             dataAlign := alloc.dataAlign, body }
+             dataAlign := alloc.dataAlign, body, cHidden := hiddenExterns width f.body }
 
 /-- The symbols a Flat statement calls. -/
 def stmtCallees : Flat.Stmt → List String

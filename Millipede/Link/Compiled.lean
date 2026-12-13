@@ -156,6 +156,8 @@ theorem checkImports_callees {imports : List Decl} {module : Module}
   intro sym member
   simp only [Driver.concrete, Bool.and_eq_true, List.all_eq_true] at concrete
   unfold checkImports at checked
+  -- a concrete module calls no instance, so no instance with placeholders is in scope
+  simp only [List.isEmpty_iff.mp concrete.1, List.filter_nil, List.filterMap_nil] at checked
   split at checked
   · cases checked
   · cases checked

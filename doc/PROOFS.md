@@ -93,7 +93,7 @@ the target that emits the same events and ends in a matched pair, and the target
 step or a well-founded index decreases, so the target cannot stall while the source runs on.
 
 The machine simulates the reactor when such a simulation exists and starts matched, which is what
-`ReactorSim` in `Millipede/Link/Compose.lean` says, together with the bounds. Each reactor step is
+`BoundedSim` in `Millipede/Link/Compose.lean` says, together with the bounds. Each reactor step is
 answered within the step bound, and the stack pointer stays within the stack bound at every matched
 state and along every answer.
 
@@ -103,8 +103,9 @@ deterministic, `LinkTarget.semantics_deterministic`, and the source reactor neve
 the source can run far enough for the target to reach a matched state by going on. From it,
 `ForwardSim.safe` proves that the machine never gets stuck, `ForwardSim.prefixTraces_iff` that the
 prefixes of the traces agree, `ForwardSim.BoundedBy.costRun` the step bound and
-`ForwardSim.KeepsAlong.holds` the stack bound. `Compose.headline` joins these into
-`Headline.Statement` for any target whose machine is deterministic and simulates the reactor.
+`ForwardSim.KeepsAlong.holds` the stack bound. `Compose.holds` joins these into the four
+properties of `Headline.Holds` for one run whose machine is deterministic and simulates the
+reactor, `BoundedSim`.
 
 ### What the composition needs of a target
 
@@ -128,8 +129,7 @@ a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd
 bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
 from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
 per target is the run of the reactor's own instructions and the facts. x86-64 has
-`Link/Stub.lean` and `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun
-X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
+`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
 AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun : ReactorRun A64.link`,
 and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`. RISC-V 64 has
 `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun : ReactorRun RV64.link`, and
@@ -156,11 +156,19 @@ PassClaims L  +  L.Facts
 ReactorCode.Holds L      the reactor's code and the code of init and step are placed and realise
    │  reactorSim                         (Link/Reactor.lean, from ReactorRun L)
    ▼
-ReactorSim L.target  +  LinkTarget.semantics_deterministic
-   │  Compose.headline                   (Link/Compose.lean)
+ReactorSim L  +  LinkTarget.semantics_deterministic
+   │  Compose.holds                      (Link/Compose.lean)
    ▼
-Headline.Statement L.target
+Headline.Holds, for each run          Compose.link_run  (Link/Built.lean)
+   │  HeadlineRun.CLinked.of_noC          HeadlineRun.CLinked.of_table, from L.CFacts
+   ▼                                      ▼
+Headline.Statement L.target           Headline.CStatement L   (Link/CHeadline.lean)
 ```
+
+A run, `HeadlineRun`, carries the C units it links and the entries its machine holds, and
+`HeadlineRun.CLinked` is what the chain needs of that machine. A run without C has it from
+`L.Facts`, and a run with C from the table's hypotheses and `L.CFacts`, so one proof gives both
+headlines.
 
 `ReactorCode.Holds` says that for every run the headline is about, the build and the loader place
 the reactor's own code at the entry, patched to reach `init` and `step`, and that the code of `init`
@@ -225,7 +233,8 @@ Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
 Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
 follows the parameters one at a time over references, slices of any element, the hidden result
-pointer and results of one or two words, and for x86-64 by `Compose.x64_ccall`, so that
+pointer and results of one or two words, and for each target by `Compose.x64_ccall`,
+`Compose.a64_ccall` and `Compose.rv64_ccall` through `Pending.CCall.of_table`, so that
 `CFn.of_claim` leaves the table of C entries, the trusted loader's, as the only assumption;
 `Tests/CCallRealises.lean` evaluates its conclusion on calls with a hidden result pointer, an
 exclusive reference, a byte slice and a result wider than its type. The cost and stack
@@ -237,13 +246,15 @@ them. A C function is an external symbol, as the design has it: Millipede's link
 relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
 the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
 supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
-there (`CLinked`) and that the addresses are apart from Millipede's code (`CApart`), and takes
-conformance to the C convention, `DECISIONS.md` 31, as the machine model's one step. That
-route was chosen over linking C objects as opaque code regions, because it keeps the verified linker
-to Millipede's own objects, and C code is anyway trusted. `Headline.CStatement` states the headline
-under them and is not proved: `doc/claims/link.md` lists what it waits for. The headline proved
-today covers programs that call no C, and `Steps.noC` shows that a program linked from Millipede
-units alone calls none; `Steps.cDefined` is the fact with C units among the linked ones.
+there (`cEntries`, at the build's addresses `Build.cAddress`), and takes conformance to the C
+convention, `DECISIONS.md` 31, as the machine model's one step. That the addresses are apart from
+Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is either an object
+the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
+from as an export. That route was chosen over linking C objects as opaque code regions,
+because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
+`Headline.CStatement` is the headline under them, proved for x86-64 by `Compose.x64_cheadline`.
+`Steps.noC` shows that a program linked from Millipede units alone calls no C, and
+`Steps.cDefined` is the fact with C units among the linked ones.
 `Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
 by `linkUnits` for the system linker's C object.
 
@@ -264,10 +275,18 @@ caller-saved registers, `x0` to `x18`, `x30` and the flags or `ra`, `t0` to `t6`
 and keeps `sp`, `x19` to `x29` or `s0` to `s11`. `A64.ccall_step` and `RV64.ccall_step`
 prove that the selector's call matches it, from `SelTarget.cCallMeaning_view` and
 `ExitOk.of_cCall` of `Backend/FixedCCall.lean`, which hold for every target whose call keeps no
-return address on the stack. The step is one machine step, as `ccall_step` states. A64 and RV64
-take no entry whose result goes through a hidden pointer, `MachEnv.cEntryAt`, because AAPCS64
-passes the pointer in `x8` and the psABI in `a0` and neither returns it, as the word convention
-of `CEntry` does, so `LinkTarget.cMade` fails for such a function. What the models trust beyond
+return address on the stack. The step is one machine step, as `ccall_step` states. A function whose result goes
+through a hidden pointer is an entry too. On A64 `callC` takes the pointer from `x8` and the other
+words from `x0`, on RV64 from `a0` as the first word, and on both it gives no result word back.
+A kit's `hidden` names the registers such a function takes its words from. A Lin function lists,
+in `cHidden`, the C functions it calls at such a signature: `lower` computes the list
+(`Lower.hiddenExterns`), and Linearize and the backend keep it. For a listed callee the selector
+emits `selectCallHidden`, which moves the words to those registers and calls, refusing a destination
+live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove it from the
+laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_step` prove with
+`ExitOk.of_cCallHidden`. The premise `CalleesRealise.hiddenAt` asks that the listed callees be
+exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
+`FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
 `DECISIONS.md` 31 is that gcc-compiled C keeps each convention, which `scripts/test-abi.sh` checks
 in the direction of a Millipede function that calls C, and `Tests/CCallTargets.lean` runs a
 selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended,
@@ -294,19 +313,19 @@ and the link composes the modules in order.
 
 ### Realising a meaning on the machine
 
-`X64.Realises` in `Target/X64/SelectCorrect.lean` is the basic statement about a piece of machine
-code. It says that the code at an address realises a meaning using some bytes of stack. From every
-entry state under the C convention, `X64.EntryOk`, in which the code is placed and no byte is
+`Backend.SelTarget.Realises` in `Backend/SelTarget.lean` is the basic statement about a piece of
+machine code. It says that the code at an address realises a meaning using some bytes of stack.
+From every entry state under the C convention, `EntryOk`, in which the code is placed and no byte is
 undefined, and for every outcome the meaning gives, the machine runs to one of two ends:
 
-- `X64.ExitOk`, a return to the return address with `rsp` popped, `rbp` and the callee-saved
-  registers as at entry, the result words in `rax` and `rdx`, the outcome's events, and every byte
+- `ExitOk`, a return to the return address with the stack pointer popped, the frame pointer and
+  the callee-saved registers as at entry, the result words in the result registers, the outcome's events, and every byte
   outside the call's stack as the outcome says, except bytes the caller hides, which keep their
   values;
-- `X64.ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
+- `ExitedEarly`, the end of the process at an `exit` system call, after a prefix of the
   outcome's events.
 
-In both cases `X64.RspWithin` holds, so the stack pointer never goes below the bytes of stack the
+In both cases `SpWithin` holds, so the stack pointer never goes below the bytes of stack the
 statement allows.
 
 The meaning reads memory as Lin sees it, with the call's own stack hidden, so the caller's memory
@@ -756,9 +775,8 @@ prologue, and `run_composes` answers one Lin instruction at a time with `selectS
 the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
 
 x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
-`X64.select_correct` in `Target/X64/SelProof.lean` restates the generic theorem in the spelling
-`X64.SelectCorrect` that the linker's proofs read, through `X64.realises_iff`. AArch64 and RISC-V
-prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
+`X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
+the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
 selection achieves, though the cost claim below is about the length of selected code.
 
 ## The assembler and the encoders
@@ -816,9 +834,10 @@ stack bound, which the loader's region holds.
 
 The reactor's code, `X64.reactorInstrs` in `Target/X64/Toolchain.lean`, is Millipede's own and
 assembled by Millipede's assembler. It sets up a frame, reserves the root and sets it to zero, calls
-`init`, and then calls `step` in a loop. `Millipede/Link/Stub.lean` runs it on the machine model.
-`prologue_runs` runs the prologue from the state Linux starts the program in, and `call_enters` runs
-a call into the callee's entry in a state that meets `X64.EntryOk`. `stepN_events` of
+`init`, and then calls `step` in a loop. `Target/X64/ReactorRun.lean` runs it on the machine model.
+`X64.prologue_state` runs the prologue as a piece of plain instructions, and `X64.reactor_enter`
+runs the move of the root's address and a call into the callee's entry, under the C convention
+that `ReactorCode.Entered` states. `stepN_events` of
 `Link/Machine.lean` shows that the process ends at the first event that ends it, as the source
 reactor cuts a call's events.
 
@@ -836,10 +855,13 @@ pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and ca
 (`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
 `stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
 stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
-`Target/X64/ReactorRun.lean` builds them from `prologue_runs` and `call_enters` of `Link/Stub.lean`.
+`Target/X64/ReactorRun.lean` builds them from `X64.prologue_state`, counted by
+`SelTarget.RunsIn.machine_le` from `X64.Sel.oneStep`, and from `X64.reactor_enter`, which is the
+target's `call_step` read at the reactor's code by `ReactorCode.call_enters`.
 `RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
 prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
-record, reserve the root and zero it, counted by `RunsIn.machine_exact`), the call of `init` or
+record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
+`RV64.oneStep`), the call of `init` or
 `step` (`reactor_enter`, which is the target's `call_step` read at the reactor's code by
 `ReactorCode.call_enters` of `Link/ReactorCall.lean`), and the jump back to the loop (`j_step` of
 `Target/RV64/SelLaws.lean`). A target of another machine proves its own stub's runs and states them
@@ -852,15 +874,15 @@ root, a move of the root's address into `x0`, and `bl init`, then the loop of th
 step` and `b` back to the label. `A64.prologue_runs` runs the prologue as one piece of plain
 instructions, which `SelTarget.RunsIn.machine_le` of `Backend/SelCount.lean` turns into a run of the
 machine of at most as many steps as the piece has instructions, from `A64.oneStep`, that each
-instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a callee
-with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.oneStep`.
+plain instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a
+callee with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.codeStep`.
 
 ## Cost and stack bounds
 
 A function's declared stack is its frame and the largest declared stack of its callees, which
 `Driver.bounds` of `Millipede/Compile/Driver.lean` computes. A function's code realises its meaning
-within `need` bytes of stack, `X64.RspWithin`, and `FnBuild` records that `need`, which is
-`X64.stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
+within `need` bytes of stack, `SpWithin`, and `FnBuild` records that `need`, which is
+`stackNeed` of its allocated code, is its symbol's declared stack. The linker adds the reactor's
 frame to the larger stack of `init` and `step`, and on Linux refuses `init` and `step` without
 bounded stacks when no unit calls C. A C function that declares its cost and stack with
 `mp extern c` bounds its callers by them, so a program whose C functions all declare both has
@@ -992,12 +1014,15 @@ under `Millipede/` that holds each.
 | theorem or claim | file | what it says |
 |---|---|---|
 | `Link.Headline.Statement` | `Link/Headline.lean` | the headline, for a target |
-| `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, from its `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.link_run` | `Link/Built.lean` | the four properties for one run, with or without C, from `Facts`, `PassClaims` and `ReactorSim` |
+| `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, the runs without C |
+| `Link.Compose.link_cheadline`, `LinkTarget.CFacts` | `Link/CHeadline.lean` | the headline with C for a `LinkTarget`, from what it proves of C entries |
+| `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux, from `PassClaims` |
 | `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
 | `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux, from `PassClaims` |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
-| `Link.Compose.headline` | `Link/Compose.lean` | the headline from a simulation and determinism |
+| `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
 | `A64.reactorRun` | `Target/A64/ReactorRun.lean` | AArch64 runs its own reactor |
@@ -1012,8 +1037,8 @@ under `Millipede/` that holds each.
 | `Link.realise_steps` | `Link/Built.lean` | the modules compose in link order |
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
-| `Headline.CStatement`, `CApart`, `CLinked` | `Link/CTable.lean` | the headline with C, stated |
-| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall` | `Compile/CCallProof.lean`, `Target/X64/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
+| `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
+| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 31 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
@@ -1054,7 +1079,7 @@ under `Millipede/` that holds each.
 | `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
 | `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
-| `Link.prologue_runs`, `call_enters` | `Link/Stub.lean` | the reactor's code runs |
+| `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
 | `Link.Pending.Cost.Statement` | `Link/Realise.lean` | open: cost |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |

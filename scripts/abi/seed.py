@@ -20,7 +20,9 @@ The bugs are the following.
 On aarch64 and riscv64 the bugs are swap-args, which exchanges the first two argument registers,
 clobber-saved, which restores the first callee-saved register the function uses into a scratch
 register, and misalign, which grows the inner frame of the function by 8 bytes, so sp is off by 8
-at a call.
+at a call, and hidden-pointer, which moves the hidden result pointer of the first call of C that
+returns through one into another register than the one the callee reads it from: `x9` for `x8`
+on aarch64 and `t0` for `a0` on riscv64.
 """
 import os
 import re
@@ -75,6 +77,17 @@ def misalign_a64():
     return rewrite
 
 
+def first_only(pattern, replacement):
+    seen = {"done": False}
+
+    def rewrite(text):
+        if seen["done"] or not re.match(pattern, text):
+            return text
+        seen["done"] = True
+        return re.sub(pattern, replacement, text)
+    return rewrite
+
+
 def swap_rv(text):
     return re.sub(r"\ba([01])\b", lambda m: "a" + str(1 - int(m.group(1))), text)
 
@@ -104,10 +117,12 @@ ARCHES = {
     "x86_64": ("", ["--64"], r"\s+#.*$", b"\x90", lambda: BUGS),
     "aarch64": ("aarch64-linux-gnu-", [], r"\s+//.*$", b"",
                 lambda: {"swap-args": swap_a64, "clobber-saved": clobber_a64,
-                         "misalign": misalign_a64()}),
+                         "misalign": misalign_a64(),
+                         "hidden-pointer": first_only(r"^(\w+) x8,", r"\1 x9,")}),
     "riscv64": ("riscv64-linux-gnu-", ["-march=rv64im"], r"\s+#.*$", b"",
                 lambda: {"swap-args": swap_rv, "clobber-saved": clobber_rv,
-                         "misalign": misalign_rv()}),
+                         "misalign": misalign_rv(),
+                         "hidden-pointer": first_only(r"^mv a0,(s\d+)$", r"mv t0,\1")}),
 }
 
 

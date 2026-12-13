@@ -24,12 +24,14 @@ open Millipede.Core
 /-- The loops of a block, in the order `vcgen` meets them, each with whether it carries the world,
 as a loop of an effectful function that calls the world does. -/
 partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
-  b.foldlM (init := []) fun acc st => return acc ++ (← match st with
-    | .ite _ t e => return (← loopWorlds effectful t) ++ (← loopWorlds effectful e)
-    | .loop _ _ _ _ _ _ body => do
-      let world := effectful && (← (blockCallees body).anyM isEffectful)
-      return world :: (← loopWorlds effectful body)
-    | _ => pure [])
+  b.foldlM (init := []) fun acc st => do
+    -- each arm gives its value with `pure`, since a `return` in an arm would leave the fold's step
+    let loops ← match st with
+      | .ite _ t e => pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
+      | .loop _ _ _ _ _ _ body =>
+        pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: (← loopWorlds effectful body))
+      | _ => pure []
+    return acc ++ loops
 
 /-- The `simp` arguments naming `names`. -/
 def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
@@ -123,6 +125,10 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let some result := result? | return some (none, generic)
   let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
     $result)
+  -- an extern with a contract gives back a result that meets it where its event meets it
+  let contract := (← getEnv).contains (c ++ `Assumption)
+  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
+    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* ($v).1)
   let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig))
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
@@ -132,14 +138,19 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
     `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
   let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
     Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
-      (fun $v:ident => $post) Lean.Order.bot)
+      (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
+  let event ← `(by
+    obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+    show $post
+    revert __mp_hr __mp_he __mp_hw
+    $atWidths:tactic)
+  let proved ← if contract then
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
+    else pure event
   let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
     Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $atWidths:tactic)
-      (fun $v:ident __mp_hv => by
-        obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
-        show $post
-        revert __mp_hr __mp_he __mp_hw
-        $atWidths:tactic))
+      (fun $v:ident __mp_hv => $proved))
   return some (some (stmt, proof), generic)
 
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
@@ -304,26 +315,27 @@ elab "mp_first_error " tac:tactic : tactic =>
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
-of the `loops` loops, then `grind` with the contracts of the function and of its `callees`. `vcgen`
+of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
 reads each `if` followed by more statements with `Spec.bind_ite`, so the conditions grow linearly
 with the number of `if`s in sequence, and `grind` gets `joinFacts` and the facts of `effectHyps`.
 The tactic stops at the first condition that `grind` cannot prove. `grind` leaves its proofs in
 place rather than in auxiliary theorems, whose statements would name the callees of an `if`'s
 result, which `checkSealed` refuses. A loop that carries the world carries it first. -/
-def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
-    TermElabM (TSyntax `tactic) := do
+def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
+    (invariants? : Option (Array Term) := none) : TermElabM (TSyntax `tactic) := do
   let f := mkCIdent (hiddenName (← getEnv) info.name)
   let pre := mkCIdent (info.name ++ `Pre)
   let post := mkCIdent (info.name ++ `Post)
   let env ← getEnv
-  let contracts := (callees.eraseDups.filter (fun c => env.contains (c ++ `Pre))).flatMap fun c =>
-    [mkCIdent (c ++ `Pre), mkCIdent (c ++ `Post)]
+  -- an extern with a contract has a postcondition and no precondition
+  let contracts := callees.eraseDups.flatMap fun c =>
+    ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
   let contracts := contracts.toArray
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
   -- a loop that carries the world keeps it an extension of the world before the call
-  let invTerms ← loops.toArray.mapM fun
+  let invTerms ← invariants?.getDM <| loops.toArray.mapM fun
     | false => `(fun _ _ _ => True)
     | true => `(fun _ _ __mp_s => ∃ __mp_ev, __mp_s.2.1 = $(mkIdent `__mp_world) ++ __mp_ev)
   let invs ← invTerms.mapM fun t => `(Lean.Parser.Tactic.invariantDotAlt| · $t:term)
@@ -344,7 +356,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name) :
   -- each statement of a straight run, such as a serialiser's run of writes, adds a generation to
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight
   let grind ← `(tactic| grind (abstractProof := false) (gen := 32) [$lemmas,*])
-  let vc ← if loops.isEmpty then
+  let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
@@ -503,12 +515,24 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
       (simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
         Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
-        Millipede.Core.TyList.admitsAt, Millipede.Core.Scalar.size, List.length_map,
+        Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
+        List.length_map,
         Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
         Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
-        <;> grind [Millipede.Effect.lt_pow_bits, $calleePre:ident])))
-    fun acc (y, (_, ty)) => match ty with
+        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])))
+    fun acc (y, (_, ty)) => match (match ty with | .ref _ t => t | t => t) with
       | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
+      -- and a structure's fields of an enum type are too
+      | .struct _ fields => do
+        let fs := (Array.range fields.length).map fun k =>
+          mkIdent (y.getId.appendAfter s!"_{k}")
+        let acc ← (fs.zip fields.toArray).foldlM (init := acc) fun acc (f, (_, fty)) =>
+          match fty with
+          | .enum .. | .result .. => `(tactic| (cases $f:ident <;> $acc))
+          | _ => pure acc
+        if fields.any (·.2 matches .enum .. | .result ..) then
+          `(tactic| (obtain ⟨$fs,*⟩ := $y:ident; $acc))
+        else pure acc
       | _ => pure acc
   let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
   let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)

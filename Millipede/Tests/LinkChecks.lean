@@ -76,7 +76,7 @@ def cbumpEntry : Link.ProgramEntry :=
   "link: counter_bump is called as a C function, but a Millipede unit defines it"
 -- a C function that no object defines is refused
 #guard linkRefusal (withCounter callsPuts) cbumpEntry =
-  "link: no object defines the C function puts"
+  "link: no object defines the C function puts and no address is given for it"
 
 -- an object that defines a global symbol its unit does not declare is refused
 #guard match Driver.checkDefines

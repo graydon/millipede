@@ -559,20 +559,15 @@ theorem stepReturns {run : HeadlineRun} (assumptions : run.Assumptions link.targ
   have stepped : target.stepCode (reactorInstrs run.stub) ((prologue run.rootBytes).length + 4)
       state = some { pc := (prologue run.rootBytes).length + 1, state := state } := by
     simp [SelTarget.stepCode, jumpAt, target, labelIndex_loop]
-  obtain ⟨steps, fewer, ran, keeps⟩ := oneStep (run.env link) code.placement _ code.asm state _ _
-    (code.placed frame.code) frame.running atRet stepped
   have spIn : target.SpIn (run.rootAddr link) (run.rootAddr link) state := by
     have rootNat : (BitVec.ofNat 64 (run.rootAddr link)).toNat = run.rootAddr link := by
       simp only [BitVec.toNat_ofNat]
       exact Nat.mod_eq_of_lt (by simp only [HeadlineRun.rootAddr]; omega)
     exact ⟨_, frame.sp, by rw [rootNat]; omega, by rw [rootNat]; omega⟩
-  refine ⟨steps, _, fewer, ran, ⟨frame.running, frame.sp, frame.kept, frame.stack, frame.defined,
-    frame.code⟩, rfl, rfl, rfl, fun k reached hk hreach => ?_⟩
-  by_cases before : k < steps
-  · exact spIn.of_sp (keeps k reached before hreach)
-  · obtain rfl : k = steps := by omega
-    rw [ran, Option.some.injEq] at hreach
-    exact hreach ▸ spIn.of_sp rfl
+  obtain ⟨steps, fewer, ran, within⟩ :=
+    (codeStep (code.placed frame.code) frame.running atRet stepped).within spIn (spIn.of_sp rfl)
+  exact ⟨steps, _, fewer, ran, ⟨frame.running, frame.sp, frame.kept, frame.stack, frame.defined,
+    frame.code⟩, rfl, rfl, rfl, within⟩
 
 /-- **The loader starts the machine** with the process running, no event and `sp` at the top of the
 stack. -/
@@ -582,7 +577,7 @@ theorem start {run : HeadlineRun} (assumptions : run.Assumptions link.target) : 
 
 /-- **AArch64 runs its own reactor.** The prologue is `prologue_runs` and the calls are
 `call_entered`, whose steps the instructions of the reactor add up to, and the jump back to the
-loop's label is one step of `oneStep`. -/
+loop's label is one step of `codeStep`. -/
 def reactorRun : ReactorRun link where
   loopAddr code := loopAddr code
   stepRet code := stepRet code
@@ -604,5 +599,11 @@ namespace Millipede.Link.Compose
 reactor. -/
 theorem a64_headline (claims : PassClaims A64.link) : Headline.Statement A64.linux :=
   Compose.link_headline A64.link_facts claims (reactorSim A64.link_facts A64.reactorRun)
+
+/-- **The machine's call of C on AArch64 is Core's extern call.** The entry the table marks at an
+address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means
+`cCallMeaning`, so `Pending.CCall.of_table` gives the claim. -/
+theorem a64_ccall : Pending.CCall.Statement A64.link :=
+  Pending.CCall.of_table Backend.MachEnv.cEntryAt (fun _ _ _ _ made => made) fun _ _ => rfl
 
 end Millipede.Link.Compose

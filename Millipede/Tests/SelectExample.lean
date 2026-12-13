@@ -1,21 +1,22 @@
 module
 
 public import Millipede.Target.X64.SelectCorrect
+public import Millipede.Target.X64.Target
 public import Millipede.Tests.SelectSamples
 meta import Millipede.Target.X64.SelectCorrect
+meta import Millipede.Target.X64.Target
 meta import Millipede.Tests.SelectSamples
 
 /-!
 # `SelectCorrect` on real examples
 
-The premises and the conclusion of `Millipede.X64.SelectCorrect`, which `select_correct` proves,
-evaluated on two sample
-functions: `mp_rotate`, which calls the C function `c_triple` with its arguments in a cycle, and
+The premises and the conclusion of `Backend.SelTarget.SelectCorrect` for `X64.target`, which
+`select_correct` proves, evaluated on two sample functions: `mp_rotate`, which calls the C function `c_triple` with its arguments in a cycle, and
 `mp_memops`, which writes its data block and the memory its pointer argument points at. Each is
 selected, assembled and patched, placed in the memory of a machine whose `c_triple` is a C entry
 answered by the oracle, and run from an entry under the C convention until it returns. The checks
 compare the machine's return with Lin's run of the same function under `linMeaning`, field by
-field of `ExitOk`, and check `RspWithin` along the machine's run. Every premise is evaluated:
+field of `ExitOk`, and check `SpWithin` along the machine's run. Every premise is evaluated:
 `CodeIn` for the function's code, each field of `EntryOk` and of `MemView`, and the Lin run of
 `linMeaning`. The premise `CalleesRealise` asks of `c_triple`, a symbol at a C entry, that Lin's
 call environment means what `cCallMeaning` gives, which the checks evaluate on sample calls. Selecting `mp_memops` with a four-byte store widened to eight bytes, or
@@ -97,7 +98,7 @@ def runToReturn (env : MachEnv) : Nat → MachState → Option MachState
     if state.rip = retAddr then some state else (step env state).bind (runToReturn env fuel)
 
 /-- Whether every state up to the return address has `rsp` in `[low, high]`, at most `fuel`
-steps, as `RspWithin` asks. -/
+steps, as `SpWithin` asks. -/
 def rspWithin (env : MachEnv) (low high : Nat) : Nat → MachState → Bool
   | 0, _ => false
   | fuel + 1, state =>
@@ -113,7 +114,7 @@ def linMem (bytes : List UInt8) : Memory := { entryMem bytes with regions := [he
 def linRun (fn : Lin.Fn (Lin.Loc Reg)) (bytes : List UInt8) (args : List (BitVec 64)) :
     Option (Lin.Config (Lin.Loc Reg) 64) :=
   let frame := Frame.ofFn fn
-  let dataAddr := dataAddrAt frame entryRsp
+  let dataAddr := target.dataAddrAt frame entryRsp
   Lin.Fn.run { oracle, syscalls := SyscallSpec.linux, calls, dataAddr, junk := fun _ _ => 0,
                clobbered := X64.regConv.callClobbers } fn args
     (withMachineBlock (linMem bytes) (entryMem bytes) dataAddr frame.dataBytes) [] 200
@@ -124,7 +125,7 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
   | none => false
   | some bytes =>
     let entry := entryState bytes args
-    let need := stackNeed placement fn
+    let need := target.stackNeed placement fn
     let stackLow := entryRsp.toNat + 8 - need
     let hidden : Nat → Bool := fun a => inRange stackLow need a
     -- premises: the code is placed, the entry is under the C convention, Lin's view is a view
@@ -136,7 +137,7 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
     -- every field of `EntryOk`; the samples here have no stack arguments
     let entryOk := entry.rip == BitVec.ofNat 64 placement.codeBase && entry.exitStatus == none &&
       entry.regs .rsp == some entryRsp && (entryRsp.toNat + 8) % 16 == 0 &&
-      entry.load 8 (rspMem 0) == some retAddr &&
+      entry.load 8 (Sel.slotMem 0) == some retAddr &&
       (List.range (min argRegs.length args.length)).all (fun i =>
         entry.regs (argRegs.getD i .rax) == args[i]?) &&
       args.length ≤ argRegs.length &&

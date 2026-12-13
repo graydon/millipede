@@ -105,6 +105,14 @@ no unaligned word loads, so each costs a few instructions. The type is library c
 index that the elaborator erases, the mechanism that units of measure use. Prior art is sparse's
 `__bitwise` annotation and the `zerocopy::byteorder` types of Rust.
 
+Status: built and proved in `Millipede/Lib/Bytes.lean`. `BE2` to `LE8` are `Bytes2`, `Bytes4` and
+`Bytes8` of an `Order`, a type index. `BE2.get x` ensures `result = decodeBE x.bytes.toList`, and
+below `2^16` for two bytes and `2^32` for four, and `BE2.of v` requires `v < 2^16` and ensures that
+the bytes are `encodeBE 2 v`. The round trip `decodeBE_encodeBE` is proved once for every width.
+A field is made whole by `of` rather than changed by `set`, since a field is a value. The examples
+`Millipede/Examples/Ipv4.lean` and `Udp.lean` read and build IPv4 and UDP headers and refuse a
+little-endian field where a big-endian one is expected.
+
 ### Flag sets and bitfield layouts
 
 Flags, such as open modes, TCP control bits and permission masks, and packed bitfields, such as the
@@ -134,6 +142,16 @@ avoided.
 Flag sets are a library, and bitfield layouts are a command in the elaborator. Both are layout
 descriptions, as derived serialisation is, and byte-order fields belong to the same family. Prior
 art includes Rust's `bitflags`, `enumset` and `bitfield-struct` crates, and the header types of P4.
+
+Status: built and proved. `mp bitfield T : C where f : w …` and `mp flags S : E` are in
+`Millipede/Meta/Layout.lean`, and the lemmas their proofs cite, with `Flags E` and its model, are in
+`Millipede/Meta/Bits.lean`. The fields of a bitfield cover its `UInt8` or `UInt64` exactly. Each
+field has a model `T.f`, a getter `T.getF` and a setter `T.setF`, whose contract states the field
+read back and the frame of every other field, proved by `bitsAt_setField_same` and
+`bitsAt_setField_other` and a `decide` over the mask. A flag set has `single`, `insert`, `erase`,
+`contains`, `union` and `inter`, whose contracts state `Flags.model`, and callers in
+`Millipede/Tests/MetaLayout.lean` prove automatically from them. `Examples/Ipv4.lean` reads the
+version, the header length and the fragment fields of an IPv4 header through them.
 
 ### Running folds over a cursor
 
@@ -231,10 +249,14 @@ of the model, so `push` requires `v.toList.length < n` and ensures
 A user's proofs about queues and stacks become proofs about lists, which `grind` handles well, and
 the modular arithmetic and capacity invariants are proved once in the library. The cost is library
 code only, but its proofs are real work for each container. Two restrictions of the language shape
-it. A generic function calls no other generic function, so a container's operations cannot share
-generic helpers and each is written flat, and a container wider than a word is passed by `&mut`.
-Prior art is Rust's `heapless` crate and the formal containers of SPARK, whose functional models
-this design follows.
+it. An element type holds no `usize`, reference or slice, and a container wider than a word is
+passed by `&mut`. Prior art is Rust's `heapless` crate and the formal containers of SPARK, whose
+functional models this design follows.
+
+Status: the enablers are built. A structure's type and size parameters give its layout, and a
+generic function calls other generic functions, at its own parameters too.
+`Millipede/Examples/StackB.lean` defines `Stack T n` with `push`, `pop` and `peek` on its model
+`toList`, and `scripts/test-multimodule.sh` links and runs a program over `Stack UInt64 32`.
 
 ### Index-linked lists
 
@@ -270,6 +292,15 @@ elaborator. An enum has no operation that gives its tag, so `t[e]` would elabora
 evaluate the specification for every entry, which is fine for 256 entries and slow for 65536.
 Prior art includes Rust's `enum-map`, CRC tables computed by `const fn`, and the tables that re2c
 generates.
+
+Status: `mp table` and the byte index are built and proved, and `Table E T` is not built.
+`mp table t : Arr T N := Arr.ofFn f`, in `Millipede/Meta/Layout.lean`, computes the entries with the
+kernel, publishes `t.get : t[i] = f i`, and defines `t.make ()`, which returns the literal array,
+since Core has no read-only data. An array of at least 256 elements accepts a `UInt8` index, whose
+bound the automation proves. `Millipede/Examples/Udp.lean` computes the CRC-32 over `crcTab` with
+a contract that states the result as `crcFold`, a fold of `crcUpdate` over the bytes, and checks
+the standard's check value. An enum has no operation that gives its tag, so `Table E T` would need a generated
+`match`, and the example needs none.
 
 ## Integer domains and time
 
@@ -369,6 +400,15 @@ proofs are the operations' lemmas composed by transitivity. The cursor is its fi
 the five entries that follow are others. Prior art is F*'s monotonic references, the monotone
 resources of Iris, Liskov and Wing's history constraints and Dafny's two-state predicates.
 
+Status: built and proved. `mp guard` of `Millipede/Meta/GuardCommand.lean` declares a guard as an
+instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every other write to a
+lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every pure, non-generic function
+lent a guarded place. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
+`Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall. A function that reaches the
+world or is generic publishes no `keeps`, so a guarded place is not lent to one.
+`Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table, and
+`Millipede/Tests/MetaRelation.lean` tests the checks and the refusals.
+
 ### Monotone counters and budgets
 
 A counter that only rises gives fresh identifiers, epochs and statistics, and a high-water mark
@@ -384,6 +424,11 @@ counter, which is a predicate the counter's relation preserves, so a new identif
 all of them. The total spent by a step is at most the budget it started with, by transitivity. A
 monotone counter cannot wrap, so a counter that must wrap is a sequence number instead. Prior art is
 F*'s monotonic counters.
+
+Status: built and proved. `Mono` and `Budget` are in `Millipede/Lib/Mono.lean`, and each
+operation's `keeps` is proved once from its contract. `id_fresh` of `Millipede/Examples/ConnB.lean`
+proves that an identifier handed out at one step stays below the counter at every later step, from
+the published relation alone.
 
 ### Write-once cells and fields frozen after init
 
@@ -402,6 +447,12 @@ in the elaborator, with one complication. `init` and `step` may share callees, s
 publish in its declaration whether it writes a frozen field, as it publishes its effect set, and a
 function called from `step` would be refused that right. Prior art is Linux's `__ro_after_init`,
 Rust's `OnceCell` and the constants of Ada.
+
+Status: built and proved. `mp guard S frozen [f]` freezes fields, `FnDecl.writesFrozen` publishes
+whether a function writes one, and `mp program` refuses a `step` that does. A write-once cell is an
+enum whose first constructor is empty, guarded by `mp guard T once`, rather than a generic
+`Once T`. `config_frozen` and `server_preserves` of `Millipede/Examples/ConnB.lean` prove that the
+configuration never changes and the program's invariant from it.
 
 ### Sticky failure
 
@@ -445,6 +496,11 @@ of a machine, and this gives the half of that refinement that concerns the state
 is that of the mechanism. Prior art includes Liskov and Wing's history constraints, the actions of
 TLA+ and the state machines of the P language.
 
+Status: built and proved. `mp guard S step R` declares the relation, an assignment becomes a
+`require` of it that `f.spec` carries, and the published relation is `Guard.Reach R`.
+`Guard.Reach.terminal` proves that a state with no step out stays, which `closed_stays` of
+`Millipede/Examples/ConnB.lean` applies to the table's connections across steps.
+
 ### Permutation-only slices
 
 An in-place sort, a heap operation, the partition step of quickselect and a shuffle each rearrange
@@ -460,6 +516,9 @@ The user then proves only sortedness, and the permutation also gives the length 
 of elements, which a heap's proofs need. The cost is that of the mechanism plus a swap operation,
 which reads two elements and writes both, so it needs no double borrow. Prior art is the `permut`
 library of Why3's sorting proofs and the multisets of Dafny.
+
+Status: not built. A slice's final value is typed by the parameter's own value, which a guard's
+instance search does not reach, so `&perm` needs its own path through the checks of slices.
 
 ## Resources, failure and the world
 
@@ -504,6 +563,15 @@ shadow copy committed at the end would give the same guarantee without restructu
 copy the root at every step. Prior art is the strong guarantee of C++, Linux's prepare and commit,
 and database transactions.
 
+Status: built as `Millipede/Meta/Atomic.lean`, with `mp def atomic f …`. The check refuses a write
+followed by an `err`, naming both, and gives `vcgen` one invariant per loop. `f.atomic` states the
+clause, `mp def` proves it automatically and conjoins it into `f.Post`, and `f.spec` is proved from
+the `ensures` part and `f.atomic` by `Atomic.post_and`. An atomic function is not generic or
+effectful and takes no exclusive slice or cursor. `f.atomic` has no proof by hand: when the
+automation fails, it stays unproved, and `mp prove` proves the whole of `f.Post`. `Examples/Sessions.lean` and `Examples/SessionServer.lean` are a
+session table and a handler in another module, whose `handle_keeps` uses `Atomic.keeps` and the
+`ok` path alone, and `Tests/MetaAtomic.lean` holds the refusals.
+
 ### Event budgets
 
 A step that turns one input byte into many system calls is an amplification attack on whatever
@@ -521,6 +589,16 @@ of the machine with no proof about any pass. The inference reuses the cost machi
 soundness is one lemma over Core's semantics in the manner of `Exp.eval_steps_le`. A call of a C
 function is one event, so the count is exact even where the cost bound is unbounded. Prior art is
 the resource bounds of RaML and the compiler's own instruction bounds.
+
+Status: built and proved. `mp def … events [c ≤ n]` declares a budget, and `declareEvents` in
+`Millipede/Meta/Events.lean` infers the others, refuses a declared one below the inferred one,
+publishes them in `FnDecl.budgets?` and as `f.budgets`, and proves `f.events_le` by the kernel's
+evaluation of `Events.Scope.check` of `Millipede/Compile/Events.lean`. `Core.Exp.eval_count_le` of
+`Millipede/Core/Events.lean` is the soundness lemma, `Events.fn_within` gives each class's trace
+contract, and `Link.Headline.events_within` of `Millipede/Link/Events.lean` carries the bound per
+reactor step to the machine. `Millipede/Examples/MeterLog.lean` and `Meter.lean` are a metrics
+writer whose step keeps a budget declared across a module boundary, and
+`Millipede/Tests/MetaEvents.lean` tests the inference and the refusals.
 
 ### Typed register blocks
 

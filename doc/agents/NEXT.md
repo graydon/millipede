@@ -29,33 +29,23 @@ is simple to prove is preferred to a tight one.
 
 The layers below the link handle C calls on every target. The C conformance assumption is
 `Link.ProgramCode.CFn`, and `mp extern c` takes `cost` and `stack` clauses that bound its callers
-and that the ledger lists. The headlines still cover only programs that call no C.
+and that the ledger lists.
 
-`Link.Pending.CCall.Statement` is proved for x86-64 by `Link.Compose.x64_ccall`, from
-`Lower.Sim.cCallMeaning_realises`. The headline for a program that calls C is stated as
-`Link.Headline.CStatement` in `Link/CTable.lean` and is not proved.
+`Link.Pending.CCall.Statement` is proved for x86-64, AArch64 and RISC-V 64 by
+`Link.Compose.x64_ccall`, `a64_ccall` and `rv64_ccall`, from `Lower.Sim.cCallMeaning_realises`,
+and the headline for a program that calls C, `Link.Headline.CStatement`, by
+`Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for any Linux target that proves
+`LinkTarget.CFacts`.
 
-- Prove `Headline.CStatement` by running `Compose.link_headline` over the machine environment
-  `withC env entries` in place of `loadEnv`. `ProgramCode.noC` then comes from `CApart`, and the
-  fields `made`, `entry` and `stackRoom` of `ProgramCode.CFn` come from `CLinked`,
-  `Steps.cDefined` and the C function's declared `stack`. `Headline.Statement` should then follow
-  as the case with no C.
-- Let `linkUnits` leave C symbols unresolved, with absolute addresses given in `LinkOptions`.
-  Today a C function must be a unit that declares nothing, linked in the same call, which
-  `Tests/CLink.lean` uses as a stand-in for the system linker. That means changing
-  `Linker.resolve` and its proofs in `LinkProofs`.
-- Prove `Pending.CCall.Statement` for AArch64 and RISC-V with `Pending.CCall.of_ofSig`, which
-  should be short now that both machines call C.
-- A C function that returns through a hidden result pointer cannot be called on AArch64 or
-  RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
-  it, while Millipede's word convention passes it as the first argument and expects it back.
-  `doc/claims/abi.md` records the gap.
-
-## Cleanup
-
-- `Link/Stub.lean` keeps three definitions that duplicate the generic ones of `ReactorRun`, joined
-  by lemmas in `Target/X64/ReactorRun.lean`. Restating the x86-64 stub proof over `ReactorCode`
-  removes them.
-- `Backend/SelCount.lean`'s `OneStep` does not fit RISC-V, where a taken long branch is two steps,
-  so RISC-V proves its plain runs with a local `machine_exact`. Stating `OneStep` for plain steps
-  only would let both targets share it.
+- Prove `LinkTarget.CFacts` for AArch64 and RISC-V, whose `Pending.CCall.Statement` is proved;
+  the rest of `X64.link_cfacts` is a lookup by address.
+- `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
+  give them, so a program built from Lean still links its C functions as objects.
+- A call of an imported Millipede function at a signature with a hidden result keeps the word
+  convention on AArch64 and RISC-V, which differs from AAPCS64 and the RISC-V convention. That
+  is right for a Millipede callee, and wrong for a C function imported that way. `mp_y_triple`
+  and `mp_y_hidden8` of `Tests/AbiCases.lean` are left out of the fixed-width harness for this
+  reason. A call through `extern c` follows the platform's convention.
+- `Pending.Cost.Statement` takes `∀ sym ∈ fn.sourceCalls, program.Realises sym` besides the
+  callees of `fn.calls`, which `FnBuild.calleesWithin` needs to show that no symbol the body
+  calls as a function is a C entry with a hidden result.

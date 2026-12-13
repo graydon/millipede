@@ -285,16 +285,16 @@ def genericVar (name : Name) : TermElabM Expr := do
   return d.toExpr
 
 /-- What the Core statements of the generic function `info` assume of the arguments of an
-instance: the type of each type parameter is not passed by reference, and each size is below
+instance: what `typeParamHyps` says of each type parameter, and that each size is below
 `2^32`. -/
 def genericHyps (info : FnDecl) : TermElabM (Array Expr) :=
-  info.generic.toArray.mapM fun (name, param) => do
+  info.generic.toArray.flatMapM fun (name, param) => do
     let x ← genericVar name
     match param with
     | .type _ => do
-      let byRef ← mkAppM ``Millipede.Core.Ty.isByRef #[← mkAppOptM ``Millipede.Data.ty #[some x, none]]
-      mkEq byRef (Lean.mkConst ``Bool.false)
-    | .size _ => mkAppM ``LT.lt #[x, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 32]]
+      let data ← synthInstance (mkApp (Lean.mkConst ``Millipede.Data) x)
+      return (← typeParamHyps name x data).map (·.2)
+    | .size _ => return #[← mkAppM ``LT.lt #[x, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 32]]]
 
 /-- `stmt` for every value of the parameters of the function `info` and under the hypotheses
 `genericHyps`, or `stmt` itself for a function that is not generic. -/
@@ -348,7 +348,7 @@ def calleeParts (env : Environment) (calls : List InstanceCall) (c : Name) (part
   (calls.filter (·.fn == c)).mapM fun call => do
     let args ← call.args.toArray.mapM fun
       | .type ty => ty.leanExpr
-      | .size n => pure (mkNatLit n)
+      | .size n => sizeArgExpr n
     return (call.request.symbol, ← genericPartAt decl part args)
 
 /-- The components of a function's result `t` when it has `finals` final values of `&mut`
@@ -486,23 +486,46 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
       (Lean.mkConst ``Bool.true)
     mkForallFVars (gs ++ xs) (← mkImp some_ (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs))
 
+/-- The clause of atomicity of a function marked `atomic`, as a contract over its parameters, its
+result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
+def atomicClause (info : FnDecl) : TermElabM Expr := do
+  let eqs ← info.finals.mapM fun (x, _) => `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
+  let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
+  let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)
+  let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
+  elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
+
+/-- The statement `f.atomic` of a function marked `atomic`: where the precondition holds, the
+normal form `fn` gives a result that meets the clause of atomicity. -/
+def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
+  let atomic ← atomicClause info
+  withParamVars info.params fun xs => do
+    let post (r : Expr) : TermElabM Expr := do
+      return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
+    let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
+      post
+    mkForallFVars xs triple
+
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
     m Term :=
   if xs.isEmpty then pure f else `($f $xs*)
 
 /-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
-states `specStatement`, and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state
-`f.SafeGoal`, `f.Contract`, `f.DenoteEq` and `f.CostLe`. -/
+states `specStatement`, `f.atomic` states `atomicStatement`, `f.keeps` states `keepsStatement`,
+and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state `f.SafeGoal`, `f.Contract`,
+`f.DenoteEq` and `f.CostLe`. -/
 def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
   let goal (part : Name) : TermElabM (Option Expr) := pure (some (mkConst (decl.name ++ part)))
   match thm with
   | .str _ "spec" => return some (← specStatement decl)
   | .str _ "pre_of_isSome" => return some (← preOfSomeStatement decl)
+  | .str _ "atomic" => if decl.atomic then return some (← atomicStatement decl) else return none
   | .str _ "safe" => goal `SafeGoal
   | .str _ "contract" => goal `Contract
   | .str _ "denote_eq" => goal `DenoteEq
   | .str _ "cost_le" => goal `CostLe
+  | .str _ "keeps" => return some (← keepsStatement decl)
   | _ => return none
 
 /-- Define the normal form `f` as an alias of `hidden`, the private definition that holds its
@@ -633,21 +656,23 @@ def defineObligations (info : LocalFn) : TermElabM Unit := do
   -- externs are answered by the oracle and have no spec in the environment
   let env ← getEnv
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
-  let calleeSpecs ← fnCallees.flatMapM fun c => calleeParts env info.instanceCalls c `coreSpec
   let specTy := Lean.mkConst ``Millipede.Core.Spec
-  let specs ← withLocalDeclD (← hiddenBinder `sym) (Lean.mkConst ``String) fun sym => do
-    let none_ ← mkAppOptM ``Option.none #[specTy]
-    mkLambdaFVars #[sym] (← calleeSpecs.foldrM (init := none_) fun (s, spec) acc => do
-      mkAppM ``ite #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
-  addStatement (name ++ `specs) (Lean.mkConst ``Millipede.Core.Specs) specs (expose := false)
-    (noncomputable_ := true)
+  -- a generic function's callees' specs are at its parameters, which `specs` takes
+  let (specsTy, specs) ← withGenericVars decl true fun gs => do
+    let calleeSpecs ← fnCallees.flatMapM fun c => calleeParts env info.instanceCalls c `coreSpec
+    let specs ← withLocalDeclD (← hiddenBinder `sym) (Lean.mkConst ``String) fun sym => do
+      let none_ ← mkAppOptM ``Option.none #[specTy]
+      mkLambdaFVars #[sym] (← calleeSpecs.foldrM (init := none_) fun (s, spec) acc => do
+        mkAppM ``ite #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
+    return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Specs), ← mkLambdaFVars gs specs)
+  addStatement (name ++ `specs) specsTy specs (expose := false) (noncomputable_ := true)
   let core := Lean.mkConst (coreName env name)
   for (part, pred) in [(`SafeGoal, ``Millipede.Core.Fn.Safe),
       (`Contract, ``Millipede.Core.Fn.Satisfies)] do
     let stmt ← forallGeneric decl do
       withLocalDeclD (← hiddenBinder `width) (Lean.mkConst ``Millipede.Core.Width) fun width => do
         mkForallFVars #[width] (← mkAppM pred #[← statedCoreExpr decl core, width,
-          Lean.mkConst (name ++ `specs), ← selfPart decl `coreSpec])
+          ← selfPart decl `specs, ← selfPart decl `coreSpec])
     addStatement (name ++ part) (mkSort .zero) stmt (expose := false)
 
 /-- Define `f.coreSpec`, the function's contract over Core values, which a generic function takes

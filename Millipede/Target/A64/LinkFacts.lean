@@ -101,6 +101,7 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
 
 /-- **AArch64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
+  withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target laws patterns
   codeLength_ge fn count instrs counted selected := by
     have selected : A64.select fn = .ok instrs := selected
@@ -127,6 +128,10 @@ theorem link_facts : link.Facts where
   patch_eq _ _ _ _ := rfl
   fnAlign_pos := by decide
   cCall_appends _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).1
+  cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
+    show (env.cEntryAt addr).any (·.hiddenResult) = _
+    rw [found]; exact CEntry.ofSig_hiddenResult ofSig
+  cHidden_cCall _ _ h := Backend.isSome_map_of_any h
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   fnAlign_dvd_page := by decide
   codeAlign_dvd := by decide
