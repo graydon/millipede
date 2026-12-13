@@ -90,6 +90,9 @@ structure LoopHint where
   carried : Nat
   /-- the exclusive parameters among them, each with its position -/
   params : List (Nat × Name)
+  /-- whether the body may `return`; a loop that cannot has a state whose returned value is of
+  type `Empty` -/
+  returns : Bool
 
 /-- What the check reads of the function. This is data. -/
 structure Ctx where
@@ -143,7 +146,8 @@ partial def expr (c : Ctx) (d : Dirt) : Ex → M Dirt
   | .call fn _ _ args _ => do
     let d ← args.foldlM (expr c) d
     match lentTracked c args with
-    | some p => pure { d with write? := d.write? <|> some s!"the call of `{fn}`, which writes `{p}`" }
+    | some p =>
+      pure { d with write? := d.write? <|> some s!"the call of `{fn}`, which writes `{p}`" }
     | none => pure d
   | .borrow _ p | .read p | .len p | .replace p _ => place c d p
   | .bin _ _ a b | .checked _ _ a b | .and a b | .or a b | .elem a b _ => do
@@ -167,17 +171,17 @@ end
 def refuseAt (c : Ctx) (d : Dirt) (e : Ex) (ret : Bool) : M Unit := do
   let some w := d.write? <|> d.pending.head?.map (·.2) | return
   let what := if ret then s!"`return {showEx e}`" else s!"the result `{showEx e}`"
-  throwError "`{c.fn}` is marked `atomic`, but on some path {w} comes before {what}, which may \
-    be `err` and would leave the parameter changed; validate before the first write, or call an \
-    atomic function and `match` on its result"
+  throwError "`{c.fn}` is marked `atomic`, but {what}, which may give `err`, can follow {w}; \
+    validate before the first write, and call an atomic function last or `match` on its result"
 
 /-- If `e` is a call of an atomic function that lends an exclusive parameter, its arguments and
 the write it makes when it gives `ok`. -/
 def atomicCall? (c : Ctx) : Ex → Option (List Ex × String)
   | .call fn _ _ args _ =>
     match lentTracked c args with
-    | some p => if isAtomic c fn then some (args, s!"the call of `{fn}`, which writes `{p}` when it \
-        gives `ok`") else none
+    | some p =>
+      if isAtomic c fn then some (args, s!"the call of `{fn}`, which writes `{p}` when it gives `ok`")
+      else none
     | none => none
   | _ => none
 
@@ -245,9 +249,8 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
   | .letDecl id _ _ _ rhs => do return { next? := some (← letDecl c d id rhs).2 }
   | .assign p rhs => do
     let d ← place c (← expr c d rhs) p
-    if c.tracked.contains p.root.2 then
-      return { next? := some { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" } }
-    return { next? := some d }
+    unless c.tracked.contains p.root.2 do return { next? := some d }
+    return { next? := some { d with write? := d.write? <|> some s!"the assignment to `{showPl p}`" } }
   | .ite cnd t e => do
     let d ← expr c d cnd
     return (← block c d tail t).merge (← block c d tail e)
@@ -265,7 +268,9 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
       head := head'
     let carried := carriedIds c body
     let params := c.params.filterMap fun (pid, x) => (carried.idxOf? pid).map (·, x)
-    modify (·.push { clean := head.clean, carried := carried.length, params })
+    let hint : LoopHint :=
+      { clean := head.clean, carried := carried.length, params, returns := hasReturn body }
+    modify (·.push hint)
     let f ← block inner head false body
     return { next? := some (f.brks.foldl Dirt.join head) }
   | .brk => pure { next? := none, brks := [d] }
@@ -284,7 +289,8 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
       | _, none => pure (← expr c d scrut, none)
     let flows ← arms.mapM fun (.mk ctor id _ _ body) => do
       let d := match w? with
-        | some w => if ctor == ``Millipede.Result.ok then { d with write? := d.write? <|> some w } else d
+        | some w => if ctor == ``Millipede.Result.ok then { d with write? := d.write? <|> some w }
+          else d
         | none => d
       block { c with scope := id :: c.scope } d tail body
     return flows.foldl Flow.merge { next? := none }
@@ -309,38 +315,19 @@ def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array Loop
   let params := (ids.zip info.params).filterMap fun (id, x, ty) =>
     if ty matches .ref true _ then some (id, x) else none
   if params.isEmpty then
-    throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to leave as it was"
-  let c : Ctx := { env := ← getEnv, params, tracked := params.map (·.1), scope := ids, fn := info.name }
+    throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to keep"
+  let c : Ctx :=
+    { env := ← getEnv, params, tracked := params.map (·.1), scope := ids, fn := info.name }
   let (_, hints) ← (block c {} true body).run #[]
   return hints
-
-/-- The clause of atomicity of `info` as a contract over its parameters, its result and the final
-values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
-def clause (info : FnDecl) : TermElabM Expr := do
-  let eqs ← info.finals.mapM fun (x, _) => `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
-  let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
-  let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)
-  let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
-  elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
 
 /-- The postcondition `post` of `info`, conjoined with its clause of atomicity when it is marked
 `atomic`. -/
 def withClause (info : FnDecl) (post : Expr) : TermElabM Expr := do
   unless info.atomic do return post
-  let atomic ← clause info
+  let atomic ← atomicClause info
   lambdaBoundedTelescope post (info.params.length + 1 + info.finals.length) fun vars q => do
     mkLambdaFVars vars (mkAnd q (mkAppN atomic vars).headBeta)
-
-/-- The statement `f.atomic`: for all arguments that meet the precondition, the normal form `fn`
-gives a result that meets the clause of atomicity. -/
-def statement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
-  let atomic ← clause info
-  withParamVars info.params fun xs => do
-    let post (r : Expr) : TermElabM Expr := do
-      return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
-    let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
-      post
-    mkForallFVars xs triple
 
 /-- The invariant of a loop for the proof of `f.atomic`. Every iteration starts with no value
 returned. When no write may have happened at the loop's head, the exclusive parameters it carries
@@ -357,10 +344,12 @@ def invariant (hint : LoopHint) : TermElabM Term := do
   let eqs ← hint.params.mapM fun (i, x) => do `($(← proj i) = $(mkIdent x))
   let kept ← eqs.foldlM (init := ← `(True)) fun acc t => `($acc ∧ $t)
   let fresh ← `(($suff ≠ [] → ($s).1 = none))
-  if !hint.clean then
-    return ← `(fun _ $suff $s => $fresh ∧ ∀ e, ($s).1 ≠ some (Millipede.Result.err e))
-  `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept) ∧
+  match hint.clean, hint.returns with
+  | true, true => `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept) ∧
       ∀ e, ($s).1 = some (Millipede.Result.err e) → $kept)
+  | true, false => `(fun _ $suff $s => $fresh ∧ (($s).1 = none → $kept))
+  | false, true => `(fun _ $suff $s => $fresh ∧ ∀ e, ($s).1 ≠ some (Millipede.Result.err e))
+  | false, false => `(fun _ $suff $s => $fresh)
 
 /-- Prove `f.atomic` with the automation of `mp def` and the loops' invariants of `hints`, and
 return why when it is not proved. -/
@@ -371,7 +360,7 @@ def prove (info : LocalFn) (hints : Array LoopHint) : CommandElabM (Option Messa
     let invs ← hints.mapM invariant
     let auto ← autoTactic decl [] info.callees (some invs)
     `(tactic| (intro $(decl.paramIdents)*; $auto:tactic))
-  tryProve (info.name ++ `atomic) (statement decl) tac (some (statement decl hidden))
+  tryProve (info.name ++ `atomic) (atomicStatement decl) tac (some (atomicStatement decl hidden))
 
 /-- The tactic that proves the specification of `info` with `tac`: when `f.atomic` is proved, it
 splits the postcondition with `Atomic.post_and`, so `tac` proves the `ensures` clause alone. -/

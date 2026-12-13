@@ -17,7 +17,9 @@ as the natural number it stands for:
   `f.Contract`, the statement that its result meets `f.Post`;
 - `f.spec`, the Hoare triple that implies both, tagged `@[spec]` so that `vcgen` uses it at calls;
 - `f.pre_of_isSome`, which says that `f.Pre` held where `f` gives a result, because the normal form
-  of a function with a `requires` clause tests it first.
+  of a function with a `requires` clause tests it first;
+- `f.atomic`, for a function marked `atomic`, which says that an `err` leaves each exclusive
+  parameter as it was, and which `f.Post` holds too.
 
 `mp def` tries to prove `f.spec` with `vcgen` and `grind`. When it succeeds it also proves
 `f.safe : f.SafeGoal` and `f.contract : f.Contract`, and when it fails it reports the goals left,
@@ -45,7 +47,8 @@ function's body by any route. The public part of the module holds no body, so an
 that keeps the declaration leaves it byte for byte as it was and Lake rebuilds no importer.
 
 The statements are built in `Millipede.Meta.Statements`, the proofs in `Millipede.Meta.Proofs`,
-and the check of what a proof unfolds in `Millipede.Meta.Sealed`; this file holds the commands.
+the check of what a proof unfolds in `Millipede.Meta.Sealed` and the check of an atomic function
+in `Millipede.Meta.Atomic`; this file holds the commands.
 -/
 
 @[expose] public meta section
@@ -67,13 +70,14 @@ syntax mpCost := " cost " term
 syntax mpInline := &"inline "
 
 /-- The `atomic` mark of a function, which leaves its exclusive parameters as they were when it
-returns `err` (`Millipede.Meta.Atomic`). -/
+returns `err`. -/
 syntax mpAtomic := &"atomic "
 
 /-- `mp def f (params) effects [c] requires P ensures Q cost N : T := body` defines a Millipede
-function, and `mp def inline f …` one whose body its module's interface publishes. -/
-syntax (name := mpDef) "mp " "def " (mpInline)? (mpAtomic)? ident (ppSpace bracketedBinder)* (mpEffects)?
-  (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
+function, `mp def inline f …` one whose body its module's interface publishes, and
+`mp def atomic f …` one that leaves its exclusive parameters as they were when it returns `err`. -/
+syntax (name := mpDef) "mp " "def " (mpInline)? (mpAtomic)? ident (ppSpace bracketedBinder)*
+  (mpEffects)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
@@ -103,8 +107,8 @@ structure MpDefView where
 
 /-- Read an `mp def` command. -/
 def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
-  let `(mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders* $[$eff:mpEffects]? $[$pre:mpRequires]?
-      $[$post:mpEnsures]? $[$bound:mpCost]? : $result := $body) := stx
+  let `(mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders* $[$eff:mpEffects]?
+      $[$pre:mpRequires]? $[$post:mpEnsures]? $[$bound:mpCost]? : $result := $body) := stx
     | throwUnsupportedSyntax
   let requires? ← pre.mapM fun
     | `(mpRequires| requires $p) => pure p
@@ -280,7 +284,8 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
     hasRequires := requires?.isSome && generic.isEmpty
     atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
-  let hints ← if view.atomic then liftTermElabM (Atomic.check info ids body) else pure #[]
+  let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
+    else pure #[]
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
   -- normal form, whose proofs cost little
   let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
