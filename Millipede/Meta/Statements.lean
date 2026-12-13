@@ -280,16 +280,16 @@ def genericVar (name : Name) : TermElabM Expr := do
   return d.toExpr
 
 /-- What the Core statements of the generic function `info` assume of the arguments of an
-instance: the type of each type parameter is not passed by reference, and each size is below
+instance: what `typeParamHyps` says of each type parameter, and that each size is below
 `2^32`. -/
 def genericHyps (info : FnDecl) : TermElabM (Array Expr) :=
-  info.generic.toArray.mapM fun (name, param) => do
+  info.generic.toArray.flatMapM fun (name, param) => do
     let x ← genericVar name
     match param with
     | .type _ => do
-      let byRef ← mkAppM ``Millipede.Core.Ty.isByRef #[← mkAppOptM ``Millipede.Data.ty #[some x, none]]
-      mkEq byRef (Lean.mkConst ``Bool.false)
-    | .size _ => mkAppM ``LT.lt #[x, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 32]]
+      let data ← synthInstance (mkApp (Lean.mkConst ``Millipede.Data) x)
+      return (← typeParamHyps name x data).map (·.2)
+    | .size _ => return #[← mkAppM ``LT.lt #[x, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 32]]]
 
 /-- `stmt` for every value of the parameters of the function `info` and under the hypotheses
 `genericHyps`, or `stmt` itself for a function that is not generic. -/
@@ -343,7 +343,7 @@ def calleeParts (env : Environment) (calls : List InstanceCall) (c : Name) (part
   (calls.filter (·.fn == c)).mapM fun call => do
     let args ← call.args.toArray.mapM fun
       | .type ty => ty.leanExpr
-      | .size n => pure (mkNatLit n)
+      | .size n => sizeArgExpr n
     return (call.request.symbol, ← genericPartAt decl part args)
 
 /-- The components of a function's result `t` when it has `finals` final values of `&mut`
@@ -628,21 +628,23 @@ def defineObligations (info : LocalFn) : TermElabM Unit := do
   -- externs are answered by the oracle and have no spec in the environment
   let env ← getEnv
   let fnCallees := info.callees.filter fun c => (findFn? env c).all (·.extern?.isNone)
-  let calleeSpecs ← fnCallees.flatMapM fun c => calleeParts env info.instanceCalls c `coreSpec
   let specTy := Lean.mkConst ``Millipede.Core.Spec
-  let specs ← withLocalDeclD (← hiddenBinder `sym) (Lean.mkConst ``String) fun sym => do
-    let none_ ← mkAppOptM ``Option.none #[specTy]
-    mkLambdaFVars #[sym] (← calleeSpecs.foldrM (init := none_) fun (s, spec) acc => do
-      mkAppM ``ite #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
-  addStatement (name ++ `specs) (Lean.mkConst ``Millipede.Core.Specs) specs (expose := false)
-    (noncomputable_ := true)
+  -- a generic function's callees' specs are at its parameters, which `specs` takes
+  let (specsTy, specs) ← withGenericVars decl true fun gs => do
+    let calleeSpecs ← fnCallees.flatMapM fun c => calleeParts env info.instanceCalls c `coreSpec
+    let specs ← withLocalDeclD (← hiddenBinder `sym) (Lean.mkConst ``String) fun sym => do
+      let none_ ← mkAppOptM ``Option.none #[specTy]
+      mkLambdaFVars #[sym] (← calleeSpecs.foldrM (init := none_) fun (s, spec) acc => do
+        mkAppM ``ite #[← mkEq sym (mkStrLit s), ← mkAppM ``Option.some #[spec], acc])
+    return (← mkForallFVars gs (Lean.mkConst ``Millipede.Core.Specs), ← mkLambdaFVars gs specs)
+  addStatement (name ++ `specs) specsTy specs (expose := false) (noncomputable_ := true)
   let core := Lean.mkConst (coreName env name)
   for (part, pred) in [(`SafeGoal, ``Millipede.Core.Fn.Safe),
       (`Contract, ``Millipede.Core.Fn.Satisfies)] do
     let stmt ← forallGeneric decl do
       withLocalDeclD (← hiddenBinder `width) (Lean.mkConst ``Millipede.Core.Width) fun width => do
         mkForallFVars #[width] (← mkAppM pred #[← statedCoreExpr decl core, width,
-          Lean.mkConst (name ++ `specs), ← selfPart decl `coreSpec])
+          ← selfPart decl `specs, ← selfPart decl `coreSpec])
     addStatement (name ++ part) (mkSort .zero) stmt (expose := false)
 
 /-- Define `f.coreSpec`, the function's contract over Core values, which a generic function takes

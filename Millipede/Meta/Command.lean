@@ -272,7 +272,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- pure normal form
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
-    hasRequires := requires?.isSome && generic.isEmpty }
+    hasRequires := requires?.isSome }
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
   -- normal form, whose proofs cost little
   let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then

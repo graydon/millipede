@@ -14,8 +14,9 @@ The postcondition of `wrong` is false, so its specification and contract stay op
 safety is proved. `useZero` calls `zero` at length 4 and cites `zero`'s statements, spec and
 agreement at that instance, so all its theorems are proved. `misuse` claims a postcondition that
 `zero`'s contract at the instance does not give, so its specification and contract stay open.
-`#mp_open` lists exactly these open theorems, and the guard at the end fails when
-`Core.Generic.argsFit` lets a type parameter stand for a reference.
+`#mp_open` lists exactly these open theorems. The guards at the end fail when
+`Core.Generic.argsFit` lets a type parameter stand for a reference or a type that holds a `usize`,
+or lets a module call an instance whose arguments name placeholders.
 -/
 
 set_option experimental.vcgen true
@@ -52,12 +53,17 @@ example (width : Core.Width) (env : Core.Env) (oracle : Oracle) :
         [.size 4] zero.core)) :=
   zero.denote_eq (n := 4) (by decide) width env oracle
 
-/-- The safety of `fillAll` at bytes and length 16. -/
+/-- The safety of `fillAll` at bytes and length 16, whose hypotheses say that a byte is passed by
+value, that every byte is a value of its Core type and that 16 is a length. -/
 example (width : Core.Width) :
     Core.Fn.Safe (Core.Fn.inst (Core.Generic.instanceSymbol "Millipede.Tests.MetaGeneric.fillAll"
         [.type .u8, .size 16]) [.type .u8, .size 16] fillAll.core)
-      width fillAll.specs (fillAll.coreSpec (T := UInt8) (n := 16)) :=
-  fillAll.safe (T := UInt8) (n := 16) (by decide) (by decide) width
+      width (fillAll.specs (T := UInt8) (n := 16)) (fillAll.coreSpec (T := UInt8) (n := 16)) :=
+  fillAll.safe (T := UInt8) (n := 16) (by decide)
+    (fun _ (x : UInt8) => by
+      simp only [Data.ty, Data.toVal, Core.Ty.admits, Core.Scalar.size]
+      exact decide_eq_true x.toNat_lt)
+    (by decide) width
 
 /--
 info: Millipede.Tests.MetaGeneric.wrong: [Millipede.Tests.MetaGeneric.wrong.spec, Millipede.Tests.MetaGeneric.wrong.contract]
@@ -70,5 +76,13 @@ Millipede.Tests.MetaGeneric.misuse: [Millipede.Tests.MetaGeneric.misuse.spec,
 -- a type parameter stands for a type passed by value
 #guard !Core.Generic.argsFit [.type "T"] [.type (.ref false .u64)]
 #guard Core.Generic.argsFit [.type "T"] [.type (.arr .u64 4)]
+-- a type parameter stands for no type that holds a `usize`, whose values depend on the target
+#guard !Core.Generic.argsFit [.type "T"] [.type (.arr (.scalar .usize) 4)]
+-- an instance that a generic function calls at its own parameters names their placeholders, and
+-- only such an instance has them
+#guard Core.Generic.argsFitOpen [.type "T", .size "n"]
+  [.type (Core.Generic.typeHole 0), .size (Core.Generic.sizeHole 1)]
+#guard !Core.Generic.argsFit [.type "T", .size "n"]
+  [.type (Core.Generic.typeHole 0), .size (Core.Generic.sizeHole 1)]
 
 end Millipede.Tests.MetaGeneric
