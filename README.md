@@ -42,7 +42,7 @@ Some characteristics:
 - Separating out the code representation and giving it a separate compilation path means we can write programs _unlike_ Lean:
   - Explicit in-place mutation, linearity and resource usage, not just optimistic FBIP/CoW stuff with ubiquitous hidden allocations
   - Simple loadable C-ABI objects, not tied to or interacting with the Lean runtime in any way
-  - Direct and verified-correct compialtion path (given assumptions & caveats), not using LLVM or any of Lean's pre-LLVM codegen transformations
+  - Direct and verified-correct compilation path (given assumptions & caveats), not using clang, LLVM or any of Lean's codegen transformations
 
 If you take nothing else from this experiment, I strongly recommend structuring future PLs in this _target design_ space using this _organization_, and specifically Lean 4 as the substrate.
 
