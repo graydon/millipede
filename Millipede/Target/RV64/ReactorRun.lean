@@ -340,12 +340,8 @@ theorem reactor_placed (code : ReactorCode link run) {mem : Memory}
 
 /-- The stack the loader gives and the reactor's frame lie as `StackFits` says. -/
 theorem reactor_stackFits (assumptions : run.Assumptions link.target) (code : ReactorCode link run) :
-    StackFits link run := by
-  obtain ⟨-, sized, ⟨low, below⟩, -, -⟩ := load_stack (L := link) assumptions.loads
-  have fits := code.initCode.fits
-  refine ⟨sized, ?_, below, ?_, ?_⟩ <;>
-    simp only [HeadlineRun.rootAddr, HeadlineRun.stackLow, reactorStack,
-      roundUp16] at * <;> omega
+    StackFits link run :=
+  code.stackFits (fun _ => by simp only [link_stubStack, reactorStack, roundUp16]; omega) assumptions
 
 /-- The root's address is a multiple of 16, since the top of the stack and the reactor's frame
 are. -/
