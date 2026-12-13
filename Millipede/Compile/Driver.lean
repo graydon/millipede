@@ -710,7 +710,8 @@ those instances call at their arguments, round after round, reading only the lis
 record. It compiles each instance once in the unit that defines its generic function, against the
 declarations of that unit, those its module was compiled against, which the unit records, and the
 instances the body calls, and no others. Each instance's unit follows the unit that defines its
-generic function. An instance whose generic function no unit defines is refused, and so are
+generic function and the units of the instances it calls, so that the units are in link order. An
+instance whose generic function no unit defines is refused, and so are
 instances that do not close within one round per generic function. -/
 def withInstances (toolchain : Toolchain) (units : List CompiledUnit) :
     Except String (List CompiledUnit) := do
