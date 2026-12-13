@@ -45,7 +45,7 @@ syntax bitfieldField := ident " : " num
 
 /-- `mp bitfield T : C where f : w …` declares a word of type `C`, `UInt8` or `UInt64`, split into
 fields from the most significant bit down. -/
-syntax (name := mpBitfield) "mp " "bitfield " ident " : " ident " where" (ppLine bitfieldField)+ :
+syntax (name := mpBitfield) (docComment)? "mp " "bitfield " ident " : " ident " where" (ppLine bitfieldField)+ :
   command
 
 /-- One field of a bitfield, placed in its word. This is data. -/
@@ -82,8 +82,8 @@ def numLit (n : Nat) : Term := Syntax.mkNumLit (toString n)
 
 /-- Declare a bitfield: its structure, the models of its fields, and their getters and setters
 with their proofs. -/
-def elabBitfieldDecl (ref : Syntax) (typeId : Ident) (wordId : Ident) (fields : List (Name × Nat)) :
-    CommandElabM Unit := do
+def elabBitfieldDecl (ref : Syntax) (doc? : Option (TSyntax ``Lean.Parser.Command.docComment))
+    (typeId : Ident) (wordId : Ident) (fields : List (Name × Nat)) : CommandElabM Unit := do
   let byte ← match wordId.getId with
     | `UInt8 => pure true
     | `UInt64 => pure false
@@ -97,8 +97,9 @@ def elabBitfieldDecl (ref : Syntax) (typeId : Ident) (wordId : Ident) (fields : 
   let v := mkIdent `v
   let result := mkIdent `result
   let bits := mkIdent `bits
+  let doc ← doc?.getDM `(docComment| /-- A word of bit fields. This is data. -/)
   elabCommand (← `(
-    /-- A bitfield: one word whose fields `mp bitfield` declares. This is data. -/
+    $doc:docComment
     public structure $T where
       /-- the word that holds the fields -/
       $bits:ident : $wordId
@@ -184,7 +185,7 @@ def elabBitfieldDecl (ref : Syntax) (typeId : Ident) (wordId : Ident) (fields : 
 /-! ## Flag sets -/
 
 /-- `mp flags S : E` declares `S`, the flag set of the enum `E`. -/
-syntax (name := mpFlags) "mp " "flags " ident " : " ident : command
+syntax (name := mpFlags) (docComment)? "mp " "flags " ident " : " ident : command
 
 /-- The constructors of the enum `E`, refused unless it has at most 64, none with a field, and
 derives `DecidableEq`, whose `E.ofNat_ctorIdx` shows that constructors have distinct indices. -/
@@ -205,7 +206,8 @@ def flagCtors (enumId : Ident) : CommandElabM (Name × List Name) := do
 
 /-- Declare a flag set: the instance that numbers the enum's constructors, the set type, and its
 functions with their proofs. -/
-def elabFlagsDecl (setId enumId : Ident) : CommandElabM Unit := do
+def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (setId enumId : Ident) :
+    CommandElabM Unit := do
   let (decl, ctors) ← flagCtors enumId
   let E := mkIdent decl
   let S := setId
@@ -219,8 +221,9 @@ def elabFlagsDecl (setId enumId : Ident) : CommandElabM Unit := do
       idx := $(mkIdent (decl ++ `ctorIdx))
       idx_lt flag := by cases flag <;> decide
       idx_inj x x' h := by rw [← $ofNatCtorIdx:ident x, ← $ofNatCtorIdx:ident x', h]))
+  let doc ← doc?.getDM `(docComment| /-- A set of flags. -/)
   elabCommand (← `(
-    /-- A set of flags. -/
+    $doc:docComment
     public abbrev $S := Millipede.Flags $E))
   let model (t : Term) := `(Millipede.Flags.model $t $y)
   -- a `match` over the flag, whose arm for each constructor gives `arm` of its bit
@@ -283,13 +286,13 @@ def elabFlagsDecl (setId enumId : Ident) : CommandElabM Unit := do
 
 @[command_elab mpFlags] def elabMpFlags : CommandElab := fun stx => failClosed do
   requireModule stx "mp flags"
-  let `(mp flags $setId:ident : $enumId:ident) := stx | throwUnsupportedSyntax
-  elabFlagsDecl setId enumId
+  let `($[$doc?:docComment]? mp flags $setId:ident : $enumId:ident) := stx | throwUnsupportedSyntax
+  elabFlagsDecl doc? setId enumId
 
 /-! ## Tables -/
 
 /-- `mp table t : Arr T N := spec` declares a table computed when the module is elaborated. -/
-syntax (name := mpTable) "mp " "table " ident " : " term " := " term : command
+syntax (name := mpTable) (docComment)? "mp " "table " ident " : " term " := " term : command
 
 /-- The elements of the list `e`, each a natural number, as the kernel evaluates them. -/
 partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) := do
@@ -308,7 +311,7 @@ partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) :
 
 @[command_elab mpTable] def elabMpTable : CommandElab := fun stx => failClosed do
   requireModule stx "mp table"
-  let `(mp table $id:ident : $ty := $spec) := stx | throwUnsupportedSyntax
+  let `($[$doc?:docComment]? mp table $id:ident : $ty := $spec) := stx | throwUnsupportedSyntax
   -- the element type and the length, from the elaborated type
   let (elem, n) ← liftTermElabM do
     let tyE ← whnfR (← elabType ty)
@@ -323,8 +326,9 @@ partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) :
     return (elem, n)
   unless 0 < n && n ≤ 65536 do
     throwErrorAt ty "a table has between one and 65536 entries"
+  let doc ← doc?.getDM `(docComment| /-- A table computed when its module is elaborated. -/)
   elabCommand (← `(
-    /-- A table that `mp table` declared. -/
+    $doc:docComment
     @[expose] public def $id : $ty := $spec))
   -- entry `i` is `f i` of a specification `Arr.ofFn f`, and entry `i` of any other
   let (i, h) := (mkIdent `i, mkIdent `h)
@@ -362,10 +366,11 @@ partial def kernelNats (e : Expr) (acc : Array Nat := #[]) : MetaM (Array Nat) :
 
 @[command_elab mpBitfield] def elabMpBitfield : CommandElab := fun stx => failClosed do
   requireModule stx "mp bitfield"
-  let `(mp bitfield $typeId:ident : $wordId:ident where $fields*) := stx | throwUnsupportedSyntax
+  let `($[$doc?:docComment]? mp bitfield $typeId:ident : $wordId:ident where $fields*) := stx
+    | throwUnsupportedSyntax
   let fields ← fields.toList.mapM fun (field : TSyntax ``bitfieldField) => match field with
     | `(bitfieldField| $f:ident : $w:num) => pure (f.getId, w.getNat)
     | _ => throwUnsupportedSyntax
-  elabBitfieldDecl stx typeId wordId fields
+  elabBitfieldDecl stx doc? typeId wordId fields
 
 end Millipede.Meta

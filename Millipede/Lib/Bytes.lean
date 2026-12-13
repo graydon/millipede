@@ -88,6 +88,22 @@ public theorem decodeBE_append (l : List UInt8) (b : UInt8) :
     decodeBE (l ++ [b]) = decodeBE l * 256 + b.toNat := by
   simp [decodeBE, List.foldl_append]
 
+/-- The number of `n` bytes is below `256^n`. -/
+theorem foldl_decode_lt (l : List UInt8) (acc : Nat) :
+    l.foldl (fun acc b => acc * 256 + b.toNat) acc < (acc + 1) * 256 ^ l.length := by
+  induction l generalizing acc with
+  | nil => simp
+  | cons b l ih =>
+    simp only [List.foldl_cons, List.length_cons]
+    calc l.foldl _ (acc * 256 + b.toNat) < (acc * 256 + b.toNat + 1) * 256 ^ l.length := ih _
+      _ ≤ (acc + 1) * 256 * 256 ^ l.length :=
+          Nat.mul_le_mul_right _ (by have := b.toNat_lt; omega)
+      _ = (acc + 1) * 256 ^ (l.length + 1) := by rw [Nat.pow_succ]; ac_rfl
+
+/-- The number of `n` bytes is below `256^n`. -/
+public theorem decodeBE_lt (l : List UInt8) : decodeBE l < 256 ^ l.length := by
+  simpa [decodeBE] using foldl_decode_lt l 0
+
 /-- Decoding the `w` bytes of `v` gives `v` without the bytes above them, the round trip of every
 width. -/
 @[simp] public theorem decodeBE_encodeBE (w v : Nat) : decodeBE (encodeBE w v) = v % 256 ^ w := by
@@ -199,22 +215,32 @@ public theorem toList_eight {α : Type} (v : Vector α 8) :
 
 /-! ## Two bytes -/
 
-mp def inline BE2.get (x : BE2) ensures result = decodeBE x.bytes.toList : UInt64 :=
+mp def inline BE2.get (x : BE2)
+    ensures result = decodeBE x.bytes.toList ∧ result < 2 ^ 16 : UInt64 :=
   x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64
 
 mp prove BE2.get by
   intro x
   vcgen [BE2.get]
-  case vc1 => unfold BE2.get.Post; rw [toList_two, ← toNat_wordBE _ (by simp)]; rfl
+  case vc1 =>
+    unfold BE2.get.Post
+    have hlt := decodeBE_lt x.bytes.toList
+    rw [toList_two, ← toNat_wordBE _ (by simp)] at *
+    exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline LE2.get (x : LE2) ensures result = decodeLE x.bytes.toList : UInt64 :=
+mp def inline LE2.get (x : LE2)
+    ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 16 : UInt64 :=
   x.bytes[1].toUInt64 <<< 8 ||| x.bytes[0].toUInt64
 
 mp prove LE2.get by
   intro x
   vcgen [LE2.get]
-  case vc1 => unfold LE2.get.Post decodeLE; rw [toList_two, ← toNat_wordBE _ (by simp)]; rfl
+  case vc1 =>
+    unfold LE2.get.Post decodeLE
+    have hlt := decodeBE_lt x.bytes.toList.reverse
+    rw [toList_two, ← toNat_wordBE _ (by simp)] at *
+    exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
 mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeBE 2 v :
@@ -239,24 +265,34 @@ mp prove LE2.of by
 
 /-! ## Four bytes -/
 
-mp def inline BE4.get (x : BE4) ensures result = decodeBE x.bytes.toList : UInt64 :=
+mp def inline BE4.get (x : BE4)
+    ensures result = decodeBE x.bytes.toList ∧ result < 2 ^ 32 : UInt64 :=
   ((x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64) <<< 8 ||| x.bytes[2].toUInt64) <<< 8 |||
     x.bytes[3].toUInt64
 
 mp prove BE4.get by
   intro x
   vcgen [BE4.get]
-  case vc1 => unfold BE4.get.Post; rw [toList_four, ← toNat_wordBE _ (by simp)]; rfl
+  case vc1 =>
+    unfold BE4.get.Post
+    have hlt := decodeBE_lt x.bytes.toList
+    rw [toList_four, ← toNat_wordBE _ (by simp)] at *
+    exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline LE4.get (x : LE4) ensures result = decodeLE x.bytes.toList : UInt64 :=
+mp def inline LE4.get (x : LE4)
+    ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 32 : UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
 
 mp prove LE4.get by
   intro x
   vcgen [LE4.get]
-  case vc1 => unfold LE4.get.Post decodeLE; rw [toList_four, ← toNat_wordBE _ (by simp)]; rfl
+  case vc1 =>
+    unfold LE4.get.Post decodeLE
+    have hlt := decodeBE_lt x.bytes.toList.reverse
+    rw [toList_four, ← toNat_wordBE _ (by simp)] at *
+    exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
 mp def inline BE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeBE 4 v :
