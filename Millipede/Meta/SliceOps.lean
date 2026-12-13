@@ -264,8 +264,9 @@ the element is in `a`. -/
     Option (Arr α n) :=
   if i < sp.len then set a (sp.start + i) v else throw ()
 
-/-- The elements of the span `sp` of the array `a`, which a call passes for a slice. -/
-@[spec] def spanElems {α : Type} {n : Nat} (a : Arr α n) (sp : Span) : Option (Slice α) :=
+/-- The elements of the span `sp` of the array `a`, which a call passes for a slice. `vcgen` reads
+it by `spanElems_spec` rather than by its definition. -/
+def spanElems {α : Type} {n : Nat} (a : Arr α n) (sp : Span) : Option (Slice α) :=
   sliceArr a sp.start (sp.start + sp.len)
 
 /-- The array `a` with the elements of its span `sp` replaced by those of `new`, which a call gives
@@ -282,10 +283,24 @@ this equation: unfolded, the result would hold the array lent twice, and a run o
 one slice would double the terms of the proof with each call. -/
 @[spec] theorem spanWrite_spec {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
     Std.WP.Triple (spanWrite a sp new) (sp.start + sp.len ≤ n ∧ new.len = sp.len)
-      (fun r => r.toList = a.toList.take sp.start ++ new.toList ++ a.toList.drop (sp.start + sp.len))
+      (fun r => (sp.start = 0 → sp.len = n → r.toList = new.toList) ∧
+        r.toList = a.toList.take sp.start ++ new.toList ++ a.toList.drop (sp.start + sp.len))
       Lean.Order.bot := by
   vcgen [spanWrite, splice]
   all_goals grind [Slice.toList_toVector]
+
+open Std.WP in
+/-- The elements a call passes for an exclusive slice are those of its span, and all the array's
+when the span is the whole array, as it is for a writer lent whole. -/
+@[spec] theorem spanElems_spec {α : Type} {n : Nat} (a : Arr α n) (sp : Span) :
+    Std.WP.Triple (spanElems a sp) (sp.start + sp.len ≤ n ∧ n ≤ sizeMax)
+      (fun s => (sp.start = 0 → sp.len = n → s.toList = a.toList) ∧
+        s.toList = (a.toList.drop sp.start).take sp.len)
+      Lean.Order.bot := by
+  vcgen [spanElems, sliceArr]
+  all_goals
+    have : sp.start + sp.len - sp.start = sp.len := Nat.add_sub_cancel_left _ _
+    grind [List.take_of_length_le]
 
 theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice α} {lo hi : usize} :
     sliceArr a lo hi = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax,
