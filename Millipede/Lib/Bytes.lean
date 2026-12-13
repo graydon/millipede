@@ -24,6 +24,7 @@ is `decodeBE` for every list of at most eight bytes by `toNat_wordBE`.
 -/
 
 set_option experimental.vcgen true
+set_option mp.autoProve false
 
 namespace Millipede.Lib
 
