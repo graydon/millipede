@@ -86,6 +86,9 @@ structure FnDecl where
   caps : CapSig := {}
   /-- the labels of the parameters and result, which the Core signature leaves out -/
   labels : LabelSig := {}
+  /-- the event budgets, each class with the most events of it that one call appends, declared or
+  inferred; none when a callee has none, and unused for an extern -/
+  budgets? : Option (List (String × Nat)) := some []
   /-- whether the function is marked `inline`, so that its module's interface publishes its
   body -/
   inline : Bool := false
