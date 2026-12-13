@@ -711,7 +711,7 @@ run of the layout gives a segment or none, and the image is the segments with th
 entry symbol's export. -/
 theorem link_ok (linked : Linked) :
     checkObjects 0 linked.objects = .ok () ∧ ∃ resolution,
-      resolve (imageLayout linked.objects linked.opts) linked.opts.externs 0 [] linked.objects =
+      resolve (imageLayout linked.objects linked.opts) 0 linked.opts.cExports linked.objects =
         .ok resolution ∧ ∃ segments,
         (imageLayout linked.objects linked.opts).mapM
             (runSegment ⟨linked.opts, linked.objects, resolution⟩) = .ok segments ∧
@@ -744,7 +744,7 @@ theorem link_section (linked : Linked) {run : KindRun}
     (runMem : run ∈ imageLayout linked.objects linked.opts) (inFile : run.kind ≠ .bss)
     {placed : Placed} (placedMem : placed ∈ run.placed) :
     ∃ resolution,
-      resolve (imageLayout linked.objects linked.opts) linked.opts.externs 0 [] linked.objects =
+      resolve (imageLayout linked.objects linked.opts) 0 linked.opts.cExports linked.objects =
         .ok resolution ∧ ∃ segment ∈ linked.image.segments, segment.kind = run.kind ∧
         segment.vaddr ≤ placed.addr ∧ ∃ bytes,
           SectionLinked ⟨linked.opts, linked.objects, resolution⟩ placed bytes ∧
@@ -764,9 +764,9 @@ theorem link_section (linked : Linked) {run : KindRun}
 /-! ## Symbol resolution -/
 
 /-- The exports a resolution ends with extend those it starts from. -/
-theorem resolve_exports {runs : List KindRun} {externs : List String} :
+theorem resolve_exports {runs : List KindRun} :
     ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
-      resolve runs externs object exports rest = .ok resolution →
+      resolve runs object exports rest = .ok resolution →
         ∃ more, resolution.exports = exports ++ more
   | [], _, exports, resolution, resolved => by
     simp only [resolve, pure, Except.pure, Except.ok.injEq] at resolved
@@ -814,9 +814,9 @@ theorem eq_of_length_le_one {α : Type} {items : List α} {a b : α} (short : it
 name** among the exports the resolution ends with. An import's address is that of the first
 export of its name before its object, which stays first. A global symbol its object defines is
 exported, and the resolution refuses a second export of its name, so its export is the first. -/
-theorem resolve_find {runs : List KindRun} {externs : List String} :
+theorem resolve_find {runs : List KindRun} :
     ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
-      resolve runs externs object exports rest = .ok resolution →
+      resolve runs object exports rest = .ok resolution →
       ∀ {position : Nat} {obj : Object}, rest[position]? = some obj →
         ∀ {index : Nat} {sym : Symbol}, obj.symbols[index]? = some sym → sym.global = true →
           ∃ ex, resolution.exports.find? (fun ex => decide (ex.name = sym.name)) = some ex ∧
@@ -881,7 +881,7 @@ theorem resolve_find {runs : List KindRun} {externs : List String} :
       · rename_i ex exFound
         simp only [pure, Except.pure, Except.ok.injEq] at addrOk
         exact ⟨ex, by simp [exFound], addrOk.symm, by simp_all⟩
-      · split at addrOk <;> cases addrOk
+      · cases addrOk
 
 /-- The image `link` gives is for the machine it links for. -/
 theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image}

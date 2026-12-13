@@ -20,27 +20,21 @@ lists it with each function's declared cost and stack.
 `cEntries` makes the table of entries from the signatures at which the program calls each C
 function, `CallSites`, and refuses a table in which one address would be the entry of two
 functions, or of one function at two signatures, since the machine finds an entry by its address
-alone. `CApart` says that no Millipede function sits at a C function's address.
+alone. The link refuses a symbol a unit declares at the address of a C function a unit calls, so
+no Millipede function sits at a C function's address, `Build.cAddress_apart`.
 
 `Headline.CStatement` is the headline theorem for programs whose units call C, with
 `Headline.Statement` the case that calls none. `Compose.link_cheadline` in `Link/CHeadline.lean`
-proves it for a target from `LinkTarget.CFacts`, and `Compose.x64_cheadline` for x86-64. Today `linkUnits` accepts C functions as units that
-declare nothing and define the symbols of their functions, linked in the same call, which stands
-for the system linker's step: the linker places the function's bytes, `Build.cAddress` reads where,
-and the machine model replaces the bytes by the entry.
+proves it for a target from `LinkTarget.CFacts`, and `Compose.x64_cheadline` for x86-64. A C
+function reaches `linkUnits` in one of two ways. It is given with its address, `cSymbols`, where
+the system places it, or it is the object of a unit that declares nothing, linked in the same
+call, which the linker places. Either way `Build.cAddress` reads its address, and the machine model
+puts the entry there in place of its code.
 -/
 
 @[expose] public section
 
 namespace Millipede.Link
-
-/-- The address, before the load bias, that the linker gives the global symbol `sym` of `objects`,
-or `none` when the objects do not resolve or define no such symbol. -/
-def symbolAddress (objects : List Obj.Object) (opts : Linker.LinkOptions) (sym : String) :
-    Option Nat := do
-  let resolution ← (Linker.resolve (Linker.imageLayout objects opts) opts.externs 0 []
-    objects).toOption
-  (resolution.exports.find? fun ex => ex.name == sym).map (·.addr)
 
 /-- The entry of the C function `sym` called at `sig`, at the address `addr` gives `sym`, which
 must be below `2^64`. -/
@@ -61,12 +55,12 @@ def cEntries (addr : String → Option Nat) (calls : List (String × Core.Sig)) 
     throw "two C functions, or one at two signatures, have one address"
   calls.mapM (cEntryOf addr)
 
-/-- The address of a C function as a run gives it: where the linker placed its symbol in the
-built image, plus the load bias of a position independent image. -/
+/-- The address of a symbol as a run gives it: where the linker placed it in the built image, or the
+address the link gave a C function, plus the load bias of a position independent image. -/
 def Build.cAddress (toolchain : Toolchain) (built : Build) (config : Loader.LoadConfig)
     (sym : String) : Option Nat :=
-  (symbolAddress built.objects { entry := toolchain.entrySymbol } sym).map
-    (· + if built.image.positionIndependent then config.loadBias else 0)
+  (symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols := built.cSymbols }
+    sym).map (· + if built.image.positionIndependent then config.loadBias else 0)
 
 /-- The signatures at which a program's functions call C are `calls`: each pair of a C symbol and
 a signature that a function of a compile calls, after the Core passes, is in the list, and each
@@ -78,13 +72,21 @@ def CallSites (toolchain : Toolchain) (steps : List CompileStep) (calls : List (
       ∃ fn ∈ parts.rewritten.fns, site ∈ Lower.externSites fn.body
 
 /-- **The addresses of the C functions are apart from Millipede's code.** No symbol a unit declares
-is at the address of a C function the program calls, so no Millipede function is a C entry. This
-is proof-only evidence. -/
-def CApart (toolchain : Toolchain) (units : List CompiledUnit) (built : Build)
-    (config : Loader.LoadConfig) (calls : List (String × Core.Sig)) : Prop :=
-  ∀ sym ∈ declaredSymbols units, ∀ site ∈ calls, ∀ addr,
-    built.cAddress toolchain config sym = some addr →
-      built.cAddress toolchain config site.1 ≠ some addr
+is at the address a run gives a C function a unit calls, so no Millipede function is a C entry:
+the link refuses one that is, before the load bias, which moves both alike. -/
+theorem Build.cAddress_apart {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) (config : Loader.LoadConfig) :
+    ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units, ∀ c ∈ unit.cImports, ∀ addr,
+      built.cAddress toolchain config sym = some addr →
+        built.cAddress toolchain config c ≠ some addr := by
+  obtain ⟨symbols, apart⟩ := linkUnits_apart links
+  intro sym declared unit member c imported addr placed same
+  simp only [Build.cAddress, symbols, Option.map_eq_some_iff] at placed same
+  obtain ⟨symAddr, symPlaced, rfl⟩ := placed
+  obtain ⟨cAddr, cPlaced, shifted⟩ := same
+  exact apart sym declared unit member c imported symAddr symPlaced
+    (by rw [cPlaced, Nat.add_right_cancel shifted])
 
 /-! ## The table's entries -/
 
@@ -157,15 +159,14 @@ that the C code does this is its conformance to the C convention, `DECISIONS.md`
 ledger with each function's declared cost and stack. The stack bound and the step bound exist when
 the declarations bound them. -/
 def Headline.CStatement (L : LinkTarget) : Prop :=
-  ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit) (entry : ProgramEntry)
-    (built : Build) (oracle : Oracle) (config : Loader.LoadConfig)
-    (loaded : Loader.Loaded) (sourceStart : Reactor.State) (calls : List (String × Core.Sig))
-    (entries : List CEntry),
-    Headline.CAssumptions L.target meaning cUnits units entry built oracle config loaded
+  ∀ (meaning : Oracle → Core.Env) (cUnits units : List CompiledUnit)
+    (cSymbols : List (String × Nat)) (entry : ProgramEntry) (built : Build) (oracle : Oracle)
+    (config : Loader.LoadConfig) (loaded : Loader.Loaded) (sourceStart : Reactor.State)
+    (calls : List (String × Core.Sig)) (entries : List CEntry),
+    Headline.CAssumptions L.target meaning cUnits units cSymbols entry built oracle config loaded
       sourceStart →
     (∀ steps, Steps L.toolchain units steps → CallSites L.toolchain steps calls) →
     cEntries (built.cAddress L.toolchain config) calls = .ok entries →
-    CApart L.toolchain (cUnits ++ units) built config calls →
       Headline.Holds (sourceReactor L.target meaning entry oracle)
         (L.semanticsC oracle loaded entries) sourceStart (L.start loaded)
         (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)

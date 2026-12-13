@@ -330,15 +330,16 @@ the reactor has its starting state, the proofs of the program's obligations hold
 time, the loader loads the executable, and the loader's stack region holds the stack the program's
 code needs. This is proof-only evidence. -/
 structure Headline.CAssumptions (target : Target) (meaning : Oracle → Core.Env)
-    (cUnits units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
+    (cUnits units : List CompiledUnit) (cSymbols : List (String × Nat)) (entry : ProgramEntry)
+    (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (sourceStart : Reactor.State) : Prop where
   /-- the modules are compiled one at a time -/
   compiles : Separate target.toolchain meaning units
   /-- the C units declare no Millipede function -/
   cDeclare : ∀ c ∈ cUnits, c.interface.exports = []
-  /-- the C units and the modules' units are linked -/
-  links : linkUnits target.toolchain (cUnits ++ units) entry = .ok built
+  /-- the C units and the modules' units are linked, with the C functions at the addresses given -/
+  links : linkUnits target.toolchain (cUnits ++ units) entry cSymbols = .ok built
   /-- the reactor starts in `sourceStart` -/
   starts : Reactor.start target.toolchain.width entry = some sourceStart
   /-- each function realises its spec against its imports' specs, and the entry functions keep
@@ -355,15 +356,16 @@ abbrev Headline.Assumptions (target : Target) (meaning : Oracle → Core.Env)
     (units : List CompiledUnit) (entry : ProgramEntry) (built : Build)
     (oracle : Oracle) (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (sourceStart : Reactor.State) : Prop :=
-  Headline.CAssumptions target meaning [] units entry built oracle config loaded sourceStart
+  Headline.CAssumptions target meaning [] units [] entry built oracle config loaded sourceStart
 
 /-- The source reactor never gets stuck under the headline's assumptions, by
 `SourceObligations.safe`. -/
 theorem Headline.CAssumptions.safe {target : Target} {meaning : Oracle → Core.Env}
-    {cUnits units : List CompiledUnit} {entry : ProgramEntry} {built : Build} {oracle : Oracle}
-    {config : Loader.LoadConfig} {loaded : Loader.Loaded} {sourceStart : Reactor.State}
-    (assumptions : Headline.CAssumptions target meaning cUnits units entry built oracle config
-      loaded sourceStart) :
+    {cUnits units : List CompiledUnit} {cSymbols : List (String × Nat)} {entry : ProgramEntry}
+    {built : Build} {oracle : Oracle} {config : Loader.LoadConfig} {loaded : Loader.Loaded}
+    {sourceStart : Reactor.State}
+    (assumptions : Headline.CAssumptions target meaning cUnits units cSymbols entry built oracle
+      config loaded sourceStart) :
     (sourceReactor target meaning entry oracle).Safe sourceStart :=
   let ⟨_, obligations⟩ := assumptions.sources
   obligations.safe oracle assumptions.starts

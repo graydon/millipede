@@ -56,10 +56,15 @@ def segmentBytesAt (addr count : Nat) : Option (List UInt8) := do
 -- An import resolves only to an export of an earlier object.
 #guard (Linker.link [start, answer] { entry := "_start" }).toOption.isNone
 
--- An import that names a declared C function is refused, since C libraries are not linked.
-#guard match Linker.link [start] { entry := "_start", externs := ["exit_answer"] } with
-  | .error message => message.endsWith "linking C libraries is not supported yet"
-  | .ok _ => false
+-- An import of a C function given at an address resolves to it: the call at 0x400000 reaches
+-- 0x500000, so its field holds 0x500000 - 0x400005.
+#guard match Linker.link [start] { entry := "_start", cSymbols := [("exit_answer", 0x500000)] } with
+  | .ok image => image.segments.head?.map (·.bytes.take 5) = some [0xe8, 0xfb, 0xff, 0x0f, 0x00]
+  | .error _ => false
+
+-- An object may not define a C function given at an address.
+#guard (Linker.link [answer, start]
+  { entry := "_start", cSymbols := [("exit_answer", 0x500000)] }).toOption.isNone
 
 -- A symbol defined twice is refused.
 #guard (Linker.link [exit42, exit42] { entry := "_start" }).toOption.isNone

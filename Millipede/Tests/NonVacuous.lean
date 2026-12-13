@@ -238,7 +238,7 @@ open Millipede.Tests.E2E
 /-- The address the linker gives a symbol of objects linked in order at the default base. -/
 def linkedAddr (objects : List Obj.Object) (sym : String) : Option Nat := do
   let runs := Linker.layoutRuns (Linker.sectionRefs objects) 4096 0x400000 Linker.kindOrder
-  let resolution ← (Linker.resolve runs [] 0 [] objects).toOption
+  let resolution ← (Linker.resolve runs 0 [] objects).toOption
   (resolution.exports.find? (·.name = sym)).map (·.addr)
 
 /-- The piece of code that an instruction list of the symbol `name` gives once linked. -/
@@ -735,7 +735,7 @@ def reactorCodeHolds (program : TestProgram) : Bool := Option.isSome do
   let built ← (Link.linkUnits X64.linuxToolchain units program.entry).toOption
   let loaded ← (Elf.load .x86_64 loadConfig built.executable).toOption
   let run : HeadlineRun := ⟨program.meaning, units, program.entry, built, zeroOracle, loadConfig,
-    loaded, .ended [], [], []⟩
+    loaded, .ended [], [], [], []⟩
   let objects := built.objects
   let asm ← (X64.assemble (X64.reactorInstrs run.stub)).toOption
   let codeBase ← linkedAddr objects "_start"
