@@ -144,6 +144,44 @@ theorem Window.recastK_eq_some {lo hi lo₀ hi₀ : Nat} {A : Type} {w : Window 
 abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
   (d.toList.drop w.lo).take (w.hi - w.lo)
 
+/-- A writer over an exclusive slice of `α`: the slice it writes and its window, whose `lo` is the
+position of the next write and whose `hi` is its end. `mp def` recognises this type in a parameter
+`(w : &mut Writer α)`, which stands for the exclusive slice `w_data` and the window `w` as two
+parameters, so a writer is a cursor whose slice is exclusive. -/
+def Writer (α : Type) : Type := Cursor α
+
+/-- A writer with sticky failure: a writer and a flag `ok`, which a write past the end clears. A
+parameter `(w : &mut Sticky α)` stands for the writer's two parameters and the flag `w_ok`. -/
+def Sticky (α : Type) : Type := Writer α × Bool
+
+/-- The position of a writer, where it writes next, which is the low bound of its window. -/
+abbrev Window.pos {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.lo
+
+/-- The end of a writer's window, past which it writes nothing. -/
+abbrev Window.end {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.hi
+
+/-- The elements a writer over `d` has written when its position is `pos`, which are those of `d`
+before `pos`. A contract names them `w.written`, each byte or word read as its natural number. -/
+def written {α : Type} (d : List α) (pos : Nat) : List α := d.take pos
+
+/-- A write at a writer's position appends to what it has written, as a contract reads each
+element by `f`. -/
+@[grind =] theorem written_put {α β : Type} {n : Nat} (d : Arr α n) (f : α → β) (pos : Nat) (b : α)
+    (h : pos < n) : written ((d.set pos b h).toList.map f) (pos + 1) = written (d.toList.map f) pos ++ [f b] := by
+  simp only [written, Vector.toList_set, List.map_set]
+  rw [List.take_add_one, List.getElem?_set_self (by simpa using h), List.take_set,
+    List.set_eq_of_length_le (by simp; omega)]
+  rfl
+
+/-- A write at or after a writer's position leaves what it has written as it was. -/
+@[grind =] theorem written_put_after {α β : Type} {n : Nat} (d : Arr α n) (f : α → β) (pos i : Nat)
+    (b : α) (h : i < n) (le : pos ≤ i) :
+    written ((d.set i b h).toList.map f) pos = written (d.toList.map f) pos := by
+  simp only [written, Vector.toList_set, List.map_set, List.take_set]
+  exact List.set_eq_of_length_le (by simp; omega)
+
+attribute [grind =] Slice.toList_toVector
+
 /-- Core passes all of a slice as the first `l.length` of its encoded elements, which are all of
 them. -/
 @[simp] theorem take_length_map {α β : Type} (f : α → β) (l : List α) :
