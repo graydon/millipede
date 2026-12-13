@@ -1391,5 +1391,5 @@ by a `let`, so the typing invariant asks a term's value to be of its type only w
   assumes `SourceObligations` of each function. `mp def` proves each function's check as
   `f.events_le`. The elaborator does not yet refuse two declarations of one extern with different
   classes, which would leave no single classification, so such a program is outside the theorem.
-- `Exp.iterate_steps_le` became `Exp.iterate_le`, over any measure of a state, which the step
-  bound and the event bound both instantiate.
+- `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
+  event bound both instantiate it.

@@ -196,3 +196,9 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
 
 /-- info: 'Millipede.X64.select_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.X64.select_correct
+
+/-- info: 'Millipede.Core.Exp.eval_count_le' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Core.Exp.eval_count_le
+
+/-- info: 'Millipede.Link.Headline.events_within' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.Headline.events_within
