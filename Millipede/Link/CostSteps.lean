@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.CoreChain
 public import Millipede.Compile.LinTicks
+public import Millipede.Compile.Driver
 
 /-!
 # The machine steps of a function
@@ -135,5 +136,31 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     flat_realises_within proved compiled.compiled callees checked limitHolds boundHolds entry sp
       retAddr args linMem hidden out codeIn entryOk view defined
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
+
+/-- What the bounds of a compiled function are when the driver computes them: from the length of
+its selected code, its lowered form and the declarations of the functions its code calls. -/
+theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {bounds : Driver.Bounds}
+    (ok : Driver.bounds toolchain known fn = .ok bounds) :
+    ∃ length flatFn, toolchain.codeLength fn.allocated = .ok length ∧
+      Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
+      let factor := Driver.costFactor (Lower.tickBound toolchain.width fn.core flatFn)
+        ((Lin.tickSpan fn.allocated.code).getD 0)
+      let callees := (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
+      let calleeCost := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
+      bounds = { cost := { const := factor * (2 * length) + factor * (calleeCost.map (·.const)).sum,
+                           terms := calleeCost.flatMap fun c => c.terms.map fun t => (t.1, factor * t.2) },
+                 stack := toolchain.frameBytes fn.allocated +
+                   (callees.map fun callee => (callee.map (·.stack)).getD Driver.cStack).foldr max 0,
+                 bounded := callees.all fun callee => callee.any (·.bounded) } := by
+  unfold Driver.bounds at ok
+  simp only [bind, Except.bind, pure, Except.pure] at ok
+  split at ok
+  · simp [throw, throwThe, MonadExceptOf.throw, Except.bind] at ok
+  · split at ok; · cases ok
+    rename_i length lengthOk
+    split at ok; · cases ok
+    rename_i flatFn lowered
+    exact ⟨length, flatFn, lengthOk, lowered, (Except.ok.inj ok).symm⟩
 
 end Millipede.Link

@@ -340,11 +340,9 @@ theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : Compiled
   simp only [declare, bind, Except.bind, pure, Except.pure] at declared
   split at declared; · cases declared
   rename_i bounds boundsOk
-  have stack : decl.stack = bounds.stack := by cases declared; rfl
-  simp only [Driver.bounds, bind, Except.bind, pure, Except.pure] at boundsOk
-  split at boundsOk; · cases boundsOk
-  cases boundsOk
-  simp only [stack, List.map_map]
+  obtain ⟨_, _, -, -, same⟩ := Driver.bounds_ok boundsOk
+  cases declared
+  simp only [same, List.map_map]
   rfl
 
 /-- The stack a call of selected code needs is its frame and the largest stack that the

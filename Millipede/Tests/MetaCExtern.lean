@@ -83,10 +83,12 @@ def declOf (sym : String) : Option Core.Decl :=
 def stackOf (sym : String) : Nat := ((declOf sym).map (·.stack)).getD 0
 
 -- two calls of `put` cost at least their declared 600 instructions, in the declared cost and
--- in the declaration, and the cost of a caller of `put` alone is not more than a few of them
+-- in the declaration, and the cost of a caller of `put` alone is not more than a few of them in
+-- the declared cost; the declaration charges each call a callee's cost for every step of Lin a
+-- run may take, which for `twice` is a small multiple
 #guard 600 ≤ twice.cost && twice.cost ≤ 2048
 #guard 600 ≤ heavy.cost && heavy.cost ≤ 2048
-#guard ((declOf "twice").map fun d => 600 ≤ d.cost.const && d.cost.const ≤ 4096) = some true
+#guard ((declOf "twice").map fun d => 600 ≤ d.cost.const && d.cost.const ≤ 32768) = some true
 
 -- the caller of two functions that declare both bounds is bounded, and its stack is its frame
 -- and the larger stack of its callees, which is the declared stack and a return address

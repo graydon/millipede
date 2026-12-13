@@ -9,6 +9,7 @@ public import Millipede.Target.Target
 public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.InlineCall
 public import Millipede.Compile.CCallProof
+public import Millipede.Link.CostSteps
 import Millipede.Compile.LowerSim
 
 /-!

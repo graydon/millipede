@@ -15,8 +15,8 @@ parameters, and its bounds are the generic bounds evaluated at the arguments.
 `compileInstance_ok` reads a successful compile back as an `InstanceBuild`, and
 `InstanceBuild.sig` and `InstanceBuild.name` show that the compiled function, `Core.Fn.inst` of
 the generic body, has the symbol and signature the declaration gives, while the fields
-`costWithin` and `stackWithin` say that the bounds of its code are within the declaration's,
-because the compile checks them.
+`costWithin` and `stackWithin` say that its cost under its cost model and the stack of its code are
+within the declaration's, because the compile checks them.
 -/
 
 @[expose] public section
@@ -94,8 +94,12 @@ structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner 
   actual : Bounds
   /-- they are computed from the declarations the compile knows -/
   bounded : bounds toolchain known fn = .ok actual
-  /-- its cost is a number within the declared cost -/
-  costWithin : actual.cost.terms = [] ∧ actual.cost.const ≤ promised.cost.const
+  /-- the cost of its code under its cost model -/
+  cost : Core.LinExpr
+  /-- it is computed from the declarations the compile knows -/
+  costed : modelCost toolchain known fn = .ok cost
+  /-- it is a number within the declared cost -/
+  costWithin : cost.terms = [] ∧ cost.const ≤ promised.cost.const
   /-- its stack is within the declared stack -/
   stackWithin : actual.stack ≤ promised.stack
   /-- it calls only functions of known bounds when the declaration says it does -/
@@ -162,6 +166,8 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   rename_i fn compiledOk
   split at compiles; · cases compiles
   rename_i actual boundedOk
+  split at compiles; · cases compiles
+  rename_i cost costedOk
   split at compiles
   rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i costOk
@@ -176,8 +182,8 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   subst compiles
   refine ⟨{ generic, held, decl, declared, sameSig, promised,
             instantiated := stageOk instantiated, parts, compiled, fn,
-            compiledFn := compiledOk, actual, bounded := stageOk boundedOk,
-            costWithin := by simpa using costOk, stackWithin := stackOk,
+            compiledFn := compiledOk, actual, bounded := stageOk boundedOk, cost,
+            costed := stageOk costedOk, costWithin := by simpa using costOk, stackWithin := stackOk,
             knownWithin := fun known => by simpa [known] using knownOk }, rfl⟩
 
 end Driver
