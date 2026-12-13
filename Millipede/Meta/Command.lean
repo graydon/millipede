@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Meta.Keeps
+public import Millipede.Meta.Events
 public meta import Millipede.Meta.Keeps
+public meta import Millipede.Meta.Events
 
 /-!
 # The `mp def` and `mp prove` commands
@@ -69,7 +71,7 @@ syntax mpInline := &"inline "
 /-- `mp def f (params) effects [c] requires P ensures Q cost N : T := body` defines a Millipede
 function, and `mp def inline f …` one whose body its module's interface publishes. -/
 syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)* (mpEffects)?
-  (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
+  (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
@@ -84,6 +86,8 @@ structure MpDefView where
   binders : Array Syntax
   /-- the classes of the `effects` clause, when there is one -/
   effects? : Option (List Name)
+  /-- the `events` clause, when there is one -/
+  events? : Option (TSyntax ``mpEvents)
   /-- the precondition of the `requires` clause -/
   requires? : Option Term
   /-- the postcondition of the `ensures` clause -/
@@ -97,7 +101,8 @@ structure MpDefView where
 
 /-- Read an `mp def` command. -/
 def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
-  let `(mp def $[$inl:mpInline]? $id:ident $binders* $[$eff:mpEffects]? $[$pre:mpRequires]?
+  let `(mp def $[$inl:mpInline]? $id:ident $binders* $[$eff:mpEffects]? $[$events?:mpEvents]?
+      $[$pre:mpRequires]?
       $[$post:mpEnsures]? $[$bound:mpCost]? : $result := $body) := stx
     | throwUnsupportedSyntax
   let requires? ← pre.mapM fun
@@ -110,7 +115,7 @@ def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
     | `(mpCost| cost $n) => pure n
     | _ => throwUnsupportedSyntax
   return { inline := inl.isSome, id, binders := binders.map (·.raw),
-           effects? := declaredEffects eff, requires?, ensures?, cost?, result, body }
+           effects? := declaredEffects eff, events?, requires?, ensures?, cost?, result, body }
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
 `import all`, because such a file sees the bodies of the functions it imports, and while a syntax
@@ -194,6 +199,11 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
       ids := ids.push v.id
     let body ← checkBlock ctx (← bodyElems bodyStx) result
     checkLinear ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) body
+    -- the labels are checked, and `declassify` and `endorse` removed
+    let labelled ← checkLabels
+      { name, binders, resultStx, bodyStx, paramIds := ids.toList, result, body,
+        callees := (blockCallees body).eraseDups }
+    let body := labelled.body
     -- the capabilities are checked and erased, and everything after is made without them
     let erased ← eraseCaps name ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty))
       result body
@@ -204,7 +214,7 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     let callees := (blockCallees body).eraseDups
     let info : LocalFn :=
       { name, sym := toString name, params, result, sig, proved := false, body := fn, callees,
-        hasEnsures, inline, caps := erased.caps }
+        hasEnsures, inline, caps := erased.caps, labels := labelled.sig }
     return (info, body, erased.params.map (·.1))
   go.run' 0
 
@@ -233,7 +243,8 @@ def reservedNames (name : Name) : List Name :=
     name ++ `CostLe, name ++ `coreSpec, name ++ `specs, name ++ `SafeGoal, name ++ `Contract,
     name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
-    name ++ `pre_of_isSome, name ++ `triple, name ++ `keeps]
+    name ++ `pre_of_isSome, name ++ `triple, name ++ `budgets, name ++ `EventsLe,
+    name ++ `events_le, name ++ `keeps]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
 equation lemmas of one of them, is already taken, public or private, because `mp` would then take
@@ -308,6 +319,7 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
   let info ← if generic.isEmpty then declareCost info cost?
     else pure { info with genericCost := genericCostOf (← getEnv) info }
+  let info ← declareEvents info view.events?
   let stated := coreStated (← getEnv) info
   if stated then withNamedQuotContext name "statements" (defineCoreStatements info)
   if info.hasNormalForm && stated then

@@ -17,7 +17,8 @@ elements one by one.
 `mp def` gives every function that is lent a place of a guarded type by `&mut` the theorem
 `f.keeps`, which says that the place's final value is related to its first. Its proof is one run
 of `vcgen` over a partial-correctness triple, whose loop invariant `Tracks.holds` relates every
-carried value of the place's type to the place's first value. `mp program` publishes the same
+carried value of the place's type to the place's first value, and which `bind_ite_tracks` carries
+across each `if` followed by more statements. `mp program` publishes the same
 relation between the root before and after a step, and `Steps.recall` carries a predicate that the
 relation keeps from one step to every later one.
 -/

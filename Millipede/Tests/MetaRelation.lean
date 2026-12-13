@@ -165,7 +165,8 @@ structure Gauge where
   level : UInt64
   deriving Data
 
-mp def Gauge.lift (g : &mut Gauge) requires g.level < 100 ensures g'.level.toNat = g.level.toNat + 1 :
+mp def Gauge.lift (g : &mut Gauge) requires g.level < 100
+    ensures g'.level.toNat = g.level.toNat + 1 :
     Unit := do
   g.level := g.level + 1
 

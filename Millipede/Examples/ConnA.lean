@@ -14,8 +14,9 @@ the `match` that fixes the state before it, and each function lent a connection 
 `f.keeps` that its state only moved along the diagram.
 
 `drain` charges the bytes of a segment to a work budget, one unit each, so its declaration says
-that it only spent the budget, and `credit` counts them on an open connection. `Millipede.Examples.ConnB` keeps a table of these connections
-in a server's root, through their declarations alone.
+that it only spent the budget, and `credit` counts them on an open connection. `handle` applies a
+segment to a connection. `Millipede.Examples.ConnB` keeps a table of these connections in a
+server's root, through their declarations alone.
 -/
 
 set_option experimental.vcgen true

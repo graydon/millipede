@@ -361,6 +361,15 @@ proofs are the operations' lemmas composed by transitivity. The cursor is its fi
 the five entries that follow are others. Prior art is F*'s monotonic references, the monotone
 resources of Iris, Liskov and Wing's history constraints and Dafny's two-state predicates.
 
+Status: built and proved. `mp guard` of `Millipede/Meta/GuardCommand.lean` declares a guard as an
+instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every other write to a
+lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every pure, non-generic function
+lent a guarded place. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
+`Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall. A function that reaches the
+world or is generic publishes no `keeps`, so a guarded place is not lent to one.
+`Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table, and
+`Millipede/Tests/MetaRelation.lean` tests the checks and the refusals.
+
 ### Monotone counters and budgets
 
 A counter that only rises gives fresh identifiers, epochs and statistics, and a high-water mark
@@ -376,6 +385,11 @@ counter, which is a predicate the counter's relation preserves, so a new identif
 all of them. The total spent by a step is at most the budget it started with, by transitivity. A
 monotone counter cannot wrap, so a counter that must wrap is a sequence number instead. Prior art is
 F*'s monotonic counters.
+
+Status: built and proved. `Mono` and `Budget` are in `Millipede/Lib/Mono.lean`, and each
+operation's `keeps` is proved once from its contract. `id_fresh` of `Millipede/Examples/ConnB.lean`
+proves that an identifier handed out at one step stays below the counter at every later step, from
+the published relation alone.
 
 ### Write-once cells and fields frozen after init
 
@@ -394,6 +408,12 @@ in the elaborator, with one complication. `init` and `step` may share callees, s
 publish in its declaration whether it writes a frozen field, as it publishes its effect set, and a
 function called from `step` would be refused that right. Prior art is Linux's `__ro_after_init`,
 Rust's `OnceCell` and the constants of Ada.
+
+Status: built and proved. `mp guard S frozen [f]` freezes fields, `FnDecl.writesFrozen` publishes
+whether a function writes one, and `mp program` refuses a `step` that does. A write-once cell is an
+enum whose first constructor is empty, guarded by `mp guard T once`, rather than a generic
+`Once T`. `config_frozen` and `server_preserves` of `Millipede/Examples/ConnB.lean` prove that the
+configuration never changes and the program's invariant from it.
 
 ### Sticky failure
 
@@ -430,6 +450,11 @@ of a machine, and this gives the half of that refinement that concerns the state
 is that of the mechanism. Prior art includes Liskov and Wing's history constraints, the actions of
 TLA+ and the state machines of the P language.
 
+Status: built and proved. `mp guard S step R` declares the relation, an assignment becomes a
+`require` of it that `f.spec` carries, and the published relation is `Guard.Reach R`.
+`Guard.Reach.terminal` proves that a state with no step out stays, which `closed_stays` of
+`Millipede/Examples/ConnB.lean` applies to the table's connections across steps.
+
 ### Permutation-only slices
 
 An in-place sort, a heap operation, the partition step of quickselect and a shuffle each rearrange
@@ -445,6 +470,9 @@ The user then proves only sortedness, and the permutation also gives the length 
 of elements, which a heap's proofs need. The cost is that of the mechanism plus a swap operation,
 which reads two elements and writes both, so it needs no double borrow. Prior art is the `permut`
 library of Why3's sorting proofs and the multisets of Dafny.
+
+Status: not built. A slice's final value is typed by the parameter's own value, which a guard's
+instance search does not reach, so `&perm` needs its own path through the checks of slices.
 
 ## Resources, failure and the world
 
@@ -506,6 +534,16 @@ of the machine with no proof about any pass. The inference reuses the cost machi
 soundness is one lemma over Core's semantics in the manner of `Exp.eval_steps_le`. A call of a C
 function is one event, so the count is exact even where the cost bound is unbounded. Prior art is
 the resource bounds of RaML and the compiler's own instruction bounds.
+
+Status: built and proved. `mp def … events [c ≤ n]` declares a budget, and `declareEvents` in
+`Millipede/Meta/Events.lean` infers the others, refuses a declared one below the inferred one,
+publishes them in `FnDecl.budgets?` and as `f.budgets`, and proves `f.events_le` by the kernel's
+evaluation of `Events.Scope.check` of `Millipede/Compile/Events.lean`. `Core.Exp.eval_count_le` of
+`Millipede/Core/Events.lean` is the soundness lemma, `Events.fn_within` gives each class's trace
+contract, and `Link.Headline.events_within` of `Millipede/Link/Events.lean` carries the bound per
+reactor step to the machine. `Millipede/Examples/MeterLog.lean` and `Meter.lean` are a metrics
+writer whose step keeps a budget declared across a module boundary, and
+`Millipede/Tests/MetaEvents.lean` tests the inference and the refusals.
 
 ### Typed register blocks
 

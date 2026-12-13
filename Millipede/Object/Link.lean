@@ -17,8 +17,9 @@ section's bytes. The image is position independent by default, so only relative 
 accepted there, and the kernel may load it at any page-aligned address.
 
 A C object compiled to an ELF relocatable file is read by `Elf.readRelocatable` and links like
-any other object. Static and shared C libraries are not linked, so an import that names a
-declared C function and that no earlier object defines is refused with a message saying so.
+any other object. Static and shared C libraries are not linked: a C function that no object
+defines is given with its address, `LinkOptions.cSymbols`, where the system places it, and an
+import of it resolves to that address, which no object may define.
 
 The proofs that the image holds each section's patched bytes at the section's address and that
 each relocation's symbol resolves to the export of its name are `link_section` and
@@ -43,8 +44,9 @@ structure DynImport where
 structure LinkOptions where
   /-- the name of the symbol where execution starts -/
   entry : String
-  /-- the names of the C functions the program declares, which no object defines -/
-  externs : List String := []
+  /-- the C functions the program calls that no object defines, each with the address the system
+  gives it in the image's addresses, which a load bias moves as it moves the image -/
+  cSymbols : List (String × Nat) := []
   /-- whether the image may be loaded at any page-aligned address -/
   positionIndependent : Bool := true
   /-- the address of the first segment -/
@@ -190,21 +192,24 @@ structure Export where
   /-- the symbol's address -/
   addr : Nat
 
-/-- What the resolution of the symbols of one object sees: the layout, the declared C functions,
-the object's position and the exports of the objects before it. This is data. -/
+/-- The C functions the options give, as exports at their addresses, which the resolution starts
+from, so that an import of one resolves to its address and no object may define it. -/
+def LinkOptions.cExports (opts : LinkOptions) : List Export :=
+  opts.cSymbols.map fun (name, addr) => { name, addr }
+
+/-- What the resolution of the symbols of one object sees: the layout, the object's position and
+the exports before it, the C functions' and the earlier objects'. This is data. -/
 structure SymbolScope where
   /-- the layout of every section -/
   runs : List KindRun
-  /-- the names of the C functions the program declares -/
-  externs : List String
   /-- the position of the object whose symbols are resolved -/
   object : Nat
-  /-- the exports of the objects before it -/
+  /-- the exports before it -/
   exports : List Export
 
 /-- The address of a symbol of the object at position `scope.object`: its section's address plus
-its offset when it is defined there, and otherwise the address of the export of an earlier object
-with its name. -/
+its offset when it is defined there, and otherwise the address of the export before it with its
+name, a C function's or an earlier object's. -/
 def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
   match sym.def? with
   | some place =>
@@ -214,11 +219,7 @@ def symbolAddress (scope : SymbolScope) (sym : Symbol) : Except String Nat :=
   | none =>
     match scope.exports.find? fun ex => ex.name = sym.name with
     | some ex => pure ex.addr
-    | none =>
-      if scope.externs.contains sym.name then
-        throw s!"{sym.name} is a C function, and linking C libraries is not supported yet"
-      else
-        throw s!"{sym.name} is not defined by an earlier object or declared as a C function"
+    | none => throw s!"{sym.name} is not defined by an earlier object or given as a C function"
 
 /-- The exports of an object, given the addresses of its symbols. -/
 def exportsOf (obj : Object) (addrs : List Nat) : List Export :=
@@ -237,18 +238,18 @@ structure Resolution where
 
 /-- Resolve the symbols of `objects`, the first of which is at position `object`, given the
 exports of the objects before them. -/
-def resolve (runs : List KindRun) (externs : List String) :
+def resolve (runs : List KindRun) :
     Nat → List Export → List Object → Except String Resolution
   | _, exports, [] => pure { addrs := [], exports := exports }
   | object, exports, obj :: rest => do
-    let scope : SymbolScope := { runs, externs, object, exports }
+    let scope : SymbolScope := { runs, object, exports }
     let addrs : List Nat ← obj.symbols.mapM (symbolAddress scope)
     let mine : List Export := exportsOf obj addrs
     for ex in mine do
       if exports.any (fun earlier => earlier.name = ex.name) ||
           (mine.filter fun other => other.name = ex.name).length > 1 then
         throw s!"{ex.name} is defined by more than one object"
-    let later : Resolution ← resolve runs externs (object + 1) (exports ++ mine) rest
+    let later : Resolution ← resolve runs (object + 1) (exports ++ mine) rest
     pure { later with addrs := addrs :: later.addrs }
 
 /-! ## Relocations -/
@@ -412,7 +413,7 @@ message naming what cannot be linked. -/
 def link (objects : List Object) (opts : LinkOptions) : Except String Image := do
   checkObjects 0 objects
   let runs : List KindRun := imageLayout objects opts
-  let resolution : Resolution ← resolve runs opts.externs 0 [] objects
+  let resolution : Resolution ← resolve runs 0 opts.cExports objects
   let ctx : PatchContext := { opts, objects, resolution }
   let segments : List (Option Segment) ← runs.mapM (runSegment ctx)
   match resolution.exports.find? fun ex => ex.name = opts.entry with

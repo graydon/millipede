@@ -5,8 +5,10 @@ public import Millipede.Meta.Ops
 public import Millipede.Meta.Place
 public import Millipede.Meta.Capability
 public import Millipede.Meta.Slice
+public import Millipede.Meta.Label
 public import Millipede.Meta.Relation
 public meta import Lean
+public meta import Millipede.Meta.Label
 public meta import Millipede.Meta.Slice
 public meta import Millipede.Meta.Relation
 public meta import Millipede.Meta.Place
@@ -674,6 +676,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return ← quantConv stx target (← checkExpr ctx args[0]! none)
   if callee? == some narrowName && args.size == 1 then
     return ← capNarrow stx (← checkExpr ctx args[0]! none) expected
+  if let some e ← labelCall? stx callee? args expected (checkExpr ctx) then
+    return e
   if let some e ← ctorApp? ctx f args expected then
     return e
   if let some p ← accessorPlace? ctx stx f args then

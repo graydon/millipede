@@ -9,4 +9,6 @@ public import Millipede.Examples.MultiSame
 public import Millipede.Examples.Tokens
 public import Millipede.Examples.CapUpper
 public import Millipede.Examples.CursorB
+public import Millipede.Examples.CtB
+public import Millipede.Examples.Meter
 public import Millipede.Examples.ConnB

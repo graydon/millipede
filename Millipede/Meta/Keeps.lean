@@ -9,7 +9,8 @@ public meta import Millipede.Meta.Proofs
 `mp def` proves `f.keeps` of each function that is lent a guarded place and has no effect and no
 frozen write, with `keepsTactic`. The proof is one run of `vcgen` over a partial-correctness
 triple, whose loop invariant relates every carried value of a lent place's type to the place's
-first value, and `grind` then reads each callee's `keeps` at a call.
+first value, as does each join after an `if`, and `grind` then reads each callee's `keeps` at a
+call.
 
 The functions `guardOps`, `guardTransitions` and `guardFields` make what `mp guard` declares: the
 instance `Guarded T` and the equation `T.guarded_rel`, which `grind` unfolds the relation with, and
@@ -53,7 +54,8 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
       `(Lean.Parser.Term.funBinder| ($y : $(← ty.lean)))
     let app ← appIdents (mkCIdent c) ys
     let proof ← if env.contains (c ++ `keeps) then
-        grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $(mkCIdent (c ++ `keeps)):ident))
+        let keeps := mkCIdent (c ++ `keeps)
+        grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
         `(Millipede.Guard.triple_of_post ($(← appIdents (mkCIdent (c ++ `keeps)) ys)))
       else `(Millipede.Guard.triple_true (x := $app))
     let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
@@ -79,7 +81,8 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let grind ← `(tactic| grind (abstractProof := false) [$grindArgs,*])
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ haves ++
     #[vc, ← `(tactic| all_goals (try exact $inv:term)),
-      ← `(tactic| all_goals (try simp only [Millipede.Guard.Tracks.holds, and_true, true_and] at *)),
+      ← `(tactic| all_goals
+        (try simp only [Millipede.Guard.Tracks.holds, and_true, true_and] at *)),
       ← `(tactic| all_goals $grind:tactic)]
   `(tactic| mp_first_error ($tacs;*))
 
@@ -143,10 +146,12 @@ def guardOps (c : Name) (rel : Term) (ops : Array Ident) : CommandElabM Unit := 
     trans := by intro a b c h₁ h₂; grind))
   elabGenerated (← `(@[grind =] public theorem $relEq (a b : $t) :
     Millipede.Guarded.rel a b = ($rel) a b := rfl))
-  elabGenerated (← `(public instance $(rootIdent (c ++ `guardLeaf)):ident : Millipede.Guard.Leaf $t :=
+  let leaf := rootIdent (c ++ `guardLeaf)
+  elabGenerated (← `(public instance $leaf:ident : Millipede.Guard.Leaf $t :=
     ⟨⟩))
   for op in ops do
-    let some decl ← liftCoreM (resolveFn? op) | throwErrorAt op "`{op.getId}` is not a Millipede function"
+    let some decl ← liftCoreM (resolveFn? op)
+      | throwErrorAt op "`{op.getId}` is not a Millipede function"
     unless (findLocal? (← getEnv) decl.name).isSome do
       throwErrorAt op "`{decl.name}` is defined in another module; an operation is defined in the \
         module of its guard"
@@ -214,7 +219,8 @@ def guardFields (c : Name) (ty : MTy) (frozen : Array Ident) : CommandElabM Unit
   elabGenerated (← `(@[grind =] public theorem $(rootIdent (c ++ `guarded_rel)) (a b : $t) :
     Millipede.Guarded.rel a b = ($rel) := rfl))
   for f in frozen do
-    elabGenerated (← `(public instance $(rootIdent (c ++ f.getId.appendBefore "guardFrozen_")):ident :
+    let inst := rootIdent (c ++ f.getId.appendBefore "guardFrozen_")
+    elabGenerated (← `(public instance $inst:ident :
       Millipede.Guard.Frozen $t $(quote f.getId.toString) := ⟨⟩))
 
 /-! ## Programs -/

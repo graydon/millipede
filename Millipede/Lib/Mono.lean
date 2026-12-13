@@ -36,7 +36,8 @@ mp def Mono.incr (m : &mut Mono) requires m.val < 18446744073709551615
   m.val := m.val + 1
 
 -- raise the counter to `v` when it is below `v`
-mp def Mono.raise (m : &mut Mono) (v : UInt64) ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat :
+mp def Mono.raise (m : &mut Mono) (v : UInt64)
+    ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat :
     Unit := do
   if m.val < v then
     m.val := v
