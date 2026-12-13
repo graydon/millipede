@@ -1,7 +1,9 @@
 # Status
 
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
-`Millipede.Link.Compose.x64_headline` proves it from the open claims below. The compiler builds
+`Millipede.Link.Compose.x64_headline` proves it from the open claims below, and
+`Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
+`Millipede.Link.Headline.CStatement`, from the same claims. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
