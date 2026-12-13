@@ -523,8 +523,8 @@ the stack region, above its eighth byte. This is proof-only evidence. -/
 structure ReactorLayout.CallOk (layout : ReactorLayout) (sym : String) (addr need : Nat) : Prop where
   /-- the symbol's address -/
   symAt : layout.placement.symbolAddr sym = some addr
-  /-- the machine has no C entries -/
-  noC : layout.env.cEntries = []
+  /-- no C entry is at the address -/
+  noC : layout.env.cEntries.find? (·.addr == (BitVec.ofNat 64 addr).toNat) = none
   /-- the callee's stack holds at least the return address -/
   room : 8 ≤ need
   /-- the callee's stack lies within the stack region -/
@@ -598,8 +598,8 @@ theorem call_enters {layout : ReactorLayout} (placed : layout.Placed) {state : M
         (layout.placement.codeBase + layout.asm.offsets.getD (pc + 1) 0)) = BitVec.ofNat 64 addr :=
       callRel_target _ _ _
     rw [callStep]
-    simp only [exec, call.noC, List.find?_nil, bind, Option.bind]
-    rw [push_eq _ movingRsp pushWritable, target]
+    simp only [exec, bind, Option.bind]
+    rw [target, call.noC, push_eq _ movingRsp pushWritable]
     rfl
   have oneStep : stepN layout.env 1 moving =
       some (calleeEntry moving (BitVec.ofNat 64 layout.rootAddr) (layout.addr (pc + 2)) addr) := by

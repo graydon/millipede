@@ -1,0 +1,96 @@
+module
+
+public import Millipede.Link.Built
+public import Millipede.Link.CTable
+
+/-!
+# The headline theorem for programs that call C
+
+`Compose.link_cheadline` proves `Headline.CStatement` for a Linux target from the claims of the
+passes, the target's proof that its machine simulates the reactor, and `LinkTarget.CFacts`, what the
+target proves of the entries of C functions placed in its machine. It is `Compose.link_run` for the
+run whose machine holds the entries the table makes, and `HeadlineRun.CLinked.of_table` gives that
+run what `CLinked` asks: an address no entry is at is no C entry, so no Millipede function is one,
+by `CApart`; each C function a compile calls is among the table's calls, by `CallSites`, so its
+entry is at its symbol's address, alone there, by `cEntries_facts`; and the machine's call of an
+entry is Core's extern call, by the target's `Pending.CCall.Statement`.
+-/
+
+@[expose] public section
+
+namespace Millipede.Link
+
+/-- What the composition needs of a target's entries of C functions, beyond `LinkTarget.Facts`:
+placing entries in a machine keeps its oracle, its system calls and what it fetches from; a step
+of a loaded program's machine with entries adds at most one event; an address no entry is at is
+no C entry; an entry that `CEntry.ofSig` makes, alone at its address below `2^64`, is the C entry
+of its function, whose call means something; and the machine's call of C is Core's extern call.
+This is proof-only evidence. -/
+structure LinkTarget.CFacts (L : LinkTarget) : Prop where
+  /-- placing entries keeps the oracle -/
+  oracle : ∀ env entries, L.oracle (L.withC env entries) = L.oracle env
+  /-- and the system calls -/
+  syscalls : ∀ env entries, L.syscalls (L.withC env entries) = L.syscalls env
+  /-- and what the machine fetches from -/
+  executable : ∀ env entries addr count,
+    L.executable (L.withC env entries) addr count = L.executable env addr count
+  /-- a step adds at most one event -/
+  stepEvents : ∀ oracle loaded entries, L.StepsAddEvent (L.withC (L.loadEnv oracle loaded) entries)
+  /-- an address no entry is at is no C entry -/
+  noC : ∀ oracle loaded entries addr, addr < 2 ^ 64 → (∀ entry ∈ entries, entry.addr ≠ addr) →
+    L.cCall (L.withC (L.loadEnv oracle loaded) entries) addr = none
+  /-- an entry alone at its address is the C entry of its function -/
+  made : ∀ oracle loaded entries, ∀ entry ∈ entries,
+    (∀ other ∈ entries, other.addr = entry.addr → other = entry) → entry.addr < 2 ^ 64 →
+    ∀ sym sig, CEntry.ofSig entry.addr sym sig = .ok entry →
+      L.cMade (L.withC (L.loadEnv oracle loaded) entries) entry.addr sym sig ∧
+        ∃ meaning, L.cCall (L.withC (L.loadEnv oracle loaded) entries) entry.addr = some meaning
+  /-- the machine's call of C is Core's extern call -/
+  ccall : Pending.CCall.Statement L
+
+/-- **A run whose machine holds the table's entries has what `CLinked` asks.** The machine is the
+loaded program's apart from its calls of C. No symbol a unit declares is at an entry's address,
+because each entry is at the address of a call's symbol, by `cEntries_facts`, which `CApart` keeps
+apart from the units' symbols. Each C function a compile calls is among the table's calls, by
+`CallSites`, so it has an entry at its symbol's address, alone there, which the target makes the
+C entry of the function at the call's signature. -/
+theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
+    {run : HeadlineRun} {calls : List (String × Core.Sig)}
+    (sites : ∀ steps, Steps L.toolchain run.units steps → CallSites L.toolchain steps calls)
+    (table : cEntries (run.built.cAddress L.toolchain run.config) calls = .ok run.entries)
+    (apart : CApart L.toolchain (run.cUnits ++ run.units) run.built run.config calls) :
+    run.CLinked L := by
+  have facts := cEntries_facts table
+  refine ⟨by rw [HeadlineRun.env, cProved.oracle, proved.loadEnv_oracle],
+    by rw [HeadlineRun.env, cProved.syscalls, proved.loadEnv_syscalls],
+    fun addr count => by rw [HeadlineRun.env, cProved.executable, proved.loadEnv_executable],
+    cProved.stepEvents _ _ _, ?_, ?_, ?_⟩
+  · -- a declared symbol is not at an entry's address
+    intro sym declared addr placed below
+    refine cProved.noC _ _ _ addr below fun entry member same => ?_
+    obtain ⟨site, siteMember, siteAddr⟩ := facts.placed entry member
+    exact apart sym declared site siteMember addr placed (same ▸ siteAddr)
+  · -- a C function a compile calls has its entry
+    intro steps compiles step member parts partsOk fn fnMember site siteMember
+    have called := ((sites steps compiles) site).mpr
+      ⟨step, member, parts, partsOk, fn, fnMember, siteMember⟩
+    obtain ⟨entry, entryMember, addrIs, below, ofSig⟩ := facts.site site called
+    exact ⟨entry.addr, addrIs, cProved.made _ _ _ entry entryMember
+      (facts.unique entry entryMember) below site.1 site.2 ofSig⟩
+  · intro addr sym sig meaning core free made isC
+    exact cProved.ccall _ addr sym sig meaning core free made isC
+
+/-- **The headline theorem for programs that call C, of a Linux target**, from the claims of the
+passes, the target's proof that its machine simulates the reactor and what it proves of the
+entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
+table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
+theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
+    (claims : PassClaims L) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    Headline.CStatement L := by
+  intro meaning cUnits units entry built oracle config loaded sourceStart calls entries assumptions
+    sites table apart
+  exact Compose.link_run proved claims reactorSim
+    (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, entries })
+    assumptions (HeadlineRun.CLinked.of_table proved cProved sites table apart)
+
+end Millipede.Link

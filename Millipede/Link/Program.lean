@@ -140,8 +140,12 @@ structure Build where
   image : Obj.Image
   /-- the bytes of the executable -/
   executable : List UInt8
-  /-- the bytes of stack the program needs below the stack pointer it starts with, when the
-  declarations of `init` and `step` bound their stack -/
+  /-- the bytes of stack the reactor's frame and the code of `init` and `step` need below the stack
+  pointer it starts with, as their declarations state it, where a call of a C function that
+  declares no stack is charged its return address only -/
+  codeStack : Nat
+  /-- the bytes of stack the program needs below the stack pointer it starts with, `codeStack`, when
+  the declarations of `init` and `step` bound their stack -/
   stackBound : Option Nat
   /-- a bound on the instructions the machine runs for one call of `init` or `step`, the reactor's
   own instructions included, rounded up to a power of two, when the declarations of `init` and
@@ -218,9 +222,9 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
   let bounded : Bool := init.bounded && step.bounded
   let constant : Bool := init.cost.terms.isEmpty && step.cost.terms.isEmpty
   let stubSteps : Nat × Nat := toolchain.stubSteps rootBytes
-  return { objects, image, executable := toolchain.objectFormat.writeExecutable image,
-           stackBound := if bounded then
-             some (toolchain.stubStack rootBytes + max init.stack step.stack) else none,
+  let codeStack : Nat := toolchain.stubStack rootBytes + max init.stack step.stack
+  return { objects, image, executable := toolchain.objectFormat.writeExecutable image, codeStack,
+           stackBound := if bounded then some codeStack else none,
            stepBound := if bounded && constant then
              some (Driver.powerOfTwoAbove
                (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
