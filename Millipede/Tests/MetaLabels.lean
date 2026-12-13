@@ -1,0 +1,239 @@
+module
+
+public import Millipede.Meta
+public import Millipede.Target.Target
+open Millipede
+
+/-!
+# Tests of labels
+
+`mix` adds a secret to a public word and gives a secret, `copyOut` writes a secret through an
+exclusive reference whose target is secret, `pick` branches on a public condition, `reveal`
+declassifies, `accumulate` infers that an unlabelled `let mut` holds a secret, and `trust`
+endorses a value of the integrity lattice `Trust`. `Level` is a lattice whose releases need a
+capability of class `release`, which `open` holds.
+
+Each refusal below is a seeded breach: a secret returned as public, passed to a public parameter,
+written through a public reference, written under a secret branch or after a `return` under one,
+bound by a `let` labelled public, or sent to an extern; an extern called under a secret branch;
+in constant-time mode, a secret branch condition, loop bound, array index, divisor, operand of
+`&&`, and argument of a function that was not checked in constant-time mode; `declassify` of an
+integrity label and `endorse` of a secrecy one; a release without the capability its lattice
+names; two lattices in one function; and a label on a type ascription. Deleting the check in
+`Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
+
+Core's semantics runs the constant-time comparison `ctEq4` on pairs of secrets and takes as many
+steps on each, which `earlyEq4`, with an early exit, does not. The last test checks that every
+target's variable-latency operations are among those constant-time mode refuses.
+-/
+
+set_option experimental.vcgen true
+
+@[expose] public section
+
+namespace MetaLabels
+
+mp def mix (k : Secret UInt64) (n : UInt64) : Secret UInt64 := k +% n
+
+mp def copyOut (k : Secret UInt64) (out : &mut Secret UInt64) : Unit := do
+  out := k ^^^ 1
+
+mp def pick (c : Bool) (k : Secret UInt64) : Secret UInt64 := if c then k else 0
+
+mp def reveal (k : Secret UInt64) : UInt64 := declassify (mix k 1)
+
+mp def accumulate (a : &Arr (Secret UInt64) 4) : Secret UInt64 := do
+  let mut acc := 0
+  for x in a do
+    acc := acc ^^^ x
+  acc
+
+mp def trust (x : Labeled Trust.untrusted UInt64) : UInt64 := endorse x
+
+-- the labels are erased: the Core signatures and the normal forms see plain words
+example : mix.sig = { params := [.u64, .u64], result := .u64 } := rfl
+#check (accumulate.safe : accumulate.SafeGoal)
+
+/-- error: in `MetaLabels.leak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def leak (k : Secret UInt64) : UInt64 := k
+
+/-- error: in `MetaLabels.leakArg`, argument 1 of `MetaLabels.pick` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def leakArg (k : Secret UInt64) : Secret UInt64 := pick (k == 0) k
+
+/-- error: in `MetaLabels.leakOut`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def leakOut (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+  out := k
+
+/-- error: in `MetaLabels.implicit`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def implicit (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+  if k == 0 then
+    out := 1
+
+/-- error: in `MetaLabels.early`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def early (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+  if k == 0 then
+    return
+  out := 1
+
+/-- error: in `MetaLabels.through`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def through (k : Secret UInt64) : UInt64 := do
+  let x := k +% 1
+  let y := x
+  y
+
+/-- error: in `MetaLabels.pinned`, the value bound to `p` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def pinned (k : Secret UInt64) : Secret UInt64 := do
+  let p : Public UInt64 := k
+  p
+
+/-! ## Externs -/
+
+mp extern c "mp_send" send (b : UInt64) effects [net] : UInt64
+mp extern c "mp_key" readKey (slot : UInt64) : Secret UInt64
+
+/-- error: in `MetaLabels.sendKey`, argument 1 of `MetaLabels.send` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def sendKey (net : &Cap "net") : Unit := do
+  let k := readKey 0
+  let _ := send k
+
+/-- error: in `MetaLabels.sendIf`, the call of `MetaLabels.send`, an event of the world that shows it was made, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def sendIf (net : &Cap "net") (k : Secret UInt64) : Unit := do
+  if k == 0 then
+    let _ := send 1
+
+/-! ## Constant-time mode -/
+
+set_option mp.constantTime true
+
+mp def ctSelect (mask a b : Secret UInt64) : Secret UInt64 := (a &&& mask) ||| (b &&& ~~~mask)
+
+/-- error: `MetaLabels.ctBranch` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctBranch (k : Secret UInt64) : Secret UInt64 := if k == 0 then 1 else 2
+
+/-- error: `MetaLabels.ctLoop` is checked in constant-time mode, but the operand of `min`, which is compared and branched on, has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctLoop (n : Secret usize) : Secret UInt64 := do
+  let mut acc := 0
+  for _ in 0...<min n 8 do
+    acc := acc +% 1
+  acc
+
+/-- error: `MetaLabels.ctIndex` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctIndex (a : &Arr UInt64 4) (i : Secret usize) requires i < 4 : Secret UInt64 := a[i]
+
+/-- error: `MetaLabels.ctDiv` is checked in constant-time mode, but an operand of `/`, whose time on some target depends on it, has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctDiv (k : Secret UInt64) : Secret UInt64 := k / 3
+
+/-- error: `MetaLabels.ctAnd` is checked in constant-time mode, but the left operand of `&&` or `||`, which decides whether the right one runs, has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctAnd (k : Secret Bool) (c : Bool) : Secret Bool := k && c
+
+/-- error: `MetaLabels.ctCall` is checked in constant-time mode, but argument 1 of `MetaLabels.mix`, which was not checked in constant-time mode, has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctCall (k : Secret UInt64) : Secret UInt64 := mix k 1
+
+mp def ctEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
+  let mut acc := 0
+  for i in 0...<4 do
+    acc := acc ||| (a[i] ^^^ b[i])
+  acc
+
+set_option mp.constantTime false
+
+-- the same comparison with an early exit, which only constant-time mode refuses
+mp def earlyEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
+  for i in 0...<4 do
+    if a[i] != b[i] then return 1
+  0
+
+/-- The number of steps Core's semantics takes to run the body of `f` on `args`. -/
+def stepsOf (f : Core.Fn) (args : List Core.Val) : Option Nat :=
+  match Core.entryCells f.sig.params args 0 with
+  | some entry =>
+    let start : Core.State :=
+      { cells := entry.params.reverse ++ entry.targets.reverse, world := [], steps := 0 }
+    (f.body.eval ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ start).map (·.state.steps)
+  | none => none
+
+/-- Arrays of four words that differ from `[1, 2, 3, 4]` at a different position each, or not at
+all, as the secrets of runs to compare. -/
+def secretPairs : List (List Core.Val × List Core.Val) :=
+  let base := [1, 2, 3, 4]
+  let words := fun (ws : List Nat) => Core.Val.agg (ws.map (.u64 ·))
+  (List.range 5).map fun k =>
+    ([words base, words base], [words base, words (base.set k 0)])
+
+/-- Whether both runs of `pair` finish, and `f` takes as many steps on each. -/
+def sameSteps (f : Core.Fn) (pair : List Core.Val × List Core.Val) : Bool :=
+  (stepsOf f pair.2).isSome && stepsOf f pair.1 == stepsOf f pair.2
+
+-- the constant-time comparison takes as many steps on every pair of secrets, and the one with an
+-- early exit does not, so the count would notice a secret branch the checker missed
+example : secretPairs.all (sameSteps ctEq4.core) = true := by with_unfolding_all decide
+example : secretPairs.all (sameSteps earlyEq4.core) = false := by with_unfolding_all decide
+example : secretPairs.all (fun pair => (stepsOf earlyEq4.core pair.2).isSome) = true := by
+  with_unfolding_all decide
+
+/-! ## Releases and lattices -/
+
+/-- Two levels whose releases need a capability of class `release`. -/
+inductive Level where
+  | low
+  | high
+  deriving DecidableEq
+
+/-- `low` flows to everything, and `high` only to itself. -/
+def Level.le : Level → Level → Bool
+  | .low, _ => true
+  | .high, .high => true
+  | .high, .low => false
+
+instance : LabelLattice Level where
+  le := Level.le
+  join a b := if a == .high || b == .high then .high else .low
+  bot := .low
+  release := some "release"
+
+mp def «open» (rel : &Cap "release") (x : Labeled Level.high UInt64) : UInt64 := declassify rel x
+
+/-- error: `Millipede.declassify` of a label of `Level` takes a capability of class `release` first -/
+#guard_msgs in
+mp def openFree (x : Labeled Level.high UInt64) : UInt64 := declassify x
+
+/-- error: `Millipede.declassify` of a label of `Level` needs a capability of class `release`, which `net` does not cover -/
+#guard_msgs in
+mp def openNet (net : &Cap "net") (x : Labeled Level.high UInt64) : UInt64 := declassify net x
+
+/-- error: the labels of `Trust` are of integrity, which `endorse` lowers, not `declassify` -/
+#guard_msgs in
+mp def trustWrong (x : Labeled Trust.untrusted UInt64) : UInt64 := declassify x
+
+/-- error: the labels of `Secrecy` are of secrecy, which `declassify` lowers, not `endorse` -/
+#guard_msgs in
+mp def revealWrong (k : Secret UInt64) : UInt64 := endorse k
+
+/-- error: one function mixes labels of `Secrecy` and of `Level`, but its labels are drawn from one lattice -/
+#guard_msgs in
+mp def twoLattices (k : Secret UInt64) (x : Labeled Level.high UInt64) : Secret UInt64 := k
+
+/-- error: a label is written on a parameter, a result, a `let` or an extern, not on a type ascription -/
+#guard_msgs in
+mp def ascribed (k : UInt64) : Secret UInt64 := (k : Secret UInt64)
+
+/-! ## Targets -/
+
+#guard toolchains.all fun t => t.variableLatency.all (ctVariableLatency.contains ·)
+
+end MetaLabels

@@ -93,7 +93,7 @@ abbrev link : Link.LinkTarget where
   stubStack := reactorStack
   stubSteps := reactorSteps
   codeLength := codeLength
-  entryCode := "X64.reactorInstrs, run by Millipede.Link.prologue_runs and Millipede.Link.call_enters"
+  entryCode := "X64.reactorInstrs, run by Millipede.X64.prologue_state and Millipede.X64.reactor_enter"
   loadEnv := machEnv
   withC := withC
   start := startState

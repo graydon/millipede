@@ -2,8 +2,8 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper` and `reference.py http` instead read the input of the reactor, write what
-the reactor writes, and exit with its exit status."""
+`reference.py upper`, `reference.py http` and `reference.py lineServer` instead read the input of
+the reactor, write what the reactor writes, and exit with its exit status."""
 import math
 import sys
 
@@ -125,6 +125,14 @@ def http(data):
     return bad, 0
 
 
+def line_server(data):
+    # a greeting, the length of each line modulo 1000 in three decimal places, and a closing
+    # message
+    lines = data.split(b"\n")[:-1]
+    replies = b"".join(b"%03d\n" % (len(line) % 1000) for line in lines)
+    return b"hi\n" + replies + b"bye\n", 0
+
+
 CALLS = {
     "kindOf": lambda xs: kind_of(xs[0]),
     "capped": lambda xs: capped(xs[0]),
@@ -137,8 +145,9 @@ CALLS = {
 }
 
 name = sys.argv[1]
-if name in ("upper", "http"):
-    out, status = (upper if name == "upper" else http)(sys.stdin.buffer.read())
+REACTORS = {"upper": upper, "http": http, "lineServer": line_server}
+if name in REACTORS:
+    out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)
     sys.exit(status)
 for line in sys.stdin:

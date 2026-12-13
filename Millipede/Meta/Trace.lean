@@ -16,6 +16,17 @@ of the machine's traces as well, by `Link.Headline.Holds.prefixTraces_of`. `Even
 `Until` are closed under extensions instead, so they hold of the trace of a call once a part of
 it has made them true. Every reactor step is bounded, so a response within one step is a property
 of that step's events, which its contract states.
+
+The past-time operators read a trace from its end: `Previously p` says that the last event meets
+`p`, `Since p q` that some event meets `q` and every later one meets `p`, and `Historically P`
+that `P` holds of every prefix. Each has a rule for a trace extended by one event, so a program's
+invariant can keep it step by step.
+
+A protocol is a `Monitor`: a deterministic automaton over events whose `step` is `none` where the
+protocol forbids the event. `Monitor.Accepts` is closed under prefixes, so it is a property that
+`prefixTraces_of` carries. A program conforms to a monitor when its root determines the monitor's
+state after the trace so far, `Monitor.Conforms`, so the state costs nothing at run time; the
+program states that as its trace invariant, and `Monitor.gives` reads it as acceptance.
 -/
 
 @[expose] public section
@@ -84,5 +95,149 @@ theorem Until.eventually {p q : Event → Prop} {t : List Event} (h : Until p q 
     Eventually q t := by
   obtain ⟨before, e, after, rfl, hq, -⟩ := h
   exact ⟨e, by simp, hq⟩
+
+/-- What a trace invariant `inv` over a root and the trace gives: the property `P`, which is closed
+under prefixes, holds of the empty trace and holds of every trace in which the invariant holds of
+some root. `Link.TraceObligations` carries such a `P` to the machine's traces. This is
+proof-only. -/
+structure Gives {R : Type} (inv : R → List Event → Prop) (P : List Event → Prop) : Prop where
+  /-- `P` is closed under prefixes -/
+  closed : PrefixClosed P
+  /-- `P` holds of the empty trace -/
+  empty : P []
+  /-- the invariant gives `P` -/
+  implies : ∀ root trace, inv root trace → P trace
+
+/-! ## Past-time operators -/
+
+/-- The last event of the trace meets `p`. -/
+def Previously (p : Event → Prop) (trace : List Event) : Prop := ∃ e, trace.getLast? = some e ∧ p e
+
+/-- Some event of the trace meets `q`, and every event after the last such meets `p`. -/
+def Since (p q : Event → Prop) (trace : List Event) : Prop :=
+  ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p after
+
+/-- The property `P` holds of every prefix of the trace. -/
+def Historically (P : List Event → Prop) (trace : List Event) : Prop := ∀ t, t <+: trace → P t
+
+@[simp] theorem previously_nil (p : Event → Prop) : ¬Previously p [] := by simp [Previously]
+
+@[simp] theorem previously_append_single {p : Event → Prop} {t : List Event} {e : Event} :
+    Previously p (t ++ [e]) ↔ p e := by simp [Previously]
+
+@[simp] theorem since_nil (p q : Event → Prop) : ¬Since p q [] := by simp [Since]
+
+/-- `Since` after one more event: the event meets `q`, or `Since` held before and the event meets
+`p`. -/
+@[simp] theorem since_append_single {p q : Event → Prop} {t : List Event} {e : Event} :
+    Since p q (t ++ [e]) ↔ q e ∨ (Since p q t ∧ p e) := by
+  constructor
+  · rintro ⟨before, e', after, split, hq, hp⟩
+    rcases List.eq_nil_or_concat after with rfl | ⟨after', last, rfl⟩
+    · obtain ⟨-, same⟩ := List.append_inj' split rfl
+      simp_all
+    · rw [List.concat_eq_append, ← List.cons_append, ← List.append_assoc] at split
+      obtain ⟨rfl, same⟩ := List.append_inj' split rfl
+      obtain rfl : e = last := by simpa using same
+      simp only [List.concat_eq_append, always_append, always_cons, always_nil, and_true] at hp
+      exact Or.inr ⟨⟨before, e', after', rfl, hq, hp.1⟩, hp.2⟩
+  · rintro (hq | ⟨⟨before, e', after, rfl, hq, hp⟩, he⟩)
+    · exact ⟨t, e, [], rfl, hq, by simp⟩
+    · exact ⟨before, e', after ++ [e], by simp, hq, by simp [hp, he]⟩
+
+/-- `Historically` holds of every prefix. -/
+theorem historically_prefixClosed (P : List Event → Prop) : PrefixClosed (Historically P) :=
+  fun _ _ shorter h t isPrefix => h t (isPrefix.trans shorter)
+
+/-- A property that holds historically holds now. -/
+theorem Historically.now {P : List Event → Prop} {t : List Event} (h : Historically P t) : P t :=
+  h t (List.prefix_refl t)
+
+/-! ## Monitors
+
+A monitor is a deterministic automaton over events, which reads a trace one event at a time and
+refuses it at the first event its state has no transition for. The traces a monitor accepts are
+closed under prefixes, so a protocol stated as a monitor is a property that the headline theorem
+carries to the machine. A program conforms to a protocol when its trace invariant says that the
+monitor, run on the trace, reaches a state that is a function of the root. That function reads the
+root's data, so the monitor costs nothing at run time.
+-/
+
+/-- A deterministic automaton over events: its start state and its transition, `none` where it
+refuses the event. This is proof-only data. -/
+structure Monitor (σ : Type) where
+  /-- the state before any event -/
+  start : σ
+  /-- the state after one more event, or `none` when the monitor refuses it -/
+  step : σ → Event → Option σ
+
+namespace Monitor
+
+variable {σ : Type}
+
+/-- The state after the events of a trace, from `state`, or `none` when the monitor refuses one
+of them. -/
+def run (m : Monitor σ) (state : σ) : List Event → Option σ
+  | [] => some state
+  | e :: rest =>
+    match m.step state e with
+    | some next => m.run next rest
+    | none => none
+
+/-- The monitor accepts the trace: it refuses none of its events. -/
+def Accepts (m : Monitor σ) (trace : List Event) : Prop := ∃ state, m.run m.start trace = some state
+
+/-- The root `root` conforms to the monitor after the trace: the monitor, run on the trace from
+its start, reaches the state `view` gives the root. -/
+def Conforms {R : Type} (m : Monitor σ) (view : R → σ) (root : R) (trace : List Event) : Prop :=
+  m.run m.start trace = some (view root)
+
+@[simp] theorem run_nil (m : Monitor σ) (state : σ) : m.run state [] = some state := rfl
+
+@[simp] theorem run_cons (m : Monitor σ) (state : σ) (e : Event) (rest : List Event) :
+    m.run state (e :: rest) = (m.step state e).bind (m.run · rest) := by
+  simp only [run]
+  cases m.step state e <;> rfl
+
+theorem run_append (m : Monitor σ) (state : σ) (t u : List Event) :
+    m.run state (t ++ u) = (m.run state t).bind (m.run · u) := by
+  induction t generalizing state with
+  | nil => rfl
+  | cons e t ih => cases h : m.step state e <;> simp [h, ih]
+
+/-- The traces a monitor accepts are closed under prefixes. -/
+theorem accepts_prefixClosed (m : Monitor σ) : PrefixClosed m.Accepts := by
+  rintro t t' ⟨rest, rfl⟩ ⟨state, h⟩
+  rw [run_append] at h
+  cases found : m.run m.start t' with
+  | none => simp [found] at h
+  | some s => exact ⟨s, found⟩
+
+/-- A root that conforms after a trace accepted by the monitor. -/
+theorem Conforms.accepts {R : Type} {m : Monitor σ} {view : R → σ} {root : R} {t : List Event}
+    (h : m.Conforms view root t) : m.Accepts t := ⟨view root, h⟩
+
+/-- A root conforms after the events of a first call, when the monitor runs on them from its
+start to the state of the root after the call. -/
+theorem Conforms.init {R : Type} {m : Monitor σ} {view : R → σ} {root : R} {events : List Event}
+    (h : m.run m.start events = some (view root)) : m.Conforms view root events := h
+
+/-- A step keeps conformance: when the root conforms after a trace and the monitor runs on the
+step's events from the root's state to the state of the root after the step, the new root
+conforms after the longer trace. -/
+theorem Conforms.step {R : Type} {m : Monitor σ} {view : R → σ} {root root' : R}
+    {t events : List Event} (h : m.Conforms view root t)
+    (runs : m.run (view root) events = some (view root')) :
+    m.Conforms view root' (t ++ events) := by
+  unfold Conforms at h ⊢
+  rw [run_append, h, Option.bind_some, runs]
+
+/-- Conformance to a monitor gives the traces the monitor accepts. -/
+theorem gives {R : Type} (m : Monitor σ) (view : R → σ) : Gives (m.Conforms view) m.Accepts where
+  closed := m.accepts_prefixClosed
+  empty := ⟨m.start, rfl⟩
+  implies _ _ h := h.accepts
+
+end Monitor
 
 end Millipede.Trace

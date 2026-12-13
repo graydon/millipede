@@ -31,14 +31,20 @@ open Millipede.Backend (Placement CodePiece MemView inRange withMachineBlock cal
 /-! ## Composing the modules -/
 
 /-- What the link of a run gives its compiles in link order: they are the program's, the symbol of
-each of their functions means the function, and the units link. This is proof-only evidence. -/
+each of their functions means the function, the units declare distinct symbols, the C functions they
+call are declared by none of them, and the run's machine and C functions are as `CLinked` says. This
+is proof-only evidence. -/
 structure StepsLinked (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) : Prop where
   /-- the compiles are the program's -/
   compiles : Steps L.toolchain run.units steps
   /-- each function's symbol means the function -/
   means : StepsMean .w64 run.meaning steps
-  /-- the units link -/
-  links : linkUnits L.toolchain run.units run.entry = .ok run.built
+  /-- the units declare distinct symbols -/
+  declared : (declaredSymbols run.units).Nodup
+  /-- the C functions a unit calls are declared by no unit -/
+  cImports : ∀ step ∈ steps, ∀ sym ∈ step.unit.cImports, sym ∉ declaredSymbols run.units
+  /-- the run's machine and C functions -/
+  linked : run.CLinked L
 
 /-- The functions of each compile of a linked program have distinct names, because the units
 declare distinct symbols. -/
@@ -46,7 +52,7 @@ theorem StepsLinked.distinct {L : LinkTarget} {run : HeadlineRun} {steps : List 
     (linked : StepsLinked L run steps) :
     ∀ step ∈ steps, (step.module.fns.map (·.name)).Nodup := by
   intro step member
-  have distinct := (linkUnits_symbols linked.links).1
+  have distinct := linked.declared
   rw [linked.compiles.units, declaredSymbols_steps fun s member => by
     obtain ⟨index, found⟩ := List.getElem?_of_mem member
     exact ⟨_, linked.compiles.compile index s found⟩] at distinct
@@ -72,14 +78,49 @@ theorem StepsLinked.import_earlier {L : LinkTarget} {run : HeadlineRun}
   exact ⟨earlier, lt, step', foundEarlier, declMember⟩
 
 /-- In the setting of a run, the symbol of each function of a compile means the function. -/
-theorem ProgramBuilt.own {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+theorem ProgramBuilt.own {L : LinkTarget} {run : HeadlineRun}
     {steps : List CompileStep} (built : ProgramBuilt L run steps)
     (linked : StepsLinked L run steps) {step : CompileStep}
     (member : step ∈ steps) :
     ∀ f ∈ step.module.fns, built.program.core f.name = f.meaning built.program.coreCtx := by
   intro f fMember
-  rw [ProgramCode.coreCtx, built.core, built.env, proved.loadEnv_oracle]
+  rw [ProgramCode.coreCtx, built.core, built.env, linked.linked.oracle]
   exact linked.means.self run.oracle step member f fMember
+
+/-- **A C function a function of a compile calls is one of the program's**, at the signature of the
+call: the run's machine has the entry the table makes for it at its symbol's address, whose call is
+Core's extern call, and its stack holds its return address, because no unit declares it. -/
+theorem ProgramBuilt.cFn {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+    {steps : List CompileStep} (built : ProgramBuilt L run steps)
+    (linked : StepsLinked L run steps) {step : CompileStep} (member : step ∈ steps)
+    {parts : Driver.UnitParts L.toolchain}
+    (partsOk : Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts)
+    {fn : Core.Fn} (fnMember : fn ∈ parts.rewritten.fns) {sym : String} {sig : Core.Sig}
+    (site : (sym, sig) ∈ Lower.externSites fn.body) : built.program.CFn sym sig := by
+  obtain ⟨addr, placed, made, meaning, called⟩ :=
+    linked.linked.sites steps linked.compiles step member parts partsOk fn fnMember _ site
+  rw [← built.addrs] at placed
+  rw [← built.env] at made called
+  have isC : built.program.cMeaning sym = some meaning := by
+    simp [ProgramCode.cMeaning, placed, called]
+  -- the C function is one a unit calls, which no unit declares
+  have imported : sym ∈ step.unit.cImports := by
+    obtain ⟨index, found⟩ := List.getElem?_of_mem member
+    have after := linked.compiles.compile index step found
+    exact Driver.compileUnit_externs after.compiled partsOk fnMember
+      (List.mem_map_of_mem (f := Prod.fst) site)
+  refine ⟨fun addr' placed' => ?_, ⟨meaning, isC⟩, fun meaning' isC' free => ?_, ?_⟩
+  · rw [placed] at placed'
+    cases placed'
+    exact made
+  · rw [isC] at isC'
+    cases isC'
+    have agrees := linked.linked.agrees addr sym sig meaning built.program.core free
+      (built.env ▸ made) (built.env ▸ called)
+    rw [← built.env] at agrees
+    exact agrees
+  · rw [built.cStack sym (linked.cImports step member sym imported)]
+    exact Nat.le_trans proved.retBytes_le (by decide)
 
 /-- **The link composes the theorems of the modules.** Every function of every compile of a
 linked program realises its declaration. The proof is by induction on a compile's position: the
@@ -102,11 +143,11 @@ theorem realise_steps {L : LinkTarget} (proved : L.Facts)
       have after := linked.compiles.compile index step found
       -- the symbol of each body an import publishes means the body
       have means : UnitMeans built.program step :=
-        { own := built.own proved linked member
+        { own := built.own linked member
           published := fun decl declMember body published => by
             obtain ⟨earlier, -, step', found', exported⟩ := linked.import_earlier found declMember
             have after' := linked.compiles.compile earlier step' found'
-            exact built.own proved linked (List.mem_of_getElem? found') body
+            exact built.own linked (List.mem_of_getElem? found') body
               (Driver.compileUnit_published after'.concrete after'.compiled
                 decl exported body published) }
       -- each import is a function of an earlier compile, which realises its declaration
@@ -123,14 +164,12 @@ theorem realise_steps {L : LinkTarget} (proved : L.Facts)
       obtain ⟨unit, rfl⟩ := unitBuilt
         { concrete := after.concrete, distinct := linked.distinct step member,
           compiled := after.compiled,
-          cStack := fun sym imported => by
-            simp [linked.compiles.noC linked.links step member] at imported,
+          cStack := fun sym imported => built.cStack sym (linked.cImports step member sym imported),
           placed := built.units _ member, means }
       have realised := unit.realises proved
         { compiled := after.compiled,
-          externs := fun parts partsOk fn fnMember sym sig site => by
-            simp [Driver.compileUnit_cImports after.compiled partsOk
-              (linked.compiles.noC linked.links unit.step member) fn fnMember] at site
+          externs := fun parts partsOk fn fnMember sym sig site =>
+            built.cFn proved linked member partsOk fnMember site
           syscalls := (built.units _ member).syscalls, means, imports }
       intro f fMember
       -- the module is concrete, so each of its functions has a build
@@ -167,7 +206,7 @@ theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
   subst named
   have realised := realise_steps proved built linked step stepMember f fMember
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
-    fits, stack, stepsFit⟩
+    fits, stack, stepsFit, built.env ▸ realised.noC addr placed⟩
   have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
     (realised.codeCanonical placed)
   simp only [built.env, built.core, ← built.code] at core
@@ -182,11 +221,19 @@ symbols mean their functions because the link refuses a symbol declared twice, a
 `init` and `step` realises their Core meanings by `ProgramBuilt.entryCode`. -/
 theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
     ReactorCode.Holds L := by
-  intro run assumptions
+  intro run assumptions cLinked
   obtain ⟨steps, compiles, mean⟩ := assumptions.compiles.steps
   have distinct := (linkUnits_symbols assumptions.links).1
-  have linked : StepsLinked L run steps := ⟨compiles, mean distinct, assumptions.links⟩
-  obtain ⟨built⟩ := programBuilt proved assumptions compiles
+  have declared : (declaredSymbols run.units).Nodup := by
+    simp only [declaredSymbols, CompiledUnit.exports, List.flatMap_append, List.map_append]
+      at distinct
+    exact (List.nodup_append.mp distinct).2.1
+  have linked : StepsLinked L run steps :=
+    ⟨compiles, mean declared, declared, fun step member sym imported => fun isDeclared =>
+      (compiles.cDefined assumptions.links step member sym imported).1
+        (by simp only [declaredSymbols, CompiledUnit.exports, List.flatMap_append, List.map_append,
+          List.mem_append] at isDeclared ⊢; exact Or.inr isDeclared), cLinked⟩
+  obtain ⟨built⟩ := programBuilt proved assumptions cLinked compiles
   obtain ⟨initAddr, initCode⟩ :=
     built.entryCode proved linked (Or.inl rfl) built.initSteps
   obtain ⟨stepAddr, stepCode⟩ :=
@@ -208,13 +255,61 @@ theorem reactorCode_holds {L : LinkTarget} (proved : L.Facts) :
     initCode := initCode
     stepCode := stepCode }⟩
 
+/-- **The headline theorem for one run of a Linux target**, from the theorems of the passes and the
+target's proof that its machine simulates the reactor: the build and the loader place the reactor
+and the code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`, so the run's
+machine simulates the source reactor within the bounds, and it is deterministic, so the four
+properties hold by `Compose.holds`. The run may call C functions, whose entries its machine
+holds as `HeadlineRun.CLinked` says. -/
+theorem Compose.link_run {L : LinkTarget} (proved : L.Facts)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) {run : HeadlineRun}
+    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) :
+    Headline.Holds (sourceReactor L.target run.meaning run.entry run.oracle) (run.machine L)
+      run.sourceStart (L.start run.loaded)
+      (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0)
+      run.config.stackTop run.built.stackBound run.built.stepBound :=
+  Compose.holds (reactorSim (reactorCode_holds proved) run assumptions linked)
+    (LinkTarget.semantics_deterministic proved _) assumptions.safe
+
+/-- A run without C functions has what `CLinked` asks, by the target's facts: its machine, with
+no C entry placed in it, is the loaded program's, which has no C entry, and no function of a
+compile calls C, because the link refuses a C function that no unit defines, by `Steps.noC`. -/
+theorem HeadlineRun.CLinked.of_noC {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
+    (noUnits : run.cUnits = []) (noEntries : run.entries = [])
+    (links : linkUnits L.toolchain (run.cUnits ++ run.units) run.entry = .ok run.built) :
+    run.CLinked L := by
+  have env : run.env L = L.loadEnv run.oracle run.loaded := by
+    rw [HeadlineRun.env, noEntries, proved.withC_nil]
+  rw [noUnits, List.nil_append] at links
+  refine ⟨by rw [env, proved.loadEnv_oracle], by rw [env, proved.loadEnv_syscalls],
+    fun addr count => by rw [env, proved.loadEnv_executable], ?_,
+    fun _ _ addr _ _ => by rw [env, proved.loadEnv_noC], ?_, ?_⟩
+  · rw [env]
+    exact proved.stepEvents _ _
+  · intro steps compiles step member parts partsOk fn fnMember site siteMember
+    obtain ⟨index, found⟩ := List.getElem?_of_mem member
+    have after := compiles.compile index step found
+    rw [Driver.compileUnit_cImports after.compiled partsOk (compiles.noC links step member) fn
+      fnMember] at siteMember
+    cases siteMember
+  · intro addr sym sig meaning core free made called
+    rw [env, proved.loadEnv_noC] at called
+    cases called
+
 /-- **The headline theorem of a Linux target**, from the theorems of the passes and the target's
-proof that its machine simulates the reactor: the build and the loader place the reactor and the
-code of `init` and `step` as `ReactorCode` says, by `reactorCode_holds`, so the machine simulates
-the source reactor, and it is deterministic. -/
+proof that its machine simulates the reactor: it is `Compose.link_run` for a run without C
+functions, whose machine is the loaded program's. -/
 theorem Compose.link_headline {L : LinkTarget} (proved : L.Facts)
-    (reactorSim : ReactorCode.Holds L → ReactorSim L.target) : Headline.Statement L.target :=
-  Compose.headline L.target (reactorSim (reactorCode_holds proved))
-    (LinkTarget.semantics_deterministic proved)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.Statement L.target := by
+  intro meaning units entry built oracle config loaded sourceStart assumptions
+  have holds : Headline.Holds (sourceReactor L.target meaning entry oracle)
+      (L.semanticsOn (L.withC (L.loadEnv oracle loaded) [])) sourceStart (L.start loaded)
+      (fun state => ((L.regs state L.sp).map BitVec.toNat).getD 0) config.stackTop
+      built.stackBound built.stepBound := Compose.link_run proved reactorSim
+    (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits := [],
+              cSymbols := [], entries := [] })
+    assumptions (HeadlineRun.CLinked.of_noC proved rfl rfl assumptions.links)
+  rw [proved.withC_nil] at holds
+  exact holds
 
 end Millipede.Link
