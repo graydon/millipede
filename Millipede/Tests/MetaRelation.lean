@@ -1,20 +1,21 @@
 module
 
 public import Millipede.Meta
-public import Millipede.Lib.Mono
 
 /-!
 # Tests of guarded places
 
-A counter, a budget, a transition field, a write-once cell and a frozen field are each written the
+A counter and a budget, which copy `Millipede.Lib.Mono` because a test does not import the
+library's programs, a transition field, a write-once cell and a frozen field are each written the
 ways their guards allow, and `mp def` proves `f.keeps` of each function lent one, through loops and
 calls. Each refusal below is a seeded breach of a rule: deleting its check from
 `Meta/Relation.lean` or `Meta/Keeps.lean` makes its `#guard_msgs` fail. A move that the transition
 relation does not allow, or a fill of a cell that may be full, leaves the specification unproved,
 and deleting the `require` that `guardedAssign?` puts before such an assignment makes that
 `#guard_msgs` fail too. The suite caught a bug while it was written: `mp guard` declared
-`Budget.guarded_rel` in the current namespace a second time, as `Millipede.Millipede.Budget`, so
-the example that spends a budget could not name it.
+`Quota.guarded_rel` in the current namespace a second time, as
+`MetaRelation.MetaRelation.Quota.guarded_rel`, so the example that spends a quota could not name
+it.
 -/
 
 set_option experimental.vcgen true
@@ -25,10 +26,37 @@ namespace MetaRelation
 
 open Millipede
 
+/-- A counter that only rises. This is data. -/
+structure Tally where
+  val : UInt64
+  deriving Data
+
+mp def Tally.incr (m : &mut Tally) requires m.val < 18446744073709551615
+    ensures m'.val.toNat = m.val.toNat + 1 : Unit := do
+  m.val := m.val + 1
+
+mp def Tally.raise (m : &mut Tally) (v : UInt64)
+    ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat : Unit := do
+  if m.val < v then
+    m.val := v
+
+mp guard Tally ops [Tally.incr, Tally.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
+
+/-- A quota that only falls. This is data. -/
+structure Quota where
+  left : UInt64
+  deriving Data
+
+mp def Quota.spend (b : &mut Quota) (k : UInt64) requires k ≤ b.left.toNat
+    ensures b'.left.toNat + k = b.left.toNat : Unit := do
+  b.left := b.left - k
+
+mp guard Quota ops [Quota.spend] rel fun a b => b.left.toNat ≤ a.left.toNat
+
 /-- A pair of counters and a word. This is data. -/
 structure Counters where
-  hits : Mono
-  peak : Mono
+  hits : Tally
+  peak : Tally
   misses : UInt64
   deriving Data
 
@@ -38,9 +66,9 @@ mp guard Counters
 mp def count (c : &mut Counters) (n : UInt64) : Unit := do
   for _ in 0...<8 do
     if c.hits.val < 1000 then
-      Mono.incr (&mut c.hits)
+      Tally.incr (&mut c.hits)
     c.misses := c.misses +% n
-  Mono.raise (&mut c.peak) c.hits.val
+  Tally.raise (&mut c.peak) c.hits.val
 
 #check (count.keeps : ∀ c n r, count c n = some r → Guarded.rel c r.2)
 
@@ -51,23 +79,23 @@ mp def countTwice (c : &mut Counters) : Unit := do
 
 #check (countTwice.keeps : ∀ c r, countTwice c = some r → Guarded.rel c r.2)
 
--- a budget spent in a loop only falls
-mp def spendAll (b : &mut Budget) : Unit := do
+-- a quota spent in a loop only falls
+mp def spendAll (b : &mut Quota) : Unit := do
   for _ in 0...<4 do
     if 2 ≤ b.left then
-      Budget.spend (&mut b) 2
+      Quota.spend (&mut b) 2
 
-example (b : Budget) (r : Unit × Budget) (h : spendAll b = some r) : r.2.left ≤ b.left := by
+example (b : Quota) (r : Unit × Quota) (h : spendAll b = some r) : r.2.left ≤ b.left := by
   have := spendAll.keeps b r h
-  simp only [Budget.guarded_rel] at this
+  simp only [Quota.guarded_rel] at this
   exact UInt64.le_iff_toNat_le.mpr this
 
 -- two places lent at once, each tracked across the joins of the two `if`s
-mp def both (m : &mut Mono) (b : &mut Budget) (k : UInt64) : Unit := do
+mp def both (m : &mut Tally) (b : &mut Quota) (k : UInt64) : Unit := do
   if k ≤ b.left then
-    Budget.spend (&mut b) k
+    Quota.spend (&mut b) k
   if m.val < 1000 then
-    Mono.incr (&mut m)
+    Tally.incr (&mut m)
 
 #check (both.keeps : ∀ m b k r, both m b k = some r →
   Guarded.rel m r.2.1 ∧ Guarded.rel b r.2.2)
@@ -150,7 +178,7 @@ mp def overwrite (l : &mut Link) (addr : UInt64) : Unit := do
 
 /-! ## Refusals -/
 
-/-- error: `c.hits.val` lies inside `c.hits` of type Millipede.Mono, which changes only through the operations its guard lists -/
+/-- error: `c.hits.val` lies inside `c.hits` of type MetaRelation.Tally, which changes only through the operations its guard lists -/
 #guard_msgs in
 mp def poke (c : &mut Counters) : Unit := do
   c.hits.val := 0
@@ -194,7 +222,7 @@ mp def sneak (g : &mut Gauge) : Unit := Gauge.drop (&mut g)
 /-- A root with a frozen setting. This is data. -/
 structure Root where
   limit : UInt64
-  ticks : Mono
+  ticks : Tally
   deriving Data
 
 mp guard Root frozen [limit]
@@ -206,7 +234,7 @@ mp def rootInit (r : &mut Root) : Unit := setLimit (&mut r)
 
 mp def rootStep (r : &mut Root) : Unit := do
   if r.ticks.val < r.limit then
-    Mono.incr (&mut r.ticks)
+    Tally.incr (&mut r.ticks)
 
 mp program ticker (root : Root) init rootInit step rootStep invariant fun r => r.limit = 10
 

@@ -65,7 +65,7 @@ mp def serverStep (r : &mut Server) : Unit := do
         if seg.kind == 5 then
           got := drain (&mut budget) seg.len
         let k := seg.slot.toUsize
-        let took := handle (&mut r.conns[k]) seg r.nextId.val got
+        let took := handle (&mut r.conns[k]) seg.kind r.nextId.val got
         if took then
           Mono.incr (&mut r.nextId)
     r.inbox[i].kind := 0
@@ -103,3 +103,5 @@ theorem server_preserves : server.StepPreserves := by
   exact inv
 
 end Millipede.Examples.Conn
+
+mp unit

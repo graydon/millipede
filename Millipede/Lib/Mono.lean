@@ -58,3 +58,5 @@ mp def Budget.spend (b : &mut Budget) (k : UInt64) requires k ≤ b.left.toNat
 mp guard Budget ops [Budget.spend] rel fun a b => b.left.toNat ≤ a.left.toNat
 
 end Millipede
+
+mp unit

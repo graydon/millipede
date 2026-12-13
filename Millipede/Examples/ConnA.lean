@@ -132,20 +132,22 @@ structure Segment where
   len : UInt64
   deriving Data
 
--- apply the segment `seg` to the connection `c`, of which `got` bytes of data were paid for, and
--- say whether it accepted a connection with identifier `id`
-mp def handle (c : &mut Conn) (seg : Segment) (id : UInt64) (got : UInt64) : Bool := do
+-- apply a segment of kind `kind` to the connection `c`, of which `got` bytes of data were paid
+-- for, and say whether it accepted a connection with identifier `id`
+mp def handle (c : &mut Conn) (kind : UInt8) (id : UInt64) (got : UInt64) : Bool := do
   let mut took := false
-  if seg.kind == 1 then
+  if kind == 1 then
     took := accept (&mut c) id
-  else if seg.kind == 2 then
+  else if kind == 2 then
     acknowledge (&mut c)
-  else if seg.kind == 3 then
+  else if kind == 3 then
     reset (&mut c)
-  else if seg.kind == 4 then
+  else if kind == 4 then
     finish (&mut c)
-  else if seg.kind == 5 then
+  else if kind == 5 then
     credit (&mut c) got
   took
 
 end Millipede.Examples.Conn
+
+mp unit
