@@ -101,7 +101,8 @@ theorem load_stack {L : LinkTarget} {config : Loader.LoadConfig} {file : List UI
 /-- When the units link, the root has a starting value, written as zero bytes, and passes by
 reference to `init` and `step`. -/
 theorem linkUnits_root {toolchain : Toolchain} {units : List CompiledUnit} {entry : ProgramEntry}
-    {built : Build} (links : linkUnits toolchain units entry = .ok built) :
+    {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
     ∃ root, entry.rootStart toolchain.width = some root ∧
       entry.root.encode toolchain.width root =
         some (List.replicate (entry.root.size toolchain.width) 0) ∧
@@ -189,6 +190,8 @@ structure HeadlineRun where
   sourceStart : Reactor.State
   /-- the units of the C functions, which declare nothing and are linked before the units -/
   cUnits : List CompiledUnit
+  /-- the C functions given with their addresses -/
+  cSymbols : List (String × Nat)
   /-- the entries of the C functions the units call -/
   entries : List CEntry
 
@@ -196,7 +199,8 @@ namespace HeadlineRun
 
 /-- The headline's assumptions about the run, for a target. -/
 abbrev Assumptions (target : Target) (run : HeadlineRun) : Prop :=
-  Headline.CAssumptions target run.meaning run.cUnits run.units run.entry run.built run.oracle
+  Headline.CAssumptions target run.meaning run.cUnits run.units run.cSymbols run.entry run.built
+    run.oracle
     run.config run.loaded run.sourceStart
 
 /-- The size of the root. -/

@@ -75,17 +75,19 @@ module and the reactor, by `Millipede.Link.programBuilt`.
 
 The headline for a program that calls C, `Millipede.Link.Headline.CStatement`, is proved for
 x86-64 Linux by `Millipede.Link.Compose.x64_cheadline` from the same `PassClaims`: for every
-program whose units call C, with its C units linked in the same call of `linkUnits`, every oracle
-and loader start, when the machine holds the entries `Millipede.Link.cEntries` makes at the
-addresses the build gives the C functions, `Build.cAddress`, for the signatures at which the
-program calls them, `CallSites`, and no symbol a unit declares is at those addresses, `CApart`, the
-machine's run has the four properties of `Headline.Holds`. The trusted assumption is the machine
+program whose units call C, with its C functions linked in the same call of `linkUnits` as C
+objects or given at their addresses (`cSymbols`), every oracle and loader start, when the machine
+holds the entries `Millipede.Link.cEntries` makes at the addresses the build gives the C functions,
+`Build.cAddress`, for the signatures at which the program calls them, `CallSites`, the machine's
+run has the four properties of `Headline.Holds`. The link refuses a symbol a unit declares at the
+address of a C function a unit calls, so `Millipede.Link.Build.cAddress_apart` proves what the
+hypothesis `CApart` used to assume. The trusted assumption is the machine
 model's, not a hypothesis: a call of a C entry is one step that makes one extern call, so the C code
 is assumed to conform to the C convention (`DECISIONS.md` 31). `Compose.link_cheadline` proves it
 for any Linux target from `LinkTarget.CFacts`, which x86-64 proves as `X64.link_cfacts`; AArch64
-and RISC-V wait on their `Pending.CCall.Statement`. Both headlines are
+and RISC-V wait on their `Millipede.Link.Pending.CCall.Statement`. Both headlines are
 `Millipede.Link.Compose.link_run` for one run, whose machine `HeadlineRun.CLinked` describes, and
-`Headline.Statement` is the run with no C unit and no entry.
+`Millipede.Link.Headline.Statement` is the run with no C unit and no entry.
 
 The statement as first written was false in three ways, each now fixed. It took any table of
 addresses rather than the build's, and `Tests/CLink.lean` runs a table one byte off to a
@@ -99,8 +101,9 @@ machine's lookup by address cannot tell apart; `cEntries` now refuses them.
   declares less than both leaves its callers unbounded. The declared bounds are trusted, and the
   theorems of a module do not yet discharge the declaration of a C function among its imports as
   they discharge another import's.
-- A link that leaves the C symbols unresolved for a loader to supply. `linkUnits` accepts C
-  functions as units that declare nothing, linked in the same call (the stand-in for the system
-  linker's step, `Tests/CLink.lean`), and `Steps.noC` now says that without C units no unit calls C;
-  the object linker has no absolute addresses for C symbols, and without them the linked image
-  cannot reach a C function placed elsewhere.
+
+`linkUnits` takes a C function in one of two ways: as a unit that declares nothing, whose object
+the linker places, or with its address, `Linker.LinkOptions.cSymbols`, where the system places it,
+which the resolution starts from as an export, so that no object may define it. The address is
+in the image's addresses, and a load bias moves it with the image, as when the system linker
+places the C code in the same image. `Steps.noC` says that with neither no unit calls C.
