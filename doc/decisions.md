@@ -1538,3 +1538,44 @@ proves the whole postcondition.
 the fold's step. It now counts every loop, so functions with a loop followed by another loop or an
 `if` with a loop prove automatically. It still skips loops inside a `match` arm, which the atomic
 check's hints include.
+## Extern contracts, trace invariants and monitors
+
+- An extern's contract is an assumption about the world, and the proofs never take it as a fact
+  about every oracle. The theorems of the compiler hold for every oracle, so `mp extern ... ensures
+  Q` defines `f.Assumption`, the predicate that an event of `f` answers as `Q` says
+  (`Effect.Answers`), and the extern's triple gives `Q` of a result only where the call's event
+  meets it. A caller states the assumption over its own events, as `Trace.Always f.Assumption
+  events → ...`. The trace corollary assumes that the oracle meets every assumption of the program
+  (`Link.OracleMeets`), and the ledger lists each contract, as DECISIONS 37 asks of every assumption
+  stronger than the weakest model of the world. A contract stated unconditionally in a function's
+  postcondition would make every theorem about the program false of some oracle.
+- A contract reads the result as a number, and the result of an extern with a contract is a word, a
+  byte or `Unit`, which read the same at every width. A `usize` result would need the contract to
+  say which width it means, as the contract of an event's words does, and no example needs it.
+- `p.Assumed` is the conjunction of the assumptions of every extern with a contract that the
+  program's module sees, not only of those its functions call. An extra assumption is about the
+  events of an extern the program never calls, so it only strengthens the hypothesis on the oracle,
+  and gathering the externs a program reaches would need a walk over its units.
+- `mp build` writes the ledger beside the executable, at `path.ledger`, from `Build.ledger`, which
+  `Tests/E2EMain.lean` uses as well. Before this round only the end-to-end test wrote a ledger. The
+  ledger it writes names no theorem, since `mp build` checks no proof of the headline.
+- The trace invariant of `mp program` is stated over the Lean root and the trace, and its
+  obligations, `p.TraceObligations`, over the contracts `init.Post` and `step.Post`, so the program
+  proves it as ordinary Lean with no Core term in sight. `Link.TraceObligations.ofReactor` reads it
+  over Core values. Both `init` and `step` must be effectful, since a pure function has no trace
+  contract; a reactor that makes no extern call has the empty trace and needs no invariant over it.
+  The clause `trace T` comes before `invariant I`, so that a program without it is written as
+  before.
+- A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes, which
+  replaces session types: a program is one participant, and its side of a protocol is the sequence
+  of its events. The monitor's state is a function of the root, `Monitor.Conforms m view`, rather
+  than a field of it, so it costs nothing at run time without ghost data, whose fields are only
+  propositions today. A protocol whose state the root does not determine would keep it in a field.
+- The automation of `mp def` does not compute a monitor over the events of a body: `grind` reaches
+  its limits on the instances a run over five or six events needs. So the line server's contracts
+  state the shape of each step's events, their names, number and the answer of the read, which the
+  automation proves, and `lineServer_traceObligations` runs the monitor over those shapes with
+  `simp`. The automation now also gives `grind` the postcondition of an extern with a contract.
+- The past-time operators `Previously`, `Since` and `Historically` are in `Meta/Trace.lean` with
+  their rules for one more event. They cost about 40 lines, and a monitor states the same protocols
+  more directly, so the line server uses a monitor.
