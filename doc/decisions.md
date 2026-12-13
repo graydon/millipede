@@ -1850,6 +1850,49 @@ checks that need a type of the library of arenas lived in the examples.
   is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
   `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
   `Millipede/Tests/Programs.lean`.
+
+## Instances under the headline
+
+The headline covered programs of concrete modules only, because `Link.Separate` did not list the
+units of instances. It now lists them, and `Link.realise_steps` composes them with the modules'.
+
+- A compile in `Separate` is a module's or an instance's, `Link.CompileStep.Compiles`. An
+  instance is compiled by `Driver.compileInstance` in its owner's unit, one of the units before it,
+  against the declarations `Driver.instanceKnown` reads from that unit and those of the instances
+  its body calls. The link reads only the lists the units record, as before, and every instance is
+  compiled in the unit of its generic function.
+- A compile step records the declarations of the instances its module calls beside its imports,
+  and `CompileStep.known` is both. `Link.StepFacts` says what either compile gives the link: the
+  stages up to the object, the unit's object, C functions and declarations, and for each function
+  that is not generic its compiled form and a declaration that covers the one `Driver.declare`
+  computes from its code, `Driver.DeclCovers`. A module's declarations are those, and an instance's
+  is its generic function's at the instance's arguments, whose stack the compile checks.
+- The declaration of an instance states more stack and cost than its code needs, so `FnBuild` asks
+  that the code's stack be within its symbol's and that its own declaration bound a call by no
+  more than its symbol's cost. `SelTarget.RealisesWithin.mono_need` and `RealisesCore.mono_cost`
+  carry a realisation to the larger bounds.
+- The cost of an instance is `Link.InstanceCost.Statement`, which each compile of an instance
+  assumes. The driver checks an instance's cost under the cost model against its declaration, not
+  the bound from its code, and the claim fails for some instances of the example programs.
+  `Tests/Programs/GenericHeadline.lean` computes it and pins which.
+- A module either defines only generic functions or none, and calls instances only at arguments
+  without placeholders, `CompileStep.separable`. A module that mixes the two is not covered: the
+  position of a function among the unit's declarations would differ from its position among the
+  module's functions, and a function that calls an instance its own module defines would need that
+  instance's unit before the module's.
+- No function calls a generic function directly: `Driver.checkCallSigs` and
+  `Driver.checkPublishedCalls` refuse such a call, and `Link.linkUnits` refuses a generic `init` or
+  `step`. A generic declaration has no code, so the theorems discharge only declarations that are
+  not generic.
+- `Driver.withInstances` places the instances of one owner in the order of their generic
+  functions, so that the unit of an instance follows the units of the instances it calls, as
+  `Separate` requires of the declarations a compile is made against.
+- `Core.Fn.meaning_renameCalls` relates the meaning of a body whose calls are renamed to its meaning
+  in the environment that looks up the renamed symbols, so the compiled instance, which calls its
+  callees under their instance symbols, has the meaning of the generic body at the instance.
+- The link of a test reads the units' objects only in a file that is not a module, and meta code
+  lives only in `Millipede/Meta/`, so `scripts/test-multimodule.sh` runs the check of
+  `Tests/Programs/GenericHeadline.lean` from a file it writes.
 ## Write cursors
 
 - A writer is a cursor whose slice is exclusive. A parameter `(w : &mut Writer T)` is the two
