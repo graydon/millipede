@@ -12,8 +12,8 @@ several parts therefore states what it writes by list concatenation, and `mp def
 its callees' contracts. `Millipede.Examples.WireB` writes whole responses with them through their
 declarations alone.
 
-A response starts with a header of six big-endian 16-bit fields, the identifier, the flags and
-four counts, followed by a body, which is a 16-bit length and that many bytes.
+A response starts with a header of six big-endian 16-bit fields, the identifier, the control bits
+and four counts, followed by a body, which is a 16-bit length and that many bytes.
 
 - `putU16` writes a 16-bit field, most significant byte first, with `put`, which carries the
   obligation that the writer has room.
@@ -35,13 +35,13 @@ open Millipede
 /-- A 16-bit field is two bytes, which tells a caller of `putU16` where the position ends. -/
 @[grind =] public theorem length_be16 (v : Nat) : (be16 v).length = 2 := by simp [be16]
 
-/-- The header of a response: an identifier, flags and four counts, each below `2^16`. This is
-data. -/
+/-- The header of a response: an identifier, control bits and four counts, each below `2^16`.
+This is data. -/
 public structure Header where
   /-- the identifier of the query the response answers -/
   id : UInt64
-  /-- the flags, such as whether the message is a response and its result code -/
-  flags : UInt64
+  /-- the control bits, such as whether the message is a response and its result code -/
+  control : UInt64
   /-- the number of questions -/
   questions : UInt64
   /-- the number of answers -/
@@ -54,12 +54,12 @@ public structure Header where
 
 /-- Each field of a header fits in 16 bits. -/
 public abbrev Header.Fits (h : Header) : Prop :=
-  h.id.toNat < 65536 ∧ h.flags.toNat < 65536 ∧ h.questions.toNat < 65536 ∧
+  h.id.toNat < 65536 ∧ h.control.toNat < 65536 ∧ h.questions.toNat < 65536 ∧
     h.answers.toNat < 65536 ∧ h.authority.toNat < 65536 ∧ h.additional.toNat < 65536
 
 /-- The encoding of a header, twelve bytes. -/
 @[expose] public def Header.encode (h : Header) : List Nat :=
-  be16 h.id.toNat ++ be16 h.flags.toNat ++ be16 h.questions.toNat ++ be16 h.answers.toNat ++
+  be16 h.id.toNat ++ be16 h.control.toNat ++ be16 h.questions.toNat ++ be16 h.answers.toNat ++
     be16 h.authority.toNat ++ be16 h.additional.toNat
 
 /-- A header is twelve bytes, which tells a caller of `putHeader` where the position ends. -/
@@ -116,7 +116,7 @@ attribute [local grind =] Header.encode in
 mp def putHeader (w : &mut Writer UInt8) (h : &Header) requires h.Fits ∧ w.pos + 12 ≤ w.end
     ensures w'.written = w.written ++ h.encode : Unit := do
   putU16 (&mut w) h.id
-  putU16 (&mut w) h.flags
+  putU16 (&mut w) h.control
   putU16 (&mut w) h.questions
   putU16 (&mut w) h.answers
   putU16 (&mut w) h.authority

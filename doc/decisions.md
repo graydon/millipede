@@ -1793,11 +1793,24 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   `writerFacts` adds and the automation proves, and a function without `ensures` is given one. A
   loop that writes keeps the end in its invariant. A type that fixed the end would have needed a
   second window code in the typed terms, which `Typed.Code` and its soundness proof do not have.
-- A call that lends an exclusive slice writes the callee's elements back with `Op.spanWrite`,
-  which `vcgen` reads by the triple `spanWrite_spec` rather than by unfolding it, so the array
-  after the call is a variable with one equation. Unfolded, the array after the call holds the
-  array before it twice, so a function that lends one writer to several calls in a row, as every
-  serialiser does, had terms that doubled with each call, and four calls took minutes.
+- `vcgen` reads three operations by triples rather than by unfolding them, so that each result is
+  a variable with equations: `Window.mk?`, which builds the window after a `put` or a call,
+  `Op.spanElems`, which gives the elements a call lends, and `Op.spanWrite`, which writes the
+  callee's elements back. Unfolded, a window holds the window before it once for each bound and
+  the array after a call holds the array before it twice, so the terms of a run of writes or
+  calls doubled with each one, and four calls took minutes. With the triples, six calls in a row
+  take seconds. The checked constructors of other structures with ghost data still unfold.
+- The triples of `Op.spanElems` and `Op.spanWrite` state the case of a span that covers the whole
+  array apart, as the branch of an `if`, because a writer is always lent whole. Stated only with
+  `take` and `drop`, the facts of six calls led `grind` to rewrite lists until it reached its
+  limit of instances.
+- `grind` in the proofs of `mp def` may instantiate to a generation of 32 rather than the default 8.
+  Each write of a run derives its fact from the one before, so a run of six writes passed the
+  default limit, and a header of a dozen fields would need about twice that.
+- A contract that appends an encoding gives its callers the position after the call through the
+  encoding's length, so an encoding defined in a contract has a lemma of its length tagged
+  `@[grind =]`, as `length_be16` and `Header.length_encode` of `Millipede/Examples/WireA.lean` are.
+  Without it, a caller cannot show that the next write has room.
 - `w.end` is the window's `hi`, an `abbrev` that Lean parses after a dot although `end` is a
   keyword. `w.len` is the room left, as it is for a cursor.
 - A writer refuses `advance`, `dropBack`, `take`, `rest`, `peek` and `w[i]`, because a position
@@ -1810,12 +1823,11 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   about the flag to every contract that has no use for it.
 - `w.put b` of a sticky writer is a call of `Millipede.Lib.Writer.stickyPut`, an `inline` function
   whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
-  automation could not take apart: two writes in a row were not proved and four took minutes
-  before failing. The call is read through its contract, `ok' → ok ∧ w'.written = w.written ++
+  automation could not take apart: two writes in a row were not proved. The call is read through its contract, `ok' → ok ∧ w'.written = w.written ++
   [b]`, which is the fixed lemma of sticky failure, and a run of writes composes it by list
   concatenation. A module that writes through a sticky writer therefore imports
-  `Millipede.Lib.Writer`, and a precompiled module, which every test is, cannot, so the sticky
-  writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+  `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
+  is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
 - The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
   assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
   function's own contract states `w'.ok → w.ok` when its callers need it.

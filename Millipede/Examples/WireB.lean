@@ -54,7 +54,7 @@ mp def answerSticky (out : &mut [UInt8]) (h : &Header) requires h.Fits
     Result Unit usize := do
   let mut w := out.sticky
   putU16Sticky (&mut w) h.id
-  putU16Sticky (&mut w) h.flags
+  putU16Sticky (&mut w) h.control
   putU16Sticky (&mut w) h.questions
   putU16Sticky (&mut w) h.answers
   putU16Sticky (&mut w) h.authority
