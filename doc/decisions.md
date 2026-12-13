@@ -1365,3 +1365,18 @@ No example is refused.
 A `borrow2` of places that hold references is accepted by the checks but its value cannot be kept
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
+
+## One spelling of each machine fact
+
+Each target states its facts about the machine once, in the generic spelling of
+`Backend.SelTarget` and `LinkTarget`, and keeps no twin in its own spelling.
+
+- `Backend.SelTarget.OneStep` speaks only of plain instructions, which every machine runs in one
+  step. RISC-V takes a long branch in two steps, so it could not give the old statement of every
+  step of `stepCode`. Now all three targets give `OneStep` and get `RunsIn.machine_le` from it.
+- The x86-64 reactor is proved over `ReactorCode`, like AArch64's and RISC-V's. Its prologue runs
+  through `RunsIn`, and its calls through `ReactorCode.call_enters`. `ReactorCode.stackFits` takes
+  the fact that the frame holds the root, so each target proves only that fact.
+- `X64.select_correct` is `Backend.select_correct` for `X64.target`, with no x86-64 spelling of
+  the statement between. The linker's proofs already read the generic one. The tests check the
+  generic premises.
