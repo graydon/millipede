@@ -2,6 +2,34 @@ module
 
 public import Millipede.Meta
 
+/-!
+# Doubly linked lists of slots
+
+`Links n` threads a list of distinct slots among `n` through two arrays of codes, the successor and
+the predecessor of each slot, so a program can keep its slots in an order, such as recency in an
+LRU cache or deadlines in a timer list, without a heap. The code `0` is the sentinel and `j + 1` is
+slot `j`, so a list whose codes are all `0` is empty. The sentinel's next and prev are the fields
+`head` and `tail`.
+
+The contracts speak of the abstract model `Links.toList l`, the slots from first to last, and of
+the invariant `Links.Inv l`, that the arrays link exactly the slots of the model. `toList` walks
+`n` steps from the head, and `toList_eq` shows that any list the arrays link is that walk, so the
+proofs work with positions in a list and never with the walk. `Wf.insert` and `Wf.erase` are the
+two hard facts: linking a slot at a position, or unlinking the slot at a position, keeps the
+arrays linking the new list. `Links.splice` and `Links.unlink` carry them to every operation.
+
+The invariant is not a ghost field, because one operation writes up to four codes, and a ghost
+field would make each write rebuild the value and prove the invariant in between. So each
+operation requires `l.Inv` and ensures it. Every code of the arrays, of a linked slot or not, is
+at most `n`, which the invariant also says, so a call of an operation can pass the list to another
+in any state the invariant allows.
+
+`Links.pushBack`, `Links.pushFront` and `Links.insertAfter` link a slot that is not in the list,
+`Links.unlink` and `Links.popFront` unlink one, `Links.front` reads the first, and `Links.clear`
+empties the list and clears every code, which a program's `init` calls, because the root it is
+given is arbitrary.
+-/
+
 set_option experimental.vcgen true
 
 @[expose] public section
@@ -60,6 +88,8 @@ structure Wf (l : Links n) (L : List Nat) : Prop where
   next : ∀ i (h : i < L.length), l.next[L[i]]? = some (enc L[i + 1]?)
   /-- each slot's prev is the slot before it -/
   prev : ∀ i (h : i < L.length), l.prev[L[i]]? = some (enc (before L i))
+  /-- every code, of a linked slot or not, names a slot of the row or the sentinel -/
+  codes : ∀ i (h : i < n), l.next[i] ≤ n ∧ l.prev[i] ≤ n
 
 /-- The walk from position `i` of a linked list gives the rest of the list. -/
 theorem walk_drop {l : Links n} {L : List Nat} (hw : l.Wf L) :
@@ -92,6 +122,47 @@ def Inv (l : Links n) : Prop := l.Wf l.toList
 theorem Inv.of_wf {l : Links n} {L : List Nat} (hw : l.Wf L) : l.Inv := by
   unfold Inv; rw [toList_eq hw]; exact hw
 
+/-- The code of a slot of the list, or of the sentinel, is at most `n`. -/
+theorem Wf.enc_le {l : Links n} {L : List Nat} {o : Option Nat} (hw : l.Wf L)
+    (ho : ∀ b, o = some b → b ∈ L) : enc o ≤ n := by
+  cases o with
+  | none => simp
+  | some b => simp; exact hw.lt b (ho b rfl)
+
+/-- A list's codes fit in a size, which the call of a function that takes it needs. -/
+theorem Inv.next_lt {l : Links n} (h : l.Inv) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
+  have hw : l.Wf l.toList := h
+  have := hw.size; have := (hw.codes i hi).1; dsimp only [usize] at *; unfold sizeMax at *; omega
+
+theorem Inv.prev_lt {l : Links n} (h : l.Inv) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
+  have hw : l.Wf l.toList := h
+  have := hw.size; have := (hw.codes i hi).2; dsimp only [usize] at *; unfold sizeMax at *; omega
+
+theorem Inv.head_lt {l : Links n} (h : l.Inv) : l.head < 2 ^ 32 := by
+  have hw : l.Wf l.toList := h
+  have := hw.size; have := hw.enc_le (o := l.toList.head?) fun _ h => List.mem_of_mem_head? h
+  rw [← hw.head] at this; dsimp only [usize] at *; unfold sizeMax at *; omega
+
+theorem Inv.tail_lt {l : Links n} (h : l.Inv) : l.tail < 2 ^ 32 := by
+  have hw : l.Wf l.toList := h
+  have := hw.size; have := hw.enc_le (o := l.toList.getLast?) fun _ h => List.mem_of_getLast? h
+  rw [← hw.tail] at this; dsimp only [usize] at *; unfold sizeMax at *; omega
+
+theorem Inv.mem_lt {l : Links n} {x : Nat} (h : l.Inv) (hx : x ∈ l.toList) : x < 2 ^ 32 := by
+  have hw : l.Wf l.toList := h
+  have := hw.size; have := hw.lt x hx; unfold sizeMax at *; omega
+
+grind_pattern Inv.mem_lt => l.Inv, x ∈ l.toList
+grind_pattern Inv.head_lt => l.Inv, l.head
+grind_pattern Inv.tail_lt => l.Inv, l.tail
+grind_pattern Inv.next_lt => l.Inv, l.next[i]
+grind_pattern Inv.prev_lt => l.Inv, l.prev[i]
+
+/-- A list with no slot: every code is the sentinel's, or any code of the row. -/
+theorem Wf.nil {l : Links n} (hs : n ≤ sizeMax) (hh : l.head = 0) (ht : l.tail = 0)
+    (hc : ∀ i (h : i < n), l.next[i] ≤ n ∧ l.prev[i] ≤ n) : l.Wf [] :=
+  ⟨hs, List.nodup_nil, nofun, hh, ht, nofun, nofun, hc⟩
+
 /-- In a list of distinct slots, the slot at `a` is the one before position `k` only when `a` is
 `k - 1`. -/
 theorem some_eq_before {L : List Nat} {a k : Nat} (hnd : L.Nodup) (ha : a < L.length)
@@ -107,6 +178,38 @@ theorem some_eq_at {L : List Nat} {a k : Nat} (hnd : L.Nodup) (ha : a < L.length
   by_cases hkL : k < L.length
   · rw [List.getElem?_eq_getElem hkL, Option.some.injEq, hnd.getElem_inj]
   · rw [List.getElem?_eq_none (by omega)]; simp; omega
+
+/-- Only the first position has no slot before it. -/
+theorem before_eq_none {L : List Nat} {k : Nat} (hk : k ≤ L.length) : before L k = none ↔ k = 0 := by
+  unfold before; split <;> simp [*]; omega
+
+/-- The slot before a position is a slot of the list. -/
+theorem before_mem {L : List Nat} {k b : Nat} (h : before L k = some b) : b ∈ L := by
+  unfold before at h; split at h; · simp at h
+  exact List.mem_of_getElem? h
+
+/-- In a list of distinct slots, the slot before a position is not the one at it. -/
+theorem before_ne_at {L : List Nat} {k b c : Nat} (hnd : L.Nodup) (hb : before L k = some b)
+    (hc : L[k]? = some c) : b ≠ c := by
+  rintro rfl
+  have hkL : k < L.length := (List.getElem?_eq_some_iff.mp hc).1
+  have := (some_eq_before hnd hkL (Nat.le_of_lt hkL)).mp (by rw [← List.getElem?_eq_getElem, hc, hb])
+  omega
+
+/-- A neighbour's code names a slot of the row, or the sentinel. -/
+theorem Wf.enc_lt {l : Links n} {L : List Nat} {o : Option Nat} {i : Nat} (hw : l.Wf L)
+    (hi : i < L.length) (ho : ∀ b, o = some b → b ∈ L) : enc o - 1 < n := by
+  have := hw.lt _ (List.getElem_mem hi)
+  cases o with
+  | none => simp; omega
+  | some b => simpa using hw.lt b (ho b rfl)
+
+/-- The slot before the end is the last. -/
+theorem before_length (L : List Nat) : before L L.length = L.getLast? := by
+  unfold before; split <;> simp_all [List.getLast?_eq_getElem?]
+
+/-- The slot before the position after `a` is `a`. -/
+theorem before_succ (L : List Nat) (k : Nat) : before L (k + 1) = L[k]? := rfl
 
 /-- Linking slot `j` at position `k` of a linked list `L`: `j` takes the neighbours at `k`, which
 take `j`, and the head or the tail when `j` is first or last. -/
@@ -125,7 +228,7 @@ theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj 
     fun a ha => some_eq_before hnd ha hk
   have hat : ∀ a (ha : a < L.length), (some L[a] = L[k]? ↔ a = k) := fun a ha => some_eq_at hnd ha
   refine ⟨hw.size, (List.perm_insertIdx j L hk).nodup_iff.mpr (List.nodup_cons.mpr ⟨hnot, hnd⟩),
-    fun x hx => ?_, ?_, ?_, fun i hi => ?_, fun i hi => ?_⟩
+    fun x hx => ?_, ?_, ?_, fun i hi => ?_, fun i hi => ?_, fun y hy => ?_⟩
   · rw [List.mem_insertIdx hk] at hx; rcases hx with rfl | hx; exact hj; exact hw.lt x hx
   · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?, List.getElem?_insertIdx]
     grind [enc]
@@ -171,6 +274,13 @@ theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj 
       · simp only [hik', ↓reduceIte, hw.prev _ hiL, before, show i ≠ 0 by omega,
           show i - 1 ≠ 0 by omega]
         rw [List.getElem?_insertIdx_of_gt (by omega), show i - 1 - 1 = i - 1 - 1 by rfl]
+  · -- the new codes are of slots of the list
+    have := hw.codes y hy
+    have := hw.enc_le (o := L[k]?) fun _ h => List.mem_of_getElem? h
+    have := hw.enc_le (o := before L k) fun _ h => before_mem h
+    have h1 := hnext y; have h2 := hprev y
+    simp only [Vector.getElem?_eq_getElem hy] at h1 h2
+    grind
 
 /-- Unlinking the slot at position `p` of a linked list `L`: its neighbours take each other, and
 the head or the tail when it was first or last. -/
@@ -189,7 +299,7 @@ theorem Wf.erase {l l' : Links n} {L : List Nat} {p : Nat} (hw : l.Wf L) (hp : p
     fun a ha => some_eq_at hnd ha
   have hlen : (L.eraseIdx p).length = L.length - 1 := List.length_eraseIdx_of_lt hp
   refine ⟨hw.size, hnd.eraseIdx p, fun x hx => hw.lt x (List.mem_of_mem_eraseIdx hx), ?_, ?_,
-    fun i hi => ?_, fun i hi => ?_⟩
+    fun i hi => ?_, fun i hi => ?_, fun y hy => ?_⟩
   · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?, List.getElem?_eraseIdx]
     split <;> grind
   · rw [htail, hw.tail, List.getLast?_eq_getElem?, List.getLast?_eq_getElem?,
@@ -227,8 +337,251 @@ theorem Wf.erase {l l' : Links n} {L : List Nat} {p : Nat} (hw : l.Wf L) (hp : p
       · simp only [show i + 1 ≠ p + 1 by omega, ↓reduceIte, hw.prev _ hiL, before,
           show i + 1 ≠ 0 by omega, show i ≠ 0 by omega]
         rw [List.getElem?_eraseIdx_of_ge (by omega), show i - 1 + 1 = i + 1 - 1 by omega]
+  · -- the new codes are of slots of the list
+    have := hw.codes y hy
+    have := hw.enc_le (o := L[p + 1]?) fun _ h => List.mem_of_getElem? h
+    have := hw.enc_le (o := before L p) fun _ h => before_mem h
+    have h1 := hnext y; have h2 := hprev y
+    simp only [Vector.getElem?_eq_getElem hy] at h1 h2
+    grind
 
 end Links
+
+open Links
+
+-- link slot `j` between the slots of codes `p` and `q`, which are neighbours at some position of
+-- the list
+set_option mp.autoProve false in
+mp def Links.splice (l : &mut (Links n)) (j : usize) (p : usize) (q : usize)
+    requires l.Inv ∧ j < n ∧ j ∉ l.toList ∧ p ≤ n ∧ q ≤ n
+    ensures ∀ k, k ≤ l.toList.length → p = enc (before l.toList k) → q = enc l.toList[k]? →
+      l'.Inv ∧ l'.toList = l.toList.insertIdx k j : Unit := do
+  l.next[j] := q
+  l.prev[j] := p
+  if p == 0 then
+    l.head := j + 1
+  else
+    l.next[p - 1] := j + 1
+  if q == 0 then
+    l.tail := j + 1
+  else
+    l.prev[q - 1] := j + 1
+
+mp prove Links.splice by
+  intro n l j p q
+  vcgen [Links.splice, Links.splice.Pre, Links.splice.Post]
+  all_goals try simp only [Links.splice.Pre, beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
+  all_goals try contradiction
+  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := ‹l.Inv ∧ _›
+  all_goals have := hinv.size
+  all_goals try dsimp only [usize] at hjn hpn hqn
+  all_goals try omega
+  all_goals try (unfold sizeMax at *; omega)
+  all_goals try simp only [Links.splice.Post]
+  all_goals intro k hk hp hq
+  all_goals refine (fun hw' => ⟨Inv.of_wf hw', toList_eq hw'⟩) (hinv.insert ‹j < n› hnot hk ?_ ?_ ?_ ?_)
+  -- the codes are those of two neighbours, distinct slots of the list that are not `j`
+  all_goals
+    have := hinv.nodup
+    rcases hb : before l.toList k with _ | b <;> rcases hc : l.toList[k]? with _ | c <;>
+      simp only [hb, hc, enc_none, enc_some] at hp hq <;> subst hp hq
+  all_goals try omega
+  all_goals first
+    | (intro y; simp only [Vector.getElem?_set, enc_none, enc_some, Nat.add_sub_cancel]
+       grind [before_mem, before_ne_at, List.mem_of_getElem?])
+    | grind [before_eq_none, List.getElem?_eq_none_iff, enc]
+
+-- unlink slot `x` from the list
+set_option mp.autoProve false in
+mp def Links.unlink (l : &mut (Links n)) (x : usize) requires l.Inv ∧ x ∈ l.toList
+    ensures l'.Inv ∧ l'.toList = l.toList.erase x : Unit := do
+  let p := l.prev[x]
+  let q := l.next[x]
+  if p == 0 then
+    l.head := q
+  else
+    l.next[p - 1] := q
+  if q == 0 then
+    l.tail := p
+  else
+    l.prev[q - 1] := p
+
+mp prove Links.unlink by
+  intro n l x
+  vcgen [Links.unlink, Links.unlink.Pre, Links.unlink.Post]
+  all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
+  all_goals try contradiction
+  -- the slot is at some position `i`, and its codes are those of its neighbours
+  all_goals obtain ⟨hinv, hx⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
+  all_goals
+    have hnd := hinv.nodup
+    have hlt := hinv.lt
+    have hpv : ∀ h : l.toList[i] < n, l.prev[l.toList[i]]'h = enc (before l.toList i) := fun h => by
+      have := hinv.prev i hi; simp_all
+    have hqv : ∀ h : l.toList[i] < n, l.next[l.toList[i]]'h = enc l.toList[i + 1]? := fun h => by
+      have := hinv.next i hi; simp_all
+    simp only [hpv, hqv] at *
+  -- a neighbour's code is that of a slot of the list
+  all_goals try
+    have := hinv.enc_lt (o := before l.toList i) hi fun _ h => before_mem h
+    have := hinv.enc_lt (o := l.toList[i + 1]?) hi fun _ h => List.mem_of_getElem? h
+    have := hlt _ hx
+    omega
+  -- the neighbours take each other
+  all_goals refine (fun hw' => ⟨Inv.of_wf hw', by
+    rw [toList_eq hw', List.erase_eq_eraseIdx_of_idxOf (hnd.idxOf_getElem _ _)]⟩) (hinv.erase hi ?_ ?_ ?_ ?_)
+  all_goals try intro y
+  all_goals try simp only [Vector.getElem?_set]
+  all_goals
+    generalize hb : before l.toList i = ob at *
+    generalize hc : l.toList[i + 1]? = oc at *
+    rcases ob with _ | b <;> rcases oc with _ | c <;>
+      simp only [enc_none, enc_some, Nat.add_sub_cancel, Nat.zero_sub] at *
+  all_goals try grind [before_eq_none, List.getElem?_eq_none_iff, before_mem, List.mem_of_getElem?]
+
+-- link slot `j` at the end of the list
+set_option mp.autoProve false in
+mp def Links.pushBack (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n ∧ j ∉ l.toList
+    ensures l'.Inv ∧ l'.toList = l.toList ++ [j] : Unit := do
+  Links.splice (&mut l) j l.tail 0
+
+mp prove Links.pushBack by
+  intro n l j
+  vcgen [Links.pushBack, Links.pushBack.Pre, Links.pushBack.Post]
+  all_goals try simp only [Links.pushBack.Pre, Links.pushBack.Post, Links.splice.Pre, Links.splice.Post] at *
+  -- the tail is the code of the slot before the end, and nothing is after it
+  case vc1 h =>
+    obtain ⟨hinv, hj, hnot⟩ := h
+    have hw : l.Wf l.toList := hinv
+    have := hw.enc_le (o := l.toList.getLast?) fun _ h => List.mem_of_mem_getLast? h
+    exact ⟨hinv, hj, hnot, hw.tail ▸ this, Nat.zero_le _⟩
+  case vc2 h _ _ hpost =>
+    obtain ⟨hinv, -, -⟩ := h
+    rw [← List.insertIdx_length_self]
+    exact hpost _ (Nat.le_refl _) (by rw [before_length]; exact hinv.tail) (by simp)
+  all_goals contradiction
+
+-- link slot `j` at the front of the list
+set_option mp.autoProve false in
+mp def Links.pushFront (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n ∧ j ∉ l.toList
+    ensures l'.Inv ∧ l'.toList = j :: l.toList : Unit := do
+  Links.splice (&mut l) j 0 l.head
+
+mp prove Links.pushFront by
+  intro n l j
+  vcgen [Links.pushFront, Links.pushFront.Pre, Links.pushFront.Post]
+  all_goals try simp only [Links.pushFront.Pre, Links.pushFront.Post, Links.splice.Pre, Links.splice.Post] at *
+  -- the head is the code of the slot at the front, and nothing is before it
+  case vc1 h =>
+    obtain ⟨hinv, hj, hnot⟩ := h
+    have hw : l.Wf l.toList := hinv
+    have := hw.enc_le (o := l.toList.head?) fun _ h => List.mem_of_mem_head? h
+    exact ⟨hinv, hj, hnot, Nat.zero_le _, hw.head ▸ this⟩
+  case vc2 h _ _ hpost =>
+    obtain ⟨hinv, -, -⟩ := h
+    rw [← List.insertIdx_zero]
+    exact hpost 0 (Nat.zero_le _) rfl (by rw [← List.head?_eq_getElem?]; exact hinv.head)
+  all_goals contradiction
+
+-- link slot `j` after slot `a` of the list
+set_option mp.autoProve false in
+mp def Links.insertAfter (l : &mut (Links n)) (a : usize) (j : usize)
+    requires l.Inv ∧ a ∈ l.toList ∧ j < n ∧ j ∉ l.toList
+    ensures l'.Inv ∧ l'.toList = l.toList.insertIdx (l.toList.idxOf a + 1) j : Unit := do
+  Links.splice (&mut l) j (a + 1) l.next[a]
+
+mp prove Links.insertAfter by
+  intro n l a j
+  vcgen [Links.insertAfter, Links.insertAfter.Pre, Links.insertAfter.Post]
+  all_goals try simp only [Links.insertAfter.Pre, Links.insertAfter.Post, Links.splice.Pre,
+    Links.splice.Post, Scalar.toNat_usize, Scalar.bound_usize] at *
+  all_goals obtain ⟨hinv, ha, hj, hnot⟩ := ‹l.Inv ∧ _›
+  all_goals have hw : l.Wf l.toList := hinv
+  all_goals have hi := List.idxOf_lt_length_of_mem ha
+  all_goals have hai : l.toList[l.toList.idxOf a] = a := List.getElem_idxOf hi
+  all_goals have hlt := hw.lt a ha
+  all_goals try contradiction
+  -- `a` is linked, and its next is the code of the slot after it
+  all_goals
+    have hnext : ∀ h : a < n, l.next[a] = enc l.toList[l.toList.idxOf a + 1]? := fun h => by
+      have := hw.next _ hi
+      rw [hai, Vector.getElem?_eq_getElem h] at this
+      exact Option.some.inj this
+  case vc1 => exact ⟨hinv, hj, hnot, hlt, by
+    rw [hnext]; exact hw.enc_le fun _ h => List.mem_of_getElem? h⟩
+  case vc2 _ _ _ _ _ hpost _ =>
+    exact hpost _ hi (by rw [before_succ, List.getElem?_eq_getElem hi, hai]; rfl) (hnext _)
+  all_goals have := hw.size; unfold sizeMax at *; omega
+
+-- unlink the slot at the front of the list and give it, or `err` when the list is empty
+set_option mp.autoProve false in
+mp def Links.popFront (l : &mut (Links n)) requires l.Inv
+    ensures l'.Inv ∧ (result = err () → l.toList = [] ∧ l'.toList = []) ∧
+      (∀ j, result = ok j → l.toList = j :: l'.toList) : Result Unit usize := do
+  if l.head == 0 then return err ()
+  let j := l.head - 1
+  Links.unlink (&mut l) j
+  return ok j
+
+mp prove Links.popFront by
+  intro n l
+  vcgen [Links.popFront, Links.popFront.Pre, Links.popFront.Post]
+  all_goals try simp only [Links.popFront.Pre, Links.popFront.Post, Links.unlink.Pre,
+    Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
+  -- the head is `0` for an empty list and the code of the first slot otherwise
+  all_goals
+    have hw : l.Wf l.toList := ‹l.Inv›
+    have hh := hw.head
+    generalize l.toList = L at *
+    rcases L with _ | ⟨x, t⟩ <;> simp_all
+
+-- the slot at the front of the list, or `err` when the list is empty
+set_option mp.autoProve false in
+mp def Links.front (l : &(Links n)) requires l.Inv
+    ensures (result = err () → l.toList = []) ∧ (∀ j, result = ok j → l.toList.head? = some j) :
+    Result Unit usize := do
+  if l.head == 0 then return err ()
+  return ok (l.head - 1)
+
+mp prove Links.front by
+  intro n l
+  vcgen [Links.front, Links.front.Pre, Links.front.Post]
+  all_goals try simp only [Links.front.Pre, Links.front.Post, beq_iff_eq, Scalar.toNat_usize] at *
+  -- the head is `0` for an empty list and the code of the first slot otherwise
+  all_goals
+    have hw : l.Wf l.toList := ‹l.Inv›
+    have hh := hw.head
+    generalize l.toList = L at *
+    rcases L with _ | ⟨x, t⟩ <;> simp_all
+
+-- make the list empty, clearing every code
+set_option mp.autoProve false in
+mp def Links.clear (l : &mut (Links n)) requires n ≤ sizeMax ensures l'.Inv ∧ l'.toList = [] :
+    Unit := do
+  for i in 0...<n do
+    l.next[i] := 0
+    l.prev[i] := 0
+  l.head := 0
+  l.tail := 0
+
+mp prove Links.clear by
+  intro n l
+  vcgen [Links.clear, Links.clear.Pre, Links.clear.Post] invariants
+    · fun pref _ (s : Option Empty × Links n) =>
+        ∀ i, i < pref.length → s.2.next[i]? = some 0 ∧ s.2.prev[i]? = some 0
+  all_goals simp only [length_range_usize, List.length_append, List.length_singleton,
+    List.length_nil, Scalar.toNat_usize, Nat.sub_zero, Links.clear.Pre, Links.clear.Post] at *
+  all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+  -- each step clears a slot's codes, and a list whose codes are all `0` is empty
+  case vc2 =>
+    rename_i hinv
+    have hs : n ≤ sizeMax := by assumption
+    refine (fun hw => ⟨Inv.of_wf hw, toList_eq hw⟩) (Wf.nil hs rfl rfl fun i h => ?_)
+    have := hinv i h
+    simp only [Vector.getElem?_eq_getElem h, Option.some.injEq] at this
+    dsimp only; simp [this]
+  all_goals grind [Vector.getElem?_set]
 
 end Millipede.Lib
 

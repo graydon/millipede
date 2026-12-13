@@ -26,9 +26,10 @@ contract `Probed` carries it to every operation. `MapWf.fill`, `MapWf.remove` an
 show that each write keeps the invariant, and `Map.get_put` and `Map.get_erase` give the model
 after a slot changes.
 
-`insert`, `update` and `remove` are marked `atomic`, so a call that gives `err` leaves the map as
-it was. `insert` gives `err` only when the map has no entry for the key and every slot is full.
-`clear` empties a map, which a program's `init` calls, because the root it is given is arbitrary.
+`Map.insert`, `Map.update` and `Map.remove` are marked `atomic`, so a call that gives `err` leaves
+the map as it was. `Map.insert` gives `err` only when the map has no entry for the key and every
+slot is full. `Map.clear` empties a map, which a program's `init` calls, because the root it is
+given is arbitrary. `Map.find` and `Map.contains` only read.
 -/
 
 set_option experimental.vcgen true
@@ -404,10 +405,6 @@ def ProbeInv (m : Map V n) (k d i free : Nat) : Prop :=
   (free < n → ¬ Full m.tags free ∧ dist (homeOf k n) free n < d) ∧
   (free = n → ∀ e, e < d → Full m.tags (slotAt (homeOf k n) e n))
 
-/-- A loop over `0...<n` of sizes runs `n` times. -/
-theorem length_range_usize (n : Nat) : ({ lo := 0, hi := n } : Range usize).toList.length = n := by
-  simp [Range.toList]
-
 namespace ProbeInv
 
 -- the map probed, its key and the probe's slots
@@ -600,23 +597,23 @@ end Map
 
 -- the home slot of key `k`, where its probe starts
 set_option mp.autoProve false in
-mp def home (m : &(Map V n)) (k : UInt64) ensures result = homeOf k n : usize := do
+mp def Map.home (m : &(Map V n)) (k : UInt64) ensures result = homeOf k n : usize := do
   let c : usize := n
   (k % c.toUInt64).toUsize
 
-mp prove home by
+mp prove Map.home by
   intro n _ m k
   have h64 : n < 18446744073709551616 := by have := m.le_sizeMax; unfold sizeMax at this; omega
   have hlt := Nat.mod_lt k.toNat m.pos
   have hle := m.le_sizeMax
-  vcgen [home, home.Pre, home.Post]
-  all_goals simp_all [home.Post, homeOf, Scalar.toNat, Nat.mod_eq_of_lt h64]
+  vcgen [Map.home, Map.home.Pre, Map.home.Post]
+  all_goals simp_all [Map.home.Post, homeOf, Scalar.toNat, Nat.mod_eq_of_lt h64]
   all_goals omega
 
 set_option mp.autoProve false in
-mp def probe (m : &(Map V n)) (k : UInt64) ensures Probed m k result : usize := do
+mp def Map.probe (m : &(Map V n)) (k : UInt64) ensures Probed m k result : usize := do
   let c : usize := n
-  let mut i := home (&m) k
+  let mut i := Map.home (&m) k
   let mut free : usize := c
   for _ in 0...<n do
     let t := m.tags[i]
@@ -629,9 +626,9 @@ mp def probe (m : &(Map V n)) (k : UInt64) ensures Probed m k result : usize := 
     i := if i + 1 == c then 0 else i + 1
   return free
 
-mp prove probe by
+mp prove Map.probe by
   intro n _ m k
-  vcgen [probe, probe.Pre, probe.Post] invariants
+  vcgen [Map.probe, Map.probe.Pre, Map.probe.Post] invariants
     · fun pref suff (s : Option Nat × Nat × Nat) =>
         (suff ≠ [] → s.1 = none) ∧ (s.1 = none → ProbeInv m k.toNat pref.length s.2.1 s.2.2) ∧
         (∀ r, s.1 = some r → Probed m k.toNat r)
@@ -642,24 +639,24 @@ mp prove probe by
   all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
   -- each step and each return keeps the invariant or meets the postcondition by a lemma above
   all_goals try grind [ProbeInv.start, ProbeInv.pass, ProbeInv.skip, ProbeInv.vacant,
-    ProbeInv.done, ProbeInv.found, home.Pre, probe.Post, home.Post, m.le_sizeMax]
+    ProbeInv.done, ProbeInv.found, Map.home.Pre, Map.probe.Post, Map.home.Post, m.le_sizeMax]
   -- the slot read is in the row, since fewer than `n` slots were passed
   obtain ⟨hnone, hinv, -⟩ := ‹_ = none ∧ _›
   exact absurd ((hinv hnone).lt (by omega)) ‹_›
 
 -- whether the map has an entry for `k`
 set_option mp.autoProve false in
-mp def contains (m : &(Map V n)) (k : UInt64) ensures (result = true ↔ m.get k ≠ none) : Bool := do
-  let i := probe (&m) k
+mp def Map.contains (m : &(Map V n)) (k : UInt64) ensures (result = true ↔ m.get k ≠ none) : Bool := do
+  let i := Map.probe (&m) k
   let c : usize := n
   if i < c then
     return m.tags[i] == 1
   return false
 
-mp prove contains by
+mp prove Map.contains by
   intro n _ m k
-  vcgen [contains, contains.Pre, contains.Post]
-  all_goals simp only [contains.Post, probe.Post, probe.Pre] at *
+  vcgen [Map.contains, Map.contains.Pre, Map.contains.Post]
+  all_goals simp only [Map.contains.Post, Map.probe.Post, Map.probe.Pre] at *
   -- a full slot holds the key's entry, and otherwise the map has none
   case vc2 hprobe _ hr =>
     by_cases hfull : m.tags[r] = 1
@@ -669,19 +666,19 @@ mp prove contains by
 
 -- the value of key `k`, or `err` when the map has none
 set_option mp.autoProve false in
-mp def find (m : &(Map V n)) (k : UInt64)
+mp def Map.find (m : &(Map V n)) (k : UInt64)
     ensures (∀ v, result = ok v → m.get k = some v) ∧ (result = err () → m.get k = none) :
     Result Unit V := do
-  let i := probe (&m) k
+  let i := Map.probe (&m) k
   let c : usize := n
   if i < c then
     if m.tags[i] == 1 then return ok m.vals[i]
   return err ()
 
-mp prove find by
+mp prove Map.find by
   intro n _ m k
-  vcgen [find, find.Pre, find.Post]
-  all_goals simp only [find.Post, probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  vcgen [Map.find, Map.find.Pre, Map.find.Post]
+  all_goals simp only [Map.find.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
   -- a full slot holds the key's entry, and otherwise the map has none
   case vc2 _ hprobe _ hr _ _ =>
     exact ⟨fun v hv => by cases hv; exact (hprobe.get_full hr ‹_›).2, fun h => nomatch h⟩
@@ -689,11 +686,11 @@ mp prove find by
 
 -- give key `k` the value `v`, which fails when the map has no entry for `k` and no slot left
 set_option mp.autoProve false in
-mp def atomic insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
+mp def atomic Map.insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
     ensures (result = ok () → (∀ x, m'.get x = if x = k then some v else m.get x) ∧
         m'.size = if m.get k = none then m.size + 1 else m.size) ∧
       (result = err () → m.get k = none ∧ m.size = n) : Result Unit Unit := do
-  let i := probe (&m) k
+  let i := Map.probe (&m) k
   let c : usize := n
   if i == c then return err ()
   if m.tags[i] == 1 then
@@ -704,10 +701,10 @@ mp def atomic insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
     m.tags[i] := 1
   return ok ()
 
-mp prove insert by
+mp prove Map.insert by
   intro n _ m k v
-  vcgen [insert, insert.Pre, insert.Post]
-  all_goals simp only [insert.Post, probe.Post, probe.Pre, beq_iff_eq] at *
+  vcgen [Map.insert, Map.insert.Pre, Map.insert.Post]
+  all_goals simp only [Map.insert.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
   -- every slot is full, so the map has no entry for the key and no room for one
   case vc2 hprobe hr =>
     subst hr; exact ⟨⟨nofun, fun _ => ⟨hprobe.get_none (by omega), hprobe.all_full⟩⟩, fun _ _ => trivial⟩
@@ -729,10 +726,10 @@ mp prove insert by
 
 -- give key `k` the value `v`, which fails when the map has no entry for `k`
 set_option mp.autoProve false in
-mp def atomic update (m : &mut (Map V n)) (k : UInt64) (v : &V)
+mp def atomic Map.update (m : &mut (Map V n)) (k : UInt64) (v : &V)
     ensures (result = ok () → (∀ x, m'.get x = if x = k then some v else m.get x) ∧
         m'.size = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
-  let i := probe (&m) k
+  let i := Map.probe (&m) k
   let c : usize := n
   if i < c then
     if m.tags[i] == 1 then
@@ -740,10 +737,10 @@ mp def atomic update (m : &mut (Map V n)) (k : UInt64) (v : &V)
       return ok ()
   return err ()
 
-mp prove update by
+mp prove Map.update by
   intro n _ m k v
-  vcgen [update, update.Pre, update.Post]
-  all_goals simp only [probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  vcgen [Map.update, Map.update.Pre, Map.update.Post]
+  all_goals simp only [Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
   -- the key's slot takes the new value
   case vc2 hprobe hr _ _ hfull =>
     refine ⟨fun _ => ⟨fun x => ?_, rfl⟩, nofun⟩
@@ -756,10 +753,10 @@ mp prove update by
 
 -- remove the entry of key `k`, which fails when the map has none
 set_option mp.autoProve false in
-mp def atomic remove (m : &mut (Map V n)) (k : UInt64)
+mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
     ensures (result = ok () → (∀ x, m'.get x = if x = k then none else m.get x) ∧
         m'.size + 1 = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
-  let i := probe (&m) k
+  let i := Map.probe (&m) k
   let c : usize := n
   if i < c then
     if m.tags[i] == 1 then
@@ -767,10 +764,10 @@ mp def atomic remove (m : &mut (Map V n)) (k : UInt64)
       return ok ()
   return err ()
 
-mp prove remove by
+mp prove Map.remove by
   intro n _ m k
-  vcgen [remove, remove.Pre, remove.Post]
-  all_goals simp only [remove.Post, probe.Post, probe.Pre, beq_iff_eq, decide_eq_true_eq,
+  vcgen [Map.remove, Map.remove.Pre, Map.remove.Post]
+  all_goals simp only [Map.remove.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq,
     reduceCtorEq, false_implies, implies_true, and_true, true_and, forall_const] at *
   -- the key's slot is marked removed
   case vc2 hprobe hr _ _ _ hfull =>
@@ -784,15 +781,15 @@ mp prove remove by
 
 -- remove every entry: mark every slot removed, then vacant
 set_option mp.autoProve false in
-mp def clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) ∧ m'.size = 0 : Unit := do
+mp def Map.clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) ∧ m'.size = 0 : Unit := do
   for i in 0...<n do
     m.tags[i] := 2
   for i in 0...<n do
     m.tags[i] := 0
 
-mp prove clear by
+mp prove Map.clear by
   intro n V m
-  vcgen [clear, clear.Pre, clear.Post] invariants
+  vcgen [Map.clear, Map.clear.Pre, Map.clear.Post] invariants
     · fun pref _ (s : Option Empty × Map V n) => ∀ j, j < pref.length → s.2.tags[j]? = some 2
     · fun pref _ (s : Option Empty × Map V n) =>
         (∀ j, j < n → ¬ Full s.2.tags j) ∧ ∀ j, j < pref.length → s.2.tags[j]? = some 0
@@ -801,7 +798,7 @@ mp prove clear by
   all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
   -- the first loop marks a slot removed per step, the second marks one vacant, and a map without
   -- a full slot has no entries
-  all_goals grind [clear.Post, Full, Map.get_of_none_full, Map.size_of_none_full, MapWf.remove,
+  all_goals grind [Map.clear.Post, Full, Map.get_of_none_full, Map.size_of_none_full, MapWf.remove,
     MapWf.vacate, Vector.getElem?_set]
 
 end Millipede.Lib
