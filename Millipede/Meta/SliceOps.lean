@@ -23,8 +23,8 @@ A typed term holds a slice as a `Span`, the positions of its elements in the arr
 from, and reads and writes the elements in that array with `Op.spanIdx` and `Op.spanSet`.
 
 Each partial operation of `Op` here is tagged `@[spec]`, as those of `Millipede.Op` are, and has an
-`_eq_some` lemma that the proof of `f.denote_eq` reads it with. `Window.mk?` unfolds to
-`Op.ghost`, as the checked constructor of a structure with ghost data does.
+`_eq_some` lemma that the proof of `f.denote_eq` reads it with. `Window.mk?` is `Op.ghost`, as the
+checked constructor of a structure with ghost data is, and `vcgen` reads it by a triple.
 -/
 
 @[expose] public section
@@ -109,9 +109,22 @@ instance {lo₀ hi₀ : Nat} : Data (Window lo₀ hi₀) :=
 @[simp] theorem Data.toVal_window {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) :
     Data.toVal w = .agg [.usize w.lo, .usize w.hi] := (rfl)
 
-/-- The window `lo...<hi` between `lo₀` and `hi₀`, defined when it lies between them. -/
-@[reducible, spec] def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
+/-- The window `lo...<hi` between `lo₀` and `hi₀`, defined when it lies between them. `vcgen`
+reads it by `Window.mk?_spec` rather than by its definition. -/
+def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
   Op.ghost _ fun h => pure ⟨lo, hi, h⟩
+
+open Std.WP in
+/-- A window built from its bounds has those bounds. `vcgen` reads a window built by this triple,
+so the window is a variable with these equations: unfolded, the window would be a structure that
+holds the window it narrows twice, once for each bound, and a run of narrowings, such as a
+writer's run of `put`, would double the terms of the proof with each. -/
+@[spec] theorem Window.mk?_spec {lo₀ hi₀ : Nat} (lo hi : usize) :
+    Std.WP.Triple (Window.mk? (lo₀ := lo₀) (hi₀ := hi₀) lo hi)
+      (lo₀ ≤ lo ∧ lo ≤ hi ∧ hi ≤ hi₀ ∧ hi₀ ≤ sizeMax) (fun w => w.lo = lo ∧ w.hi = hi)
+      Lean.Order.bot := by
+  vcgen [Window.mk?]
+  all_goals grind
 
 /-- A cursor over a slice of `α`: the slice it reads and its window into it. `mp def` recognises
 this type in a parameter `(c : &mut Cursor α)`, which stands for the slice and the window as two
@@ -179,6 +192,14 @@ element by `f`. -/
     written ((d.set i b h).toList.map f) pos = written (d.toList.map f) pos := by
   simp only [written, Vector.toList_set, List.map_set, List.take_set]
   exact List.set_eq_of_length_le (by simp; omega)
+
+/-- A writer has written as many elements as its position, when the position is in its slice, so
+a contract that states what a call writes states where the position ends. -/
+theorem length_written {α : Type} (d : List α) (pos : Nat) :
+    (written d pos).length = min pos d.length := by
+  simp [written]
+
+grind_pattern length_written => written d pos
 
 attribute [grind =] Slice.toList_toVector
 
@@ -248,10 +269,23 @@ the element is in `a`. -/
   sliceArr a sp.start (sp.start + sp.len)
 
 /-- The array `a` with the elements of its span `sp` replaced by those of `new`, which a call gives
-back for an exclusive slice, defined when `new` has as many. -/
-@[spec] def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
+back for an exclusive slice, defined when `new` has as many. `vcgen` reads it by `spanWrite_spec`
+rather than by its definition. -/
+def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
     Option (Arr α n) :=
   splice a sp.start (sp.start + sp.len) new.toVector
+
+open Std.WP in
+/-- The array a call gives back for an exclusive slice is the array it lent with the slice's
+elements replaced. `vcgen` reads the write-back by this triple, so its result is a variable with
+this equation: unfolded, the result would hold the array lent twice, and a run of calls that lend
+one slice would double the terms of the proof with each call. -/
+@[spec] theorem spanWrite_spec {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) :
+    Std.WP.Triple (spanWrite a sp new) (sp.start + sp.len ≤ n ∧ new.len = sp.len)
+      (fun r => r.toList = a.toList.take sp.start ++ new.toList ++ a.toList.drop (sp.start + sp.len))
+      Lean.Order.bot := by
+  vcgen [spanWrite, splice]
+  all_goals grind [Slice.toList_toVector]
 
 theorem sliceArr_eq_some {α : Type} {n : Nat} {a : Arr α n} {c : Slice α} {lo hi : usize} :
     sliceArr a lo hi = some c ↔ ∃ h : lo ≤ hi ∧ hi ≤ n ∧ n ≤ sizeMax,

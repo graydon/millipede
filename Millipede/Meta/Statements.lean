@@ -200,6 +200,8 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
         | none => pure (mkConst ``True)
       let viewVals := (vars.zip real.toList).toArray.map fun ((_, ty), v) => contractView ty v
       let body := (body.replaceFVars wviews (writers.toArray.map (·.2))).replaceFVars views viewVals
+      -- and that a writer's end stays
+      let body ← (← writerFacts vars real).foldlM (fun acc fact => mkAppM ``And #[acc, fact]) body
       mkLambdaFVars real body
 
 /-- Add a definition made by `mp def`, with its realizations enabled. An importing module sees

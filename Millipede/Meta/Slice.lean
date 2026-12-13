@@ -187,6 +187,26 @@ def writerViews (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List (Nam
     return some ([((base.appendAfter prime).str "written", written)] ++ ok.toList)
   return views.flatten
 
+/-- Whether the parameter `x` of a function with the parameters `params` is the window of a writer
+without sticky failure, whose end the function's postcondition then says stays where it was. -/
+def isWriter (params : List (Name × MTy)) (x : Name) : Bool :=
+  match params.lookup x with
+  | some (.ref true (.window d)) =>
+    (params.lookup d matches some (.slice true _)) && (params.lookup (cursorOk x)).isNone
+  | _ => false
+
+/-- What every postcondition says of a writer without sticky failure besides what the user writes:
+for a writer parameter `w`, `w'.end = w.end`, over the locals `xs` of `vars`. A writer's window
+narrows only from the front, which its type does not say, and a caller needs it to show that
+there is room for what it writes after a call. -/
+def writerFacts (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List Expr) := do
+  let value? (x : Name) : Option Expr := do xs[← vars.findIdx? (·.1 == x)]?
+  vars.filterMapM fun (x', ty) => do
+    let .final x (.ref true (.window _)) := ty | return none
+    unless isWriter vars x do return none
+    let (some w, some w') := (value? x, value? x') | return none
+    return some (← mkEq (← mkAppM ``Millipede.Window.hi #[w']) (← mkAppM ``Millipede.Window.hi #[w]))
+
 /-- A size literal. -/
 def sizeLit (n : Nat) : Ex := .lit .usize n
 
@@ -311,19 +331,20 @@ def narrow (window : Pl) (lo hi : Ex) : St :=
   .assign window (.mk window.ty [lo, hi])
 
 /-- `w.put b` of a writer: element `w.pos` of its slice or array becomes `b`, and the position
-advances by one, with the obligation `w.pos < w.end`. A sticky writer tests the position instead,
-and when the window is full it clears its flag and writes nothing. A value that is not an atom is
-bound first, so the position is read after it is computed. -/
+advances by one, with the obligation `w.pos < w.end`. A value that is not an atom is bound first,
+so the position is read after it is computed. -/
 def putStmts (cur : CursorPlaces) (b : Ex) (id : Nat) : List St :=
   let (lo, hi) := (windowBound cur.window false, windowBound cur.window true)
   let elem := cur.data.ty.elemTy
   let (bind, b) : List St × Ex := match b with
     | .var .. | .lit .. => ([], b)
     | _ => ([.letDecl id `__mp_put elem false b], .var id `__mp_put elem)
-  let write := [.assign (.index cur.data lo elem) b, narrow cur.window (.bin .add .usize lo (sizeLit 1)) hi]
-  match cur.ok? with
-  | some flag => bind ++ [.ite (.bin .lt .usize lo hi) write [.assign flag (.lit .bool 0)]]
-  | none => bind ++ write
+  bind ++ [.assign (.index cur.data lo elem) b, narrow cur.window (.bin .add .usize lo (sizeLit 1)) hi]
+
+/-- The function that `w.put b` of a sticky writer calls, which writes when there is room and
+clears the flag otherwise. A call is read through its contract, which a run of writes composes,
+where the branch of each write written in place would be a join for the proof to take apart. -/
+def stickyPutFn : Name := `Millipede.Lib.Writer.stickyPut
 
 /-- Check a statement about slices or cursors, which may stand for several: `let mut c := s.cursor`,
 `let mut w := s.writer`, `let mut w := s.sticky`, `let x := c.take n`, `c.advance n`,
@@ -340,9 +361,14 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     match op, cur.kind with
     | `advance, .read => return some [narrow cur.window (.bin .add .usize lo (← k.expr n (some .usize))) hi]
     | `dropBack, .read => return some [narrow cur.window lo (.bin .sub .usize hi (← k.expr n (some .usize)))]
-    | `put, .write | `put, .sticky =>
+    | `put, .write =>
       let b ← k.expr n (some cur.data.ty.elemTy)
       return some (putStmts cur b (← modifyGet fun n => (n, n + 1)))
+    | `put, .sticky =>
+      unless (← getEnv).contains stickyPutFn do
+        throwErrorAt stx "a sticky writer's `put` calls `{stickyPutFn}`; import `Millipede.Lib.Writer`"
+      let call ← `($(mkCIdent stickyPutFn) (&mut $(mkIdent c)) (&mut $(mkIdent (cursorOk c))) $n)
+      return some [.expr (← withRef stx (k.expr call (some .unit)))]
     | _, kind => throwErrorAt stx kind.members
   | `(doElem| $s:ident[$_] := $_) =>
     if (k.var? s.getId).any (·.ty matches .slice false _) then
@@ -354,10 +380,11 @@ def sliceStmts? (k : SliceChecker) (stx : Syntax) : SliceM (Option (List St)) :=
     if v.ty matches .slice .. then
       throwErrorAt stx "a slice is not assigned; bind a new one with `let`"
     if v.ty matches .window _ | .ref _ (.window _) then
-      throwErrorAt stx "a cursor only narrows, with `advance`, `dropBack` and `take`, and a writer \
-        only advances, with `put`"
+      if (cursorOf? k x.getId).any (·.kind != .read) then
+        throwErrorAt stx "a writer only advances, with `put`"
+      throwErrorAt stx "a cursor only narrows, with `advance`, `dropBack` and `take`"
     if let .str .anonymous s := x.getId then
-      let c : Name := .mkSimple (s.toList.take (s.length - 3)).asString
+      let c : Name := .mkSimple (String.ofList (s.toList.take (s.length - 3)))
       if cursorOk c == x.getId && ((cursorOf? k c).bind (·.ok?)).isSome then
         throwErrorAt stx "the flag of a sticky writer is cleared only by `put`"
     return none

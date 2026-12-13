@@ -278,6 +278,10 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
       pure ({ info with hasEnsures := true }, some (← `(True)))
     else pure (info, view.ensures?)
+  -- a function that takes a writer states that the writer's end stays, as `writerFacts` adds
+  let (info, ensures?) ← if !info.hasEnsures && info.params.any (isWriter info.params ·.1) then
+      pure ({ info with hasEnsures := true }, some (← `(True)))
+    else pure (info, ensures?)
   liftCoreM (refuseUntestedRequires name info.hasNormalForm body)
   if info.effectful && info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
     throwErrorAt id "a function that calls an extern takes no exclusive slice or cursor"
