@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print the lines of Lean code (not blanks or comments, as tokei counts them) in each directory of
-# the library, the library's total, and the tests, which the library's budget of 75,000 lines of
+# the library, the library's total, and the tests, which the library's budget of 100,000 lines of
 # code leaves out. The budget counts proofs.
 set -u
 cd "$(dirname "$0")/.."
