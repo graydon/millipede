@@ -927,7 +927,8 @@ do what a C compiler would do, and preserve modularity.
   step of their composition.
 - A type parameter stands for a type that is not linear and is passed by value, so the
   convention of a parameter of that type is the same at every instance. A generic function is not
-  marked `inline` and calls no other generic function.
+  marked `inline`. It may call another generic function, at its own parameters too, as the last
+  section, "Generic structures and generic calls", describes.
 - The Core statements of a generic function, `f.coreSpec`, `f.Agrees`, `f.DenoteEq`,
   `f.SafeGoal` and `f.Contract`, hold for every Lean type `T` with an instance of `Data T` and
   every number `n`, and are about the Core term of the instance at `Data.ty T` and `n`. They
@@ -952,8 +953,10 @@ do what a C compiler would do, and preserve modularity.
 
 - An argument of a user type, as in `Door .opened` or `Q ms`, is a type index. The elaborator
   reduces it with every exposed definition unfolded, in the public view, through `reduceIndex`, and
-  two types are equal when their indices reduce to the same term. A field's type may not depend on an index, so every index
-  has one Core type and `deriving Data` gives one instance for all of them. An index that names a
+  two types are equal when their indices reduce to the same term. A field's type may not depend
+  on an index, so every index has one Core type and `deriving Data` gives one instance for all of
+  them. A parameter that a field's type names is a type or size parameter and not an index, as
+  "Generic structures and generic calls" describes. An index that names a
   variable is refused, because a function generic over an index would need unit polymorphism,
   which DECISIONS 6 leaves out.
 - A type is declared linear by `deriving Linear, Data` in its own module, an instance
@@ -1367,3 +1370,54 @@ No example is refused.
 A `borrow2` of places that hold references is accepted by the checks but its value cannot be kept
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
+
+## Generic structures and generic calls
+
+- A parameter of a structure or enum that the type of a data field names is a type parameter, of
+  type `Type`, or a size parameter, of type `Nat`, and every other parameter is a type index.
+  `Meta.layoutParams` tells them apart from the fields alone, so `Vec T n` with a field `Arr T n`
+  has two layout parameters and `Door s` has one index. A field's type that names a parameter of
+  any other kind is refused, because a field's Core type may vary only with what an instance
+  gives it.
+- `deriving Data` on a type with layout parameters gives one instance that takes `Data T` for each
+  type parameter, so the Core type of `Vec UInt64 16` is the structure of `Arr UInt64 16` and
+  `usize`. The theorem `Vec.layout_ty` states that Core type as `Core.Ty.inst` of the type with
+  placeholders at `Data.ty T` and `n`, which the kernel checks by reduction.
+- The head of a user type in the elaborator keeps its indices and leaves its layout arguments to
+  its fields, which `mtyOfExpr` reads at the arguments given. Its Lean type names a parameter of
+  the generic function being checked as a loose bound variable of the parameter's position, so the
+  head reads alike wherever the parameter is bound, and `TyHead.typeIn` puts the parameter's
+  local back. Matching a parameter's type against an argument's matches the fields of two heads
+  of the same type.
+- A generic function may call another generic function at any arguments, its own type and size
+  parameters among them. Such a call is of an instance whose arguments name the caller's
+  placeholders, and the module lists it with the others. The driver checks the call against the
+  callee's signature at those arguments, and the caller's declaration adds the callee's cost and
+  stack at the caller's quantities, through `Core.Generic.substPoly`. A module that is not generic
+  calls only instances whose arguments have no placeholder.
+- A module's unit records, for each generic function, the instances its body calls, which
+  `Driver.compileUnit` reads off the body when it compiles the module. `Driver.withInstances`
+  starts from the instances the units list without placeholders. For each instance it reads the
+  record of its owner's unit for the generic function and puts the instance's arguments in place
+  of the placeholders. It repeats this until a round finds no new instance, which takes at most one
+  round per generic function, because a generic function calls only functions before it. The
+  driver reads no body of another unit to find instances, only these lists.
+- An instance is compiled from its generic body with each call of an instance renamed to that
+  instance at the instance's arguments, by `Core.Fn.renameCalls`. The compile knows the owner's
+  declarations, those its module was compiled against and the declarations of the instances the
+  body calls, each instantiated from a generic declaration among the first two. So every instance
+  is still compiled in its defining module's unit against that module's declarations.
+- The statements of a generic function's caller cite the callee's statements at the instance's
+  arguments, where a type argument may be a type parameter of the caller. The Core term the
+  statements are about calls the instance under its symbol with placeholders, and the compiled
+  instance calls it under the renamed symbol. No theorem yet connects the two, which is part of
+  bringing instance units under the headline.
+- The Core statements of a generic function assume, for each type parameter `T`, that every Lean
+  value of `T` is a value of `Data.ty T`, the hypothesis `T_admits`, because a call of an instance
+  at `T` passes such values. Every value of a type without `usize` is, so a type argument holds no
+  `usize`, reference or slice, which `Core.Generic.argsFit` checks with `Ty.fitsParam`. A `usize`
+  is a Lean `Nat`, so a type holding one has values that fit no word, and the hypothesis would be
+  false.
+- A generic function may have a precondition, which its normal form tests as a concrete one's
+  does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
+  parameters, since it names the callees' statements at the instances it calls.

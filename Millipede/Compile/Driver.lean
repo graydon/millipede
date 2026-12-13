@@ -549,9 +549,17 @@ def checkDefines (object : Obj.Object) (exports : List Core.Decl) : Except Strin
   | [] => .ok ()
   | sym :: _ => .error s!"emit: the object defines {sym}, which the module does not declare"
 
+/-- For each generic function among `fns`, the instances among `instances` whose symbols its body
+calls. -/
+def genericCallsOf (fns : List Core.Fn) (instances : List Core.Instance) :
+    List (String × List Core.Instance) :=
+  (fns.filter (!·.params.isEmpty)).map fun fn =>
+    (fn.name, instances.filter fun request => fn.body.callees.contains request.symbol)
+
 /-- Compile one module against the declarations of the functions it imports. The unit's interface
 declares every function of the module, in order, and the unit lists the C functions and instances
-the module calls and holds the bodies of its generic functions. -/
+the module calls, holds the bodies of its generic functions and records the instances each of
+them calls. -/
 def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
     Except String CompiledUnit := do
   let parts ← compileUnitParts toolchain imports module
@@ -561,7 +569,8 @@ def compileUnit (toolchain : Toolchain) (imports : List Core.Decl) (module : Cor
   checkDefines parts.object exports
   return { object := parts.object, interface := { name := module.name, exports },
            cImports := cImports parts.rewritten, instances := module.instances.eraseDups,
-           generics := module.fns.filter (!·.params.isEmpty), imports }
+           generics := module.fns.filter (!·.params.isEmpty),
+           genericCalls := genericCallsOf module.fns module.instances.eraseDups, imports }
 
 /-! ## Compiling instances -/
 
@@ -586,14 +595,10 @@ def instanceFn (owner : CompiledUnit) (generic : Core.Fn) (name : String)
     (request : Core.Instance) : Core.Fn :=
   (generic.inst name request.args).renameCalls (instanceCallee owner request.args)
 
-/-- The instances that the instance `request` of a generic function of the unit `owner` calls:
-those the unit lists whose symbols the generic body calls, at the instance's arguments. -/
+/-- The instances that the instance `request` of a generic function of the unit `owner` calls: those
+the unit records for the generic function, at the instance's arguments. -/
 def nestedInstances (owner : CompiledUnit) (request : Core.Instance) : List Core.Instance :=
-  match owner.generics.find? (·.name == request.generic) with
-  | some generic =>
-    (owner.instances.filter fun callee => generic.body.callees.contains callee.symbol).map
-      (·.inst request.args)
-  | none => []
+  ((owner.genericCalls.lookup request.generic).getD []).map (·.inst request.args)
 
 /-- Compile the instance `request` in the unit `owner` that defines its generic function, from
 the body the unit holds, against `known`, the declarations of the functions of `owner`'s module,
@@ -639,7 +644,7 @@ round after round until a round finds none, within `fuel` rounds. -/
 def closeInstances (units : List CompiledUnit) :
     Nat → List Core.Instance → List Core.Instance → Except String (List Core.Instance)
   | 0, _, _ => .error "instance: the instances that generic functions call at their own \
-      parameters do not close, because a generic function calls itself at ever larger arguments"
+      parameters do not close within one round per generic function"
   | fuel + 1, found, frontier => do
     let nested ← frontier.flatMapM fun request => do
       return nestedInstances units[← instanceOwner units request]! request

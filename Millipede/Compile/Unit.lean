@@ -34,6 +34,9 @@ structure CompiledUnit where
   instances : List Core.Instance := []
   /-- the generic functions of the module, from which their instances are compiled -/
   generics : List Core.Fn := []
+  /-- for each generic function of the module, the instances among `instances` its body calls,
+  whose arguments may name its placeholders -/
+  genericCalls : List (String × List Core.Instance) := []
   /-- the declarations the module was compiled against, which the compile of each instance of
   its generic functions is compiled against too, beside the module's own exports -/
   imports : List Core.Decl := []
