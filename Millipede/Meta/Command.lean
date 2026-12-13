@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Meta.Keeps
+public import Millipede.Meta.Atomic
 public import Millipede.Meta.Events
 public meta import Millipede.Meta.Keeps
+public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
 
 /-!
@@ -19,7 +21,9 @@ as the natural number it stands for:
   `f.Contract`, the statement that its result meets `f.Post`;
 - `f.spec`, the Hoare triple that implies both, tagged `@[spec]` so that `vcgen` uses it at calls;
 - `f.pre_of_isSome`, which says that `f.Pre` held where `f` gives a result, because the normal form
-  of a function with a `requires` clause tests it first.
+  of a function with a `requires` clause tests it first;
+- `f.atomic`, for a function marked `atomic`, which says that an `err` leaves each exclusive
+  parameter as it was, and which `f.Post` holds too.
 
 `mp def` tries to prove `f.spec` with `vcgen` and `grind`. When it succeeds it also proves
 `f.safe : f.SafeGoal` and `f.contract : f.Contract`, and when it fails it reports the goals left,
@@ -47,7 +51,8 @@ function's body by any route. The public part of the module holds no body, so an
 that keeps the declaration leaves it byte for byte as it was and Lake rebuilds no importer.
 
 The statements are built in `Millipede.Meta.Statements`, the proofs in `Millipede.Meta.Proofs`,
-and the check of what a proof unfolds in `Millipede.Meta.Sealed`; this file holds the commands.
+the check of what a proof unfolds in `Millipede.Meta.Sealed` and the check of an atomic function
+in `Millipede.Meta.Atomic`; this file holds the commands.
 -/
 
 @[expose] public meta section
@@ -68,10 +73,15 @@ syntax mpCost := " cost " term
 /-- The `inline` mark of a function, whose module's interface then publishes its body. -/
 syntax mpInline := &"inline "
 
+/-- The `atomic` mark of a function, which leaves its exclusive parameters as they were when it
+returns `err`. -/
+syntax mpAtomic := &"atomic "
+
 /-- `mp def f (params) effects [c] requires P ensures Q cost N : T := body` defines a Millipede
-function, and `mp def inline f …` one whose body its module's interface publishes. -/
-syntax (name := mpDef) "mp " "def " (mpInline)? ident (ppSpace bracketedBinder)* (mpEffects)?
-  (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
+function, `mp def inline f …` one whose body its module's interface publishes, and
+`mp def atomic f …` one that leaves its exclusive parameters as they were when it returns `err`. -/
+syntax (name := mpDef) "mp " "def " (mpInline)? (mpAtomic)? ident (ppSpace bracketedBinder)*
+  (mpEffects)? (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
 syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
@@ -80,6 +90,8 @@ syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
 structure MpDefView where
   /-- whether the function is marked `inline` -/
   inline : Bool
+  /-- whether the function is marked `atomic` -/
+  atomic : Bool
   /-- the function's name as written -/
   id : Ident
   /-- the parameters -/
@@ -101,9 +113,9 @@ structure MpDefView where
 
 /-- Read an `mp def` command. -/
 def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
-  let `(mp def $[$inl:mpInline]? $id:ident $binders* $[$eff:mpEffects]? $[$events?:mpEvents]?
-      $[$pre:mpRequires]?
-      $[$post:mpEnsures]? $[$bound:mpCost]? : $result := $body) := stx
+  let `(mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders* $[$eff:mpEffects]?
+      $[$events?:mpEvents]? $[$pre:mpRequires]? $[$post:mpEnsures]? $[$bound:mpCost]?
+      : $result := $body) := stx
     | throwUnsupportedSyntax
   let requires? ← pre.mapM fun
     | `(mpRequires| requires $p) => pure p
@@ -114,7 +126,7 @@ def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
   let cost? ← bound.mapM fun
     | `(mpCost| cost $n) => pure n
     | _ => throwUnsupportedSyntax
-  return { inline := inl.isSome, id, binders := binders.map (·.raw),
+  return { inline := inl.isSome, atomic := atomic.isSome, id, binders := binders.map (·.raw),
            effects? := declaredEffects eff, events?, requires?, ensures?, cost?, result, body }
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
@@ -244,7 +256,7 @@ def reservedNames (name : Name) : List Name :=
     name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
     name ++ `pre_of_isSome, name ++ `triple, name ++ `budgets, name ++ `EventsLe,
-    name ++ `events_le, name ++ `keeps]
+    name ++ `events_le, name ++ `atomic, name ++ `keeps]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
 equation lemmas of one of them, is already taken, public or private, because `mp` would then take
@@ -286,7 +298,10 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
   -- pure normal form
   let info := { info with
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
-    hasRequires := requires?.isSome && generic.isEmpty }
+    hasRequires := requires?.isSome && generic.isEmpty
+    atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
+  let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
+    else pure #[]
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a
   -- normal form, whose proofs cost little
   let (info, ensures?) ← if info.effectful && !info.hasEnsures && info.generic.isEmpty then
@@ -308,8 +323,8 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
     -- an effectful function's postcondition may name `trace`, `events` and `width` too
     let extra ← if info.effectful && info.hasNormalForm then traceNames else pure []
-    let post ← generalizeVars (← elabContract (info.params ++ [(`result, info.result)] ++ primed)
-      ensures? extra)
+    let post ← generalizeVars (← Atomic.withClause info.toFnDecl
+      (← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures? extra))
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)
     else pure none
@@ -327,17 +342,20 @@ def refuseTakenNames (name : Name) : CommandElabM Unit :=
     if let some (b, _) := typed? then proveTypedDenote info b
   modifyEnv fun env => addLocalFn env info
   if stated then provePreOfSome info
+  -- the clause of atomicity is proved first, so the specification is left the `ensures` clause
+  let atomicMsg ← if view.atomic then Atomic.prove info hints else pure none
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM do
     autoTactic info.toFnDecl (← loopWorlds (info.effectful && info.hasNormalForm) body) info.callees
-  let specMsg ← if info.hasNormalForm then proveSpec info.toFnDecl auto else pure none
+  let specMsg ← if info.hasNormalForm then
+      proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto) else pure none
   if let some msg ← withRef id (proveKeeps info.toFnDecl body) then logErrorAt id msg
   let coreMsgs ← if stated then
       proveCore info info.callees (if info.hasNormalForm then some auto else none)
     else recordUnstated info
   sealBodies info.toFnDecl
   setGenericScope []
-  let msgs := specMsg.toList ++ coreMsgs
+  let msgs := atomicMsg.toList ++ specMsg.toList ++ coreMsgs
   let hint := if specMsg.isSome then
       [m!"Prove the specification with `mp prove {id.getId} by …`."] else []
   unless msgs.isEmpty do
@@ -375,7 +393,7 @@ def withBodyIdent (info : FnDecl) (tac : Syntax) : CommandElabM Syntax := do
     else
       if ← hasTheorem (name ++ `spec) then
         throwErrorAt id "the specification of `{name}` is already proved"
-      if let some msg ← proveSpec info.toFnDecl tac then
+      if let some msg ← proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl tac) then
         throwErrorAt id msg
     let msgs ← if coreStated (← getEnv) info then proveCore info info.callees
       else recordUnstated info

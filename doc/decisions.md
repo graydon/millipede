@@ -1152,8 +1152,6 @@ do what a C compiler would do, and preserve modularity.
   bytes of it, or in a link register, and the code of a function sits at an address aligned as the
   machine fetches, which AArch64 and RISC-V need. What a target proves of its model and pieces is
   `SelTarget.Laws` and `SelTarget.Patterns`, and `Backend.select_correct` proves the rest once.
-  x86-64 keeps its own spelling of the statement, `X64.SelectCorrect`, which the linker's proofs
-  read, and `X64.realises_iff` translates it.
 - Selection refuses a function whose frame and parameter words reach `2^63` bytes. Beyond that the
   caller's stack words of the parameters wrap around memory onto the callee's spill slots, which
   the moves of the parameters would write before they read them.
@@ -1437,6 +1435,20 @@ addresses.
 - `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
   event bound both instantiate it.
 
+## One spelling of each machine fact
+
+Each target states its facts about the machine once, in the generic spelling of
+`Backend.SelTarget` and `LinkTarget`, and keeps no twin in its own spelling.
+
+- `Backend.SelTarget.OneStep` speaks only of plain instructions, which every machine runs in one
+  step. RISC-V takes a long branch in two steps, so it could not give the old statement of every
+  step of `stepCode`. Now all three targets give `OneStep` and get `RunsIn.machine_le` from it.
+- The x86-64 reactor is proved over `ReactorCode`, like AArch64's and RISC-V's. Its prologue runs
+  through `RunsIn`, and its calls through `ReactorCode.call_enters`. `ReactorCode.stackFits` takes
+  the fact that the frame holds the root, so each target proves only that fact.
+- `X64.select_correct` is `Backend.select_correct` for `X64.target`, with no x86-64 spelling of
+  the statement between. The linker's proofs already read the generic one. The tests check the
+  generic premises.
 ## Labels and constant time
 
 Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of
@@ -1549,3 +1561,76 @@ A call that lends an element of an array and another place at once is not covere
 yet, so `serverStep` charges the work budget before it lends the connection. The admission of a
 callee's arguments now splits a structure's fields of an enum type, as it split an argument of an
 enum type, which `handle` needed.
+## Failure atomicity (F6)
+
+`mp def atomic f …` marks a function whose `err` leaves each exclusive parameter as it was. The
+word follows `def` and `inline`, so it reads as a property of the definition, as `inline` does.
+`FnDecl.atomic` publishes the mark, so a caller in another module reads it from the registry.
+
+The check in `Meta/Atomic.lean` is a dataflow pass over the typed body. Its state is the latest
+write that may have happened and the pending results of atomic calls, which become writes on their
+`ok` path. At a loop's head it iterates to a fixpoint, since a write in one iteration precedes an
+`err` in the next. The check is a filter and a source of hints, and the proof is the evidence: it
+refuses with the write and the `err` it names, and it gives `vcgen` one invariant per loop, which
+says that the carried exclusive parameters are unchanged while no write has happened. A wrong
+check therefore leaves `f.atomic` unproved rather than proving something false, and the seeded bug
+of `Tests/MetaAtomic.lean` shows it.
+
+The clause `∀ e, result = err e → p' = p ∧ …` is conjoined into `f.Post`, so a caller's `vcgen`
+sees it with no new lemma. It is also stated alone as `f.atomic`, proved first, and `f.spec` is
+proved from the `ensures` clause and `f.atomic` by `Atomic.post_and`, so neither the automation nor
+the user proves the clause twice. `f.atomic` is a contract theorem that `contractStatement`
+regenerates, so the checks of sealed theorems accept it. `Atomic.keeps` turns the clause into the
+step that an invariant needs, given the `ok` path alone, as `SessionServer.handle_keeps` uses it.
+
+An atomic function returns a `Result`, has an exclusive parameter, is neither generic nor
+effectful, and takes no exclusive slice or cursor. A slice's final value is not of its parameter's
+type, and the other cases would need their own invariants; each is refused with its reason. There
+is no `mp prove` for `f.atomic`: when the automation fails, the theorem is unproved and `mp prove`
+proves the whole postcondition.
+
+`Proofs.loopWorlds` counted only the last loop of a block, because a `return` in a `match` arm left
+the fold's step. It now counts every loop, so functions with a loop followed by another loop or an
+`if` with a loop prove automatically. It still skips loops inside a `match` arm, which the atomic
+check's hints include.
+## Extern contracts, trace invariants and monitors
+
+- An extern's contract is an assumption about the world, and the proofs never take it as a fact
+  about every oracle. The theorems of the compiler hold for every oracle, so `mp extern ... ensures
+  Q` defines `f.Assumption`, the predicate that an event of `f` answers as `Q` says
+  (`Effect.Answers`), and the extern's triple gives `Q` of a result only where the call's event
+  meets it. A caller states the assumption over its own events, as `Trace.Always f.Assumption
+  events → ...`. The trace corollary assumes that the oracle meets every assumption of the program
+  (`Link.OracleMeets`), and the ledger lists each contract, as DECISIONS 37 asks of every assumption
+  stronger than the weakest model of the world. A contract stated unconditionally in a function's
+  postcondition would make every theorem about the program false of some oracle.
+- A contract reads the result as a number, and the result of an extern with a contract is a word, a
+  byte or `Unit`, which read the same at every width. A `usize` result would need the contract to
+  say which width it means, as the contract of an event's words does, and no example needs it.
+- `p.Assumed` is the conjunction of the assumptions of every extern with a contract that the
+  program's module sees, not only of those its functions call. An extra assumption is about the
+  events of an extern the program never calls, so it only strengthens the hypothesis on the oracle,
+  and gathering the externs a program reaches would need a walk over its units.
+- `mp build` writes the ledger beside the executable, at `path.ledger`, from `Build.ledger`, which
+  `Tests/E2EMain.lean` uses as well. Before this round only the end-to-end test wrote a ledger. The
+  ledger it writes names no theorem, since `mp build` checks no proof of the headline.
+- The trace invariant of `mp program` is stated over the Lean root and the trace, and its
+  obligations, `p.TraceObligations`, over the contracts `init.Post` and `step.Post`, so the program
+  proves it as ordinary Lean with no Core term in sight. `Link.TraceObligations.ofReactor` reads it
+  over Core values. Both `init` and `step` must be effectful, since a pure function has no trace
+  contract; a reactor that makes no extern call has the empty trace and needs no invariant over it.
+  The clause `trace T` comes before `invariant I`, so that a program without it is written as
+  before.
+- A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes, which
+  replaces session types: a program is one participant, and its side of a protocol is the sequence
+  of its events. The monitor's state is a function of the root, `Monitor.Conforms m view`, rather
+  than a field of it, so it costs nothing at run time without ghost data, whose fields are only
+  propositions today. A protocol whose state the root does not determine would keep it in a field.
+- The automation of `mp def` does not compute a monitor over the events of a body: `grind` reaches
+  its limits on the instances a run over five or six events needs. So the line server's contracts
+  state the shape of each step's events, their names, number and the answer of the read, which the
+  automation proves, and `lineServer_traceObligations` runs the monitor over those shapes with
+  `simp`. The automation now also gives `grind` the postcondition of an extern with a contract.
+- The past-time operators `Previously`, `Since` and `Historically` are in `Meta/Trace.lean` with
+  their rules for one more event. They cost about 40 lines, and a monitor states the same protocols
+  more directly, so the line server uses a monitor.

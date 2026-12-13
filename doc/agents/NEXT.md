@@ -46,12 +46,3 @@ any Linux target that proves `LinkTarget.CFacts`.
   RISC-V, because AAPCS64 passes that pointer in `x8` and the RISC-V convention does not return
   it, while Millipede's word convention passes it as the first argument and expects it back.
   `doc/claims/abi.md` records the gap.
-
-## Cleanup
-
-- `Link/Stub.lean` keeps three definitions that duplicate the generic ones of `ReactorRun`, joined
-  by lemmas in `Target/X64/ReactorRun.lean`. Restating the x86-64 stub proof over `ReactorCode`
-  removes them.
-- `Backend/SelCount.lean`'s `OneStep` does not fit RISC-V, where a taken long branch is two steps,
-  so RISC-V proves its plain runs with a local `machine_exact`. Stating `OneStep` for plain steps
-  only would let both targets share it.

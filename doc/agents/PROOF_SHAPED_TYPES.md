@@ -517,6 +517,15 @@ shadow copy committed at the end would give the same guarantee without restructu
 copy the root at every step. Prior art is the strong guarantee of C++, Linux's prepare and commit,
 and database transactions.
 
+Status: built as `Millipede/Meta/Atomic.lean`, with `mp def atomic f …`. The check refuses a write
+followed by an `err`, naming both, and gives `vcgen` one invariant per loop. `f.atomic` states the
+clause, `mp def` proves it automatically and conjoins it into `f.Post`, and `f.spec` is proved from
+the `ensures` part and `f.atomic` by `Atomic.post_and`. An atomic function is not generic or
+effectful and takes no exclusive slice or cursor. `f.atomic` has no proof by hand: when the
+automation fails, it stays unproved, and `mp prove` proves the whole of `f.Post`. `Examples/Sessions.lean` and `Examples/SessionServer.lean` are a
+session table and a handler in another module, whose `handle_keeps` uses `Atomic.keeps` and the
+`ok` path alone, and `Tests/MetaAtomic.lean` holds the refusals.
+
 ### Event budgets
 
 A step that turns one input byte into many system calls is an amplification attack on whatever

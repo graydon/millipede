@@ -105,6 +105,9 @@ structure FnDecl where
   /-- whether the function writes a frozen field of a place it is lent, directly or through a
   callee, which only `init` and the functions it calls may do -/
   writesFrozen : Bool := false
+  /-- whether the function is marked `atomic`, so that its postcondition says that an `err`
+  leaves each exclusive parameter as it was, which a caller's check of atomicity reads -/
+  atomic : Bool := false
   deriving Inhabited
 
 /-- Whether the function calls an extern, directly or through its callees; such a function has

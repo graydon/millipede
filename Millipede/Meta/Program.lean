@@ -38,6 +38,20 @@ which imports the listed modules as any caller does. The link reads each unit's 
 module publishes only to a file that sees its private part, so `mp build` runs in a separate file
 that only links: a file that is not a module, which imports the program's module, and which
 defines and proves nothing.
+
+An extern may state a contract over its parameters and its `result`, `ensures Q`, which defines
+`f.Post` and `f.Assumption`, the assumption that every event of `f` answers as `Q` says. The oracle
+may answer anything, so the contract is trusted: the extern's triple gives `Q` of a result whose
+event meets the assumption, and a program's `p.Assumed` is the conjunction of the assumptions of
+the externs its module sees. The ledger that `mp build` writes beside the executable, at
+`path.ledger`, lists each contract with its statement.
+
+The clause `trace T` of `mp program` states a trace invariant `T : R → List Event → Prop` over the
+root and the trace so far. It defines `p.TraceObligations`, that `init` establishes `T` from the
+empty trace and `step` preserves it, each by its contract and under `p.Assumed`, which the program
+proves as an ordinary theorem. `Link.Headline.Holds.prefixTraces_of_invariant` then carries a
+property that `T` gives, closed under prefixes, to the machine's traces. Both `init` and `step`
+must be effectful, since a pure function has no trace contract.
 -/
 
 @[expose] public meta section
@@ -50,33 +64,87 @@ open Millipede.Core
 /-- The `stack` clause of a C function: the stack bytes it uses besides its return address. -/
 syntax mpStack := &" stack " term
 
-/-- `mp extern c "sym" f (params) effects [c] stack S cost N : T` declares the C function `sym` as
-`f`, of the classes `c`, which uses at most `S` bytes of stack besides its return address and runs
-at most `N` instructions in one call. -/
+/-- `mp extern c "sym" f (params) effects [c] stack S cost N ensures Q : T` declares the C function
+`sym` as `f`, of the classes `c`, which uses at most `S` bytes of stack besides its return address,
+runs at most `N` instructions in one call, and gives back a result that meets the contract `Q`. -/
 syntax (name := mpExternC) "mp " "extern " &"c " str ident (ppSpace bracketedBinder)* (mpEffects)?
-  (mpStack)? (mpCost)? " : " term : command
+  (mpStack)? (mpCost)? (mpEnsures)? " : " term : command
 
-/-- `mp extern syscall n f (params) effects [c] : T` declares the Linux system call number `n` as
-`f`, of the classes `c`. -/
+/-- `mp extern syscall n f (params) effects [c] ensures Q : T` declares the Linux system call
+number `n` as `f`, of the classes `c`, which gives back a result that meets the contract `Q`. -/
 syntax (name := mpExternSyscall) "mp " "extern " &"syscall " num ident (ppSpace bracketedBinder)*
-  (mpEffects)? " : " term : command
+  (mpEffects)? (mpEnsures)? " : " term : command
+
+/-- The term of an optional `ensures` clause. -/
+def ensuresOf (clause? : Option (TSyntax ``mpEnsures)) : Option Term :=
+  clause?.bind fun
+    | `(mpEnsures| ensures $q) => some q
+    | _ => none
+
+/-- The name of an extern's events, as a term. -/
+def externNameTerm : Callee → CommandElabM Term
+  | .externC sym => `(Millipede.ExternName.cfn $(quote sym))
+  | .syscall n => `(Millipede.ExternName.syscall $(quote n))
+  | .fn _ => throwError "a Millipede function is not an extern"
+
+/-- Define the contract `contract` of the extern `decl`: `f.Post` over its parameters and its
+`result`, each word or byte read as its number, and `f.Assumption`, the assumption about the world
+that every event of the extern answers as `f.Post` says (`Effect.Answers`), which the ledger lists.
+The result is a word, a byte or `Unit`, so that it reads the same at every width. -/
+def defineExternContract (decl : FnDecl) (contract : Term) : CommandElabM Unit := do
+  unless decl.result matches .scalar .u64 | .scalar .u8 | .unit do
+    throwErrorAt contract "the result of an extern with a contract is a word, a byte or `Unit`"
+  let name := decl.name
+  liftTermElabM do
+    let post ← elabContract (decl.params ++ [(`result, decl.result)]) (some contract)
+    addMpDef (name ++ `Post) (← inferType post) post (expose := true)
+  let ys := (Array.range decl.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+  let binders ← (ys.zip decl.params.toArray).mapM fun (y, (_, ty)) => do
+    `(bracketedBinder| ($y : $(← liftTermElabM ty.lean)))
+  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let resultTy ← liftTermElabM decl.result.lean
+  let value ← `(Millipede.Effect.Answers $(← externNameTerm decl.callee)
+    $(mkCIdent (name ++ `sig)) (fun (__mp_v : $resultTy) => Millipede.Data.toVal __mp_v)
+    (fun (__mp_passed : List Millipede.Core.Val) (__mp_b : $resultTy) => ∀ $binders*,
+      __mp_passed = [$vals,*] → $(mkCIdent (name ++ `Post)) $ys* __mp_b))
+  let ty ← `(Millipede.Event → Prop)
+  elabGenerated (← `(public def $(rootIdent (name ++ `Assumption)) : $ty := $value))
+    [name ++ `Assumption]
+  checkGenerated (name ++ `Assumption) #[] value ty
+
+/-- The contracts of the externs visible in the environment, by name: each extern whose
+declaration states one, with the assumption about the world it makes. -/
+def externContracts (env : Environment) : List FnDecl :=
+  (declExt.getState env).toList.filterMap fun (n, info) =>
+    if info.extern?.isSome && env.contains (n ++ `Assumption) then some info else none
+
+/-- The ledger's entry of an extern's contract: the extern and the statement of `f.Post`. -/
+def ledgerContract (info : FnDecl) : CommandElabM Ledger.ExternContract := do
+  let what := match info.extern? with
+    | some (.syscall n) => s!"system call {n}"
+    | _ => info.sym
+  let some (.defnInfo post) := (← getEnv).find? (info.name ++ `Post)
+    | throwError "the contract `{info.name ++ `Post}` is not visible"
+  let statement ← liftTermElabM do return toString (← ppExpr post.value)
+  return { callee := s!"{what} ({info.name})", statement }
 
 /-- Register the extern that `stx` declares. An extern that declares no classes has the class of
 its own name, and a caller needs no capability for it. -/
 @[command_elab mpExternC, command_elab mpExternSyscall]
 def elabMpExtern : CommandElab := fun stx => do
-  let (callee, id, binders, eff, resultStx, stack?, cost?) ← match stx with
+  let (callee, id, binders, eff, resultStx, stack?, cost?, ensures?) ← match stx with
     | `(mp extern c $sym:str $id:ident $binders* $[$eff:mpEffects]? $[$stk:mpStack]?
-        $[$bound:mpCost]? : $ty) =>
+        $[$bound:mpCost]? $[$ens:mpEnsures]? : $ty) =>
       let stack? ← stk.mapM fun
         | `(mpStack| stack $n) => pure n
         | _ => throwUnsupportedSyntax
       let cost? ← bound.mapM fun
         | `(mpCost| cost $n) => pure n
         | _ => throwUnsupportedSyntax
-      pure (Callee.externC sym.getString, id, binders, eff, ty, stack?, cost?)
-    | `(mp extern syscall $n:num $id:ident $binders* $[$eff:mpEffects]? : $ty) =>
-      pure (Callee.syscall n.getNat, id, binders, eff, ty, none, none)
+      pure (Callee.externC sym.getString, id, binders, eff, ty, stack?, cost?, ensuresOf ens)
+    | `(mp extern syscall $n:num $id:ident $binders* $[$eff:mpEffects]? $[$ens:mpEnsures]? :
+        $ty) =>
+      pure (Callee.syscall n.getNat, id, binders, eff, ty, none, none, ensuresOf ens)
     | _ => throwUnsupportedSyntax
   requireModule stx "mp extern"
   liftCoreM (refuseTacticBlocks stx "mp extern")
@@ -112,7 +180,9 @@ def elabMpExtern : CommandElab := fun stx => do
       declaredCost?, declaredStack?,
       effects := declared?.getD [name], caps := { gated := declared?.isSome }, labels }
   modifyEnv fun env => declExt.addEntry env decl
-  -- the triple of a call, which callers' specifications read: one event of the extern's name
+  if let some contract := ensures? then defineExternContract decl contract
+  -- the triple of a call, which callers' specifications read: one event of the extern's name, and
+  -- the contract's statement of its result where the event meets the contract
   if let some (some (stmt, proof), _) ← liftTermElabM (externTriple name decl) then
     let tripleName := rootIdent (name ++ `triple)
     withStdWP <| elabGenerated (← `(public theorem $tripleName : $stmt := $proof))
@@ -125,6 +195,8 @@ structure DeclaredProgram where
   entry : Link.ProgramEntry
   /-- the modules whose units the program links, in link order -/
   units : List Name
+  /-- the contracts of the externs the program's proofs may assume, which the ledger lists -/
+  externContracts : List Ledger.ExternContract := []
 
 /-- The programs declared in this module and its imports, by name. A program is its entry and
 the names of its units, so publishing it publishes no body. An importer keeps a program only from
@@ -139,10 +211,13 @@ initialize programExt : SimplePersistentEnvExtension (Name × DeclaredProgram)
 /-- The list of modules whose units a program links. -/
 syntax mpUnits := &" units " "[" ident,* "]"
 
-/-- `mp program p units [A, B] (root : R) init f step g invariant I` declares a reactor
-program. -/
+/-- The trace invariant of a program, over its root and its trace. -/
+syntax mpTrace := &" trace " term:max
+
+/-- `mp program p units [A, B] (root : R) init f step g trace T invariant I` declares a reactor
+program, with the trace invariant `T`. -/
 syntax (name := mpProgram) "mp " "program " ident (mpUnits)? "(" ident " : " term ")" &" init "
-  ident &" step " ident &" invariant " term : command
+  ident &" step " ident (mpTrace)? &" invariant " term : command
 
 /-- The C objects a build links before the program's units, as ELF relocatable files. -/
 syntax mpCObjects := &" c " "[" str,* "]"
@@ -170,14 +245,51 @@ def reactorFn (id : Ident) (root : MTy) : CommandElabM FnDecl := do
 
 deriving instance ToExpr for Link.ProgramEntry
 
+/-- Define `p.Assumed`, the assumptions about the world that the program `p`'s proofs may make:
+every event answers as the contract of each extern in `contracts` says. -/
+def defineAssumed (name : Name) (contracts : List FnDecl) : CommandElabM Unit := do
+  let e := mkIdent `__mp_e
+  let parts ← contracts.toArray.mapM fun info => `($(mkCIdent (info.name ++ `Assumption)) $e)
+  let body ← if parts.isEmpty then `(True)
+    else parts.pop.foldrM (init := parts.back!) fun part acc => `($part ∧ $acc)
+  let value ← `(fun ($e : Millipede.Event) => $body)
+  let ty ← `(Millipede.Event → Prop)
+  elabGenerated (← `(public def $(rootIdent (name ++ `Assumed)) : $ty := $value))
+    [name ++ `Assumed]
+  checkGenerated (name ++ `Assumed) #[] value ty
+
+/-- Define the trace invariant `p.TraceInvariant` of the program `p`, over its root of Lean type
+`rootTy` and its trace, and the statement of its obligations, `p.TraceObligations`, over the
+contracts of `init` and `step` (`Effect.ReactorTraces`). `Link.TraceObligations.ofReactor` reads
+a proof of it as the obligations of the program's trace invariant over Core values. -/
+def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : FnDecl) :
+    CommandElabM Unit := do
+  for f in [init, step] do
+    unless f.effectful && f.hasNormalForm do
+      throwError "a trace invariant needs `{f.name}` to call an extern and state its trace \
+        contract"
+  let invTy ← `($rootTy → List Millipede.Event → Prop)
+  elabGenerated (← `(public def $(rootIdent (name ++ `TraceInvariant)) : $invTy := $traceInv))
+    [name ++ `TraceInvariant]
+  checkGenerated (name ++ `TraceInvariant) #[] traceInv invTy
+  let contract (f : FnDecl) : CommandElabM Term :=
+    `(({ pre := $(mkCIdent (f.name ++ `Pre)), post := $(mkCIdent (f.name ++ `Post)) } :
+      Millipede.Effect.ReactorContract $rootTy))
+  let obligations ← `(Millipede.Effect.ReactorTraces $(← contract init) $(← contract step)
+    $(mkCIdent (name ++ `Assumed)) $(mkCIdent (name ++ `TraceInvariant)))
+  elabGenerated (← `(public def $(rootIdent (name ++ `TraceObligations)) : Prop :=
+    $obligations)) [name ++ `TraceObligations]
+  checkGenerated (name ++ `TraceObligations) #[] obligations (← `(Prop))
+
 @[command_elab mpProgram] def elabMpProgram : CommandElab := fun stx => failClosed do
   requireModule stx "mp program"
   liftCoreM (refuseTacticBlocks stx "mp program")
   let `(mp program $id:ident $[$unitsClause:mpUnits]? ($_:ident : $rootStx) init $initId:ident
-      step $stepId:ident invariant $inv) := stx
+      step $stepId:ident $[$traceClause:mpTrace]? invariant $inv) := stx
     | throwUnsupportedSyntax
   let name := (← getCurrNamespace) ++ id.getId
-  refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves]
+  refuseTaken [name, name ++ `Invariant, name ++ `InitEstablishes, name ++ `StepPreserves,
+      name ++ `Assumed, name ++ `TraceInvariant, name ++ `TraceObligations]
     m!"the names of the program `{name}` and of its invariant's statements"
   let listed : Array Ident := (unitsClause.map fun
     | `(mpUnits| units [$modules,*]) => modules.getElems
@@ -218,9 +330,15 @@ deriving instance ToExpr for Link.ProgramEntry
     checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
   -- the relation of the root's guards, which every step keeps
   programRelation name root rootTy step
+  let contracts := externContracts (← getEnv)
+  defineAssumed name contracts
+  if let some clause := traceClause then
+    let `(mpTrace| trace $traceInv) := clause | throwUnsupportedSyntax
+    defineTraceObligations name rootTy traceInv init step
+  let externContracts ← contracts.mapM ledgerContract
   liftTermElabM do
     addMpDef name (mkConst ``Link.ProgramEntry) (toExpr entry) (expose := true)
-  modifyEnv fun env => programExt.addEntry env (name, { entry, units })
+  modifyEnv fun env => programExt.addEntry env (name, { entry, units, externContracts })
 
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
@@ -274,6 +392,9 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
   | .ok built =>
     Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
+    let ledger := built.ledger toolchain units declared.entry
+    IO.FS.writeFile (path ++ ".ledger")
+      { ledger with executable := path, externContracts := declared.externContracts }.render
     let given : List String := (cUnits ++ linked.map (·.1)).map (·.interface.name)
     let instanceUnits := units.filter fun unit => !given.contains unit.interface.name
     for (unit, i) in instanceUnits.zipIdx do
