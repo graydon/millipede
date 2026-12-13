@@ -1,6 +1,6 @@
 module
 
-public import Init
+public import Millipede.Meta.Data
 
 /-!
 # Fields of bits
@@ -99,5 +99,95 @@ theorem setField_lt {n clear v o w size : Nat} (hclear : clear < 2 ^ size) (hv :
   calc v * 2 ^ o < 2 ^ w * 2 ^ o := Nat.mul_lt_mul_of_pos_right hv (Nat.two_pow_pos _)
     _ = 2 ^ (w + o) := (Nat.pow_add ..).symm
     _ ≤ 2 ^ size := Nat.pow_le_pow_right (by omega) (by omega)
+
+/-! ## Flag sets -/
+
+/-- An enum whose values name the bits of a word: each value's index, which is below 64 and
+differs from every other value's. `mp flags` makes the instance from the enum's constructor
+order. This is proof-carrying data. -/
+class FlagEnum (E : Type) where
+  /-- the bit that names the value -/
+  idx : E → Nat
+  /-- each bit is in the word -/
+  idx_lt : ∀ e, idx e < 64
+  /-- two values name two bits -/
+  idx_inj : ∀ a b, idx a = idx b → a = b
+
+/-- A set of values of the enum `E`, a word with the bit of each value it holds. `E` is a type
+index, so a set of one enum is not a set of another. This is data. -/
+structure Flags (E : Type) where
+  /-- the word, with the bit `FlagEnum.idx e` set for each `e` in the set -/
+  bits : UInt64
+  deriving DecidableEq
+
+/-- A flag set is laid out as the structure of its word, whatever its enum. -/
+instance {E : Type} : Data (Flags E) where
+  ty := Core.Ty.struct (Core.TyList.ofList [Data.ty UInt64]) false
+  toVal s := Core.Val.agg [Data.toVal s.bits]
+
+/-- The encoding of a flag set, which the proofs of `f.denote_eq` rewrite with. -/
+@[simp] theorem Flags.toVal_eq {E : Type} (s : Flags E) :
+    Data.toVal s = Core.Val.agg [Data.toVal s.bits] := (rfl)
+
+namespace Flags
+
+variable {E : Type} [FlagEnum E]
+
+/-- The set as a predicate: whether it holds `e`, which the contracts of a set's functions state. -/
+def model (s : Flags E) (e : E) : Bool := s.bits.toNat.testBit (FlagEnum.idx e)
+
+/-- The bit of `e` is bit `i` exactly when `e` has index `i`. -/
+theorem idx_eq_iff (e y : E) : FlagEnum.idx e = FlagEnum.idx y ↔ y = e :=
+  ⟨fun h => (FlagEnum.idx_inj _ _ h).symm, fun h => h ▸ rfl⟩
+
+/-- The empty set, `⟨0⟩`, holds nothing. -/
+theorem model_zero (y : E) : model (⟨0⟩ : Flags E) y = false := by
+  simp [model]
+
+/-- The set of the bit of `e` holds `e` alone. -/
+theorem model_single [DecidableEq E] (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e)
+    (y : E) : model (⟨m⟩ : Flags E) y = decide (y = e) := by
+  simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
+
+/-- Setting the bit of `e` adds `e`. -/
+theorem model_insert [DecidableEq E] (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e)
+    (y : E) : model (⟨s.bits ||| m⟩ : Flags E) y = (s.model y || decide (y = e)) := by
+  simp [model, hm, Nat.testBit_two_pow, idx_eq_iff]
+
+/-- Clearing the bit of `e` removes `e`. -/
+theorem model_erase [DecidableEq E] (s : Flags E) (e : E) (m : UInt64)
+    (hm : ∀ i, i < 64 → m.toNat.testBit i = !decide (i = FlagEnum.idx e)) (y : E) :
+    model (⟨s.bits &&& m⟩ : Flags E) y = (s.model y && !decide (y = e)) := by
+  simp [model, hm _ (FlagEnum.idx_lt y), idx_eq_iff, eq_comm]
+
+/-- Testing the bit of `e` tells whether the set holds `e`. -/
+theorem contains_eq (s : Flags E) (e : E) (m : UInt64) (hm : m.toNat = 2 ^ FlagEnum.idx e) :
+    (s.bits &&& m != 0) = s.model e := by
+  -- the word and the mask share at most the bit of `e`, which is set exactly when `e` is held
+  have hbits : ∀ i, (s.bits &&& m).toNat.testBit i =
+      (decide (i = FlagEnum.idx e) && s.bits.toNat.testBit (FlagEnum.idx e)) := by
+    intro i
+    by_cases hi : i = FlagEnum.idx e <;> simp [hm, hi, eq_comm]
+  unfold model
+  cases hbit : s.bits.toNat.testBit (FlagEnum.idx e)
+  · have hzero : s.bits &&& m = 0 := UInt64.toNat_inj.mp
+      (Nat.eq_of_testBit_eq fun i => by rw [hbits]; simp [hbit])
+    simp [hzero]
+  · have hne : s.bits &&& m ≠ 0 := fun h => by
+      have := hbits (FlagEnum.idx e)
+      simp [h, hbit] at this
+    simp [hne]
+
+/-- The union holds what either set holds. -/
+theorem model_union (a b : Flags E) (y : E) :
+    model (⟨a.bits ||| b.bits⟩ : Flags E) y = (a.model y || b.model y) := by
+  simp [model]
+
+/-- The intersection holds what both sets hold. -/
+theorem model_inter (a b : Flags E) (y : E) :
+    model (⟨a.bits &&& b.bits⟩ : Flags E) y = (a.model y && b.model y) := by
+  simp [model]
+
+end Flags
 
 end Millipede

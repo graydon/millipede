@@ -18,6 +18,13 @@ ensures `result = x.f`, and the inline setter `T.setF`, which requires that the 
 bits and ensures that `f` reads back the value and that every other field reads back unchanged.
 The proofs cite the lemmas of `Meta/Bits.lean`, and each mask is checked by `decide` over the bits
 of the word.
+
+`mp flags S : E` declares `S`, the flag set `Flags E` of an enum `E` of at most 64 constructors
+without fields, which derives `DecidableEq` and `Data`. It makes the instance `FlagEnum E`, which
+gives each constructor the bit of its position, and the inline functions `S.single`, `S.insert`,
+`S.erase`, `S.contains`, `S.union` and `S.inter`, whose contracts state the set they give as the
+model `Flags.model : Flags E → E → Bool`. A function that takes a constructor tests it with a
+`match` whose arms each use the constructor's own mask.
 -/
 
 @[expose] public meta section
@@ -166,6 +173,111 @@ def elabBitfieldDecl (ref : Syntax) (typeId : Ident) (wordId : Ident) (fields : 
           | ((try rw [Nat.mod_eq_of_lt $bound]); exact $conj)
           | exact absurd $bound ‹_›
           | simp_all [Millipede.Scalar.toNat]))
+
+/-! ## Flag sets -/
+
+/-- `mp flags S : E` declares `S`, the flag set of the enum `E`. -/
+syntax (name := mpFlags) "mp " "flags " ident " : " ident : command
+
+/-- The constructors of the enum `E`, refused unless it has at most 64, none with a field, and
+derives `DecidableEq`, whose `E.ofNat_ctorIdx` shows that constructors have distinct indices. -/
+def flagCtors (enumId : Ident) : CommandElabM (Name × List Name) := do
+  let decl ← liftCoreM (realizeGlobalConstNoOverloadWithInfo enumId)
+  let some (.inductInfo ind) := (← getEnv).find? decl
+    | throwErrorAt enumId "`{decl}` is not an enum"
+  for ctor in ind.ctors do
+    let some (.ctorInfo c) := (← getEnv).find? ctor | throwErrorAt enumId "`{ctor}` is not a constructor"
+    unless c.numFields == 0 && c.numParams == 0 do
+      throwErrorAt enumId "the flags of a set are constructors without fields, but `{ctor}` has one"
+  unless ind.ctors.length ≤ 64 do
+    throwErrorAt enumId "a flag set is one word, so its enum has at most 64 constructors"
+  unless (← getEnv).contains (decl ++ `ofNat_ctorIdx) do
+    throwErrorAt enumId "the enum of a flag set derives `DecidableEq`, which the contracts of its \
+      functions use"
+  return (decl, ind.ctors)
+
+/-- Declare a flag set: the instance that numbers the enum's constructors, the set type, and its
+functions with their proofs. -/
+def elabFlagsDecl (setId enumId : Ident) : CommandElabM Unit := do
+  let (decl, ctors) ← flagCtors enumId
+  let E := mkIdent decl
+  let S := setId
+  let name (suffix : Name) := mkIdent (setId.getId ++ suffix)
+  let (s, a, b, e, y, result) :=
+    (mkIdent `s, mkIdent `a, mkIdent `b, mkIdent `e, mkIdent `y, mkIdent `result)
+  let ofNatCtorIdx := mkIdent (decl ++ `ofNat_ctorIdx)
+  elabCommand (← `(
+    /-- The bit of each flag, its constructor's position. -/
+    public instance : Millipede.FlagEnum $E where
+      idx := $(mkIdent (decl ++ `ctorIdx))
+      idx_lt flag := by cases flag <;> decide
+      idx_inj x x' h := by rw [← $ofNatCtorIdx:ident x, ← $ofNatCtorIdx:ident x', h]))
+  elabCommand (← `(
+    /-- A set of flags. -/
+    public abbrev $S := Millipede.Flags $E))
+  let model (t : Term) := `(Millipede.Flags.model $t $y)
+  -- a `match` over the flag, whose arm for each constructor gives `arm` of its bit
+  let byFlag (arm : Nat → TermElabM Term) : CommandElabM Term := do
+    let alts ← liftTermElabM <| ctors.toArray.mapIdxM fun k ctor => do
+      let c := mkIdent (.mkSimple ctor.getString!)
+      `(Lean.Parser.Term.matchAltExpr| | .$c:ident => $(← arm k))
+    `(match $e:ident with $alts:matchAlt*)
+  let mpDef (cmd : TSyntax `command) : CommandElabM Unit := do
+    elabCommand (← `(set_option mp.autoProve false in $cmd:command))
+  let mpProve (cmd : TSyntax `command) : CommandElabM Unit := do
+    elabCommand (← `(set_option linter.unusedSimpArgs false in $cmd:command))
+  let bits := mkIdent `s.bits
+  -- the set of one flag
+  let body ← byFlag fun k => `(⟨$(numLit (2 ^ k))⟩)
+  mpDef (← `(mp def inline $(name `single) ($e : $E)
+      ensures ∀ $y:ident, $(← model result) = decide ($y = $e) : $S := $body))
+  mpProve (← `(mp prove $(name `single) by
+    intro $e:ident
+    vcgen [$(name `single):ident]
+    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_single _ _ (by decide) _)))
+  -- inserting and erasing a flag set and clear its bit
+  let body ← byFlag fun k => `(⟨$bits ||| $(numLit (2 ^ k))⟩)
+  mpDef (← `(mp def inline $(name `insert) ($s : $S) ($e : $E)
+      ensures ∀ $y:ident, $(← model result) = ($(← model s) || decide ($y = $e)) : $S := $body))
+  mpProve (← `(mp prove $(name `insert) by
+    intro $s:ident $e:ident
+    vcgen [$(name `insert):ident]
+    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_insert $s _ _ (by decide) _)))
+  let body ← byFlag fun k => `(⟨$bits &&& $(numLit (2 ^ 64 - 1 - 2 ^ k))⟩)
+  mpDef (← `(mp def inline $(name `erase) ($s : $S) ($e : $E)
+      ensures ∀ $y:ident, $(← model result) = ($(← model s) && !decide ($y = $e)) : $S := $body))
+  mpProve (← `(mp prove $(name `erase) by
+    intro $s:ident $e:ident
+    vcgen [$(name `erase):ident]
+    all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_erase $s _ _ (by decide) _)))
+  -- testing a flag tests its bit
+  let body ← byFlag fun k => `($bits &&& $(numLit (2 ^ k)) != 0)
+  mpDef (← `(mp def inline $(name `contains) ($s : $S) ($e : $E)
+      ensures $result = Millipede.Flags.model $s $e : Bool := $body))
+  mpProve (← `(mp prove $(name `contains) by
+    intro $s:ident $e:ident
+    vcgen [$(name `contains):ident]
+    all_goals (rename_i h; subst h; exact Millipede.Flags.contains_eq $s _ _ (by decide))))
+  -- union and intersection combine the words
+  mpDef (← `(mp def inline $(name `union) ($a : $S) ($b : $S)
+      ensures ∀ $y:ident, $(← model result) = ($(← model a) || $(← model b)) : $S :=
+    ⟨$(mkIdent `a.bits) ||| $(mkIdent `b.bits)⟩))
+  mpProve (← `(mp prove $(name `union) by
+    intro $a:ident $b:ident
+    vcgen [$(name `union):ident]
+    all_goals exact Millipede.Flags.model_union $a $b))
+  mpDef (← `(mp def inline $(name `inter) ($a : $S) ($b : $S)
+      ensures ∀ $y:ident, $(← model result) = ($(← model a) && $(← model b)) : $S :=
+    ⟨$(mkIdent `a.bits) &&& $(mkIdent `b.bits)⟩))
+  mpProve (← `(mp prove $(name `inter) by
+    intro $a:ident $b:ident
+    vcgen [$(name `inter):ident]
+    all_goals exact Millipede.Flags.model_inter $a $b))
+
+@[command_elab mpFlags] def elabMpFlags : CommandElab := fun stx => failClosed do
+  requireModule stx "mp flags"
+  let `(mp flags $setId:ident : $enumId:ident) := stx | throwUnsupportedSyntax
+  elabFlagsDecl setId enumId
 
 @[command_elab mpBitfield] def elabMpBitfield : CommandElab := fun stx => failClosed do
   requireModule stx "mp bitfield"
