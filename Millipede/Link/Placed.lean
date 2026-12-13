@@ -224,8 +224,10 @@ theorem segment_mapped {seg : Segment} (segMem : seg ∈ l.image.segments) :
 /-- **The loaded image holds its code as `CodeIn` says**: each piece is a part of a segment of
 code, which memory holds at its address, the loader maps executable, and no mapping the machine
 may write overlaps, because the mappings are disjoint. -/
-theorem textCode_in {L : LinkTarget} (proved : L.Facts) (oracle : Oracle) :
-    L.CodeIn (L.loadEnv oracle l.loaded) l.loaded.memory l.textCode := by
+theorem textCode_in {L : LinkTarget} {env : L.Env}
+    (executable : ∀ addr count, L.executable env addr count =
+      (List.range count).all fun i => l.loaded.executableRegions.any (·.contains (addr + i))) :
+    L.CodeIn env l.loaded.memory l.textCode := by
   intro piece member
   simp only [textCode, List.mem_flatMap, List.mem_filter, List.mem_range, List.mem_map,
     beq_iff_eq] at member
@@ -241,7 +243,7 @@ theorem textCode_in {L : LinkTarget} (proved : L.Facts) (oracle : Oracle) :
     exact ⟨decide_eq_true (by omega), decide_eq_true (by omega)⟩
   refine ⟨by rw [length]; exact reads inside, ?_, ?_, by
     simp only [List.length_take, List.length_drop]; omega⟩
-  · rw [proved.loadEnv_executable]
+  · rw [executable]
     simp only [Loaded.executableRegions, length, List.all_eq_true,
       List.mem_range, List.any_eq_true, List.mem_map, List.mem_filter]
     intro i lt
@@ -452,8 +454,8 @@ end LoadedLink
 /-! ## What the link of a Linux target gives -/
 
 /-- What the link of units for a Linux target gives: the declarations of `init` and `step`, with
-the reactor's signature and bounded stacks, the reactor's object, the image of the units' objects
-and the reactor's, and the program's bounds. This is a mix: the first three fields are data, the
+the reactor's signature, the reactor's object, the image of the units' objects and the reactor's,
+the stack of the code and the program's bounds. This is a mix: the first three fields are data, the
 rest proofs. -/
 structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : ProgramEntry)
     (built : Build) where
@@ -471,10 +473,10 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   initSig : init.sig = entry.reactorSig
   /-- `step` has the reactor's signature -/
   stepSig : step.sig = entry.reactorSig
-  /-- both bound their stacks -/
-  bounded : init.bounded = true ∧ step.bounded = true
   /-- the reactor's object is built so -/
   stubOk : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub
+  /-- the linked objects are the units' and the reactor's -/
+  objects : built.objects = units.map (·.object) ++ [stub]
   /-- the linker gives the image from the units' objects and the reactor's -/
   linked : Linker.link (units.map (·.object) ++ [stub])
     ({ entry := "_start", machine := L.textLayout.machine } : LinkOptions) = .ok built.image
@@ -482,24 +484,24 @@ structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : Prog
   fits : Elf.imageFits built.image = true
   /-- the executable is the image's -/
   executable : built.executable = Elf.executableBytes built.image
-  /-- the stack bound is the reactor's frame and the larger stack of `init` and `step` -/
-  stackBound : built.stackBound =
-    some (L.stubStack (entry.root.size .w64) + max init.stack step.stack)
+  /-- the code's stack is the reactor's frame and the larger stack of `init` and `step` -/
+  codeStack : built.codeStack = L.stubStack (entry.root.size .w64) + max init.stack step.stack
+  /-- a stack bound is the code's stack -/
+  stackBound : ∀ bound, built.stackBound = some bound → bound = built.codeStack
   /-- a step bound is that of the reactor's instructions and the constant costs of `init` and
-  `step`, rounded up -/
-  stepBound : ∀ bound, built.stepBound = some bound → init.cost.terms = [] ∧
-    step.cost.terms = [] ∧ bound = Driver.powerOfTwoAbove
+  `step`, rounded up, which bound their stacks -/
+  stepBound : ∀ bound, built.stepBound = some bound → init.bounded = true ∧ step.bounded = true ∧
+    init.cost.terms = [] ∧ step.cost.terms = [] ∧ bound = Driver.powerOfTwoAbove
       (max ((L.stubSteps (entry.root.size .w64)).1 + init.cost.const)
         ((L.stubSteps (entry.root.size .w64)).2 + step.cost.const))
 
-/-- The link of units none of which calls C, for a Linux target, gives what `LinuxLinked` lists. -/
+/-- The link of units for a Linux target gives what `LinuxLinked` lists. -/
 theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : ProgramEntry}
-    {built : Build} (links : linkUnits L.toolchain units entry = .ok built)
-    (noC : ∀ unit ∈ units, unit.cImports = []) :
+    {built : Build} (links : linkUnits L.toolchain units entry = .ok built) :
     Nonempty (LinuxLinked L units entry built) := by
   simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
     exists_false, and_false, false_or] at links
-  obtain ⟨-, -, -, -, init, initOk, step, stepOk, ⟨boundedOk, stub, stubOk, image, imageOk,
+  obtain ⟨-, -, -, -, init, initOk, step, stepOk, ⟨-, stub, stubOk, image, imageOk,
     built'⟩⟩ := links
   simp only [pure, Except.pure, Except.ok.injEq] at built'
   subst built'
@@ -523,10 +525,6 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
       · cases ok
   obtain ⟨initFound, initSig⟩ := declOf initOk
   obtain ⟨stepFound, stepSig⟩ := declOf stepOk
-  rw [show L.toolchain.os.serviceCalls = none from rfl,
-    List.all_eq_true.mpr fun unit member => by simp [noC unit member]] at boundedOk
-  simp only [Option.isNone_none, Bool.true_and, Bool.not_eq_true', Bool.not_eq_false] at boundedOk
-  simp only [Bool.and_eq_true] at boundedOk
   simp only [LinkTarget.toolchain, ObjectFormat.elf, Bytes.bind_eq_ok, Bytes.ite_eq_ok,
     Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or, pure, Except.pure,
     Except.ok.injEq] at imageOk
@@ -534,15 +532,18 @@ theorem linkUnits_linux {L : LinkTarget} {units : List CompiledUnit} {entry : Pr
   have stubOk' : L.toolchain.entryStub ⟨entry.init, entry.step, entry.root.size .w64⟩ = .ok stub := by
     simpa only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok,
       false_and, exists_false, and_false, false_or] using stubOk
-  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, boundedOk, stubOk', linked,
-    by simpa using fits, rfl, by simp [boundedOk], ?_⟩⟩
-  intro bound bounded
-  simp only [boundedOk, Bool.true_and, Bool.and_eq_true, List.isEmpty_iff] at bounded
-  split at bounded
-  · rename_i constant
-    cases bounded
-    exact ⟨constant.1, constant.2, rfl⟩
-  · cases bounded
+  refine ⟨⟨init, step, stub, initFound, stepFound, initSig, stepSig, stubOk', rfl, linked,
+    by simpa using fits, rfl, rfl, fun bound bounded => ?_, fun bound bounded => ?_⟩⟩
+  · simp only [Bool.and_eq_true] at bounded
+    split at bounded
+    · cases bounded; rfl
+    · cases bounded
+  · simp only [Bool.and_eq_true, List.isEmpty_iff] at bounded
+    split at bounded
+    · rename_i constant
+      cases bounded
+      exact ⟨constant.1.1, constant.1.2, constant.2.1, constant.2.2, rfl⟩
+    · cases bounded
 
 /-! ## What the link and the loader give a run -/
 
@@ -581,6 +582,11 @@ structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List Compil
   symbols : placement.symbolAddr = program.symbolAddr
   /-- the loaded memory holds the program's code -/
   codeIn : L.CodeIn (run.env L) run.loaded.memory program.code
+  /-- each symbol is where the link puts it -/
+  addrs : ∀ sym, program.symbolAddr sym = run.built.cAddress L.toolchain run.config sym
+  /-- a symbol no unit declares, such as a C function's, may use the stack of its return
+  address -/
+  cStack : ∀ sym, sym ∉ declaredSymbols run.units → program.symbolStack sym = Driver.cStack
   /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
   stacks fit, with the reactor's frame, the stack region and the stack bound -/
   entries : ∀ sym, sym = run.entry.init ∨ sym = run.entry.step →
@@ -609,45 +615,85 @@ theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
   omega
 
 /-- The link and the load of a run, as the proof of `programBuilt` reads them: the loaded link of
-the units' objects and the reactor's, what the link of a Linux target gives, the program's compiles
-and the distinct symbols of its units. This is a mix: the first two fields are data, the rest
-proofs. -/
+the C units' objects, the units' and the reactor's, what the link of a Linux target gives, the
+program's compiles, the distinct symbols of its units and the C units, which declare nothing. This
+is a mix: the first two fields are data, the rest proofs. -/
 structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
   /-- the link and the load -/
   link : LoadedLink
   /-- what the link of a Linux target gives -/
-  linux : LinuxLinked L run.units run.entry run.built
-  /-- the linked objects are the units' and the reactor's -/
-  objects : link.objects = run.units.map (·.object) ++ [linux.stub]
+  linux : LinuxLinked L (run.cUnits ++ run.units) run.entry run.built
+  /-- the linked objects are the C units', the units' and the reactor's -/
+  objects : link.objects = (run.cUnits ++ run.units).map (·.object) ++ [linux.stub]
+  /-- the link is asked for the reactor's entry on the target's machine -/
+  opts : link.opts = { entry := "_start", machine := L.textLayout.machine }
+  /-- the image is the build's -/
+  image : link.image = run.built.image
+  /-- the loader is configured as the run's -/
+  config : link.config = run.config
   /-- the loaded state is the run's -/
   loaded : link.loaded = run.loaded
   /-- the program's compiles -/
   compiles : Steps L.toolchain run.units steps
   /-- no two units declare a symbol -/
-  distinct : (declaredSymbols run.units).Nodup
+  distinct : (declaredSymbols (run.cUnits ++ run.units)).Nodup
+  /-- the C units declare nothing -/
+  cDeclare : ∀ c ∈ run.cUnits, c.interface.exports = []
 
 namespace RunLink
 
 variable {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
 
 /-- The program a run links: its machine, the code of the loaded image, the addresses of the
-exports, and the signatures, stacks and costs of the units' declarations. -/
+exports, and the signatures, stacks and costs of the units' declarations, where a symbol no unit
+declares, a C function, may use the stack of its return address. -/
 def program (link : RunLink L run steps) : ProgramCode L where
   env := run.env L
   code := link.link.textCode
   symbolAddr := link.link.symbolAddr
-  symbolStack sym := ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD 0
+  symbolStack sym := ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD
+    Driver.cStack
   symbolCost sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind Core.Decl.bound
   sigs sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.sig)
   core := run.meaning run.oracle
 
+/-- The C units declare nothing, so the declarations of the linked units are the units'. -/
+theorem exports_eq (link : RunLink L run steps) :
+    CompiledUnit.exports (run.cUnits ++ run.units) = CompiledUnit.exports run.units := by
+  simp only [CompiledUnit.exports, List.flatMap_append]
+  rw [List.flatMap_eq_nil_iff.mpr link.cDeclare, List.nil_append]
+
 /-- A declaration of a unit is the one its symbol finds, because no two units declare a symbol. -/
 theorem find_decl (link : RunLink L run steps) {decl : Core.Decl}
     (member : decl ∈ CompiledUnit.exports run.units) :
-    Core.Decl.find? (CompiledUnit.exports run.units) decl.name = some decl :=
-  find?_key (key := Core.Decl.name) link.distinct member fun other => by simp
+    Core.Decl.find? (CompiledUnit.exports run.units) decl.name = some decl := by
+  have distinct := link.distinct
+  rw [declaredSymbols, link.exports_eq] at distinct
+  exact find?_key (key := Core.Decl.name) distinct member fun other => by simp
+
+/-- The address of a symbol in the program is the one `Build.cAddress` reads from the build. -/
+theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
+    link.program.symbolAddr sym = run.built.cAddress L.toolchain run.config sym := by
+  have resolved := link.link.resolved
+  rw [link.opts, link.objects, ← link.linux.objects] at resolved
+  simp only [program, LoadedLink.symbolAddr, LoadedLink.bias, Build.cAddress, symbolAddress,
+    link.image, link.config]
+  rw [show Linker.imageLayout run.built.objects { entry := L.toolchain.entrySymbol } =
+    Linker.imageLayout run.built.objects { entry := "_start", machine := L.textLayout.machine }
+    from rfl]
+  have sameFind : (fun ex : Export => ex.name == sym) = fun ex => decide (ex.name = sym) := rfl
+  cases found : List.find? (fun ex => decide (ex.name = sym)) link.link.resolution.exports <;>
+    simp [resolved, Except.toOption, sameFind, found, Nat.add_comm]
 
 variable {link : RunLink L run steps}
+
+/-- The program's code is placed in the loaded memory, on the run's machine. -/
+theorem codeIn (link : RunLink L run steps) (linked : run.CLinked L) :
+    L.CodeIn (run.env L) run.loaded.memory link.program.code := by
+  have placed := link.link.textCode_in (L := L) (env := run.env L)
+    (by rw [link.loaded]; exact linked.executable)
+  rw [link.loaded] at placed
+  exact placed
 
 /-- The code of every function of a unit's object, at its symbol's address. -/
 theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
@@ -658,9 +704,10 @@ theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
     ∃ addr bytes, link.program.symbolAddr fn.name = some addr ∧ L.codeAlign ∣ addr ∧
       Backend.patchedBytes (link.program.placementAt addr) fn.asm = some bytes ∧
       ⟨addr, bytes⟩ ∈ link.program.code := by
-  have unitFound : run.units[index]? = some step.unit := by
-    rw [link.compiles.units]; simp [found]
-  have objectFound : link.link.objects[index]? = some step.unit.object := by
+  have unitFound : (run.cUnits ++ run.units)[run.cUnits.length + index]? = some step.unit := by
+    rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, link.compiles.units]
+    simp [found]
+  have objectFound : link.link.objects[run.cUnits.length + index]? = some step.unit.object := by
     rw [link.objects, List.getElem?_append_left (by
       simpa using (List.getElem?_eq_some_iff.mp unitFound).1), List.getElem?_map, unitFound]
     rfl
@@ -670,15 +717,16 @@ theorem fn_code (proved : L.Facts) {index : Nat} {step : CompileStep}
     here.patched _ rfl rfl, here.piece⟩
 
 /-- **The link places each module as `UnitPlaced` says**: each function of its object at its
-symbol's address by `fn_placed`, and each declaration of the unit and of the compile is the one its
-symbol finds, by `find_decl`. -/
-theorem unitPlaced (proved : L.Facts) {index : Nat} {step : CompileStep}
+symbol's address by `fn_placed`, where no C entry sits, because the function's symbol is one the
+unit declares, and each declaration of the unit and of the compile is the one its symbol finds, by
+`find_decl`. -/
+theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {step : CompileStep}
     (found : steps[index]? = some step) : UnitPlaced link.program step := by
   have after := link.compiles.compile index step found
   have stepUnit : step.unit ∈ run.units := by
     rw [link.compiles.units]; exact List.mem_map_of_mem (List.mem_of_getElem? found)
   refine ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_,
-    proved.loadEnv_syscalls _ _⟩
+    by rw [show link.program.env = run.env L from rfl, linked.syscalls]⟩
   · obtain ⟨parts', partsOk', facts, objectIs, -⟩ := (Driver.compileUnit_facts after.compiled).parts
     rw [partsOk] at partsOk'
     cases partsOk'
@@ -687,7 +735,17 @@ theorem unitPlaced (proved : L.Facts) {index : Nat} {step : CompileStep}
     rw [← objectIs] at placed
     obtain ⟨addr, bytes, symbolIs, aligned, patched, piece⟩ :=
       fn_code proved found placed (proved.relocs instrs _ assembled)
-    exact ⟨addr, named ▸ symbolIs, proved.loadEnv_noC _ _ _, instrs, fn.asm, bytes, selected,
+    -- the function's symbol is one its unit declares, so no C entry is at its address
+    have defined : fn.name ∈ step.unit.object.definedGlobals :=
+      List.mem_map.mpr ⟨_, List.mem_filter.mpr ⟨placed.symbol, by simp⟩, rfl⟩
+    obtain ⟨decl, declMember, declName⟩ := Driver.compileUnit_defines after.compiled _ defined
+    have declared : fn.name ∈ declaredSymbols (run.cUnits ++ run.units) := by
+      rw [declaredSymbols, link.exports_eq, ← declName]
+      exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨step.unit, stepUnit, declMember⟩)
+    have below : addr < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.le_add_right _ _) (link.codeIn linked _ piece).noWrap
+    have noC := linked.apart _ declared addr (by rw [← link.symbolAddr_eq]; exact symbolIs) below
+    exact ⟨addr, named ▸ symbolIs, noC, instrs, fn.asm, bytes, selected,
       assembled, Nat.mod_eq_zero_of_dvd aligned,
       (proved.patch_eq instrs _ _ assembled).trans patched, piece⟩
   · have exported : decl ∈ CompiledUnit.exports run.units := by
@@ -700,7 +758,8 @@ theorem unitPlaced (proved : L.Facts) {index : Nat} {step : CompileStep}
     simp [program, link.find_decl exported]
 
 /-- A symbol a unit declares names a function of a compile's module, which the program places. -/
-theorem decl_placed (proved : L.Facts) {decl : Core.Decl} (member : decl ∈ CompiledUnit.exports run.units) :
+theorem decl_placed (proved : L.Facts) (linked : run.CLinked L) {decl : Core.Decl}
+    (member : decl ∈ CompiledUnit.exports run.units) :
     (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = decl.name) ∧
       ∃ addr, link.program.symbolAddr decl.name = some addr := by
   obtain ⟨unit, unitMem, declMem⟩ := List.mem_flatMap.mp member
@@ -723,7 +782,8 @@ theorem decl_placed (proved : L.Facts) {decl : Core.Decl} (member : decl ∈ Com
   obtain ⟨position, fFound⟩ := List.getElem?_of_mem fMem
   obtain ⟨compiled, -, compiledOk, -, -⟩ := declareFns_at concrete.2 declared position f fFound
   have allocated := (Driver.compiledFn_facts compiledOk).allocated
-  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced proved found).code parts partsOk compiled.allocated
+  obtain ⟨addr, symbolIs, -⟩ := (link.unitPlaced proved linked found).code parts partsOk
+    compiled.allocated
     (List.mem_of_find?_eq_some allocated)
   have sameName := List.find?_some allocated
   simp only [decide_eq_true_eq] at sameName
@@ -733,25 +793,22 @@ theorem decl_placed (proved : L.Facts) {decl : Core.Decl} (member : decl ∈ Com
 end RunLink
 
 /-- **The link and the loader give every run of a linked program what `ProgramBuilt` lists.** The
-link of a Linux target links the units' objects and the reactor's, `linkUnits_linux`, and the loader
-starts the image in its state, by `elf_verified`, so `fn_placed` places each function of each
-unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry
-symbol, which is the loader's entry. No unit calls C, by `Steps.noC`, and the link then refuses
-`init` and `step` without bounded stacks, so their stacks fit the stack bound and the loader's
-stack region. -/
+link of a Linux target links the C units' objects, the units' and the reactor's, `linkUnits_linux`,
+and the loader starts the image in its state, by `elf_verified`, so `fn_placed` places each function
+of each unit's object and the reactor's code at their symbols' addresses, the reactor's at the entry
+symbol, which is the loader's entry. The stacks of `init` and `step` are within the code's stack,
+which fits the loader's stack region, and within the stack bound when there is one. -/
 theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
-    (assumptions : run.Assumptions L.target) {steps : List CompileStep}
+    (assumptions : run.Assumptions L.target) (linked : run.CLinked L) {steps : List CompileStep}
     (compiles : Steps L.toolchain run.units steps) : Nonempty (ProgramBuilt L run steps) := by
-  obtain ⟨linux⟩ := linkUnits_linux assumptions.links fun unit member => by
-    rw [compiles.units] at member
-    obtain ⟨step, stepMember, rfl⟩ := List.mem_map.mp member
-    exact compiles.noC assumptions.links step stepMember
+  obtain ⟨linux⟩ := linkUnits_linux assumptions.links
   obtain ⟨-, resolution, resolved, -, -, start, startFound, -, entryIs, -, -⟩ :=
     link_ok ⟨_, _, _, linux.linked⟩
   have loads := assumptions.loads
   rw [linux.executable] at loads
   have formatLinked : (ObjectFormat.elf L.textLayout.machine).link
-      (run.units.map (·.object) ++ [linux.stub]) { entry := "_start" } = .ok run.built.image := by
+      ((run.cUnits ++ run.units).map (·.object) ++ [linux.stub]) { entry := "_start" } =
+        .ok run.built.image := by
     simp only [ObjectFormat.elf, bind, Except.bind]
     rw [show ({ ({ entry := "_start" } : LinkOptions) with machine := L.textLayout.machine } :
       LinkOptions) = { entry := "_start", machine := L.textLayout.machine } from rfl, linux.linked]
@@ -762,8 +819,9 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
     { link := { objects := _, opts := _, image := run.built.image, resolution, config := run.config,
                 loaded := run.loaded, linked := linux.linked, resolved, state, disjoint, sized,
                 biasAligned := Elf.load_bias_aligned loads }
-      linux, objects := rfl, loaded := rfl, compiles,
-      distinct := (linkUnits_symbols assumptions.links).1 }
+      linux, objects := rfl, opts := rfl, image := rfl, config := rfl, loaded := rfl, compiles,
+      distinct := (linkUnits_symbols assumptions.links).1, cDeclare := assumptions.cDeclare }
+  have exports := link.exports_eq
   -- the reactor's object holds its code, which the link places at the entry symbol
   have stubOk := linux.stubOk
   simp only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
@@ -771,7 +829,8 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   obtain ⟨-, asm, assembled, placedOk⟩ := stubOk
   obtain ⟨fn, named, rfl, placed⟩ :=
     placeObject_fn_of proved placedOk (by simpa using ⟨_, assembled⟩) List.mem_cons_self
-  have stubFound : link.link.objects[run.units.length]? = some linux.stub := by simp [link]
+  have stubFound : link.link.objects[(run.cUnits ++ run.units).length]? = some linux.stub := by
+    simp [link]
   obtain ⟨addr, bytes, here⟩ := link.link.fn_placed stubFound placed (proved.relocs _ _ assembled)
     proved.fnAlign_pos proved.fnAlign_dvd_page
   have symbolIs := here.symbol
@@ -783,9 +842,12 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   have entryAt : run.loaded.entry = link.link.bias + start.addr := by
     rw [← link.loaded, LoadedLink.loaded_eq]
     exact congrArg (link.link.bias + ·) entryIs
+  have initFound := linux.initFound
+  have stepFound := linux.stepFound
+  rw [exports] at initFound stepFound
   refine ⟨{ program := link.program, env := rfl, core := rfl,
             units := fun step member =>
-              link.unitPlaced proved (List.getElem?_of_mem member).choose_spec,
+              link.unitPlaced proved linked (List.getElem?_of_mem member).choose_spec,
             placement := link.program.placementAt (link.link.bias + start.addr), asm := fn.asm,
             bytes, assembled,
             aligned := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans proved.codeAlign_dvd aligned),
@@ -794,34 +856,43 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
             start := by
               simp only [Backend.SelTarget.codeAddr, proved.offset_zero _ _ assembled, Nat.add_zero,
                 entryAt]
-            code := rfl, symbols := rfl, codeIn := link.link.textCode_in proved run.oracle,
+            code := rfl, symbols := rfl, codeIn := link.codeIn linked,
+            addrs := link.symbolAddr_eq, cStack := fun sym absent => ?_,
             entries := ?_, initSteps := ?_, stepSteps := ?_ }⟩
+  · -- no declaration names a symbol no unit declares
+    have none : Core.Decl.find? (CompiledUnit.exports run.units) sym = none := by
+      refine List.find?_eq_none.mpr fun decl member named => absent ?_
+      have same : decl.name = sym := by simpa using named
+      rw [← same]
+      exact List.mem_map_of_mem (f := Core.Decl.name) member
+    simp [RunLink.program, none]
   · intro sym isEntry
     obtain ⟨decl, found, sig, stackLe⟩ : ∃ decl,
         Core.Decl.find? (CompiledUnit.exports run.units) sym = some decl ∧
           decl.sig = run.entry.reactorSig ∧ decl.stack ≤ max linux.init.stack linux.step.stack := by
       rcases isEntry with rfl | rfl
-      · exact ⟨_, linux.initFound, linux.initSig, Nat.le_max_left _ _⟩
-      · exact ⟨_, linux.stepFound, linux.stepSig, Nat.le_max_right _ _⟩
+      · exact ⟨_, initFound, linux.initSig, Nat.le_max_left _ _⟩
+      · exact ⟨_, stepFound, linux.stepSig, Nat.le_max_right _ _⟩
     have named : decl.name = sym := by simpa using List.find?_some found
-    obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved (List.mem_of_find?_eq_some found)
+    obtain ⟨fnIn, addrIn⟩ := link.decl_placed proved linked (List.mem_of_find?_eq_some found)
     rw [named] at fnIn addrIn
-    have fits := Nat.le_trans (Nat.add_le_add_left stackLe _)
-      (assumptions.stackFits _ linux.stackBound)
+    have codeStack := linux.codeStack
+    have fits := assumptions.stackFits
     simp only [RunLink.program, found, Option.map_some, Option.getD_some]
-    refine ⟨fnIn, addrIn, by rw [sig], fits, fun bound isBound => ?_⟩
-    rw [linux.stackBound] at isBound
-    cases isBound
-    exact Nat.add_le_add_left stackLe _
+    refine ⟨fnIn, addrIn, by rw [sig], by simp only [HeadlineRun.rootBytes]; omega,
+      fun bound isBound => ?_⟩
+    rw [linux.stackBound bound isBound, codeStack]
+    simp only [HeadlineRun.rootBytes]
+    omega
   all_goals
     intro bound isBound
-    obtain ⟨initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
+    obtain ⟨initBounded, stepBounded, initConst, stepConst, rfl⟩ := linux.stepBound bound isBound
     have := le_powerOfTwoAbove
       (max ((L.stubSteps (run.entry.root.size .w64)).1 + linux.init.cost.const)
         ((L.stubSteps (run.entry.root.size .w64)).2 + linux.step.cost.const))
   · refine ⟨linux.init.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
-    simp [RunLink.program, linux.initFound, Core.Decl.bound, linux.bounded.1, initConst]
+    simp [RunLink.program, initFound, Core.Decl.bound, initBounded, initConst]
   · refine ⟨linux.step.cost.const, ?_, by simp only [HeadlineRun.rootBytes]; omega⟩
-    simp [RunLink.program, linux.stepFound, Core.Decl.bound, linux.bounded.2, stepConst]
+    simp [RunLink.program, stepFound, Core.Decl.bound, stepBounded, stepConst]
 
 end Millipede.Link
