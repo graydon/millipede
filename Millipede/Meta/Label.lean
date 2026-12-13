@@ -24,6 +24,15 @@ of a callee, whose labels its declaration publishes in `FnDecl.labels`. A `retur
 function that reaches the world is refused under a program counter above the least label, because
 its event shows that the call was made. A loop's body is walked again until no label changes.
 
+A label variable is a section variable that the signature names and whose type has an instance of
+`LabelLattice`. It is in scope while the types are read, and erased with the labels, so the
+function is checked once and is not generic in Core. A label of the walk is a constant label
+joined with a set of variables, and it flows to another when its constant flows and its variables
+are among the other's. A caller takes each variable of its callee as the join of the arguments at
+the parameters that name it. The length of a slice has the slice's label for a flow, as Core's
+check gives it, while constant-time mode, whose bodies may take time that depends on lengths,
+sees a parameter's length as public.
+
 In constant-time mode, set by `set_option mp.constantTime true`, the check also refuses a label
 above the least one on a branch condition, a loop bound, the scrutinee of a `match`, an array
 index, a bound of a slice, an operand of an operation in `ctVariableLatency`, and an argument of
@@ -84,8 +93,9 @@ partial def exprLabels (e : Expr) : StateT NameSet MetaM (List Expr) := do
   let e ← instantiateMVars e
   if e.isAppOfArity ``Millipede.Labeled 3 then
     let label := e.getArg! 1
-    if label.hasFVar || label.hasMVar then
-      throwError "the label{indentExpr label}\nmust be known before the program runs"
+    if (label.hasFVar && !label.isFVar) || label.hasMVar then
+      throwError "the label{indentExpr label}\nmust be known before the program runs, or be a label \
+        variable"
     return label :: (← exprLabels (e.getArg! 2))
   let some c := e.getAppFn.constName? | return []
   let fromArgs ← e.getAppArgs.toList.flatMapM exprLabels
@@ -169,13 +179,12 @@ structure Lattice where
   /-- the class of the capability that `declassify` or `endorse` requires, if one is required -/
   release : Option Name
 
-/-- The lattice of the labels `labels`, which must all have one type, or none when there are no
-labels. -/
-def latticeOf? (labels : List Expr) : MetaM (Option Lattice) := do
-  let some first := labels.head? | return none
-  let type ← instantiateMVars (← inferType first)
-  for l in labels do
-    let ty ← inferType l
+/-- The lattice whose labels have the types `types`, which must all be one, or none when there
+are none. -/
+def latticeOf? (types : List Expr) : MetaM (Option Lattice) := do
+  let some type := types.head? | return none
+  let type ← instantiateMVars type
+  for ty in types do
     unless ← isDefEq ty type do
       throwError "one function mixes labels of `{type}` and of `{ty}`, but its labels are drawn \
         from one lattice"
@@ -187,6 +196,15 @@ def latticeOf? (labels : List Expr) : MetaM (Option Lattice) := do
     | .app (.app (.const ``Option.some _) _) (.lit (.strVal cls)) => some cls.toName
     | _ => none
   return some { type, inst, bot := ← field ``Millipede.LabelLattice.bot, integrity, release }
+
+/-- A label as the walk keeps it: a reduced label of the lattice joined with some of the function's
+label variables, by index, in increasing order. This is data. -/
+structure Lab where
+  /-- the constant part, reduced -/
+  c : Expr
+  /-- the label variables it joins -/
+  vs : List Nat := []
+  deriving BEq, Inhabited
 
 namespace Lattice
 
@@ -202,14 +220,26 @@ def join (lat : Lattice) (a b : Expr) : MetaM Expr := do
   if a == lat.bot then return b
   reduceLabel (mkApp4 (mkConst ``Millipede.LabelLattice.join) lat.type lat.inst a b)
 
-/-- The join of `labels`, reduced. -/
-def joinAll (lat : Lattice) (labels : List Expr) : MetaM Expr := do
-  labels.foldlM (fun acc l => do lat.join acc (← reduceLabel l)) lat.bot
+/-- Whether `a` flows to `b`: its constant part flows to `b`'s and its variables are among `b`'s,
+which holds at every value of the variables. -/
+def labLe (lat : Lattice) (a b : Lab) : MetaM Bool :=
+  return a.vs.all b.vs.contains && (← lat.le a.c b.c)
 
-/-- What a declaration publishes of a label: `none` for the least one, written as no label. -/
-def published (lat : Lattice) (labels : List Expr) : MetaM (Option Expr) := do
-  if labels.isEmpty then return none
-  return some (← lat.joinAll labels)
+/-- The join of `a` and `b`, part by part. -/
+def labJoin (lat : Lattice) (a b : Lab) : MetaM Lab :=
+  return { c := ← lat.join a.c b.c, vs := (a.vs ++ b.vs).eraseDups.mergeSort }
+
+/-- The join of the labels `labels` written in types, where a variable is one of `vars`. -/
+def labOf (lat : Lattice) (vars : List Expr) (labels : List Expr) : MetaM Lab :=
+  labels.foldlM (init := { c := lat.bot }) fun acc l => do
+    if l.isFVar then
+      let some k := vars.idxOf? l
+        | throwError "the label variable `{l}` is not named in the function's signature"
+      lat.labJoin acc { c := lat.bot, vs := [k] }
+    else lat.labJoin acc { c := ← reduceLabel l }
+
+/-- What a declaration publishes of the constant part of a label: `none` for the least one. -/
+def published (lat : Lattice) (l : Lab) : Option Expr := if l.c == lat.bot then none else some l.c
 
 end Lattice
 
@@ -217,26 +247,63 @@ end Lattice
 def externLabels (binders : Array Syntax) (resultStx : Term) : SliceM LabelSig := do
   let params ← paramLabels binders
   let result ← typeLabels resultStx
-  let some lat ← latticeOf? (params.flatten ++ result) | return {}
-  return { params := ← params.mapM fun ls => do return ← lat.published ls, result := ← lat.published result }
+  let some lat ← latticeOf? (← (params.flatten ++ result).mapM fun l => inferType l) | return {}
+  let pub (ls : List Expr) : MetaM (Option Expr) := return lat.published (← lat.labOf [] ls)
+  return { params := ← params.mapM fun ls => pub ls, result := ← pub result,
+           lattice := some lat.type }
+
+/-! ## Label variables -/
+
+/-- The label variables of the function whose binders and result type are `signature`: the section
+variables that the signature names and whose types have an instance of `LabelLattice`, each with
+its type, in the order they are declared. -/
+def labelVars (signature : Array Syntax) : Command.CommandElabM (List (Name × Expr)) := do
+  let named := signature.toList.flatMap identsIn
+  Command.runTermElabM fun vars => vars.toList.filterMapM fun x => do
+    let decl ← x.fvarId!.getDecl
+    let ty ← instantiateMVars decl.type
+    unless named.contains decl.userName && !ty.hasFVar do return none
+    let inst ← synthInstance? (mkApp (mkConst ``Millipede.LabelLattice) ty)
+    return inst.map fun _ => (decl.userName, ty)
+
+/-- Run `x` with the label variables `vars` in its local context, so that the labels of the types
+it reads may name them. They are not parameters of the function, whose labels are erased. -/
+def withLabelVars {α : Type} (vars : List (Name × Expr)) (x : TermElabM α) : TermElabM α :=
+  vars.foldr (fun (n, ty) k => withLocalDeclD n ty fun _ => k) x
 
 /-! ## The walk -/
 
-/-- What the walk of a body reads: the lattice, the function, the fixed labels of its parameters
-and labelled `let`s, the label of its result, the program counter, and the mode. This is data. -/
+/-- A label of the walk with the part of it that lengths of slices give: constant-time mode reads
+`ct`, which leaves the lengths out because a body's time may depend on them, and a flow reads
+`flow`, which joins them in. This is data. -/
+structure Lbl where
+  /-- the label without the lengths -/
+  ct : Lab
+  /-- the label with the lengths -/
+  flow : Lab
+  deriving BEq, Inhabited
+
+/-- The label `l` with no part from lengths. -/
+def Lbl.of (l : Lab) : Lbl := ⟨l, l⟩
+
+/-- What the walk of a body reads: the lattice, the function, the names of its label variables,
+the fixed labels of its parameters and labelled `let`s, the label of its result, the program
+counter, and the mode. This is data. -/
 structure LabelCx where
   /-- the lattice -/
   lat : Lattice
   /-- the function being checked -/
   fn : Name
+  /-- the names of the function's label variables -/
+  names : List Name
   /-- the fixed label of each parameter and labelled `let`, by unique id -/
-  fixed : Std.HashMap Nat Expr
-  /-- the unique ids of the parameters, whose slices' lengths are public -/
+  fixed : Std.HashMap Nat Lbl
+  /-- the unique ids of the parameters, whose slices' lengths are public in constant-time mode -/
   params : List Nat
   /-- the label of the result, or none when the result is `Unit` and shows nothing -/
-  target? : Option Expr
+  target? : Option Lbl
   /-- the label of the control path -/
-  pc : Expr
+  pc : Lbl
   /-- whether the function is checked in constant-time mode -/
   ct : Bool
 
@@ -245,11 +312,11 @@ bounds of each slice bound by `let`, and the join of the program counters at whi
 left a block early. This is data. -/
 structure LabelState where
   /-- the label of each variable that is not fixed, by unique id -/
-  vars : Std.HashMap Nat Expr := {}
-  /-- the label of the length of each slice bound by `let`, by unique id -/
-  lens : Std.HashMap Nat Expr := {}
+  vars : Std.HashMap Nat Lbl := {}
+  /-- the label of the bounds of each slice bound by `let`, by unique id -/
+  lens : Std.HashMap Nat Lbl := {}
   /-- the join of the program counters at each `return`, `break` and `continue` so far -/
-  exit : Expr
+  exit : Lbl
   /-- whether a label rose since the flag was last cleared, which a loop walks again on -/
   changed : Bool := false
 
@@ -258,45 +325,58 @@ abbrev LabelM := StateT LabelState MetaM
 
 namespace LabelCx
 
+/-- The least label. -/
+def bot (cx : LabelCx) : Lbl := .of { c := cx.lat.bot }
+
+/-- The join of `a` and `b`, part by part. -/
+def join (cx : LabelCx) (a b : Lbl) : MetaM Lbl :=
+  return { ct := ← cx.lat.labJoin a.ct b.ct, flow := ← cx.lat.labJoin a.flow b.flow }
+
+/-- The label `l` as a message: its constant part, its variables, or both joined. -/
+def shown (cx : LabelCx) (l : Lab) : MetaM MessageData := do
+  let vars := l.vs.map fun k => m!"{cx.names.getD k `_}"
+  if l.c == cx.lat.bot && !vars.isEmpty then return .joinSep vars " ⊔ "
+  return .joinSep (m!"{← ppExpr l.c}" :: vars) " ⊔ "
+
 /-- The program counter now: the control path's label and the label of every early exit so far. -/
-def pcNow (cx : LabelCx) : LabelM Expr := do cx.lat.join cx.pc (← get).exit
+def pcNow (cx : LabelCx) : LabelM Lbl := do cx.join cx.pc (← get).exit
 
 /-- The context under a branch on a value of label `l`. -/
-def under (cx : LabelCx) (l : Expr) : LabelM LabelCx := return { cx with pc := ← cx.lat.join cx.pc l }
+def under (cx : LabelCx) (l : Lbl) : LabelM LabelCx := return { cx with pc := ← cx.join cx.pc l }
 
 /-- Refuse `l` unless it flows to `target`. -/
-def flows (cx : LabelCx) (what : MessageData) (l target : Expr) : LabelM Unit := do
-  unless ← cx.lat.le l target do
-    throwError "in `{cx.fn}`, {what} has the label `{← ppExpr l}`, which does not flow to \
-      `{← ppExpr target}`"
+def flows (cx : LabelCx) (what : MessageData) (l target : Lbl) : LabelM Unit := do
+  unless ← cx.lat.labLe l.flow target.flow do
+    throwError "in `{cx.fn}`, {what} has the label `{← cx.shown l.flow}`, which does not flow to \
+      `{← cx.shown target.flow}`"
 
 /-- In constant-time mode, refuse `l` above the least label for `what`. -/
-def constant (cx : LabelCx) (what : MessageData) (l : Expr) : LabelM Unit := do
-  if cx.ct && !(← cx.lat.le l cx.lat.bot) then
+def constant (cx : LabelCx) (what : MessageData) (l : Lbl) : LabelM Unit := do
+  if cx.ct && !(← cx.lat.labLe l.ct cx.bot.ct) then
     throwError "`{cx.fn}` is checked in constant-time mode, but {what} has the label \
-      `{← ppExpr l}`, so its time would depend on a secret"
+      `{← cx.shown l.ct}`, so its time would depend on a secret"
 
 /-- The label of the variable `id`. -/
-def varLabel (cx : LabelCx) (id : Nat) : LabelM Expr := do
+def varLabel (cx : LabelCx) (id : Nat) : LabelM Lbl := do
   match cx.fixed.get? id with
   | some l => pure l
-  | none => return (← get).vars.getD id cx.lat.bot
+  | none => return (← get).vars.getD id cx.bot
 
 /-- Let the variable `id` hold a value of label `l`: check it against a fixed label, or raise an
 inferred one. -/
-def raise (cx : LabelCx) (id : Nat) (l : Expr) (what : MessageData) : LabelM Unit := do
+def raise (cx : LabelCx) (id : Nat) (l : Lbl) (what : MessageData) : LabelM Unit := do
   match cx.fixed.get? id with
   | some fixed => cx.flows what l fixed
   | none =>
     let old ← cx.varLabel id
-    let new ← cx.lat.join old l
+    let new ← cx.join old l
     unless new == old do
       modify fun s => { s with vars := s.vars.insert id new, changed := true }
 
 /-- Leave a block early at the program counter now. -/
 def leave (cx : LabelCx) : LabelM Unit := do
   let s ← get
-  let exit ← cx.lat.join s.exit cx.pc
+  let exit ← cx.join s.exit cx.pc
   unless exit == s.exit do set { s with exit, changed := true }
 
 end LabelCx
@@ -318,20 +398,20 @@ def opShown : BinOp → String
 
 mutual
 /-- The label of an expression's value, with the checks of everything it evaluates. -/
-partial def exLabel (cx : LabelCx) : Ex → LabelM Expr
+partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
   | .var id .. => cx.varLabel id
-  | .lit .. | .unit => pure cx.lat.bot
+  | .lit .. | .unit => pure cx.bot
   | .bin op _ a b => do
-    let l ← cx.lat.join (← exLabel cx a) (← exLabel cx b)
+    let l ← cx.join (← exLabel cx a) (← exLabel cx b)
     if ctVariableLatency.contains op then
       cx.constant m!"an operand of `{opShown op}`, whose time on some target depends on it," l
     pure l
-  | .checked _ _ a b => do cx.lat.join (← exLabel cx a) (← exLabel cx b)
+  | .checked _ _ a b => do cx.join (← exLabel cx a) (← exLabel cx b)
   | .un _ _ _ a => exLabel cx a
   | .and a b | .or a b => do
     let la ← exLabel cx a
     cx.constant m!"the left operand of `&&` or `||`, which decides whether the right one runs," la
-    cx.lat.join la (← exLabel (← cx.under la) b)
+    cx.join la (← exLabel (← cx.under la) b)
   | .minLit a _ _ => do
     let l ← exLabel cx a
     cx.constant m!"the operand of `min`, which is compared and branched on," l
@@ -343,7 +423,7 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Expr
     let lc ← exLabel cx c
     cx.constant m!"the condition of an `if`" lc
     let cx' ← cx.under lc
-    cx.lat.join lc (← cx.lat.join (← exLabel cx' a) (← exLabel cx' b))
+    cx.join lc (← cx.join (← exLabel cx' a) (← exLabel cx' b))
   | .ctor _ _ _ payload => exLabel cx payload
   | .borrow _ p => placeLabel cx p
   | .proj e .. => exLabel cx e
@@ -352,75 +432,84 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Expr
     writePlace cx p (← exLabel cx e) m!"the value `replace` writes into `{(plRoot p).1}`"
     pure old
   | .slice _ p lo hi => do
-    let l ← cx.lat.join (← exLabel cx lo) (← exLabel cx hi)
+    let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
     cx.constant m!"a bound of a slice" l
-    cx.lat.join (← placeLabel cx p) l
+    cx.join (← placeLabel cx p) l
   | .len p => lenLabel cx p
   | .elem e i _ => do
     let li ← exLabel cx i
     cx.constant m!"an index" li
-    cx.lat.join (← exLabel cx e) li
+    cx.join (← exLabel cx e) li
 
 /-- The join of the labels of `es`. -/
-partial def joinEx (cx : LabelCx) (es : List Ex) : LabelM Expr :=
-  es.foldlM (fun acc e => do cx.lat.join acc (← exLabel cx e)) cx.lat.bot
+partial def joinEx (cx : LabelCx) (es : List Ex) : LabelM Lbl :=
+  es.foldlM (fun acc e => do cx.join acc (← exLabel cx e)) cx.bot
 
 /-- The label of the indices of a place, which choose the part it names. -/
-partial def indexLabel (cx : LabelCx) : Pl → LabelM Expr
-  | .var .. => pure cx.lat.bot
+partial def indexLabel (cx : LabelCx) : Pl → LabelM Lbl
+  | .var .. => pure cx.bot
   | .field base .. | .deref base _ => indexLabel cx base
   | .index base i _ => do
     let li ← exLabel cx i
     cx.constant m!"an array index" li
-    cx.lat.join (← indexLabel cx base) li
+    cx.join (← indexLabel cx base) li
 
 /-- The label of the value of a place: its root's and its indices'. -/
-partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Expr := do
-  cx.lat.join (← cx.varLabel (plRoot p).2) (← indexLabel cx p)
+partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
+  cx.join (← cx.varLabel (plRoot p).2) (← indexLabel cx p)
 
-/-- The label of the length of the slice place `p`: the least for a parameter, whose length its
-caller chose, and the label of its bounds for a slice bound by `let`. -/
-partial def lenLabel (cx : LabelCx) (p : Pl) : LabelM Expr := do
+/-- The label of the length of the slice place `p`. A flow sees the slice's own label, which is
+its contents', as Core's check does. Constant-time mode sees the least label for a parameter,
+whose length its caller chose, and the label of the bounds of a slice bound by `let`. -/
+partial def lenLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
+  let l ← placeLabel cx p
   match p with
   | .var id .. | .deref (.var id ..) _ =>
-    if cx.params.contains id then return cx.lat.bot
-    if let some l := (← get).lens.get? id then return l
-    placeLabel cx p
-  | _ => placeLabel cx p
+    if cx.params.contains id then return { l with ct := cx.bot.ct }
+    if let some bounds := (← get).lens.get? id then return { l with ct := bounds.ct }
+    pure l
+  | _ => pure l
 
 /-- Write a value of label `l` into the place `p`, at the program counter now. -/
-partial def writePlace (cx : LabelCx) (p : Pl) (l : Expr) (what : MessageData) : LabelM Unit := do
-  let l ← cx.lat.join l (← cx.lat.join (← cx.pcNow) (← indexLabel cx p))
+partial def writePlace (cx : LabelCx) (p : Pl) (l : Lbl) (what : MessageData) : LabelM Unit := do
+  let l ← cx.join l (← cx.join (← cx.pcNow) (← indexLabel cx p))
   cx.raise (plRoot p).2 l what
 
 /-- The label of a call's result, with the checks of its arguments against the callee's
-declaration. -/
-partial def callLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Expr := do
+declaration. Each label variable of the callee takes the join of the labels of the arguments at
+the parameters whose labels name it, the least value at which every argument flows. -/
+partial def callLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl := do
   if releaseNames.contains fn then return ← releaseLabel cx fn args
   let some decl := findFn? (← getEnv) fn | joinEx cx args
   let sig := decl.labels
   if decl.effectful then
     cx.flows m!"the call of `{fn}`, an event of the world that shows it was made," (← cx.pcNow)
-      cx.lat.bot
-  for (arg, k) in args.zipIdx do
+      cx.bot
+  let labels ← args.mapM fun arg => if arg.ty.holdsCap then pure cx.bot else exLabel cx arg
+  let mut inst := Array.replicate sig.vars.length cx.bot
+  for (l, vs) in labels.zip sig.paramVars do
+    for v in vs do inst := inst.set! v (← cx.join inst[v]! l)
+  let at_ (c : Option Expr) (vs : List Nat) : LabelM Lbl :=
+    vs.foldlM (fun acc v => cx.join acc inst[v]!) (.of { c := c.getD cx.lat.bot })
+  let result ← at_ sig.result sig.resultVars
+  for ((arg, l), k) in (args.zip labels).zipIdx do
     if arg.ty.holdsCap then continue
-    let target ← match sig.params[k]? with
-      | some (some l) => pure l
-      | _ => pure cx.lat.bot
-    let l ← exLabel cx arg
+    let target ← at_ sig.params[k]?.join (sig.paramVars[k]?.getD [])
     match arg with
     | .borrow true p | .slice true p .. =>
       let root := (plRoot p).1
       cx.flows m!"`{root}`, lent to `{fn}`," l target
-      writePlace cx p target m!"what `{fn}` writes into `{root}`"
+      -- what an extern writes comes from its answer, which may depend on all it is given
+      let written ← if decl.extern?.isSome then cx.join target result else pure target
+      writePlace cx p written m!"what `{fn}` writes into `{root}`"
     | _ => cx.flows m!"argument {k + 1} of `{fn}`" l target
     if decl.extern?.isNone && !sig.constantTime then
       cx.constant m!"argument {k + 1} of `{fn}`, which was not checked in constant-time mode," l
-  return sig.result.getD cx.lat.bot
+  return result
 
 /-- The label of `declassify v` or `endorse v`, the program counter now, with the checks of its
 capability. -/
-partial def releaseLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Expr := do
+partial def releaseLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl := do
   let (tok?, val) ← match args with
     | [v] => pure (none, v)
     | [t, v] => pure (some t, v)
@@ -450,9 +539,9 @@ mutual
 partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
   | .letDecl id name _ _ rhs => do
     let l ← exLabel cx rhs
-    cx.raise id (← cx.lat.join l (← cx.pcNow)) m!"the value bound to `{name}`"
+    cx.raise id (← cx.join l (← cx.pcNow)) m!"the value bound to `{name}`"
     if let .slice _ _ lo hi := rhs then
-      let bounds ← cx.lat.join (← exLabel cx lo) (← exLabel cx hi)
+      let bounds ← cx.join (← exLabel cx lo) (← exLabel cx hi)
       modify fun s => { s with lens := s.lens.insert id bounds }
   | .assign p rhs => do
     writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{(plRoot p).1}`"
@@ -463,21 +552,21 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
     blockLabels cx' value t
     blockLabels cx' value e
   | .loop id _ _ lo hi _ body => do
-    let l ← cx.lat.join (← exLabel cx lo) (← exLabel cx hi)
+    let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
     cx.constant m!"a bound of a loop" l
     let cx' ← cx.under l
     cx.raise id (← cx'.pcNow) m!"the counter of a loop"
     loopLabels cx' body 0
   | .brk | .cont => cx.leave
   | .ret e => do
-    let l ← cx.lat.join (← exLabel cx e) (← cx.pcNow)
+    let l ← cx.join (← exLabel cx e) (← cx.pcNow)
     if let some target := cx.target? then cx.flows m!"the value returned" l target
     cx.leave
   | .expr e => do
     let l ← exLabel cx e
     if value then
       if let some target := cx.target? then
-        cx.flows m!"the value of the body" (← cx.lat.join l (← cx.pcNow)) target
+        cx.flows m!"the value of the body" (← cx.join l (← cx.pcNow)) target
   | .matchEnum scrut arms => do
     let ls ← exLabel cx scrut
     cx.constant m!"the value a `match` takes apart" ls
@@ -615,29 +704,38 @@ releases and the labels its declaration publishes. -/
 def checkLabels (input : LabelInput) : SliceM Labelled := do
   let ct := mp.constantTime.get (← getOptions)
   let stripped := input.body.map stripSt
+  let releases := input.callees.any releaseNames.contains
   let params ← paramLabels input.binders
   let result ← typeLabels input.resultStx
   let anns ← letLabels input.bodyStx
   let env ← getEnv
-  let calleeLabels := input.callees.filterMap (findFn? env) |>.flatMap fun d =>
-    d.labels.result.toList ++ d.labels.params.filterMap id
-  let some lat ← latticeOf? (params.flatten ++ result ++ anns.flatMap (·.2) ++ calleeLabels)
-    | return { body := stripped, sig := { constantTime := ct } }
+  -- the lattice of each callee that names a label
+  let calleeTypes := input.callees.filterMap (findFn? env) |>.filterMap fun d =>
+    let s := d.labels
+    if s.params.any Option.isSome || s.result.isSome || !s.vars.isEmpty then s.lattice else none
+  let written := params.flatten ++ result ++ anns.flatMap (·.2)
+  let some lat ← latticeOf? ((← written.mapM fun l => inferType l) ++ calleeTypes)
+    | return { body := stripped, sig := { constantTime := ct, releases } }
   unless params.length == input.paramIds.length do
     throwError "the labels of the parameters of `{input.name}` were not all read"
-  let mut fixed : Std.HashMap Nat Expr := {}
-  for (id, labels) in input.paramIds.zip params do
-    fixed := fixed.insert id (← lat.joinAll labels)
+  -- the label variables, in the order the signature first names them
+  let vars := (params.flatten ++ result).filter (·.isFVar) |>.eraseDups
+  let paramLabels ← params.mapM fun ls => lat.labOf vars ls
+  let resultLabel ← lat.labOf vars result
+  let mut fixed : Std.HashMap Nat Lbl := {}
+  for (id, l) in input.paramIds.zip paramLabels do
+    fixed := fixed.insert id (.of l)
   for (id, labels) in Id.run ((claimLets input.body).run' anns) do
-    fixed := fixed.insert id (← lat.joinAll labels)
-  let resultLabel ← lat.joinAll result
-  let target? := if input.result == .unit then none else some resultLabel
-  let cx : LabelCx :=
-    { lat, fn := input.name, fixed, params := input.paramIds, target?, pc := lat.bot, ct }
-  discard <| (blockLabels cx (input.result != .unit) input.body).run { exit := lat.bot }
+    fixed := fixed.insert id (.of (← lat.labOf vars labels))
+  let names ← vars.mapM fun v => return (← v.fvarId!.getDecl).userName
+  let target? := if input.result == .unit then none else some (.of resultLabel)
+  let cx : LabelCx := { lat, fn := input.name, names, fixed, params := input.paramIds, target?,
+                        pc := .of { c := lat.bot }, ct }
+  discard <| (blockLabels cx (input.result != .unit) input.body).run { exit := cx.bot }
   return { body := stripped,
-           sig := { params := ← params.mapM fun ls => do return ← lat.published ls,
-                    result := ← lat.published result,
-                    constantTime := ct } }
+           sig := { params := paramLabels.map lat.published, result := lat.published resultLabel,
+                    constantTime := ct, vars := names, paramVars := paramLabels.map (·.vs),
+                    resultVars := resultLabel.vs, checked := true, releases,
+                    lattice := some lat.type } }
 
 end Millipede.Meta
