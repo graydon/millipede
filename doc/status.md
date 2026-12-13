@@ -3,7 +3,9 @@
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
 `Millipede.Link.Compose.x64_headline` proves it with no open claim, and
 `Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, with none either. The compiler builds
+`Millipede.Link.Headline.CStatement`, with none either. `Millipede.Link.Compose.a64_cheadline` and
+`Millipede.Link.Compose.rv64_cheadline` prove the form with C for AArch64 and RISC-V 64, resting
+also on the axioms `bv_decide` adds. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
@@ -130,11 +132,12 @@ declares both is bounded by them. A function that
 calls a C function that declares less, directly or through a callee, has a declaration marked unbounded, and a program whose
 `init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
 system calls themselves, the link refuses such a program when no unit calls C, because the
-headline needs the stack bound to show that the stack fits the loader's region. The x86-64
-machine model has no entries of C functions, so the headline theorem covers only programs that
-call no C: the units `Separate` compiles are all Millipede modules, and `Steps.noC` shows that the
-link leaves them no C function to call. It covers programs of concrete modules, which define no generic function and
-call no instance, because `Separate` does not list the units of instances. The link refuses a symbol two units declare, a C function that no object
+headline needs the stack bound to show that the stack fits the loader's region. The headline for
+programs that call C places an entry of each C function in the machine, whose call is one step, so
+it says nothing of the C code's own instructions. The headlines cover programs whose modules each
+define only generic functions or none, and whose instances `Separate` lists as compiles in the
+units of their generic functions, with the cost of each instance the open claim
+`Millipede.Link.InstanceCost.Statement`. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
 fields.
@@ -149,13 +152,22 @@ A generic function is compiled once for each instance a program calls, by
 `Millipede.Driver.compileInstance_ok` shows that a compiled instance has the symbol and signature
 its declaration gives, a stack within its declared stack, and a cost under the cost model,
 `Driver.modelCost`, within its declared cost. The cost of its code in machine steps is not
-checked against that declaration. The modules that define or call
-generic functions, and the units of instances, are not covered by `Millipede.Link.Separate`,
-whose modules are concrete. The Core statements of a generic function hold for every value of
-its parameters, and its callers cite them at the instance they call, as
-`Millipede/Tests/MetaGeneric.lean` checks. The evidence of the compiled instances is
-`Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the program
-`generic` of `scripts/test-multimodule.sh`.
+checked against that declaration. `Millipede.Link.Separate` lists the unit of each instance as a
+compile of its own, `Millipede.Link.CompileStep.Compiles.inst`, after the unit of its generic
+function and the units of the instances it calls, and `Millipede.Link.realise_steps` gives every
+function that is not generic code that realises its declaration, the functions of instances
+among them, when each instance's code costs at most its declaration, which is the open claim
+`Millipede.Link.InstanceCost.Statement`. That claim holds of some instances and not of others,
+because the declaration of a generic function bounds its cost under the cost model and not from
+code, so the headline covers a program with instances only when the claim holds of each of them;
+`Millipede/Tests/Programs/GenericHeadline.lean` computes it for the programs `generic` and
+`stack`, where it fails for the instances of `generic` and for three of the six of `stack`. A
+module that defines generic functions and functions that are not generic is not covered, and
+neither is a function that is not generic calling an instance its own module defines. The Core
+statements of a generic function hold for every value of its parameters, and its callers cite
+them at the instance they call, as `Millipede/Tests/MetaGeneric.lean` checks. The evidence of the
+compiled instances is `Millipede/Tests/Generic.lean`, which runs such a program on the machine
+model, and the programs `generic` and `stack` of `scripts/test-multimodule.sh`.
 
 ## Checks
 

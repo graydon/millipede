@@ -91,6 +91,21 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   bound additive across calls.
 - G5, tests that import programs: fixed by a test library that is not precompiled. The cause was
   two copies of the compiler's native code in one process.
+- F2, write cursors and sticky writers: keep. Field serialisers compose by list concatenation.
+  It found and fixed an exponential blow-up in proofs of chains of slice writes, which affected
+  read cursors too. Runs of more than about 32 writes must still be split into helpers for
+  `grind`.
+- G1, the C headline for AArch64 and RISC-V: proved. A Millipede function exported to C with a
+  hidden result still deviates from AAPCS64 on AArch64, which passes the pointer in `x8`. Fixing it
+  reshapes the realisation statements in `Link`, so it waits until nobody else is editing there.
+- G4, generic instances under the headline: the composition is proved, for modules that define
+  only generic functions or none. It rests on the new open claim `Link.InstanceCost.Statement`,
+  which is false for most example instances, by up to six times. The cause is that generic
+  declarations bound cost under the cost model rather than from the code. Until N5 fixes that, the
+  headline is vacuous for generic programs.
+- The inliner never substitutes a callee with a slice parameter, a non-tail `return` or a second
+  level of nesting, and leaves a call without saying so. A sticky writer's `put` is therefore a call
+  per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
 

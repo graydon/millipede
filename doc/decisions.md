@@ -1792,6 +1792,39 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
 
+## C on AArch64 and RISC-V 64 (G1)
+
+AArch64 and RISC-V place the entries of a program's C functions in their machine with
+`Backend.MachEnv.withC`, which both targets share, so that `A64.link_cfacts` and `RV64.link_cfacts`
+are the lookup by address that x86-64 proves, and `Compose.a64_cheadline` and
+`Compose.rv64_cheadline` follow from `Compose.link_cheadline`. A step of either machine adds at most
+one event whether or not it holds entries, because the event of a call of C ends no process, so one
+`step_events` serves the headlines with and without C.
+
+A Millipede function whose result goes through a hidden pointer should take and pass that pointer
+as the platform's C convention does, because `DECISIONS.md` 21 and 24 make every deviation a defect
+and C calls such a function as its convention says. On RISC-V it already does. The convention
+passes the pointer as the first word, as Millipede's word convention does, and leaves the result
+registers undefined after the call, so the pointer that a Millipede function gives back in `a0` is
+allowed, and a Millipede caller never reads the result word of such a call, which `lower` puts in a
+fresh slot that no code reads. `scripts/test-abi.sh` runs both directions on RISC-V with these calls.
+
+On AArch64 it does not, because AAPCS64 passes the pointer in `x8` and the other words from `x0`.
+Conforming changes what the theorem says a call is: the argument registers in `SelTarget.ArgsAt`,
+and so in `EntryOk`, `Realises` and every statement of `Link/` that carries them, depend on the
+callee's signature. That change is left for later, since the statements it touches are those that
+the work on the cost claim and on generic instances edits now. Until then the AArch64 harness leaves out the five cases whose Millipede function takes or
+passes a hidden pointer.
+
+The fixed-width harness runs both directions. Its `abi_enter` keeps the caller's registers in
+static memory instead of on the stack, so that a Millipede function called from C finds its stack
+arguments where C put them. Its seeds apply per architecture.
+
+`mp build` gets no syntax for C functions at absolute addresses. `linkUnits` takes them, and
+`Tests/CLink.lean` links and runs a program so on the machine model of each Linux target, but
+nothing places C code at a fixed address of an executable that Millipede's linker writes, so no
+test could run a program built that way. `doc/agents/NEXT.md` gives the design of the AArch64 change.
+
 ## Tests that import programs
 
 A module of `Millipede.Tests` that imported a module of `Millipede/Lib/` or `Millipede/Examples/`
@@ -1817,3 +1850,111 @@ checks that need a type of the library of arenas lived in the examples.
   is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
   `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
   `Millipede/Tests/Programs.lean`.
+
+## Instances under the headline
+
+The headline covered programs of concrete modules only, because `Link.Separate` did not list the
+units of instances. It now lists them, and `Link.realise_steps` composes them with the modules'.
+
+- A compile in `Separate` is a module's or an instance's, `Link.CompileStep.Compiles`. An
+  instance is compiled by `Driver.compileInstance` in its owner's unit, one of the units before it,
+  against the declarations `Driver.instanceKnown` reads from that unit and those of the instances
+  its body calls. The link reads only the lists the units record, as before, and every instance is
+  compiled in the unit of its generic function.
+- A compile step records the declarations of the instances its module calls beside its imports,
+  and `CompileStep.known` is both. `Link.StepFacts` says what either compile gives the link: the
+  stages up to the object, the unit's object, C functions and declarations, and for each function
+  that is not generic its compiled form and a declaration that covers the one `Driver.declare`
+  computes from its code, `Driver.DeclCovers`. A module's declarations are those, and an instance's
+  is its generic function's at the instance's arguments, whose stack the compile checks.
+- The declaration of an instance states more stack and cost than its code needs, so `FnBuild` asks
+  that the code's stack be within its symbol's and that its own declaration bound a call by no
+  more than its symbol's cost. `SelTarget.RealisesWithin.mono_need` and `RealisesCore.mono_cost`
+  carry a realisation to the larger bounds.
+- The cost of an instance is `Link.InstanceCost.Statement`, which each compile of an instance
+  assumes. The driver checks an instance's cost under the cost model against its declaration, not
+  the bound from its code, and the claim fails for some instances of the example programs.
+  `Tests/Programs/GenericHeadline.lean` computes it and pins which.
+- A module either defines only generic functions or none, and calls instances only at arguments
+  without placeholders, `CompileStep.separable`. A module that mixes the two is not covered: the
+  position of a function among the unit's declarations would differ from its position among the
+  module's functions, and a function that calls an instance its own module defines would need that
+  instance's unit before the module's.
+- No function calls a generic function directly: `Driver.checkCallSigs` and
+  `Driver.checkPublishedCalls` refuse such a call, and `Link.linkUnits` refuses a generic `init` or
+  `step`. A generic declaration has no code, so the theorems discharge only declarations that are
+  not generic.
+- `Driver.withInstances` places the instances of one owner in the order of their generic
+  functions, so that the unit of an instance follows the units of the instances it calls, as
+  `Separate` requires of the declarations a compile is made against.
+- `Core.Fn.meaning_renameCalls` relates the meaning of a body whose calls are renamed to its meaning
+  in the environment that looks up the renamed symbols, so the compiled instance, which calls its
+  callees under their instance symbols, has the meaning of the generic body at the instance.
+- The link of a test reads the units' objects only in a file that is not a module, and meta code
+  lives only in `Millipede/Meta/`, so `scripts/test-multimodule.sh` runs the check of
+  `Tests/Programs/GenericHeadline.lean` from a file it writes.
+## Write cursors
+
+- A writer is a cursor whose slice is exclusive. A parameter `(w : &mut Writer T)` is the two
+  parameters `(w_data : &mut [T])` and `(w : &mut Window)`, so a writer has the cursor's calling
+  convention, its recast of the window at a call and its final type `Window w.lo w.hi`, which says
+  that the position, the window's `lo`, only advances. `cursorParams?`, `cursorOf?`, `cursorArgs`
+  and the members of `Meta/Slice.lean` take a kind, read, write or sticky, rather than a second
+  copy of each function being written for writers.
+- A local writer `let mut w := buf.writer` names the array variable, the array of a `&mut`
+  parameter or the exclusive slice parameter it writes as its data, rather than binding an
+  exclusive slice to a local, which Core's checks refuse. `w.put b` is the assignment of element
+  `w.pos` of that place, then of the window, so Core and the borrow checker see only places they
+  already know.
+- A contract names `w.written`, the elements of the slice before the position, each byte or word
+  read as its natural number, as a contract reads every byte. It is computed from the slice and the
+  window, so a writer has no ghost state. `written_put` and `written_put_after` say what a write
+  does to it, and `length_written` is instantiated for every `written` that `grind` sees, so a
+  contract that states what a call appends also tells the caller where the position ends.
+- The window's type says that a writer's end does not grow, but a caller needs to know that it does
+  not move at all, to show that there is room for what it writes after a call. The postcondition of
+  every function that takes a writer therefore has the conjunct `w'.end = w.end`, which
+  `writerFacts` adds and the automation proves, and a function without `ensures` is given one. A
+  loop that writes keeps the end in its invariant, and the automation finds no such invariant, so
+  `putBytes` of `Millipede/Examples/WireA.lean` gives its own by `mp prove`. A type that fixed the end would have needed a
+  second window code in the typed terms, which `Typed.Code` and its soundness proof do not have.
+- `vcgen` reads three operations by triples rather than by unfolding them, so that each result is
+  a variable with equations: `Window.mk?`, which builds the window after a `put` or a call,
+  `Op.spanElems`, which gives the elements a call lends, and `Op.spanWrite`, which writes the
+  callee's elements back. Unfolded, a window holds the window before it once for each bound and
+  the array after a call holds the array before it twice, so the terms of a run of writes or
+  calls doubled with each one, and four calls took minutes. With the triples, six calls in a row
+  take seconds. The checked constructors of other structures with ghost data still unfold.
+- The triples of `Op.spanElems` and `Op.spanWrite` state the case of a span that covers the whole
+  array apart, as the branch of an `if`, because a writer is always lent whole. Stated only with
+  `take` and `drop`, the facts of six calls led `grind` to rewrite lists until it reached its
+  limit of instances.
+- `grind` in the proofs of `mp def` may instantiate to a generation of 32 rather than the default 8.
+  Each write of a run derives its fact from the one before, so a run of six writes passed the
+  default limit, and a header of a dozen fields would need about twice that.
+- A contract that appends an encoding gives its callers the position after the call through the
+  encoding's length, so an encoding defined in a contract has a lemma of its length tagged
+  `@[grind =]`, as `length_be16` and `Header.length_encode` of `Millipede/Examples/WireA.lean` are.
+  Without it, a caller cannot show that the next write has room.
+- `w.end` is the window's `hi`, an `abbrev` that Lean parses after a dot although `end` is a
+  keyword. `w.len` is the room left, as it is for a cursor.
+- A writer refuses `advance`, `dropBack`, `take`, `rest`, `peek` and `w[i]`, because a position
+  that moved without a write would make `w.written` hold bytes that no `put` wrote. A writer is not
+  lent to a cursor parameter, nor a cursor to a writer parameter.
+- Sticky failure is a second type over the same representation. `Sticky T` is a writer and a flag
+  `w_ok : &mut Bool`, a third parameter, so a sticky writer is lent to a writer parameter as its
+  writer, which lets a field of known size be written with obligations after one test of room. A
+  single type with the flag in every writer would add a parameter to every call and a conjunct
+  about the flag to every contract that has no use for it.
+- `w.put b` of a sticky writer is a call of `Millipede.Lib.Writer.stickyPut`, an `inline` function
+  whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
+  automation could not take apart: two writes in a row were not proved. The call is read through
+  its contract, `ok' → ok ∧ w'.written = w.written ++ [b]`, which is the fixed lemma of sticky
+  failure, and a run of writes composes it by list concatenation. A module that writes through a sticky writer therefore imports
+  `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
+  is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+- The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
+  assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
+  function's own contract states `w'.ok → w.ok` when its callers need it.
+- `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
+  is linear and so cannot be ignored.

@@ -194,6 +194,9 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
     let viewDecls : Array (Name × (Array Expr → TermElabM Expr)) :=
       vars.toArray.map fun (x, ty) => (x, fun _ => contractViewTy ty)
     withLocalDeclsD viewDecls fun views => do
+    -- a writer's `w.written` and `w.ok`
+    let writers ← writerViews vars real
+    withLocalDeclsD (writers.toArray.map fun (n, v) => (n, fun _ => inferType v)) fun wviews => do
       let body ← match prop? with
         | some p => do
           let e ← elabTermEnsuringType p (some (mkSort .zero))
@@ -201,7 +204,9 @@ def elabContract (vars : List (Name × MTy)) (prop? : Option Term)
           instantiateMVars e
         | none => pure (mkConst ``True)
       let viewVals := (vars.zip real.toList).toArray.map fun ((_, ty), v) => contractView ty v
-      let body := body.replaceFVars views viewVals
+      let body := (body.replaceFVars wviews (writers.toArray.map (·.2))).replaceFVars views viewVals
+      -- and that a writer's end stays
+      let body ← (← writerFacts vars real).foldlM (fun acc fact => mkAppM ``And #[acc, fact]) body
       mkLambdaFVars real body
 
 /-- Add a definition made by `mp def`, with its realizations enabled. An importing module sees

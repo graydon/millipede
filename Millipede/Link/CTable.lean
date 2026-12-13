@@ -25,7 +25,8 @@ no Millipede function sits at a C function's address, `Build.cAddress_apart`.
 
 `Headline.CStatement` is the headline theorem for programs whose units call C, with
 `Headline.Statement` the case that calls none. `Compose.link_cheadline` in `Link/CHeadline.lean`
-proves it for a target from `LinkTarget.CFacts`, and `Compose.x64_cheadline` for x86-64. A C
+proves it for a target from `LinkTarget.CFacts`, and `Compose.x64_cheadline`,
+`Compose.a64_cheadline` and `Compose.rv64_cheadline` for x86-64, AArch64 and RISC-V 64. A C
 function reaches `linkUnits` in one of two ways. It is given with its address, `cSymbols`, where
 the system places it, or it is the object of a unit that declares nothing, linked in the same
 call, which the linker places. Either way `Build.cAddress` reads its address, and the machine model
