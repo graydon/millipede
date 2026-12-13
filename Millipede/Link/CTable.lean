@@ -23,7 +23,8 @@ functions, or of one function at two signatures, since the machine finds an entr
 alone. `CApart` says that no Millipede function sits at a C function's address.
 
 `Headline.CStatement` is the headline theorem for programs whose units call C, with
-`Headline.Statement` the case that calls none. Today `linkUnits` accepts C functions as units that
+`Headline.Statement` the case that calls none. `Compose.link_cheadline` in `Link/CHeadline.lean`
+proves it for a target from `LinkTarget.CFacts`, and `Compose.x64_cheadline` for x86-64. Today `linkUnits` accepts C functions as units that
 declare nothing and define the symbols of their functions, linked in the same call, which stands
 for the system linker's step: the linker places the function's bytes, `Build.cAddress` reads where,
 and the machine model replaces the bytes by the entry.

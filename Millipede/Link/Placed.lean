@@ -454,8 +454,8 @@ end LoadedLink
 /-! ## What the link of a Linux target gives -/
 
 /-- What the link of units for a Linux target gives: the declarations of `init` and `step`, with
-the reactor's signature and bounded stacks, the reactor's object, the image of the units' objects
-and the reactor's, and the program's bounds. This is a mix: the first three fields are data, the
+the reactor's signature, the reactor's object, the image of the units' objects and the reactor's,
+the stack of the code and the program's bounds. This is a mix: the first three fields are data, the
 rest proofs. -/
 structure LinuxLinked (L : LinkTarget) (units : List CompiledUnit) (entry : ProgramEntry)
     (built : Build) where

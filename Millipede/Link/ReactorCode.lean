@@ -17,6 +17,12 @@ meanings within their declared stack and cost. A target's proof that its machine
 reactor, `ReactorSim`, starts from `ReactorCode.Holds`, and `Millipede.Link.reactorCode_holds`
 proves it from the claims of the passes.
 
+A run, `HeadlineRun`, may call C functions, whose entries its machine holds, `withC`.
+`HeadlineRun.CLinked` is what the proofs need of that machine: it runs the loaded program's code
+against the loaded program's oracle and system calls, a step adds at most one event, no symbol a
+unit declares is a C entry, and each C function a compile calls has its entry, whose call is
+Core's extern call.
+
 The file holds what any such proof needs of the call of a callee from the reactor: the root's view
 in memory, when the root passes by reference, what a source call of the reactor gives, and what the
 link gives the root.
