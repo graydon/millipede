@@ -66,7 +66,12 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
   for n in ops ++ #[``Option.bind_eq_some_iff, ``Option.pure_def] do
     grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
-  let vcArgs ← (#[f, mkCIdent ``Millipede.Spec.bind_ite] ++ specs).mapM fun i =>
+  -- each join is read with `Guard.bind_ite_tracks`, which tracks the places lent together
+  let lent := (← guardedFinals info.params).toArray.map fun (_, x) => mkIdent x
+  let places ← lent.pop.foldrM (init := lent.back!) fun x acc => `(Millipede.Guard.Both.mk $x $acc)
+  let join := mkIdent `__mp_join
+  haves := haves.push (← `(tactic| have $join := @Millipede.Guard.bind_ite_tracks _ $places))
+  let vcArgs ← (#[f, join] ++ specs).mapM fun i =>
     `(Lean.Parser.Tactic.simpLemma| $i:ident)
   let vc ← if loops == 0 then `(tactic| vcgen [$vcArgs,*])
     else `(tactic| vcgen [$vcArgs,*] invariants $invs*)
@@ -113,10 +118,10 @@ def guardedTy (id : Ident) : CommandElabM (Name × MTy) := do
 /-- Declare the guard of an enum whose places move along the transition relation `step`. -/
 def guardTransitions (c : Name) (step : Ident) : CommandElabM Unit := do
   let t := mkCIdent c
-  let inst := mkIdent (c ++ `guardTransitions)
-  let guarded := mkIdent (c ++ `guarded)
-  let relEq := mkIdent (c ++ `guarded_rel)
-  let reach := mkIdent (c ++ `reach_step)
+  let inst := rootIdent (c ++ `guardTransitions)
+  let guarded := rootIdent (c ++ `guarded)
+  let relEq := rootIdent (c ++ `guarded_rel)
+  let reach := rootIdent (c ++ `reach_step)
   elabGenerated (← `(public instance $inst:ident : Millipede.Guard.Transitions $t := ⟨$step⟩))
   elabGenerated (← `(public instance $guarded:ident : Millipede.Guarded $t :=
     Millipede.Guard.reachGuarded $step))
@@ -130,15 +135,15 @@ def guardTransitions (c : Name) (step : Ident) : CommandElabM Unit := do
 prove each operation's `keeps` from its contract. -/
 def guardOps (c : Name) (rel : Term) (ops : Array Ident) : CommandElabM Unit := do
   let t := mkCIdent c
-  let guarded := mkIdent (c ++ `guarded)
-  let relEq := mkIdent (c ++ `guarded_rel)
+  let guarded := rootIdent (c ++ `guarded)
+  let relEq := rootIdent (c ++ `guarded_rel)
   elabGenerated (← `(public instance $guarded:ident : Millipede.Guarded $t where
     rel := $rel
     refl := by intro a; grind
     trans := by intro a b c h₁ h₂; grind))
   elabGenerated (← `(@[grind =] public theorem $relEq (a b : $t) :
     Millipede.Guarded.rel a b = ($rel) a b := rfl))
-  elabGenerated (← `(public instance $(mkIdent (c ++ `guardLeaf)):ident : Millipede.Guard.Leaf $t :=
+  elabGenerated (← `(public instance $(rootIdent (c ++ `guardLeaf)):ident : Millipede.Guard.Leaf $t :=
     ⟨⟩))
   for op in ops do
     let some decl ← liftCoreM (resolveFn? op) | throwErrorAt op "`{op.getId}` is not a Millipede function"
@@ -199,17 +204,17 @@ def guardFields (c : Name) (ty : MTy) (frozen : Array Ident) : CommandElabM Unit
     if guarded then `(Millipede.Guarded.trans $(← part h₁ k) $(← part h₂ k))
     else `(Eq.trans $(← part h₁ k) $(← part h₂ k))
   let t := mkCIdent c
-  let guardedId := mkIdent (c ++ `guarded)
+  let guardedId := rootIdent (c ++ `guarded)
   let (refl, trans) ← liftTermElabM do
     if n == 1 then pure (refls[0]!, transs[0]!) else return (← `(⟨$refls,*⟩), ← `(⟨$transs,*⟩))
   elabGenerated (← `(public instance $guardedId:ident : Millipede.Guarded $t where
     rel a b := $rel
     refl _ := $refl
     trans := fun $h₁ $h₂ => $trans))
-  elabGenerated (← `(@[grind =] public theorem $(mkIdent (c ++ `guarded_rel)) (a b : $t) :
+  elabGenerated (← `(@[grind =] public theorem $(rootIdent (c ++ `guarded_rel)) (a b : $t) :
     Millipede.Guarded.rel a b = ($rel) := rfl))
   for f in frozen do
-    elabGenerated (← `(public instance $(mkIdent (c ++ f.getId.appendBefore "guardFrozen_")):ident :
+    elabGenerated (← `(public instance $(rootIdent (c ++ f.getId.appendBefore "guardFrozen_")):ident :
       Millipede.Guard.Frozen $t $(quote f.getId.toString) := ⟨⟩))
 
 /-! ## Programs -/

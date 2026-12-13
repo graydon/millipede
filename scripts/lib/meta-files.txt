@@ -15,6 +15,7 @@ Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
 Millipede/Meta/Guard.lean
+Millipede/Meta/GuardCommand.lean
 Millipede/Meta/Indices.lean
 Millipede/Meta/Ir.lean
 Millipede/Meta/Keeps.lean

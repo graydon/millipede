@@ -56,7 +56,9 @@ syntax (name := mpGuard) "mp " "guard " ident (mpGuardOps <|> mpGuardStep <|> mp
       let .enum _ ((first, none) :: _) := ty
         | throwErrorAt id "a write-once cell is an enum whose first constructor, its empty state, \
             has no payload"
-      let fill := mkIdent (c ++ `Fill)
+      -- the relation is named relative to the current namespace, which its constructor's type
+      -- refers to it by
+      let fill := mkIdent (c.replacePrefix (← getCurrNamespace) .anonymous ++ `Fill)
       let (t, empty) := (mkCIdent c, mkCIdent first)
       elabGenerated (← `(public inductive $fill:ident : $t → $t → Prop where
         | fill (b : $t) : $fill $empty b))

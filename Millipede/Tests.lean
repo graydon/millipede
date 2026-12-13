@@ -50,3 +50,4 @@ public import Millipede.Tests.MetaNames
 public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaCExtern
 public import Millipede.Tests.CExternLedger
+public import Millipede.Tests.MetaRelation

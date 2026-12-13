@@ -13,8 +13,8 @@ to it carries the obligation that the diagram allows the move, which `mp def` de
 the `match` that fixes the state before it, and each function lent a connection publishes in
 `f.keeps` that its state only moved along the diagram.
 
-`receive` takes the bytes of a segment, charging each to a work budget, so its declaration also
-says that it only spent the budget. `Millipede.Examples.ConnB` keeps a table of these connections
+`drain` charges the bytes of a segment to a work budget, one unit each, so its declaration says
+that it only spent the budget, and `credit` counts them on an open connection. `Millipede.Examples.ConnB` keeps a table of these connections
 in a server's root, through their declarations alone.
 -/
 
@@ -114,14 +114,37 @@ mp def drain (b : &mut Budget) (n : UInt64) : UInt64 := do
     got := got +% 1
   got
 
--- receive up to `n` bytes on an open connection, one unit of work each, as far as the budget
--- lasts, and give the number received
-mp def receive (c : &mut Conn) (b : &mut Budget) (n : UInt64) : UInt64 := do
+-- count `n` bytes received on an open connection
+mp def credit (c : &mut Conn) (n : UInt64) : Unit := do
   match c.state with
-  | .established =>
-    let got := drain (&mut b) n
-    c.bytes := c.bytes +% got
-    return got
-  | _ => return 0
+  | .established => c.bytes := c.bytes +% n
+  | _ => return
+
+/-- A segment received for a connection. This is data. -/
+structure Segment where
+  /-- what the segment does: 1 opens, 2 acknowledges, 3 resets, 4 closes, 5 carries data, and
+  anything else is no segment -/
+  kind : UInt8
+  /-- the slot of the connection it is for -/
+  slot : UInt64
+  /-- the bytes of data it carries -/
+  len : UInt64
+  deriving Data
+
+-- apply the segment `seg` to the connection `c`, of which `got` bytes of data were paid for, and
+-- say whether it accepted a connection with identifier `id`
+mp def handle (c : &mut Conn) (seg : Segment) (id : UInt64) (got : UInt64) : Bool := do
+  let mut took := false
+  if seg.kind == 1 then
+    took := accept (&mut c) id
+  else if seg.kind == 2 then
+    acknowledge (&mut c)
+  else if seg.kind == 3 then
+    reset (&mut c)
+  else if seg.kind == 4 then
+    finish (&mut c)
+  else if seg.kind == 5 then
+    credit (&mut c) got
+  took
 
 end Millipede.Examples.Conn

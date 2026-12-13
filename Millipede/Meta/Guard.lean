@@ -94,6 +94,40 @@ instance Tracks.prod {σ α β : Type} [Tracks σ α] [Tracks σ β] : Tracks σ
 
 instance Tracks.self {σ : Type} [Guarded σ] : Tracks σ σ := ⟨fun p x => Guarded.rel p x⟩
 
+instance Tracks.sum {σ α β : Type} [Tracks σ α] [Tracks σ β] : Tracks σ (α ⊕ β) :=
+  ⟨fun p x => match x with
+    | .inl a => Tracks.holds p a
+    | .inr b => Tracks.holds p b⟩
+
+instance Tracks.loopStep {σ ρ β : Type} [Tracks σ β] : Tracks σ (Loop.Step ρ β) :=
+  ⟨fun p x => match x with
+    | .next s | .brk s | .ret _ s => Tracks.holds p s⟩
+
+/-- Two places lent to one function, which a value is tracked against at once. -/
+structure Both (σ τ : Type) where
+  /-- the first place's value when the function was called -/
+  fst : σ
+  /-- the second place's value, or the rest of the places -/
+  snd : τ
+
+instance Tracks.both {σ τ β : Type} [Tracks σ β] [Tracks τ β] : Tracks (Both σ τ) β :=
+  ⟨fun p x => Tracks.holds p.fst x ∧ Tracks.holds p.snd x⟩
+
+open Std.WP in
+/-- A statement after an `if` keeps the relation when the `if`'s result tracks the places lent
+`p` and the statement keeps the relation from every result that does. The proof of `f.keeps`
+hands this rule to `vcgen`, so each join of a body is verified once, as a loop is from its
+invariant, and the conditions stay linear in the number of `if`s in sequence. -/
+theorem bind_ite_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α] {c : Prop} [Decidable c]
+    {t e : Option α} {k : α → Option β} {post : β → Prop} {epost : Unit → Prop} :
+    Triple ((if c then t else e) >>= k)
+      (Lean.Order.meet (wp (if c then t else e) (fun r => Tracks.holds p r) epost)
+        (∀ r, Tracks.holds p r → wp (k r) post epost)) post epost := by
+  constructor
+  cases (if c then t else e) <;> simp
+  · intro h _; exact h
+  · intro h hk; exact hk _ h
+
 open Std.WP in
 /-- A partial-correctness triple, whose exception postcondition holds of everything, says that
 every result the program gives meets the postcondition. `f.keeps` is proved this way. -/

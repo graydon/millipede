@@ -505,8 +505,19 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
         Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
         Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
         <;> grind [Millipede.Effect.lt_pow_bits, $calleePre:ident])))
-    fun acc (y, (_, ty)) => match ty with
+    fun acc (y, (_, ty)) => match (match ty with | .ref _ t => t | t => t) with
       | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
+      -- and a structure's fields of an enum type are too
+      | .struct _ fields => do
+        let fs := (Array.range fields.length).map fun k =>
+          mkIdent (y.getId.appendAfter s!"_{k}")
+        let acc ← (fs.zip fields.toArray).foldlM (init := acc) fun acc (f, (_, fty)) =>
+          match fty with
+          | .enum .. | .result .. => `(tactic| (cases $f:ident <;> $acc))
+          | _ => pure acc
+        if fields.any (·.2 matches .enum .. | .result ..) then
+          `(tactic| (obtain ⟨$fs,*⟩ := $y:ident; $acc))
+        else pure acc
       | _ => pure acc
   let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
   let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)
