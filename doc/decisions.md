@@ -1370,6 +1370,133 @@ A `borrow2` of places that hold references is accepted by the checks but its val
 by a `let`, so the typing invariant asks a term's value to be of its type only when the type passes
 `Check.localTyOk`, which is all a `let` or a function's result needs.
 
+## The headline for programs that call C (N2)
+
+`Headline.CStatement` is proved for x86-64 by `Compose.x64_cheadline`. One proof serves both
+headlines: `Compose.link_run` gives the four properties for one run, `HeadlineRun`, which carries
+its C units and the entries its machine holds, from `HeadlineRun.CLinked`, what the chain needs of
+that machine. `Headline.Statement` is the run with no C, whose `CLinked` comes from the target's
+`Facts`, and `Headline.CStatement` the run with the table's entries, whose `CLinked` comes from the
+table's hypotheses and `LinkTarget.CFacts`. `CLinked` is per run rather than a second set of
+target-wide facts so that AArch64 and RISC-V, which have no proof of their call of C yet, keep
+their headline without one.
+
+The statement as first written was false, and was fixed rather than proved under weaker terms:
+
+- It took any table of addresses. It now takes the build's, `Build.cAddress`, and `Tests/CLink.lean`
+  shows a table one byte off giving a different trace.
+- It asked only that the stack region hold the stack bound, and a program that calls C has none, so
+  a tiny stack region met it. Both headlines now ask that the stack region hold
+  `Build.codeStack`, the reactor's frame and the larger declared stack of `init` and `step`, which
+  is the stack bound whenever there is one. A C function is charged `Driver.cStack`, the return
+  address, since the model's call of it is one step.
+- It allowed two entries at one address, two symbols or one symbol at two signatures, which a
+  lookup by address cannot tell apart. `cEntries` now refuses such a table.
+
+`CAssumptions` also asks that the C units declare no Millipede function, which the stand-in for the
+system linker meets. `linkUnits` still refuses `init` and `step` without bounded stacks when no unit
+calls C. The proof no longer needs that refusal, but it keeps a stack bound for every program
+without C, so the headline's stack property is not vacuous for them.
+
+C functions at given addresses. `Linker.LinkOptions.cSymbols` replaces `externs`, a list of names
+that nothing filled. It gives each C function that no object defines with its address, and the
+resolution starts from these as exports. An import of one then resolves to its address, an object
+that defines one is refused as a second definition, and `resolve_find` holds unchanged.
+`linkUnits` takes the list, defaulting to none. It accepts a C import that an object defines or that
+is given an address, and it refuses a symbol a unit declares at the address of a C function a unit
+calls. `Build.cAddress_apart` proves from that check what the hypothesis `CApart` assumed, so the
+hypothesis is gone from `Headline.CStatement`. The address is in the image's addresses, and the
+load bias moves it with the image, as when the system linker places C code in the same image.
+
+`cUnits` stays in the statement. `mp build … c [objects]` links C objects as units, and
+`scripts/test-examples.sh` builds three examples so. Dropping `cUnits` would leave those programs
+outside the theorem, which would weaken it. The statement takes both: C objects and C functions at
+addresses.
+
+## Event budgets
+
+- A budget counts the events of one class, and an event is of class `c` when its extern lists
+  `c`. The classes an extern lists are those it declares and each class they begin with, so a
+  budget of `stdio` counts the events of `stdio.out` and `stdio.in`, as a token of `stdio` covers
+  both. An extern that declares no class lists only its own name, so a namespace is never a
+  class.
+- The budgets live in `FnDecl.budgets?`, which only the elaborator reads. The link needs no field
+  of `Core.Decl`, because the bound per reactor step is the larger of the budgets of `init` and
+  `step` and `Link.Headline.events_within` takes the budgets of every symbol as a function. The
+  compile reads nothing of them, since an event is the same in Core and on the machine.
+- A function publishes its declared budget for each class it declares and its inferred budget for
+  every other class with an event, and a class it does not name has none. So a caller that reads
+  a callee's budgets by lookup reads zero exactly where the callee has no event, and
+  `Events.Scope.weight_of_not_mem` proves that a class neither the externs nor the callees name
+  weighs nothing.
+- A generic function that reaches the world publishes no budget, and its callers publish none and
+  refuse an `events` clause, because the body of its instance is not checked against a budget yet.
+- The program-level theorem assumes `Link.Checked`, that each function of each module passes its
+  check against one classification of externs and one budget per symbol, as the headline theorem
+  assumes `SourceObligations` of each function. `mp def` proves each function's check as
+  `f.events_le`. The elaborator does not yet refuse two declarations of one extern with different
+  classes, which would leave no single classification, so such a program is outside the theorem.
+- `Exp.iterate_le` bounds what a loop adds to any measure of a state, and the step bound and the
+  event bound both instantiate it.
+
+## Labels and constant time
+
+Labels follow the index-and-erase pattern of units and capabilities. `Labeled ℓ T` of
+`Millipede/Meta/Labeled.lean` is an abbreviation of `T`, so `mtyOfExpr` erases it and the type
+checker never compares labels. A label needs an order rather than equality, and putting it in
+`MTy` would have made every comparison of types decide flows. `checkLabels` of
+`Millipede/Meta/Label.lean` reads the labels from the binders' syntax, walks the typed body once
+after the linearity check, and publishes the labels of the parameters and the result in
+`FnDecl.labels`. An importer's calls are checked against that side table, and nothing after the
+check sees a label.
+
+A lattice is a Lean type with an instance of `LabelLattice`, which gives a decidable order, a join,
+the least label, whether the labels are of integrity, and the class of capability a release needs.
+The labels of one function come from one lattice, and a function with labels from two is refused.
+The library gives `Secrecy`, with `Secret` and `Public`, and `Trust` for integrity.
+
+A label written on a parameter, the result or a `let` is fixed. The label of any other variable is
+inferred as the join of everything assigned to it under the program counter of the assignment, so
+`let mut acc := 0` takes a secret label when a secret is folded into it. A label on a type
+ascription is refused, because an ascription is not a binder and its label would be lost. A loop's
+body is walked again until no label changes, at most 64 times.
+
+A `return`, `break` or `continue` under a secret program counter raises the label of everything
+after it, since whether the later code runs shows the condition. A call of a function that reaches
+the world is refused under a secret program counter, since the event of the call shows that it was
+made. A reference parameter has the label of its target, and a slice's length is public, because
+the language has no way to write a label on it.
+
+`declassify` lowers a secrecy label to the least label and `endorse` lowers an integrity label.
+Each refuses the other kind of lattice. When the lattice names a class of capability, the release
+takes a token of that class first, which `labelCall?` checks as a borrow. Both are kept as calls of
+their constants until the check, which reads and removes them.
+
+There is no label polymorphism. A function generic over a label needs the same machinery as unit
+polymorphism, which is deferred, and the examples need none. `ctSelect` is written twice, once in
+the tests and once in the example, because it cannot be generic.
+
+Constant-time mode is an option, `set_option mp.constantTime true`, and it is recorded in
+`FnDecl.labels`. It refuses a secret branch condition, loop bound, `match` scrutinee, array index,
+slice bound and operand of `&&` or `||`. It also refuses a secret operand of an operation in
+`ctVariableLatency`, and a secret argument of a function that was not checked in the mode. An
+extern's labels are trusted, as its contract is. The list of variable-latency operations belongs
+to the target, `Toolchain.variableLatency`, but the elaborator does not know the target, so it
+refuses the union of the targets' lists. A test checks that every target's list is in it.
+
+Noninterference is stated, as `Core.Noninterference.Statement` of
+`Millipede/Core/Noninterference.lean`, and not proved. Its premise is the judgment `FnLabelled`,
+which labels every cell of the store, and nothing decides it for a compiled function, because the
+labels are erased before Core. A Core-level checker needs five things. The elaborator emits a
+label for every binder of the Core term, including the temporaries its lowering introduces, and a
+reference is labelled by its target. `Core.Decl` carries the labels of each callee, as
+`CallLabels`, so that a call is checked against what its declaration publishes. A function
+`Core.checkLabels` decides `FnLabelled` from these labels, and a soundness lemma shows that it
+does. The proof of the statement follows the run as `Borrow.NoAlias.statement` does, relating two
+runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
+changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
+semantics on pairs of secrets and compares step counts, and the machine model is not run.
+
 ## Generic structures and generic calls
 
 - A parameter of a structure or enum that the type of a data field names is a type parameter, of

@@ -16,10 +16,11 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   gets stuck, has the source reactor's trace prefixes and keeps the stack and step bounds. It
   assumes of the source only `Millipede.Link.SourceObligations`: each function of each module
   realises its spec against the specs of the functions its body calls, each an import or an
-  earlier function of its module, and `init` and `step` keep an invariant of the root. Of the
-  loader it assumes only that its stack region holds the stack bound.
+  earlier function of its module, and `init` and `step` keep an invariant of the root.
   `Millipede.Link.SourceObligations.safe` proves from these, by the fold over modules of
-  `Millipede.Link.Sources`, that the source reactor never gets stuck. Blocked by the claims
+  `Millipede.Link.Sources`, that the source reactor never gets stuck. Of the loader it assumes
+  only that its stack region holds the stack of the code, `Millipede.Link.Build.codeStack`: the
+  reactor's frame and the larger declared stack of `init` and `step`. Blocked by the claims
   below, from which `Millipede.Link.Compose.x64_headline` proves it for x86-64 Linux.
 - `Millipede.Link.Pending.Cost.Statement`: the code of a function, which realises its symbol's
   canonical meaning when the symbols it calls realise their declarations, does so within the
@@ -72,33 +73,37 @@ module and the reactor, by `Millipede.Link.programBuilt`.
   holds of an empty table. `Millipede.Tests.CCallRealises` evaluates its conclusion on calls of
   each kind.
 
-The headline covers programs that call no C. The theorems of a function and of a module,
-`Millipede.Link.FnBuild.realises` and `Millipede.Link.UnitBuild.realises`, hold for functions that
-call C functions that are the program's, `Millipede.Link.ProgramCode.CFn`, and the headline for a
-program with C is stated, not proved:
+The headline for a program that calls C, `Millipede.Link.Headline.CStatement`, is proved for
+x86-64 Linux by `Millipede.Link.Compose.x64_cheadline` from the same `PassClaims`: for every
+program whose units call C, with its C functions linked in the same call of `linkUnits` as C
+objects or given at their addresses (`cSymbols`), every oracle and loader start, when the machine
+holds the entries `Millipede.Link.cEntries` makes at the addresses the build gives the C functions,
+`Build.cAddress`, for the signatures at which the program calls them, `CallSites`, the machine's
+run has the four properties of `Headline.Holds`. The link refuses a symbol a unit declares at the
+address of a C function a unit calls, so `Millipede.Link.Build.cAddress_apart` proves what the
+hypothesis `CApart` used to assume. The trusted assumption is the machine
+model's, not a hypothesis: a call of a C entry is one step that makes one extern call, so the C code
+is assumed to conform to the C convention (`DECISIONS.md` 31). `Compose.link_cheadline` proves it
+for any Linux target from `LinkTarget.CFacts`, which x86-64 proves as `X64.link_cfacts`; AArch64
+and RISC-V wait on their `Millipede.Link.Pending.CCall.Statement`. Both headlines are
+`Millipede.Link.Compose.link_run` for one run, whose machine `HeadlineRun.CLinked` describes, and
+`Millipede.Link.Headline.Statement` is the run with no C unit and no entry.
 
-- `Millipede.Link.Headline.CStatement`: for every program whose units call C, with its C units
-  linked in the same call of `linkUnits`, every oracle, loader start, table of C addresses `cAddr`
-  whose entries `CEntry.ofSig` makes (`CLinked`, `LinkTarget.semanticsC`) and that is apart from
-  the Millipede symbols' addresses (`CApart`), the machine's run has the four properties of
-  `Headline.Holds`. The trusted assumption is explicit and is not a hypothesis of the theorem but the
-  machine model's: a call of a C address is one step that makes one extern call, as
-  `Millipede.Link.Pending.CCall.Statement` states and proves, so the C code is assumed to conform to the C
-  convention (`DECISIONS.md` 31). `Millipede.Link.Headline.Statement` is the case of no C unit and no call. What
-  blocks it: the proof of the reactor and the passes for the machine environment `withC env
-  entries`, in place of `loadEnv`, which is `Compose.link_headline`'s `ReactorCode` and `Realises`
-  facts over `ProgramCode.env`, whose `noC` field must come from `CApart` and the loaded symbol
-  addresses, and `ProgramCode.CFn`'s `made`, `entry` and `stackRoom` fields, which come from
-  `CLinked`, from `Steps.cDefined` (each C import of a Millipede unit is defined by a C unit and
-  declared by no Millipede unit) and from the declared `stack` of the C function.
+The statement as first written was false in three ways, each now fixed. It took any table of
+addresses rather than the build's, and `Tests/CLink.lean` runs a table one byte off to a
+different trace. It assumed only that the stack region holds the stack bound, which a program that
+calls C does not have, so a tiny stack region met it; it now assumes `Build.codeStack ≤ stackSize`.
+And it allowed two entries at one address, two symbols or one symbol at two signatures, which the
+machine's lookup by address cannot tell apart; `cEntries` now refuses them.
 - The stack and step bounds of a program with C. A C function that declares its `cost` and
   `stack` with `mp extern c` has a declaration, `Millipede.Driver.cDecl`, among those its module is
   compiled against, so `Millipede.Driver.bounds` bounds its callers by them, and a C function that
   declares less than both leaves its callers unbounded. The declared bounds are trusted, and the
   theorems of a module do not yet discharge the declaration of a C function among its imports as
   they discharge another import's.
-- A link that leaves the C symbols unresolved for a loader to supply. `linkUnits` accepts C
-  functions as units that declare nothing, linked in the same call (the stand-in for the system
-  linker's step, `Tests/CLink.lean`), and `Steps.noC` now says that without C units no unit calls C;
-  the object linker has no absolute addresses for C symbols, and without them the linked image
-  cannot reach a C function placed elsewhere.
+
+`linkUnits` takes a C function in one of two ways: as a unit that declares nothing, whose object
+the linker places, or with its address, `Linker.LinkOptions.cSymbols`, where the system places it,
+which the resolution starts from as an export, so that no object may define it. The address is
+in the image's addresses, and a load bias moves it with the image, as when the system linker
+places the C code in the same image. `Steps.noC` says that with neither no unit calls C.

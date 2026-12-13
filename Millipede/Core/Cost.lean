@@ -170,12 +170,14 @@ def Fn.stackBound (frameBytes : Nat) (f : Fn) : StackBound :=
 
 /-! ## The steps of a run stay within the bound -/
 
-/-- Each run of `iterate` takes at most `count` times the steps of one iteration. -/
-theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {perIteration : Nat}
-    (bodyLe : ∀ i st out, body i st = some out → out.state.steps ≤ st.steps + perIteration) :
+/-- Each run of `iterate` raises a measure of the state by at most `count` times what one
+iteration raises it by, as the steps of a run and the events of a class are raised. -/
+theorem Exp.iterate_le (measure : State → Nat) {body : Nat → State → Option Outcome}
+    {perIteration : Nat}
+    (bodyLe : ∀ i st out, body i st = some out → measure out.state ≤ measure st + perIteration) :
     ∀ (count counter : Nat) (st : State) (out : Outcome),
       Exp.iterate body count counter st = some out →
-        out.state.steps ≤ st.steps + count * perIteration := by
+        measure out.state ≤ measure st + count * perIteration := by
   intro count
   induction count with
   | zero => intro counter st out h; cases h; simp
@@ -251,9 +253,10 @@ theorem Exp.eval_steps_le (ctx : Ctx) (e : Exp) (st : State) :
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     rename_i hle
-    have h1 := Exp.iterate_steps_le (perIteration := body.stepBound ctx.width) (fun i s o ho => by
-      obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
-      simpa using Exp.eval_steps_le ctx body _ _ hbody) _ _ _ _ h
+    have h1 := Exp.iterate_le State.steps (perIteration := body.stepBound ctx.width)
+      (fun i s o ho => by
+        obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
+        simpa using Exp.eval_steps_le ctx body _ _ hbody) _ _ _ _ h
     have h2 := Nat.mul_le_mul_right (body.stepBound ctx.width) hle
     all_goals (simp [Exp.localBound] at h1 h2 ⊢; omega)
   | _ =>

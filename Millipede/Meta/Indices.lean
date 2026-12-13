@@ -152,6 +152,16 @@ def ctorFieldTypesAt (decl : Name) (args : Array Expr) :
         throwError "a field of `{ctor}` has a type that depends on another field"
       return (ctor, tys)
 
+/-- The data fields of the structure `decl` at its own parameters, with their types, which may
+name the parameters. -/
+def structFieldTypes (decl : Name) : MetaM (List (Name × Expr)) :=
+  withTypeParams decl fun params _ => structFieldTypesAt decl params
+
+/-- The constructors of the inductive `decl` at its own parameters, each with its fields and their
+types, which may name the parameters. -/
+def ctorFieldTypes (decl : Name) : MetaM (List (Name × List (Name × Expr))) :=
+  withTypeParams decl fun params _ => ctorFieldTypesAt decl params
+
 /-- The variables of the generic parameters in scope, by position: the local of each name of
 `genericScopeExt`, or none where no local has the name. -/
 def scopeVars : MetaM (Array (Option Expr)) := do

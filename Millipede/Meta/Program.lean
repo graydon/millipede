@@ -92,6 +92,7 @@ def elabMpExtern : CommandElab := fun stx => do
           throwErrorAt id "the parameter `{x}` of an extern is a scalar"
       return (params, ← checkType resultStx)
     go.run' 0
+  let labels ← liftTermElabM <| withSealedBodies <| (externLabels (binders.map (·.raw)) resultStx).run' 0
   let sig : Sig := { params := params.map (·.2.core), result := result.core }
   let sym := match callee with
     | .externC s => s
@@ -109,7 +110,7 @@ def elabMpExtern : CommandElab := fun stx => do
   let decl : FnDecl :=
     { name, sym, params, result, sig, hasEnsures := false, extern? := some callee,
       declaredCost?, declaredStack?,
-      effects := declared?.getD [name], caps := { gated := declared?.isSome } }
+      effects := declared?.getD [name], caps := { gated := declared?.isSome }, labels }
   modifyEnv fun env => declExt.addEntry env decl
   -- the triple of a call, which callers' specifications read: one event of the extern's name
   if let some (some (stmt, proof), _) ← liftTermElabM (externTriple name decl) then

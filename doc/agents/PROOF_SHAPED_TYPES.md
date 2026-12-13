@@ -511,6 +511,16 @@ soundness is one lemma over Core's semantics in the manner of `Exp.eval_steps_le
 function is one event, so the count is exact even where the cost bound is unbounded. Prior art is
 the resource bounds of RaML and the compiler's own instruction bounds.
 
+Status: built and proved. `mp def … events [c ≤ n]` declares a budget, and `declareEvents` in
+`Millipede/Meta/Events.lean` infers the others, refuses a declared one below the inferred one,
+publishes them in `FnDecl.budgets?` and as `f.budgets`, and proves `f.events_le` by the kernel's
+evaluation of `Events.Scope.check` of `Millipede/Compile/Events.lean`. `Core.Exp.eval_count_le` of
+`Millipede/Core/Events.lean` is the soundness lemma, `Events.fn_within` gives each class's trace
+contract, and `Link.Headline.events_within` of `Millipede/Link/Events.lean` carries the bound per
+reactor step to the machine. `Millipede/Examples/MeterLog.lean` and `Meter.lean` are a metrics
+writer whose step keeps a budget declared across a module boundary, and
+`Millipede/Tests/MetaEvents.lean` tests the inference and the refusals.
+
 ### Typed register blocks
 
 A device's registers each have an offset, a bitfield layout and an access mode, such as read-only,

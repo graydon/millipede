@@ -441,8 +441,8 @@ sets and the refusals.
 
 ### Information-flow control
 
-Information-flow control is absent. DECISIONS 14 makes information-flow labels part of the
-language's design, to be built after the compiler's skeleton.
+DECISIONS 14 makes information-flow labels part of the language's design, to be built after the
+compiler's skeleton.
 
 Labels fit the mechanism that carries units, a type index that the elaborator checks and erases
 before Core. A value of type `Labeled ℓ T` would hold a `T` whose label `ℓ` is
@@ -478,9 +478,19 @@ normal form, such as `∀ s₁ s₂ p, f s₁ p = f s₂ p`. Such a statement re
 contracts speak of one, so it does not compose across modules, which is why the checker is the
 mechanism worth building.
 
+Status: built in the elaborator, with noninterference stated and not proved. `Labeled`,
+`LabelLattice`, `Secrecy`, `Trust`, `declassify` and `endorse` are in
+`Millipede/Meta/Labeled.lean`, and `checkLabels` of `Millipede/Meta/Label.lean` checks each
+`mp def` and publishes its labels in `FnDecl.labels`. Labels are a side table rather than part of
+the `MTy`s, and there is no label polymorphism. `Millipede.Core.Noninterference.Statement` in
+`Millipede/Core/Noninterference.lean` is the guarantee over Core, an open claim of
+`doc/claims/front.md`, and `doc/decisions.md` lists what a Core-level check would need.
+`Millipede/Tests/MetaLabels.lean` tests the refusals, and `Millipede/Examples/CtB.lean` refuses a
+key passed to an extern that sends. The checker is about 640 lines and the statement about 250.
+
 ### Constant-time code
 
-Constant-time enforcement is absent, and it is a special case of information flow. Constant-time
+Constant-time enforcement is a special case of information flow. Constant-time
 code is code whose branch conditions, loop bounds, array indices and operands of variable-latency
 instructions do not depend on secrets. With labels in place it is the same checker with these four
 extra sinks, about 200 to 400 more lines. The list of variable-latency operations belongs to the
@@ -496,6 +506,13 @@ every pass to preserve a trace of branches and addresses, which reaches `Lower.S
 several thousand lines. The cheaper course is the source check, plus a test that runs the machine
 model on pairs of secrets and compares instruction counts and addresses, with the preservation
 listed in the ledger as a trusted assumption.
+
+Status: built at the source, as `set_option mp.constantTime true`. The check refuses secret
+branch conditions, loop bounds, indices, slice bounds and operands of `ctVariableLatency`, the
+union of the targets' `Toolchain.variableLatency`. `Millipede/Examples/CtA.lean` holds a
+constant-time byte comparison and the ChaCha20 block function, and `CtB.lean` a tag check that
+uses them across the module boundary. The test on pairs of secrets runs Core's semantics rather
+than the machine model and compares step counts, and the preservation is not in the ledger.
 
 ### Derived serialisation
 
@@ -550,7 +567,7 @@ sizes are the sums of the estimates above.
 | proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, without validated decoding |
 | effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | built, `Tests/MetaCaps.lean` |
 | place aliases | accessors, element iteration, later generators | elaborator | built, `Tests/MetaPlace.lean`, and 1500 to 2500 for generators |
-| a label checker over Core | information flow, constant time at the source | elaborator, Core checks, a theorem about Core | 700 to 1200 unproved, and 2000 to 3500 for the proof |
+| a label checker over Core | information flow, constant time at the source | elaborator, a statement about Core | built in the elaborator, `Tests/MetaLabels.lean`, and 2000 to 3500 for the proof |
 
 Type indices, built first because four other features need them, carry typestate and units of
 measure. Trace contracts come second because they carry the most, and because without them a
