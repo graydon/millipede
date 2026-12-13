@@ -12,7 +12,9 @@ public import Millipede.Meta.Ops
 `Data α` says how a Lean type stands for a Core type: `Data.ty` is the Core type and
 `Data.toVal` gives the Core value of a Lean value. The scalars, `Unit`, `Arr`, `Result` and pairs
 have instances here, and `deriving Data` gives one to a structure. `Linear α` marks a user type
-declared linear.
+declared linear. `Data.Inj` says an encoding loses nothing and `Data.Fits` that every value is
+admitted at its Core type, two facts that a caller of an effectful function reads values through,
+and `deriving Data` proves both of a structure or enum whose fields have them.
 
 `Agrees` relates the normal form of a function to a Core meaning. A meaning agrees with a normal
 form when, for every argument on which the normal form gives a result, the meaning gives the same
