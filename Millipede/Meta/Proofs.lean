@@ -718,8 +718,11 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
   -- a generic function's parameters come first
   let xs := info.generic.toArray.map (mkIdent ·.1) ++ info.paramIdents
   let nf ← liftTermElabM <| simpArgs #[info.name, hiddenName (← getEnv) info.name]
+  -- unification reaches the test without walking the body, which `simp` does within a step limit
   let tac ← if info.hasRequires then
-      `(tactic| (intro $xs* h; simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h))
+      `(tactic| (intro $xs* h; first
+        | exact Millipede.pre_of_isSome_guard h
+        | (simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h)))
     else `(tactic| (intro $xs* _; trivial))
   if let some msg ← tryProve name (preOfSomeStatement info.toFnDecl) tac then
     logError msg

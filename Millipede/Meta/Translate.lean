@@ -667,7 +667,9 @@ partial def lentIn : Ex → List (Nat × String)
   | .un _ _ _ a | .minLit a .. | .proj a .. | .ctor _ _ _ a => lentIn a
   | .ite c a b _ => lentIn c ++ lentIn a ++ lentIn b
   | .replace p e => lentInPl p ++ lentIn e
-  | .slice _ p lo hi => lentInPl p ++ lentIn lo ++ lentIn hi
+  -- an exclusive slice is passed to a call, which writes its elements back into the root
+  | .slice exclusive p lo hi =>
+    (if exclusive then [rootOf p] else []) ++ lentInPl p ++ lentIn lo ++ lentIn hi
   | .var .. | .lit .. | .unit => []
 
 /-- `lentIn` of the indices of a place. -/
