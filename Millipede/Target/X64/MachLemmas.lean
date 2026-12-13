@@ -100,13 +100,6 @@ theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
   simp [loadAt, loadWord, stored, read, readable, anyUndef, markBytes]
   omega
 
-/-- **A load of bytes apart from a store reads what it read before.** -/
-theorem loadAt_stored_apart (state : MachState) {count addr : Nat} (value : BitVec 64)
-    {at_ size : Nat} (apart : at_ + size ≤ addr ∨ addr + count ≤ at_) :
-    (state.stored count addr value).loadAt size at_ = state.loadAt size at_ :=
-  loadAt_congr rfl (fun i lt => Backend.SelTarget.writeNat_bytes_apart _ _ (by omega))
-    (fun i lt => by rw [stored_undef]; simp only [ite_eq_right_iff]; omega)
-
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
 theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)
     (offset : Nat) (fits : rsp.toNat + offset < 2 ^ 64) :
