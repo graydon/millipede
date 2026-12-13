@@ -7,3 +7,4 @@ public import Millipede.Meta.Unit
 public import Millipede.Meta.Program
 public import Millipede.Meta.Accessor
 public import Millipede.Meta.Layout
+public import Millipede.Meta.GuardCommand

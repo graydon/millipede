@@ -1533,6 +1533,60 @@ reason `Pending.Cost.Statement` takes the latter as a premise.
 A call of an imported function at such a signature keeps the word convention, because the callee
 is taken to be Millipede code. x86-64 needs no change, because the SysV convention passes the
 pointer first and returns it in `rax`, as the word convention does.
+## Relation-preserving places
+
+A guard belongs to a type, not to a field. `mp guard` declares an instance of `Guarded T` of
+`Millipede/Meta/Guard.lean`, a reflexive and transitive relation, and the elaborator finds it by
+instance search, as it finds `Data`. A structure is guarded field by field: a guarded field by its
+own relation and a field listed after `frozen` by equality. An array of a guarded type relates its
+elements one by one. A field's guard is therefore the guard of the field's type, and two fields of
+one type cannot carry two relations. This keeps the guard out of `MTy`, which every comparison of
+types reads, and it costs nothing in the examples, where each guarded field has a type of its own.
+
+The checks apply only to lent places, those a function reaches through an `&mut` parameter. A
+function's own locals are built freely, because a value reaches a lent place only through a write
+that `guardedAssign?` or `scanGuarded` of `Millipede/Meta/Relation.lean` sees, and those refuse a
+write inside a type with operations and a whole write of a place that holds guarded data. A lent
+place that holds guarded data is lent on only to an operation of its guard, to a function that
+publishes `keeps` for it, or to one that writes a frozen field.
+
+`f.keeps` is proved, not assumed. It is stated of the normal form, so it needs no change to Core
+or to the compile, and `checkSealed` accepts it as a contract statement. Its proof is one run of
+`vcgen` over a partial-correctness triple, whose exception postcondition is `True`, so it needs no
+precondition and no callee's contract beyond the callee's own `keeps`. Every loop takes the
+invariant `Tracks.holds`, which a class computes from the carried state's type, and every `if`
+followed by more statements is read with `Guard.bind_ite_tracks`, which carries the same
+proposition across the join. The proof is therefore linear in the number of `if`s in sequence, as
+the proof of `f.spec` is. `Spec.bind_ite`, which `f.spec` uses, left the facts about a join's
+result to `grind`, which hit its limit on the server's step. `Tracks` relates every carried value
+of a lent place's type to that place, so a function that carries a local of the same type as a
+lent place through a loop or a join has an unprovable invariant and publishes no `keeps`. A
+function that reaches the world or is generic publishes none either, since neither has a normal
+form of the shape the proof reads, and a caller that lends a guarded place to one is refused.
+
+An enum's transition relation is checked by the normal form. The assignment `p := e` to a place
+of such an enum becomes `let old := p; let new := e; require Step old new; p := new`, so the
+obligation is one of `f.spec`, and `grind` decides it in the arm of a `match` that fixed the old
+value. A write-once cell is an enum whose first constructor has no payload, and `mp guard T once`
+declares the transition relation `T.Fill` from that constructor to any value. There is no generic
+`Once T`, because a guard is an instance per type and a generic Millipede structure would need one
+instance per instantiation.
+
+A frozen field may be written by any function, and the write is published as
+`FnDecl.writesFrozen`, which a caller inherits from a callee as it inherits an effect. `mp program`
+refuses a `step` that writes a frozen field, and when the root is guarded it publishes
+`p.StepKeeps` and proves it as `p.step_keeps` from `step.keeps`. `Steps.recall` carries a
+predicate that the relation keeps from one step to every later one.
+
+Permutation-only slices are not built. A slice's final value is typed by the parameter's own
+value, which the guard's instance search does not reach, so `&perm` would need its own path through
+the checks of slices. Sticky failure belongs to the write cursors, and its flag could be a guard
+with operations, as `Budget` is.
+
+A call that lends an element of an array and another place at once is not covered by a typed term
+yet, so `serverStep` charges the work budget before it lends the connection. The admission of a
+callee's arguments now splits a structure's fields of an enum type, as it split an argument of an
+enum type, which `handle` needed.
 ## Failure atomicity (F6)
 
 `mp def atomic f …` marks a function whose `err` leaves each exclusive parameter as it was. The

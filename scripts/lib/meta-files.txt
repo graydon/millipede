@@ -7,6 +7,7 @@ Millipede/Meta/Accessor.lean
 Millipede/Meta/Atomic.lean
 Millipede/Meta/AtomicRules.lean
 Millipede/Meta/Cap.lean
+Millipede/Meta/Bits.lean
 Millipede/Meta/Capability.lean
 Millipede/Meta/Check.lean
 Millipede/Meta/Command.lean
@@ -17,10 +18,14 @@ Millipede/Meta/Events.lean
 Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
+Millipede/Meta/Guard.lean
+Millipede/Meta/GuardCommand.lean
 Millipede/Meta/Indices.lean
 Millipede/Meta/Ir.lean
+Millipede/Meta/Keeps.lean
 Millipede/Meta/Label.lean
 Millipede/Meta/Labeled.lean
+Millipede/Meta/Layout.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean
@@ -32,6 +37,7 @@ Millipede/Meta/Proofs.lean
 Millipede/Meta/Quantity.lean
 Millipede/Meta/Refine.lean
 Millipede/Meta/Registry.lean
+Millipede/Meta/Relation.lean
 Millipede/Meta/Sealed.lean
 Millipede/Meta/Slice.lean
 Millipede/Meta/SliceOps.lean

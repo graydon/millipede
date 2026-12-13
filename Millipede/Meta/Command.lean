@@ -1,7 +1,9 @@
 module
 
+public import Millipede.Meta.Keeps
 public import Millipede.Meta.Atomic
 public import Millipede.Meta.Events
+public meta import Millipede.Meta.Keeps
 public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
 
@@ -254,7 +256,7 @@ def reservedNames (name : Name) : List Name :=
     name ++ `Agrees, name ++ `DenoteEq, name ++ `spec,
     name ++ `safe, name ++ `contract, name ++ `denote_eq, name ++ `cost_le,
     name ++ `pre_of_isSome, name ++ `triple, name ++ `budgets, name ++ `EventsLe,
-    name ++ `events_le, name ++ `atomic]
+    name ++ `events_le, name ++ `atomic, name ++ `keeps]
 
 /-- Refuse a command that declares `names` when any of them, or a name that Lean reserves for the
 equation lemmas of one of them, is already taken, public or private, because `mp` would then take
@@ -293,9 +295,12 @@ register_option mp.autoProve : Bool := {
   let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
     checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
   let instanceCalls ← liftCoreM takeInstances
+  -- the writes to guarded places, and whether the function writes a frozen field
+  let scan ← withRef id <| liftTermElabM (scanGuarded body)
   let info : LocalFn := { info with generic, instanceCalls,
                                     instances := instanceCalls.map (·.request),
-                                    body := { info.body with params := generic.map (·.2) } }
+                                    body := { info.body with params := generic.map (·.2) },
+                                    writesFrozen := scan.writesFrozen }
   -- a function that calls an extern, directly or through a callee, has an effect set and no
   -- pure normal form
   let info := { info with
@@ -354,6 +359,7 @@ register_option mp.autoProve : Bool := {
       proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto) else pure none
   -- what is left to `mp prove` is reported by it, so it gives no warning here
   let deferred := info.hasNormalForm && !tryAuto
+  if let some msg ← withRef id (proveKeeps info.toFnDecl body) then logErrorAt id msg
   let coreMsgs ← if stated then
       proveCore info info.callees (if tryAuto then some auto else none)
     else recordUnstated info
