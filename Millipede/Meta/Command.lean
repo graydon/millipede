@@ -194,6 +194,11 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
       ids := ids.push v.id
     let body ← checkBlock ctx (← bodyElems bodyStx) result
     checkLinear ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty)) body
+    -- the labels are checked, and `declassify` and `endorse` removed
+    let labelled ← checkLabels
+      { name, binders, resultStx, bodyStx, paramIds := ids.toList, result, body,
+        callees := (blockCallees body).eraseDups }
+    let body := labelled.body
     -- the capabilities are checked and erased, and everything after is made without them
     let erased ← eraseCaps name ((ids.toList.zip params).map fun (id, x, ty) => (id, x, ty))
       result body
@@ -204,7 +209,7 @@ def checkMpDef (name : Name) (binders : Array Syntax) (resultStx bodyStx : Term)
     let callees := (blockCallees body).eraseDups
     let info : LocalFn :=
       { name, sym := toString name, params, result, sig, proved := false, body := fn, callees,
-        hasEnsures, inline, caps := erased.caps }
+        hasEnsures, inline, caps := erased.caps, labels := labelled.sig }
     return (info, body, erased.params.map (·.1))
   go.run' 0
 
