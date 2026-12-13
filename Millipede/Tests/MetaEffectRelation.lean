@@ -180,6 +180,45 @@ mp def atomic fillFour (a : &mut (Arr UInt64 4)) (v : UInt64) : Result Unit Unit
 
 #check (fillFour.atomic)
 
+/-! ## Failure atomicity of exclusive slices -/
+
+-- write one element of a slice after checking the index
+mp def atomic putAt (s : &mut [UInt64]) (i : usize) (v : UInt64) : Result Unit Unit := do
+  if i ≥ s.len then return err ()
+  s[i] := v
+  return ok ()
+
+#check (putAt.atomic)
+
+-- check every element in a loop before writing any
+mp def atomic zeroIfSmall (s : &mut [UInt64]) (bound : UInt64) : Result Unit Unit := do
+  for i in 0...<min s.len 8 do
+    if s[i] > bound then return err ()
+  for i in 0...<min s.len 8 do
+    s[i] := 0
+  return ok ()
+
+#check (zeroIfSmall.atomic)
+
+-- lending a slice to an atomic callee is refused, since the proof does not read the elements
+-- written back
+/-- error: `MetaEffectRelation.putMiddle` is marked `atomic`, but it lends `a` to `MetaEffectRelation.putAt` as an exclusive slice, and the proof of atomicity does not read that the elements `MetaEffectRelation.putAt` gives back unchanged leave `a` as it was; lend all of `a` by `&mut` to a function that takes it -/
+#guard_msgs in
+mp def atomic putMiddle (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit :=
+  putAt (&mut a[1...<3]) 1 v
+
+mp def zeroSlice (s : &mut [UInt64]) : Unit := do
+  for i in 0...<min s.len 8 do
+    s[i] := 0
+
+-- a call that lends a slice of an exclusive parameter writes it
+/-- error: `MetaEffectRelation.zeroThenCheck` is marked `atomic`, but `return err ()`, which may give `err`, can follow the call of `MetaEffectRelation.zeroSlice`, which writes `a`; validate before the first write, and call an atomic function last or `match` on its result -/
+#guard_msgs in
+mp def atomic zeroThenCheck (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit := do
+  zeroSlice (&mut a[0...<2])
+  if v == 0 then return err ()
+  return ok ()
+
 /-- info: every theorem of this module's functions is proved -/
 #guard_msgs in
 #mp_open

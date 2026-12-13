@@ -96,6 +96,8 @@ structure LoopHint where
   /-- whether the loop carries the world, first among its variables, as a loop of an effectful
   function does when its body calls the world -/
   world : Bool := false
+  /-- the exclusive slice parameters, whose values the body writes as the arrays `toVector` gives -/
+  slices : List Name := []
 
 /-- What the check reads of the function. This is data. -/
 structure Ctx where
@@ -111,6 +113,8 @@ structure Ctx where
   fn : Name
   /-- whether the function is effectful, so that a loop whose body calls the world carries it -/
   effectful : Bool := false
+  /-- the exclusive slice parameters, whose values the body writes as arrays -/
+  slices : List Name := []
 
 /-- The check, which collects the hints of the loops it meets. -/
 abbrev M := StateT (Array LoopHint) MetaM
@@ -137,7 +141,17 @@ partial def showEx : Ex → String
 reference, with its name. -/
 def lentTracked (c : Ctx) (args : List Ex) : Option String :=
   (args.filterMap fun
-    | .borrow true p => if c.tracked.contains p.root.2 then some (toString p.root.1) else none
+    | .borrow true p | .slice true p .. =>
+      if c.tracked.contains p.root.2 then some (toString p.root.1) else none
+    | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
+    | _ => none).head?
+
+/-- The first variable among `tracked` that the arguments of a call lend as an exclusive slice,
+with its name. -/
+def slicedTracked (c : Ctx) (args : List Ex) : Option String :=
+  (args.filterMap fun
+    | .slice true p .. => if c.tracked.contains p.root.2 then some (toString p.root.1) else none
+    | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
     | _ => none).head?
 
 /-- Whether `fn` is marked `atomic`. -/
@@ -149,6 +163,11 @@ it, and a result of an atomic call used here counts its write. -/
 partial def expr (c : Ctx) (d : Dirt) : Ex → M Dirt
   | .var id .. => pure (d.spend id)
   | .call fn _ _ args _ => do
+    if let some p := slicedTracked c args then
+      if isAtomic c fn then
+        throwError "`{c.fn}` is marked `atomic`, but it lends `{p}` to `{fn}` as an exclusive \
+          slice, and the proof of atomicity does not read that the elements `{fn}` gives back \
+          unchanged leave `{p}` as it was; lend all of `{p}` by `&mut` to a function that takes it"
     let d ← args.foldlM (expr c) d
     match lentTracked c args with
     | some p =>
@@ -185,7 +204,7 @@ def atomicCall? (c : Ctx) : Ex → Option (List Ex × String)
   | .call fn _ _ args _ =>
     match lentTracked c args with
     | some p =>
-      if isAtomic c fn then some (args, s!"the call of `{fn}`, which writes `{p}` when it gives `ok`")
+      if isAtomic c fn && (slicedTracked c args).isNone then some (args, s!"the call of `{fn}`, which writes `{p}` when it gives `ok`")
       else none
     | none => none
   | _ => none
@@ -275,7 +294,8 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
     let params := c.params.filterMap fun (pid, x) => (carried.idxOf? pid).map (·, x)
     let world ← if c.effectful then (blockCallees body).anyM (isEffectful ·) else pure false
     let hint : LoopHint :=
-      { clean := head.clean, carried := carried.length, params, returns := hasReturn body, world }
+      { clean := head.clean, carried := carried.length, params, returns := hasReturn body, world,
+        slices := c.slices }
     modify (·.push hint)
     let f ← block inner head false body
     return { next? := some (f.brks.foldl Dirt.join head) }
@@ -312,17 +332,18 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  if info.params.any (·.2 matches .slice true _ | .ref _ (.window _)) then
-    throwError "`{info.name}` is marked `atomic`, so it takes no exclusive slice or cursor, whose \
-      final value is not of its parameter's type"
+  if info.params.any (·.2 matches .ref _ (.window _)) then
+    throwError "`{info.name}` is marked `atomic`, so it takes no cursor, whose final window is not \
+      of its parameter's type"
   let params := (ids.zip info.params).filterMap fun (id, x, ty) =>
-    if ty matches .ref true _ then some (id, x) else none
+    if ty matches .ref true _ | .slice true _ then some (id, x) else none
+  let slices := info.params.filterMap fun (x, ty) => if ty matches .slice true _ then some x else none
   if params.isEmpty then
     throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to keep"
   let env ← getEnv
   let c : Ctx :=
     { env, params, tracked := params.map (·.1), scope := ids, fn := info.name,
-      effectful := info.effectful }
+      effectful := info.effectful, slices }
   let (_, hints) ← (block c {} true body).run #[]
   return hints
 
@@ -364,7 +385,10 @@ def invariant (hint : LoopHint) : TermElabM Term := do
     for _ in [0:i] do t ← `(($t).2)
     if carried > 1 && i + 1 < carried then t ← `(($t).1)
     return t
-  let eqs ← hint.params.mapM fun (i, x) => do `($(← proj (i + shift)) = $(mkIdent x))
+  let eqs ← hint.params.mapM fun (i, x) => do
+    let first ← if hint.slices.contains x then `(Millipede.Slice.toVector $(mkIdent x))
+      else pure (mkIdent x)
+    `($(← proj (i + shift)) = $first)
   let kept ← eqs.foldlM (init := ← `(True)) fun acc t => `($acc ∧ $t)
   let fresh ← `(($suff ≠ [] → ($s).1 = none))
   match hint.clean, hint.returns with

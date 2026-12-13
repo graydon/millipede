@@ -495,7 +495,12 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
 /-- The clause of atomicity of a function marked `atomic`, as a contract over its parameters, its
 result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
 def atomicClause (info : FnDecl) : TermElabM Expr := do
-  let eqs ← info.finals.mapM fun (x, _) => `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
+  -- an exclusive slice's final value is an array of its length, which holds its elements unchanged
+  -- when it is the array `toVector` gives
+  let eqs ← info.finals.mapM fun (x, ty) =>
+    if ty matches .final _ (.slice ..) then
+      `($(mkIdent (x.appendAfter "'")) = Millipede.Slice.toVector $(mkIdent x))
+    else `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
   let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
   let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)
   let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
