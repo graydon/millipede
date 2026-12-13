@@ -84,8 +84,9 @@ address of a C function a unit calls, so `Millipede.Link.Build.cAddress_apart` p
 hypothesis `CApart` used to assume. The trusted assumption is the machine
 model's, not a hypothesis: a call of a C entry is one step that makes one extern call, so the C code
 is assumed to conform to the C convention (`DECISIONS.md` 31). `Compose.link_cheadline` proves it
-for any Linux target from `LinkTarget.CFacts`, which x86-64 proves as `X64.link_cfacts`; AArch64
-and RISC-V wait on their `Millipede.Link.Pending.CCall.Statement`. Both headlines are
+for any Linux target from `LinkTarget.CFacts`, which x86-64, AArch64 and RISC-V 64 prove as
+`X64.link_cfacts`, `A64.link_cfacts` and `RV64.link_cfacts`, so `Millipede.Link.Compose.a64_cheadline`
+and `Millipede.Link.Compose.rv64_cheadline` prove it for those targets. Both headlines are
 `Millipede.Link.Compose.link_run` for one run, whose machine `HeadlineRun.CLinked` describes, and
 `Millipede.Link.Headline.Statement` is the run with no C unit and no entry.
 

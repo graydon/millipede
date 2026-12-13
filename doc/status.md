@@ -3,7 +3,9 @@
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
 `Millipede.Link.Compose.x64_headline` proves it from the open claims below, and
 `Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, from the same claims. The compiler builds
+`Millipede.Link.Headline.CStatement`, from the same claims, which
+`Millipede.Link.Compose.a64_cheadline` and `Millipede.Link.Compose.rv64_cheadline` prove for
+AArch64 and RISC-V 64. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
@@ -126,10 +128,9 @@ declares both is bounded by them. A function that
 calls a C function that declares less, directly or through a callee, has a declaration marked unbounded, and a program whose
 `init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
 system calls themselves, the link refuses such a program when no unit calls C, because the
-headline needs the stack bound to show that the stack fits the loader's region. The x86-64
-machine model has no entries of C functions, so the headline theorem covers only programs that
-call no C: the units `Separate` compiles are all Millipede modules, and `Steps.noC` shows that the
-link leaves them no C function to call. It covers programs of concrete modules, which define no generic function and
+headline needs the stack bound to show that the stack fits the loader's region. The headline for
+programs that call C places an entry of each C function in the machine, whose call is one step, so
+it says nothing of the C code's own instructions. The headlines cover programs of concrete modules, which define no generic function and
 call no instance, because `Separate` does not list the units of instances. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's

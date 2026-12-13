@@ -252,7 +252,8 @@ Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is
 the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
 from as an export. That route was chosen over linking C objects as opaque code regions,
 because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
-`Headline.CStatement` is the headline under them, proved for x86-64 by `Compose.x64_cheadline`.
+`Headline.CStatement` is the headline under them, proved for x86-64, AArch64 and RISC-V 64 by
+`Compose.x64_cheadline`, `Compose.a64_cheadline` and `Compose.rv64_cheadline`.
 `Steps.noC` shows that a program linked from Millipede units alone calls no C, and
 `Steps.cDefined` is the fact with C units among the linked ones.
 `Tests/CLink.lean` runs a program that calls C on the machine model, with a stand-in object placed
@@ -946,18 +947,13 @@ the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 
 `Headline.Statement` itself is listed in `doc/claims/link.md`, because it is proved only for x86-64
 Linux and only from `PassClaims`, which rests on the first claim above.
 
-The headline also has limits that no claim states. It covers programs that call no C. The
-composition of the functions and the modules is stated for programs that call C, by
-`ProgramCode.CFn`, but two things keep the link from giving them a headline: `linkUnits` takes no
-object that defines a C function, and the machine environment of a loaded program has no entries of
-C functions, which the link would have to place at the addresses it gives their symbols;
+The headline also has limits that no claim states. A C function enters it as an entry of the
+machine whose call is one step, so the theorem says nothing of the C code's own instructions, and
 `Driver.bounds` makes the bounds of a function that calls a C function that declares less than both
-its cost and its stack unbounded, so the stack of such a program is not bounded and the machine may
-fault at its stack's end. It covers programs of concrete modules, because
-`Separate` does not list the units of the instances of generic functions, whose compiles
-`Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks against their declarations. It
-is proved for x86-64 Linux and RISC-V 64 Linux, and for AArch64 selection and encoding are proved but the
-reactor and the link are not. A program's `SourceObligations` are not yet assembled from what `mp
+its cost and its stack unbounded, so such a program has no stack or step bound. It covers programs
+of concrete modules, because `Separate` does not list the units of the instances of generic
+functions, whose compiles `Driver.compileInstance_ok` of `Compile/InstanceProofs.lean` checks
+against their declarations. It is proved for x86-64, AArch64 and RISC-V 64 Linux. A program's `SourceObligations` are not yet assembled from what `mp
 def` proves. `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 
 ## Statements that were false
@@ -1018,6 +1014,8 @@ under `Millipede/` that holds each.
 | `Link.Compose.link_headline` | `Link/Built.lean` | the headline for a `LinkTarget`, the runs without C |
 | `Link.Compose.link_cheadline`, `LinkTarget.CFacts` | `Link/CHeadline.lean` | the headline with C for a `LinkTarget`, from what it proves of C entries |
 | `Link.Compose.x64_cheadline`, `X64.link_cfacts` | `Target/X64/CHeadline.lean` | the headline with C for x86-64 Linux, from `PassClaims` |
+| `Link.Compose.a64_cheadline`, `A64.link_cfacts` | `Target/A64/CHeadline.lean` | the headline with C for AArch64 Linux, from `PassClaims` |
+| `Link.Compose.rv64_cheadline`, `RV64.link_cfacts` | `Target/RV64/CHeadline.lean` | the headline with C for RISC-V 64 Linux, from `PassClaims` |
 | `Link.Compose.x64_headline` | `Target/X64/ReactorRun.lean` | the headline for x86-64 Linux, from `PassClaims` |
 | `Link.Compose.a64_headline` | `Target/A64/ReactorRun.lean` | the headline for AArch64 Linux, from `PassClaims` |
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |

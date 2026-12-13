@@ -34,11 +34,8 @@ and that the ledger lists.
 `Link.Pending.CCall.Statement` is proved for x86-64, AArch64 and RISC-V 64 by
 `Link.Compose.x64_ccall`, `a64_ccall` and `rv64_ccall`, from `Lower.Sim.cCallMeaning_realises`,
 and the headline for a program that calls C, `Link.Headline.CStatement`, by
-`Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for any Linux target that proves
-`LinkTarget.CFacts`.
+`Link.Compose.x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
 
-- Prove `LinkTarget.CFacts` for AArch64 and RISC-V, whose `Pending.CCall.Statement` is proved;
-  the rest of `X64.link_cfacts` is a lookup by address.
 - `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
   give them, so a program built from Lean still links its C functions as objects.
 - A call of an imported Millipede function at a signature with a hidden result keeps the word
