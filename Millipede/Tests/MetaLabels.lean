@@ -20,8 +20,11 @@ in constant-time mode, a secret branch condition, loop bound, array index, divis
 `&&`, and argument of a function that was not checked in constant-time mode; `declassify` of an
 integrity label and `endorse` of a secrecy one; a release without the capability its lattice
 names; two lattices in one function; and a label on a type ascription. Deleting the check in
-`Meta/Label.lean` that refuses each makes its `#guard_msgs` fail. The last test checks that
-every target's variable-latency operations are among those constant-time mode refuses.
+`Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
+
+Core's semantics runs the constant-time comparison `ctEq4` on pairs of secrets and takes as many
+steps on each, which `earlyEq4`, with an early exit, does not. The last test checks that every
+target's variable-latency operations are among those constant-time mode refuses.
 -/
 
 set_option experimental.vcgen true
@@ -141,7 +144,47 @@ mp def ctAnd (k : Secret Bool) (c : Bool) : Secret Bool := k && c
 #guard_msgs in
 mp def ctCall (k : Secret UInt64) : Secret UInt64 := mix k 1
 
+mp def ctEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
+  let mut acc := 0
+  for i in 0...<4 do
+    acc := acc ||| (a[i] ^^^ b[i])
+  acc
+
 set_option mp.constantTime false
+
+-- the same comparison with an early exit, which only constant-time mode refuses
+mp def earlyEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
+  for i in 0...<4 do
+    if a[i] != b[i] then return 1
+  0
+
+/-- The number of steps Core's semantics takes to run the body of `f` on `args`. -/
+def stepsOf (f : Core.Fn) (args : List Core.Val) : Option Nat :=
+  match Core.entryCells f.sig.params args 0 with
+  | some entry =>
+    let start : Core.State :=
+      { cells := entry.params.reverse ++ entry.targets.reverse, world := [], steps := 0 }
+    (f.body.eval ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ start).map (·.state.steps)
+  | none => none
+
+/-- Arrays of four words that differ from `[1, 2, 3, 4]` at a different position each, or not at
+all, as the secrets of runs to compare. -/
+def secretPairs : List (List Core.Val × List Core.Val) :=
+  let base := [1, 2, 3, 4]
+  let words := fun (ws : List Nat) => Core.Val.agg (ws.map (.u64 ·))
+  (List.range 5).map fun k =>
+    ([words base, words base], [words base, words (base.set k 0)])
+
+/-- Whether both runs of `pair` finish, and `f` takes as many steps on each. -/
+def sameSteps (f : Core.Fn) (pair : List Core.Val × List Core.Val) : Bool :=
+  (stepsOf f pair.2).isSome && stepsOf f pair.1 == stepsOf f pair.2
+
+-- the constant-time comparison takes as many steps on every pair of secrets, and the one with an
+-- early exit does not, so the count would notice a secret branch the checker missed
+example : secretPairs.all (sameSteps ctEq4.core) = true := by with_unfolding_all decide
+example : secretPairs.all (sameSteps earlyEq4.core) = false := by with_unfolding_all decide
+example : secretPairs.all (fun pair => (stepsOf earlyEq4.core pair.2).isSome) = true := by
+  with_unfolding_all decide
 
 /-! ## Releases and lattices -/
 
