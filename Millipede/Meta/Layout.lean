@@ -124,7 +124,7 @@ def elabBitfieldDecl (ref : Syntax) (doc? : Option (TSyntax ``Lean.Parser.Comman
     -- the getter shifts the field down and masks it
     elabCommand (← `(
       set_option mp.autoProve false in
-      mp def inline $getter ($x : $T) ensures $result = $(mkIdent (typeName ++ f.name)) $x :
+      mp def inline $getter:ident ($x : $T) ensures $result = $(mkIdent (typeName ++ f.name)) $x :
           UInt64 :=
         $word >>> $o &&& $mask))
     elabCommand (← `(
@@ -151,7 +151,7 @@ def elabBitfieldDecl (ref : Syntax) (doc? : Option (TSyntax ``Lean.Parser.Comman
       else `(⟨$word &&& $clear ||| $v <<< $o⟩)
     elabCommand (← `(
       set_option mp.autoProve false in
-      mp def inline $setter ($x : $T) ($v : UInt64) requires $v < 2 ^ $w ensures $postTerm : $T :=
+      mp def inline $setter:ident ($x : $T) ($v : UInt64) requires $v < 2 ^ $w ensures $postTerm : $T :=
         $value))
     let setPost := mkIdent (typeName ++ accessorName "set" f.name ++ `Post)
     let setPre := mkIdent (typeName ++ accessorName "set" f.name ++ `Pre)
@@ -239,7 +239,7 @@ def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (se
   let bits := mkIdent `s.bits
   -- the set of one flag
   let body ← byFlag fun k => `(⟨$(numLit (2 ^ k))⟩)
-  mpDef (← `(mp def inline $(name `single) ($e : $E)
+  mpDef (← `(mp def inline $(name `single):ident ($e : $E)
       ensures ∀ $y:ident, $(← model result) = decide ($y = $e) : $S := $body))
   mpProve (← `(mp prove $(name `single) by
     intro $e:ident
@@ -247,14 +247,14 @@ def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (se
     all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_single _ _ (by decide) _)))
   -- inserting and erasing a flag set and clear its bit
   let body ← byFlag fun k => `(⟨$bits ||| $(numLit (2 ^ k))⟩)
-  mpDef (← `(mp def inline $(name `insert) ($s : $S) ($e : $E)
+  mpDef (← `(mp def inline $(name `insert):ident ($s : $S) ($e : $E)
       ensures ∀ $y:ident, $(← model result) = ($(← model s) || decide ($y = $e)) : $S := $body))
   mpProve (← `(mp prove $(name `insert) by
     intro $s:ident $e:ident
     vcgen [$(name `insert):ident]
     all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_insert $s _ _ (by decide) _)))
   let body ← byFlag fun k => `(⟨$bits &&& $(numLit (2 ^ 64 - 1 - 2 ^ k))⟩)
-  mpDef (← `(mp def inline $(name `erase) ($s : $S) ($e : $E)
+  mpDef (← `(mp def inline $(name `erase):ident ($s : $S) ($e : $E)
       ensures ∀ $y:ident, $(← model result) = ($(← model s) && !decide ($y = $e)) : $S := $body))
   mpProve (← `(mp prove $(name `erase) by
     intro $s:ident $e:ident
@@ -262,21 +262,21 @@ def elabFlagsDecl (doc? : Option (TSyntax ``Lean.Parser.Command.docComment)) (se
     all_goals (rename_i h; subst h; exact fun _ => Millipede.Flags.model_erase $s _ _ (by decide) _)))
   -- testing a flag tests its bit
   let body ← byFlag fun k => `($bits &&& $(numLit (2 ^ k)) != 0)
-  mpDef (← `(mp def inline $(name `contains) ($s : $S) ($e : $E)
+  mpDef (← `(mp def inline $(name `contains):ident ($s : $S) ($e : $E)
       ensures $result = Millipede.Flags.model $s $e : Bool := $body))
   mpProve (← `(mp prove $(name `contains) by
     intro $s:ident $e:ident
     vcgen [$(name `contains):ident]
     all_goals (rename_i h; subst h; exact Millipede.Flags.contains_eq $s _ _ (by decide))))
   -- union and intersection combine the words
-  mpDef (← `(mp def inline $(name `union) ($a : $S) ($b : $S)
+  mpDef (← `(mp def inline $(name `union):ident ($a : $S) ($b : $S)
       ensures ∀ $y:ident, $(← model result) = ($(← model a) || $(← model b)) : $S :=
     ⟨$(mkIdent `a.bits) ||| $(mkIdent `b.bits)⟩))
   mpProve (← `(mp prove $(name `union) by
     intro $a:ident $b:ident
     vcgen [$(name `union):ident]
     all_goals exact Millipede.Flags.model_union $a $b))
-  mpDef (← `(mp def inline $(name `inter) ($a : $S) ($b : $S)
+  mpDef (← `(mp def inline $(name `inter):ident ($a : $S) ($b : $S)
       ensures ∀ $y:ident, $(← model result) = ($(← model a) && $(← model b)) : $S :=
     ⟨$(mkIdent `a.bits) &&& $(mkIdent `b.bits)⟩))
   mpProve (← `(mp prove $(name `inter) by

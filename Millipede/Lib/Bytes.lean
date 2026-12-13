@@ -12,8 +12,8 @@ bytes and `LE4` a little-endian one of four. The tag is erased before Core, so a
 its bytes, and a field of one order passed where the other is expected, or where a word is
 expected, is a type error.
 
-`BE2.get x` reads the number a field holds and ensures `result = decodeBE x.bytes.toList`, and
-`BE2.of v` makes the field that holds `v`, with the obligation that `v` fits in two bytes, and
+`BE2.get x` reads the number a field holds and ensures `result = decodeBE x.bytes.toList`, with
+the bound `result < 2^16` that a caller adding fields needs, and `BE2.of v` makes the field that holds `v`, with the obligation that `v` fits in two bytes, and
 ensures that its bytes are `encodeBE 2 v`. A contract therefore speaks of the number and of the
 list of bytes, never of a shift or a mask, and the round trip `decodeBE (encodeBE w v) = v % 256^w`
 is proved once for every width. Each function reads or writes the bytes one at a time, because
