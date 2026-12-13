@@ -11,11 +11,14 @@ Millipede/Meta/Command.lean
 Millipede/Meta/Data.lean
 Millipede/Meta/Derive.lean
 Millipede/Meta/Effect.lean
+Millipede/Meta/Events.lean
 Millipede/Meta/Foreign.lean
 Millipede/Meta/Generic.lean
 Millipede/Meta/Ghost.lean
 Millipede/Meta/Indices.lean
 Millipede/Meta/Ir.lean
+Millipede/Meta/Label.lean
+Millipede/Meta/Labeled.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
 Millipede/Meta/Module.lean

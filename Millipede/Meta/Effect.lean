@@ -24,6 +24,12 @@ injective on the types of what effectful functions give back (`Effect.Exact`).
 call by `Effect.call_spec`: the precondition holds of the encodings of Lean arguments, and what
 the call gives back encodes Lean values that meet the postcondition, with a world that extends
 the one before the call by the events the postcondition names.
+
+An extern's contract is an assumption about the world, since the oracle may answer anything.
+`Effect.Answers` states it of one event, and `answers_of_called` gives it to the result of a call
+whose event meets it, which the extern's triple reads. `ReactorTraces` states the obligations of a
+program's trace invariant over the contracts of `init` and `step`, under the externs'
+assumptions.
 -/
 
 @[expose] public section
@@ -213,5 +219,89 @@ theorem bindJoin_triple {α β : Type} {w : World} {x : Option (World × α)}
   obtain ⟨w', a⟩ := r
   obtain rfl : w' = w ++ events := hr
   exact h events a rfl
+
+/-! ## Extern contracts -/
+
+/-- An extern call appends one event, the call of its name with the words of the passed values,
+answered by the oracle. -/
+theorem callExtern_answered {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+    {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
+    ∃ (params : List ExternParam) (bytesIn : List UInt8) (rest : List UInt8),
+      externParams ctx.width sig.params passed = some params ∧
+      r.world = world ++ [⟨⟨name, params.flatMap (·.words), bytesIn⟩,
+        ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩⟩] ∧
+      externResult ctx.width sig.result
+        (ctx.oracle world ⟨name, params.flatMap (·.words), bytesIn⟩) rest = some r.result := by
+  unfold Ctx.callExtern at h
+  cases name <;> simp only [Bool.true_or, Bool.false_or] at h <;> (repeat' split at h) <;>
+    first
+    | (obtain rfl := Option.some.inj h; exact ⟨_, _, _, by assumption, rfl, by assumption⟩)
+    | cases h
+
+/-- The event `e` answers as the contract `post` of the extern `name` says: when `e` is a call of
+`name`, then at every width at which the values `passed` cross the call as `e`'s words and the
+answer reads as the result `b`, `post passed b` holds. This is the assumption about the world that
+an extern contract states, and it is proof-only. Its result is a word, a byte or `()`, which reads
+the same at every width, and the words of scalar arguments either read the same at both widths or
+differ in number, so the assumption is about the width the event was made at. -/
+def Answers {β : Type} (name : ExternName) (sig : Sig) (enc : β → Val)
+    (post : List Val → β → Prop) (e : Event) : Prop :=
+  e.call.name = name → ∀ (width : Width) (passed : List Val) (params : List ExternParam) (b : β),
+    externParams width sig.params passed = some params → e.call.args = params.flatMap (·.words) →
+    (∃ rest, externResult width sig.result e.answer rest = some (enc b)) → post passed b
+
+/-- A call of an extern gives back a result that meets the extern's contract when its event
+answers as the contract says. The triple of an extern with a contract states this, so a caller's
+proof uses the contract wherever it assumes it of the call's event. -/
+theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
+    {passed : List Val} {world : World} {enc : β → Val} {post : List Val → β → Prop}
+    {v : β × World}
+    (called : ∃ r, ctx.callExtern name sig passed world = some r ∧
+      (enc v.1, ([] : List Val)) = (r.result, r.finals) ∧ v.2 = r.world) :
+    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1 := by
+  obtain ⟨r, hr, henc, hw⟩ := called
+  obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
+  intro e he answers
+  have same := List.append_inj_right' (he.symm.trans (hw.trans hworld)) rfl
+  simp only [List.cons.injEq, and_true] at same
+  subst same
+  simp only [Prod.mk.injEq] at henc
+  exact answers rfl ctx.width passed params v.1 hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
+
+/-! ## Reactors -/
+
+/-- The contract of `init` or `step` over the Lean values of the root, as `mp def` states it: the
+precondition `f.Pre` and the postcondition `f.Post`, over the root, the result `()`, the root's
+final value, the trace before the call, the events of the call and the width. This is
+proof-only. -/
+structure ReactorContract (R : Type) where
+  /-- the precondition over the root -/
+  pre : R → Prop
+  /-- the postcondition over the root, the result, the root's final value, the trace, the events
+  and the width -/
+  post : R → Unit → R → World → List Event → Width → Prop
+
+/-- The Core contract of a reactor function of signature `sig`, as `mp def` makes it for an
+effectful function, `f.coreSpec`. -/
+def ReactorContract.spec {R : Type} [Data R] (contract : ReactorContract R) (sig : Sig) : Spec :=
+  Effect.spec sig (fun root => [Data.toVal root]) contract.pre
+    (fun b : Unit × R => (Data.toVal b.1, [Data.toVal b.2]))
+    (fun width root b trace events => contract.post root b.1 b.2 trace events width)
+
+/-- The obligations of a program's trace invariant `inv` over its root and its trace, which
+`mp program` states and the program proves: `init`, from the empty trace, establishes the
+invariant, `step` preserves it, and the invariant gives `step`'s precondition, each when every
+event of the call meets the assumptions `assumed` about the world. This is proof-only. -/
+structure ReactorTraces {R : Type} (init step : ReactorContract R) (assumed : Event → Prop)
+    (inv : R → World → Prop) : Prop where
+  /-- `init` establishes the invariant -/
+  establishes : ∀ (width : Width) (root root' : R) (events : List Event), init.pre root →
+    Trace.Always assumed events → init.post root () root' [] events width → inv root' events
+  /-- `step` preserves the invariant -/
+  preserves : ∀ (width : Width) (root root' : R) (trace events : List Event), inv root trace →
+    step.pre root → Trace.Always assumed events → step.post root () root' trace events width →
+    inv root' (trace ++ events)
+  /-- the invariant gives `step`'s precondition -/
+  enables : ∀ (root : R) (trace : List Event), inv root trace → step.pre root
 
 end Millipede.Effect

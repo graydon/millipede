@@ -1,0 +1,11 @@
+doc/decisions.md merge=union
+Millipede/Link.lean merge=union
+Millipede/Meta.lean merge=union
+Millipede/Tests.lean merge=union
+Millipede/Examples.lean merge=union
+Millipede/Lib.lean merge=union
+Millipede/Core.lean merge=union
+Millipede/Compile.lean merge=union
+Millipede/Backend.lean merge=union
+Millipede/Object.lean merge=union
+Millipede.lean merge=union

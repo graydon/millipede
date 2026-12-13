@@ -5,9 +5,9 @@ public import Millipede.Link.Target
 /-!
 # Runs of the machine
 
-This file holds what the reactor's proof needs of the machine's runs in general, from the
-target's `LinkTarget.Facts.stepEvents`: a step adds at most one event, the event of a system call,
-and that system call ends the process exactly when Linux's `exit` or `exit_group` does.
+This file holds what the reactor's proof needs of the machine's runs in general, on a machine whose
+steps add events as `LinkTarget.StepsAddEvent` says: a step adds at most one event, the event of an
+extern call, which ends the process exactly when Linux's `exit` or `exit_group` does.
 `stepN_events` follows from it: from a running state, the events a run adds are cut at their first
 event that ends the process, and the run has ended exactly when one does. So the process ends at
 the first event that ends it, which is how the source reactor cuts a call's events.
@@ -43,12 +43,13 @@ theorem cutAtExit_append {exits : ExternCall → Bool} :
       simp only [List.cons_append, Reactor.cutAtExit, goesOn, Bool.false_eq_true, ite_false,
         cutAtExit_append rest (Prod.ext cut.1 cut.2)]
 
-/-- **The process ends at the first event that ends it.** From a running state, a run on the
-machine a program is loaded into adds events whose cut at the first event that ends the process
-keeps them all, and finds such an event exactly when the run has ended. -/
-theorem stepN_events {L : LinkTarget} (proved : L.Facts) {oracle : Oracle} {loaded : Loader.Loaded} :
+/-- **The process ends at the first event that ends it.** From a running state, a run on a machine
+whose steps add events as `StepsAddEvent` says adds events whose cut at the first event that ends
+the process keeps them all, and finds such an event exactly when the run has ended. -/
+theorem stepN_events {L : LinkTarget} (proved : L.Facts) {env : L.Env}
+    (adds : L.StepsAddEvent env) :
     ∀ {steps : Nat} {state last : L.State}, L.exitStatus state = none →
-      L.stepN (L.loadEnv oracle loaded) steps state = some last →
+      L.stepN env steps state = some last →
       ∃ events, L.world last = L.world state ++ events ∧
         Reactor.cutAtExit Backend.linuxExits events = (events, (L.exitStatus last).isSome)
   | 0, state, last, running, ran => by
@@ -58,7 +59,7 @@ theorem stepN_events {L : LinkTarget} (proved : L.Facts) {oracle : Oracle} {load
   | steps + 1, state, last, _, ran => by
     simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, cut⟩ := proved.stepEvents oracle loaded _ _ stepped
+    obtain ⟨-, first, grown, cut⟩ := adds _ _ stepped
     cases ended : L.exitStatus middle with
     | some status =>
       -- an ended process takes no step, so the run stops at `middle`
@@ -71,20 +72,19 @@ theorem stepN_events {L : LinkTarget} (proved : L.Facts) {oracle : Oracle} {load
         have halted : (L.exitStatus middle).isSome = true := by simp [ended]
         simp [Backend.SelTarget.stepN, proved.ended _ _ halted] at rest
     | none =>
-      obtain ⟨later, grown', cut'⟩ := stepN_events proved ended rest
+      obtain ⟨later, grown', cut'⟩ := stepN_events proved adds ended rest
       have firstCut : Reactor.cutAtExit Backend.linuxExits first = (first, false) := by
         simpa [StepEvents, ended] using cut
       refine ⟨first ++ later, by rw [grown', grown, List.append_assoc], ?_⟩
       rw [cutAtExit_append later firstCut, cut']
 
-/-- A run of `stepN` on the machine a program is loaded into is a run of the machine's semantics,
-whose trace is the events the run adds. -/
-theorem starN_of_stepN {L : LinkTarget} (proved : L.Facts) {oracle : Oracle}
-    {loaded : Loader.Loaded} :
+/-- A run of `stepN` on a machine whose steps add events as `StepsAddEvent` says is a run of its
+semantics, whose trace is the events the run adds. -/
+theorem starN_of_stepN {L : LinkTarget} {env : L.Env} (adds : L.StepsAddEvent env) :
     ∀ {steps : Nat} {state last : L.State},
-      L.stepN (L.loadEnv oracle loaded) steps state = some last →
+      L.stepN env steps state = some last →
       ∃ events, L.world last = L.world state ++ events ∧
-        (L.semantics oracle loaded).StarN steps state events last
+        (L.semanticsOn env).StarN steps state events last
   | 0, state, last, ran => by
     simp only [Backend.SelTarget.stepN, Option.some.injEq] at ran
     subst ran
@@ -92,16 +92,16 @@ theorem starN_of_stepN {L : LinkTarget} (proved : L.Facts) {oracle : Oracle}
   | steps + 1, state, last, ran => by
     simp only [Backend.SelTarget.stepN, Option.bind_eq_some_iff] at ran
     obtain ⟨middle, stepped, rest⟩ := ran
-    obtain ⟨-, first, grown, -⟩ := proved.stepEvents oracle loaded _ _ stepped
-    obtain ⟨later, grown', run⟩ := starN_of_stepN proved rest
+    obtain ⟨-, first, grown, -⟩ := adds _ _ stepped
+    obtain ⟨later, grown', run⟩ := starN_of_stepN adds rest
     exact ⟨first ++ later, by rw [grown', grown, List.append_assoc],
       .step ⟨stepped, grown⟩ run⟩
 
-/-- A run of the machine's semantics is a run of `stepN` on the machine a program is loaded into. -/
-theorem stepN_of_starN {L : LinkTarget} {oracle : Oracle} {loaded : Loader.Loaded} :
+/-- A run of a machine's semantics is a run of `stepN` on it. -/
+theorem stepN_of_starN {L : LinkTarget} {env : L.Env} :
     ∀ {steps : Nat} {state last : L.State} {trace : List Event},
-      (L.semantics oracle loaded).StarN steps state trace last →
-      L.stepN (L.loadEnv oracle loaded) steps state = some last
+      (L.semanticsOn env).StarN steps state trace last →
+      L.stepN env steps state = some last
   | _, _, _, _, .refl _ => rfl
   | _, _, _, _, .step head rest => by
     obtain ⟨stepped, -⟩ := head

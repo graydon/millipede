@@ -11,8 +11,8 @@ public import Millipede.Target.X64.AsmLayout
 
 `link_facts` proves `LinkTarget.Facts` for `X64.link`. Selection is correct by `select_correct`,
 a call pushes eight bytes, an ended process takes no step, and `step_events` shows that a step adds
-at most one event, the event of a system call, which ends the process exactly when Linux's `exit`
-or `exit_group` does.
+at most one event, the event of a system call or of a call of C, which ends the process exactly
+when Linux's `exit` or `exit_group` does.
 -/
 
 @[expose] public section
@@ -56,16 +56,42 @@ theorem execPlain_world {state next : MachState} {nextRip : BitVec 64} {instr : 
       obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;> rfl
   all_goals grind [MachState.storeAt_world, MachState.pushOpt_world]
 
+/-- Writing the answer's bytes over a call's buffers keeps the exit status and the world. -/
+theorem MachState.writeBuffers_kept (args : List Nat) :
+    ∀ (bufs : List Buffer) (out : List UInt8) (state : MachState),
+      (state.writeBuffers args bufs out).exitStatus = state.exitStatus ∧
+        (state.writeBuffers args bufs out).world = state.world
+  | [], _, _ => ⟨rfl, rfl⟩
+  | _ :: bufs, _, _ => MachState.writeBuffers_kept args bufs _ _
+
+/-- **A call of C adds one event, which does not end the process.** The call appends the event of
+its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
+theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry}
+    {nextRip : BitVec 64} (called : callC env state entry nextRip = some next) :
+    next.exitStatus = state.exitStatus ∧ ∃ event : Event,
+      next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
+  simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
+  obtain ⟨rsp, -, regArgs, -, stackArgs, -, pushed, pushedOk, rest⟩ := called
+  split at rest
+  · cases rest
+  · simp only [Option.some.injEq] at rest
+    subst rest
+    have pushedExit := MachState.pushOpt_exitStatus pushedOk
+    refine ⟨?_, _, rfl, rfl⟩
+    split <;> (try split) <;>
+      simp [MachState.setReg, MachState.forgetRegs, (MachState.writeBuffers_kept _ _ _ _).1,
+        pushedExit]
+
 /-- A step that keeps the world and the exit status adds no event. -/
 theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
     Link.StepEvents [] next.exitStatus.isSome := by
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
-/-- **A step adds at most one event, which ends the process exactly when the step does.** On a
-machine without C entries, a step from a running state either keeps the world and the exit
-status, or makes a system call, whose one event ends the process when the call is `exit` or
-`exit_group`, and the step then records the exit status. -/
-theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : MachState}
+/-- **A step adds at most one event, which ends the process exactly when the step does.** A step
+from a running state either keeps the world and the exit status, or makes a system call, whose one
+event ends the process when the call is `exit` or `exit_group`, and the step then records the exit
+status, or calls a C entry, whose one event does not end it. -/
+theorem step_events {env : MachEnv} {state next : MachState}
     (stepped : step env state = some next) :
     state.exitStatus = none ∧
       ∃ events, next.world = state.world ++ events ∧
@@ -121,11 +147,16 @@ theorem step_events {env : MachEnv} (noC : env.cEntries = []) {state next : Mach
     obtain ⟨_, -, rfl⟩ := executed
     exact ⟨[], by simp, stepEvents_nil running⟩
   | callRel offset =>
-    simp only [exec, noC, List.find?_nil, bind, Option.bind_eq_some_iff, pure,
-      Option.some.injEq] at executed
-    obtain ⟨pushed, hpush, rfl⟩ := executed
-    exact ⟨[], by simp [MachState.pushOpt_world hpush],
-      stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
+    simp only [exec] at executed
+    split at executed
+    · -- a call of a C entry adds the event of its extern call
+      obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
+      refine ⟨[event], grown, ?_⟩
+      simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]
+    · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at executed
+      obtain ⟨pushed, hpush, rfl⟩ := executed
+      exact ⟨[], by simp [MachState.pushOpt_world hpush],
+        stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
   | leaRel dst offset =>
     simp only [exec, pure, Option.some.injEq] at executed
     subst executed
@@ -201,6 +232,7 @@ theorem cCall_outcome {env : MachEnv} {addr : Nat} {meaning}
 
 /-- **x86-64 gives the composition what it needs.** -/
 theorem link_facts : link.Facts where
+  withC_nil _ _ := rfl
   selectWithin := Backend.select_correct_within target Sel.laws Sel.patterns
   codeLength_ge fn count instrs counted selected := by
     have selected : X64.select fn = .ok instrs := selected
@@ -213,10 +245,8 @@ theorem link_facts : link.Facts where
     have halted : state.exitStatus.isSome = true := halted
     show step env state = none
     simp [step, halted]
-  stepEvents _ _ _ _ stepped := step_events rfl stepped
-  codeKept env steps _ _ _ ran codeIn :=
-    codeIn_iff.mp (CodeIn.of_kept (codeIn_iff.mpr codeIn) (MemKept.of_stepN steps
-      ((Sel.stepN_eq env steps _).trans ran)))
+  stepEvents _ _ _ _ stepped := step_events stepped
+  codeKept _ steps _ _ _ ran codeIn := codeIn.of_kept (Backend.SelTarget.MemKept.of_stepN Sel.laws steps ran)
   loadEnv_oracle _ _ := rfl
   loadEnv_syscalls _ _ := rfl
   loadEnv_executable _ _ _ _ := rfl

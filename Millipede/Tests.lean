@@ -51,3 +51,7 @@ public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaCExtern
 public import Millipede.Tests.CExternLedger
 public import Millipede.Tests.MetaLayout
+public import Millipede.Tests.MetaLabels
+public import Millipede.Tests.MetaAtomic
+public import Millipede.Tests.MetaTraceContract
+public import Millipede.Tests.MetaEvents
