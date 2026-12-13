@@ -169,7 +169,7 @@ def entryOkCheck (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (n
   let t := X64.target
   let regArgs := t.kit.conv.args
   state.rip == BitVec.ofNat 64 addr && state.exitStatus.isNone && state.regs .rsp == some rsp &&
-    (rsp.toNat + 8) % 16 == 0 && state.load 8 (X64.rspMem 0) == some retAddr &&
+    (rsp.toNat + 8) % 16 == 0 && state.load 8 (X64.Sel.slotMem 0) == some retAddr &&
     (List.range args.length).all (fun i =>
       if h : i < regArgs.length then t.regs state regArgs[i] == some (args.getD i 0)
       else t.wordAt state (rsp + BitVec.ofNat 64 t.retBytes) (8 * (i - regArgs.length)) == some (args.getD i 0)) &&
@@ -299,7 +299,7 @@ def stepExample (calls : Nat) : Option Example := do
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env base calls (X64.startState loaded)
   let rsp ← entry.regs .rsp
-  let retAddr ← entry.load 8 (X64.rspMem 0)
+  let retAddr ← entry.load 8 (X64.Sel.slotMem 0)
   let root ← entry.regs .rdi
   return { flatFn, placement, env, entry, rsp, retAddr, root }
 
@@ -403,7 +403,7 @@ def callExample : Option CallExample := do
   let env : X64.MachEnv := X64.machEnv zeroOracle loaded
   let entry ← runToCall env (← linkedAddr objects bump.name) 0 (X64.startState loaded)
   let rsp ← entry.regs .rsp
-  let retAddr ← entry.load 8 (X64.rspMem 0)
+  let retAddr ← entry.load 8 (X64.Sel.slotMem 0)
   let root ← entry.regs .rdi
   let final ← runUntil env retAddr.toNat 10000 (← X64.step env entry)
   return { callerCalls := Backend.callSyms caller.code, placement, env, entry, rsp, retAddr, root,

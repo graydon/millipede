@@ -52,7 +52,7 @@ theorem store_zero {state : MachState} {rsp : BitVec 64} {offset width : Nat}
   · simp only [MachState.store, MachState.addr_rsp held offset fits, bind, Option.bind_some]
     exact MachState.storeAt_some 0 writable
   · refine ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, fun a => ?_, fun a => MachState.stored_undef _ _ _ _ a⟩
-    rw [MachState.stored_mem, Memory.writeNat_bytes]
+    rw [MachState.stored_mem, Backend.SelTarget.writeNat_bytes]
     split <;> simp
 
 /-- A run of stores of zero, `width` bytes each, at `[rsp + start + width * i]` for `i < count`
@@ -78,11 +78,11 @@ theorem zeroStores_runs {low high start width : Nat} (store : Mem → Reg → In
   | count + 1, fits, writable => by
     obtain ⟨middle, run, stored⟩ := zeroStores_runs store disp atDisp storeExec storePlain held zero
       inBounds count (by rw [Nat.mul_succ] at fits; omega)
-      (Memory.writable_sub writable (Nat.le_refl _) (by rw [Nat.mul_succ]; omega))
+      (Backend.SelTarget.writable_sub writable (Nat.le_refl _) (by rw [Nat.mul_succ]; omega))
     have heldM : middle.regs .rsp = some rsp := by rw [stored.same.1]; exact held
     have zeroM : middle.regs .rax = some 0 := by rw [stored.same.1]; exact zero
     have writableM : middle.mem.writable (rsp.toNat + (start + width * count)) width = true := by
-      have := Memory.writable_sub writable (at_ := rsp.toNat + (start + width * count))
+      have := Backend.SelTarget.writable_sub writable (at_ := rsp.toNat + (start + width * count))
         (size := width) (by omega) (by rw [Nat.mul_succ]; omega)
       simpa [Memory.writable, stored.regions] using this
     obtain ⟨next, storeOk, last⟩ := store_zero heldM (by rw [Nat.mul_succ] at fits; omega) writableM
@@ -208,7 +208,7 @@ theorem prologue_state {start : MachState} {top low rootBytes : Nat}
   have minus8' : BitVec.ofNat 64 top - 8#64 = BitVec.ofNat 64 (top - 8) := minus8
   have pushWritable : s6.mem.writable (BitVec.ofNat 64 top - 8).toNat 8 = true := by
     rw [minus8, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), mem6]
-    exact Memory.writable_sub stack (by omega) (by omega)
+    exact Backend.SelTarget.writable_sub stack (by omega) (by omega)
   have rootAt : BitVec.ofNat 64 (top - 8) - BitVec.ofNat 64 (rootReserve rootBytes) =
       BitVec.ofNat 64 (top - reactorStack rootBytes) := by
     rw [ofNat_sub_ofNat (by omega) (by omega), reserve]
@@ -268,14 +268,14 @@ theorem prologue_state {start : MachState} {top low rootBytes : Nat}
     (fun state st rip value m held stored => by simp [execPlain, held, stored])
     (fun _ => rfl) rsp10 rax10 (by rw [rspNat]; omega) (rootBytes / 8)
     (by rw [rspNat]; omega)
-    (by rw [rspNat]; exact Memory.writable_sub stack10 (by omega) (by omega))
+    (by rw [rspNat]; exact Backend.SelTarget.writable_sub stack10 (by omega) (by omega))
   obtain ⟨s12, run12, bytes⟩ := zeroStores_runs (low := top - reactorStack rootBytes) (high := top)
     (start := 8 * (rootBytes / 8)) (width := 1) Instr.store8 (fun i => 8 * (rootBytes / 8) + i)
     (fun i => by omega) (fun state st rip value m held stored => by simp [execPlain, held, stored])
     (fun _ => rfl) (by rw [words.same.1]; exact rsp10) (by rw [words.same.1]; exact rax10)
     (by rw [rspNat]; omega) (rootBytes % 8) (by rw [rspNat]; omega) (by
       rw [rspNat]
-      have := Memory.writable_sub stack10 (at_ := top - reactorStack rootBytes + 8 * (rootBytes / 8))
+      have := Backend.SelTarget.writable_sub stack10 (at_ := top - reactorStack rootBytes + 8 * (rootBytes / 8))
         (size := 1 * (rootBytes % 8)) (by omega) (by omega)
       simpa [Memory.writable, words.regions] using this)
   refine ⟨s12, ?_, ?_, fun r member => ?_, ?_, fun a => ?_, ?_, ?_, ?_⟩

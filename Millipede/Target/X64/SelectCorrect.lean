@@ -30,9 +30,6 @@ def stepN (env : MachEnv) : Nat → MachState → Option MachState
   | 0, state => some state
   | steps + 1, state => (step env state).bind (stepN env steps)
 
-/-- The memory operand `[rsp + disp]`. -/
-def rspMem (disp : Nat) : Mem := { base := .rsp, disp := disp }
-
 /-! ## Placing code -/
 
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the

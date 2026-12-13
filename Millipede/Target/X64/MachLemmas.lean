@@ -27,19 +27,6 @@ namespace Memory
 @[simp] theorem writable_writeNat (mem : Memory) (addr count value at_ size : Nat) :
     (mem.writeNat addr count value).writable at_ size = mem.writable at_ size := rfl
 
-/-- The byte a write of a number leaves: the number's byte inside the range, the old one outside. -/
-theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
-    (mem.writeNat addr count value).bytes a =
-      if addr ≤ a ∧ a < addr + count then UInt8.ofNat (value / 256 ^ (a - addr))
-      else mem.bytes a :=
-  Backend.SelTarget.writeNat_bytes mem addr count value a
-
-/-- A part of a writable run is writable. -/
-theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
-    (writable : mem.writable addr count = true) (low : addr ≤ at_)
-    (high : at_ + size ≤ addr + count) : mem.writable at_ size = true :=
-  Backend.SelTarget.writable_sub writable low high
-
 end Memory
 
 namespace X64

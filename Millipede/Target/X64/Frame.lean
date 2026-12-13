@@ -25,9 +25,6 @@ def argRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
 /-- The registers that carry the result words of a call, in order. -/
 def resultRegs : List Reg := [.rax, .rdx]
 
-/-- The registers of a Linux system call's number, `rax`, then of its six argument words. -/
-def syscallRegs : List Reg := [.rax, .rdi, .rsi, .rdx, .r10, .r8, .r9]
-
 /-- The registers a function must give back unchanged to its caller, apart from `rbp` and `rsp`,
 which the prologue and epilogue keep. -/
 def calleeSaved : List Reg := [.rbx, .r12, .r13, .r14, .r15]
@@ -46,23 +43,6 @@ def saveOrder : List Reg := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9]
 /-- The layout of one activation's frame on x86-64, the generic layout over the registers of
 x86-64. The save slot of a register is its position in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
-
-namespace Frame
-
-/-- The memory operand of spill slot `n`. -/
-def spillMem (frame : Frame) (n : Nat) : Mem := { base := .rsp, disp := frame.spillOffset n }
-
-/-- The memory operand of save slot `i`. -/
-def saveMem (frame : Frame) (i : Nat) : Mem := { base := .rsp, disp := frame.saveOffset i }
-
-/-- The memory operand of incoming stack argument word `i`. -/
-def incomingMem (frame : Frame) (i : Nat) : Mem :=
-  { base := .rsp, disp := frame.incomingOffset i }
-
-/-- The memory operand of outgoing stack argument word `i`, the callee's incoming word `i`. -/
-def outgoingMem (i : Nat) : Mem := { base := .rsp, disp := 8 * i }
-
-end Frame
 
 /-- Whether a Lin instruction needs save slots: a division or a system call. -/
 def needsSaveSlots : Lin.Instr (Loc Reg) → Bool

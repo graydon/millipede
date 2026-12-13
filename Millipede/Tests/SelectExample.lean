@@ -137,7 +137,7 @@ def exampleHolds (fn : Lin.Fn (Lin.Loc Reg)) (args : List (BitVec 64)) : Bool :=
     -- every field of `EntryOk`; the samples here have no stack arguments
     let entryOk := entry.rip == BitVec.ofNat 64 placement.codeBase && entry.exitStatus == none &&
       entry.regs .rsp == some entryRsp && (entryRsp.toNat + 8) % 16 == 0 &&
-      entry.load 8 (rspMem 0) == some retAddr &&
+      entry.load 8 (Sel.slotMem 0) == some retAddr &&
       (List.range (min argRegs.length args.length)).all (fun i =>
         entry.regs (argRegs.getD i .rax) == args[i]?) &&
       args.length ≤ argRegs.length &&

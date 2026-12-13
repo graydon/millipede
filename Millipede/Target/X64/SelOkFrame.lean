@@ -42,8 +42,8 @@ theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachSta
 
 /-- The word a return finds is the one at `rsp`. -/
 theorem load_rsp {state : MachState} {a : Nat} (held : state.regs .rsp = some (BitVec.ofNat 64 a))
-    (fits : a < 2 ^ 64) : state.load 8 (rspMem 0) = (state.loadAt 8 a).bind id := by
-  simp [MachState.load, MachState.addr, rspMem, held, Nat.mod_eq_of_lt fits]; rfl
+    (fits : a < 2 ^ 64) : state.load 8 (Sel.slotMem 0) = (state.loadAt 8 a).bind id := by
+  simp [MachState.load, MachState.addr, Sel.slotMem, held, Nat.mod_eq_of_lt fits]; rfl
 
 /-- Adding a number of bytes to `rsp`, or subtracting it, moves `rsp` and writes nothing else. -/
 theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
@@ -299,7 +299,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
 
 /-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it, read off `head_run`. -/
 theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAddr : BitVec 64),
-    state.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → state.load 8 (rspMem 0) = some retAddr →
+    state.regs .rsp = some (BitVec.ofNat 64 (top - 8)) → state.load 8 (Sel.slotMem 0) = some retAddr →
     top < 2 ^ 64 → frame.stackBytes ≤ top → top % 16 = 0 →
     state.mem.writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, state.undef a = false) → (∀ r ∈ Reg.rbp :: calleeSaved, (state.regs r).isSome) →
@@ -329,14 +329,14 @@ theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top :
     frame.stackBytes ≤ top → top % 16 = 0 →
     entry.mem.writable (top - frame.stackBytes) frame.stackBytes = true →
     (∀ a, entry.undef a = false) → (∀ r ∈ Reg.rbp :: calleeSaved, (entry.regs r).isSome) →
-    (∀ r ∈ frame.savedRegs, r ∈ calleeSaved) → entry.load 8 (rspMem 0) = some retAddr →
+    (∀ r ∈ frame.savedRegs, r ∈ calleeSaved) → entry.load 8 (Sel.slotMem 0) = some retAddr →
     target.RunsIn (top - frame.stackBytes) top (enter frame) entry headed →
     state.regs .rsp = some (BitVec.ofNat 64 (top - frame.stackBytes)) →
     (∀ a, inRange (top - frame.stackBytes + frame.bodyBytes)
         (frame.stackBytes - frame.bodyBytes) a = true → state.mem.bytes a = headed.mem.bytes a) →
     state.mem.regions = entry.mem.regions → (∀ a, state.undef a = false) →
     ∃ next, target.RunsIn (top - frame.stackBytes) top (leave frame) state next ∧
-      next.regs .rsp = some (BitVec.ofNat 64 (top - 8)) ∧ next.load 8 (rspMem 0) = some retAddr ∧
+      next.regs .rsp = some (BitVec.ofNat 64 (top - 8)) ∧ next.load 8 (Sel.slotMem 0) = some retAddr ∧
       (∀ r ∈ Reg.rbp :: frame.savedRegs, next.regs r = entry.regs r) ∧
       (∀ r, r ≠ .rsp → r ∉ Reg.rbp :: frame.savedRegs → r ∉ regConv.scratch →
         r ∉ regConv.reserved → next.regs r = state.regs r) ∧
