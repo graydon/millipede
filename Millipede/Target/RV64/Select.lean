@@ -275,6 +275,7 @@ def kit : SelKit Reg Instr where
   enter := enter
   leave := leave
   ret := .ret
+  hidden := some cArgRegs
 
 /-- Select a Lin function. -/
 def select (fn : Lin.Fn (Loc Reg)) : Except String (List Instr) := kit.select fn

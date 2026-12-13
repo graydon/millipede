@@ -35,12 +35,9 @@ theorem patterns : target.Patterns where
   leave_runs := leave_runs
   ret_step := ret_step
   call_step := call_step
-  ccall_step env placement instrs asm state i sym callee sp meaning args linMem hidden outcome placed
-      hget hpc hrun hsym hc _ :=
-    ccall_step env placement instrs asm state i sym callee sp meaning args linMem hidden outcome placed
-      hget hpc hrun hsym hc
+  ccall_step := ccall_step
   hidden_cCall _ _ h := Backend.isSome_map_of_any h
-  hccall_step _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hk := by cases hk
+  hccall_step := hccall_step
   setup_runs := setup_runs
   trap_step := trap_step
 
