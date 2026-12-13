@@ -1,0 +1,112 @@
+# Plan for the extensions round
+
+This plan joins three sources: the six mechanisms at the end of `LANGUAGE_EXTENSIONS.md`, the
+shortlist at the end of `PROOF_SHAPED_TYPES.md`, and the work that `NEXT.md` lists. Each item
+names its agent, the files it owns and what it depends on. The triage records why an item is
+built, deferred or cut, judged by whether it serves large programs such as network servers,
+codecs, cryptography, emulators, language implementations, version control and kernels, rather
+than toy ones.
+
+## Triage
+
+Four of the six mechanisms are built: type indices, proposition fields, effect sets and tokens, and
+place aliases at their first two levels. Trace contracts are built except extern contracts and the
+trace invariant of `mp program`.
+
+Built in this round, in rough order of value at scale:
+
+- Generic containers (`Vec`, `Ring`, `SortedVec`, `Map`), because every program without a heap
+  needs them, and they need two enablers first: generic structures (a `Vec T n` whose fields
+  depend on `T` and `n`) and generic functions calling generic functions. Without the second, no
+  generic library can grow past one layer, which is a hard limit on large programs.
+- Write cursors with sticky failure, because every server and codec writes output buffers.
+- Byte-order fields, flag sets, bitfield layouts and `mp table`, because protocols, file systems,
+  emulators and kernels are full of them and bit arithmetic is where proof automation is weakest.
+- Extern contracts and a trace invariant for `mp program`, with a monitor library, because no
+  server is verifiable end to end without them. This replaces session types: a local protocol is
+  a trace automaton the monitor checks, which is what a single participant needs.
+- Relation-preserving places, with monotone counters, budgets, write-once cells, frozen fields and
+  transition fields, because cross-step facts are what a long-running server's invariant is
+  mostly made of.
+- Failure atomicity and event budgets, because each is small and each removes a whole class of
+  proof or attack.
+- A label checker aimed first at constant-time code with a two-point lattice, because cryptography
+  libraries need it and the checker is cheap. Its noninterference theorem is stated as an open
+  claim, not proved in this round.
+
+Deferred or cut:
+
+- Generators are deferred. Index loops over containers with accessors cover iteration, and the
+  proof of a generator is the hardest item of either document. They come back if the container
+  examples show iteration is a real burden.
+- Derived serialisation of Core's own layout is cut. Real formats are not Millipede's in-memory
+  layout, with its padding and eight-byte `usize`, and byte-order fields, bitfields and cursors
+  are what format code uses. A format-description language can grow from bitfield layouts later.
+- Multiparty session types, with global types and projection, are cut in favour of the monitor.
+- Index-linked lists, scoped acquisition and a bit-level cursor for compression are candidates for
+  the last phase, if capacity remains. Range types, fixed point and register blocks are left out.
+
+## Phases
+
+Phase 1 runs twelve agents at once, each in its own worktree:
+
+| agent | deliverable | owns |
+|---|---|---|
+| F1 | generic structures; generic functions that call generic functions | `Meta/Generic.lean`, `Meta/Derive.lean`, `Driver.withInstances` |
+| F2 | write cursors with sticky failure | `Meta/Slice*.lean`, a new `Meta/Writer.lean` |
+| F3 | byte-order fields, flag sets, bitfield layouts, `mp table` | new `Meta/Layout.lean`, `Lib/Bytes.lean`, `Lib/Flags.lean` |
+| F4 | extern contracts, `mp program` trace invariant, monitor library | `Meta/Effect.lean`, `Meta/Trace.lean`, `Meta/Program.lean`, `Meta/Foreign.lean` |
+| F5 | relation-preserving places and their instances | new `Meta/Relation.lean`, `Lib/Mono.lean` |
+| F6 | failure atomicity | new `Meta/Atomic.lean` |
+| F7 | event budgets | a new `Compile/Events.lean`, `Core/Cost.lean`, `FnDecl` |
+| F8 | label checker for constant time and information flow | new `Meta/Label.lean` |
+| N1 | the cost claim | `Compile/Lower*.lean`, `Driver.bounds`, `Link/CostSteps.lean` |
+| N2 | `Headline.CStatement`, then unresolved C symbols | `Link/CTable.lean`, `Link/Compose.lean`, then the linker in `Object/` |
+| N3 | C calls for AArch64 and RISC-V, and the hidden result pointer | `Target/A64`, `Target/RV64`, `doc/claims/abi.md` |
+| N4 | the cleanups of `NEXT.md` | `Link/Stub.lean`, `Backend/SelCount.lean` |
+
+Phase 2 starts when F1 merges: C1 builds `Vec`, `Ring` and `SortedVec`, and C2 builds `Map`.
+
+Phase 3 writes three programs that use the round's features together and judge them: a small
+message broker or key-value server, a constant-time cipher, and a compressor with a CRC. Then the
+reference manual gains the new features, a second agent reads it cold, and `NEXT.md` and the
+extension documents are brought up to date.
+
+Every agent writes a non-trivial example of its feature and a short evaluation of whether the
+feature earns its place in a large program, which the owner reviews.
+
+## Rules for the agents of this round
+
+Each agent works in its own git worktree on its own branch, and the lead merges branches into
+`main`. The rules of `WORKING.md` hold, with a budget of 100,000 lines and a build cycle of five
+minutes, and the following rules add to them.
+
+- Start by copying the build: `cp -a /workspaces/millipede/.lake ./.lake && rm -f
+  .lake/leanq-host.*`, after which `lake build Millipede` takes seconds. Build only your own
+  modules while you work.
+- Never write in `/workspaces/millipede` itself, and never merge into `main`. Commit green states
+  on your branch with a plain `git commit --no-gpg-sign`, often. A hook audits each commit for
+  whole-program code and can take a few minutes; when it refuses, read its reason and fix the
+  code. A shell command whose text mentions skipping hooks or the hooks path is blocked, so edit
+  such text with the Edit tool.
+- Other agents edit the elaborator at the same time. Put new logic in new files, and keep edits
+  to the shared files `Meta/Check.lean`, `Meta/Translate.lean`, `Meta/Command.lean`,
+  `Meta/Registry.lean`, `Meta/Ir.lean`, `Meta/Statements.lean` and `Compile/Driver.lean` small and
+  additive: a new constructor, a new field with a default, a call into your file.
+- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild, and run
+  `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
+  when you touched the elaborator or the driver.
+- Write a non-trivial example of your feature, a piece of a realistic larger program such as a
+  protocol handler, a codec or a table of a server, under `Millipede/Examples/` or
+  `Millipede/Lib/`, and a test under `Millipede/Tests/`, each registered in its root file. Give the
+  example two modules where the feature crosses a module boundary.
+- Record the decisions you take in `doc/decisions.md`, in a new section of your own at its end,
+  and replace the status lines of your entries in `LANGUAGE_EXTENSIONS.md` or
+  `PROOF_SHAPED_TYPES.md`. Prose follows `STYLE.md`.
+- Decide questions yourself; do not ask the owner. If a design turns out wrong or not worth
+  building, stop, commit what is useful, and say so in the report.
+- The report names what is built and proved, each open claim by its exact name, what turned out
+  false, the files touched, the net change of `scripts/loc.sh`'s library count, and the branch and
+  its last commit. It ends with an evaluation of at most 150 words: what the feature made easier
+  in the example, what stayed hard, whether it would hold up in a program of fifty thousand lines,
+  and whether it is worth keeping.
