@@ -13,15 +13,36 @@ implementations each is tested against.
 - The decoder tests before each write that the writer has room and that the offset reaches back no
   further than what it has written, so an overlapping match copies the byte just written, and
   `decodeBlock.safe` covers every input.
-- `Lz4Spec.lean` states the block format over lists, and `decodeBlock.spec` says the decoder
-  computes exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4Proof.lean` that
-  the loop invariant `Decoder.Tracks` ties to the variables. The theorem is proved in
-  `Lz4Block.lean` with `mp prove`, since the body is private, with `mp.proofHeartbeats` at 600000.
+- `Lz4Spec.lean` states the block format over lists, and `Lz4SpecFacts.lean` holds the facts of
+  it that both directions read. `decodeBlock.spec` in `Lz4Decode.lean` says the decoder computes
+  exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4DecodeProof.lean` that
+  the loop invariant `Decoder.Tracks` ties to the variables. Each part of a sequence, from the
+  token to the extension of a match length, is its own `mp def` whose contract is that part of
+  `Decoder.step`, and `stepByte` dispatches a byte to them, so the loop's proof sees one call and
+  `Decoder.Tracks.next` carries the invariant over it. The decoder elaborates in about 35 seconds and its
+  facts in 20, where `Lz4Block`, which held both directions, took about 230.
+- A function that a non-generic caller passes a structure with `usize` fields needs a precondition
+  bounding those fields by `sizeMax`, or the call is not admitted; the parts of the decoder require
+  `v.pos ≤ sizeMax ∧ v.off ≤ sizeMax` for that reason, and the invariant's `Good.offFits` supplies
+  it.
 - The encoder is not generic: its input is at most 65536 bytes and its table 4096 entries, and its
   nested loops would make a generic cost quadratic. It writes through a sticky writer and tests
-  once. `encodeBlock` promises that its output decompresses to its input at every capacity of at
-  least the input's length; its loop invariant `Enc.Prefix` is stated on the parse fused with its
-  expansion, so no lemma about the parse of a concatenation is needed.
+  once. `encodeBlock.spec` in `Lz4Encode.lean` says two things: an output of at least
+  `Spec.compressBound` of the input, liblz4's `n + n / 255 + 16`, always gets a block, and a block
+  it writes satisfies `Spec.Encodes`: it parses to sequences that keep `Spec.WellFormed`, the
+  format document's rules for the end of a block, and that decode to the input. The greedy encoder
+  needs only `n + n / 255 + 2` bytes; the bound is liblz4's so that callers can size buffers as
+  liblz4 documents.
+- Each part of the encoder appends what `Spec.format` writes for it, as `Enc.Appends` of
+  `Lz4EncodeProof.lean` states, and also says that a writer with room for the bytes keeps its
+  flag. `Lib.Writer.stickyPut` says the same of one byte and that the end stays, which the
+  encoder's proof of completeness needed. The loop invariant `Enc.Progress` is a structure read by
+  field, and `Progress.extend` and `Progress.close` carry it over a sequence and over the last
+  literals.
+- `Spec.WellFormed` states the rule of the last five bytes against the output's length, `min 5`,
+  so an output of under five bytes is all literals, which the document leaves implicit.
+  `Spec.parse (Spec.format seqs) = some seqs` holds for every well-formed run,
+  `Spec.parse_format`.
 - `Lz4RoundTrip.lean` proves `encode_decode` from the two postconditions alone. The frame format and
   the reactors are tested, not proved.
 - `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder

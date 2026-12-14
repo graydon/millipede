@@ -121,7 +121,7 @@ mp def gunzipStep (r : &mut GunzipRoot) : Unit := do
   if status < 256 then finish status
 
 mp program gunzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.BitCursor,
-  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Block,
+  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Encode,
   Millipede.Examples.Huffman, Millipede.Examples.Inflate, Millipede.Examples.Gzip,
   Millipede.Examples.Deflate]
   (root : GunzipRoot) init gunzipInit step gunzipStep invariant fun _ => True
@@ -191,7 +191,7 @@ mp def gzipStep (r : &mut GzipRoot) : Unit := do
   if ended then finish 0
 
 mp program gzip units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.BitCursor,
-  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Block,
+  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Encode,
   Millipede.Examples.Huffman, Millipede.Examples.Inflate, Millipede.Examples.Gzip,
   Millipede.Examples.Deflate]
   (root : GzipRoot) init gzipInit step gzipStep invariant fun _ => True
