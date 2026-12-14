@@ -754,7 +754,7 @@ def coreLabels (decl : FnDecl) : FnLabels :=
     { secret := (sig.params[k]?.getD none).isSome, vars := sig.paramVars[k]?.getD [] }
   { vars := sig.vars.length, params, finals := LabelCheck.exclusiveLabels decl.sig.params params,
     result := { secret := sig.result.isSome || decl.sig.result == .unit, vars := sig.resultVars },
-    effectful := decl.effectful }
+    effectful := decl.effectful, slices := decl.sig.params.map Inline.isSlice }
 
 /-- What Core's label check reads of the function `info`, or none when its label check did not
 walk it: its labels, and those of each function and extern its Core term calls, found among the

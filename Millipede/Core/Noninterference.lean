@@ -8,8 +8,10 @@ public import Millipede.Core.Sem
 Noninterference says that what an observer that sees only public values learns of a run does not
 depend on the run's secret inputs. This file says what such an observer sees, for the two labels
 public and secret: of each event of the world, the extern's name, its words and bytes when all its
-parameters are public, and its answer when its result is public. `Millipede.Compile.LabelSound`
-states and proves that the functions Core's label check accepts noninterfere.
+parameters are public, and its answer when its result is public. The observer also sees the length
+of every slice a function is passed, whatever the label of its elements, as it sees the length of
+a TLS record. `Millipede.Compile.LabelSound` states and proves that the functions Core's label check
+accepts noninterfere.
 -/
 
 @[expose] public section
@@ -25,11 +27,13 @@ structure CallLabels where
   finals : List Bool
   /-- whether the result is secret -/
   result : Bool
+  /-- whether each parameter is a slice, whose length is public -/
+  slices : List Bool
 
 /-- The labels of a call of a function with labels `labels` at the instantiation `inst`. -/
 def _root_.Millipede.Core.FnLabels.at (labels : FnLabels) (inst : Nat → Bool) : CallLabels :=
   { params := labels.params.map (·.at inst), finals := labels.finals.map (·.at inst),
-    result := labels.result.at inst }
+    result := labels.result.at inst, slices := labels.slices }
 
 /-- What Core calls for an extern name. -/
 def calleeOf : ExternName → Callee
@@ -70,5 +74,11 @@ def OraclesAgree (labels : Callee → Option FnLabels) (o₁ o₂ : Oracle) : Pr
 /-- Two lists of values agree where the labels say public. -/
 def PublicAgree (secret : List Bool) (vs₁ vs₂ : List Val) : Prop :=
   vs₁.length = vs₂.length ∧ ∀ k : Nat, secret[k]? = some false → vs₁[k]? = vs₂[k]?
+
+/-- Two lists of values agree in shape where `slices` marks a slice: two arrays there have the same
+length, which an observer sees even when the elements are secret. -/
+def ShapeAgree (slices : List Bool) (vs₁ vs₂ : List Val) : Prop :=
+  ∀ (k : Nat) (e₁ e₂ : List Val), slices[k]? = some true → vs₁[k]? = some (.agg e₁) →
+    vs₂[k]? = some (.agg e₂) → e₁.length = e₂.length
 
 end Millipede.Core.Noninterference
