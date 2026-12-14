@@ -130,7 +130,7 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   `declassify`, and `atomic` proved `open` with no proof written. Two features fought. Without
   label polymorphism, `LE4.get` is copied for secrets and encryption is written twice, and since
   `atomic` refuses slices, `open` writes into a fixed array of 16 KiB. Proofs over limbs need
-  every product bound stated by hand, and the two larger modules take 60 and 85 seconds to
+  every product bound stated by hand, and the two larger modules take 63 and 85 seconds to
   elaborate. A TLS record layer needs atomic slices and record framing, and a Noise
   handshake adds X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold for ten thousand lines,
   but duplication for labels would grow with the library.
