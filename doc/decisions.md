@@ -2211,9 +2211,7 @@ proved.
   only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
   nested loop, bounded by 19 or 255 bytes for each byte of input.
 - The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
-  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
-  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
-  instance" and `Tests/Programs/Lz4.lean` pins it.
+  whole array `&mut (Arr UInt8 m)` rather than a slice.
 - The decoder tests, before each write, that the writer has room and that the offset reaches back
   no further than the bytes it has written, so an overlapping match copies the byte it has just
   written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
@@ -2311,6 +2309,7 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   precondition bounds leaves every caller's safety and contract unproved, because
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
   precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
@@ -2345,6 +2344,49 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
   `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.
 
+## Views lent to generic instances (H2)
+
+A caller lends an instance of a generic function a shared or exclusive slice, a writer, a sticky
+writer or a cursor as it lends one to any other function. `Examples/CodecA.lean` and
+`Examples/CodecB.lean` are the example, and `Tests/Programs/GenericViews.lean` the test.
+
+- Three things stopped such a call. `matchParams` had no case for a slice, so a parameter `&[T]`
+  never bound `T` and the call was refused as not fitting. A call of a function that takes an
+  exclusive slice or a cursor reads the callee through a view of conversions, `viewCallee`, which
+  named the callee's `Agrees` without the instance's arguments, so `calleeEntry` refused every
+  instance with "a typed term does not view an instance". And an array lent to a slice parameter
+  is accepted by checking the argument against the parameter's type, which a generic call does
+  not know until the call has bound its parameters.
+- `matchParams` binds through the elements of a slice, and a cursor's window matches any window,
+  because the window's type names the slice variable of the caller's or the callee's own scope.
+  `MTy.instArgs` instantiates slices and final values. An array lent to a slice parameter binds
+  through its elements, `lentElem?`, and is checked again against the parameter's type once the
+  call has bound the parameters, so it is lent as the slice of all of it, as at any other call.
+- `viewCallee` takes the instance, applies the callee's `Agrees` to the instance's arguments with
+  `instApp`, names the instance's symbol and gives the evidence `wfProof` of an instance whose
+  arguments name the caller's own parameters. The view's agreement is then `Typed.Fun.via_agree`
+  as for any other callee, so the caller's `denote_eq` is proved by the kernel as before and a
+  generic function lends views to another at its own type parameter, as `putArr` does.
+- A contract reads the elements a writer has written as numbers when they are bytes or words, and
+  any other element as itself, where it had read it through `id`. A generic writer's contract
+  reads its elements as values of `T`, and at an instance at bytes a caller's contract reads them
+  as numbers, so `written_map` says that what a writer has written read by `f` is `f` mapped over
+  what it has written, and the automation proves `usePut` of the test and `packTag` of the example
+  from the generic callee's contract. `written_set` and `written_set_after` are `written_put` and
+  `written_put_after` without the reading, for the loops of generic writers.
+- The headline needs nothing new. An instance that takes a view is compiled as a concrete function
+  that takes one, and `Driver.withInstances` and the separation of the units do not look at
+  parameter types. `Tests/Programs/GenericHeadline.lean` checks the decided premises of the
+  headline for `codec`, whose five instances take writers, cursors and slices, and
+  `scripts/test-multimodule.sh` runs it and checks that it exits with 88.
+- A sticky writer's `put` calls `stickyPut`, which takes a writer of bytes, so a function generic
+  in its element type cannot write through a sticky writer, while one generic only in sizes can,
+  as `putSome` of the test does. A generic `stickyPut` would have to be `inline`, which a generic
+  function is not.
+- A loop over the elements of a slice has the static limit `sizeMax`, the most elements a slice
+  holds, so the step bound the ledger of `codec` states is `2^62` instructions. The cost of a
+  generic codec is linear in the length of what it reads only when the length is a size
+  parameter, as the LZ4 decoder's is.
 ## Labels II (G3)
 
 A function may be generic over labels. A label variable is a section variable with a
