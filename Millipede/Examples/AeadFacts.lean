@@ -14,6 +14,11 @@ The ChaCha20 facts are `getD_keyStream`, which gives the byte of the key stream 
 byte of one block, and `take_encryptWords_succ`, which gives the encryption of one more byte. The
 Poly1305 facts are `macBlocks_succ`, one more block at the end of a message, and
 `macBlocks_append`, a message in parts.
+
+The AEAD's facts read keys and nonces as fields of four bytes, `fields_words`, and compare a tag
+word by word, `tags_match`. `aeadSeal_eq` and `aeadOpen_eq` give the sealed message and the
+opening for the words of the key and the nonce, and `encryptWords_encryptWords` says that
+decryption undoes encryption.
 -/
 
 @[expose] public section

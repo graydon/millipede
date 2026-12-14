@@ -11,6 +11,12 @@ This module joins the ChaCha20 block function of `Millipede/Examples/CtA.lean` a
 encrypts a secret plaintext into a caller's buffer through a write cursor and appends the tag, and
 `aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
 so a failed check leaves the slice as it was.
+
+The contracts state the functions of `Millipede/Examples/Rfc8439.lean`. `aeadSeal` writes
+`Rfc8439.aeadSeal` of the bytes of the key and the nonce, the additional data and the plaintext.
+`aeadOpen` gives `ok` with the plaintext of `Rfc8439.aeadOpen`, and gives `err` only for an input
+too long, an output too short, a tag not of 16 bytes, or a tag that `Rfc8439.aeadOpen` rejects.
+`Millipede/Examples/AeadProof.lean` proves that a sealed message opens to its plaintext.
 -/
 
 set_option experimental.vcgen true
