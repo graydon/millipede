@@ -14,7 +14,10 @@ example after it reads across every step of a run with `Runs.rel`.
 `advanceTwice` calls an effectful function twice, and the proof of its `keeps` reads the second
 call's precondition from the first call's postcondition, and the admission of the cursor the first
 call gives back, which holds a `usize`, from the callee's signature. `twoLaps` reads the
-precondition of its second effectful call from the postcondition of a pure callee.
+precondition of its second effectful call from the postcondition of a pure callee. `advanceJoin`
+moves the cursor after a join whose branches move it, and `advanceLoop` moves it in a loop whose
+`invariant` clause bounds its position and counts the events since the loop began, so both
+proofs read each move's precondition from what the join or the clause carries.
 
 `claim` is atomic and asks the world before it validates, so on `err` its table is as it was while
 the world has advanced, and `claimAll` validates in a loop that calls the world before it calls
@@ -29,6 +32,8 @@ that every theorem of the module is proved.
 
 The suite catches a seeded bug: when `withClause` left the relation out of an effectful function's
 postcondition, `observeTwice.keeps` and `rootStep.keeps` were left unproved and the build failed.
+When `bindJoin_tracks` dropped the hypothesis that names the join's result, `advanceJoin.keeps`
+was left unproved and the build failed.
 -/
 
 set_option experimental.vcgen true
@@ -99,7 +104,8 @@ structure Cursor where
 mp guard Cursor
 
 -- move the position on by one, while it is below eight, after asking the world
-mp def advance (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 : Unit := do
+mp def advance (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 ∧ events.length = 1 :
+    Unit := do
   let v := tick 0
   Tally.raise (&mut c.hits) v
   if c.pos < 8 then
@@ -113,6 +119,31 @@ mp def advanceTwice (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 
 
 #check (advanceTwice.keeps)
 #check (advanceTwice.spec)
+
+-- the last move's precondition holds after a join whose branches move, as both branches'
+-- calls ensure, and the cursor each branch gives back is admitted
+mp def advanceJoin (c : &mut Cursor) (twice : Bool) requires c.pos ≤ 8 ensures c'.pos ≤ 8 :
+    Unit := do
+  if twice then
+    advance (&mut c)
+    advance (&mut c)
+  else
+    advance (&mut c)
+  advance (&mut c)
+
+#check (advanceJoin.keeps)
+#check (advanceJoin.spec)
+
+-- each move's precondition comes from the loop's clause, which the proof of the relation carries
+-- too, and the clause counts the events since the loop began
+mp def advanceLoop (c : &mut Cursor) requires c.pos ≤ 8
+    ensures c'.pos ≤ 8 ∧ events.length ≤ 5 : Unit := do
+  for _ in 0...<4 invariant pref _ => c'.pos ≤ 8 ∧ events.length = pref.length do
+    advance (&mut c)
+  advance (&mut c)
+
+#check (advanceLoop.keeps)
+#check (advanceLoop.spec)
 
 /-- A lap counter beside a counter that only rises. This is data. -/
 structure Gauge where

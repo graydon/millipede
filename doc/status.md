@@ -92,8 +92,9 @@ externs for the whole program, which nothing checks across modules.
 The label check over Core has a proved guarantee for each function, but no theorem joins them for
 a program, a function that releases a secret is trusted, and constant time has no theorem. A slice
 of a secret local array has a secret length over Core, since the check there sees no types.
-Relations across steps carry only the relation across a join or a loop, so a precondition after an
-`if` or inside a loop in a `keeps` proof must follow from the relation. An atomic function takes no
+A `keeps` proof carries the relation and the callees' postconditions across a join, and around a
+loop only the relation and the loop's `invariant` clause, so a precondition inside a loop without a
+clause must follow from the relation. An atomic function takes no
 cursor, and a caller cannot cut a structure's field to lend it.
 
 Of the examples, the LZ4 round trip is tested rather than proved, the loops of the AEAD
