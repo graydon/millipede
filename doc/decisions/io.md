@@ -35,3 +35,8 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
 - The ledger of every program says `system calls: none`, because `Build.ledger` leaves the list
   empty and no caller fills it. Filling it needs each unit to record its system calls, as `cImports`
   records C functions.
+- `clockTime` reads a clock through the C function `mp_clock_gettime`, because `clock_gettime`
+  writes a `timespec` through a pointer with no length; the exclusive slice must hold 16 bytes, the
+  seconds and nanoseconds as little-endian words. WireGuard's TAI64N timestamp is its first use.
+- `readCmdline` and `openArg` state that each of their events opens, reads or closes a file,
+  `ReadsFile`, so that a program with a monitor of its sockets can let them pass.
