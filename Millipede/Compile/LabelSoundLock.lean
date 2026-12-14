@@ -94,13 +94,14 @@ exit. -/
 theorem lock_secret {scope : Scope} {cells : List Cell} {out : Out} {st₁ st₂ : State}
     {r₁ r₂ : Outcome} (rel : Rel scope.labels cells st₁ st₂) (ran₁ : Ran cells true out st₁ r₁)
     (ran₂ : Ran cells true out st₂ r₂)
-    (value : out.value = false → out.exit = false → r₁.signal = r₂.signal) :
+    (value : out.value = false → ∀ v₁ v₂, r₁.signal = .normal v₁ → r₂.signal = .normal v₂ →
+      v₁ = v₂) :
     Lock scope cells out r₁ r₂ := by
   refine ⟨rel.keeps (ran₁.keeps rfl) (ran₂.keeps rfl) ran₁.holds ran₂.holds, fun e => ?_⟩
   obtain ⟨v₁, h₁⟩ := ran₁.normal e
   obtain ⟨v₂, h₂⟩ := ran₂.normal e
   rw [h₁, h₂]
-  exact fun hv => by simpa [h₁, h₂] using value hv e
+  exact fun hv => value hv v₁ v₂ h₁ h₂
 
 /-! ## Places -/
 
@@ -645,5 +646,102 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
         (by simp_all [Out.at]) (by simp_all [Out.at])
     · exact lock_keeps first.rel (conf be first.rel.holds₁ free₁ s₁ k₁)
         (conf be first.rel.holds₂ free₂ s₂ k₂) (by simp [Out.at])
+
+/-! ## Terms that branch -/
+
+/-- **Two runs of a term on a secret lock**: a term that the check also accepts under a secret
+program counter, with the same early exits, is confined in both runs. -/
+theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List Cell} {e : Exp}
+    {out out' : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (rel : Rel scope.labels cells st₁ st₂)
+    (h : check scope cells true e = .ok out') (exit : out'.exit = out.exit)
+    (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁) (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂)
+    (value : out.value = false → ∀ v₁ v₂, r₁.signal = .normal v₁ → r₂.signal = .normal v₂ →
+      v₁ = v₂) : Lock scope cells out r₁ r₂ :=
+  lock_secret rel ((run envOk h rel.holds₁ ev₁).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x)
+    ((run envOk h rel.holds₂ ev₂).sub (fun _ => Keeps.refl _ _) id fun _ x => exit ▸ x) value
+
+theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
+    (okThen : LockOk scope env width o₁ o₂ t) (okElse : LockOk scope env width o₁ o₂ f) :
+    LockOk scope env width o₁ o₂ (.ite c t f) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨lc, ot, of, hc, ht, hf, hout⟩ := check_ite h
+  cases lc
+  · -- a public condition: both runs take the same branch
+    simp only [Exp.eval] at ev₁ ev₂
+    rw [rel.atom_scalar hc] at ev₁
+    subst hout
+    split at ev₂
+    · rename_i hv
+      simp only [hv] at ev₁
+      exact (okThen _ _ _ _ _ _ (by simpa using ht) rel.tick ev₁ ev₂).mono
+        (by simp_all [Out.at]) (by simp_all [Out.at])
+    · rename_i hv
+      simp only [hv] at ev₁
+      exact (okElse _ _ _ _ _ _ (by simpa using hf) rel.tick ev₁ ev₂).mono
+        (by simp_all [Out.at]) (by simp_all [Out.at])
+    · cases ev₂
+  · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂ (by simp [hout, Out.at])
+
+theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : List Nat}
+    {arms : ExpList} {dflt : Exp} (okArms : ArmsLockOk scope env width o₁ o₂ arms)
+    (okDflt : LockOk scope env width o₁ o₂ dflt) :
+    LockOk scope env width o₁ o₂ (.switch a cases arms dflt) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨la, oa, od, ha, harms, hd, hout⟩ := check_switch h
+  cases la
+  · -- a public scrutinee: both runs take the same arm
+    simp only [Exp.eval] at ev₁ ev₂
+    rw [rel.atom_nat ha] at ev₁
+    subst hout
+    split at ev₂ <;> try cases ev₂
+    rename_i n hn
+    simp only [hn] at ev₁
+    split at ev₂
+    · rename_i k hk
+      simp only [hk] at ev₁
+      exact (okArms _ _ _ _ _ _ _ (by simpa using harms) rel.tick ev₁ ev₂).mono
+        (by simp_all [Out.at]) (by simp_all [Out.at])
+    · rename_i hk
+      simp only [hk] at ev₁
+      exact (okDflt _ _ _ _ _ _ (by simpa using hd) rel.tick ev₁ ev₂).mono
+        (by simp_all [Out.at]) (by simp_all [Out.at])
+  · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂ (by simp [hout, Out.at])
+
+theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms : ExpList}
+    (okArms : ArmsLockOk scope env width o₁ o₂ arms) :
+    LockOk scope env width o₁ o₂ (.matchEnum p arms) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨l, o, hl, ho, hout⟩ := check_matchEnum h
+  cases inner : (l.root || l.index)
+  · -- a public place: both runs match the same constructor and payload
+    simp only [Bool.or_eq_false_iff] at inner
+    simp only [Exp.eval] at ev₁ ev₂
+    have hr := rel.resolve_eq (width := width) hl inner.1 inner.2
+    rw [hr] at ev₁
+    subst hout
+    split at ev₂ <;> try cases ev₂
+    rename_i path hp
+    simp only [hp] at ev₁
+    rw [rel.lies hl inner.1 (hr ▸ hp)] at ev₁
+    split at ev₂ <;> try cases ev₂
+    rename_i tag payload got
+    simp only [got] at ev₁
+    obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+    have free : refFree payload = true := by
+      simpa [pointsBelow] using rel.holds₂.get_free (inner.1 ▸ rel.holds₂.resolve hl hp).2 got
+    have top : CellOk (⟨false, false⟩ :: cells) 0 ⟨false, false⟩ payload := ⟨fun _ => free, nofun⟩
+    exact (okArms _ _ _ _ _ _ _ (by simpa [inner] using ho) (rel.tick.push top top fun _ => rfl)
+      ey₁ ey₂).pop.mono (by simp_all [Out.at]) (by simp_all [Out.at])
+  · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂
+      (by simp [hout, inner, Out.at])
+
+theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ o₂ e)
+    (okRest : ArmsLockOk scope env width o₁ o₂ es) : ArmsLockOk scope env width o₁ o₂ (.cons e es) := by
+  intro cells out k st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
+  cases k with
+  | zero => exact (okArm _ _ _ _ _ _ ho rel ev₁ ev₂).mono (by simp_all) (by simp_all)
+  | succ k => exact (okRest _ _ _ _ _ _ _ hos rel ev₁ ev₂).mono (by simp_all) (by simp_all)
 
 end Millipede.LabelSound
