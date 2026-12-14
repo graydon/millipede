@@ -192,8 +192,8 @@ The tools that take part are the following, with what checks the work of each.
 | Lean's compiler, with the bundled `clang` | turns computable definitions into C and then native code | nothing, since it is trusted, and it runs Millipede's compiler |
 | Millipede's elaborator, `mp def` | checks a body, builds its Core term, typed term and normal form, and proves its theorems | the kernel checks every term and proof it makes; the meaning it gives a body's statements is checked only against the function's contract and by tests, and the Core term it leaves for `mp unit` to compile is tied to `f.core` by a derived `toExpr` alone |
 | Millipede's partial evaluator | unfolds a typed term's denotation into the normal form, with `dsimp` | the kernel checks that the result is the denotation |
-| Millipede's compiler, `mp unit` | compiles one module's Core terms to an object and an interface | the proofs of its passes, under the open claims that `doc/PROOFS.md` lists |
-| Millipede's linker, `mp build` | links units into an executable | the proofs of the link, under the same claims |
+| Millipede's compiler, `mp unit` | compiles one module's Core terms to an object and an interface | the proofs of its passes, which `doc/PROOFS.md` describes |
+| Millipede's linker, `mp build` | links units into an executable | the proofs of the link |
 | the loader and the machine | run the executable | tests of the models against the hardware and `qemu` |
 
 | name | where |
@@ -312,10 +312,10 @@ its object in the private level.
 The compiler's proofs are checked when the compiler is built, before any program is compiled. Lake
 builds the library `Millipede`, so Lean elaborates the compiler's source and the kernel checks every
 proof in it, including the headline theorem. `scripts/quick.sh` and `scripts/audit.sh` also build
-`Millipede/Tests/Axioms.lean`, which checks that the headline rests on Lean's three standard axioms
-alone. The headline itself rests on claims that `doc/PROOFS.md` lists as open, among them that
-compiled code keeps its declared cost, and it covers programs for x86-64 Linux that call no C
-function.
+`Millipede/Tests/Axioms.lean`, which checks that the x86-64 headline rests on Lean's three standard
+axioms alone and that the AArch64 and RISC-V 64 headlines add only those of `bv_decide`. The
+headline is proved for x86-64, AArch64 and RISC-V 64 Linux, for programs with and
+without C, and `doc/PROOFS.md` lists what it does not cover.
 
 Lean's compiler then turns the library's computable definitions into native code, because the
 library sets `precompileModules`. When a program module imports Millipede, Lean loads that shared
@@ -398,8 +398,8 @@ of a list dropped or reordered, a Boolean flipped or another constructor of the 
 copy is tested on its own, and no test compares the two. `Millipede/Tests/MetaPlaceA.lean` runs
 `f.core` in the kernel with `decide` on concrete arguments, and `scripts/test-examples.sh` runs the
 compiled code of the functions of `Millipede/Examples/Basic.lean`, of the cursor parsers, of the
-arenas and of the reactors `upper`, `http` and `capUpper` on input corpora, and compares their
-output with an independent reference, `scripts/examples/reference.py`.
+arenas and of the example reactors on input corpora, and compares their output with an independent
+reference, `scripts/examples/reference.py`, or with liblz4 and OpenSSL.
 
 | name | where |
 |---|---|
@@ -737,6 +737,49 @@ importer reads only declarations. `mp` commands refuse to run in a module that u
 | the design of modules and declarations | `doc/agents/DESIGN.md`, the section on modules and declarations |
 | the refusal of `import all` | `doc/decisions.md` |
 
+## Facts checked before the compile
+
+Several properties of a function are checked or proved by the elaborator and cross the module
+boundary in its declaration record, `FnDecl`, as its contract does. They follow the pattern of
+units of measure, a type or clause that the elaborator reads and checks, and of them only labels
+reach Core.
+
+- A label is written as `Labeled ℓ T`, an abbreviation of `T`, so Millipede's type checker never
+  compares labels. The elaborator checks the flow of labels after the linearity check and
+  publishes the labels of the parameters and the result in `FnDecl.labels`. Labels are the one
+  such fact that reaches Core. Each function's labels and its callees' published labels travel
+  as `Fn.labels` and `Decl.labels`, the compile checks them again with `LabelCheck.module` after
+  the checks of types and borrows, and `lower` ignores them, so nothing after that check sees a
+  label.
+- An event budget, written as `events [stdio ≤ 2]`, lives in `FnDecl.budgets?`, which only the
+  elaborator reads, and `mp def` proves it of the Core term as `f.events_le`. The compile reads
+  nothing of it, since an event is the same in Core and on the machine.
+- An extern's contract becomes `f.Assumption`, a predicate on events that only proofs read.
+  `mp program` joins a program's assumptions as `p.Assumed`, and `mp build` copies each contract
+  into the ledger.
+- A guard, declared with `mp guard`, is an instance of `Guarded` that the elaborator finds by
+  instance search, and `atomic` and a write of a frozen field are flags of `FnDecl`. They give the
+  theorems `f.keeps` and `f.atomic` over the normal form and change neither the Core term nor the
+  compile.
+- A trace invariant and a protocol's monitor are stated over the Lean root and the trace, and the
+  theorems of `Link/Traces.lean` carry them to the machine through the headline's equality of
+  traces.
+
+The driver adds one such fact of its own. It computes a function's cost in the sizes of its
+arguments, `Core.Decl.sizeCost`, from the code, and a caller's compile reads it from the
+declaration to charge the callee, so it crosses the module boundary as the declared cost and stack
+do.
+
+| name | where |
+|---|---|
+| `Labeled`, the elaborator's check of labels | `Millipede/Meta/Labeled.lean`, `Millipede/Meta/Label.lean` |
+| `LabelCheck.module`, `LabelSound.statement` | `Millipede/Compile/LabelCheck.lean`, `Millipede/Compile/LabelSoundFn.lean` |
+| event budgets | `Millipede/Meta/Events.lean`, `Millipede/Compile/Events.lean`, `Millipede/Link/Events.lean` |
+| extern contracts, `p.Assumed`, trace invariants | `Millipede/Meta/Foreign.lean`, `Millipede/Meta/Program.lean`, `Millipede/Meta/Trace.lean` |
+| guards and `f.keeps`, `f.atomic` | `Millipede/Meta/Guard.lean`, `Millipede/Meta/Relation.lean`, `Millipede/Meta/Atomic.lean` |
+| trace properties on the machine | `Millipede/Link/Traces.lean` |
+| `Core.Decl.sizeCost` | `Millipede/Core/Decl.lean`, `Driver.bounds` in `Millipede/Compile/Driver.lean` |
+
 ## The link
 
 The link is the one phase that reads every module's object, so it runs in a file that is outside the
@@ -748,16 +791,17 @@ program` refuse to run there.
 
 `mp build` compiles each instance of a generic function once, in the unit that defines the function,
 links the units with `Link.linkUnits`, and writes the executable and the object of each instance.
-The design calls for a ledger beside each executable, a text file that names the trusted models, the
-theorem that covers the bytes and the bounds on stack and instructions, and today only the test
-driver `millipede-e2e` writes one. The command-line linker `millipede-link` joins ELF objects and
-writes no ledger.
+Beside the executable it writes a ledger, a text file that names the trusted models, the C
+functions with their declared costs and stacks, the contracts of the externs that the program's
+proofs assume of the world, and the bounds on stack and instructions. The command-line linker
+`millipede-link` joins ELF objects and writes no ledger.
 
 | name | where |
 |---|---|
 | `mp program`, `mp build` | `Millipede/Meta/Program.lean` |
 | `mp emit` | `Millipede/Meta/Unit.lean` |
 | `millipede-link` | `Millipede/Object/Main.lean` |
+| `Build.ledger`, the ledger `mp build` writes | `Millipede/Link/Program.lean` |
 | `millipede-e2e`, which writes a ledger | `Millipede/Tests/E2EMain.lean` |
 
 ## Run time
@@ -765,7 +809,7 @@ writes no ledger.
 At run time the loader maps the executable and the machine runs it, and nearly everything the
 earlier phases built is gone. `lower` erased the types and ghost data, a `requires` clause runs no
 code, and the normal forms, typed terms and proofs never reach the executable. What the proofs leave
-behind is the headline theorem's guarantee about the run, under its open claims, that the machine
+behind is the headline theorem's guarantee about the run, that the machine
 never gets stuck, that its trace of extern calls matches the program's, and that it keeps the
 declared bounds on stack and instructions when the declarations of `init` and `step` bound them.
 
@@ -792,7 +836,9 @@ The following table lists each boundary, what crosses it and what enforces it.
 | sealing within a module | nothing | the bodies of earlier functions | irreducibility and `checkSealed` |
 | a module's public part | nothing | normal forms' values, proofs, Core terms, objects | Lean's module system, private names, and Millipede's extensions, which export only declarations and interfaces |
 | Lean's compiler | native code | noncomputable definitions and `f.core` | `noncomputable` and compilation turned off |
-| `lower` | layout in memory | types, ghost data | the proof of `lower` |
+| the elaborator's checks of budgets, guards and atomicity | statements about the normal form | nothing | the kernel's check of `mp def`'s proofs |
+| the label check | labels in Core's functions and declarations | the type `Labeled`, an abbreviation | `LabelCheck.module` over Core, whose guarantee is `LabelSound.statement` |
+| `lower` | layout in memory | types, ghost data, labels | the proof of `lower` |
 | the link | addresses, the reactor's code | module boundaries | the proof of the link, and a file outside the module system |
 | run time | events of the world | everything but the bytes | the machine |
 
