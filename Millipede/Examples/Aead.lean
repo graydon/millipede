@@ -58,7 +58,7 @@ mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Sec
     (w : &mut Writer UInt8) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
     ensures w'.pos = w.pos + src.len : Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min src.len maxLen do
+  for i in 0...<min (declassify src.len) maxLen do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
     w.put (declassify (src[i] ^^^ streamByte (&ks) i))
@@ -79,7 +79,7 @@ mp def decryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UIn
     (w : &mut Writer (Secret UInt8)) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
     ensures w'.pos = w.pos + src.len : Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min src.len maxLen do
+  for i in 0...<min (declassify src.len) maxLen do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
     w.put (src[i] ^^^ streamByte (&ks) i)
@@ -134,9 +134,11 @@ mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
 mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
     (pt : &[Secret UInt8]) (out : &mut [UInt8]) : Result Unit usize := do
-  if maxLen < aad.len || maxLen < pt.len then return err ()
+  -- the plaintext's length is released, since the ciphertext shows it
+  let n := declassify pt.len
+  if maxLen < aad.len || maxLen < n then return err ()
   if out.len < 16 then return err ()
-  if out.len - 16 < pt.len then return err ()
+  if out.len - 16 < n then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
@@ -144,7 +146,7 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   let mut w := out.writer
   encryptTo (&kw) (&nw) pt (&mut w)
   let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
-  macTag (&kw) (&nw) aad (&out[0...<pt.len]) (&mut tag)
+  macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
   putTag (&mut w) (&tag)
   return ok w.pos
 

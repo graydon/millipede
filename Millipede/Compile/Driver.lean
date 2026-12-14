@@ -9,6 +9,7 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
+public import Millipede.Compile.LabelCheck
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Toolchain
@@ -384,7 +385,8 @@ def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn to
   let bounds ← bounds toolchain known fn
   return { name := fn.core.name, sig := fn.core.sig, cost := roundLin bounds.cost,
            stack := bounds.stack, bounded := bounds.bounded,
-           inlineBody := if fn.published.inline then some fn.published else none }
+           inlineBody := if fn.published.inline then some fn.published else none,
+           labels := fn.published.labels.map (·.own) }
 
 /-- The declared cost and stack of a callee of the generic function with parameters `params`, as
 functions of them: a function's own, or for an instance among `requests`, which may name the
@@ -450,7 +452,8 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
   let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body) + calleeStack +
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
-           generic := some { params := fn.params, stack := roundLin stack } }
+           generic := some { params := fn.params, stack := roundLin stack },
+           labels := fn.labels.map (·.own) }
 
 /-- Check that the code of a function calls only the functions its term after the Core passes
 calls, of Millipede or of C, and the functions through which the system takes system calls, so
@@ -533,6 +536,7 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   stage "imports" (recheckFns toolchain (imports.filterMap (·.inlineBody)))
   stage "imports" (checkPublishedCalls imports)
   let checked ← stage "check" (checkModule toolchain.width (concreteModule imports module))
+  stage "labels" (LabelCheck.module (imports ++ instances) module)
   let rewritten ← stage "core passes" (corePasses imports checked)
   stage "check after the core passes" (recheckModule toolchain
     { imports := imports ++ instances, module := rewritten, earlier := [],

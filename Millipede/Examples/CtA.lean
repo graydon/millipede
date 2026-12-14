@@ -14,6 +14,9 @@ A ChaCha20 word has 32 bits and is held in a `UInt64` below `2^32`, so each addi
 and a rotation is two shifts by public amounts. `CtB` checks message tags with these functions
 through their declarations, which publish the labels of their parameters and results.
 
+The helpers are generic over a label of secrecy `ℓ`, checked once, so a caller gets a public
+answer from public arguments and a secret one from a secret argument.
+
 The contract of `chachaBlock` states that it computes `blockOf` of `Examples/Rfc8439.lean`, the
 block function of the RFC over lists of numbers, for an input whose words are below `2^32`.
 -/
@@ -25,16 +28,19 @@ namespace Millipede.Examples.Ct
 
 open Millipede
 
+variable {ℓ : Secrecy}
+
 -- All ones when `x` is zero, and zero otherwise: `x ||| (0 -% x)` has its top bit set exactly
 -- when `x` is not zero.
-mp def ctIsZero (x : Secret UInt64) : Secret UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
+mp def ctIsZero (x : Labeled ℓ UInt64) : Labeled ℓ UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
 
 -- `a` where `mask` is all ones, and `b` where it is zero.
-mp def ctSelect (mask a b : Secret UInt64) : Secret UInt64 := (a &&& mask) ||| (b &&& ~~~mask)
+mp def ctSelect (mask a b : Labeled ℓ UInt64) : Labeled ℓ UInt64 :=
+  (a &&& mask) ||| (b &&& ~~~mask)
 
 -- All ones when the byte strings `a` and `b` are equal, and zero otherwise. Its time depends on
 -- their lengths alone, and strings longer than 4096 bytes are unequal.
-mp def ctEqBytes (a b : &[Secret UInt8]) : Secret UInt64 := do
+mp def ctEqBytes (a b : &[Labeled ℓ UInt8]) : Labeled ℓ UInt64 := do
   if a.len != b.len || 4096 < a.len then
     return 0
   let mut acc := 0
@@ -112,8 +118,8 @@ public theorem rotl_eq (x n : Nat) (hx : x < 2 ^ 32) (hn : n < 32) :
 
 set_option mp.autoProve false in
 -- The 32-bit word `x` rotated left by `n` bits.
-mp def rotl32 (x : Secret UInt64) (n : UInt64) requires n < 32
-    ensures result < 2 ^ 32 ∧ (x < 2 ^ 32 → result = rotl x n) : Secret UInt64 :=
+mp def rotl32 (x : Labeled ℓ UInt64) (n : UInt64) requires n < 32
+    ensures result < 2 ^ 32 ∧ (x < 2 ^ 32 → result = rotl x n) : Labeled ℓ UInt64 :=
   ((x <<< n) ||| (x >>> (32 - n))) &&& 0xffffffff
 
 mp prove rotl32 by

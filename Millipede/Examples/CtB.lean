@@ -10,7 +10,8 @@ declarations publish the labels of their parameters and results, and `mp def` ch
 against them. The tag is a toy in the shape of Poly1305 and no secure MAC: a polynomial hash of
 the message modulo `2^64` at a point taken from the first ChaCha20 block of a key and a nonce,
 plus another word of that block. `checkTag` compares the tag it computes with the one it
-receives in constant time and releases only whether they are equal.
+receives in constant time and releases only whether they are equal. `ctEqBytes` is generic over
+its label, so `isHello` compares public strings with it and gets a public answer.
 
 The second part sends over the network. `keyWord` reads a word of a key, which is secret, and
 `netSend` sends a public word, so `sendChecked` may send a message and a check word released
@@ -68,7 +69,11 @@ mp def checkTag (key : &Arr (Secret UInt64) 8) (nonce : &Arr UInt64 3) (msg : &[
   macTag (&key) (&nonce) msg (&mut expected)
   declassify (ctEqBytes (&expected) (&received)) != 0
 
--- The answer of `ctEqBytes` is secret, as its declaration says, so it is not a public `Bool`.
+-- Whether the message `msg` is the greeting `hello`. Both are public, so `ctEqBytes` gives a
+-- public answer at this call, and no release is needed.
+mp def isHello (msg hello : &[UInt8]) : Bool := ctEqBytes msg hello != 0
+
+-- At secret arguments the answer of `ctEqBytes` is secret, so it is not a public `Bool`.
 /--
 error: in `Millipede.Examples.Ct.leakyCheck`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public`
 -/

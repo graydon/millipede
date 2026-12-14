@@ -181,7 +181,8 @@ end
 /-- The instance of a generic function under `args`: its body and signature with every
 placeholder replaced, under the symbol `sym`, and no longer generic. -/
 def Fn.inst (sym : String) (args : List GenericArg) (f : Fn) : Fn :=
-  { name := sym, sig := f.sig.inst args, body := f.body.inst args, params := [] }
+  { name := sym, sig := f.sig.inst args, body := f.body.inst args, params := [],
+    labels := f.labels }
 
 /-- Whether a function has no placeholder in its signature and body. -/
 def Fn.closed (f : Fn) : Bool :=
@@ -209,7 +210,10 @@ end
 
 /-- A function with the symbol of each function its body calls renamed by `rename`. -/
 def Fn.renameCalls (rename : String → String) (f : Fn) : Fn :=
-  { f with body := f.body.renameCalls rename }
+  { f with body := f.body.renameCalls rename,
+           labels := f.labels.map fun info => { info with callees := info.callees.map fun
+             | (.fn sym, labels) => (.fn (rename sym), labels)
+             | other => other } }
 
 /-! ## Instance symbols -/
 
@@ -484,6 +488,6 @@ def Decl.instantiate (width : Width) (decl : Decl) (args : List GenericArg) : Ex
   let sym := Generic.instanceSymbol decl.name args
   return { name := sym, sig := decl.sig.inst args,
            cost := .ofNat (decl.cost.eval value), stack := generic.stack.eval value,
-           bounded := decl.bounded }
+           bounded := decl.bounded, labels := decl.labels }
 
 end Millipede.Core

@@ -130,6 +130,14 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   but too loose to compare designs by.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- G3, labels II: keep, with one change to make. Label variables let the crypto helpers be written
+  once, and a second check over Core is proved to give noninterference (`LabelSound.Statement`),
+  which the headline carries to the machine's traces. Proving it found a leak the first check
+  missed: a secret slice's length shifts where an extern's answer lands. A slice's length now has
+  its contents' label, so AEAD releases its lengths with `declassify`, and a function that
+  releases is trusted rather than checked. Real protocols treat lengths as public, so that
+  should become the default, or every large crypto function drops out of the proof. Constant time
+  has no theorem.
 - V1, loop invariants at the loop and named goals: keep. The invariant is written beside the loop
   with the programmer's names, and vcgen's goals are named `loop_step.i`, `loop_exit.i`,
   `pre.<callee>` and so on, so an edit ahead of a loop leaves its proof valid, and the ported
