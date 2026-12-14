@@ -143,9 +143,10 @@ static void run_aead(const uint64_t *nums) {
 }
 
 /* The record layer of Millipede/Examples/Record.lean. `openRecord` takes the key, the nonce, a
-   record as a slice, a receive buffer of 4096 bytes and the count of bytes it holds. */
+   record and a receive buffer as slices, and the count of bytes the buffer holds. */
 extern struct result open_record(const uint8_t *key, const uint8_t *nonce, const uint8_t *rec,
-                                 uint64_t rec_len, uint8_t *buf, uint64_t *used)
+                                 uint64_t rec_len, uint8_t *buf, uint64_t buf_len,
+                                 uint64_t *used)
     __asm__("Millipede.Examples.Record.openRecord");
 
 /* Run a line that holds a seed, the plaintext lengths of two records, and which record to forge
@@ -167,7 +168,8 @@ static void run_record(const uint64_t *nums) {
     rec_wire[2] = (uint8_t)len;
     aead_seal(key, nonce, rec_wire, 3, rec_pt, len, rec_wire + 3, len + 16);
     if (tamper == k + 1) rec_wire[len + 18] ^= 1;
-    print_result(k ? " " : "", open_record(key, nonce, rec_wire, len + 19, rec_buf, &used));
+    struct result r = open_record(key, nonce, rec_wire, len + 19, rec_buf, sizeof rec_buf, &used);
+    print_result(k ? " " : "", r);
   }
   printf(" %" PRIu64, used);
   for (uint64_t i = 0; i < used; i++) printf(" %u", rec_buf[i]);

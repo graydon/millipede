@@ -51,17 +51,22 @@ mp prove streamByte by
   all_goals simp_all [streamByte.Post, Scalar.toNat, and_255_lt, sizeMax]
   all_goals omega
 
--- The ciphertext of `src` from block counter one, written through `w`. The ciphertext is
--- released byte by byte, since encryption is what makes it public.
+-- The byte `x` of a ciphertext, released, since encryption is what makes it public, written
+-- through `w`.
+mp def putCipher (w : &mut Writer UInt8) (x : Secret UInt8) requires w.pos < w.end
+    ensures w'.pos = w.pos + 1 : Unit := do
+  w.put (declassify x)
+
+-- The ciphertext of `src` from block counter one, written through `w` by `putCipher`.
 set_option mp.autoProve false in
 mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Secret UInt8])
     (w : &mut Writer UInt8) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
     ensures w'.pos = w.pos + src.len : Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min (declassify src.len) maxLen do
+  for i in 0...<min src.len maxLen do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
-    w.put (declassify (src[i] ^^^ streamByte (&ks) i))
+    putCipher (&mut w) (src[i] ^^^ streamByte (&ks) i)
 
 mp prove encryptTo by
   intro kw nw src w_data w
@@ -70,7 +75,8 @@ mp prove encryptTo by
     · fun pref _ (s : Option Empty × Arr UInt8 w_data.len × Window w.lo w.hi × Arr UInt64 16) =>
         s.2.2.1.lo = w.lo + min pref.length src.len ∧ s.2.2.1.hi = w.hi
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
+  all_goals simp_all [keyBlock.Pre, streamByte.Pre, putCipher.Pre, putCipher.Post,
+    Range.toList, sizeMax]
   all_goals grind [encryptTo.Pre, encryptTo.Post]
 
 -- The plaintext of `src` from block counter one, written through `w`, which stays secret.
@@ -79,7 +85,7 @@ mp def decryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UIn
     (w : &mut Writer (Secret UInt8)) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
     ensures w'.pos = w.pos + src.len : Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min (declassify src.len) maxLen do
+  for i in 0...<min src.len maxLen do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
     w.put (src[i] ^^^ streamByte (&ks) i)
@@ -134,8 +140,7 @@ mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
 mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
     (pt : &[Secret UInt8]) (out : &mut [UInt8]) : Result Unit usize := do
-  -- the plaintext's length is released, since the ciphertext shows it
-  let n := declassify pt.len
+  let n := pt.len
   if maxLen < aad.len || maxLen < n then return err ()
   if out.len < 16 then return err ()
   if out.len - 16 < n then return err ()
@@ -149,6 +154,10 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
   putTag (&mut w) (&tag)
   return ok w.pos
+
+-- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
+-- whether a tag holds is what opening shows.
+mp def tagHolds (diff : Secret UInt64) : UInt64 := declassify (ctIsZero diff)
 
 -- Open the ciphertext `ct` with the additional data `aad` and the 16 bytes of the tag `received`
 -- under `key` and `nonce`: when the tag is the ciphertext's, write the plaintext into the first
@@ -167,7 +176,7 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
   let mut diff := 0
   for k in 0...<4 do
     diff := diff ||| (tag[k] ^^^ wordAt received (k * 4))
-  if declassify (ctIsZero diff) == 0 then return err ()
+  if tagHolds diff == 0 then return err ()
   let mut w := out.writer
   decryptTo (&kw) (&nw) ct (&mut w)
   return ok ct.len

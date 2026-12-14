@@ -9,17 +9,18 @@ public import Millipede.Core.LayoutProofs
 `statement` proves `Millipede.LabelSound.Statement`: every function Core's label check accepts
 noninterferes at every instantiation of its label variables. `externs_noninterfere` proves that
 each extern call noninterferes for the labels the check gives it. The call shows its words and
-bytes only when every parameter is public, and its answer only when its result is public. Its
-result and final values are public only when its declared result and every exclusive parameter
-are, because the answer's bytes are split over the exclusive parameters at offsets that their
-lengths set. `noninterferes_of_externs` proves the guarantee for a function from that fact.
+bytes only when every parameter is public, and its answer only when its result is public. The
+answer's bytes are split over the exclusive parameters at offsets that their sizes and lengths
+set, which are public, so each public final value is read at the same offset in both answers.
+`noninterferes_of_externs` proves the guarantee for a function from that fact.
 
-The proof for a function reads, from the check of the function at an instantiation that agrees with the given one
-on its label variables, the check of the body on the store at entry. The two runs' stores at entry
-are related, since their public arguments are equal, and `lock` relates the stores and signals at
-the end. A public result means that the body never leaves early under a secret program counter,
-so both runs give the same result, and the final values of the public exclusive parameters are read
-from public cells, which are equal.
+The proof for a function reads, from the check of the function at an instantiation that agrees
+with the given one on its label variables, the check of the body on the store at entry. The two
+runs' stores at entry are related, since their public arguments are equal and their slice
+parameters' arrays have equal lengths, and `lock` relates the stores and signals at the end. A
+public result means that the body never leaves early under a secret program counter, so both runs
+give the same result, and the final values of the public exclusive parameters are read from
+public cells, which are equal.
 -/
 
 @[expose] public section

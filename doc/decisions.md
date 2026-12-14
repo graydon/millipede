@@ -2446,3 +2446,45 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
   Millipede function now may.
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
+
+## Public lengths of slices (L1)
+
+This section replaces the sentences on lengths in "Labels II (G3)" and its paragraph on an
+extern's result. A slice's length is public whatever its elements' label when the slice is fixed.
+A slice parameter is fixed, and so is a slice of a fixed slice at public bounds. Any other
+slice's length has its elements' label, as before. Noninterference states the standard form: two
+runs whose public arguments agree and whose slice arguments have the same lengths give the same
+public events, result and final values.
+
+- `Cell.fixed` marks the array of a slice parameter and a fixed slice. The body reaches the array
+  only through the parameter, so the check refuses a place that names it, and a write through the
+  slice keeps its length. A fixed slice is equal in two runs, since its bounds are public and its
+  array's length is. `Cell.seen` is the cells two related runs hold equal: the public ones and the
+  fixed slices.
+- `FnLabels.slices` says which parameters are slices, padded with `false`, and `slicesFit` checks
+  it against the signature at each call and at the function's own entry. `ShapeAgree` is the
+  hypothesis of `Noninterferes` that the slices' arrays have equal lengths. A slice parameter is
+  passed a fixed slice or one of public elements, so a callee's hypothesis holds at each call.
+- The join of an extern's result into its final values is gone. The bytes an extern answers for
+  each exclusive parameter are as many as its type's size or its slice's length, both now public,
+  so each final value lies at the same offset in the two answers. `ExclAgree` in
+  `LabelSoundFn.lean` states this agreement in shape.
+- The elaborator's check sees a fixed slice's length as the least label, records the slices bound
+  by `let` that are fixed, and refuses a slice argument whose length is secret. A slice bound by
+  `let` that stops being fixed as labels rise makes a loop walk its body again.
+- A slice argument cut at bounds that are computed was bound by a `let` whose own bound held the
+  `let`s of its bounds, which Core's check refuses. `genAtom` and its typed twin `trAtom` now bind
+  the bounds first and the slice after them, so `f (&x[a...<a + n])` passes the check.
+- Core's check does not see types, so it takes the length of a slice of a secret array as secret,
+  whatever the array's type says. The elaborator's check reads the length from the type only in a
+  function that releases, which Core does not check, so `checkTag` of `Examples/CtB.lean` still
+  lends its secret tag, an array of eight bytes, to `ctEqBytes`. Seeing local arrays as fixed over
+  Core needs the array's length kept across whole writes and calls that lend it, and was left out.
+- `Examples/Aead.lean` releases no length. `putCipher` releases one byte of ciphertext and
+  `tagHolds` whether a tag holds, and they are the construction's trusted functions, so
+  `encryptTo`, `decryptTo`, `aeadSeal` and `aeadOpen` are checked over Core. `openRecord` in `Examples/Record.lean` takes its receive
+  buffer as a slice, `&mut [Secret UInt8]`, since a slice of an array that a reference names has a
+  secret length when the array is secret: the check cannot see that its length is the type's.
+- A length computed from secret contents is still secret: a slice cut at a secret count has a
+  secret length, and returning it as public or passing the slice to a slice parameter is refused,
+  as `Tests/LabelCheck.lean` and `Tests/MetaLabels.lean` test.

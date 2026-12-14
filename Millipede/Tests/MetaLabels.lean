@@ -24,9 +24,11 @@ names; two lattices in one function; and a label on a type ascription.
 `ctSelect` is generic over a label variable `ℓ`. A call at public arguments gives a public word,
 and a call with a secret mask a secret one, which `selectLeak` returns as public and is refused.
 A body that writes an `ℓ` value to a public place, or branches on one in constant-time mode, is
-refused, since `ℓ` may be secret. The length of a slice has the slice's label for a flow, so
-`lenLeak` is refused, while constant-time mode treats it as public, so `ctEqLen` branches on it. Deleting the check in
-`Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
+refused, since `ℓ` may be secret. A slice parameter's length is public whatever its elements'
+label, so `lenOf` gives it as public and `ctEqLen` branches on it, and so is the length of a slice
+of one at public bounds, which `cutLen` gives. A slice cut at a secret count has a secret length,
+which `cutLeak` returns as public and `cutPass` passes to a slice parameter, and both are refused.
+Deleting the check in `Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
 
 Core's semantics runs the constant-time comparison `ctEq4` on pairs of secrets and takes as many
 steps on each, which `earlyEq4`, with an early exit, does not. The last test checks that every
@@ -142,8 +144,7 @@ mp def leakVar (k : Labeled ℓ UInt64) (out : &mut UInt64) : Unit := do
 #guard_msgs in
 mp def ctBranchVar (k : Labeled ℓ UInt64) : Labeled ℓ UInt64 := if k == 0 then 1 else 2
 
--- a length is public to constant-time mode, which branches and loops on it, but it has its
--- slice's label for a flow
+-- a slice parameter's length is public, so constant-time mode branches and loops on it
 mp def ctEqLen (a b : &[Secret UInt8]) : Secret UInt64 := do
   if a.len != b.len then
     return 0
@@ -152,9 +153,24 @@ mp def ctEqLen (a b : &[Secret UInt8]) : Secret UInt64 := do
     acc := acc ||| (a[i] ^^^ b[i]).toUInt64
   acc
 
-/-- error: in `MetaLabels.lenLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+mp def lenOf (a : &[Secret UInt8]) : usize := a.len
+
+mp def cutLen (a : &[Secret UInt8]) requires 2 ≤ a.len : usize := do
+  let s := &a[0...<2]
+  s.len
+
+/-- error: in `MetaLabels.cutLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def lenLeak (a : &[Secret UInt8]) : usize := a.len
+set_option mp.constantTime false in
+mp def cutLeak (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize := do
+  let s := &a[0...<n]
+  s.len
+
+/-- error: in `MetaLabels.cutPass`, the length of argument 1 of `MetaLabels.lenOf`, which it sees as public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+set_option mp.constantTime false in
+mp def cutPass (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize :=
+  lenOf (&a[0...<n])
 
 /-- error: `MetaLabels.ctBranch` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in

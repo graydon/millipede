@@ -505,10 +505,13 @@ variables, which callers instantiate, and publishes the labels in `FnDecl.labels
 on to Core, and the compile checks each function's body again over Core in
 `Millipede/Compile/LabelCheck.lean`, against its callees' published labels.
 `Millipede.LabelSound.statement` proves that a function this check accepts noninterferes, given
-that its callees do. Functions that release are trusted rather than checked.
-`Millipede/Tests/MetaLabels.lean` and `Millipede/Tests/LabelCheck.lean` test the refusals, and
-`Millipede/Examples/CtB.lean` refuses a key passed to an extern that sends. `doc/decisions.md`
-describes the design under "Labels II".
+that its callees do. A slice parameter's length is public whatever its elements' label, and so is
+the length of a slice of one at public bounds, so `Millipede/Examples/Aead.lean` releases no
+length, and only `putCipher` and `tagHolds`, which release a byte of ciphertext and whether a
+tag holds, are trusted rather than checked. Functions that release are trusted. `Millipede/Tests/MetaLabels.lean` and
+`Millipede/Tests/LabelCheck.lean` test the refusals, and `Millipede/Examples/CtB.lean` refuses a
+key passed to an extern that sends. `doc/decisions.md` describes the design under "Labels II" and
+"Public lengths of slices".
 
 ### Constant-time code
 

@@ -401,13 +401,17 @@ partial def genExp (g : GenEnv) : Ex → Exp
     | .var v => genAtom g i fun _ i => .read (.index (.var v) i)
     | _ => .atom .unit
 
-/-- Bind an expression to an atom: a variable or literal is its own atom, and anything else is
-bound by a `let` around the term that `k` builds. -/
+/-- Bind an expression to an atom: a variable or literal is its own atom, a slice is bound by a
+`let` inside the `let`s of its bounds, since Core's label check reads a slice only as the bound of
+a `let`, and anything else is bound by a `let` around the term that `k` builds. -/
 partial def genAtom (g : GenEnv) (e : Ex) (k : GenEnv → Atom → Exp) : Exp :=
   match e with
   | .var id _ _ => k g (.var (g.level id))
   | .lit s n => k g (.lit s n)
   | .unit => k g .unit
+  | .slice x p lo hi =>
+    genPlace g p fun g p => genAtom g lo fun g lo => genAtom g hi fun g hi =>
+      .letIn e.ty.core (.slice x p lo hi) (k g.push (.var g.depth))
   | _ => .letIn e.ty.core (genExp g e) (k g.push (.var g.depth))
 
 /-- Bind an expression to an atom whose value cannot change: a literal is its own atom, and
