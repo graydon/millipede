@@ -262,6 +262,16 @@ loops included. E3 proves the LRU cache refines an abstract LRU model, eviction 
 vcgen's goals by their path through branches, so proofs survive edits to other arms. L1 makes a
 slice's length public, so the AEAD functions are checked rather than trusted.
 
+Phase 6 runs overnight, at the owner's request, and takes the examples toward running systems
+that are tested against other implementations. X1 adds the plumbing: system calls and C calls for
+files and sockets that move whole buffers, and programs of many modules. D1 writes DEFLATE and a
+gzip tool that `gzip` itself reads and writes. C3 writes BLAKE2s, HKDF, X25519 and SHA-256 in
+constant time against their specifications. S1 derives a client's and a server's monitors from one
+protocol and proves a client. E5 makes the slowest modules elaborate faster. W1, once X1 and C3
+land, writes the handshake and transport of WireGuard over UDP and tests it against boringtun's
+library. F10 carries facts across joins and loops in relation proofs, and V3 names the hypotheses
+of vcgen's goals.
+
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.
 
