@@ -19,7 +19,11 @@
 # its ledger must list the contract of `mp_readbyte`. The key-value server `kv` of
 # Millipede/Examples/KvServer.lean, built from nine units of Millipede/Lib and Millipede/Examples and
 # the instances of their generic functions, runs on the binary inputs of scripts/examples/kv, which
-# scripts/examples/kv/corpus.py writes, malformed requests among them. The reactor `crcRecords` of
+# scripts/examples/kv/corpus.py writes, malformed requests among them. Its client `kvClient` of
+# Millipede/Examples/KvClient.lean runs against it, the two connected by pipes through
+# scripts/examples/kvpair.py, which records both directions: both must exit with 0, and the server's
+# output must be what the reference gives for the client's requests. A response whose byte the relay
+# flips must make the client exit with 1. The reactor `crcRecords` of
 # Millipede/Examples/CrcRecords.lean runs on the inputs of scripts/examples/crcRecords, and the step
 # bound of its ledger must be below the one its CRC-32's declared cost gives. Every output and exit
 # status is compared with that of scripts/examples/reference.py.
@@ -65,7 +69,7 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc"
+  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/crc"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -77,6 +81,7 @@ import Millipede.Examples.CursorB
 import Millipede.Examples.WireB
 import Millipede.Examples.LineServer
 import Millipede.Examples.KvServer
+import Millipede.Examples.KvClient
 import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
 import Millipede.Examples.CrcRecords
@@ -113,6 +118,8 @@ mp emit Millipede.Examples.KvProto "$clean/kv/kvproto.o"
 mp emit Millipede.Examples.KvStore "$clean/kv/kvstore.o"
 mp emit Millipede.Examples.KvServer "$clean/kv/kvserver.o"
 mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
+mp emit Millipede.Examples.KvClient "$clean/kvclient/kvclient.o"
+mp build Millipede.Examples.Kv.Client.kvClient "$clean/kvclient/kvClient.run" c ["$work/sys.o"]
 mp emit Millipede.Examples.Ipv4 "$clean/crc/ipv4.o"
 mp emit Millipede.Examples.Udp "$clean/crc/udp.o"
 mp emit Millipede.Examples.CrcRecords "$clean/crc/crcrecords.o"
@@ -222,6 +229,18 @@ done
 # `stickyPut`, and the harness links them without the object of Millipede.Lib.Writer.
 if nm "$clean/examples/wirea.o" "$clean/examples/wireb.o" | grep -q stickyPut; then
   echo "test-examples: the object of WireA or WireB names stickyPut"; status=1
+fi
+# The client of the key-value server runs against the server and both exit with 0, and the server's
+# output is the reference's for the client's requests; a flipped byte of a response makes the client
+# exit with 1.
+pair="python3 -I $corpus/kvpair.py $clean/kv/kv.run $clean/kvclient/kvClient.run"
+got=$($pair)
+if [ "$got" != "server 0 client 0 reference agrees" ]; then
+  echo "test-examples: kvClient against kv gave: $got"; status=1
+fi
+got=$($pair 32)
+if [ "$got" != "server 0 client 1 reference agrees" ]; then
+  echo "test-examples: kvClient did not report a flipped byte: $got"; status=1
 fi
 # The ledger `mp build` writes beside the line server lists the contract of `readByte` as an
 # assumption about the world.

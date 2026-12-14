@@ -48,6 +48,7 @@ Millipede/Meta/SliceOps.lean
 Millipede/Meta/Statements.lean
 Millipede/Meta/Trace.lean
 Millipede/Meta/Translate.lean
+Millipede/Meta/TwoParty.lean
 Millipede/Meta/Unit.lean
 Millipede/Meta/Units.lean
 Millipede/Meta/VcNames.lean
