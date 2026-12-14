@@ -191,6 +191,30 @@ theorem Cache.put_viewOf {c' : Cache} {v : Nat} {g' : Nat → α} (hinv : c.Inv)
       | nil => rw [hL] at hlen; simp at hlen; omega
       | cons a L => simp
 
+/-- Moving a cached key's slot to the back moves a view as the model's get of the key does. -/
+theorem Cache.Inv.touch_viewOf {c' : Cache} {s : UInt64} (hinv : c.Inv)
+    (hk : c.index.get k = some s) (ht : Cache.touch.Post c s.toNat () c') :
+    c'.viewOf g = ((c.viewOf g).get k).after := by
+  have hs16 : s.toNat < 16 := Nat.lt_of_lt_of_le (hinv.key k s hk).1 c.fits
+  have hkey := (hinv.key k s hk).2
+  simp only [Vector.getElem?_eq_getElem hs16, Option.map_some, Option.some.injEq] at hkey
+  have hkk : c.keys[s.toNat].toNat = k := hkey
+  have hp := hinv.placed_touch (k := c.keys[s.toNat]) (by rw [hkk]; exact hk) hs16 ht
+  rw [hkk] at hp
+  rw [hp.viewOf hinv (g := g) fun _ _ => rfl, Model.get, hinv.lookup_viewOf, hk]
+  simp [Cache.slotFor, hk, hinv.without_viewOf hk]
+
+/-- A view whose value changes only at a cached key's slot changes only at the key's entry. -/
+theorem Cache.Inv.viewOf_update {s : UInt64} {g' : Nat → α} (hinv : c.Inv)
+    (hk : c.index.get k = some s) (hg : ∀ t, t ≠ s.toNat → g' t = g t) :
+    c.viewOf g' = (c.viewOf g).map fun e => if e.1 = k then (k, g' s.toNat) else e := by
+  rw [Cache.viewOf, Cache.viewOf, List.map_map]
+  apply List.map_congr_left
+  intro t ht
+  by_cases hts : t = s.toNat
+  · subst hts; simp [(hinv.key_iff ht hk).mpr rfl]
+  · simp [mt (hinv.key_iff ht hk).mp hts, hg t hts]
+
 /-- After a slot moves, the view reads the cache's own values, with the moved slot's new one. -/
 theorem Cache.Placed.view_eq {c' : Cache} {s v : Nat} (hp : c.Placed c' s k v) :
     c'.view = c'.viewOf (fun t => if t = s then v else (c.entry t).2) := by

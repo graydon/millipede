@@ -2,6 +2,7 @@ module
 
 public import Millipede.Lib.Bytes
 public import Millipede.Examples.WireA
+public import Millipede.Examples.KvModel
 
 /-!
 # The binary protocol of a key-value server
@@ -145,6 +146,11 @@ public structure Request where
   /-- the identifier fits four bytes -/
   idOk : id.toNat < 2 ^ 32
   deriving Data
+
+/-- The request a `Request` holds, as the model of `KvModel` reads it. -/
+@[expose] public def Request.spec (q : Request) : Spec.Request :=
+  ⟨q.op.toNat, q.id.toNat, (q.key.toList.take q.klen).map UInt8.toNat,
+    (q.val.toList.take q.vlen).map UInt8.toNat⟩
 
 /-- The status of a response: the request succeeded. -/
 public abbrev statusOk : UInt8 := 0
