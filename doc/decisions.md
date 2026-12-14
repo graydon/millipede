@@ -121,6 +121,10 @@ do what a C compiler would do, and preserve modularity.
     that name only by sabotage, and the statement is still type-checked.
   - The link compiles a generic instance from the private generic body of the unit that owns it,
     as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
+  - The audit after the fourth and fifth phases found no read beyond a module's imports. Relation
+    proofs now also cite a callee's `f.spec` and `f.pre_of_isSome` found by name, which widens
+    the risk above to those names. Only sabotage could forge them, and their statements are
+    type-checked.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -1062,7 +1066,7 @@ do what a C compiler would do, and preserve modularity.
 ## Targets
 
 - The compiler stays under 100,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`
-  does, leaving out blanks, comments and tests), proofs included, as WORKING.md requires; the
+  does, leaving out blanks, comments, the examples and the tests), proofs included, as WORKING.md requires; the
   owner raised it from 50,000 to 75,000 and then to 100,000 and set this way of counting. Proofs
   are factored and lean on automation, and state only the facts a theorem needs: many near-copies
   of lemmas were the failure of the previous implementation. Work that grows the library comes
@@ -1826,9 +1830,8 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   injective, `Data.Inj`, and the admission of struct arguments computed by earlier calls,
   `Data.Fits`, which holds of every type that holds no `usize`. `deriving Data` proves both of a
   structure or enum whose fields have them, and leaves out an instance whose proof fails. A struct
-  that holds a `usize` and comes back from one effectful call is passed to another only when its
-  admission follows from the caller's own arguments, because `Effect.spec` does not give the
-  admission of what a call gives back.
+  that holds a `usize` and comes back from one effectful call is admitted by the callee's
+  signature, `Data.Admitted`.
 - A generic function that calls no extern publishes `keeps` and may be `atomic`. Both statements
   hold for every value of its type and size parameters, which they bind first, implicitly, as its
   specification does. A caller reads a generic callee's `keeps` at the instance it calls, binding
@@ -2668,14 +2671,14 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   slot. A put, a delete and a clear go through `handle`, which is `atomic`, so a refused request
   leaves the store as it was, and the automation proves it.
 - The server reads and writes one byte per extern call, `mp_readbyte` and `mp_putbyte` of
-  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is one
-  action. A step that called `act` twice was refused: its `keeps` for the guarded root reads the
-  `keeps` of `act` and not its contract, so the second call cannot be given `Server.Wf`.
+  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is two
+  actions, two calls of `act`.
 - `cfg` is frozen after `init` by `mp guard`, and the count of requests served is a `Mono`
   counter that a request for statistics reports.
 - The protocol's monitor has the phases owed, idle, reading and closed. Its state is the function
   `phaseOf` of the root, and `act` says in its contract that the monitor moves from the phase
-  before to the phase after, so conformance follows from the contract in three lines. The server
+  before to the phase after, so conformance follows from the contract in three lines. The
+  automation proves that contract. The server
   greets the client with a response before it reads, so the monitor starts owing a response.
 - The extern triple gives each argument word of an extern whose parameters are all bytes, with
   simp lemmas for the bound of a byte, so an extern with a byte parameter elaborates.
@@ -2683,6 +2686,51 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   the capability check reads classes, and not only of those whose class is one of theirs. The step
   of `kv` declares `stdio` and `readByte` has the class `stdio.in`, so the exact match left the
   program assuming nothing of its reads. `Tests/MetaTraceContract.lean` checks the covering.
+- A derived `DecidableEq` of a public inductive is written `deriving @[expose] DecidableEq`. The
+  handler defines the decision as a function, and without `@[expose]` the module system exports
+  its signature and not its body, so `decide` in an importing module is stuck in the kernel.
+
+## Callee contracts in relations and stepping monitors (F9)
+
+- The proof of an effectful function's `keeps` reads each pure callee that has a specification
+  through `Guard.triple_of_spec`, whose postcondition is the callee's postcondition and, when it
+  publishes one, its relation. A later call's precondition then follows from what an earlier pure
+  call ensures, as it already did from an effectful callee's postcondition. A pure function's
+  `keeps` reads its callees as before, since a partial-correctness triple asks no precondition of
+  a pure call and gains nothing from it.
+- A call of an effectful function gives back values that the callee's signature admits, which
+  `Spec.Holds` states and `Effect.call_spec` gives. The triple of such a call, in the proofs of
+  `f.spec`, `f.keeps` and `f.atomic`, says `Data.Admitted` of each value it gives back whose type has
+  no `Data.Fits`, and the simp set of admission reads that hypothesis with
+  `Data.admits_of_admitted` before it unfolds `Ty.admits`. `Data.Admitted` is a definition of its
+  own, so `grind` sees it as an opaque fact, and the discharger finds it by `with_reducible
+  assumption`. Without it a struct that holds a `usize` could not pass from one effectful call to
+  the next, which was the wall `kvStep` hit after its precondition.
+- A value a pure callee gives back has no such fact, because `f.spec` says nothing of admission. So
+  a struct that holds a `usize`, lent to a pure function and then to an effectful one, is still not
+  admitted at the second call. The tests lend a structure without a `usize` to the pure callee
+  between effectful calls.
+- The keeps proof carries only the relation across a join, `bind_ite_tracks`, and a loop carries
+  only the relation as its invariant. So a precondition of a call after an `if` or inside a loop is
+  provable only from facts that the relation or the call's own arguments give. `kvStep` calls `act`
+  twice in a row, and a step that loops over bytes would need the join and the loop to carry the
+  root's well-formedness too.
+- `monitor_step` of `Millipede/Meta/MonitorStep.lean` rewrites a monitor's run over a list of known
+  events into one step per event, with `Monitor.run_cons`, `run_nil` and `run_append`, and the
+  dsimproc `reduceMonitorStep` unfolds the step of a constant monitor into the function its
+  definition holds. It leaves the constant folded elsewhere, so a run over an earlier call's events
+  still matches that callee's postcondition. The automation of an effectful function runs it on
+  every goal before `grind`, and `run_nil`, `run_cons` and `run_append` are `grind` equations, so
+  `grind` joins the runs over the events of two calls. What the monitor reads of the root, such as
+  `phaseOf` and the phase functions, is given to `grind` by `attribute [local grind =] … in` before
+  the definition.
+- `grind` alone does not step a monitor whose step is a field of a structure instance, because it
+  does not reduce a projection of a constructor applied to further arguments, and an equation
+  `(Monitor.mk s f).step = f` is not a valid pattern for it. So the step is unfolded by `simp`
+  before `grind` runs, rather than by a `grind` lemma.
+- With these, the automation proves `act`, `kvStep` and `kvInit` of the key-value server, which
+  needs no lemma about the monitor's moves.
+
 - `Phase.exits` replaces an equality of phases in the monitor, because the derived `DecidableEq`
   of a public inductive does not reduce in the kernel of a module that imports it.
 ## The LRU cache refines its model (E3)

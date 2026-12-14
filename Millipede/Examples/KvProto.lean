@@ -68,7 +68,7 @@ public inductive Phase where
   | outBody (left : Nat)
   /-- the server has closed, and only exits follow -/
   | closed
-  deriving DecidableEq
+  deriving @[expose] DecidableEq
 
 /-- The phase after the server reads a byte, or `256` at the end of input. -/
 @[expose] public def Phase.read (c : Nat) : Phase → Option Phase

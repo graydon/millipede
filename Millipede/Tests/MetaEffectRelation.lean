@@ -11,6 +11,11 @@ calls it three times, and its proof reads the callee's relation from the callee'
 `ticker` is a program whose step calls the world, so it publishes `ticker.StepKeeps`, which the
 example after it reads across every step of a run with `Runs.rel`.
 
+`advanceTwice` calls an effectful function twice, and the proof of its `keeps` reads the second
+call's precondition from the first call's postcondition, and the admission of the cursor the first
+call gives back, which holds a `usize`, from the callee's signature. `twoLaps` reads the
+precondition of its second effectful call from the postcondition of a pure callee.
+
 `claim` is atomic and asks the world before it validates, so on `err` its table is as it was while
 the world has advanced, and `claimAll` validates in a loop that calls the world before it calls
 `claim` last. `raiseAll` is generic over a length and publishes `keeps` for every length, which
@@ -82,6 +87,59 @@ mp def observeTwice (c : &mut Counters) : Unit := do
 
 #check (observeTwice.keeps)
 #check (observeTwice.spec)
+
+/-! ## Contracts in the relation -/
+
+/-- A position among eight, with a counter that only rises. This is data. -/
+structure Cursor where
+  hits : Tally
+  pos : usize
+  deriving Data
+
+mp guard Cursor
+
+-- move the position on by one, while it is below eight, after asking the world
+mp def advance (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 : Unit := do
+  let v := tick 0
+  Tally.raise (&mut c.hits) v
+  if c.pos < 8 then
+    c.pos := c.pos + 1
+
+-- the second move's precondition comes from the first's postcondition, and the cursor it is
+-- passed, which holds a size, is admitted because the first call gave it back
+mp def advanceTwice (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 : Unit := do
+  advance (&mut c)
+  advance (&mut c)
+
+#check (advanceTwice.keeps)
+#check (advanceTwice.spec)
+
+/-- A lap counter beside a counter that only rises. This is data. -/
+structure Gauge where
+  hits : Tally
+  lap : UInt64
+  deriving Data
+
+mp guard Gauge
+
+-- run one lap from the start, after asking the world
+mp def lap (g : &mut Gauge) requires g.lap = 0 ensures g'.lap = 1 : Unit := do
+  let v := tick 1
+  Tally.raise (&mut g.hits) v
+  g.lap := 1
+
+-- put the lap counter back at the start
+mp def restart (g : &mut Gauge) ensures g'.lap = 0 : Unit := do
+  g.lap := 0
+
+-- the second lap's precondition comes from the postcondition of the pure `restart`
+mp def twoLaps (g : &mut Gauge) requires g.lap = 0 ensures g'.lap = 1 : Unit := do
+  lap (&mut g)
+  restart (&mut g)
+  lap (&mut g)
+
+#check (twoLaps.keeps)
+#check (twoLaps.spec)
 
 /-! ## A program whose step calls the world -/
 

@@ -192,14 +192,14 @@ its start, reaches the state `view` gives the root. -/
 def Conforms {R : Type} (m : Monitor σ) (view : R → σ) (root : R) (trace : List Event) : Prop :=
   m.run m.start trace = some (view root)
 
-@[simp] theorem run_nil (m : Monitor σ) (state : σ) : m.run state [] = some state := rfl
+@[simp, grind =] theorem run_nil (m : Monitor σ) (state : σ) : m.run state [] = some state := rfl
 
-@[simp] theorem run_cons (m : Monitor σ) (state : σ) (e : Event) (rest : List Event) :
+@[simp, grind =] theorem run_cons (m : Monitor σ) (state : σ) (e : Event) (rest : List Event) :
     m.run state (e :: rest) = (m.step state e).bind (m.run · rest) := by
   simp only [run]
   cases m.step state e <;> rfl
 
-theorem run_append (m : Monitor σ) (state : σ) (t u : List Event) :
+@[grind =] theorem run_append (m : Monitor σ) (state : σ) (t u : List Event) :
     m.run state (t ++ u) = (m.run state t).bind (m.run · u) := by
   induction t generalizing state with
   | nil => rfl

@@ -156,6 +156,17 @@ theorem triple_of_post {α : Type} {x : Option α} {post : α → Prop}
   | some a => exact h a rfl
 
 open Std.WP in
+/-- A callee's specification, the fact that it gives a result only where its precondition holds,
+and a relation that every result meets give the partial-correctness triple of both. The proof of
+an effectful function's `keeps` reads a pure callee this way, so a later call's precondition can
+follow from the callee's postcondition. -/
+theorem triple_of_spec {α : Type} {x : Option α} {pre : Prop} {post rel : α → Prop}
+    (spec : Std.WP.Triple x pre post Lean.Order.bot) (hpre : x.isSome = true → pre)
+    (holds : ∀ r, x = some r → rel r) :
+    Std.WP.Triple x True (fun r => post r ∧ rel r) (fun _ => True) :=
+  triple_of_post fun r h => ⟨Triple.post_of_eq_some r spec hpre h, holds r h⟩
+
+open Std.WP in
 /-- Every program meets the partial-correctness triple that promises nothing, which the proof of
 `f.keeps` uses at a call of a function that is lent no guarded place. -/
 theorem triple_true {α : Type} {x : Option α} :

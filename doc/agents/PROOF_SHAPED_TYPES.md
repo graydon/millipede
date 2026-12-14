@@ -418,7 +418,9 @@ instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every
 lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every function lent a guarded
 place that has a normal form: pure ones, generic ones for every value of their parameters, and
 effectful ones over `f ctx world xs`, whose relation is also conjoined to `f.Post` so a caller
-reads it from the declaration. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
+reads it from the declaration. An effectful function's `keeps` reads its callees' postconditions,
+so `kvStep` of `Examples/KvServer.lean` calls `act` twice, the second time under the precondition
+the first call ensures. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
 `Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall, or `Runs.recall` for a step
 that calls the world, across any answers. A generic effectful function publishes no `keeps`, so a
 guarded place is not lent to one. `Examples/ConnB.lean` is a server whose effectful step reads
