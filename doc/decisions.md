@@ -2855,6 +2855,7 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   module's time. A written proof that replaces the attempt is unaffected.
 - Every module of `MillipedeLib` and of the examples loads the library's shared object as a
   plugin, so none of them starts until the whole library is compiled and linked, about 245 s
-  into a clean build. After that the longest chain of imports runs through `Examples/WireA`,
-  `KvProto`, `KvStore` and `KvServer` to the test of the key-value program, so these modules set
-  the length of a clean build more than the slowest single module does.
+  into a clean build. After that the longest chain of imports runs through `Examples/Lz4Block`,
+  `Lz4Frame` and `Lz4` to the test of the LZ4 program, and `Lz4Block` takes four fifths of it,
+  most of that in the written proof of `decodeBlock`. The next longest runs through
+  `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
