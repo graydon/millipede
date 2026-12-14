@@ -126,12 +126,14 @@ trace: [mp.translate] Millipede.TestJoin.step: the normal form fun k x =>
       let p ←
         match k with
           | Kind.paren =>
-            have y := y + 1;
-            pure (Sum.inr (), y)
+            Branch.arm "paren"
+              (have y := y + 1;
+              pure (Sum.inr (), y))
           | Kind.digit d =>
-            have y := y + d;
-            pure (Sum.inr (), y)
-          | Kind.other => pure (Sum.inl (err ()), y)
+            Branch.arm "digit"
+              (have y := y + d;
+              pure (Sum.inr (), y))
+          | Kind.other => Branch.arm "other" (pure (Sum.inl (err ()), y))
       have y : UInt64 := p.snd
       Loop.afterIf p.fst (fun x => pure x) fun x => pure (ok (y + 1))
 -/

@@ -167,6 +167,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   used key. Each operation's proof is 5 to 15 lines over lists, because C2's contracts already
   spoke of the containers' models. Recency was invisible to callers until the contracts said which
   slot moves, so a library's contracts should state effects on slots from the start.
+- V2, goals named by their branches: keep, in about 200 lines. vcgen's goals are named by the
+  arms and branches their path takes, such as `post.find_err.else.popFront_ok`, so a proof survives
+  an edit to another arm, and the cache, `Map` and `Links` proofs no longer say `vcN`. The proofs
+  did not get shorter, since hypotheses are still found by type, and naming the hypothesis of each
+  branch's condition is the next step.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

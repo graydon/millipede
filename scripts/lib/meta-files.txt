@@ -8,6 +8,7 @@ Millipede/Meta/Atomic.lean
 Millipede/Meta/AtomicRules.lean
 Millipede/Meta/Cap.lean
 Millipede/Meta/Bits.lean
+Millipede/Meta/Branch.lean
 Millipede/Meta/Capability.lean
 Millipede/Meta/Check.lean
 Millipede/Meta/Command.lean

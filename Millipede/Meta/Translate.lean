@@ -6,6 +6,7 @@ public import Millipede.Meta.LoopInvariant
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
 public meta import Millipede.Meta.LoopClause
+public meta import Millipede.Meta.Branch
 
 /-!
 # The typed term of a body and its normal form
@@ -1511,8 +1512,10 @@ def normalForm (b : Body) (names : List Name) : Elab.Term.TermElabM (Expr × Exp
   let value ← if b.fx then mkAppM ``Typed.normalFormFx #[b.params, b.term, ctx, w, store]
     else mkAppM ``Typed.normalForm #[ctx, w, b.params, b.term, store]
   let type ← partialEval (← inferType value)
-  -- a loop with an `invariant` clause takes it, elaborated where the loop stands
-  let value := rawNumerals (dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value)))
+  -- a loop with an `invariant` clause takes it, elaborated where the loop stands, and each branch
+  -- takes its name
+  let value := dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value))
+  let value := rawNumerals (← Branch.label value)
   let (value, type, names) ← if b.fx then
       pure (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
         ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)

@@ -2546,6 +2546,44 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
 
+## Goals named by their branches (V2)
+
+- `mp_vcgen` appends to a goal's name the branches its path takes, after the part of the proof
+  it falls in, so `post.find_err.else.popFront_ok` is a postcondition and
+  `pre.Millipede.Lib.Map.insert.find_err.then` a callee's precondition on that path. The part
+  comes first so the names of the section above stay prefixes, and a proof addresses a subtree
+  of paths by a prefix and the end of a path by a suffix, as `case` and `mp_case` match names. A
+  name in the middle of a path is not matched, because `loop_step` would then also address
+  `obligation.loop_step`, which the proofs of loops keep apart.
+- A branch's name is derived from the source. An arm of a `match` on a call's result is the
+  callee's last name and the constructor, because a function often matches on several calls and
+  the constructor alone, `ok`, would not say which. An arm of a `match` on any other value is the
+  constructor, and an `if` gives `then` and `else`. A short form of the condition was rejected as
+  hard to derive for arbitrary conditions and unstable when the condition is edited, and a label
+  written by the user was not needed in the proofs listed at the end of this section. `then` and `else` are keywords, but a
+  dotted name such as `post.find_err.else` is an identifier, so `case` and `mp_case` take it.
+- `Meta/Branch.lean` wraps each branch of the partially evaluated normal form in
+  `Branch.arm name x`, which is `x` by definition, so `denote_eq`, which holds by definition, and
+  the core term are unchanged. A `match` with one arm or on several values, an `if` on a
+  proposition rather than a `Bool`, such as the test of a precondition, and a branch whose type
+  is not `Option` are left alone. The name is a string, as V1's are, because the code audit refuses `Lean.Name` in a term.
+- `Branch.arm` is a `@[spec]` definition, so plain `vcgen` unfolds it and a proof by `vcgen` sees
+  the same goals, numbered the same, as for a normal form without labels. `mp_vcgen` erases that rule and passes
+  `Branch.arm_spec`, whose premise opens with the label `Branch.Taken name`, which `nameGoal`
+  reads and clears as it does `Loop.Origin`. `arm_eq` is a `simp` and `grind` rule, because the
+  automation of `mp def` reads `Spec.bind_ite`'s hypothesis that an `if` gave a result, and the
+  branches in that hypothesis carry their labels.
+- An `if` added ahead of a `match` puts the rest of the body on each of its branches, so the paths
+  after it gain a leading `then` or `else`. A suffix still names them. Numbering the branches of a
+  function would not have survived either edit.
+- A loop bounded by `min e N` tests `e` at the head of each iteration and leaves when the counter
+  reaches it, so the goals of its step take `then` for that iteration and `else` for the others.
+- `mp_case` with a name no goal has lists the names the goals have, which is how a proof's author
+  learns them.
+- `Examples/LruCache.lean` (`Cache.put`, `touch`, `clear`, `lookup`), `Lib/Map.lean` (`contains`,
+  `find`, `insert`, `update`, `remove`) and `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
+  `insertAfter`) name their goals. `Tests/MetaBranch.lean` proves a function before and after an
+  edit that adds a call ahead of its `match` and an `if` in one arm, with the same proof text.
 ## A key-value server (P1)
 
 `Examples/KvProto.lean`, `Examples/KvStore.lean` and `Examples/KvServer.lean` hold a key-value
