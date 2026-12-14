@@ -2837,8 +2837,12 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   declaration added so far, and those checks run one after another in the background, so a
   proof of a few milliseconds could wait five seconds. The kernel still checks the proof in the
   sealed environment and each added constant when the file adds it, so no check is dropped.
-  When the imports are not known, or a constant cannot be added, the environment is built from
-  the checked one.
+- A check that fails in that environment is done again in the file's checked environment, with
+  the same bodies opaque, which holds every constant of the first. So a proof is refused exactly
+  when the checked environment refuses it, and only a refusal waits. A lemma that Lean realizes
+  on demand, such as the splitter of a plain definition's `match`, can use auxiliary constants
+  that the elaborator's environment does not find but the kernel's holds, and without the second
+  check such a proof would be refused. `Tests/Meta.lean`'s `smallFirst` is one.
 - The bridge proves at each call that the arguments fit the callee's Core types, by `simp` and
   `grind` from the callee's precondition. The first proof of a module that needs this fit for a
   callee `g` proves the private theorem `g.admits_mp`, that arguments meeting `g`'s precondition

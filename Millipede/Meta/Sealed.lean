@@ -194,12 +194,14 @@ those constants, added to `kenv` without checking, each after the constants its 
 A constant of `sealedNames` is added as an opaque constant, which the kernel never unfolds, and the
 types of an inductive type of the file and of its constructors are added as one declaration, from
 which the kernel makes its recursors. `added` holds the constants added or found, and the result is
-`none` when a constant cannot be added. -/
+`none` when a constant cannot be found or added. -/
 partial def addFileConstants (env : Environment) (sealedNames : NameSet) (e : Expr) :
     StateT (Kernel.Environment × NameSet) Option Unit := do
   for c in e.getUsedConstants do
     if (← get).2.contains c || (env.getModuleIdxFor? c).isSome then continue
-    let some info := env.find? c | continue
+    -- an auxiliary that realizing a lemma made, such as a splitter's `_sparseCasesOn_2`, is in
+    -- the kernel's environment but not always found here
+    let some info := env.find? c | failure
     modify fun (k, added) => (k, added.insert c)
     let sealed := sealedNames.contains c
     unless info matches .inductInfo _ | .ctorInfo _ | .recInfo _ do
@@ -229,20 +231,24 @@ partial def addFileConstants (env : Environment) (sealedNames : NameSet) (e : Ex
     let (k, added) ← get
     set (← (Kernel.Environment.addDeclWithoutChecking k decl).toOption, added)
 
-/-- The kernel environment in which `checkSealed` checks a proof of `type` by `value`: the
+/-- The kernel environment in which `checkSealed` first checks a proof of `type` by `value`: the
 imported constants, and the file's constants that the proof uses through the types and values of
 the constants it uses, with the bodies `sealedNames` of the module's other functions as opaque
 constants. It starts from the environment just after the imports, so it does not wait for the
 kernel's checks of the file's declarations, which run in the background, and it adds the file's
-constants unchecked, as those checks will. When the imports are not known, or a constant cannot be
-added, it starts from the file's environment with every constant checked, which waits. -/
-def sealedKernelEnv (env : Environment) (sealedNames : List Name) (type value : Expr) :
-    Kernel.Environment := Id.run do
+constants unchecked, as those checks will. It is `none` when the imports are not known or a
+constant cannot be found or added. -/
+def sealedKernelEnv? (env : Environment) (sealedNames : List Name) (type value : Expr) :
+    Option Kernel.Environment := do
   let names := sealedNames.foldl (·.insert ·) {}
-  let found := env.importEnv?.bind fun imports =>
-    (do addFileConstants env names type; addFileConstants env names value).run
-      (imports.toKernelEnv, {})
-  if let some ((), kenv, _) := found then return kenv
+  let ((), kenv, _) ← (do addFileConstants env names type; addFileConstants env names value).run
+    ((← env.importEnv?).toKernelEnv, {})
+  return kenv
+
+/-- The file's kernel environment with every constant checked and the bodies `sealedNames` as
+opaque constants, which waits for the kernel's checks. It holds every constant of
+`sealedKernelEnv?`, the same, so what checks there checks here too. -/
+def sealedCheckedEnv (env : Environment) (sealedNames : List Name) : Kernel.Environment :=
   sealedNames.foldl (init := env.toKernelEnv) fun kenv n => match env.find? n with
     | some (.defnInfo d) => (kenv.addDeclWithoutChecking
         (.opaqueDecl { d with isUnsafe := false, all := [n] })).toOption.getD kenv
@@ -266,10 +272,16 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   -- a proof names another function's normal form, as its contract does, but nothing else of it
   let hidden := others.flatMap fun fn => (bodyConsts env fn).filter (· != fn.name)
   let fns := fnConstants env owner
-  let sealedEnv := Environment.ofKernelEnv (sealedKernelEnv env sealedNames type value)
-  let checks (type value : Expr) : Bool := match Kernel.check sealedEnv {} value with
+  -- a check that fails in the environment built without waiting is done again in the checked
+  -- one, so a refusal never comes from a constant that the first lacks
+  let fast := (sealedKernelEnv? env sealedNames type value).map Environment.ofKernelEnv
+  let sealedEnv := Thunk.mk fun _ => Environment.ofKernelEnv (sealedCheckedEnv env sealedNames)
+  let checksIn (sealedEnv : Environment) (type value : Expr) : Bool :=
+    match Kernel.check sealedEnv {} value with
     | .ok ty => Kernel.isDefEqGuarded sealedEnv {} ty type
     | .error _ => false
+  let checks (type value : Expr) : Bool :=
+    fast.any (checksIn · type value) || checksIn sealedEnv.get type value
   let refusal := "which a proof sees only through its declaration and contract"
   unless checks type value do
     return some m!"the proof unfolds the body of another function of this module, {refusal}"
@@ -301,7 +313,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
     let ((fn?, _), known') := (mentionedFn env fns stmt).run known
     known := known'
     if let some fn := fn? then
-      unless ← holdsByDefinition sealedEnv info.type do
+      unless ← holdsByDefinition sealedEnv.get info.type do
         return some m!"the proof uses `{privateToUserName c}`, a statement about `{fn}` that is \
           not one of its contract theorems as `mp def` and `mp prove` made them, {refusal}"
     if sealedNames.contains c then continue
