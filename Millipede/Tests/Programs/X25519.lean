@@ -9,6 +9,7 @@ The specification of `Examples/Rfc7748.lean` gives the two test vectors of secti
 and the exchange of section 6.1: each party's public key, and the secret that both compute.
 `scripts/test-examples.sh` runs the compiled program of `Examples/X25519.lean` on these, on the
 iteration of section 5.2 to 1000, on points of small order and on random pairs against OpenSSL.
+Constant-time mode refuses the leaks of the scalar that the last section writes.
 -/
 
 namespace Millipede.Tests.Programs.X25519
@@ -74,5 +75,30 @@ example : x25519 alice basePoint = alicePublic := by decide +kernel
 example : x25519 bob basePoint = bobPublic := by decide +kernel
 example : x25519 alice bobPublic = shared := by decide +kernel
 example : x25519 bob alicePublic = shared := by decide +kernel
+
+/-! ## Refusals of constant-time mode
+
+The three mistakes an implementation of the ladder is likeliest to make: a branch on a bit of the
+scalar, a table read at an index the scalar gives, and a secret written out as public.
+-/
+
+set_option mp.constantTime true
+
+/-- error: `Millipede.Tests.Programs.X25519.branchOnBit` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def branchOnBit (k : &Arr (Secret UInt8) 32) (x2 x3 : &mut Arr (Secret UInt64) 10) : Unit := do
+  if k[0] &&& 1 != 0 then
+    x2[0] := x3[0]
+
+/-- error: `Millipede.Tests.Programs.X25519.indexByScalar` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
+#guard_msgs in
+mp def indexByScalar (k : &Arr (Secret UInt8) 32) (x2 : &Arr (Secret UInt64) 10) :
+    Secret UInt64 :=
+  x2[(k[0] &&& 7).toUsize]
+
+/-- error: in `Millipede.Tests.Programs.X25519.leakSecret`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def leakSecret (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
+  out[0] := k[0]
 
 end Millipede.Tests.Programs.X25519
