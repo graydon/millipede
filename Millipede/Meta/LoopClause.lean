@@ -100,11 +100,11 @@ def writerViews : MetaM (Array (Name × Expr)) := do
       else if dataTy.isAppOf ``Vector then
         pure (← mkAppM ``Vector.toList #[data.toExpr], dataTy.appFn!.appArg!)
       else continue
-    let view ← if elemTy.isConstOf ``UInt8 then pure (Lean.mkConst ``UInt8.toNat)
-      else if elemTy.isConstOf ``UInt64 then pure (Lean.mkConst ``UInt64.toNat)
-      else mkAppOptM ``id #[elemTy]
-    let written ← mkAppM `Millipede.written
-      #[← mkAppM ``List.map #[view, elems], ← mkAppM `Millipede.Window.lo #[d.toExpr]]
+    -- any element but a byte or a word reads as itself, as a contract reads it
+    let elems ← if elemTy.isConstOf ``UInt8 then mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, elems]
+      else if elemTy.isConstOf ``UInt64 then mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, elems]
+      else pure elems
+    let written ← mkAppM `Millipede.written #[elems, ← mkAppM `Millipede.Window.lo #[d.toExpr]]
     out := out.push (Name.str (.mkSimple s) "written", written)
   return out
 

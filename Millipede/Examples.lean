@@ -29,3 +29,4 @@ public import Millipede.Examples.KvProto
 public import Millipede.Examples.KvStore
 public import Millipede.Examples.KvServer
 public import Millipede.Examples.TimerB
+public import Millipede.Examples.CodecB
