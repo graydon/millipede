@@ -102,7 +102,8 @@ copied.
 The scalar types are `UInt64`, `UInt8`, `Bool` and `usize`. A `UInt64` is an unsigned word of 64
 bits, a `UInt8` a byte and a `Bool` either `true` or `false`. A `usize` is a size, a length or an
 index, which is held in a machine word but is a different type from `UInt64`, so a size and a word
-never mix in one operation. The type `Unit` has the single value `()`.
+never mix in one operation. In Lean, `usize` is another name for `Nat`, so a proof reads a size as
+a natural number and `omega` reads a comparison of sizes. The type `Unit` has the single value `()`.
 
 A numeral takes the type its context expects, and a numeral with no expected type is a `UInt64`,
 or a `usize` in the bounds of a loop. A numeral must fit its type, and a size numeral must be below
@@ -705,6 +706,11 @@ In a contract, a parameter or result of type `UInt64` or `UInt8`, or a reference
 the natural number it stands for, so the postcondition `result * result ≤ x` of the function
 `isqrt` in `Examples/Basic.lean` bounds the mathematical product. A field keeps its Lean type, which is why `enter` writes `d.cur.toNat`. A
 contract may use any Lean definition, such as the predicate `Pool8.Owns` of the pool arena.
+
+A size fits a word on every target, so the precondition of a function that takes a size `x` by
+value ends with `x < 2 ^ 32`, after the `requires` clause. A caller proves it with the rest of the
+precondition, and the obligations of size arithmetic and of conversions to `usize` already bound
+each size they give below `2 ^ 32`. The body may assume the bound.
 
 A call of a function with a precondition adds that precondition to the caller's obligations. The
 obligations of a function are proved once, for all its calls, and the proof may assume the

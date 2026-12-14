@@ -41,8 +41,7 @@ mp def keyBlock (kw : &Arr (Secret UInt64) 8) (counter : UInt64) (nw : &Arr UInt
 
 -- The byte `i % 64` of the block of the key stream `ks`.
 set_option mp.autoProve false in
-mp def inline streamByte (ks : &Arr (Secret UInt64) 16) (i : usize) requires i < 65536 :
-    Secret UInt8 :=
+mp def inline streamByte (ks : &Arr (Secret UInt64) 16) (i : usize) : Secret UInt8 :=
   ((ks[i % 64 / 4] >>> ((i % 4).toUInt64 * 8)) &&& 255).toUInt8
 
 mp prove streamByte by

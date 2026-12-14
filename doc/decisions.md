@@ -2220,9 +2220,6 @@ proved.
   Its loops nest, and as a generic function its declared cost would be quadratic. It writes
   through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
   positions.
-- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
-  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
-  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
 - The reactors pass each array of the root to a pure function as its own reference. A writer or a
   cursor over a field of a reference is refused, and a slice of such a field is not covered by a
   typed term.
@@ -2281,10 +2278,8 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
 - `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
   `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
   lemma over words, and it shows every product and column sum fits in 64 bits.
-- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
-  precondition bounds leaves every caller's safety and contract unproved, because
-  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
-  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+- `wordAt` requires its index at most `65536`, so that `i + k` fits a size for each of the four
+  bytes it reads.
 
 ## Sizes in proofs (H3)
 
@@ -2295,3 +2290,15 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   their ghost fields, and in the normal form, and a goal shows `Nat` where the source says `usize`.
   A notation for `Nat` would make `usize` a token, and so a keyword wherever a constructor named
   `usize` is declared or written `.usize`.
+- `mp def` ends the precondition of a function with `x < 2 ^ 32` for each size `x` it takes by
+  value, joined at the right end of the `requires` clause's chain of conjuncts, so a proof that
+  takes the clause apart by its first conjuncts still does. The proof that a call agrees with the
+  callee's Core meaning, `g.Agrees`, holds for every Lean argument on which the normal form gives a
+  result, while the callee's Core contract covers only arguments that fit their types, so the
+  normal form's test of the precondition must bound each size. A bound read from the type instead
+  would need an invariant that every value of a run fits its type, carried through every case of
+  `Exp.sound`, so a caller proves the bound as it proves the rest of the precondition. Size
+  arithmetic, numerals and conversions to `usize` already keep the sizes they give below `2 ^ 32`.
+  The bound is written as a numeral so that `omega` reads it.
+- A structure argument that holds a size still needs a ghost field that bounds it, as `Links.codes`
+  and `Cache.fits` do, because the bound is added only for a size passed by value.

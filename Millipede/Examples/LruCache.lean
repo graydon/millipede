@@ -209,13 +209,14 @@ mp prove Cache.touch by
   vcgen [Cache.touch, Cache.touch.Pre, Cache.touch.Post]
   all_goals simp only [Cache.touch.Pre, Cache.touch.Post, Links.unlink.Pre, Links.unlink.Post,
     Links.pushBack.Pre, Links.pushBack.Post] at *
-  all_goals obtain ⟨hinv, hi⟩ := ‹c.Inv ∧ _›
+  all_goals obtain ⟨hinv, hi, hi32⟩ := ‹c.Inv ∧ _›
   all_goals have hmem : i ∈ c.order.toList := (hinv.slots i).mpr hi
   all_goals try contradiction
   -- the slot leaves the list and comes back at its end, so the list holds the same slots
-  case vc1 => exact ⟨hinv.order, hmem⟩
+  case vc1 => exact ⟨hinv.order, hmem, hi32⟩
   case vc2 _ _ _ hu =>
-    exact ⟨hu.1, Nat.lt_of_lt_of_le hi c.fits, by rw [hu.2]; exact (Links.Inv.nodup hinv.order).not_mem_erase⟩
+    exact ⟨hu.1, Nat.lt_of_lt_of_le hi c.fits, by rw [hu.2]; exact (Links.Inv.nodup hinv.order).not_mem_erase,
+      hi32⟩
   case vc3 _ _ _ hu _ _ hp =>
     refine ⟨⟨hp.1, fun s => ?_, hinv.key, hinv.slot, hinv.size⟩, trivial, trivial⟩
     dsimp only
@@ -298,20 +299,23 @@ mp prove Cache.put by
   all_goals have hinv : c.Inv := by assumption
   all_goals have := c.fits
   -- a cached key: its slot takes the value
-  case vc2 => exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, (hinv.key _ _ hok).1⟩
+  case vc2 =>
+    have := (hinv.key _ _ hok).1
+    exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, this, by omega⟩
   case vc3 =>
     obtain ⟨hset, hother⟩ := hinv.setVal hok htouch.2.1 htouch.2.2
     exact ⟨htouch.1, hset, fun _ => hother⟩
   -- a new key in a cache with a slot unused: the next slot takes it
   case vc7 =>
-    exact ⟨hinv.order, by assumption, fun h => absurd ((hinv.slots _).mp h) (Nat.lt_irrefl _)⟩
+    exact ⟨hinv.order, by assumption, fun h => absurd ((hinv.slots _).mp h) (Nat.lt_irrefl _),
+      by omega⟩
   case vc8 => exact hinv.fill herr hins.1 hins.2 hpush
   -- a new key in a full cache: the least recently used slot takes it
   case vc15 => exact hinv.order
   case vc18 =>
     have hnd := hinv.order.nodup
     rw [hpop.2, List.nodup_cons] at hnd
-    exact ⟨hpop.1, by assumption, hnd.1⟩
+    exact ⟨hpop.1, by assumption, hnd.1, by omega⟩
   case vc19 =>
     exact hinv.evict (by assumption) herr hpop.2 hrem.1 hrem.2 hins.1 hins.2 hpush
   -- the failures cannot happen: the map has room after a removal, the slot's key is in the map

@@ -14,9 +14,10 @@ records the refusal.
 namespace Millipede.Tests.Programs.Lz4
 open Millipede Millipede.Examples.Lz4
 
--- the precondition bounds the lengths and says nothing of the bytes of the input
+-- the precondition bounds the lengths and says nothing of the bytes of the input, and it ends
+-- with the bound that every size passed by value gets
 example {n m : Nat} (src : Arr UInt8 n) (srcLen : usize) (dst : Arr UInt8 m) :
-    decodeBlock.Pre src srcLen dst ↔ srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax := by
+    decodeBlock.Pre src srcLen dst ↔ srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax ∧ srcLen < 2 ^ 32 := by
   simp [decodeBlock.Pre]
 
 -- the decoder meets every obligation whenever its precondition holds
