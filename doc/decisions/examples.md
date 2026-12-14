@@ -168,9 +168,12 @@ implementations each is tested against.
   minutes. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
   take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000` takes a
   second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a call
-  of `clearFrom` takes one. A function that joins three calls with contracts over the whole peer
-  ran for more than fifteen minutes in the automation, and the same code split so that each
-  function joins at most two (`onDatagram`, `resend`, `startWanted`) takes seconds each. A loop that
+  of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole peer,
+  ran in the automation's `simp` for more than three minutes before it was stopped, and the same
+  code split so that each function joins at most two (`onDatagram`, `resend`, `startWanted`)
+  takes seconds each. A pure callee given the whole peer, eight `Bool` fields, left `safe`
+  unproved, because `grind` split on each field's encoding and reached its limit on splits;
+  `wakeIn` takes the handshake and the timers instead. A loop that
   writes one field of a structure parameter loses the other fields unless its invariant states
   them, so `takeEph` copies the key through an array parameter, and the monitor's bookkeeping of a
   send is stated over the session and `mon` alone (`sendCounted`, `sendInitiation`).
