@@ -30,6 +30,13 @@ The root keeps the keys as bytes. A variable has one label, so a root holding a 
 make the datagrams and counters secret too, and the step could not branch on them. The
 handshake's functions take the keys as secret arguments and release the keys they derive through
 `storeKey`, so the label check covers those functions but not the root.
+
+The contracts of `wgInit` and `wgStep` say that the monitor `protocol` of `Examples/WgProto.lean`
+runs over the events of each call, whatever the network answers, and `wg_conforms` carries this to
+every prefix of the compiled program's trace: the initiation is sent first and once, a transport
+message only after a datagram of a response's type has arrived, and the counters of the transport
+messages strictly increase, so no nonce repeats under the sending key. The program runs on x86-64
+only, because the primitives it calls are compiled for no other target.
 -/
 
 set_option experimental.vcgen true
