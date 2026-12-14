@@ -21,11 +21,13 @@ not two arguments name one place.
 
 A slice is passed through rather than copied, as a C compiler passes it, so the body indexes the
 caller's array. Its argument is bound with the references, its copy is `()`, which keeps the cells
-of the body where a callee has them, and its parameter is the argument. The borrow checker gives
-the slice no alias, so in-place writes end as the call's write-back of the elements would.
-`Millipede.Compile.InlineShape` says which bodies and parameters the inliner can substitute, and
-a call of any other function stays a call. The inliner substitutes once, so a call inside a
-substituted body stays a call.
+of the body where a callee has them, and its parameter is the argument. The inliner substitutes
+a slice only when it is exclusive and comes before every reference parameter, so the call writes
+the slice's elements back before any reference's value, as the substitute writes them in place
+before its write-backs, and the two end alike even when a reference points into the slice's
+array. `Millipede.Compile.InlineShape` says which bodies and parameters the inliner can
+substitute, and a call of any other function stays a call. The inliner substitutes once, so a
+call inside a substituted body stays a call.
 
 `Inline.Statement` says that the pass keeps the meaning of every function, and
 `Inline.statement` of `Millipede.Compile.InlineCall` proves it: a substitute runs as the call it
