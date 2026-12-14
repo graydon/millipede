@@ -59,7 +59,7 @@ structure EnvLabelled (labels : Callee → Option FnLabels) (env : Oracle → En
   refFree : ∀ sym o args w r, (∀ v ∈ args, refFree v = true) → env o sym args w = some r →
     refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true
 
-/-- The open claim: a function that Core's label check accepts at labels `own` noninterferes at
+/-- The claim, proved by `statement`: a function that Core's label check accepts at labels `own` noninterferes at
 every instantiation of its label variables, in every environment whose functions meet
 `EnvLabelled`. -/
 def Statement : Prop :=
