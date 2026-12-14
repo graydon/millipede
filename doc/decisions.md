@@ -2046,15 +2046,60 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
   automation could not take apart: two writes in a row were not proved. The call is read through
   its contract, `ok' → ok ∧ w'.written = w.written ++ [b]`, which is the fixed lemma of sticky
-  failure, and a run of writes composes it by list concatenation. A module that writes through a sticky writer therefore imports
-  `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
-  is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+  failure, and a run of writes composes it by list concatenation. A module that writes through a
+  sticky writer therefore imports `Millipede.Lib.Writer`. The inliner substitutes each call, as
+  "Inlining slices (I1)" below says, so a program does not link that module's object. A
+  precompiled module cannot import it, so the sticky writer's `put` is tested by
+  `Millipede/Examples/WireB.lean` and `Millipede/Tests/Programs/Inline.lean`.
 - The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
   assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
   function's own contract states `w'.ok → w.ok` when its callers need it.
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
 
+## Inlining slices (I1)
+
+- The substitute passes a slice argument through rather than copying its elements, as a C
+  compiler passes a slice. It binds the argument with the references, binds `()` where a
+  reference's copy would be, so the body's cells sit where a callee has them, and binds the
+  parameter to the argument, so the body indexes the caller's array.
+- The inliner substitutes a slice only when it is exclusive and comes before every reference
+  parameter, so a callee has at most one. A call writes its exclusive parameters back in order, so
+  it writes the slice's elements before any reference's value, and the substitute writes the
+  elements in place during the body and the references after it, in the same order. A slice after
+  a reference, or a second slice, would be written back after a parameter that the substitute
+  writes later, and the two would end differently when the parameters overlap.
+- A shared slice is refused. The call copies its elements, so a write into the same array through
+  an exclusive parameter is not seen through the slice, while the substitute would see it. The
+  checks refuse that alias, but `Inline.Statement` does not assume them, as the tests `fromPair`
+  and `repoint` of `Millipede/Tests/FrontInline.lean` show for references.
+- `eval_embed` of `Millipede/Compile/InlineFrame.lean` replaces `eval_raise`. An `Embed` places
+  the callee's frame on the caller's cells and moves each reference and slice the frame holds by
+  `Embed.path`. When a slice is passed, it also maps the window, the cell in which the callee holds
+  the slice's elements, to the run of the caller's array that the slice names. `Embed.Fine` asks
+  that no value name the window's cell as a whole, so the run reaches that cell only through its
+  elements. The window's length is the slice's length because the run keeps the length of the
+  window's cell and the call's write-back succeeds only when the final elements have the slice's
+  length. `Inline.statement` states what it stated before.
+- `Borrow.NoAlias.callArgs` gains a conjunct: the value a checked call passes for a slice
+  parameter is a slice. `Good.callArgs` proves it from the type of the argument.
+- `mp def inline` warns at the definition, with the reason `Inline.refusal` gives, when the
+  inliner can never substitute a call of the function. No function of the library or the examples
+  warns.
+- `#mp_inlined` shows each function's callees before and after inlining, as the compile of the
+  module sees them, so a test checks a substitution without linking an object. It is a command in
+  `Meta/` because a test module may hold no meta code.
+- The inliner still substitutes once. Substituting the inlined bodies to a fixpoint is not cheap.
+  If an `inline` function published its inlined body, `Decl.inlineBody` would no longer be the
+  function whose meaning the link gives its symbol, and `Inline.Premises.envMeans` and the
+  `published` premises of `Link/Compiled.lean` and `Link/Realise.lean` would need a second use of
+  `Inline.statement` per function. If the caller substituted again, the premises would have to
+  cover the callees of callees, and `eval_embed` would need `passesArgs` of the visits of a
+  substituted body, which the borrow checker has not checked as a term. Either way costs several
+  hundred lines of proof.
+- The work costs about 1,480 library lines against a budget of 800. Most of it is the window of
+  `Embed`, whose lemmas about reading, writing, resolving, passing and writing back must each
+  handle the elements of a slice as well as the cells of the frame.
 ## Map and Links (C2)
 
 - `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
