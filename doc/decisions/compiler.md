@@ -1,7 +1,7 @@
 # The compiler, the link and the headline
 
-These notes cover the checks of the compile, the inliner, `lower` and its memory model, the link,
-and the premises of the headline theorems. `doc/PROOFS.md` describes the proofs themselves.
+These notes cover the checks of the compile, the inliner, the scalar operations, `lower` and its
+memory model, the link, and the premises of the headline theorems. `doc/PROOFS.md` describes the proofs themselves.
 
 ## Checks of the compile and the link
 
@@ -62,6 +62,16 @@ and the premises of the headline theorems. `doc/PROOFS.md` describes the proofs 
 - The inliner substitutes once. Substituting to a fixpoint would make `Decl.inlineBody` differ from
   the function whose meaning the link gives its symbol, or make the premises cover callees of
   callees, either of which costs several hundred lines of proof.
+
+## Scalar operations
+
+- The wide product is one binary operation, `mulHi`, the high word of the unsigned product of two
+  words, beside `*%`, which gives the low word. A result of two words would need a new kind of Core
+  term and a pair through every pass, while a second operation on the same operands costs one
+  instruction on AArch64 and RISC-V and one `mul` on x86-64. `mulHi` is total, so it carries no
+  obligation, and `lower` gives it Flat's `mulhu`.
+- `mulHi` applies to `UInt64` only. A byte's product would need its own pattern for a high byte,
+  and a size's high word would depend on the width of a word.
 
 ## `lower` and the memory model
 

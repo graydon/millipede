@@ -92,6 +92,8 @@ inductive Instr where
   | imulRR (dst src : Reg)
   /-- `xor edx, edx; div src`: unsigned divide `rdx:rax` by `src` -/
   | div (src : Reg)
+  /-- `mul src`: the unsigned product of `rax` and `src` into `rdx:rax` -/
+  | mulR (src : Reg)
   /-- `op dst, cl` -/
   | shiftCL (op : ShiftOp) (dst : Reg)
   /-- `op dst, imm8` -/

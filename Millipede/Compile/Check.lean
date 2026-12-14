@@ -143,6 +143,7 @@ def binTy (op : BinOp) (s : Scalar) : Except String Ty :=
   match op with
   | .add | .sub | .mul | .div | .mod => ok s.hasArith "arithmetic"
   | .addW | .subW | .mulW => ok s.hasWrap "wrapping arithmetic"
+  | .mulHi => ok (s == .u64) "the high word of a product"
   | .shl | .shr => ok s.hasWrap "a shift"
   | .band | .bor | .bxor => ok s.hasBits "a bitwise operation"
   | .eq | .ne | .lt | .le => .ok .bool

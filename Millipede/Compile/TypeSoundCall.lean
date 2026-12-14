@@ -279,6 +279,7 @@ theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : 
     | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) fitsA
     | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
     | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) fitsA
+    | exact Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)
     | (rw [pow] at fitsA fitsB ⊢; exact Nat.or_lt_two_pow fitsA fitsB)
     | (rw [pow] at fitsA fitsB ⊢; exact Nat.xor_lt_two_pow fitsA fitsB)
     | (simp only [Bool.and_eq_true, decide_eq_true_eq] at *; omega)

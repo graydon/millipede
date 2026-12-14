@@ -328,6 +328,8 @@ MP uint64_t mp_unit_param(uint64_t, uint64_t);
 MP uint8_t mp_ret_u8(uint64_t);
 MP _Bool mp_ret_bool(uint64_t, uint64_t);
 MP struct P2 mp_ret_pair(uint64_t, uint64_t);
+MP struct P2 mp_mul_wide(uint64_t, uint64_t);
+MP uint64_t mp_mul_hi_keep(uint64_t, uint64_t, uint64_t);
 MP struct B2 mp_ret_small(uint8_t, uint8_t);
 MP struct WB mp_ret_wide(uint64_t, uint8_t);
 MP struct E2 mp_ret_enum(uint64_t, uint8_t, _Bool);
@@ -411,6 +413,21 @@ static void test_c_calls_millipede(void) {
     saved_ok("mp_ret_pair");
     EQ("mp_ret_pair", "field 0 (rax)", r.a, a[0] * 3);
     EQ("mp_ret_pair", "field 1 (rdx)", r.b, a[1] + 1);
+  }
+  CASE(mp_mul_wide) {
+    unsigned __int128 p = (unsigned __int128)a[6] * a[7];
+    struct P2 r = VIA(mp_mul_wide)(a[6], a[7]);
+    saved_ok("mp_mul_wide");
+    EQ("mp_mul_wide", "low word", r.a, (uint64_t)p);
+    EQ("mp_mul_wide", "high word", r.b, (uint64_t)(p >> 64));
+    r = VIA(mp_mul_wide)(~0ull, ~0ull);
+    EQ("mp_mul_wide", "low word of the largest product", r.a, 1);
+    EQ("mp_mul_wide", "high word of the largest product", r.b, ~0ull - 1);
+  }
+  CASE(mp_mul_hi_keep) {
+    uint64_t want = (uint64_t)(((unsigned __int128)a[5] * a[6]) >> 64) + a[7];
+    EQ("mp_mul_hi_keep", "result", VIA(mp_mul_hi_keep)(a[5], a[6], a[7]), want);
+    saved_ok("mp_mul_hi_keep");
   }
   CASE(mp_ret_small) {
     struct B2 r = VIA(mp_ret_small)(0x12, 0x34);

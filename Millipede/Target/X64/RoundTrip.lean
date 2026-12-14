@@ -270,7 +270,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     -- `store8` of `spl` to `dil` forces a REX prefix, which the decoder asks for
     try (intro hneeds hnot; simp [hneeds] at hnot)
   case movRR dst src | aluRR op dst src | imulRR dst src | testRR dst src | notR dst
-      | shiftCL op dst =>
+      | mulR dst | shiftCL op dst =>
     cases enc
     try cases op
     all_goals simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,

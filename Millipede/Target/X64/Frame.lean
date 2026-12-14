@@ -36,21 +36,22 @@ def scratchRegs : List Reg := [.r10, .r11]
 def allocatable : List Reg :=
   [.rax, .rcx, .rdx, .rbx, .rsi, .rdi, .r8, .r9, .r12, .r13, .r14, .r15]
 
-/-- The registers a pattern may have to keep across a division or a system call, each with its
-own save slot in the frame, numbered by its position in this list. -/
+/-- The registers a pattern may have to keep across a division, the high word of a product or a
+system call, each with its own save slot in the frame, numbered by its position in this list. -/
 def saveOrder : List Reg := [.rax, .rcx, .rdx, .rsi, .rdi, .r8, .r9]
 
 /-- The layout of one activation's frame on x86-64, the generic layout over the registers of
 x86-64. The save slot of a register is its position in `saveOrder`. -/
 abbrev Frame := Backend.Frame Reg
 
-/-- Whether a Lin instruction needs save slots: a division or a system call. -/
+/-- Whether a Lin instruction needs save slots: a division, the high word of a product or a system
+call. -/
 def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
-  | .bin _ .udiv _ _ | .bin _ .urem _ _ | .syscall _ _ => true
+  | .bin _ .udiv _ _ | .bin _ .urem _ _ | .bin _ .mulhu _ _ | .syscall _ _ => true
   | _ => false
 
-/-- What the frame layout needs to know of the convention: a division or a system call needs the
-save slots. -/
+/-- What the frame layout needs to know of the convention: a division, the high word of a product
+or a system call needs the save slots. -/
 def frameConv : Backend.FrameConv Reg :=
   { calleeSaved, argRegCount := argRegs.length, syscallSaves := saveOrder.length,
     needsSaves := needsSaveSlots }

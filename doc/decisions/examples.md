@@ -108,12 +108,14 @@ implementations each is tested against.
   cannot be passed as a slice.
 - `compress` is proved to compute RFC 7693's compression function; the block loop, padding and byte
   loading are tested against `hashlib` and the RFC's vector.
-- An X25519 field element is ten limbs of 26 and 25 bits, because Millipede has no 128-bit product.
-  A product of limbs below `3 * 2^26`, times 38, sums below `2^64` per column, so sums and
-  differences of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`,
-  `feAdd` and `feSub` are proved modulo the prime; inversion, encoding and the ladder are tested
-  against OpenSSL and RFC 7748, not proved. `ladder` takes its bit count as a parameter, because a
-  constant bound of 255 ran the kernel out of depth.
+- An X25519 field element is five limbs of 51 bits. `feMul` takes each product of two limbs in two
+  words, `mulHi` for its bits from 53 up and the low word for the rest, with the second limb
+  shifted left by 11 bits for both, so that a column sums five of each in a word and its high sum
+  moves to the next column times 4. Limbs below `2^53` multiply this way, so sums and differences
+  of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`, `feAdd` and
+  `feSub` are proved modulo the prime; inversion, encoding and the ladder are tested against
+  OpenSSL and RFC 7748, not proved. `ladder` takes its bit count as a parameter, because a constant
+  bound of 255 ran the kernel out of depth.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
 

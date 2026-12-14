@@ -85,7 +85,8 @@ abbrev SelCtx := Backend.SelCtx Reg
 
 /-- The register operation of a Lin binary operation that has one. -/
 def regOpOf : BinOp → Option RegOp
-  | .add => some .add | .sub => some .sub | .mul => some .mul | .udiv => some .udiv
+  | .add => some .add | .sub => some .sub | .mul => some .mul | .mulhu => some .umulh
+  | .udiv => some .udiv
   | .band => some .and | .bor => some .orr | .bxor => some .eor | .shl => some .lslv
   | .shr => some .lsrv
   | _ => none

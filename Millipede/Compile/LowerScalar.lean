@@ -115,6 +115,9 @@ theorem binWord_correct (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
         | (rw [BitVec.ofNat_add_ofNat, mask_ofNat _ 8 (by omega)]; done)
         | (rw [BitVec.ofNat_mul_ofNat, mask_ofNat _ 8 (by omega)]; done)
         | (rw [ofNat_sub a b ha' hb', mask_ofNat _ 8 (by omega)]; congr 1; omega)
+  case mulHi.isTrue hc =>
+    cases ty <;> simp only [reduceCtorEq, beq_iff_eq] at hc
+    simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb', Scalar.size]
   case shl.isTrue hc =>
     cases ty <;> simp only [Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
       Bool.true_and] at hc

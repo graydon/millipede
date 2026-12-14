@@ -117,6 +117,19 @@ is. -/
 
 end Op
 
+/-- `mulHi a b`, the high word of the unsigned product of two words, which is defined everywhere.
+With `a * b`, which wraps to the low word, it gives the whole product of 128 bits. -/
+def mulHi (a b : UInt64) : UInt64 := UInt64.ofNat (a.toNat * b.toNat / 2 ^ 64)
+
+/-- The number of `mulHi a b` is the product's divided by `2^64`. -/
+@[simp] theorem toNat_mulHi (a b : UInt64) : (mulHi a b).toNat = a.toNat * b.toNat / 2 ^ 64 :=
+  UInt64.toNat_ofNat_of_lt' (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' a.toNat_lt b.toNat_lt))
+
+/-- A product of two words is its high word times `2^64` plus its low word. -/
+theorem toNat_mul_wide (a b : UInt64) :
+    a.toNat * b.toNat = (mulHi a b).toNat * 2 ^ 64 + (a * b).toNat := by
+  rw [toNat_mulHi, UInt64.toNat_mul]; omega
+
 /-- The counter values of a loop `for i in lo...<hi`, from `lo` up to but not including `hi`.
 The list is built by structural recursion on its length, so the kernel evaluates a loop over
 it. -/

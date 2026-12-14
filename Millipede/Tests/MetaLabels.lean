@@ -127,6 +127,24 @@ variable {ℓ : Secrecy}
 -- `a` where `mask` is all ones and `b` where it is zero, at any label of secrecy
 mp def ctSelect (mask a b : Labeled ℓ UInt64) : Labeled ℓ UInt64 := (a &&& mask) ||| (b &&& ~~~mask)
 
+-- the whole product of two secret words, which constant-time mode allows: the high word into `hi`
+-- and the low word as the result
+set_option mp.autoProve false in
+mp def mulWide (a b : Secret UInt64) (hi : &mut Secret UInt64)
+    ensures hi' * 2 ^ 64 + result = a * b : Secret UInt64 := do
+  hi := mulHi a b
+  a *% b
+
+mp prove mulWide by
+  intro a b hi
+  vcgen [mulWide]
+  simp only [mulWide.Post]
+  exact (toNat_mul_wide a b).symm
+
+/-- error: `mulHi` applies to words; widen the operands with `toUInt64` first -/
+#guard_msgs in
+mp def mulHiByte (a b : UInt8) : UInt8 := mulHi a b
+
 -- at public arguments the result is public, and at a secret one it is secret
 mp def selectPublic (mask a b : UInt64) : UInt64 := ctSelect mask a b
 mp def selectSecret (mask a b : Secret UInt64) : Secret UInt64 := ctSelect mask a b
