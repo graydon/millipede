@@ -2,8 +2,8 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper`, `reference.py http` and `reference.py lineServer` instead read the input of
-the reactor, write what the reactor writes, and exit with its exit status."""
+`reference.py upper`, `reference.py http`, `reference.py lineServer` and `reference.py kv` instead
+read the input of the reactor, write what the reactor writes, and exit with its exit status."""
 import ctypes
 import ctypes.util
 import math
@@ -215,6 +215,89 @@ def line_server(data):
     return b"hi\n" + replies + b"bye\n", 0
 
 
+def kv_response(status, ident, value):
+    # a response frame: its length, the status, the identifier, the value's length and the value
+    body = bytes([status]) + ident.to_bytes(4, "big") + len(value).to_bytes(2, "big") + value
+    return len(body).to_bytes(2, "big") + body
+
+
+def fnv(key):
+    h = 14695981039346656037
+    for b in key:
+        h = ((h ^ b) * 1099511628211) % WORD
+    return h
+
+
+def kv(data):
+    # the key-value server of KvServer.lean: a store of 16 slots by the hash of the key, evicting
+    # the least recently used, where a delete marks a slot's value length 255
+    out = bytearray(kv_response(0, 0, b"kv1"))
+    index, order, hashes, lengths = {}, [], [0] * 16, [0] * 16
+    keys, values = [b""] * 16, [b""] * 16
+    served = 0
+    pos = 0
+    while True:
+        if pos + 2 > len(data):
+            return bytes(out), 0
+        size = int.from_bytes(data[pos:pos + 2], "big")
+        if pos + 2 + size > len(data):
+            return bytes(out), 0
+        body = data[pos + 2:pos + 2 + size]
+        pos += 2 + size
+        if served < 1000000000:
+            served += 1
+        if size > 64:
+            out += kv_response(3, 0, b"")
+            continue
+        if size < 9:
+            out += kv_response(2, 0, b"")
+            continue
+        op, ident = body[0], int.from_bytes(body[1:5], "big")
+        klen, vlen = int.from_bytes(body[5:7], "big"), int.from_bytes(body[7:9], "big")
+        if klen > 16 or vlen > 32 or size - 9 != klen + vlen:
+            out += kv_response(2, ident, b"")
+            continue
+        key, value = body[9:9 + klen], body[9 + klen:]
+        if op in (4, 5):
+            if klen or vlen:
+                out += kv_response(2, ident, b"")
+                continue
+            stats = served.to_bytes(8, "big") + len(order).to_bytes(8, "big")
+            out += kv_response(0, ident, stats if op == 4 else b"")
+            if op == 5:
+                return bytes(out), 0
+            continue
+        if op == 0 or op > 3 or klen == 0 or (op != 2 and vlen):
+            out += kv_response(2, ident, b"")
+            continue
+        h = fnv(key)
+        slot = index.get(h)
+        if op == 2:
+            if slot is None:
+                if len(order) < 16:
+                    slot = len(order)
+                else:
+                    slot = order.pop(0)
+                    del index[hashes[slot]]
+                index[h], hashes[slot] = slot, h
+            else:
+                order.remove(slot)
+            order.append(slot)
+            lengths[slot], keys[slot], values[slot] = vlen, key, value
+            out += kv_response(0, ident, b"")
+            continue
+        found = slot is not None and lengths[slot] <= 32 and keys[slot] == key
+        if op == 1 and found:
+            order.remove(slot)
+            order.append(slot)
+            out += kv_response(0, ident, values[slot])
+        elif op == 3 and found:
+            lengths[slot] = 255
+            out += kv_response(0, ident, b"")
+        else:
+            out += kv_response(1, ident, b"")
+
+
 CALLS = {
     "kindOf": lambda xs: kind_of(xs[0]),
     "capped": lambda xs: capped(xs[0]),
@@ -230,7 +313,7 @@ CALLS = {
 }
 
 name = sys.argv[1]
-REACTORS = {"upper": upper, "http": http, "lineServer": line_server}
+REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv}
 if name in REACTORS:
     out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)
