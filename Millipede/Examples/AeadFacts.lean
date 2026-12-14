@@ -274,9 +274,6 @@ theorem stream_exit {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice U
   refine ⟨⟨hlo, fun hk hn => ?_⟩, hhi⟩
   rw [(hE hk hn).1, List.take_of_length_le (by simp [nats])]
 
-end Millipede.Examples.Rfc8439
-
-namespace Millipede.Examples.Rfc8439
 
 /-! ## Poly1305 -/
 
@@ -296,9 +293,6 @@ theorem decodeLE_eq_leNum (l : List UInt8) : Millipede.Lib.decodeLE l = leNum (l
     simp only [Millipede.Lib.decodeLE, List.reverse_cons, Millipede.Lib.decodeBE_append] at ih ⊢
     rw [ih]; simp [leNum]; omega
 
-end Millipede.Examples.Rfc8439
-
-namespace Millipede.Examples.Rfc8439
 
 /-- An element of an array of bytes after a write, as a contract reads the bytes. -/
 theorem getD_map_set {n : Nat} (b : Vector UInt8 n) (k j : Nat) (v : UInt8) (h : k < n) :
@@ -309,9 +303,6 @@ theorem getD_map_set {n : Nat} (b : Vector UInt8 n) (k j : Nat) (v : UInt8) (h :
   · subst hjk; simp [h]
   · simp [Ne.symm hjk, hjk]
 
-end Millipede.Examples.Rfc8439
-
-namespace Millipede.Examples.Rfc8439
 
 /-- The number of two lists of bytes one after the other. -/
 theorem leNum_append (a b : List Nat) : leNum (a ++ b) = leNum a + 256 ^ a.length * leNum b := by
@@ -456,8 +447,6 @@ theorem clamp_words {w0 w1 w2 w3 : Nat} (h0 : w0 < 2 ^ 32) (h1 : w1 < 2 ^ 32) (h
 
 /-! ## Tags as bytes -/
 
-open Millipede.Examples.Ct
-
 /-- The bytes of `encodeLE`, as numbers, are `leBytes`. -/
 theorem map_encodeLE (n v : Nat) : (Millipede.Lib.encodeLE n v).map UInt8.toNat = leBytes n v := by
   induction n generalizing v with
@@ -515,6 +504,12 @@ theorem leNum_serialize (ws : List Nat) (h : Words ws) : leNum (serialize ws) = 
     simp only [serialize, List.flatMap_cons, wordsNum, List.foldr_cons] at ih ⊢
     rw [leNum_append, ih hs, leNum_leBytes, length_leBytes]
     omega
+
+/-- The bytes of four words, a word at a time. -/
+theorem serialize_four (v : Vector UInt64 4) : serialize (nats v) = leBytes 4 v[0].toNat ++
+    (leBytes 4 v[1].toNat ++ (leBytes 4 v[2].toNat ++ leBytes 4 v[3].toNat)) := by
+  rw [nats, Millipede.Lib.toList_four]
+  rfl
 
 /-- The bytes of the first `k` words. -/
 theorem serialize_take (ws : List Nat) (k : Nat) :
@@ -654,5 +649,45 @@ theorem encryptWords_encryptWords (kw : List Nat) (c : Nat) (nw msg : List Nat)
   intro i h1 h2
   simp only [encryptWords, List.getElem_zipWith, List.length_zipWith, Nat.min_eq_left hks]
   rw [Nat.xor_assoc, Nat.xor_self, Nat.xor_zero]
+
+
+/-! ## Keys and nonces as fields -/
+
+/-- The bytes of an array of little-endian fields of four bytes, in order, as the specification
+reads them. -/
+def fieldBytes {n : Nat} (v : Vector Millipede.Lib.LE4 n) : List Nat :=
+  (v.toList.map fun f => f.bytes.toList.map UInt8.toNat).flatten
+
+/-- An array of `n` fields has four bytes for each. -/
+@[simp] theorem length_fieldBytes {n : Nat} (v : Vector Millipede.Lib.LE4 n) :
+    (fieldBytes v).length = 4 * n := by
+  have h : ∀ l : List Millipede.Lib.LE4, (l.map fun _ => 4).sum = 4 * l.length := by
+    intro l; induction l <;> simp_all; omega
+  simpa [fieldBytes, List.length_flatten, Function.comp_def] using h v.toList
+
+/-- The words of a list of bytes are one for each four of them. -/
+theorem length_leWords : ∀ l : List Nat, (leWords l).length = l.length / 4
+  | _ :: _ :: _ :: _ :: rest => by simp [leWords, length_leWords rest]; omega
+  | [] | [_] | [_, _] | [_, _, _] => by simp [leWords]
+
+/-- Words read from an array of fields one field at a time are the specification's words of its
+bytes, and each is below `2^32`. -/
+theorem fields_words {n : Nat} (v : Vector Millipede.Lib.LE4 n) (w : Vector UInt64 n)
+    (h : ∀ j (hj : j < n), w[j].toNat = Millipede.Lib.decodeLE v[j].bytes.toList) :
+    nats w = leWords (fieldBytes v) ∧ Words (nats w) := by
+  have hw : nats w = v.toList.map fun f => leNum (f.bytes.toList.map UInt8.toNat) :=
+    nats_eq_map w v _ fun j hj => by rw [h j hj, decodeLE_eq_leNum]
+  refine ⟨?_, ?_⟩
+  · rw [hw, fieldBytes, leWords_flatten _ (by simp), List.map_map]
+    rfl
+  · rw [hw]
+    intro x hx
+    simp only [List.mem_map] at hx
+    obtain ⟨f, -, rfl⟩ := hx
+    rw [Millipede.Lib.toList_four]
+    have := f.bytes[0].toNat_lt; have := f.bytes[1].toNat_lt
+    have := f.bytes[2].toNat_lt; have := f.bytes[3].toNat_lt
+    simp only [List.map_cons, List.map_nil, leNum, List.foldr_cons, List.foldr_nil]
+    omega
 
 end Millipede.Examples.Rfc8439

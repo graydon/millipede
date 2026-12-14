@@ -301,12 +301,34 @@ mp prove putWord by
   all_goals first | exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide) | grind
 
 -- The 16 bytes of a tag, released, each word a little-endian field of four bytes.
-mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.pos + 16 ≤ w.end :
+set_option mp.autoProve false in
+mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.pos + 16 ≤ w.end
+    ensures w'.pos = w.pos + 16 ∧ w'.written = w.written ++ serialize (nats tag) :
     Unit := do
   putWord (&mut w) (declassify tag[0])
   putWord (&mut w) (declassify tag[1])
   putWord (&mut w) (declassify tag[2])
   putWord (&mut w) (declassify tag[3])
+
+mp prove putTag by
+  mp_vcgen
+  mp_case post =>
+    first
+      | show putTag.Post _ _ _ _ _ _
+        simp only [Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true,
+          Slice.toList_ofVector, Slice.toList_toVector, Window.start_lo, Window.start_hi,
+          putWord.Post, putTag.Post] at *
+        -- each write follows the last, and the four words' bytes follow each other
+        rw [Rfc8439.serialize_four]
+        simp only [Window.pos] at *
+        rename_i w0 _ _ _ _ s0 v0 e0 _ d0 b0 p0 u0 f0 c0 _ _ s1 v1 e1 _ d1 b1 p1 u1 f1 c1 _ _ s2 v2 e2 _
+          d2 b2 p2 u2 f2 c2 _ _ v3 e3 _ d3 b3 p3 f3 g0 k0 g1 k1 g2 k2 g3 k3
+        refine ⟨⟨by omega, ?_⟩, by omega⟩
+        rw [k3, f3.1, p3.1.2, e3.1, g3, f2.1, k2, p2.1.2, e2.1, g2, f1.1, k1, p1.1.2, e1.1, g1, f0.1,
+          k0, p0.1.2, e0.1, g0]
+        simp only [List.append_assoc]
+      | grind [putTag.Pre, putWord.Pre]
+  all_goals grind [putTag.Pre, putWord.Pre, putWord.Post]
 
 -- Seal `pt` with the additional data `aad` under `key` and `nonce`: write the ciphertext and its
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
