@@ -28,3 +28,4 @@ public import Millipede.Examples.LruRefine
 public import Millipede.Examples.LruServer
 public import Millipede.Examples.LruDemo
 public import Millipede.Examples.TimerB
+public import Millipede.Examples.CodecB
