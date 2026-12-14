@@ -46,7 +46,10 @@ mp def alloc (p : &mut Pool8) (v : UInt64)
         ∀ j, j ≠ k → (p'.Owns j ↔ p.Owns j)) ∧
       (result = err () → p' = p ∧ ∀ j < 8, p.Owns j) :
     Result Unit usize := do
-  for i in 0...<8 do
+  -- the cells before the counter are full, until a key is found
+  for i in 0...<8 invariant pref _ =>
+      (result = none → p' = p ∧ ∀ j < pref.length, p.Owns j) ∧
+      ∀ r, result = some r → ∃ k, r = ok k ∧ AllocOk p v k p' do
     if !p.full[i] then
       p.full[i] := true
       p.cells[i] := v
@@ -65,38 +68,18 @@ public theorem alloc_post_err {p : Pool8} {v : UInt64} (h : ∀ j < 8, p.Owns j)
   simp_all [alloc.Post]
 
 mp prove alloc by
-  intro p v
-  vcgen [alloc, alloc.Pre, alloc.Post] invariants
-    · fun pref suff (s : Option (Result Unit usize) × Pool8) =>
-        (s.1 = none → s.2 = p ∧ ∀ j < pref.length, p.Owns j) ∧ (suff ≠ [] → s.1 = none) ∧
-        (∀ r, s.1 = some r → ∃ k, r = ok k ∧ AllocOk p v k s.2)
-  case vc1 => simp
+  mp_vcgen
   -- after the loop: a key found meets the postcondition, and no key means every cell was full
-  case vc2 _ a b hinv r hsome =>
-    obtain ⟨k, rfl, hok⟩ := hinv.2.2 r hsome
-    exact alloc_post_ok hok
-  case vc3 _ a b hinv hnone =>
-    obtain ⟨hp, hall⟩ := hinv.1 hnone
-    simp only at hp hall ⊢
-    subst hp
-    exact alloc_post_err fun j hj => hall j (by simpa [Range.toList] using hj)
-  -- in the loop a full cell is counted as full, and the state is still the pool `p`
-  case vc7 pref cur suff hsplit a b hinv hlt hfull =>
-    obtain ⟨hcur, -⟩ := Range.split_usize hsplit
-    have hnone : a = none := hinv.2.1 (by simp)
-    obtain ⟨hp, hall⟩ := hinv.1 hnone
-    simp only at hp hall hfull ⊢
-    subst hp hcur hnone
-    refine ⟨fun _ => ⟨rfl, fun j hj => ?_⟩, fun _ => trivial, fun r h => by simp at h⟩
-    simp only [List.length_append, List.length_singleton] at hj
-    rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
-    · exact hall j hj
-    · simpa [Owns, Vector.getElem?_eq_getElem hlt] using hfull
-  -- the first empty cell is the key, and every obligation's failing branch is impossible
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals simp_all [AllocOk, Owns, Vector.getElem?_set]
-  case vc4 => exact ⟨by omega, fun j hj => Or.inl (Ne.symm hj)⟩
-  all_goals omega
+  mp_case loop_exit => first
+    | obtain ⟨k, rfl, hok⟩ := hinv.2.2 _ ‹_›; exact alloc_post_ok hok
+    | obtain ⟨rfl, hall⟩ := hinv.2.1 ‹_›
+      exact alloc_post_err fun j hj => hall j (by simpa [Range.toList] using hj)
+  -- an iteration finds the first empty cell, or counts one more full cell
+  mp_case loop_step =>
+    have := Range.split_usize hsplit
+    simp_all [AllocOk, Owns, Vector.getElem?_set]
+    grind
+  all_goals grind
 
 mp def get (p : &Pool8) (k : usize) requires k < 8 ∧ p.Owns k
     ensures (p.cells[k]?).map (·.toNat) = some result : UInt64 :=

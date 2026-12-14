@@ -81,6 +81,33 @@ def carried (st b : Expr) : Array (Name × Expr) := Id.run do
     b := rest.instantiate1 proj
   return out
 
+/-- The views of the writers in scope, as a contract reads them: for a writer `w`, whose window
+`w` and slice `w_data` are in scope, and for the current value `w'` of one that the loop carries,
+`w.written` and `w'.written` are the elements of its slice before its position, each byte or word
+read as its natural number. -/
+def writerViews : MetaM (Array (Name × Expr)) := do
+  let lctx ← getLCtx
+  let mut out := #[]
+  for d in lctx do
+    if d.isImplementationDetail || d.userName.hasMacroScopes then continue
+    unless (← whnfR (← instantiateMVars d.type)).isAppOf `Millipede.Window do continue
+    let s := d.userName.toString
+    let (base, prime) := if s.endsWith "'" then ((s.dropEnd 1).toString, "'") else (s, "")
+    let some data := lctx.findFromUserName? (.mkSimple s!"{base}_data{prime}") | continue
+    let dataTy ← whnfR (← instantiateMVars data.type)
+    let (elems, elemTy) ← if dataTy.isAppOf `Millipede.Slice then
+        pure (← mkAppM `Millipede.Slice.toList #[data.toExpr], dataTy.appArg!)
+      else if dataTy.isAppOf ``Vector then
+        pure (← mkAppM ``Vector.toList #[data.toExpr], dataTy.appFn!.appArg!)
+      else continue
+    let view ← if elemTy.isConstOf ``UInt8 then pure (Lean.mkConst ``UInt8.toNat)
+      else if elemTy.isConstOf ``UInt64 then pure (Lean.mkConst ``UInt64.toNat)
+      else mkAppOptM ``id #[elemTy]
+    let written ← mkAppM `Millipede.written
+      #[← mkAppM ``List.map #[view, elems], ← mkAppM `Millipede.Window.lo #[d.toExpr]]
+    out := out.push (Name.str (.mkSimple s) "written", written)
+  return out
+
 /-- The names of an `invariant` clause's binders and its proposition. -/
 def destruct (clause : Syntax) : TermElabM (Name × Name × Syntax) := do
   let fn := clause[1]
@@ -118,18 +145,20 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β body : Expr) : TermEl
     let result ← mkAppM ``Prod.fst #[s]
     let decls := if returns then decls.push (`result, result) else decls
     let inv ← withLetDecls decls fun lets => do
+      let views ← writerViews
+      withLetDecls views fun viewLets => do
       let p ← elabTermEnsuringType prop (mkSort .zero)
       synthesizeSyntheticMVarsNoPostponing
       let p ← instantiateMVars p
       if p.hasSyntheticSorry || p.hasMVar then throwErrorAt prop "the invariant does not elaborate"
       -- the lets are read by their values, which `vcgen` takes apart
-      return p.replaceFVars lets (decls.map (·.2))
+      return (p.replaceFVars viewLets (views.map (·.2))).replaceFVars lets (decls.map (·.2))
     -- a loop that has not finished has not returned, which every iteration may rely on
     let inv ← if returns then
         mkAppM ``And #[← mkArrow (← mkAppM ``Ne #[suff, ← mkAppOptM ``List.nil #[α]])
           (← mkEq result (← mkAppOptM ``Option.none #[ρ])), inv]
       else pure inv
-    let names := mkAppN (mkConst ``Millipede.Loop.Names.mk)
+    let names := mkAppN (Lean.mkConst ``Millipede.Loop.Names.mk)
       #[toExpr prefName.eraseMacroScopes, toExpr suffName.eraseMacroScopes, toExpr tag,
         toExpr ((`result :: (vars.map (·.1.appendAfter "'")).toList))]
     return (← mkLambdaFVars #[pref, suff, s] inv, names)
