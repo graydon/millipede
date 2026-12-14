@@ -129,6 +129,11 @@ says plainly when something failed, when a statement turned out false, or when a
     - A function with more than one effectful branch or loop in sequence is split before it is
       proved, because its path goals multiply: `putLiterals`, with two `if`s and a loop, took 34 s
       as one function and 23 s as two.
+    - A function makes at most two calls whose contracts are over the same large record, and a
+      loop over an array field of a record is a call to a proved helper over the array. WireGuard's
+      `netOnce`, with three such calls, ran over three minutes; split in two, it takes 4 s each.
+    - A callee is passed the sub-records it needs, not a record with many `Bool` fields, on which
+      `grind` splits every combination until it reaches its limit.
     - Facts about the machine are lemmas over the pure model, with few parameters. One bridge
       lemma relates the code's view, such as arrays, cursors and positions, to the model. A lemma
       that takes both the code's arrays and the machine's fields is fusing the two layers, and its

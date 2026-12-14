@@ -205,6 +205,8 @@ describes the proofs of the compiler.
 
 ## Known limits
 
+- A numeral on the left of a wrapping operation is slow to elaborate and to check: `180000 -% a -%
+  b` took a WireGuard function 115 s, and `(now -% born) +% a +% b ≥ 180000` takes 3 s.
 - A multiplication by a large numeral makes the kernel's check slow: `t * 1000000` with a
   precondition takes about 40 s where `t * 1000` takes under one. The cause is not found.
 - A constant loop bound such as `0...<255` over a body that reads an array ran the kernel out of

@@ -293,6 +293,12 @@ by any script, and whether to delete them is the owner's call.
   every layer and target, and X25519 in five 51-bit limbs runs 5.2 times slower than OpenSSL,
   where it ran 10.2. The AEAD is about 44 times slower than OpenSSL without SIMD, in ChaCha20 and
   a per-byte writer rather than in Poly1305.
+- W2, wg as a long-lived endpoint (after the round): keep. `wg IFNAME CONFIG` reads a `wg
+  setconf` file, polls a socket and a device with WireGuard's timers, keeps a replay window per
+  session, rekeys, and forwards 64,000 packets each way through boringtun across 64 sessions. The
+  monitor says counters strictly increase within each session, and a seeded window that accepts
+  everything fails the run. It makes about 2.2 system calls a packet and spends 20 to 50 times
+  boringtun's CPU. The TUN path has never run here, since there is no `/dev/net/tun`.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
