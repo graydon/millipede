@@ -1941,12 +1941,14 @@ of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7
   because an instance's own declaration rounds up to a power of two, which the instances of the
   containers' `SortedVec` exceeded without it. The estimates are not trusted, and an instance
   whose code exceeds them is refused.
-- The cost model becomes `16 + 8 * words` instructions a node and 64 at entry, from `64 + 16 *
-  words` and 128, which every function of the examples and tests still meets. The old model made
-  each estimated factor some thirty times the code's, and the generic declaration multiplies two of
-  them. The instances of `generic` and `stack` that call nothing declare 100 to 800 times their
-  code's cost, so `genStep` declares 8,388,608 and `rpnStep` 536,870,912, where their
-  declarations had been 16,384 and 2,097,152 under a claim that was false for them.
+- The cost model becomes `16 + 16 * words` instructions a node and 64 at entry, from `64 + 16 *
+  words` and 128, which every function of the examples and tests still meets. A word keeps 16,
+  because a literal of bytes, such as the table of `Tests/MetaLayout.lean`, takes two
+  instructions for each byte, and `8 * words` refused it. The old constants made each estimated
+  factor some thirty times the code's, and the generic declaration multiplies two of them. The
+  instances of `generic` and `stack` that call nothing declare 100 to 1,600 times their code's
+  cost, so `genStep` declares 16,777,216 and `rpnStep` 1,073,741,824, where their declarations
+  had been 16,384 and 2,097,152 under a claim that was false for them.
 ## Instances under the headline
 
 The headline covered programs of concrete modules only, because `Link.Separate` did not list the
