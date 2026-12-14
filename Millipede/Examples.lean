@@ -43,3 +43,4 @@ public import Millipede.Examples.SumAdler
 public import Millipede.Examples.SumFnv
 public import Millipede.Examples.SumHex
 public import Millipede.Examples.Sums
+public import Millipede.Examples.GzipTool

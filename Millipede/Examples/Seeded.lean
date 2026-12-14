@@ -5,11 +5,13 @@ public import Millipede.Meta
 /-!
 # Seeded bugs of the examples
 
-This module holds two functions of the examples with a bug each, under the names, and so the
+This module holds three functions of the examples with a bug each, under the names, and so the
 symbols, of the functions they replace: `kindOf` of `Millipede.Examples.Basic`, whose table holds
-92 where the right one holds 91, and `upperOf` of `Millipede.Examples.Upper`, which leaves `z` in
-lower case. It is compiled alone by `mp unit` like every module, and no module imports it,
-since it shares its names with Basic and Upper. `scripts/test-examples.sh` links its object in
+92 where the right one holds 91, `upperOf` of `Millipede.Examples.Upper`, which leaves `z` in
+lower case, and `verdict` of `Millipede.Examples.Gzip`, which accepts every gzip trailer. It is
+compiled alone by `mp unit` like every module, and no module imports it, since it shares its
+names with the modules it seeds. The trailer that `verdict` takes by reference is read here as
+an array of two words, which is passed as the same pointer. `scripts/test-examples.sh` links its object in
 place of the right functions and checks that the runs on the corpus then fail.
 -/
 
@@ -27,5 +29,11 @@ mp def upperOf (c : UInt64) : UInt64 :=
   if 97 ≤ c && c ≤ 121 then c - 32 else c
 
 end Millipede.Examples
+
+namespace Millipede.Examples.Deflate
+
+mp def verdict (_want : &(Arr UInt64 2)) (_crc : UInt64) (_size : UInt64) : UInt64 := 0
+
+end Millipede.Examples.Deflate
 
 mp unit

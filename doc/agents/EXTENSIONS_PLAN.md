@@ -213,6 +213,15 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   that name `events` inside a loop are dropped from `keeps` because `grind` took over 15 minutes
   on them, which is a heuristic; monitor clauses in loops must stay small. A `usize` struct
   returned by a pure callee is still not known to fit at a later effectful call.
+- D1, DEFLATE and gzip: built and proved safe, with 80 library lines for a bit cursor. `gunzip`
+  and a fixed-Huffman `gzip` interoperate with the system `gzip` in both directions on a corpus up
+  to 1.9 MB and on gzip's own multi-member output, and refuse 40 corrupted copies; a seeded link
+  shows the test reaches the trailer check. `inflate` has a precondition only on the room in its
+  window, so it is safe on every input. Elaboration time and effectful loops shaped the code, not
+  DEFLATE: a literal loop of 65,536 iterations does not elaborate, a 14-field record took three
+  minutes, so state is split into small records and bounds come from `min` and tables. Decoding is
+  about 6 times slower than gzip and the compressor's output 1.5 times larger. No functional
+  correctness is proved; E1's LZ4 equivalent took about 1,100 lines.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
