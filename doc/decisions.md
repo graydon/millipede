@@ -2857,3 +2857,27 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   not read it.
 - `Examples/KvServes.lean` gives the theorem over the compiled program's trace, `kv_serves`, with
   its own trace invariant through `TraceObligations.ofReactor`, alongside `kv_conforms`.
+## The AEAD meets RFC 8439 (E2)
+
+- The contracts of `Examples/Aead.lean` state the functions of `Examples/Rfc8439.lean` directly.
+  A key and a nonce enter the specification as `fieldBytes`, the bytes of their fields of four in
+  order, and `fields_words` turns what `keyWords` and `nonceWords` ensure into the
+  specification's words and their bound of `2^32`.
+- `macTag` also ensures that the tag's words are below `2^32`. `aeadOpen` compares the tag word by
+  word with the words of the bytes received, and the comparison matches the comparison of bytes
+  only for words of 32 bits, which `tags_match` states.
+- `aeadOpen`'s contract has two halves. When it gives `ok n`, `n` is the ciphertext's length and
+  the specification's opening is the first `n` bytes of `out`. When it gives `err`, an input is
+  too long, `out` is too short, the tag is not 16 bytes, or the specification's opening is
+  `none`. For inputs of the right sizes, the two halves say that `aeadOpen` gives `ok` exactly
+  when the tag matches. The contract does not repeat that `err` leaves `out` as it was, because
+  an atomic function's postcondition already holds it.
+- `Examples/AeadProof.lean` proves the round trip at the level of the specification, for a key
+  of 32 bytes and a nonce of 12, and joins it to `aeadSeal`'s contract, so the bytes `aeadSeal`
+  writes open to its plaintext.
+- `putTag` writes the four words with `putWord` and is proved by rewriting along the chain of
+  windows and slices that the four calls leave, because `simp_all` on that chain does not
+  terminate.
+- A proof that passes a lemma's list arguments as `_` and lets an equation between lists fix them
+  can send the unifier through the definitions of `List.map` and `encryptWords` until it reaches
+  the recursion limit, so the proofs of `aeadSeal` and `aeadOpen` give those arguments.

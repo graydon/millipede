@@ -14,6 +14,7 @@ public import Millipede.Examples.Ipv4
 public import Millipede.Examples.Udp
 public import Millipede.Examples.CtB
 public import Millipede.Examples.Aead
+public import Millipede.Examples.AeadProof
 public import Millipede.Examples.Record
 public import Millipede.Examples.Rfc8439
 public import Millipede.Examples.SessionServer
