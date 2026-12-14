@@ -49,9 +49,21 @@ public structure Poly where
 
 -- The number a secret little-endian field of four bytes holds. `LE4.get` of the library takes a
 -- public field, and a function cannot be generic over a label, so this is its secret copy.
-mp def inline le32 (x : Secret LE4) : Secret UInt64 :=
+set_option mp.autoProve false in
+mp def inline le32 (x : Secret LE4)
+    ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 32 : Secret UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
+
+mp prove le32 by
+  intro x
+  vcgen [le32]
+  case vc1 =>
+    unfold le32.Post decodeLE
+    have hlt := decodeBE_lt x.bytes.toList.reverse
+    rw [toList_four, ← toNat_wordBE _ (by simp)] at *
+    exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
+  all_goals simp_all [Scalar.toNat]
 
 /-! ## Numbers in limbs -/
 

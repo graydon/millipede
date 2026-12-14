@@ -25,14 +25,60 @@ open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords streamBl
 public abbrev maxLen : Nat := 16384
 
 -- The eight words of a key, each a secret little-endian field of four bytes.
-mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8) : Unit := do
-  for i in 0...<8 do
+set_option mp.autoProve false in
+mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
+    ensures ∀ j (h : j < 8), kw'[j].toNat = decodeLE key[j].bytes.toList : Unit := do
+  for i in 0...<8 invariant pref _ =>
+      ∀ j (h : j < 8), j < pref.length → kw'[j].toNat = decodeLE key[j].bytes.toList do
     kw[i] := le32 key[i]
 
+mp prove keyWords by
+  mp_vcgen
+  mp_case loop_entry => simp_all
+  -- the word at `i` is new, and the words before it are as they were
+  mp_case loop_step =>
+    first
+      | intro j hj hl
+        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+        simp only [List.length_append, List.length_singleton] at hl
+        rw [Vector.getElem_set]
+        split
+        · subst_vars; exact ‹le32.Post _ _›.1
+        · exact hinv j hj (by omega)
+      | (exfalso; simp_all)
+  mp_case loop_exit =>
+    simp only [keyWords.Post, length_range_usize] at *
+    exact fun j hj => hinv j hj hj
+  all_goals simp_all [le32.Pre]
+  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
+
 -- The three words of a nonce, each a little-endian field of four bytes.
-mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3) : Unit := do
-  for i in 0...<3 do
+set_option mp.autoProve false in
+mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3)
+    ensures ∀ j (h : j < 3), nw'[j].toNat = decodeLE nonce[j].bytes.toList : Unit := do
+  for i in 0...<3 invariant pref _ =>
+      ∀ j (h : j < 3), j < pref.length → nw'[j].toNat = decodeLE nonce[j].bytes.toList do
     nw[i] := LE4.get nonce[i]
+
+mp prove nonceWords by
+  mp_vcgen
+  mp_case loop_entry => simp_all
+  -- the word at `i` is new, and the words before it are as they were
+  mp_case loop_step =>
+    first
+      | intro j hj hl
+        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+        simp only [List.length_append, List.length_singleton] at hl
+        rw [Vector.getElem_set]
+        split
+        · subst_vars; exact ‹LE4.get.Post _ _›.1
+        · exact hinv j hj (by omega)
+      | (exfalso; simp_all)
+  mp_case loop_exit =>
+    simp only [nonceWords.Post, length_range_usize] at *
+    exact fun j hj => hinv j hj hj
+  all_goals simp_all [LE4.get.Pre]
+  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
 
 -- The block of the key stream at the block counter `counter`.
 set_option mp.autoProve false in
@@ -211,13 +257,32 @@ mp prove macTag by
   all_goals omega
 
 -- The low 32 bits of `x` as four little-endian bytes into `w`.
+set_option mp.autoProve false in
 mp def putWord (w : &mut Writer UInt8) (x : UInt64) requires w.pos + 4 ≤ w.end
-    ensures w'.pos = w.pos + 4 : Unit := do
+    ensures w'.pos = w.pos + 4 ∧ w'.written = w.written ++ Rfc8439.leBytes 4 x : Unit := do
   let f := LE4.of (x &&& 0xffffffff)
   w.put f.bytes[0]
   w.put f.bytes[1]
   w.put f.bytes[2]
   w.put f.bytes[3]
+
+mp prove putWord by
+  mp_vcgen
+  mp_case post =>
+    first
+      | grind [putWord.Pre]
+      | simp only [putWord.Post]
+        simp_all only [Window.start_lo, Window.start_hi, Nat.zero_add, LE4.of.Post]
+        -- the four bytes of the field are the low four bytes of `x`
+        have hb := congrArg (List.map UInt8.toNat) ‹Vector.toList r.bytes = _›
+        rw [toList_four, Rfc8439.map_encodeLE, UInt64.toNat_and,
+          show UInt64.toNat 4294967295 = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+          show (2 : Nat) ^ 32 = 256 ^ 4 from rfl, Rfc8439.leBytes_mod] at hb
+        refine ⟨⟨trivial, ?_⟩, trivial⟩
+        rw [written_put, written_put, written_put, written_put, Slice.toList_toVector, ← hb]
+        simp
+  all_goals simp_all [putWord.Pre, LE4.of.Pre]
+  all_goals first | exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide) | grind
 
 -- The 16 bytes of a tag, released, each word a little-endian field of four bytes.
 mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.pos + 16 ≤ w.end :
