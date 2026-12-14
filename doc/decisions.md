@@ -2770,7 +2770,7 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   have kept the latest name stable but left the earlier one unreachable.
 - `Meta/VcNames.lean` finds the names in the local context that `vcgen` builds, so the normal form,
   `denote_eq` and the core term are unchanged and no new label is added. A branch's condition is
-  the last proposition before its `Branch.Taken` label when that is an equation or a negation;
+  the hypothesis directly before its `Branch.Taken` label when that is an equation or a negation;
   a postcondition is a hypothesis whose head is `f.Post` for a Millipede function `f`.
 - The test `decide p = true` of an `if` is rewritten to `p`, and its negation to `¬p`, because
   every ported proof otherwise simplified it with `decide_eq_true_eq` before using it. The rewrite

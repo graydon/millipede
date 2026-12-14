@@ -153,11 +153,11 @@ def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM (MVarId × 
   let mut goal := goal
   let mut seen : Std.HashMap String Nat := {}
   let mut tests := #[]
-  -- the last proposition met, which a branch's label follows when it is the branch's condition
-  let mut last : Option LocalDecl := none
+  -- a branch's label directly follows its condition, when the branch has one
+  let mut prev : Option LocalDecl := none
   for d in decls do
     let ty ← instantiateMVars d.type
-    let cond := last.filter fun (l : LocalDecl) => l.type.isAppOf ``Eq || l.type.isAppOf ``Not
+    let cond := prev.filter fun (l : LocalDecl) => l.type.isAppOf ``Eq || l.type.isAppOf ``Not
     let base? := if let some (_, b) := takenOf? d then cond.map (b, ·)
       else if let some c := contractOf? env "Post" ty then some (c.getString!, d)
       else if (contractOf? env "Pre" ty).isSome && !seen.contains "pre" then some ("pre", d)
@@ -168,9 +168,7 @@ def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM (MVarId × 
       let name := Name.mkSimple (if k == 1 then s!"h_{base}" else s!"h_{base}_{k}")
       goal ← goal.rename h.fvarId name
       if (takenOf? d).isSome then tests := tests.push name
-    let prop ← isProp ty
-    last := if (takenOf? d).isSome then none
-      else if prop && (originOf? d).isNone then some d else last
+    prev := some d
   return (goal, tests)
 
 /-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in and
