@@ -67,8 +67,9 @@ example : counter.TraceObligations where
   preserves _ _ _ _ _ before _ _ post := Trace.always_append.mpr ⟨before, post.2⟩
   enables _ _ _ := trivial
 
--- the program's assumptions are the contracts of the externs it sees
-example (e : Event) : counter.Assumed e ↔ digit.Assumption e := Iff.rfl
+-- the program's assumptions are the contracts of the externs its code may call, so `digit`'s,
+-- which it imports but never calls, is not among them, and `put` states none
+example (e : Event) : counter.Assumed e ↔ True := Iff.rfl
 
 mp def pureInit (r : &mut Root) : Unit := do
   r.steps := 0
