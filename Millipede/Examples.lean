@@ -17,6 +17,12 @@ public import Millipede.Examples.Aead
 public import Millipede.Examples.AeadProof
 public import Millipede.Examples.Record
 public import Millipede.Examples.Rfc8439
+public import Millipede.Examples.Rfc7693
+public import Millipede.Examples.Blake2s
+public import Millipede.Examples.Hkdf
+public import Millipede.Examples.Rfc7748
+public import Millipede.Examples.Field25519
+public import Millipede.Examples.X25519
 public import Millipede.Examples.SessionServer
 public import Millipede.Examples.LineProto
 public import Millipede.Examples.LineServer

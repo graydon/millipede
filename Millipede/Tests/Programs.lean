@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Tests.Programs.Aead
+public import Millipede.Tests.Programs.Blake2s
 public import Millipede.Tests.Programs.Containers
 public import Millipede.Tests.Programs.CostSized
 public import Millipede.Tests.Programs.CostCalls
@@ -13,6 +14,7 @@ public import Millipede.Tests.Programs.KvSession
 public import Millipede.Tests.Programs.Lz4
 public import Millipede.Tests.Programs.MapLinks
 public import Millipede.Tests.Programs.Network
+public import Millipede.Tests.Programs.X25519
 
 /-!
 # The tests of programs written in Millipede
