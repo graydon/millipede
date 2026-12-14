@@ -169,7 +169,8 @@ public theorem toNat_and_mask32 (t : UInt64) : (t &&& 4294967295).toNat = t.toNa
 public theorem toNat_shift32 (t : UInt64) : (t >>> 32).toNat = t.toNat / 2 ^ 32 % 2 ^ 32 := by
   have := t.toNat_lt
   rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow,
-    show (32 : UInt64).toNat % 64 = 32 from rfl, Nat.mod_eq_of_lt (a := t.toNat / 2 ^ 32) (by omega)]
+    show (32 : UInt64).toNat % 64 = 32 from rfl,
+    Nat.mod_eq_of_lt (a := t.toNat / 2 ^ 32) (by omega)]
 
 /-- The working vector that `compress` lays out holds the numbers of RFC 7693's, with the word 14
 given. -/

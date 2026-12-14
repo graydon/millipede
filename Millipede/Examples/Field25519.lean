@@ -8,16 +8,18 @@ public import Millipede.Examples.Rfc7748
 # The field of Curve25519
 
 This module computes in the field of integers modulo `2^255 - 19`, over which X25519 of
-`Examples/X25519.lean` works, in constant-time mode. A field element is ten limbs in 64-bit words, alternately of 26 and 25 bits,
-so the limb `i` stands for its number times `2^⌈25.5 i⌉`. The product of two limbs of up to 28
-bits is below `2^56`, and a column of the product sums ten of them, each times at most 38, which
-stays below `2^64`, so no 128-bit product is needed. A product past `2^255` comes back times 19,
-since `2^255` is 19 modulo the prime.
+`Examples/X25519.lean` works, in constant-time mode. A field element is ten limbs in 64-bit words,
+alternately of 26 and 25 bits, so the limb `i` stands for its number times `2^⌈25.5 i⌉`, which
+`feVal` reads. A product past `2^255` comes back times 19, since `2^255` is 19 modulo the prime,
+so no product of 128 bits is needed.
 
 A field element is reduced when its limbs are within their widths, except the second, which may
 exceed 25 bits by a little, and loose when every limb is below `3 * 2^26`. A product of two loose
-elements is reduced, and a sum or difference of two reduced elements is loose, which is all the
-ladder needs.
+elements is reduced, its columns below `2^64`, and a sum or difference of two reduced elements
+is loose, which is all the ladder needs. `feMul`, `feMulA24`, `feAdd`, `feSub` and `feCarry`
+ensure these bounds and the number of their result modulo the prime. The inversion and the
+conversions from and to bytes are tested, against OpenSSL and on RFC 7748's vectors, rather
+than proved.
 -/
 
 set_option experimental.vcgen true
@@ -44,9 +46,9 @@ public abbrev Fe := Arr (Secret UInt64) 10
     v[8].toNat v[9].toNat
 
 /-- A reduced element: every limb within its width, except the second, which a carry may leave
-below `2^26`. -/
+a little above it. -/
 @[expose] public def Reduced (v : Vector UInt64 10) : Prop :=
-  v[0].toNat < 2 ^ 26 ∧ v[1].toNat < 2 ^ 26 ∧ v[2].toNat < 2 ^ 26 ∧ v[3].toNat < 2 ^ 25 ∧
+  v[0].toNat < 2 ^ 26 ∧ v[1].toNat < 2 ^ 25 + 2 ^ 17 ∧ v[2].toNat < 2 ^ 26 ∧ v[3].toNat < 2 ^ 25 ∧
     v[4].toNat < 2 ^ 26 ∧ v[5].toNat < 2 ^ 25 ∧ v[6].toNat < 2 ^ 26 ∧ v[7].toNat < 2 ^ 25 ∧
     v[8].toNat < 2 ^ 26 ∧ v[9].toNat < 2 ^ 25
 
@@ -416,7 +418,7 @@ public theorem carry (h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 : UInt64)
     let b9 := a9 &&& 0x1ffffff
     let c1 := b1 + (e0 >>> 26)
     let c0 := e0 &&& 0x3ffffff
-    (c0.toNat < 2 ^ 26 ∧ c1.toNat < 2 ^ 26 ∧ b2.toNat < 2 ^ 26 ∧ b3.toNat < 2 ^ 25 ∧
+    (c0.toNat < 2 ^ 26 ∧ c1.toNat < 2 ^ 25 + 2 ^ 17 ∧ b2.toNat < 2 ^ 26 ∧ b3.toNat < 2 ^ 25 ∧
       b4.toNat < 2 ^ 26 ∧ b5.toNat < 2 ^ 25 ∧ b6.toNat < 2 ^ 26 ∧ b7.toNat < 2 ^ 25 ∧
       b8.toNat < 2 ^ 26 ∧ b9.toNat < 2 ^ 25) ∧
     val c0.toNat c1.toNat b2.toNat b3.toNat b4.toNat
@@ -470,7 +472,9 @@ public theorem carry (h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 : UInt64)
   rw [← key, Nat.add_mul_mod_self_left]
 
 -- The sum of `f` and `g`, limb by limb, without a carry.
-mp def feAdd (h : &mut Fe) (f g : &Fe) : Unit := do
+set_option mp.autoProve false in
+mp def feAdd (h : &mut Fe) (f g : &Fe)
+    ensures Reduced f → Reduced g → Loose h' ∧ feVal h' = feVal f + feVal g : Unit := do
   h[0] := f[0] +% g[0]
   h[1] := f[1] +% g[1]
   h[2] := f[2] +% g[2]
@@ -482,9 +486,22 @@ mp def feAdd (h : &mut Fe) (f g : &Fe) : Unit := do
   h[8] := f[8] +% g[8]
   h[9] := f[9] +% g[9]
 
+mp prove feAdd by
+  intro h f g
+  vcgen [feAdd]
+  all_goals try simp only [feAdd.Post, Reduced, Loose, feVal, val, Vector.getElem_set,
+    Nat.reduceEqDiff, ↓reduceIte, UInt64.toNat_add]
+  -- no limb's sum overflows, so the sum of the numbers is the number of the sums
+  all_goals first
+    | (intro hf hg; omega)
+    | (exfalso; simp_all; done)
+
 -- The difference of `f` and `g`, limb by limb, with twice the prime added so that no limb goes
 -- below zero when `g` is reduced.
-mp def feSub (h : &mut Fe) (f g : &Fe) : Unit := do
+set_option mp.autoProve false in
+mp def feSub (h : &mut Fe) (f g : &Fe)
+    ensures Reduced f → Reduced g → Loose h' ∧ feVal h' = feVal f + 2 * prime - feVal g :
+    Unit := do
   h[0] := f[0] +% 0x7ffffda -% g[0]
   h[1] := f[1] +% 0x3fffffe -% g[1]
   h[2] := f[2] +% 0x7fffffe -% g[2]
@@ -495,6 +512,17 @@ mp def feSub (h : &mut Fe) (f g : &Fe) : Unit := do
   h[7] := f[7] +% 0x3fffffe -% g[7]
   h[8] := f[8] +% 0x7fffffe -% g[8]
   h[9] := f[9] +% 0x3fffffe -% g[9]
+
+mp prove feSub by
+  intro h f g
+  vcgen [feSub]
+  all_goals try simp only [feSub.Post, Reduced, Loose, feVal, val, prime, Vector.getElem_set,
+    Nat.reduceEqDiff, ↓reduceIte, UInt64.toNat_add, UInt64.toNat_sub, UInt64.reduceToNat]
+  -- each limb of twice the prime is at least the limb of a reduced element, so none goes below
+  -- zero, and the limbs of twice the prime stand for it
+  all_goals first
+    | (intro hf hg; omega)
+    | (exfalso; simp_all; done)
 
 -- The limbs of `h` carried into their widths, the carry out of the top limb back into the bottom
 -- one times 19, and the bottom one carried once more, so that only the second limb may exceed its
@@ -632,7 +660,9 @@ mp prove feMul by
     | (exfalso; simp_all; done)
 
 -- The product of `f` and the constant 121665 of the ladder, reduced.
-mp def feMulA24 (h : &mut Fe) (f : &Fe) : Unit := do
+set_option mp.autoProve false in
+mp def feMulA24 (h : &mut Fe) (f : &Fe)
+    ensures Loose f → Reduced h' ∧ feVal h' % prime = feVal f * 121665 % prime : Unit := do
   h[0] := f[0] *% 121665
   h[1] := f[1] *% 121665
   h[2] := f[2] *% 121665
@@ -644,6 +674,51 @@ mp def feMulA24 (h : &mut Fe) (f : &Fe) : Unit := do
   h[8] := f[8] *% 121665
   h[9] := f[9] *% 121665
   feCarry (&mut h)
+
+/-- A loose limb times the constant of the ladder fits in a word. -/
+public theorem toNat_mul_a24 (x : UInt64) (hx : x.toNat < 3 * 2 ^ 26) :
+    (x * 121665).toNat = x.toNat * 121665 := by
+  simp only [UInt64.toNat_mul]; simp; omega
+
+/-- The limbs of a loose element times the constant of the ladder, on words: each product is
+exact and below the bound of a carry, and they stand for the element's number times the
+constant. -/
+public theorem mulA24Limbs (f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 : UInt64)
+    (hf : f0.toNat < 3 * 2 ^ 26 ∧ f1.toNat < 3 * 2 ^ 26 ∧ f2.toNat < 3 * 2 ^ 26 ∧
+      f3.toNat < 3 * 2 ^ 26 ∧ f4.toNat < 3 * 2 ^ 26 ∧ f5.toNat < 3 * 2 ^ 26 ∧
+      f6.toNat < 3 * 2 ^ 26 ∧ f7.toNat < 3 * 2 ^ 26 ∧ f8.toNat < 3 * 2 ^ 26 ∧
+      f9.toNat < 3 * 2 ^ 26) :
+    ((f0 * 121665).toNat < 3 * 2 ^ 62 ∧ (f1 * 121665).toNat < 3 * 2 ^ 62 ∧
+      (f2 * 121665).toNat < 3 * 2 ^ 62 ∧ (f3 * 121665).toNat < 3 * 2 ^ 62 ∧
+      (f4 * 121665).toNat < 3 * 2 ^ 62 ∧ (f5 * 121665).toNat < 3 * 2 ^ 62 ∧
+      (f6 * 121665).toNat < 3 * 2 ^ 62 ∧ (f7 * 121665).toNat < 3 * 2 ^ 62 ∧
+      (f8 * 121665).toNat < 3 * 2 ^ 62 ∧ (f9 * 121665).toNat < 3 * 2 ^ 62) ∧
+    val (f0 * 121665).toNat (f1 * 121665).toNat (f2 * 121665).toNat (f3 * 121665).toNat
+      (f4 * 121665).toNat (f5 * 121665).toNat (f6 * 121665).toNat (f7 * 121665).toNat
+      (f8 * 121665).toNat (f9 * 121665).toNat % prime =
+    val f0.toNat f1.toNat f2.toNat f3.toNat f4.toNat f5.toNat f6.toNat f7.toNat f8.toNat
+      f9.toNat * 121665 % prime := by
+  obtain ⟨hf0, hf1, hf2, hf3, hf4, hf5, hf6, hf7, hf8, hf9⟩ := hf
+  rw [toNat_mul_a24 _ hf0, toNat_mul_a24 _ hf1, toNat_mul_a24 _ hf2, toNat_mul_a24 _ hf3,
+    toNat_mul_a24 _ hf4, toNat_mul_a24 _ hf5, toNat_mul_a24 _ hf6, toNat_mul_a24 _ hf7,
+    toNat_mul_a24 _ hf8, toNat_mul_a24 _ hf9]
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega,
+    by omega, by omega⟩, ?_⟩
+  exact congrArg (· % prime) (by simp only [val]; omega)
+
+mp prove feMulA24 by
+  intro h f
+  vcgen [feMulA24]
+  all_goals try simp only [feMulA24.Post, feCarry.Post, Loose, Reduced, CarryIn, feVal,
+    Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
+  -- the products are those of `mulA24Limbs`, and the carry keeps their number modulo the prime
+  all_goals first
+    | (intro hf
+       obtain ⟨hb, hv⟩ := mulA24Limbs _ _ _ _ _ _ _ _ _ _ hf
+       obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
+       exact ⟨hr, hv'.trans hv⟩)
+    | trivial
+    | (exfalso; simp_all; done)
 
 -- `a` and `b` exchanged when `swap` is 1 and left when it is 0, by masks.
 mp def feCswap (a b : &mut Fe) (swap : Secret UInt64) : Unit := do
