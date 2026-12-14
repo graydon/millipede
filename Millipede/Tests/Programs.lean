@@ -2,8 +2,11 @@ module
 
 public import Millipede.Tests.Programs.Aead
 public import Millipede.Tests.Programs.Containers
+public import Millipede.Tests.Programs.CostSized
 public import Millipede.Tests.Programs.GenericHeadline
+public import Millipede.Tests.Programs.GenericViews
 public import Millipede.Tests.Programs.Inline
+public import Millipede.Tests.Programs.Kv
 public import Millipede.Tests.Programs.Lz4
 public import Millipede.Tests.Programs.MapLinks
 public import Millipede.Tests.Programs.Network

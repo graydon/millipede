@@ -2,14 +2,16 @@ module
 
 public import Millipede.Examples.GenericC
 public import Millipede.Examples.StackC
+public import Millipede.Examples.CodecB
 public import Millipede.Link.Program
 public import Millipede.Object.ElfLoad
 
 /-!
 # The premises of the headline for programs with generic functions
 
-The programs `generic`, of `Examples/GenericA.lean` to `GenericC.lean`, and `stack`, of
-`Examples/StackA.lean` to `StackC.lean`, call instances of generic functions. `Driver.withInstances`
+The programs `generic`, of `Examples/GenericA.lean` to `GenericC.lean`, `stack`, of
+`Examples/StackA.lean` to `StackC.lean`, and `codec`, of `Examples/CodecA.lean` and `CodecB.lean`,
+call instances of generic functions, which `codec` lends writers, cursors and slices. `Driver.withInstances`
 compiles each instance in the unit of its generic function and places its unit after that unit
 and the units of the instances it calls. The headline covers such a program through
 `Link.Separate`, whose compiles of instances `Link.CompileStep.Compiles.inst` describes. `report`
@@ -91,6 +93,8 @@ def expected : List (String × List String) :=
   [("Millipede.Examples.Generic.generic",
     ["modules: true", "instances: true", "links and loads: true", "instance units: 3"]),
    ("Millipede.Examples.Stack.stack",
-    ["modules: true", "instances: true", "links and loads: true", "instance units: 6"])]
+    ["modules: true", "instances: true", "links and loads: true", "instance units: 6"]),
+   ("Millipede.Examples.Codec.codec",
+    ["modules: true", "instances: true", "links and loads: true", "instance units: 5"])]
 
 end Millipede.Tests.Programs.GenericHeadline

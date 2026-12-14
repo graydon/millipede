@@ -174,12 +174,12 @@ def writerViews (vars : List (Name × MTy)) (xs : Array Expr) : MetaM (List (Nam
       | .slice true elem => pure (← mkAppM ``Millipede.Slice.toList #[data], elem)
       | .final _ (.slice true elem) => pure (← mkAppM ``Vector.toList #[data], elem)
       | _ => return none
-    -- each byte or word reads as its natural number, as the contract reads a value
-    let view ← match elem with
-      | .scalar .u8 => pure (Lean.mkConst ``UInt8.toNat)
-      | .scalar .u64 => pure (Lean.mkConst ``UInt64.toNat)
-      | _ => mkAppOptM ``id #[(← whnfR (← inferType elems)).appArg!]
-    let elems ← mkAppM ``List.map #[view, elems]
+    -- each byte or word reads as its natural number, as the contract reads a value, and any other
+    -- element as itself
+    let elems ← match elem with
+      | .scalar .u8 => mkAppM ``List.map #[Lean.mkConst ``UInt8.toNat, elems]
+      | .scalar .u64 => mkAppM ``List.map #[Lean.mkConst ``UInt64.toNat, elems]
+      | _ => pure elems
     let some (_, window) := value? x | return none
     let written ← mkAppM ``Millipede.written #[elems, ← mkAppM ``Millipede.Window.lo #[window]]
     let ok := (value? ((cursorOk base).appendAfter prime)).map fun (_, v) =>
