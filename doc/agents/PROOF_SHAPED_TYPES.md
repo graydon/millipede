@@ -435,36 +435,19 @@ proofs are the operations' lemmas composed by transitivity. The cursor is its fi
 the five entries that follow are others. Prior art is F*'s monotonic references, the monotone
 resources of Iris, Liskov and Wing's history constraints and Dafny's two-state predicates.
 
-<<<<<<< HEAD
-Status: built and proved. `mp guard` of `Millipede/Meta/GuardCommand.lean` declares a guard as an
-instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every other write to a
-lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every function lent a guarded
-place that has a normal form: pure ones, generic ones for every value of their parameters, and
-effectful ones over `f ctx world xs`, whose relation is also conjoined to `f.Post` so a caller
-reads it from the declaration. An effectful function's `keeps` reads its callees' postconditions,
-across joins and in loops whose `invariant` clause it carries, so `kvStep` of
-`Examples/KvServer.lean` calls `act` in a loop, each time under the precondition the clause
-carries. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
-`Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall, or `Runs.recall` for a step
-that calls the world, across any answers. A generic effectful function publishes no `keeps`, so a
-guarded place is not lent to one. `Examples/ConnB.lean` is a server whose effectful step reads
-segments from the world and whose cross-step theorems and trace invariant use the relation alone.
-`Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table, and
-`Millipede/Tests/MetaRelation.lean` tests the checks and the refusals.
-=======
 Status: built and proved, described under "Guarded places" in the manual. `mp guard` declares a
 guard as an instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every other
 write to a lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every function lent a
 guarded place that has a normal form, pure, generic or effectful. An effectful function's relation
-is conjoined to `f.Post`, and its `keeps` reads its callees' postconditions, so `kvStep` of
-`Examples/KvServer.lean` calls `act` twice. `mp program` proves `p.step_keeps`, and `Steps.recall`
-and `Runs.recall` of `Millipede/Meta/Guard.lean` are witness and recall across any answers of the
-world. `Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table whose
-cross-step theorems use the relation alone, and `Millipede/Tests/MetaRelation.lean` tests the
-refusals. Two limits are open. A generic effectful function publishes no `keeps`, so a guarded place
-is not lent to one, and a `keeps` proof carries only the relation across a join or a loop, so a
-precondition of a call after an `if` or inside a loop must follow from the relation alone.
->>>>>>> main
+is conjoined to `f.Post`, and its `keeps` reads its callees' postconditions across joins and in
+loops whose `invariant` clause it carries, so `kvStep` of `Examples/KvServer.lean` calls `act` in a
+loop. `mp program` proves `p.step_keeps`, and `Steps.recall` and `Runs.recall` of
+`Millipede/Meta/Guard.lean` are witness and recall across any answers of the world.
+`Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table whose cross-step
+theorems use the relation alone, and `Millipede/Tests/MetaRelation.lean` tests the refusals. Two
+limits are open. A generic effectful function publishes no `keeps`, so a guarded place is not lent
+to one, and a loop without an `invariant` clause carries only the relation, so a precondition of a
+call inside it must follow from the relation alone.
 
 ### Monotone counters and budgets
 

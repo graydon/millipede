@@ -2775,11 +2775,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   a struct that holds a `usize`, lent to a pure function and then to an effectful one, is still not
   admitted at the second call. The tests lend a structure without a `usize` to the pure callee
   between effectful calls.
-- The keeps proof carries only the relation across a join, `bind_ite_tracks`, and a loop carries
-  only the relation as its invariant. So a precondition of a call after an `if` or inside a loop is
-  provable only from facts that the relation or the call's own arguments give. `kvStep` calls `act`
-  twice in a row, and a step that loops over bytes would need the join and the loop to carry the
-  root's well-formedness too.
+- The keeps proof carried only the relation across a join and around a loop. The section on facts
+  across joins and loops below lifts this.
 - `monitor_step` of `Millipede/Meta/MonitorStep.lean` rewrites a monitor's run over a list of known
   events into one step per event, with `Monitor.run_cons`, `run_nil` and `run_append`, and the
   dsimproc `reduceMonitorStep` unfolds the step of a constant monitor into the function its
