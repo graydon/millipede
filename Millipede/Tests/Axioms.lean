@@ -180,6 +180,12 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Core.Exp.eval_steps_le' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Exp.eval_steps_le
 
+/-- info: 'Millipede.Core.Fn.steps_le_sized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Core.Fn.steps_le_sized
+
+/-- info: 'Millipede.Link.FnBuild.coreWithinSized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Link.FnBuild.coreWithinSized
+
 /-- info: 'Millipede.Core.Exp.check_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Exp.check_sound
 

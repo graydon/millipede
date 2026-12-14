@@ -201,6 +201,25 @@ theorem length_written {α : Type} (d : List α) (pos : Nat) :
 
 grind_pattern length_written => written d pos
 
+/-- A write at a writer's position appends to what it has written, as a contract reads elements
+of a type other than a byte or a word. -/
+@[grind =] theorem written_set {α : Type} {n : Nat} (d : Arr α n) (pos : Nat) (b : α)
+    (h : pos < n) : written (d.set pos b h).toList (pos + 1) = written d.toList pos ++ [b] := by
+  simpa using written_put d id pos b h
+
+/-- A write at or after a writer's position leaves what it has written as it was, as a contract
+reads elements of a type other than a byte or a word. -/
+@[grind =] theorem written_set_after {α : Type} {n : Nat} (d : Arr α n) (pos i : Nat) (b : α)
+    (h : i < n) (le : pos ≤ i) : written (d.set i b h).toList pos = written d.toList pos := by
+  simpa using written_put_after d id pos i b h le
+
+/-- What a writer has written, each element read by `f`, is what it has written read by `f`, so a
+caller that reads bytes or words as numbers reads the contract of a callee generic in the
+element type, which reads elements as themselves. -/
+@[grind =] theorem written_map {α β : Type} (f : α → β) (l : List α) (pos : Nat) :
+    written (l.map f) pos = (written l pos).map f := by
+  simp [written, List.map_take]
+
 attribute [grind =] Slice.toList_toVector
 
 /-- Core passes all of a slice as the first `l.length` of its encoded elements, which are all of

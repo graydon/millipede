@@ -151,6 +151,14 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   size passed by value, which the bridge to Core needs at every width. A structure that holds a
   size still bounds it in a ghost field. Removing both needs an invariant that every value of a
   run fits its type, carried through `Exp.sound`.
+- H2, views lent to generic instances: keep, in about 50 lines of elaborator. Generic serialisers
+  now compose, lending writers and slices of arrays to each other, and the headline needed
+  nothing new. Without interfaces, serialising a `T` can only mean copying `T`s, and sticky writers
+  take bytes only, so a DEFLATE-style library next needs interfaces or generic `inline` functions.
+- H5, cost in the sizes of the arguments: half done. Each function's code has a proved step
+  bound linear in its arguments' sizes, crc32's `32768 + 32768·len` against its static `2^31`,
+  but the headline still charges each callee one number, so the program's bound is unchanged.
+  Charging callees by their arguments at each call is the next step.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
@@ -208,6 +216,13 @@ friction of `usize` in contracts and in the bridge to Core. H4 makes hidden resu
 follow AAPCS64. H5 makes the declared cost that the headline uses the `cost` clause of the source,
 linear in the lengths of the inputs. V1 writes loop invariants at the loop and names the goals of
 vcgen by their origin.
+
+Phase 5 proves the functional correctness of the programs, at the owner's request, beyond the
+safety and data movement proved so far. E1 proves LZ4's decoder against a specification of the
+block format and the round trip of the codec. E2 proves the AEAD equal to RFC 8439's definition,
+loops included. E3 proves the LRU cache refines an abstract LRU model, eviction included. V2 names
+vcgen's goals by their path through branches, so proofs survive edits to other arms. L1 makes a
+slice's length public, so the AEAD functions are checked rather than trusted.
 
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.

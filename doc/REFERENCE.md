@@ -1049,6 +1049,21 @@ A generic function may call another generic function, at its own variables too, 
 the instances each generic function calls, and the driver adds the instances that each instance
 calls at its arguments until no new one appears.
 
+A generic function may take slices, writers and cursors whose elements are of a type variable, and
+a call binds the variable through the elements of the view it lends. `putArr` of
+`Millipede/Examples/CodecA.lean` takes a `Writer T` and an `Arr T n` and lends its writer and a
+slice of all of its array to `putAll`:
+
+```lean
+mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end ∧ n ≤ sizeMax
+    ensures w'.written = w.written ++ a.toList : Unit := do
+  putAll (&mut w) (&a[0...<n])
+```
+
+A contract reads the elements a writer of `T` has written as values of `T`, and a caller whose
+writer holds bytes or words reads them as numbers, which `written_map` relates to the callee's
+contract.
+
 A type variable stands for a type that is not linear and holds no reference, slice or `usize`. A
 generic function is not marked `inline` and has no `cost` clause, because its cost is a function of
 its variables, which `mp def` infers.

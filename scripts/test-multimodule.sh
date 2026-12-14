@@ -994,6 +994,46 @@ else
   echo "test-multimodule: the stack program does not link:"; head "$work/stack/emit.log"; status=1
 fi
 
+# Views lent to instances. CodecA defines `putAll`, `putArr`, `getAll` and `getArr`, generic over
+# the element type, which take writers, cursors and slices; `putArr` and `getArr` lend a slice of
+# their array to the other two. CodecB's program `codec` packs four samples of two words twice
+# through a writer, and a tag of three bytes, reads the second batch back through a cursor, and
+# exits with the sum of the values and the bytes, 88. Both executables must exit with 88, the
+# driver must compile the five instances at a sample and at bytes, and every theorem of the two
+# modules is proved.
+for module in CodecA CodecB; do
+  lake build "Millipede.Examples.$module" >>"$work/codec.log" 2>&1 \
+    || { echo "test-multimodule: the codec modules do not build"; grep -E 'error' "$work/codec.log" | head; exit 1; }
+done
+if grep -qE 'are not stated|are not all proved' "$work/codec.log"; then
+  echo "test-multimodule: a theorem of the codec program is not proved:"
+  grep -E 'are not stated|are not all proved' "$work/codec.log" | head -3; status=1
+fi
+mkdir -p "$work/codec"
+cat >"$work/codec/emit.lean" <<EOF
+import Millipede.Examples.CodecB
+mp emit Millipede.Examples.CodecA "$work/codec/a.o"
+mp emit Millipede.Examples.CodecB "$work/codec/b.o"
+mp build Millipede.Examples.Codec.codec "$work/codec/codec.run"
+EOF
+if lake env lean "$work/codec/emit.lean" >"$work/codec/emit.log" 2>&1 \
+   && gcc -nostdlib -static -o "$work/codec/codec.gcc" "$work/codec/a.o" \
+     "$work"/codec/codec.run.inst*.o "$work/codec/b.o" "$work/codec/codec.run.entry.o"; then
+  ran="$(timeout 10 "$work/codec/codec.run"; echo -n "$? ")$(timeout 10 "$work/codec/codec.gcc"; echo "$?")"
+  if [ "$ran" != "88 88" ]; then
+    echo "test-multimodule: the codec program exited with $ran, not 88 88"; status=1
+  fi
+  instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
+    | sort | tr '\n' ' ')
+  expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 '
+  if [ "$instances" != "$expected_instances" ]; then
+    echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
+    status=1
+  fi
+else
+  echo "test-multimodule: the codec program does not link:"; head "$work/codec/emit.log"; status=1
+fi
+
 # The containers of Millipede/Lib in a program: LruCache joins a `Map UInt64 16` and a `Links 16`
 # in an LRU cache, and LruDemo runs it on a fixed sequence of puts and gets that evicts keys and
 # exits with 120, the sum of four values its model gives. The program links the instances of the
@@ -1024,7 +1064,7 @@ else
   echo "test-multimodule: the LRU program does not link:"; head "$work/lru/emit.log"; status=1
 fi
 
-# The premises of the headline for the programs `generic` and `stack` that a computation decides:
+# The premises of the headline for the programs `generic`, `stack` and `codec` that a computation decides:
 # their units are separate compiles of modules and of instances, in link order, and they link and
 # load, as `Tests/Programs/GenericHeadline.lean` pins.
 # The link reads the units only in a file that is not a module, so the check runs from one.
