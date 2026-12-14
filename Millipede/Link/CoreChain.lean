@@ -128,6 +128,46 @@ theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
     exact ⟨sameRegions.trans regions, fun addr notFree apart => by
       rw [keeps addr notFree apart, outside addr notFree]⟩
 
+/-! ## The convention a compiled function keeps -/
+
+/-- `lower` records whether a function's result goes through a hidden pointer and the symbols its
+body calls at a signature whose result does. -/
+theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+    (lowered : Lower.lowerFn width f = .ok flatFn) :
+    flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
+      flatFn.hiddenCalls = Lower.hiddenCalls width f.body := by
+  simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure] at lowered
+  repeat' split at lowered
+  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
+  cases lowered
+  exact ⟨rfl, rfl⟩
+
+/-- The backend keeps both. -/
+theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
+    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
+    (ok : Backend.runFn conv fn = .ok allocated) :
+    allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls := by
+  simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
+  split at ok; · cases ok
+  split at ok; · cases ok
+  rename_i allocatedOk
+  split at ok; · cases ok
+  cases ok
+  simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure] at allocatedOk
+  repeat' split at allocatedOk
+  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
+  cases allocatedOk
+  exact ⟨rfl, rfl⟩
+
+/-- The code of a compiled function takes its words as a function of its signature does: through a
+hidden result pointer exactly when the signature's result goes through one. -/
+theorem hiddenResult_of_compiled {L : LinkTarget} {f : Core.Fn} {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
+    (lowered : Lower.lowerFn .w64 f = .ok flatFn)
+    (compiled : FlatCompiled flatFn allocated env placement) :
+    allocated.hiddenResult = Lower.Convention.hiddenOf .w64 f.sig :=
+  (runFn_hidden compiled.backend).1.trans (lowerFn_hidden lowered).1
+
 /-! ## The chain -/
 
 /-- The stack a call from `sp` may use, the `need` bytes below its return address, which is
@@ -153,7 +193,7 @@ def RealisesCoreAt (L : LinkTarget) (env : L.Env) (code : List Backend.CodePiece
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
     L.CodeIn env (L.mem entry) code →
-    L.EntryOk addr args retAddr need entry sp →
+    L.EntryOk addr (Lower.Convention.hiddenOf .w64 sig) args retAddr need entry sp →
     Backend.MemView linMem (L.mem entry) (fun a => hidden a || callStack L sp need a) →
     (∀ addr, L.undef entry addr = false) →
     Convention.ofSig .w64 sig = .ok conv →
@@ -237,7 +277,8 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
       (args : List (BitVec 64)) (linMem : Memory) (hidden : Nat → Bool) (out : CallOutcome 64)
       (fuel flatCost : Nat),
       L.CodeIn env (L.mem entry) placement.code →
-      L.EntryOk placement.codeBase args retAddr (L.stackNeed placement allocated) entry sp →
+      L.EntryOk placement.codeBase allocated.hiddenResult args retAddr
+        (L.stackNeed placement allocated) entry sp →
       Backend.MemView linMem (L.mem entry) (fun a => hidden a || Backend.inRange
         (sp.toNat + L.retBytes - L.stackNeed placement allocated)
         (L.stackNeed placement allocated) a) →
@@ -304,8 +345,9 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   rw [argsBack] at ran
   -- selection gives a machine run that ends as the Flat run does
   obtain ⟨steps, final, stepped, exit, within, stepsLe⟩ :=
-    machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined
-      ran flatCostLe
+    machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn
+      (hiddenResult_of_compiled compiled.lowered compiled.compiled ▸ entryOk) view defined ran
+      flatCostLe
   rw [sameView] at outRepresents
   exact ⟨out, steps, final, Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents,
     stepped, exit, within, stepsLe⟩
@@ -318,7 +360,7 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-      allocated.cHidden) :
+      allocated.hiddenCalls) :
     RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) none
       f.sig (f.meaning core) :=
   core_realises_of_flat lower compiled fun _ entry sp retAddr args linMem hidden out fuel flatCost

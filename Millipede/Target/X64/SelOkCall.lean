@@ -77,7 +77,8 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
     ∃ next, step env state = some next ∧ next.rip = BitVec.ofNat 64 addr ∧
       next.regs .rsp = some (sp - BitVec.ofNat 64 8) ∧
       next.load 8 (Sel.slotMem 0) = some (codeAddr placement asm (i + 1)) ∧
-      (∀ r, r ∈ argRegs ∨ r ∈ Reg.rbp :: calleeSaved → next.regs r = state.regs r) ∧
+      (∀ hiddenResult r, r ∈ target.kit.conv.argRegs hiddenResult ∨ r ∈ Reg.rbp :: calleeSaved →
+        next.regs r = state.regs r) ∧
       (∀ a, inRange (sp.toNat - 8) 8 a = false → next.mem.bytes a = state.mem.bytes a) ∧
       next.mem.regions = state.mem.regions ∧ (∀ a, next.undef a = false) ∧
       next.world = state.world ∧ next.exitStatus = none := by
@@ -87,12 +88,13 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
   rw [show cEntryAt env addr = none by simpa [target] using hc, push_eq _ hsp writable] at stepped
   obtain ⟨-, -, -, undef, regs, held, bytes⟩ :=
     calleeEntry_facts state sp (codeAddr placement asm (i + 1)) addr
-  refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_, fun r hr => regs r ?_,
+  refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_, fun b r hr => regs r ?_,
     fun a ha => bytes a ?_, rfl, undef defined, rfl, hrun⟩
   · rw [Sel.slotMem, load_at_rsp held (by omega), calleeEntry_loadAt]
     simp only [Nat.add_zero]
     rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) _ writable]; rfl
-  · exact (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r (List.mem_append.mpr hr)
+  · exact (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r
+      (List.mem_append.mpr (by cases b <;> exact hr))
   · simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
     rw [toNat_sub_eight room]; omega
 
@@ -115,7 +117,7 @@ theorem writeBuffers_eq (args : List Nat) :
 
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
-    (argsAt : target.ArgsAt state sp args) :
+    (argsAt : target.ArgsAt false state sp args) :
     (cArgRegs.take args.length).mapM state.regs = some (args.take argRegs.length) ∧
       (List.range (args.length - cArgRegs.length)).mapM (fun i =>
           (state.loadAt 8 (sp + BitVec.ofNat 64 (8 * i)).toNat).bind fun word => word) =
@@ -147,7 +149,7 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
     placement.symbolAddr sym = some addr → target.cCall env addr = some meaning →
     state.regs .rsp = some sp → sp.toNat % 16 = 0 → 8 ≤ sp.toNat →
     state.mem.writable (sp.toNat - 8) 8 = true → (∀ a, state.undef a = false) →
-    (∀ r ∈ Reg.rbp :: calleeSaved, (state.regs r).isSome) → target.ArgsAt state sp args →
+    (∀ r ∈ Reg.rbp :: calleeSaved, (state.regs r).isSome) → target.ArgsAt false state sp args →
     MemView linMem state.mem (fun a => hidden a || inRange (sp.toNat - 8) 8 a) →
     meaning state.world args linMem = some outcome →
     ∃ next, step env state = some next ∧

@@ -124,12 +124,13 @@ def flatMeaning (L : LinkTarget) (ctx : Flat.Ctx 64) (flatFn : Flat.Fn)
 
 /-- Realisation holds for any meaning that gives fewer outcomes. -/
 theorem realises_mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
-    {addr need : Nat}
+    {addr need : Nat} {hiddenResult : Bool}
     {weaker stronger :
       BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
     (sub : ∀ sp machMem world args mem outcome, weaker sp machMem world args mem outcome →
       stronger sp machMem world args mem outcome)
-    (realises : L.Realises env code addr need stronger) : L.Realises env code addr need weaker :=
+    (realises : L.Realises env code addr need hiddenResult stronger) :
+    L.Realises env code addr need hiddenResult weaker :=
   fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
     realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined
       (sub sp (L.mem entry) (L.world entry) args linMem outcome holds)
@@ -143,9 +144,9 @@ theorem flat_realises {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.Fn}
     {allocated : Lin.Fn (Lin.Loc L.Reg)} {env : L.Env} {placement : Backend.Placement}
     {calls : CallEnv 64} (compiled : FlatCompiled flatFn allocated env placement)
     (callees : L.CalleesRealise env placement calls (Backend.callSyms allocated.code)
-      allocated.cHidden) :
+      allocated.hiddenCalls) :
     L.Realises env placement.code placement.codeBase (L.stackNeed placement allocated)
-      (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
+      allocated.hiddenResult (flatMeaning L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env } flatFn
         allocated) := by
   obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
   apply realises_mono _ (proved.select allocated instrs asm env placement bytes calls selected assembled

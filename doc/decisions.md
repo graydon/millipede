@@ -109,6 +109,18 @@ do what a C compiler would do, and preserve modularity.
   under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
   `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
   `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
+- The audit of the extensions round found one whole-program read and fixed it. `mp program` took
+  the contracts of every imported extern into `p.Assumed` and the ledger. It now takes only those
+  of the externs whose effect classes `init` and `step` declare. That audit recorded these residual
+  risks:
+  - Two sibling modules may declare one C symbol with different bounds or effect classes, since
+    each module checks agreement only within its own imports. The link's ledger then lists both.
+    This is a missing check, not a read beyond a module's imports.
+  - `keeps` and the relation checks find a function's published relation by the name `f.keeps`
+    rather than through an entry keyed by its owner. A module other than the owner could define
+    that name only by sabotage, and the statement is still type-checked.
+  - The link compiles a generic instance from the private generic body of the unit that owns it,
+    as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -1484,9 +1496,7 @@ Each refuses the other kind of lattice. When the lattice names a class of capabi
 takes a token of that class first, which `labelCall?` checks as a borrow. Both are kept as calls of
 their constants until the check, which reads and removes them.
 
-There is no label polymorphism. A function generic over a label needs the same machinery as unit
-polymorphism, which is deferred, and the examples need none. `ctSelect` is written twice, once in
-the tests and once in the example, because it cannot be generic.
+Label polymorphism came later and is described in "Labels II" at the end of this file.
 
 Constant-time mode is an option, `set_option mp.constantTime true`, and it is recorded in
 `FnDecl.labels`. It refuses a secret branch condition, loop bound, `match` scrutinee, array index,
@@ -1496,18 +1506,9 @@ extern's labels are trusted, as its contract is. The list of variable-latency op
 to the target, `Toolchain.variableLatency`, but the elaborator does not know the target, so it
 refuses the union of the targets' lists. A test checks that every target's list is in it.
 
-Noninterference is stated, as `Core.Noninterference.Statement` of
-`Millipede/Core/Noninterference.lean`, and not proved. Its premise is the judgment `FnLabelled`,
-which labels every cell of the store, and nothing decides it for a compiled function, because the
-labels are erased before Core. A Core-level checker needs five things. The elaborator emits a
-label for every binder of the Core term, including the temporaries its lowering introduces, and a
-reference is labelled by its target. `Core.Decl` carries the labels of each callee, as
-`CallLabels`, so that a call is checked against what its declaration publishes. A function
-`Core.checkLabels` decides `FnLabelled` from these labels, and a soundness lemma shows that it
-does. The proof of the statement follows the run as `Borrow.NoAlias.statement` does, relating two
-runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
-changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
-semantics on pairs of secrets and compares step counts, and the machine model is not run.
+Noninterference is proved over Core for the label check that "Labels II" describes. The
+constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's semantics on
+pairs of secrets and compares step counts, and the machine model is not run.
 
 ## Calls of C through a hidden result pointer on the fixed-width targets
 
@@ -2319,3 +2320,133 @@ one at the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
   coefficient zero. A declaration has `sizeCost` only when its cost is a number.
 - The CRC-32 of `Examples/Udp.lean` declares 2^31 steps and `32768 + 32768 * s.len` in the sizes,
   which `Tests/Programs/CostSized.lean` checks.
+## Loop invariants at the loop (V1)
+
+- A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
+  parser already accepts, so no syntax is added. `Meta/Check.lean` keeps the clause beside the
+  loop under a name made from the counter, and `Meta/LoopClause.lean` elaborates it after the
+  normal form is built, where the parameters, the variables bound before the loop and the
+  loop's state are the fvars of the term, so nothing in the body shadows them. A carried
+  variable is primed for its value at the point of the loop and unprimed for its value before the
+  loop, as in a contract, because those are the two values an invariant compares.
+- A loop with a clause is `Loop.runWith`, which is `Loop.run` by definition, so `denote_eq`,
+  the core term and the compiled program are unchanged. It carries the invariant and the names of
+  the loop's goals, and its `@[spec]` theorem `Loop.runWith_spec` states the four parts of a
+  loop's proof as premises, each behind a label `Loop.Origin names kind`. `vcgen` makes each
+  premise a goal and introduces the label as a hypothesis, which `Meta/VcNames.lean` reads to
+  name the goal and its hypotheses and then clears. `vcgen` itself names goals only `vc1`,
+  `vc2` and so on, and its invariant holes by position, so the names come from the label.
+- `Loop.Names` holds the names as strings and `Loop.Origin` its kind as a string, because the
+  term of a program holds the record and the code audit refuses a term that mentions
+  `Lean.Name`, a part of the machinery of macros and parsers. `mp_vcgen` reads each string back
+  as a name.
+- Lean's `forIn` rule asks a loop that stops early for the invariant at the whole range, so
+  `runWith_spec` does too; an invariant of a loop up to `min e N` speaks of
+  `min pref.length e`. A rule that asked for the invariant where the loop stopped would need the
+  reason it stopped at the exit, which the state does not hold.
+- When the body returns, the elaborator conjoins `suff ≠ [] → result = none` to the invariant,
+  because without it the code after the loop cannot tell a return from the end of the range.
+- `mp_case` runs a tactic on every goal of a name, because one part of a loop's proof gives a goal
+  for each path through the body and Lean's `case` takes only the first.
+- A loop with a clause is left out of the worlds that `Meta/Proofs.lean` adds as loop invariants
+  of an effectful function, since its own invariant states what it keeps.
+- `Lib/Pool.lean`, `Lib/Vec.lean` (`removeAt`, `insertAt`) and `Examples/WireA.lean`
+  (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
+  `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.
+
+## Labels II (G3)
+
+A function may be generic over labels. A label variable is a section variable with a
+`LabelLattice` instance that the signature names, as `{ℓ : Secrecy}` in `ctSelect (mask a b :
+Labeled ℓ UInt64) : Labeled ℓ UInt64`. It enters the local context only while the function is
+checked. Labels are ordered as a constant part with a set of variables, and a variable flows only
+to a label that names it, since the check cannot assume that a variable is the top. A caller
+instantiates each variable as the join of its arguments at the parameters that name it, so
+`ctSelect` called with public arguments gives a public result and is written once. `LabelSig`
+publishes the constants, the variables of each parameter and of the result, whether the function
+was checked, whether it releases, and its lattice. A slice's length has the slice's label for
+flows. Constant-time mode still treats a parameter slice's length as public, since a protocol's
+lengths are public and the language has no way to label one. `Examples/Aead.lean` therefore
+releases the plaintext's length with `declassify`, which the ciphertext shows anyway. A length
+that is public while its elements are secret would need the observer to see the shape of secret
+values, a different statement of noninterference.
+
+The elaborator's check is not the guarantee. Labels are carried to Core, as `Fn.labels :
+Option LabelInfo` and `Decl.labels : Option FnLabels`, which hold each function's own labels with
+a bit for secret on each parameter, final value and result, and the labels of each callee as
+published. The compile runs `LabelCheck.module` of `Millipede/Compile/LabelCheck.lean` after the
+other checks. It compares each function's record of its callees with what they publish, then
+checks the body against those labels alone, so the check is modular as linking is. A function
+that releases with `declassify` or `endorse` is not checked, and its labels are trusted as an
+extern's are. A function generic over labels is checked once for each instantiation of its
+variables, of which there are `2 ^ n` for `n` variables.
+
+The Core check labels each cell of the store. It is flow-insensitive within a scope, so a `let`
+that is assigned a secret is checked again with a secret label rather than tracking labels per
+program point. A reference or slice is a cell only when a `let` binds a borrow, a slice or a copy
+of another reference, and it takes the label of the cell it points into. A write through it that
+needs a secret label raises the variable it borrows. A reference bound any other way, through an
+`if` or a pair of borrows, is refused in a function that names labels. Under a secret program
+counter, a call that reaches the world is refused, and so is an exit from a function with a public
+result. A loop whose body may exit under a secret condition is checked again under a secret
+program counter, because after one run leaves, the other may go on iterating.
+
+An extern's result and final values take the labels of its exclusive parameters. The proof found
+that the answer's bytes are split over the exclusive parameters at offsets that the earlier
+parameters' lengths set, so a secret slice moves what a later public final value reads. Externs
+take only scalars at the elaborator today, so no program changed.
+
+`Millipede.LabelSound.Statement` is proved as `Millipede.LabelSound.statement`. A function the
+check accepts noninterferes at every instantiation of its variables when its callees do for their
+published labels. Two runs whose arguments agree on the public parameters, from worlds that agree
+on public events and against oracles that agree on public calls, give the same public events, the
+same public result and the same public final values. The proof has four parts:
+
+- `run` of `LabelSoundRun.lean`: one run keeps what the labels say each cell holds, and under a
+  secret program counter it changes no public cell and no event.
+- `lock` of `LabelSoundLock.lean`: two runs under a public program counter end in related stores,
+  and agree on their signals when no exit was secret.
+- `statement` of `LabelSoundFn.lean`: the entry cells and the final values.
+- `LabelSoundState.lean`: the store invariants and places.
+
+Because the headline theorem gives the machine the source's trace of events, the machine's traces
+noninterfere too. The constant-time half is still a test at the source.
+
+## AArch64's hidden result pointer in `x8` (H4)
+
+This section replaces the AArch64 paragraph of "C on AArch64 and RISC-V 64 (G1)" and the last
+paragraph of "Calls of C through a hidden result pointer on the fixed-width targets". A Millipede
+function on AArch64 whose result goes through a hidden pointer now takes the pointer in `x8` and
+its other words from `x0`, as AAPCS64 does, and every call at such a signature passes them so,
+whether the callee is C through `extern c`, C imported as a Millipede function, or Millipede code.
+`scripts/test-abi.sh` compiles every case on AArch64 again, and the seed `hidden-pointer` on
+`mp_y_triple` is caught there as on RISC-V.
+
+- The kind of a function is a `Bool`, whether its result is hidden. `Lin.Fn` records its own kind
+  in `hiddenResult` and the symbols it calls at a hidden signature in `hiddenCalls`, both from
+  `lower`. `hiddenCalls` replaces `cHidden` and lists Millipede callees as well as C ones, because
+  on AArch64 the registers of a call depend on the callee's kind and not on whether it is C.
+- The register convention gives the argument registers of each kind, `RegConv.argRegs`, from the
+  optional `hiddenArgs`. x86-64 has none, so the kind changes no register there, and the SysV
+  convention, which passes the pointer first and returns it in `rax`, is the word convention.
+  RISC-V names the same eight registers as `args`, so the kind changes no register there either.
+  AArch64 names `x8` and then `x0` to `x7`. The laws state `argRegs_ok`, `argRegs_nodup` and
+  `argRegs_long` for both kinds, in place of the four laws of `args` and `hidden`.
+- `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the kind. A callee's
+  realisation in `CalleesRealise` and `CalleesWithin` is at the kind its caller's `hiddenCalls`
+  gives it, and `hiddenAt` says that list matches the machine's C entries only on a target with
+  `hiddenArgs`, where the two kinds differ.
+- Every call at a hidden signature on a target with `hiddenArgs` uses `selectCallHidden`, which
+  copies no result. `hcall_runs` covers a C callee through `hccall_step` and a Millipede callee
+  through `call_runs` at the hidden kind, dropping the result word, which `lower` never reads. The
+  pattern now passes the words past the registers on the stack, as `selectCall` does, so the
+  former refusal of a C function with a hidden result and more words than registers is gone and
+  `hccall_step` on AArch64 and RISC-V reads stack words through `ArgsAt`.
+- In `Link/`, `CodeSite` carries the kind, which `ProgramCode.site` takes from the symbol's
+  declared signature by `ProgramCode.hiddenResult`. `canonical_realisesCore` takes the premise that
+  the site's kind is the signature's, and `RealisesCore`'s `EntryOk` is at that kind. The reactor
+  enters `init` and `step` at the word kind, since their result is `Unit`. The fact
+  `cHidden_cCall`, that only a C entry returns through a hidden pointer, is gone, since a
+  Millipede function now may.
+- The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
+  a `Bool` keeps `SelTarget` free of Core's types.

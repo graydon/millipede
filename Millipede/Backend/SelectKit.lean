@@ -62,8 +62,11 @@ structure SelCtx (R : Type) where
   live : LiveInfo
   /-- the first label the Lin code does not use, from which patterns take their own -/
   freshBase : Nat
-  /-- the C functions with a hidden result pointer the function calls -/
-  cHidden : List String := []
+  /-- whether the function's result goes through a hidden pointer, which decides the registers its
+  parameter words arrive in -/
+  hiddenResult : Bool := false
+  /-- the symbols the function calls at a signature whose result goes through a hidden pointer -/
+  hiddenCalls : List String := []
 
 namespace SelCtx
 
@@ -179,10 +182,6 @@ structure SelKit (R I : Type) extends MoveKit R I where
   leave : Frame R → List I
   /-- the return -/
   ret : I
-  /-- the registers a C function whose result goes through a hidden pointer takes its first
-  argument words from, the pointer first, when its convention passes that pointer otherwise than an
-  ordinary call's first word or does not return it -/
-  hidden : Option (List R) := none
 
 namespace SelKit
 
@@ -196,10 +195,10 @@ def resultReg : Spot R → R
 /-- Store the result held in `resultReg dst` to the destination, the last step of a pattern. -/
 def finish (dst : Spot R) : List I := kit.moveTo dst (.loc (.reg (kit.resultReg dst)))
 
-/-- Store the call arguments past the argument registers to the outgoing argument words at the
-bottom of the frame. Every source is read before any argument register is written. -/
-def stackArgCode (args : List (Src (Spot R))) : List I :=
-  ((args.drop kit.conv.args.length).zipIdx).flatMap fun (src, i) => kit.moveTo (.slot (8 * i)) src
+/-- Store the call arguments past the argument registers `regs` to the outgoing argument words at
+the bottom of the frame. Every source is read before any argument register is written. -/
+def stackArgCode (regs : List R) (args : List (Src (Spot R))) : List I :=
+  ((args.drop regs.length).zipIdx).flatMap fun (src, i) => kit.moveTo (.slot (8 * i)) src
 
 /-- The pattern of a call: the stack arguments, the register arguments as one parallel move, the
 call, and the results as another. It refuses results that name one location twice, whose words a
@@ -212,28 +211,26 @@ def selectCall (ctx : SelCtx R) (sym : String) (args : List (Src (Spot R))) (dst
   let argCode ← kit.parallelMove kit.temp (regMoves kit.conv.args args)
   let resultCode ← kit.parallelMove kit.temp
     ((dsts.zip kit.conv.results).map fun (dst, r) => { dst, src := .loc (.reg r) })
-  return kit.stackArgCode args ++ argCode ++ [kit.call sym] ++ resultCode
+  return kit.stackArgCode kit.conv.args args ++ argCode ++ [kit.call sym] ++ resultCode
 
-/-- The pattern of a call of a C function whose result goes through a hidden pointer, on a target
-whose convention passes that pointer otherwise or does not return it: the argument words moved at
-once to the registers `regs` the function takes them from, and the call. The caller does not read
-the pointer back, because it addresses the result in its own frame, so the pattern refuses a
-destination that is live after the call. It also refuses argument words past the registers. -/
+/-- The pattern of a call of a function whose result goes through a hidden pointer, on a target
+whose convention passes that pointer otherwise or does not return it: the argument words past the
+registers `regs` stored to the stack, the others moved at once to those registers, and the call.
+The caller does not read the pointer back, because it addresses the result in its own frame, so
+the pattern refuses a destination that is live after the call. -/
 def selectCallHidden (ctx : SelCtx R) (pc : Nat) (regs : List R) (sym : String)
     (args : List (Src (Spot R))) (dsts : List (Loc R)) : Except String (List I) := do
-  if args.length > kit.conv.args.length || args.length > regs.length then
-    ctx.refuse s!"a call of {sym}, whose result goes through a hidden pointer, with {args.length} argument words"
   if dsts.any fun dst => ctx.live.liveAfterAt pc (Backend.locIndex kit.regNum kit.regCount dst) then
     ctx.refuse s!"a call of {sym} whose hidden result pointer is read after it"
   let argCode ← kit.parallelMove kit.temp (regMoves regs args)
-  return kit.stackArgCode args ++ argCode ++ [kit.call sym]
+  return kit.stackArgCode regs args ++ argCode ++ [kit.call sym]
 
-/-- The pattern of a call: a call of a C function whose result goes through a hidden pointer as
-the target's `hidden` says, when it says so, and otherwise an ordinary call. -/
+/-- The pattern of a call: a call of a function whose result goes through a hidden pointer as the
+convention's `hiddenArgs` says, when it says so, and otherwise an ordinary call. -/
 def selectCallAt (ctx : SelCtx R) (pc : Nat) (sym : String) (args : List (Src (Spot R)))
     (dsts : List (Loc R)) : Except String (List I) :=
-  match kit.hidden with
-  | some regs => if ctx.cHidden.contains sym then kit.selectCallHidden ctx pc regs sym args dsts
+  match kit.conv.hiddenArgs with
+  | some regs => if ctx.hiddenCalls.contains sym then kit.selectCallHidden ctx pc regs sym args dsts
     else kit.selectCall ctx sym args (dsts.map ctx.spot)
   | none => kit.selectCall ctx sym args (dsts.map ctx.spot)
 
@@ -290,22 +287,25 @@ def selectCode (ctx : SelCtx R) : Nat → List (Lin.Instr (Loc R)) → Except St
     let restCode ← selectCode ctx (pc + 1) rest
     return code ++ restCode
 
-/-- The sources the parameter words arrive in: the first in the argument registers, the rest in
-the caller's outgoing argument words above the frame record. -/
-def paramSources (frame : Frame R) (count : Nat) : List (Src (Spot R)) :=
+/-- The sources the parameter words arrive in: the first in the argument registers `regs`, the
+rest in the caller's outgoing argument words above the frame record. -/
+def paramSources (regs : List R) (frame : Frame R) (count : Nat) : List (Src (Spot R)) :=
   (List.range count).map fun i =>
-    if h : i < kit.conv.args.length then .loc (.reg kit.conv.args[i])
-    else .loc (.slot (frame.incomingOffset (i - kit.conv.args.length)))
+    if h : i < regs.length then .loc (.reg regs[i])
+    else .loc (.slot (frame.incomingOffset (i - regs.length)))
 
-/-- The moves of the parameter words to their spots. -/
-def paramMoves (frame : Frame R) (params : List (Spot R)) : List (Move (Spot R)) :=
-  (params.zip (kit.paramSources frame params.length)).map fun (dst, src) => { dst, src }
+/-- The moves of the parameter words, which arrive in the argument registers `regs` and above the
+frame record, to their spots. -/
+def paramMoves (regs : List R) (frame : Frame R) (params : List (Spot R)) :
+    List (Move (Spot R)) :=
+  (params.zip (paramSources regs frame params.length)).map fun (dst, src) => { dst, src }
 
 /-- The prologue: its head, then the parameter words moved to their Lin locations at once. It
 refuses parameters that name one location twice, whose words a parallel move cannot all place. -/
 def prologue (ctx : SelCtx R) (params : List (Spot R)) : Except String (List I) := do
   if !allDistinct params then ctx.refuse "a parameter location named twice"
-  let paramCode ← kit.parallelMove kit.temp (kit.paramMoves ctx.frame params)
+  let paramCode ← kit.parallelMove kit.temp
+    (paramMoves (kit.conv.argRegs ctx.hiddenResult) ctx.frame params)
   return kit.enter ctx.frame ++ paramCode
 
 /-- Whether selection accepts a location: an assignable register, or a spill slot of the frame. -/
@@ -325,7 +325,8 @@ def locIndex : Loc R → Nat := Backend.locIndex kit.regNum kit.regCount
 def ctxOf [BEq R] (fn : Lin.Fn (Loc R)) : SelCtx R :=
   { name := fn.name, frame := Frame.layout kit.frameConv fn, regNum := kit.regNum,
     live := LiveInfo.ofFn kit.locIndex fn,
-    freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1, cHidden := fn.cHidden }
+    freshBase := (fn.code.flatMap instrLabels).foldr max 0 + 1, hiddenResult := fn.hiddenResult,
+    hiddenCalls := fn.hiddenCalls }
 
 /-- Select a Lin function: check its locations, result words, frame and liveness, and emit its
 prologue and the pattern of each instruction. -/

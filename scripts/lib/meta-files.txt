@@ -28,6 +28,8 @@ Millipede/Meta/Labeled.lean
 Millipede/Meta/Layout.lean
 Millipede/Meta/Linear.lean
 Millipede/Meta/Loop.lean
+Millipede/Meta/LoopClause.lean
+Millipede/Meta/LoopInvariant.lean
 Millipede/Meta/Module.lean
 Millipede/Meta/Ops.lean
 Millipede/Meta/Place.lean
@@ -46,3 +48,4 @@ Millipede/Meta/Trace.lean
 Millipede/Meta/Translate.lean
 Millipede/Meta/Unit.lean
 Millipede/Meta/Units.lean
+Millipede/Meta/VcNames.lean

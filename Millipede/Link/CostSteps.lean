@@ -73,7 +73,7 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
     {callCost : String → Nat} {callBound : Lin.CallBound}
     (compiled : FlatCompiled flatFn allocated env placement)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
-      allocated.cHidden)
+      allocated.hiddenCalls)
     (checked : Lin.tickSpan allocated.code = some span)
     (costsLe : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym)
@@ -82,7 +82,7 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
     (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
       machineBound ticks span instrs.length callBound ≤ bound) :
     L.RealisesWithin env placement.code placement.codeBase (L.stackNeed placement allocated)
-      (some bound)
+      allocated.hiddenResult (some bound)
       (flatMeaningWithin L { env := calls, oracle := L.oracle env, syscalls := L.syscalls env }
         flatFn allocated ticks) := by
   obtain ⟨instrs, asm, bytes, selected, assembled, aligned, patched, placed⟩ := compiled.emitted
@@ -131,7 +131,7 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     {callCost : String → Nat} {callBound : Lin.CallBound}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
-      allocated.cHidden)
+      allocated.hiddenCalls)
     (checked : Lin.tickSpan allocated.code = some span)
     (costsLe : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym)

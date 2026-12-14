@@ -909,6 +909,21 @@ def lowerParams (width : Width) (body : Exp) :
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
   | _, _, _, _ => refuse "a signature with the wrong number of parameter classes"
 
+/-- The calls of Millipede functions a term makes, with their signatures. -/
+def callSites : Exp → List (String × Sig)
+  | .call (.fn sym) sig _ => [(sym, sig)]
+  | .letIn _ a b | .seq a b | .ite _ a b => callSites a ++ callSites b
+  | .assign _ rhs => callSites rhs
+  | .loop _ _ _ _ body => callSites body
+  | .matchEnum _ arms => armSites arms
+  | .switch _ _ arms dflt => armSites arms ++ callSites dflt
+  | _ => []
+where
+  /-- The calls the arms of a `match` make. -/
+  armSites : ExpList → List (String × Sig)
+    | .nil => []
+    | .cons arm rest => callSites arm ++ armSites rest
+
 /-- The calls of C functions a term makes, with their symbols and signatures. -/
 def externSites : Exp → List (String × Sig)
   | .call (.externC sym) sig _ => [(sym, sig)]
@@ -924,9 +939,11 @@ where
     | .nil => []
     | .cons arm rest => externSites arm ++ armSites rest
 
-/-- The symbols of the C functions a term calls whose result goes through a hidden pointer. -/
-def hiddenExterns (width : Width) (body : Exp) : List String :=
-  ((externSites body).filter fun site => Convention.hiddenOf width site.2).map (·.1)
+/-- The symbols a term calls, as functions or as C functions, at a signature whose result goes
+through a hidden pointer. -/
+def hiddenCalls (width : Width) (body : Exp) : List String :=
+  ((callSites body ++ externSites body).filter fun site => Convention.hiddenOf width site.2).map
+    (·.1)
 
 /-- Lower one function. The parameter words arrive in slots from 0, the hidden result pointer
 first when there is one. The function's `work` is the iterations of all its word loops, which
@@ -956,7 +973,7 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
     return { name := f.name, params := conv.argWords, results := conv.resultWords,
              slots := alloc.nextSlot, dataBytes := Layout.roundUp alloc.dataMax alloc.dataAlign,
              dataAlign := alloc.dataAlign, body, work := alloc.work,
-             cHidden := hiddenExterns width f.body }
+             hiddenResult := Convention.hiddenOf width f.sig, hiddenCalls := hiddenCalls width f.body }
 
 /-- The symbols a Flat statement calls. -/
 def stmtCallees : Flat.Stmt → List String

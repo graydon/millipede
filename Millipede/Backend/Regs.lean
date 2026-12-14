@@ -26,6 +26,10 @@ structure RegConv (R : Type) where
   callerSaved : List R
   /-- the registers that carry the first argument words of a call, in order -/
   args : List R
+  /-- the registers that carry the first argument words of a call whose result goes through a
+  hidden pointer, the pointer first, when the convention calls such a function its own way: when it
+  passes the pointer otherwise than an ordinary call's first word, or does not give it back -/
+  hiddenArgs : Option (List R) := none
   /-- the registers that carry the result words of a call, in order -/
   results : List R
   /-- the registers the selector reserves for its own patterns, which no value is assigned to -/
@@ -34,6 +38,31 @@ structure RegConv (R : Type) where
   reserved : List R
 
 variable {R : Type} [DecidableEq R]
+
+/-- The registers that carry the first argument words of a call of a function whose result goes
+through a hidden pointer, `true`, or not, `false`. -/
+def RegConv.argRegs (conv : RegConv R) : Bool → List R
+  | true => conv.hiddenArgs.getD conv.args
+  | false => conv.args
+
+omit [DecidableEq R] in
+/-- A call that the convention does not make its own way takes its words in the ordinary
+argument registers. -/
+theorem RegConv.argRegs_ordinary (conv : RegConv R) {hiddenResult : Bool}
+    (ordinary : conv.hiddenArgs.isSome → hiddenResult = false) :
+    conv.argRegs hiddenResult = conv.argRegs false := by
+  cases hiddenResult
+  · rfl
+  · cases h : conv.hiddenArgs
+    · simp [argRegs, h]
+    · simp [h] at ordinary
+
+omit [DecidableEq R] in
+/-- A call whose result goes through a hidden pointer takes its words in the registers
+`hiddenArgs` gives, when it gives some. -/
+theorem RegConv.argRegs_hidden (conv : RegConv R) {regs : List R} (h : conv.hiddenArgs = some regs) :
+    conv.argRegs true = regs := by
+  simp [argRegs, h]
 
 /-- Whether a call destroys the word at a location: a caller-saved register loses it, and a
 register the call keeps and a stack slot do not. -/

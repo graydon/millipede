@@ -82,7 +82,8 @@ def fn (flatFn : Flat.Fn) : Lin.Fn Nat where
   dataBytes := flatFn.dataBytes
   stackSlots := 0
   code := (stmt flatFn.body [] 0).code ++ [.ret []]
-  cHidden := flatFn.cHidden
+  hiddenResult := flatFn.hiddenResult
+  hiddenCalls := flatFn.hiddenCalls
 
 end Millipede.Linearize
 
