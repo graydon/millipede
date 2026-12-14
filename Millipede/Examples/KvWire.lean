@@ -84,7 +84,7 @@ def wire (served : Nat) : Trace.Monitor Conn := âŸ¨Conn.start served, Conn.stepâ
 theorem wire_run (n m : Nat) (c : Conn) (t : List Event) : (wire n).run c t = (wire m).run c t := by
   induction t generalizing c with
   | nil => rfl
-  | cons e t ih => simp [Trace.Monitor.run_cons, wire, ih]
+  | cons e t ih => simp only [Trace.Monitor.run_cons, ih]; rfl
 
 /-! ## The stream of a trace -/
 
