@@ -38,23 +38,13 @@ namespace Millipede.Meta.VcNames
 
 open Lean Meta Elab Tactic
 
-/-- The `Name` that the expression `e`, a literal name as `toExpr` writes it, stands for. -/
-partial def nameOf? (e : Expr) : Option Name :=
-  match e.getAppFnArgs with
-  | (``Name.anonymous, #[]) => some .anonymous
-  | (``Name.str, #[p, .lit (.strVal s)]) | (``Name.mkStr, #[p, .lit (.strVal s)]) =>
-    (nameOf? p).map (.str · s)
-  | (``Name.num, #[p, .lit (.natVal n)]) | (``Name.mkNum, #[p, .lit (.natVal n)]) =>
-    (nameOf? p).map (.num · n)
-  | (n, args) =>
-    -- `Name.mkStr1 "a"` to `Name.mkStr8`, which name their parts in order
-    if (`Lean.Name).isPrefixOf n && (n.getString!.startsWith "mkStr") then
-      args.foldlM (init := Name.anonymous) fun acc a => match a with
-        | .lit (.strVal s) => some (.str acc s)
-        | _ => none
-    else none
+/-- The name that the string literal `e` spells, with the empty string for no name. -/
+def nameOf? (e : Expr) : Option Name :=
+  match e with
+  | .lit (.strVal s) => some (if s.isEmpty then .anonymous else .mkSimple s)
+  | _ => none
 
-/-- The names that the literal list `e` holds. -/
+/-- The names that the literal list `e` of strings spells. -/
 partial def namesOf? (e : Expr) : Option (List Name) :=
   match e.getAppFnArgs with
   | (``List.nil, #[_]) => some []
@@ -81,8 +71,7 @@ structure Origin where
 def originOf? (d : LocalDecl) : Option Origin := do
   let (``Millipede.Loop.Origin, #[names, kind]) := d.type.getAppFnArgs | none
   let (``Millipede.Loop.Names.mk, #[pref, suff, counter, state]) := names.getAppFnArgs | none
-  return { decl := d, pref := (← nameOf? pref).eraseMacroScopes,
-           suff := (← nameOf? suff).eraseMacroScopes, counter := ← nameOf? counter,
+  return { decl := d, pref := ← nameOf? pref, suff := ← nameOf? suff, counter := ← nameOf? counter,
            state := ← namesOf? state, kind := ← nameOf? kind }
 
 /-- The name of the goals that fall in the part `o` of a loop's proof. -/

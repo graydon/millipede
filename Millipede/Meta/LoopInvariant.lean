@@ -25,21 +25,22 @@ namespace Millipede.Loop
 
 /-- The names a loop gives the goals and hypotheses of its proof: those of the invariant's two
 binders, the counter's, and the primed names of the carried variables, with `result` first when
-the body may `return`. This is data. -/
+the body may `return`. Each name is a string, which the program's term may hold, and `mp_vcgen`
+reads it as a name. This is data. -/
 structure Names where
   /-- the name of the invariant's binder for the counter values done -/
-  pref : Lean.Name
+  pref : String
   /-- the name of the invariant's binder for the counter values left -/
-  suff : Lean.Name
-  /-- the counter's name, which is anonymous for a counter written `_` -/
-  counter : Lean.Name
+  suff : String
+  /-- the counter's name, which is empty for a counter written `_` -/
+  counter : String
   /-- the names of the parts of the carried state, in order -/
-  state : List Lean.Name
+  state : List String
 
 /-- A goal comes from the proof of the loop `names`, as the step `kind` of that proof:
 `loop_limit`, `loop_entry`, `loop_step` or `loop_exit`. It holds trivially and only labels the
 goal. -/
-structure Origin (names : Names) (kind : Lean.Name) : Prop where
+structure Origin (names : Names) (kind : String) : Prop where
   intro ::
 
 /-- `Loop.run range limit init body`, with the loop's names and its invariant `inv` over the counter
@@ -59,16 +60,16 @@ invariant at the end of the range when it leaves the loop. The proof restates th
     {body : α → β → Option (Step ρ β)} {names : Names}
     {inv : List α → List α → Option ρ × β → Prop}
     {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
-    (limitOk : Origin names `loop_limit → pre →
+    (limitOk : Origin names "loop_limit" → pre →
       Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
-    (entry : Origin names `loop_entry → pre → inv [] range.toList (none, init))
-    (step : Origin names `loop_step → ∀ (pref : List α) (cur : α) (suff : List α)
+    (entry : Origin names "loop_entry" → pre → inv [] range.toList (none, init))
+    (step : Origin names "loop_step" → ∀ (pref : List α) (cur : α) (suff : List α)
       (_split : range.toList = pref ++ cur :: suff) (s : Option ρ × β),
       inv pref (cur :: suff) s →
         wp (forStep body cur s) (fun r => match r with
           | .yield s' => inv (pref ++ [cur]) suff s'
           | .done s' => inv range.toList [] s') epost)
-    (exit : Origin names `loop_exit → ∀ s, inv range.toList [] s → post s) :
+    (exit : Origin names "loop_exit" → ∀ s, inv range.toList [] s → post s) :
     pre ⊑ wp (runWith range limit init body names inv) post epost := by
   intro hpre
   simp only [runWith, run_eq]

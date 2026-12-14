@@ -2305,6 +2305,10 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   premise a goal and introduces the label as a hypothesis, which `Meta/VcNames.lean` reads to
   name the goal and its hypotheses and then clears. `vcgen` itself names goals only `vc1`,
   `vc2` and so on, and its invariant holes by position, so the names come from the label.
+- `Loop.Names` holds the names as strings and `Loop.Origin` its kind as a string, because the
+  term of a program holds the record and the code audit refuses a term that mentions
+  `Lean.Name`, a part of the machinery of macros and parsers. `mp_vcgen` reads each string back
+  as a name.
 - Lean's `forIn` rule asks a loop that stops early for the invariant at the whole range, so
   `runWith_spec` does too; an invariant of a loop up to `min e N` speaks of
   `min pref.length e`. A rule that asked for the invariant where the loop stopped would need the

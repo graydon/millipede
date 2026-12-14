@@ -159,10 +159,13 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β body : Expr) : TermEl
           (← mkEq result (← mkAppOptM ``Option.none #[ρ])), inv]
       else pure inv
     let names := mkAppN (Lean.mkConst ``Millipede.Loop.Names.mk)
-      #[toExpr prefName.eraseMacroScopes, toExpr suffName.eraseMacroScopes, toExpr tag,
-        toExpr ((`result :: (vars.map (·.1.appendAfter "'")).toList))]
+      #[toExpr (str prefName), toExpr (str suffName), toExpr (str tag),
+        toExpr ("result" :: (vars.map (str <| ·.1.appendAfter "'")).toList)]
     return (← mkLambdaFVars #[pref, suff, s] inv, names)
 where
+  /-- The name `n` as the string that `Loop.Names` holds, empty for no name. -/
+  str (n : Name) : String :=
+    if n.isAnonymous then "" else n.eraseMacroScopes.toString (escape := false)
   /-- Bind each name of `decls` to its value with a `let`, in order. -/
   withLetDecls {γ : Type} (decls : Array (Name × Expr)) (k : Array Expr → TermElabM γ) :
       TermElabM γ :=
