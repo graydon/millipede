@@ -2598,8 +2598,9 @@ ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
 - Each path through the loop's body has its own lemma in `Lz4Proof`, stated in the terms the
   verification conditions use, such as `tracks_write` for a literal and `tracks_match` for a
   match's first bytes. The proof normalizes each remaining goal and closes it with the lemma of
-  its path, and its side conditions are linear arithmetic. This keeps the proof of `decodeBlock`
-  inside the default bound on heartbeats.
+  its path, and its side conditions are linear arithmetic. The proof of `decodeBlock` runs with
+  `mp.proofHeartbeats` at 600000, half as much again as the default, because its goals are many
+  and their contexts large.
 - The copy loops run over `0...<min e N` and break at `e`, and the invariant is asked at the whole
   range after a break or a return, so their invariants count `min pref.length e`, and an early
   return is stated as an implication from `result`.

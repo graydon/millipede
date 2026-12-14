@@ -123,7 +123,9 @@ mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt
 -- The proof's goals are the steps of the loops and the postcondition. `grind` proves most of the
 -- steps of the main loop, the second pass the steps through states 0, 1 and 3, and the third the
 -- postcondition. The last pass normalizes the rest, which are the paths through the literals and
--- the matches, and closes each with the lemma of `Lz4Proof` for its path.
+-- the matches, and closes each with the lemma of `Lz4Proof` for its path. Its goals are many and
+-- their contexts large, so it runs with half as much again as the default bound on its work.
+set_option mp.proofHeartbeats 600000 in
 mp prove decodeBlock by
   mp_vcgen
   all_goals try grind [decodeBlock.Pre, Millipede.Range.bounds_of_split, Millipede.sizeMax]
