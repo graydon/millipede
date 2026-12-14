@@ -2825,3 +2825,36 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - The server writes 0 for a miss and for a put, so the theorem compares each answer with the
   model's through `getD 0`, and a cached value of 0 is indistinguishable from a miss in the
   outbox, as it is in the program.
+
+## The time to elaborate the examples (E5)
+
+- A profile of the six slowest example modules puts most of their time in the automatic proofs
+  of `spec`, which run `vcgen` and then `grind` on each goal, in the bridges that prove `safe`
+  and `contract` from `spec`, in waits for the kernel, and in the partial evaluation of `mp def`.
+  The partial evaluation and the `spec` proofs are kept as they are, because their results are
+  stored in `scripts/meta/generated.txt` and in the proofs that later modules read.
+- `checkSealed` checks a proof in a kernel environment in which the bodies of the module's other
+  functions are opaque. It builds that environment from the environment just after the imports,
+  adding without checks only the constants of the file that the proof uses through their types
+  and values. The file's checked environment would wait until the kernel had checked every
+  declaration added so far, and those checks run one after another in the background, so a
+  proof of a few milliseconds could wait five seconds. The kernel still checks the proof in the
+  sealed environment and each added constant when the file adds it, so no check is dropped.
+  When the imports are not known, or a constant cannot be added, the environment is built from
+  the checked one.
+- The bridge proves at each call that the arguments fit the callee's Core types, by `simp` and
+  `grind` from the callee's precondition. The first proof of a module that needs this fit for a
+  callee `g` proves the private theorem `g.admits_mp`, that arguments meeting `g`'s precondition
+  fit its signature, with the same tactic through `tryProve`, and every later call cites it. The
+  theorem mentions only `g`'s precondition and signature, so `checkSealed` checks it with every
+  body sealed. A generic callee has no such theorem, and neither has a callee whose theorem
+  fails, so the calls of those prove the fit at the call.
+- The automatic attempt at `spec` runs `grind` with `verbose := false`, so a failure reports the
+  goal left without `grind`'s diagnostics. The diagnostics of the failed attempt at
+  `Examples/WireA`'s `putBytes` ran to 7 MB and took 85 s to print, more than half of that
+  module's time. A written proof that replaces the attempt is unaffected.
+- Every module of `MillipedeLib` and of the examples loads the library's shared object as a
+  plugin, so none of them starts until the whole library is compiled and linked, about 245 s
+  into a clean build. After that the longest chain of imports runs through `Examples/WireA`,
+  `KvProto`, `KvStore` and `KvServer` to the test of the key-value program, so these modules set
+  the length of a clean build more than the slowest single module does.
