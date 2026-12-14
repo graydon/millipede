@@ -63,10 +63,8 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
 - An accessor's precondition is a `require` statement put before the statement that uses it, tested
   in the normal form by `Op.ghost` and left out of Core. It is an obligation of the whole statement,
   which is conservative inside a branch of an `if` expression.
-- A loop over an array's elements names `a[i]` and reads it again at each use, so the body sees its
-  own writes. The indices of `a` are numerals or `let`-bound variables, and the body may not bind
-  `a`'s root again. The counter is a hidden variable, and the loop is the range loop of DECISIONS
-  10.
+- A loop over an array's elements is the range loop of DECISIONS 10 with a hidden counter, and
+  names `a[i]` again at each use, as a C pointer to the element would.
 - A reference bound by `let r := &mut p`, or `&p`, is a place alias, bound in `checkBlock` by
   `refAlias?` with no statement, so `r` passed is `&mut p` and a write through `r` writes `p` in
   Core and the normal form alike. Refused: a write through a shared alias, an index that is a

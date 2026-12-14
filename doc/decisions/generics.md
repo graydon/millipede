@@ -76,9 +76,8 @@ and structures" and "Containers".
   elsewhere.
 - No function calls a generic function directly, `Driver.checkCallSigs` and
   `Driver.checkPublishedCalls` refuse it, and `linkUnits` refuses a generic `init` or `step`.
-- The link of a test reads units' objects only in a file that is not a module, so
-  `scripts/test-multimodule.sh` runs `Tests/Programs/GenericHeadline.lean`'s check from a file it
-  writes, and checks that `codec` exits with 88.
+- `scripts/test-multimodule.sh` runs the check of `Tests/Programs/GenericHeadline.lean` from a file
+  it writes, since a test links only in a file that is not a module.
 
 ## Views lent to instances
 

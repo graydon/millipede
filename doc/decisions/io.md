@@ -30,9 +30,6 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
   Its counts are words, because a structure with a `usize` field has no `Data.Fits`.
 - `scripts/examples/bufio.c` buffers 64 KiB of input and output so that an extern call per byte is
   not a system call per byte, and `mp_flush` writes the output before each exit.
-- A loop of `writeAll` states its offset in an `invariant` clause. A slice of a type that fits is
-  admitted whatever computed it, `Effect.admitsPassed_slice`, and `grind` is given
-  `Effect.pow_bits_ge` and `toNat_le_u64`.
 - In `sums`, a program of ten modules, the link takes about two seconds, and an edit of the body of
   `fnvUpdate` rebuilds `SumFnv` alone, in about five seconds.
 - The ledger of every program says `system calls: none`, because `Build.ledger` leaves the list

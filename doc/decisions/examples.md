@@ -14,17 +14,14 @@ implementations each is tested against.
   further than what it has written, so an overlapping match copies the byte just written, and
   `decodeBlock.safe` covers every input.
 - `Lz4Spec.lean` states the block format over lists, and `decodeBlock.spec` says the decoder
-  computes exactly `Spec.decompress`. The proof goes through a byte machine, `Decoder.step`, in
-  `Lz4Proof.lean`: `Decoder.upto_rest` shows each step keeps what the specification makes of the
-  block, and the loop invariant `Decoder.Tracks` ties the variables to the machine. Each path of the
-  body has its own lemma, and the proof runs with `mp.proofHeartbeats` at 600000. The theorem is
-  proved in `Lz4Block.lean` with `mp prove`, because the body is private to its module.
+  computes exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4Proof.lean` that
+  the loop invariant `Decoder.Tracks` ties to the variables. The theorem is proved in
+  `Lz4Block.lean` with `mp prove`, since the body is private, with `mp.proofHeartbeats` at 600000.
 - The encoder is not generic: its input is at most 65536 bytes and its table 4096 entries, and its
   nested loops would make a generic cost quadratic. It writes through a sticky writer and tests
   once. `encodeBlock` promises that its output decompresses to its input at every capacity of at
-  least the input's length. Each part states the bytes it appends while the writer's flag holds, and
-  the loop invariant `Enc.Prefix` is stated on the parse fused with its expansion, so no lemma about
-  the parse of a concatenation is needed.
+  least the input's length; its loop invariant `Enc.Prefix` is stated on the parse fused with its
+  expansion, so no lemma about the parse of a concatenation is needed.
 - `Lz4RoundTrip.lean` proves `encode_decode` from the two postconditions alone. The frame format and
   the reactors are tested, not proved.
 - `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
@@ -123,7 +120,7 @@ implementations each is tested against.
   against `respond`, and exits with 1 on a mismatch. `scripts/examples/kvpair.py` relays bytes
   between client and server, and a byte it flips must make the client exit with 1.
 
-## The LRU cache and the timer
+## The LRU cache
 
 - `LruModel.lean` is a list of entries from least to most recently used, over natural numbers, so
   contracts and model meet without conversions. `Cache.view` reads the slots in order, and the
@@ -133,6 +130,3 @@ implementations each is tested against.
 - The program has no externs, so its trace says nothing; `lru_refines` is stated over a fold of the
   step, `serveBatches`. The server writes 0 for a miss and for a put, so a cached 0 is
   indistinguishable from a miss, in the theorem as in the program.
-- `TimerA.lean` takes elements from a container's front in two loops, each proved by an invariant
-  and about ten lines of cases. `tick` computes the clock in a separate function so that no `if`
-  precedes a loop.

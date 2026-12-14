@@ -25,8 +25,6 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
 - An extern call reads in a caller's proof as one event of that extern's name.
   `Effect.extern_triple` and `Effect.triple_weaken` derive this once per extern by evaluating Core's
   extern call at each width, so a caller's goals never hold the call's bytes.
-- A loop of an effectful normal form carries the world, written `Typed.Carried` in a typed term, and
-  `Loop.Frame.worldOf` reads Core's world from it.
 - A non-generic effectful function has a normal form, with `ensures True` when it states no trace
   contract. A caller with a trace contract reads an effectful callee only through its `Effect.spec`,
   so a callee that such a caller needs states a trace contract, even `ensures True`.
@@ -113,8 +111,8 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
   the same in Core and on the machine.
 - A function publishes its declared budget for each class it declares and its inferred budget for
   every other class with an event, so a lookup reads zero exactly where a callee has no event.
-- A generic function that reaches the world publishes no budget, and its callers publish none and
-  refuse an `events` clause, because an instance's body is not checked against a budget.
+- A generic function that reaches the world publishes no budget because an instance's body is not
+  checked against one.
 - The program theorem assumes `Link.Checked`, that each function passes its check against one
   classification of externs and one budget per symbol. `mp def` proves each check as `f.events_le`.
   `Exp.iterate_le` bounds what a loop adds to any measure, for steps and events alike.

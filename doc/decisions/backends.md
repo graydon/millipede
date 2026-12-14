@@ -32,9 +32,8 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   are proved by `elf_verified`, `macho_verified` and `pe_verified`. Shared parts are the
   little-endian fields and string tables of `Object/Bytes.lean`, segment placement of
   `Object/Image.lean`, and the linker and loader state of `Object/Loader.lean`.
-- An object and an image name their machine, `Obj.Machine`; the linker refuses an object for another
-  machine. Relocation kinds are shared, with `call26` for the AArch64 `bl` and `jal` for the RISC-V
-  `jal ra`, whose fields are the whole instruction word.
+- The linker refuses an object for another machine than its own. Relocation kinds are shared, and
+  `call26` and `jal` patch the whole instruction word.
 - An operating system, `Os` of `Backend/Os.lean`, is how a system call is made, the entry symbol,
   and the functions every executable imports. The calls a program may make are the same on every
   system, by their x86-64 Linux numbers. A system with a table of service functions has each system

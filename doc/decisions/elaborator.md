@@ -34,7 +34,6 @@ describes the proofs of the compiler.
   | 40 statements | 7.8 s | over 400 s |
   | 40 statements, 2 loops of 8 iterations | 9.3 s | 240 s, `denote_eq` not proved |
   | 10 `if`s in sequence, each calling an extern | 7.6 s | 173 s, nothing proved |
-  | `Examples/Http` | 19.5 s | 56 s |
 
   For a function of 10 statements after the first of its module, the typed term and its partial
   evaluation take 0.14 s and `denote_eq` 0.3 s; at 40 statements, 0.6 s and 0.9 s.
@@ -176,6 +175,31 @@ describes the proofs of the compiler.
   instantiates far more lemmas.
 - In a proof by hand, an invariant given to plain `vcgen` is elaborated where a binder of the body
   may shadow its names, and `‹_›` of unknown type takes the first hypothesis.
+
+## The time to elaborate
+
+- The partial evaluation and the automatic `spec` proofs, where the slowest modules spend most of
+  their time, stay as they are, because `scripts/meta/generated.txt` stores their results.
+- `checkSealed` builds its sealed kernel environment from the one just after the imports rather than
+  from the file's checked environment, because the file's environment waits until the kernel has
+  checked every declaration so far, one after another in the background, and a proof of a few
+  milliseconds could wait five seconds. Only a refusal waits for the retry in the checked
+  environment. The retry is needed: a lemma Lean realizes on demand, such as the splitter of a plain
+  definition's `match`, can use auxiliary constants that the elaborator's environment does not find
+  but the kernel's holds, as `smallFirst` of `Tests/Meta.lean` shows. `doc/decisions.md`, under
+  "Modularity", states why no check is dropped.
+- The first proof of a module that needs a callee `g`'s arguments to fit its Core types proves the
+  private theorem `g.admits_mp`, that arguments meeting `g`'s precondition fit its signature, and
+  every later call cites it. It mentions only `g`'s precondition and signature, so `checkSealed`
+  checks it with every body sealed. A generic callee has none, and neither has a callee whose
+  theorem fails, so their calls prove the fit at the call.
+- The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
+  failed attempt at `putBytes` of `Examples/WireA` ran to 7 MB and took 85 s to print.
+- Every module of `MillipedeLib` and of the examples loads the library's shared object as a plugin,
+  so none starts until the whole library is compiled and linked, about 245 s into a clean build.
+  After that the longest chain runs through `Examples/Lz4Block`, `Lz4Frame` and `Lz4` to the LZ4
+  program's test, and `Lz4Block` takes four fifths of it, most of that in the written proof of
+  `decodeBlock`. The next runs through `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
 
 ## Known limits
 
