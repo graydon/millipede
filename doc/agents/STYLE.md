@@ -99,6 +99,10 @@ says plainly when something failed, when a statement turned out false, or when a
      instruction, not by enumerating cases.
    - Do not `cases` or `subst` an equation with a large concrete term on one side. Prove an
      inversion lemma and rewrite with it.
+   - A linear equality between sums is proved as a lemma over fresh `Nat` variables whose context
+     holds nothing else. `omega` reads every hypothesis, and with many equations of large
+     coefficients in the context it stalled for minutes on one column of a field product that
+     took a second as a lemma of its own.
    - State lemmas and hypotheses in simp normal form.
    - A proof over about 60 lines is a sign that a lemma is missing.
    - Models use `List`, `Nat` and `BitVec`. Code over `ByteArray` is proved equal to the model.
@@ -108,6 +112,38 @@ says plainly when something failed, when a statement turned out false, or when a
 9. Program proofs use `Std.WP` with `vcgen`.
 10. What an `mp def` does is stated as its contract, `requires P ensures Q`, and a caller cites the
     callee's contract instead of unfolding it.
+    - A contract of a function that can fail says when it succeeds as well as what its success
+      means, so that a function that always fails does not meet it. The LZ4 encoder's first
+      contract, `result = ok k → …`, was met by `return err ()`.
+    - A contract states what the callee leaves unchanged that a caller relies on, such as a
+      writer's end, because a caller learns nothing that a contract does not say.
+    - Consecutive calls state their contracts as one relation, such as "appends these bytes", and
+      a `trans` lemma composes them, rather than each call's post having its own shape.
+12. Shape a program for its proof before proving it. Splitting code is cheap; a proof over code of
+    the wrong shape costs build time on every later edit.
+    - A loop whose body is a state machine is written as one `mp def` per state, each with a
+      contract stating that state's step of a pure function `step`. The loop's invariant says the
+      variables are the machine after the input read so far, and its proof cites one contract per
+      arm. Written as one body, the LZ4 decoder's proof took about 230 s; split, it takes 33 s.
+      WireGuard's reactor step, proved whole, ran past 20 minutes; split, each part takes seconds.
+    - A function with more than one effectful branch or loop in sequence is split before it is
+      proved, because its path goals multiply: `putLiterals`, with two `if`s and a loop, took 34 s
+      as one function and 23 s as two.
+    - Facts about the machine are lemmas over the pure model, with few parameters. One bridge
+      lemma relates the code's view, such as arrays, cursors and positions, to the model. A lemma
+      that takes both the code's arrays and the machine's fields is fusing the two layers, and its
+      argument list shows it.
+    - A loop invariant is a `Prop` structure. The part of it that covers an early return does not
+      depend on the loop index, so a return meets it over the whole range.
+    - A proof dispatches its path goals by name, `case <path> => exact lemma …`, and runs
+      automation only on side goals, guarded so that it does not spend seconds failing on a path
+      goal. Trying lemmas in turn with `first | apply a | apply b | …` is the enumeration of cases
+      that item 8 warns against.
+    - A specification of an external format is checked against the format's own document. The
+      producer's side is a serialiser that reads as the document, the parser is proved to invert
+      it on well-formed input, and the document's constraints are a `WellFormed` structure that the
+      producer is proved to meet. A round trip through a spec can pass while the spec accepts
+      what real implementations reject: the LZ4 spec omitted the format's end-of-block rules.
 11. Write Lean for a reader who knows compilers but not this proof.
     - A theorem's doc states its claim first, in plain words that stand alone, and then the idea
       of the proof.

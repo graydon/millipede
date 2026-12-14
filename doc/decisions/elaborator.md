@@ -224,5 +224,10 @@ describes the proofs of the compiler.
 - A derived `DecidableEq` of a public inductive is written `deriving @[expose] DecidableEq`, since
   without it `decide` in an importing module is stuck in the kernel. The key-value monitor compares
   phases with `Phase.exits` rather than with equality for the same reason.
+- In a contract, a parameter of type `UInt8` or `UInt64` reads as its `Nat` value while a record's
+  fields keep their Lean types, so a contract that applies a pure function to a byte parameter
+  writes `b.toUInt8`.
+- `case` and `mp_case` match a goal's tag by suffix, so a side goal can take a path's name. Side
+  goals are closed before paths are dispatched by name.
 - `build`, `flags`, `from` and `step` are keywords of the embedding, and a doc comment before `mp
   def` is refused, so the examples use line comments.
