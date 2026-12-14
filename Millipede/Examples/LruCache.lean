@@ -253,8 +253,8 @@ mp prove Cache.clear by
   all_goals try trivial
   -- an empty map and an empty list with no slot used
   case post =>
-    obtain ⟨hm, hm0⟩ := ‹(∀ _, Map.get _ _ = none) ∧ _›
-    obtain ⟨hl, hl0⟩ := ‹Links.Inv _ ∧ _›
+    obtain ⟨hm, hm0⟩ := h_clear
+    obtain ⟨hl, hl0⟩ := h_clear_2
     refine ⟨⟨hl, by simp [hl0], fun k s h => by simp [hm] at h, fun s _ h => by simp at h,
       by simp [hm0]⟩, fun k => by simp [Cache.get, hm]⟩
 
