@@ -107,15 +107,16 @@ def block (key : List Nat) (counter : Nat) (nonce : List Nat) : List Nat :=
 /-- The 64 bytes of a block, each word serialised in little-endian order. -/
 def serialize (ws : List Nat) : List Nat := ws.flatMap (leBytes 4)
 
-/-- The byte `i` of the key stream from the block counter `counter`, for a key and a nonce given
-as words: byte `i % 64` of the block `counter + i / 64`. -/
-def keyByte (kw : List Nat) (counter : Nat) (nw : List Nat) (i : Nat) : Nat :=
-  (serialize (blockOf (stateOf kw (counter + i / 64) nw))).getD (i % 64) 0
+/-- The key stream of `n` blocks from the block counter `counter`, for a key and a nonce given as
+words. -/
+def keyStream (kw : List Nat) (counter : Nat) (nw : List Nat) : Nat → List Nat
+  | 0 => []
+  | n + 1 => serialize (blockOf (stateOf kw counter nw)) ++ keyStream kw (counter + 1) nw n
 
 /-- Each byte of `msg` added to the byte of the key stream at its position, for a key and a nonce
 given as words. -/
 def encryptWords (kw : List Nat) (counter : Nat) (nw : List Nat) (msg : List Nat) : List Nat :=
-  msg.mapIdx fun i m => m ^^^ keyByte kw counter nw i
+  List.zipWith (· ^^^ ·) msg (keyStream kw counter nw ((msg.length + 63) / 64))
 
 /-- The encryption of section 2.4. Decryption is the same function. -/
 def encrypt (key : List Nat) (counter : Nat) (nonce : List Nat) (msg : List Nat) : List Nat :=

@@ -13,6 +13,9 @@ strings whose time depends on their lengths alone, and the ChaCha20 block functi
 A ChaCha20 word has 32 bits and is held in a `UInt64` below `2^32`, so each addition is masked
 and a rotation is two shifts by public amounts. `CtB` checks message tags with these functions
 through their declarations, which publish the labels of their parameters and results.
+
+The contract of `chachaBlock` states that it computes `blockOf` of `Examples/Rfc8439.lean`, the
+block function of the RFC over lists of numbers, for an input whose words are below `2^32`.
 -/
 
 set_option experimental.vcgen true

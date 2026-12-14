@@ -113,29 +113,22 @@ mp def macTag (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (aad ct : &[UIn
   polyPadded (&mut st) (&lens)
   polyFinish (&st) (&mut tag)
 
+-- The low 32 bits of `x` as four little-endian bytes into `w`.
+mp def putWord (w : &mut Writer UInt8) (x : UInt64) requires w.pos + 4 ≤ w.end
+    ensures w'.pos = w.pos + 4 : Unit := do
+  let f := LE4.of (x &&& 0xffffffff)
+  w.put f.bytes[0]
+  w.put f.bytes[1]
+  w.put f.bytes[2]
+  w.put f.bytes[3]
+
 -- The 16 bytes of a tag, released, each word a little-endian field of four bytes.
 mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.pos + 16 ≤ w.end :
     Unit := do
-  let f0 := LE4.of (declassify tag[0] &&& 0xffffffff)
-  let f1 := LE4.of (declassify tag[1] &&& 0xffffffff)
-  let f2 := LE4.of (declassify tag[2] &&& 0xffffffff)
-  let f3 := LE4.of (declassify tag[3] &&& 0xffffffff)
-  w.put f0.bytes[0]
-  w.put f0.bytes[1]
-  w.put f0.bytes[2]
-  w.put f0.bytes[3]
-  w.put f1.bytes[0]
-  w.put f1.bytes[1]
-  w.put f1.bytes[2]
-  w.put f1.bytes[3]
-  w.put f2.bytes[0]
-  w.put f2.bytes[1]
-  w.put f2.bytes[2]
-  w.put f2.bytes[3]
-  w.put f3.bytes[0]
-  w.put f3.bytes[1]
-  w.put f3.bytes[2]
-  w.put f3.bytes[3]
+  putWord (&mut w) (declassify tag[0])
+  putWord (&mut w) (declassify tag[1])
+  putWord (&mut w) (declassify tag[2])
+  putWord (&mut w) (declassify tag[3])
 
 -- Seal `pt` with the additional data `aad` under `key` and `nonce`: write the ciphertext and its
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.

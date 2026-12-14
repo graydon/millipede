@@ -13,6 +13,10 @@ limbs of 26 bits in 64-bit words, and this module does the same: the product of 
 `2^52`, and a sum of five such products, each times five at most, stays below `2^64`. A reduction
 modulo the prime uses `2^130 = 5` modulo the prime, so a carry out of the top limb comes back into
 the bottom one times five.
+
+The contract of `polyBlock` states that one block multiplies modulo the prime: the limbs after it
+stand for the accumulator plus the block, times `r`, modulo `2^130 - 5`. The lemma `mulStep` proves
+it on words, by showing that every product and column sum fits in 64 bits.
 -/
 
 set_option experimental.vcgen true
