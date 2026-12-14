@@ -30,13 +30,67 @@ open Millipede
 
 variable {ℓ : Secrecy}
 
+/-- The word of `ctIsZero`: `x ||| (0 - x)` is at least `2^63` when `x` is not zero, since one
+of `x` and `0 - x` is. -/
+public theorem toNat_isZero (x : UInt64) :
+    (((x ||| (0 - x)) >>> 63) - 1).toNat = if x.toNat = 0 then 2 ^ 64 - 1 else 0 := by
+  by_cases hx : x.toNat = 0
+  · have : x = 0 := UInt64.toNat_inj.mp hx
+    subst this; decide
+  · simp only [hx, ↓reduceIte]
+    have hlt := x.toNat_lt
+    have hneg : (0 - x).toNat = 2 ^ 64 - x.toNat := by
+      rw [UInt64.toNat_sub]; simp; omega
+    have hor : (x ||| (0 - x)).toNat / 2 ^ 63 = 1 := by
+      rw [UInt64.toNat_or, hneg]
+      have h1 := Nat.left_le_or (n := x.toNat) (m := 2 ^ 64 - x.toNat)
+      have h2 := Nat.right_le_or (n := x.toNat) (m := 2 ^ 64 - x.toNat)
+      have h3 : x.toNat ||| (2 ^ 64 - x.toNat) < 2 ^ 64 := Nat.or_lt_two_pow hlt (by omega)
+      omega
+    have : (x ||| (0 - x)) >>> 63 = 1 := by
+      apply UInt64.toNat_inj.mp
+      rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+      exact hor
+    rw [this]; decide
+
+/-- The word of `ctSelect` under a mask of all ones is the first. -/
+public theorem toNat_select_ones (m a b : UInt64) (hm : m.toNat = 2 ^ 64 - 1) :
+    ((a &&& m) ||| (b &&& ~~~m)).toNat = a.toNat := by
+  rw [UInt64.toNat_or, UInt64.toNat_and, UInt64.toNat_and, UInt64.toNat_not, hm,
+    Nat.and_two_pow_sub_one_eq_mod, Nat.mod_eq_of_lt a.toNat_lt]
+  simp
+
+/-- The word of `ctSelect` under a mask of zero is the second. -/
+public theorem toNat_select_zero (m a b : UInt64) (hm : m.toNat = 0) :
+    ((a &&& m) ||| (b &&& ~~~m)).toNat = b.toNat := by
+  rw [UInt64.toNat_or, UInt64.toNat_and, UInt64.toNat_and, UInt64.toNat_not, hm]
+  simp only [Nat.and_zero, Nat.zero_or, Nat.sub_zero]
+  rw [show UInt64.size - 1 = 2 ^ 64 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt b.toNat_lt]
+
 -- All ones when `x` is zero, and zero otherwise: `x ||| (0 -% x)` has its top bit set exactly
 -- when `x` is not zero.
-mp def ctIsZero (x : Labeled ℓ UInt64) : Labeled ℓ UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
+set_option mp.autoProve false in
+mp def ctIsZero (x : Labeled ℓ UInt64) ensures result = if x = 0 then 2 ^ 64 - 1 else 0 :
+    Labeled ℓ UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
+
+mp prove ctIsZero by
+  intro x
+  vcgen [ctIsZero]
+  case vc1 => simp only [ctIsZero.Post]; exact toNat_isZero x
+  all_goals exfalso; simp_all
 
 -- `a` where `mask` is all ones, and `b` where it is zero.
-mp def ctSelect (mask a b : Labeled ℓ UInt64) : Labeled ℓ UInt64 :=
+set_option mp.autoProve false in
+mp def ctSelect (mask a b : Labeled ℓ UInt64)
+    ensures (mask = 2 ^ 64 - 1 → result = a) ∧ (mask = 0 → result = b) : Labeled ℓ UInt64 :=
   (a &&& mask) ||| (b &&& ~~~mask)
+
+mp prove ctSelect by
+  intro mask a b
+  vcgen [ctSelect]
+  simp only [ctSelect.Post]
+  exact ⟨toNat_select_ones mask a b, toNat_select_zero mask a b⟩
 
 -- All ones when the byte strings `a` and `b` are equal, and zero otherwise. Its time depends on
 -- their lengths alone, and strings longer than 4096 bytes are unequal.
