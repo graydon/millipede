@@ -191,6 +191,22 @@ def aead(seed, aad_len=0, pt_len=0, short=0, tamper=0, *_):
     return " ".join(map(str, [len(sealed)] + list(sealed))) + " " + opened
 
 
+def record(seed, len1=0, len2=0, tamper=0, *_):
+    # two records of the plaintexts harness.c generates for `seed`, opened in turn into a buffer of
+    # 4096 bytes: a forged record, or one that does not fit, gives `err` and adds nothing
+    def gen(stream, n):
+        return [(seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                for j in range(n)]
+    results, held = [], []
+    for k, n in enumerate([min(len1, 4000), min(len2, 4000)]):
+        if tamper == k + 1 or len(held) + n > 4096:
+            results.append("E")
+        else:
+            results.append(str(n))
+            held += gen(3 + k, n)
+    return " ".join(results + [str(len(held))] + list(map(str, held)) + ["kept"])
+
+
 def line_server(data):
     # a greeting, the length of each line modulo 1000 in three decimal places, and a closing
     # message
@@ -210,6 +226,7 @@ CALLS = {
     "pool": pool,
     "wire": lambda xs: wire(*xs),
     "aead": lambda xs: aead(*xs),
+    "record": lambda xs: record(*xs),
 }
 
 name = sys.argv[1]

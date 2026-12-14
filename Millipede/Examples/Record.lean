@@ -1,0 +1,49 @@
+module
+
+public import Millipede.Examples.Aead
+
+/-!
+# A record layer over ChaCha20-Poly1305
+
+A record layer reads sealed records from a connection and appends their plaintexts to a receive
+buffer, which the application reads afterwards. A record here is a type byte, a big-endian length
+of two bytes and that many bytes of ciphertext, followed by the tag of 16 bytes, and its header is
+the additional data of the AEAD of `Millipede/Examples/Aead.lean`.
+
+`openRecord` lends the free part of the buffer, cut at the end of what it holds, to `aeadOpen`, so
+the plaintext is written in place with no copy. Both functions are `atomic`, so a record that fails
+to open, whether it is short, too long for the buffer or forged, leaves the buffer and its count
+of bytes as they were, and the next record is read as if the bad one had not arrived.
+-/
+
+set_option experimental.vcgen true
+set_option mp.constantTime true
+
+namespace Millipede.Examples.Record
+
+open Millipede Millipede.Lib Millipede.Examples.Aead
+
+/-- The size of the receive buffer. -/
+public abbrev bufLen : Nat := 4096
+
+-- Open the record `rec` under `key` and `nonce` and append its plaintext to the `used` bytes that
+-- `buf` holds: give the plaintext's length and count it in `used`, or give `err` and leave both as
+-- they were.
+mp def atomic openRecord (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (rec : &[UInt8])
+    (buf : &mut Arr (Secret UInt8) bufLen) (used : &mut usize) requires used ≤ bufLen
+    ensures used' ≤ bufLen : Result Unit usize := do
+  if rec.len < 19 then return err ()
+  let len := rec[1].toUsize * 256 + rec[2].toUsize
+  if rec.len - 19 != len then return err ()
+  if bufLen - used < len then return err ()
+  let start := used
+  match aeadOpen (&key) (&nonce) (&rec[0...<3]) (&rec[3...<3 + len])
+      (&rec[3 + len...<rec.len]) (&mut buf[start...<start + len]) with
+  | err e => return err e
+  | ok n =>
+    used := start + len
+    return ok n
+
+end Millipede.Examples.Record
+
+mp unit
