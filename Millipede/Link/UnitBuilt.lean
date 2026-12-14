@@ -50,7 +50,7 @@ structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : CompileS
   /-- each declaration gives its symbol's signature, stack and cost -/
   decls : ∀ decl ∈ step.unit.interface.exports ++ step.known,
     program.sigs decl.name = some decl.sig ∧ program.symbolStack decl.name = decl.stack ∧
-      program.symbolCost decl.name = decl.bound
+      program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
   /-- the machine's system calls are the toolchain's -/
   syscalls : L.syscalls program.env = L.toolchain.syscalls
 
@@ -323,7 +323,8 @@ costs. -/
 theorem UnitSetting.known_decl (setting : UnitSetting program step) {index : Nat} {sym : String}
     {d : Decl}
     (found : Decl.find? (step.unit.interface.exports.take index ++ step.known) sym = some d) :
-    d.name = sym ∧ program.symbolStack sym = d.stack ∧ program.symbolCost sym = d.bound := by
+    d.name = sym ∧ program.symbolStack sym = d.stack ∧ program.symbolCost sym = d.bound ∧
+      program.symbolSized sym = d.sizeCost := by
   have named : d.name = sym := by simpa using List.find?_some found
   have member := List.mem_of_find?_eq_some found
   have decls := setting.placed.decls d (by
@@ -657,8 +658,10 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
               rw [(runFn_keeps runOk).2]; exact Nat.le_refl _,
             callSigs := ?_, stack := ?_, declared := ?_,
             codeLength := facts.model ▸ facts.codeLength,
-            cost := fun n isSome => fnAt.covers.bound n (declFacts.2.2 ▸ isSome),
-            knownCost := fun sym d found => (setting.known_decl found).2.2,
+            cost := fun n isSome => fnAt.covers.bound n (declFacts.2.2.1 ▸ isSome),
+            knownCost := fun sym d found => (setting.known_decl found).2.2.1,
+            sized := fun b isSome => fnAt.covers.sized b (declFacts.2.2.2.symm.trans isSome),
+            knownSized := fun sym d found => (setting.known_decl found).2.2.2,
             codeCalls := checkCodeCalls_linux facts.calls }, rfl, ?_⟩
   · -- each `inline` function it calls means its body
     intro g isCallee

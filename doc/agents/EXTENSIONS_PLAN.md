@@ -157,8 +157,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   take bytes only, so a DEFLATE-style library next needs interfaces or generic `inline` functions.
 - H5, cost in the sizes of the arguments: half done. Each function's code has a proved step
   bound linear in its arguments' sizes, crc32's `32768 + 32768·len` against its static `2^31`,
-  but the headline still charges each callee one number, so the program's bound is unchanged.
-  Charging callees by their arguments at each call is the next step.
+  and a caller charges a callee that cost at the bounds its arguments have at the call. A reactor
+  that checksums 64-byte records now declares 4.3 billion steps instead of 17.2 billion; most of
+  what remains is the CRC table's construction. The per-element coefficient is large because each
+  step is bounded by twice the whole selected code, and the `cost` clause of the source is still
+  separate from the driver's declaration.
 - E3, the LRU cache refines an LRU model: proved, in 314 lines. The server's answers to any
   sequence of requests are those of a list model of capacity 16 that evicts the least recently
   used key. Each operation's proof is 5 to 15 lines over lists, because C2's contracts already

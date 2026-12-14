@@ -8,10 +8,12 @@ blocks it, and `doc/PROOFS.md` describes what is proved.
 
 The headlines for x86-64, AArch64 and RISC-V 64 rest on no open claim of the passes, and the step
 bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
-selected code, plus the declared cost of each callee called outside every cycle of its code once,
-plus the sum of the costs of the callees called on cycles for each unit of cost the function may
-charge, by `Lin.callBound`. Costs add along a chain of calls and multiply where a loop calls a
-function, which a real run does too.
+selected code, plus the charge of each callee called outside every cycle of its code once, plus
+the sum of the charges of the callees called on cycles for each unit of cost the function may
+charge, by `Lin.callBound`. A callee's charge is its declared cost, or its cost in the sizes of its
+arguments at the static bounds of what the calls pass when that is less, `Driver.chargedCost`.
+Costs add along a chain of calls and multiply where a loop calls a function, which a real run does
+too.
 
 - A callee called in a loop is paid for each unit of cost the whole function charges, not for each
   iteration of its loop, so a function that does much work besides a short loop overstates the
@@ -20,17 +22,27 @@ function, which a real run does too.
   constant that bounds such loops, so the declared cost of a function with such a loop means
   little. `Core.Decl.sizeCost` is a second bound, linear in the sizes of the arguments, which
   `Link.FnBuild.coreWithinSized` proves a function's code keeps; the CRC-32 of
-  `Examples/Udp.lean` declares 2^31 steps, and `32768 + 32768 * s.len` in the sizes. The
-  headline's step bound still uses the numbers: `RealisesWithin`, `CalleesWithin` and
-  `Lin.callBound` take one number per symbol, so a caller charges a callee its declared cost.
-  Carrying `sizeCost` through them needs the sizes of a callee's arguments at each call site, and
-  `ProgramCode.Realises` and the headline's bound need the sizes of the entry's arguments.
+  `Examples/Udp.lean` declares 2^31 steps, and `32768 + 32768 * s.len` in the sizes. A caller
+  charges it at the static bounds of what its calls pass, `Core.Fn.allowed`: a literal, a variable
+  whose bound is a constant, or a slice that ends at one. A slice that ends at a parameter or at a
+  number read from input passes no static bound, so its call is charged the declared cost, and a
+  caller declares only a number, so the bound in the sizes reaches one level of calls. Carrying
+  the sizes further needs a caller's own cost in its arguments' sizes to include its callees'
+  charges at sizes that are linear in its own, and the headline's bound needs nothing more, since a
+  reactor's entry passes only its root.
+- The coefficient for each element, 32768 for the CRC-32, is not the rounding: it is
+  `Link.machineBound`'s `span · 2 · length` for each unit of cost, rounded up to a power of two,
+  because `Backend.SelStep`'s `Reaches` bounds each step of Lin by twice the whole selected code.
+  A bound for each Lin instruction from the code it selects to would replace the code's length by
+  the longest instruction's, and the same bound makes a function of straight-line code, such as
+  the 2^29 steps of the CRC table's `crcTab.make`, cost a multiple of its length rather than its
+  square.
 - `Core.Exp.sized` counts a loop by an argument's size only when its upper bound, or the variable
   its first test compares the counter with, is no larger than an argument, and its body's bound
   does not itself grow with the sizes. The second form, `for i in 0...<min s.len n`, also needs a
-  body that calls nothing and assigns no such variable. A loop of that form that calls a
-  function, a loop nested in a loop over a slice and a loop over a slice held in a field still
-  count their static bound.
+  body that passes no call anything exclusive and assigns no such variable. A loop of that form
+  that passes a call something exclusive, a loop nested in a loop over a slice and a loop over a
+  slice held in a field still count their static bound.
 - A generic declaration estimates its instances' code from the cost model, so the instances of
   the examples that call nothing declare 100 to 1,600 times their code's cost, and an instance
   whose code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span
