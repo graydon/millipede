@@ -146,6 +146,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
 - H4, AAPCS64's hidden result pointer: done, in 112 lines. AArch64 passes the pointer in `x8`
   for calls in both directions and between Millipede functions, the ABI harness runs all 62 cases
   on every target, and the headlines stay proved. A Bool kind on each function made it small.
+- H3, sizes in proofs: keep. `usize` is now a name for `Nat`, so `omega` reads every comparison
+  of sizes and the workarounds are gone. `mp def` adds `x < 2 ^ 32` to the precondition for each
+  size passed by value, which the bridge to Core needs at every width. A structure that holds a
+  size still bounds it in a ghost field. Removing both needs an invariant that every value of a
+  run fits its type, carried through `Exp.sound`.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
