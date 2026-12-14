@@ -15,14 +15,20 @@ are the first `used`.
 The number of slots used is at most 16 by the ghost field `fits`. The invariant `Cache.Inv` is stated on the abstract models of the two containers alone, `Map.get`
 and `Links.toList`, and never on probes or codes: the slots in the order are the used ones, the map
 sends a key to a used slot holding that key, it sends the key of each used slot to that slot, and
-its size is the number of slots used. The model of the cache is `Cache.get`, the value cached under
-a key.
+its size is the number of slots used. What the cache holds is read through `Cache.get`, the value
+cached under a key.
 
-`Cache.get` reads a key's value and moves its slot to the back of the order. `Cache.put` updates a
-cached key, or fills the next unused slot, or, when every slot is used, pops the least recently
-used slot from the front of the order, removes its key from the map and reuses it. The proofs read
-only the contracts of the containers' operations, so the probing of the map and the codes of the
-list never appear in them. `LruServer` serves requests with the cache in another module.
+`Cache.lookup` reads a key's value and moves its slot to the back of the order. `Cache.put`
+updates a cached key, or fills the next unused slot, or, when every slot is used, pops the least
+recently used slot from the front of the order, removes its key from the map and reuses it. The
+proofs read only the contracts of the containers' operations, so the probing of the map and the
+codes of the list never appear in them. `LruServer` serves requests with the cache in another
+module.
+
+The contracts of `Cache.lookup` and `Cache.put` also say which slot each one moves, by
+`Cache.Placed`: the slot that `Cache.slotFor` picks holds the key and the value and moves to the
+back of the order, and every other slot keeps its entry. `LruRefine` derives from this that the
+cache behaves as the model of an LRU cache in `LruModel`.
 -/
 
 set_option experimental.vcgen true
@@ -73,6 +79,49 @@ theorem Cache.Inv.slot_inj {c : Cache} {x y : Nat} {s : UInt64} (hinv : c.Inv)
     (hx : c.index.get x = some s) (hy : c.index.get y = some s) : x = y := by
   have := (hinv.key x s hx).2; have := (hinv.key y s hy).2; grind
 
+/-- The key and the value of slot `s`, as numbers. -/
+def Cache.entry (c : Cache) (s : Nat) : Nat × Nat :=
+  ((c.keys[s]?.getD 0).toNat, (c.vals[s]?.getD 0).toNat)
+
+/-- The slot that `Cache.put` gives key `k`: the key's own slot when it is cached, the next unused
+slot when there is one, and otherwise the least recently used slot, the front of the order. -/
+def Cache.slotFor (c : Cache) (k : Nat) : Nat :=
+  match c.index.get k with
+  | some s => s.toNat
+  | none => if c.used < 16 then c.used else c.order.toList.headD 0
+
+/-- Slot `s` of `c'` holds key `k` and value `v` and has moved to the back of `c`'s order as the
+most recently used, and every other slot keeps its entry from `c`. This is proof-only. -/
+structure Cache.Placed (c c' : Cache) (s k v : Nat) : Prop where
+  /-- the slot leaves the order and comes back at its end -/
+  order : c'.order.toList = c.order.toList.erase s ++ [s]
+  /-- the slot holds the key and the value, and the others are as they were -/
+  entry : ∀ t, c'.entry t = if t = s then (k, v) else c.entry t
+
+/-- The entries of a cache whose slot `s` took key `k` and value `v`: slot `s` holds them, and the
+others are as they were. -/
+theorem Cache.entry_set {c c' : Cache} {s : Nat} {k v : UInt64} {h1 h2 : s < 16}
+    (hkeys : c'.keys = c.keys.set s k h1) (hvals : c'.vals = c.vals.set s v h2) (t : Nat) :
+    c'.entry t = if t = s then (k.toNat, v.toNat) else c.entry t := by
+  simp only [Cache.entry, hkeys, hvals, Vector.getElem?_set]
+  split <;> rename_i h
+  · simp [h]
+  · simp [Ne.symm h]
+
+/-- When a cached key's slot takes the value `v` and moves to the back of the order, the key and
+`v` are placed in the slot `Cache.slotFor` picks, because the slot already holds the key. -/
+theorem Cache.Inv.placed {c c' : Cache} {k s v : UInt64} {hs : s.toNat < 16} (hinv : c.Inv)
+    (hk : c.index.get k.toNat = some s) (hkeys : c'.keys = c.keys)
+    (hvals : c'.vals = c.vals.set s.toNat v hs)
+    (hord : c'.order.toList = c.order.toList.erase s.toNat ++ [s.toNat]) :
+    c.Placed c' (c.slotFor k.toNat) k.toNat v.toNat := by
+  have hkey : c.keys[s.toNat] = k := by
+    have := (hinv.key _ s hk).2
+    simp only [Vector.getElem?_eq_getElem hs, Option.map_some, Option.some.injEq] at this
+    exact UInt64.toNat_inj.mp this
+  simp only [Cache.slotFor, hk]
+  exact ⟨hord, Cache.entry_set (h1 := hs) (by rw [hkeys, ← hkey]; simp) hvals⟩
+
 /-- Writing a value into the slot of key `k` caches it under `k` and changes no other key. -/
 theorem Cache.Inv.setVal {c b : Cache} {k : Nat} {s v : UInt64} {hs : s.toNat < 16}
     (hinv : c.Inv) (hk : c.index.get k = some s) (hidx : b.index = c.index)
@@ -97,10 +146,11 @@ theorem Cache.Inv.fill {c : Cache} {idx : Map UInt64 16} {ord : Links 16} {k v :
     let c' : Cache :=
       Cache.mk idx ord (c.keys.set c.used k h1) (c.vals.set c.used v h2) (c.used + 1) hf
     c'.Inv ∧ c'.get k.toNat = some v.toNat ∧
-      (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) := by
+      (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) ∧
+      c.Placed c' (c.slotFor k.toNat) k.toNat v.toNat := by
   intro c'
   have hu : (UInt64.ofNat c.used).toNat = c.used := by simp; omega
-  refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_, fun _ x hx => ?_⟩
+  refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_, fun _ x hx => ?_, ?_⟩
   · simp only [c', hord.2, List.mem_append, List.mem_singleton, hinv.slots]; omega
   · simp only [c', hidx] at hs
     split at hs
@@ -124,6 +174,11 @@ theorem Cache.Inv.fill {c : Cache} {idx : Map UInt64 16} {ord : Links 16} {k v :
     | some s =>
       have hne : s.toNat ≠ c.used := Nat.ne_of_lt (hinv.key x s h).1
       simp [Vector.getElem?_set, Ne.symm hne]
+  · -- the next unused slot, which is not in the order, takes the entry
+    have hnot : c.used ∉ c.order.toList := fun h => Nat.lt_irrefl _ ((hinv.slots _).mp h)
+    simp only [Cache.slotFor, hk, h1, ↓reduceIte]
+    exact ⟨by simp [c', hord.2, List.erase_of_not_mem hnot],
+      Cache.entry_set (h1 := h1) (h2 := h2) rfl rfl⟩
 
 /-- Evicting the least recently used slot `j`, the front of the list, and filling it with a new
 key keeps the invariant and caches the key. -/
@@ -138,7 +193,8 @@ theorem Cache.Inv.evict {c : Cache} {ord0 ord : Links 16} {idx1 idx2 : Map UInt6
     (hord : ord.Inv ∧ ord.toList = ord0.toList ++ [j]) :
     let c' : Cache := Cache.mk idx2 ord (c.keys.set j k h1) (c.vals.set j v h2) c.used hf
     c'.Inv ∧ c'.get k.toNat = some v.toNat ∧
-      (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) := by
+      (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) ∧
+      c.Placed c' (c.slotFor k.toNat) k.toNat v.toNat := by
   intro c'
   have hjL : j ∈ c.order.toList := hpop ▸ List.mem_cons_self
   have hju : j < c.used := (hinv.slots j).mp hjL
@@ -147,7 +203,8 @@ theorem Cache.Inv.evict {c : Cache} {ord0 ord : Links 16} {idx1 idx2 : Map UInt6
   have hj64 : (UInt64.ofNat j).toNat = j := by simp; omega
   have hkj : idx1.get k.toNat = none := by rw [hidx1]; split <;> simp [hk]
   have hslotj := hinv.slot j hj hju
-  refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_, fun h => absurd h hfull⟩
+  refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_,
+    fun h => absurd h hfull, ?_⟩
   · simp only [c', hord.2, ← hinv.slots, hpop, List.mem_append, List.mem_cons, List.not_mem_nil,
       or_false]
     exact or_comm
@@ -178,6 +235,9 @@ theorem Cache.Inv.evict {c : Cache} {ord0 ord : Links 16} {idx1 idx2 : Map UInt6
       simp [Ne.symm hsj, hne, hidx1, hne', hslot]
   · simp [c', hsize2, hkj, hsize1, hinv.size]
   · simp [c', Cache.get, hidx2, hj64]
+  · -- the least recently used slot takes the entry and moves to the back
+    simp only [Cache.slotFor, hk, hfull, ↓reduceIte, hpop, List.headD_cons]
+    exact ⟨by simp [c', hord.2, hpop], Cache.entry_set (h1 := h1) (h2 := h2) rfl rfl⟩
 
 -- empty the cache, which the server's `init` calls
 set_option mp.autoProve false in
@@ -201,7 +261,8 @@ mp prove Cache.clear by
 -- move slot `i` to the back of the order, as the most recently used
 set_option mp.autoProve false in
 mp def Cache.touch (c : &mut Cache) (i : usize) requires c.Inv ∧ i < c.used
-    ensures c'.Inv ∧ c'.index = c.index ∧ c'.vals = c.vals : Unit := do
+    ensures c'.Inv ∧ c'.index = c.index ∧ c'.vals = c.vals ∧ c'.keys = c.keys ∧
+      c'.order.toList = c.order.toList.erase i ++ [i] : Unit := do
   Links.unlink (&mut c.order) i
   Links.pushBack (&mut c.order) i
 
@@ -221,17 +282,28 @@ mp prove Cache.touch by
   case post =>
     obtain ⟨hp, hp'⟩ := ‹Links.Inv _ ∧ _ = _ ++ _›
     obtain ⟨-, hu'⟩ := ‹Links.Inv _ ∧ _ = List.erase _ _›
-    refine ⟨⟨hp, fun s => ?_, hinv.key, hinv.slot, hinv.size⟩, trivial, trivial⟩
+    refine ⟨⟨hp, fun s => ?_, hinv.key, hinv.slot, hinv.size⟩, trivial, trivial, trivial,
+      by rw [hp', hu']⟩
     dsimp only
     rw [hp', hu', List.mem_append, List.mem_singleton,
       (Links.Inv.nodup hinv.order).mem_erase_iff, hinv.slots]
     by_cases hs : s = i <;> simp [hs, hi]
 
+/-- When `touch` moves a cached key's slot to the back, the key and its value are placed in the
+slot `Cache.slotFor` picks. -/
+theorem Cache.Inv.placed_touch {c c' : Cache} {k s : UInt64} (hinv : c.Inv)
+    (hk : c.index.get k.toNat = some s) (hs : s.toNat < 16)
+    (ht : Cache.touch.Post c s.toNat () c') :
+    c.Placed c' (c.slotFor k.toNat) k.toNat (c'.vals[s.toNat]'hs).toNat :=
+  hinv.placed (hs := hs) hk ht.2.2.2.1 (by rw [ht.2.2.1]; simp) ht.2.2.2.2
+
 -- the value cached under `k`, which makes `k` the most recently used, or `err` when it is absent
 set_option mp.autoProve false in
 mp def Cache.lookup (c : &mut Cache) (k : UInt64) requires c.Inv
     ensures c'.Inv ∧ (∀ x, c'.get x = c.get x) ∧ (∀ v, result = ok v → c.get k = some v.toNat) ∧
-      (result = err () → c.get k = none) : Result Unit UInt64 := do
+      (result = err () → c.get k = none) ∧
+      (∀ v, result = ok v → c.Placed c' (c.slotFor k) k v.toNat) ∧ (result = err () → c' = c) :
+    Result Unit UInt64 := do
   match Map.find (&c.index) k with
   | err e => return err e
   | ok s =>
@@ -244,6 +316,9 @@ mp prove Cache.lookup by
   all_goals try contradiction
   case pre.Millipede.Lib.Map.find => simp [Map.find.Pre]
   all_goals obtain ⟨hok, herr⟩ := ‹Map.find.Post _ _ _›
+  -- a hit moves the key's slot to the back of the order with its entry
+  all_goals try
+    have := (‹c.Inv›).placed_touch (hok _ ‹_ = ok _›) (by assumption) ‹Cache.touch.Post _ _ _ _›
   all_goals simp only [Cache.lookup.Pre, Cache.lookup.Post, Cache.touch.Pre, Cache.touch.Post] at *
   -- the map gives the key's slot, which is used, and the cache's value is the slot's
   all_goals have := Cache.fits c
@@ -255,8 +330,8 @@ mp prove Cache.lookup by
 -- recently used entry
 set_option mp.autoProve false in
 mp def Cache.put (c : &mut Cache) (k v : UInt64) requires c.Inv
-    ensures c'.Inv ∧ c'.get k = some v ∧ (c.used < 16 → ∀ x, x ≠ k → c'.get x = c.get x) :
-    Unit := do
+    ensures c'.Inv ∧ c'.get k = some v ∧ (c.used < 16 → ∀ x, x ≠ k → c'.get x = c.get x) ∧
+      c.Placed c' (c.slotFor k) k v : Unit := do
   match Map.find (&c.index) k with
   | ok s =>
     let i := s.toUsize
@@ -304,8 +379,9 @@ mp prove Cache.put by
     have := (hinv.key _ _ hok).1
     exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, this, by omega⟩
   case post.find_ok =>
-    obtain ⟨hset, hother⟩ := hinv.setVal hok htouch.2.1 htouch.2.2
-    exact ⟨htouch.1, hset, fun _ => hother⟩
+    obtain ⟨hset, hother⟩ := hinv.setVal hok htouch.2.1 htouch.2.2.1
+    exact ⟨htouch.1, hset, fun _ => hother,
+      hinv.placed hok htouch.2.2.2.1 htouch.2.2.1 htouch.2.2.2.2⟩
   -- a new key in a cache with a slot unused: the next slot takes it
   case pushBack.find_err.then.insert_ok =>
     exact ⟨hinv.order, by assumption, fun h => absurd ((hinv.slots _).mp h) (Nat.lt_irrefl _),
