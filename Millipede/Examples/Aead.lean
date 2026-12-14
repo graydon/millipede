@@ -210,7 +210,7 @@ mp prove decryptTo by
 set_option mp.autoProve false in
 mp def macTag (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (aad ct : &[UInt8])
     (tag : &mut Arr (Secret UInt64) 4) requires aad.len ≤ maxLen ∧ ct.len ≤ maxLen
-    ensures Words (nats kw) → Words (nats nw) →
+    ensures Words (nats kw) → Words (nats nw) → Words (nats tag') ∧
       serialize (nats tag') = Rfc8439.mac ((serialize (blockOf (stateOf (nats kw) 0 (nats nw)))).take 32)
         (Rfc8439.macData (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)) : Unit := do
   let mut otk : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -264,6 +264,7 @@ mp prove macTag by
         rw [hr1, hm1] at hm2
         rw [hr2, hr1, hm2] at hm3
         have hB' : nats otk = blockOf (stateOf (nats kw) 0 (nats nw)) := by simpa using hB
+        refine ⟨htw, ?_⟩
         rw [Rfc8439.serialize_eq_leBytes _ htw, htv, ← hB', Rfc8439.mac_words _ hBw,
           Rfc8439.macBlocks_macData, ← hr, show 4 * (nats tg).length = 16 by simp [nats],
           show (2 : Nat) ^ 128 = 256 ^ 16 from rfl, Rfc8439.leBytes_mod, hp3', hp2', hp1', hpad, hm3]
@@ -394,21 +395,33 @@ mp prove aeadSeal by
           rw [hd, hw.1, hput.1.2, hw3.1, hx, hu1.1, hb1]
           rw [written, hct, Rfc8439.aeadSeal_eq _ _ (aad.toList.map UInt8.toNat)
             (pt.toList.map UInt8.toNat) _ _ _ (serialize (nats tg)) hK hN rfl
-            (by rw [hmac hWK hWN, hsa, hsc'])]
+            (by rw [(hmac hWK hWN).2, hsa, hsc'])]
   all_goals first
     | (simp_all [keyWords.Pre, nonceWords.Pre]; done)
     | grind [encryptTo.Pre, macTag.Pre, putTag.Pre, encryptTo.Post]
 
 -- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
 -- whether a tag holds is what opening shows.
-mp def tagHolds (diff : Secret UInt64) : UInt64 := declassify (ctIsZero diff)
+mp def tagHolds (diff : Secret UInt64) ensures result = if diff = 0 then 2 ^ 64 - 1 else 0 :
+    UInt64 := declassify (ctIsZero diff)
 
 -- Open the ciphertext `ct` with the additional data `aad` and the 16 bytes of the tag `received`
 -- under `key` and `nonce`: when the tag is the ciphertext's, write the plaintext into the first
 -- `ct.len` elements of `out` and give its length, and otherwise give `err` and leave `out` as it
 -- was. The tags are compared in constant time, and only whether they are equal is released.
+set_option mp.autoProve false in
 mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
-    (ct : &[UInt8]) (received : &[UInt8]) (out : &mut [Secret UInt8]) : Result Unit usize := do
+    (ct : &[UInt8]) (received : &[UInt8]) (out : &mut [Secret UInt8])
+    ensures (∀ n, result = ok n → n = ct.len ∧
+        Rfc8439.aeadOpen (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (received.toList.map UInt8.toNat) = some ((out'.toList.map UInt8.toNat).take n)) ∧
+      (result = err () → maxLen < aad.len ∨ maxLen < ct.len ∨ out.len < ct.len ∨
+        received.len ≠ 16 ∨
+        Rfc8439.aeadOpen (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (received.toList.map UInt8.toNat) = none) :
+    Result Unit usize := do
   if maxLen < aad.len || maxLen < ct.len then return err ()
   if out.len < ct.len || received.len != 16 then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
@@ -418,12 +431,103 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
   let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
   macTag (&kw) (&nw) aad ct (&mut tag)
   let mut diff := 0
-  for k in 0...<4 do
+  -- the difference is zero while each word of the tag is the word of the bytes received
+  for k in 0...<4 invariant pref _ => (diff' = 0 ↔ ∀ j (h : j < 4), j < pref.length →
+      tag[j].toNat = Rfc8439.padWord (received.toList.map UInt8.toNat) (j * 4)) do
     diff := diff ||| (tag[k] ^^^ wordAt received (k * 4))
   if tagHolds diff == 0 then return err ()
   let mut w := out.writer
   decryptTo (&kw) (&nw) ct (&mut w)
   return ok ct.len
+
+mp prove aeadOpen by
+  mp_vcgen
+  -- each word compared adds its difference
+  mp_case loop_step =>
+    first
+      | (exfalso; contradiction)
+      | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
+      | rename_i hx hr
+        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+        simp only [wordAt.Post, and_self, ite_true, Slice.toList_toVector] at hx hr
+        rw [hx] at hr
+        rw [Rfc8439.or_xor_eq_zero64, hinv]
+        simp only [List.length_append, List.length_singleton]
+        constructor
+        · rintro ⟨hall, heq⟩ j hj hl
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hl with hl | rfl
+          · exact hall j hj hl
+          · rw [heq]; exact hr
+        · intro hall
+          exact ⟨fun j hj hl => hall j hj (by omega),
+            UInt64.toNat_inj.mp ((hall _ ‹_› (by omega)).trans hr.symm)⟩
+  mp_case loop_entry => simp
+  mp_case loop_exit =>
+    first
+      | (exfalso; contradiction)
+      | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
+      | ((fail_if_success show aeadOpen.Post _ _ _ _ _ _ _ _); grind [decryptTo.Pre])
+      | show aeadOpen.Post _ _ _ _ _ _ (ok _) _
+        rename_i kw hkw _ nw hnw sa hsa sc hsc _ tg hmac hr hne w0 hw0 _ sd hsd hso v1 hv1 _ d1 b1 hdec
+          _ hd
+        simp only [keyWords.Post, nonceWords.Post, macTag.Post, decryptTo.Post, tagHolds.Post,
+          Window.pos, Slice.len, Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true,
+          Slice.toList_ofVector, Slice.toList_toVector, List.drop_zero, length_range_usize] at *
+        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
+        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
+        obtain ⟨hWT, hT⟩ := hmac hWK hWN
+        -- the tag holds, so the opening is the decryption
+        have h16 : received.toList.length = 16 := by simpa using ‹¬(_ != 16) = true›
+        have hdiff : diff' = 0 := by
+          refine Decidable.byContradiction fun h => hne ?_
+          have h' : diff'.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp (by simpa using e))
+          rw [if_neg h'] at hr
+          have : r = 0 := UInt64.toNat_inj.mp (by simpa using hr)
+          simp [this]
+        have hmatch : serialize (nats tg) = received.toList.map UInt8.toNat :=
+          (Rfc8439.tags_match tg _ hWT (by simp [h16]) (by simp; exact fun a _ => a.toNat_lt)).2
+            fun j hj => hinv.1 hdiff j hj hj
+        refine ⟨⟨fun n hn => ?_, fun hn => nomatch hn⟩, fun _ he => nomatch he⟩
+        cases hn
+        refine ⟨rfl, ?_⟩
+        rw [Rfc8439.aeadOpen_eq (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (received.toList.map UInt8.toNat) (nats kw) (nats nw) (serialize (nats tg)) hK hN
+          (by rw [hT, hsa, hsc]), if_pos hmatch]
+        -- the plaintext is what `decryptTo` wrote
+        have hb1 : b1.lo = ct.toList.length := by
+          have := hdec.1.1; have := hv1.1; have := hw0.1; rw [hsd] at *; omega
+        rw [hd, ← hb1]
+        show _ = some (written _ _)
+        rw [hdec.1.2 hWK hWN, hv1.1, hso, hw0.1, written, List.take_zero, List.nil_append, hsd]
+      | show aeadOpen.Post _ _ _ _ _ _ (err _) _
+        rename_i kw hkw _ nw hnw sa hsa hsc _ tg hmac hr heq
+        simp only [keyWords.Post, nonceWords.Post, macTag.Post, tagHolds.Post, and_self, ite_true,
+          Slice.toList_toVector, List.drop_zero, length_range_usize] at *
+        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
+        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
+        obtain ⟨hWT, hT⟩ := hmac hWK hWN
+        -- the tag does not hold, so there is no opening
+        have h16 : received.toList.length = 16 := by simpa using ‹¬(_ != 16) = true›
+        have hdiff : diff' ≠ 0 := by
+          intro h
+          have : r = 0 := by simpa using heq
+          simp [h, this] at hr
+        have hne' : serialize (nats tg) ≠ received.toList.map UInt8.toNat := fun hm =>
+          hdiff (hinv.2 fun j hj _ =>
+            (Rfc8439.tags_match tg _ hWT (by simp [h16]) (by simp; exact fun a _ => a.toNat_lt)).1 hm j hj)
+        refine ⟨⟨fun n hn => (nomatch hn), fun _ => Or.inr (Or.inr (Or.inr (Or.inr ?_)))⟩,
+          fun _ _ => rfl⟩
+        exact (Rfc8439.aeadOpen_eq (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+          (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
+          (received.toList.map UInt8.toNat) (nats kw) (nats nw) (serialize (nats tg)) hK hN
+          (hT.trans (by simp only [hsa, hsc]))).trans (if_neg hne')
+  all_goals first
+    | (exfalso; contradiction)
+    | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
+    | (refine ⟨⟨fun n hn => (nomatch hn), fun _ => ?_⟩, fun _ _ => rfl⟩; simp_all [maxLen, Slice.len])
+    | (simp; done)
+    | grind [keyWords.Pre, nonceWords.Pre, macTag.Pre, wordAt.Pre, tagHolds.Pre, decryptTo.Pre]
 
 end Millipede.Examples.Aead
 

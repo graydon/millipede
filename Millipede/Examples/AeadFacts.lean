@@ -699,4 +699,43 @@ theorem aeadSeal_eq (K N A P kw nw ct tg : List Nat) (hk : kw = leWords K) (hn :
   subst_vars
   simp only [aeadSeal, tag, macKey, block, initState, encrypt]
 
+/-- An opening is the decryption when the tag over the ciphertext is the tag received, for the words
+of the key and the nonce. -/
+theorem aeadOpen_eq (K N A C R kw nw tg : List Nat) (hk : kw = leWords K) (hn : nw = leWords N)
+    (htg : tg = mac ((serialize (blockOf (stateOf kw 0 nw))).take 32) (macData A C)) :
+    aeadOpen K N A C R = if tg = R then some (encryptWords kw 1 nw C) else none := by
+  subst_vars
+  simp only [aeadOpen, tag, macKey, block, initState, encrypt]
+  split <;> simp_all
+
+/-- A difference of words gathered with `|||` stays zero exactly while each word equals the word
+it is compared with. -/
+theorem or_xor_eq_zero (d a b : Nat) : d ||| (a ^^^ b) = 0 ↔ d = 0 ∧ a = b := by
+  rw [Nat.or_eq_zero_iff]
+  refine and_congr Iff.rfl ⟨fun h => ?_, fun h => h ▸ Nat.xor_self a⟩
+  have := congrArg (· ^^^ b) h
+  simpa [Nat.xor_assoc] using this
+
+/-- The same for words of 64 bits. -/
+theorem or_xor_eq_zero64 (d a b : UInt64) : d ||| (a ^^^ b) = 0 ↔ d = 0 ∧ a = b := by
+  simp only [← UInt64.toNat_inj, UInt64.toNat_or, UInt64.toNat_xor, UInt64.toNat_zero]
+  exact or_xor_eq_zero _ _ _
+
+/-- The bytes of a tag of four words are 16 bytes received exactly when each word is the
+little-endian word of its four bytes, which is what comparing word by word checks. -/
+theorem tags_match (tg : Vector UInt64 4) (R : List Nat) (hw : Words (nats tg))
+    (hl : R.length = 16) (hb : ∀ x ∈ R, x < 256) :
+    serialize (nats tg) = R ↔ ∀ j (h : j < 4), tg[j].toNat = padWord R (j * 4) := by
+  rw [serialize_eq_iff _ _ hw (by simp [nats]) hl hb, nats, Millipede.Lib.toList_four]
+  simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true]
+  constructor
+  · rintro ⟨h0, h1, h2, h3⟩ j hj
+    match j, hj with
+    | 0, _ => exact h0
+    | 1, _ => exact h1
+    | 2, _ => exact h2
+    | 3, _ => exact h3
+  · intro h
+    exact ⟨h 0 (by decide), h 1 (by decide), h 2 (by decide), h 3 (by decide)⟩
+
 end Millipede.Examples.Rfc8439
