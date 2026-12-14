@@ -153,6 +153,22 @@ closed. -/
 @[expose] public def connOf (r : Server) : Spec.Conn :=
   ⟨⟨r.eng.store.view, r.served.val.toNat⟩, r.eng.io.input, r.eng.io.owed, r.closed⟩
 
+/-- Nothing is owed once the response is written. -/
+public theorem Io.owed_nil (io : Io) (h : io.txLen ≤ io.txPos) : io.owed = [] := by
+  simp [Io.owed]; omega
+
+/-- The bytes owed while a response is pending are its next byte and those owed once it is
+written. -/
+public theorem Io.owed_next {io io' : Io} (h : io.txPos < io.txLen) (pos : io'.txPos = io.txPos + 1)
+    (tx : io'.tx = io.tx) (len : io'.txLen = io.txLen) :
+    io.owed = (io.tx[io.txPos]'(by have := io.lenOk; omega)).toNat :: io'.owed := by
+  have := io.lenOk
+  simp only [Io.owed, pos, tx, len]
+  rw [← List.map_cons, List.drop_eq_getElem_cons (by simp; omega)]
+  simp
+
+grind_pattern Io.owed_next => io.owed, io'.owed
+
 /-- Writing byte `j` of an array and keeping one more byte keeps that byte after the others. -/
 public theorem bytesOf_set {m j : Nat} (a : Arr UInt8 m) (h : j < m) (c : UInt8) :
     bytesOf (a.set j c h) (j + 1) = bytesOf a j ++ [c.toNat] := by
@@ -245,6 +261,12 @@ public theorem feed_input {io io' : Io} {c : UInt8} {last : Bool} (h : feed.Post
       · obtain ⟨fg, fr⟩ := fnone (by omega)
         simp [Io.input, Spec.Input.feed, c0, c1, z, fl, fg, fr, hlen, g, Spec.frameMax, d1, d2]
 
+grind_pattern feed_input => feed.Post io c last io'
+
+/-- A byte read as a word is the same byte. -/
+theorem byte_of {a : UInt64} (h : a.toNat < 256) : a.toUInt8.toNat = a.toNat := by
+  simp [UInt64.toNat_toUInt8]; omega
+
 -- parse the first `n` bytes of `rx` as a request
 set_option mp.autoProve false in
 mp def parseFrame (rx : &Arr UInt8 64) (n : usize) (q : &mut Request) requires n ≤ 64
@@ -323,11 +345,15 @@ mp prove serve by
 -- request to quit, or read the next byte of a request, serving it when it is the last
 -- the monitor's run reads the phase of the root before and after the action
 attribute [local grind =] phaseOf Io.phase Phase.read Phase.write Phase.exits Server.Wf Io.Wf
-  Io.Framed in
+  Io.Framed connOf Spec.Conn.step Spec.Conn.read Spec.Conn.write Spec.Conn.exit Io.input Io.owed_nil
+  Spec.Input.isIdle byte_of Spec.Model.serveFrame Spec.Model.receive Spec.countMax
+  cfg0 in
 mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
     events [stdio ≤ 2, proc ≤ 2] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
-      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) :
+      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) ∧
+      (r.cfg = cfg0 → Trace.Always readByte.Assumption events →
+        (Spec.wire 0).run (connOf r) events = some (connOf r')) :
     Unit := do
   if r.closed then
     let _ := exit 0
@@ -354,9 +380,20 @@ mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [s
 
 -- reset the connection and owe the client the greeting, a response of identifier 0 whose value is
 -- `kv1`, which `val` holds afterwards
-attribute [local grind =] Io.Framed in
+/-- The first three bytes of a value after `greet` writes `kv1` to them. -/
+theorem take_kv1 (v : Vector UInt8 32) (h0 : 0 < 32) (h1 : 1 < 32) (h2 : 2 < 32) :
+    List.take 3 (List.map UInt8.toNat (((v.set 0 107 h0).set 1 118 h1).set 2 49 h2).toList) =
+      [107, 118, 49] := by
+  apply List.ext_getElem (by simp)
+  intro i hi _
+  simp at hi
+  have : i = 0 ∨ i = 1 ∨ i = 2 := by omega
+  rcases this with rfl | rfl | rfl <;> simp
+
+set_option mp.autoProve false in
 mp def greet (io : &mut Io) (val : &mut Arr UInt8 32)
-    ensures io'.hdr = 0 ∧ io'.txPos = 0 ∧ io'.Framed : Unit := do
+    ensures io'.hdr = 0 ∧ io'.txPos = 0 ∧ io'.Framed ∧ io'.owed = Spec.greeting.encode :
+    Unit := do
   io.hdr := 0
   io.txPos := 0
   val[0] := 107
@@ -365,10 +402,22 @@ mp def greet (io : &mut Io) (val : &mut Arr UInt8 32)
   let n := respond (&mut io.tx) statusOk 0 (&val) 3
   io.txLen := n
 
+mp prove greet by
+  intro io val
+  vcgen [greet, greet.Pre, greet.Post]
+  all_goals simp only [greet.Pre, greet.Post, respond.Pre, respond.Post, Io.Framed] at *
+  all_goals try refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals first | contradiction | grind | skip
+  all_goals
+    mp_split_hyps
+    simp_all [Io.owed, written, List.map_take, Spec.greeting, Spec.Response.encode, Spec.Status.ok,
+      take_kv1]
+
 -- set the configuration, empty the store, and owe the client the greeting
-attribute [local grind =] Server.Wf Io.Wf Io.Framed cfg0 in
+attribute [local grind =] Server.Wf Io.Wf Io.Framed cfg0 connOf Io.input Spec.Conn.start in
 mp def setup (r : &mut Server)
-    ensures r'.Wf ∧ r'.cfg = cfg0 ∧ r'.closed = false ∧ r'.eng.io.txPos = 0 ∧ r'.eng.io.Framed :
+    ensures r'.Wf ∧ r'.cfg = cfg0 ∧ r'.closed = false ∧ r'.eng.io.txPos = 0 ∧ r'.eng.io.Framed ∧
+      connOf r' = Spec.Conn.start r.served.val.toNat :
     Unit := do
   r.cfg := ⟨16, 32⟩
   r.closed := false
@@ -382,16 +431,21 @@ attribute [local grind =] Server.Wf in
 mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
     events [stdio ≤ 4, proc ≤ 4] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
-      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) :
+      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) ∧
+      (r.cfg = cfg0 → Trace.Always readByte.Assumption events →
+        (Spec.wire 0).run (connOf r) events = some (connOf r')) :
     Unit := do
   act (&mut r) (&io) (&proc)
   act (&mut r) (&io) (&proc)
 
 -- set the server up and write the first byte of the greeting
-attribute [local grind =] phaseOf Io.phase Phase.write Server.Wf Io.Wf Io.Framed in
+attribute [local grind =] phaseOf Io.phase Phase.write Server.Wf Io.Wf Io.Framed connOf Io.input
+  Spec.Conn.start Spec.Conn.step Spec.Conn.write in
 mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
     ensures r'.Wf ∧ r'.cfg = cfg0 ∧
-      (Trace.Always readByte.Assumption events → protocol.run .owed events = some (phaseOf r')) :
+      (Trace.Always readByte.Assumption events → protocol.run .owed events = some (phaseOf r')) ∧
+      (Trace.Always readByte.Assumption events →
+        (Spec.wire 0).run (Spec.Conn.start r.served.val.toNat) events = some (connOf r')) :
     Unit := do
   setup (&mut r)
   let _ := putByte r.eng.io.tx[0]
@@ -413,9 +467,9 @@ greeting is owed, and leaves the root well formed with its configuration set, an
 moves the monitor on and keeps the root well formed and the configuration as it was. -/
 public theorem kv_traceObligations : kv.TraceObligations where
   establishes _ _ _ _ _ assumed post :=
-    ⟨Trace.Monitor.Conforms.init (post.2.2 (assumed_reads assumed)), post.1, post.2.1⟩
+    ⟨Trace.Monitor.Conforms.init (post.2.2.1 (assumed_reads assumed)), post.1, post.2.1⟩
   preserves _ _ _ _ _ inv _ assumed post :=
-    ⟨inv.1.step (post.1.2.2 (assumed_reads assumed)), post.1.1, post.1.2.1.trans inv.2.2⟩
+    ⟨inv.1.step (post.1.2.2.1 (assumed_reads assumed)), post.1.1, post.1.2.1.trans inv.2.2⟩
   enables _ _ inv := inv.2.1
 
 open Link Sim in
