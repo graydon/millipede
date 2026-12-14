@@ -57,6 +57,7 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
     (∃ target direct, refBound cells bound = some (.ok (target, direct)) ∧
       check scope (⟨target, true⟩ :: cells) pc body = .ok out) ∨
     (refBound cells bound = none ∧ ∃ b secret o, check scope cells pc bound = .ok b ∧
+      (b.value = true → secret = true) ∧
       check scope (⟨secret, false⟩ :: cells) (pc || b.exit) body = .ok o ∧
       out = .at pc o.value (b.exit || o.exit)) := by
   simp only [check] at h
@@ -71,13 +72,13 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
     obtain ⟨b, hb, h⟩ := ok_of_bind h
     refine .inr ⟨hl, b, ?_⟩
     split at h <;> obtain ⟨o, ho, h⟩ := ok_of_bind h
-    · exact ⟨true, o, hb, unbind_ok ho, (Except.ok.inj h).symm⟩
-    · exact ⟨b.value, o, hb, unbind_ok ho, (Except.ok.inj h).symm⟩
+    · exact ⟨true, o, hb, fun _ => rfl, unbind_ok ho, (Except.ok.inj h).symm⟩
+    · exact ⟨b.value, o, hb, id, unbind_ok ho, (Except.ok.inj h).symm⟩
 
 theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {rhs : Exp}
     {out : Out} (h : check scope cells pc (.assign p rhs) = .ok out) :
     ∃ r l, check scope cells pc rhs = .ok r ∧ placeLabel cells p = .ok l ∧
-      (r.value = true → l.root = true) ∧ out = .at pc false r.exit := by
+      ((r.value || l.index) = true → l.root = true) ∧ out = .at pc false r.exit := by
   simp only [check] at h
   obtain ⟨r, hr, h⟩ := ok_of_bind h
   obtain ⟨l, hl, h⟩ := ok_of_bind h
@@ -122,20 +123,22 @@ theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} 
 theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar} {lo hi : Atom}
     {limit : Nat} {body : Exp} {out : Out}
     (h : check scope cells pc (.loop ty lo hi limit body) = .ok out) :
-    ∃ inner o, (pc = true → inner = true) ∧
-      check scope (⟨inner, false⟩ :: cells) inner body = .ok o ∧
-      (out = .at pc false o.exit ∨ inner = false ∧
+    ∃ ll lh o, atomLabel cells lo = .ok ll ∧ atomLabel cells hi = .ok lh ∧
+      check scope (⟨pc || ll || lh, false⟩ :: cells) (pc || ll || lh) body = .ok o ∧
+      (out = .at pc false o.exit ∧ ((pc || ll || lh) = false → o.exit = false) ∨
+        (pc || ll || lh) = false ∧
         ∃ o', check scope (⟨true, false⟩ :: cells) true body = .ok o' ∧
           out = .at pc false o'.exit) := by
   simp only [check] at h
   obtain ⟨ll, hll, h⟩ := ok_of_bind h
   obtain ⟨lh, hlh, h⟩ := ok_of_bind h
   obtain ⟨o, ho, h⟩ := ok_of_bind h
-  refine ⟨pc || ll || lh, o, fun e => by simp [e], unbind_ok ho, ?_⟩
   split at h
   · obtain ⟨o', ho', h⟩ := ok_of_bind h
-    exact .inr ⟨by simp_all, o', unbind_ok ho', (Except.ok.inj h).symm⟩
-  · exact .inl (Except.ok.inj h).symm
+    exact ⟨ll, lh, o, hll, hlh, unbind_ok ho, .inr ⟨by simp_all, o', unbind_ok ho',
+      (Except.ok.inj h).symm⟩⟩
+  · exact ⟨ll, lh, o, hll, hlh, unbind_ok ho, .inl ⟨(Except.ok.inj h).symm, fun hin => by
+      cases hx : o.exit <;> simp_all⟩⟩
 
 theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Callee} {sig : Sig}
     {args : List Atom} {out : Out} (h : check scope cells pc (.call callee sig args) = .ok out) :
@@ -147,7 +150,7 @@ theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Cal
 
 theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {out : Out}
     (h : check scope cells pc (.ret a) = .ok out) :
-    ∃ la, atomLabel cells a = .ok la ∧ (pc = true → scope.result = true) ∧
+    ∃ la, atomLabel cells a = .ok la ∧ ((la || pc) = true → scope.result = true) ∧
       out = .at pc false pc := by
   simp only [check] at h
   obtain ⟨la, ha, h⟩ := ok_of_bind h
@@ -180,10 +183,12 @@ structure Bounded (scope : Scope) (pc : Bool) (out : Out) : Prop where
   value : pc = true → out.value = true
   /-- an early exit under a secret program counter needs a secret result -/
   exit : out.exit = true → scope.result = true
+  /-- a term that may leave early under a secret program counter has a secret value -/
+  exitValue : out.exit = true → out.value = true
 
 theorem Bounded.at {scope : Scope} {pc value exit : Bool} (ok : exit = true → scope.result = true) :
     Bounded scope pc (.at pc value exit) :=
-  ⟨fun e => by simp [Out.at, e], ok⟩
+  ⟨fun e => by simp [Out.at, e], ok, fun e => by simp_all [Out.at]⟩
 
 /-- Two early exits joined need a secret result when each does. -/
 theorem exit_or {a b result : Bool} (ha : a = true → result = true) (hb : b = true → result = true) :
@@ -205,7 +210,7 @@ theorem check_bounded (scope : Scope) : ∀ (e : Exp) (cells : List Cell) (pc : 
   | .call .., _, _, _, h => by
     obtain ⟨_, -, rfl⟩ := check_call h; exact Bounded.at nofun
   | .letIn _ bound body, cells, pc, out, h => by
-    rcases check_letIn h with ⟨target, -, -, hb⟩ | ⟨-, b, secret, o, hb, ho, rfl⟩
+    rcases check_letIn h with ⟨target, -, -, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
     · exact check_bounded scope body _ _ _ hb
     · exact Bounded.at (exit_or (check_bounded scope bound _ _ _ hb).exit
         (check_bounded scope body _ _ _ ho).exit)
@@ -228,13 +233,13 @@ theorem check_bounded (scope : Scope) : ∀ (e : Exp) (cells : List Cell) (pc : 
     exact Bounded.at (exit_or (checkArms_bounded scope arms _ _ _ ha).exit
       (check_bounded scope dflt _ _ _ hd).exit)
   | .loop _ _ _ _ body, _, _, _, h => by
-    obtain ⟨_, o, -, ho, rfl | ⟨-, o', ho', rfl⟩⟩ := check_loop h
+    obtain ⟨_, _, o, -, -, ho, ⟨rfl, -⟩ | ⟨-, o', ho', rfl⟩⟩ := check_loop h
     · exact Bounded.at (check_bounded scope body _ _ _ ho).exit
     · exact Bounded.at (check_bounded scope body _ _ _ ho').exit
   | .brk, _, _, _, h | .cont, _, _, _, h => by
     obtain ⟨ok, rfl⟩ := check_exit (by simp) h; exact Bounded.at ok
   | .ret _, _, _, _, h => by
-    obtain ⟨_, -, ok, rfl⟩ := check_ret h; exact Bounded.at ok
+    obtain ⟨_, -, ok, rfl⟩ := check_ret h; exact Bounded.at fun e => ok (by simp [e])
 /-- The check bounds the labels it gives the arms of a `match`, as `check_bounded` says of a
 term. -/
 theorem checkArms_bounded (scope : Scope) : ∀ (arms : ExpList) (cells : List Cell) (pc : Bool)
@@ -244,7 +249,8 @@ theorem checkArms_bounded (scope : Scope) : ∀ (arms : ExpList) (cells : List C
     obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
     have one := check_bounded scope e _ _ _ ho
     have rest := checkArms_bounded scope es _ _ _ hos
-    exact ⟨fun e => by simp [one.value e], exit_or one.exit rest.exit⟩
+    exact ⟨fun e => by simp [one.value e], exit_or one.exit rest.exit, fun e => by
+      simp only [Bool.or_eq_true] at e ⊢; exact e.imp one.exitValue rest.exitValue⟩
 end
 
 /-- **An early exit needs a secret result**: a term the check accepts leaves early under a secret
@@ -596,7 +602,7 @@ theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
     RunOk scope ctx (.letIn ty bound body) := by
   intro cells pc out st r h holds ev
   simp only [Exp.eval] at ev
-  rcases check_letIn h with ⟨target, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, ho, rfl⟩
+  rcases check_letIn h with ⟨target, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
   · -- a reference or slice, which points into a cell of label `target`
     split at ev
     · rename_i v st' hv
@@ -635,7 +641,7 @@ theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : 
     obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp ev
     have written := one.holds.set (one.holds.resolve hl hpath) one.free hset
     exact ⟨written.1, rfl, fun e => (Keeps.tick cells st).trans ((one.keeps e).trans
-      (written.2 (fits ((check_bounded scope rhs _ _ _ ho).value e)))), nofun⟩
+      (written.2 (fits (by simp [(check_bounded scope rhs _ _ _ ho).value e])))), nofun⟩
   · rename_i hv; cases ev
     exact (okRhs _ _ _ _ _ ho holds.tick hv).sub (fun _ => Keeps.tick cells st) id
       (by simp_all [Out.at])
@@ -680,16 +686,16 @@ theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
 theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat}
     {body : Exp} (okBody : RunOk scope ctx body) : RunOk scope ctx (.loop ty lo hi limit body) := by
   intro cells pc out st r h holds ev
-  obtain ⟨inner, o, raised, ho, alt⟩ := check_loop h
+  obtain ⟨ll, lh, o, -, -, ho, alt⟩ := check_loop h
   simp only [Exp.eval] at ev
   split at ev <;> try cases ev
   split at ev <;> try cases ev
   -- each iteration runs the body with the counter, a scalar, in one more cell
-  have ran := iterate_ran (cells := cells) (pc := inner) (out := o) (fun i s r' held step => by
+  have ran := iterate_ran (cells := cells) (pc := pc || ll || lh) (out := o) (fun i s r' held step => by
       obtain ⟨r'', ran, rfl⟩ := Option.map_eq_some_iff.mp step
       exact (okBody _ _ _ _ _ ho (held.push ⟨fun _ => rfl, nofun⟩) ran).pop) _ _ _ _ holds.tick ev
-  refine ran.sub (fun _ => Keeps.tick cells st) raised fun e x => ?_
-  rcases alt with rfl | ⟨off, -⟩
+  refine ran.sub (fun _ => Keeps.tick cells st) (fun e => by simp [e]) fun e x => ?_
+  rcases alt with ⟨rfl, -⟩ | ⟨off, -⟩
   · exact x
   · simp_all
 
@@ -699,9 +705,11 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
     {callee : Callee} {sig : Sig} {args : List Atom} {value : Bool}
     (h : callLabel labels cells pc callee sig args = .ok value) :
     ∃ own ls, labels callee = some own ∧ argLabels cells sig.params args = .ok ls ∧
+      ((callee matches .fn _) || (own.params.all (·.fixed) && own.result.fixed)) = true ∧
+      flowsAll ls (own.params.map (·.at (instOf own.params ls))) = true ∧
       (pc = true → reachesWorld callee own = false) ∧
       writesOk pc sig.params args ls (finalLabels callee own sig.params (instOf own.params ls)) =
-        .ok () := by
+        .ok () ∧ value = own.result.at (instOf own.params ls) := by
   simp only [callLabel] at h
   rcases hown : labels callee with _ | own <;> simp only [hown] at h
   · cases h
@@ -709,7 +717,9 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
   repeat' split at h
   all_goals first
     | cases h; done
-    | obtain ⟨u, hw, -⟩ := ok_of_bind h; exact ⟨own, ls, rfl, hls, fun e => by simp_all, hw⟩
+    | obtain ⟨u, hw, h⟩ := ok_of_bind h
+      exact ⟨own, ls, rfl, hls, by simp_all, by simp_all, fun e => by simp_all, hw,
+        (Except.ok.inj h).symm⟩
 
 theorem argLabels_getElem {cells : List Cell} :
     ∀ {tys : List Ty} {args : List Atom} {ls : List Bool}, argLabels cells tys args = .ok ls →
@@ -773,6 +783,20 @@ theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a 
       exact h.copy hc ‹_› hv
     | _ => cases hl
   · exact ⟨fun e => by simp_all, fun _ => h.atom_free hl hv⟩
+
+/-- Each argument of a call the check accepts has a label, and points into a cell of that label
+when its parameter is passed by reference, or holds no reference when it is not. -/
+theorem Holds.args {cells : List Cell} {st : State} {width : Width} {tys : List Ty}
+    {args : List Atom} {vals : List Val} {ls : List Bool} (h : Holds cells st)
+    (hvals : args.mapM (Atom.eval width st.cells) = some vals) (hls : argLabels cells tys args = .ok ls)
+    (i : Nat) (ty : Ty) (v : Val) (hty : tys[i]? = some ty) (hv : vals[i]? = some v) :
+    ∃ a l, args[i]? = some a ∧ a.eval width st.cells = some v ∧ ls[i]? = some l ∧
+      argLabel cells ty a = .ok l ∧
+      (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
+      (ty.isByRef = false → refFree v = true) := by
+  obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
+  obtain ⟨l, hl, hal⟩ := argLabels_getElem hls i ty a hty ha
+  exact ⟨a, l, ha, hav, hl, hal, h.arg hal hav⟩
 
 /-- The values a call passes hold no reference: a reference or slice argument points into a cell
 that holds none, and any other argument holds none. -/
@@ -857,7 +881,7 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
     RunOk scope ⟨width, env o, o⟩ (.call callee sig args) := by
   intro cells pc out st r h holds ev
   obtain ⟨value, hl, rfl⟩ := check_call h
-  obtain ⟨own, ls, hown, hls, reach, writes⟩ := callLabel_ok hl
+  obtain ⟨own, ls, hown, hls, -, -, reach, writes, -⟩ := callLabel_ok hl
   simp only [Exp.eval] at ev
   split at ev <;> try cases ev
   rename_i vals hvals
@@ -867,16 +891,9 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
   rename_i result hcall
   obtain ⟨st', hw, rfl⟩ := Option.map_eq_some_iff.mp ev
   -- each argument points into a cell of its label, or holds no reference
-  have each : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v →
-      ∃ l, ls[i]? = some l ∧
-      (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
-        (ty.isByRef = false → refFree v = true) := by
-    intro i ty v hty hv
-    obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
-    obtain ⟨l, hl, hal⟩ := argLabels_getElem hls i ty a hty ha
-    exact ⟨l, hl, holds.arg hal hav⟩
+  have each := holds.args hvals hls
   have passedFree := holds.passArgs (fun i ty v hty hv => by
-    obtain ⟨l, -, byRef, byVal⟩ := each i ty v hty hv
+    obtain ⟨-, l, -, -, -, -, byRef, byVal⟩ := each i ty v hty hv
     exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩,
       byVal⟩)
     hpassed
@@ -886,7 +903,7 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
     | fn sym => exact envOk.refFree sym o passed st.world result passedFree hcall
     | externC _ | syscall _ => exact callExtern_refFree (by simpa only [Ctx.call] using hcall)
   have written := holds.writeBack (pc := pc) (fun i ty v hty ex hv => by
-      obtain ⟨l, hl, byRef, -⟩ := each i ty v hty hv
+      obtain ⟨-, l, -, -, hl, -, byRef, -⟩ := each i ty v hty hv
       obtain ⟨path, points, lies⟩ := byRef (isByRef_of_isExclusive ex)
       exact ⟨path, l, points, lies, fun e => writesOk_secret (e ▸ writes) i ty l hty ex hl⟩)
     back.2 hw

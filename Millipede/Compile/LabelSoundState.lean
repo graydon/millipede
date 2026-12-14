@@ -278,7 +278,8 @@ theorem Holds.resolve_view {cells : List Cell} {st : State} {idx : Nat} {l : Pla
 
 theorem placeLabel_index {cells : List Cell} {base : Place} {i : Atom} {l : PlaceLabel}
     (hl : placeLabel cells (.index base i) = .ok l) :
-    ∃ view, viewPlace cells base = .ok view ∧ l.root = view.root := by
+    ∃ view li, viewPlace cells base = .ok view ∧ atomLabel cells i = .ok li ∧ l.root = view.root ∧
+      l.index = (view.index || li) := by
   have e : placeLabel cells (.index base i) = (do
       let index ← atomLabel cells i
       let view ← viewPlace cells base
@@ -288,10 +289,11 @@ theorem placeLabel_index {cells : List Cell} {base : Place} {i : Atom} {l : Plac
   simp only [bind, Except.bind] at hl
   split at hl
   · cases hl
+  rename_i li hi
   split at hl
   · cases hl
   rename_i view hv
-  cases hl; exact ⟨view, hv, rfl⟩
+  cases hl; exact ⟨view, li, hv, hi, rfl, rfl⟩
 
 /-- A place the check accepts resolves into a cell that holds no reference and has the label the
 check gives the place's root. -/
@@ -320,7 +322,7 @@ theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Hold
     exact h.resolve (width := width) (p := base) (path := bp) hl hb
   | .index base i =>
     have ih := fun {l path} => h.resolve (width := width) (p := base) (l := l) (path := path)
-    obtain ⟨view, hview, hroot⟩ := placeLabel_index hl
+    obtain ⟨view, -, hview, -, hroot, -⟩ := placeLabel_index hl
     rw [hroot]
     simp only [Place.resolve] at hr
     split at hr <;> try cases hr
