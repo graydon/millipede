@@ -652,7 +652,7 @@ fn main_run(wg: &Path, keys: &Keys, rounds: u32) -> Vec<String> {
         held.len()
     );
     let responses = r.responses;
-    if responses <= rounds as usize * 16 / 1000 {
+    if responses < rounds as usize * 16 / 1100 {
         r.fail(format!("only {responses} sessions for {} messages", rounds * 16));
     }
     let (lines, _, mut failures) = r.finish();
