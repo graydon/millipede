@@ -22,9 +22,9 @@ Otherwise a loop counts its static bound, as `Exp.stepBound` does. A loop whose 
 with the sizes counts its static bound too, so the bound stays linear.
 
 A fact about a variable survives a term that never replaces the variable's whole value, which
-`Exp.keeps` checks: the term calls nothing and assigns no known variable and no place behind a
-reference. Writing an element of a value keeps its size, so assignments of elements and fields are
-allowed.
+`Exp.keeps` checks: the term passes no call anything exclusive, which a call would write back, and
+assigns no known variable and no place behind a reference. Writing an element of a value keeps its
+size, so assignments of elements and fields are allowed.
 
 `Exp.eval_keeps_facts` proves that such a term keeps the facts, and `Exp.eval_steps_sized` that a
 run's steps stay within `Exp.sized`. `Fn.steps_le_sized` applies the latter to a function's body
@@ -201,10 +201,10 @@ def placeKeeps (facts : Facts) : Place → Bool
   | .deref _ => false
 
 mutual
-/-- Whether a run of a term keeps the facts: it calls nothing and replaces no known cell's value
-as a whole. -/
+/-- Whether a run of a term keeps the facts: it passes no call anything exclusive, so that no
+call writes a cell back, and replaces no known cell's value as a whole. -/
 def Exp.keeps (facts : Facts) : Exp → Bool
-  | .call .. => false
+  | .call _ sig _ => sig.params.all (!·.isExclusive)
   | .assign p rhs => placeKeeps facts p && rhs.keeps facts
   | .letIn _ bound body => bound.keeps facts && body.keeps (none :: facts)
   | .seq first second => first.keeps facts && second.keeps facts

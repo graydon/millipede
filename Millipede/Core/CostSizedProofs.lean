@@ -139,6 +139,18 @@ theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : Sta
       | (cases h; exact first)
       | exact Exp.iterate_invariant keeps count (counter + 1) _ out first h
 
+/-- Writing back the finals of a call that passes nothing exclusive keeps the state. -/
+theorem State.writeBack_shared {st st' : State} :
+    ∀ {tys : List Ty} {vals finals : List Val}, (∀ ty ∈ tys, ty.isExclusive = false) →
+      st.writeBack tys vals finals = some st' → st' = st
+  | [], [], [], _, h => by simp only [State.writeBack, Option.some.injEq] at h; exact h.symm
+  | [], [], _ :: _, _, h => by simp [State.writeBack] at h
+  | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by simp [State.writeBack] at h
+  | ty :: tys, _ :: _, _, shared, h => by
+    simp only [State.writeBack, shared ty (List.mem_cons_self ..), Bool.false_eq_true,
+      ↓reduceIte] at h
+    exact State.writeBack_shared (fun t m => shared t (List.mem_cons_of_mem _ m)) h
+
 mutual
 /-- **A term that keeps the facts keeps them**: the cells it leaves are those it started with,
 each either unchanged, changed in a part, which keeps its size, or unknown. -/
@@ -159,7 +171,16 @@ theorem Exp.eval_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet 
       | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact holds)
       | (cases h; exact holds)
       | cases h
-  | .call .., _, _, _, keeps, _, _ => by simp [Exp.keeps] at keeps
+  | .call _ sig _, _, st, out, keeps, holds, h => by
+    -- a call that passes nothing exclusive writes no cell back
+    simp only [Exp.keeps, List.all_eq_true, Bool.not_eq_true'] at keeps
+    simp only [Exp.eval] at h
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    split at h <;> try contradiction
+    obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [State.writeBack_shared keeps written]
+    exact holds
   | .letIn _ bound body, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
