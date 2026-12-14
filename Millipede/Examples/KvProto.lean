@@ -161,10 +161,33 @@ public abbrev statusBad : UInt8 := 2
 /-- The status of a response: the request's frame is longer than the server reads. -/
 public abbrev statusTooLarge : UInt8 := 3
 
+/-- A list of at least nine elements is its first nine and the rest. -/
+theorem cons9 {α : Type} {l : List α} (h : 9 ≤ l.length) :
+    l = l[0] :: l[1] :: l[2] :: l[3] :: l[4] :: l[5] :: l[6] :: l[7] :: l[8] :: l.drop 9 := by
+  match l, h with
+  | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _, _ => rfl
+
+/-- What `Spec.decode` reads from a body of at least nine bytes, by the fields of its header. -/
+theorem decode_map {l : List UInt8} (h : 9 ≤ l.length) : Spec.decode (l.map UInt8.toNat) =
+    if 16 < decodeBE [l[5], l[6]] ∨ 32 < decodeBE [l[7], l[8]] ∨
+        l.length ≠ 9 + decodeBE [l[5], l[6]] + decodeBE [l[7], l[8]] then
+      .error ⟨Spec.Status.bad, decodeBE [l[1], l[2], l[3], l[4]], []⟩
+    else .ok ⟨l[0].toNat, decodeBE [l[1], l[2], l[3], l[4]],
+      ((l.drop 9).take (decodeBE [l[5], l[6]])).map UInt8.toNat,
+      (l.drop (9 + decodeBE [l[5], l[6]])).map UInt8.toNat⟩ := by
+  match l, h with
+  | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _, _ =>
+    simp only [Spec.decode, Spec.num, decodeBE]
+    simp; omega
+
 -- read the request in the body `f` into `q`, and give `statusOk`, or `statusBad` when the body is
 -- shorter than a header, the key or the value is longer than its buffer, or the lengths of the
--- header do not add up to the body; a body shorter than a header leaves the identifier 0
-mp def parse (f : &[UInt8]) (q : &mut Request) : UInt8 := do
+-- header do not add up to the body; a body shorter than a header leaves the identifier 0. The
+-- request read, or the refusal, is the one `Spec.decode` reads.
+set_option mp.autoProve false in
+mp def parse (f : &[UInt8]) (q : &mut Request)
+    ensures Spec.decode (f.toList.map UInt8.toNat) =
+      if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
   let mut c := f.cursor
   q.id := 0
   if c.len < 9 then return statusBad
@@ -180,11 +203,89 @@ mp def parse (f : &[UInt8]) (q : &mut Request) : UInt8 := do
   if c.len != k + v then return statusBad
   q.klen := k
   q.vlen := v
-  for j in 0...<16 do
+  -- the bytes of the key before `j` are copied
+  for j in 0...<16 invariant pref _ => q'.op = h.op ∧ q'.id.toNat = decodeBE h.id.bytes.toList ∧
+      q'.klen = k ∧ q'.vlen = v ∧
+      q'.key.toList.take (min pref.length k) = (f.toList.drop 9).take (min pref.length k) do
     if j < k then q.key[j] := c[j]
-  for j in 0...<32 do
+  -- the bytes of the value before `j` are copied
+  for j in 0...<32 invariant pref _ => q'.op = h.op ∧ q'.id.toNat = decodeBE h.id.bytes.toList ∧
+      q'.klen = k ∧ q'.vlen = v ∧ q'.key.toList.take k = (f.toList.drop 9).take k ∧
+      q'.val.toList.take (min pref.length v) = (f.toList.drop (9 + k)).take (min pref.length v) do
     if j < v then q.val[j] := c[k + j]
   return statusOk
+
+/-- Writing element `j` of `m` over a list that agrees with `m` before `j` makes them agree before
+`j + 1`. -/
+theorem take_set_succ {α : Type} {l m : List α} {j : Nat} (hl : l.take j = m.take j)
+    (hj : j < l.length) (hm : j < m.length) :
+    (l.set j m[j]).take (j + 1) = m.take (j + 1) := by
+  apply List.ext_getElem?
+  intro i
+  have hi := congrArg (·[i]?) hl
+  simp only [List.getElem?_take, List.getElem?_set] at hi ⊢
+  by_cases h : i < j
+  · simp_all [Nat.lt_succ_of_lt h, Nat.ne_of_gt h]
+  · by_cases e : i = j
+    · subst e; simp [hj, hm]
+    · have : ¬ i < j + 1 := by omega
+      simp [this]
+
+/-- A copy's step that writes byte `j` of the `k` bytes from `d` makes the copy agree with them
+one byte further. -/
+theorem take_min_set {α : Type} {l l' : List α} {d j k : Nat}
+    (hl : l.take (min j k) = (l'.drop d).take (min j k)) (hjk : j < k) (hj : j < l.length)
+    (hm : d + j < l'.length) :
+    (l.set j l'[d + j]).take (min (j + 1) k) = (l'.drop d).take (min (j + 1) k) := by
+  rw [Nat.min_eq_left (by omega : j + 1 ≤ k)]
+  rw [Nat.min_eq_left (Nat.le_of_lt hjk)] at hl
+  have := take_set_succ hl hj (by simp; omega)
+  rwa [List.getElem_drop] at this
+
+/-- A copy's step past the `k` bytes it copies changes nothing. -/
+theorem take_min_le {α : Type} {l m : List α} {j k : Nat}
+    (hl : l.take (min j k) = m.take (min j k)) (hkj : k ≤ j) :
+    l.take (min (j + 1) k) = m.take (min (j + 1) k) := by
+  rwa [Nat.min_eq_right (by omega : k ≤ j + 1), ← Nat.min_eq_right hkj]
+
+/-- An element of a slice's array is the slice's. -/
+@[simp] theorem Slice.getElem_toVector {s : Slice UInt8} {i : Nat} (h : i < s.len) :
+    s.toVector[i] = s.toList[i] := rfl
+
+mp prove parse by
+  mp_vcgen
+  all_goals try simp only [parse.Post, parse.Pre, BE2.get.Post, BE4.get.Post, BE2.get.Pre,
+    BE4.get.Pre, Slice.getElem_toVector, decide_eq_true_eq, Nat.zero_add, Nat.add_zero,
+    Nat.sub_zero, Scalar.toNat, Scalar.bound, id, bne_iff_ne, ne_eq,
+    UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *
+  all_goals mp_split_hyps
+  all_goals try dsimp only at *
+  all_goals try subst_vars
+  all_goals try (have := f.bounded; unfold sizeMax at *; omega)
+  -- a body shorter than a header is refused with the identifier 0
+  case post.then => simp [Spec.decode, show f.toList.length < 9 by omega]
+  -- the header's fields are the body's first nine bytes
+  all_goals try simp only [Vector.toList_mk] at *
+  all_goals try rw [decode_map (by omega)]
+  all_goals try simp_all
+  all_goals try (have := q.klenOk; have := q.vlenOk; omega)
+  -- the bytes of the key and of the value are copied one at a time
+  all_goals try (
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    first
+      | exact take_min_le ‹_› (by omega)
+      | (rw [Vector.toList_set]
+         exact take_min_set ‹_› (by omega) (by simp only [Vector.length_toList]; omega) (by omega))
+      | (rw [Vector.toList_set]
+         simp only [← Nat.add_assoc]
+         exact take_min_set ‹_› (by omega) (by simp only [Vector.length_toList]; omega) (by omega)))
+  -- the key is copied whole before the value is
+  all_goals try simp_all [Range.toList, Nat.min_eq_right]
+  -- a request whose lengths add up to its body is read whole
+  all_goals
+    rw [if_neg (by omega), Request.spec]
+    simp_all [List.map_take, List.map_drop]
+    exact (List.take_of_length_le (by simp; omega)).symm
 
 /-! ## Responses -/
 
