@@ -994,6 +994,36 @@ else
   echo "test-multimodule: the stack program does not link:"; head "$work/stack/emit.log"; status=1
 fi
 
+# The containers of Millipede/Lib in a program: LruCache joins a `Map UInt64 16` and a `Links 16`
+# in an LRU cache, and LruDemo runs it on a fixed sequence of puts and gets that evicts keys and
+# exits with 120, the sum of four values its model gives. The program links the instances of the
+# two containers' functions at 16, and every theorem of the modules is proved.
+for module in LruCache LruDemo LruServer; do
+  lake build "Millipede.Examples.$module" >>"$work/lru.log" 2>&1 \
+    || { echo "test-multimodule: the LRU modules do not build"; grep -E 'error' "$work/lru.log" | head; exit 1; }
+done
+if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; then
+  echo "test-multimodule: a theorem of the LRU modules is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/lru.log" | head -3; status=1
+fi
+mkdir -p "$work/lru"
+cat >"$work/lru/emit.lean" <<EOF
+import Millipede.Examples.LruDemo
+mp emit Millipede.Lib.Map "$work/lru/map.o"
+mp emit Millipede.Lib.Links "$work/lru/links.o"
+mp emit Millipede.Examples.LruCache "$work/lru/cache.o"
+mp emit Millipede.Examples.LruDemo "$work/lru/demo.o"
+mp build Millipede.Examples.Lru.lruDemo "$work/lru/demo.run"
+EOF
+if lake env lean "$work/lru/emit.lean" >"$work/lru/emit.log" 2>&1; then
+  ran="$(timeout 10 "$work/lru/demo.run"; echo "$?")"
+  if [ "$ran" != "120" ]; then
+    echo "test-multimodule: the LRU program exited with $ran, not 120"; status=1
+  fi
+else
+  echo "test-multimodule: the LRU program does not link:"; head "$work/lru/emit.log"; status=1
+fi
+
 # The premises of the headline for the programs `generic` and `stack` that a computation decides:
 # their units are separate compiles of modules and of instances, in link order, they link and load,
 # and the cost claim of each instance holds or not as `Tests/Programs/GenericHeadline.lean` pins.
