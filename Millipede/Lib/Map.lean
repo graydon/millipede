@@ -676,10 +676,10 @@ mp prove Map.contains by
   mp_vcgen
   all_goals simp only [Map.contains.Post, Map.probe.Post, Map.probe.Pre] at *
   -- a full slot holds the key's entry, and otherwise the map has none
-  case post.then hprobe _ hr =>
+  case post.then =>
     by_cases hfull : m.tags[r] = 1
-    · simp [hfull, (hprobe.get_full hr hfull).2]
-    · simp [hfull, hprobe.get_none fun _ => hfull]
+    · simp [hfull, (h_probe.get_full h_then hfull).2]
+    · simp [hfull, h_probe.get_none fun _ => hfull]
   all_goals grind [Probed.get_none]
 
 -- the value of key `k`, or `err` when the map has none
@@ -695,10 +695,10 @@ mp def Map.find (m : &(Map V n)) (k : UInt64)
 
 mp prove Map.find by
   mp_vcgen
-  all_goals simp only [Map.find.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  all_goals simp only [Map.find.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
   -- a full slot holds the key's entry, and otherwise the map has none
-  case post.then.then _ hprobe _ hr _ _ =>
-    exact ⟨fun v hv => by cases hv; exact (hprobe.get_full hr ‹_›).2, fun h => nomatch h⟩
+  case post.then.then =>
+    exact ⟨fun v hv => by cases hv; exact (h_probe.get_full h_then h_then_2).2, fun h => nomatch h⟩
   all_goals grind [Probed.get_none]
 
 -- give key `k` the value `v`, which fails when the map has no entry for `k` and no slot left
@@ -721,30 +721,26 @@ mp def atomic Map.insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
 mp prove Map.insert by
   mp_vcgen
   all_goals simp only [Map.insert.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
-  all_goals have hprobe : Probed m k.toNat r := ‹_›
   -- every slot is full, so the map has no entry for the key and no room for one
   case post.then =>
-    subst ‹r = n›
-    exact ⟨⟨nofun, fun _ => ⟨hprobe.get_none (by omega), hprobe.all_full⟩⟩, fun _ _ => trivial⟩
+    subst h_then
+    exact ⟨⟨nofun, fun _ => ⟨h_probe.get_none (by omega), h_probe.all_full⟩⟩, fun _ _ => trivial⟩
   -- the key's slot takes the new value
   case post.else.then =>
-    have hfull : m.tags[r] = 1 := ‹_›
-    obtain ⟨hkey, hget⟩ := hprobe.get_full ‹r < n› hfull
+    obtain ⟨hkey, hget⟩ := h_probe.get_full ‹r < n› h_then
     refine ⟨⟨fun _ => ⟨fun x => ?_, by simp [hget, Map.size]⟩, nofun⟩, nofun⟩
-    rw [Map.get_setVal hfull, hkey]
+    rw [Map.get_setVal h_then, hkey]
   -- a slot that is not full takes the key and the value
   case post.else.else =>
-    have hnot : ¬m.tags[r] = 1 := ‹_›
-    have hnone := hprobe.get_none fun _ => hnot
-    exact ⟨⟨fun _ => ⟨fun x => Map.get_fill hnot x, by rw [Map.size_fill hnot]; simp [hnone]⟩, nofun⟩,
-      nofun⟩
+    have hnone := h_probe.get_none fun _ => h_else_2
+    exact ⟨⟨fun _ => ⟨fun x => Map.get_fill h_else_2 x, by rw [Map.size_fill h_else_2]; simp [hnone]⟩,
+      nofun⟩, nofun⟩
   -- the probe gives a slot of the row or `n`, and filling the slot or writing its key keeps the
   -- map well formed
   mp_case obligation => first
-    | have := hprobe.le; omega
-    | exact absurd (hprobe.wf_fill ‹r < n› ‹_›) ‹¬MapWf _ _›
-    | exact absurd (m.wf.setKey ‹r < n› fun hf => ‹¬m.tags[r] = 1› ((full_iff ‹r < n›).mp hf))
-        ‹¬MapWf _ _›
+    | have := h_probe.le; omega
+    | exact absurd (h_probe.wf_fill ‹r < n› h_else_2) ‹¬MapWf _ _›
+    | exact absurd (m.wf.setKey ‹r < n› fun hf => h_else_2 ((full_iff ‹r < n›).mp hf)) ‹¬MapWf _ _›
 
 -- give key `k` the value `v`, which fails when the map has no entry for `k`
 set_option mp.autoProve false in
@@ -761,16 +757,15 @@ mp def atomic Map.update (m : &mut (Map V n)) (k : UInt64) (v : &V)
 
 mp prove Map.update by
   mp_vcgen
-  all_goals simp only [Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
+  all_goals simp only [Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
   -- the key's slot takes the new value
-  case post.then.then hprobe hr _ _ hfull =>
+  case post.then.then =>
     refine ⟨fun _ => ⟨fun x => ?_, rfl⟩, nofun⟩
-    rw [Map.get_setVal hfull, (hprobe.get_full hr hfull).1]
+    rw [Map.get_setVal h_then_2, (h_probe.get_full h_then h_then_2).1]
   -- the probe gives a slot that is not full, or `n`, so the map has no entry for the key
-  all_goals first
-    | omega
-    | exact ⟨nofun, fun _ => ‹Probed m k.toNat r›.get_none fun _ => by assumption⟩
-    | exact ⟨nofun, fun _ => ‹Probed m k.toNat r›.get_none fun h => absurd h ‹_›⟩
+  case post.then.else => exact ⟨nofun, fun _ => h_probe.get_none fun _ => h_else⟩
+  case post.else => exact ⟨nofun, fun _ => h_probe.get_none (absurd · h_else)⟩
+  all_goals omega
 
 -- remove the entry of key `k`, which fails when the map has none
 set_option mp.autoProve false in
@@ -787,17 +782,17 @@ mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
 
 mp prove Map.remove by
   mp_vcgen
-  all_goals simp only [Map.remove.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq,
-    reduceCtorEq, false_implies, implies_true, and_true, true_and, forall_const] at *
+  all_goals simp only [Map.remove.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, reduceCtorEq,
+    false_implies, implies_true, and_true, true_and, forall_const] at *
   -- the key's slot is marked removed
-  case post.then.then hprobe hr _ _ _ hfull =>
-    refine ⟨fun x => ?_, Map.size_remove hfull⟩
-    rw [Map.get_remove hfull, (hprobe.get_full hr hfull).1]
-  case obligation.then.then _ _ hr hwf _ _ => exact absurd (m.wf.remove hr) hwf
+  case post.then.then =>
+    refine ⟨fun x => ?_, Map.size_remove h_then_2⟩
+    rw [Map.get_remove h_then_2, (h_probe.get_full h_then h_then_2).1]
+  case obligation.then.then => exact absurd (m.wf.remove h_then) ‹_›
   -- the probe gives a slot that is not full, or `n`, so the map has no entry for the key
-  all_goals first
-    | omega
-    | exact ‹Probed m k.toNat r›.get_none fun h => by first | assumption | exact absurd h ‹_›
+  case post.then.else => exact h_probe.get_none fun _ => h_else
+  case post.else => exact h_probe.get_none (absurd · h_else)
+  all_goals omega
 
 -- remove every entry: mark every slot removed, then vacant
 set_option mp.autoProve false in

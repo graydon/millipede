@@ -114,18 +114,66 @@ def nameHyps (goal : MVarId) (o : Origin) : MetaM MVarId := goal.withContext do
   if let some inv := rest[parts.length]? then goal ← goal.rename inv.fvarId `hinv
   return goal
 
-/-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in, and
-take away the labels and the trivial hypotheses that `vcgen` leaves. -/
+/-- The Millipede function whose contract part `part`, `Pre` or `Post`, the proposition `ty` is. -/
+def contractOf? (env : Environment) (part : String) (ty : Expr) : Option Name :=
+  match ty.getAppFn with
+  | .const c _ => if c.isStr && c.getString! == part && (findFn? env c.getPrefix).isSome
+      then some c.getPrefix else none
+  | _ => none
+
+/-- The hypothesis `h` read as `p` or `¬p` when it is the test of an `if`, `decide p = true` or its
+negation, so that a proof uses it as it stands. -/
+def readTest (goal : MVarId) (name : Name) : MetaM MVarId := goal.withContext do
+  let some h := (← getLCtx).findFromUserName? name | return goal
+  let ty ← instantiateMVars h.type
+  let t := ty.not?.getD ty
+  let some (_, d, .const ``Bool.true _) := t.eq? | return goal
+  let (``decide, #[p, inst]) := d.getAppFnArgs | return goal
+  let eq ← mkAppOptM ``decide_eq_true_eq #[p, inst]
+  let (ty', eq) ← if ty.isAppOf ``Not then pure (mkNot p, ← mkCongrArg (mkConst ``Not) eq)
+    else pure (p, eq)
+  return (← goal.replaceLocalDecl h.fvarId ty' eq).mvarId
+
+/-- Name the hypotheses of `goal` by the source, in the order of the path: a callee's
+postcondition `h_find` after the callee `Map.find`, the equation of a `match` arm or the test of
+an `if` after its branch, as `h_find_ok` or `h_then`, and the function's own precondition `h_pre`.
+A name that comes again on the path is numbered from its second time, as `h_find_2`. The names
+of the branches' conditions are returned with the goal. -/
+def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM (MVarId × Array Name) := do
+  let env ← getEnv
+  let mut goal := goal
+  let mut seen : Std.HashMap String Nat := {}
+  let mut tests := #[]
+  -- the last proposition met, which a branch's label follows when it is the branch's condition
+  let mut last : Option LocalDecl := none
+  for d in decls do
+    let ty ← instantiateMVars d.type
+    let cond := last.filter fun (l : LocalDecl) => l.type.isAppOf ``Eq || l.type.isAppOf ``Not
+    let base? := if let some (_, b) := takenOf? d then cond.map (b, ·)
+      else if let some c := contractOf? env "Post" ty then some (c.getString!, d)
+      else if (contractOf? env "Pre" ty).isSome && !seen.contains "pre" then some ("pre", d)
+      else none
+    if let some (base, h) := base? then
+      let k := seen.getD base 0 + 1
+      seen := seen.insert base k
+      let name := Name.mkSimple (if k == 1 then s!"h_{base}" else s!"h_{base}_{k}")
+      goal ← goal.rename h.fvarId name
+      if (takenOf? d).isSome then tests := tests.push name
+    let prop ← isProp ty
+    last := if (takenOf? d).isSome then none
+      else if prop && (originOf? d).isNone then some d else last
+  return (goal, tests)
+
+/-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in and
+those the source names, and take away the labels and the trivial hypotheses that `vcgen`
+leaves. -/
 def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   let env ← getEnv
   let decls := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
   let origins := decls.filterMap originOf?
   let target ← instantiateMVars (← goal.getType)
   let failure := (← whnfR target).isAppOf ``Lean.Order.bot || target.isConstOf ``False
-  let callee? := match target.getAppFn with
-    | .const c _ => if c.isStr && c.getString! == "Pre" && (findFn? env c.getPrefix).isSome
-        then some c.getPrefix else none
-    | _ => none
+  let callee? := contractOf? env "Pre" target
   let place := (origins.back?.map (·.tag)).getD .anonymous
   let kind := if failure then `obligation ++ place
     else if let some c := callee? then `pre ++ c
@@ -133,6 +181,7 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   -- the branches taken, in the order the program takes them
   let taken := decls.filterMap takenOf?
   let tag := taken.foldl (fun t (_, n) => t.str n) kind
+  let (goal, tests) ← nameSourceHyps goal decls
   let mut goal := goal
   -- the hypotheses of an outer loop are named first, so an inner loop's shadow them
   for o in origins do goal ← nameHyps goal o
@@ -140,6 +189,7 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   for (d, _) in taken do goal ← goal.clear d.fvarId
   for d in decls do
     if (← instantiateMVars d.type).isAppOf ``Lean.Order.top then goal ← goal.tryClear d.fvarId
+  for t in tests do goal ← readTest goal t
   goal.setTag tag
   return goal
 
