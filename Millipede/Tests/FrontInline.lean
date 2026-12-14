@@ -32,6 +32,13 @@ place returns 1, because each parameter has its own copy, and so does the inline
 `fromPair` makes such a call by reading one reference out of a double borrow's pair twice, and
 `repoint` by assigning a new borrow to a reference variable. The checks refuse both, but the
 inliner does not rely on them.
+
+The tests of `setSecond`, whose first parameter is an exclusive slice, show that the substitute
+passes the caller's slice through: inlined into `useSlice`, it writes the caller's array and
+leaves no call, and from a state it ends as the call does, failing as the call fails when an
+index is out of the slice's range. Binding the slice parameter at the copy's level rather than
+the argument's in `Inline.bindParams` makes the substitute index the unit it binds there, so it
+fails where the call ends.
 -/
 
 namespace Millipede.Tests.FrontInline
@@ -286,5 +293,77 @@ def clobber : Fn where
     (fun visit => match visit.exp with
       | .call _ _ args => args.mapM (Atom.eval .w64 visit.state.cells)
       | _ => none) == [[.u64 5]]
+
+/-- `setSecond (s : &mut [UInt64]) (p : &mut UInt64) (x : UInt64) : USize`, marked inline, which
+writes `x` to `s[1]` and `s[0]` through `p` and returns the length of `s`. -/
+def setSecond : Fn where
+  name := "setSecond"
+  sig := ⟨[.slice true .u64, .ref true .u64, .u64], .usize⟩
+  inline := true
+  body :=
+    .seq (.assign (.index (.var 2) (.lit .usize 1)) (.atom (.var 0))) <|
+    .seq (.assign (.deref (.var 1)) (.read (.index (.var 2) (.lit .usize 0)))) <|
+    .len (.var 2)
+
+/-- A function that slices the middle two elements of an array of four, calls `setSecond` with
+that slice, a reference to a local and 9, and returns the sum of the array's third element and
+the local. -/
+def useSlice : Fn where
+  name := "useSlice"
+  sig := ⟨[], .u64⟩
+  body :=
+    .letIn (.arr .u64 4) (.mk (.arr .u64 4) [.lit .u64 1, .lit .u64 2, .lit .u64 3, .lit .u64 4]) <|
+    .letIn .u64 (.atom (.lit .u64 0)) <|
+    .letIn (.slice true .u64) (.slice true (.var 1) (.lit .usize 1) (.lit .usize 3)) <|
+    .letIn (.ref true .u64) (.borrow true (.var 1)) <|
+    .letIn .usize (.call (.fn "setSecond") setSecond.sig [.var 1, .var 0, .lit .u64 9]) <|
+    .letIn .u64 (.read (.index (.var 4) (.lit .usize 2))) <|
+    .bin .add .u64 (.var 0) (.var 4)
+
+/-- The context in which `setSecond` means its body. -/
+def sliceCtx : Ctx :=
+  { aliasCtx with
+    env := fun sym => if sym = "setSecond" then setSecond.meaning aliasCtx else fun _ _ => none }
+
+/-- The result of `useSlice` before or after inlining `setSecond`. -/
+def sliceResult (inlined : Bool) : Option Val :=
+  let body := if inlined then Inline.inlineExp [setSecond] useSlice.body else useSlice.body
+  (({ useSlice with body } : Fn).meaning sliceCtx [] []).map (·.result)
+
+-- the substitute passes the caller's slice through: it writes the array's third element and
+-- reads its second, and the inlined `useSlice` calls nothing
+#guard sliceResult false == some (.u64 11) && sliceResult true == some (.u64 11)
+#guard (Inline.inlineExp [setSecond] useSlice.body).callees == []
+#guard (Check.fn .w64 [] setSecond).toOption.isSome &&
+  (Check.fn .w64 [(setSecond.name, setSecond.sig)] useSlice).toOption.isSome &&
+  (Borrow.fn .w64 useSlice).toOption.isSome
+
+/-- The ends of a call of `g` and of its substitute from a state, in the context `sliceCtx`. -/
+def sliceEnds (g : Fn) (args : List Atom) (st : State) :
+    Option (Signal × List Val × World) × Option (Signal × List Val × World) :=
+  let finish := Option.map fun (out : Outcome) => (out.signal, out.state.cells, out.state.world)
+  (finish ((Exp.call (.fn g.name) g.sig args).eval sliceCtx st),
+    finish ((Inline.substituteFn g args).bind fun e => e.eval sliceCtx st))
+
+/-- A state holding the array `[1, 2, 3, 4]` at level 0, a word at level 1, a slice of the array
+from `start` of length `len`, a reference to the word, and 9. -/
+def sliceState (start len : Nat) : State :=
+  { cells := [.u64 9, .ref ⟨1, []⟩, .slice ⟨0, []⟩ start len, .u64 0,
+      .agg [.u64 1, .u64 2, .u64 3, .u64 4]], world := [], steps := 0 }
+
+-- the claim on `setSecond` called with a slice of the array, which ends as the call does, and
+-- with a slice too short for the index 1, where both the call and the substitute fail
+#guard
+  let ends := sliceEnds setSecond [.var 2, .var 1, .var 0] (sliceState 1 2)
+  ends.1.isSome && ends.1 == ends.2
+#guard sliceEnds setSecond [.var 2, .var 1, .var 0] (sliceState 3 1) == (none, none)
+
+-- a shared slice, a slice after a reference and a second slice are refused
+#guard [(⟨[.slice false .u64], .unit⟩ : Sig), ⟨[.ref true .u64, .slice true .u64], .unit⟩,
+    ⟨[.slice true .u64, .slice true .u64], .unit⟩].map
+      (fun sig => Inline.refusal { setSecond with sig }) ==
+  [some "a parameter is a shared slice",
+    some "a slice parameter comes after a reference or slice parameter",
+    some "a slice parameter comes after a reference or slice parameter"]
 
 end Millipede.Tests.FrontInline

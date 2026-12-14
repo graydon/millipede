@@ -258,6 +258,11 @@ word so that containers nest, with stored values passed as `&T`. `SortedVec` ord
 word key and a value, and its `find` is a binary search of 32 rounds. The timer queue of
 `Millipede/Examples/TimerA.lean` and `TimerB.lean` uses a `Ring` of work and a `SortedVec` of
 deadlines, and proves its reactor's invariant from the containers' contracts by lemmas on lists.
+`Map V n` is built and proved in `Millipede/Lib/Map.lean`: an open-addressed hash map with word
+keys, linear probing and tombstones, whose model is `Map.get` and `Map.size`, whose invariant is a
+ghost field, and whose `Map.insert`, `Map.update` and `Map.remove` are atomic. Its key type is
+fixed to words, since a key type would need hashing and equality as parameters, which generic
+functions do not take.
 
 ### Index-linked lists
 
@@ -274,6 +279,13 @@ A user sees a list of keys, and separation stops being a problem because the nod
 the only state is two arrays. The hard lemma, that `unlink` keeps the list well formed, is proved
 once. The cost is library code, but this is likely the largest proof among the library entries.
 Prior art is Linux's `list.h`, Rust's `intrusive-collections` and the verified lists of VeriFast.
+
+Status: built and proved in `Millipede/Lib/Links.lean`, with `pushBack`, `pushFront`,
+`insertAfter`, `unlink`, `popFront`, `front` and `clear` on the model `toList`. The proofs never
+walk the list: `Links.Wf` describes the arrays position by position, and two lemmas, `Wf.insert`
+and `Wf.erase`, carry each link and unlink. The bound on codes is a ghost field and the shape of the
+list a precondition. `Examples/LruCache.lean` and `Examples/LruServer.lean` join it with `Map` in
+an LRU cache whose invariant is stated on the two models alone.
 
 ### Tables over finite types and tables derived from specifications
 

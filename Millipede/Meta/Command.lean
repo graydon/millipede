@@ -6,6 +6,7 @@ public import Millipede.Meta.Events
 public meta import Millipede.Meta.Keeps
 public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
+public meta import Millipede.Compile.InlineShape
 
 /-!
 # The `mp def` and `mp prove` commands
@@ -301,6 +302,11 @@ register_option mp.autoProve : Bool := {
                                     instances := instanceCalls.map (·.request),
                                     body := { info.body with params := generic.map (·.2) },
                                     writesFrozen := scan.writesFrozen }
+  -- a function marked `inline` that the inliner never substitutes says why
+  if view.inline then
+    if let some reason := Inline.refusal info.body then
+      logWarningAt id m!"`{id.getId}` is marked `inline`, but the inliner never substitutes a \
+        call of it, because {reason}, so every call of it stays a call"
   -- a function that calls an extern, directly or through a callee, has an effect set and no
   -- pure normal form
   let info := { info with

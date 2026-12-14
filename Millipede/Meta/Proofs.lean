@@ -21,15 +21,18 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 open Millipede.Core
 
-/-- The loops of a block, in the order `vcgen` meets them, each with whether it carries the world,
-as a loop of an effectful function that calls the world does. -/
+/-- The loops of a block without an `invariant` clause, in the order `vcgen` meets them, each with
+whether it carries the world, as a loop of an effectful function that calls the world does. A loop
+with a clause carries its invariant in the normal form, so `vcgen` asks for none. -/
 partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
   b.foldlM (init := []) fun acc st => do
     -- each arm gives its value with `pure`, since a `return` in an arm would leave the fold's step
     let loops ← match st with
       | .ite _ t e => pure ((← loopWorlds effectful t) ++ (← loopWorlds effectful e))
-      | .loop _ _ _ _ _ _ body =>
-        pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: (← loopWorlds effectful body))
+      | .loop _ name _ _ _ _ body =>
+        let inner ← loopWorlds effectful body
+        if LoopClause.hasClause name then pure inner
+        else pure ((effectful && (← (blockCallees body).anyM isEffectful)) :: inner)
       | _ => pure []
     return acc ++ loops
 
@@ -748,8 +751,11 @@ def provePreOfSome (info : LocalFn) : CommandElabM Unit := do
   -- a generic function's parameters come first
   let xs := info.generic.toArray.map (mkIdent ·.1) ++ info.paramIdents
   let nf ← liftTermElabM <| simpArgs #[info.name, hiddenName (← getEnv) info.name]
+  -- unification reaches the test without walking the body, which `simp` does within a step limit
   let tac ← if info.hasRequires then
-      `(tactic| (intro $xs* h; simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h))
+      `(tactic| (intro $xs* h; first
+        | exact Millipede.pre_of_isSome_guard h
+        | (simp only [$nf,*] at h; split at h <;> first | assumption | simp [Millipede.isSome_throw] at h)))
     else `(tactic| (intro $xs* _; trivial))
   if let some msg ← tryProve name (preOfSomeStatement info.toFnDecl) tac then
     logError msg

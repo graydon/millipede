@@ -20,9 +20,10 @@ function, which a real run does too.
   constant that bounds such loops, so a function with such a loop declares a cost that means
   little. Symbolic loop limits would make the bound linear in the input's length.
 - A generic declaration estimates its instances' code from the cost model, so the instances of
-  the examples that call nothing declare 100 to 800 times their code's cost, and an instance whose
-  code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span and
-  length of each node's code, which the lowering knows, would make the estimate tighter and sound.
+  the examples that call nothing declare 100 to 1,600 times their code's cost, and an instance
+  whose code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span
+  and length of each node's code, which the lowering knows, would make the estimate tighter and
+  sound.
 - The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against
   `Core.Fn.costBound` under the cost model, while the declaration the driver gives the function,
   which the headline's step bound uses, is the bound its code keeps. The reference manual's

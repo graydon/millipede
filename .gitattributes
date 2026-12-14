@@ -9,3 +9,4 @@ Millipede/Compile.lean merge=union
 Millipede/Backend.lean merge=union
 Millipede/Object.lean merge=union
 Millipede.lean merge=union
+Millipede/Tests/Programs.lean merge=union

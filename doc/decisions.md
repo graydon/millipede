@@ -109,6 +109,18 @@ do what a C compiler would do, and preserve modularity.
   under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
   `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
   `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
+- The audit of the extensions round found one whole-program read and fixed it. `mp program` took
+  the contracts of every imported extern into `p.Assumed` and the ledger. It now takes only those
+  of the externs whose effect classes `init` and `step` declare. That audit recorded these residual
+  risks:
+  - Two sibling modules may declare one C symbol with different bounds or effect classes, since
+    each module checks agreement only within its own imports. The link's ledger then lists both.
+    This is a missing check, not a read beyond a module's imports.
+  - `keeps` and the relation checks find a function's published relation by the name `f.keeps`
+    rather than through an entry keyed by its owner. A module other than the owner could define
+    that name only by sabotage, and the statement is still type-checked.
+  - The link compiles a generic instance from the private generic body of the unit that owns it,
+    as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -1941,12 +1953,14 @@ of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7
   because an instance's own declaration rounds up to a power of two, which the instances of the
   containers' `SortedVec` exceeded without it. The estimates are not trusted, and an instance
   whose code exceeds them is refused.
-- The cost model becomes `16 + 8 * words` instructions a node and 64 at entry, from `64 + 16 *
-  words` and 128, which every function of the examples and tests still meets. The old model made
-  each estimated factor some thirty times the code's, and the generic declaration multiplies two of
-  them. The instances of `generic` and `stack` that call nothing declare 100 to 800 times their
-  code's cost, so `genStep` declares 8,388,608 and `rpnStep` 536,870,912, where their
-  declarations had been 16,384 and 2,097,152 under a claim that was false for them.
+- The cost model becomes `16 + 16 * words` instructions a node and 64 at entry, from `64 + 16 *
+  words` and 128, which every function of the examples and tests still meets. A word keeps 16,
+  because a literal of bytes, such as the table of `Tests/MetaLayout.lean`, takes two
+  instructions for each byte, and `8 * words` refused it. The old constants made each estimated
+  factor some thirty times the code's, and the generic declaration multiplies two of them. The
+  instances of `generic` and `stack` that call nothing declare 100 to 1,600 times their code's
+  cost, so `genStep` declares 16,777,216 and `rpnStep` 1,073,741,824, where their declarations
+  had been 16,384 and 2,097,152 under a claim that was false for them.
 ## Instances under the headline
 
 The headline covered programs of concrete modules only, because `Link.Separate` did not list the
@@ -2044,15 +2058,113 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
   automation could not take apart: two writes in a row were not proved. The call is read through
   its contract, `ok' → ok ∧ w'.written = w.written ++ [b]`, which is the fixed lemma of sticky
-  failure, and a run of writes composes it by list concatenation. A module that writes through a sticky writer therefore imports
-  `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
-  is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+  failure, and a run of writes composes it by list concatenation. A module that writes through a
+  sticky writer therefore imports `Millipede.Lib.Writer`. The inliner substitutes each call, as
+  "Inlining slices (I1)" below says, so a program does not link that module's object. A
+  precompiled module cannot import it, so the sticky writer's `put` is tested by
+  `Millipede/Examples/WireB.lean` and `Millipede/Tests/Programs/Inline.lean`.
 - The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
   assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
   function's own contract states `w'.ok → w.ok` when its callers need it.
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
 
+## Inlining slices (I1)
+
+- The substitute passes a slice argument through rather than copying its elements, as a C
+  compiler passes a slice. It binds the argument with the references, binds `()` where a
+  reference's copy would be, so the body's cells sit where a callee has them, and binds the
+  parameter to the argument, so the body indexes the caller's array.
+- The inliner substitutes a slice only when it is exclusive and comes before every reference
+  parameter, so a callee has at most one. A call writes its exclusive parameters back in order, so
+  it writes the slice's elements before any reference's value, and the substitute writes the
+  elements in place during the body and the references after it, in the same order. A slice after
+  a reference, or a second slice, would be written back after a parameter that the substitute
+  writes later, and the two would end differently when the parameters overlap.
+- A shared slice is refused. The call copies its elements, so a write into the same array through
+  an exclusive parameter is not seen through the slice, while the substitute would see it. The
+  checks refuse that alias, but `Inline.Statement` does not assume them, as the tests `fromPair`
+  and `repoint` of `Millipede/Tests/FrontInline.lean` show for references.
+- `eval_embed` of `Millipede/Compile/InlineFrame.lean` replaces `eval_raise`. An `Embed` places
+  the callee's frame on the caller's cells and moves each reference and slice the frame holds by
+  `Embed.path`. When a slice is passed, it also maps the window, the cell in which the callee holds
+  the slice's elements, to the run of the caller's array that the slice names. `Embed.Fine` asks
+  that no value name the window's cell as a whole, so the run reaches that cell only through its
+  elements. The window's length is the slice's length because the run keeps the length of the
+  window's cell and the call's write-back succeeds only when the final elements have the slice's
+  length. `Inline.statement` states what it stated before.
+- `Borrow.NoAlias.callArgs` gains a conjunct: the value a checked call passes for a slice
+  parameter is a slice. `Good.callArgs` proves it from the type of the argument.
+- `mp def inline` warns at the definition, with the reason `Inline.refusal` gives, when the
+  inliner can never substitute a call of the function. No function of the library or the examples
+  warns.
+- `#mp_inlined` shows each function's callees before and after inlining, as the compile of the
+  module sees them, so a test checks a substitution without linking an object. It is a command in
+  `Meta/` because a test module may hold no meta code.
+- The inliner still substitutes once. Substituting the inlined bodies to a fixpoint is not cheap.
+  If an `inline` function published its inlined body, `Decl.inlineBody` would no longer be the
+  function whose meaning the link gives its symbol, and `Inline.Premises.envMeans` and the
+  `published` premises of `Link/Compiled.lean` and `Link/Realise.lean` would need a second use of
+  `Inline.statement` per function. If the caller substituted again, the premises would have to
+  cover the callees of callees, and `eval_embed` would need `passesArgs` of the visits of a
+  substituted body, which the borrow checker has not checked as a term. Either way costs several
+  hundred lines of proof.
+- The work costs about 1,480 library lines against a budget of 800. Most of it is the window of
+  `Embed`, whose lemmas about reading, writing, resolving, passing and writing back must each
+  handle the elements of a slice as well as the cells of the frame.
+## Map and Links (C2)
+
+- `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
+  entries after it back. A probe stops at the key, at a vacant slot or after `n` slots, and `n`
+  slots is the bound each operation's cost carries in any case, so tombstones cost nothing in the
+  worst case. Backward shift would move entries and need a proof that every probe the moves cross
+  stays intact, while a tombstone changes one tag and keeps every probe as it was. A map that has
+  seen many removals probes further on average; `Map.clear` resets it.
+- The invariant `MapWf` is a ghost field of `Map`, so a user never states it. It is a `def` with
+  its own `Decidable` instance, which the ghost needs. `Refine.ghost_eq_some` took the instance by
+  synthesis, which found a different term from the one the field's check builds when the
+  proposition is a `def`, so the lemma now takes it by unification.
+- `Map.get` and `Map.size` are the model, and no contract mentions a slot. The one hard fact,
+  `absent`, says that a probe which stops without finding a key shows the map has no entry for it.
+  `probe`'s contract `Probed` carries it, so the operations reason about a probe's result and not
+  its loop.
+- The operations are named `Map.insert`, `Links.pushBack` and so on, because `mp def` names live in
+  `Millipede.Lib` and bare names such as `insert` or `clear` would collide between containers.
+- `Map.insert`, `Map.update` and `Map.remove` are atomic generic functions, which G2 allows. The
+  automation proves `Map.update.atomic` but not `Map.insert.atomic` and `Map.remove.atomic`, whose
+  writes rebuild the map through its ghost field. As F6 decided, `mp prove` then proves the whole
+  postcondition, the clause of atomicity included, so callers see it in `f.Post` all the same.
+- `Links n` keeps the shape of its list, `Links.Inv`, outside the type, as a precondition and a
+  postcondition of each operation. A ghost field would make each of the up to four writes of a
+  link or an unlink rebuild the value and prove the invariant between writes, where it does not
+  hold.
+- A code is `0` for the sentinel and `j + 1` for slot `j`, so an array of zeros is an empty list,
+  and `head` and `tail` are the sentinel's next and prev. The model `toList` walks `n` steps from
+  the head, but the proofs never walk: `Links.Wf l L` says the arrays link the list `L` position by
+  position, and `toList_eq` shows that the walk of such arrays is `L`. `Wf.insert` and `Wf.erase`
+  then take a pointwise description of the arrays after a link or unlink at a position, so the
+  operations' proofs state what each write did and nothing about walks.
+- That every code is at most `n`, of an unlinked slot too, is the ghost field `Links.codes`. The
+  proof that a call is safe needs each `usize` in its arguments to fit a word, and it reads that
+  only from the callee's precondition or from a ghost field of the argument's type. With the bound
+  in `Links.Inv`, `Links.clear` could not be called on a root that `init` is given, which holds
+  anything. As a ghost field it holds of every value, each write of a code proves it for that code,
+  and `Links.clear` only resets the sentinel. The generated proofs do not instantiate a ghost
+  field's `∀` over an array, so `Links.next_lt` and its siblings state the bounds for `grind`
+  through `grind_pattern`. This is a limit of generic structures that hold sizes: such a type
+  bounds its sizes in a ghost field and publishes the bounds as patterns, or no caller can pass it.
+- `Lru.Cache` bounds its count of used slots by the ghost field `fits` for the same reason.
+- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
+  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first, or restate
+  a fact at `Nat`. A fact that another hypothesis's proof term depends on cannot be unfolded in
+  place, which is why the cache's lemmas restate their bounds.
+- `Examples/LruCache.lean` and `Examples/LruServer.lean` are an LRU cache over a `Map UInt64 16`
+  and a `Links 16`, and a server whose invariant is the cache's. The cache's invariant is stated on
+  the containers' models alone, and its three lemmas, `Cache.Inv.setVal`, `Cache.Inv.fill` and
+  `Cache.Inv.evict`, are about lists and finite maps. The program links with eleven instances of
+  the containers' functions at 16.
+- `length_range_usize`, the length of a loop over `0...<n`, moved to `Meta/Ops.lean` beside
+  `Range.split_usize`, since every container's loops use both.
 ## Containers
 
 - `Vec T n`, `Ring T n` and `SortedVec T n` count their elements with a `UInt64`, and the ghost
@@ -2100,3 +2212,125 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   In a hand-written proof, an invariant given to `vcgen` is elaborated where a binder of the body
   may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
   name the function's parameters apart and close such goals with `assumption`.
+
+## LZ4 codec (P3)
+
+`Examples/Lz4Block.lean` holds an LZ4 block decoder and a greedy block encoder, and
+`Examples/Lz4Frame.lean` holds a frame of a header, length-prefixed blocks and a CRC-32 trailer.
+`Examples/Lz4.lean` holds the reactors `lz4c` and `lz4d`, which compress and decompress standard
+input. Every theorem of the three modules is proved, and the round trip is tested rather than
+proved.
+
+- The decoder is a single loop over the input bytes with a state number, rather than nested loops
+  for literals and matches. A generic function's declared cost multiplies nested loop limits, so
+  only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
+  nested loop, bounded by 19 or 255 bytes for each byte of input.
+- The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
+  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
+  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
+  instance" and `Tests/Programs/Lz4.lean` pins it.
+- The decoder tests, before each write, that the writer has room and that the offset reaches back
+  no further than the bytes it has written, so an overlapping match copies the byte it has just
+  written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
+- The encoder is not generic: its input is at most 65536 bytes and its table has 4096 entries.
+  Its loops nest, and as a generic function its declared cost would be quadratic. It writes
+  through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
+  positions.
+- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
+  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
+  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
+- The reactors pass each array of the root to a pure function as its own reference. A writer or a
+  cursor over a field of a reference is refused, and a slice of such a field is not covered by a
+  typed term.
+- The steps of the reactors call the externs in loops of their own bodies, not through helpers
+  lent the root. A helper lent `&mut root` that calls an extern leaves goals about the injectivity
+  of `Data.toVal` that `grind` does not prove. A loop inside an arm of an `if` or a `match` in an
+  effectful step also defeats the automation, so each step sets a status and every loop is a
+  statement of the body.
+- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
+  and not a mask.
+- `scripts/examples/bufio.c` buffers 64 KiB of input and of output, so that an extern call per
+  byte is not a system call per byte. `mp_flush` writes out the output before each exit.
+- `f.pre_of_isSome` first applies `Millipede.pre_of_isSome_guard`, which unifies with the test of
+  the precondition at the head of the normal form. The `simp` it tried alone reached its step limit
+  on the encoder's normal form.
+- An exclusive slice lent to a call counts its root as assigned in `lentIn`. A call lent an
+  exclusive slice inside a loop, such as each sticky `put`, otherwise left the loop's
+  `denote_eq` with a join the kernel refused.
+- A writer over an array whose length is a generic size names the size variable in its window,
+  where it had named the placeholder number of the size, which exceeds `2^64`.
+- A doc comment before `mp def` is refused with "expected 'bitfield', 'flags' or 'table'", so the
+  functions of these modules have line comments, as `LineProto.lean` has plain block comments.
+## ChaCha20-Poly1305 (P2)
+
+`Millipede/Examples/Aead.lean` seals and opens as section 2.8 of RFC 8439 specifies, in
+constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Poly1305.lean`.
+`Examples/Rfc8439.lean` is the specification, in Lean over lists of numbers.
+
+- Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
+  The bound keeps every `usize` sum and the block counter below their limits, and an input over
+  it gives `err`. A loop over an input runs to `min len maxLen`.
+- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
+  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
+  the first write, and `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
+  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+  it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
+  `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
+  plaintext through a `Writer (Secret UInt8)`.
+- The tags are compared by or-ing the exclusive or of their words, and only `ctIsZero` of the
+  result is released, so the time of `aeadOpen` depends on whether the tags are equal and not on
+  where they differ.
+- Poly1305 keeps five limbs of 26 bits in 64-bit words. Between blocks the accumulator's second
+  limb may reach `2^27`, because one carry is left to the next block, and `polyFinish` carries in
+  full before it subtracts the prime in constant time. `polyPadded` always adds the bit `2^128`
+  to a block and pads the last one with zeros, which is the padding of section 2.8 and not the
+  general MAC of section 2.5.
+- `putTag` writes each word of the tag through `putWord`, because sixteen `put`s in one function
+  took 42 seconds to prove, and with the calls the module elaborates in 24 seconds less.
+- The specification computes each block of the key stream once, so that `decide +kernel` checks
+  the vectors of sections 2.4.2, 2.5.2 and 2.8.2 in `Tests/Programs/Aead.lean` in reasonable time.
+- The block function is proved against the specification: `chachaBlock`'s contract is
+  `nats out' = blockOf (nats input)` when the input's words are below `2^32`. A quarter round is
+  written with four locals and four writes, because a contract over four reads and writes of the
+  array in sequence made terms that `grind` could not finish.
+- `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
+  `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
+  lemma over words, and it shows every product and column sum fits in 64 bits.
+- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
+  precondition bounds leaves every caller's safety and contract unproved, because
+  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
+  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+## Loop invariants at the loop (V1)
+
+- A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
+  parser already accepts, so no syntax is added. `Meta/Check.lean` keeps the clause beside the
+  loop under a name made from the counter, and `Meta/LoopClause.lean` elaborates it after the
+  normal form is built, where the parameters, the variables bound before the loop and the
+  loop's state are the fvars of the term, so nothing in the body shadows them. A carried
+  variable is primed for its value at the point of the loop and unprimed for its value before the
+  loop, as in a contract, because those are the two values an invariant compares.
+- A loop with a clause is `Loop.runWith`, which is `Loop.run` by definition, so `denote_eq`,
+  the core term and the compiled program are unchanged. It carries the invariant and the names of
+  the loop's goals, and its `@[spec]` theorem `Loop.runWith_spec` states the four parts of a
+  loop's proof as premises, each behind a label `Loop.Origin names kind`. `vcgen` makes each
+  premise a goal and introduces the label as a hypothesis, which `Meta/VcNames.lean` reads to
+  name the goal and its hypotheses and then clears. `vcgen` itself names goals only `vc1`,
+  `vc2` and so on, and its invariant holes by position, so the names come from the label.
+- `Loop.Names` holds the names as strings and `Loop.Origin` its kind as a string, because the
+  term of a program holds the record and the code audit refuses a term that mentions
+  `Lean.Name`, a part of the machinery of macros and parsers. `mp_vcgen` reads each string back
+  as a name.
+- Lean's `forIn` rule asks a loop that stops early for the invariant at the whole range, so
+  `runWith_spec` does too; an invariant of a loop up to `min e N` speaks of
+  `min pref.length e`. A rule that asked for the invariant where the loop stopped would need the
+  reason it stopped at the exit, which the state does not hold.
+- When the body returns, the elaborator conjoins `suff ≠ [] → result = none` to the invariant,
+  because without it the code after the loop cannot tell a return from the end of the range.
+- `mp_case` runs a tactic on every goal of a name, because one part of a loop's proof gives a goal
+  for each path through the body and Lean's `case` takes only the first.
+- A loop with a clause is left out of the worlds that `Meta/Proofs.lean` adds as loop invariants
+  of an effectful function, since its own invariant states what it keeps.
+- `Lib/Pool.lean`, `Lib/Vec.lean` (`removeAt`, `insertAt`) and `Examples/WireA.lean`
+  (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
+  `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.
