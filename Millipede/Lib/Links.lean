@@ -423,7 +423,6 @@ mp def Links.unlink (l : &mut (Links n)) (x : usize) requires l.Inv ∧ x ∈ l.
 mp prove Links.unlink by
   mp_vcgen
   all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
-  all_goals try contradiction
   -- the slot is at some position `i`, and its codes are those of its neighbours
   all_goals obtain ⟨hinv, hx, -⟩ := h_pre
   all_goals obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
@@ -476,7 +475,6 @@ mp prove Links.pushBack by
   case post =>
     rw [← List.insertIdx_length_self]
     exact h_splice _ (Nat.le_refl _) (by rw [before_length]; exact h_pre.1.tail) (by simp)
-  all_goals contradiction
 
 -- link slot `j` at the front of the list
 set_option mp.autoProve false in
@@ -496,7 +494,6 @@ mp prove Links.pushFront by
   case post =>
     rw [← List.insertIdx_zero]
     exact h_splice 0 (Nat.zero_le _) rfl (by rw [← List.head?_eq_getElem?]; exact h_pre.1.head)
-  all_goals contradiction
 
 -- link slot `j` after slot `a` of the list
 set_option mp.autoProve false in
@@ -509,7 +506,6 @@ mp prove Links.insertAfter by
   mp_vcgen
   all_goals try simp only [Links.insertAfter.Pre, Links.insertAfter.Post, Links.splice.Pre,
     Links.splice.Post, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals try contradiction
   all_goals obtain ⟨hinv, ha, hj, hnot, -, hj32⟩ := h_pre
   all_goals have hw : l.Wf l.toList := hinv
   all_goals have hi := List.idxOf_lt_length_of_mem ha

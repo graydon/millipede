@@ -32,6 +32,15 @@ and left by the names the clause binds, the counter by its own name, the fact th
 range `hsplit`, the carried state by the primed names of its variables with `result` first, and
 the invariant `hinv`. In `loop_exit` the state and the invariant are named the same way.
 
+Every goal also has the hypotheses that the source names. A callee's postcondition is named after
+the callee, so a call of `Map.find` gives `h_find`, and the equation of a `match` arm or the test
+of an `if` is named after its branch, as `h_find_ok` or `h_then`. The test is read as the
+proposition it decides, so `if i < n` gives `h_then : i < n`. The function's own precondition is
+`h_pre`. A name that comes again on one path is numbered from its second time on, as `h_find_2`,
+so an edit changes a goal's names only when it adds a call of the same callee or a branch of the
+same name ahead of them on that path. A goal whose hypotheses contradict each other outright, such
+as the failure of a bound that a branch's test gives, is closed.
+
 Lean's `case loop_step => tac` addresses the first goal of a name, as it does any tag, and
 `mp_case loop_step => tac` runs `tac` on every goal of the name, since one part of a loop's proof
 gives a goal for each path through the body. A name addresses the goals whose names begin or end
@@ -198,18 +207,21 @@ elab "mp_name_vcs" : tactic => do
   let goals ← getUnsolvedGoals
   let named ← goals.mapM fun g => liftMetaM (nameGoal g)
   setGoals named
-  -- the pairs that `vcgen` builds of the state's parts are read by their parts
+  -- the pairs that `vcgen` builds of the state's parts are read by their parts, and a goal whose
+  -- hypotheses contradict each other, such as a branch's test and a bound's failure, is closed
   let mut out := #[]
   for g in named do
     setGoals [g]
     evalTactic (← `(tactic| try dsimp only at *))
+    evalTactic (← `(tactic| all_goals try contradiction))
     out := out ++ (← getUnsolvedGoals)
   setGoals out.toList
 
 /-- `mp_vcgen [lemmas]` proves the specification of the function that `mp prove` proves by
 `vcgen`, with its body, precondition and postcondition unfolded and the extra `lemmas`, and names
-each goal left by where it comes from. The parameters are introduced under their names. A
-loop's static bound, which is a fact about numbers, is discharged. -/
+each goal left by where it comes from and its hypotheses by the source. The parameters are
+introduced under their names. A loop's static bound, which is a fact about numbers, is discharged,
+and so is a goal whose hypotheses contradict each other. -/
 syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
 
 @[tactic mpVcgen] def evalMpVcgen : Tactic := fun stx => do
@@ -222,11 +234,8 @@ syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
   let target ← instantiateMVars (← getMainTarget)
   let env ← getEnv
   -- the function is the one whose precondition the specification states
-  let some pre := target.find? fun
-      | .const c _ => c.isStr && c.getString! == "Pre" && (findFn? env c.getPrefix).isSome
-      | _ => false
+  let some fn := (target.find? (contractOf? env "Pre" · |>.isSome)).bind (contractOf? env "Pre")
     | throwError "`mp_vcgen` proves the specification of a Millipede function"
-  let fn := pre.constName!.getPrefix
   let body : Term := mkCIdent (hiddenName env fn)
   let args ← (#[body, mkCIdent (fn ++ `Pre), mkCIdent (fn ++ `Post),
       mkCIdent ``Millipede.Branch.arm_spec] ++ extra).mapM fun t =>

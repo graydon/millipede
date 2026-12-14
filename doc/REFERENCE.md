@@ -828,6 +828,16 @@ the constructor alone, and the branches of an `if` are `then` and `else`. In `Ca
 `Examples/LruCache.lean`, the postcondition reached when the key is new, the cache is full, and
 `Links.popFront`, `Map.remove` and `Map.insert` succeed is `post.find_err.else.popFront_ok.remove_ok.insert_ok`.
 
+The hypotheses of each goal are named from the source too. A callee's postcondition takes the
+callee's last name, so a call of `Map.find` gives `h_find`, and the equation of a `match` arm or
+the test of an `if` takes its branch's name, as `h_find_ok : r = ok s` or `h_then`. The test of an
+`if` is the proposition it decides, so `if c.used < 16` gives `h_then : c.used < 16` and
+`h_else : ¬c.used < 16`. The function's own precondition is `h_pre`. A name that comes again on one
+path is numbered from its second time on, so a second call of `Map.find` gives `h_find_2`. A goal
+whose hypotheses contradict each other outright is closed. In that goal of `Cache.put`, the
+eviction is proved by
+`h_pre.evict h_else h_find h_popFront.2 h_remove.1 h_remove.2 h_insert.1 h_insert.2 h_pushBack`.
+
 A goal of `loop_step.i` has the counter values done and left under the names the clause binds,
 the counter as `i`, the fact `hsplit` that splits the range there, the variables the loop carries
 under their primed names, `result` first when the body returns, and the invariant `hinv`; a goal

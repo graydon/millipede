@@ -2756,3 +2756,30 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - The server writes 0 for a miss and for a put, so the theorem compares each answer with the
   model's through `getD 0`, and a cached value of 0 is indistinguishable from a miss in the
   outbox, as it is in the program.
+
+## Hypotheses named by the source (V3)
+
+- `mp_vcgen` names the hypotheses of each goal after the source: a callee's postcondition
+  `h_find` after the callee's last name, the equation of a `match` arm or the test of an `if`
+  `h_find_ok` or `h_then` after its branch, and the function's own precondition `h_pre`. Naming
+  a result after the callee rather than the bound variable was chosen because a `match` on a call
+  binds no variable, and the callee is also what V2's branch names already use.
+- A name that comes again on one path is numbered from its second time on, `h_find_2`. Numbering
+  from the first occurrence changes a name only when an edit adds a call of the same callee or a
+  branch of the same name ahead of it on that path. Shadowing the earlier hypothesis instead would
+  have kept the latest name stable but left the earlier one unreachable.
+- `Meta/VcNames.lean` finds the names in the local context that `vcgen` builds, so the normal form,
+  `denote_eq` and the core term are unchanged and no new label is added. A branch's condition is
+  the last proposition before its `Branch.Taken` label when that is an equation or a negation;
+  a postcondition is a hypothesis whose head is `f.Post` for a Millipede function `f`.
+- The test `decide p = true` of an `if` is rewritten to `p`, and its negation to `¬p`, because
+  every ported proof otherwise simplified it with `decide_eq_true_eq` before using it. The rewrite
+  runs after the labels are cleared, since replacing a hypothesis reintroduces those after it
+  under new identities.
+- `mp_vcgen` runs `contradiction` on every goal, because each ported proof began or ended with it
+  to close the goals where a branch's test and the failure of a bound check both hold.
+- Hypotheses that `vcgen` leaves anonymous for other reasons stay anonymous: the facts of a bound
+  check on an index, the values a `match` arm binds and the final values of `&mut` arguments.
+- `Examples/LruCache.lean` (`Cache.touch`, `lookup`, `put`), `Lib/Map.lean` (`contains`, `find`,
+  `insert`, `update`, `remove`) and `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
+  `insertAfter`) use the names, with no hypothesis fetched by its type from a callee's contract.

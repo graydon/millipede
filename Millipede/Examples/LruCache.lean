@@ -270,7 +270,6 @@ mp prove Cache.touch by
   mp_vcgen
   all_goals simp only [Cache.touch.Pre, Cache.touch.Post, Links.unlink.Pre, Links.unlink.Post,
     Links.pushBack.Pre, Links.pushBack.Post] at *
-  all_goals try contradiction
   all_goals obtain ⟨hinv, hi, hi32⟩ := h_pre
   -- the slot leaves the list and comes back at its end, so the list holds the same slots
   case pre.Millipede.Lib.Links.unlink => exact ⟨hinv.order, (hinv.slots i).mpr hi, hi32⟩
@@ -308,7 +307,6 @@ mp def Cache.lookup (c : &mut Cache) (k : UInt64) requires c.Inv
 
 mp prove Cache.lookup by
   mp_vcgen
-  all_goals try contradiction
   case pre.Millipede.Lib.Map.find => simp [Map.find.Pre]
   all_goals simp only [Cache.lookup.Pre, Cache.lookup.Post, Cache.touch.Pre, Map.find.Post] at *
   -- a hit moves the key's slot, which the map gives and which is used, to the back of the order
@@ -348,7 +346,6 @@ mp def Cache.put (c : &mut Cache) (k v : UInt64) requires c.Inv
 
 mp prove Cache.put by
   mp_vcgen
-  all_goals try contradiction
   case pre.Millipede.Lib.Map.find => simp [Map.find.Pre]
   all_goals simp only [Cache.put.Pre, Cache.put.Post, Map.find.Post, Cache.touch.Pre, Cache.touch.Post,
     Map.insert.Pre, Map.insert.Post, Map.remove.Pre, Map.remove.Post, Links.pushBack.Pre,
