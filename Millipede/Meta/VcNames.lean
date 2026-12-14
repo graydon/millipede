@@ -22,6 +22,10 @@ and then names each goal by where it comes from:
   operation, such as an index in range, which the automation usually discharges;
 - `post` for the postcondition of a function reached outside any loop.
 
+The name goes on with the branches of `match` and `if` that the goal's path takes, in order, as
+`Meta/Branch.lean` names them, so `post.find_err.then` is the postcondition reached through the
+arm `err` of a `match` on a call of `find` and then the branch `then` of an `if`.
+
 A goal of a loop's proof also has its hypotheses named: in `loop_step`, the counter values done
 and left by the names the clause binds, the counter by its own name, the fact that splits the
 range `hsplit`, the carried state by the primed names of its variables with `result` first, and
@@ -29,7 +33,8 @@ the invariant `hinv`. In `loop_exit` the state and the invariant are named the s
 
 Lean's `case loop_step => tac` addresses the first goal of a name, as it does any tag, and
 `mp_case loop_step => tac` runs `tac` on every goal of the name, since one part of a loop's proof
-gives a goal for each path through the body.
+gives a goal for each path through the body. A name addresses the goals whose names begin or end
+with it, so a prefix addresses a part and the branches below it, and a suffix the end of a path.
 -/
 
 @[expose] public meta section
