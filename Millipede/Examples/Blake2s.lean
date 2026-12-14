@@ -140,39 +140,73 @@ mp prove hashInto by
     Range.toList, sizeMax, maxLen, Slice.len]
   all_goals omega
 
--- The first `out.len` bytes of the words of `h`, each little-endian.
+-- The 32 bytes of the words of `h`, each little-endian.
 set_option mp.autoProve false in
-mp def putBytes (h : &Arr (Labeled ℓ UInt64) 8) (out : &mut [Labeled ℓ UInt8])
-    requires out.len ≤ 32 : Unit := do
-  for i in 0...<min out.len 32 invariant _ _ => True do
+mp def putHash (h : &Arr (Labeled ℓ UInt64) 8) (out : &mut Arr (Labeled ℓ UInt8) 32) : Unit := do
+  for i in 0...<32 invariant _ _ => True do
     out[i] := ((h[i / 4] >>> ((i % 4).toUInt64 * 8)) &&& 255).toUInt8
 
-mp prove putBytes by
+mp prove putHash by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   -- the byte cut from a word is below 256, and the shift below 64
-  all_goals simp_all [putBytes.Post, UInt64.toNat_and, Lib.and_255_lt, Range.toList, sizeMax]
+  all_goals simp_all [putHash.Post, UInt64.toNat_and, Lib.and_255_lt, Range.toList, sizeMax]
   all_goals omega
 
+/-- A block of zero bytes and another, the head of a message before it is filled. -/
+mp table zeroHead : Arr UInt8 128 := Arr.ofFn fun _ => 0
+
 -- BLAKE2s of `data` with the key `key`, which may be empty, into `out`, whose length from 1 to 32
--- is the length of the hash. A key longer than 32 bytes or an output of another length gives
--- `err`.
+-- is the length of the hash. A key longer than 32 bytes, an output of another length or more
+-- than `maxLen` bytes of data give `err`.
 mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
     (out : &mut [Labeled ℓ UInt8]) : Result Unit Unit := do
   if 32 < key.len || out.len == 0 || 32 < out.len || maxLen < data.len then return err ()
-  let mut head : Arr (Labeled ℓ UInt8) 128 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut head : Arr (Labeled ℓ UInt8) 128 := zeroHead.make ()
   for i in 0...<min key.len 32 do
     head[i] := key[i]
   let headLen : usize := if key.len == 0 then 0 else 64
   let mut h : Arr (Labeled ℓ UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   hashInto (0x01010000 ||| (key.len.toUInt64 <<< 8) ||| out.len.toUInt64) (&head) headLen data
     (&mut h)
-  putBytes (&h) out
+  let mut full : Arr (Labeled ℓ UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  putHash (&h) (&mut full)
+  for i in 0...<min out.len 32 do
+    out[i] := full[i]
   return ok ()
+
+-- The hash of WireGuard: BLAKE2s of `data` without a key, 32 bytes into `out`.
+mp def hash (data : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) 32)
+    requires data.len ≤ maxLen : Unit := do
+  let head : Arr (Labeled ℓ UInt8) 128 := zeroHead.make ()
+  let mut h : Arr (Labeled ℓ UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  hashInto 0x01010020 (&head) 0 data (&mut h)
+  putHash (&h) (&mut out)
+
+-- The step of a transcript hash: `h` becomes the hash of `h` followed by `data`.
+mp def mixHash (h : &mut Arr (Labeled ℓ UInt8) 32) (data : &[Labeled ℓ UInt8])
+    requires data.len ≤ maxLen : Unit := do
+  let mut head : Arr (Labeled ℓ UInt8) 128 := zeroHead.make ()
+  for i in 0...<32 do
+    head[i] := h[i]
+  let mut st : Arr (Labeled ℓ UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  hashInto 0x01010020 (&head) 32 data (&mut st)
+  putHash (&st) (&mut h)
+
+-- The MAC of WireGuard: BLAKE2s of `data` with the key `key` of 32 bytes, 16 bytes into `out`.
+mp def mac (key : &Arr (Labeled ℓ UInt8) 32) (data : &[Labeled ℓ UInt8])
+    (out : &mut Arr (Labeled ℓ UInt8) 16) requires data.len ≤ maxLen : Unit := do
+  let mut head : Arr (Labeled ℓ UInt8) 128 := zeroHead.make ()
+  for i in 0...<32 do
+    head[i] := key[i]
+  let mut st : Arr (Labeled ℓ UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  hashInto 0x01012010 (&head) 64 data (&mut st)
+  let mut full : Arr (Labeled ℓ UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  putHash (&st) (&mut full)
+  for i in 0...<16 do
+    out[i] := full[i]
 
 end Millipede.Examples.Blake2s
 
