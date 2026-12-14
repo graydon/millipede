@@ -2,8 +2,10 @@ module
 
 public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
+public import Millipede.Meta.LoopInvariant
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
+public meta import Millipede.Meta.LoopClause
 
 /-!
 # The typed term of a body and its normal form
@@ -1491,7 +1493,7 @@ where
 denotation partially evaluated at the values of the parameters, which mentions nothing of the
 typed terms. The normal form of an effectful body takes the context of a run and the world first,
 and that of any other body mentions neither. -/
-def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
+def normalForm (b : Body) (names : List Name) : Elab.Term.TermElabM (Expr × Expr) := do
   lambdaBoundedTelescope b.term (b.generics + b.arity) fun ys _ => do
   let b := b.at ys
   let xs := ys[b.generics:].toArray
@@ -1503,7 +1505,8 @@ def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
   let value ← if b.fx then mkAppM ``Typed.normalFormFx #[b.params, b.term, ctx, w, store]
     else mkAppM ``Typed.normalForm #[ctx, w, b.params, b.term, store]
   let type ← partialEval (← inferType value)
-  let value := rawNumerals (dropNamed (← partialEval value))
+  -- a loop with an `invariant` clause takes it, elaborated where the loop stands
+  let value := rawNumerals (dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value)))
   let (value, type, names) ← if b.fx then
       pure (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
         ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)
