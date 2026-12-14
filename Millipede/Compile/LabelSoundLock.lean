@@ -26,7 +26,7 @@ namespace Millipede.LabelSound
 open Millipede.Core
 open Millipede.Core.Noninterference
 open Millipede.LabelCheck
-open Millipede.Borrow.NoAlias (refFree pointsBelow mapM_getElem? passArgs_getElem?)
+open Millipede.Borrow.NoAlias (refFree pointsBelow mapM_getElem? passArgs_getElem? callExtern_refFree)
 
 /-! ## Signals that agree -/
 
@@ -207,10 +207,8 @@ theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell}
 related. -/
 theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st₁' st₂' : State}
     {path : Path} {v : Val} (rel : Rel labels cells st₁ st₂) (lies : LiesIn cells path false)
-    (free : refFree v = true) (s₁ : st₁.set path v = some st₁') (s₂ : st₂.set path v = some st₂') :
-    Rel labels cells st₁' st₂' := by
-  have h₁ := (rel.holds₁.set lies free s₁).1
-  have h₂ := (rel.holds₂.set lies free s₂).1
+    (h₁ : Holds cells st₁') (h₂ : Holds cells st₂') (s₁ : st₁.set path v = some st₁')
+    (s₂ : st₂.set path v = some st₂') : Rel labels cells st₁' st₂' := by
   have l₁ := rel.holds₁.length
   have l₂ := rel.holds₂.length
   have same := rel.same _ _ lies.2 rfl
@@ -534,7 +532,7 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
       subst same
       rw [first.rel.resolve_eq hl root pub.2, hp₂, Option.some.injEq] at hp₁
       subst hp₁
-      exact first.rel.set_same (root ▸ first.rel.holds₂.resolve hl hp₂) fv set₁ set₂
+      exact first.rel.set_same (root ▸ first.rel.holds₂.resolve hl hp₂) h₁ h₂ set₁ set₂
     · exact first.rel.keeps (keep₁ root) (keep₂ root) h₁ h₂
   · obtain ⟨-, -, -, -, -, h₁, keep₁⟩ := write first.rel.holds₁ free₁ s k
     exact ⟨h₁, keep₁ (secret ae)⟩
@@ -886,5 +884,285 @@ theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : 
         (by simp [check, hll, hlh, ho', unbind] <;> rfl) rfl ev₁ ev₂
         fun _ v₁ v₂ h₁ h₂ => by rw [loop_unit ev₁ h₁, loop_unit ev₂ h₂]
     · simp [inner] at off
+
+/-! ## Calls -/
+
+/-- The labels of a call of `callee`, whose labels are `own`, with parameter types `tys` at the
+instantiation `inst`: its parameters', its final values' as `finalLabels` gives them, and its
+result's. -/
+def callLabels (callee : Callee) (own : FnLabels) (tys : List Ty) (inst : Nat → Bool) : CallLabels :=
+  ⟨own.params.map (·.at inst), finalLabels callee own tys inst, own.result.at inst⟩
+
+/-- The hypothesis that every extern call noninterferes for the labels the check gives it, when
+the extern's labels name no label variable. Its result has its declared label, and each final value
+the label of its parameter joined with the result's. This is a `Prop`. -/
+def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : Prop :=
+  ∀ (name : ExternName) (sig : Sig) (own : FnLabels) (inst : Nat → Bool),
+    labels (calleeOf name) = some own → (own.params.all (·.fixed) && own.result.fixed) = true →
+    Noninterferes labels (callLabels (calleeOf name) own sig.params inst)
+      (fun o => (⟨width, fun _ _ _ => none, o⟩ : Ctx).callExtern name sig)
+
+/-- A callee the check accepts noninterferes for the labels of the call: a function by
+`EnvLabelled`, and an extern by `ExternsNoninterfere`. -/
+theorem callee_noninterferes (envOk : EnvLabelled scope.labels env)
+    (ext : ExternsNoninterfere width scope.labels) {callee : Callee} {own : FnLabels} {sig : Sig}
+    (inst : Nat → Bool) (hown : scope.labels callee = some own)
+    (fixed : (∀ sym, callee = .fn sym → False) →
+      (own.params.all (·.fixed) && own.result.fixed) = true) :
+    Noninterferes scope.labels (callLabels callee own sig.params inst)
+      (fun o => (⟨width, env o, o⟩ : Ctx).call callee sig) := by
+  cases callee with
+  | fn sym => exact envOk.noninterferes sym own hown inst
+  | externC sym => exact ext (.cfn sym) sig own inst hown (fixed nofun)
+  | syscall n => exact ext (.syscall n) sig own inst hown (fixed nofun)
+
+/-- What a callee gives back holds no reference. -/
+theorem call_free (envOk : EnvLabelled scope.labels env) {o : Oracle} {callee : Callee} {sig : Sig}
+    {passed : List Val} {w : World} {res : CallResult} (free : ∀ v ∈ passed, refFree v = true)
+    (hc : (⟨width, env o, o⟩ : Ctx).call callee sig passed w = some res) :
+    ∀ f ∈ res.finals, refFree f = true := by
+  cases callee with
+  | fn sym => exact (envOk.refFree sym o passed w res free hc).2
+  | externC _ | syscall _ => exact (callExtern_refFree (by simpa only [Ctx.call] using hc)).2
+
+theorem PublicAgree.head {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+    (h : PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂)) (pub : l = false) : v₁ = v₂ := by
+  simpa using h.2 0 (by simp [pub])
+
+theorem PublicAgree.tail {l : Bool} {ls : List Bool} {v₁ v₂ : Val} {vs₁ vs₂ : List Val}
+    (h : PublicAgree (l :: ls) (v₁ :: vs₁) (v₂ :: vs₂)) : PublicAgree ls vs₁ vs₂ :=
+  ⟨by simpa using h.1, fun k hk => by simpa using h.2 (k + 1) (by simpa using hk)⟩
+
+theorem passArgs_at {st : State} : ∀ {tys : List Ty} {vals passed : List Val},
+    st.passArgs tys vals = some passed → vals.length = tys.length ∧ passed.length = tys.length ∧
+      ∀ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty → vals[i]? = some v →
+        passed[i]? = st.passArg ty v
+  | [], [], _, h => by simp [State.passArgs] at h; subst h; simp
+  | ty :: tys, v :: vs, passed, h => by
+    simp only [State.passArgs] at h
+    split at h <;> cases h
+    rename_i here later hh hl
+    obtain ⟨l₁, l₂, rest⟩ := passArgs_at hl
+    refine ⟨by simp [l₁], by simp [l₂], fun i t u ht hu => ?_⟩
+    cases i with
+    | zero => simp at ht hu; subst ht hu; simp [hh]
+    | succ i => simpa using rest i t u (by simpa using ht) (by simpa using hu)
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
+
+theorem argLabels_length {cells : List Cell} : ∀ {tys : List Ty} {args : List Atom} {ls : List Bool},
+    argLabels cells tys args = .ok ls → ls.length = tys.length
+  | [], [], _, h => by simp only [argLabels] at h; cases h; rfl
+  | _ :: _, _ :: _, _, h => by
+    simp only [argLabels] at h
+    obtain ⟨l, -, h⟩ := ok_of_bind h
+    obtain ⟨rest, hrest, h⟩ := ok_of_bind h
+    cases h
+    simp [argLabels_length hrest]
+  | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
+
+theorem flowsAll_getElem : ∀ {ls ps : List Bool} {k : Nat} {p : Bool}, flowsAll ls ps = true →
+    ps[k]? = some p → ∃ l, ls[k]? = some l ∧ (!l || p) = true
+  | [], [], _, _, _, hp => by simp at hp
+  | l :: ls, p :: ps, k, q, h, hp => by
+    simp only [flowsAll, Bool.and_eq_true] at h
+    cases k with
+    | zero => simp at hp; subst hp; exact ⟨l, rfl, h.1⟩
+    | succ k => simpa using flowsAll_getElem h.2 (by simpa using hp)
+  | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by simp [flowsAll] at h
+
+/-- Two related runs give an argument of public label the same value. -/
+theorem Rel.arg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {ty : Ty} {a : Atom} (rel : Rel labels cells st₁ st₂) (h : argLabel cells ty a = .ok false) :
+    a.eval width st₁.cells = a.eval width st₂.cells := by
+  unfold argLabel at h
+  split at h
+  · cases a with
+    | var idx =>
+      simp only [refLabel] at h
+      rcases hc : cells[idx]? with _ | c <;> rw [hc] at h
+      · cases h
+      cases hcr : c.ref <;> simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true,
+        reduceCtorEq, Except.ok.injEq] at h
+      exact rel.same idx c hc h
+    | _ => cases h
+  · exact rel.atom_eq h
+
+/-- Two related runs pass the same value for a reference or slice into a public cell. -/
+theorem Rel.passArg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {ty : Ty} {v : Val} {path : Path} (rel : Rel labels cells st₁ st₂) (points : v.target = some path)
+    (lies : LiesIn cells path false) : st₁.passArg ty v = st₂.passArg ty v := by
+  cases v <;> simp only [Val.target, Option.some.injEq, reduceCtorEq] at points <;> subst points <;>
+    cases hb : ty.isByRef <;> simp [State.passArg, hb, rel.get_same lies]
+
+/-- **Public arguments are passed alike**: two related runs pass the same value for each
+parameter whose label is public, since each argument's label flows to its parameter's. -/
+theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {tys : List Ty} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val} {ls ps : List Bool}
+    (rel : Rel labels cells st₁ st₂) (hls : argLabels cells tys args = .ok ls)
+    (flows : flowsAll ls ps = true) (hv₁ : args.mapM (Atom.eval width st₁.cells) = some vals₁)
+    (hv₂ : args.mapM (Atom.eval width st₂.cells) = some vals₂)
+    (hp₁ : st₁.passArgs tys vals₁ = some passed₁) (hp₂ : st₂.passArgs tys vals₂ = some passed₂) :
+    PublicAgree ps passed₁ passed₂ := by
+  obtain ⟨len₁, plen₁, at₁⟩ := passArgs_at hp₁
+  obtain ⟨len₂, plen₂, at₂⟩ := passArgs_at hp₂
+  refine ⟨by rw [plen₁, plen₂], fun k hk => ?_⟩
+  obtain ⟨l, hl, fl⟩ := flowsAll_getElem flows hk
+  have lt : k < tys.length := by
+    rw [← argLabels_length hls]; exact (List.getElem?_eq_some_iff.mp hl).1
+  have hty := List.getElem?_eq_getElem lt
+  have h₁ := List.getElem?_eq_getElem (show k < vals₁.length by omega)
+  have h₂ := List.getElem?_eq_getElem (show k < vals₂.length by omega)
+  obtain ⟨a, l', ha, ev₁, hl', hal, byRef, -⟩ := rel.holds₁.args hv₁ hls k _ _ hty h₁
+  obtain ⟨a', -, ha', ev₂, -⟩ := rel.holds₂.args hv₂ hls k _ _ hty h₂
+  rw [ha, Option.some.injEq] at ha'
+  subst ha'
+  rw [hl, Option.some.injEq] at hl'
+  subst hl'
+  obtain rfl : l = false := by simpa using fl
+  rw [rel.arg_eq hal, ev₂, Option.some.injEq] at ev₁
+  rw [at₁ k _ _ hty h₁, at₂ k _ _ hty h₂, ev₁]
+  cases hb : tys[k].isByRef
+  · simp [State.passArg, hb]
+  · obtain ⟨path, points, lies⟩ := byRef hb
+    exact rel.passArg_eq points lies
+
+/-- Writing back the same final value through the same reference or slice into a public cell of
+two related stores keeps them related. -/
+theorem Rel.writeArg_same {labels : Callee → Option FnLabels} {cells : List Cell}
+    {st₁ st₂ st₁' st₂' : State} {v final : Val} {path : Path} (rel : Rel labels cells st₁ st₂)
+    (points : v.target = some path) (lies : LiesIn cells path false) (h₁ : Holds cells st₁')
+    (h₂ : Holds cells st₂') (w₁ : st₁.writeArg v final = some st₁')
+    (w₂ : st₂.writeArg v final = some st₂') : Rel labels cells st₁' st₂' := by
+  cases v <;> simp only [Val.target, Option.some.injEq, reduceCtorEq] at points <;> subst points
+  · exact rel.set_same lies h₁ h₂ w₁ w₂
+  · cases final <;> simp only [State.writeArg, reduceCtorEq] at w₁ w₂
+    rw [rel.get_same lies] at w₁
+    split at w₂ <;> try cases w₂
+    rename_i elems hg
+    simp only [hg] at w₁
+    split at w₂ <;> try cases w₂
+    rename_i hlen
+    simp only [hlen, ite_true] at w₁
+    exact rel.set_same lies h₁ h₂ w₁ w₂
+
+/-- **A write-back keeps two stores related**: the check lets a call write a final value of
+secret label only into a secret cell, so two related runs write back the same public final value
+through the same reference into each public cell. -/
+theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} :
+    ∀ {tys : List Ty} {args : List Atom} {ls fs : List Bool} {vals₁ vals₂ fin₁ fin₂ : List Val}
+      {st₁ st₂ st₁' st₂' : State}, Rel labels cells st₁ st₂ → writesOk false tys args ls fs = .ok () →
+      (∀ (i : Nat) (ty : Ty) (v₁ v₂ : Val), tys[i]? = some ty → ty.isExclusive = true →
+        vals₁[i]? = some v₁ →
+        vals₂[i]? = some v₂ → ∃ l p₁ p₂, ls[i]? = some l ∧ v₁.target = some p₁ ∧
+          v₂.target = some p₂ ∧ LiesIn cells p₁ l ∧ LiesIn cells p₂ l ∧ (l = false → v₁ = v₂)) →
+      PublicAgree fs fin₁ fin₂ → (∀ f ∈ fin₁, refFree f = true) → (∀ f ∈ fin₂, refFree f = true) →
+      st₁.writeBack tys vals₁ fin₁ = some st₁' → st₂.writeBack tys vals₂ fin₂ = some st₂' →
+      Rel labels cells st₁' st₂'
+  | [], _, _, _, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, _, _, _, _, _, w₁, w₂ => by
+    have e₁ : st₁' = st₁ := by
+      cases vals₁ <;> cases fin₁ <;> simp [State.writeBack] at w₁; exact w₁.symm
+    have e₂ : st₂' = st₂ := by
+      cases vals₂ <;> cases fin₂ <;> simp [State.writeBack] at w₂; exact w₂.symm
+    subst e₁ e₂
+    exact rel
+  | ty :: tys, args, ls, fs, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, ok, each, agree,
+      free₁, free₂, w₁, w₂ => by
+    obtain ⟨v₁, vs₁, rfl⟩ : ∃ v vs, vals₁ = v :: vs := by
+      cases vals₁ with
+      | nil => simp [State.writeBack] at w₁
+      | cons v vs => exact ⟨v, vs, rfl⟩
+    obtain ⟨v₂, vs₂, rfl⟩ : ∃ v vs, vals₂ = v :: vs := by
+      cases vals₂ with
+      | nil => simp [State.writeBack] at w₂
+      | cons v vs => exact ⟨v, vs, rfl⟩
+    obtain ⟨a, as, l, ls, rfl, rfl⟩ : ∃ a as l ls', args = a :: as ∧ ls = l :: ls' := by
+      cases args <;> cases ls <;> simp_all [writesOk, refuse]
+    have later : ∀ (i : Nat) (t : Ty) (u₁ u₂ : Val), tys[i]? = some t → t.isExclusive = true →
+        vs₁[i]? = some u₁ → vs₂[i]? = some u₂ → ∃ l p₁ p₂, ls[i]? = some l ∧
+          u₁.target = some p₁ ∧ u₂.target = some p₂ ∧ LiesIn cells p₁ l ∧ LiesIn cells p₂ l ∧
+          (l = false → u₁ = u₂) := fun i => each (i + 1)
+    simp only [State.writeBack] at w₁ w₂
+    simp only [writesOk] at ok
+    cases ex : ty.isExclusive
+    · simp only [ex, Bool.false_eq_true, ite_false] at w₁ w₂ ok
+      exact Rel.writeBack rel ok later agree free₁ free₂ w₁ w₂
+    · simp only [ex, ite_true] at w₁ w₂ ok
+      obtain ⟨f, fs, g₁, gs₁, g₂, gs₂, rfl, rfl, rfl⟩ :
+          ∃ f fs' g₁ gs₁ g₂ gs₂, fs = f :: fs' ∧ fin₁ = g₁ :: gs₁ ∧ fin₂ = g₂ :: gs₂ := by
+        cases fs <;> cases fin₁ <;> cases fin₂ <;> simp_all [refuse]
+      simp only at ok w₁ w₂
+      split at ok
+      · split at ok <;> cases ok
+      rename_i fits
+      split at w₁ <;> try cases w₁
+      rename_i s₁ wa₁
+      split at w₂ <;> try cases w₂
+      rename_i s₂ wa₂
+      obtain ⟨l', p₁, p₂, hl, t₁, t₂, lies₁, lies₂, same⟩ := each 0 ty v₁ v₂ rfl ex rfl rfl
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hl
+      subst hl
+      have hw₁ := rel.holds₁.writeArg t₁ lies₁ (free₁ g₁ (by simp)) wa₁
+      have hw₂ := rel.holds₂.writeArg t₂ lies₂ (free₂ g₂ (by simp)) wa₂
+      have rel' : Rel labels cells s₁ s₂ := by
+        cases l
+        · rw [PublicAgree.head agree (by simpa using fits)] at wa₁
+          cases same rfl
+          exact rel.writeArg_same t₁ lies₁ hw₁.1 hw₂.1 wa₁ wa₂
+        · exact rel.keeps (hw₁.2 rfl) (hw₂.2 rfl) hw₁.1 hw₂.1
+      exact Rel.writeBack rel' ok later (PublicAgree.tail agree) (fun f hf => free₁ f (by simp [hf]))
+        (fun f hf => free₂ f (by simp [hf])) w₁ w₂
+
+theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+    (agree : OraclesAgree scope.labels o₁ o₂) (callee : Callee) (sig : Sig) (args : List Atom) :
+    LockOk scope env width o₁ o₂ (.call callee sig args) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  have held₁ := (run envOk h rel.holds₁ ev₁).holds
+  have held₂ := (run envOk h rel.holds₂ ev₂).holds
+  obtain ⟨value, hl, rfl⟩ := check_call h
+  obtain ⟨own, ls, hown, hls, fixed, flows, -, writes, rfl⟩ := callLabel_ok hl
+  simp only [Exp.eval] at ev₁ ev₂
+  split at ev₁ <;> try cases ev₁
+  rename_i vals₁ hv₁
+  split at ev₁ <;> try cases ev₁
+  rename_i passed₁ hp₁
+  split at ev₁ <;> try cases ev₁
+  rename_i res₁ hc₁
+  obtain ⟨s₁, hw₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  split at ev₂ <;> try cases ev₂
+  rename_i vals₂ hv₂
+  split at ev₂ <;> try cases ev₂
+  rename_i passed₂ hp₂
+  split at ev₂ <;> try cases ev₂
+  rename_i res₂ hc₂
+  obtain ⟨s₂, hw₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  have each₁ := rel.holds₁.args hv₁ hls
+  have each₂ := rel.holds₂.args hv₂ hls
+  have passedFree₁ := rel.holds₁.passArgs (fun i ty v hty hv => by
+    obtain ⟨-, l, -, -, -, -, byRef, byVal⟩ := each₁ i ty v hty hv
+    exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩, byVal⟩)
+    hp₁
+  have passedFree₂ := rel.holds₂.passArgs (fun i ty v hty hv => by
+    obtain ⟨-, l, -, -, -, -, byRef, byVal⟩ := each₂ i ty v hty hv
+    exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩, byVal⟩)
+    hp₂
+  obtain ⟨world, result, finals⟩ := callee_noninterferes envOk ext (sig := sig)
+    (instOf own.params ls) hown fixed o₁ o₂ passed₁ passed₂ st₁.world st₂.world res₁ res₂ agree
+    rel.world (rel.passed_agree hls flows hv₁ hv₂ hp₁ hp₂) passedFree₁ passedFree₂ hc₁ hc₂
+  -- each exclusive argument points into a cell of its label, the same in both runs when public
+  have rel' := rel.writeBack writes (fun i ty v₁ v₂ hty ex h₁ h₂ => by
+      obtain ⟨a, l, ha, e₁, hl, hal, byRef, -⟩ := each₁ i ty v₁ hty h₁
+      obtain ⟨a', l', ha', e₂, hl', -, byRef', -⟩ := each₂ i ty v₂ hty h₂
+      rw [ha, Option.some.injEq] at ha'
+      subst ha'
+      rw [hl, Option.some.injEq] at hl'
+      subst hl'
+      obtain ⟨p₁, t₁, lies₁⟩ := byRef (isByRef_of_isExclusive ex)
+      obtain ⟨p₂, t₂, lies₂⟩ := byRef' (isByRef_of_isExclusive ex)
+      refine ⟨l, p₁, p₂, hl, t₁, t₂, lies₁, lies₂, fun pub => ?_⟩
+      subst pub
+      rw [rel.arg_eq hal, e₂, Option.some.injEq] at e₁
+      exact e₁.symm)
+    finals (call_free envOk passedFree₁ hc₁) (call_free envOk passedFree₂ hc₂) hw₁ hw₂
+  exact ⟨⟨held₁, held₂, rel'.same, world⟩, fun _ pub => result (by simpa [callLabels, Out.at] using pub)⟩
 
 end Millipede.LabelSound

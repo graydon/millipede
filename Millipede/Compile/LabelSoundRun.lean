@@ -705,7 +705,7 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
     {callee : Callee} {sig : Sig} {args : List Atom} {value : Bool}
     (h : callLabel labels cells pc callee sig args = .ok value) :
     ∃ own ls, labels callee = some own ∧ argLabels cells sig.params args = .ok ls ∧
-      ((callee matches .fn _) || (own.params.all (·.fixed) && own.result.fixed)) = true ∧
+      ((∀ sym, callee = .fn sym → False) → (own.params.all (·.fixed) && own.result.fixed) = true) ∧
       flowsAll ls (own.params.map (·.at (instOf own.params ls))) = true ∧
       (pc = true → reachesWorld callee own = false) ∧
       writesOk pc sig.params args ls (finalLabels callee own sig.params (instOf own.params ls)) =
@@ -718,7 +718,8 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
   all_goals first
     | cases h; done
     | obtain ⟨u, hw, h⟩ := ok_of_bind h
-      exact ⟨own, ls, rfl, hls, by simp_all, by simp_all, fun e => by simp_all, hw,
+      exact ⟨own, ls, rfl, hls, fun ne => by first | exact (ne _ rfl).elim | simp_all, by simp_all,
+        fun e => by simp_all, hw,
         (Except.ok.inj h).symm⟩
 
 theorem argLabels_getElem {cells : List Cell} :
