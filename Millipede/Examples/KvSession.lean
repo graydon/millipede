@@ -46,7 +46,7 @@ public theorem kvGlobal_endsFinal : kvGlobal.EndsFinal Chunk.isByte (· = Phase.
       Phase.exits]
 
 /-- The bytes of the conversation as the trace `t` of `role` shows it. -/
-@[expose] public def bytesOf (role : Role) (t : List Event) : List (Msg Chunk) :=
+@[expose] public def sessionBytes (role : Role) (t : List Event) : List (Msg Chunk) :=
   Monitor.dataOf Chunk.isByte (Monitor.view kvPort role t)
 
 /-- The traces of a server and a client that conform to their protocols, over a channel that
@@ -54,8 +54,8 @@ delivers each direction's bytes in order, merge into a transcript of the bytes b
 global protocol accepts. -/
 public theorem kv_coupled {server client : List Event}
     (conforms : protocol.Accepts server ∧ clientProtocol.Accepts client)
-    (inOrder : InOrder (bytesOf .server server) (bytesOf .client client)) :
-    ∃ merged, Merges merged (bytesOf .server server) (bytesOf .client client) ∧
+    (inOrder : InOrder (sessionBytes .server server) (sessionBytes .client client)) :
+    ∃ merged, Merges merged (sessionBytes .server server) (sessionBytes .client client) ∧
       kvGlobal.Accepts merged :=
   Monitor.project_coupled kvGlobal_oneSpeaker kvGlobal_endsFinal conforms inOrder
 
@@ -69,8 +69,8 @@ public theorem kv_session {serverMachine clientMachine : Sim.Semantics}
     (clientConforms : ∀ t, clientMachine.PrefixTraces clientStart t → clientProtocol.Accepts t)
     {server client : List Event} (runs : serverMachine.PrefixTraces serverStart server ∧
       clientMachine.PrefixTraces clientStart client)
-    (inOrder : InOrder (bytesOf .server server) (bytesOf .client client)) :
-    ∃ merged, Merges merged (bytesOf .server server) (bytesOf .client client) ∧
+    (inOrder : InOrder (sessionBytes .server server) (sessionBytes .client client)) :
+    ∃ merged, Merges merged (sessionBytes .server server) (sessionBytes .client client) ∧
       kvGlobal.Accepts merged :=
   kv_coupled ⟨serverConforms server runs.1, clientConforms client runs.2⟩ inOrder
 

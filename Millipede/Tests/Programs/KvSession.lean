@@ -49,7 +49,7 @@ example : protocol.run protocol.start serverSide = some .closed := by decide +ke
 example : clientProtocol.run clientProtocol.start clientSide = some .closed := by decide +kernel
 
 -- both sides show the same bytes of the conversation
-example : bytesOf .server serverSide = bytesOf .client clientSide := by decide +kernel
+example : sessionBytes .server serverSide = sessionBytes .client clientSide := by decide +kernel
 
 -- the client may see the end of its input in the middle of a response and then exit, where the
 -- server may not exit

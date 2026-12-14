@@ -222,6 +222,15 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   minutes, so state is split into small records and bounds come from `min` and tables. Decoding is
   about 6 times slower than gzip and the compressor's output 1.5 times larger. No functional
   correctness is proved; E1's LZ4 equivalent took about 1,100 lines.
+- E4, the key-value server against a model: proved. Every prefix of the compiled server's trace
+  writes the greeting followed by the model's responses to the frames it has read, in order, with
+  LRU eviction and hash collisions stated as the code behaves. It took four layers: a model in
+  plain Lean, an abstraction per data structure with contracts strengthened in the model's terms, a
+  second monitor whose state is the model and the bytes owed, so each contract states one step,
+  and one induction from a run of that monitor to the stream. The step functions stayed automatic
+  given two `grind` patterns; the parser and the abstractions were proved by hand, about 1,030
+  example lines. A B-tree or a log would each need its own refinement, and several connections or
+  crash states are outside what the trace model expresses.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

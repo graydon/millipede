@@ -30,11 +30,14 @@ public import Millipede.Examples.LruCache
 public import Millipede.Examples.LruRefine
 public import Millipede.Examples.LruServer
 public import Millipede.Examples.LruDemo
+public import Millipede.Examples.KvModel
+public import Millipede.Examples.KvWire
 public import Millipede.Examples.KvProto
 public import Millipede.Examples.KvStore
 public import Millipede.Examples.KvServer
 public import Millipede.Examples.KvClient
 public import Millipede.Examples.KvSession
+public import Millipede.Examples.KvServes
 public import Millipede.Examples.TimerB
 public import Millipede.Examples.CodecB
 public import Millipede.Examples.GzipTool
