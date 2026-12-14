@@ -166,7 +166,7 @@ partial def lean : MTy → MetaM Term
   | .scalar .u64 => `(UInt64)
   | .scalar .u8 => `(UInt8)
   | .scalar .bool => `(Bool)
-  | .scalar .usize => pure (mkCIdent `Millipede.usize)
+  | .scalar .usize => `(Nat)
   | .arr elem len => do
     let lenTerm : Term ← match ← sizeParamName? len with
       | some name => pure (mkIdent name)

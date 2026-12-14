@@ -145,19 +145,19 @@ theorem Wf.enc_le {l : Links n} {L : List Nat} {o : Option Nat} (hw : l.Wf L)
 
 /-- Every code fits in a size, which the call of a function that takes a list needs. -/
 theorem next_lt (l : Links n) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; omega
 
 /-- Every predecessor code fits in a size. -/
 theorem prev_lt (l : Links n) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; omega
 
 /-- The head's code fits in a size. -/
 theorem head_lt (l : Links n) : l.head < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; omega
 
 /-- The tail's code fits in a size. -/
 theorem tail_lt (l : Links n) : l.tail < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; omega
 
 grind_pattern next_lt => l.next[i]
 grind_pattern prev_lt => l.prev[i]
@@ -392,7 +392,6 @@ mp prove Links.splice by
   all_goals try contradiction
   all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := ‹l.Inv ∧ _›
   all_goals have := l.codes.1
-  all_goals try dsimp only [usize] at hjn hpn hqn
   all_goals try omega
   all_goals try (unfold sizeMax at *; omega)
   -- each write keeps every code at most `n`

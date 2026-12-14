@@ -1454,7 +1454,7 @@ it, where `dsimp` wrote a `Nat` numeral, and each size of a generic body written
 def rawNumerals (e : Expr) : Expr :=
   e.replace fun e => match e.getAppFnArgs with
     | (``OfNat.ofNat, #[.const ty _, n@(.fvar _), _]) =>
-      if ty == ``Nat || ty == ``Millipede.usize then some n else none
+      if ty == ``Nat then some n else none
     | (``OfNat.ofNat, #[ty, n, inst]) => do
       let l ← rawNat? n
       some (mkApp3 e.getAppFn ty l (inst.replace rawNat?))

@@ -99,7 +99,6 @@ theorem Cache.Inv.fill {c : Cache} {idx : Map UInt64 16} {ord : Links 16} {k v :
     c'.Inv ∧ c'.get k.toNat = some v.toNat ∧
       (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) := by
   intro c'
-  have h1' : @LT.lt Nat _ c.used 16 := h1
   have hu : (UInt64.ofNat c.used).toNat = c.used := by simp; omega
   refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_, fun _ x hx => ?_⟩
   · simp only [c', hord.2, List.mem_append, List.mem_singleton, hinv.slots]; omega
@@ -297,7 +296,7 @@ mp prove Cache.put by
   all_goals simp only [reduceCtorEq, false_implies, implies_true, and_true, true_and,
     forall_const, Result.ok.injEq, forall_eq', decide_eq_true_eq] at *
   all_goals have hinv : c.Inv := by assumption
-  all_goals have hfits : @LE.le Nat _ c.used 16 := c.fits
+  all_goals have := c.fits
   -- a cached key: its slot takes the value
   case vc2 => exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, (hinv.key _ _ hok).1⟩
   case vc3 =>
@@ -319,7 +318,6 @@ mp prove Cache.put by
   -- and a full cache's list is not empty
   case vc11 =>
     have := hins.1.2; have := hinv.size
-    have : @LT.lt Nat _ c.used 16 := by assumption
     omega
   case vc22 =>
     have := hins.1.2; have := hrem.2; have := hinv.size
@@ -329,7 +327,7 @@ mp prove Cache.put by
     rw [hinv.slot _ _ hj] at hrem
     cases hrem.1
   case vc26 =>
-    have := (hinv.slots 0).mpr (by (try dsimp only [usize] at *); omega)
+    have := (hinv.slots 0).mpr (by omega)
     rw [hpop.2.1] at this
     cases this
   -- the bounds of slots and the count of slots used
@@ -338,7 +336,6 @@ mp prove Cache.put by
     try have := (hinv.key _ _ hok).1
     try have := (hinv.slots _).mp (‹_ ∧ c.order.toList = _ :: _›.2 ▸ List.mem_cons_self)
     unfold sizeMax at *
-    try dsimp only [usize] at *
     omega
 
 end Millipede.Examples.Lru

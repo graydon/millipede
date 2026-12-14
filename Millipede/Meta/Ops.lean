@@ -2,6 +2,7 @@ module
 
 public import Std.Tactic.Do
 public import Std.WP
+meta import Lean.Elab.Command
 
 /-!
 # The vocabulary of normal forms
@@ -21,9 +22,11 @@ turns the operation's obligation into a goal.
 
 namespace Millipede
 
-/-- A size, length, index or offset. Its values are natural numbers, and the obligations of size
-arithmetic keep them at most `sizeMax`. -/
-abbrev usize := Nat
+/-! A size, length, index or offset has the type `usize`, which is another name for `Nat`, and
+the obligations of size arithmetic keep its values at most `sizeMax`. The name resolves to the
+constant `Nat` itself rather than to a definition that unfolds to it, so a comparison of sizes is
+a comparison of natural numbers that `omega` reads. -/
+run_cmd Lean.modifyEnv (Lean.addAlias · `Millipede.usize ``Nat)
 
 /-- The largest size that every target holds in a word, `2^32 - 1`. An obligation on a size
 holds for every target when it holds for this bound. -/

@@ -2142,10 +2142,6 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   through `grind_pattern`. This is a limit of generic structures that hold sizes: such a type
   bounds its sizes in a ghost field and publishes the bounds as patterns, or no caller can pass it.
 - `Lru.Cache` bounds its count of used slots by the ghost field `fits` for the same reason.
-- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
-  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first, or restate
-  a fact at `Nat`. A fact that another hypothesis's proof term depends on cannot be unfolded in
-  place, which is why the cache's lemmas restate their bounds.
 - `Examples/LruCache.lean` and `Examples/LruServer.lean` are an LRU cache over a `Map UInt64 16`
   and a `Links 16`, and a server whose invariant is the cache's. The cache's invariant is stated on
   the containers' models alone, and its three lemmas, `Cache.Inv.setVal`, `Cache.Inv.fill` and
@@ -2289,3 +2285,13 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   precondition bounds leaves every caller's safety and contract unproved, because
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
   precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+
+## Sizes in proofs (H3)
+
+- `usize` is another name for the constant `Nat`, added by `Lean.addAlias` in `Meta/Ops.lean`, so
+  the name elaborates to `Nat` itself. `omega` matches the type of a comparison against `Nat`
+  syntactically and unfolds no definition to get there, so a size must be a `Nat` for it to read a
+  comparison. Every comparison of sizes is then at `Nat`, in contracts, in structure fields and
+  their ghost fields, and in the normal form, and a goal shows `Nat` where the source says `usize`.
+  A notation for `Nat` would make `usize` a token, and so a keyword wherever a constructor named
+  `usize` is declared or written `.usize`.
