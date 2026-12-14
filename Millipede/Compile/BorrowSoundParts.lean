@@ -126,13 +126,16 @@ theorem valueNoEscape : ∀ (ctx : Ctx) (callable : List (String × Sig))
   rwa [show cv.visit.state.cells.length = st'.cells.length by omega]
 
 /-- In a run of a function that passes the checks, under the premises of `Statement`, every
-call passes a reference for each reference parameter, and values without references. -/
+call passes a reference for each reference parameter, a slice for each slice parameter, and
+values without references. -/
 theorem callArgs : ∀ (ctx : Ctx) (callable : List (String × Sig)) (f : Fn) (args : List Val)
     (world : World), Premises ctx callable f args → ∀ visit ∈ fnVisits ctx f args world,
       ∀ callee sig as, visit.exp = .call callee sig as →
       ∀ vals, as.mapM (Atom.eval ctx.width visit.state.cells) = some vals →
         (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.ref ex target) →
           vals[i]? = some v → ∃ path, v = .ref path) ∧
+        (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.slice ex target) →
+          vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
         ∀ passed, visit.state.passArgs sig.params vals = some passed →
           ∀ v ∈ passed, refFree v = true := by
   intro ctx callable f args world hprem visit hv callee sig as hexp

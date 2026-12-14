@@ -370,8 +370,8 @@ theorem passArgs_getElem? {st : State} :
       exact ⟨i + 1, t, u, by simpa using h1, by simpa using h2, h3⟩
   | [], _ :: _, _, h, _, _ | _ :: _, [], _, h, _, _ => by simp [State.passArgs] at h
 
-/-- What a call passes, at a good visit of it: a reference for each reference parameter, and
-values without references, because the arguments have the shapes of their types, a reference
+/-- What a call passes, at a good visit of it: a reference for each reference parameter, a
+slice for each slice parameter, and values without references, because the arguments have the shapes of their types, a reference
 or slice points into a cell without references, and a parameter of any other type holds
 none. -/
 theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
@@ -379,6 +379,8 @@ theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Ato
     ∀ vals, args.mapM (Atom.eval width st.cells) = some vals →
       (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.ref ex target) →
         vals[i]? = some v → ∃ path, v = .ref path) ∧
+      (∀ (i : Nat) (ex : Bool) (target : Ty) (v : Val), sig.params[i]? = some (.slice ex target) →
+        vals[i]? = some v → ∃ array start len, v = .slice array start len) ∧
       ∀ passed, st.passArgs sig.params vals = some passed → ∀ v ∈ passed, refFree v = true := by
   intro vals hvals
   obtain ⟨t, ht⟩ := h.typed
@@ -390,7 +392,8 @@ theorem Good.callArgs {g : Ghost} {callee : Callee} {sig : Sig} {args : List Ato
     obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
     exact shapeOk_atom h.inv (htys (ty, a) (List.mem_iff_getElem?.mpr
       ⟨i, List.getElem?_zip_eq_some.mpr ⟨hty, ha⟩⟩)) hav
-  refine ⟨fun i ex target v hty hv => (shapeOk_ref (hshape i _ v hty hv)).2, ?_⟩
+  refine ⟨fun i ex target v hty hv => (shapeOk_ref (hshape i _ v hty hv)).2,
+    fun i ex target v hty hv => (shapeOk_slice (hshape i _ v hty hv)).2, ?_⟩
   intro passed hp w hw
   obtain ⟨i, ty, v, hty, hv, hpass⟩ := passArgs_getElem? hp w hw
   have hpoint := args_pointAt h.inv hvals v (List.mem_of_getElem? hv)
@@ -444,7 +447,7 @@ theorem call_keeps (ctx : Ctx) (callee : Callee) (sig : Sig) (args : List Atom) 
     unfold Ctx.call at hr
     split at hr
     · exact hcalls _ (by simp [Exp.callees]) passed _ r
-        ((hgood.callArgs ctx.width vals hvals).2 passed hpassed) hr
+        ((hgood.callArgs ctx.width vals hvals).2.2 passed hpassed) hr
     all_goals exact callExtern_refFree hr
   have hinv := WriteOk.writeBack ⟨hgood.inv, args_pointAt hgood.inv hvals, hfin⟩
     (fun _ h => h) (fun _ h => h) hwb

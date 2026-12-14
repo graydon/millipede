@@ -247,13 +247,16 @@ end
 
 open Borrow.NoAlias (Visit visits visitArm visitIterate)
 
-/-- A call passes what a substitute reads: a reference for each reference parameter, and values
-without references. This is a `Prop`. -/
+/-- A call passes what a substitute reads: a reference for each reference parameter, a slice for
+each slice parameter, and values without references. This is a `Prop`. -/
 def ArgsPassed (width : Width) (st : State) (sig : Sig) (args : List Atom) : Prop :=
   ∀ vals, args.mapM (Atom.eval width st.cells) = some vals →
     (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
       sig.params[i]? = some (.ref exclusive target) → vals[i]? = some v →
         ∃ path, v = .ref path) ∧
+    (∀ (i : Nat) (exclusive : Bool) (target : Ty) (v : Val),
+      sig.params[i]? = some (.slice exclusive target) → vals[i]? = some v →
+        ∃ array start len, v = .slice array start len) ∧
     ∀ passed, st.passArgs sig.params vals = some passed →
       ∀ v ∈ passed, Borrow.NoAlias.refFree v = true
 
