@@ -34,7 +34,9 @@ variable {n : Nat}
 
 mp def putAll (w : &mut Writer T) (src : &[T]) requires w.pos + src.len ≤ w.end
     ensures w'.written = w.written ++ src.toList : Unit := do
-  for x in src do
+  -- the elements of `src` before the current one are written, and the position follows them
+  for x in src invariant pref _ => w'.lo = w.lo + pref.length ∧ w'.hi = w.hi ∧
+      w'.written = w.written ++ src.toList.take pref.length do
     w.put x
 
 /-- A loop over the positions of a slice of `n` elements runs `n` times. -/
@@ -47,14 +49,9 @@ theorem getElem_toVector {α : Type} (s : Slice α) (i : Nat) (h : i < s.len) :
   simp [Slice.toVector]
 
 mp prove putAll by
-  intro T w_data w src
-  vcgen [putAll, putAll.Pre, putAll.Post] invariants
-    · fun pref _ (s : Option Empty × Arr T w_data.len × Window w.lo w.hi) =>
-        s.2.2.lo = w.lo + pref.length ∧ s.2.2.hi = w.hi ∧
-        written s.2.1.toList s.2.2.lo = written w_data.toList w.lo ++ src.toList.take pref.length
-  -- the loop over the positions of `src` has written the elements before the current one, and
-  -- has room for the current one
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  -- each iteration writes the current element, for which the writer has room
+  all_goals try have := Range.split_usize hsplit
   all_goals try simp only [range_length, getElem_toVector] at *
   all_goals grind [putAll.Pre, putAll.Post, List.take_succ_eq_append_getElem]
 
@@ -64,7 +61,9 @@ mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end 
 
 mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : usize := do
   let mut k : usize := 0
-  for x in &mut dst do
+  -- the count is at most the number of elements passed, also after a `break`, which asks for the
+  -- invariant at the whole range
+  for x in &mut dst invariant pref _ => k' ≤ pref.length do
     if c.len == 0 then break
     x := c.peek
     c.advance 1
@@ -72,13 +71,8 @@ mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : 
   k
 
 mp prove getAll by
-  intro T c_data c dst
-  vcgen [getAll, getAll.Pre, getAll.Post] invariants
-    · fun pref _ (s : Option Empty × Window c.lo c.hi × Arr T dst.len × usize) =>
-        s.2.2.2 ≤ pref.length
-  -- the count is at most the number of elements the loop has passed, also after a `break`, whose
-  -- invariant is that of the whole loop
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  all_goals try have := Range.split_usize hsplit
   all_goals try simp only [range_length] at *
   all_goals grind [getAll.Pre, getAll.Post]
 

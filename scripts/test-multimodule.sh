@@ -1025,7 +1025,7 @@ if lake env lean "$work/codec/emit.lean" >"$work/codec/emit.log" 2>&1 \
   fi
   instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
     | sort | tr '\n' ' ')
-  expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putArr$S02_ww$4 '
+  expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 '
   if [ "$instances" != "$expected_instances" ]; then
     echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
     status=1
