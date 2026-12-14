@@ -64,6 +64,14 @@ mp def setMiddle (a : &mut Arr UInt64 4) : Unit := setFirst (&mut a[2...<4]) 7
 #check (setMiddle.denote_eq : setMiddle.DenoteEq)
 #check (setMiddle.safe : setMiddle.SafeGoal)
 
+-- a call inside a loop writes back the exclusive slice it is lent, so the loop carries the array
+mp def setEach (a : &mut Arr UInt64 4) : Unit := do
+  for i in 0...<3 do
+    setFirst (&mut a[i...<4]) 7
+
+#check (setEach.denote_eq : setEach.DenoteEq)
+#check (setEach.safe : setEach.SafeGoal)
+
 mp def localIndex (a : Arr UInt64 4) : UInt64 := do
   let s := &a[1...<3]
   s[1] +% s.len.toUInt64
