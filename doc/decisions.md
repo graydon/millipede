@@ -229,6 +229,10 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
   by their owner. Only sabotage could forge these names, and their statements are type-checked.
 - The link compiles a generic instance from the private generic body of the unit that owns it, as
   `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
+- `mp program` gathers its externs' contracts, `externContracts` of `Meta/Program.lean`, from the
+  declarations of every transitive import whose effect class `init` or `step` reaches, rather than
+  from the externs the program calls. It reads declarations only, and an extra extern can only add
+  an assumption to `Assumed`, weakening the theorem rather than unsoundly strengthening it.
 
 ## Trust
 
