@@ -710,4 +710,262 @@ theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit
   · exact x
   · simp_all
 
+/-! ## Calls -/
+
+theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {pc : Bool}
+    {callee : Callee} {sig : Sig} {args : List Atom} {value : Bool}
+    (h : callLabel labels cells pc callee sig args = .ok value) :
+    ∃ own ls, labels callee = some own ∧ argLabels cells sig.params args = .ok ls ∧
+      (pc = true → reachesWorld callee own = false) ∧
+      writesOk pc sig.params args ls (finalLabels callee own sig.params (instOf own.params ls)) =
+        .ok () := by
+  simp only [callLabel] at h
+  rcases hown : labels callee with _ | own <;> simp only [hown] at h
+  · cases h
+  obtain ⟨ls, hls, h⟩ := ok_of_bind h
+  repeat' split at h
+  all_goals first
+    | cases h; done
+    | obtain ⟨u, hw, -⟩ := ok_of_bind h; exact ⟨own, ls, rfl, hls, fun e => by simp_all, hw⟩
+
+theorem argLabels_getElem {cells : List Cell} :
+    ∀ {tys : List Ty} {args : List Atom} {ls : List Bool}, argLabels cells tys args = .ok ls →
+      ∀ (i : Nat) (ty : Ty) (a : Atom), tys[i]? = some ty → args[i]? = some a →
+        ∃ l, ls[i]? = some l ∧ argLabel cells ty a = .ok l
+  | [], [], _, _, _, _, _, ht, _ => by simp at ht
+  | ty :: tys, a :: as, ls, h, i, t, b, ht, hb => by
+    simp only [argLabels] at h
+    obtain ⟨l, hl, h⟩ := ok_of_bind h
+    obtain ⟨rest, hrest, h⟩ := ok_of_bind h
+    cases h
+    cases i with
+    | zero => simp at ht hb; subst ht hb; exact ⟨l, rfl, hl⟩
+    | succ i => simpa using argLabels_getElem hrest i t b (by simpa using ht) (by simpa using hb)
+  | [], _ :: _, _, h, _, _, _, _, _ | _ :: _, [], _, h, _, _, _, _, _ => by cases h
+
+theorem isByRef_of_isExclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
+  cases ty <;> simp_all [Ty.isExclusive, Ty.isByRef]
+
+/-- Under a secret program counter, the check lets a call write back only into secret cells. -/
+theorem writesOk_secret :
+    ∀ {tys : List Ty} {args : List Atom} {ls finals : List Bool},
+      writesOk true tys args ls finals = .ok () →
+      ∀ (i : Nat) (ty : Ty) (l : Bool), tys[i]? = some ty → ty.isExclusive = true →
+        ls[i]? = some l → l = true
+  | [], _, _, _, _, _, _, _, ht, _, _ => by simp at ht
+  | ty :: tys, a :: as, l :: ls, finals, h, i, t, l', ht, ex, hl => by
+    simp only [writesOk] at h
+    have later : ∀ {finals}, writesOk true tys as ls finals = .ok () → ∀ i, (ty :: tys)[i + 1]? = some t →
+        (l :: ls)[i + 1]? = some l' → l' = true := fun h i ht hl =>
+      writesOk_secret h i t l' (by simpa using ht) ex (by simpa using hl)
+    split at h
+    · split at h
+      · split at h
+        · split at h <;> cases h
+        · cases i with
+          | zero => simp at ht hl; subst ht hl; simp_all
+          | succ i => exact later h i ht hl
+      · cases h
+    · cases i with
+      | zero => simp at ht; subst ht; simp_all
+      | succ i => exact later h i ht hl
+  | _ :: _, [], _, _, h, _, _, _, _, _, _ | _ :: _, _ :: _, [], _, h, _, _, _, _, _, _ => by cases h
+
+/-- An argument the check accepts for a parameter passed by reference holds a reference or slice
+into a cell of the label it gives, and any other argument holds no reference. -/
+theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a : Atom} {l : Bool}
+    {v : Val} (h : Holds cells st) (hl : argLabel cells ty a = .ok l)
+    (hv : a.eval width st.cells = some v) :
+    (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
+      (ty.isByRef = false → refFree v = true) := by
+  unfold argLabel at hl
+  split at hl
+  · refine ⟨fun _ => ?_, fun e => by simp_all⟩
+    cases a with
+    | var idx =>
+      simp only [refLabel] at hl
+      split at hl <;> try cases hl
+      rename_i c hc
+      split at hl <;> cases hl
+      exact h.copy hc ‹_› hv
+    | _ => cases hl
+  · exact ⟨fun e => by simp_all, fun _ => h.atom_free hl hv⟩
+
+/-- The values a call passes hold no reference: a reference or slice argument points into a cell
+that holds none, and any other argument holds none. -/
+theorem Holds.passArgs {cells : List Cell} {st : State} {tys : List Ty} {vals passed : List Val}
+    (h : Holds cells st)
+    (args : ∀ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty → vals[i]? = some v →
+      (ty.isByRef = true → ∃ path secret, v.target = some path ∧ LiesIn cells path secret) ∧
+        (ty.isByRef = false → refFree v = true))
+    (pass : st.passArgs tys vals = some passed) : ∀ w ∈ passed, refFree w = true := by
+  intro w hw
+  obtain ⟨i, ty, v, hty, hv, hpass⟩ := passArgs_getElem? pass w hw
+  obtain ⟨byRef, byVal⟩ := args i ty v hty hv
+  unfold State.passArg at hpass
+  split at hpass
+  · obtain ⟨_, _, points, lies⟩ := byRef ‹_›
+    cases points
+    exact h.get_free lies.2 hpass
+  · obtain ⟨_, _, points, lies⟩ := byRef ‹_›
+    cases points
+    split at hpass <;> cases hpass
+    have old := h.get_free lies.2 ‹_›
+    simp only [pointsBelow, allPointBelow_iff] at old ⊢
+    exact fun x hx => old x (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+  · cases hpass
+  · cases hpass; exact byVal ‹_›
+
+/-- Writing back the final value of an exclusive argument that points into a cell that holds no
+reference keeps the store, and keeps the public cells when the cell is secret. -/
+theorem Holds.writeArg {cells : List Cell} {st st' : State} {v final : Val} {path : Path}
+    {secret : Bool} (h : Holds cells st) (points : v.target = some path)
+    (lies : LiesIn cells path secret) (free : refFree final = true)
+    (w : st.writeArg v final = some st') : Holds cells st' ∧ (secret = true → Keeps cells st st') := by
+  unfold State.writeArg at w
+  split at w
+  · cases points; exact h.set lies free w
+  · cases points
+    split at w <;> try cases w
+    split at w <;> try cases w
+    refine h.set lies ?_ w
+    have old := h.get_free lies.2 ‹_›
+    simp only [pointsBelow, allPointBelow_iff, List.mem_append] at old free ⊢
+    rintro x ((hx | hx) | hx)
+    · exact old x (List.mem_of_mem_take hx)
+    · exact free x hx
+    · exact old x (List.mem_of_mem_drop hx)
+  · cases w
+
+/-- **A write-back keeps the store**: writing back final values without references through
+exclusive arguments that point into cells that hold none keeps the store, and keeps the public
+cells when, under a secret program counter, every such cell is secret. -/
+theorem Holds.writeBack {cells : List Cell} {pc : Bool} :
+    ∀ {tys : List Ty} {vals finals : List Val} {st st' : State}, Holds cells st →
+      (∀ (i : Nat) (ty : Ty) (v : Val), tys[i]? = some ty → ty.isExclusive = true →
+        vals[i]? = some v →
+        ∃ path secret, v.target = some path ∧ LiesIn cells path secret ∧
+          (pc = true → secret = true)) →
+      (∀ f ∈ finals, refFree f = true) → st.writeBack tys vals finals = some st' →
+      Holds cells st' ∧ (pc = true → Keeps cells st st')
+  | [], [], [], st, _, h, _, _, w => by cases w; exact ⟨h, fun _ => Keeps.refl cells st⟩
+  | ty :: tys, v :: vs, finals, st, st', h, args, free, w => by
+    simp only [State.writeBack] at w
+    have later := fun i t u (ht : tys[i]? = some t) => args (i + 1) t u (by simpa using ht)
+    split at w
+    · split at w <;> try cases w
+      split at w <;> try cases w
+      rename_i final rest _ st₁ hw
+      obtain ⟨path, secret, points, lies, sec⟩ := args 0 ty v rfl ‹_› rfl
+      have one := h.writeArg points lies (free final (List.mem_cons_self ..)) hw
+      have two := Holds.writeBack one.1 (fun i t u ht ex hu => later i t u ht ex (by simpa using hu))
+        (fun f hf => free f (List.mem_cons_of_mem _ hf)) w
+      exact ⟨two.1, fun e => (one.2 (sec e)).trans (two.2 e)⟩
+    · exact Holds.writeBack h (fun i t u ht ex hu => later i t u ht ex (by simpa using hu)) free w
+  | [], [], _ :: _, _, _, _, _, _, w | [], _ :: _, _, _, _, _, _, _, w
+  | _ :: _, [], _, _, _, _, _, _, w => by cases w
+
+/-- **A call keeps the store**: a call the check accepts passes values without references, gets
+back values without references, and writes them only into cells that hold none. Under a secret
+program counter the check lets it write back only into secret cells and refuses a callee that may
+reach the world, so the callee is a function whose labels say that it keeps the world. -/
+theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    (width : Width) (o : Oracle) (callee : Callee) (sig : Sig) (args : List Atom) :
+    RunOk scope ⟨width, env o, o⟩ (.call callee sig args) := by
+  intro cells pc out st r h holds ev
+  obtain ⟨value, hl, rfl⟩ := check_call h
+  obtain ⟨own, ls, hown, hls, reach, writes⟩ := callLabel_ok hl
+  simp only [Exp.eval] at ev
+  split at ev <;> try cases ev
+  rename_i vals hvals
+  split at ev <;> try cases ev
+  rename_i passed hpassed
+  split at ev <;> try cases ev
+  rename_i result hcall
+  obtain ⟨st', hw, rfl⟩ := Option.map_eq_some_iff.mp ev
+  -- each argument points into a cell of its label, or holds no reference
+  have each : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v → ∃ l, ls[i]? = some l ∧
+      (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
+        (ty.isByRef = false → refFree v = true) := by
+    intro i ty v hty hv
+    obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
+    obtain ⟨l, hl, hal⟩ := argLabels_getElem hls i ty a hty ha
+    exact ⟨l, hl, holds.arg hal hav⟩
+  have passedFree := holds.passArgs (fun i ty v hty hv => by
+    obtain ⟨l, -, byRef, byVal⟩ := each i ty v hty hv
+    exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩, byVal⟩)
+    hpassed
+  -- what the callee gives back holds no reference
+  have back : refFree result.result = true ∧ ∀ f ∈ result.finals, refFree f = true := by
+    cases callee with
+    | fn sym => exact envOk.refFree sym o passed st.world result passedFree hcall
+    | externC _ | syscall _ => exact callExtern_refFree (by simpa only [Ctx.call] using hcall)
+  have written := holds.writeBack (pc := pc) (fun i ty v hty ex hv => by
+      obtain ⟨l, hl, byRef, -⟩ := each i ty v hty hv
+      obtain ⟨path, points, lies⟩ := byRef (isByRef_of_isExclusive ex)
+      exact ⟨path, l, points, lies, fun e => writesOk_secret (e ▸ writes) i ty l hty ex hl⟩)
+    back.2 hw
+  refine ⟨⟨written.1.length, written.1.cell⟩, back.1, fun e => ⟨(written.2 e).same, ?_⟩, nofun⟩
+  -- under a secret program counter the callee is a function that keeps the world
+  have quiet := reach e
+  cases callee with
+  | fn sym => exact envOk.keeps sym own o passed st.world result hown quiet hcall
+  | externC _ | syscall _ => cases quiet
+
+/-! ## Every term -/
+
+mutual
+/-- Every run of a term the check accepts keeps the store's labels, by structural induction on the
+term. -/
+theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    (width : Width) (o : Oracle) : (e : Exp) → RunOk scope ⟨width, env o, o⟩ e
+  | .atom a => atom_run _ _ a
+  | .bin op ty a b => bin_run _ _ op ty a b
+  | .checked op ty a b => checked_run _ _ op ty a b
+  | .un op ty a => un_run _ _ op ty a
+  | .read p => read_run _ _ p
+  | .borrow x p => ref_run _ _ _ (.inl ⟨x, p, rfl⟩)
+  | .borrow2 p q => ref_run _ _ _ (.inr (.inl ⟨p, q, rfl⟩))
+  | .slice x p lo hi => ref_run _ _ _ (.inr (.inr ⟨x, p, lo, hi, rfl⟩))
+  | .len p => len_run _ _ p
+  | .mk ty args => mk_run _ _ ty args
+  | .ctor ty tag a => ctor_run _ _ ty tag a
+  | .call callee sig args => call_run envOk width o callee sig args
+  | .letIn _ bound body => letIn_run (runs envOk width o bound) (runs envOk width o body)
+  | .assign _ rhs => assign_run (runs envOk width o rhs)
+  | .seq first second => seq_run (runs envOk width o first) (runs envOk width o second)
+  | .ite _ t f => ite_run (runs envOk width o t) (runs envOk width o f)
+  | .matchEnum _ arms => matchEnum_run (armsRuns envOk width o arms)
+  | .switch _ _ arms dflt => switch_run (armsRuns envOk width o arms) (runs envOk width o dflt)
+  | .loop _ _ _ _ body => loop_run (runs envOk width o body)
+  | .brk => exit_run _ _ _ (.inl rfl)
+  | .cont => exit_run _ _ _ (.inr rfl)
+  | .ret a => ret_run _ _ a
+/-- Every run of an arm of a list the check accepts keeps the store's labels. -/
+theorem armsRuns {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    (width : Width) (o : Oracle) : (arms : ExpList) → ArmsRunOk scope ⟨width, env o, o⟩ arms
+  | .nil => fun _ _ _ _ _ _ _ _ ev => by cases ev
+  | .cons e es => cons_run (runs envOk width o e) (armsRuns envOk width o es)
+end
+
+/-- **A run of a checked term keeps the store's labels**: in an environment whose functions meet
+`EnvLabelled`, a run of a term that Core's label check accepts, from a store that holds what the
+labels `cells` say, ends in a store that holds what they say and with a value without references.
+Under a secret program counter it changes no public cell and no event, and it leaves its block
+early only when the check's outcome says that it may. -/
+theorem run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    {width : Width} {o : Oracle} {e : Exp} {cells : List Cell} {pc : Bool} {out : Out} {st : State}
+    {r : Outcome} (h : check scope cells pc e = .ok out) (holds : Holds cells st)
+    (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=
+  runs envOk width o e cells pc out st r h holds ev
+
+/-- A run of an arm of a list the check accepts keeps the store's labels, as `run` says of a
+term. -/
+theorem runArms {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
+    {width : Width} {o : Oracle} {arms : ExpList} {k : Nat} {cells : List Cell} {pc : Bool}
+    {out : Out} {st : State} {r : Outcome} (h : checkArms scope cells pc arms = .ok out)
+    (holds : Holds cells st) (ev : arms.evalArm ⟨width, env o, o⟩ k st = some r) :
+    Ran cells pc out st r :=
+  armsRuns envOk width o arms cells pc out k st r h holds ev
+
 end Millipede.LabelSound
