@@ -481,7 +481,7 @@ mp prove aeadOpen by
         have hdiff : diff' = 0 := by
           refine Decidable.byContradiction fun h => hne ?_
           have h' : diff'.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp (by simpa using e))
-          rw [if_neg h'] at hr
+          rw [ite_eq_right h'] at hr
           have : r = 0 := UInt64.toNat_inj.mp (by simpa using hr)
           simp [this]
         have hmatch : serialize (nats tg) = received.toList.map UInt8.toNat :=
@@ -493,7 +493,7 @@ mp prove aeadOpen by
         rw [Rfc8439.aeadOpen_eq (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
           (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
           (received.toList.map UInt8.toNat) (nats kw) (nats nw) (serialize (nats tg)) hK hN
-          (by rw [hT, hsa, hsc]), if_pos hmatch]
+          (by rw [hT, hsa, hsc]), ite_eq_left hmatch]
         -- the plaintext is what `decryptTo` wrote
         have hb1 : b1.lo = ct.toList.length := by
           have := hdec.1.1; have := hv1.1; have := hw0.1; rw [hsd] at *; omega
@@ -521,7 +521,7 @@ mp prove aeadOpen by
         exact (Rfc8439.aeadOpen_eq (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
           (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
           (received.toList.map UInt8.toNat) (nats kw) (nats nw) (serialize (nats tg)) hK hN
-          (hT.trans (by simp only [hsa, hsc]))).trans (if_neg hne')
+          (hT.trans (by simp only [hsa, hsc]))).trans (ite_eq_right hne')
   all_goals first
     | (exfalso; contradiction)
     | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)

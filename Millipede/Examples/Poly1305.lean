@@ -469,7 +469,7 @@ mp prove wordAt by
             List.getElem?_eq_getElem ‹i + pref.length < data.toList.length›]
         | simp_all [List.getD_eq_getElem?_getD]
     · first
-        | rw [Rfc8439.getD_map_set, if_neg hjk]; simp_all
+        | rw [Rfc8439.getD_map_set, ite_eq_right hjk]; simp_all
         | simp_all
   -- the four bytes read are the word's
   mp_case loop_exit =>
