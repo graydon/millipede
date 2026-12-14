@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.Program
 public import Millipede.Link.Compiled
+public import Millipede.Link.StepFacts
 public import Millipede.Core.SemProofs
 
 /-!
@@ -9,19 +10,19 @@ public import Millipede.Core.SemProofs
 
 A program the headline theorem is about is compiled one module at a time, as `Separate` says.
 `Separate.steps` lists its compiles in link order as `CompileStep`s, each the declarations a module
-is compiled against, the module and its unit, and shows that the source meanings are those the
-modules' functions give one after another.
+or an instance of a generic function is compiled against, the module and its unit, and shows that
+the source meanings are those the modules' functions give one after another.
 
 The linker resolves a symbol to the first unit that declares it, while the source meanings take
 the last function of that name. `linkUnits` refuses a symbol that two units declare, so the two
-agree. `Separate.steps` proves what that gives the source: when the link succeeds, the meaning of
-each function's symbol is the function's meaning in the meanings of the whole program, because
-the function calls only functions before it, whose meanings no later function replaces.
+agree. `Separate.steps` proves what that gives the source: when the link succeeds, the symbol of
+each function that is not generic means the function in the meanings of the whole program,
+because the function calls only functions before it, whose meanings no later function replaces.
 
 `linkUnits` also refuses a C function that no object defines or that a unit declares.
 `Steps.noC` proves that, in a program whose units are all compiled from Millipede modules, this
 leaves no C function to call: an object of such a unit defines only what the unit declares, by
-`Driver.compileUnit_defines`.
+`Driver.checkDefines_mem`.
 -/
 
 @[expose] public section
@@ -115,27 +116,49 @@ structure Steps (toolchain : Toolchain) (units : List CompiledUnit)
   /-- the units are the program's -/
   units : units = steps.map (·.unit)
 
-/-- What the source meanings give the functions of a program whose symbols are distinct: each
-function's symbol means the function in the meanings of the whole program, and each function
-calls only functions of the program. This is proof-only evidence. -/
+/-- What the source meanings give the functions of a program whose symbols are distinct: the
+symbol of each function that is not generic means the function in the meanings of the whole
+program, and each such function calls only functions of the program. This is proof-only
+evidence. -/
 structure StepsMean (width : Core.Width) (meaning : Oracle → Core.Env)
     (steps : List CompileStep) : Prop where
   /-- each function's symbol means the function -/
-  self : ∀ oracle, ∀ step ∈ steps, ∀ fn ∈ step.module.fns,
+  self : ∀ oracle, ∀ step ∈ steps, ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
     meaning oracle fn.name = fn.meaning { width, env := meaning oracle, oracle }
   /-- each function calls only functions of the program -/
-  callees : ∀ step ∈ steps, ∀ fn ∈ step.module.fns, ∀ sym ∈ fn.body.callees,
-    sym ∈ stepNames steps
+  callees : ∀ step ∈ steps, ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
+    ∀ sym ∈ fn.body.callees, sym ∈ stepNames steps
 
-/-- A concrete module that compiles passes the checks of its imports and calls. -/
-theorem CompileStep.After.importsOk {toolchain : Toolchain} {units : List CompiledUnit}
-    {step : CompileStep} (after : step.After toolchain units) :
-    Driver.checkImports step.imports step.module = .ok () := by
-  obtain ⟨parts, _, facts, _⟩ := (Driver.compileUnit_facts after.compiled).parts
-  obtain ⟨instances, imported, checked⟩ := facts.importsOk
-  rw [Driver.importedInstances_concrete after.concrete] at imported
+/-- The functions of a compile none of whose functions is generic call only functions before them
+and declarations of the compile that are not generic. -/
+theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
+    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts)
+    (concrete : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true) (index : Nat) (fn : Core.Fn)
+    (found : step.module.fns[index]? = some fn) :
+    ∀ sym ∈ fn.body.callees, sym ∈ (step.module.fns.take index).map (·.name) ∨
+      ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none := by
+  obtain ⟨instances, imported, checked⟩ := facts.facts.importsOk
+  rw [facts.instances] at imported
   cases imported
-  simpa using checked
+  have separable := facts.separable
+  simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true] at separable
+  rcases separable with ⟨allConcrete, closed⟩ | allGeneric
+  · exact Driver.checkImports_callees allConcrete closed checked index fn found
+  · have := List.all_eq_true.mp allGeneric fn (List.mem_of_getElem? found)
+    simp [concrete fn (List.mem_of_getElem? found)] at this
+
+/-- A compile with a function that is not generic has none that is generic. -/
+theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
+    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts) {fn : Core.Fn}
+    (member : fn ∈ step.module.fns) (plain : fn.params.isEmpty = true) :
+    ∀ g ∈ step.module.fns, g.params.isEmpty = true := by
+  have separable := facts.separable
+  simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
+    Bool.not_eq_true'] at separable
+  rcases separable with ⟨allConcrete, -⟩ | allGeneric
+  · exact allConcrete
+  · have := allGeneric fn member
+    simp_all
 
 /-- The declared symbols of units compiled from the steps' modules are the modules'
 functions'. -/
@@ -146,7 +169,8 @@ theorem declaredSymbols_steps {toolchain : Toolchain} :
   | [], _ => rfl
   | step :: rest, compiled => by
     obtain ⟨_, after⟩ := compiled step List.mem_cons_self
-    have names := Driver.compileUnit_names after.concrete after.compiled
+    obtain ⟨_, facts⟩ := after.compiles.facts
+    have names := facts.names
     have later := declaredSymbols_steps (fun other member =>
       compiled other (List.mem_cons_of_mem _ member))
     simp only [declaredSymbols, CompiledUnit.exports, List.map_cons, List.flatMap_cons,
@@ -187,7 +211,8 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
         rw [atEnd, List.take_append_length, ← unitsAre]
         exact after
     · -- the new module's names are distinct and none is an earlier one
-      have names := Driver.compileUnit_names after.concrete after.compiled
+      obtain ⟨_, facts⟩ := after.compiles.facts
+      have names := facts.names
       have earlierNames : declaredSymbols units = stepNames steps := by
         rw [unitsAre]; exact declaredSymbols_steps compiledAll
       have split : declaredSymbols (units ++ [step.unit]) =
@@ -198,44 +223,51 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
       have known := mean (by rw [earlierNames]; exact distinctEarlier)
       have fresh : ∀ sym ∈ stepNames steps, sym ∉ step.module.fns.map (·.name) :=
         fun sym earlier mine => disjoint sym earlier sym mine rfl
-      -- each function of the new module calls a function before it or an earlier module's
-      have inOrder : CallsInOrder step.module.fns := by
-        intro index fn found sym called
-        rcases Driver.checkImports_callees after.concrete after.importsOk index fn found
-            sym called with before | ⟨decl, member, named⟩
+      -- a function of the new module that is not generic calls a function before it or an
+      -- earlier module's
+      have callsEarlier : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true →
+          ∀ index, step.module.fns[index]? = some fn → ∀ sym ∈ fn.body.callees,
+            sym ∈ (step.module.fns.take index).map (·.name) ∨ sym ∈ stepNames steps := by
+        intro fn fnMember plain index found sym called
+        rcases facts.callees (facts.concrete fnMember plain) index fn found sym called with
+          before | ⟨decl, member, named, -⟩
         · exact Or.inl before
-        · refine Or.inr (fresh sym ?_)
+        · refine Or.inr ?_
           rw [← earlierNames, declaredSymbols, ← named]
           exact List.mem_map_of_mem (after.imports decl member)
-      have mine := fun (oracle : Oracle) =>
-        extendEnv_self (width := toolchain.width) (oracle := oracle)
-          (before := meaning oracle) distinctModule inOrder
-      refine ⟨fun oracle s member fn fnMember => ?_, fun s member fn fnMember sym called => ?_⟩
+      refine ⟨fun oracle s member fn fnMember plain => ?_,
+        fun s member fn fnMember plain sym called => ?_⟩
       · simp only [List.mem_append, List.mem_singleton] at member
         rcases member with earlier | rfl
         · -- an earlier function keeps its meaning, and so do its callees
           have notMine : fn.name ∉ step.module.fns.map (·.name) :=
             fresh _ (List.mem_flatMap.mpr ⟨s, earlier, List.mem_map_of_mem fnMember⟩)
           show extendEnv _ _ _ step.module.fns fn.name = _
-          rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember]
+          rw [extendEnv_not_mem notMine, known.self oracle s earlier fn fnMember plain]
           refine (Core.Fn.meaning_congr fun sym called => ?_).symm
-          exact (extendEnv_not_mem (fresh sym (known.callees s earlier fn fnMember sym called))).symm
-        · exact mine oracle fn fnMember
+          exact (extendEnv_not_mem
+            (fresh sym (known.callees s earlier fn fnMember plain sym called))).symm
+        · -- the module's functions are not generic, and each calls one before it or an earlier
+          -- module's
+          have inOrder : CallsInOrder s.module.fns := by
+            intro index g found sym called
+            rcases callsEarlier g (List.mem_of_getElem? found)
+                (facts.concrete fnMember plain g (List.mem_of_getElem? found)) index found sym
+                called with before | earlier
+            · exact Or.inl before
+            · exact Or.inr (fresh sym earlier)
+          exact extendEnv_self (width := toolchain.width) (oracle := oracle)
+            (before := meaning oracle) distinctModule inOrder fn fnMember
       · simp only [stepNames, List.flatMap_append, List.mem_append]
         simp only [List.mem_append, List.mem_singleton] at member
         rcases member with earlier | rfl
-        · exact Or.inl (known.callees s earlier fn fnMember sym called)
+        · exact Or.inl (known.callees s earlier fn fnMember plain sym called)
         · obtain ⟨index, found⟩ := List.getElem?_of_mem fnMember
-          rcases Driver.checkImports_callees after.concrete after.importsOk index fn found
-              sym called with before | ⟨decl, declMember, named⟩
+          rcases callsEarlier fn fnMember plain index found sym called with before | earlier
           · rw [List.map_take] at before
             exact Or.inr (List.mem_flatMap.mpr ⟨_, List.mem_singleton_self _,
               List.mem_of_mem_take before⟩)
-          · have declared : sym ∈ declaredSymbols units := by
-              rw [declaredSymbols, ← named]
-              exact List.mem_map_of_mem (after.imports decl declMember)
-            rw [earlierNames] at declared
-            exact Or.inl (by simpa [stepNames] using declared)
+          · exact Or.inl (by simpa [stepNames] using earlier)
 
 /-! ## What the link checks -/
 
@@ -295,7 +327,7 @@ theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
 address.** The program's units are the C objects, which declare no function, followed by the units
 of its compiles. When they link, each C function a compiled unit calls is declared by no unit and
 defined by the object of some C object or given an address: the object of a compiled unit defines
-only what the unit declares, by `Driver.compileUnit_defines`, and the link refuses a C function a
+only what the unit declares, by `Driver.checkDefines_mem`, and the link refuses a C function a
 unit declares. So the functions the program's Millipede units call and define are separate from
 its C functions: no symbol of a Millipede function is a C function's. -/
 theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit}
@@ -320,8 +352,9 @@ theorem Steps.cDefined {toolchain : Toolchain} {cUnits units : List CompiledUnit
     rw [compiles.units] at isStep
     obtain ⟨otherStep, otherStepMember, rfl⟩ := List.mem_map.mp isStep
     obtain ⟨index, found⟩ := List.getElem?_of_mem otherStepMember
+    obtain ⟨_, facts⟩ := (compiles.compile index otherStep found).compiles.facts
     obtain ⟨decl, declMember, named⟩ :=
-      Driver.compileUnit_defines (compiles.compile index otherStep found).compiled sym defined
+      Driver.checkDefines_mem (facts.object ▸ facts.defines) sym (facts.object ▸ defined)
     apply notDeclared
     rw [declaredSymbols, ← named]
     exact List.mem_map_of_mem (List.mem_flatMap.mpr ⟨otherStep.unit,
