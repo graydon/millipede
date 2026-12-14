@@ -58,9 +58,9 @@ mp def putHeader (packed : &mut (Arr UInt8 66064)) : usize := do
   putField (&mut w) (&h.blockMax)
   w.pos
 
-mp def putLength (out : &mut [UInt8]) (k : UInt64) : Unit := do
-  if out.len < 4 || k ≥ 4294967296 then return
-  let size := LE4.of k
+mp def putLength (out : &mut [UInt8]) (k : usize) : Unit := do
+  if out.len < 4 then return
+  let size := LE4.of k.toUInt64
   let mut w := out.writer
   putField (&mut w) (&size)
 
@@ -79,7 +79,7 @@ mp def packBlock (raw : &(Arr UInt8 65536)) (len : usize) (hashes : &mut (Arr UI
   crc := crc32 (&tab) (&raw[0...<len]) crc
   match encodeBlock (&raw[0...<len]) (&mut hashes) (&mut packed[4...<66064]) with
   | ok k =>
-    putLength (&mut packed) k.toUInt64
+    putLength (&mut packed) k
     return k + 4
   | err _ => return 0
 

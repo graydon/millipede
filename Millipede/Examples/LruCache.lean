@@ -99,7 +99,6 @@ theorem Cache.Inv.fill {c : Cache} {idx : Map UInt64 16} {ord : Links 16} {k v :
     c'.Inv ∧ c'.get k.toNat = some v.toNat ∧
       (c.used < 16 → ∀ x, x ≠ k.toNat → c'.get x = c.get x) := by
   intro c'
-  have h1' : @LT.lt Nat _ c.used 16 := h1
   have hu : (UInt64.ofNat c.used).toNat = c.used := by simp; omega
   refine ⟨⟨hord.1, fun s => ?_, fun x s hs => ?_, fun s hs hsu => ?_, ?_⟩, ?_, fun _ x hx => ?_⟩
   · simp only [c', hord.2, List.mem_append, List.mem_singleton, hinv.slots]; omega
@@ -210,13 +209,14 @@ mp prove Cache.touch by
   vcgen [Cache.touch, Cache.touch.Pre, Cache.touch.Post]
   all_goals simp only [Cache.touch.Pre, Cache.touch.Post, Links.unlink.Pre, Links.unlink.Post,
     Links.pushBack.Pre, Links.pushBack.Post] at *
-  all_goals obtain ⟨hinv, hi⟩ := ‹c.Inv ∧ _›
+  all_goals obtain ⟨hinv, hi, hi32⟩ := ‹c.Inv ∧ _›
   all_goals have hmem : i ∈ c.order.toList := (hinv.slots i).mpr hi
   all_goals try contradiction
   -- the slot leaves the list and comes back at its end, so the list holds the same slots
-  case vc1 => exact ⟨hinv.order, hmem⟩
+  case vc1 => exact ⟨hinv.order, hmem, hi32⟩
   case vc2 _ _ _ hu =>
-    exact ⟨hu.1, Nat.lt_of_lt_of_le hi c.fits, by rw [hu.2]; exact (Links.Inv.nodup hinv.order).not_mem_erase⟩
+    exact ⟨hu.1, Nat.lt_of_lt_of_le hi c.fits, by rw [hu.2]; exact (Links.Inv.nodup hinv.order).not_mem_erase,
+      hi32⟩
   case vc3 _ _ _ hu _ _ hp =>
     refine ⟨⟨hp.1, fun s => ?_, hinv.key, hinv.slot, hinv.size⟩, trivial, trivial⟩
     dsimp only
@@ -297,29 +297,31 @@ mp prove Cache.put by
   all_goals simp only [reduceCtorEq, false_implies, implies_true, and_true, true_and,
     forall_const, Result.ok.injEq, forall_eq', decide_eq_true_eq] at *
   all_goals have hinv : c.Inv := by assumption
-  all_goals have hfits : @LE.le Nat _ c.used 16 := c.fits
+  all_goals have := c.fits
   -- a cached key: its slot takes the value
-  case vc2 => exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, (hinv.key _ _ hok).1⟩
+  case vc2 =>
+    have := (hinv.key _ _ hok).1
+    exact ⟨⟨hinv.order, hinv.slots, hinv.key, hinv.slot, hinv.size⟩, this, by omega⟩
   case vc3 =>
     obtain ⟨hset, hother⟩ := hinv.setVal hok htouch.2.1 htouch.2.2
     exact ⟨htouch.1, hset, fun _ => hother⟩
   -- a new key in a cache with a slot unused: the next slot takes it
   case vc7 =>
-    exact ⟨hinv.order, by assumption, fun h => absurd ((hinv.slots _).mp h) (Nat.lt_irrefl _)⟩
+    exact ⟨hinv.order, by assumption, fun h => absurd ((hinv.slots _).mp h) (Nat.lt_irrefl _),
+      by omega⟩
   case vc8 => exact hinv.fill herr hins.1 hins.2 hpush
   -- a new key in a full cache: the least recently used slot takes it
   case vc15 => exact hinv.order
   case vc18 =>
     have hnd := hinv.order.nodup
     rw [hpop.2, List.nodup_cons] at hnd
-    exact ⟨hpop.1, by assumption, hnd.1⟩
+    exact ⟨hpop.1, by assumption, hnd.1, by omega⟩
   case vc19 =>
     exact hinv.evict (by assumption) herr hpop.2 hrem.1 hrem.2 hins.1 hins.2 hpush
   -- the failures cannot happen: the map has room after a removal, the slot's key is in the map
   -- and a full cache's list is not empty
   case vc11 =>
     have := hins.1.2; have := hinv.size
-    have : @LT.lt Nat _ c.used 16 := by assumption
     omega
   case vc22 =>
     have := hins.1.2; have := hrem.2; have := hinv.size
@@ -329,7 +331,7 @@ mp prove Cache.put by
     rw [hinv.slot _ _ hj] at hrem
     cases hrem.1
   case vc26 =>
-    have := (hinv.slots 0).mpr (by (try dsimp only [usize] at *); omega)
+    have := (hinv.slots 0).mpr (by omega)
     rw [hpop.2.1] at this
     cases this
   -- the bounds of slots and the count of slots used
@@ -338,7 +340,6 @@ mp prove Cache.put by
     try have := (hinv.key _ _ hok).1
     try have := (hinv.slots _).mp (‹_ ∧ c.order.toList = _ :: _›.2 ▸ List.mem_cons_self)
     unfold sizeMax at *
-    try dsimp only [usize] at *
     omega
 
 end Millipede.Examples.Lru

@@ -145,31 +145,24 @@ theorem Wf.enc_le {l : Links n} {L : List Nat} {o : Option Nat} (hw : l.Wf L)
 
 /-- Every code fits in a size, which the call of a function that takes a list needs. -/
 theorem next_lt (l : Links n) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; omega
 
 /-- Every predecessor code fits in a size. -/
 theorem prev_lt (l : Links n) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; omega
 
 /-- The head's code fits in a size. -/
 theorem head_lt (l : Links n) : l.head < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; omega
 
 /-- The tail's code fits in a size. -/
 theorem tail_lt (l : Links n) : l.tail < 2 ^ 32 := by
-  have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
+  have := l.codes; unfold Codes sizeMax at this; omega
 
 grind_pattern next_lt => l.next[i]
 grind_pattern prev_lt => l.prev[i]
 grind_pattern head_lt => l.head
 grind_pattern tail_lt => l.tail
-
-/-- A linked slot fits in a size, which the call of a function that takes it needs. -/
-theorem Inv.mem_lt {l : Links n} {x : Nat} (h : l.Inv) (hx : x ∈ l.toList) : x < 2 ^ 32 := by
-  have hw : l.Wf l.toList := h
-  have := l.codes.1; have := hw.lt x hx; unfold sizeMax at *; omega
-
-grind_pattern Inv.mem_lt => l.Inv, x ∈ l.toList
 
 /-- Writing a code of at most `n` keeps every code at most `n`. -/
 theorem Codes.set_next {next prev : Arr usize n} {head tail i v : Nat} {hi : i < n}
@@ -392,7 +385,6 @@ mp prove Links.splice by
   all_goals try contradiction
   all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := ‹l.Inv ∧ _›
   all_goals have := l.codes.1
-  all_goals try dsimp only [usize] at hjn hpn hqn
   all_goals try omega
   all_goals try (unfold sizeMax at *; omega)
   -- each write keeps every code at most `n`
@@ -434,7 +426,7 @@ mp prove Links.unlink by
   all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
   all_goals try contradiction
   -- the slot is at some position `i`, and its codes are those of its neighbours
-  all_goals obtain ⟨hinv, hx⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, hx, -⟩ := ‹l.Inv ∧ _›
   all_goals obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
   all_goals
     have hnd := hinv.nodup
@@ -481,10 +473,10 @@ mp prove Links.pushBack by
   all_goals try simp only [Links.pushBack.Pre, Links.pushBack.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the tail is the code of the slot before the end, and nothing is after it
   case vc1 h =>
-    obtain ⟨hinv, hj, hnot⟩ := h
+    obtain ⟨hinv, hj, hnot, hj32⟩ := h
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.getLast?) fun _ h => List.mem_of_mem_getLast? h
-    exact ⟨hinv, hj, hnot, hw.tail ▸ this, Nat.zero_le _⟩
+    exact ⟨hinv, hj, hnot, hw.tail ▸ this, Nat.zero_le _, hj32, tail_lt l, by decide⟩
   case vc2 h _ _ hpost =>
     obtain ⟨hinv, -, -⟩ := h
     rw [← List.insertIdx_length_self]
@@ -503,10 +495,10 @@ mp prove Links.pushFront by
   all_goals try simp only [Links.pushFront.Pre, Links.pushFront.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the head is the code of the slot at the front, and nothing is before it
   case vc1 h =>
-    obtain ⟨hinv, hj, hnot⟩ := h
+    obtain ⟨hinv, hj, hnot, hj32⟩ := h
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.head?) fun _ h => List.mem_of_mem_head? h
-    exact ⟨hinv, hj, hnot, Nat.zero_le _, hw.head ▸ this⟩
+    exact ⟨hinv, hj, hnot, Nat.zero_le _, hw.head ▸ this, hj32, by decide, head_lt l⟩
   case vc2 h _ _ hpost =>
     obtain ⟨hinv, -, -⟩ := h
     rw [← List.insertIdx_zero]
@@ -525,7 +517,7 @@ mp prove Links.insertAfter by
   vcgen [Links.insertAfter, Links.insertAfter.Pre, Links.insertAfter.Post]
   all_goals try simp only [Links.insertAfter.Pre, Links.insertAfter.Post, Links.splice.Pre,
     Links.splice.Post, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals obtain ⟨hinv, ha, hj, hnot⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, ha, hj, hnot, -, hj32⟩ := ‹l.Inv ∧ _›
   all_goals have hw : l.Wf l.toList := hinv
   all_goals have hi := List.idxOf_lt_length_of_mem ha
   all_goals have hai : l.toList[l.toList.idxOf a] = a := List.getElem_idxOf hi
@@ -538,7 +530,8 @@ mp prove Links.insertAfter by
       rw [hai, Vector.getElem?_eq_getElem h] at this
       exact Option.some.inj this
   case vc1 => exact ⟨hinv, hj, hnot, hlt, by
-    rw [hnext]; exact hw.enc_le fun _ h => List.mem_of_getElem? h⟩
+    rw [hnext]; exact hw.enc_le fun _ h => List.mem_of_getElem? h, hj32,
+    by have := l.codes.1; unfold sizeMax at *; omega, next_lt l a hlt⟩
   case vc2 _ _ _ _ _ hpost _ =>
     exact hpost _ hi (by rw [before_succ, List.getElem?_eq_getElem hi, hai]; rfl) (hnext _)
   all_goals have := l.codes.1; unfold sizeMax at *; omega
@@ -562,8 +555,9 @@ mp prove Links.popFront by
   all_goals
     have hw : l.Wf l.toList := ‹l.Inv›
     have hh := hw.head
+    have := head_lt l
     generalize l.toList = L at *
-    rcases L with _ | ⟨x, t⟩ <;> simp_all
+    rcases L with _ | ⟨x, t⟩ <;> simp_all <;> omega
 
 -- the slot at the front of the list, or `err` when the list is empty
 set_option mp.autoProve false in
