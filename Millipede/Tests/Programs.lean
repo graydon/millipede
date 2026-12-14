@@ -3,6 +3,7 @@ module
 public import Millipede.Tests.Programs.Aead
 public import Millipede.Tests.Programs.Containers
 public import Millipede.Tests.Programs.CostSized
+public import Millipede.Tests.Programs.CostCalls
 public import Millipede.Tests.Programs.GenericHeadline
 public import Millipede.Tests.Programs.GenericViews
 public import Millipede.Tests.Programs.Inline

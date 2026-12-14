@@ -40,6 +40,13 @@ fits its signature and no reference when its callees do. The callees it needs ar
 on the Core side by the canonical environment, by `canonical_realises`, and on the machine by the
 code of each callee.
 
+A function charges a callee that declares a cost in the sizes of its arguments that cost at the
+static bounds of what its calls pass, `Driver.chargedCost`, when it is less than the declared one.
+`FnBuild.coreWithinBy` proves the function's code in the program as the function sees it,
+`FnBuild.charged`, where each such callee means only calls within those bounds and costs its
+charge, which `ProgramCode.Realises.sized` gives. The function means the same there by
+`Core.Fn.meaning_restrict`.
+
 `UnitBuild.fnFacts` gives each function what the compile of its module checked: the checks after
 the inliner, and, when the link leaves the unit no C function, no call of C.
 -/

@@ -2339,6 +2339,39 @@ one at the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
   coefficient zero. A declaration has `sizeCost` only when its cost is a number.
 - The CRC-32 of `Examples/Udp.lean` declares 2^31 steps and `32768 + 32768 * s.len` in the sizes,
   which `Tests/Programs/CostSized.lean` checks.
+## Callees charged in the sizes a call passes (H5)
+
+A function charges a callee that declares `Core.Decl.sizeCost` that cost at the static bounds of
+what its calls of the callee pass, when that is less than the callee's declared cost. The
+declarations, the headline and its statement keep one number per symbol, and no claim is added.
+
+- `Core.Exp.sites` lists the calls of a term with a static bound on the size of each value a call
+  passes: a literal, a variable whose fact is a constant, or a slice up to one. A reference passes
+  the value it names, so it has none. The facts are those of `Core.Exp.sized`, which now bound a
+  variable by a `Core.SizeLin` rather than by one argument's size, so a constant is a fact.
+- `Core.Fn.meaning_restrict` proves that a function means the same in an environment whose callees
+  are narrowed to calls within its sites' bounds, `Core.Env.restrict`, for arguments without
+  references. The facts it reads, `Core.PassOk`, also say that a known cell holds no reference,
+  because a slice parameter passed a reference would pass the value it names.
+- The proof of a function charges the callees in a narrowed program, `FnBuild.charged`, where each
+  narrowed callee means less and costs its charge. `ProgramCode.Realises.sized` is the callee's
+  side: its code realises its canonical meaning narrowed to any static bounds within the most its
+  cost in the sizes gives there, which `FnBuild.realises` proves from `coreWithinSized`.
+  `ProgramCode` carries `symbolSized` for it, and `DeclCovers` asks that a unit's declaration's
+  cost in the sizes, when it has one, be no less than the function's.
+- A call that passes nothing exclusive writes no cell back, so it keeps the facts,
+  `Core.Exp.keeps`, and a slice bound before such a call keeps its bound at the call.
+- The reactor `crcRecords` of `Examples/CrcRecords.lean` reads records of 64 bytes and calls the
+  CRC-32 on a slice of its root's 65536-byte buffer up to 64. Its ledger's instruction bound per
+  step is 4,294,967,296, where charging the CRC-32's declared cost gives 17,179,869,184, and
+  `recordCrc` declares 2^30 rather than 2^32. Most of what is left is the 2^29 of `crcTab.make`,
+  which builds the table at each call.
+  `Tests/Programs/CostCalls.lean` checks the charge, and that a slice to a parameter and one
+  before a call passed an exclusive reference are charged the declared cost.
+- The coefficient 32768 is `span · 2 · length` for each unit of cost, rounded, not the rounding,
+  so it stays; NEXT.md says what would tighten it. The `cost` clause of `mp def` stays separate
+  from the driver's declaration, as NEXT.md says.
+
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
