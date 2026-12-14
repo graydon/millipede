@@ -1099,6 +1099,37 @@ For an effectful function the automation runs the tactic `monitor_step` on each 
 constant monitor, so such a contract is proved once the functions the monitor reads of the root are
 given to `grind`, for example with `attribute [local grind =] … in` before the definition.
 
+### Two-party protocols
+
+A conversation between two programs can be written once, as a global monitor over messages, and
+each program's monitor derived from it. A `Trace.Msg α` is a direction, `toServer` or `toClient`,
+and a payload; `Trace.Chunk` is the payload of a byte stream, a byte, the end of a party's input
+(`eof`), or the close of its output (`close`), which are different events. A port,
+`Event → Option (List (Trace.Port α))`, says what each of a party's events is in the conversation: a
+list of payloads it sends or receives, or `none` for an event that has no place in it.
+`global.project port .server` is the server's monitor: it reads each of the server's events through
+the port as the messages the server sends and receives, and runs the global monitor over them.
+`Examples/KvProto.lean` defines the key-value protocol as `kvGlobal` and both ends from it:
+
+```lean
+@[expose] public def protocol : Trace.Monitor Phase := kvGlobal.project kvPort .server
+@[expose] public def clientProtocol : Trace.Monitor Phase := kvGlobal.project kvPort .client
+```
+
+`monitor_step` unfolds a projection as it does any monitor, so the server's step and the client in
+`Examples/KvClient.lean` are each proved to conform to their projection with no proof written.
+`Monitor.project_coupled` then says that two traces conforming to the two projections agree: the
+data each party sends and receives merge into one transcript the global monitor accepts. It needs
+three conditions:
+- `OneSpeaker`: in each state of the global monitor only one party may send data;
+- `EndsFinal`: no data passes after the end of a stream;
+- `InOrder`: each party's reads are a prefix of the other's writes, which a pipe or a TCP stream
+  gives.
+
+The theorem couples data only. It does not include the ends of the streams, since a server may close
+after answering a quit while the client is still sending, and the key-value protocol accepts
+neither order. More than two parties are not supported.
+
 ### Effect sets
 
 A function's effect set, which its declaration publishes, is the classes of the externs it
