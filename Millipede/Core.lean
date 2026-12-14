@@ -11,6 +11,7 @@ public import Millipede.Core.Contract
 public import Millipede.Core.Cost
 public import Millipede.Core.CostSized
 public import Millipede.Core.CostSizedProofs
+public import Millipede.Core.CostCalls
 public import Millipede.Core.Interval
 public import Millipede.Core.Decl
 public import Millipede.Core.Generic

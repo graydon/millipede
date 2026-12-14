@@ -157,13 +157,30 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   take bytes only, so a DEFLATE-style library next needs interfaces or generic `inline` functions.
 - H5, cost in the sizes of the arguments: half done. Each function's code has a proved step
   bound linear in its arguments' sizes, crc32's `32768 + 32768·len` against its static `2^31`,
-  but the headline still charges each callee one number, so the program's bound is unchanged.
-  Charging callees by their arguments at each call is the next step.
+  and a caller charges a callee that cost at the bounds its arguments have at the call. A reactor
+  that checksums 64-byte records now declares 4.3 billion steps instead of 17.2 billion; most of
+  what remains is the CRC table's construction. The per-element coefficient is large because each
+  step is bounded by twice the whole selected code, and the `cost` clause of the source is still
+  separate from the driver's declaration.
 - E3, the LRU cache refines an LRU model: proved, in 314 lines. The server's answers to any
   sequence of requests are those of a list model of capacity 16 that evicts the least recently
   used key. Each operation's proof is 5 to 15 lines over lists, because C2's contracts already
   spoke of the containers' models. Recency was invisible to callers until the contracts said which
   slot moves, so a library's contracts should state effects on slots from the start.
+- V2, goals named by their branches: keep, in about 200 lines. vcgen's goals are named by the
+  arms and branches their path takes, such as `post.find_err.else.popFront_ok`, so a proof survives
+  an edit to another arm, and the cache, `Map` and `Links` proofs no longer say `vcN`. The proofs
+  did not get shorter, since hypotheses are still found by type, and naming the hypothesis of each
+  branch's condition is the next step.
+- L1, public lengths of slices: keep. A slice parameter's length is public whatever its elements'
+  label, and noninterference is proved in the standard form, where runs agree on the shapes of
+  secret values. AEAD's four functions are now checked over Core, with two one-line release
+  helpers left trusted, and the join that G3 needed for externs is gone. A slice of a secret local
+  array stays secret, because the proof over Core sees no types.
+- H1, atomic callees lent a cut slice: keep, in 22 lines. Two general `grind` rules let a caller
+  lend `buf[a...<b]` to an atomic callee and see the buffer unchanged on failure. AEAD's `open`
+  decrypts into the caller's slice, and a record layer, `openRecord`, has its failure guarantee
+  proved with no proof written. Structure fields still cannot be cut.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

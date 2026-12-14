@@ -2,12 +2,14 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper`, `reference.py http`, `reference.py lineServer` and `reference.py kv` instead
-read the input of the reactor, write what the reactor writes, and exit with its exit status."""
+`reference.py upper`, `reference.py http`, `reference.py lineServer`, `reference.py kv` and
+`reference.py crcRecords` instead read the input of the reactor, write what the reactor writes, and
+exit with its exit status."""
 import ctypes
 import ctypes.util
 import math
 import sys
+import zlib
 
 WORD = 2**64
 
@@ -191,12 +193,35 @@ def aead(seed, aad_len=0, pt_len=0, short=0, tamper=0, *_):
     return " ".join(map(str, [len(sealed)] + list(sealed))) + " " + opened
 
 
+def record(seed, len1=0, len2=0, tamper=0, *_):
+    # two records of the plaintexts harness.c generates for `seed`, opened in turn into a buffer of
+    # 4096 bytes: a forged record, or one that does not fit, gives `err` and adds nothing
+    def gen(stream, n):
+        return [(seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                for j in range(n)]
+    results, held = [], []
+    for k, n in enumerate([min(len1, 4000), min(len2, 4000)]):
+        if tamper == k + 1 or len(held) + n > 4096:
+            results.append("E")
+        else:
+            results.append(str(n))
+            held += gen(3 + k, n)
+    return " ".join(results + [str(len(held))] + list(map(str, held)) + ["kept"])
+
+
 def line_server(data):
     # a greeting, the length of each line modulo 1000 in three decimal places, and a closing
     # message
     lines = data.split(b"\n")[:-1]
     replies = b"".join(b"%03d\n" % (len(line) % 1000) for line in lines)
     return b"hi\n" + replies + b"bye\n", 0
+
+
+def crc_records(data):
+    # the CRC-32 of each whole record of 64 bytes, four bytes with the low byte first
+    whole = len(data) - len(data) % 64
+    out = b"".join(zlib.crc32(data[i:i + 64]).to_bytes(4, "little") for i in range(0, whole, 64))
+    return out, 0
 
 
 def kv_response(status, ident, value):
@@ -293,10 +318,12 @@ CALLS = {
     "pool": pool,
     "wire": lambda xs: wire(*xs),
     "aead": lambda xs: aead(*xs),
+    "record": lambda xs: record(*xs),
 }
 
 name = sys.argv[1]
-REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv}
+REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv,
+            "crcRecords": crc_records}
 if name in REACTORS:
     out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)

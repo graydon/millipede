@@ -6,6 +6,7 @@ public import Millipede.Meta.LoopInvariant
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
 public meta import Millipede.Meta.LoopClause
+public meta import Millipede.Meta.Branch
 
 /-!
 # The typed term of a body and its normal form
@@ -925,29 +926,7 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     let c ← codeOf ty
     let (con, _) ← ctorRecord (← read).declName ty tag
     trAtom g payload fun g a => do return (← exp ``Typed.Exp.ctor #[con, (← a g).1], c)
-  | .slice x p lo hi =>
-    match p.ty with
-    | .arr elem _ => do
-      -- a slice of an array variable or of a reference parameter's array
-      let level ← match p with
-        | .var id _ _ => pure (g.level id)
-        | .deref (.var id _ _) _ => match g.targets.get? id with
-          | some (l, _) => pure l
-          | none => throwError "a typed term dereferences only a reference parameter"
-        | _ => throwError "a typed term slices only an array variable or a reference's array"
-      let c ← codeOf elem
-      trPlace g p fun g b => trAtom g lo fun g lo => trAtom g hi fun g hi => do
-        return (← expOpt ``Typed.Exp.sliceOf #[none, none, none, mkNatLit level, toExpr x,
-          (← b g).1, ← reflTrue, (← lo g).1, (← hi g).1],
-          mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
-    | .slice .. => do
-      let .var id _ _ := p | throwError "a typed term slices only a slice variable"
-      let l := g.level id
-      let (level, c, _) ← spanAt g l
-      trAtom g lo fun g lo => trAtom g hi fun g hi => do
-        return (← exp ``Typed.Exp.subspan #[toExpr x, ← g.var l, (← lo g).1, (← hi g).1],
-          mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
-    | _ => throwError "only an array or a slice is sliced"
+  | .slice x p lo hi => trSlice g x p lo hi fun _ s => pure s
   | .len (.var id _ _) => do
     return (← exp ``Typed.Exp.lenOf #[← g.var (g.level id)],
       mkApp (tc ``Core.Scalar.code) (toExpr Core.Scalar.usize))
@@ -958,13 +937,43 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
       return (← exp ``Typed.Exp.read #[p], c)
     match e with
     | .var id _ _ => read g (g.level id)
+    | .slice x p lo hi =>
+      trSlice g x p lo hi fun g s => do letIn none s (← read (← g.push s.2) g.depth)
     | _ => do
       let bound ← trExp g false e
       letIn none bound (← read (← g.push bound.2) g.depth)
   | _ => throwError "a typed term does not cover this expression"
 
-/-- Bind an expression to an atom, as `genAtom` does: a variable or numeral is its own atom, and
-anything else is bound by a `let` of a temporary around what `k` builds. -/
+/-- The typed term of a slice, as `genExp` builds its Core term, given to `fin` inside the `let`s
+of its bounds. -/
+partial def trSlice (g : Env) (x : Bool) (p : Pl) (lo hi : Ex) (fin : Env → TExp → TM TExp) :
+    TM TExp := do
+  match p.ty with
+  | .arr elem _ => do
+    -- a slice of an array variable or of a reference parameter's array
+    let level ← match p with
+      | .var id _ _ => pure (g.level id)
+      | .deref (.var id _ _) _ => match g.targets.get? id with
+        | some (l, _) => pure l
+        | none => throwError "a typed term dereferences only a reference parameter"
+      | _ => throwError "a typed term slices only an array variable or a reference's array"
+    let c ← codeOf elem
+    trPlace g p fun g b => trAtom g lo fun g lo => trAtom g hi fun g hi => do
+      fin g (← expOpt ``Typed.Exp.sliceOf #[none, none, none, mkNatLit level, toExpr x,
+        (← b g).1, ← reflTrue, (← lo g).1, (← hi g).1],
+        mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
+  | .slice .. => do
+    let .var id _ _ := p | throwError "a typed term slices only a slice variable"
+    let l := g.level id
+    let (level, c, _) ← spanAt g l
+    trAtom g lo fun g lo => trAtom g hi fun g hi => do
+      fin g (← exp ``Typed.Exp.subspan #[toExpr x, ← g.var l, (← lo g).1, (← hi g).1],
+        mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
+  | _ => throwError "only an array or a slice is sliced"
+
+/-- Bind an expression to an atom, as `genAtom` does: a variable or numeral is its own atom, a
+slice is bound by a `let` of a temporary inside the `let`s of its bounds, and anything else is
+bound by a `let` of a temporary around what `k` builds. -/
 partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp := do
   match e with
   | .var id _ _ =>
@@ -978,6 +987,8 @@ partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp
     else unless n < size32 s do throwError "the numeral {n} does not fit on a 32-bit target"
     k g (litAtom s n)
   | .unit => k g unitAtom
+  | .slice x p lo hi =>
+    trSlice g x p lo hi fun g s => do letIn none s (← k (← g.push s.2) (·.varAtom g.depth))
   | _ =>
     let bound ← trExp g false e
     letIn none bound (← k (← g.push bound.2) (·.varAtom g.depth))
@@ -1054,6 +1065,8 @@ where
           go g tys es (.span exclusive l level :: as)
         match e with
         | .var id _ _ => pass g (g.level id)
+        | .slice x p lo hi =>
+          trSlice g x p lo hi fun g s => do letIn none s (← pass (← g.push s.2) g.depth)
         | _ => do
           let bound ← trExp g false e
           letIn none bound (← pass (← g.push bound.2) g.depth)
@@ -1511,8 +1524,10 @@ def normalForm (b : Body) (names : List Name) : Elab.Term.TermElabM (Expr × Exp
   let value ← if b.fx then mkAppM ``Typed.normalFormFx #[b.params, b.term, ctx, w, store]
     else mkAppM ``Typed.normalForm #[ctx, w, b.params, b.term, store]
   let type ← partialEval (← inferType value)
-  -- a loop with an `invariant` clause takes it, elaborated where the loop stands
-  let value := rawNumerals (dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value)))
+  -- a loop with an `invariant` clause takes it, elaborated where the loop stands, and each branch
+  -- takes its name
+  let value := dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value))
+  let value := rawNumerals (← Branch.label value)
   let (value, type, names) ← if b.fx then
       pure (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
         ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)

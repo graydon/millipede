@@ -421,8 +421,7 @@ mp def Links.unlink (l : &mut (Links n)) (x : usize) requires l.Inv ∧ x ∈ l.
     l.prev[q - 1] := p
 
 mp prove Links.unlink by
-  intro n l x
-  vcgen [Links.unlink, Links.unlink.Pre, Links.unlink.Post]
+  mp_vcgen
   all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
   all_goals try contradiction
   -- the slot is at some position `i`, and its codes are those of its neighbours
@@ -436,19 +435,17 @@ mp prove Links.unlink by
     have hqv : ∀ h : l.toList[i] < n, l.next[l.toList[i]]'h = enc l.toList[i + 1]? := fun h => by
       have := hinv.next i hi; simp_all
     simp only [hpv, hqv] at *
-  -- a neighbour's code is that of a slot of the list
-  all_goals try
-    have := hinv.enc_lt (o := before l.toList i) hi fun _ h => before_mem h
-    have := hinv.enc_lt (o := l.toList[i + 1]?) hi fun _ h => List.mem_of_getElem? h
-    have := hlt _ hx
-    omega
-  -- each write keeps every code at most `n`
-  all_goals try
-    have := l.codes
-    have := hinv.enc_le (o := before l.toList i) fun _ h => before_mem h
-    have := hinv.enc_le (o := l.toList[i + 1]?) fun _ h => List.mem_of_getElem? h
-    exfalso; apply ‹¬Codes _ _ _ _›
-    grind [Codes.set_next, Codes.set_prev, Codes.set_head, Codes.set_tail]
+  -- a neighbour's code is that of a slot of the list, and each write keeps every code at most `n`
+  mp_case obligation => first
+    | have := hinv.enc_lt (o := before l.toList i) hi fun _ h => before_mem h
+      have := hinv.enc_lt (o := l.toList[i + 1]?) hi fun _ h => List.mem_of_getElem? h
+      have := hlt _ hx
+      omega
+    | have := l.codes
+      have := hinv.enc_le (o := before l.toList i) fun _ h => before_mem h
+      have := hinv.enc_le (o := l.toList[i + 1]?) fun _ h => List.mem_of_getElem? h
+      exfalso; apply ‹¬Codes _ _ _ _›
+      grind [Codes.set_next, Codes.set_prev, Codes.set_head, Codes.set_tail]
   -- the neighbours take each other
   all_goals refine (fun hw' => ⟨Inv.of_wf hw', by
     rw [toList_eq hw', List.erase_eq_eraseIdx_of_idxOf (hnd.idxOf_getElem _ _)]⟩) (hinv.erase hi ?_ ?_ ?_ ?_)
@@ -468,16 +465,15 @@ mp def Links.pushBack (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n 
   Links.splice (&mut l) j l.tail 0
 
 mp prove Links.pushBack by
-  intro n l j
-  vcgen [Links.pushBack, Links.pushBack.Pre, Links.pushBack.Post]
+  mp_vcgen
   all_goals try simp only [Links.pushBack.Pre, Links.pushBack.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the tail is the code of the slot before the end, and nothing is after it
-  case vc1 h =>
+  case pre.Millipede.Lib.Links.splice h =>
     obtain ⟨hinv, hj, hnot, hj32⟩ := h
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.getLast?) fun _ h => List.mem_of_mem_getLast? h
     exact ⟨hinv, hj, hnot, hw.tail ▸ this, Nat.zero_le _, hj32, tail_lt l, by decide⟩
-  case vc2 h _ _ hpost =>
+  case post h _ _ hpost =>
     obtain ⟨hinv, -, -⟩ := h
     rw [← List.insertIdx_length_self]
     exact hpost _ (Nat.le_refl _) (by rw [before_length]; exact hinv.tail) (by simp)
@@ -490,16 +486,15 @@ mp def Links.pushFront (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n
   Links.splice (&mut l) j 0 l.head
 
 mp prove Links.pushFront by
-  intro n l j
-  vcgen [Links.pushFront, Links.pushFront.Pre, Links.pushFront.Post]
+  mp_vcgen
   all_goals try simp only [Links.pushFront.Pre, Links.pushFront.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the head is the code of the slot at the front, and nothing is before it
-  case vc1 h =>
+  case pre.Millipede.Lib.Links.splice h =>
     obtain ⟨hinv, hj, hnot, hj32⟩ := h
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.head?) fun _ h => List.mem_of_mem_head? h
     exact ⟨hinv, hj, hnot, Nat.zero_le _, hw.head ▸ this, hj32, by decide, head_lt l⟩
-  case vc2 h _ _ hpost =>
+  case post h _ _ hpost =>
     obtain ⟨hinv, -, -⟩ := h
     rw [← List.insertIdx_zero]
     exact hpost 0 (Nat.zero_le _) rfl (by rw [← List.head?_eq_getElem?]; exact hinv.head)
@@ -513,8 +508,7 @@ mp def Links.insertAfter (l : &mut (Links n)) (a : usize) (j : usize)
   Links.splice (&mut l) j (a + 1) l.next[a]
 
 mp prove Links.insertAfter by
-  intro n l a j
-  vcgen [Links.insertAfter, Links.insertAfter.Pre, Links.insertAfter.Post]
+  mp_vcgen
   all_goals try simp only [Links.insertAfter.Pre, Links.insertAfter.Post, Links.splice.Pre,
     Links.splice.Post, Scalar.toNat_usize, Scalar.bound_usize] at *
   all_goals obtain ⟨hinv, ha, hj, hnot, -, hj32⟩ := ‹l.Inv ∧ _›
@@ -529,10 +523,10 @@ mp prove Links.insertAfter by
       have := hw.next _ hi
       rw [hai, Vector.getElem?_eq_getElem h] at this
       exact Option.some.inj this
-  case vc1 => exact ⟨hinv, hj, hnot, hlt, by
+  case pre.Millipede.Lib.Links.splice => exact ⟨hinv, hj, hnot, hlt, by
     rw [hnext]; exact hw.enc_le fun _ h => List.mem_of_getElem? h, hj32,
     by have := l.codes.1; unfold sizeMax at *; omega, next_lt l a hlt⟩
-  case vc2 _ _ _ _ _ hpost _ =>
+  case post _ _ _ _ _ hpost _ =>
     exact hpost _ hi (by rw [before_succ, List.getElem?_eq_getElem hi, hai]; rfl) (hnext _)
   all_goals have := l.codes.1; unfold sizeMax at *; omega
 

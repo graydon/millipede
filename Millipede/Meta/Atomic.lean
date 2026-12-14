@@ -31,9 +31,11 @@ loop whose body calls the world carries the world first. The postcondition of an
 function that publishes `keeps` holds the relation of each guarded place it is lent as well,
 `withClause` conjoins it last, and `specTactic` splits both clauses off with `Effect.post_and`.
 
-A call that lends an exclusive slice of a tracked place writes that place. An atomic function
-does not lend one to an atomic callee: the callee's clause gives back the slice's elements
-unchanged, and the proof does not read that writing them back leaves the place as it was.
+A call that lends an exclusive slice of a tracked place writes that place, and a call of an
+atomic function that lends one writes it only when it gives `ok`, as a call that lends the whole
+place does. On `err` the callee gives back the slice's elements unchanged, and the caller's
+write-back of them is the array cut and joined again, which `grind` reads as the array it lent by
+`Atomic.cut_restore` and `Atomic.toList_injective`.
 -/
 
 @[expose] public meta section
@@ -159,14 +161,6 @@ def lentTracked (c : Ctx) (args : List Ex) : Option String :=
     | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
     | _ => none).head?
 
-/-- The first variable among `tracked` that the arguments of a call lend as an exclusive slice,
-with its name. -/
-def slicedTracked (c : Ctx) (args : List Ex) : Option String :=
-  (args.filterMap fun
-    | .slice true p .. => if c.tracked.contains p.root.2 then some (toString p.root.1) else none
-    | .var id x (.slice true _) => if c.tracked.contains id then some (toString x) else none
-    | _ => none).head?
-
 /-- Whether `fn` is marked `atomic`. -/
 def isAtomic (c : Ctx) (fn : Name) : Bool := (findFn? c.env fn).any (·.atomic)
 
@@ -176,11 +170,6 @@ it, and a result of an atomic call used here counts its write. -/
 partial def expr (c : Ctx) (d : Dirt) : Ex → M Dirt
   | .var id .. => pure (d.spend id)
   | .call fn _ _ args _ => do
-    if let some p := slicedTracked c args then
-      if isAtomic c fn then
-        throwError "`{c.fn}` is marked `atomic`, but it lends `{p}` to `{fn}` as an exclusive \
-          slice, and the proof of atomicity does not read that the elements `{fn}` gives back \
-          unchanged leave `{p}` as it was; lend all of `{p}` by `&mut` to a function that takes it"
     let d ← args.foldlM (expr c) d
     match lentTracked c args with
     | some p =>
@@ -217,7 +206,8 @@ def atomicCall? (c : Ctx) : Ex → Option (List Ex × String)
   | .call fn _ _ args _ =>
     match lentTracked c args with
     | some p =>
-      if isAtomic c fn && (slicedTracked c args).isNone then some (args, s!"the call of `{fn}`, which writes `{p}` when it gives `ok`")
+      if isAtomic c fn then
+        some (args, s!"the call of `{fn}`, which writes `{p}` when it gives `ok`")
       else none
     | none => none
   | _ => none

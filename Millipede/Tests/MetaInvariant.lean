@@ -154,7 +154,12 @@ mp def totalAgain (n : usize) ensures result = 3 * min n 1000 : UInt64 := do
   s
 
 /--
-error: `Millipede.TestInvariant.totalAgain.spec` is not proved: no goal is named [loop_body]
+error: `Millipede.TestInvariant.totalAgain.spec` is not proved: no goal is named [loop_body]; the goals are named [loop_entry.i,
+ loop_step.i.then,
+ loop_step.i.else,
+ obligation.loop_step.i.else,
+ loop_exit.i,
+ obligation]
 -/
 #guard_msgs in
 mp prove totalAgain by

@@ -50,6 +50,7 @@ public import Millipede.Tests.MetaSlice
 public import Millipede.Tests.MetaWriter
 public import Millipede.Tests.MetaJoin
 public import Millipede.Tests.MetaInvariant
+public import Millipede.Tests.MetaBranch
 public import Millipede.Tests.MetaNames
 public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaCExtern
@@ -58,6 +59,7 @@ public import Millipede.Tests.MetaLayout
 public import Millipede.Tests.MetaLabels
 public import Millipede.Tests.LabelCheck
 public import Millipede.Tests.MetaAtomic
+public import Millipede.Tests.MetaAtomicSlice
 public import Millipede.Tests.MetaTraceContract
 public import Millipede.Tests.MetaEvents
 public import Millipede.Tests.MetaRelation
