@@ -53,9 +53,8 @@ syntax waits for a use that a test can run, such as routines in a boot ROM.
 The elaborator proves what it can of each function automatically, and the following gaps stop it
 or force a proof by hand in the examples.
 
-- A `keeps` proof carries only the relation across a join or a loop, so a precondition of a call
-  after an `if` or inside a loop is lost, which any server that loops over its input meets. Carrying
-  the facts a branch or an iteration establishes across the join is under way.
+- A `keeps` proof carries only the relation around a loop without an `invariant` clause, so a
+  precondition of a call inside such a loop must follow from the relation alone.
 - `mp def` adds `x < 2 ^ 32` to the precondition for each size passed by value, and a structure
   that holds a size bounds it in a ghost field. An invariant that every value of a run fits its
   type, carried through `Exp.sound`, would remove both.

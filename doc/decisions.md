@@ -745,7 +745,7 @@ do what a C compiler would do, and preserve modularity.
   `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
   precondition holds. A join whose branches call the world gives back the world first, and what
   follows it is `Effect.bindJoin` of the world `w` before it. `vcgen` reads that with
-  `Effect.bindJoin_triple`: the branches give back `w` followed by some events, and what follows
+  `Guard.bindJoin_world_tracks`: the branches give back `w` followed by some events, and what follows
   is verified once, from `w ++ events`. So the goals after the join hold the world as appends,
   which `simp` regroups as it does after a call, and not as a component of the join's result,
   for which `grind` would have to find the events itself. The rule keeps only that the branches
@@ -2736,8 +2736,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   slot. A put, a delete and a clear go through `handle`, which is `atomic`, so a refused request
   leaves the store as it was, and the automation proves it.
 - The server reads and writes one byte per extern call, `mp_readbyte` and `mp_putbyte` of
-  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is two
-  actions, two calls of `act`.
+  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is four
+  actions, a loop of four calls of `act`.
 - `cfg` is frozen after `init` by `mp guard`, and the count of requests served is a `Mono`
   counter that a request for statistics reports.
 - The protocol's monitor has the phases owed, idle, reading and closed. Its state is the function
@@ -2775,11 +2775,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   a struct that holds a `usize`, lent to a pure function and then to an effectful one, is still not
   admitted at the second call. The tests lend a structure without a `usize` to the pure callee
   between effectful calls.
-- The keeps proof carries only the relation across a join, `bind_ite_tracks`, and a loop carries
-  only the relation as its invariant. So a precondition of a call after an `if` or inside a loop is
-  provable only from facts that the relation or the call's own arguments give. `kvStep` calls `act`
-  twice in a row, and a step that loops over bytes would need the join and the loop to carry the
-  root's well-formedness too.
+- The keeps proof carried only the relation across a join and around a loop. The section on facts
+  across joins and loops below lifts this.
 - `monitor_step` of `Millipede/Meta/MonitorStep.lean` rewrites a monitor's run over a list of known
   events into one step per event, with `Monitor.run_cons`, `run_nil` and `run_append`, and the
   dsimproc `reduceMonitorStep` unfolds the step of a constant monitor into the function its
@@ -2893,3 +2890,104 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   releases whether a shared secret is zero, which WireGuard refuses. They are the only uses of
   `declassify`, and each is a small function of its own, because a function that declassifies is
   trusted rather than checked by the Core label check.
+## Two-party protocols (S1)
+
+`Millipede/Meta/TwoParty.lean` derives the protocol of each party of a two-party protocol from one
+global monitor. `Examples/KvProto.lean` states the key-value protocol as `kvGlobal`, the server's
+`protocol` and the client's `clientProtocol` are its two projections, and `Examples/KvClient.lean`
+is a client that conforms to its projection. `Examples/KvSession.lean` couples the two, and
+`scripts/test-examples.sh` runs the client against the server over pipes.
+
+- A `Trace.Monitor` reads letters of any type, `Event` unless its second parameter says otherwise,
+  so a global protocol is a monitor over `Msg`, a direction and a letter. `Monitor.comap` pulls a
+  monitor back along a map that gives each letter of another alphabet as a list of the monitor's
+  letters, or `none` for a letter it refuses. A list lets one event of bulk I/O stand for many
+  bytes.
+- A port reads an event of either party as the letters it sends and receives, and
+  `Monitor.project` reads a send of the server or a receipt of the client as a message to the
+  client, and the other two as a message to the server. The server and the client of the
+  key-value protocol call the same externs, so one port, `kvPort`, serves both, and their protocols
+  differ only by the role.
+- The end of a party's input and the close of its output are different letters, `Chunk.eof` and
+  `Chunk.close`. A projection constrains what a party sends, but a party reads whatever the world
+  answers, so its projection must accept every answer where it reads, or no program conforms for
+  every oracle. The server may not close in the middle of a response, yet the client sees the end
+  of its input there if the server fails, so `kvGlobal` accepts `eof` to the client in every phase
+  and `close` from the server only between frames. Bytes need no such care, since the phases count
+  a frame's bytes whatever they are.
+- `protocol` accepts exactly the traces the monitor it replaces accepted, and the automation proves
+  `act`, `kvStep` and `kvInit` of the server without a change to them. `reduceMonitorStep` unfolds a
+  projection's step to the global monitor's run over the port's letters, with the port's definition
+  unfolded at the event, and `monitor_step` pushes the run into the port's branches and steps the
+  global monitor. A `match` under `Option.map` stays folded, so a port branches with `if`, and
+  `kvPort` tests the length of a write's arguments rather than matching on them.
+- The coupling needs three conditions. In each state of the global monitor only one party may send
+  data, `OneSpeaker`; after an end no data passes, `EndsFinal`; and the channel delivers each
+  direction in order, so that the data one party received is a prefix of the data the other sent,
+  `InOrder`. Then one party's view of the data is a prefix of the other's, `comparable`, and the
+  longer view holds every message either party sent, so the global monitor accepts it,
+  `project_coupled`. The condition is on reads: what a party reads is a prefix of what the other
+  wrote, and not the other way round.
+- `InOrder` says nothing of time, so without one speaker it admits two views in which each party
+  receives a message the other sends only after receiving its own. `OneSpeaker` rules that out,
+  since both parties then speak in turn from the same state.
+- The coupling of the whole streams, ends included, is false for the key-value protocol. After the
+  response to a request to quit, the server may close while the client sends another request, and
+  `Tests/Programs/KvSession.lean` shows that `kvGlobal` refuses both orders of the close and the
+  byte. So `kv_coupled` merges the bytes and leaves out the ends, which may race. A protocol in
+  which only one party may close in any state would need no such restriction.
+- The client follows each frame with a `Frame` count of the bytes that pass, moved by `track` on
+  each byte it writes or reads, so its phase is a function of its root, as the server's is, and
+  the automation proves the contract of its `act`. It checks each response against the one
+  `respond` of `KvProto` writes for it and exits with 1 when one differs. The shape of the client
+  follows from what the automation proves. The state of the connection is a `Conn` apart from the
+  root, because `act` may pass a structure to an extern call only if no pure call has changed it
+  first, and the pure `receive` and `sent` move a `Conn` by one byte after the extern call. Every
+  `usize` field has a ghost bound, which admission needs. The bodies are straight-line with `if`
+  expressions, since facts are lost where an `if` statement's branches join, and `greet` is split
+  from `setup` because `grind` times out on a dozen nested field assignments.
+  `scripts/examples/kvpair.py`
+  relays the bytes between the two programs and checks the server's output against the reference
+  for the client's requests; a byte it flips in a response must make the client exit with 1.
+## Facts across joins and loops of effectful functions (F10)
+
+- A join gives the code after it the hypothesis that names its result, in `f.keeps` as in
+  `f.spec`. `Guard.bind_ite_tracks` and `Guard.bindJoin_tracks` take that hypothesis beside the
+  tracked relation, and the proof of an effectful function's `keeps` hands `grind` the facts that
+  read a callee's postcondition from an equation `g … = some r`, as the proof of its specification
+  does. A join is still verified once, and the hypothesis keeps every fact its branches give,
+  rather than only those common to both, because `grind` reads it per branch.
+- The fact that a call of an effectful callee meets its postcondition asks of the arguments what
+  `grind` can show after a join: the callee's precondition, each size below `2^32`, and
+  `Data.Admitted` of each value whose type `Guard.Admits` reads as admitted. Its proof derives the
+  call's admission from these. When that proof fails, the fact asks for the admission itself, as
+  before.
+- What a join or a loop that calls the world gives back is admitted, which `Guard.Admits` states
+  per type: a structure, an enum or an array without `Data.Fits` is `Data.Admitted`, and any other
+  value, a size among them, meets nothing, since a precondition bounds each size a callee is
+  passed. `Tracks` of the run's width is that fact of a state whose first part is the world, so it
+  says nothing of a loop that does not call the world, whose state a body may build without a
+  call. `mp_admitted_args` states it of the function's own arguments, from the hypothesis that they
+  fit its signature, so a loop or a branch that passes an argument on unchanged meets it.
+- A loop with an `invariant` clause is read with `Guard.runWith_tracks`, the clause conjoined with
+  the tracked fact, in an effectful function's specification and `keeps`. A pure function's `keeps`
+  has no precondition to establish a clause from, and reads no contracts, so it reads the loop with
+  `Guard.runWith_only`, which tracks the places lent in place of the clause.
+- A loop that calls the world names `events` in its clause, the events since the loop began, as a
+  contract names a call's. Its invariant states that the world is the loop's first world followed
+  by them, whether or not the clause names them, so the code after the loop knows the world it
+  gives back, which the specification's postcondition needs.
+- The conjuncts of such a clause that name the events come last, after an existential over them,
+  and `f.keeps` reads the loop with `Guard.runWith_forget`, which drops them. No precondition names
+  the world, and `grind` took over fifteen minutes on the monitor's run in `kvStep`'s clause where
+  the proof without it takes seconds. The normal form does not read a loop's invariant, so any
+  invariant is sound for it. `vcgen` takes one rule for every loop with a clause, so a function
+  with a clause loop that does not call the world keeps the whole clause in `f.keeps`.
+- `kvStep` of `Examples/KvServer.lean` performs four actions in a loop whose clause carries the
+  root's well-formedness, its frozen configuration and the monitor's run over the events so far,
+  and the automation proves its contract and its `keeps`. `Tests/MetaEffectRelation.lean` moves a
+  cursor that holds a size after a join and in a loop.
+- A struct that holds a `usize` and comes back from a pure callee is still not admitted at a later
+  effectful call, since `f.spec` of a pure function says nothing of admission and a struct built in
+  the body has no `Data.Admitted` either. Stating admission of a pure function's results needs the
+  fact that every value of a run fits its type, which is the open work H3 names.

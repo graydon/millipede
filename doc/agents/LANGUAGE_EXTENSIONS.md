@@ -406,14 +406,20 @@ would take a further 1500 lines or more, which no program needs in order to prov
 conformance.
 
 Status: built as a monitor library, described under "Temporal properties and monitors" in the
-manual. Global types, projection and typed channels are cut by the triage of `EXTENSIONS_PLAN.md`,
-because one participant needs only a monitor of its own events. A protocol is a deterministic
-`Trace.Monitor` whose acceptance is closed under prefixes, and a program conforms when a function of
-its root gives the monitor's state after the trace so far, `Monitor.Conforms`, which it states as
-its trace invariant. The line server of `Millipede/Examples/LineServer.lean` conforms to its
-protocol on the machine, and the key-value server of `KvServer.lean` to its own whatever the client
-sends. The automation steps a monitor over each path's events with `monitor_step`, so the key-value
-server's proof needs no lemma about its monitor.
+manual. A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes,
+and a program conforms when a function of its root gives the monitor's state after the trace so
+far, `Monitor.Conforms`, which it states as its trace invariant. The line server of
+`Millipede/Examples/LineServer.lean` conforms to its protocol on the machine, and the key-value
+server of `KvServer.lean` to its own whatever the client sends. The automation steps a monitor over
+each path's events with `monitor_step`, so the key-value server's proof needs no lemma about its
+monitor. A global protocol of two parties is a monitor over directed messages, and
+`Monitor.project` of `Millipede/Meta/TwoParty.lean` gives each party's monitor along a port that
+reads its events as sends and receipts. The key-value server's protocol is the server's projection
+of `kvGlobal`, `Examples/KvClient.lean` proves a client conforms to the client's, and
+`project_coupled` merges the data of two conforming traces over an in-order channel into a
+transcript the global monitor accepts where one party speaks at a time, with `kv_coupled` of
+`Examples/KvSession.lean` its instance. Protocols of more than two parties, a language of global
+types and typed channels are not built.
 
 ### Capabilities
 
