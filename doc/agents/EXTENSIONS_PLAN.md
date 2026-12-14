@@ -159,6 +159,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   bound linear in its arguments' sizes, crc32's `32768 + 32768·len` against its static `2^31`,
   but the headline still charges each callee one number, so the program's bound is unchanged.
   Charging callees by their arguments at each call is the next step.
+- E3, the LRU cache refines an LRU model: proved, in 314 lines. The server's answers to any
+  sequence of requests are those of a list model of capacity 16 that evicts the least recently
+  used key. Each operation's proof is 5 to 15 lines over lists, because C2's contracts already
+  spoke of the containers' models. Recency was invisible to callers until the contracts said which
+  slot moves, so a library's contracts should state effects on slots from the start.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
