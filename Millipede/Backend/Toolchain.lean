@@ -97,10 +97,13 @@ structure Target where
 
 namespace Backend
 
-/-- The cost model of every target, a generous bound: each Core node may take `64 + 16 * words`
-instructions, `words` the most words of any type the function names, and each call 128 more. -/
+/-- The cost model of every target, a generous bound: each Core node may take `16 + 16 * words`
+instructions, `words` the most words of any type the function names, and each call 64 more. A
+word takes 16 because a literal of bytes takes two instructions for each byte.
+`Driver.checkCodeLength` checks it of every function's code, and the declaration of a generic
+function estimates its instances' code by it. -/
 def costModel (words : Nat) : Core.CostModel :=
-  { node := fun _ _ => 64 + 16 * words, entry := 128 }
+  { node := fun _ _ => 16 + 16 * words, entry := 64 }
 
 /-- What a fixed-width machine runs a loaded program against on Linux. -/
 def linuxEnv (oracle : Oracle) (loaded : Loader.Loaded) : MachEnv :=

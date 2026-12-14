@@ -1,6 +1,7 @@
 module
 public import Millipede.Tests.Object
 public import Millipede.Tests.LinLinearize
+public import Millipede.Tests.LinCalls
 public import Millipede.Tests.X64Encode
 public import Millipede.Tests.CoreSem
 public import Millipede.Tests.FrontLower
@@ -59,3 +60,4 @@ public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaTraceContract
 public import Millipede.Tests.MetaEvents
 public import Millipede.Tests.MetaRelation
+public import Millipede.Tests.MetaEffectRelation

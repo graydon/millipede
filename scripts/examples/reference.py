@@ -4,6 +4,8 @@ calls of the function or arena NAME from standard input, one call per line as de
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
 `reference.py upper`, `reference.py http` and `reference.py lineServer` instead read the input of
 the reactor, write what the reactor writes, and exit with its exit status."""
+import ctypes
+import ctypes.util
 import math
 import sys
 
@@ -140,6 +142,55 @@ def wire(out_len, *rest):
     return " ".join(results)
 
 
+def openssl_seal(key, nonce, aad, pt):
+    # ChaCha20-Poly1305 of OpenSSL's libcrypto, through its EVP interface
+    lib = ctypes.CDLL(ctypes.util.find_library("crypto"))
+    ptr, size = ctypes.c_void_p, ctypes.c_int
+    lib.EVP_CIPHER_CTX_new.restype = ptr
+    lib.EVP_chacha20_poly1305.restype = ptr
+    lib.EVP_CIPHER_CTX_free.argtypes = [ptr]
+    lib.EVP_EncryptInit_ex.argtypes = [ptr] * 5
+    lib.EVP_EncryptUpdate.argtypes = [ptr, ptr, ctypes.POINTER(size), ptr, size]
+    lib.EVP_EncryptFinal_ex.argtypes = [ptr, ptr, ctypes.POINTER(size)]
+    lib.EVP_CIPHER_CTX_ctrl.argtypes = [ptr, size, size, ptr]
+    ctx = lib.EVP_CIPHER_CTX_new()
+    lib.EVP_EncryptInit_ex(ctx, lib.EVP_chacha20_poly1305(), None, key, nonce)
+    n = size(0)
+    out = ctypes.create_string_buffer(len(pt) + 16)
+    if aad:
+        lib.EVP_EncryptUpdate(ctx, None, ctypes.byref(n), aad, len(aad))
+    if pt:
+        lib.EVP_EncryptUpdate(ctx, out, ctypes.byref(n), pt, len(pt))
+    lib.EVP_EncryptFinal_ex(ctx, out, ctypes.byref(n))
+    tag = ctypes.create_string_buffer(16)
+    lib.EVP_CIPHER_CTX_ctrl(ctx, 0x10, 16, tag)  # EVP_CTRL_AEAD_GET_TAG
+    lib.EVP_CIPHER_CTX_free(ctx)
+    return out.raw[:len(pt)] + tag.raw
+
+
+RFC_PLAINTEXT = (b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip "
+                 b"for the future, sunscreen would be it.")
+
+
+def aead(seed, aad_len=0, pt_len=0, short=0, tamper=0, *_):
+    # the inputs harness.c generates for `seed`, or those of section 2.8.2 of RFC 8439 for seed 0
+    def gen(stream, n):
+        return bytes((seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                     for j in range(n))
+    aad_len, pt_len = min(aad_len, 16385), min(pt_len, 16385)
+    key, nonce, aad, pt = gen(0, 32), gen(1, 12), gen(2, aad_len), gen(3, pt_len)
+    if seed == 0:
+        key = bytes(range(0x80, 0xa0))
+        nonce = bytes([7, 0, 0, 0, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47])
+        aad = bytes([0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7])
+        pt = RFC_PLAINTEXT
+    if len(aad) > 16384 or len(pt) > 16384 or short:
+        return "E"
+    sealed = openssl_seal(key, nonce, aad, pt)
+    opened = "E kept" if 0 < tamper <= len(sealed) else " ".join(map(str, [len(pt)] + list(pt)))
+    return " ".join(map(str, [len(sealed)] + list(sealed))) + " " + opened
+
+
 def line_server(data):
     # a greeting, the length of each line modulo 1000 in three decimal places, and a closing
     # message
@@ -158,6 +209,7 @@ CALLS = {
     "bump": bump,
     "pool": pool,
     "wire": lambda xs: wire(*xs),
+    "aead": lambda xs: aead(*xs),
 }
 
 name = sys.argv[1]

@@ -119,5 +119,7 @@ or the copy out of the hidden buffer stores the result.
   oracles that give equal answers to equal public calls, give the same public events, the same
   result when it is public, and the same public final values. The compile runs the check on every
   function that names a label and does not release one, so the claim covers what `mp unit`
-  accepts. It is not proved yet; the proof follows each run of the body, one term at a time, as
-  `Millipede.TypeSound.exp_ok` does.
+  accepts. It is proved, by `Millipede.LabelSound.statement`, from
+  `Millipede.LabelSound.run`, by which one run keeps the cells' labels and changes no public cell
+  or event under a secret condition, and `Millipede.LabelSound.lock`, by which two runs under a
+  public condition end in stores that agree on public cells.

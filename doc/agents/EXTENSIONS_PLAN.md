@@ -98,11 +98,57 @@ Each line gives the lead's verdict and what the agent judged, briefly.
 - G1, the C headline for AArch64 and RISC-V: proved. A Millipede function exported to C with a
   hidden result still deviates from AAPCS64 on AArch64, which passes the pointer in `x8`. Fixing it
   reshapes the realisation statements in `Link`, so it waits until nobody else is editing there.
+- G4, generic instances under the headline: the composition is proved, for modules that define
+  only generic functions or none. The cost of an instance needs no claim, since N5: the compile
+  checks the declaration from the instance's code against its generic declaration, which
+  estimates that bound from the body.
+- C1, `Vec`, `Ring` and `SortedVec`: keep. A reactor's invariant becomes list membership, and the
+  timer example's preservation proof is one line. Loops remain the hard part. Each needs a bound,
+  a break, an invariant written by hand, and proof cases that vcgen numbers by position, so the
+  names shift when a body changes. Generators would hide the bound and the break but not the
+  invariant, so the evidence does not call for them. Stable names for proof obligations, with
+  invariants written at the loop, are the next need at scale, and V1 builds them.
+- G2, `keeps` and `atomic` for effectful and generic functions: keep. The connection table now
+  serves real I/O, and its facts across steps hold over any number of steps whatever the world
+  answers. Atomic exclusive slices work for the callee, but a caller cannot yet lend a cut slice
+  to an atomic callee, because `grind` fails over dependent vector lengths. Deriving `Data.Inj` and
+  `Data.Fits` lets callers read structure results of effectful calls, which helps every server.
+- C2, `Map` and `Links`: keep. An LRU cache server proves its invariant from the models alone,
+  and it compiles, links and runs. Most of the effort was friction rather than mathematics.
+  Comparisons at `usize` are opaque to `omega`, call safety reads only a callee's precondition or
+  ghost fields, and case names shift. The `atomic` clauses of `Map.insert` and `Map.remove` are
+  not proved by the automation.
 - The inliner never substitutes a callee with a slice parameter, a non-tail `return` or a second
   level of nesting, and leaves a call without saying so. A sticky writer's `put` is therefore a call
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
+  It substitutes callees with exclusive slice parameters, at 1,478 lines against a budget of 800,
+  most of them proof. Nested inlining is not done.
+- N5, additive cost bounds: done. A declared bound is the callee's own cost plus the declared
+  bounds of its calls, so it grows with depth, not with the product of depths. The false claim
+  about the cost of generic instances became a check in the compile. The estimates for generic
+  leaf instances are 100 to 1,600 times loose, which is safe as a bound against denial of service
+  but too loose to compare designs by.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
+  with a declared cost linear in its input, and the encoder and both reactors are proved. They
+  interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
+  sticky writers, byte-order fields and `mp table` composed well. Generic functions fought: a
+  linear cost forced the decoder into one flat loop, and an instance cannot be lent a slice, a
+  writer or a cursor. Reactor steps must call externs in their own top-level loops. The modules
+  elaborate in about 115, 50 and 40 seconds and run 7 to 20 times slower than liblz4. DEFLATE needs
+  a bit cursor, Huffman tables, and generic views of slices first.
+- P2, ChaCha20-Poly1305: built across three modules in constant-time mode, it matches OpenSSL and
+  the vectors of RFC 8439. The block function and one Poly1305 block are proved against the RFC,
+  but the loops and the construction are not. Labels, byte-order fields, writers and calls of
+  constant-time helpers in other modules composed with no annotations inside bodies apart from
+  `declassify`, and `atomic` proved `open` with no proof written. Two features fought. Without
+  label polymorphism, `LE4.get` is copied for secrets and encryption is written twice, and since
+  `atomic` refuses slices, `open` writes into a fixed array of 16 KiB. Proofs over limbs need
+  every product bound stated by hand, and the two larger modules take 63 and 85 seconds to
+  elaborate. A TLS record layer needs atomic slices and record framing, and a Noise handshake adds
+  X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold
+  for ten thousand lines, but duplication for labels would grow with the library.
 
 ## Phases
 
@@ -135,6 +181,13 @@ message broker or key-value server, a constant-time cipher, and a compressor wit
 reference manual gains the new features, a second agent reads it cold, and `NEXT.md` and the
 extension documents are brought up to date.
 
+Phase 4 takes the gaps that more than one report named. H1 lets a caller lend a cut slice to an
+`atomic` callee. H2 lends slices, writers and cursors to generic instances. H3 removes the
+friction of `usize` in contracts and in the bridge to Core. H4 makes hidden results on AArch64
+follow AAPCS64. H5 makes the declared cost that the headline uses the `cost` clause of the source,
+linear in the lengths of the inputs. V1 writes loop invariants at the loop and names the goals of
+vcgen by their origin.
+
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.
 
@@ -156,8 +209,9 @@ minutes, and the following rules add to them.
   to the shared files `Meta/Check.lean`, `Meta/Translate.lean`, `Meta/Command.lean`,
   `Meta/Registry.lean`, `Meta/Ir.lean`, `Meta/Statements.lean` and `Compile/Driver.lean` small and
   additive: a new constructor, a new field with a default, a call into your file.
-- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild, and run
-  `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
+- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild every
+  target with `lake build Millipede Millipede.Tests MillipedeLib Millipede.Examples
+  Millipede.Tests.Programs MillipedeMulti`, and run `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
   when you touched the elaborator or the driver.
 - Write a non-trivial example of your feature, a piece of a realistic larger program such as a
   protocol handler, a codec or a table of a server, under `Millipede/Examples/` or

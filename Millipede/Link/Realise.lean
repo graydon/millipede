@@ -17,7 +17,8 @@ import Millipede.Compile.LowerSim
 
 `UnitBuild.realises` is the theorem of one module: each of its functions realises its symbol's
 declaration, as `ProgramCode.Realises` says, when the declarations the module is compiled against
-are realised. It composes the module's functions with `realise_parts`, so the proof about one
+that are not generic are realised, those of the instances it calls among them. A module calls a
+generic function only through an instance of it. It composes the module's functions with `realise_parts`, so the proof about one
 function, `FnBuild.realises`, assumes only that the symbols the function calls realise theirs.
 
 To realise a declaration is to have code at the symbol's address that realises the symbol's
@@ -384,8 +385,8 @@ structure FnBuild {L : LinkTarget} (program : ProgramCode L) where
   dataFits : flatFn.dataBytes ≤ (L.frameOf allocated).dataBytes
   /-- each call of a function is made at the callee's signature -/
   callSigs : ∀ sym sig, (sym, sig) ∈ callSites core.body → program.sigs sym = some sig
-  /-- the stack its code needs is its symbol's -/
-  stack : L.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name
+  /-- the stack its code needs is within its symbol's -/
+  stack : L.stackNeed (program.placementAt addr) allocated ≤ program.symbolStack src.name
   /-- its declaration is computed from its code and the declarations before it -/
   declared : Driver.declare L.toolchain known
     { published := src, core, model := Driver.fnCostModel L.toolchain core, allocated } =
@@ -393,8 +394,9 @@ structure FnBuild {L : LinkTarget} (program : ProgramCode L) where
   /-- its code is no longer than its cost model allows -/
   codeLength : Driver.checkCodeLength L.toolchain
     (Driver.fnCostModel L.toolchain core) core allocated = .ok ()
-  /-- its symbol's cost is its declaration's -/
-  cost : program.symbolCost src.name = decl.bound
+  /-- its symbol's cost, when it is a number, is at least its declaration's, which is then a
+  number -/
+  cost : ∀ n, program.symbolCost src.name = some n → ∃ b, decl.bound = some b ∧ b ≤ n
   /-- the symbols of the declarations before it have their declarations' costs -/
   knownCost : ∀ sym d, Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound
   /-- its code calls only the functions its term after the inliner calls, and the C functions it
@@ -601,12 +603,26 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
     calleesRefFree := fun sym member =>
       (callees sym (List.mem_append_left _ member)).refFree }
 
+/-- Code that realises a Core meaning within a cost realises it within any larger one. -/
+theorem RealisesCore.mono_cost {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
+    {cost cost' : Option Nat} {sig : Core.Sig} {meaning : Core.FnMeaning}
+    (cheaper : ∀ b', cost' = some b' → ∃ b, cost = some b ∧ b ≤ b')
+    (realises : RealisesCore L env code addr need cost sig meaning) :
+    RealisesCore L env code addr need cost' sig meaning := by
+  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    represents called
+  obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
+    realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+      represents called
+  refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
+  obtain ⟨b, isB, le⟩ := cheaper b' isSome
+  exact Nat.le_trans (bounded b isB) le
+
 /-- **A function's code keeps its declared cost.** The code of a function realises the meaning of
 its body after the inliner within the instructions its declaration bounds a call by, when that
-bound is a number, and within no bound otherwise. The declaration is `Driver.costFactor` times
-twice the selected code and the costs of the callees of the code's calls, which is at least
-`machineBound` of `Lower.tickBound`, so `core_realises_within` gives the bound, with the largest
-callee's cost at most the sum of the callees'. -/
+bound is a number, and within no bound otherwise. The declaration is at least `machineBound` of
+`Lower.tickBound` and of the bound `Lin.callBound` finds for the calls against the callees'
+declared costs, so `core_realises_within` gives the bound. -/
 theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     RealisesCore L program.env (program.placementAt fn.addr).code
@@ -615,26 +631,31 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
   have compiled := fn.coreCompiled facts callees
   have within := fn.calleesWithin proved (fun sym member =>
     fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees
-  rw [fn.cost]
-  cases isBound : fn.decl.bound with
+  cases symbolIs : program.symbolCost fn.src.name with
   | none => exact core_realises proved Lower.statement compiled within.toRealise
-  | some bound =>
-    -- the declaration bounds every callee by a number and the code by its span and length
-    obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
-    obtain ⟨length, flatFn, lengthOk, lowered, found, le⟩ := Driver.declare_bound fn.declared isBound
-    obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
-    simp only [checked, Option.getD_some] at le
-    refine core_realises_within proved Lower.statement compiled within checked
-      (limit := ((Backend.callSyms fn.allocated.code).map fun sym =>
-        ((Core.Decl.find? fn.known sym).map (·.cost.const)).getD 0).sum)
-      (fun sym member => ?_) (fun instrs selected => ?_)
-    · -- each callee's declared cost is one of the summed numbers
-      obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
-      exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
-        le_sum_of_mem (List.mem_map.mpr ⟨sym, member, by simp [isCallee]⟩)⟩
-    · -- the selected code is no longer than the length the declaration counts
-      have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
-      exact Nat.le_trans (Nat.mul_le_mul_left _ (by omega)) le
+  | some n =>
+    obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
+    refine RealisesCore.mono_cost (fun b' isSome => ⟨bound, rfl, ?_⟩) ?_
+    · cases isSome; exact boundLe
+    · -- the declaration bounds every callee by a number and the code by its span and length
+      obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
+      obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
+        Driver.declare_bound fn.declared isBound
+      obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
+      simp only [checked, Option.getD_some] at le
+      refine core_realises_within proved Lower.statement compiled within checked
+        (fun sym member => ?_) callsOk (fun instrs selected => ?_)
+      · -- each callee's cost is its declared cost
+        obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
+        exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
+          by simp [Driver.declaredCost, isCallee]⟩
+      · -- the selected code is no longer than the length the declaration counts
+        have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
+        refine Nat.le_trans ?_ le
+        simp only [machineBound]
+        have := Nat.mul_le_mul_left (((Lower.tickBound .w64 fn.core fn.flatFn) + 1) * span + 1)
+          (show 2 * instrs.length ≤ 2 * length by omega)
+        omega
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives
@@ -684,16 +705,19 @@ theorem realises (proved : L.Facts) (fn : FnBuild program)
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
     have core := fn.coreWithin proved facts callees
-    rw [sameSig, fn.stack] at core
+    rw [sameSig] at core
     have source := RealisesCore.mono (smaller := program.core fn.src.name) inlined core
     have noC : ∀ addr, program.symbolAddr fn.src.name = some addr →
         L.cCall program.env addr = none := fun addr found' => by
       rw [Option.some.inj (found'.symm.trans fn.placed)]; exact fn.noCEntry
-    exact RealisesWithin.mono (fun _ _ world args mem outcome called => by
-        simpa [ProgramCode.canonical, program.calls_of_noC noC] using called)
-      (realisesCore_canonical fn.sig typed.representable source)
+    exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stack
+      (RealisesWithin.mono (site := { program.site fn.addr fn.src.name with
+          need := L.stackNeed (program.placementAt fn.addr) fn.allocated })
+        (fun _ _ world args mem outcome called => by
+          simpa [ProgramCode.canonical, program.calls_of_noC noC] using called)
+        (realisesCore_canonical fn.sig typed.representable source))
   · rw [Option.some.inj (found.symm.trans fn.placed)]; exact fn.noCEntry
-  · rw [← fn.stack]
+  · refine Nat.le_trans ?_ fn.stack
     have := stackBytes_le_stackNeed L (program.placementAt fn.addr) fn.allocated
     have := proved.retBytes_le
     simp only [Backend.Frame.stackBytes] at *
@@ -723,11 +747,12 @@ structure UnitBuild {L : LinkTarget} (program : ProgramCode L) where
   srcs : fns.map (·.src) = step.module.fns.filter (·.params.isEmpty)
   /-- each function's form after the Core passes is one of the module after them -/
   cores : ∀ fn ∈ fns, fn.core ∈ parts.rewritten.fns
-  /-- each function's body calls only functions before it and declarations of the compile -/
+  /-- each function's body calls only functions before it and declarations of the compile that
+  are not generic -/
   calls : ∀ (index : Nat) (fn : FnBuild program), fns[index]? = some fn →
     ∀ sym ∈ fn.sourceCalls,
       (∃ earlier < index, (fns[earlier]?.map (·.src.name)) = some sym) ∨
-        ∃ decl ∈ step.imports, decl.name = sym
+        ∃ decl ∈ step.known, decl.name = sym ∧ decl.generic = none
   /-- the inliner saw only the published bodies of the imports and the `inline` functions before -/
   inlinable : ∀ (index : Nat) (fn : FnBuild program), fns[index]? = some fn →
     fn.inlinable = Inline.visible step.imports ((fns.take index).map (·.src))
@@ -743,12 +768,10 @@ structure UnitMeans {L : LinkTarget} (program : ProgramCode L) (step : CompileSt
     program.core body.name = body.meaning program.coreCtx
 
 /-- What the link gives the theorem of one module, of its own symbols and the declarations it is
-compiled against: the module compiles to its unit, each C function its functions call is one of
-the program's, the module's symbols mean its functions, and each declaration of the compile is
-realised. This is proof-only evidence. -/
+compiled against: each C function its functions call is one of the program's, the module's symbols
+mean its functions, and each declaration of the compile that is not generic is realised. This is
+proof-only evidence. -/
 structure UnitLinked {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop where
-  /-- the module compiles to its unit -/
-  compiled : Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit
   /-- each C function a function of the module calls, after the Core passes, is one of the
   program's -/
   externs : ∀ parts : Driver.UnitParts L.toolchain,
@@ -758,8 +781,8 @@ structure UnitLinked {L : LinkTarget} (program : ProgramCode L) (step : CompileS
   syscalls : L.syscalls program.env = L.toolchain.syscalls
   /-- the module's symbols mean its functions -/
   means : UnitMeans program step
-  /-- each declaration of the compile is realised -/
-  imports : ∀ decl ∈ step.imports, program.Realises decl.name
+  /-- each declaration of the compile that is not generic is realised -/
+  imports : ∀ decl ∈ step.known, decl.generic = none → program.Realises decl.name
 
 namespace UnitBuild
 
@@ -787,7 +810,7 @@ theorem fnFacts (unit : UnitBuild program) (linked : UnitLinked program unit.ste
           checked := checked }
 
 /-- **The theorem of one module.** Every function of a module realises its declaration when the
-declarations the module is compiled against are realised. The proof is `realise_parts` over the
+declarations the module is compiled against that are not generic are realised. The proof is `realise_parts` over the
 module's functions, with the declarations trusted and `FnBuild.realises` as the step of each
 function. -/
 theorem realises (proved : L.Facts) (unit : UnitBuild program)
@@ -795,7 +818,8 @@ theorem realises (proved : L.Facts) (unit : UnitBuild program)
     ∀ fn ∈ unit.fns, program.Realises fn.src.name := by
   let parts : List PartInfo := unit.fns.map fun fn => ⟨fn.src.name, fn.sourceCalls⟩
   have composed := realise_parts (Realises := program.Realises)
-    (trusted := fun sym => ∃ decl ∈ unit.step.imports, decl.name = sym) (parts := parts)
+    (trusted := fun sym => ∃ decl ∈ unit.step.known, decl.name = sym ∧ decl.generic = none)
+    (parts := parts)
     { inOrder := fun index part found sym member => by
         simp only [parts, List.getElem?_map, Option.map_eq_some_iff] at found
         obtain ⟨fn, fnFound, rfl⟩ := found
@@ -806,7 +830,7 @@ theorem realises (proved : L.Facts) (unit : UnitBuild program)
       part := fun part member callees => by
         obtain ⟨fn, fnMember, rfl⟩ := List.mem_map.mp member
         exact fn.realises proved (unit.fnFacts linked fn fnMember) callees
-      trustedRealise := fun _ ⟨decl, member, named⟩ => named ▸ linked.imports decl member }
+      trustedRealise := fun _ ⟨decl, member, named, plain⟩ => named ▸ linked.imports decl member plain }
   exact fun fn member => composed _ (List.mem_map_of_mem member)
 
 end UnitBuild

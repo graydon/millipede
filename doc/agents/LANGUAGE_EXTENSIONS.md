@@ -236,7 +236,10 @@ gives, closed under prefixes, to the machine's traces of an oracle that meets th
 `Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the corollary of
 `Headline.Holds.traces`. `upperStep`, `writeNumber`, `multiStep`, `genStep` and the line server of
 `Millipede/Examples/LineServer.lean` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
-and `MetaTraceContract.lean` test them.
+and `MetaTraceContract.lean` test them. An effectful function lent a guarded place publishes
+`f.keeps` and carries the relation in its postcondition, and one marked `atomic` leaves its
+exclusive parameters unchanged on `err` while the world may have advanced, which
+`Millipede/Examples/ConnB.lean` and `Millipede/Tests/MetaEffectRelation.lean` use.
 
 ### Temporal properties of traces
 
@@ -495,15 +498,17 @@ normal form, such as `∀ s₁ s₂ p, f s₁ p = f s₂ p`. Such a statement re
 contracts speak of one, so it does not compose across modules, which is why the checker is the
 mechanism worth building.
 
-Status: built in the elaborator, with noninterference stated and not proved. `Labeled`,
-`LabelLattice`, `Secrecy`, `Trust`, `declassify` and `endorse` are in
-`Millipede/Meta/Labeled.lean`, and `checkLabels` of `Millipede/Meta/Label.lean` checks each
-`mp def` and publishes its labels in `FnDecl.labels`. Labels are a side table rather than part of
-the `MTy`s, and there is no label polymorphism. `Millipede.Core.Noninterference.Statement` in
-`Millipede/Core/Noninterference.lean` is the guarantee over Core, an open claim of
-`doc/claims/front.md`, and `doc/decisions.md` lists what a Core-level check would need.
-`Millipede/Tests/MetaLabels.lean` tests the refusals, and `Millipede/Examples/CtB.lean` refuses a
-key passed to an extern that sends. The checker is about 640 lines and the statement about 250.
+Status: built, with noninterference proved over Core. `Labeled`, `LabelLattice`, `Secrecy`,
+`Trust`, `declassify` and `endorse` are in `Millipede/Meta/Labeled.lean`. `checkLabels` of
+`Millipede/Meta/Label.lean` checks each `mp def`, including functions generic over label
+variables, which callers instantiate, and publishes the labels in `FnDecl.labels`. The labels go
+on to Core, and the compile checks each function's body again over Core in
+`Millipede/Compile/LabelCheck.lean`, against its callees' published labels.
+`Millipede.LabelSound.statement` proves that a function this check accepts noninterferes, given
+that its callees do. Functions that release are trusted rather than checked.
+`Millipede/Tests/MetaLabels.lean` and `Millipede/Tests/LabelCheck.lean` test the refusals, and
+`Millipede/Examples/CtB.lean` refuses a key passed to an extern that sends. `doc/decisions.md`
+describes the design under "Labels II".
 
 ### Constant-time code
 
@@ -526,8 +531,9 @@ listed in the ledger as a trusted assumption.
 
 Status: built at the source, as `set_option mp.constantTime true`. The check refuses secret
 branch conditions, loop bounds, indices, slice bounds and operands of `ctVariableLatency`, the
-union of the targets' `Toolchain.variableLatency`. `Millipede/Examples/CtA.lean` holds a
-constant-time byte comparison and the ChaCha20 block function, and `CtB.lean` a tag check that
+union of the targets' `Toolchain.variableLatency`. `Millipede/Examples/CtA.lean` holds
+`ctSelect`, `ctIsZero`, `rotl32` and a constant-time byte comparison, each generic over its label
+and written once, and the ChaCha20 block function, and `CtB.lean` a tag check that
 uses them across the module boundary. The test on pairs of secrets runs Core's semantics rather
 than the machine model and compares step counts, and the preservation is not in the ledger.
 
