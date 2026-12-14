@@ -35,7 +35,6 @@ theorem patterns : target.Patterns where
   ret_step := ret_step
   call_step := call_step
   ccall_step := ccall_step
-  hidden_cCall _ _ h := Backend.isSome_map_of_any h
   hccall_step := hccall_step
   setup_runs := setup_runs
   trap_step := trap_step

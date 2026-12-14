@@ -278,21 +278,33 @@ def stackNeed (placement : Placement) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
 /-- The registers a call keeps: the frame pointer and the callee-saved registers. -/
 def keptRegs : List t.Reg := t.fp :: t.kit.conv.calleeSaved
 
-/-- The argument words of a call: the first in the argument registers, the rest in the words from
-`top`, the caller's stack pointer, up. -/
-structure ArgsAt (state : t.State) (top : BitVec 64) (args : List (BitVec 64)) : Prop where
+/-- The argument words of a call of a function whose result goes through a hidden pointer or not,
+as `hiddenResult` says: the first in the argument registers the convention gives such a call, the
+rest in the words from `top`, the caller's stack pointer, up. -/
+structure ArgsAt (hiddenResult : Bool) (state : t.State) (top : BitVec 64) (args : List (BitVec 64)) :
+    Prop where
   /-- the first argument words are in the argument registers -/
-  regArgs : ∀ i (h : i < t.kit.conv.args.length) (h' : i < args.length),
-    t.regs state t.kit.conv.args[i] = some args[i]
+  regArgs : ∀ i (h : i < (t.kit.conv.argRegs hiddenResult).length) (h' : i < args.length),
+    t.regs state (t.kit.conv.argRegs hiddenResult)[i] = some args[i]
   /-- the other argument words are on the stack from `top` up, in order -/
-  stackArgs : ∀ i (h : i < args.length), t.kit.conv.args.length ≤ i →
-    t.wordAt state top (8 * (i - t.kit.conv.args.length)) = some args[i]
+  stackArgs : ∀ i (h : i < args.length), (t.kit.conv.argRegs hiddenResult).length ≤ i →
+    t.wordAt state top (8 * (i - (t.kit.conv.argRegs hiddenResult).length)) = some args[i]
 
-/-- A machine state at the entry of the code at `addr` under the C convention, called with `args`
-to return to `retAddr`, with the stack pointer at `sp` and `need` bytes of writable stack below the
+variable {t} in
+/-- Argument words in place for one kind of call are in place for another kind that takes them in
+the same registers. -/
+theorem ArgsAt.congr {hiddenResult hiddenResult' : Bool}
+    (same : t.kit.conv.argRegs hiddenResult = t.kit.conv.argRegs hiddenResult') {state : t.State}
+    {top : BitVec 64} {args : List (BitVec 64)} (at_ : t.ArgsAt hiddenResult state top args) :
+    t.ArgsAt hiddenResult' state top args :=
+  ⟨same ▸ at_.regArgs, same ▸ at_.stackArgs⟩
+
+/-- A machine state at the entry of the code at `addr` under the C convention for a function
+whose result goes through a hidden pointer or not, as `hiddenResult` says, called with `args` to
+return to `retAddr`, with the stack pointer at `sp` and `need` bytes of writable stack below the
 caller's. This is proof-only evidence. -/
-structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)
-    (state : t.State) (sp : BitVec 64) : Prop where
+structure EntryOk (addr : Nat) (hiddenResult : Bool) (args : List (BitVec 64)) (retAddr : BitVec 64)
+    (need : Nat) (state : t.State) (sp : BitVec 64) : Prop where
   /-- the next instruction is the first of the code -/
   pc : t.pc state = BitVec.ofNat 64 addr
   /-- the process is running -/
@@ -304,7 +316,7 @@ structure EntryOk (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (
   /-- a return goes to the return address -/
   retAt : t.retAt state retAddr
   /-- the argument words are where the convention puts them -/
-  args : t.ArgsAt state (sp + BitVec.ofNat 64 t.retBytes) args
+  args : t.ArgsAt hiddenResult state (sp + BitVec.ofNat 64 t.retBytes) args
   /-- the registers the call keeps hold values -/
   keptDefined : ∀ r, r ∈ t.keptRegs → (t.regs state r).isSome
   /-- the `need` bytes below the caller's stack pointer may be written, without wrapping -/
@@ -361,17 +373,18 @@ structure ExitedEarly (outcome : CallOutcome 64) (final : t.State) : Prop where
     linuxSyscallExits number = true
 
 /-- The code at `addr` realises `meaning` using `need` bytes of stack: from every entry under the
-convention whose memory Lin views as `linMem`, with the call's stack hidden and no byte undefined,
+convention of a function whose result goes through a hidden pointer or not, as `hiddenResult` says,
+whose memory Lin views as `linMem`, with the call's stack hidden and no byte undefined,
 the machine returns as the meaning's outcome says, or ends the process at an `exit` on the way,
 and the stack pointer stays within the `need` bytes below the caller's. The meaning may depend on
 the stack pointer at entry and on the machine's memory at entry. -/
-def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat)
+def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat) (hiddenResult : Bool)
     (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
   ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
     t.CodeIn env (t.mem entry) code →
-    t.EntryOk addr args retAddr need entry sp →
+    t.EntryOk addr hiddenResult args retAddr need entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
     (∀ addr, t.undef entry addr = false) →
     meaning sp (t.mem entry) (t.world entry) args linMem outcome →
@@ -381,13 +394,13 @@ def Realises (env : t.Env) (code : List CodePiece) (addr need : Nat)
 
 /-- The code at `addr` realises `meaning` as `Realises` says, and when `cost` is a number, in at most
 that many machine steps. -/
-def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (cost : Option Nat)
-    (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
+def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (hiddenResult : Bool)
+    (cost : Option Nat) (meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop) :
     Prop :=
   ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
     (hidden : Nat → Bool) (outcome : CallOutcome 64),
     t.CodeIn env (t.mem entry) code →
-    t.EntryOk addr args retAddr need entry sp →
+    t.EntryOk addr hiddenResult args retAddr need entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a || inRange (sp.toNat + t.retBytes - need) need a) →
     (∀ addr, t.undef entry addr = false) →
     meaning sp (t.mem entry) (t.world entry) args linMem outcome →
@@ -398,10 +411,10 @@ def RealisesWithin (env : t.Env) (code : List CodePiece) (addr need : Nat) (cost
 
 /-- Code that realises a meaning within a cost realises it. -/
 theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need : Nat}
-    {cost : Option Nat}
+    {hiddenResult : Bool} {cost : Option Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (within : t.RealisesWithin env code addr need cost meaning) :
-    t.Realises env code addr need meaning :=
+    (within : t.RealisesWithin env code addr need hiddenResult cost meaning) :
+    t.Realises env code addr need hiddenResult meaning :=
   fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
     let ⟨steps, final, ran, exit, inside, _⟩ :=
       within entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
@@ -409,9 +422,9 @@ theorem RealisesWithin.realises {env : t.Env} {code : List CodePiece} {addr need
 
 /-- Code that realises a meaning realises it within no cost. -/
 theorem Realises.within {env : t.Env} {code : List CodePiece} {addr need : Nat}
-    {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (realises : t.Realises env code addr need meaning) :
-    t.RealisesWithin env code addr need none meaning :=
+    {hiddenResult : Bool} {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
+    (realises : t.Realises env code addr need hiddenResult meaning) :
+    t.RealisesWithin env code addr need hiddenResult none meaning :=
   fun entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds =>
     let ⟨steps, final, ran, exit, inside⟩ :=
       realises entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
@@ -422,10 +435,10 @@ allowed more stack hides more of the caller's memory from the meaning, which the
 realisation reads as hidden bytes that keep their values, and its stack pointer stays within the
 smaller region, which the larger contains. -/
 theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr need need' : Nat}
-    {cost : Option Nat}
+    {hiddenResult : Bool} {cost : Option Nat}
     {meaning : BitVec 64 → Memory → World → List (BitVec 64) → Memory → CallOutcome 64 → Prop}
-    (more : need ≤ need') (realises : t.RealisesWithin env code addr need cost meaning) :
-    t.RealisesWithin env code addr need' cost meaning := by
+    (more : need ≤ need') (realises : t.RealisesWithin env code addr need hiddenResult cost meaning) :
+    t.RealisesWithin env code addr need' hiddenResult cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
   -- the bytes the larger call hides, its stack among them
   let hidden' : Nat → Bool := fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a
@@ -441,7 +454,7 @@ theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr nee
     cases small : inRange (sp.toNat + t.retBytes - need) need a
     · simp [hidden']
     · simp [hidden', inside a small]
-  have entryOk' : t.EntryOk addr args retAddr need entry sp :=
+  have entryOk' : t.EntryOk addr hiddenResult args retAddr need entry sp :=
     { entryOk with
       stackRoom := ⟨Nat.le_trans more entryOk.stackRoom.1, by
         have room := entryOk.stackRoom.2
@@ -510,15 +523,16 @@ theorem linMeaning_within {oracle : Oracle} {syscalls : SyscallSpec} {calls : Ca
   let ⟨junk, out, ⟨⟨steps, ran⟩, results⟩, same⟩ := meaning
   ⟨steps, out.cost, junk, out, ran, results, same, Nat.le_refl _⟩
 
-/-- The machine meets Lin's call environment at the symbols `syms` a function calls: each one's
-code realises its meaning, or it is the entry of a C function whose call means what the
+/-- The machine meets Lin's call environment at the symbols `syms` a function calls, of which those
+in `hidden` it calls at a signature whose result goes through a hidden pointer: each one's code
+realises its meaning under the convention of its signature, or it is the entry of a C function whose call means what the
 environment gives, and a call of each only appends events, keeps the accessible regions and may
 use at least the stack of its return address. This is proof-only evidence. -/
 structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv 64)
     (syms hidden : List String) : Prop where
   /-- the code at each called symbol's address that is not a C entry realises its meaning -/
   realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr → t.cCall env addr = none →
-    t.Realises env placement.code addr (placement.symbolStack sym)
+    t.Realises env placement.code addr (placement.symbolStack sym) (hidden.contains sym)
       fun _ _ world args mem outcome => calls sym world args mem = some outcome
   /-- a called symbol at a C entry means what a call of that C function does -/
   realiseC : ∀ sym ∈ syms, ∀ addr meaning, placement.symbolAddr sym = some addr →
@@ -533,9 +547,10 @@ structure CalleesRealise (env : t.Env) (placement : Placement) (calls : CallEnv 
   /-- a called symbol that a call can reach may use at least the stack of its return address -/
   stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → t.retBytes ≤ placement.symbolStack sym
-  /-- on a target that calls a C function returning through a hidden pointer its own way, the
-called symbols in `hidden` are those whose address is such a function's entry -/
-  hiddenAt : t.kit.hidden.isSome → ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr →
+  /-- on a target that calls a function returning through a hidden pointer its own way, a called
+symbol at a C entry is in `hidden` exactly when the entry returns through a hidden pointer -/
+  hiddenAt : t.kit.conv.hiddenArgs.isSome → ∀ sym ∈ syms, ∀ addr,
+    placement.symbolAddr sym = some addr → (t.cCall env addr).isSome →
     (hidden.contains sym = true ↔ t.cHiddenAt env addr = true)
 
 /-- The machine meets Lin's call environment at the symbols `syms` a function calls, as
@@ -546,8 +561,8 @@ structure CalleesWithin (env : t.Env) (placement : Placement) (calls : CallEnv 6
   /-- the code at each called symbol's address that is not a C entry realises its meaning within
   its cost -/
   realise : ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr → t.cCall env addr = none →
-    t.RealisesWithin env placement.code addr (placement.symbolStack sym) (cost sym)
-      fun _ _ world args mem outcome => calls sym world args mem = some outcome
+    t.RealisesWithin env placement.code addr (placement.symbolStack sym) (hidden.contains sym)
+      (cost sym) fun _ _ world args mem outcome => calls sym world args mem = some outcome
   /-- a called symbol at a C entry means what a call of that C function does -/
   realiseC : ∀ sym ∈ syms, ∀ addr meaning, placement.symbolAddr sym = some addr →
     t.cCall env addr = some meaning → ∀ world args mem outcome,
@@ -561,9 +576,10 @@ structure CalleesWithin (env : t.Env) (placement : Placement) (calls : CallEnv 6
   /-- a called symbol that a call can reach may use at least the stack of its return address -/
   stackRoom : ∀ sym ∈ syms, ∀ addr world args mem outcome, placement.symbolAddr sym = some addr →
     calls sym world args mem = some outcome → t.retBytes ≤ placement.symbolStack sym
-  /-- on a target that calls a C function returning through a hidden pointer its own way, the
-called symbols in `hidden` are those whose address is such a function's entry -/
-  hiddenAt : t.kit.hidden.isSome → ∀ sym ∈ syms, ∀ addr, placement.symbolAddr sym = some addr →
+  /-- on a target that calls a function returning through a hidden pointer its own way, a called
+symbol at a C entry is in `hidden` exactly when the entry returns through a hidden pointer -/
+  hiddenAt : t.kit.conv.hiddenArgs.isSome → ∀ sym ∈ syms, ∀ addr,
+    placement.symbolAddr sym = some addr → (t.cCall env addr).isSome →
     (hidden.contains sym = true ↔ t.cHiddenAt env addr = true)
 
 /-- Callees that realise their meanings within costs realise them. -/
@@ -592,8 +608,8 @@ def SelectCorrect : Prop :=
     t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
     placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
-    t.CalleesRealise env placement calls (callSyms fn.code) fn.cHidden →
-    t.Realises env placement.code placement.codeBase (t.stackNeed placement fn)
+    t.CalleesRealise env placement calls (callSyms fn.code) fn.hiddenCalls →
+    t.Realises env placement.code placement.codeBase (t.stackNeed placement fn) fn.hiddenResult
       (t.linMeaning (t.oracle env) (t.syscalls env) calls fn)
 
 /-- What selection achieves in machine steps: when the selector accepts a Lin function, the
@@ -610,11 +626,11 @@ def SelectCorrectWithin : Prop :=
     t.kit.select fn = .ok instrs → t.assemble instrs = .ok asm →
     placement.codeBase % t.codeAlign = 0 → t.patch placement asm = some bytes →
     ⟨placement.codeBase, bytes⟩ ∈ placement.code →
-    t.CalleesWithin env placement calls cost (callSyms fn.code) fn.cHidden →
+    t.CalleesWithin env placement calls cost (callSyms fn.code) fn.hiddenCalls →
     ∀ (entry : t.State) (sp retAddr : BitVec 64) (args : List (BitVec 64)) (linMem : Memory)
       (hidden : Nat → Bool) (outcome : CallOutcome 64),
     t.CodeIn env (t.mem entry) placement.code →
-    t.EntryOk placement.codeBase args retAddr (t.stackNeed placement fn) entry sp →
+    t.EntryOk placement.codeBase fn.hiddenResult args retAddr (t.stackNeed placement fn) entry sp →
     MemView linMem (t.mem entry) (fun a => hidden a ||
       inRange (sp.toNat + t.retBytes - t.stackNeed placement fn) (t.stackNeed placement fn) a) →
     (∀ addr, t.undef entry addr = false) →
@@ -730,17 +746,13 @@ structure Laws : Prop where
     (r ∈ t.kit.conv.callerSaved ∨ r ∈ t.kit.conv.calleeSaved) ∧
       ¬ (r ∈ t.kit.conv.callerSaved ∧ r ∈ t.kit.conv.calleeSaved)
   /-- the argument, result and save-order registers may be allocated and are caller-saved -/
-  args_ok : ∀ r ∈ t.kit.conv.args, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
+  argRegs_ok : ∀ hiddenResult, ∀ r ∈ t.kit.conv.argRegs hiddenResult,
+    r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   results_ok : ∀ r ∈ t.kit.conv.results, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   saveOrder_ok : ∀ r ∈ t.kit.saveOrder, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   saveOrder_nodup : t.kit.saveOrder.Nodup
-  /-- the registers a C function returning through a hidden pointer takes its arguments from are
-  distinct, may be allocated and are caller-saved -/
-  hidden_nodup : ∀ regs, t.kit.hidden = some regs → regs.Nodup
-  hidden_ok : ∀ regs, t.kit.hidden = some regs → ∀ r ∈ regs,
-    r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved
   /-- the argument and result registers are distinct, so a parallel move to them is one -/
-  args_nodup : t.kit.conv.args.Nodup
+  argRegs_nodup : ∀ hiddenResult, (t.kit.conv.argRegs hiddenResult).Nodup
   results_nodup : t.kit.conv.results.Nodup
   /-- the callee-saved registers may be allocated -/
   calleeSaved_ok : ∀ r ∈ t.kit.conv.calleeSaved, r ∈ t.kit.conv.allocatable
@@ -756,6 +768,9 @@ structure Laws : Prop where
   order whenever a system call needs them -/
   frameConv_calleeSaved : t.kit.frameConv.calleeSaved = t.kit.conv.calleeSaved
   frameConv_argRegCount : t.kit.frameConv.argRegCount = t.kit.conv.args.length
+  /-- a call whose result goes through a hidden pointer has at least as many argument registers as
+  any other, so its stack words fit the outgoing words the frame reserves -/
+  argRegs_long : ∀ hiddenResult, t.kit.conv.args.length ≤ (t.kit.conv.argRegs hiddenResult).length
   frameConv_saves : t.kit.frameConv.syscallSaves = t.kit.saveOrder.length
   frameConv_syscall : ∀ args dst, t.kit.frameConv.needsSaves (.syscall args dst) = true
   /-- a label is a label, a jump a jump, and a call, a trap and a return stop -/
@@ -973,7 +988,8 @@ structure Patterns : Prop where
     ∃ next, t.step env state = some next ∧ t.pc next = BitVec.ofNat 64 target ∧
       t.regs next t.sp = some (sp - BitVec.ofNat 64 t.retBytes) ∧
       t.retAt next (codeAddr placement asm (i + 1)) ∧
-      (∀ r, r ∈ t.kit.conv.args ∨ r ∈ t.keptRegs → t.regs next r = t.regs state r) ∧
+      (∀ hiddenResult r, r ∈ t.kit.conv.argRegs hiddenResult ∨ r ∈ t.keptRegs →
+        t.regs next r = t.regs state r) ∧
       (∀ a, inRange (sp.toNat - t.retBytes) t.retBytes a = false →
         (t.mem next).bytes a = (t.mem state).bytes a) ∧
       (t.mem next).regions = (t.mem state).regions ∧ (∀ a, t.undef next a = false) ∧
@@ -985,24 +1001,22 @@ structure Patterns : Prop where
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
     t.pc state = codeAddr placement asm i → t.exitStatus state = none →
     placement.symbolAddr sym = some target → t.cCall env target = some meaning →
-    (t.kit.hidden.isSome → t.cHiddenAt env target = false) →
+    (t.kit.conv.hiddenArgs.isSome → t.cHiddenAt env target = false) →
     t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
     (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
     (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
-    t.ArgsAt state sp args →
+    t.ArgsAt false state sp args →
     MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
     meaning (t.world state) args linMem = some outcome →
     ∃ next, t.step env state = some next ∧
       t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) (codeAddr placement asm (i + 1))
         t.retBytes hidden outcome next
-  /-- a C function that returns through a hidden pointer has an entry -/
-  hidden_cCall : ∀ env addr, t.cHiddenAt env addr = true → (t.cCall env addr).isSome
   /-- a call of a C entry that returns through a hidden pointer, on a target that calls it its own
-  way, makes the call in one step from the argument words in the registers `hidden` names, and
-  returns as its meaning says but for the result words, which it does not give back -/
+  way, makes the call in one step from the argument words where the convention of such a call puts
+  them, and returns as its meaning says but for the result words, which it does not give back -/
   hccall_step : ∀ env placement instrs asm state i sym target (sp : BitVec 64) meaning args
-      linMem hidden outcome regs,
-    t.kit.hidden = some regs →
+      linMem hidden outcome,
+    t.kit.conv.hiddenArgs.isSome →
     t.Placed env placement instrs asm (t.mem state) → instrs[i]? = some (t.kit.call sym) →
     t.pc state = codeAddr placement asm i → t.exitStatus state = none →
     placement.symbolAddr sym = some target → t.cCall env target = some meaning →
@@ -1010,8 +1024,7 @@ structure Patterns : Prop where
     t.regs state t.sp = some sp → sp.toNat % 16 = 0 → t.retBytes ≤ sp.toNat →
     (t.mem state).writable (sp.toNat - t.retBytes) t.retBytes = true →
     (∀ a, t.undef state a = false) → (∀ r ∈ t.keptRegs, (t.regs state r).isSome) →
-    args.length ≤ regs.length →
-    (∀ i (h : i < regs.length) (h' : i < args.length), t.regs state regs[i] = some args[i]) →
+    t.ArgsAt true state sp args →
     MemView linMem (t.mem state) (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a) →
     meaning (t.world state) args linMem = some outcome →
     ∃ next, t.step env state = some next ∧
@@ -1047,10 +1060,5 @@ structure Patterns : Prop where
           t.world final = outcome.world ∧ t.exitStatus final = none)
 
 end SelTarget
-
-/-- An entry found by a lookup whose result satisfies a test is found by the lookup mapped. -/
-theorem isSome_map_of_any {α β : Type} {o : Option α} {p : α → Bool} {f : α → β}
-    (h : o.any p = true) : (o.map f).isSome = true := by
-  cases o <;> simp_all
 
 end Millipede.Backend

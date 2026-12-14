@@ -8,7 +8,8 @@ public import Millipede.Backend.Regs
 # The AArch64 convention and frame model
 
 AAPCS64 passes the first eight argument words in `x0` to `x7` and the rest on the stack, and
-returns up to two words in `x0` and `x1`. A call keeps `x19` to `x29` and `sp`; `bl` writes the
+returns up to two words in `x0` and `x1`. A function whose result goes through a hidden pointer
+takes the pointer in `x8` and its other words from `x0`, and need not give the pointer back. A call keeps `x19` to `x29` and `sp`; `bl` writes the
 return address to `x30`. The stack pointer is a multiple of 16 at every call.
 
 The frame is the generic layout of `Backend.Frame`. The prologue pushes the record of `x29` and
@@ -31,6 +32,7 @@ def regConv : Backend.RegConv Reg where
   callerSaved := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14,
     .x15, .x16, .x17, .x18, .x30]
   args := [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
+  hiddenArgs := some [.x8, .x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7]
   results := [.x0, .x1]
   scratch := [.x16, .x17]
   reserved := [.sp, .x29, .x30, .x18]

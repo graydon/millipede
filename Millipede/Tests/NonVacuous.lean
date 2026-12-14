@@ -180,19 +180,23 @@ def entryOkCheck (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (n
 theorem entryOk_of_check {addr : Nat} {args : List (BitVec 64)} {retAddr : BitVec 64}
     {need : Nat} {state : X64.MachState} {rsp : BitVec 64}
     (check : entryOkCheck addr args retAddr need state rsp = true) :
-    X64.target.EntryOk addr args retAddr need state rsp := by
+    X64.target.EntryOk addr false args retAddr need state rsp := by
   simp only [entryOkCheck, Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none,
     List.all_eq_true, List.mem_range, decide_eq_true_eq] at check
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨rip, running⟩, rspAt⟩, aligned⟩, retAt⟩, argsOk⟩, saved⟩, room⟩, writable⟩,
     noWrap⟩ := check
   refine ⟨rip, running, rspAt, aligned, retAt, ⟨fun i lt lt' => ?_, fun i lt ge => ?_⟩, saved,
     ⟨room, writable⟩, noWrap⟩
-  · have := argsOk i lt'
+  · change i < X64.target.kit.conv.args.length at lt
+    have := argsOk i lt'
     simp only [lt, dite_true, beq_iff_eq] at this
-    simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt'] using this
-  · have := argsOk i lt
+    simpa [Backend.RegConv.argRegs, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt']
+      using this
+  · change X64.target.kit.conv.args.length ≤ i at ge
+    have := argsOk i lt
     simp only [Nat.not_lt.mpr ge, dite_false, beq_iff_eq] at this
-    simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt] using this
+    simpa [Backend.RegConv.argRegs, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem lt]
+      using this
 
 /-- The memory Lin sees at a call whose only accessible bytes are a run at `base`, which the
 call may write. -/

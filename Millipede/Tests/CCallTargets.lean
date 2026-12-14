@@ -129,7 +129,7 @@ def hidden3 {R : Type} (scratch keep : R) (listed : Bool) : Fn (Loc R) where
      .load (.reg scratch) .w8 (.loc (.reg scratch)) 8,
      .bin (.reg scratch) .add (.loc (.reg scratch)) (.loc (.reg keep)),
      .ret [.loc (.reg scratch)]]
-  cHidden := if listed then ["c_hidden"] else []
+  hiddenCalls := if listed then ["c_hidden"] else []
 
 /-- The signature of `c_hidden`: a word in, and three words out through a hidden pointer. -/
 def hiddenSig : Core.Sig := ⟨[.u64], .struct (Core.TyList.ofList [.u64, .u64, .u64]) false⟩
