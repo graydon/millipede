@@ -764,9 +764,9 @@ do what a C compiler would do, and preserve modularity.
   with their normal forms under the same oracle.
 - The Core contract of an effectful function is `Effect.spec`. It quantifies over every tuple of
   Lean arguments whose encodings are the arguments, so a caller needs no injectivity of encodings
-  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this for
-  scalars, `Unit` and pairs of them. A caller that reads the postcondition of a callee whose result
-  is a structure is not supported yet.
+  for arguments. For results it needs injectivity (`Effect.Exact`). The automation proves this
+  from `Data.Inj`, which scalars, `Unit`, arrays, pairs, results and every structure and enum that
+  `deriving Data` covers have.
 - The `ensures` clause of an effectful function may name `trace`, the world before the call,
   `events`, the events the call appends, and `width`, the width of a word. An extern call's event
   holds words, and on a 32-bit target a 64-bit argument takes two of them, so a contract about
@@ -1792,6 +1792,62 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   does. Its list of the specifications its callees meet, `f.specs`, takes the type and size
   parameters, since it names the callees' statements at the instances it calls.
 
+## Relations and atomicity of effectful, generic and slice functions (G2)
+
+- An effectful function that is lent a guarded place publishes `f.keeps` over its effectful
+  normal form `f ctx world xs`. It is a partial-correctness statement: for every context whose
+  environment meets the callees' specifications, every world, and arguments that fit the signature
+  and meet the precondition, a result the normal form gives relates each guarded place's final
+  value to its first. It holds whatever the world answers. The hypotheses are those of `f.spec`,
+  because the proof reads each effectful callee through the triple of the callee's specification,
+  which needs them.
+- The relation of an effectful function is conjoined to its postcondition, last, after the
+  `ensures` clause and the clause of atomicity. A caller in any module reads a callee's relation
+  from the callee's declaration, as it reads the rest of its contract, since the normal form calls
+  the callee's meaning and never its normal form. `f.spec` is proved from `f.keeps` with
+  `Effect.post_and`, so the automation still proves the `ensures` clause alone.
+- An effectful function without a normal form publishes nothing, so a guarded place is never lent
+  to it. That is a generic effectful function, which has no trace contract.
+- A program whose step is effectful publishes `p.StepKeeps` with the step's arguments covered by
+  `Guard.Ready`, the admission of the root and the precondition. `Runs` is a run of such steps,
+  each from a root that `Guard.Ready` covers, and `Runs.rel` and `Runs.recall` carry the relation
+  and any predicate it keeps along a run, whatever the world answers. A run needs `Guard.Ready` at
+  each step because the relation is proved only there. A step preserves the root's admission
+  through its own postcondition, which the run does not assume.
+- An effectful program's trace invariant reads the relation from `step.Post`, which `ReactorTraces`
+  hands to the obligation of preservation. So a frozen field in the root proves a trace invariant
+  over it without unfolding the step, as `ConnB` shows.
+- An effectful function may be marked `atomic`. Its clause is the same as a pure function's: on
+  `err`, each exclusive parameter is as it was. The world is not in the clause, and an `err` may
+  follow a call of the world that already happened, so the world may have advanced. Failure
+  atomicity is a statement about the memory a function is lent, and an event that went out stays
+  out. A caller that needs to know whether an event happened reads it from the trace contract.
+- The proof of an effectful `f.atomic` is a total triple stated as the specification is. A loop
+  whose body calls the world carries the world first, so the invariant's projections shift by one.
+- Reading the final values of effectful calls needs the encodings of struct values to be
+  injective, `Data.Inj`, and the admission of struct arguments computed by earlier calls,
+  `Data.Fits`, which holds of every type that holds no `usize`. `deriving Data` proves both of a
+  structure or enum whose fields have them, and leaves out an instance whose proof fails. A struct
+  that holds a `usize` and comes back from one effectful call is passed to another only when its
+  admission follows from the caller's own arguments, because `Effect.spec` does not give the
+  admission of what a call gives back.
+- A generic function that calls no extern publishes `keeps` and may be `atomic`. Both statements
+  hold for every value of its type and size parameters, which they bind first, implicitly, as its
+  specification does. A caller reads a generic callee's `keeps` at the instance it calls, binding
+  the instance's arguments explicitly. A generic effectful function has no normal form, so it has
+  neither.
+- An exclusive slice parameter `s` of an atomic function gives back an array of its length, so its
+  clause is `s' = s.toVector`, and a loop's invariant states the same of the array it carries.
+- A call that lends an exclusive slice of a tracked place, or a tracked slice itself, writes that
+  place, so a return of `err` after it is refused by the check rather than left to the proof.
+- An atomic function does not lend a slice of an exclusive parameter to an atomic callee. On `err`
+  the callee gives back the slice's elements unchanged, and the caller would need that writing them
+  back with `splice` leaves the array as it was, `take lo l ++ (l.drop lo).take (hi - lo) ++
+  l.drop hi = l`, read through the dependent type of the final value. `grind` does not find it, and
+  a rule the automation reads for it is what is missing. Lending all of the place by `&mut` to an
+  atomic callee works.
+- A cursor's final window is not of its parameter's type, and no clause states that it is
+  unchanged, so an atomic function takes no cursor.
 ## C on AArch64 and RISC-V 64 (G1)
 
 AArch64 and RISC-V place the entries of a program's C functions in their machine with
@@ -1850,6 +1906,49 @@ checks that need a type of the library of arenas lived in the examples.
   is expected and the CRC-32 check value, both moved from `Examples/Ipv4.lean` and
   `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
   `Millipede/Tests/Programs.lean`.
+
+## Instances under the headline
+
+The headline covered programs of concrete modules only, because `Link.Separate` did not list the
+units of instances. It now lists them, and `Link.realise_steps` composes them with the modules'.
+
+- A compile in `Separate` is a module's or an instance's, `Link.CompileStep.Compiles`. An
+  instance is compiled by `Driver.compileInstance` in its owner's unit, one of the units before it,
+  against the declarations `Driver.instanceKnown` reads from that unit and those of the instances
+  its body calls. The link reads only the lists the units record, as before, and every instance is
+  compiled in the unit of its generic function.
+- A compile step records the declarations of the instances its module calls beside its imports,
+  and `CompileStep.known` is both. `Link.StepFacts` says what either compile gives the link: the
+  stages up to the object, the unit's object, C functions and declarations, and for each function
+  that is not generic its compiled form and a declaration that covers the one `Driver.declare`
+  computes from its code, `Driver.DeclCovers`. A module's declarations are those, and an instance's
+  is its generic function's at the instance's arguments, whose stack the compile checks.
+- The declaration of an instance states more stack and cost than its code needs, so `FnBuild` asks
+  that the code's stack be within its symbol's and that its own declaration bound a call by no
+  more than its symbol's cost. `SelTarget.RealisesWithin.mono_need` and `RealisesCore.mono_cost`
+  carry a realisation to the larger bounds.
+- The cost of an instance is `Link.InstanceCost.Statement`, which each compile of an instance
+  assumes. The driver checks an instance's cost under the cost model against its declaration, not
+  the bound from its code, and the claim fails for some instances of the example programs.
+  `Tests/Programs/GenericHeadline.lean` computes it and pins which.
+- A module either defines only generic functions or none, and calls instances only at arguments
+  without placeholders, `CompileStep.separable`. A module that mixes the two is not covered: the
+  position of a function among the unit's declarations would differ from its position among the
+  module's functions, and a function that calls an instance its own module defines would need that
+  instance's unit before the module's.
+- No function calls a generic function directly: `Driver.checkCallSigs` and
+  `Driver.checkPublishedCalls` refuse such a call, and `Link.linkUnits` refuses a generic `init` or
+  `step`. A generic declaration has no code, so the theorems discharge only declarations that are
+  not generic.
+- `Driver.withInstances` places the instances of one owner in the order of their generic
+  functions, so that the unit of an instance follows the units of the instances it calls, as
+  `Separate` requires of the declarations a compile is made against.
+- `Core.Fn.meaning_renameCalls` relates the meaning of a body whose calls are renamed to its meaning
+  in the environment that looks up the renamed symbols, so the compiled instance, which calls its
+  callees under their instance symbols, has the meaning of the generic body at the instance.
+- The link of a test reads the units' objects only in a file that is not a module, and meta code
+  lives only in `Millipede/Meta/`, so `scripts/test-multimodule.sh` runs the check of
+  `Tests/Programs/GenericHeadline.lean` from a file it writes.
 ## Write cursors
 
 - A writer is a cursor whose slice is exclusive. A parameter `(w : &mut Writer T)` is the two
@@ -1961,3 +2060,103 @@ checks that need a type of the library of arenas lived in the examples.
 - The work costs about 1,480 library lines against a budget of 800. Most of it is the window of
   `Embed`, whose lemmas about reading, writing, resolving, passing and writing back must each
   handle the elements of a slice as well as the cells of the frame.
+## Map and Links (C2)
+
+- `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
+  entries after it back. A probe stops at the key, at a vacant slot or after `n` slots, and `n`
+  slots is the bound each operation's cost carries in any case, so tombstones cost nothing in the
+  worst case. Backward shift would move entries and need a proof that every probe the moves cross
+  stays intact, while a tombstone changes one tag and keeps every probe as it was. A map that has
+  seen many removals probes further on average; `Map.clear` resets it.
+- The invariant `MapWf` is a ghost field of `Map`, so a user never states it. It is a `def` with
+  its own `Decidable` instance, which the ghost needs. `Refine.ghost_eq_some` took the instance by
+  synthesis, which found a different term from the one the field's check builds when the
+  proposition is a `def`, so the lemma now takes it by unification.
+- `Map.get` and `Map.size` are the model, and no contract mentions a slot. The one hard fact,
+  `absent`, says that a probe which stops without finding a key shows the map has no entry for it.
+  `probe`'s contract `Probed` carries it, so the operations reason about a probe's result and not
+  its loop.
+- The operations are named `Map.insert`, `Links.pushBack` and so on, because `mp def` names live in
+  `Millipede.Lib` and bare names such as `insert` or `clear` would collide between containers.
+- `Map.insert`, `Map.update` and `Map.remove` are atomic generic functions, which G2 allows. The
+  automation proves `Map.update.atomic` but not `Map.insert.atomic` and `Map.remove.atomic`, whose
+  writes rebuild the map through its ghost field. As F6 decided, `mp prove` then proves the whole
+  postcondition, the clause of atomicity included, so callers see it in `f.Post` all the same.
+- `Links n` keeps the shape of its list, `Links.Inv`, outside the type, as a precondition and a
+  postcondition of each operation. A ghost field would make each of the up to four writes of a
+  link or an unlink rebuild the value and prove the invariant between writes, where it does not
+  hold.
+- A code is `0` for the sentinel and `j + 1` for slot `j`, so an array of zeros is an empty list,
+  and `head` and `tail` are the sentinel's next and prev. The model `toList` walks `n` steps from
+  the head, but the proofs never walk: `Links.Wf l L` says the arrays link the list `L` position by
+  position, and `toList_eq` shows that the walk of such arrays is `L`. `Wf.insert` and `Wf.erase`
+  then take a pointwise description of the arrays after a link or unlink at a position, so the
+  operations' proofs state what each write did and nothing about walks.
+- That every code is at most `n`, of an unlinked slot too, is the ghost field `Links.codes`. The
+  proof that a call is safe needs each `usize` in its arguments to fit a word, and it reads that
+  only from the callee's precondition or from a ghost field of the argument's type. With the bound
+  in `Links.Inv`, `Links.clear` could not be called on a root that `init` is given, which holds
+  anything. As a ghost field it holds of every value, each write of a code proves it for that code,
+  and `Links.clear` only resets the sentinel. The generated proofs do not instantiate a ghost
+  field's `∀` over an array, so `Links.next_lt` and its siblings state the bounds for `grind`
+  through `grind_pattern`. This is a limit of generic structures that hold sizes: such a type
+  bounds its sizes in a ghost field and publishes the bounds as patterns, or no caller can pass it.
+- `Lru.Cache` bounds its count of used slots by the ghost field `fits` for the same reason.
+- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
+  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first, or restate
+  a fact at `Nat`. A fact that another hypothesis's proof term depends on cannot be unfolded in
+  place, which is why the cache's lemmas restate their bounds.
+- `Examples/LruCache.lean` and `Examples/LruServer.lean` are an LRU cache over a `Map UInt64 16`
+  and a `Links 16`, and a server whose invariant is the cache's. The cache's invariant is stated on
+  the containers' models alone, and its three lemmas, `Cache.Inv.setVal`, `Cache.Inv.fill` and
+  `Cache.Inv.evict`, are about lists and finite maps. The program links with eleven instances of
+  the containers' functions at 16.
+- `length_range_usize`, the length of a loop over `0...<n`, moved to `Meta/Ops.lean` beside
+  `Range.split_usize`, since every container's loops use both.
+## Containers
+
+- `Vec T n`, `Ring T n` and `SortedVec T n` count their elements with a `UInt64`, and the ghost
+  field of each requires `n ≤ sizeMax`, so the count read as a `usize` is the word's value. A
+  container counted by a word is a type argument, so containers nest, as `Vec (Vec UInt8 4) 3`
+  does.
+- Each container's model is a `List T` named `toList`, and every contract speaks of the model
+  alone, so a caller's proof is a proof about lists. A container's invariant is one ghost field,
+  a conjunction. The ghost field's own `grind` tag does not fire on the terms a caller's goal holds,
+  so each module states `grind_pattern`s that bring the invariant in wherever `toList` or a field
+  it constrains appears.
+- A ghost field's proposition needs a `Decidable` instance, because the structure is rebuilt
+  through `T.mk?`, which tests it. Without one the function is refused as a body not covered by a
+  typed term, so `Keyed.Sorted` has an instance.
+- A function that stores a value takes it as `&T`, because a parameter of type `T` passed by value
+  is refused when `T` is wider than a word, which an element often is.
+- `Ring` keeps the slot of its first element and its count. The slot of the element at position
+  `k` is `slot h k n`, which is `h + k` when that is below `n` and `h + k - n` otherwise, so it
+  needs neither division nor a sum past `2n`. `Ring.index` computes it, and the lemmas
+  `getElem?_toList`, `toList_push` and `toList_pop` read the model through it once for every
+  operation.
+- `SortedVec` holds entries `Keyed T` of a word key and a value in a `Vec`, with the ghost field
+  `Keyed.Sorted`. `Keyed.rank l k` is the number of entries whose key is at most `k`, which is
+  where `insert` puts an entry of key `k`, so entries of equal keys stay in the order they were
+  inserted, and what `upperBound` returns. `find k` looks at the rank of `k - 1`, and its contract
+  says that the entry it finds is the first of key `k`.
+- `upperBound` bisects for a constant 32 rounds, which a loop needs because its bound is fixed
+  before it runs. Its invariant `Keyed.Bisect` keeps the rank between the two ends, and
+  `bisect_rank` closes it from `l.length < 2^32`, which `sizeMax` gives.
+- The lemmas of a container are local `grind` lemmas of its module, with a few public ones that a
+  caller's goals need, such as `length_toList_le` and `sorted_toList`, each with a pattern on
+  `toList`. A caller's automatic proof sees the contracts and these alone.
+- Each module of the library defines only generic functions, so its units are separable and the
+  headline covers its instances. Concrete users, such as `Millipede/Examples/TimerA.lean`, live in
+  other modules.
+- Iteration over a container is a counted loop with a constant bound that breaks when the
+  container is empty, because a loop's count is fixed before it runs. In the timer example both
+  loops take an element from the front, and each loop's proof is an invariant over the loop's state
+  and about ten lines of cases written by hand, named by `vcgen`'s numbering, which changes when
+  the body changes. A generator would hide the bound and the break, but its proof rule would still
+  ask for the invariant, so the evidence does not call for generators.
+- An `if` in a function's body before a loop, as a statement or as an expression, has the loop
+  verified once in each branch, which doubles the cases of a hand-written proof, so `tick`
+  computes the clock in a separate function.
+  In a hand-written proof, an invariant given to `vcgen` is elaborated where a binder of the body
+  may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
+  name the function's parameters apart and close such goals with `assumption`.

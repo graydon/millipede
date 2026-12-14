@@ -114,6 +114,8 @@ structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner 
   stackWithin : actual.stack ≤ promised.stack
   /-- it calls only functions of known bounds when the declaration says it does -/
   knownWithin : promised.bounded = true → actual.bounded = true
+  /-- the object defines only the instance -/
+  defines : checkDefines parts.object [promised] = .ok ()
 
 namespace InstanceBuild
 
@@ -189,13 +191,15 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i knownOk
   split at compiles; · cases compiles
+  rename_i definesOk
   simp only [Except.ok.injEq] at compiles
   subst compiles
   refine ⟨{ generic, held, decl, declared, sameSig, promised,
             instantiated := stageOk instantiated, parts, compiled, fn,
             compiledFn := compiledOk, actual, bounded := stageOk boundedOk, cost,
             costed := stageOk costedOk, costWithin := by simpa using costOk, stackWithin := stackOk,
-            knownWithin := fun known => by simpa [known] using knownOk }, rfl⟩
+            knownWithin := fun known => by simpa [known] using knownOk,
+            defines := definesOk }, rfl⟩
 
 end Driver
 

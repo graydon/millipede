@@ -236,7 +236,10 @@ gives, closed under prefixes, to the machine's traces of an oracle that meets th
 `Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the corollary of
 `Headline.Holds.traces`. `upperStep`, `writeNumber`, `multiStep`, `genStep` and the line server of
 `Millipede/Examples/LineServer.lean` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
-and `MetaTraceContract.lean` test them.
+and `MetaTraceContract.lean` test them. An effectful function lent a guarded place publishes
+`f.keeps` and carries the relation in its postcondition, and one marked `atomic` leaves its
+exclusive parameters unchanged on `err` while the world may have advanced, which
+`Millipede/Examples/ConnB.lean` and `Millipede/Tests/MetaEffectRelation.lean` use.
 
 ### Temporal properties of traces
 
