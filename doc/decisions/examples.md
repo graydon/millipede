@@ -119,38 +119,76 @@ implementations each is tested against.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
 
-## WireGuard against boringtun (W1)
+## WireGuard against boringtun (W1, W2)
 
-- `wg` of `Examples/Wg.lean` is the initiator of one WireGuard session on 127.0.0.1. It sends the
-  initiation with mac1 and a zero mac2, consumes the response, and exchanges 20 transport messages
-  with boringtun 0.6 `noise::Tunn` as responder, in the Rust harness `scripts/examples/wg/`. The
-  harness injects a response with a flipped ciphertext byte and a recomputed mac1, one with a broken
-  mac1, a replay of every echo, and two forged echoes; `wg` refuses all 23. Cookies, rekeying,
-  timers, resending the initiation and the responder's role are not built.
-- The modules are `WgNoise` (Noise's helpers), `WgHandshake` (initiation and response),
-  `WgTransport` (type 4), `WgProto` (the monitor, pure), `WgIo` (root, configuration, randomness,
-  report) and `Wg` (the reactor). All but `WgProto` are checked in constant-time mode. They are
-  x86-64 only, because the primitives they call are.
+- `wg IFNAME CONFIG` of `Examples/Wg.lean` is the initiator of WireGuard sessions with one peer, a
+  tunnel endpoint that runs until it is killed. `CONFIG` is in the format of `wg setconf`, and a
+  `wg-quick` file loads too, its extra keys ignored. The device is the TUN interface `IFNAME`, made
+  with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the key `MillipedeDeviceFd`
+  names; past opening it the code is the same. It reads one IPv4 packet per `read` and writes one
+  per `write`, in buffers of 2048 bytes. Cookies, the responder's role, more than one peer, roaming
+  and cryptokey routing beyond the one peer's `AllowedIPs` are not built.
+- The modules are `WgProto` (the monitor, pure), `WgConfig` (the parser of the file), `WgReplay`
+  (the window of counters received), `WgNoise`, `WgHandshake`, `WgTransport`, `WgIo` (the root's
+  records, the clock, randomness and errors), `WgPeer` (one datagram, one packet, the timers),
+  `WgSetup` (the command line, the file, the descriptors) and `Wg` (the reactor). All but
+  `WgProto` are checked in constant-time mode, and they are x86-64 only, because the primitives
+  they call are.
+- The root is an interface record (descriptors, private key, limits, the clock) and a peer record
+  (configuration, handshake, current and previous session each with its keys, indices, counter,
+  age and window, timers, and the monitor's mirror `mon`), so that more peers are an array of the
+  second. No record has more than eight fields, since a record of fourteen took minutes to
+  elaborate before.
+- The limits are the WireGuard paper's: a new handshake after `2^60` messages or 120 seconds, no
+  message after `2^64 - 2^13 - 1` or 180 seconds, an initiation resent after 5 seconds and up to
+  255 random milliseconds with a new ephemeral key and index, given up after 90 seconds, and a
+  keepalive 10 seconds after a packet received with nothing sent. The configuration's
+  `Millipede*` keys lower them for tests.
+- Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer,
+  reads the clock, and drains up to 32 datagrams and 32 packets from the non-blocking descriptors,
+  one system call each, so a busy tunnel makes one `poll` per 32 packets. The contracts do not
+  depend on the count: each `netOnce` and `devOnce` moves the monitor from `mon` to `mon`, and the
+  loops carry that. `recvmmsg` and `sendmmsg` are not used.
+- The monitor `protocol` of `WgProto.lean` reads the start of a session from the line
+  `session N` that `install` writes to standard output, because the triple of an extern does not
+  give the descriptor written to, so a monitor tells its events apart by their bytes alone: the
+  device's writes are IPv4 packets, below 80, the errors begin with `w`, the line with `s`. A
+  session starts only after an initiation and a datagram of a response's type after it, and once
+  for each initiation; the counters of one session's transport messages strictly increase from 0
+  and stay below `rejectAfterMessages`. 180 seconds are checked in the code, not in the monitor,
+  which sees no clock.
+- The window of `WgReplay.lean` keeps one byte per counter for the last 2048 counters, not one bit
+  as RFC 6479 does, which the automation proves without bit arithmetic. `fresh` is true exactly
+  when the counter is not `Blocked`, and `mark` blocks the counter and keeps every counter blocked
+  that was, so a counter is accepted at most once in a session.
+- Each session's key is not expanded once and kept, because ChaCha20 has no key schedule to keep:
+  the per-packet cost of the key is reading 32 bytes into 8 words, and a secret array cannot live
+  in the root, which is public, so the words are read again for each packet.
+- Elaboration time decided the shapes of `WgPeer.lean`, which builds in about two and a half
+  minutes. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
+  take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000` takes a
+  second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a call
+  of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole peer,
+  ran in the automation's `simp` for more than three minutes before it was stopped, and the same
+  code split so that each function joins at most two (`onDatagram`, `resend`, `startWanted`)
+  takes seconds each. A pure callee given the whole peer, eight `Bool` fields, left `safe`
+  unproved, because `grind` split on each field's encoding and reached its limit on splits;
+  `wakeIn` takes the handshake and the timers instead. A loop that
+  writes one field of a structure parameter loses the other fields unless its invariant states
+  them, so `takeEph` copies the key through an array parameter, and the monitor's bookkeeping of a
+  send is stated over the session and `mon` alone (`sendCounted`, `sendInitiation`).
 - A variable has one label, so a structure with one secret field is secret throughout. The root
   therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
   derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,
   `openEmpty` (the response's empty AEAD, whose AAD is a hash of the secret chain), X25519's
-  `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases whether an echo equals the
-  packet sent. Releasing functions are trusted, not checked, which is the weak point of the design.
-- The monitor `protocol` of `WgProto.lean` reads the first 16 bytes of each `sendto`: the initiation
-  first and once, a transport message only after a datagram of type 2 arrived after it, and the
-  counters strictly increasing, so no nonce repeats under the sending key. Each reactor function
-  states the monitor's run over its events, and `wg_traceObligations` gives conformance over the
-  program's trace whatever the network sends. The automation proves them with `grind` lemmas on
-  the header's bytes; `sendOut` and `receive` exist to carry the facts about the first 16 bytes.
-  The step and `init` are split into small functions (`takeDatagram`, `answer`, `setup`), because
-  `grind` over the whole step ran for more than ten minutes, and over each piece takes seconds.
+  `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases the packet it opens. Releasing
+  functions are trusted, not checked, which is the weak point of the design.
 - The monitor reads "a response" as "a datagram whose first byte is 2", not as a response whose
-  checks hold: the root's `ready` is set only after `consume` holds, but the trace cannot see that.
-- `wgInit` writes the initiation's type byte again before sending, because `initiation` has no
-  contract on its output.
-- A slice is taken only of an array variable or a reference's array, so the reactor lends root
-  fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openEcho`, `consumeResp`).
+  checks hold, because the trace cannot see whether `consume` held. Each writer of a message whose
+  first byte the monitor reads writes that byte again just before the write, because the function
+  that made the message has no contract on its output.
+- A slice is taken only of an array variable or a reference's array, so the functions lend root
+  fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openPacket`, `consumeResp`).
 - Elaboration was dominated by loops over bytes and by `.toUInt8` truncations; `lowByte`, a proved
   `x % 256`, and straight-line code fixed both.
 

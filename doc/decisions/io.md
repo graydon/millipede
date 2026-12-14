@@ -40,3 +40,13 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
   seconds and nanoseconds as little-endian words. WireGuard's TAI64N timestamp is its first use.
 - `readCmdline` and `openArg` state that each of their events opens, reads or closes a file,
   `ReadsFile`, so that a program with a monitor of its sockets can let them pass.
+- `poll`, `ioctl` and `setNonblock` are C functions of `scripts/examples/sys.c` for the reason
+  `clockTime` is: `poll` takes a count of 8-byte records, and `ioctl` a pointer whose length only
+  the request implies, so `mp_ioctl` refuses a buffer of fewer than the 40 bytes of `struct ifreq`,
+  which `TUNSETIFF` reads and writes. `setNonblock` is `fcntl` twice. A program that waits on more
+  than one descriptor polls them and then drains each, non-blocking, until a read answers
+  `-EAGAIN` or a batch is done, as `wg` does with 32.
+- The triple of an extern says nothing of its arguments, so a monitor cannot tell a write to one
+  descriptor from a write to another. `wg`'s monitor tells them apart by their first byte, which
+  each writer states again just before the write. A triple that gave the descriptor would remove
+  that convention.

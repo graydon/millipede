@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 boringtun = { version = "0.6", default-features = false }
 blake2 = "0.10"
+libc = "0.2"

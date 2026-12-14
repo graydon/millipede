@@ -24,7 +24,9 @@ C functions are in `scripts/examples/sys.c`, written with raw Linux system calls
 opens a path of at most 255 bytes relative to the working directory, and a program reads its
 command line by opening `/proc/self/cmdline`, whose arguments each end with a zero byte.
 `clockTime` reads a clock with `clock_gettime`, which writes a `timespec` through a pointer with
-no length, so it is a C function too.
+no length, so it is a C function too. So are `poll`, which takes a count of 8-byte records rather
+than a length in bytes, `ioctl`, whose pointer has a length that only the request implies, and
+`setNonblock`, which reads and sets a descriptor's flags with two calls of `fcntl`.
 -/
 
 set_option mp.targets "x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows"
@@ -62,6 +64,17 @@ mp extern c "mp_recvfrom" recvFrom (fd : UInt64) (buf : &mut [UInt8]) (peer : &m
 nanoseconds as little-endian words of eight bytes: 0, or a negated error number. -/
 mp extern c "mp_clock_gettime" clockTime (clock : UInt64) (ts : &mut [UInt8])
   stack 16 cost 64 : UInt64
+/- `poll(fds, fds.len / 8, timeout)`, where `fds` holds `struct pollfd` records of 8 bytes, each a
+descriptor and the events wanted, and the call writes back the events that happened: the number
+of ready descriptors, 0 when `timeout` milliseconds passed, or a negated error number. -/
+mp extern c "mp_poll" poll (fds : &mut [UInt8]) (timeout : UInt64) stack 16 cost 64 : UInt64
+/- `ioctl(fd, request, arg)` when `arg` has room for the 40 bytes of a `struct ifreq`, which the
+call may write back: 0, or a negated error number. -/
+mp extern c "mp_ioctl" ioctl (fd : UInt64) (request : UInt64) (arg : &mut [UInt8])
+  stack 16 cost 64 : UInt64
+/- Make `fd` non-blocking, so that reading it with nothing to read answers `-EAGAIN`: 0, or a
+negated error number. -/
+mp extern c "mp_nonblock" setNonblock (fd : UInt64) stack 16 cost 64 : UInt64
 
 end Millipede.Lib.Sys
 
