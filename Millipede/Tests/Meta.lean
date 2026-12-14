@@ -220,6 +220,39 @@ of type `Option UInt64`
 #guard_msgs in
 #check offByOne.safe
 
+/-! ## A plain definition taken apart in a proof
+
+A plain Lean definition stays transparent to the proofs of the module's functions. `split` takes
+its `match` apart through a splitter that Lean makes on demand, with auxiliary definitions of its
+own, and the check of `smallFirst.spec` with the other bodies sealed sees all of them. -/
+
+/-- The first number of a pair that is present, or 0. -/
+def firstOr (o : Option (Option (Nat × Nat))) : Nat :=
+  match o with
+  | some (some (a, _)) => a
+  | _ => 0
+
+theorem firstOr_le {o : Option (Option (Nat × Nat))} {n : Nat}
+    (h : ∀ a b, o = some (some (a, b)) → a ≤ n) : firstOr o ≤ n := by
+  unfold firstOr
+  split
+  · next a b => exact h a b rfl
+  · omega
+
+set_option mp.autoProve false in
+mp def smallFirst (x : UInt64) requires x ≤ 7
+    ensures firstOr (some (some (result, 0))) ≤ 7 : UInt64 := x
+
+mp prove smallFirst by
+  intro x
+  vcgen [smallFirst, smallFirst.Pre, smallFirst.Post]
+  all_goals first
+    | contradiction
+    | exact firstOr_le fun a b h => by
+        simp only [Option.some.injEq, Prod.mk.injEq, smallFirst.Pre] at *; omega
+
+#check (smallFirst.spec : ∀ _, _)
+
 /-! ## Refused forms -/
 
 /--

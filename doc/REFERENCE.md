@@ -566,8 +566,9 @@ A function with a `requires` clause has a normal form that tests the preconditio
 ### Proving
 
 `mp def` tries to prove every theorem when the function is defined. It proves `f.spec` with `vcgen`
-and `grind` from the callees' contracts, and `f.denote_eq` by evaluating the core term symbolically
-beside the normal form. It proves `f.safe` by an interval analysis of the core term, whose soundness
+and `grind` from the callees' contracts, and `f.denote_eq` as an instance of one theorem proved
+once, that a typed term's Core erasure agrees with its typed denotation, of which `f.core` and the
+normal form are the two sides by `rfl`. It proves `f.safe` by an interval analysis of the core term, whose soundness
 is proved once, or else from `f.spec` and `f.denote_eq`. A failed proof leaves its goals in a
 warning and the function defined, but a failure of `f.denote_eq` is an error, and so is an
 unproved `f.safe` once `f.spec` is proved. The option `mp.proofHeartbeats` bounds each attempt, in
