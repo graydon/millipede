@@ -643,8 +643,10 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   let (haves, joinParams) ← joinFacts info callees
   let lemmas := lemmas ++ joinParams ++ fxFacts
   -- each statement of a straight run, such as a serialiser's run of writes, adds a generation to
-  -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight
-  let grind ← `(tactic| grind (abstractProof := false) (gen := 32) [$lemmas,*])
+  -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
+  -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
+  -- megabytes that take a minute to print
+  let grind ← `(tactic| grind (abstractProof := false) (gen := 32) (verbose := false) [$lemmas,*])
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else
@@ -692,16 +694,18 @@ def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
   try x finally popScope
 
 /-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
-record it as a contract theorem of its function. Constants that the proof made since `env` stay
-private. On refusal, return why and restore `env`. -/
-def addProof (name : Name) (ty value : Expr) (env : Environment) : TermElabM (Option MessageData) := do
+record it as a contract theorem of its function unless `record` is false. Constants that the
+proof made since `env` stay private. On refusal, return why and restore `env`. -/
+def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true) :
+    TermElabM (Option MessageData) := do
   let value ← keepNewConstantsPrivate env value
   if let some why ← checkSealed name.getPrefix ty value then
     setEnv env
     return some m!"`{name}` is refused: {why}"
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
-  enableRealizationsForConst name
-  modifyEnv (recordContract · name name.getPrefix)
+  if record then
+    enableRealizationsForConst name
+    modifyEnv (recordContract · name name.getPrefix)
   return none
 
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
@@ -718,7 +722,7 @@ left as a message and add nothing. The lemmas that the tactic realizes stay priv
 either way, and the proof is refused when it relies on the body of another function of the
 module. -/
 def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
-    (goal? : Option (TermElabM Expr) := none) :
+    (goal? : Option (TermElabM Expr) := none) (record := true) :
     CommandElabM (Option MessageData) := withStdWP <| liftTermElabM <| withCurrHeartbeats <|
     -- the tactic's own bound is below, and what follows it, such as the checks of the proof, has
     -- as much again
@@ -762,7 +766,7 @@ def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
   if let some msg := failure? then
     setEnv env
     return some msg
-  addProof name ty value env
+  addProof name ty value env record
 
 /-- Add the theorem `name` of a function with the proof term that `proof` builds of `stmt`, as
 `tryProve` adds one that a tactic proves, and return why it is refused, if it is. -/
@@ -776,6 +780,60 @@ def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
 /-- Whether `mp def` or `mp prove` has made the contract theorem `name`. A theorem of the same name
 made any other way does not count. -/
 def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← getEnv) name).isSome
+
+/-- The tactic that proves that the arguments `ys` of a call of `callee` fit its Core types, from
+`this`, which says that they meet its precondition: a size among them fits because the precondition
+or the invariant of a value that holds it bounds it. `inst` holds the lemmas that instantiate a
+generic callee's types. -/
+def admitsTactic (callee : FnDecl) (ys : Array Ident)
+    (inst : Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) : CommandElabM (TSyntax `tactic) := do
+  let calleePre := mkCIdent (callee.name ++ `Pre)
+  -- an argument of an enum type is admitted constructor by constructor
+  (ys.zip callee.params.toArray).foldlM (init := ← `(tactic|
+      (simp [$(mkCIdent (callee.name ++ `coreSpec)):ident, $(mkCIdent (callee.name ++ `sig)):ident,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+        Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
+        Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
+        List.length_map,
+        Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
+        Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
+        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])))
+    fun acc (y, (_, ty)) => match (match ty with | .ref _ t => t | t => t) with
+      | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
+      -- and a structure's fields of an enum type are too
+      | .struct _ fields => do
+        let fs := (Array.range fields.length).map fun k =>
+          mkIdent (y.getId.appendAfter s!"_{k}")
+        let acc ← (fs.zip fields.toArray).foldlM (init := acc) fun acc (f, (_, fty)) =>
+          match fty with
+          | .enum .. | .result .. => `(tactic| (cases $f:ident <;> $acc))
+          | _ => pure acc
+        if fields.any (·.2 matches .enum .. | .result ..) then
+          `(tactic| (obtain ⟨$fs,*⟩ := $y:ident; $acc))
+        else pure acc
+      | _ => pure acc
+
+/-- The private theorem of the current module that arguments of the function `callee` that meet
+its precondition fit its signature, `∀ width ys, g.Pre ys → g.sig.admitsArgs width (vals ys)`,
+proved by `admitsTactic` the first time a proof of the module needs it, so that the proofs of every
+caller in the module cite it rather than prove it again at each call. It mentions only the
+callee's precondition and signature, so `checkSealed` checks it with the bodies of every function
+of the module sealed. A generic callee, whose signature an instance's arguments fill in, has none,
+and neither has a callee whose theorem fails, whose callers prove the fit at the call. -/
+def calleeAdmits? (callee : FnDecl) : CommandElabM (Option Name) := do
+  unless callee.generic.isEmpty && !callee.effectful do return none
+  let name := mkPrivateName (← getEnv) (callee.name ++ `admits_mp)
+  if ((← getEnv).setExporting false).contains name then return some name
+  let ys := (Array.range callee.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+  let tac ← `(tactic| (intro __mp_width $ys* this; $(← admitsTactic callee ys #[]):tactic))
+  let stmt := withParamsOf callee <| withParamVars callee.params fun xs =>
+    withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
+      let fits ← mkEq (mkApp3 (Lean.mkConst ``Millipede.Core.Sig.admitsArgs)
+        (Lean.mkConst (callee.name ++ `sig)) width (← valsExpr xs)) (toExpr true)
+      mkForallFVars (#[width] ++ xs)
+        (← mkImp (← appExpr (Lean.mkConst (callee.name ++ `Pre)) xs) fits)
+  -- the theorem's name is no function's, so `checkSealed` seals the body of every function
+  return if (← tryProve name stmt tac (record := false)).isNone then some name else none
 
 /-- The tactic step that proves `hyp : g.Agrees (setting.env "g")` for a callee `g` of `f` in the
 proof of `f.safe` or `f.contract`, from the hypothesis that the environment meets `g`'s spec,
@@ -798,36 +856,14 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   let agrees := appNamed (mkCIdent (callee.name ++ `Agrees)) named
   let coreSpecId := mkCIdent (callee.name ++ `coreSpec)
   let coreSpec := appNamed coreSpecId named
-  let inst ← liftTermElabM <| simpArgs instLemmas
   let specs := mkCIdent (info.name ++ `specs)
-  let calleePre := mkCIdent (callee.name ++ `Pre)
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
   let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
     (← `(⟨rfl, $preOfSome __mp_some⟩))
-  -- an argument of an enum type is admitted constructor by constructor
-  let admits ← (ys.zip callee.params.toArray).foldlM (init := ← `(tactic|
-      (simp [$coreSpecId:ident, $(mkCIdent (callee.name ++ `sig)):ident,
-        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-        Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
-        Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
-        List.length_map,
-        Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
-        Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
-        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])))
-    fun acc (y, (_, ty)) => match (match ty with | .ref _ t => t | t => t) with
-      | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
-      -- and a structure's fields of an enum type are too
-      | .struct _ fields => do
-        let fs := (Array.range fields.length).map fun k =>
-          mkIdent (y.getId.appendAfter s!"_{k}")
-        let acc ← (fs.zip fields.toArray).foldlM (init := acc) fun acc (f, (_, fty)) =>
-          match fty with
-          | .enum .. | .result .. => `(tactic| (cases $f:ident <;> $acc))
-          | _ => pure acc
-        if fields.any (·.2 matches .enum .. | .result ..) then
-          `(tactic| (obtain ⟨$fs,*⟩ := $y:ident; $acc))
-        else pure acc
-      | _ => pure acc
+  -- the fit of the arguments, from the module's theorem of the callee when it has one
+  let admits ← match ← (if call?.isSome then pure none else calleeAdmits? callee) with
+    | some lemma => `(tactic| exact $(mkCIdent lemma) _ $ys* this)
+    | none => admitsTactic callee ys (← liftTermElabM <| simpArgs instLemmas)
   let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
   let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)
     else `($agree $ys* rfl __mp_res __mp_hres)
