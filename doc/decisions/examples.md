@@ -19,8 +19,8 @@ implementations each is tested against.
   the loop invariant `Decoder.Tracks` ties to the variables. Each part of a sequence, from the
   token to the extension of a match length, is its own `mp def` whose contract is that part of
   `Decoder.step`, and `stepByte` dispatches a byte to them, so the loop's proof sees one call and
-  `Decoder.Tracks.next` carries the invariant over it. The decoder elaborates in about 30 seconds,
-  where the single function it replaced took about 230.
+  `Decoder.Tracks.next` carries the invariant over it. The decoder elaborates in about 35 seconds and its
+  facts in 20, where `Lz4Block`, which held both directions, took about 230.
 - A function that a non-generic caller passes a structure with `usize` fields needs a precondition
   bounding those fields by `sizeMax`, or the call is not admitted; the parts of the decoder require
   `v.pos ≤ sizeMax ∧ v.off ≤ sizeMax` for that reason, and the invariant's `Good.offFits` supplies
