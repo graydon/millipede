@@ -995,8 +995,8 @@ else
 fi
 
 # The premises of the headline for the programs `generic` and `stack` that a computation decides:
-# their units are separate compiles of modules and of instances, in link order, they link and load,
-# and the cost claim of each instance holds or not as `Tests/Programs/GenericHeadline.lean` pins.
+# their units are separate compiles of modules and of instances, in link order, and they link and
+# load, as `Tests/Programs/GenericHeadline.lean` pins.
 # The link reads the units only in a file that is not a module, so the check runs from one.
 lake build Millipede.Tests.Programs.GenericHeadline >>"$work/headline.log" 2>&1 \
   || { echo "test-multimodule: the headline test of the generic programs does not build"; status=1; }

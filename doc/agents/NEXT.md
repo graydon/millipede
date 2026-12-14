@@ -19,10 +19,10 @@ function, which a real run does too.
 - The units of cost come from `Lower.tickBound`, in which a loop over a slice counts the large
   constant that bounds such loops, so a function with such a loop declares a cost that means
   little. Symbolic loop limits would make the bound linear in the input's length.
-- An instance of a generic function declares the cost its generic declaration computes under the
-  cost model, and the compile checks the instance's cost under that model, `Driver.modelCost`, not
-  under the bound its code keeps. A generic declaration of the code's bound needs a bound on the
-  span and length of every instance's code.
+- A generic declaration estimates its instances' code from the cost model, so the instances of
+  the examples declare 60 to 400 times their code's cost, and an instance whose code exceeds the
+  estimates, such as one with copy loops, is refused. Bounds on the span and length of each node's
+  code, which the lowering knows, would make the estimate tighter and sound.
 - The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against
   `Core.Fn.costBound` under the cost model, while the declaration the driver gives the function,
   which the headline's step bound uses, is the bound its code keeps. The reference manual's

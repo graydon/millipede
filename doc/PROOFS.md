@@ -956,10 +956,8 @@ target and proved for x86-64, AArch64 and RISC-V 64 Linux.
 The headline also has limits that no claim states. A C function enters it as an entry of the
 machine whose call is one step, so the theorem says nothing of the C code's own instructions. A
 function that calls a C function that declares less than both its cost and its stack has unbounded
-bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline covers
-programs with instances of generic functions only when each instance's code costs at most its
-declaration, the open claim `InstanceCost.Statement` of `doc/claims/link.md`, and not a module
-that defines both generic functions and others. It is proved for x86-64, AArch64 and RISC-V 64
+bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline does not
+cover a module that defines both generic functions and others. It is proved for x86-64, AArch64 and RISC-V 64
 Linux. A program's `SourceObligations` are not yet assembled from what `mp def` proves.
 `doc/claims/abi.md` lists the cases on which the conformance test against C fails.
 

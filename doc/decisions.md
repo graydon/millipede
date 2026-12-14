@@ -1674,9 +1674,8 @@ check's hints include.
 - A function's declared cost is `costFactor * 2 * length` and what its callees may cost, with
   `costFactor` one more than the Lin steps `tickBound` units of cost allow. The section on
   additive declared costs says how the callees are counted.
-- `checkCodeLength` keeps its check against the cost model, because a generic declaration bounds
-  its instances under that model, and the check of an instance compares its cost under the model,
-  `Driver.modelCost`, with that declaration. Instances lie outside the headline.
+- `checkCodeLength` keeps its check against the cost model, because a generic declaration
+  estimates the length of its instances' code by that model.
 - `Link.Pending.Cost.Statement` and `PassClaims` are gone rather than kept as proved statements.
   The claim assumed of the callees only that each realises its declaration or is a C function,
   while the proof needs what `FnBuild.realises` already has, that the functions its body calls
@@ -1876,10 +1875,20 @@ of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7
   `Driver.declaredCost` of each callee, and `Link.machineBound` is the same expression. A callee's
   symbolic terms, which no concrete callee has today, are multiplied by `tickBound + 1`, since a
   run reaches an instruction at most once between two units of cost.
-- A generic instance is still checked under the cost model, `Driver.modelCost`, against its
-  generic declaration. Checking it under the code's bound would need a generic declaration of that
-  bound, which needs a bound on the length and span of every instance's code, so it is left as
-  `NEXT.md` describes.
+- The compile of an instance checks the declaration `Driver.declare` computes from the instance's
+  code against the instance's declaration, so the cost of an instance is a check and not a claim.
+  The generic declaration is the same expression as `bounds` with each quantity of the code
+  estimated from the body: the length by the cost model's allowance for one pass, which
+  `checkCodeLength` checks; the span by one node and an entry, since the code of each node starts
+  with a unit of cost; the units of cost by `Lower.tickBound` with no copy loop; and the calls by
+  each callee's cost, and for a call in a loop that cost again for each unit. The estimates are not
+  trusted, and an instance whose code exceeds them is refused.
+- The cost model becomes `16 + 8 * words` instructions a node and 64 at entry, from `64 + 16 *
+  words` and 128, which every function of the examples and tests still meets. The old model made
+  each estimated factor some thirty times the code's, and the generic declaration multiplies two of
+  them. The instances of the examples declare 60 to 400 times their code's cost, so `genStep`
+  declares 4,194,304 and `rpnStep` 134,217,728, where their declarations had been 16,384 and
+  2,097,152 under a claim that was false for them.
 ## Instances under the headline
 
 The headline covered programs of concrete modules only, because `Link.Separate` did not list the
@@ -1900,10 +1909,8 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   that the code's stack be within its symbol's and that its own declaration bound a call by no
   more than its symbol's cost. `SelTarget.RealisesWithin.mono_need` and `RealisesCore.mono_cost`
   carry a realisation to the larger bounds.
-- The cost of an instance is `Link.InstanceCost.Statement`, which each compile of an instance
-  assumes. The driver checks an instance's cost under the cost model against its declaration, not
-  the bound from its code, and the claim fails for some instances of the example programs.
-  `Tests/Programs/GenericHeadline.lean` computes it and pins which.
+- The cost of an instance needs no premise: the compile checks the declaration from its code
+  against the instance's declaration, as the section on additive declared costs says.
 - A module either defines only generic functions or none, and calls instances only at arguments
   without placeholders, `CompileStep.separable`. A module that mixes the two is not covered: the
   position of a function among the unit's declarations would differ from its position among the
