@@ -5,7 +5,7 @@ public import Millipede.Examples.Lz4
 /-!
 # Tests of the LZ4 block decoder
 
-The decoder `decodeBlock` of `Examples/Lz4Block.lean` is safe on every input: its precondition
+The decoder `decodeBlock` of `Examples/Lz4Decode.lean` is safe on every input: its precondition
 bounds the lengths it is given and says nothing of the bytes. The last test lends an instance of
 a generic function a slice of an array, as a decoder that wrote a slice would be lent one.
 -/

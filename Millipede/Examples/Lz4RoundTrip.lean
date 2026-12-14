@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Examples.Lz4Block
+public import Millipede.Examples.Lz4Decode
+public import Millipede.Examples.Lz4Encode
 
 /-!
 # The LZ4 block codec's round trip
@@ -9,7 +10,8 @@ public import Millipede.Examples.Lz4Block
 `encodeBlock` wrote, handed to `decodeBlock` with an output of at least the input's length,
 decompresses to the input. It holds for every table of hashes the compressor starts from, and
 for any array whose first bytes are the block, because the decoder reads only the length it is
-given.
+given. `encodeBlock` writes a block whenever its output has the room of `Spec.compressBound` of
+its input, which its own specification says.
 -/
 
 @[expose] public section
@@ -25,8 +27,8 @@ theorem encode_decode {n m : Nat} {src dst : Slice UInt8} {hashes hashes' : Vect
     {out out' : Vector UInt8 m} {result : Result Unit Nat} (hm : src.len ≤ m)
     (hdec : decodeBlock.Post block k out result out') :
     result = ok src.len ∧ out'.toList.take src.len = src.toList := by
-  obtain ⟨-, hd⟩ := henc k rfl
-  have h := (hdec.2 src.toList).1 (by rw [hblock]; exact hd m hm)
+  obtain ⟨-, hd⟩ := henc.2 k rfl
+  have h := (hdec.2 src.toList).1 (by rw [hblock]; exact Spec.decompress_of_encodes hd hm)
   simpa using h
 
 end Millipede.Examples.Lz4

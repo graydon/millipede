@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Examples.Inflate
-public import Millipede.Examples.Lz4Block
+public import Millipede.Examples.Lz4Encode
 
 /-!
 # Deflate
