@@ -744,4 +744,147 @@ theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ 
   | zero => exact (okArm _ _ _ _ _ _ ho rel ev₁ ev₂).mono (by simp_all) (by simp_all)
   | succ k => exact (okRest _ _ _ _ _ _ _ hos rel ev₁ ev₂).mono (by simp_all) (by simp_all)
 
+/-! ## Loops -/
+
+/-- Whether a loop goes on after an iteration that ends with a signal: after a normal end or
+`continue`. -/
+def _root_.Millipede.Core.Signal.goesOn : Signal → Bool
+  | .normal _ | .cont => true
+  | .brk | .ret _ => false
+
+/-- The signal a loop leaves with after an iteration that stops it with a signal. -/
+def _root_.Millipede.Core.Signal.leave : Signal → Signal
+  | .brk => .normal .unit
+  | s => s
+
+/-- An iteration of a loop either goes on to the rest of the iterations or stops the loop. -/
+theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat} {st : State}
+    {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
+    ∃ y, body counter st = some y ∧
+      (y.signal.goesOn = true ∧ Exp.iterate body count (counter + 1) y.state = some r ∨
+        y.signal.goesOn = false ∧ r = ⟨y.signal.leave, y.state⟩) := by
+  simp only [Exp.iterate] at ev
+  split at ev
+  case' h_1 | h_2 => exact ⟨_, ‹_›, .inl ⟨rfl, ev⟩⟩
+  case' h_3 | h_4 => cases ev; exact ⟨_, ‹_›, .inr ⟨rfl, rfl⟩⟩
+  cases ev
+
+/-- A loop finishes normally only with `()`. -/
+theorem iterate_unit {body : Nat → State → Option Outcome} :
+    ∀ {count counter : Nat} {st : State} {r : Outcome} {v : Val},
+      Exp.iterate body count counter st = some r → r.signal = .normal v → v = .unit
+  | 0, _, _, _, _, ev, sig => by cases ev; cases sig; rfl
+  | _ + 1, _, _, _, _, ev, sig => by
+    obtain ⟨y, -, ⟨-, it⟩ | ⟨stop, rfl⟩⟩ := iterate_succ ev
+    · exact iterate_unit it sig
+    · revert stop sig; cases y.signal <;> simp [Signal.goesOn, Signal.leave, eq_comm]
+
+theorem loop_unit {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp} {st : State}
+    {r : Outcome} {v : Val} (ev : (Exp.loop ty lo hi limit body).eval ctx st = some r)
+    (sig : r.signal = .normal v) : v = .unit := by
+  simp only [Exp.eval] at ev
+  split at ev <;> try cases ev
+  split at ev
+  · exact iterate_unit ev sig
+  · cases ev
+
+theorem Agree.goesOn {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
+    s₁.goesOn = s₂.goesOn := by
+  cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn]
+
+theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scope true s₁ s₂)
+    (stop : s₁.goesOn = false) : Agree scope false s₁.leave s₂.leave := by
+  cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn, Signal.leave]
+
+/-- **Two runs of the same iterations lock**: iterations of two loop bodies that lock, from
+related stores, lock. An iteration that stops one loop only may leave early under a secret
+program counter, which `x` says, and then the other loop's remaining iterations are confined. -/
+theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {B₁ B₂ : Nat → State → Option Outcome}
+    (step : ∀ i s₁ s₂ r₁ r₂, Rel scope.labels cells s₁ s₂ → B₁ i s₁ = some r₁ → B₂ i s₂ = some r₂ →
+      Rel scope.labels cells r₁.state r₂.state ∧ (x = false → Agree scope true r₁.signal r₂.signal))
+    (conf₁ : x = true → ∀ i s r, Holds cells s → B₁ i s = some r → Ran cells true oc s r)
+    (conf₂ : x = true → ∀ i s r, Holds cells s → B₂ i s = some r → Ran cells true oc s r) :
+    ∀ (count counter : Nat) (s₁ s₂ : State) (r₁ r₂ : Outcome), Rel scope.labels cells s₁ s₂ →
+      Exp.iterate B₁ count counter s₁ = some r₁ → Exp.iterate B₂ count counter s₂ = some r₂ →
+      Lock scope cells (.at false false x) r₁ r₂
+  | 0, _, _, _, _, _, rel, ev₁, ev₂ => by cases ev₁; cases ev₂; exact ⟨rel, fun _ _ => rfl⟩
+  | count + 1, counter, s₁, s₂, r₁, r₂, rel, ev₁, ev₂ => by
+    obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁
+    obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
+    obtain ⟨rel', ag⟩ := step _ _ _ _ _ rel hy₁ hy₂
+    have rest : x = true → ∀ {B : Nat → State → Option Outcome} {y r : Outcome},
+        (x = true → ∀ i s r, Holds cells s → B i s = some r → Ran cells true oc s r) →
+        Holds cells y.state → Exp.iterate B count (counter + 1) y.state = some r →
+        Holds cells r.state ∧ Keeps cells y.state r.state := fun xe _ _ _ conf h ev => by
+      have ran := iterate_ran (conf xe) _ _ _ _ h ev
+      exact ⟨ran.holds, ran.keeps rfl⟩
+    rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
+    · exact iterate_lock step conf₁ conf₂ count (counter + 1) _ _ _ _ rel' it₁ it₂
+    all_goals cases xe : x
+    all_goals try (have := (ag xe).goesOn; simp_all; done)
+    · exact lock_keeps rel' (rest xe conf₁ rel'.holds₁ it₁) ⟨rel'.holds₂, Keeps.refl _ _⟩
+        (by simp [Out.at])
+    · exact lock_keeps rel' ⟨rel'.holds₁, Keeps.refl _ _⟩ (rest xe conf₂ rel'.holds₂ it₂)
+        (by simp [Out.at])
+    · exact ⟨rel', fun _ => ((ag xe).leave g₁).mono fun _ => rfl⟩
+    · exact ⟨rel', fun e => by simp [Out.at] at e⟩
+
+/-- How a loop runs its body, given the counter's value and the state. -/
+abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) : Option Outcome :=
+  (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
+
+theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom} {limit : Nat}
+    {body : Exp} (okBody : LockOk scope env width o₁ o₂ body) :
+    LockOk scope env width o₁ o₂ (.loop ty lo hi limit body) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨ll, lh, o, hll, hlh, ho, alt⟩ := check_loop h
+  cases inner : (ll || lh)
+  · -- public bounds: both runs make the same iterations
+    simp only [Bool.or_eq_false_iff] at inner
+    obtain ⟨rfl, rfl⟩ := inner
+    simp only [Exp.eval] at ev₁ ev₂
+    rw [rel.atom_scalar hll, rel.atom_scalar hlh] at ev₁
+    split at ev₂ <;> try cases ev₂
+    rename_i l u hl hu
+    simp only [hl, hu] at ev₁
+    split at ev₂ <;> try cases ev₂
+    rename_i fits
+    simp only [fits, ite_true] at ev₁
+    -- one iteration, with the counter in one more public cell, locks
+    have step : ∀ i s₁ s₂ r₁ r₂, Rel scope.labels cells s₁ s₂ →
+        loopBody ⟨width, env o₁, o₁⟩ ty body i s₁ = some r₁ →
+        loopBody ⟨width, env o₂, o₂⟩ ty body i s₂ = some r₂ → Lock scope cells o r₁ r₂ := by
+      intro i s₁ s₂ r₁ r₂ rel k₁ k₂
+      obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+      obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+      have top : CellOk (⟨false, false⟩ :: cells) 0 ⟨false, false⟩ (.scalar ty i) :=
+        ⟨fun _ => rfl, nofun⟩
+      exact (okBody _ _ _ _ _ _ (by simpa using ho) (rel.push top top fun _ => rfl) ey₁ ey₂).pop
+    rcases alt with ⟨rfl, quiet⟩ | ⟨-, o', ho', rfl⟩
+    · exact iterate_lock (oc := o)
+        (fun i s₁ s₂ r₁ r₂ rel k₁ k₂ => ⟨(step i s₁ s₂ r₁ r₂ rel k₁ k₂).rel,
+          fun e => ((step i s₁ s₂ r₁ r₂ rel k₁ k₂).agree e).mono nofun⟩)
+        (fun e => by simp [quiet rfl] at e) (fun e => by simp [quiet rfl] at e) _ _ _ _ _ _
+        rel.tick ev₁ ev₂
+    · -- after an iteration that leaves early in one run only, the other run's are confined
+      have conf : ∀ {o'' : Oracle} i s r, Holds cells s →
+          loopBody ⟨width, env o'', o''⟩ ty body i s = some r → Ran cells true o' s r := by
+        intro _ i s r h k
+        obtain ⟨y, ey, rfl⟩ := Option.map_eq_some_iff.mp k
+        exact (run envOk ho' (h.push (c := ⟨true, false⟩) ⟨fun _ => rfl, nofun⟩) ey).pop
+      refine iterate_lock (oc := o') (fun i s₁ s₂ r₁ r₂ rel k₁ k₂ =>
+        ⟨(step i s₁ s₂ r₁ r₂ rel k₁ k₂).rel, fun e => ?_⟩) (fun _ => conf) (fun _ => conf)
+        _ _ _ _ _ _ rel.tick ev₁ ev₂
+      obtain ⟨v₁, h₁⟩ := (conf i s₁ r₁ rel.holds₁ k₁).normal e
+      obtain ⟨v₂, h₂⟩ := (conf i s₂ r₂ rel.holds₂ k₂).normal e
+      rw [h₁, h₂]
+      exact nofun
+  · -- secret bounds: both runs are confined
+    have ho' : check scope (⟨true, false⟩ :: cells) true body = .ok o := by simpa [inner] using ho
+    rcases alt with ⟨rfl, -⟩ | ⟨off, -⟩
+    · exact lock_raised envOk rel (out' := .at true false o.exit)
+        (by simp [check, hll, hlh, ho', unbind] <;> rfl) rfl ev₁ ev₂
+        fun _ v₁ v₂ h₁ h₂ => by rw [loop_unit ev₁ h₁, loop_unit ev₂ h₂]
+    · simp [inner] at off
+
 end Millipede.LabelSound
