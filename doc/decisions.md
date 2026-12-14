@@ -2289,3 +2289,33 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   precondition bounds leaves every caller's safety and contract unproved, because
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
   precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+
+## Cost in the sizes of the arguments (H5)
+
+`Core.Exp.sized` bounds the steps of a Core term by a `Core.SizeLin`, a constant plus a
+coefficient for the size of each argument, where `Core.Val.size` is a scalar's number or an array's
+or slice's length. `Core.Fn.steps_le_sized` proves it of a function's body, `Lower.statement` now
+bounds the units of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this
+one at the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
+`Link.FnBuild.coreWithinSized` proves the function's code keeps.
+
+- The analysis tracks facts of the form "variable `i` is no larger than argument `k`". A
+  parameter's cell has one, and a `let` of a known variable or of its length inherits it. A
+  loop whose upper bound is known, or whose body starts with the test `for i in 0...<min e n`
+  lowers to with a known snapshot of `e`, counts that argument's size times its body.
+- A fact survives a term that calls nothing and assigns no known variable as a whole and nothing
+  behind a reference, `Core.Exp.keeps`. Assigning an element or a field keeps a size, so those
+  are allowed. A `let` whose scope does not keep its fact leaves the variable unknown, so the
+  copy `let mut c := init` that the loop then assigns does not cost the loop its other facts.
+- A loop whose body's bound grows with the sizes counts its static bound, so the bound stays
+  linear. A nested loop over a slice is therefore counted as before.
+- The headline keeps one number per symbol. `RealisesWithin`, `CalleesWithin` and the potential
+  `Lin.callBound` checks take a callee's declared cost as a number, so a caller charges a callee
+  its number, and the sized bound reaches only the realisation of one function,
+  `RealisesCoreAt`, whose bound may depend on the call's arguments. `RealisesCore` is that with a
+  constant bound.
+- `Driver.sizedCost` is `Link.machineBound` with `Lower.tickSized` for the units of cost, which is
+  affine in them, and `Driver.roundSized` rounds it as the number is rounded, leaving a zero
+  coefficient zero. A declaration has `sizeCost` only when its cost is a number.
+- The CRC-32 of `Examples/Udp.lean` declares 2^31 steps and `32768 + 32768 * s.len` in the sizes,
+  which `Tests/Programs/CostSized.lean` checks.

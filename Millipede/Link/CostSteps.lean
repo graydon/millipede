@@ -12,8 +12,10 @@ runs the allocated function in a number of steps that `TickBounded` bounds by th
 charges, selected code takes at most twice the selected instructions for each of them, and the
 steps of the callees it calls, which the potential that `Lin.callBound` checks bounds by the units
 of cost, by `Backend.select_correct_within`. `core_realises_within` joins it with
-`Lower.statement`, which bounds the units of cost of the Flat run by `Core.Exp.stepBound` of the
-body, so the machine steps of a Core function are bounded by `machineBound`.
+`Lower.statement`, which bounds the units of cost of the Flat run by `Lower.tickBoundAt` at the
+call's arguments, so the machine steps of a Core function are bounded by `machineBound` of those.
+`Driver.declare_bound` and `Driver.declare_sized` relate the declared cost and the cost in the
+sizes of the arguments to `machineBound`.
 
 `TickBounded` is proved from the build's check that every cycle of the allocated code charges
 cost, `Lin.tickSpan`, by `tickBounded_of_span`.
@@ -120,8 +122,8 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
 
 /-- **The machine code of a compiled Core function realises its Core meaning in few steps**, when
 the symbols it calls realise theirs each within a cost and Lin runs the allocated function in steps
-bounded by its units of cost. The steps are at most `machineBound` of `Exp.stepBound` of the body,
-by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
+bounded by its units of cost. The steps of a call are at most `machineBound` of
+`Lower.tickBoundAt` at its arguments, by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
 theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
@@ -272,7 +274,8 @@ theorem dotNat_le_map {f : Nat → Nat} (grows : ∀ x, x ≤ f x) :
 theorem le_roundSized (b : Core.SizeLin) (sizes : List Nat) :
     b.eval sizes ≤ (Driver.roundSized b).eval sizes := by
   have := le_powerOfTwoAbove b.const
-  have := dotNat_le_map le_powerOfTwoAbove b.perArg sizes
+  have := dotNat_le_map (f := fun c => if c = 0 then 0 else Driver.powerOfTwoAbove c)
+    (fun c => by split <;> first | omega | exact le_powerOfTwoAbove c) b.perArg sizes
   simp only [Core.SizeLin.eval, Driver.roundSized]; omega
 
 /-- What a declaration with a bound in the sizes of the arguments says of the driver's bounds:

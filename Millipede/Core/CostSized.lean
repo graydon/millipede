@@ -15,7 +15,9 @@ The analysis knows of some variables that their value is no larger than an argum
 `Facts` records. A parameter's own cell starts so, and a variable bound to the length of a known
 variable, or to a known variable, inherits the fact. A loop whose upper bound is a known variable
 runs at most that argument's size times, and so does a loop whose body starts by leaving when its
-counter reaches a known variable, which is how `for i in 0...<min s.len n` is written. Otherwise a
+counter reaches a known variable, which is how `for i in 0...<min s.len n` is written. A
+variable bound to a known one stays unknown when its scope assigns it, so that its assignments keep
+the other facts. Otherwise a
 loop counts its static bound, as `Exp.stepBound` does. A loop whose body itself grows with the
 sizes counts its static bound too, so the bound stays linear.
 
@@ -246,12 +248,17 @@ def loopSized (facts : Facts) (hi : Atom) (limit : Nat) (body : Exp) (bodyBound 
   | true, none, some k => .plus (1 + bodyBound.const) (.single k bodyBound.const)
   | _, _, _ => .plus 1 (.scale limit bodyBound)
 
+/-- The fact of the variable a `let` binds to `bound` for its body: `factOf`, when the body keeps
+it, so that a variable the body assigns is not known and its assignments keep the other facts. -/
+def letFact (facts : Facts) (bound body : Exp) : Option Nat :=
+  if body.keeps [factOf facts bound] then factOf facts bound else none
+
 mutual
 /-- The bound on the steps of a run of a term, as a linear function in the sizes of the arguments,
 from a store of which `facts` holds. -/
 def Exp.sized (facts : Facts) : Exp → SizeLin
   | .letIn _ bound body => .plus 1 (.add (bound.sized facts)
-      (body.sized (factOf facts bound :: Facts.after facts bound)))
+      (body.sized (letFact facts bound body :: Facts.after facts bound)))
   | .assign _ rhs => .plus 1 (rhs.sized facts)
   | .seq first second => .plus 1 (.add (first.sized facts) (second.sized (Facts.after facts first)))
   | .ite _ thenBranch elseBranch =>

@@ -221,10 +221,10 @@ def roundLin (e : Core.LinExpr) : Core.LinExpr :=
   { const := powerOfTwoAbove e.const,
     terms := e.terms.map fun term => (term.1, powerOfTwoAbove term.2) }
 
-/-- A linear function in the sizes of the arguments rounded up: its constant and each coefficient
-to a power of two. -/
+/-- A linear function in the sizes of the arguments rounded up: its constant to a power of two,
+and each coefficient that is not zero. -/
 def roundSized (b : Core.SizeLin) : Core.SizeLin :=
-  ⟨powerOfTwoAbove b.const, b.perArg.map powerOfTwoAbove⟩
+  ⟨powerOfTwoAbove b.const, b.perArg.map fun c => if c = 0 then 0 else powerOfTwoAbove c⟩
 
 /-! ## Cost -/
 

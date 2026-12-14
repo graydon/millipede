@@ -439,7 +439,9 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
         · exact Exp.eval_keeps_facts ctx sizes bound facts st.tick _ ‹_› holds ran
         · exact FactsHold.nil _ _
       have second := Exp.eval_steps_sized ctx sizes body _ (st'.push v) o
-        (after.push fun k known => factOf_sound (st := st.tick) holds known ran) ranBody
+        (after.push fun k (known : letFact facts bound body = some k) =>
+          factOf_sound (st := st.tick) holds (by unfold letFact at known; split at known <;> first | exact known | cases known) ran)
+        ranBody
       simp only [State.tick, State.push, Outcome.pop, State.pop] at first second ⊢
       omega
     · rename_i signal st' _ ran

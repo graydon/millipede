@@ -17,8 +17,20 @@ function, which a real run does too.
   iteration of its loop, so a function that does much work besides a short loop overstates the
   loop's calls. A rise per unit of cost for each loop would need the loops in Lin's code.
 - The units of cost come from `Lower.tickBound`, in which a loop over a slice counts the large
-  constant that bounds such loops, so a function with such a loop declares a cost that means
-  little. Symbolic loop limits would make the bound linear in the input's length.
+  constant that bounds such loops, so the declared cost of a function with such a loop means
+  little. `Core.Decl.sizeCost` is a second bound, linear in the sizes of the arguments, which
+  `Link.FnBuild.coreWithinSized` proves a function's code keeps; the CRC-32 of
+  `Examples/Udp.lean` declares 2^31 steps, and `32768 + 32768 * s.len` in the sizes. The
+  headline's step bound still uses the numbers: `RealisesWithin`, `CalleesWithin` and
+  `Lin.callBound` take one number per symbol, so a caller charges a callee its declared cost.
+  Carrying `sizeCost` through them needs the sizes of a callee's arguments at each call site, and
+  `ProgramCode.Realises` and the headline's bound need the sizes of the entry's arguments.
+- `Core.Exp.sized` counts a loop by an argument's size only when its upper bound, or the variable
+  its first test compares the counter with, is no larger than an argument, and its body's bound
+  does not itself grow with the sizes. The second form, `for i in 0...<min s.len n`, also needs a
+  body that calls nothing and assigns no such variable. A loop of that form that calls a
+  function, a loop nested in a loop over a slice and a loop over a slice held in a field still
+  count their static bound.
 - A generic declaration estimates its instances' code from the cost model, so the instances of
   the examples that call nothing declare 100 to 1,600 times their code's cost, and an instance
   whose code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span
@@ -27,7 +39,9 @@ function, which a real run does too.
 - The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against
   `Core.Fn.costBound` under the cost model, while the declaration the driver gives the function,
   which the headline's step bound uses, is the bound its code keeps. The reference manual's
-  section on declared cost describes the first, and the two should become one.
+  section on declared cost describes the first, and the two should become one: the clause could
+  be checked against `Core.Decl.sizeCost`, once the elaborator sees the driver's declaration and a
+  clause's named quantities map to argument sizes.
 
 ## Programs that call C
 
