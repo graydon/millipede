@@ -22,17 +22,17 @@ open Millipede Millipede.Examples.Ct
 -- One step of the ladder: from the points `(x2, z2)` and `(x3, z3)`, whose difference has the
 -- u-coordinate `x1`, the double of the first and the sum of the two.
 mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe) : Unit := do
-  let mut a : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut aa : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut b : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut bb : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut e : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut c : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut d : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut da : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut cb : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut t : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut u : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut a : Fe := #v[0, 0, 0, 0, 0]
+  let mut aa : Fe := #v[0, 0, 0, 0, 0]
+  let mut b : Fe := #v[0, 0, 0, 0, 0]
+  let mut bb : Fe := #v[0, 0, 0, 0, 0]
+  let mut e : Fe := #v[0, 0, 0, 0, 0]
+  let mut c : Fe := #v[0, 0, 0, 0, 0]
+  let mut d : Fe := #v[0, 0, 0, 0, 0]
+  let mut da : Fe := #v[0, 0, 0, 0, 0]
+  let mut cb : Fe := #v[0, 0, 0, 0, 0]
+  let mut t : Fe := #v[0, 0, 0, 0, 0]
+  let mut u : Fe := #v[0, 0, 0, 0, 0]
   feAdd (&mut a) (&x2) (&z2)
   feMul (&mut aa) (&a) (&a)
   feSub (&mut b) (&x2) (&z2)
@@ -59,10 +59,10 @@ mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe) : Unit := do
 -- iterations, and past the kernel's depth for a body as long as `ladderStep`'s.
 mp def ladder (x2 z2 : &mut Fe) (k : &Arr (Secret UInt8) 32) (x1 : &Fe) (bits : usize)
     requires bits ≤ 255 : Unit := do
-  x2 := #v[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  z2 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  x2 := #v[1, 0, 0, 0, 0]
+  z2 := #v[0, 0, 0, 0, 0]
   let mut x3 : Fe := x1
-  let mut z3 : Fe := #v[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut z3 : Fe := #v[1, 0, 0, 0, 0]
   let mut swap : Secret UInt64 := 0
   for i in 0...<min bits 255 do
     let t := bits - 1 - i
@@ -82,14 +82,14 @@ mp def x25519 (out : &mut Arr (Secret UInt8) 32) (scalar : &Arr (Secret UInt8) 3
   let mut k : Arr (Secret UInt8) 32 := scalar
   k[0] := k[0] &&& 248
   k[31] := (k[31] &&& 127) ||| 64
-  let mut x1 : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut x1 : Fe := #v[0, 0, 0, 0, 0]
   feDecode (&mut x1) (&point)
-  let mut x2 : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut z2 : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut x2 : Fe := #v[0, 0, 0, 0, 0]
+  let mut z2 : Fe := #v[0, 0, 0, 0, 0]
   ladder (&mut x2) (&mut z2) (&k) (&x1) 255
-  let mut zi : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut zi : Fe := #v[0, 0, 0, 0, 0]
   feInvert (&mut zi) (&z2)
-  let mut r : Fe := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut r : Fe := #v[0, 0, 0, 0, 0]
   feMul (&mut r) (&x2) (&zi)
   feEncode (&mut out) (&r)
 
