@@ -8,8 +8,8 @@ public import Millipede.Examples.Poly1305
 This module joins the ChaCha20 block function of `Millipede/Examples/CtA.lean` and the Poly1305 of
 `Millipede/Examples/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
 encrypts a secret plaintext into a caller's buffer through a write cursor and appends the tag, and
-`aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds, so a
-failed check leaves the slice as it was.
+`aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
+so a failed check leaves the slice as it was.
 -/
 
 set_option experimental.vcgen true
