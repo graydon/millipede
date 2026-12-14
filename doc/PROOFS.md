@@ -278,19 +278,25 @@ prove that the selector's call matches it, from `SelTarget.cCallMeaning_view` an
 return address on the stack. The step is one machine step, as `ccall_step` states. A function whose result goes
 through a hidden pointer is an entry too. On A64 `callC` takes the pointer from `x8` and the other
 words from `x0`, on RV64 from `a0` as the first word, and on both it gives no result word back.
-A kit's `hidden` names the registers such a function takes its words from. A Lin function lists,
-in `cHidden`, the C functions it calls at such a signature: `lower` computes the list
-(`Lower.hiddenExterns`), and Linearize and the backend keep it. For a listed callee the selector
-emits `selectCallHidden`, which moves the words to those registers and calls, refusing a destination
-live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove it from the
-laws `hccall_step` and `hidden_cCall`, which `A64.hccall_step` and `RV64.hccall_step` prove with
-`ExitOk.of_cCallHidden`. The premise `CalleesRealise.hiddenAt` asks that the listed callees be
-exactly those whose address is such an entry, and `FnBuild.calleesWithin` proves it from
-`FnFacts.externs` and the facts `cHidden_made` and `cHidden_cCall` of `LinkTarget.Facts`. What the models trust beyond
-`DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh` checks it in both
-directions against gcc on x86-64 and AArch64 and clang on RISC-V, apart from the calls with a hidden
-result pointer on AArch64, and `Tests/CCallTargets.lean` runs a selected call on each model. The
-conformance of C that expects its 32-bit arguments sign-extended, as the RISC-V psABI has it, is
+A Millipede function whose result goes through a hidden pointer takes its words in the same
+registers, because the register convention gives the argument registers of each kind,
+`RegConv.argRegs`, from `hiddenArgs`: `x8` and then `x0` to `x7` on A64, `a0` to `a7` on RV64,
+and none on x86-64, where the kind changes no register. `SelTarget.ArgsAt`, `EntryOk`, `Realises`
+and `RealisesWithin` take the kind. A Lin function records its own kind in `hiddenResult` and lists,
+in `hiddenCalls`, the symbols it calls at such a signature, C or Millipede: `lower` computes both
+(`Lower.hiddenCalls`), and Linearize and the backend keep them. The entry pattern and the
+allocator's hints read the function's own kind. For a listed callee the selector emits
+`selectCallHidden`, which moves the words to those registers and the stack and calls, refusing a
+destination live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove
+it from the law `hccall_step` for a C entry, which `A64.hccall_step` and `RV64.hccall_step` prove
+with `ExitOk.of_cCallHidden`, and from `call_runs` at the hidden kind for a Millipede callee. The
+premise `CalleesRealise.hiddenAt` asks that the listed callees at C entries be exactly those whose
+entry returns through a hidden pointer, and `FnBuild.calleesWithin` proves it from
+`FnFacts.externs` and the fact `cHidden_made` of `LinkTarget.Facts`. In `Link/`, `CodeSite` carries
+the kind, which `ProgramCode.site` takes from the symbol's declared signature. What the models
+trust beyond `DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh`
+checks it in both directions against gcc on x86-64 and AArch64 and clang on RISC-V, and
+`Tests/CCallTargets.lean` runs a selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended, as the RISC-V psABI has it, is
 not checked.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V

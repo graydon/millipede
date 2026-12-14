@@ -79,7 +79,7 @@ def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) : List (Loc R
       !taken.contains loc && (!graph.acrossCall.getD slot false || conv.keptByCalls loc)
     let paramHint : List (Loc R) :=
       match fn.params.idxOf? slot with
-      | some i => (conv.args[i]?.map Loc.reg).toList
+      | some i => ((conv.argRegs fn.hiddenResult)[i]?.map Loc.reg).toList
       | none => []
     let moveHint : List (Loc R) :=
       (graph.moveHints.getD slot []).filterMap fun n => if n < slot then locs[n]? else none

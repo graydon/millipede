@@ -101,7 +101,7 @@ proof-only evidence. -/
 structure Entered (code : ReactorCode L run) (callee : Callee) (ret : BitVec 64)
     (entry : L.State) : Prop where
   /-- the entry is under the C convention, returning to `ret` -/
-  entryOk : L.EntryOk callee.addr [BitVec.ofNat 64 (run.rootAddr L)] ret callee.need entry
+  entryOk : L.EntryOk callee.addr false [BitVec.ofNat 64 (run.rootAddr L)] ret callee.need entry
     (run.entrySp L)
   /-- no byte is undefined -/
   defined : ∀ a, L.undef entry a = false
@@ -314,9 +314,12 @@ theorem call_answers (proved : L.Facts) {code : ReactorCode L run} (fits : Stack
       (by rw [length]; simp only [Core.Width.w64]; unfold HeadlineRun.rootBytes at *; omega)
   have argsNat : [BitVec.ofNat 64 (run.rootAddr L)].map BitVec.toNat = [run.rootAddr L] := by
     simp [rootNat]
+  -- the root passes by reference and the result is `Unit`, so no hidden result pointer is passed
+  have notHidden : Lower.Convention.hiddenOf .w64 run.entry.reactorSig = false := by
+    simp [Lower.Convention.hiddenOf, ok.conv, reactorConvention, Lower.ResultClass.isHidden]
   obtain ⟨outcome, steps, final, represents, ran, exit, within, cost⟩ :=
     ok.realises entry (run.entrySp L) ret [BitVec.ofNat 64 (run.rootAddr L)] linMem (fun _ => false)
-      reactorConvention [root] r entered.code entered.entryOk view entered.defined ok.conv
+      reactorConvention [root] r entered.code (notHidden ▸ entered.entryOk) view entered.defined ok.conv
       (by rw [argsNat, viewIs]) called
   rw [argsNat, viewIs] at represents
   refine ⟨steps, final, ran, cost, by rw [spTop] at within; exact within, ?_⟩

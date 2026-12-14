@@ -216,7 +216,8 @@ theorem entryCode (proved : L.Facts) (built : ProgramBuilt L run steps)
   have realised := realise_steps proved built linked step stepMember f fMember plain
   refine ⟨addr, rfl, by rw [built.symbols]; exact placed, ?_, realised.stackRoom addr placed,
     fits, stack, stepsFit, built.env ▸ realised.noC addr placed⟩
-  have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable realised.appends
+  have core := canonical_realisesCore sigOf (realised.typed _ sigOf).representable
+    (by simp [ProgramCode.site, ProgramCode.hiddenResult, sigOf]) realised.appends
     (realised.codeCanonical placed)
   simp only [built.env, built.core, ← built.code] at core
   exact core

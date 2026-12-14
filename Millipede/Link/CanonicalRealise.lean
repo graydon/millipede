@@ -155,8 +155,9 @@ theorem realisesCore_canonical {L : LinkTarget} {env : L.Env} {code : List Backe
     {cost : Option Nat} {core : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
     {sig : Core.Sig} (sigOf : sigs sym = some sig) (representable : MeaningRepresentable sig (core sym))
     (realises : RealisesCore L env code addr need cost sig (core sym)) :
-    L.RealisesWithin env code addr need cost fun _ _ world args mem outcome =>
-      canonicalCalls .w64 core sigs sym world args mem = some outcome := by
+    L.RealisesWithin env code addr need (Lower.Convention.hiddenOf .w64 sig) cost
+      fun _ _ world args mem outcome =>
+        canonicalCalls .w64 core sigs sym world args mem = some outcome := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined called
   obtain ⟨sig', conv, vals, canonical⟩ := canonicalCalls_call called
   have sameSig : sig' = sig := Option.some.inj (canonical.sig.symm.trans sigOf)
