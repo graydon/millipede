@@ -22,9 +22,10 @@ and then names each goal by where it comes from:
   operation, such as an index in range, which the automation usually discharges;
 - `post` for the postcondition of a function reached outside any loop.
 
-The name goes on with the branches of `match` and `if` that the goal's path takes, in order, as
-`Meta/Branch.lean` names them, so `post.find_err.then` is the postcondition reached through the
-arm `err` of a `match` on a call of `find` and then the branch `then` of an `if`.
+The name goes on with the branches of `match` and `if` that the goal's path takes, in order, so
+`post.find_err.then.insert_ok` is the postcondition reached through the arm `err` of a `match` on
+a call of `find`, the branch `then` of an `if`, and the arm `ok` of a `match` on a call of
+`insert`.
 
 A goal of a loop's proof also has its hypotheses named: in `loop_step`, the counter values done
 and left by the names the clause binds, the counter by its own name, the fact that splits the

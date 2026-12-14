@@ -9,8 +9,8 @@ public meta import Lean
 
 A proof of a function with `match` and `if` gets one goal for each path through the branches, and
 `mp_vcgen` names each goal by the branches its path takes, so that a proof addresses a goal by its
-path and an arm added elsewhere leaves the name alone. `label` wraps each branch of the partially
-evaluated normal form in `Branch.arm name`, which is the branch itself by definition, so the normal
+path and a branch added inside another arm leaves the name alone. `label` wraps each branch of the normal
+form, the Lean function that `mp def` derives from the body, in `Branch.arm name`, which is the branch itself by definition, so the normal
 form stays the denotation and the compiled code does not change.
 
 A branch's name comes from the source. An arm of a `match` on the result of a call is named by the

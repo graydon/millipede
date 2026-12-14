@@ -8,7 +8,8 @@ public import Millipede.Meta
 `mp_vcgen` names each goal by the branches of `match` and `if` that its path takes after the part
 of the proof it falls in, so `post.half_ok.then` is the postcondition reached through the arm `ok`
 of a `match` on a call of `half` and then the branch `then` of an `if`. A proof that addresses
-goals by these names keeps working when an edit adds an arm or a branch elsewhere.
+goals by these names keeps working when an edit adds a statement ahead of the branches or a branch
+inside another arm.
 
 `Before.classify` and `After.classify` are one function before and after an edit that adds a call
 ahead of the `match` and an `if` inside its arm `err`, and the two proofs are the same text.
@@ -60,7 +61,7 @@ mp prove classify by
   case post.half_ok.else =>
     have := hok _ ‹_›
     simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
-  all_goals simp_all [half.Pre]
+  all_goals grind [half.Pre, bump.Pre]
 
 end Before
 
@@ -92,7 +93,7 @@ mp prove classify by
   case post.half_ok.else =>
     have := hok _ ‹_›
     simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
-  all_goals simp_all [half.Pre, bump.Pre]
+  all_goals grind [half.Pre, bump.Pre]
 
 end After
 

@@ -835,12 +835,12 @@ of `loop_exit.i` has the variables and `hinv`. Lean's `case loop_step => tac` pr
 of a name, and `mp_case n₁ n₂ => tac` runs `tac` on every goal named `n₁` or `n₂`, where a name
 also matches a tag it begins or ends, as in `case`. So `mp_case post.find_err` addresses every
 postcondition under the arm `err` of the first `match`, and `remove_ok.insert_ok` every goal whose
-path ends so. When no goal has a name, `mp_case` fails with the names the goals have. A goal's name
+path ends so. When no goal answers to a name, `mp_case` fails with the names the goals have. A goal's name
 does not depend on how many goals come before it, so an edit that adds a statement before a loop
-leaves the proof of the loop as it was, and an arm or a branch added elsewhere leaves the names of
-the other paths, which `Tests/MetaInvariant.lean` and `Tests/MetaBranch.lean` check. An `if` with
-an early `return` added ahead of a `match` puts `else` in front of the paths after it, which a name
-that a path ends with still matches. `alloc` is proved so:
+leaves the proof of the loop as it was, and a branch added inside one arm leaves the names of the
+other arms' paths, which `Tests/MetaInvariant.lean` and `Tests/MetaBranch.lean` check. An `if`
+added ahead of a `match` puts `then` or `else` in front of the paths after it, which a name that a
+path ends with still matches. `alloc` is proved so:
 
 ```lean
 mp prove alloc by
