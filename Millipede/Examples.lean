@@ -16,6 +16,8 @@ public import Millipede.Examples.CtB
 public import Millipede.Examples.Aead
 public import Millipede.Examples.Record
 public import Millipede.Examples.Rfc8439
+public import Millipede.Examples.Rfc7693
+public import Millipede.Examples.Blake2s
 public import Millipede.Examples.SessionServer
 public import Millipede.Examples.LineProto
 public import Millipede.Examples.LineServer
