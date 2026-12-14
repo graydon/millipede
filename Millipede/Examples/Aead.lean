@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.Poly1305
+public import Millipede.Examples.AeadFacts
 
 /-!
 # The ChaCha20-Poly1305 AEAD
@@ -18,6 +19,7 @@ set_option mp.constantTime true
 namespace Millipede.Examples.Aead
 
 open Millipede Millipede.Lib Millipede.Examples.Ct
+open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords streamBlock Encrypted)
 
 /-- The longest message and the longest additional data, the payload of a TLS record. -/
 public abbrev maxLen : Nat := 16384
@@ -33,21 +35,38 @@ mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3) : Unit := do
     nw[i] := LE4.get nonce[i]
 
 -- The block of the key stream at the block counter `counter`.
+set_option mp.autoProve false in
 mp def keyBlock (kw : &Arr (Secret UInt64) 8) (counter : UInt64) (nw : &Arr UInt64 3)
-    (ks : &mut Arr (Secret UInt64) 16) : Unit := do
+    (ks : &mut Arr (Secret UInt64) 16)
+    ensures Words (nats kw) → Words (nats nw) →
+      nats ks' = blockOf (stateOf (nats kw) counter (nats nw)) : Unit := do
   let mut st : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   chachaState (&kw) counter (&nw) (&mut st)
   chachaBlock (&st) (&mut ks)
 
+mp prove keyBlock by
+  intro kw counter nw ks
+  vcgen [keyBlock]
+  all_goals simp_all [keyBlock.Post, chachaState.Post, chachaBlock.Post, chachaState.Pre,
+    chachaBlock.Pre]
+  -- the state of words is a list of words, so the block function's contract applies
+  all_goals exact fun hk hn => by apply_assumption; exact Rfc8439.words_stateOf hk hn _
+
 -- The byte `i % 64` of the block of the key stream `ks`.
 set_option mp.autoProve false in
-mp def inline streamByte (ks : &Arr (Secret UInt64) 16) (i : usize) : Secret UInt8 :=
+mp def inline streamByte (ks : &Arr (Secret UInt64) 16) (i : usize)
+    ensures result = (serialize (nats ks)).getD (i % 64) 0 : Secret UInt8 :=
   ((ks[i % 64 / 4] >>> ((i % 4).toUInt64 * 8)) &&& 255).toUInt8
 
 mp prove streamByte by
   intro ks i
   vcgen [streamByte]
   all_goals simp_all [streamByte.Post, Scalar.toNat, and_255_lt, sizeMax]
+  case vc1 =>
+    -- the byte of the word the index falls in, by shifting and masking
+    rw [← List.getD_eq_getElem?_getD, Rfc8439.getD_serialize,
+      Nat.mod_mod_of_dvd _ (by decide : 4 ∣ 64)]
+    exact Rfc8439.byte_of_shift _ _ (Nat.mod_lt _ (by decide))
   all_goals omega
 
 -- The ciphertext of `src` from block counter one, written through `w`. The ciphertext is
@@ -55,43 +74,73 @@ mp prove streamByte by
 set_option mp.autoProve false in
 mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Secret UInt8])
     (w : &mut Writer UInt8) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
-    ensures w'.pos = w.pos + src.len : Unit := do
+    ensures w'.pos = w.pos + src.len ∧ (Words (nats kw) → Words (nats nw) →
+      w'.written = w.written ++ encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat)) :
+    Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min (declassify src.len) maxLen do
+  -- the bytes before `i` are encrypted, and `ks` holds the block of the key stream of byte `i - 1`
+  for i in 0...<min (declassify src.len) maxLen invariant pref _ =>
+      w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
+      (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
+        (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
     w.put (declassify (src[i] ^^^ streamByte (&ks) i))
 
 mp prove encryptTo by
-  intro kw nw src w_data w
-  -- the writer's position is the number of bytes of `src` the loop has passed
-  vcgen [encryptTo, encryptTo.Pre, encryptTo.Post] invariants
-    · fun pref _ (s : Option Empty × Arr UInt8 w_data.len × Window w.lo w.hi × Arr UInt64 16) =>
-        s.2.2.1.lo = w.lo + min pref.length src.len ∧ s.2.2.1.hi = w.hi
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  -- the room for each write, then the byte written and the block of the key stream it used
+  mp_case loop_step =>
+    have := Range.split_usize hsplit
+    first
+      | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
+      | obtain ⟨_, _, -⟩ := hinv; grind [encryptTo.Pre]
+      | refine Rfc8439.stream_step hsplit hinv (by grind) ‹_› (fun _hk _hn => ?_)
+          ‹streamByte.Post _ _ _› _ _
+        first
+          | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
+            simp_all
+          | simp_all
+  mp_case loop_entry => simp [Rfc8439.encrypted_zero]
+  mp_case loop_exit => exact Rfc8439.stream_exit (by grind [encryptTo.Pre]) hinv
   all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
-  all_goals grind [encryptTo.Pre, encryptTo.Post]
+  all_goals grind [encryptTo.Pre]
 
 -- The plaintext of `src` from block counter one, written through `w`, which stays secret.
 set_option mp.autoProve false in
 mp def decryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UInt8])
     (w : &mut Writer (Secret UInt8)) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
-    ensures w'.pos = w.pos + src.len : Unit := do
+    ensures w'.pos = w.pos + src.len ∧ (Words (nats kw) → Words (nats nw) →
+      w'.written = w.written ++ encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat)) :
+    Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  for i in 0...<min (declassify src.len) maxLen do
+  -- the bytes before `i` are decrypted, and `ks` holds the block of the key stream of byte `i - 1`
+  for i in 0...<min (declassify src.len) maxLen invariant pref _ =>
+      w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
+      (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
+        (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
     w.put (src[i] ^^^ streamByte (&ks) i)
 
 mp prove decryptTo by
-  intro kw nw src w_data w
-  -- the writer's position is the number of bytes of `src` the loop has passed
-  vcgen [decryptTo, decryptTo.Pre, decryptTo.Post] invariants
-    · fun pref _ (s : Option Empty × Arr UInt8 w_data.len × Window w.lo w.hi × Arr UInt64 16) =>
-        s.2.2.1.lo = w.lo + min pref.length src.len ∧ s.2.2.1.hi = w.hi
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  -- the room for each write, then the byte written and the block of the key stream it used
+  mp_case loop_step =>
+    have := Range.split_usize hsplit
+    first
+      | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
+      | obtain ⟨_, _, -⟩ := hinv; grind [decryptTo.Pre]
+      | refine Rfc8439.stream_step hsplit hinv (by grind) ‹_› (fun _hk _hn => ?_)
+          ‹streamByte.Post _ _ _› _ _
+        first
+          | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
+            simp_all
+          | simp_all
+  mp_case loop_entry => simp [Rfc8439.encrypted_zero]
+  mp_case loop_exit => exact Rfc8439.stream_exit (by grind [decryptTo.Pre]) hinv
   all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
-  all_goals grind [decryptTo.Pre, decryptTo.Post]
+  all_goals grind [decryptTo.Pre]
 
 -- The tag of the ciphertext `ct` with the additional data `aad`, as four words of 32 bits: the
 -- Poly1305 of both, each padded to 16 bytes, and of their lengths as little-endian fields of eight
