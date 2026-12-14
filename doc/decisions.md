@@ -2291,7 +2291,10 @@ instantiates each variable as the join of its arguments at the parameters that n
 publishes the constants, the variables of each parameter and of the result, whether the function
 was checked, whether it releases, and its lattice. A slice's length has the slice's label for
 flows. Constant-time mode still treats a parameter slice's length as public, since a protocol's
-lengths are public and the language has no way to label one.
+lengths are public and the language has no way to label one. `Examples/Aead.lean` therefore
+releases the plaintext's length with `declassify`, which the ciphertext shows anyway. A length
+that is public while its elements are secret would need the observer to see the shape of secret
+values, a different statement of noninterference.
 
 The elaborator's check is not the guarantee. Labels are carried to Core, as `Fn.labels :
 Option LabelInfo` and `Decl.labels : Option FnLabels`, which hold each function's own labels with
