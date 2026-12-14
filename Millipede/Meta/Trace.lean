@@ -44,7 +44,7 @@ def Until (p q : Event → Prop) (trace : List Event) : Prop :=
   ∃ before e after, trace = before ++ e :: after ∧ q e ∧ Always p before
 
 /-- A property of traces that holds of every prefix of a trace it holds of. -/
-def PrefixClosed (P : List Event → Prop) : Prop := ∀ t t', t' <+: t → P t → P t'
+def PrefixClosed {α : Type} (P : List α → Prop) : Prop := ∀ t t', t' <+: t → P t → P t'
 
 /-- The event is a call of the extern `name`. -/
 def Calls (name : ExternName) (e : Event) : Prop := e.call.name = name
@@ -163,21 +163,24 @@ monitor, run on the trace, reaches a state that is a function of the root. That 
 root's data, so the monitor costs nothing at run time.
 -/
 
-/-- A deterministic automaton over events: its start state and its transition, `none` where it
-refuses the event. This is proof-only data. -/
-structure Monitor (σ : Type) where
-  /-- the state before any event -/
+/-- A deterministic automaton over letters, which are events unless `α` says otherwise: its start
+state and its transition, `none` where it refuses the letter. This is proof-only data. -/
+structure Monitor (σ : Type) (α : Type := Event) where
+  /-- the state before any letter -/
   start : σ
-  /-- the state after one more event, or `none` when the monitor refuses it -/
-  step : σ → Event → Option σ
+  /-- the state after one more letter, or `none` when the monitor refuses it -/
+  step : σ → α → Option σ
 
 namespace Monitor
 
+-- the states of a monitor
 variable {σ : Type}
+-- the letters a monitor reads
+variable {α : Type}
 
 /-- The state after the events of a trace, from `state`, or `none` when the monitor refuses one
 of them. -/
-def run (m : Monitor σ) (state : σ) : List Event → Option σ
+def run (m : Monitor σ α) (state : σ) : List α → Option σ
   | [] => some state
   | e :: rest =>
     match m.step state e with
@@ -185,28 +188,28 @@ def run (m : Monitor σ) (state : σ) : List Event → Option σ
     | none => none
 
 /-- The monitor accepts the trace: it refuses none of its events. -/
-def Accepts (m : Monitor σ) (trace : List Event) : Prop := ∃ state, m.run m.start trace = some state
+def Accepts (m : Monitor σ α) (trace : List α) : Prop := ∃ state, m.run m.start trace = some state
 
 /-- The root `root` conforms to the monitor after the trace: the monitor, run on the trace from
 its start, reaches the state `view` gives the root. -/
-def Conforms {R : Type} (m : Monitor σ) (view : R → σ) (root : R) (trace : List Event) : Prop :=
+def Conforms {R : Type} (m : Monitor σ α) (view : R → σ) (root : R) (trace : List α) : Prop :=
   m.run m.start trace = some (view root)
 
-@[simp, grind =] theorem run_nil (m : Monitor σ) (state : σ) : m.run state [] = some state := rfl
+@[simp, grind =] theorem run_nil (m : Monitor σ α) (state : σ) : m.run state [] = some state := rfl
 
-@[simp, grind =] theorem run_cons (m : Monitor σ) (state : σ) (e : Event) (rest : List Event) :
+@[simp, grind =] theorem run_cons (m : Monitor σ α) (state : σ) (e : α) (rest : List α) :
     m.run state (e :: rest) = (m.step state e).bind (m.run · rest) := by
   simp only [run]
   cases m.step state e <;> rfl
 
-@[grind =] theorem run_append (m : Monitor σ) (state : σ) (t u : List Event) :
+@[grind =] theorem run_append (m : Monitor σ α) (state : σ) (t u : List α) :
     m.run state (t ++ u) = (m.run state t).bind (m.run · u) := by
   induction t generalizing state with
   | nil => rfl
   | cons e t ih => cases h : m.step state e <;> simp [h, ih]
 
 /-- The traces a monitor accepts are closed under prefixes. -/
-theorem accepts_prefixClosed (m : Monitor σ) : PrefixClosed m.Accepts := by
+theorem accepts_prefixClosed (m : Monitor σ α) : PrefixClosed m.Accepts := by
   rintro t t' ⟨rest, rfl⟩ ⟨state, h⟩
   rw [run_append] at h
   cases found : m.run m.start t' with
@@ -214,19 +217,19 @@ theorem accepts_prefixClosed (m : Monitor σ) : PrefixClosed m.Accepts := by
   | some s => exact ⟨s, found⟩
 
 /-- A root that conforms after a trace accepted by the monitor. -/
-theorem Conforms.accepts {R : Type} {m : Monitor σ} {view : R → σ} {root : R} {t : List Event}
+theorem Conforms.accepts {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {t : List α}
     (h : m.Conforms view root t) : m.Accepts t := ⟨view root, h⟩
 
 /-- A root conforms after the events of a first call, when the monitor runs on them from its
 start to the state of the root after the call. -/
-theorem Conforms.init {R : Type} {m : Monitor σ} {view : R → σ} {root : R} {events : List Event}
+theorem Conforms.init {R : Type} {m : Monitor σ α} {view : R → σ} {root : R} {events : List α}
     (h : m.run m.start events = some (view root)) : m.Conforms view root events := h
 
 /-- A step keeps conformance: when the root conforms after a trace and the monitor runs on the
 step's events from the root's state to the state of the root after the step, the new root
 conforms after the longer trace. -/
-theorem Conforms.step {R : Type} {m : Monitor σ} {view : R → σ} {root root' : R}
-    {t events : List Event} (h : m.Conforms view root t)
+theorem Conforms.step {R : Type} {m : Monitor σ α} {view : R → σ} {root root' : R}
+    {t events : List α} (h : m.Conforms view root t)
     (runs : m.run (view root) events = some (view root')) :
     m.Conforms view root' (t ++ events) := by
   unfold Conforms at h ⊢
@@ -237,6 +240,31 @@ theorem gives {R : Type} (m : Monitor σ) (view : R → σ) : Gives (m.Conforms 
   closed := m.accepts_prefixClosed
   empty := ⟨m.start, rfl⟩
   implies _ _ h := h.accepts
+
+/-- The monitor `m` read through `letters`, which gives the letters of `m` that each letter of
+another alphabet stands for, or `none` for a letter the pulled-back monitor refuses. The
+pulled-back monitor moves on a letter as `m` moves on the letters it stands for. -/
+def comap {β : Type} (m : Monitor σ α) (letters : β → Option (List α)) : Monitor σ β where
+  start := m.start
+  step state b := (letters b).bind (m.run state)
+
+/-- A run of a pulled-back monitor is a run of the monitor over the letters the trace stands
+for. -/
+theorem run_of_comap {β : Type} {m : Monitor σ α} {letters : β → Option (List α)} :
+    ∀ {state final : σ} {t : List β}, (m.comap letters).run state t = some final →
+      m.run state (t.filterMap letters).flatten = some final
+  | _, _, [], h => h
+  | state, final, b :: rest, h => by
+    -- the first letter stands for `word`, after which the rest runs from the state `word` reaches
+    rw [run_cons] at h
+    cases found : letters b with
+    | none => simp [comap, found] at h
+    | some word =>
+      cases reached : m.run state word with
+      | none => simp [comap, found, reached] at h
+      | some next =>
+        simp only [comap, found, reached, Option.bind_some] at h
+        simp [found, run_append, reached, run_of_comap h]
 
 end Monitor
 

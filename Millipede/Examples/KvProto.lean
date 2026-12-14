@@ -11,8 +11,9 @@ body starts with a header of four big-endian fields, the opcode (one byte), the 
 identifier (four bytes), the length of the key and the length of the value (two bytes each), and
 the key and the value follow it. The server answers each request with one response frame, a 16-bit
 length and a body of a status byte, the request's identifier, the length of a value and the value.
-This module holds the codec, which `KvStore` and `KvServer` use, and the protocol as a monitor over
-the server's events.
+This module holds the codec, which `KvStore`, `KvServer` and `KvClient` use, and the protocol as a
+monitor over the messages between the server and a client, with the protocol of each party as its
+projection.
 
 `parse` reads a request's body through a read cursor, with the header's fields as byte-order
 fields, so a little-endian read of one is a type error, and it checks that the lengths the header
@@ -27,6 +28,12 @@ until the response's last byte is written. So the server answers each request wi
 response frame, and the monitor refuses a read that would start the next request early, a second
 response, and every event but an exit after the server closes. The end of input closes the server,
 and so does an exit between frames.
+
+`protocol` is the server's projection of `kvGlobal`, a monitor over the messages in both
+directions, along `kvPort`, which reads a read as a byte received, a write as a byte sent and an
+exit as the close of the output. A client reaches the world through the same externs, so
+`clientProtocol`, the client's projection along the same port, is the protocol seen from the other
+end.
 -/
 
 set_option experimental.vcgen true
@@ -95,19 +102,45 @@ public inductive Phase where
   | .idle | .closed => true
   | _ => false
 
-/-- The protocol as a monitor: the server owes the client a greeting, a response frame, before it
-reads anything; a read moves the monitor by the byte read, a write by the byte written, and an exit
-is allowed only between frames or after the close. -/
-@[expose] public def protocol : Trace.Monitor Phase where
+/-- The protocol between the server and a client, as a monitor over the messages between them: the
+server owes the client a greeting, a response frame, before the client sends anything; a byte to
+the server moves the monitor as a read of the server does, and a byte to the client as a write. The
+client may hang up at any point and the server only between frames or after the end of its input.
+A party may see the end of its input wherever it reads, because the other party may fail, and the
+server reads it as the client's close. -/
+@[expose] public def kvGlobal : Trace.Monitor Phase (Trace.Msg Trace.Chunk) where
   start := .owed
-  step phase e :=
-    if e.call.name = readName then phase.read (e.answer.result % 2 ^ 64)
-    else if e.call.name = putName then
-      match e.call.args with
-      | [b] => phase.write b
-      | _ => none
-    else if e.call.name = .syscall 60 ∧ phase.exits then some .closed
+  step phase m :=
+    match m.dir, m.payload with
+    | .toServer, .byte c => if c < 256 then phase.read c else none
+    | .toServer, .eof => phase.read 256
+    | .toServer, .close => some .closed
+    | .toClient, .byte b => phase.write b
+    | .toClient, .eof => some .closed
+    | .toClient, .close => if phase.exits then some .closed else none
+
+/-- What an event of either party is in the conversation: a read is the byte it receives, or the
+end of its input as 256; a write is the byte it sends; an exit closes its output. Both parties
+reach the world through the externs of this module. -/
+@[expose] public def kvPort (e : Event) : Option (List (Trace.Port Trace.Chunk)) :=
+  if e.call.name = readName then
+    if e.answer.result % 2 ^ 64 < 256 then some [.recv (.byte (e.answer.result % 2 ^ 64))]
+    else if e.answer.result % 2 ^ 64 = 256 then some [.recv .eof]
     else none
+  else if e.call.name = putName then
+    if e.call.args.length = 1 then some [.send (.byte (e.call.args.headD 0))] else none
+  else if e.call.name = .syscall 60 then some [.send .close]
+  else none
+
+/-- The server's protocol, the server's projection of `kvGlobal`: the server owes the client a
+greeting before it reads anything; a read moves the monitor by the byte read, a write by the byte
+written, and an exit is allowed only between frames or after the close. -/
+@[expose] public def protocol : Trace.Monitor Phase := kvGlobal.project kvPort .server
+
+/-- The client's protocol, the client's projection of `kvGlobal`: the client reads the greeting,
+then writes each request and reads its response; it may see the end of its input wherever it reads
+and exit at any point. -/
+@[expose] public def clientProtocol : Trace.Monitor Phase := kvGlobal.project kvPort .client
 
 /-! ## Requests -/
 
