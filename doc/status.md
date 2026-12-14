@@ -36,38 +36,50 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
 
 - `upper`, `http`, `capUpper` and `lineServer`, small reactors over standard input;
 - `kv`, a key-value server over a binary protocol built from nine units, whose trace conforms to
-  its protocol's monitor by `Millipede.Examples.Kv.kv_conforms`;
+  its protocol's monitor by `Millipede.Examples.Kv.kv_conforms` and writes the responses of a model
+  of the store to the requests it reads by `kv_serves`, and `kvClient`, a load generator whose
+  protocol is projected from the same global protocol as the server's, so that the two agree on
+  the bytes they exchange by `kv_session`;
 - `lruDemo`, which runs the LRU cache of `Examples/LruCache.lean` on a fixed sequence of requests,
   and the LRU cache server of `Examples/LruServer.lean`, which is compiled but not run and whose
   answers refine a list model by `Millipede.Examples.Lru.lru_refines`;
 - `crcRecords`, which checksums records with a CRC-32 whose cost is linear in its input;
 - `lz4c` and `lz4d`, an LZ4 codec in a frame with a CRC-32, whose decoder is proved safe on every
-  input;
+  input and whose block decoder computes a specification of the format, so that decoding what the
+  encoder writes gives back its input;
+- `gzip` and `gunzip`, a DEFLATE compressor with fixed codes and a decompressor of every block type,
+  proved safe on every input;
 - the ChaCha20-Poly1305 AEAD of `Examples/Aead.lean`, written in constant-time mode, whose four
   functions pass the label check over Core with two one-line release helpers trusted, called from a
-  C harness;
+  C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
+- BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
+  and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
 
 Most of these run against other implementations. When liblz4 is installed, as it is here, `lz4c` and
 `lz4d` exchange blocks with that reference library in both directions, and corrupted frames must
-make `lz4d` exit with a status rather than a signal. The AEAD matches OpenSSL's libcrypto on
-generated inputs and the vectors of RFC 8439, and the CRC-32 of `crcRecords` and of the LZ4 frame
-matches zlib's. The other reactors are compared with the Python reference
-`scripts/examples/reference.py`, and the corpus of `kv` holds malformed and split requests.
+make `lz4d` exit with a status rather than a signal. `gzip` and `gunzip` exchange files with the
+system's `gzip` in both directions, including its multi-member output, and corrupted files must
+make `gunzip` fail. The AEAD matches OpenSSL's libcrypto on generated inputs and the vectors of
+RFC 8439, X25519 matches OpenSSL and BLAKE2s Python's `hashlib`, and the CRC-32 of `crcRecords`
+and of the LZ4 frame matches zlib's. The other reactors are compared with the Python reference
+`scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`
+and `kvClient` run against each other over pipes.
 
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
-budget of 100,000 lines with its proofs, holds 78,524, of which `Compile` has 27,234, `Meta`
-10,050, `Target` 10,608, `Backend` 8,385, `Link` 6,991, `Object` 6,270, `Core` 4,613, `Translate`
-2,295 and `Lib` 1,945. The examples, 4,146 lines, and the tests, 8,508, are counted apart.
+budget of 100,000 lines with its proofs, holds 79,045, of which `Compile` has 27,234, `Meta`
+10,491, `Target` 10,608, `Backend` 8,385, `Link` 6,991, `Object` 6,270, `Core` 4,613, `Translate`
+2,295 and `Lib` 2,024. The examples, 9,929 lines, and the tests, 8,701, are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
 clean build exceeds the budget of five minutes for a build cycle. The slowest modules are the
-examples, of which `WireA`, `Lz4Block` and `Aead` take 90 to 125 seconds each to elaborate, and the
+examples, of which `Lz4Block` takes about 300 seconds to elaborate, nearly all of it in the proof
+of `decodeBlock`, and `WireA`, `Aead`, `Deflate` and `Field25519` 90 to 180 seconds each, and the
 slowest modules of the library, such as `Translate.Sound` and `Lib.Links`, take about 45
 seconds.
 
@@ -97,10 +109,11 @@ loop only the relation and the loop's `invariant` clause, so a precondition insi
 clause must follow from the relation. An atomic function takes no
 cursor, and a caller cannot cut a structure's field to lend it.
 
-Of the examples, the LZ4 round trip is tested rather than proved, the loops of the AEAD
-construction are tested against OpenSSL rather than proved against the RFC, and the LRU theorem
-is about the step's normal form, since that server makes no extern call. The key-value server
-reads and writes one byte per extern call.
+Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE is proved
+safe but not against a specification, the loops over blocks of BLAKE2s, HKDF and the X25519
+ladder are tested rather than proved, and the LRU theorem is about the step's normal form, since
+that server makes no extern call. The key-value server reads and writes one byte per extern call,
+and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the ends of the streams.
 
 ## Checks
 

@@ -1081,7 +1081,7 @@ monitor over known events into one step per event, so `grind` proves those contr
 
 ## Functional correctness of the examples
 
-Two examples prove what they compute, beyond safety and the movement of data.
+Several examples prove what they compute, beyond safety and the movement of data.
 `Examples.Kv.kv_conforms` of `Examples/KvServer.lean` proves that every prefix of the trace of
 the compiled key-value server is accepted by its protocol's monitor, whatever the client sends: the
 server answers each request with one response, and after it closes it only exits. The theorem
@@ -1092,10 +1092,28 @@ the oracle meets the program's assumptions, `kv.Assumed`, which include the cont
 that from `init`, the LRU cache server answers every sequence of requests as a list model of
 capacity 16 that evicts the least recently used key, `Examples/LruModel.lean`, with 0 for a miss.
 The server makes no extern call, so this theorem is about the normal form of its step and not
-about a trace. The contract of `chachaBlock` in `Examples/CtA.lean` states that it computes the
-block function of RFC 8439, `blockOf` of `Examples/Rfc8439.lean`, and `polyBlock` in
-`Examples/Poly1305.lean` that it multiplies modulo `2^130 - 5`, while the loops of the AEAD
-construction are tested against OpenSSL and not proved.
+about a trace.
+
+`Examples.Kv.kv_serves` of `Examples/KvServes.lean` goes further than `kv_conforms`: under the
+same hypotheses, every prefix of the server's trace writes the greeting and then the responses of a
+model of the store, `Examples/KvModel.lean`, to the frames it has read, in order. The contracts of
+the store, the parser and the server state each step in the model's terms, a second monitor whose
+state is the model and the bytes still owed carries them over the trace, and one induction turns a
+run of that monitor into the statement over the stream. `Examples.Kv.kv_session` of
+`Examples/KvSession.lean` joins the server's conformance to that of the client of
+`Examples/KvClient.lean`, both projected from one global protocol, by `Monitor.project_coupled`:
+over a channel that delivers each direction in order, the bytes the two exchange merge into a
+transcript the global protocol accepts.
+
+The contracts of the AEAD's `aeadSeal` and `aeadOpen` in `Examples/Aead.lean` state that they
+compute RFC 8439's sealing and opening, `Examples/Rfc8439.lean`, and `Aead.aeadSeal_opens` of
+`Examples/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contracts of
+LZ4's `decodeBlock` and `encodeBlock` in `Examples/Lz4Block.lean` state them over a list-level
+specification of the block format, `Examples/Lz4Spec.lean`, and `Lz4.encode_decode` of
+`Examples/Lz4RoundTrip.lean` that decoding what the encoder writes gives back its input. BLAKE2s's
+compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operations of
+`Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
+ladder are tested against Python and OpenSSL and not proved.
 
 ## Open claims
 
@@ -1270,5 +1288,9 @@ under `Millipede/` that holds each.
 | `Atomic.post_and`, `Atomic.keeps` | `Meta/AtomicRules.lean` | failure atomicity in a caller's proof |
 | `Examples.Kv.kv_conforms` | `Examples/KvServer.lean` | the key-value server conforms to its protocol |
 | `Examples.Lru.lru_refines` | `Examples/LruServer.lean` | the LRU cache server refines its model |
+| `Examples.Kv.kv_serves` | `Examples/KvServes.lean` | the key-value server answers as its model |
+| `Trace.Monitor.project_coupled` | `Meta/TwoParty.lean` | two conforming parties agree on the bytes |
+| `Examples.Aead.aeadSeal_opens` | `Examples/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
+| `Examples.Lz4.encode_decode` | `Examples/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 
