@@ -126,13 +126,20 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
     | .unit => pure (some (← `(True)))
     | _ => pure none
   let some result := result? | return some (none, generic)
+  -- the argument words of an extern whose parameters are all bytes, which read alike at every width
+  let result ← if g.params.all (·.2 matches .scalar .u8) then
+      let words ← ys.mapM fun y => `(UInt8.toNat $y:ident)
+      `($result ∧ ($e).call.args = [$words,*])
+    else pure result
   let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
     $result)
   -- an extern with a contract gives back a result that meets it where its event meets it
   let contract := (← getEnv).contains (c ++ `Assumption)
   let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
     $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* ($v).1)
-  let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig))
+  -- a byte parameter fits its encoding, and its word is its number
+  let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig) ++ #[``Millipede.toNat_lt_u8,
+    ``Millipede.toNat_le_255_u8, ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one])
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
