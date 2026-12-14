@@ -32,6 +32,7 @@ Millipede/Meta/Loop.lean
 Millipede/Meta/LoopClause.lean
 Millipede/Meta/LoopInvariant.lean
 Millipede/Meta/Module.lean
+Millipede/Meta/MonitorStep.lean
 Millipede/Meta/Ops.lean
 Millipede/Meta/Place.lean
 Millipede/Meta/Program.lean

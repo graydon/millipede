@@ -45,7 +45,7 @@ public inductive Phase where
   | closing (left : Nat)
   /-- the closing message is written, and only the exit may follow -/
   | closed
-  deriving DecidableEq
+  deriving @[expose] DecidableEq
 
 /-- The phase after one written byte, or `none` where the protocol writes nothing. -/
 @[expose] public def Phase.write : Phase → Option Phase

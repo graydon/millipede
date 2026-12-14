@@ -181,6 +181,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   lend `buf[a...<b]` to an atomic callee and see the buffer unchanged on failure. AEAD's `open`
   decrypts into the caller's slice, and a record layer, `openRecord`, has its failure guarantee
   proved with no proof written. Structure fields still cannot be cut.
+- F9, callee contracts in relations and stepping monitors: keep, at 128 lines fewer. The facts a
+  callee's contract and admission give now carry to a later call, so the key-value server's step
+  calls `act` twice, and `monitor_step` lets `grind` run protocol monitors, which replaced about
+  210 lines of hand proof with a few attributes. Preconditions across joins and loops in a `keeps`
+  proof are still lost, which any server that loops over its input will meet.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
