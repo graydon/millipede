@@ -34,12 +34,11 @@ the invariant `hinv`. In `loop_exit` the state and the invariant are named the s
 
 Every goal also has the hypotheses that the source names. A callee's postcondition is named after
 the callee, so a call of `Map.find` gives `h_find`, and the equation of a `match` arm or the test
-of an `if` is named after its branch, as `h_find_ok` or `h_then`. The test is read as the
-proposition it decides, so `if i < n` gives `h_then : i < n`. The function's own precondition is
-`h_pre`. A name that comes again on one path is numbered from its second time on, as `h_find_2`,
+of an `if` is named after its branch, as `h_find_ok` or `h_then`, and keeps the form `vcgen`
+gives it, such as `decide (i < n) = true`. The function's own precondition is `h_pre`. A name that comes again on one path is numbered from its second time on, as `h_find_2`,
 so an edit changes a goal's names only when it adds a call of the same callee or a branch of the
-same name ahead of them on that path. A goal whose hypotheses contradict each other outright, such
-as the failure of a bound that a branch's test gives, is closed.
+same name ahead of them on that path. A goal with a hypothesis `False`, or with a hypothesis and its
+negation, is closed.
 
 Lean's `case loop_step => tac` addresses the first goal of a name, as it does any tag, and
 `mp_case loop_step => tac` runs `tac` on every goal of the name, since one part of a loop's proof
@@ -130,29 +129,14 @@ def contractOf? (env : Environment) (part : String) (ty : Expr) : Option Name :=
       then some c.getPrefix else none
   | _ => none
 
-/-- The hypothesis `h` read as `p` or `¬p` when it is the test of an `if`, `decide p = true` or its
-negation, so that a proof uses it as it stands. -/
-def readTest (goal : MVarId) (name : Name) : MetaM MVarId := goal.withContext do
-  let some h := (← getLCtx).findFromUserName? name | return goal
-  let ty ← instantiateMVars h.type
-  let t := ty.not?.getD ty
-  let some (_, d, .const ``Bool.true _) := t.eq? | return goal
-  let (``decide, #[p, inst]) := d.getAppFnArgs | return goal
-  let eq ← mkAppOptM ``decide_eq_true_eq #[p, inst]
-  let (ty', eq) ← if ty.isAppOf ``Not then pure (mkNot p, ← mkCongrArg (mkConst ``Not) eq)
-    else pure (p, eq)
-  return (← goal.replaceLocalDecl h.fvarId ty' eq).mvarId
-
 /-- Name the hypotheses of `goal` by the source, in the order of the path: a callee's
 postcondition `h_find` after the callee `Map.find`, the equation of a `match` arm or the test of
 an `if` after its branch, as `h_find_ok` or `h_then`, and the function's own precondition `h_pre`.
-A name that comes again on the path is numbered from its second time, as `h_find_2`. The names
-of the branches' conditions are returned with the goal. -/
-def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM (MVarId × Array Name) := do
+A name that comes again on the path is numbered from its second time, as `h_find_2`. -/
+def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM MVarId := do
   let env ← getEnv
   let mut goal := goal
   let mut seen : Std.HashMap String Nat := {}
-  let mut tests := #[]
   -- a branch's label directly follows its condition, when the branch has one
   let mut prev : Option LocalDecl := none
   for d in decls do
@@ -167,9 +151,8 @@ def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM (MVarId × 
       seen := seen.insert base k
       let name := Name.mkSimple (if k == 1 then s!"h_{base}" else s!"h_{base}_{k}")
       goal ← goal.rename h.fvarId name
-      if (takenOf? d).isSome then tests := tests.push name
     prev := some d
-  return (goal, tests)
+  return goal
 
 /-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in and
 those the source names, and take away the labels and the trivial hypotheses that `vcgen`
@@ -188,17 +171,28 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   -- the branches taken, in the order the program takes them
   let taken := decls.filterMap takenOf?
   let tag := taken.foldl (fun t (_, n) => t.str n) kind
-  let (goal, tests) ← nameSourceHyps goal decls
-  let mut goal := goal
+  let mut goal ← nameSourceHyps goal decls
   -- the hypotheses of an outer loop are named first, so an inner loop's shadow them
   for o in origins do goal ← nameHyps goal o
   for o in origins do goal ← goal.clear o.decl.fvarId
   for (d, _) in taken do goal ← goal.clear d.fvarId
   for d in decls do
     if (← instantiateMVars d.type).isAppOf ``Lean.Order.top then goal ← goal.tryClear d.fvarId
-  for t in tests do goal ← readTest goal t
   goal.setTag tag
   return goal
+
+/-- Close `goal` when a hypothesis is `False` or is the negation of another, as the same term, and
+say whether it was closed. The test is syntactic, so it costs little on large contexts. -/
+def closeContradiction (goal : MVarId) : MetaM Bool := goal.withContext do
+  let decls := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
+  let types ← decls.mapM fun d => instantiateMVars d.type
+  for (d, ty) in decls.zip types do
+    if ty.isConstOf ``False then
+      goal.assign (← mkFalseElim (← goal.getType) d.toExpr); return true
+    let some p := ty.not? | continue
+    if let some i := types.findIdx? (· == p) then
+      goal.assign (← mkAbsurd (← goal.getType) decls[i]!.toExpr d.toExpr); return true
+  return false
 
 /-- `mp_name_vcs` names each goal by where it comes from, after `vcgen`. -/
 elab "mp_name_vcs" : tactic => do
@@ -211,8 +205,8 @@ elab "mp_name_vcs" : tactic => do
   for g in named do
     setGoals [g]
     evalTactic (← `(tactic| try dsimp only at *))
-    evalTactic (← `(tactic| all_goals try contradiction))
-    out := out ++ (← getUnsolvedGoals)
+    for g in ← getUnsolvedGoals do
+      unless ← closeContradiction g do out := out.push g
   setGoals out.toList
 
 /-- `mp_vcgen [lemmas]` proves the specification of the function that `mp prove` proves by

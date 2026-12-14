@@ -2574,6 +2574,71 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
 
+## The LZ4 block decoder against a specification (E1)
+
+`Examples/Lz4Spec.lean` states the LZ4 block format as plain Lean over lists. A block parses into
+sequences, each with its literals, a match offset and a match length, and `Spec.decompress block
+capacity` is the expansion of the sequences when they parse, each match reaches back only into
+bytes already written, and the output fits. The decoder's postcondition now says that it computes
+exactly this.
+
+```lean
+ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
+  Spec.decompress (src.toList.take srcLen) m = some out ↔
+    result = ok out.length ∧ dst'.toList.take out.length = out
+```
+
+- The specification parses a sequence at a time, and the decoder reads a byte at a time. The proof
+  goes through a byte machine, `Decoder.step`, whose state is the decoder's variables. It has two
+  layers, in `Examples/Lz4Proof.lean`. The first is plain Lean: `Decoder.rest` gives, for a state
+  and the bytes left, what the specification makes of the whole block, and `Decoder.upto_rest`
+  shows by induction over the bytes that each step keeps it. The second is the decoder's own
+  proof, whose loop invariant `Decoder.Tracks` says that its variables are the machine's state
+  after the bytes read, or that it has returned an error where the machine fails.
+- The theorem is `decodeBlock.spec`, about the compiled function's normal form, and so it is
+  proved in `Lz4Block.lean` with `mp prove`. The function's body is private, so no other module
+  can prove a stronger postcondition of it. `Lz4Block` imports `Lz4Proof` for the lemmas.
+- Each path through the loop's body has its own lemma in `Lz4Proof`, stated in the terms the
+  verification conditions use, such as `tracks_write` for a literal and `tracks_match` for a
+  match's first bytes. The proof normalizes each remaining goal and closes it with the lemma of
+  its path, and its side conditions are linear arithmetic. The proof of `decodeBlock` runs with
+  `mp.proofHeartbeats` at 600000, half as much again as the default, because its goals are many
+  and their contexts large.
+- The copy loops run over `0...<min e N` and break at `e`, and the invariant is asked at the whole
+  range after a break or a return, so their invariants count `min pref.length e`, and an early
+  return is stated as an implication from `result`.
+- `subst_vars` over goals with many hypotheses about arrays of size `n` is the slowest step, so the
+  proof substitutes once and turns the loop's count of iterations into two inequalities, which
+  `subst_vars` leaves alone.
+
+## The LZ4 compressor's round trip (E1)
+
+`encodeBlock` now promises that its output decompresses to its input, for every input it accepts
+and every capacity at least the input's length.
+
+```lean
+ensures ∀ k, result = ok k → k ≤ dst.len ∧
+  ∀ cap, src.len ≤ cap → Spec.decompress (dst'.toList.take k) cap = some src.toList
+```
+
+- Each part of the compressor states the bytes it appends: `putExt` the bytes `Enc.extBytes`,
+  `putLiterals` the token and literals `Enc.litBytes`, and `putMatch` the offset and extension
+  `Enc.matchBytes`. A sticky writer may fail, so each says this only when the writer's flag is
+  still set, and that the flag was set before the call.
+- `read4` returns `Enc.quad`, the four bytes at a position, and `matchLength` that the bytes past
+  the first four agree at the two positions over the length it returns. Equal values of `read4`
+  give the first four, and the two together are the fact that a match copies bytes equal to the
+  ones it replaces, which `Enc.copyMatch_take` turns into the input.
+- The loop's invariant `Enc.Prefix` is stated about the parse that `Spec.decompress` runs, fused
+  with its expansion: whatever bytes follow, the parse of what is written and those bytes is the
+  parse of those bytes from the input before `anchor`. This needs no lemma about the parse of a
+  concatenation, only that the parse of one sequence followed by more bytes is that sequence's
+  output and the parse of the rest, `Enc.blockFrom_seq`.
+- The decoder fails when the output would pass its capacity, so the round trip is stated at every
+  capacity of at least the input's length, the form a caller with a fixed output array needs.
+- `Examples/Lz4RoundTrip.lean` puts the two specifications together as `encode_decode`: a block
+  that `encodeBlock` wrote decodes under `decodeBlock` to the input. It is a theorem about the
+  two postconditions and needs nothing of either body.
 ## Goals named by their branches (V2)
 
 - `mp_vcgen` appends to a goal's name the branches its path takes, after the part of the proof
@@ -2776,12 +2841,14 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   `denote_eq` and the core term are unchanged and no new label is added. A branch's condition is
   the hypothesis directly before its `Branch.Taken` label when that is an equation or a negation;
   a postcondition is a hypothesis whose head is `f.Post` for a Millipede function `f`.
-- The test `decide p = true` of an `if` is rewritten to `p`, and its negation to `¬p`, because
-  every ported proof otherwise simplified it with `decide_eq_true_eq` before using it. The rewrite
-  runs after the labels are cleared, since replacing a hypothesis reintroduces those after it
-  under new identities.
-- `mp_vcgen` runs `contradiction` on every goal, because each ported proof began or ended with it
-  to close the goals where a branch's test and the failure of a bound check both hold.
+- The names change no hypothesis's type, so `simp` and `grind` see the goals they saw before. A
+  rewrite of each test `decide p = true` to `p` was tried and dropped: it sent the `grind` calls of
+  the LZ4 encoder's proofs past their heartbeats, since `grind` instantiates far more lemmas from an
+  inequality than from a `decide`.
+- `mp_vcgen` closes a goal with a hypothesis `False`, or with a hypothesis and its negation as the
+  same term, because each ported proof began or ended with `contradiction` for the goal where the
+  precondition's test fails. The check is syntactic because `contradiction` on every goal of the
+  LZ4 encoder used up the heartbeats of its proof.
 - Hypotheses that `vcgen` leaves anonymous for other reasons stay anonymous: the facts of a bound
   check on an index, the values a `match` arm binds and the final values of `&mut` arguments.
 - `Examples/LruCache.lean` (`Cache.touch`, `lookup`, `put`), `Lib/Map.lean` (`contains`, `find`,

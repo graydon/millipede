@@ -60,10 +60,12 @@ mp prove classify by
   -- an even word whose half is below 10, and one whose half is not
   case post.half_ok.then =>
     have := h_half.1 _ h_half_ok
-    rw [UInt64.lt_iff_toNat_lt] at h_then; simp_all [classify.Post]; omega
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_then
+    simp_all [classify.Post]; omega
   case post.half_ok.else =>
     have := h_half.1 _ h_half_ok
-    rw [UInt64.lt_iff_toNat_lt] at h_else; simp_all [classify.Post]; omega
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_else
+    simp_all [classify.Post]; omega
   all_goals grind [half.Pre, bump.Pre]
 
 end Before
@@ -91,10 +93,12 @@ mp prove classify by
   -- an even word whose half is below 10, and one whose half is not
   case post.half_ok.then =>
     have := h_half.1 _ h_half_ok
-    rw [UInt64.lt_iff_toNat_lt] at h_then; simp_all [classify.Post]; omega
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_then
+    simp_all [classify.Post]; omega
   case post.half_ok.else =>
     have := h_half.1 _ h_half_ok
-    rw [UInt64.lt_iff_toNat_lt] at h_else; simp_all [classify.Post]; omega
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_else
+    simp_all [classify.Post]; omega
   all_goals grind [half.Pre, bump.Pre]
 
 end After

@@ -674,7 +674,7 @@ mp def Map.contains (m : &(Map V n)) (k : UInt64) ensures (result = true ↔ m.g
 
 mp prove Map.contains by
   mp_vcgen
-  all_goals simp only [Map.contains.Post, Map.probe.Post, Map.probe.Pre] at *
+  all_goals simp only [Map.contains.Post, Map.probe.Post, Map.probe.Pre, decide_eq_true_eq] at *
   -- a full slot holds the key's entry, and otherwise the map has none
   case post.then =>
     by_cases hfull : m.tags[r] = 1
@@ -695,7 +695,7 @@ mp def Map.find (m : &(Map V n)) (k : UInt64)
 
 mp prove Map.find by
   mp_vcgen
-  all_goals simp only [Map.find.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
+  all_goals simp only [Map.find.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
   -- a full slot holds the key's entry, and otherwise the map has none
   case post.then.then =>
     exact ⟨fun v hv => by cases hv; exact (h_probe.get_full h_then h_then_2).2, fun h => nomatch h⟩
@@ -757,7 +757,7 @@ mp def atomic Map.update (m : &mut (Map V n)) (k : UInt64) (v : &V)
 
 mp prove Map.update by
   mp_vcgen
-  all_goals simp only [Map.probe.Post, Map.probe.Pre, beq_iff_eq] at *
+  all_goals simp only [Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq] at *
   -- the key's slot takes the new value
   case post.then.then =>
     refine ⟨fun _ => ⟨fun x => ?_, rfl⟩, nofun⟩
@@ -782,8 +782,8 @@ mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
 
 mp prove Map.remove by
   mp_vcgen
-  all_goals simp only [Map.remove.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, reduceCtorEq,
-    false_implies, implies_true, and_true, true_and, forall_const] at *
+  all_goals simp only [Map.remove.Post, Map.probe.Post, Map.probe.Pre, beq_iff_eq, decide_eq_true_eq,
+    reduceCtorEq, false_implies, implies_true, and_true, true_and, forall_const] at *
   -- the key's slot is marked removed
   case post.then.then =>
     refine ⟨fun x => ?_, Map.size_remove h_then_2⟩

@@ -353,7 +353,7 @@ mp prove Cache.put by
     Scalar.bound_usize] at *
   all_goals subst_vars
   all_goals simp only [reduceCtorEq, false_implies, implies_true, and_true, true_and,
-    forall_const, Result.ok.injEq, forall_eq'] at *
+    forall_const, Result.ok.injEq, forall_eq', decide_eq_true_eq] at *
   all_goals have := c.fits
   -- a cached key: its slot takes the value
   case touch.find_ok =>
