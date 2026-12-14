@@ -172,6 +172,15 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   an edit to another arm, and the cache, `Map` and `Links` proofs no longer say `vcN`. The proofs
   did not get shorter, since hypotheses are still found by type, and naming the hypothesis of each
   branch's condition is the next step.
+- L1, public lengths of slices: keep. A slice parameter's length is public whatever its elements'
+  label, and noninterference is proved in the standard form, where runs agree on the shapes of
+  secret values. AEAD's four functions are now checked over Core, with two one-line release
+  helpers left trusted, and the join that G3 needed for externs is gone. A slice of a secret local
+  array stays secret, because the proof over Core sees no types.
+- H1, atomic callees lent a cut slice: keep, in 22 lines. Two general `grind` rules let a caller
+  lend `buf[a...<b]` to an atomic callee and see the buffer unchanged on failure. AEAD's `open`
+  decrypts into the caller's slice, and a record layer, `openRecord`, has its failure guarantee
+  proved with no proof written. Structure fields still cannot be cut.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

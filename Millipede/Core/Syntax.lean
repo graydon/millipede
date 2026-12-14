@@ -137,6 +137,8 @@ structure FnLabels where
   result : SigLabel := {}
   /-- whether a call may append events to the world -/
   effectful : Bool := true
+  /-- whether each parameter is a slice, whose length is public whatever its elements' label -/
+  slices : List Bool := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- What Core's label check reads of a function: its own labels, the labels the declaration of

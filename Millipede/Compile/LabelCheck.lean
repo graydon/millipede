@@ -3,6 +3,7 @@ module
 public import Millipede.Core.Sem
 public import Millipede.Core.Decl
 public import Millipede.Core.Generic
+public import Millipede.Compile.InlineShape
 
 /-!
 # The label check over Core
@@ -23,6 +24,13 @@ A cell that holds a reference or a slice has the label of the cell it points int
 reference only by dereferencing it or by indexing a slice, so every write lands in a cell that
 holds no reference.
 
+A slice's length is public whatever the label of its elements when the slice is fixed. The array
+of a slice parameter is fixed, because the body reaches it only through the parameter, so the
+array keeps its length. A slice parameter is a fixed slice, and so is a slice of a fixed slice at
+public bounds, so two runs hold the same fixed slices. Any other slice's length has its elements'
+label, and a slice parameter, whose length the callee sees as public, is passed a fixed slice or a
+slice of public elements.
+
 The label of a term's value joins the labels of what it reads and the label of the control path,
 the program counter. A branch on a secret makes the program counter secret in its arms, where the
 check refuses a write to a public cell and a call that reaches the world. A `break`, `continue` or
@@ -37,13 +45,17 @@ namespace Millipede.LabelCheck
 
 open Millipede.Core
 
-/-- What the check knows of a cell of the store: whether its value is secret, and whether it
-holds a reference or slice, whose label is then that of the cell it points into. This is data. -/
+/-- What the check knows of a cell of the store: whether its value is secret, whether it holds a
+reference or slice, whose label is then that of the cell it points into, and whether it is fixed.
+This is data. -/
 structure Cell where
   /-- whether the value is secret -/
   secret : Bool
   /-- whether the cell holds a reference or a slice -/
   ref : Bool
+  /-- for a cell that holds no reference, whether it is a slice parameter's array, which the body
+  names only through its slices; for one that holds a reference, whether it is a fixed slice -/
+  fixed : Bool
   deriving DecidableEq, Repr, Inhabited
 
 /-- Why a check fails: a cell, by de Bruijn index, that must be secret, which the `let` that binds
@@ -103,13 +115,15 @@ def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
   | some cell => .ok ⟨cell.secret, false, some idx⟩
   | none => refuse "a variable is out of scope"
 
-/-- The labels of a place. A place starts from a variable that holds no reference, or
-dereferences a reference variable, or indexes a slice variable. -/
+/-- The labels of a place. A place starts from a variable that holds no reference and is not a
+slice parameter's array, or dereferences a reference variable, or indexes a slice variable. -/
 def placeLabel (cells : List Cell) : Place → Result PlaceLabel
   | .var idx =>
     match cells[idx]? with
     | some cell =>
-      if cell.ref then refuse "a reference is used as a place" else .ok ⟨cell.secret, false, some idx⟩
+      if cell.ref then refuse "a reference is used as a place" else
+      if cell.fixed then refuse "a slice parameter's array is named" else
+      .ok ⟨cell.secret, false, some idx⟩
     | none => refuse "a variable is out of scope"
   | .field base _ => placeLabel cells base
   | .index base i => do
@@ -129,38 +143,57 @@ def viewPlace (cells : List Cell) (p : Place) : Result PlaceLabel :=
   | .var idx => viewLabel cells idx
   | _ => placeLabel cells p
 
-/-- The label of a reference or slice that `bound` gives, when it is a borrow, a slice or a copy of
+/-- Whether a place is a fixed slice variable. -/
+def fixedSlice (cells : List Cell) : Place → Bool
+  | .var idx =>
+    match cells[idx]? with
+    | some cell => cell.ref && cell.fixed
+    | none => false
+  | _ => false
+
+/-- The label of the length of a place seen as an array or a slice: public for a fixed slice, and
+otherwise its elements' label joined with the label of the indices that choose it. -/
+def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
+  let l ← viewPlace cells p
+  return (l.root && !fixedSlice cells p) || l.index
+
+/-- The cell of a reference or slice that `bound` gives, when it is a borrow, a slice or a copy of
 a reference variable, or none for any other term: the label of the cell it points into, to which
-the indices and bounds that choose its target flow, and the variable whose `let` may raise it. -/
-def refBound (cells : List Cell) : Exp → Option (Result (Bool × Option Nat))
+the indices and bounds that choose its target flow, whether it is a fixed slice, and the variable
+whose `let` may raise the label. -/
+def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
   | .borrow _ p => some do
     let l ← placeLabel cells p
     if l.index && !l.root then refuse "a public place is borrowed at a secret index" else
-    return (l.root, l.direct)
+    return (⟨l.root, true, false⟩, l.direct)
   | .slice _ p lo hi => some do
     let l ← viewPlace cells p
     let bounds := (← atomLabel cells lo) || (← atomLabel cells hi)
     if (l.index || bounds) && !l.root then
       refuse "a public array is sliced at a secret index or bound" else
-    return (l.root, l.direct)
+    return (⟨l.root, true, !bounds && fixedSlice cells p⟩, l.direct)
   | .atom (.var idx) =>
     match cells[idx]? with
-    | some cell => if cell.ref then some (.ok (cell.secret, some idx)) else none
+    | some cell => if cell.ref then some (.ok (cell, some idx)) else none
     | none => none
   | .read (.var idx) =>
     match cells[idx]? with
-    | some cell => if cell.ref then some (.ok (cell.secret, some idx)) else none
+    | some cell => if cell.ref then some (.ok (cell, some idx)) else none
     | none => none
   | _ => none
 
 /-! ## Calls -/
 
 /-- The label of a call's argument for a parameter of type `ty`: a reference or slice argument has
-the label of the cell it points into, and any other the label of its value. -/
+the label of the cell it points into, and any other the label of its value. A slice parameter's
+length is public, so it is passed a fixed slice or one of public elements. -/
 def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
   if ty.isByRef then
     match a with
-    | .var idx => refLabel cells idx
+    | .var idx => do
+      let l ← refLabel cells idx
+      if l && Inline.isSlice ty && !fixedSlice cells (.var idx) then
+        refuse "a slice parameter is passed a slice whose length is secret" else .ok l
     | _ => refuse "a reference parameter is passed a literal"
   else atomLabel cells a
 
@@ -213,24 +246,21 @@ def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
   | .fn _ => labels.effectful
   | _ => true
 
-/-- The label of the result of a call of `callee` at the instantiation `inst`: a function's as its
-labels say, and an extern's its own label joined with the labels of its exclusive parameters. The
-answer's bytes are split over the exclusive parameters at offsets that the lengths of the earlier
-ones set, and a wide result takes the bytes left after them, so a secret slice's length shifts
-what every later final value and the result read. -/
-def callResult (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) : Bool :=
-  match callee with
-  | .fn _ => labels.result.at inst
-  | _ => labels.result.at inst || (exclusiveLabels tys (labels.params.map (·.at inst))).any id
-
 /-- The labels of the final values a call of `callee` gives at the instantiation `inst`: a
 function's as its labels say, and an extern's the label of its parameter joined with the label of
-its result, because the oracle chooses what an extern writes. -/
+its result, because the oracle chooses what an extern writes. The answer's bytes are laid over the
+exclusive parameters at offsets that their types and their lengths set, which are public. -/
 def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) :
     List Bool :=
   match callee with
   | .fn _ => labels.finals.map (·.at inst)
-  | _ => exclusiveLabels tys (labels.params.map fun p => p.at inst || callResult callee labels tys inst)
+  | _ => exclusiveLabels tys (labels.params.map fun p => p.at inst || labels.result.at inst)
+
+/-- Whether `slices` says which of the parameters of types `tys` are slices, those after its end
+none. -/
+def slicesFit (slices : List Bool) (tys : List Ty) : Bool :=
+  slices.length ≤ tys.length &&
+    slices ++ List.replicate (tys.length - slices.length) false == tys.map Inline.isSlice
 
 /-- Whether a label names no label variable. -/
 def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool := label.vars.isEmpty
@@ -245,11 +275,13 @@ def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bo
   let params := own.params.map (·.at inst)
   if !(callee matches .fn _) && !(own.params.all (·.fixed) && own.result.fixed) then
     refuse "an extern's labels name a label variable" else
+  if !slicesFit own.slices sig.params then
+    refuse "a callee's labels do not say which parameters are slices" else
   if !flowsAll argLs params then refuse "an argument does not flow to its parameter" else
   if reachesWorld callee own && pc then
     refuse "a call that reaches the world is made under a secret condition" else
   writesOk pc sig.params args argLs (finalLabels callee own sig.params inst)
-  return callResult callee own sig.params inst
+  return own.result.at inst
 
 /-! ## Terms -/
 
@@ -294,9 +326,7 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
     return .at pc (l.root || l.index) false
   | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
-  | cells, pc, .len p => do
-    let l ← viewPlace cells p
-    return .at pc (l.root || l.index) false
+  | cells, pc, .len p => do return .at pc (← lenLabel cells p) false
   | cells, pc, .mk _ args => do
     return .at pc ((← args.mapM (atomLabel cells)).any id) false
   | cells, pc, .ctor _ _ a => do return .at pc (← atomLabel cells a) false
@@ -305,15 +335,15 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
   | cells, pc, .letIn _ bound body =>
     match refBound cells bound with
     | some label => do
-      let (target, direct) ← label
-      match check scope (⟨target, true⟩ :: cells) pc body, direct with
+      let (cell, direct) ← label
+      match check scope (cell :: cells) pc body, direct with
       | .error (.raise 0), some idx => .error (.raise idx)
       | r, _ => unbind r
     | none => do
       let b ← check scope cells pc bound
       let after := pc || b.exit
-      let o ← match check scope (⟨b.value, false⟩ :: cells) after body with
-        | .error (.raise 0) => unbind (check scope (⟨true, false⟩ :: cells) after body)
+      let o ← match check scope (⟨b.value, false, false⟩ :: cells) after body with
+        | .error (.raise 0) => unbind (check scope (⟨true, false, false⟩ :: cells) after body)
         | r => unbind r
       return .at pc o.value (b.exit || o.exit)
   | cells, pc, .assign p rhs => do
@@ -336,7 +366,7 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
   | cells, pc, .matchEnum p arms => do
     let l ← placeLabel cells p
     let inner := pc || l.root || l.index
-    let o ← unbind (checkArms scope (⟨inner, false⟩ :: cells) inner arms)
+    let o ← unbind (checkArms scope (⟨inner, false, false⟩ :: cells) inner arms)
     return .at pc (inner || o.value) o.exit
   | cells, pc, .switch a _ arms dflt => do
     let la ← atomLabel cells a
@@ -345,11 +375,11 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
     return .at pc (la || oa.value || od.value) (oa.exit || od.exit)
   | cells, pc, .loop _ lo hi _ body => do
     let inner := pc || (← atomLabel cells lo) || (← atomLabel cells hi)
-    let o ← unbind (check scope (⟨inner, false⟩ :: cells) inner body)
+    let o ← unbind (check scope (⟨inner, false, false⟩ :: cells) inner body)
     if o.exit && !inner then
       -- an iteration after a secret exit runs in one run only, so the body is checked again under
       -- a secret program counter
-      let o' ← unbind (check scope (⟨true, false⟩ :: cells) true body)
+      let o' ← unbind (check scope (⟨true, false, false⟩ :: cells) true body)
       return .at pc false o'.exit
     else return .at pc false o.exit
   | _, pc, .brk | _, pc, .cont => do
@@ -372,11 +402,11 @@ end
 
 /-- The labels of the cells a function's body starts with, innermost first: the parameters, the
 last one first, above the targets of the reference and slice parameters, which have their
-parameters' labels and hold no reference. -/
+parameters' labels and hold no reference. A slice parameter and its array are fixed. -/
 def entryCells (params : List Ty) (secret : List Bool) : List Cell :=
   let pairs := params.zip secret
-  (pairs.map fun pair => ⟨pair.2, pair.1.isByRef⟩).reverse ++
-    ((pairs.filter (·.1.isByRef)).map fun pair => ⟨pair.2, false⟩).reverse
+  (pairs.map fun pair => ⟨pair.2, pair.1.isByRef, Inline.isSlice pair.1⟩).reverse ++
+    ((pairs.filter (·.1.isByRef)).map fun pair => ⟨pair.2, false, Inline.isSlice pair.1⟩).reverse
 
 /-- Whether the labels of a function name only its own label variables. -/
 def _root_.Millipede.Core.FnLabels.closed (own : FnLabels) : Bool :=
@@ -390,6 +420,8 @@ def fnAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels) (inst :
   if own.params.length != f.sig.params.length then refuse "the labels do not fit the parameters" else
   if own.finals != exclusiveLabels f.sig.params own.params then
     refuse "the final values do not have their parameters' labels" else
+  if !slicesFit own.slices f.sig.params then
+    refuse "the labels do not say which parameters are slices" else
   let out ← check ⟨labels, result⟩ (entryCells f.sig.params params) false f.body
   if out.value && !result then refuse "a secret is returned as a public result" else .ok ()
 
