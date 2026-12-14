@@ -207,4 +207,253 @@ mp prove serve by
     handle.Pre, handle.Post, Io.Framed] at *
   all_goals first | contradiction | grind [Request.idOk, Reply.vlenOk, Io.gotOk, Io.lenOk]
 
+/-- The monitor's run on one event is its step. -/
+theorem protocol_run_one (p : Phase) (e : Event) : protocol.run p [e] = protocol.step p e := by
+  simp only [Trace.Monitor.run_cons, Trace.Monitor.run_nil]
+  cases protocol.step p e <;> rfl
+
+/-- Between responses, the connection's phase is that of the request being read. -/
+theorem Io.phase_reading {io : Io} (side : io.txLen ≤ io.txPos) :
+    io.phase = if io.hdr = 0 then .idle else if io.hdr = 1 then .lenHi io.lenHi else .body io.left :=
+  by simp [Io.phase, Nat.not_lt.mpr side]
+
+/-- A connection with a response at its start owes it. -/
+theorem phaseOf_owed {r : Server} (open_ : r.closed = false) (start : r.eng.io.txPos = 0)
+    (framed : r.eng.io.Framed) : phaseOf r = .owed := by
+  obtain ⟨two, -⟩ := framed
+  have ne : r.eng.io.txLen ≠ 0 := by dsimp only [usize] at *; omega
+  simp [phaseOf, Io.phase, open_, start, ne]
+
+/-- An exit between frames or after the close closes the server. -/
+theorem moves_exit {r r' : Server} {e : Event} (name : e.call.name = .syscall 60)
+    (between : r.closed = true ∨ (r.eng.io.hdr = 0 ∧ r.eng.io.txLen ≤ r.eng.io.txPos))
+    (closed : r'.closed = true) : protocol.run (phaseOf r) [e] = some (phaseOf r') := by
+  rw [protocol_run_one]
+  rcases between with c | ⟨h, side⟩
+  · simp [protocol, phaseOf, name, c, closed]
+  · by_cases c : r.closed = true
+    · simp [protocol, phaseOf, name, c, closed]
+    · simp [protocol, phaseOf, name, c, closed, Io.phase_reading side, h]
+
+/-- The end of input closes the server. -/
+theorem moves_end {r r' : Server} {e : Event} (open_ : r.closed = false)
+    (side : r.eng.io.txLen ≤ r.eng.io.txPos) (name : e.call.name = readName)
+    (ended : e.answer.result % 2 ^ 64 = 256) (closed : r'.closed = true) :
+    protocol.run (phaseOf r) [e] = some (phaseOf r') := by
+  rw [protocol_run_one]
+  by_cases h0 : r.eng.io.hdr = 0 <;> by_cases h1 : r.eng.io.hdr = 1 <;>
+    simp [protocol, phaseOf, open_, closed, name, Io.phase_reading side, h0, h1, Phase.read, ended]
+
+/-- Writing the next byte of a pending response moves the monitor along the response. -/
+theorem moves_put {r r' : Server} {e : Event} (wf : r.eng.io.Wf) (open_ : r.closed = false)
+    (pending : r.eng.io.txPos < r.eng.io.txLen) (fits : r.eng.io.txPos < 64)
+    (name : e.call.name = putName)
+    (args : e.call.args = [(r.eng.io.tx[r.eng.io.txPos]'fits).toNat])
+    (open' : r'.closed = false) (pos : r'.eng.io.txPos = r.eng.io.txPos + 1)
+    (len : r'.eng.io.txLen = r.eng.io.txLen) (tx : r'.eng.io.tx = r.eng.io.tx)
+    (hdr : r'.eng.io.hdr = r.eng.io.hdr) : protocol.run (phaseOf r) [e] = some (phaseOf r') := by
+  obtain ⟨-, between⟩ := wf
+  obtain ⟨h0, two, framed⟩ := between pending
+  have := (r.eng.io.tx[r.eng.io.txPos]'fits).toNat_lt
+  rw [protocol_run_one]
+  have b0 := (r.eng.io.tx[0]'idx0).toNat_lt
+  have b1 := (r.eng.io.tx[1]'idx1).toNat_lt
+  have bp := (r.eng.io.tx[r.eng.io.txPos]'fits).toNat_lt
+  by_cases p0 : r.eng.io.txPos = 0
+  · have l0 : 0 < r.eng.io.txLen := by dsimp only [usize] at *; omega
+    have l1 : 1 < r.eng.io.txLen := by dsimp only [usize] at *; omega
+    simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, tx, h0, p0,
+      Phase.write, l0, l1]
+    omega
+  by_cases p1 : r.eng.io.txPos = 1
+  · have l1 : 1 < r.eng.io.txLen := by dsimp only [usize] at *; omega
+    have hb : (r.eng.io.tx[1]'idx1).toNat < 256 := b1
+    by_cases e2 : 2 < r.eng.io.txLen
+    · have hz : ¬((r.eng.io.tx[0]'idx0).toNat * 256 = 0 ∧ (r.eng.io.tx[1]'idx1).toNat = 0) := by
+        dsimp only [usize] at *; omega
+      have heq : (r.eng.io.tx[0]'idx0).toNat * 256 + (r.eng.io.tx[1]'idx1).toNat =
+          r.eng.io.txLen - 2 := Nat.eq_sub_of_add_eq framed
+      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, p1, Phase.write, l1,
+        e2, hb]
+      simp only [hz, heq, ite_false]
+    · have hz : (r.eng.io.tx[0]'idx0).toNat * 256 = 0 ∧ (r.eng.io.tx[1]'idx1).toNat = 0 := by
+        dsimp only [usize] at *; omega
+      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, hdr, p1, h0,
+        Phase.write, l1, e2, hz, hb]
+  · have hb : (r.eng.io.tx[r.eng.io.txPos]'fits).toNat < 256 := bp
+    by_cases hl : r.eng.io.txPos + 1 < r.eng.io.txLen
+    · have hn : ¬r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
+      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, h0, hdr, p0, p1,
+        Phase.write, pending, hl, hn, hb]
+      dsimp only [usize] at *; omega
+    · have hn : r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
+      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, h0, hdr, p0, p1,
+        Phase.write, pending, hl, hn, hb]
+
+/-- Reading a byte of a request that is not its last moves the monitor along the request. -/
+theorem moves_read {r r' : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r.closed = false)
+    (side : r.eng.io.txLen ≤ r.eng.io.txPos) (name : e.call.name = readName)
+    (byte : b.toNat = e.answer.result % 2 ^ 64) (fed : feed.Post r.eng.io b false io')
+    (open' : r'.closed = false) (io : r'.eng.io = io') :
+    protocol.run (phaseOf r) [e] = some (phaseOf r') := by
+  obtain ⟨len, pos, -, -, -, h0, h1, h2⟩ := fed
+  have hb := b.toNat_lt
+  have hdr := r.eng.io.hdrOk
+  have side' : io'.txLen ≤ io'.txPos := by rw [len, pos]; exact side
+  rw [protocol_run_one]
+  simp only [protocol, phaseOf, open_, open', name, io, Io.phase_reading side,
+    Io.phase_reading side', ite_true, Bool.false_eq_true, ite_false]
+  rw [← byte]
+  have hb' : b.toNat < 256 := hb
+  by_cases c0 : r.eng.io.hdr = 0
+  · obtain ⟨-, d1, d2⟩ := h0 c0
+    simp [c0, d1, d2, Phase.read, hb']
+  by_cases c1 : r.eng.io.hdr = 1
+  · by_cases z : r.eng.io.lenHi * 256 + b.toNat = 0
+    · exact absurd ((h1 c1).1 z) (by simp)
+    · obtain ⟨-, d1, d2⟩ := (h1 c1).2 z
+      simp [c0, c1, d1, d2, Phase.read, hb', z]
+      dsimp only [usize] at *; omega
+  · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
+    by_cases z : r.eng.io.left ≤ 1
+    · exact absurd ((h2 c2).1 z) (by simp)
+    · obtain ⟨-, d1, d2⟩ := (h2 c2).2 (by dsimp only [usize] at *; omega)
+      simp [c0, c1, d1, d2, Phase.read, hb', z]
+
+/-- Reading the last byte of a request moves the monitor to the response it owes. -/
+theorem moves_last {r : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r.closed = false)
+    (side : r.eng.io.txLen ≤ r.eng.io.txPos) (name : e.call.name = readName)
+    (byte : b.toNat = e.answer.result % 2 ^ 64) (fed : feed.Post r.eng.io b true io') :
+    protocol.run (phaseOf r) [e] = some .owed := by
+  obtain ⟨-, -, -, -, -, h0, h1, h2⟩ := fed
+  have hb : b.toNat < 256 := b.toNat_lt
+  have hdr := r.eng.io.hdrOk
+  rw [protocol_run_one]
+  simp only [protocol, phaseOf, open_, name, Io.phase_reading side, ite_true, Bool.false_eq_true,
+    ite_false]
+  rw [← byte]
+  by_cases c0 : r.eng.io.hdr = 0
+  · exact absurd (h0 c0).1 (by simp)
+  by_cases c1 : r.eng.io.hdr = 1
+  · by_cases z : r.eng.io.lenHi * 256 + b.toNat = 0
+    · simp [c0, c1, Phase.read, hb, z]
+    · exact absurd ((h1 c1).2 z).1 (by simp)
+  · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
+    by_cases z : r.eng.io.left ≤ 1
+    · simp [c0, c1, Phase.read, hb, z]
+    · exact absurd ((h2 c2).2 (by dsimp only [usize] at *; omega)).1 (by simp)
+
+-- perform one action: exit after a close, write the next byte of a pending response, exit after a
+-- request to quit, or read the next byte of a request, serving it when it is the last
+set_option mp.autoProve false in
+mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
+    requires r.Wf
+    ensures r'.Wf ∧ r'.cfg = r.cfg ∧
+      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) :
+    Unit := do
+  if r.closed then
+    let _ := exit 0
+    return
+  if r.eng.io.txPos < r.eng.io.txLen then
+    let _ := putByte r.eng.io.tx[r.eng.io.txPos]
+    r.eng.io.txPos := r.eng.io.txPos + 1
+    return
+  if r.quit then
+    let _ := exit 0
+    r.closed := true
+    return
+  let c := readByte 0
+  if c > 255 then
+    r.closed := true
+    return
+  let last := feed (&mut r.eng.io) c.toUInt8
+  if !last then return
+  if r.served.val < 1000000000 then
+    Mono.incr (&mut r.served)
+    r.quit := serve (&mut r.eng) (&r.cfg) r.served.val
+    return
+  r.quit := serve (&mut r.eng) (&r.cfg) r.served.val
+
+/-- A byte read, under the contract of `readByte`, is at most 256. -/
+theorem read_bound {a : UInt64} {w : World} {e : Event}
+    (post : ∀ e', w ++ [e] = w ++ [e'] → readByte.Assumption e' → readByte.Post 0 a)
+    (assumed : Trace.Always readByte.Assumption [e]) : a.toNat ≤ 256 :=
+  post e rfl (by simpa using assumed)
+
+/-- A word below 256 is its byte. -/
+theorem byte_of {a : UInt64} {x : Nat} (h : a.toNat = x) (small : a.toNat < 256) :
+    a.toUInt8.toNat = x := by
+  subst h
+  simp [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt small]
+
+mp prove act by
+  intro ctx _ world r
+  intros
+  have h1 := exit.triple ctx
+  have h2 := putByte.triple ctx
+  have h3 := readByte.triple ctx
+  have := r.eng.io.lenOk
+  have := r.eng.io.posOk
+  have := r.eng.io.hdrOk
+  have := r.eng.io.lenHiOk
+  have := r.eng.io.leftOk
+  have := r.eng.io.flenOk
+  have := r.eng.io.gotOk
+  vcgen [act, act.Pre, act.Post, h1, h2, h3, Millipede.Spec.bind_ite,
+    Millipede.Effect.bindJoin_triple]
+  all_goals clear h1 h2 h3
+  all_goals simp only [act.Pre, act.Post, feed.Pre, serve.Pre, Mono.incr.Pre, Server.Wf,
+    decide_eq_true_eq, Bool.not_eq_true, Bool.not_eq_false, Bool.not_eq_eq_eq_not, Bool.not_true,
+    Nat.not_lt] at *
+  all_goals mp_split_hyps
+  all_goals try subst_vars
+  all_goals first
+    | contradiction
+    | (dsimp only [usize] at *; omega)
+    | (simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *; omega)
+    | (simp only [UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *; omega)
+    | exact ‹r.eng.io.Wf›.1
+    | refine ⟨_, rfl, ?_⟩
+    | exact ⟨‹_›, ‹_›, ‹_›⟩
+    | (exfalso; apply ‹¬(_ ∧ _)›; exact ⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩)
+    | skip
+  -- an exit after the close
+  case vc1 => exact ⟨⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩, trivial, fun _ => moves_exit ‹_› (.inl ‹_›) ‹_›⟩
+  -- the next byte of the response
+  case vc2 =>
+    refine ⟨⟨‹_›, ‹_›, ‹_›, ?_, ‹_›⟩, trivial,
+      fun _ => moves_put ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› rfl rfl rfl rfl⟩
+    have wf : r.eng.io.Wf := ‹_›
+    simp only [Io.Wf, Io.Framed] at wf ⊢
+    exact ⟨wf.1, fun _ => wf.2 (by dsimp only [usize] at *; omega)⟩
+  -- an exit after a request to quit
+  case vc12 =>
+    exact ⟨⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩, trivial,
+      fun _ => moves_exit ‹_› (.inr ⟨‹r.quit = true → r.eng.io.hdr = 0› ‹_›, ‹_›⟩) rfl⟩
+  -- the end of input
+  case vc13 =>
+    refine ⟨⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩, trivial, fun hA => moves_end ‹_› ‹_› ‹_› ?_ rfl⟩
+    have := read_bound ‹_› hA
+    simp only [UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *
+    omega
+  -- a byte of a request that is not its last
+  case vc15 =>
+    have fed := ‹feed.Post _ _ false _›
+    refine ⟨⟨‹_›, ‹_›, ‹_›, ?_, fun h => absurd h (by simp [*])⟩, trivial,
+      fun _ => moves_read ‹_› ‹_› ‹_› (byte_of ‹_› ‹_›) ‹_› ‹_› rfl⟩
+    obtain ⟨len, pos, -, left, -⟩ := fed
+    unfold Io.Wf
+    exact ⟨left, fun _ => by dsimp only [usize] at *; omega⟩
+  -- the last byte of a request, whose response is written
+  all_goals
+    have fed := ‹feed.Post _ _ true _›
+    obtain ⟨inv, start, framed, hdr, -⟩ := ‹serve.Post _ _ _ _ _›
+    obtain ⟨-, -, -, -, h0, -⟩ := fed
+    have z := hdr.trans (h0 rfl)
+    refine ⟨⟨inv, ‹_›, ‹_›, ?_, fun _ => z⟩, trivial,
+      fun _ => (moves_last ‹_› ‹_› ‹_› (byte_of ‹_› ‹_›) ‹feed.Post _ _ true _›).trans
+        (congrArg some (phaseOf_owed ‹_› start framed).symm)⟩
+    unfold Io.Wf
+    exact ⟨fun h => absurd (z.symm.trans h) (by decide), fun _ => ⟨z, framed⟩⟩
+
 end Millipede.Examples.Kv
