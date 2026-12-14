@@ -2249,3 +2249,43 @@ proved.
   where it had named the placeholder number of the size, which exceeds `2^64`.
 - A doc comment before `mp def` is refused with "expected 'bitfield', 'flags' or 'table'", so the
   functions of these modules have line comments, as `LineProto.lean` has plain block comments.
+## ChaCha20-Poly1305 (P2)
+
+`Millipede/Examples/Aead.lean` seals and opens as section 2.8 of RFC 8439 specifies, in
+constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Poly1305.lean`.
+`Examples/Rfc8439.lean` is the specification, in Lean over lists of numbers.
+
+- Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
+  The bound keeps every `usize` sum and the block counter below their limits, and an input over
+  it gives `err`. A loop over an input runs to `min len maxLen`.
+- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
+  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
+  the first write, and `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
+  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+  it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
+  `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
+  plaintext through a `Writer (Secret UInt8)`.
+- The tags are compared by or-ing the exclusive or of their words, and only `ctIsZero` of the
+  result is released, so the time of `aeadOpen` depends on whether the tags are equal and not on
+  where they differ.
+- Poly1305 keeps five limbs of 26 bits in 64-bit words. Between blocks the accumulator's second
+  limb may reach `2^27`, because one carry is left to the next block, and `polyFinish` carries in
+  full before it subtracts the prime in constant time. `polyPadded` always adds the bit `2^128`
+  to a block and pads the last one with zeros, which is the padding of section 2.8 and not the
+  general MAC of section 2.5.
+- `putTag` writes each word of the tag through `putWord`, because sixteen `put`s in one function
+  took 42 seconds to prove, and with the calls the module elaborates in 24 seconds less.
+- The specification computes each block of the key stream once, so that `decide +kernel` checks
+  the vectors of sections 2.4.2, 2.5.2 and 2.8.2 in `Tests/Programs/Aead.lean` in reasonable time.
+- The block function is proved against the specification: `chachaBlock`'s contract is
+  `nats out' = blockOf (nats input)` when the input's words are below `2^32`. A quarter round is
+  written with four locals and four writes, because a contract over four reads and writes of the
+  array in sequence made terms that `grind` could not finish.
+- `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
+  `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
+  lemma over words, and it shows every product and column sum fits in 64 bits.
+- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
+  precondition bounds leaves every caller's safety and contract unproved, because
+  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
+  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
