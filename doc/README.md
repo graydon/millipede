@@ -10,4 +10,5 @@ manual of the language, and `PROOFS.md` is a guide to the compiler's proofs: wha
 how they fit together, what is trusted and what is open. `PHASES.md` follows a program, for a
 reader from conventional compilers, through the phases of Lean and of Millipede and what crosses
 each boundary.
-`decisions.md` records the decisions made while building, with their reasons.
+`decisions.md` holds the standing rules that every change keeps, with their reasons, and
+`decisions/` holds the notes on each feature by area.

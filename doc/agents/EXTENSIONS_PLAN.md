@@ -379,9 +379,9 @@ minutes, and the following rules add to them.
   protocol handler, a codec or a table of a server, under `Millipede/Examples/` or
   `Millipede/Lib/`, and a test under `Millipede/Tests/`, each registered in its root file. Give the
   example two modules where the feature crosses a module boundary.
-- Record the decisions you take in `doc/decisions.md`, in a new section of your own at its end,
-  and replace the status lines of your entries in `LANGUAGE_EXTENSIONS.md` or
-  `PROOF_SHAPED_TYPES.md`. Prose follows `STYLE.md`.
+- Record the decisions you take in the matching file under `doc/decisions/`, stated as what holds
+  now, and a rule that later work must obey in `doc/decisions.md`. Replace the status lines of your
+  entries in `LANGUAGE_EXTENSIONS.md` or `PROOF_SHAPED_TYPES.md`. Prose follows `STYLE.md`.
 - Decide questions yourself; do not ask the owner. If a design turns out wrong or not worth
   building, stop, commit what is useful, and say so in the report.
 - The report names what is built and proved, each open claim by its exact name, what turned out
