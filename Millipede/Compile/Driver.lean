@@ -10,7 +10,7 @@ public import Millipede.Compile.Inline
 public import Millipede.Compile.Check
 public import Millipede.Compile.Borrow
 public import Millipede.Compile.LowerCorrect
-public import Millipede.Compile.LinTicks
+public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Toolchain
 public import Millipede.Backend.Realise
 public import Millipede.Object.Ledger
@@ -236,6 +236,20 @@ where
     | .nil => 0
     | .cons arm rest => expNodes arm + armNodes rest
 
+/-- The functions a Core term calls in the body of a loop, each once for every call. -/
+def loopCallees : Core.Exp → List String
+  | .letIn _ a b | .seq a b | .ite _ a b => loopCallees a ++ loopCallees b
+  | .assign _ rhs => loopCallees rhs
+  | .loop _ _ _ _ body => body.callees
+  | .matchEnum _ arms => armCallees arms
+  | .switch _ _ arms dflt => armCallees arms ++ loopCallees dflt
+  | _ => []
+where
+  /-- The functions the arms of a `match` call in the body of a loop. -/
+  armCallees : Core.ExpList → List String
+    | .nil => []
+    | .cons arm rest => loopCallees arm ++ armCallees rest
+
 /-- The types a Core term names. -/
 def expTypes : Core.Exp → List Core.Ty
   | .letIn ty bound body => ty :: (expTypes bound ++ expTypes body)
@@ -311,7 +325,7 @@ def cDecl (name : String) (sig : Core.Sig) (cost stack : Option Nat) : Core.Decl
 /-- The number a function's instructions are multiplied by in its declared cost: one more than
 the steps of Lin that a run charging `Lower.tickBound` units of cost may take, `span` for each unit
 and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine steps for each
-instruction of the selected code and, for a call, the callee's cost. -/
+instruction of the selected code. -/
 def costFactor (ticks span : Nat) : Nat := (ticks + 1) * span + 1
 
 /-- The Millipede functions that the term of a function calls with no declaration among
@@ -320,49 +334,40 @@ def undeclaredCalls {toolchain : Toolchain} (known : List Core.Decl) (fn : Compi
     List String :=
   fn.core.body.callees.filter fun sym => (Core.Decl.find? known sym).isNone
 
+/-- The declared cost of the callee `sym` among `known`, which a call of it takes at most. -/
+def declaredCost (known : List Core.Decl) (sym : String) : Nat :=
+  ((Core.Decl.find? known sym).map (·.cost.const)).getD 0
+
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
-cost is `costFactor` times twice the length of the selected code, plus `costFactor` times the
-declared cost of the callee of each call in the code, which bounds the machine steps of a call by
-`Link.machineBound`. A function charges at most `Lower.tickBound` units of cost, its code at most
+cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
+the callees may cost: the declared cost of each callee called outside a loop once, and of each
+callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
+`Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
-instruction and the cost of a callee. The stack is the frame and the callees' largest declared
-stack. A C function has a declaration among them, which bounds a call only when it declares its
-cost and its stack. A call of a callee that does not bound a call, or of a C function without a
-declaration, makes the bounds unbounded, and charges `cStack` for the stack of a C function
-without one. -/
+instruction. The stack is the frame and the callees' largest declared stack. A C function has a
+declaration among them, which bounds a call only when it declares its cost and its stack. A call
+of a callee that does not bound a call, or of a C function without a declaration, makes the bounds
+unbounded, and charges `cStack` for the stack of a C function without one. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   if let sym :: _ := undeclaredCalls known fn then
     throw s!"{fn.core.name} calls {sym}, which has no declaration"
   let length ← toolchain.codeLength fn.allocated
   let flatFn ← Lower.lowerFn toolchain.width fn.core
-  let factor : Nat := costFactor (Lower.tickBound toolchain.width fn.core flatFn)
-    ((Lin.tickSpan fn.allocated.code).getD 0)
+  let some calls := Lin.callBound fn.allocated.code (declaredCost known)
+    | throw s!"the calls of {fn.core.name} have no bound"
+  let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
+  let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
   let callees : List (Option Core.Decl) :=
     (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
-  let calleeCost : List Core.LinExpr := callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
+  let calleeTerms : List Core.LinExpr :=
+    callees.map fun callee => (callee.map (·.cost)).getD ⟨0, []⟩
   let calleeStack : Nat := (callees.map fun callee => (callee.map (·.stack)).getD cStack).foldr max 0
-  return { cost := { const := factor * (2 * length) + factor * (calleeCost.map (·.const)).sum,
-                     terms := calleeCost.flatMap fun c => c.terms.map fun t => (t.1, factor * t.2) },
+  return { cost := { const := factor * (2 * length) + calls.entry + calls.perTick * ticks,
+                     terms := calleeTerms.flatMap fun c =>
+                       c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
            stack := toolchain.frameBytes fn.allocated + calleeStack,
            bounded := callees.all fun callee => callee.any (·.bounded) }
-
-/-- The cost of one compiled function under its cost model: `Core.Fn.costBound` with each callee's
-declared cost in place of its name. A generic function declares its cost under the cost model, so
-an instance's own cost is checked against its declaration by this one. -/
-def modelCost (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
-    Except String Core.LinExpr := do
-  let bound : Core.LinExpr := fn.core.costBound fn.model toolchain.width
-  let mut cost : Core.LinExpr := { const := bound.const, terms := [] }
-  for (sym, count) in bound.terms do
-    match Core.Decl.find? known sym with
-    | none =>
-      unless fn.core.body.cCallees.contains sym do
-        throw s!"{fn.core.name} calls {sym}, which has no declaration"
-    | some callee =>
-      cost := { const := cost.const + count * callee.cost.const,
-                terms := cost.terms ++ callee.cost.terms.map fun term => (term.1, count * term.2) }
-  return cost
 
 /-- The C functions the units call, each with the cost and stack its declaration states, which the
 ledger lists as trusted: a function the units were not compiled against a declaration of, or
@@ -400,11 +405,15 @@ def calleeBounds (width : Core.Width) (known : List Core.Decl) (requests : List 
 
 /-- The declaration of a generic function, from its body and the declarations of the functions
 before it, which it may call if they are not generic, and of the instances among `requests` it
-calls. Its bounds are functions of the parameters, meant to hold for every instance: each node may
-cost what the cost model gives for the widest type the body names, a loop multiplies its body by
-its bound, and a call adds the callee's declared cost, which for an instance at the function's
-own parameters is a function of them too. The compile of each instance checks its own bounds
-against these. -/
+calls. Its bounds are functions of the parameters, meant to hold for every instance. Its cost is
+the bound `bounds` gives an instance, with each quantity of the instance's code estimated from the
+body: the length of the code by what the cost model allows for one pass over the body, which
+`checkCodeLength` checks of every function, its span by the instructions of one node and an entry,
+since the code of every node starts with a unit of cost, its units of cost by `Lower.tickBound`
+with no copy loop, and its callees by the declared cost of each call, and of each call in a loop
+once more for each unit; and the whole twice, since an instance's declaration rounds its bound up
+to a power of two. Nothing trusts these estimates: the compile of each instance checks its own
+declaration against this one. -/
 def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : List Core.Instance)
     (fn : Core.Fn) : Except String Core.Decl := do
   let width : Core.Width := toolchain.width
@@ -429,10 +438,15 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
   let widest : Core.LinExpr := typeWords.foldl Core.LinExpr.maxCw (.ofNat 0)
   let narrow : Core.CostModel := toolchain.costModel 0
   let perWord : Nat := (toolchain.costModel 1).node width fn.body - narrow.node width fn.body
-  let ctx : Core.Generic.BoundCtx :=
-    { params := fn.params, node := .ofNat (narrow.node width fn.body) + .ofNat perWord * widest,
-      callee := fun sym => (calleeCost.lookup sym).getD (.ofNat 0) }
-  let cost : Core.LinExpr := .ofNat narrow.entry + Core.Generic.expBound ctx fn.body
+  let node : Core.LinExpr := .ofNat (narrow.node width fn.body) + .ofNat perWord * widest
+  let length : Core.LinExpr := node * .ofNat (expNodes fn.body) + .ofNat narrow.entry
+  let span : Core.LinExpr := node + .ofNat narrow.entry
+  let ticks : Core.LinExpr := .ofNat 2 + Core.Generic.expBound
+    { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 } fn.body
+  let sumCosts (syms : List String) : Core.LinExpr :=
+    (syms.map fun sym => (calleeCost.lookup sym).getD (.ofNat 0)).foldl (· + ·) (.ofNat 0)
+  let cost : Core.LinExpr := .ofNat 2 * (((ticks + .ofNat 1) * span + .ofNat 1) *
+    (.ofNat 2 * length) + sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks)
   let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body) + calleeStack +
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
@@ -640,10 +654,10 @@ def nestedInstances (owner : CompiledUnit) (request : Core.Instance) : List Core
 the body the unit holds, against `known`, the declarations of the functions of `owner`'s module,
 of that module's imports and of the instances the body calls at the instance's arguments. The
 instance is compiled as a module of one function under the instance's symbol, and its unit
-declares it by the declaration its callers read, `Core.Decl.instantiate`, once its own bounds are
-checked to be within that declaration's. The declaration of the generic function must have the
-signature of the body the unit holds, so the instance has the signature its declaration gives, as
-`InstanceBuild.sig` proves. -/
+declares it by the declaration its callers read, `Core.Decl.instantiate`, once the declaration
+`declare` computes from its code is checked to be within that one. The declaration of the generic
+function must have the signature of the body the unit holds, so the instance has the signature its
+declaration gives, as `InstanceBuild.sig` proves. -/
 def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) : Except String CompiledUnit := do
   let some decl := Core.Decl.find? owner.interface.exports request.generic
@@ -656,13 +670,12 @@ def compileInstance (toolchain : Toolchain) (known : List Core.Decl) (owner : Co
   let fn : Core.Fn := instanceFn owner generic promised.name request
   let parts ← compileUnitParts toolchain known (instanceModule fn)
   let compiled ← compiledFn toolchain parts fn
-  let actual ← stage "declare" (bounds toolchain known compiled)
-  let cost ← stage "declare" (modelCost toolchain known compiled)
-  unless cost.terms.isEmpty && cost.const ≤ promised.cost.const do
+  let own ← stage "declare" (declare toolchain known compiled)
+  unless own.cost.terms.isEmpty && own.cost.const ≤ promised.cost.const do
     throw s!"instance: the cost of {promised.name} exceeds its generic declaration's bound"
-  unless actual.stack ≤ promised.stack do
+  unless own.stack ≤ promised.stack do
     throw s!"instance: the stack of {promised.name} exceeds its generic declaration's bound"
-  unless actual.bounded || !promised.bounded do
+  unless own.bounded || !promised.bounded do
     throw s!"instance: {promised.name} calls a function of unknown bounds"
   -- as for a module, the object defines only the instance and the unit lists the C functions its
   -- compiled body calls, so the linker tells its C calls from Millipede's by the declarations

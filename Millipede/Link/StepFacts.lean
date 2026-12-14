@@ -17,8 +17,8 @@ declaration that covers what its code needs.
 
 The declaration a caller reads of a module's function is the one `Driver.declare` computes from
 its code. The declaration of an instance is its generic function's at the instance's arguments,
-whose stack the compile checks to be at least the code's, and whose cost `InstanceCost.Statement`
-claims to be at least the code's. `DeclCovers` says what both give: the name and signature of the
+whose stack and cost the compile checks to be at least those of the declaration `Driver.declare`
+computes from the instance's code. `DeclCovers` says what both give: the name and signature of the
 declaration `Driver.declare` computes, at least its stack, and at least its cost when that is a
 number.
 -/
@@ -38,15 +38,6 @@ theorem declareGeneric_ok {toolchain : Toolchain} {known : List Decl} {requests 
   repeat' split at declared
   all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
   all_goals subst declared; simp
-
-/-- `declare` succeeds when `bounds` does. -/
-theorem declare_of_bounds {toolchain : Toolchain} {known : List Decl} {fn : CompiledFn toolchain}
-    {b : Bounds} (boundsOk : bounds toolchain known fn = .ok b) :
-    declare toolchain known fn = .ok
-      { name := fn.core.name, sig := fn.core.sig, cost := roundLin b.cost, stack := b.stack,
-        bounded := b.bounded,
-        inlineBody := if fn.published.inline then some fn.published else none } := by
-  simp [declare, bind, Except.bind, boundsOk, pure, Except.pure]
 
 /-- What `declareFns` gives a list of functions, generic or not: a declaration of each function's
 name, in order, a body published only of a function of the list, and a declaration that is not
@@ -250,7 +241,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk
     exact ⟨fn, decl, decl, fnOk, exported, declOk, DeclCovers.refl decl⟩
-  | inst owner request generic member held knownOk moduleIs noInstances compiled costCovered =>
+  | inst owner request generic member held knownOk moduleIs noInstances compiled =>
     obtain ⟨imports, module, instances, unit⟩ := step
     simp only at moduleIs noInstances compiled ⊢
     obtain ⟨build, rfl⟩ := Driver.compileInstance_ok compiled
@@ -302,14 +293,11 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
         · simp_all
       have sigIs : build.promised.sig = build.fn.core.sig := by
         rw [coreIs]; exact build.sig.symm
-      obtain ⟨own, declOk, ownName, ownStack⟩ : ∃ own, declare toolchain imports build.fn = .ok own ∧
-          own.name = build.fn.core.name ∧ own.stack = build.actual.stack :=
-        ⟨_, Driver.declare_of_bounds build.bounded, rfl, rfl⟩
-      have ownSig := (Driver.declare_name declOk).2.1
-      refine ⟨build.fn, own, build.promised, build.compiledFn, rfl,
-        by simpa [CompileStep.known] using declOk, ?_⟩
-      refine ⟨?_, sigIs.trans ownSig.symm, ownStack ▸ build.stackWithin,
-        costCovered build own declOk⟩
+      obtain ⟨ownName, ownSig, -⟩ := Driver.declare_name build.ownDeclared
+      refine ⟨build.fn, build.own, build.promised, build.compiledFn, rfl,
+        by simpa [CompileStep.known] using build.ownDeclared, ?_⟩
+      refine ⟨?_, sigIs.trans ownSig.symm, build.stackWithin,
+        fun bounded _ => ⟨build.knownWithin bounded, build.costWithin⟩⟩
       rw [ownName, coreIs]
       simp [Driver.InstanceBuild.instFn, Driver.instanceFn]
 

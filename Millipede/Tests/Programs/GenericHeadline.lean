@@ -19,11 +19,9 @@ each unit of an instance is the compile of an instance the units call in an earl
 defines its generic function, against declarations of earlier units, and the units link and load
 with the code's stack within the stack region.
 
-The cost of each instance is the claim `Link.InstanceCost.Statement`, which `report` checks too:
-the declaration the driver computes from the instance's code must bound a call by no more than the
-instance's declaration. The declarations bound the cost of an instance under the cost model, and
-the claim holds of three instances of `stack` and of no instance of `generic`, which `expected`
-pins. The link reads the units only in a file that is not a module, so
+Each compile of an instance checks that the declaration `Driver.declare` computes from the
+instance's code bounds a call by no more than the instance's declaration, so the cost of an
+instance needs no premise. The link reads the units only in a file that is not a module, so
 `scripts/test-multimodule.sh` runs `report` from such a file.
 -/
 
@@ -65,27 +63,9 @@ def instancesSeparate (toolchain : Toolchain) (sources linked : List CompiledUni
                   compiled.object == current.object &&
                     compiled.interface.exports.map (·.name) == current.interface.exports.map (·.name)
 
-/-- Whether the declaration the driver computes from the code of the instance `request`, compiled
-in `owner`, bounds a call by no more than the instance's declaration, as
-`Link.InstanceCost.Statement` claims. -/
-def instanceCostHolds (toolchain : Toolchain) (owner : CompiledUnit) (request : Instance) :
-    Bool := Option.isSome do
-  let known ← (Driver.instanceKnown toolchain owner request).toOption
-  let decl ← Decl.find? owner.interface.exports request.generic
-  let generic ← owner.generics.find? (·.name == request.generic)
-  let promised ← (decl.instantiate toolchain.width request.args).toOption
-  let fn := Driver.instanceFn owner generic promised.name request
-  let parts ← (Driver.compileUnitParts toolchain known (Driver.instanceModule fn)).toOption
-  let compiled ← (Driver.compiledFn toolchain parts fn).toOption
-  let own ← (Driver.declare toolchain known compiled).toOption
-  if !promised.bounded || !promised.cost.terms.isEmpty ||
-      own.bounded && own.cost.terms.isEmpty && own.cost.const ≤ promised.cost.const
-  then some () else none
-
 /-- The premises of the headline that a computation decides for a program of the units `sources`
 in link order and the entry `entry`, each as a line: the separate compiles of its modules and its
-instances, its link and load with the code's stack within the stack region, and for each instance
-whether its cost claim holds. -/
+instances, and its link and load with the code's stack within the stack region. -/
 def report (toolchain : Toolchain) (sources : List CompiledUnit) (entry : Link.ProgramEntry) :
     List String := Id.run do
   let some linked := (Driver.withInstances toolchain sources).toOption
@@ -100,26 +80,17 @@ def report (toolchain : Toolchain) (sources : List CompiledUnit) (entry : Link.P
     let built ← (Link.linkUnits toolchain linked entry).toOption
     let _ ← (Elf.load .x86_64 config built.executable).toOption
     if built.codeStack ≤ config.stackSize then some () else none
-  let costs := requests.map fun request =>
-    let owner := sources.find? (·.generics.any (·.name == request.generic))
-    s!"{request.symbol}: {owner.any (instanceCostHolds toolchain · request)}"
   return [s!"modules: {modulesSeparate sources linked}",
     s!"instances: {instancesSeparate toolchain sources linked requests}",
-    s!"links and loads: {loads}", s!"instance units: {linked.length - sources.length}"] ++ costs
+    s!"links and loads: {loads}", s!"instance units: {linked.length - sources.length}"]
 
 /-- What `report` gives for each program, by the name of its declaration: its compiles are
-separate, it links and loads, and the cost claim holds of some of its instances. The link reads
-the units only in a file that is not a module, so `scripts/test-multimodule.sh` compares the
-reports with these from such a file. -/
+separate, and it links and loads. The link reads the units only in a file that is not a module,
+so `scripts/test-multimodule.sh` compares the reports with these from such a file. -/
 def expected : List (String × List String) :=
   [("Millipede.Examples.Generic.generic",
-    ["modules: true", "instances: true", "links and loads: true", "instance units: 3",
-     "Millipede.Examples.Generic.fill$w$4: false", "Millipede.Examples.Generic.fill$b$16: false",
-     "Millipede.Examples.Generic.total$4: false"]),
+    ["modules: true", "instances: true", "links and loads: true", "instance units: 3"]),
    ("Millipede.Examples.Stack.stack",
-    ["modules: true", "instances: true", "links and loads: true", "instance units: 6",
-     "Millipede.Examples.Stack.size$w$32: true", "Millipede.Examples.Stack.pop$w$32: false",
-     "Millipede.Examples.Stack.push$w$32: false", "Millipede.Examples.Stack.tryPush$w$32: false",
-     "Millipede.Examples.Stack.peek$w$32: true", "Millipede.Examples.Stack.put$w$32: true"])]
+    ["modules: true", "instances: true", "links and loads: true", "instance units: 6"])]
 
 end Millipede.Tests.Programs.GenericHeadline

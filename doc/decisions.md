@@ -1671,14 +1671,11 @@ check's hints include.
   `work` the words of all the function's copy and zero loops, `Flat.Fn.work`. The sum over the
   whole function is cruder than the most a node copies, but it needs no argument about which
   types a node copies, because the lowering counts it.
-- A function's declared cost is `costFactor * (2 * length + c)`, with `costFactor` one more than
-  the Lin steps `tickBound` units of cost allow and `c` the sum of the declared costs of the callees
-  of every call instruction of the code, each call counted. It is `machineBound` with the largest
-  callee replaced by the sum, which is simpler to read back than a maximum. The bound multiplies
-  along chains of calls; `NEXT.md` says how counting calls would make it add.
-- `checkCodeLength` keeps its check against the cost model, because a generic declaration bounds
-  its instances under that model, and the check of an instance compares its cost under the model,
-  `Driver.modelCost`, with that declaration. Instances lie outside the headline.
+- A function's declared cost is `costFactor * 2 * length` and what its callees may cost, with
+  `costFactor` one more than the Lin steps `tickBound` units of cost allow. The section on
+  additive declared costs says how the callees are counted.
+- `checkCodeLength` keeps its check against the cost model, because a generic declaration
+  estimates the length of its instances' code by that model.
 - `Link.Pending.Cost.Statement` and `PassClaims` are gone rather than kept as proved statements.
   The claim assumed of the callees only that each realises its declaration or is a C function,
   while the proof needs what `FnBuild.realises` already has, that the functions its body calls
@@ -1907,6 +1904,51 @@ checks that need a type of the library of arenas lived in the examples.
   `Examples/Udp.lean`. A test of another program goes in a module of its own beside it, imported by
   `Millipede/Tests/Programs.lean`.
 
+## Additive declared costs
+
+A function's declared cost charges each callee by how often the code can call it, so costs add
+along a chain of calls. On the examples, the cost of `multiStep` falls from 134,217,728 to 65,536,
+of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7e25 to 7.0e13.
+
+- `Backend.SelectCorrectWithin` bounds the callees' steps by a potential of the Lin code,
+  `Lin.CallsBounded`, rather than by the largest callee's cost for every step of Lin. The potential
+  falls along each instruction by at least the cost of its callee and rises by at most `perTick`
+  for each unit of cost the instruction charges and by `perStep`. With `perStep` the largest
+  callee's cost and no potential it gives the bound it replaces, so the statement is stronger.
+- A potential is the right certificate because it needs no knowledge of loops: a run reaches an
+  instruction on no cycle at most once, and every cycle charges cost when `Lin.tickSpan` exists.
+  The proof is the same induction over Lin's steps that bounded the steps, with the potential and
+  the cost charged added to what it carries.
+- `Lin.callBound` computes the potential by relaxing longest paths from the last instruction to the
+  first until nothing changes. It tries as `perTick` the sum of the costs of the callees of the
+  calls that lie on a cycle, found by a search from each call, divided by 32, 16, 8, 4, 2 and 1,
+  and keeps the least the check accepts, since an iteration charges a unit for each node of its
+  body. None of this is trusted:
+  `Lin.checkCalls` checks the potential and `Lin.callBound_bounded` proves the check sound. The
+  compile refuses a function whose potential the check rejects, which no function `lower` accepts
+  should have, since the rise is enough for every cycle.
+- The declared cost is `costFactor * 2 * length + entry + perTick * tickBound`, from
+  `Driver.declaredCost` of each callee, and `Link.machineBound` is the same expression. A callee's
+  symbolic terms, which no concrete callee has today, are multiplied by `tickBound + 1`, since a
+  run reaches an instruction at most once between two units of cost.
+- The compile of an instance checks the declaration `Driver.declare` computes from the instance's
+  code against the instance's declaration, so the cost of an instance is a check and not a claim.
+  The generic declaration is the same expression as `bounds` with each quantity of the code
+  estimated from the body: the length by the cost model's allowance for one pass, which
+  `checkCodeLength` checks; the span by one node and an entry, since the code of each node starts
+  with a unit of cost; the units of cost by `Lower.tickBound` with no copy loop; and the calls by
+  each callee's cost, and for a call in a loop that cost again for each unit. The whole is doubled,
+  because an instance's own declaration rounds up to a power of two, which the instances of the
+  containers' `SortedVec` exceeded without it. The estimates are not trusted, and an instance
+  whose code exceeds them is refused.
+- The cost model becomes `16 + 16 * words` instructions a node and 64 at entry, from `64 + 16 *
+  words` and 128, which every function of the examples and tests still meets. A word keeps 16,
+  because a literal of bytes, such as the table of `Tests/MetaLayout.lean`, takes two
+  instructions for each byte, and `8 * words` refused it. The old constants made each estimated
+  factor some thirty times the code's, and the generic declaration multiplies two of them. The
+  instances of `generic` and `stack` that call nothing declare 100 to 1,600 times their code's
+  cost, so `genStep` declares 16,777,216 and `rpnStep` 1,073,741,824, where their declarations
+  had been 16,384 and 2,097,152 under a claim that was false for them.
 ## Instances under the headline
 
 The headline covered programs of concrete modules only, because `Link.Separate` did not list the
@@ -1927,10 +1969,8 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   that the code's stack be within its symbol's and that its own declaration bound a call by no
   more than its symbol's cost. `SelTarget.RealisesWithin.mono_need` and `RealisesCore.mono_cost`
   carry a realisation to the larger bounds.
-- The cost of an instance is `Link.InstanceCost.Statement`, which each compile of an instance
-  assumes. The driver checks an instance's cost under the cost model against its declaration, not
-  the bound from its code, and the claim fails for some instances of the example programs.
-  `Tests/Programs/GenericHeadline.lean` computes it and pins which.
+- The cost of an instance needs no premise: the compile checks the declaration from its code
+  against the instance's declaration, as the section on additive declared costs says.
 - A module either defines only generic functions or none, and calls instances only at arguments
   without placeholders, `CompileStep.separable`. A module that mixes the two is not covered: the
   position of a function among the unit's declarations would differ from its position among the

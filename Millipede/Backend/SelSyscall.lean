@@ -201,7 +201,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {mach : t.State} (at_ : t.CallStepAt image frameAt lin lin' mach)
     {args : List (Lin.Operand (Loc t.Reg))} {dst : Loc t.Reg}
     (hget : image.fn.code[lin.pc]? = some (.syscall args dst)) :
-    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
+    ∃ steps mach', t.CallStepDone image frameAt lin.pc lin' mach steps mach' := by
   obtain ⟨junk, hstep⟩ := at_.step
   have ok := select_ok at_.placed.selected
   have agrees := at_.at_.agrees

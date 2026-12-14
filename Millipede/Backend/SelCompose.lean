@@ -86,8 +86,9 @@ theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64
 the pattern of a running Lin state's next instruction, agreeing with it, a run of Lin that
 returns `last` is answered by a run of the machine that returns as `ExitOk` says, or ends the
 process on the way, and keeps the stack pointer in the call's stack, in as many instructions of
-the selected code, twice over, plus the steps of a callee, as Lin's run takes steps. The proof is an
-induction over Lin's steps. -/
+the selected code, twice over, as Lin's run takes steps, plus the steps of the callees it calls,
+which a potential of the code bounds by the cost Lin's run charges. The proof is an induction over
+Lin's steps. -/
 theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (placed : t.SelPlaced image) (run : t.EntryRun) (headed : t.State)
     (room : t.stackNeed image.placement image.fn ≤ run.sp.toNat) {last out : Lin.Returned 64}
@@ -103,7 +104,10 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
         t.SpWithin image.env mach steps
           (run.sp.toNat + t.retBytes - t.stackNeed image.placement image.fn)
           (run.sp.toNat + t.retBytes) ∧
-        ∀ limit, image.CalleesLe limit → steps ≤ count * (2 * image.instrs.length + limit) := by
+        ∀ callCost potential perTick perStep, image.CostsLe callCost →
+          Lin.CallsBounded image.fn.code callCost potential perTick perStep →
+          steps + perTick * lin.cost ≤ count * (2 * image.instrs.length) + potential lin.pc +
+            perTick * last.cost + perStep * count := by
   intro count
   induction count with
   | zero => intro lin mach _ hrun; simp [Lin.runSteps] at hrun
@@ -121,38 +125,55 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
     obtain ⟨steps, final, stepsLe, hsteps, within, exit⟩ := selectReturn laws patterns image placed
       run (t.stackNeed image.placement image.fn) headed at_
       (by rw [hstep, Option.map_some, hleave])
-    exact ⟨steps, final, hsteps, .inl exit, within, fun limit _ =>
-      Nat.le_trans stepsLe (Nat.le_trans (by omega : 2 * image.instrs.length ≤
-        2 * image.instrs.length + limit) (Nat.le_mul_of_pos_left _ (Nat.succ_pos _)))⟩
+    obtain ⟨-, -, costIs⟩ := Lin.step_returned hstep
+    exact ⟨steps, final, hsteps, .inl exit, within, fun _ _ _ _ _ _ => by
+      rw [costIs, Nat.succ_mul]; omega⟩
   | running lin' =>
   -- the machine answers Lin's step, reaching the next pattern or ending the process
   obtain ⟨first, mach', ran, within, next, firstLe⟩ : ∃ steps mach', t.CallStepDone image
-      (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin' mach
-      steps mach' := by
+      (run.frameAt (t.frameOf image.fn) (t.stackNeed image.placement image.fn) headed) lin.pc lin'
+      mach steps mach' := by
     have callAt : t.CallStepAt image _ lin lin' mach := ⟨placed, at_,
       by simp only [EntryRun.frameAt]; omega, by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
     rcases step_running_kind hstep with straight | ⟨_, _, _, hget⟩ | ⟨_, _, hget⟩
     · obtain ⟨mach', steps, stepsLe, codeRun, agrees'⟩ := selectStep laws patterns image _ run.junk placed.selected
         at_.agrees straight hstep
       exact Reached.done laws placed ⟨rfl, SpWithin.zero at_.agrees.spIn, at_.pc,
-        at_.agrees.running, at_.codeIn⟩ codeRun agrees' (fun limit _ => by omega)
+        at_.agrees.running, at_.codeIn⟩ codeRun agrees' (fun _ _ => by omega)
     · exact call_pattern laws patterns callAt hget
     · exact syscall_pattern laws patterns callAt hget
+  -- the potential falls along the instruction by its callee's cost, up to its charge
+  obtain ⟨instr, hget, succ, costIs⟩ := Lin.step_running hstep
+  have restCost := Lin.runSteps_cost_le count lin' last hrun
+  have falls : ∀ callCost potential perTick perStep,
+      Lin.CallsBounded image.fn.code callCost potential perTick perStep →
+      image.callCharge callCost lin.pc + potential lin'.pc + perTick * lin.cost ≤
+        potential lin.pc + perTick * lin'.cost + perStep := by
+    intro callCost potential perTick perStep bounded
+    have := bounded.falls _ _ hget _ succ restCost.1
+    simp only [SelImage.callCharge, hget, Option.map_some, Option.getD_some, costIs, Nat.mul_add,
+      Nat.mul_comm instr.charge] at this ⊢
+    omega
   rcases next with at' | exit
   · obtain ⟨rest, final, hrest, hend, withinRest, restLe⟩ := ih lin' mach' at' hrun
     exact ⟨first + rest, final, by rw [stepN_add, ran, Option.bind_some]; exact hrest, hend,
-      within.append ran withinRest, fun limit le => by
-        have := firstLe limit le
-        have rest := restLe limit le
-        rw [Nat.succ_mul]
-        generalize count * (2 * image.instrs.length + limit) = body at rest ⊢
+      within.append ran withinRest, fun callCost potential perTick perStep le bounded => by
+        have := firstLe callCost le
+        have := restLe callCost potential perTick perStep le bounded
+        have := falls callCost potential perTick perStep bounded
+        rw [Nat.succ_mul, Nat.mul_succ]
         omega⟩
   · -- Lin goes on after the exit, and only adds events
     have world := run_world placed.callees.appends count _ _ hrun
     simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
     subst hleave
-    exact ⟨first, mach', ran, .inr (exit.extend world), within, fun limit le =>
-      Nat.le_trans (firstLe limit le) (Nat.le_mul_of_pos_left _ (Nat.succ_pos _))⟩
+    exact ⟨first, mach', ran, .inr (exit.extend world), within,
+      fun callCost potential perTick perStep le bounded => by
+        have := firstLe callCost le
+        have := falls callCost potential perTick perStep bounded
+        have := Nat.mul_le_mul_left perTick restCost.2
+        rw [Nat.succ_mul, Nat.mul_succ]
+        omega⟩
 
 end SelTarget
 
@@ -162,12 +183,13 @@ placed in executable memory realise the function's Lin meaning, with the stack `
 provided the symbols its calls name realise theirs, each within a cost. The prologue runs to the
 first pattern by `selectEntry`, starting at the function's address because the first instruction
 is at offset zero, and `run_composes` answers the rest of Lin's run, which takes the machine at most
-twice the selected instructions and a callee's steps for each instruction of Lin. -/
+twice the selected instructions for each instruction of Lin, and the steps of the callees it calls,
+which a potential of the code bounds. -/
 theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patterns) :
     t.SelectCorrectWithin := by
-  intro fn instrs asm env placement bytes calls cost linSteps hsel hasm haligned hpatch hpiece
+  intro fn instrs asm env placement bytes calls cost linSteps ticks hsel hasm haligned hpatch hpiece
     hcallees entry sp retAddr args linMem hidden outcome hcode hentry hview hdefined hmeaning
-  obtain ⟨junk, out, hrun, -, rfl⟩ := hmeaning
+  obtain ⟨junk, out, hrun, -, rfl, ticksLe⟩ := hmeaning
   let image : t.SelImage := ⟨fn, instrs, asm, env, placement, calls, cost⟩
   let run : t.EntryRun := ⟨entry, sp, retAddr, args, hidden, junk⟩
   have placed : t.SelPlaced image := ⟨hsel, hasm, haligned, ⟨bytes, hpatch, hpiece⟩, hcallees⟩
@@ -192,11 +214,18 @@ theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patt
     ⟨((placed.placedIn hcode).of_kept (SelTarget.MemKept.of_stepN laws first hfirst)).codeIn,
       agrees.withPc laws _, by rw [laws.pc_withPc, (SelTarget.fn_entry_some hlin).2.1]; rfl⟩ hconfig
   exact ⟨first + rest, final, by rw [SelTarget.stepN_add, hfirst, Option.bind_some]; exact hrest,
-    hend, withinFirst.append hfirst withinRest, fun limit le => by
-      have rest := restLe limit le
+    hend, withinFirst.append hfirst withinRest,
+    fun callCost potential perTick perStep le bounded => by
+      have rest := restLe callCost potential perTick perStep le bounded
       have : image.instrs.length = instrs.length := rfl
+      have : linSteps * (2 * image.instrs.length) = linSteps * (2 * instrs.length) := rfl
+      -- the run starts at the first instruction and returns the cost it charged
+      have pcIs : lin.pc = 0 := (SelTarget.fn_entry_some hlin).2.1
+      simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
+      have : perTick * last.cost ≤ perTick * ticks :=
+        Nat.mul_le_mul_left _ (by rw [← hleave] at ticksLe; exact ticksLe)
+      rw [pcIs] at rest
       rw [Nat.succ_mul]
-      generalize linSteps * (2 * instrs.length + limit) = body at rest ⊢
       omega⟩
 
 /-- **Selection is correct for every target that proves its laws and patterns.** When the selector

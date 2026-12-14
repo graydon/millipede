@@ -222,6 +222,9 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Lin.tickSpan_ranked' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Lin.tickSpan_ranked
 
+/-- info: 'Millipede.Lin.callBound_bounded' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Lin.callBound_bounded
+
 /-- info: 'Millipede.Link.realisesCore_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.realisesCore_canonical
 

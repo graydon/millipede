@@ -41,15 +41,16 @@ structure CallStepAt (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
 
 /-- The machine answers Lin's step: it runs from `mach` to `mach'` within the call's stack, to the
 start of the next pattern agreeing with `lin'`, or to an `exit` whose events begin Lin's. It takes
-at most two steps for each instruction of the selected code, and a call as many more as its
-callee takes. -/
-def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt)
+at most two steps for each instruction of the selected code, and when Lin's instruction at `pc` is
+a call, as many more as its callee takes. -/
+def CallStepDone (t : SelTarget) (image : t.SelImage) (frameAt : t.FrameAt) (pc : Nat)
     (lin' : Lin.State (Loc t.Reg) 64) (mach : t.State) (steps : Nat) (mach' : t.State) : Prop :=
   t.stepN image.env steps mach = some mach' ∧
     t.SpWithin image.env mach steps frameAt.low frameAt.top ∧
     (t.AtPattern image frameAt lin' mach' ∨
       t.ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } mach') ∧
-    ∀ limit, image.CalleesLe limit → steps ≤ 2 * image.instrs.length + limit
+    ∀ callCost, image.CostsLe callCost →
+      steps ≤ 2 * image.instrs.length + image.callCharge callCost pc
 
 /-- An early exit stays one against an outcome whose events extend the outcome's. -/
 theorem ExitedEarly.extend {t : SelTarget} {outcome outcome' : CallOutcome 64} {final : t.State}
@@ -78,19 +79,21 @@ run takes at most two machine steps for each step of `stepCode`, which together 
 before it stay within the bound of `CallStepDone`. -/
 theorem Reached.done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} (placed : t.SelPlaced image)
     {frameAt : t.FrameAt} {lin' : Lin.State (Loc t.Reg) 64} {mach mid after : t.State}
-    {steps index count : Nat} (reached : t.Reached image frameAt mach steps index mid)
+    {steps index count pc : Nat} (reached : t.Reached image frameAt mach steps index mid)
     (run : t.CodeStepsIn image.instrs frameAt.low frameAt.top count index mid
       (t.patternStart image.fn lin'.pc) after)
     (agrees : t.Agrees (t.kit.ctxOf image.fn) frameAt lin' after)
-    (bound : ∀ limit, image.CalleesLe limit → steps + 2 * count ≤ 2 * image.instrs.length + limit) :
-    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
+    (bound : ∀ callCost, image.CostsLe callCost →
+      steps + 2 * count ≤ 2 * image.instrs.length + image.callCharge callCost pc) :
+    ∃ steps mach', t.CallStepDone image frameAt pc lin' mach steps mach' := by
   obtain ⟨more, moreLe, hmore, within⟩ := run.machine laws (placed.placedIn reached.codeIn)
     reached.running agrees.spIn
   rw [← reached.pc, laws.withPc_pc] at hmore within
   exact ⟨steps + more, _, by rw [stepN_add, reached.ran, Option.bind_some]; exact hmore,
     reached.within.append reached.ran within,
     .inl ⟨((placed.placedIn reached.codeIn).of_kept (MemKept.of_stepN laws more hmore)).codeIn,
-      agrees.withPc laws _, laws.pc_withPc _ _⟩, fun limit le => by have := bound limit le; omega⟩
+      agrees.withPc laws _, laws.pc_withPc _ _⟩,
+    fun callCost le => by have := bound callCost le; omega⟩
 
 /-- An index past every instruction of a function, where no location is live. -/
 def pastCode (t : SelTarget) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
@@ -354,7 +357,8 @@ theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameA
       t.CodeIn image.env (t.mem mid) image.placement.code →
       t.PreWrites image.fn frameAt mach (t.withPc mid (codeAddr image.placement image.asm
         (t.patternStart image.fn lin.pc + pre.length))) →
-      ∃ steps final, (∀ limit, image.CalleesLe limit → steps ≤ 1 + limit) ∧
+      ∃ steps final,
+        (∀ callCost, image.CostsLe callCost → steps ≤ 1 + image.callCharge callCost lin.pc) ∧
         t.stepN image.env steps (t.withPc mid (codeAddr image.placement image.asm
           (t.patternStart image.fn lin.pc + pre.length))) = some final ∧
         t.SpWithin image.env (t.withPc mid (codeAddr image.placement image.asm
@@ -363,7 +367,7 @@ theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameA
             (t.patternStart image.fn lin.pc + pre.length + 1) ∧
           ∃ after, t.Straight post final after ∧ t.Agrees (t.kit.ctxOf image.fn) frameAt lin' after) ∨
         t.ExitedEarly { results := [], mem := lin'.mem, world := lin'.world } final)) :
-    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
+    ∃ steps mach', t.CallStepDone image frameAt lin.pc lin' mach steps mach' := by
   have agrees := at_.at_.agrees
   have placedIn := at_.placed.placedIn at_.at_.codeIn
   have pieces := PieceAt.append shape.1
@@ -384,15 +388,15 @@ theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameA
   · have running := (runPost.exitStatus laws).symm.trans agrees'.running
     refine Reached.done laws at_.placed ⟨ran, within, pc, running,
       (placedIn.of_kept (MemKept.of_stepN laws _ ran)).codeIn⟩ (count := post.length) ?_ agrees'
-      (fun limit le => ?_)
+      (fun callCost le => ?_)
     · have := runPost.codeSteps (PieceAt.append (first := [instr]) pieces.2).2
         (agrees'.spIn.of_sp runPost.sp.symm)
       rw [shape.2]; simpa [Nat.add_assoc, Nat.add_comm post.length 1] using this
-    · have := stepsLe limit le
+    · have := stepsLe callCost le
       simp only [List.length_append, List.length_cons] at patLength
       omega
-  · exact ⟨_, _, ran, within, .inr early, fun limit le => by
-      have := stepsLe limit le
+  · exact ⟨_, _, ran, within, .inr early, fun callCost le => by
+      have := stepsLe callCost le
       simp only [List.length_append, List.length_cons] at patLength
       omega⟩
 
@@ -828,7 +832,7 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
     (notHidden : t.kit.hidden.isSome → image.fn.cHidden.contains sym = false)
     {outcome : CallOutcome 64}
     (meaning : image.calls sym lin.world (Lin.Operand.evalList lin.vals args) lin.mem = some outcome) :
-    ∃ steps final, (∀ limit, image.CalleesLe limit → steps ≤ 1 + limit) ∧
+    ∃ steps final, (∀ callCost, image.CostsLe callCost → steps ≤ 1 + callCost sym) ∧
       t.stepN image.env steps state = some final ∧
       t.SpWithin image.env state steps frameAt.low frameAt.top ∧
       ((t.ExitOk state (frameAt.sp - BitVec.ofNat 64 t.retBytes)
@@ -878,7 +882,7 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
       agrees.sp aligned (by omega) callerWritable agrees.defined
       agrees.keptDefined call.args (by rw [hide_hidden (stackIn _ room)]; exact agrees.mem)
       (placed.callees.realiseC sym called addr cMeaning haddr hc _ _ _ _ (world ▸ meaning))
-    refine ⟨1, next, fun limit _ => by omega, by simp [stepN, hstep], SpWithin.one agrees.spIn hstep
+    refine ⟨1, next, fun _ _ => by omega, by simp [stepN, hstep], SpWithin.one agrees.spIn hstep
       ⟨frameAt.sp, by rw [exit.spKept, BitVec.sub_add_cancel], by omega, by omega⟩,
       .inl (done _ (exit.reenter room (fun _ _ => rfl) rfl fun _ _ => rfl))⟩
   | none =>
@@ -929,7 +933,7 @@ theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image
       undefN (by rw [worldN, world]; exact meaning)
     rw [top] at within
     have one : t.stepN image.env 1 state = some next := by simp [stepN, hstep]
-    refine ⟨1 + steps, final, fun limit le => by
+    refine ⟨1 + steps, final, fun callCost le => by
         obtain ⟨bound, hbound, boundLe⟩ := le sym called
         have := stepsLe bound hbound
         omega,
@@ -1136,7 +1140,7 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
     {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
     (hget : image.fn.code[lin.pc]? = some (.call sym args dsts)) :
-    ∃ steps mach', t.CallStepDone image frameAt lin' mach steps mach' := by
+    ∃ steps mach', t.CallStepDone image frameAt lin.pc lin' mach steps mach' := by
   obtain ⟨junk, hstep⟩ := at_.step
   have ok := select_ok at_.placed.selected
   have agrees := at_.at_.agrees
@@ -1196,7 +1200,9 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
     laws.args_ok hargs
   refine around_done laws at_ ⟨by simpa using hat, by simpa using hnext⟩ ⟨runArgs, pre⟩
     fun instr codeIn pre => ?_
-  -- the call and the callee
+  -- the call and the callee, which takes its callee's steps
+  have charge : ∀ callCost, image.callCharge callCost lin.pc = callCost sym := fun _ => by
+    simp [SelImage.callCharge, hget, Lin.Instr.callCharge]
   obtain ⟨steps, final, stepsLe, run, within, ⟨exit, kept⟩ | early⟩ := call_runs laws patterns at_ hget
     ⟨instr, laws.pc_withPc _ _, by rwa [laws.mem_withPc], agrees_at_call agrees pre,
       (show t.ArgsAt mid _ _ from ⟨argsAt.1, argsAt.2⟩).withPc laws _⟩ notHidden hcall
@@ -1213,8 +1219,9 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
     have around : t.Around image.fn frameAt lin dsts mach _ final after outcome.mem :=
       ⟨agrees, pre, kept, writes, sp, dstOk, fun r hr callee =>
         defs_saved laws hget (by simpa [defsOf] using hr) callee⟩
-    refine ⟨steps, final, stepsLe, run, within, .inl ⟨exit.pc, after, runResults,
-      around.agrees_after laws exit.world rfl regions fun loc live => ?_⟩⟩
+    refine ⟨steps, final, fun c le => charge c ▸ stepsLe c le, run, within,
+      .inl ⟨exit.pc, after, runResults,
+        around.agrees_after laws exit.world rfl regions fun loc live => ?_⟩⟩
     -- a destination holds its word, and another live location is one the call keeps
     by_cases hdst : loc ∈ dsts
     · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hdst
@@ -1235,7 +1242,8 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
       exact around.reg ((laws.saved_ok r notReserved notScratch).1.resolve_left (notCaller r rfl))
         hdst
     | stack n => exact around.slot hdst ((locOk_spot laws locOk).2.2 n rfl).1
-  · exact ⟨steps, final, stepsLe, run, within, .inr (early.extend (List.prefix_refl _))⟩
+  · exact ⟨steps, final, fun c le => charge c ▸ stepsLe c le, run, within,
+      .inr (early.extend (List.prefix_refl _))⟩
 
 end SelTarget
 
