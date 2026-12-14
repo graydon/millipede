@@ -60,10 +60,10 @@ def EntryRun.setting {t : SelTarget} (run : t.EntryRun) (image : t.SelImage) :
 /-- What a run's entry state gives: an entry under the convention at `addr` using `need` bytes
 of stack, a memory Lin views as `linMem` with the call's stack and the caller's addresses
 hidden, and no byte undefined. This is proof-only evidence. -/
-structure EntryReady (t : SelTarget) (run : t.EntryRun) (need addr : Nat) (linMem : Memory) :
-    Prop where
+structure EntryReady (t : SelTarget) (run : t.EntryRun) (need addr : Nat) (hiddenResult : Bool)
+    (linMem : Memory) : Prop where
   /-- the entry is under the convention -/
-  ok : t.EntryOk addr run.args run.retAddr need run.entry run.sp
+  ok : t.EntryOk addr hiddenResult run.args run.retAddr need run.entry run.sp
   /-- Lin's memory is a view of the machine's -/
   view : MemView linMem (t.mem run.entry)
     (fun a => run.callerHidden a || inRange (run.sp.toNat + t.retBytes - need) need a)
@@ -77,27 +77,31 @@ locations. -/
 theorem prologue_ok {t : SelTarget} {ctx : SelCtx t.Reg} {params : List (Spot t.Reg)}
     {pro : List t.Instr} (h : t.kit.prologue ctx params = .ok pro) :
     allDistinct params = true ∧ ∃ paramCode,
-      t.kit.parallelMove t.kit.temp (t.kit.paramMoves ctx.frame params) = .ok paramCode ∧
+      t.kit.parallelMove t.kit.temp
+        (SelKit.paramMoves (t.kit.conv.argRegs ctx.hiddenResult) ctx.frame params) = .ok paramCode ∧
       pro = t.kit.enter ctx.frame ++ paramCode := by
   simp only [SelKit.prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
   split at h <;> (try split at h) <;> simp_all
 
-/-- The spot a parameter word arrives in under the convention. -/
-def srcSpot (t : SelTarget) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=
-  if h : i < t.kit.conv.args.length then .reg t.kit.conv.args[i]
-  else .slot (frame.incomingOffset (i - t.kit.conv.args.length))
+/-- The spot a parameter word arrives in under the convention of a function whose result goes
+through a hidden pointer or not. -/
+def srcSpot (t : SelTarget) (hiddenResult : Bool) (frame : Frame t.Reg) (i : Nat) : Spot t.Reg :=
+  if h : i < (t.kit.conv.argRegs hiddenResult).length then .reg (t.kit.conv.argRegs hiddenResult)[i]
+  else .slot (frame.incomingOffset (i - (t.kit.conv.argRegs hiddenResult).length))
 
 /-- The parameter moves move each parameter's word from where it arrives. -/
-theorem paramMoves_eq {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot t.Reg)) :
-    t.kit.paramMoves frame params =
-      (params.zip ((List.range params.length).map fun i => .loc (t.srcSpot frame i))).map
+theorem paramMoves_eq {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
+    (params : List (Spot t.Reg)) :
+    SelKit.paramMoves (t.kit.conv.argRegs hiddenResult) frame params =
+      (params.zip ((List.range params.length).map fun i => .loc (t.srcSpot hiddenResult frame i))).map
         fun (dst, src) => { dst, src } := by
   simp only [SelKit.paramMoves, SelKit.paramSources, srcSpot]
   congr 2; congr 1; funext i; split <;> rfl
 
 /-- The parameter moves write the parameters' spots. -/
-theorem paramMoves_dsts {t : SelTarget} (frame : Frame t.Reg) (params : List (Spot t.Reg)) :
-    (t.kit.paramMoves frame params).map (·.dst) = params := by
+theorem paramMoves_dsts {t : SelTarget} (hiddenResult : Bool) (frame : Frame t.Reg)
+    (params : List (Spot t.Reg)) :
+    (SelKit.paramMoves (t.kit.conv.argRegs hiddenResult) frame params).map (·.dst) = params := by
   simp [paramMoves_eq, Function.comp_def, List.map_fst_zip]
 
 /-- The offset of an incoming stack word is past the frame. -/
@@ -110,7 +114,7 @@ theorem param_slots {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.I
     (ok : t.SelectOk fn instrs) {o : Nat} :
     (Spot.slot o ∈ fn.params.map (t.kit.ctxOf fn).spot →
       o % 8 = 0 ∧ o + 8 ≤ (t.frameOf fn).dataOffset) ∧
-    (Spot.slot o ∈ (List.range fn.params.length).map (t.srcSpot (t.frameOf fn)) →
+    (Spot.slot o ∈ (List.range fn.params.length).map (t.srcSpot fn.hiddenResult (t.frameOf fn)) →
       o % 8 = 0 ∧ (t.frameOf fn).stackBytes ≤ o ∧ o < 2 ^ 63) := by
   have := ok.paramsFit; have := (t.frameOf fn).stackBytes_aligned
   refine ⟨fun h => ?_, fun h => ?_⟩
@@ -135,19 +139,20 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
     {paramCode : List t.Instr}
     (hparams : t.kit.parallelMove t.kit.temp
-      (t.kit.paramMoves (t.frameOf fn) (fn.params.map (t.kit.ctxOf fn).spot)) = .ok paramCode)
+      (SelKit.paramMoves (t.kit.conv.argRegs fn.hiddenResult) (t.frameOf fn)
+        (fn.params.map (t.kit.ctxOf fn).spot)) = .ok paramCode)
     (distinct : allDistinct (fn.params.map (t.kit.ctxOf fn).spot) = true)
     {base : BitVec 64} {headed : t.State} (body : t.InBody base (t.frameOf fn).stackBytes headed)
     {word : Nat → BitVec 64} (values : ∀ i, i < fn.params.length →
-      t.spotValue headed (t.srcSpot (t.frameOf fn) i) = some (word i)) :
+      t.spotValue headed (t.srcSpot fn.hiddenResult (t.frameOf fn) i) = some (word i)) :
     ∃ mach, t.Straight paramCode headed mach ∧
       (∀ i (h : i < fn.params.length),
         t.spotValue mach ((t.kit.ctxOf fn).spot fn.params[i]) = some (word i)) ∧
       t.MovesWrite base (fn.params.map (t.kit.ctxOf fn).spot) headed mach := by
   let dsts := fn.params.map (t.kit.ctxOf fn).spot
-  let known := (List.range fn.params.length).map (t.srcSpot (t.frameOf fn))
-  let moves := t.kit.paramMoves (t.frameOf fn) dsts
-  have hdsts : moves.map (·.dst) = dsts := paramMoves_dsts (t.frameOf fn) dsts
+  let known := (List.range fn.params.length).map (t.srcSpot fn.hiddenResult (t.frameOf fn))
+  let moves := SelKit.paramMoves (t.kit.conv.argRegs fn.hiddenResult) (t.frameOf fn) dsts
+  have hdsts : moves.map (·.dst) = dsts := paramMoves_dsts fn.hiddenResult (t.frameOf fn) dsts
   have dstIn : ∀ m ∈ moves, m.dst ∈ dsts := fun m hm => hdsts ▸ List.mem_map_of_mem hm
   have dstOk : ∀ d ∈ dsts, ∃ loc, t.kit.locOk fn loc = true ∧ d = (t.kit.ctxOf fn).spot loc :=
     fun d hd => let ⟨loc, hloc, e⟩ := List.mem_map.mp hd
@@ -161,11 +166,11 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     · obtain ⟨i, -, e⟩ := List.mem_map.mp hr
       simp only [srcSpot] at e
       split at e
-      · cases e; exact (laws.allocatable_ok _ (laws.args_ok _ (List.getElem_mem _)).1).2
+      · cases e; exact (laws.allocatable_ok _ (laws.argRegs_ok _ _ (List.getElem_mem _)).1).2
       · cases e
   -- the store of words the moves start from
   let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue headed s).getD 0
-  have storeAt : ∀ i, i < fn.params.length → store (t.srcSpot (t.frameOf fn) i) = word i :=
+  have storeAt : ∀ i, i < fn.params.length → store (t.srcSpot fn.hiddenResult (t.frameOf fn) i) = word i :=
     fun i hi => by simp [store, values i hi]
   have := dataOffset_le (t.frameOf fn)
   obtain ⟨mach, run, done⟩ := parallelMove_runs (laws.moveLaws patterns)
@@ -292,11 +297,11 @@ register, which the head keeps, or in the caller's stack word above the frame, w
 write. -/
 theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr}
     (ok : t.SelectOk fn instrs) {run : t.EntryRun} {need addr : Nat} {linMem : Memory}
-    (ready : t.EntryReady run need addr linMem) {headed : t.State}
+    (ready : t.EntryReady run need addr fn.hiddenResult linMem) {headed : t.State}
     (head : t.HeadRan (t.frameOf fn) (run.sp.toNat + t.retBytes) run.entry headed)
     (needLe : (t.frameOf fn).stackBytes ≤ need) (len : run.args.length = fn.params.length) :
     ∀ i, i < fn.params.length →
-      t.spotValue headed (t.srcSpot (t.frameOf fn) i) = some (run.args.getD i 0) := by
+      t.spotValue headed (t.srcSpot fn.hiddenResult (t.frameOf fn) i) = some (run.args.getD i 0) := by
   intro i hi
   have fits := ok.paramsFit
   have noWrap := ready.ok.noWrap
@@ -308,15 +313,16 @@ theorem head_args {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {ins
   split
   · -- an argument register, which is allocatable and so neither pointer nor scratch
     rename_i inRegs
-    have alloc := laws.allocatable_ne (laws.args_ok _ (List.getElem_mem inRegs)).1
+    have alloc := laws.allocatable_ne (laws.argRegs_ok _ _ (List.getElem_mem inRegs)).1
     rw [spotValue, head.regs _ alloc.1 alloc.2.1 alloc.2.2.1, ready.ok.args.regArgs i inRegs (by omega)]
   · -- a stack word past the frame, which the head does not write even when its address wraps
     rw [← ready.ok.args.stackArgs i (by omega) (by omega)]
     simp only [spotValue, head.sp, Option.bind_some, wordAt, incomingOffset_eq]
     have addr : (BitVec.ofNat 64 (run.sp.toNat + t.retBytes - (t.frameOf fn).stackBytes) +
-        BitVec.ofNat 64 ((t.frameOf fn).stackBytes + 8 * (i - t.kit.conv.args.length))).toNat =
+        BitVec.ofNat 64 ((t.frameOf fn).stackBytes +
+          8 * (i - (t.kit.conv.argRegs fn.hiddenResult).length))).toNat =
         (run.sp + BitVec.ofNat 64 t.retBytes +
-          BitVec.ofNat 64 (8 * (i - t.kit.conv.args.length))).toNat := by
+          BitVec.ofNat 64 (8 * (i - (t.kit.conv.argRegs fn.hiddenResult).length))).toNat := by
       simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
     rw [addr]
     exact load8_congr head.regions (fun j lt => head.bytes _ (by
@@ -333,7 +339,8 @@ at most as many steps of `stepCode` as the selected code has instructions. -/
 theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (image : t.SelImage)
     (run : t.EntryRun) (need : Nat) {addr : Nat} {linMem : Memory} {lin : Lin.State (Loc t.Reg) 64}
     (sel : t.kit.select image.fn = .ok image.instrs)
-    (needLe : (t.frameOf image.fn).stackBytes ≤ need) (ready : t.EntryReady run need addr linMem)
+    (needLe : (t.frameOf image.fn).stackBytes ≤ need)
+    (ready : t.EntryReady run need addr image.fn.hiddenResult linMem)
     (hlin : image.fn.entry (run.setting image) run.args
       (withMachineBlock linMem (t.mem run.entry) (t.dataAddrAt (t.frameOf image.fn) run.sp)
         (t.frameOf image.fn).dataBytes) (t.world run.entry) = some lin) :

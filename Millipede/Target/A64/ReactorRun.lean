@@ -383,13 +383,13 @@ theorem call_entered (code : ReactorCode A64.link run) (loads : Loader.StackPlac
   · rw [entrySp']; simpa using entrySp
   · simp only [Nat.add_zero]; rw [entryNat]; exact aligned
   · obtain rfl : j = 0 := by simp at hj'; omega
-    exact (kept' .x0 (.inl (by decide))).trans x0
+    exact (kept' false .x0 (.inl (by decide))).trans x0
   · exact absurd hj (by
-      have : link.kit.conv.args.length = 8 := rfl
+      have : (link.kit.conv.argRegs false).length = 8 := rfl
       have : [BitVec.ofNat 64 (run.rootAddr A64.link)].length = 1 := rfl
       omega)
   · exact fun r member => by
-      rw [show link.regs entry r = state.regs r from kept' r (.inr member)]; exact kept r member
+      rw [show link.regs entry r = state.regs r from kept' false r (.inr member)]; exact kept r member
   · refine ⟨by rw [entryNat]; simp only [HeadlineRun.stackLow] at *; omega, ?_⟩
     rw [entryNat, retZero]
     exact SelTarget.writable_sub stackEntry (by simp only [HeadlineRun.stackLow] at *; omega)

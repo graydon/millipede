@@ -196,22 +196,20 @@ mp def removeAt (v : &mut (Vec T n)) (i : usize) requires i < v.toList.length
     ensures v.toList[i]? = some result ∧ v'.toList = v.toList.eraseIdx i : T := do
   let r := v.data[i]
   let c := v.count.toUsize
-  for j in i...<min (c - 1) n do
+  -- after the iterations from `i` that ran, each of their elements holds its successor
+  for j in i...<min (c - 1) n invariant pref _ => v'.count = v.count ∧
+      ∀ p, v'.data[p]? = if i ≤ p ∧ p < min (i + pref.length) (c - 1)
+        then v.data[p + 1]? else v.data[p]? do
     v.data[j] := v.data[j + 1]
   v.count := v.count - 1
   r
 
 mp prove removeAt by
-  intro T n v i
-  have := v.fits
-  -- after the iterations from `i` that ran, each of their elements holds its successor
-  vcgen [removeAt, removeAt.Pre, removeAt.Post] invariants
-    · fun pref _ (s : Option Empty × Vec T n) => s.2.count = v.count ∧
-        ∀ p, s.2.data[p]? = if i ≤ p ∧ p < min (i + pref.length) (v.count.toNat - 1)
-          then v.data[p + 1]? else v.data[p]?
+  mp_vcgen
+  all_goals have := v.fits
   -- after the loop the elements above `i` have moved down by one
-  case vc2 _ _ _ _ _ _ _ w hinv _ _ =>
-    have hc : (w.count - 1).toNat = v.count.toNat - 1 := by grind
+  mp_case loop_exit =>
+    have hc : (v'.count - 1).toNat = v.count.toNat - 1 := by grind
     have hi : i < v.count.toNat := by grind [removeAt.Pre]
     simp only [removeAt.Post, toList_eq, hc]
     refine ⟨by grind, take_eraseIdx _ _ _ _ hi fun p => ?_⟩
@@ -219,7 +217,7 @@ mp prove removeAt by
     rw [hinv.2 p]
     grind
   -- each iteration moves one more element, and the loop's tests keep the indices in range
-  all_goals try have := Range.split_eq ‹_ = _ ++ _ :: _›
+  all_goals try have := Range.split_eq hsplit
   all_goals try simp only [Range.toList, List.length_map, List.length_range', Scalar.toNat_usize,
     Scalar.toNat_u64, removeAt.Pre, length_toList] at *
   all_goals grind [Vector.getElem?_set]
@@ -229,22 +227,20 @@ mp def insertAt (v : &mut (Vec T n)) (i : usize) (x : &T)
     requires i ≤ v.toList.length ∧ v.toList.length < n
     ensures v'.toList = v.toList.insertIdx i x : Unit := do
   let c := v.count.toUsize
-  for j in 0...<min (c - i) n do
+  -- after `k` iterations the top `k` elements from `i` on have moved up by one
+  for j in 0...<min (c - i) n invariant pref _ => v'.count = v.count ∧
+      ∀ p, v'.data[p]? = if c - min pref.length (c - i) < p ∧ p ≤ c
+        then v.data[p - 1]? else v.data[p]? do
     v.data[c - j] := v.data[c - j - 1]
   v.data[i] := x
   v.count := v.count + 1
 
 mp prove insertAt by
-  intro T n v i x
-  have := v.fits
-  -- after `k` iterations the top `k` elements from `i` on have moved up by one
-  vcgen [insertAt, insertAt.Pre, insertAt.Post] invariants
-    · fun pref _ (s : Option Empty × Vec T n) => s.2.count = v.count ∧
-        ∀ p, s.2.data[p]? = if v.count.toNat - min pref.length (v.count.toNat - i) < p ∧
-          p ≤ v.count.toNat then v.data[p - 1]? else v.data[p]?
+  mp_vcgen
+  all_goals have := v.fits
   -- after the loop every element from `i` on has moved up by one, and `x` is written at `i`
-  case vc2 _ _ _ _ _ _ w hinv _ _ _ =>
-    have hc : (w.count + 1).toNat = v.count.toNat + 1 := by grind
+  mp_case loop_exit =>
+    have hc : (v'.count + 1).toNat = v.count.toNat + 1 := by grind
     have hi : i ≤ v.count.toNat := by grind [insertAt.Pre]
     simp only [insertAt.Post, toList_eq, hc]
     refine take_insertIdx _ _ _ _ _ hi fun p => ?_
@@ -252,7 +248,7 @@ mp prove insertAt by
     rw [Vector.getElem?_set, hinv.2 p]
     grind
   -- each iteration moves one more element, and the loop's tests keep the indices in range
-  all_goals try have := Range.split_eq ‹_ = _ ++ _ :: _›
+  all_goals try have := Range.split_eq hsplit
   all_goals try simp only [Range.toList, List.length_map, List.length_range', Scalar.toNat_usize,
     Scalar.toNat_u64, insertAt.Pre, length_toList] at *
   all_goals grind [Vector.getElem?_set]

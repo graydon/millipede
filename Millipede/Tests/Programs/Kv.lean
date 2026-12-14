@@ -7,9 +7,7 @@ public import Millipede.Examples.KvServer
 
 The monitor `protocol` of `Examples/KvProto.lean` accepts the greeting, a request and its response,
 and an exit between frames. It refuses a response before its request is read, a second response,
-a read while a response is owed, and every event but an exit after the server closes. The step's
-budget of events is what its effect inference gives, and a function that lends the root, which
-holds guarded fields, to `act`, which reaches the world, is refused.
+a read while a response is owed, and every event but an exit after the server closes.
 -/
 
 namespace Millipede.Tests.Programs.Kv

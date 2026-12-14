@@ -109,6 +109,18 @@ do what a C compiler would do, and preserve modularity.
   under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
   `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
   `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
+- The audit of the extensions round found one whole-program read and fixed it. `mp program` took
+  the contracts of every imported extern into `p.Assumed` and the ledger. It now takes only those
+  of the externs whose effect classes `init` and `step` declare. That audit recorded these residual
+  risks:
+  - Two sibling modules may declare one C symbol with different bounds or effect classes, since
+    each module checks agreement only within its own imports. The link's ledger then lists both.
+    This is a missing check, not a read beyond a module's imports.
+  - `keeps` and the relation checks find a function's published relation by the name `f.keeps`
+    rather than through an entry keyed by its owner. A module other than the owner could define
+    that name only by sabotage, and the statement is still type-checked.
+  - The link compiles a generic instance from the private generic body of the unit that owns it,
+    as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -1484,9 +1496,7 @@ Each refuses the other kind of lattice. When the lattice names a class of capabi
 takes a token of that class first, which `labelCall?` checks as a borrow. Both are kept as calls of
 their constants until the check, which reads and removes them.
 
-There is no label polymorphism. A function generic over a label needs the same machinery as unit
-polymorphism, which is deferred, and the examples need none. `ctSelect` is written twice, once in
-the tests and once in the example, because it cannot be generic.
+Label polymorphism came later and is described in "Labels II" at the end of this file.
 
 Constant-time mode is an option, `set_option mp.constantTime true`, and it is recorded in
 `FnDecl.labels`. It refuses a secret branch condition, loop bound, `match` scrutinee, array index,
@@ -1496,18 +1506,9 @@ extern's labels are trusted, as its contract is. The list of variable-latency op
 to the target, `Toolchain.variableLatency`, but the elaborator does not know the target, so it
 refuses the union of the targets' lists. A test checks that every target's list is in it.
 
-Noninterference is stated, as `Core.Noninterference.Statement` of
-`Millipede/Core/Noninterference.lean`, and not proved. Its premise is the judgment `FnLabelled`,
-which labels every cell of the store, and nothing decides it for a compiled function, because the
-labels are erased before Core. A Core-level checker needs five things. The elaborator emits a
-label for every binder of the Core term, including the temporaries its lowering introduces, and a
-reference is labelled by its target. `Core.Decl` carries the labels of each callee, as
-`CallLabels`, so that a call is checked against what its declaration publishes. A function
-`Core.checkLabels` decides `FnLabelled` from these labels, and a soundness lemma shows that it
-does. The proof of the statement follows the run as `Borrow.NoAlias.statement` does, relating two
-runs cell by cell. The judgment reads Core's syntax alone, so neither the semantics nor `lower`
-changes. The constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's
-semantics on pairs of secrets and compares step counts, and the machine model is not run.
+Noninterference is proved over Core for the label check that "Labels II" describes. The
+constant-time half has no statement. `Tests/MetaLabels.lean` instead runs Core's semantics on
+pairs of secrets and compares step counts, and the machine model is not run.
 
 ## Calls of C through a hidden result pointer on the fixed-width targets
 
@@ -1941,12 +1942,14 @@ of `httpStep` from about 1.8e13 to 8,388,608 and of `Ct.checkTag` from about 7.7
   because an instance's own declaration rounds up to a power of two, which the instances of the
   containers' `SortedVec` exceeded without it. The estimates are not trusted, and an instance
   whose code exceeds them is refused.
-- The cost model becomes `16 + 8 * words` instructions a node and 64 at entry, from `64 + 16 *
-  words` and 128, which every function of the examples and tests still meets. The old model made
-  each estimated factor some thirty times the code's, and the generic declaration multiplies two of
-  them. The instances of `generic` and `stack` that call nothing declare 100 to 800 times their
-  code's cost, so `genStep` declares 8,388,608 and `rpnStep` 536,870,912, where their
-  declarations had been 16,384 and 2,097,152 under a claim that was false for them.
+- The cost model becomes `16 + 16 * words` instructions a node and 64 at entry, from `64 + 16 *
+  words` and 128, which every function of the examples and tests still meets. A word keeps 16,
+  because a literal of bytes, such as the table of `Tests/MetaLayout.lean`, takes two
+  instructions for each byte, and `8 * words` refused it. The old constants made each estimated
+  factor some thirty times the code's, and the generic declaration multiplies two of them. The
+  instances of `generic` and `stack` that call nothing declare 100 to 1,600 times their code's
+  cost, so `genStep` declares 16,777,216 and `rpnStep` 1,073,741,824, where their declarations
+  had been 16,384 and 2,097,152 under a claim that was false for them.
 ## Instances under the headline
 
 The headline covered programs of concrete modules only, because `Link.Separate` did not list the
@@ -2044,15 +2047,60 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   whose `if` writes or clears the flag. Written in place, each write's `if` is a join, which the
   automation could not take apart: two writes in a row were not proved. The call is read through
   its contract, `ok' → ok ∧ w'.written = w.written ++ [b]`, which is the fixed lemma of sticky
-  failure, and a run of writes composes it by list concatenation. A module that writes through a sticky writer therefore imports
-  `Millipede.Lib.Writer`, and a program links its object. A precompiled module, which every test
-  is, cannot import it, so the sticky writer's `put` is tested by `Millipede/Examples/WireB.lean`.
+  failure, and a run of writes composes it by list concatenation. A module that writes through a
+  sticky writer therefore imports `Millipede.Lib.Writer`. The inliner substitutes each call, as
+  "Inlining slices (I1)" below says, so a program does not link that module's object. A
+  precompiled module cannot import it, so the sticky writer's `put` is tested by
+  `Millipede/Examples/WireB.lean` and `Millipede/Tests/Programs/Inline.lean`.
 - The flag only falls because `stickyPut` is the only code that writes it, the checker refuses an
   assignment of `w_ok`, and `stickyPut`'s contract says so. It is not stated by a type, and a
   function's own contract states `w'.ok → w.ok` when its callers need it.
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
 
+## Inlining slices (I1)
+
+- The substitute passes a slice argument through rather than copying its elements, as a C
+  compiler passes a slice. It binds the argument with the references, binds `()` where a
+  reference's copy would be, so the body's cells sit where a callee has them, and binds the
+  parameter to the argument, so the body indexes the caller's array.
+- The inliner substitutes a slice only when it is exclusive and comes before every reference
+  parameter, so a callee has at most one. A call writes its exclusive parameters back in order, so
+  it writes the slice's elements before any reference's value, and the substitute writes the
+  elements in place during the body and the references after it, in the same order. A slice after
+  a reference, or a second slice, would be written back after a parameter that the substitute
+  writes later, and the two would end differently when the parameters overlap.
+- A shared slice is refused. The call copies its elements, so a write into the same array through
+  an exclusive parameter is not seen through the slice, while the substitute would see it. The
+  checks refuse that alias, but `Inline.Statement` does not assume them, as the tests `fromPair`
+  and `repoint` of `Millipede/Tests/FrontInline.lean` show for references.
+- `eval_embed` of `Millipede/Compile/InlineFrame.lean` replaces `eval_raise`. An `Embed` places
+  the callee's frame on the caller's cells and moves each reference and slice the frame holds by
+  `Embed.path`. When a slice is passed, it also maps the window, the cell in which the callee holds
+  the slice's elements, to the run of the caller's array that the slice names. `Embed.Fine` asks
+  that no value name the window's cell as a whole, so the run reaches that cell only through its
+  elements. The window's length is the slice's length because the run keeps the length of the
+  window's cell and the call's write-back succeeds only when the final elements have the slice's
+  length. `Inline.statement` states what it stated before.
+- `Borrow.NoAlias.callArgs` gains a conjunct: the value a checked call passes for a slice
+  parameter is a slice. `Good.callArgs` proves it from the type of the argument.
+- `mp def inline` warns at the definition, with the reason `Inline.refusal` gives, when the
+  inliner can never substitute a call of the function. No function of the library or the examples
+  warns.
+- `#mp_inlined` shows each function's callees before and after inlining, as the compile of the
+  module sees them, so a test checks a substitution without linking an object. It is a command in
+  `Meta/` because a test module may hold no meta code.
+- The inliner still substitutes once. Substituting the inlined bodies to a fixpoint is not cheap.
+  If an `inline` function published its inlined body, `Decl.inlineBody` would no longer be the
+  function whose meaning the link gives its symbol, and `Inline.Premises.envMeans` and the
+  `published` premises of `Link/Compiled.lean` and `Link/Realise.lean` would need a second use of
+  `Inline.statement` per function. If the caller substituted again, the premises would have to
+  cover the callees of callees, and `eval_embed` would need `passesArgs` of the visits of a
+  substituted body, which the borrow checker has not checked as a term. Either way costs several
+  hundred lines of proof.
+- The work costs about 1,480 library lines against a budget of 800. Most of it is the window of
+  `Embed`, whose lemmas about reading, writing, resolving, passing and writing back must each
+  handle the elements of a slice as well as the cells of the frame.
 ## Map and Links (C2)
 
 - `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
@@ -2153,3 +2201,258 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   In a hand-written proof, an invariant given to `vcgen` is elaborated where a binder of the body
   may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
   name the function's parameters apart and close such goals with `assumption`.
+
+## LZ4 codec (P3)
+
+`Examples/Lz4Block.lean` holds an LZ4 block decoder and a greedy block encoder, and
+`Examples/Lz4Frame.lean` holds a frame of a header, length-prefixed blocks and a CRC-32 trailer.
+`Examples/Lz4.lean` holds the reactors `lz4c` and `lz4d`, which compress and decompress standard
+input. Every theorem of the three modules is proved, and the round trip is tested rather than
+proved.
+
+- The decoder is a single loop over the input bytes with a state number, rather than nested loops
+  for literals and matches. A generic function's declared cost multiplies nested loop limits, so
+  only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
+  nested loop, bounded by 19 or 255 bytes for each byte of input.
+- The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
+  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
+  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
+  instance" and `Tests/Programs/Lz4.lean` pins it.
+- The decoder tests, before each write, that the writer has room and that the offset reaches back
+  no further than the bytes it has written, so an overlapping match copies the byte it has just
+  written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
+- The encoder is not generic: its input is at most 65536 bytes and its table has 4096 entries.
+  Its loops nest, and as a generic function its declared cost would be quadratic. It writes
+  through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
+  positions.
+- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
+  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
+  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
+- The reactors pass each array of the root to a pure function as its own reference. A writer or a
+  cursor over a field of a reference is refused, and a slice of such a field is not covered by a
+  typed term.
+- The steps of the reactors call the externs in loops of their own bodies, not through helpers
+  lent the root. A helper lent `&mut root` that calls an extern leaves goals about the injectivity
+  of `Data.toVal` that `grind` does not prove. A loop inside an arm of an `if` or a `match` in an
+  effectful step also defeats the automation, so each step sets a status and every loop is a
+  statement of the body.
+- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
+  and not a mask.
+- `scripts/examples/bufio.c` buffers 64 KiB of input and of output, so that an extern call per
+  byte is not a system call per byte. `mp_flush` writes out the output before each exit.
+- `f.pre_of_isSome` first applies `Millipede.pre_of_isSome_guard`, which unifies with the test of
+  the precondition at the head of the normal form. The `simp` it tried alone reached its step limit
+  on the encoder's normal form.
+- An exclusive slice lent to a call counts its root as assigned in `lentIn`. A call lent an
+  exclusive slice inside a loop, such as each sticky `put`, otherwise left the loop's
+  `denote_eq` with a join the kernel refused.
+- A writer over an array whose length is a generic size names the size variable in its window,
+  where it had named the placeholder number of the size, which exceeds `2^64`.
+- A doc comment before `mp def` is refused with "expected 'bitfield', 'flags' or 'table'", so the
+  functions of these modules have line comments, as `LineProto.lean` has plain block comments.
+## ChaCha20-Poly1305 (P2)
+
+`Millipede/Examples/Aead.lean` seals and opens as section 2.8 of RFC 8439 specifies, in
+constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Poly1305.lean`.
+`Examples/Rfc8439.lean` is the specification, in Lean over lists of numbers.
+
+- Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
+  The bound keeps every `usize` sum and the block counter below their limits, and an input over
+  it gives `err`. A loop over an input runs to `min len maxLen`.
+- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
+  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
+  the first write, and `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
+  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+  it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
+  `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
+  plaintext through a `Writer (Secret UInt8)`.
+- The tags are compared by or-ing the exclusive or of their words, and only `ctIsZero` of the
+  result is released, so the time of `aeadOpen` depends on whether the tags are equal and not on
+  where they differ.
+- Poly1305 keeps five limbs of 26 bits in 64-bit words. Between blocks the accumulator's second
+  limb may reach `2^27`, because one carry is left to the next block, and `polyFinish` carries in
+  full before it subtracts the prime in constant time. `polyPadded` always adds the bit `2^128`
+  to a block and pads the last one with zeros, which is the padding of section 2.8 and not the
+  general MAC of section 2.5.
+- `putTag` writes each word of the tag through `putWord`, because sixteen `put`s in one function
+  took 42 seconds to prove, and with the calls the module elaborates in 24 seconds less.
+- The specification computes each block of the key stream once, so that `decide +kernel` checks
+  the vectors of sections 2.4.2, 2.5.2 and 2.8.2 in `Tests/Programs/Aead.lean` in reasonable time.
+- The block function is proved against the specification: `chachaBlock`'s contract is
+  `nats out' = blockOf (nats input)` when the input's words are below `2^32`. A quarter round is
+  written with four locals and four writes, because a contract over four reads and writes of the
+  array in sequence made terms that `grind` could not finish.
+- `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
+  `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
+  lemma over words, and it shows every product and column sum fits in 64 bits.
+- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
+  precondition bounds leaves every caller's safety and contract unproved, because
+  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
+  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+## Loop invariants at the loop (V1)
+
+- A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
+  parser already accepts, so no syntax is added. `Meta/Check.lean` keeps the clause beside the
+  loop under a name made from the counter, and `Meta/LoopClause.lean` elaborates it after the
+  normal form is built, where the parameters, the variables bound before the loop and the
+  loop's state are the fvars of the term, so nothing in the body shadows them. A carried
+  variable is primed for its value at the point of the loop and unprimed for its value before the
+  loop, as in a contract, because those are the two values an invariant compares.
+- A loop with a clause is `Loop.runWith`, which is `Loop.run` by definition, so `denote_eq`,
+  the core term and the compiled program are unchanged. It carries the invariant and the names of
+  the loop's goals, and its `@[spec]` theorem `Loop.runWith_spec` states the four parts of a
+  loop's proof as premises, each behind a label `Loop.Origin names kind`. `vcgen` makes each
+  premise a goal and introduces the label as a hypothesis, which `Meta/VcNames.lean` reads to
+  name the goal and its hypotheses and then clears. `vcgen` itself names goals only `vc1`,
+  `vc2` and so on, and its invariant holes by position, so the names come from the label.
+- `Loop.Names` holds the names as strings and `Loop.Origin` its kind as a string, because the
+  term of a program holds the record and the code audit refuses a term that mentions
+  `Lean.Name`, a part of the machinery of macros and parsers. `mp_vcgen` reads each string back
+  as a name.
+- Lean's `forIn` rule asks a loop that stops early for the invariant at the whole range, so
+  `runWith_spec` does too; an invariant of a loop up to `min e N` speaks of
+  `min pref.length e`. A rule that asked for the invariant where the loop stopped would need the
+  reason it stopped at the exit, which the state does not hold.
+- When the body returns, the elaborator conjoins `suff ≠ [] → result = none` to the invariant,
+  because without it the code after the loop cannot tell a return from the end of the range.
+- `mp_case` runs a tactic on every goal of a name, because one part of a loop's proof gives a goal
+  for each path through the body and Lean's `case` takes only the first.
+- A loop with a clause is left out of the worlds that `Meta/Proofs.lean` adds as loop invariants
+  of an effectful function, since its own invariant states what it keeps.
+- `Lib/Pool.lean`, `Lib/Vec.lean` (`removeAt`, `insertAt`) and `Examples/WireA.lean`
+  (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
+  `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.
+
+## Labels II (G3)
+
+A function may be generic over labels. A label variable is a section variable with a
+`LabelLattice` instance that the signature names, as `{ℓ : Secrecy}` in `ctSelect (mask a b :
+Labeled ℓ UInt64) : Labeled ℓ UInt64`. It enters the local context only while the function is
+checked. Labels are ordered as a constant part with a set of variables, and a variable flows only
+to a label that names it, since the check cannot assume that a variable is the top. A caller
+instantiates each variable as the join of its arguments at the parameters that name it, so
+`ctSelect` called with public arguments gives a public result and is written once. `LabelSig`
+publishes the constants, the variables of each parameter and of the result, whether the function
+was checked, whether it releases, and its lattice. A slice's length has the slice's label for
+flows. Constant-time mode still treats a parameter slice's length as public, since a protocol's
+lengths are public and the language has no way to label one. `Examples/Aead.lean` therefore
+releases the plaintext's length with `declassify`, which the ciphertext shows anyway. A length
+that is public while its elements are secret would need the observer to see the shape of secret
+values, a different statement of noninterference.
+
+The elaborator's check is not the guarantee. Labels are carried to Core, as `Fn.labels :
+Option LabelInfo` and `Decl.labels : Option FnLabels`, which hold each function's own labels with
+a bit for secret on each parameter, final value and result, and the labels of each callee as
+published. The compile runs `LabelCheck.module` of `Millipede/Compile/LabelCheck.lean` after the
+other checks. It compares each function's record of its callees with what they publish, then
+checks the body against those labels alone, so the check is modular as linking is. A function
+that releases with `declassify` or `endorse` is not checked, and its labels are trusted as an
+extern's are. A function generic over labels is checked once for each instantiation of its
+variables, of which there are `2 ^ n` for `n` variables.
+
+The Core check labels each cell of the store. It is flow-insensitive within a scope, so a `let`
+that is assigned a secret is checked again with a secret label rather than tracking labels per
+program point. A reference or slice is a cell only when a `let` binds a borrow, a slice or a copy
+of another reference, and it takes the label of the cell it points into. A write through it that
+needs a secret label raises the variable it borrows. A reference bound any other way, through an
+`if` or a pair of borrows, is refused in a function that names labels. Under a secret program
+counter, a call that reaches the world is refused, and so is an exit from a function with a public
+result. A loop whose body may exit under a secret condition is checked again under a secret
+program counter, because after one run leaves, the other may go on iterating.
+
+An extern's result and final values take the labels of its exclusive parameters. The proof found
+that the answer's bytes are split over the exclusive parameters at offsets that the earlier
+parameters' lengths set, so a secret slice moves what a later public final value reads. Externs
+take only scalars at the elaborator today, so no program changed.
+
+`Millipede.LabelSound.Statement` is proved as `Millipede.LabelSound.statement`. A function the
+check accepts noninterferes at every instantiation of its variables when its callees do for their
+published labels. Two runs whose arguments agree on the public parameters, from worlds that agree
+on public events and against oracles that agree on public calls, give the same public events, the
+same public result and the same public final values. The proof has four parts:
+
+- `run` of `LabelSoundRun.lean`: one run keeps what the labels say each cell holds, and under a
+  secret program counter it changes no public cell and no event.
+- `lock` of `LabelSoundLock.lean`: two runs under a public program counter end in related stores,
+  and agree on their signals when no exit was secret.
+- `statement` of `LabelSoundFn.lean`: the entry cells and the final values.
+- `LabelSoundState.lean`: the store invariants and places.
+
+Because the headline theorem gives the machine the source's trace of events, the machine's traces
+noninterfere too. The constant-time half is still a test at the source.
+
+## AArch64's hidden result pointer in `x8` (H4)
+
+This section replaces the AArch64 paragraph of "C on AArch64 and RISC-V 64 (G1)" and the last
+paragraph of "Calls of C through a hidden result pointer on the fixed-width targets". A Millipede
+function on AArch64 whose result goes through a hidden pointer now takes the pointer in `x8` and
+its other words from `x0`, as AAPCS64 does, and every call at such a signature passes them so,
+whether the callee is C through `extern c`, C imported as a Millipede function, or Millipede code.
+`scripts/test-abi.sh` compiles every case on AArch64 again, and the seed `hidden-pointer` on
+`mp_y_triple` is caught there as on RISC-V.
+
+- The kind of a function is a `Bool`, whether its result is hidden. `Lin.Fn` records its own kind
+  in `hiddenResult` and the symbols it calls at a hidden signature in `hiddenCalls`, both from
+  `lower`. `hiddenCalls` replaces `cHidden` and lists Millipede callees as well as C ones, because
+  on AArch64 the registers of a call depend on the callee's kind and not on whether it is C.
+- The register convention gives the argument registers of each kind, `RegConv.argRegs`, from the
+  optional `hiddenArgs`. x86-64 has none, so the kind changes no register there, and the SysV
+  convention, which passes the pointer first and returns it in `rax`, is the word convention.
+  RISC-V names the same eight registers as `args`, so the kind changes no register there either.
+  AArch64 names `x8` and then `x0` to `x7`. The laws state `argRegs_ok`, `argRegs_nodup` and
+  `argRegs_long` for both kinds, in place of the four laws of `args` and `hidden`.
+- `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the kind. A callee's
+  realisation in `CalleesRealise` and `CalleesWithin` is at the kind its caller's `hiddenCalls`
+  gives it, and `hiddenAt` says that list matches the machine's C entries only on a target with
+  `hiddenArgs`, where the two kinds differ.
+- Every call at a hidden signature on a target with `hiddenArgs` uses `selectCallHidden`, which
+  copies no result. `hcall_runs` covers a C callee through `hccall_step` and a Millipede callee
+  through `call_runs` at the hidden kind, dropping the result word, which `lower` never reads. The
+  pattern now passes the words past the registers on the stack, as `selectCall` does, so the
+  former refusal of a C function with a hidden result and more words than registers is gone and
+  `hccall_step` on AArch64 and RISC-V reads stack words through `ArgsAt`.
+- In `Link/`, `CodeSite` carries the kind, which `ProgramCode.site` takes from the symbol's
+  declared signature by `ProgramCode.hiddenResult`. `canonical_realisesCore` takes the premise that
+  the site's kind is the signature's, and `RealisesCore`'s `EntryOk` is at that kind. The reactor
+  enters `init` and `step` at the word kind, since their result is `Unit`. The fact
+  `cHidden_cCall`, that only a C entry returns through a hidden pointer, is gone, since a
+  Millipede function now may.
+- The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
+  a `Bool` keeps `SelTarget` free of Core's types.
+
+## A key-value server (P1)
+
+`Examples/KvProto.lean`, `Examples/KvStore.lean` and `Examples/KvServer.lean` hold a key-value
+server with a binary protocol, the program `Millipede.Examples.Kv.kv`. `scripts/test-examples.sh`
+runs it on the corpus of `scripts/examples/kv`, malformed requests among it, against
+`reference.py kv`, and `Tests/Programs/Kv.lean` runs its monitor on traces.
+
+- A frame is a big-endian length of 16 bits and a body. The body's header is an opcode, a request
+  identifier of 32 bits and the lengths of the key and the value of 16 bits each, which `parse`
+  reads through a read cursor as byte-order fields and checks against the body's length. A response is a
+  length, a status, the identifier and a value, written through a sticky writer.
+- The store is the LRU cache of `Examples/LruCache.lean`, a `Map` from the key's FNV-1a hash to a
+  slot and an order of slots in `Links`, with sixteen slots of a 16-byte key and a 32-byte value. A slot keeps its key
+  beside its value and a read compares them, so two keys with one hash share a slot and a read
+  never returns the other key's value. `Lru.Cache` has no removal, so a deletion writes a tombstone length into the
+  slot. A put, a delete and a clear go through `handle`, which is `atomic`, so a refused request
+  leaves the store as it was, and the automation proves it.
+- The server reads and writes one byte per extern call, `mp_readbyte` and `mp_putbyte` of
+  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is one
+  action. A step that called `act` twice was refused: its `keeps` for the guarded root reads the
+  `keeps` of `act` and not its contract, so the second call cannot be given `Server.Wf`.
+- `cfg` is frozen after `init` by `mp guard`, and the count of requests served is a `Mono`
+  counter that a request for statistics reports.
+- The protocol's monitor has the phases owed, idle, reading and closed. Its state is the function
+  `phaseOf` of the root, and `act` says in its contract that the monitor moves from the phase
+  before to the phase after, so conformance follows from the contract in three lines. The server
+  greets the client with a response before it reads, so the monitor starts owing a response.
+- The extern triple gives each argument word of an extern whose parameters are all bytes, with
+  simp lemmas for the bound of a byte, so an extern with a byte parameter elaborates.
+- `p.Assumed` takes the contract of each extern whose class a class of `init` or `step` covers, as
+  the capability check reads classes, and not only of those whose class is one of theirs. The step
+  of `kv` declares `stdio` and `readByte` has the class `stdio.in`, so the exact match left the
+  program assuming nothing of its reads. `Tests/MetaTraceContract.lean` checks the covering.
+- `Phase.exits` replaces an equality of phases in the monitor, because the derived `DecidableEq`
+  of a public inductive does not reduce in the kernel of a module that imports it.

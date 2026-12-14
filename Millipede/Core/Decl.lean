@@ -57,6 +57,8 @@ structure Decl where
   parameters, whose `cost` is a linear function in the named quantities of `Generic.quantity`,
   and whose `stack` is unused; none for a function that is not generic -/
   generic : Option GenericDecl := none
+  /-- the labels of the parameters and results, none for a function that names no label -/
+  labels : Option FnLabels := none
   deriving Inhabited
 
 /-- The interface of a compiled module: its name and the declarations of its exports. This is

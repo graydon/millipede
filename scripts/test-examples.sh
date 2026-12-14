@@ -10,7 +10,9 @@
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
 # input of scripts/examples/upper and scripts/examples/http. The corpus `wire` writes DNS-style
 # responses with the writers of Millipede/Examples/WireA.lean and WireB.lean, once with a test of
-# room and once with a sticky writer, and compares the bytes written. The reactor `capUpper` of
+# room and once with a sticky writer, and compares the bytes written; the inliner substitutes the
+# sticky writer's `put`, so their objects name no `stickyPut` and link without the object of
+# Millipede/Lib/Writer.lean. The reactor `capUpper` of
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
 # on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/LineServer.lean, whose
 # C functions are declared in LineProto.lean, runs on the inputs of scripts/examples/lineServer, and
@@ -19,6 +21,13 @@
 # the instances of their generic functions, runs on the binary inputs of scripts/examples/kv, which
 # scripts/examples/kv/corpus.py writes, malformed requests among them. Every output and exit status
 # is compared with that of scripts/examples/reference.py.
+#
+# The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
+# C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
+# writes must come back unchanged through `lz4c` and then `lz4d`. When the reference library
+# liblz4 is on the machine, lz4ref.py decompresses each frame of `lz4c` and compresses each file
+# into a frame for `lz4d`, and both must give the file back. Frames that lz4ref.py corrupts must
+# make `lz4d` exit with 0, 1 or 2, never by a signal or a timeout.
 #
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
@@ -54,7 +63,9 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/kv"
+  "$clean/line" "$clean/lz4" "$clean/kv"
+gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
+  -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
 import Millipede.Examples.Basic
 import Millipede.Examples.Http
@@ -64,13 +75,17 @@ import Millipede.Examples.CursorB
 import Millipede.Examples.WireB
 import Millipede.Examples.LineServer
 import Millipede.Examples.KvServer
+import Millipede.Examples.Lz4
+import Millipede.Examples.Aead
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
 mp emit Millipede.Examples.CursorB "$clean/examples/cursorb.o"
 mp emit Millipede.Examples.WireA "$clean/examples/wirea.o"
 mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
-mp emit Millipede.Lib.Writer "$clean/examples/writer.o"
+mp emit Millipede.Examples.CtA "$clean/examples/cta.o"
+mp emit Millipede.Examples.Poly1305 "$clean/examples/poly1305.o"
+mp emit Millipede.Examples.Aead "$clean/examples/aead.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
@@ -93,6 +108,8 @@ mp emit Millipede.Examples.KvProto "$clean/kv/kvproto.o"
 mp emit Millipede.Examples.KvStore "$clean/kv/kvstore.o"
 mp emit Millipede.Examples.KvServer "$clean/kv/kvserver.o"
 mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
+mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
+mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
 mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
@@ -107,7 +124,7 @@ printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"
 # The seeded links: the same objects, in which the symbols of the right functions are weak, so
 # that the object of Seeded overrides them, and no executable of Millipede's linker.
 cp -r "$clean" "$work/seeded"
-rm "$work/seeded"/*/*.run
+rm -r "$work/seeded"/*/*.run "$work/seeded/lz4"
 objcopy --weaken-symbol=Millipede.Examples.kindOf "$work/seeded/examples/basic.o"
 objcopy --weaken-symbol=Millipede.Examples.upperOf "$work/seeded/upper/upper.o"
 cp "$work/seeded.o" "$work/seeded/examples/"
@@ -150,6 +167,32 @@ run_reactor() {
   done
 }
 
+# Print lz4/NAME for each file of the corpus that does not come back unchanged through `lz4c` and
+# `lz4d`, or through the reference on one side, and lz4/mutated/SEED for each corrupted frame on
+# which `lz4d` fails other than by exiting with 0, 1 or 2.
+run_lz4() {
+  local dir=$clean/lz4 ref="python3 -I $corpus/lz4ref.py"
+  mkdir -p "$dir/in"
+  $ref corpus "$dir/in"
+  for input in "$dir/in"/*; do
+    name=$(basename "$input")
+    timeout 20 "$dir/lz4c.run" <"$input" >"$dir/$name.lz" \
+      && timeout 20 "$dir/lz4d.run" <"$dir/$name.lz" >"$dir/$name.got" \
+      && cmp -s "$input" "$dir/$name.got" || echo "lz4/$name"
+    $ref unframe <"$dir/$name.lz" >"$dir/$name.ref"
+    case $? in 77) ;; 0) cmp -s "$input" "$dir/$name.ref" || echo "lz4/$name-to-liblz4" ;;
+      *) echo "lz4/$name-to-liblz4" ;; esac
+    $ref frame <"$input" >"$dir/$name.rlz"
+    [ $? = 77 ] || { timeout 20 "$dir/lz4d.run" <"$dir/$name.rlz" >"$dir/$name.rgot" \
+      && cmp -s "$input" "$dir/$name.rgot"; } || echo "lz4/$name-from-liblz4"
+  done
+  for seed in $(seq 1 60); do
+    $ref mutate "$seed" <"$dir/text.lz" >"$dir/mutated.lz"
+    timeout 10 "$dir/lz4d.run" <"$dir/mutated.lz" >/dev/null
+    case $? in 0|1|2) ;; *) echo "lz4/mutated/$seed" ;; esac
+  done
+}
+
 status=0
 for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   ir=.lake/build/lib/lean/${source%.lean}.ir
@@ -161,10 +204,15 @@ for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
 done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
-    run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv); do
+    run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv; run_lz4); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
+# The inliner substitutes a sticky writer's `put`, so the objects of WireA and WireB name no
+# `stickyPut`, and the harness links them without the object of Millipede.Lib.Writer.
+if nm "$clean/examples/wirea.o" "$clean/examples/wireb.o" | grep -q stickyPut; then
+  echo "test-examples: the object of WireA or WireB names stickyPut"; status=1
+fi
 # The ledger `mp build` writes beside the line server lists the contract of `readByte` as an
 # assumption about the world.
 if ! grep -q '^extern contract: mp_readbyte' "$clean/line/lineServer.run.ledger"; then

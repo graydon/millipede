@@ -67,7 +67,7 @@ fields:
   Millipede.Link.FnBuild.sig : program.sigs self.src.name = some self.src.sig
   Millipede.Link.FnBuild.inlined : self.core =
       { name := self.src.name, sig := self.src.sig, body := Inline.inlineExp self.inlinable self.src.body,
-        inline := self.src.inline, params := self.src.params }
+        inline := self.src.inline, params := self.src.params, labels := self.src.labels }
   Millipede.Link.FnBuild.envMeans : ∀ (g : Core.Fn),
       g ∈ Inline.callees self.inlinable self.src → program.core g.name = Core.Fn.meaning program.coreCtx g
   Millipede.Link.FnBuild.inlinableChecked : ∀ (g : Core.Fn),
@@ -104,7 +104,7 @@ constructor:
     (inlined :
       core =
         { name := src.name, sig := src.sig, body := Inline.inlineExp inlinable src.body, inline := src.inline,
-          params := src.params })
+          params := src.params, labels := src.labels })
     (envMeans :
       ∀ (g : Core.Fn), g ∈ Inline.callees inlinable src → program.core g.name = Core.Fn.meaning program.coreCtx g)
     (inlinableChecked :

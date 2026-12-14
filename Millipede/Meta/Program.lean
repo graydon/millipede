@@ -112,11 +112,15 @@ def defineExternContract (decl : FnDecl) (contract : Term) : CommandElabM Unit :
     [name ++ `Assumption]
   checkGenerated (name ++ `Assumption) #[] value ty
 
-/-- The contracts of the externs visible in the environment, by name: each extern whose
-declaration states one, with the assumption about the world it makes. -/
-def externContracts (env : Environment) : List FnDecl :=
+/-- The contracts of the externs that a program whose functions have the effect classes `reached`
+may call: each extern of the imported declarations that states one and has a class that a class
+in `reached` covers, with the assumption about the world it makes. The classes come from the
+declarations of `init` and `step`, so an imported extern that no code of the program can reach adds
+no assumption, and a step of class `stdio` reaches an extern of class `stdio.in`. -/
+def externContracts (env : Environment) (reached : List Name) : List FnDecl :=
   (declExt.getState env).toList.filterMap fun (n, info) =>
-    if info.extern?.isSome && env.contains (n ++ `Assumption) then some info else none
+    if info.extern?.isSome && env.contains (n ++ `Assumption) &&
+        info.effects.any (fun c => reached.any (·.isPrefixOf c)) then some info else none
 
 /-- The ledger's entry of an extern's contract: the extern and the statement of `f.Post`. -/
 def ledgerContract (info : FnDecl) : CommandElabM Ledger.ExternContract := do
@@ -330,7 +334,7 @@ def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : F
     checkGenerated (name ++ `StepPreserves) #[] preserves (← `(Prop))
   -- the relation of the root's guards, which every step keeps
   programRelation name root rootTy step
-  let contracts := externContracts (← getEnv)
+  let contracts := externContracts (← getEnv) (init.effects ++ step.effects)
   defineAssumed name contracts
   if let some clause := traceClause then
     let `(mpTrace| trace $traceInv) := clause | throwUnsupportedSyntax

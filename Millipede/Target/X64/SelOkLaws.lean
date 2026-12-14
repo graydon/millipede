@@ -173,13 +173,13 @@ theorem laws : target.Laws where
     cases r <;> cases r' <;> first | rfl | (simp [Reg.num] at h)
   regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
   sp_reserved := (by decide); fp_reserved := (by decide); fp_ne_sp := (by decide)
-  allocatable_ok := (by decide); args_ok := (by decide); results_ok := (by decide)
-  saveOrder_ok := (by decide); saveOrder_nodup := (by decide); args_nodup := (by decide)
+  allocatable_ok := (by decide); argRegs_ok b := (by cases b <;> decide)
+  results_ok := (by decide)
+  saveOrder_ok := (by decide); saveOrder_nodup := (by decide)
+  argRegs_nodup b := (by cases b <;> decide); argRegs_long b := (by cases b <;> decide)
   results_nodup := (by decide); calleeSaved_ok := (by decide); temp_scratch := (by decide)
   resultScratch_scratch := (by decide); moveScratch_scratch := (by decide)
   temp_ne_moveScratch := (by decide)
-  hidden_nodup _ h := by cases h
-  hidden_ok _ h := by cases h
   frameConv_calleeSaved := rfl; frameConv_argRegCount := rfl; frameConv_saves := rfl
   frameConv_syscall _ _ := rfl
   -- how the target sees control

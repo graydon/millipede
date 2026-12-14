@@ -297,21 +297,6 @@ def Runs (width : Width) (ctx : Flat.Ctx width.bits) (flatFn : Flat.Fn) (dataAdd
   ∃ fuel cost, flatFn.run ctx fuel dataAddr world (words.map (BitVec.ofNat width.bits)) mem =
     .returned ⟨out, cost⟩ ∧ cost ≤ bound
 
-/-- The calls of Millipede functions a term makes, with their signatures. -/
-def callSites : Exp → List (String × Sig)
-  | .call (.fn sym) sig _ => [(sym, sig)]
-  | .letIn _ a b | .seq a b | .ite _ a b => callSites a ++ callSites b
-  | .assign _ rhs => callSites rhs
-  | .loop _ _ _ _ body => callSites body
-  | .matchEnum _ arms => armSites arms
-  | .switch _ _ arms dflt => armSites arms ++ callSites dflt
-  | _ => []
-where
-  /-- The calls the arms of a `match` make. -/
-  armSites : ExpList → List (String × Sig)
-    | .nil => []
-    | .cons arm rest => callSites arm ++ armSites rest
-
 /-- The system calls a term makes, with their numbers and signatures. -/
 def syscallSites : Exp → List (Nat × Sig)
   | .call (.syscall number) sig _ => [(number, sig)]

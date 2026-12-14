@@ -8,6 +8,7 @@ public import Millipede.Meta.Slice
 public import Millipede.Meta.Label
 public import Millipede.Meta.Relation
 public meta import Lean
+public meta import Millipede.Meta.LoopClause
 public meta import Millipede.Meta.Label
 public meta import Millipede.Meta.Slice
 public meta import Millipede.Meta.Relation
@@ -976,17 +977,19 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   let decl := decls[0]!
   unless decl[0].isNone do
     throwErrorAt decl "`for h : x in` is not part of Millipede"
-  unless stx[2].isNone && stx[3].isNone do
-    throwErrorAt stx "a Millipede loop takes no `invariant` or `decreasing` clause"
+  unless stx[3].isNone do
+    throwErrorAt stx[3] "a Millipede loop takes no `decreasing` clause, because its bound ends it"
   let x ← match decl[1] with
     | `($x:ident) => pure x.getId
     | `(_) => pure `_counter
     | other => throwErrorAt other "the counter of a loop is a name"
+  -- an `invariant` clause is recorded, and the loop's name carries its number
+  let clause? := stx[2].getOptional?
   let range : Term := ⟨decl[3]⟩
   let (lo, hi, inclusive) ← match range with
     | `($lo...<$hi) => pure (lo, hi, false)
     | `($lo...=$hi) => pure (lo, hi, true)
-    | _ => return ← elemLoop ctx x range (doElems stx[5]).toList
+    | _ => return ← elemLoop ctx x range (doElems stx[5]).toList clause?
   -- the counter's type: the lower bound's, or the run-time part of the upper bound's
   let (loE, s) ← do
     if isNumeral lo then
@@ -1019,12 +1022,17 @@ partial def forStmt (ctx : CheckCtx) (stx : Syntax) : CheckM St := do
   for st in body do
     if let .assign p _ := st then
       if p.root.2 == v.id then throwErrorAt stx "the counter of a loop is not assigned"
-  return .loop v.id x s loE hiE limit body
+  let tag := if x == `_counter then .anonymous else x
+  let name ← match clause? with
+    | some c => (LoopClause.register c tag x)
+    | none => pure x
+  return .loop v.id name s loE hiE limit body
 
 /-- Check a loop over the elements of an array, `for x in &mut a`, `for x in &a` or `for x in a`:
 a loop over the indices `i` of `a` in whose body `x` names the element `a[i]`, which it writes only
 when the loop is over `&mut a`. The place `a` names the same part of its root throughout. -/
-partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Syntax) : CheckM St := do
+partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Syntax)
+    (clause? : Option Syntax := none) : CheckM St := do
   let (exclusive, arr) := match src with
     | `(&mut $a) => (true, a)
     | `(&$a) => (false, a)
@@ -1047,7 +1055,10 @@ partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Synta
   let body ← checkBlock { (ctx.push i).push alias with inLoop := true } body .unit
   if (blockBinds body).contains root then
     throwErrorAt src "the body of this loop binds `{root}` again, while `{x}` names a part of it"
-  return .loop i.id i.name .usize (.lit .usize 0) hi limit body
+  let name ← match clause? with
+    | some c => (LoopClause.register c x i.name)
+    | none => pure i.name
+  return .loop i.id name .usize (.lit .usize 0) hi limit body
 
 /-- Check a `match` statement, in `do` notation (`isDo`) or as a term whose arms are expressions.
 A `match` on an enum or a `Result` has an arm for each constructor or a last arm `_` for the

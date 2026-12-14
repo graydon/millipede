@@ -9,19 +9,23 @@ public import Millipede.Link.Traces
 
 `kv` serves the protocol of `KvProto` over standard input and output, with the store of `KvStore`.
 Its `init` sets the configuration, empties the store and owes the client a greeting, a response
-frame of identifier 0 whose value is `kv1`. Each step then performs up to 32 actions, one byte of
-I/O each: it writes the next byte of a response while one is pending, and otherwise reads the next
-byte of a request. A request whose bytes span several steps is assembled across them in the root,
-and the read of a request's last byte serves it and writes its response into the root's output
-buffer. The end of input closes the server, and so does the response to a request to quit, after
-which the next action exits.
+frame of identifier 0 whose value is `kv1`, and writes its first byte. Each step then performs one
+action, one byte of I/O: it writes the next byte of a response while one is pending, and otherwise
+reads the next byte of a request. A request whose bytes span several steps is assembled across them
+in the root, and the read of a request's last byte serves it and writes its response into the
+root's output buffer. The end of input closes the server, and so does the response to a request to
+quit, after which the next action exits.
 
 The root's configuration is frozen after `init`, and a monotone counter counts the requests served,
-which a request for statistics reports. Each action is a call of `act`, whose contract says that
-the protocol's monitor moves from the root's phase before the action to its phase after it, so the
-monitor's state is a function of the root, `phaseOf`, and costs nothing at run time. `kvStep`
-declares a budget of 32 events of standard I/O per step. The program's trace invariant is
+which a request for statistics reports. The step `act` says in its contract that the protocol's
+monitor moves from the root's phase before the action to its phase after it, so the monitor's state
+is a function of the root, `phaseOf`, and costs nothing at run time. Its budget is two events of
+standard I/O and two of the process, the sum of its branches. The program's trace invariant is
 conformance to the monitor, the root's well-formedness `Server.Wf` and the frozen configuration.
+
+A step performs one action and not several, because the root holds a guarded field: a function
+that lends the root to `act` must prove that it keeps the guard, and that proof reads the `keeps`
+of `act` and not its contract, so the second call cannot be given the precondition `Server.Wf`.
 -/
 
 set_option experimental.vcgen true
@@ -538,14 +542,19 @@ mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Mo
   (root : Server) init kvInit step act
   trace (fun r t => protocol.Conforms phaseOf r t ∧ r.Wf ∧ r.cfg = cfg0) invariant fun _ => True
 
+/-- The program assumes of the world at least the contract of `readByte`. -/
+theorem assumed_reads {t : List Event} (assumed : Trace.Always kv.Assumed t) :
+    Trace.Always readByte.Assumption t :=
+  assumed.mono fun _ h => by simpa [kv.Assumed] using h
+
 /-- The program's trace invariant holds: `kvInit` moves the monitor from its start, where the
 greeting is owed, and leaves the root well formed with its configuration set, and each action
 moves the monitor on and keeps the root well formed and the configuration as it was. -/
 public theorem kv_traceObligations : kv.TraceObligations where
   establishes _ _ _ _ _ assumed post :=
-    ⟨Trace.Monitor.Conforms.init (post.2.2 assumed), post.1, post.2.1⟩
+    ⟨Trace.Monitor.Conforms.init (post.2.2 (assumed_reads assumed)), post.1, post.2.1⟩
   preserves _ _ _ _ _ inv _ assumed post :=
-    ⟨inv.1.step (post.1.2.2 assumed), post.1.1, post.1.2.1.trans inv.2.2⟩
+    ⟨inv.1.step (post.1.2.2 (assumed_reads assumed)), post.1.1, post.1.2.1.trans inv.2.2⟩
   enables _ _ inv := inv.2.1
 
 open Link Sim in

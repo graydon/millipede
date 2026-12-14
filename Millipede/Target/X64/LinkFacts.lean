@@ -255,7 +255,6 @@ theorem link_facts : link.Facts where
   cHidden_made env addr _ _ := fun ⟨_, found, ofSig⟩ => by
     show (cEntryAt env addr).any (·.hiddenResult) = _
     rw [found]; exact CEntry.ofSig_hiddenResult ofSig
-  cHidden_cCall _ _ h := Backend.isSome_map_of_any h
   cCall_keepsRegions _ _ _ isC _ _ _ _ called := (cCall_outcome isC called).2
   offset_zero := Sel.laws.offset_zero
   relocs _ _ assembled reloc member :=

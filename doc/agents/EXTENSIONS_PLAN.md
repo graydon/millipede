@@ -121,8 +121,61 @@ Each line gives the lead's verdict and what the agent judged, briefly.
 - The inliner never substitutes a callee with a slice parameter, a non-tail `return` or a second
   level of nesting, and leaves a call without saying so. A sticky writer's `put` is therefore a call
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
+  It substitutes callees with exclusive slice parameters, at 1,478 lines against a budget of 800,
+  most of them proof. Nested inlining is not done.
+- N5, additive cost bounds: done. A declared bound is the callee's own cost plus the declared
+  bounds of its calls, so it grows with depth, not with the product of depths. The false claim
+  about the cost of generic instances became a check in the compile. The estimates for generic
+  leaf instances are 100 to 1,600 times loose, which is safe as a bound against denial of service
+  but too loose to compare designs by.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- G3, labels II: keep, with one change to make. Label variables let the crypto helpers be written
+  once, and a second check over Core is proved to give noninterference (`LabelSound.Statement`),
+  which the headline carries to the machine's traces. Proving it found a leak the first check
+  missed: a secret slice's length shifts where an extern's answer lands. A slice's length now has
+  its contents' label, so AEAD releases its lengths with `declassify`, and a function that
+  releases is trusted rather than checked. Real protocols treat lengths as public, so that
+  should become the default, or every large crypto function drops out of the proof. Constant time
+  has no theorem.
+- V1, loop invariants at the loop and named goals: keep. The invariant is written beside the loop
+  with the programmer's names, and vcgen's goals are named `loop_step.i`, `loop_exit.i`,
+  `pre.<callee>` and so on, so an edit ahead of a loop leaves its proof valid, and the ported
+  proofs got shorter. Each step's proof is still hand work, and a loop that can stop early states
+  its invariant over the whole range. A default tactic for each kind of goal is the next step.
+- H4, AAPCS64's hidden result pointer: done, in 112 lines. AArch64 passes the pointer in `x8`
+  for calls in both directions and between Millipede functions, the ABI harness runs all 62 cases
+  on every target, and the headlines stay proved. A Bool kind on each function made it small.
+- P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
+  with a declared cost linear in its input, and the encoder and both reactors are proved. They
+  interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
+  sticky writers, byte-order fields and `mp table` composed well. Generic functions fought: a
+  linear cost forced the decoder into one flat loop, and an instance cannot be lent a slice, a
+  writer or a cursor. Reactor steps must call externs in their own top-level loops. The modules
+  elaborate in about 115, 50 and 40 seconds and run 7 to 20 times slower than liblz4. DEFLATE needs
+  a bit cursor, Huffman tables, and generic views of slices first.
+- P2, ChaCha20-Poly1305: built across three modules in constant-time mode, it matches OpenSSL and
+  the vectors of RFC 8439. The block function and one Poly1305 block are proved against the RFC,
+  but the loops and the construction are not. Labels, byte-order fields, writers and calls of
+  constant-time helpers in other modules composed with no annotations inside bodies apart from
+  `declassify`, and `atomic` proved `open` with no proof written. Two features fought. Without
+  label polymorphism, `LE4.get` is copied for secrets and encryption is written twice, and since
+  `atomic` refuses slices, `open` writes into a fixed array of 16 KiB. Proofs over limbs need
+  every product bound stated by hand, and the two larger modules take 63 and 85 seconds to
+  elaborate. A TLS record layer needs atomic slices and record framing, and a Noise handshake adds
+  X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold
+  for ten thousand lines, but duplication for labels would grow with the library.
+- P1, a key-value server: the codec, the LRU store and the server are proved, and the program's
+  trace conforms to its protocol's monitor whatever the client sends. It matches a Python
+  reference on a corpus with malformed and split requests. Cursors, byte-order fields, writers,
+  `Map` with `Links`, `atomic`, `Mono` and the frozen guard composed with almost no proof: the
+  store, the codec and the atomic handler are automatic. Guards fought effectful calls. A
+  caller's `keeps` reads only its callees' `keeps`, so a step cannot call `act` twice, and each
+  step is one byte of I/O. The monitor proof is by hand, about 60 lines and 150 of lemmas, since
+  `grind` does not run monitors and a join of branches stops the automation. The modules
+  elaborate in about 60 to 70 seconds each. A networked server needs sockets as externs, a table
+  of connections, and reads and writes of many bytes per event. A 50,000-line database would hold
+  in its codecs and stores, but each action on a guarded root would need its own step.
 
 ## Phases
 
@@ -154,6 +207,13 @@ Phase 3 writes three programs that use the round's features together and judge t
 message broker or key-value server, a constant-time cipher, and a compressor with a CRC. Then the
 reference manual gains the new features, a second agent reads it cold, and `NEXT.md` and the
 extension documents are brought up to date.
+
+Phase 4 takes the gaps that more than one report named. H1 lets a caller lend a cut slice to an
+`atomic` callee. H2 lends slices, writers and cursors to generic instances. H3 removes the
+friction of `usize` in contracts and in the bridge to Core. H4 makes hidden results on AArch64
+follow AAPCS64. H5 makes the declared cost that the headline uses the `cost` clause of the source,
+linear in the lengths of the inputs. V1 writes loop invariants at the loop and names the goals of
+vcgen by their origin.
 
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.

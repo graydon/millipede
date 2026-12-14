@@ -19,7 +19,13 @@ bound by a `let` labelled public, or sent to an extern; an extern called under a
 in constant-time mode, a secret branch condition, loop bound, array index, divisor, operand of
 `&&`, and argument of a function that was not checked in constant-time mode; `declassify` of an
 integrity label and `endorse` of a secrecy one; a release without the capability its lattice
-names; two lattices in one function; and a label on a type ascription. Deleting the check in
+names; two lattices in one function; and a label on a type ascription.
+
+`ctSelect` is generic over a label variable `ℓ`. A call at public arguments gives a public word,
+and a call with a secret mask a secret one, which `selectLeak` returns as public and is refused.
+A body that writes an `ℓ` value to a public place, or branches on one in constant-time mode, is
+refused, since `ℓ` may be secret. The length of a slice has the slice's label for a flow, so
+`lenLeak` is refused, while constant-time mode treats it as public, so `ctEqLen` branches on it. Deleting the check in
 `Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
 
 Core's semantics runs the constant-time comparison `ctEq4` on pairs of secrets and takes as many
@@ -114,7 +120,41 @@ mp def sendIf (net : &Cap "net") (k : Secret UInt64) : Unit := do
 
 set_option mp.constantTime true
 
-mp def ctSelect (mask a b : Secret UInt64) : Secret UInt64 := (a &&& mask) ||| (b &&& ~~~mask)
+variable {ℓ : Secrecy}
+
+-- `a` where `mask` is all ones and `b` where it is zero, at any label of secrecy
+mp def ctSelect (mask a b : Labeled ℓ UInt64) : Labeled ℓ UInt64 := (a &&& mask) ||| (b &&& ~~~mask)
+
+-- at public arguments the result is public, and at a secret one it is secret
+mp def selectPublic (mask a b : UInt64) : UInt64 := ctSelect mask a b
+mp def selectSecret (mask a b : Secret UInt64) : Secret UInt64 := ctSelect mask a b
+
+/-- error: in `MetaLabels.selectLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def selectLeak (mask : Secret UInt64) (a b : UInt64) : UInt64 := ctSelect mask a b
+
+/-- error: in `MetaLabels.leakVar`, the value assigned to `out` has the label `ℓ`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def leakVar (k : Labeled ℓ UInt64) (out : &mut UInt64) : Unit := do
+  out := k
+
+/-- error: `MetaLabels.ctBranchVar` is checked in constant-time mode, but the condition of an `if` has the label `ℓ`, so its time would depend on a secret -/
+#guard_msgs in
+mp def ctBranchVar (k : Labeled ℓ UInt64) : Labeled ℓ UInt64 := if k == 0 then 1 else 2
+
+-- a length is public to constant-time mode, which branches and loops on it, but it has its
+-- slice's label for a flow
+mp def ctEqLen (a b : &[Secret UInt8]) : Secret UInt64 := do
+  if a.len != b.len then
+    return 0
+  let mut acc := 0
+  for i in 0...<min a.len 64 do
+    acc := acc ||| (a[i] ^^^ b[i]).toUInt64
+  acc
+
+/-- error: in `MetaLabels.lenLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+#guard_msgs in
+mp def lenLeak (a : &[Secret UInt8]) : usize := a.len
 
 /-- error: `MetaLabels.ctBranch` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in

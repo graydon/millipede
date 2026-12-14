@@ -20,9 +20,10 @@ function, which a real run does too.
   constant that bounds such loops, so a function with such a loop declares a cost that means
   little. Symbolic loop limits would make the bound linear in the input's length.
 - A generic declaration estimates its instances' code from the cost model, so the instances of
-  the examples that call nothing declare 100 to 800 times their code's cost, and an instance whose
-  code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span and
-  length of each node's code, which the lowering knows, would make the estimate tighter and sound.
+  the examples that call nothing declare 100 to 1,600 times their code's cost, and an instance
+  whose code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span
+  and length of each node's code, which the lowering knows, would make the estimate tighter and
+  sound.
 - The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against
   `Core.Fn.costBound` under the cost model, while the declaration the driver gives the function,
   which the headline's step bound uses, is the bound its code keeps. The reference manual's
@@ -39,20 +40,6 @@ and that the ledger lists.
 and the headline for a program that calls C, `Link.Headline.CStatement`, by
 `Link.Compose.x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
 
-- On AArch64 a Millipede function whose result goes through a hidden pointer takes the pointer as
-  its first word and passes it so to a callee, where AAPCS64 passes it in `x8` and the other words
-  from `x0`. C cannot call such a function, and a C function imported as a Millipede function at
-  such a signature gets its words in the wrong registers, while RISC-V and x86-64 conform. The fix
-  makes the argument registers a function of the callee's signature. `Lin.Fn` records whether its
-  result goes through a hidden pointer, from `lower`, and the kit gives the argument registers of
-  each kind, `x8` and then `x0` to `x7` for a hidden result on AArch64, which `kit.hidden` already
-  names. `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the callee's kind, the
-  entry pattern and the allocator's hints read the function's own, and a call of any symbol at a
-  hidden-result signature uses the pattern `selectCallHidden`, whose proof then also covers a
-  Millipede callee that realises its meaning under that kind and whose result word the caller
-  never reads. `ProgramCode.Realises` takes the kind from the symbol's declared signature. The
-  cases that `scripts/abi/Gen.lean` leaves out on AArch64 then come back, with the seed
-  `hidden-pointer` on `mp_y_triple` as on RISC-V.
 - `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
   give them. Nothing places C code at a fixed address of an executable that Millipede's linker
   writes, so such syntax waits for a use that a test can run, such as routines in a boot ROM.

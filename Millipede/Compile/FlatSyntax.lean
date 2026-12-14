@@ -95,8 +95,10 @@ structure Fn where
   /-- a bound on the units of cost the copy and zero loops of the body charge for one node of
   the Core term it was lowered from, which `Lower.tickBound` reads -/
   work : Nat := 0
-  /-- the symbols of the C functions it calls whose result goes through a hidden pointer -/
-  cHidden : List String := []
+  /-- whether its result goes through a hidden pointer, which decides its argument registers -/
+  hiddenResult : Bool := false
+  /-- the symbols it calls at a signature whose result goes through a hidden pointer -/
+  hiddenCalls : List String := []
   deriving Repr, Inhabited
 
 /-- A Flat module: its functions and the symbols of the functions it calls but does not

@@ -2,8 +2,10 @@ module
 
 public import Millipede.Translate.Sound
 public import Millipede.Meta.Registry
+public import Millipede.Meta.LoopInvariant
 public meta import Millipede.Meta.Registry
 public meta import Millipede.Meta.Check
+public meta import Millipede.Meta.LoopClause
 
 /-!
 # The typed term of a body and its normal form
@@ -667,7 +669,9 @@ partial def lentIn : Ex → List (Nat × String)
   | .un _ _ _ a | .minLit a .. | .proj a .. | .ctor _ _ _ a => lentIn a
   | .ite c a b _ => lentIn c ++ lentIn a ++ lentIn b
   | .replace p e => lentInPl p ++ lentIn e
-  | .slice _ p lo hi => lentInPl p ++ lentIn lo ++ lentIn hi
+  -- an exclusive slice is passed to a call, which writes its elements back into the root
+  | .slice exclusive p lo hi =>
+    (if exclusive then [rootOf p] else []) ++ lentInPl p ++ lentIn lo ++ lentIn hi
   | .var .. | .lit .. | .unit => []
 
 /-- `lentIn` of the indices of a place. -/
@@ -1136,7 +1140,7 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
         throwError "a window of another type"
     else if let (.window _, .mk _ [_, .lit .usize n]) := (ty, rhs) then
       -- a writer's window lies inside the array it writes
-      unless ← isDefEq bound.2 (mkApp2 (tc ``Typed.Code.window) (mkNatLit 0) (mkNatLit n)) do
+      unless ← isDefEq bound.2 (mkApp2 (tc ``Typed.Code.window) (mkNatLit 0) (← natOf n)) do
         throwError "a window of another type"
     else unless ty matches .slice .. || bound.2 == (← codeOf ty) do
       throwError "a `let` of another type"
@@ -1491,7 +1495,7 @@ where
 denotation partially evaluated at the values of the parameters, which mentions nothing of the
 typed terms. The normal form of an effectful body takes the context of a run and the world first,
 and that of any other body mentions neither. -/
-def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
+def normalForm (b : Body) (names : List Name) : Elab.Term.TermElabM (Expr × Expr) := do
   lambdaBoundedTelescope b.term (b.generics + b.arity) fun ys _ => do
   let b := b.at ys
   let xs := ys[b.generics:].toArray
@@ -1503,7 +1507,8 @@ def normalForm (b : Body) (names : List Name) : MetaM (Expr × Expr) := do
   let value ← if b.fx then mkAppM ``Typed.normalFormFx #[b.params, b.term, ctx, w, store]
     else mkAppM ``Typed.normalForm #[ctx, w, b.params, b.term, store]
   let type ← partialEval (← inferType value)
-  let value := rawNumerals (dropNamed (← partialEval value))
+  -- a loop with an `invariant` clause takes it, elaborated where the loop stands
+  let value := rawNumerals (dropNamed (← LoopClause.annotate (gs ++ xs) names (← partialEval value)))
   let (value, type, names) ← if b.fx then
       pure (dropInferInstance (← mkLambdaFVars (#[ctx, w] ++ xs) value),
         ← mkForallFVars (#[ctx, w] ++ xs) type, [`__mp_ctx, `__mp_world] ++ names)
