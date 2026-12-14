@@ -1958,3 +1958,49 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   function's own contract states `w'.ok → w.ok` when its callers need it.
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
+
+## Map and Links (C2)
+
+- `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
+  entries after it back. A probe stops at the key, at a vacant slot or after `n` slots, and `n`
+  slots is the bound each operation's cost carries in any case, so tombstones cost nothing in the
+  worst case. Backward shift would move entries and need a proof that every probe the moves cross
+  stays intact, while a tombstone changes one tag and keeps every probe as it was. A map that has
+  seen many removals probes further on average; `Map.clear` resets it.
+- The invariant `MapWf` is a ghost field of `Map`, so a user never states it. It is a `def` with
+  its own `Decidable` instance, which the ghost needs. `Refine.ghost_eq_some` took the instance by
+  synthesis, which found a different term from the one the field's check builds when the
+  proposition is a `def`, so the lemma now takes it by unification.
+- `Map.get` and `Map.size` are the model, and no contract mentions a slot. The one hard fact,
+  `absent`, says that a probe which stops without finding a key shows the map has no entry for it.
+  `probe`'s contract `Probed` carries it, so the operations reason about a probe's result and not
+  its loop.
+- The operations are named `Map.insert`, `Links.pushBack` and so on, because `mp def` names live in
+  `Millipede.Lib` and bare names such as `insert` or `clear` would collide between containers.
+- An `atomic` function may now be generic: the statement of `f.atomic` and its proofs bind the
+  generic variables before the parameters. `Map.update.atomic` is proved, but the automation does
+  not prove `Map.insert.atomic` and `Map.remove.atomic`, whose writes rebuild the map through its
+  ghost field. As F6 decided, `mp prove` then proves the whole postcondition, the clause of
+  atomicity included, so callers see it in `f.Post` all the same.
+- `Links n` keeps its invariant `Links.Inv` outside the type, as a precondition and a
+  postcondition of each operation. A ghost field would make each of the up to four writes of a
+  link or an unlink rebuild the value and prove the invariant between writes, where it does not
+  hold.
+- A code is `0` for the sentinel and `j + 1` for slot `j`, so an array of zeros is an empty list,
+  and `head` and `tail` are the sentinel's next and prev. The model `toList` walks `n` steps from
+  the head, but the proofs never walk: `Links.Wf l L` says the arrays link the list `L` position by
+  position, and `toList_eq` shows that the walk of such arrays is `L`. `Wf.insert` and `Wf.erase`
+  then take a pointwise description of the arrays after a link or unlink at a position, so the
+  operations' proofs state what each write did and nothing about walks.
+- `Links.Wf` bounds every code of the arrays by `n`, those of unlinked slots too. The proof that a
+  call is safe needs each `usize` in the arguments to fit a word, and it reads that only from the
+  callee's precondition, so a structure that holds `Arr usize n` passes its elements' bounds
+  through the precondition. `Links.Inv.next_lt` and its siblings state them for `grind` through
+  `grind_pattern`, which the generated proofs use. This is a limit of generic structures that
+  hold sizes: each such type must carry its elements' bounds in an invariant that every function
+  taking it requires.
+- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
+  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first.
+  `Links.clear` requires `n ≤ sizeMax`, which a program with a fixed `n` proves by `decide`.
+- `length_range_usize`, the length of a loop over `0...<n`, moved to `Meta/Ops.lean` beside
+  `Range.split_usize`, since every container's loops use both.
