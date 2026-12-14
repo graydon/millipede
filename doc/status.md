@@ -54,6 +54,9 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
   and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
+- `wg`, the initiator of a WireGuard session over UDP, whose handshake and transport are written in
+  constant-time mode from the primitives above, and whose steps are proved to conform to a monitor
+  of the order of its messages, in which the counters it sends strictly increase;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
@@ -64,7 +67,9 @@ make `lz4d` exit with a status rather than a signal. `gzip` and `gunzip` exchang
 system's `gzip` in both directions, including its multi-member output, and corrupted files must
 make `gunzip` fail. The AEAD matches OpenSSL's libcrypto on generated inputs and the vectors of
 RFC 8439, X25519 matches OpenSSL and BLAKE2s Python's `hashlib`, and the CRC-32 of `crcRecords`
-and of the LZ4 frame matches zlib's. The other reactors are compared with the Python reference
+and of the LZ4 frame matches zlib's. `wg` completes a handshake and 20 echoed transport messages
+with boringtun 0.6 in a Rust harness, which also injects forged responses, forged echoes and
+replays that `wg` must refuse. The other reactors are compared with the Python reference
 `scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`
 and `kvClient` run against each other over pipes.
 

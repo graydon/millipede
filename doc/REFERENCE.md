@@ -1033,8 +1033,9 @@ them. A system call passes only the slices that `SyscallSpec.linux` lists for it
 argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
 descriptor is whatever the system answers, and Linux answers an error as its negated number, so a
 program compares a count with the slice's length before using it. `Millipede/Lib/Sys.lean`
-declares these externs, with `openPath` and `recvFrom`, C functions of `scripts/examples/sys.c`
-for `openat` and `recvfrom`, whose buffers are not an address followed by a length.
+declares these externs, with `openPath`, `recvFrom` and `clockTime`, C functions of
+`scripts/examples/sys.c` for `openat`, `recvfrom` and `clock_gettime`, whose buffers are not an
+address followed by a length.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 

@@ -1,0 +1,11 @@
+# The harness that runs the WireGuard peer `wg` of Millipede/Examples/Wg.lean against boringtun's
+# `noise::Tunn`, which scripts/test-examples.sh builds and runs.
+[package]
+name = "wg-harness"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+boringtun = { version = "0.6", default-features = false }
+blake2 = "0.10"

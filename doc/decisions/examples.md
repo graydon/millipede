@@ -96,6 +96,41 @@ implementations each is tested against.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
 
+## WireGuard against boringtun (W1)
+
+- `wg` of `Examples/Wg.lean` is the initiator of one WireGuard session on 127.0.0.1. It sends the
+  initiation with mac1 and a zero mac2, consumes the response, and exchanges 20 transport messages
+  with boringtun 0.6 `noise::Tunn` as responder, in the Rust harness `scripts/examples/wg/`. The
+  harness injects a response with a flipped ciphertext byte and a recomputed mac1, one with a broken
+  mac1, a replay of every echo, and two forged echoes; `wg` refuses all 23. Cookies, rekeying,
+  timers, resending the initiation and the responder's role are not built.
+- The modules are `WgNoise` (Noise's helpers), `WgHandshake` (initiation and response),
+  `WgTransport` (type 4), `WgProto` (the monitor, pure), `WgIo` (root, configuration, randomness,
+  report) and `Wg` (the reactor). All but `WgProto` are checked in constant-time mode. They are
+  x86-64 only, because the primitives they call are.
+- A variable has one label, so a structure with one secret field is secret throughout. The root
+  therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
+  derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,
+  `openEmpty` (the response's empty AEAD, whose AAD is a hash of the secret chain), X25519's
+  `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases whether an echo equals the
+  packet sent. Releasing functions are trusted, not checked, which is the weak point of the design.
+- The monitor `protocol` of `WgProto.lean` reads the first 16 bytes of each `sendto`: the initiation
+  first and once, a transport message only after a datagram of type 2 arrived after it, and the
+  counters strictly increasing, so no nonce repeats under the sending key. Each reactor function
+  states the monitor's run over its events, and `wg_traceObligations` gives conformance over the
+  program's trace whatever the network sends. The automation proves them with `grind` lemmas on
+  the header's bytes; `sendOut` and `receive` exist to carry the facts about the first 16 bytes.
+  The step and `init` are split into small functions (`takeDatagram`, `answer`, `setup`), because
+  `grind` over the whole step ran for more than ten minutes, and over each piece takes seconds.
+- The monitor reads "a response" as "a datagram whose first byte is 2", not as a response whose
+  checks hold: the root's `ready` is set only after `consume` holds, but the trace cannot see that.
+- `wgInit` writes the initiation's type byte again before sending, because `initiation` has no
+  contract on its output.
+- A slice is taken only of an array variable or a reference's array, so the reactor lends root
+  fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openEcho`, `consumeResp`).
+- Elaboration was dominated by loops over bytes and by `.toUInt8` truncations; `lowByte`, a proved
+  `x % 256`, and straight-line code fixed both.
+
 ## The key-value server
 
 - The store is the LRU cache over the key's FNV-1a hash, with sixteen slots of a 16-byte key and a

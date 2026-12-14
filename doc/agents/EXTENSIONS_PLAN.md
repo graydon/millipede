@@ -52,6 +52,12 @@ Deferred or cut:
 
 Each line gives the lead's verdict and what the agent judged, briefly.
 
+The round closed on 2026-12-14 with every agent merged and its worktree removed. The library is
+79,561 lines, under the budget of 100,000, and examples and tests are outside it. A clean build
+takes about 590 seconds, over the five-minute budget, for the two reasons E5's line names. Two
+guard files, `scripts/lib/meta-files.txt` and `scripts/lib/lakefile-roots.pl`, are no longer read
+by any script, and whether to delete them is the owner's call.
+
 - F7, event budgets: keep. It is proved down to the machine in about 540 lines and reports real
   bounds on existing code, such as 84 writes per step for `httpStep`. Its weak point is that
   extern classes must agree across modules, and nothing checks that yet.
@@ -264,6 +270,20 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   about 670 to 590 seconds, still over the five-minute budget. Two things now set it: E1's proof
   of `decodeBlock`, about 250 seconds in one module, and the whole-library plugin that every
   example waits for, about 245 seconds in. Both are named and measured, not fixed.
+- W1, WireGuard against boringtun: keep as an example, at 9 lines of library. `wg` plays the
+  initiator of Noise IKpsk2 over UDP against boringtun 0.6. Its handshake is accepted, 20 transport
+  packets echo and decrypt, and it rejects 23 bad datagrams injected by the harness: tampered
+  responses, replayed counters and forged echoes. Two seeded faults each fail the run. The
+  modules are checked in constant-time mode with almost no hand proof, and a monitor over
+  `sendto` and `recvfrom`, proved for every prefix of the trace, says the initiation comes first
+  and once and that transport counters strictly increase, so no nonce repeats under a key.
+  Four things fall short. The monitor sees a response's type byte, not its validity, and keys sit
+  as public bytes in the root, since one label per variable would make the datagrams secret too.
+  The key schedule is tested, not proved against Noise. Each step had to be split by hand into
+  small functions before `grind` would finish, after the first try ran past 20 minutes. Cookies,
+  rekeying, timers, a replay window, many peers and the responder role are not built. A
+  production daemon would need labels per field and timers in the reactor's state first. It is
+  about ten times slower than boringtun, mostly in X25519 and process start.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
