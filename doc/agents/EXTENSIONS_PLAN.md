@@ -257,6 +257,13 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   modules run and match references; ten modules needed no fixes, and an edit rebuilds one module
   in seconds. Bulk externs carry no contracts, since a contract's result must be a word, and a
   monitor over the bytes sent made the automation run past ten minutes.
+- E5, elaboration speed: keep, at 57 lines. The sealed check no longer waits for the background
+  kernel checks of the whole file, each callee's admission is proved once rather than at every
+  call, and a failed `grind` no longer prints megabytes of diagnostics. WireA builds four times
+  faster, the AEAD and key-value modules 20 to 35 per cent faster, and a clean build drops from
+  about 670 to 590 seconds, still over the five-minute budget. Two things now set it: E1's proof
+  of `decodeBlock`, about 250 seconds in one module, and the whole-library plugin that every
+  example waits for, about 245 seconds in. Both are named and measured, not fixed.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
