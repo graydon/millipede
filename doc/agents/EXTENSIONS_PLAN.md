@@ -130,6 +130,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   but too loose to compare designs by.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- V1, loop invariants at the loop and named goals: keep. The invariant is written beside the loop
+  with the programmer's names, and vcgen's goals are named `loop_step.i`, `loop_exit.i`,
+  `pre.<callee>` and so on, so an edit ahead of a loop leaves its proof valid, and the ported
+  proofs got shorter. Each step's proof is still hand work, and a loop that can stop early states
+  its invariant over the whole range. A default tactic for each kind of goal is the next step.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

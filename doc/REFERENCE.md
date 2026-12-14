@@ -478,12 +478,48 @@ well. Each index in the place of `a` is a numeral or a variable that cannot be a
 names one element throughout an iteration. The body may not bind the name of the array's root variable again,
 and `x` is not in scope after the loop.
 
+### Loop invariants
+
+A loop may state its invariant in a clause before `do`, as in `for i in lo...<hi invariant pref
+suff => P do body`. The names `pref` and `suff` are the lists of counter values done and left, and
+either may be `_`. The proposition `P` holds before the first iteration, with `pref` empty, before
+each later one, and after the last, with `pref` the whole range. The clause is read only by proofs,
+and the program compiled is the same without it.
+
+In `P` a variable that the loop assigns is named twice, as in a contract: `s` is its value before
+the loop and `s'` its value at that point of the loop. A parameter passed as `&mut p` that the
+loop writes is `p` and `p'` in the same way, and a writer `w` has `w.written` and `w'.written`.
+When the body may leave the function by `return`, `result` is `none` until it does and `some r`
+once it returns `r`, and the invariant that proofs see has a first conjunct added, that `result` is
+`none` while values are left, so in the proof of `alloc` under "Proving" `hinv.2` is the clause
+as written. Parameters and the variables bound before the loop are in scope with their
+own names, and no binder of the body shadows them. `alloc` of `Lib/Pool.lean` finds the first
+empty cell:
+
+```lean
+  for i in 0...<8 invariant pref _ =>
+      (result = none → p' = p ∧ ∀ j < pref.length, p.Owns j) ∧
+      ∀ r, result = some r → ∃ k, r = ok k ∧ AllocOk p v k p' do
+    if !p.full[i] then
+      p.full[i] := true
+      p.cells[i] := v
+      return ok i
+  return err ()
+```
+
+A loop that stops early, by `break`, by `return` or at the test of a bound `min e N`, must give
+`P` with `pref` the whole range, because the code after the loop reads `P` there alone. The
+invariant of a loop up to `min e N` therefore speaks of `min pref.length e` rather than
+`pref.length`, as `removeAt` of `Lib/Vec.lean` does. A function without a normal form does not
+read the clause, and its proof gives `vcgen` the invariant as a term.
+
 ### Forms that are refused
 
 Some forms of Lean's `do` notation are not part of Millipede, and each is refused with a message at
 its position. They are `while` and `repeat`, `try`, `←`, `unless`, `let … | …`, `if let`,
 `if h : c`, a nested `do` block, a `for` over anything but a range or the elements of an array or
-a slice, `for h : x in`, and the clauses `invariant` and `decreasing` of a loop. The message for a loop without a bound is "a
+a slice, `for h : x in`, and the clause `decreasing` of a loop, which "a Millipede loop takes no
+`decreasing` clause, because its bound ends it" refuses. The message for a loop without a bound is "a
 `while` or `repeat` loop is not part of Millipede, because every loop has a bound known before the
 program runs; write `for i in lo...<hi`".
 
@@ -769,6 +805,42 @@ mp prove kindOf by
   vcgen [kindOf, kindOf.Pre, kindOf.Post] invariants
     · fun _ _ (s : Option UInt64 × PUnit) => ∀ v, s.1 = some v → v.toNat ≤ 3
   <;> grind [kindOf.Pre, kindOf.Post, Millipede.Range.bounds_of_split, Millipede.sizeMax]
+```
+
+When each loop of the function has an `invariant` clause, the tactic `mp_vcgen` replaces the
+`intro` and the call of `vcgen`. It introduces the parameters by their names, runs `vcgen` with the
+function's body, precondition and postcondition, and the lemmas of `mp_vcgen [l₁, l₂]` when they
+are given, discharges each loop's static bound, and names each goal left by where it comes from:
+
+- `loop_entry.i`, that the invariant of the loop with counter `i` holds before it;
+- `loop_step.i`, that an iteration keeps it, one goal for each path through the body;
+- `loop_exit.i`, that the invariant at the whole range gives what follows the loop;
+- `obligation.loop_step.i`, the obligation of a partial operation, such as an index in range or an
+  addition that must not overflow, followed by the part of the proof it falls in;
+- `pre.f`, the precondition of the callee `f` at a call;
+- `post`, the postcondition reached outside any loop.
+
+A goal of `loop_step.i` has the counter values done and left under the names the clause binds,
+the counter as `i`, the fact `hsplit` that splits the range there, the variables the loop carries
+under their primed names, `result` first when the body returns, and the invariant `hinv`; a goal
+of `loop_exit.i` has the variables and `hinv`. Lean's `case loop_step => tac` proves the first goal
+of a name, and `mp_case n₁ n₂ => tac` runs `tac` on every goal named `n₁` or `n₂`, where a name
+also matches a tag it begins or ends, as in `case`. A goal's name does not depend on how many goals
+come before it, so an edit that adds a statement before a loop leaves the proof of the loop as it
+was, which `Tests/MetaInvariant.lean` checks. `alloc` is proved so:
+
+```lean
+mp prove alloc by
+  mp_vcgen
+  mp_case loop_exit => first
+    | obtain ⟨k, rfl, hok⟩ := hinv.2.2 _ ‹_›; exact alloc_post_ok hok
+    | obtain ⟨rfl, hall⟩ := hinv.2.1 ‹_›
+      exact alloc_post_err fun j hj => hall j (by simpa [Range.toList] using hj)
+  mp_case loop_step =>
+    have := Range.split_usize hsplit
+    simp_all [AllocOk, Owns, Vector.getElem?_set]
+    grind
+  all_goals grind
 ```
 
 The command `#mp_open` lists the theorems of the current module's functions that are not proved,

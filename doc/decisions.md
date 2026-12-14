@@ -109,6 +109,18 @@ do what a C compiler would do, and preserve modularity.
   under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
   `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
   `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
+- The audit of the extensions round found one whole-program read and fixed it. `mp program` took
+  the contracts of every imported extern into `p.Assumed` and the ledger. It now takes only those
+  of the externs whose effect classes `init` and `step` declare. That audit recorded these residual
+  risks:
+  - Two sibling modules may declare one C symbol with different bounds or effect classes, since
+    each module checks agreement only within its own imports. The link's ledger then lists both.
+    This is a missing check, not a read beyond a module's imports.
+  - `keeps` and the relation checks find a function's published relation by the name `f.keeps`
+    rather than through an entry keyed by its owner. A module other than the owner could define
+    that name only by sabotage, and the statement is still type-checked.
+  - The link compiles a generic instance from the private generic body of the unit that owns it,
+    as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -2302,3 +2314,40 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   The bound is written as a numeral so that `omega` reads it.
 - A structure argument that holds a size still needs a ghost field that bounds it, as `Links.codes`
   and `Cache.fits` do, because the bound is added only for a size passed by value.
+- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
+  precondition bounds leaves every caller's safety and contract unproved, because
+  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
+  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+## Loop invariants at the loop (V1)
+
+- A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
+  parser already accepts, so no syntax is added. `Meta/Check.lean` keeps the clause beside the
+  loop under a name made from the counter, and `Meta/LoopClause.lean` elaborates it after the
+  normal form is built, where the parameters, the variables bound before the loop and the
+  loop's state are the fvars of the term, so nothing in the body shadows them. A carried
+  variable is primed for its value at the point of the loop and unprimed for its value before the
+  loop, as in a contract, because those are the two values an invariant compares.
+- A loop with a clause is `Loop.runWith`, which is `Loop.run` by definition, so `denote_eq`,
+  the core term and the compiled program are unchanged. It carries the invariant and the names of
+  the loop's goals, and its `@[spec]` theorem `Loop.runWith_spec` states the four parts of a
+  loop's proof as premises, each behind a label `Loop.Origin names kind`. `vcgen` makes each
+  premise a goal and introduces the label as a hypothesis, which `Meta/VcNames.lean` reads to
+  name the goal and its hypotheses and then clears. `vcgen` itself names goals only `vc1`,
+  `vc2` and so on, and its invariant holes by position, so the names come from the label.
+- `Loop.Names` holds the names as strings and `Loop.Origin` its kind as a string, because the
+  term of a program holds the record and the code audit refuses a term that mentions
+  `Lean.Name`, a part of the machinery of macros and parsers. `mp_vcgen` reads each string back
+  as a name.
+- Lean's `forIn` rule asks a loop that stops early for the invariant at the whole range, so
+  `runWith_spec` does too; an invariant of a loop up to `min e N` speaks of
+  `min pref.length e`. A rule that asked for the invariant where the loop stopped would need the
+  reason it stopped at the exit, which the state does not hold.
+- When the body returns, the elaborator conjoins `suff ≠ [] → result = none` to the invariant,
+  because without it the code after the loop cannot tell a return from the end of the range.
+- `mp_case` runs a tactic on every goal of a name, because one part of a loop's proof gives a goal
+  for each path through the body and Lean's `case` takes only the first.
+- A loop with a clause is left out of the worlds that `Meta/Proofs.lean` adds as loop invariants
+  of an effectful function, since its own invariant states what it keeps.
+- `Lib/Pool.lean`, `Lib/Vec.lean` (`removeAt`, `insertAt`) and `Examples/WireA.lean`
+  (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
+  `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.

@@ -4108,7 +4108,7 @@ Millipede.Examples.Wire.putBytes.spec : <348 characters> #13294931735485206815
 Millipede.Examples.Wire.putBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
 _private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putBytes.core_body✝ #9604957962318608037
 _private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putBytes.core_body._@.Millipede.Examples.WireA._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2860 characters> #2176956652702898142
-_private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putBytes_body._@.Millipede.Examples.WireA._hyg.1 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := <1247 characters> #482623267061973616
+_private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putBytes_body._@.Millipede.Examples.WireA._hyg.1 : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #15893384291974717947 := <1861 characters> #4179252785040233903
 ## Millipede.Examples.WireA Millipede.Examples.Wire.putHeader
 Millipede.Examples.Wire.putHeader : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     Millipede.Examples.Wire.Header →       Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #11961892500077177383 := fun w_data w h => _private.Millipede.Examples.WireA.0.Millipede.Examples.Wire.putHeader_body✝ w_data w h #10191089491094953396
 Millipede.Examples.Wire.putHeader.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <4389 characters> #873726607402454913
@@ -5006,7 +5006,7 @@ Millipede.Lib.Pool8.alloc.spec : ∀ (p : Millipede.Lib.Pool8) (v : UInt64),   S
 Millipede.Lib.Pool8.alloc.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
 _private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.alloc.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.alloc.core_body✝ #18055885283743059734
 _private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.alloc.core_body._@.Millipede.Lib.Pool._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3459 characters> #2846353695880951224
-_private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.alloc_body._@.Millipede.Lib.Pool._hyg.1 : Millipede.Lib.Pool8 → UInt64 → Option (Prod (Millipede.Result PUnit Nat) Millipede.Lib.Pool8) #12844242706703299009 := <1061 characters> #17318244659149434636
+_private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.alloc_body._@.Millipede.Lib.Pool._hyg.1 : Millipede.Lib.Pool8 → UInt64 → Option (Prod (Millipede.Result PUnit Nat) Millipede.Lib.Pool8) #12844242706703299009 := <1648 characters> #11989060772354614487
 ## Millipede.Lib.Pool Millipede.Lib.Pool8.free
 Millipede.Lib.Pool8.free : Millipede.Lib.Pool8 → Millipede.usize → Option (Prod UInt64 Millipede.Lib.Pool8) #12232206380846736655 := fun p k => _private.Millipede.Lib.Pool.0.Millipede.Lib.Pool8.free_body✝ p k #8695589483640266176
 Millipede.Lib.Pool8.free.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1066 characters> #14239572451839706251
@@ -5392,7 +5392,7 @@ Millipede.Lib.Vec.insertAt.spec : <319 characters> #7455161156470794238
 Millipede.Lib.Vec.insertAt.specs : {T : Type} → [Millipede.Data T] → {n : Nat} → Millipede.Core.Specs #8254903709488934634 := fun {T} [Millipede.Data T] {n} sym => Option.none #122300900758663555
 _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.insertAt.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.insertAt.core_body✝ #4428784337647755716
 _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.insertAt.core_body._@.Millipede.Lib.Vec._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3964 characters> #3432486010499767462
-_private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.insertAt_body._@.Millipede.Lib.Vec._hyg.1 : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Millipede.usize → T → Option (Prod Unit (Millipede.Lib.Vec T n)) #12833848600937263507 := <66344 characters> #14219011248927242768
+_private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.insertAt_body._@.Millipede.Lib.Vec._hyg.1 : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Millipede.usize → T → Option (Prod Unit (Millipede.Lib.Vec T n)) #12833848600937263507 := <69914 characters> #12783807827195660353
 ## Millipede.Lib.Vec Millipede.Lib.Vec.len
 Millipede.Lib.Vec.len : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Option Millipede.usize #11684705683183804741 := fun {T} {n} v => _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.len_body✝ T n v #1224723540368494007
 Millipede.Lib.Vec.len.Agrees : {T : Type} → [Millipede.Data T] → {n : Nat} → Millipede.Core.FnMeaning → Prop #16863466413026521394 := <735 characters> #2885257163543024210
@@ -5468,7 +5468,7 @@ Millipede.Lib.Vec.removeAt.spec : <302 characters> #4906247482690572975
 Millipede.Lib.Vec.removeAt.specs : {T : Type} → [Millipede.Data T] → {n : Nat} → Millipede.Core.Specs #8254903709488934634 := fun {T} [Millipede.Data T] {n} sym => Option.none #122300900758663555
 _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.removeAt.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.removeAt.core_body✝ #18330184351441788969
 _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.removeAt.core_body._@.Millipede.Lib.Vec._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3418 characters> #18062354874840607481
-_private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.removeAt_body._@.Millipede.Lib.Vec._hyg.1 : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Millipede.usize → Option (Prod T (Millipede.Lib.Vec T n)) #6421944519667642664 := <45875 characters> #10685456837044171292
+_private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.removeAt_body._@.Millipede.Lib.Vec._hyg.1 : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Millipede.usize → Option (Prod T (Millipede.Lib.Vec T n)) #6421944519667642664 := <49077 characters> #17069367001574097947
 ## Millipede.Lib.Vec Millipede.Lib.Vec.set
 Millipede.Lib.Vec.set : {T : Type} → {n : Nat} → Millipede.Lib.Vec T n → Millipede.usize → T → Option (Prod Unit (Millipede.Lib.Vec T n)) #12833848600937263507 := fun {T} {n} v i x => _private.Millipede.Lib.Vec.0.Millipede.Lib.Vec.set_body✝ T n v i x #155081730518647518
 Millipede.Lib.Vec.set.Agrees : {T : Type} → [Millipede.Data T] → {n : Nat} → Millipede.Core.FnMeaning → Prop #16863466413026521394 := <1228 characters> #12001479156557284938
@@ -7993,6 +7993,154 @@ MetaIndices.width.specs : Millipede.Core.Specs #91116433023271488 := fun sym => 
 _private.Millipede.Tests.MetaIndices.0.MetaIndices.width.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaIndices.0.MetaIndices.width.core_body✝ #14809518148607715317
 _private.Millipede.Tests.MetaIndices.0.MetaIndices.width.core_body._@.Millipede.Tests.MetaIndices._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1002 characters> #7028845391382410981
 _private.Millipede.Tests.MetaIndices.0.MetaIndices.width_body._@.Millipede.Tests.MetaIndices._hyg.1 : MetaIndices.Span MetaIndices.us → Option UInt64 #12302795260272054563 := fun s =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   do   let x ← Millipede.Op.sub (MetaIndices.Span.hi MetaIndices.us s) (MetaIndices.Span.lo MetaIndices.us s)   instAlternativeOption.pure x #12658848116506268815
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.After.total
+Millipede.TestInvariant.After.total : Millipede.usize → Option UInt64 #3785472808800251992 := fun n => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total_body✝ n #9190212325584853185
+Millipede.TestInvariant.After.total.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <410 characters> #1780381224183032812
+Millipede.TestInvariant.After.total.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total.core width     Millipede.TestInvariant.After.total.specs Millipede.TestInvariant.After.total.coreSpec #13740134496340213095
+Millipede.TestInvariant.After.total.CostLe : Prop #16206377925492777055 := <352 characters> #15038149035354022155
+Millipede.TestInvariant.After.total.DenoteEq : Prop #16206377925492777055 := <410 characters> #3540585570908357966
+Millipede.TestInvariant.After.total.Post : Millipede.usize → UInt64 → Prop #1490022410586134598 := fun n result => Eq result.toNat (instHMul.hMul 3 (instMinNat.min n 1000)) #18041833868046187717
+Millipede.TestInvariant.After.total.Pre : Millipede.usize → Prop #2491617938992355188 := fun n => True #3234905889656337492
+Millipede.TestInvariant.After.total.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total.core width     Millipede.TestInvariant.After.total.specs Millipede.TestInvariant.After.total.coreSpec #14095482061448085177
+Millipede.TestInvariant.After.total.contract : Millipede.TestInvariant.After.total.Contract #12716071506688281393
+Millipede.TestInvariant.After.total.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1114 characters> #7735009153674043952
+Millipede.TestInvariant.After.total.cost : Nat #17138770655250818868 := 131072 #7010012155678310369
+Millipede.TestInvariant.After.total.cost_le : Millipede.TestInvariant.After.total.CostLe #13458338039905213974
+Millipede.TestInvariant.After.total.denote_eq : Millipede.TestInvariant.After.total.DenoteEq #15293464089617613127
+Millipede.TestInvariant.After.total.pre_of_isSome : (n : Millipede.usize) →   Eq (Option.isSome (Millipede.TestInvariant.After.total n)) Bool.true → Millipede.TestInvariant.After.total.Pre n #6068121403093407656
+Millipede.TestInvariant.After.total.safe : Millipede.TestInvariant.After.total.SafeGoal #14566694476445505836
+Millipede.TestInvariant.After.total.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #11206490617789946545
+Millipede.TestInvariant.After.total.spec : ∀ (n : Millipede.usize),   Std.WP.Triple (Millipede.TestInvariant.After.total n) (Millipede.TestInvariant.After.total.Pre n)     (fun __mp_r => Millipede.TestInvariant.After.total.Post n __mp_r) Lean.Order.bot #11900168604935521071
+Millipede.TestInvariant.After.total.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.TestInvariant.bump") (Option.some Millipede.TestInvariant.bump.coreSpec) Option.none #1649327673453855745
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total.core_body✝ #285172200893883970
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2091 characters> #16931561347672603254
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.After.total_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.usize → Option UInt64 #3785472808800251992 := <886 characters> #2533706913187943284
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.Before.total
+Millipede.TestInvariant.Before.total : Millipede.usize → Option UInt64 #3785472808800251992 := fun n => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total_body✝ n #9746358637436991407
+Millipede.TestInvariant.Before.total.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <412 characters> #13307096626543604070
+Millipede.TestInvariant.Before.total.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core width     Millipede.TestInvariant.Before.total.specs Millipede.TestInvariant.Before.total.coreSpec #387971973866785567
+Millipede.TestInvariant.Before.total.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.TestInvariant.Before.total.cost #16904211185905659746
+Millipede.TestInvariant.Before.total.DenoteEq : Prop #16206377925492777055 := <325 characters> #12008745829670023538
+Millipede.TestInvariant.Before.total.Post : Millipede.usize → UInt64 → Prop #1490022410586134598 := fun n result => Eq result.toNat (instHMul.hMul 3 (instMinNat.min n 1000)) #18041833868046187717
+Millipede.TestInvariant.Before.total.Pre : Millipede.usize → Prop #2491617938992355188 := fun n => True #3234905889656337492
+Millipede.TestInvariant.Before.total.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core width     Millipede.TestInvariant.Before.total.specs Millipede.TestInvariant.Before.total.coreSpec #16505860102076957102
+Millipede.TestInvariant.Before.total.contract : Millipede.TestInvariant.Before.total.Contract #5732643373223168461
+Millipede.TestInvariant.Before.total.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1118 characters> #18066675649032001198
+Millipede.TestInvariant.Before.total.cost : Nat #17138770655250818868 := 131072 #7010012155678310369
+Millipede.TestInvariant.Before.total.cost_le : Millipede.TestInvariant.Before.total.CostLe #7602882978905309200
+Millipede.TestInvariant.Before.total.denote_eq : Millipede.TestInvariant.Before.total.DenoteEq #13887971420007820024
+Millipede.TestInvariant.Before.total.pre_of_isSome : (n : Millipede.usize) →   Eq (Option.isSome (Millipede.TestInvariant.Before.total n)) Bool.true → Millipede.TestInvariant.Before.total.Pre n #6339582714053896992
+Millipede.TestInvariant.Before.total.safe : Millipede.TestInvariant.Before.total.SafeGoal #3820376069097640456
+Millipede.TestInvariant.Before.total.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #11206490617789946545
+Millipede.TestInvariant.Before.total.spec : ∀ (n : Millipede.usize),   Std.WP.Triple (Millipede.TestInvariant.Before.total n) (Millipede.TestInvariant.Before.total.Pre n)     (fun __mp_r => Millipede.TestInvariant.Before.total.Post n __mp_r) Lean.Order.bot #16191541378401319227
+Millipede.TestInvariant.Before.total.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core_body✝ #8589090047464211263
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1535 characters> #17931579841618580189
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.Before.total_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.usize → Option UInt64 #3785472808800251992 := <783 characters> #15582065851259286422
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.bump
+Millipede.TestInvariant.bump : UInt64 → Option UInt64 #1595357304459342962 := fun c => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump_body✝ c #8459778780771982499
+Millipede.TestInvariant.bump.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <388 characters> #2108662116509146000
+Millipede.TestInvariant.bump.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core width     Millipede.TestInvariant.bump.specs Millipede.TestInvariant.bump.coreSpec #11495901443403298981
+Millipede.TestInvariant.bump.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.TestInvariant.bump.cost #16879221755789323879
+Millipede.TestInvariant.bump.DenoteEq : Prop #16206377925492777055 := <309 characters> #16501236069474351073
+Millipede.TestInvariant.bump.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun c result => Eq result.toNat (instHAdd.hAdd c.toNat 1) #2682001960415096117
+Millipede.TestInvariant.bump.Pre : UInt64 → Prop #3301450977233025382 := fun c => instLTNat.lt c.toNat 1000 #10133208447612769615
+Millipede.TestInvariant.bump.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core width     Millipede.TestInvariant.bump.specs Millipede.TestInvariant.bump.coreSpec #11287298832325340720
+Millipede.TestInvariant.bump.contract : Millipede.TestInvariant.bump.Contract #16204129172388399457
+Millipede.TestInvariant.bump.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1080 characters> #13068305497357795593
+Millipede.TestInvariant.bump.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+Millipede.TestInvariant.bump.cost_le : Millipede.TestInvariant.bump.CostLe #9293200216843688186
+Millipede.TestInvariant.bump.denote_eq : Millipede.TestInvariant.bump.DenoteEq #1631487392373900345
+Millipede.TestInvariant.bump.pre_of_isSome : (c : UInt64) → Eq (Option.isSome (Millipede.TestInvariant.bump c)) Bool.true → Millipede.TestInvariant.bump.Pre c #9747206477850688970
+Millipede.TestInvariant.bump.safe : Millipede.TestInvariant.bump.SafeGoal #10738642321896243960
+Millipede.TestInvariant.bump.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+Millipede.TestInvariant.bump.spec : ∀ (c : UInt64),   Std.WP.Triple (Millipede.TestInvariant.bump c) (Millipede.TestInvariant.bump.Pre c)     (fun __mp_r => Millipede.TestInvariant.bump.Post c __mp_r) Lean.Order.bot #5447873896749478525
+Millipede.TestInvariant.bump.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core_body✝ #5838901124520662227
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <387 characters> #6701613464847781345
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.bump_body._@.Millipede.Tests.MetaInvariant._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun c =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   ite (Millipede.TestInvariant.bump.Pre c)     (do       let x ← Millipede.Op.add c 1       instAlternativeOption.pure x)     ((instMonadExceptOfMonadExceptOf Unit Option).throw Unit.unit) #842232126560380466
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.count
+Millipede.TestInvariant.count : Millipede.usize → UInt64 → Option UInt64 #10262719007560502237 := fun n k => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count_body✝ n k #6030279336472563954
+Millipede.TestInvariant.count.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <480 characters> #13137509058597341083
+Millipede.TestInvariant.count.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count.core width     Millipede.TestInvariant.count.specs Millipede.TestInvariant.count.coreSpec #5725643658661812691
+Millipede.TestInvariant.count.CostLe : Prop #16206377925492777055 := <340 characters> #7983135973648518533
+Millipede.TestInvariant.count.DenoteEq : Prop #16206377925492777055 := <398 characters> #4589221660916871560
+Millipede.TestInvariant.count.Post : Millipede.usize → UInt64 → UInt64 → Prop #515881755004657341 := fun n k result => instLENat.le result.toNat (instMinNat.min n 100) #13140642579172139075
+Millipede.TestInvariant.count.Pre : Millipede.usize → UInt64 → Prop #1490022410586134598 := fun n k => True #9327852068931705930
+Millipede.TestInvariant.count.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count.core width     Millipede.TestInvariant.count.specs Millipede.TestInvariant.count.coreSpec #9287620931394285968
+Millipede.TestInvariant.count.contract : Millipede.TestInvariant.count.Contract #3105001171038616076
+Millipede.TestInvariant.count.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1400 characters> #5307453306328974123
+Millipede.TestInvariant.count.cost : Nat #17138770655250818868 := 65536 #13902896198073594412
+Millipede.TestInvariant.count.cost_le : Millipede.TestInvariant.count.CostLe #1711400828933994601
+Millipede.TestInvariant.count.denote_eq : Millipede.TestInvariant.count.DenoteEq #6160571679291560032
+Millipede.TestInvariant.count.pre_of_isSome : (n : Millipede.usize) →   (k : UInt64) →     Eq (Option.isSome (Millipede.TestInvariant.count n k)) Bool.true → Millipede.TestInvariant.count.Pre n k #17899055819515104271
+Millipede.TestInvariant.count.safe : Millipede.TestInvariant.count.SafeGoal #10338646528007237547
+Millipede.TestInvariant.count.sig : Millipede.Core.Sig #2713158258867833678 := {   params :=     List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize)       (List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil),   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #17077745689540181826
+Millipede.TestInvariant.count.spec : ∀ (n : Millipede.usize) (k : UInt64),   Std.WP.Triple (Millipede.TestInvariant.count n k) (Millipede.TestInvariant.count.Pre n k)     (fun __mp_r => Millipede.TestInvariant.count.Post n k __mp_r) Lean.Order.bot #173842066001810588
+Millipede.TestInvariant.count.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.TestInvariant.bump") (Option.some Millipede.TestInvariant.bump.coreSpec) Option.none #1649327673453855745
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count.core_body✝ #1827091134624544634
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3186 characters> #15200938780098102873
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.count_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.usize → UInt64 → Option UInt64 #10262719007560502237 := <1390 characters> #2827929819935483092
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.firstAtLeast
+Millipede.TestInvariant.firstAtLeast : Millipede.Arr UInt64 16 → UInt64 → Option (Millipede.Result Unit Millipede.usize) #7621218437920845737 := fun xs k => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast_body✝ xs k #11730292981631532928
+Millipede.TestInvariant.firstAtLeast.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <504 characters> #15663500833842065321
+Millipede.TestInvariant.firstAtLeast.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core width     Millipede.TestInvariant.firstAtLeast.specs Millipede.TestInvariant.firstAtLeast.coreSpec #15487146395028839869
+Millipede.TestInvariant.firstAtLeast.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.TestInvariant.firstAtLeast.cost #7128505452223297711
+Millipede.TestInvariant.firstAtLeast.DenoteEq : Prop #16206377925492777055 := <325 characters> #11488282268945678741
+Millipede.TestInvariant.firstAtLeast.Post : Millipede.Arr UInt64 16 → UInt64 → Millipede.Result Unit Millipede.usize → Prop #18234459955419177377 := <356 characters> #808248064944696779
+Millipede.TestInvariant.firstAtLeast.Pre : Millipede.Arr UInt64 16 → UInt64 → Prop #3734337994806075598 := fun xs k => True #15619915255030406869
+Millipede.TestInvariant.firstAtLeast.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core width     Millipede.TestInvariant.firstAtLeast.specs Millipede.TestInvariant.firstAtLeast.coreSpec #687546402614657420
+Millipede.TestInvariant.firstAtLeast.contract : Millipede.TestInvariant.firstAtLeast.Contract #15258324503290908574
+Millipede.TestInvariant.firstAtLeast.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1470 characters> #17333066885798866969
+Millipede.TestInvariant.firstAtLeast.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
+Millipede.TestInvariant.firstAtLeast.cost_le : Millipede.TestInvariant.firstAtLeast.CostLe #6061782469957294795
+Millipede.TestInvariant.firstAtLeast.denote_eq : Millipede.TestInvariant.firstAtLeast.DenoteEq #17725401056323667141
+Millipede.TestInvariant.firstAtLeast.pre_of_isSome : (xs : Millipede.Arr UInt64 16) →   (k : UInt64) →     Eq (Option.isSome (Millipede.TestInvariant.firstAtLeast xs k)) Bool.true →       Millipede.TestInvariant.firstAtLeast.Pre xs k #4869335708728607632
+Millipede.TestInvariant.firstAtLeast.safe : Millipede.TestInvariant.firstAtLeast.SafeGoal #18052778058931200216
+Millipede.TestInvariant.firstAtLeast.sig : Millipede.Core.Sig #2713158258867833678 := <438 characters> #3898572440347012648
+Millipede.TestInvariant.firstAtLeast.spec : ∀ (xs : Millipede.Arr UInt64 16) (k : UInt64),   Std.WP.Triple (Millipede.TestInvariant.firstAtLeast xs k) (Millipede.TestInvariant.firstAtLeast.Pre xs k)     (fun __mp_r => Millipede.TestInvariant.firstAtLeast.Post xs k __mp_r) Lean.Order.bot #514236927649657577
+Millipede.TestInvariant.firstAtLeast.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core_body✝ #11225550457877344228
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2712 characters> #1438128806770758207
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.firstAtLeast_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Arr UInt64 16 → UInt64 → Option (Millipede.Result PUnit Nat) #17064610700028954265 := <1348 characters> #14362645547302073367
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.totalAgain
+Millipede.TestInvariant.totalAgain : Millipede.usize → Option UInt64 #3785472808800251992 := fun n => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain_body✝ n #1380389254081354156
+Millipede.TestInvariant.totalAgain.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <408 characters> #714366541194864801
+Millipede.TestInvariant.totalAgain.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core width     Millipede.TestInvariant.totalAgain.specs Millipede.TestInvariant.totalAgain.coreSpec #12182085320681318125
+Millipede.TestInvariant.totalAgain.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.TestInvariant.totalAgain.cost #4772617451077796167
+Millipede.TestInvariant.totalAgain.DenoteEq : Prop #16206377925492777055 := <321 characters> #12876842034881824273
+Millipede.TestInvariant.totalAgain.Post : Millipede.usize → UInt64 → Prop #1490022410586134598 := fun n result => Eq result.toNat (instHMul.hMul 3 (instMinNat.min n 1000)) #18041833868046187717
+Millipede.TestInvariant.totalAgain.Pre : Millipede.usize → Prop #2491617938992355188 := fun n => True #3234905889656337492
+Millipede.TestInvariant.totalAgain.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core width     Millipede.TestInvariant.totalAgain.specs Millipede.TestInvariant.totalAgain.coreSpec #17333782179138466398
+Millipede.TestInvariant.totalAgain.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1110 characters> #18408571957885158966
+Millipede.TestInvariant.totalAgain.cost : Nat #17138770655250818868 := 131072 #7010012155678310369
+Millipede.TestInvariant.totalAgain.cost_le : Millipede.TestInvariant.totalAgain.CostLe #14744702405466412117
+Millipede.TestInvariant.totalAgain.denote_eq : Millipede.TestInvariant.totalAgain.DenoteEq #16966844389819790656
+Millipede.TestInvariant.totalAgain.pre_of_isSome : (n : Millipede.usize) →   Eq (Option.isSome (Millipede.TestInvariant.totalAgain n)) Bool.true → Millipede.TestInvariant.totalAgain.Pre n #15662069864301698150
+Millipede.TestInvariant.totalAgain.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #11206490617789946545
+Millipede.TestInvariant.totalAgain.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core_body✝ #10336129662455625011
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1533 characters> #2620089672238615477
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.totalAgain_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.usize → Option UInt64 #3785472808800251992 := <783 characters> #15582065851259286422
+## Millipede.Tests.MetaInvariant Millipede.TestInvariant.wrong
+Millipede.TestInvariant.wrong : Millipede.usize → Option UInt64 #3785472808800251992 := fun n => _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong_body✝ n #17462737568984649350
+Millipede.TestInvariant.wrong.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <398 characters> #12749978198821951226
+Millipede.TestInvariant.wrong.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core width     Millipede.TestInvariant.wrong.specs Millipede.TestInvariant.wrong.coreSpec #11848121405104407317
+Millipede.TestInvariant.wrong.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.TestInvariant.wrong.cost #1737348502063564907
+Millipede.TestInvariant.wrong.DenoteEq : Prop #16206377925492777055 := <311 characters> #5326755643045690533
+Millipede.TestInvariant.wrong.Post : Millipede.usize → UInt64 → Prop #1490022410586134598 := fun n result => Eq result.toNat (instHMul.hMul 3 (instMinNat.min n 1000)) #18041833868046187717
+Millipede.TestInvariant.wrong.Pre : Millipede.usize → Prop #2491617938992355188 := fun n => True #3234905889656337492
+Millipede.TestInvariant.wrong.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core width     Millipede.TestInvariant.wrong.specs Millipede.TestInvariant.wrong.coreSpec #4491911939557593231
+Millipede.TestInvariant.wrong.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1090 characters> #4167921095166022442
+Millipede.TestInvariant.wrong.cost : Nat #17138770655250818868 := 131072 #7010012155678310369
+Millipede.TestInvariant.wrong.cost_le : Millipede.TestInvariant.wrong.CostLe #14088689324751980714
+Millipede.TestInvariant.wrong.denote_eq : Millipede.TestInvariant.wrong.DenoteEq #5457444832078581920
+Millipede.TestInvariant.wrong.pre_of_isSome : (n : Millipede.usize) →   Eq (Option.isSome (Millipede.TestInvariant.wrong n)) Bool.true → Millipede.TestInvariant.wrong.Pre n #9666977362297318077
+Millipede.TestInvariant.wrong.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.usize) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #11206490617789946545
+Millipede.TestInvariant.wrong.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core_body✝ #13566698870142470778
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong.core_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1528 characters> #1262458427472433706
+_private.Millipede.Tests.MetaInvariant.0.Millipede.TestInvariant.wrong_body._@.Millipede.Tests.MetaInvariant._hyg.1 : Millipede.usize → Option UInt64 #3785472808800251992 := <783 characters> #1124427582592400876
 ## Millipede.Tests.MetaJoin Millipede.TestJoin.clamp
 Millipede.TestJoin.clamp : UInt64 → UInt64 → Option UInt64 #14506744555086010710 := fun x y => _private.Millipede.Tests.MetaJoin.0.Millipede.TestJoin.clamp_body✝ x y #2715152816855375813
 Millipede.TestJoin.clamp.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <451 characters> #17202562213195334914
