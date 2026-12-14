@@ -23,6 +23,11 @@ use, for a call named by its x86-64 number. -/
 def genericNumber : Nat → Option Nat
   | 0 => some 63
   | 1 => some 64
+  | 3 => some 57
+  | 41 => some 198
+  | 42 => some 203
+  | 44 => some 206
+  | 49 => some 200
   | 60 => some 93
   | 231 => some 94
   | _ => none
@@ -31,6 +36,11 @@ def genericNumber : Nat → Option Nat
 def genericCanonical : Nat → Option Nat
   | 63 => some 0
   | 64 => some 1
+  | 57 => some 3
+  | 198 => some 41
+  | 203 => some 42
+  | 206 => some 44
+  | 200 => some 49
   | 93 => some 60
   | 94 => some 231
   | _ => none

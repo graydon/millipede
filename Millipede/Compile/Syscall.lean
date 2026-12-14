@@ -103,22 +103,62 @@ structure SyscallSpec where
   /-- the buffers of the call with this number and these argument words -/
   buffers : (number : Nat) → (args : List Nat) → SyscallBuffers
 
-/-- The system calls of Linux on x86-64 that Millipede's tests use: `read`, number 0, writes
-its buffer, and `write`, number 1, reads its buffer. Every other call touches no memory. -/
+/-- The buffers of the Linux system calls Millipede models, by their numbers on x86-64, as the
+argument words the call takes after its number and the buffers among them: each buffer as the
+index of the word that holds its address, which the next word follows with its length, and
+whether the call writes it. `read` writes its buffer; `write`, `connect`, `bind` and `sendto`
+read theirs, `sendto` its data and then the peer's address; `close`, `socket`, `exit` and
+`exit_group` pass none. -/
+def linuxBufferSlots : Nat → Option (Nat × List (Nat × Bool))
+  | 0 => some (3, [(1, true)])
+  | 1 => some (3, [(1, false)])
+  | 3 => some (1, [])
+  | 41 => some (3, [])
+  | 42 => some (3, [(1, false)])
+  | 44 => some (6, [(1, false), (4, false)])
+  | 49 => some (3, [(1, false)])
+  | 60 => some (1, [])
+  | 231 => some (1, [])
+  | _ => none
+
+/-- The buffer of a system call whose address is word `addrArg` of `args` and whose length is the
+word after it. -/
+def Buffer.ofSlot (args : List Nat) (addrArg : Nat) : Buffer :=
+  { addrArg, len := args.getD (addrArg + 1) 0 }
+
+/-- The system calls of Linux on x86-64 that Millipede models: a call that `linuxBufferSlots`
+lists, made with as many words as it takes, reads the buffers it does not write and writes the
+one it writes, and every other call touches no memory. -/
 def SyscallSpec.linux : SyscallSpec where
-  buffers
-    | 0, [_, _, len] => { inputs := [], output := some { addrArg := 1, len } }
-    | 1, [_, _, len] => { inputs := [{ addrArg := 1, len }], output := none }
-    | _, _ => { inputs := [], output := none }
+  buffers number args :=
+    match linuxBufferSlots number with
+    | some (count, slots) =>
+      if args.length = count then
+        { inputs := (slots.filter (!·.2)).map (Buffer.ofSlot args ·.1),
+          output := ((slots.filter (·.2)).map (Buffer.ofSlot args ·.1)).head? }
+      else { inputs := [], output := none }
+    | none => { inputs := [], output := none }
 
 /-- The number of argument words of each modelled Linux system call, by its number on x86-64,
-which Core and every level down to Lin use to name a system call on every target. -/
+which Core and every level down to Lin use to name a system call on every target. It is the count
+`linuxBufferSlots` gives, as `linuxSyscallArity_slots` checks. -/
 def linuxSyscallArity : Nat → Option Nat
   | 0 => some 3
   | 1 => some 3
+  | 3 => some 1
+  | 41 => some 3
+  | 42 => some 3
+  | 44 => some 6
+  | 49 => some 3
   | 60 => some 1
   | 231 => some 1
   | _ => none
+
+/-- The arity of each modelled system call is the count of its words in `linuxBufferSlots`. -/
+theorem linuxSyscallArity_slots (number : Nat) :
+    linuxSyscallArity number = (linuxBufferSlots number).map (·.1) := by
+  unfold linuxSyscallArity linuxBufferSlots
+  split <;> rfl
 
 /-- Whether a system call, by its number on x86-64, ends the process. -/
 def linuxSyscallExits (number : Nat) : Bool := number = 60 || number = 231

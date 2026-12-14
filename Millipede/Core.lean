@@ -20,3 +20,4 @@ public import Millipede.Core.SemProofs
 public import Millipede.Core.SemSteps
 public import Millipede.Core.Noninterference
 public import Millipede.Core.Events
+public import Millipede.Core.ExternBytes

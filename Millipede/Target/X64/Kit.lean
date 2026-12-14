@@ -217,10 +217,16 @@ def selectStore (ctx : SelCtx) (width : Width) (addr : Src) (offset : Nat) (src 
   let srcIn := toReg .r10 src
   return addrIn.code ++ srcIn.code ++ [storeInstr width { base := addrIn.reg, disp } srcIn.reg]
 
+/-- The copy of a system call's fourth argument from `rcx`, where the parallel move of
+`syscallSetup` puts it, into `r10`, when the call has one. -/
+def r10Copy (args : List Src) : List Instr :=
+  if 4 < args.length then moveTo (.reg .r10) (.loc (.reg .rcx)) else []
+
 /-- The code that puts a system call's number in `rax` and its arguments in `rdi`, `rsi`, `rdx`,
 `r10`, `r8` and `r9`. The number must be a constant that the machine model supports with as many
-arguments as the call passes. The fifth argument goes to `r10`, a scratch register, before the
-rest move as one parallel move through `r11`. -/
+arguments as the call passes. One parallel move through `r11` moves the words into the registers
+of `syscallStageRegs`, which hold the fourth argument in `rcx` rather than in `r10`, a scratch
+register that a parallel move may not name, and `r10Copy` then copies it into `r10`. -/
 def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
   match args.head? with
   | some (.imm number) =>
@@ -228,11 +234,8 @@ def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) :
       ctx.refuse s!"system call {number} with {args.length - 1} arguments, which the machine \
         model does not support"
   | _ => ctx.refuse "a system call whose number is not a constant"
-  let r10Code : List Instr := match args[4]? with
-    | some src => moveTo (.reg .r10) src
-    | none => []
-  let argCode ← moves.parallelMove .r11 (regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] (args.eraseIdx 4))
-  return r10Code ++ argCode
+  let argCode ← moves.parallelMove .r11 (regMoves syscallStageRegs args)
+  return argCode ++ r10Copy args
 
 /-- The head of the prologue: keep the frame-pointer chain, push the callee-saved registers the
 function writes, and reserve the rest of the frame. -/

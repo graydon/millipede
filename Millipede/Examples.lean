@@ -46,4 +46,10 @@ public import Millipede.Examples.KvSession
 public import Millipede.Examples.KvServes
 public import Millipede.Examples.TimerB
 public import Millipede.Examples.CodecB
+public import Millipede.Examples.Cat
+public import Millipede.Examples.UdpEcho
+public import Millipede.Examples.SumAdler
+public import Millipede.Examples.SumFnv
+public import Millipede.Examples.SumHex
+public import Millipede.Examples.Sums
 public import Millipede.Examples.GzipTool

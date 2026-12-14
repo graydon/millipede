@@ -2,6 +2,8 @@ module
 
 public import Millipede.Meta.Loop
 public import Millipede.Meta.Trace
+public import Millipede.Core.ExternBytes
+public import Millipede.Meta.SliceOps
 
 /-!
 # The normal forms of effectful functions
@@ -141,6 +143,11 @@ theorem exists_eq_toNat_u64 {n : Nat} : (∃ x : UInt64, n = x.toNat) ↔ n < 2 
 theorem lt_pow_bits (width : Width) {n : Nat} (h : n < 2 ^ 32) : n < 2 ^ width.bits := by
   rcases width.valid with hw | hw <;> rw [hw] <;> omega
 
+/-- The size of a word of every target is at least `2^32`, which `grind` reads at each word size it
+meets, so that an offset no larger than a slice's length is a word. -/
+theorem pow_bits_ge (width : Width) : 2 ^ 32 ≤ 2 ^ width.bits := by
+  rcases width.valid with hw | hw <;> rw [hw] <;> decide
+
 /-- A number is the number of a byte exactly when it is below `2^8`. -/
 theorem exists_toNat_u8 {n : Nat} : (∃ x : UInt8, x.toNat = n) ↔ n < 2 ^ 8 :=
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt8.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
@@ -238,6 +245,25 @@ theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
   obtain ⟨r, rfl, events, hw, hens⟩ := Triple.option_some hensures hpre
   exact ⟨events, hw, hens, hclause hpre r rfl⟩
 
+/-- The values of a run of bytes are their `Core.byteVal`s, which the lemmas of
+`Core/ExternBytes.lean` read. The triple of an extern that moves bytes rewrites with it. -/
+theorem map_toVal_u8 (bytes : List UInt8) :
+    bytes.map Data.toVal = bytes.map Core.byteVal := rfl
+
+/-- A slice holds a list exactly when the list is no longer than a size counts. -/
+@[simp] theorem exists_slice_toList {α : Type} {l : List α} :
+    (∃ s : Millipede.Slice α, s.toList = l) ↔ l.length ≤ Millipede.sizeMax :=
+  ⟨fun ⟨s, same⟩ => same ▸ s.bounded, fun bounded => ⟨⟨l, bounded⟩, rfl⟩⟩
+
+/-- A slice of values of a type that fits is admitted as what a call passes for a slice of that
+type, whatever computed it, which the automation rewrites with before it unfolds
+`Ty.admitsPassed`, as it does with `Data.admits_of_fits`. -/
+theorem admitsPassed_slice {α : Type} [Data α] [Data.Fits α] {width : Width} {exclusive : Bool}
+    {ty : Ty} (s : Millipede.Slice α) (same : Data.ty α = ty) :
+    (Ty.slice exclusive ty).admitsPassed width (Data.toVal s) = true := by
+  subst same
+  simp [Ty.admitsPassed, Data.Fits.fits]
+
 /-! ## Extern contracts -/
 
 /-- An extern call appends one event, the call of its name with the words of the passed values,
@@ -285,6 +311,23 @@ theorem answers_of_called {β : Type} {ctx : Ctx} {name : ExternName} {sig : Sig
   subst same
   simp only [Prod.mk.injEq] at henc
   exact answers rfl ctx.width passed params v.1 hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
+
+/-- `answers_of_called` for an extern that gives back final values of exclusive slices after its
+result, which the contract does not read. -/
+theorem answers_of_called_finals {β γ : Type} {ctx : Ctx} {name : ExternName} {sig : Sig}
+    {passed : List Val} {world : World} {enc : β → Val} {fin : γ → List Val}
+    {post : List Val → β → Prop} {v : (β × γ) × World}
+    (called : ∃ r, ctx.callExtern name sig passed world = some r ∧
+      (enc v.1.1, fin v.1.2) = (r.result, r.finals) ∧ v.2 = r.world) :
+    ∀ e, v.2 = world ++ [e] → Answers name sig enc post e → post passed v.1.1 := by
+  obtain ⟨r, hr, henc, hw⟩ := called
+  obtain ⟨params, bytesIn, rest, hparams, hworld, hresult⟩ := callExtern_answered hr
+  intro e he answers
+  have same := List.append_inj_right' (he.symm.trans (hw.trans hworld)) rfl
+  simp only [List.cons.injEq, and_true] at same
+  subst same
+  simp only [Prod.mk.injEq] at henc
+  exact answers rfl ctx.width passed params v.1.1 hparams rfl ⟨rest, by rw [hresult, henc.1]⟩
 
 /-! ## Reactors -/
 

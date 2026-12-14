@@ -2,9 +2,9 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper`, `reference.py http`, `reference.py lineServer`, `reference.py kv` and
-`reference.py crcRecords` instead read the input of the reactor, write what the reactor writes, and
-exit with its exit status."""
+`reference.py upper`, `reference.py http`, `reference.py lineServer`, `reference.py kv`,
+`reference.py crcRecords` and `reference.py sums` instead read the input of the reactor, write what
+the reactor writes, and exit with its exit status."""
 import ctypes
 import ctypes.util
 import hashlib
@@ -309,6 +309,16 @@ def kv(data):
             out += kv_response(1, ident, b"")
 
 
+def sums(data):
+    """The line of `sums`: the CRC-32, the Adler-32, the 64-bit FNV-1a hash and the length of the
+    input, in hexadecimal."""
+    h = 0xCBF29CE484222325
+    for b in data:
+        h = ((h ^ b) * 0x100000001B3) % WORD
+    line = f"{zlib.crc32(data):08x} {zlib.adler32(data):08x} {h:016x} {len(data):016x}\n"
+    return line.encode(), 0
+
+
 def gen(seed, stream, n):
     # the bytes of the input `stream` that harness.c generates for `seed`
     return bytes((seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
@@ -402,7 +412,7 @@ CALLS = {
 
 name = sys.argv[1]
 REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv,
-            "crcRecords": crc_records}
+            "crcRecords": crc_records, "sums": sums}
 if name in REACTORS:
     out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)

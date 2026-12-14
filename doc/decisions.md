@@ -2859,6 +2859,61 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   gain names. `Examples/Aead.lean` (`macTag`, `putTag`, `aeadSeal`, `aeadOpen`) and
   `Examples/Poly1305.lean` (`polyPadded`) now cite their callees' postconditions and the tests of
   their branches by name, and bind the rest with shorter `rename_i` lists.
+## Bulk input and output, files and sockets (X1)
+
+- An extern passes a byte slice as the word of its address and the word of its length, and Core
+  passes it as its length word and its bytes. `mp extern` accepts scalars and byte slices as
+  parameters. The triple it proves of such an extern states the event exactly: a system call
+  reads the bytes of its shared slices and a C function those of all its slices, and an exclusive
+  slice afterwards holds `Core.layBytes old out`, the answer's bytes from its front and its old
+  bytes past them. Any run of bytes is an array of bytes, so the call is never stuck on what the
+  answer writes. The lemmas of `Core/ExternBytes.lean` evaluate the call by `simp` without
+  unfolding the layout of an array.
+- `read`, `write` and the other bulk externs state no contract. A contract is an assumption about
+  the world that the ledger lists, and the triple already says which bytes the event carries and
+  which bytes the slice holds afterwards. What a contract could add about the answer, that a count
+  is at most the slice's length, is a comparison the program makes at run time in any case,
+  because Linux answers an error as its negated number. A count is a `usize` and a descriptor a
+  word, and a contract's result may not be a `usize`, whose number differs with the width.
+- `SyscallSpec.linux` models `read`, `write`, `close`, `socket`, `connect`, `sendto`, `bind`,
+  `exit` and `exit_group`. `linuxBufferSlots` gives each its number of argument words and the
+  argument of each buffer's address, the length being the next argument, and whether the call
+  writes it. `SyscallSpec.linuxAgrees` refuses a signature whose slices are not those slots, and a
+  slice passed to any other system call. AArch64 and RISC-V translate the new numbers to the
+  generic table's.
+- `openat` and `recvfrom` are C functions, `mp_open` and `mp_recvfrom` of
+  `scripts/examples/sys.c`. `openat` reads a path ended by a zero byte, and `recvfrom` writes the
+  length of the sender's address through a pointer, so neither passes its buffers as an address
+  followed by a length. `mp_open` copies a path of at most 255 bytes and ends it with a zero byte.
+- A program reads its command line from `/proc/self/cmdline`. This needs no change to the
+  process's start, to the loader model or to the reactor's semantics, and the arguments reach the
+  program as the answer of a `read`, an event like any other. It is Linux only, and
+  `Lib/Args.lean` reads the first 4096 bytes.
+- x86-64 passes a system call's fourth argument in `r10`, a scratch register, which a parallel
+  move may not name. `syscallSetup` moves the number and the arguments into `rax`, `rdi`, `rsi`,
+  `rdx`, `rcx`, `r8` and `r9` at once and then copies `rcx` into `r10`. The kernel overwrites
+  `rcx` anyway.
+- A loop of `writeAll` states its offset in an `invariant` clause, which keeps the world as the
+  loop's first world followed by its events, as F10 made it. A slice of a type that fits is
+  admitted whatever computed it, by `Effect.admitsPassed_slice`, and `grind` is given
+  `Effect.pow_bits_ge` and `toNat_le_u64`, so that an offset no larger than a slice's length is a
+  word and a computed word is admitted.
+- `Lib/Io.lean` keeps each buffer as an array beside its state, because a slice is taken of an
+  array variable or of a reference parameter, and an effectful function may not take an
+  exclusive slice. The counts of `Input` and `Output` are words, because a structure with a
+  `usize` field has no `Data.Fits`, and the automation does not show that such a structure is
+  admitted when it is passed to an effectful callee.
+- `sums` is a program of ten modules. Each is compiled alone, the link reads their objects and
+  interfaces and takes about two seconds, and an edit of the body of `fnvUpdate` rebuilds
+  `SumFnv` alone, in about five seconds. Nothing broke at that scale.
+- A bulk event has the shape of every other event, so `monitor_step` steps a monitor over it
+  unchanged. `echoProtocol` of `Examples/UdpEcho.lean` reads the events of a step by their names.
+  A clause over the length of a send's bytes, which the triple of `sendto` gives as the bytes of
+  its two slices, made the automation of `echoOnce` run for more than ten minutes, so the
+  protocol does not read the bytes.
+- The ledger of every program says `system calls: none`, because `Build.ledger` leaves the list
+  empty and no caller fills it. Filling it needs the system calls of each unit in its record, as
+  the C functions are in `cImports`.
 ## DEFLATE and gzip (D1)
 
 - `Lib/BitCursor.lean` reads bits least significant first, as DEFLATE packs them, from a byte

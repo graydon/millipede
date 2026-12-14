@@ -160,8 +160,8 @@ theorem syscallAgrees_exit :
     Lower.SyscallAgrees .w64 SyscallSpec.linux 60 { params := [.u64], result := .u64 } := by
   intro conv _ words _
   cases hparams : conv.params with
-  | nil => simp [SyscallSpec.linux]
-  | cons cls rest => simp [SyscallSpec.linux]
+  | nil => simp [SyscallSpec.linux, linuxBufferSlots]
+  | cons cls rest => simp [SyscallSpec.linux, linuxBufferSlots]
 
 /-- Whether a machine state is at the entry of the code at `addr` as `X64.target.EntryOk` says. -/
 def entryOkCheck (addr : Nat) (args : List (BitVec 64)) (retAddr : BitVec 64) (need : Nat)

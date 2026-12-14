@@ -174,6 +174,13 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   an edit to another arm, and the cache, `Map` and `Links` proofs no longer say `vcN`. The proofs
   did not get shorter, since hypotheses are still found by type, and naming the hypothesis of each
   branch's condition is the next step.
+- V3, hypotheses named after the source: keep, at 23 lines fewer with the proofs it simplified.
+  A branch's condition, a callee's postcondition and a precondition are named `h_then`, `h_find`
+  or `h_pre` in each goal, which removed every cascade of `try have … := ‹…›` in the cache, map
+  and list proofs and makes them read as the code does. The names only rename, so `simp` and
+  `grind` see the goals they saw. Finding a condition as the hypothesis just before its label is a
+  heuristic that held in every proof here. Loop values and match binders are still anonymous, so
+  the AEAD's long `rename_i` lists stay positional; naming them after their `let` is next.
 - L1, public lengths of slices: keep. A slice parameter's length is public whatever its elements'
   label, and noninterference is proved in the standard form, where runs agree on the shapes of
   secret values. AEAD's four functions are now checked over Core, with two one-line release
@@ -240,6 +247,16 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   only releases are the public key and WireGuard's all-zero check. Loops with literal bounds of 255
   overflow the kernel's depth in `denote_eq`, so the ladder takes its bound as a parameter, and the
   field module takes about three minutes. The code runs 10 to 20 times slower than OpenSSL.
+- X1, bulk I/O, files and sockets: keep, in 453 lines. A byte slice crosses into a system call or
+  a C function as an address and a length, the event carries the bytes, and an exclusive slice
+  holds what the call wrote; the Linux model's buffer slots are checked against each signature by
+  a proved check. `Lib.Sys` declares read, write, close, socket, connect, sendto, bind and exit,
+  `Lib.Io` buffered input and output over caller-owned 4 KiB arrays, and `Lib.Args` the command
+  line through /proc. x86-64 system calls of four to six arguments were refused until now, since
+  r10 was scratch. A `cat`, a UDP echo server with a proved monitor, and a checksum tool of ten
+  modules run and match references; ten modules needed no fixes, and an edit rebuilds one module
+  in seconds. Bulk externs carry no contracts, since a contract's result must be a word, and a
+  monitor over the bytes sent made the automation run past ten minutes.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

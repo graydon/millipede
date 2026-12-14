@@ -121,8 +121,10 @@ theorem pieces_noLabels (ctx : SelCtx) :
     (∀ frame, target.NoLabels (leave frame)) := by
   refine ⟨fun dst total code h => noLabels_of ?_, fun dst width addr offset code h => noLabels_of ?_,
     fun width addr offset src code h => noLabels_of ?_, fun src l => noLabels_of ?_,
-    fun cmp lhs rhs l => noLabels_of ?_, fun args code h => noLabels_of
-      (parallelMove_code (syscallSetup_ok h).choose_spec.2.2), noLabels_of rfl,
+    fun cmp lhs rhs l => noLabels_of ?_, fun args code h => noLabels_of (by
+      obtain ⟨_, _, -, -, ran, rfl⟩ := syscallSetup_ok h
+      simp only [List.all_append, parallelMove_code ran, Bool.true_and, r10Copy]
+      split <;> simp [moveTo_notLabel]), noLabels_of rfl,
     fun frame => noLabels_of ?_, fun frame => noLabels_of ?_⟩
   all_goals try (simp only [selectFrameAddr, selectLoad, selectStore, bind, Except.bind, pure,
     Except.pure] at h; split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h; subst h)
