@@ -70,12 +70,6 @@ mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : 
     k := k + 1
   k
 
-mp prove getAll by
-  mp_vcgen
-  all_goals try have := Range.split_usize hsplit
-  all_goals try simp only [range_length] at *
-  all_goals grind [getAll.Pre, getAll.Post]
-
 mp def getArr (c : &mut Cursor T) (a : &mut (Arr T n)) requires n ≤ sizeMax
     ensures result ≤ n : usize := do
   getAll (&mut c) (&mut a[0...<n])

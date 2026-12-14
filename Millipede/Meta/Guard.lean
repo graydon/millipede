@@ -19,7 +19,7 @@ elements one by one.
 of `vcgen` over a partial-correctness triple, whose loop invariant `Tracks.holds` relates every
 carried value of the place's type to the place's first value, and which `bind_ite_tracks` carries
 across each `if` followed by more statements, and `bindJoin_tracks` across a join that calls the
-world. An effectful function's `f.keeps` holds of every run whose callees meet their contracts,
+world, each with the hypothesis that names the join's result. An effectful function's `f.keeps` holds of every run whose callees meet their contracts,
 and its caller reads it from the function's postcondition, which holds the relation too.
 `mp program` publishes the same relation between the root before and after a step, and
 `Steps.recall` carries a predicate that the relation keeps from one step to every later one. For
@@ -121,18 +121,21 @@ instance Tracks.both {σ τ β : Type} [Tracks σ β] [Tracks τ β] : Tracks (B
 
 open Std.WP in
 /-- A statement after an `if` keeps the relation when the `if`'s result tracks the places lent
-`p` and the statement keeps the relation from every result that does. The proof of `f.keeps`
-hands this rule to `vcgen`, so each join of a body is verified once, as a loop is from its
-invariant, and the conditions stay linear in the number of `if`s in sequence. -/
+`p` and the statement keeps the relation from every result that does and that the `if` gives.
+The proof of `f.keeps` hands this rule to `vcgen`, so each join of a body is verified once, as a
+loop is from its invariant, and the conditions stay linear in the number of `if`s in sequence.
+The hypothesis that names the `if`'s result lets the proof read what its branches' calls
+ensure, as the proof of `f.spec` reads it from `Spec.bind_ite`. -/
 theorem bind_ite_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α] {c : Prop} [Decidable c]
     {t e : Option α} {k : α → Option β} {post : β → Prop} {epost : Unit → Prop} :
     Triple ((if c then t else e) >>= k)
       (Lean.Order.meet (wp (if c then t else e) (fun r => Tracks.holds p r) epost)
-        (∀ r, Tracks.holds p r → wp (k r) post epost)) post epost := by
+        (∀ r, Tracks.holds p r → (if c then t else e) = some r → wp (k r) post epost))
+      post epost := by
   constructor
   cases (if c then t else e) <;> simp
-  · intro h _; exact h
-  · intro h hk; exact hk _ h
+  · exact id
+  · intro h hk; exact hk _ h rfl
 
 open Std.WP in
 /-- A partial-correctness triple, whose exception postcondition holds of everything, says that
@@ -189,17 +192,19 @@ theorem triple_partial {α : Type} {x : Option α} {pre : Prop} {post : α → P
 open Std.WP in
 /-- What follows a join of an effectful normal form, whose branches give back the world first,
 keeps the relation when the join's result tracks the places lent `p` and what follows keeps it
-from every result that does. It is `bind_ite_tracks` for a join that calls the world. -/
-theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ α] {w : World}
+from every result that does and that the join gives. It is `bind_ite_tracks` for a join that
+calls the world. -/
+theorem bindJoin_tracks {σ : Type} (p : σ) {α β : Type} [Tracks σ (World × α)] {w : World}
     {x : Option (World × α)} {k : World → α → Option β} {post : β → Prop}
     {epost : Unit → Prop} :
     Triple (Effect.bindJoin w x k)
-      (Lean.Order.meet (wp x (fun r => Tracks.holds p r.2) epost)
-        (∀ w' a, Tracks.holds p a → wp (k w' a) post epost)) post epost := by
+      (Lean.Order.meet (wp x (fun r => Tracks.holds p r) epost)
+        (∀ w' a, Tracks.holds p (w', a) → x = some (w', a) → wp (k w' a) post epost))
+      post epost := by
   constructor
   cases x <;> simp [Effect.bindJoin]
-  · intro h _; exact h
-  · intro h hk; exact hk _ _ h
+  · exact id
+  · intro h hk; exact hk _ _ h rfl
 
 end Guard
 

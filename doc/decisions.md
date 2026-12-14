@@ -745,7 +745,7 @@ do what a C compiler would do, and preserve modularity.
   `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
   precondition holds. A join whose branches call the world gives back the world first, and what
   follows it is `Effect.bindJoin` of the world `w` before it. `vcgen` reads that with
-  `Effect.bindJoin_triple`: the branches give back `w` followed by some events, and what follows
+  `Guard.bindJoin_world_tracks`: the branches give back `w` followed by some events, and what follows
   is verified once, from `w ++ events`. So the goals after the join hold the world as appends,
   which `simp` regroups as it does after a call, and not as a component of the join's result,
   for which `grind` would have to find the events itself. The rule keeps only that the branches
@@ -2736,8 +2736,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   slot. A put, a delete and a clear go through `handle`, which is `atomic`, so a refused request
   leaves the store as it was, and the automation proves it.
 - The server reads and writes one byte per extern call, `mp_readbyte` and `mp_putbyte` of
-  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is two
-  actions, two calls of `act`.
+  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is four
+  actions, a loop of four calls of `act`.
 - `cfg` is frozen after `init` by `mp guard`, and the count of requests served is a `Mono`
   counter that a request for statistics reports.
 - The protocol's monitor has the phases owed, idle, reading and closed. Its state is the function
@@ -2775,11 +2775,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   a struct that holds a `usize`, lent to a pure function and then to an effectful one, is still not
   admitted at the second call. The tests lend a structure without a `usize` to the pure callee
   between effectful calls.
-- The keeps proof carries only the relation across a join, `bind_ite_tracks`, and a loop carries
-  only the relation as its invariant. So a precondition of a call after an `if` or inside a loop is
-  provable only from facts that the relation or the call's own arguments give. `kvStep` calls `act`
-  twice in a row, and a step that loops over bytes would need the join and the loop to carry the
-  root's well-formedness too.
+- The keeps proof carried only the relation across a join and around a loop. The section on facts
+  across joins and loops below lifts this.
 - `monitor_step` of `Millipede/Meta/MonitorStep.lean` rewrites a monitor's run over a list of known
   events into one step per event, with `Monitor.run_cons`, `run_nil` and `run_append`, and the
   dsimproc `reduceMonitorStep` unfolds the step of a constant monitor into the function its
@@ -2909,3 +2906,45 @@ is a client that conforms to its projection. `Examples/KvSession.lean` couples t
   `scripts/examples/kvpair.py`
   relays the bytes between the two programs and checks the server's output against the reference
   for the client's requests; a byte it flips in a response must make the client exit with 1.
+## Facts across joins and loops of effectful functions (F10)
+
+- A join gives the code after it the hypothesis that names its result, in `f.keeps` as in
+  `f.spec`. `Guard.bind_ite_tracks` and `Guard.bindJoin_tracks` take that hypothesis beside the
+  tracked relation, and the proof of an effectful function's `keeps` hands `grind` the facts that
+  read a callee's postcondition from an equation `g … = some r`, as the proof of its specification
+  does. A join is still verified once, and the hypothesis keeps every fact its branches give,
+  rather than only those common to both, because `grind` reads it per branch.
+- The fact that a call of an effectful callee meets its postcondition asks of the arguments what
+  `grind` can show after a join: the callee's precondition, each size below `2^32`, and
+  `Data.Admitted` of each value whose type `Guard.Admits` reads as admitted. Its proof derives the
+  call's admission from these. When that proof fails, the fact asks for the admission itself, as
+  before.
+- What a join or a loop that calls the world gives back is admitted, which `Guard.Admits` states
+  per type: a structure, an enum or an array without `Data.Fits` is `Data.Admitted`, and any other
+  value, a size among them, meets nothing, since a precondition bounds each size a callee is
+  passed. `Tracks` of the run's width is that fact of a state whose first part is the world, so it
+  says nothing of a loop that does not call the world, whose state a body may build without a
+  call. `mp_admitted_args` states it of the function's own arguments, from the hypothesis that they
+  fit its signature, so a loop or a branch that passes an argument on unchanged meets it.
+- A loop with an `invariant` clause is read with `Guard.runWith_tracks`, the clause conjoined with
+  the tracked fact, in an effectful function's specification and `keeps`. A pure function's `keeps`
+  has no precondition to establish a clause from, and reads no contracts, so it reads the loop with
+  `Guard.runWith_only`, which tracks the places lent in place of the clause.
+- A loop that calls the world names `events` in its clause, the events since the loop began, as a
+  contract names a call's. Its invariant states that the world is the loop's first world followed
+  by them, whether or not the clause names them, so the code after the loop knows the world it
+  gives back, which the specification's postcondition needs.
+- The conjuncts of such a clause that name the events come last, after an existential over them,
+  and `f.keeps` reads the loop with `Guard.runWith_forget`, which drops them. No precondition names
+  the world, and `grind` took over fifteen minutes on the monitor's run in `kvStep`'s clause where
+  the proof without it takes seconds. The normal form does not read a loop's invariant, so any
+  invariant is sound for it. `vcgen` takes one rule for every loop with a clause, so a function
+  with a clause loop that does not call the world keeps the whole clause in `f.keeps`.
+- `kvStep` of `Examples/KvServer.lean` performs four actions in a loop whose clause carries the
+  root's well-formedness, its frozen configuration and the monitor's run over the events so far,
+  and the automation proves its contract and its `keeps`. `Tests/MetaEffectRelation.lean` moves a
+  cursor that holds a size after a join and in a loop.
+- A struct that holds a `usize` and comes back from a pure callee is still not admitted at a later
+  effectful call, since `f.spec` of a pure function says nothing of admission and a struct built in
+  the body has no `Data.Admitted` either. Stating admission of a pure function's results needs the
+  fact that every value of a run fits its type, which is the open work H3 names.

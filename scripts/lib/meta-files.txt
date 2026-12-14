@@ -10,6 +10,7 @@ Millipede/Meta/Cap.lean
 Millipede/Meta/Bits.lean
 Millipede/Meta/Branch.lean
 Millipede/Meta/Capability.lean
+Millipede/Meta/Carry.lean
 Millipede/Meta/Check.lean
 Millipede/Meta/Command.lean
 Millipede/Meta/Data.lean

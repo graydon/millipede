@@ -521,7 +521,10 @@ In `P` a variable or `&mut` parameter `s` that the loop assigns is named twice, 
 with `s` its value before the loop and `s'` its value at that point of the loop. When the body may
 leave the function by `return`, `result` is `none` until it does and `some r` once it returns `r`,
 and proofs see a first conjunct added to the invariant, that `result` is `none` while values are
-left. No binder of the body may shadow a parameter or a variable bound before the loop. `alloc` of
+left. In a loop of an effectful function `events` names the events the loop has added to the trace
+so far, and proofs see the conjuncts that mention it under an existential, so a `keeps` proof that
+cannot carry them keeps the rest. No binder of the body may shadow a parameter or a variable bound
+before the loop. `alloc` of
 `Lib/Pool.lean` finds the first empty cell:
 
 ```lean
@@ -1294,8 +1297,9 @@ reads it without unfolding the step.
 
 ### Limits of guards
 
-The proof of `keeps` carries only the relation across a join of branches and around a loop, so a
-precondition of a call after an `if` or in a loop must follow from the relation or the arguments. A
+The proof of `keeps` carries the callees' postconditions across a join of branches, but around a loop
+it carries only the relation and the loop's `invariant` clause, so a precondition of a call in a loop
+without a clause must follow from the relation or the arguments. A
 function that carries a local of the same type as a lent guarded place through a loop or a join
 publishes no `keeps`, and neither does a generic function that calls an extern, so a guarded place
 is never lent to one. A call that lends an element of an array and another place at once is not
