@@ -506,7 +506,8 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
   let contracts := contracts.toArray
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
-      #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax]).mapM fun i =>
+      #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.length_range_usize,
+        mkCIdent ``Millipede.sizeMax]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
   -- a loop that carries the world keeps it an extension of the world before the call, and the
   -- values it carries admitted

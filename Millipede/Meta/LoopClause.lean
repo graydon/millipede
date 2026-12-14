@@ -110,6 +110,18 @@ def writerViews : MetaM (Array (Name × Expr)) := do
     out := out.push (Name.str (.mkSimple s) "written", written)
   return out
 
+/-- The conjuncts of the proposition `p`. -/
+partial def conjuncts (p : Expr) : List Expr :=
+  match p.getAppFnArgs with
+  | (``And, #[a, b]) => conjuncts a ++ conjuncts b
+  | _ => [p]
+
+/-- The conjunction of `ps`, `True` when there are none. -/
+def conjoin (ps : List Expr) : Expr :=
+  match ps.getLast? with
+  | none => Lean.mkConst ``True
+  | some last => ps.dropLast.foldr mkAnd last
+
 /-- The names of an `invariant` clause's binders and its proposition. -/
 def destruct (clause : Syntax) : TermElabM (Name × Name × Syntax) := do
   let fn := clause[1]
@@ -168,11 +180,15 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β init body : Expr) :
         mkAppM ``And #[← mkArrow (← mkAppM ``Ne #[suff, ← mkAppOptM ``List.nil #[α]])
           (← mkEq result (← mkAppOptM ``Option.none #[ρ])), inv]
       else pure inv
-    -- the world is the loop's first world followed by the events since
+    -- the world is the loop's first world followed by the events since, and the conjuncts that
+    -- name them come after the others, so a proof that needs no events drops them all at once
     let inv ← if carriesWorld then do
+        let parts := conjuncts inv
+        let (named, rest) := parts.partition (·.containsFVar events.fvarId!)
         let now ← mkAppM ``Prod.fst #[current]
         let first ← mkAppM ``HAppend.hAppend #[← mkAppM ``Prod.fst #[init], events]
-        mkAppM ``Exists #[← mkLambdaFVars #[events] (← mkAppM ``And #[← mkEq now first, inv])]
+        let ofEvents ← mkAppM ``And #[← mkEq now first, conjoin named]
+        mkAppM ``And #[conjoin rest, ← mkAppM ``Exists #[← mkLambdaFVars #[events] ofEvents]]
       else if inv.containsFVar events.fvarId! then
         throwErrorAt prop "only a loop that calls the world names its `events`"
       else pure inv

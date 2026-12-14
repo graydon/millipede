@@ -43,13 +43,15 @@ open Lean Elab Command Term Meta
 partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops without a
 clause relates each carried value of a guarded parameter's type to that parameter, then `grind`.
 A loop with a clause is read with `Guard.runWith_tracks`, which adds the clause, in an effectful
-function, and with `Guard.runWith_only`, which drops it, in a pure one. A call of a pure
+function, or with `Guard.runWith_forget`, which adds the clause without its conjuncts that name
+the events, when `forget` says each such loop calls the world, and with `Guard.runWith_only`,
+which drops the clause, in a pure function. A call of a pure
 callee that publishes `keeps` is read with it and any other pure call with the triple that
 promises nothing, except that an effectful function reads a pure callee with a specification
 through its postcondition as well. An effectful function's calls of the world are read with the
 triples its specification's proof uses, whose postconditions hold an effectful callee's relation,
 and their preconditions are the obligations that this proof shares with that one. -/
-def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
+def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) (forget : Bool) :
     TermElabM (TSyntax `tactic) := do
   let env ← getEnv
   let f := mkCIdent (hiddenName env info.name)
@@ -121,7 +123,10 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   -- a loop with an `invariant` clause carries the clause too in an effectful function, whose
   -- proof has the precondition the clause may need, and the places alone in a pure one
   let loopRule := mkIdent `__mp_loop
-  let rule := if info.effectful then ``Millipede.Guard.runWith_tracks
+  -- the clause of a loop that calls the world loses its conjuncts that name the events, which no
+  -- precondition needs, when `forget` says every such loop calls the world
+  let rule := if forget then ``Millipede.Guard.runWith_forget
+    else if info.effectful then ``Millipede.Guard.runWith_tracks
     else ``Millipede.Guard.runWith_only
   haves := haves.push (← `(tactic| have $loopRule := @$(mkCIdent rule) _ $tracked))
   let mut joins := #[f, join, loopRule]
@@ -173,6 +178,25 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     #[← `(tactic| all_goals $grind:tactic)]
   `(tactic| mp_first_error ($tacs;*))
 
+/-- The loops of a block with an `invariant` clause, each with whether its body calls an effectful
+function, as a loop that carries the world does. -/
+partial def clauseWorlds (b : List St) : MetaM (List Bool) :=
+  b.foldlM (init := []) fun acc st => do
+    let loops ← match st with
+      | .ite _ t e => pure ((← clauseWorlds t) ++ (← clauseWorlds e))
+      | .loop _ name _ _ _ _ body =>
+        let inner ← clauseWorlds body
+        if LoopClause.hasClause name then
+          pure ((← (blockCallees body).anyM isEffectful) :: inner)
+        else pure inner
+      | .matchEnum _ arms => arms.foldlM (init := []) fun acc (.mk _ _ _ _ body) => do
+        return acc ++ (← clauseWorlds body)
+      | .switch _ cases dflt => do
+        let inner ← cases.foldlM (init := []) fun acc c => do return acc ++ (← clauseWorlds c.2)
+        return inner ++ (← clauseWorlds dflt)
+      | _ => pure []
+    return acc ++ loops
+
 /-- The parameters lent by `&mut` whose types hold guarded data without a guard of their own. -/
 def unguardedParams (info : FnDecl) : MetaM (List (Name × MTy)) :=
   info.params.filterM fun (_, ty) => do
@@ -188,7 +212,10 @@ def proveKeeps (info : FnDecl) (body : List St) : CommandElabM (Option MessageDa
       own, `mp guard`, which says how its values are related"
   unless ← liftTermElabM (publishesKeeps info) do return none
   let loops := (← liftTermElabM (loopWorlds false body)).length
-  let tac ← liftTermElabM (keepsTactic info loops (blockCallees body))
+  let clauses ← liftTermElabM (clauseWorlds body)
+  -- a function whose loops with clauses all call the world reads them without their events
+  let forget := info.effectful && !clauses.isEmpty && clauses.all id
+  let tac ← liftTermElabM (keepsTactic info loops (blockCallees body) forget)
   let hidden := hiddenName (← getEnv) info.name
   tryProve (info.name ++ `keeps) (keepsStatementOf info) tac (some (keepsStatementOf info hidden))
 

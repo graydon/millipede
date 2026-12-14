@@ -126,4 +126,32 @@ theorem runWith_only {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks
     pre ⊑ wp (Loop.runWith range limit init body names inv) post epost :=
   Loop.runWith_spec (inv := fun _ _ s => Tracks.holds p s.2) limitOk entry step exit
 
+open Std.WP Lean.Order in
+/-- A loop whose clause ends with conjuncts that name the events, as `LoopClause` writes the
+clause of a loop that calls the world, meets any postcondition that the other conjuncts and the
+tracked fact give at its exit, when each iteration keeps them. The loop's normal form does not
+read its invariant, so this is `runWith_tracks` with the conjuncts that name the events dropped.
+The proof of an effectful function's `f.keeps` uses it, since no precondition names the world,
+and the monitors such conjuncts run are costly for `grind`. -/
+theorem runWith_forget {σ : Type} (p : σ) {α ρ β : Type} [Counter α] [Tracks σ β]
+    {range : Range α} {limit : Nat} {init : β} {body : α → β → Option (Loop.Step ρ β)}
+    {names : Loop.Names} {kept : List α → List α → Option ρ × β → Prop}
+    {named : List α → List α → Option ρ × β → List Event → Prop}
+    {pre : Prop} {post : Option ρ × β → Prop} {epost : Unit → Prop}
+    (limitOk : Loop.Origin names "loop_limit" → pre →
+      Scalar.toNat range.hi - Scalar.toNat range.lo ≤ limit)
+    (entry : Loop.Origin names "loop_entry" → pre →
+      Tracks.holds p init ∧ kept [] range.toList (none, init))
+    (step : Loop.Origin names "loop_step" → ∀ (pref : List α) (cur : α) (suff : List α)
+      (_split : range.toList = pref ++ cur :: suff) (s : Option ρ × β),
+      Tracks.holds p s.2 ∧ kept pref (cur :: suff) s →
+        wp (Loop.forStep body cur s) (fun r => match r with
+          | .yield s' => Tracks.holds p s'.2 ∧ kept (pref ++ [cur]) suff s'
+          | .done s' => Tracks.holds p s'.2 ∧ kept range.toList [] s') epost)
+    (exit : Loop.Origin names "loop_exit" → ∀ s, Tracks.holds p s.2 ∧ kept range.toList [] s →
+      post s) :
+    pre ⊑ wp (Loop.runWith range limit init body names
+      (fun pref suff s => kept pref suff s ∧ ∃ events, named pref suff s events)) post epost :=
+  runWith_tracks (inv := kept) p limitOk entry step exit
+
 end Millipede.Guard
