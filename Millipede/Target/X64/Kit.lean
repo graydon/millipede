@@ -218,9 +218,8 @@ def selectStore (ctx : SelCtx) (width : Width) (addr : Src) (offset : Nat) (src 
   return addrIn.code ++ srcIn.code ++ [storeInstr width { base := addrIn.reg, disp } srcIn.reg]
 
 /-- The code that puts a system call's number in `rax` and its arguments in `rdi`, `rsi`, `rdx`,
-`r10`, `r8` and `r9`. The number must be a constant that the machine model supports with as many
-arguments as the call passes. The fifth argument goes to `r10`, a scratch register, before the
-rest move as one parallel move through `r11`. -/
+`r10`, `r8` and `r9`, as one parallel move through `r11`. The number must be a constant that the
+machine model supports with as many arguments as the call passes. -/
 def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
   match args.head? with
   | some (.imm number) =>
@@ -228,11 +227,7 @@ def syscallSetup (ctx : SelCtx) (args : List Src) : Except String (List Instr) :
       ctx.refuse s!"system call {number} with {args.length - 1} arguments, which the machine \
         model does not support"
   | _ => ctx.refuse "a system call whose number is not a constant"
-  let r10Code : List Instr := match args[4]? with
-    | some src => moveTo (.reg .r10) src
-    | none => []
-  let argCode ← moves.parallelMove .r11 (regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] (args.eraseIdx 4))
-  return r10Code ++ argCode
+  moves.parallelMove .r11 (regMoves syscallRegs args)
 
 /-- The head of the prologue: keep the frame-pointer chain, push the callee-saved registers the
 function writes, and reserve the rest of the frame. -/

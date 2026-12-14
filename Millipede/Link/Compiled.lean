@@ -79,38 +79,49 @@ theorem recheckFns_mem {toolchain : Toolchain} :
       · exact ok
       · exact recheckFns_mem checked other inRest
 
+/-- Each modelled system call writes at most one of its buffers. -/
+theorem linuxBufferSlots_writes {number count : Nat} {slots : List (Nat × Bool)}
+    (listed : linuxBufferSlots number = some (count, slots)) : (slots.filter (·.2)).length ≤ 1 := by
+  unfold linuxBufferSlots at listed
+  split at listed <;> cases listed <;> decide
+
 /-- **Linux's model of a system call agrees with Core's** at every signature its check accepts. A
-call of `read` or `write` at three argument words passes its one slice as the second and third
-word, which are the buffer's address and length in the model, and every other call passes no
-slice, which the model gives no buffer. -/
+call that `linuxBufferSlots` lists, made with as many words as it takes, passes the slices the
+table lists at the words the table names, which are the buffers of the model, and every other
+call passes no slice, which the model gives no buffer. -/
 theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
     (agrees : SyscallSpec.linuxAgrees width number sig = true) :
     Lower.SyscallAgrees width SyscallSpec.linux number sig := by
   intro conv convOk words length
-  change (SyscallSpec.linux.buffers number words).inputs.map (fun b => (b.addrArg, b.len)) =
-      ((Lower.sliceSlots 0 sig.params conv.params).filter (!·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
-    (SyscallSpec.linux.buffers number words).output.toList.map (fun b => (b.addrArg, b.len)) =
-      ((Lower.sliceSlots 0 sig.params conv.params).filter (·.2)).map (fun (k, _) => (k, words.getD (k + 1) 0)) ∧
-    (SyscallSpec.linux.buffers number words).outputs = []
   simp only [SyscallSpec.linuxAgrees, convOk] at agrees
-  split at agrees
-  · rename_i small
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at small agrees
-    rw [agrees]
-    obtain ⟨number01, three⟩ := small
-    rw [three] at length
-    match words, length with
-    | [a, b, c], _ =>
-      rcases number01 with rfl | rfl <;> simp [SyscallSpec.linux]
-  · rename_i notSmall
-    rw [List.isEmpty_iff] at agrees
-    rw [agrees]
-    simp only [List.filter_nil, List.map_nil]
-    have plain : SyscallSpec.linux.buffers number words = { inputs := [], output := none } := by
-      rcases words with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩ <;>
-        rcases number with _ | _ | n <;> simp_all [SyscallSpec.linux]
-    rw [plain]
-    simp
+  generalize Lower.sliceSlots 0 sig.params conv.params = found at agrees ⊢
+  -- the model's buffers are those of the slices the check found, at most one of them written
+  obtain ⟨inputs, output, single⟩ : (SyscallSpec.linux.buffers number words).inputs =
+        (found.filter (!·.2)).map (Buffer.ofSlot words ·.1) ∧
+      (SyscallSpec.linux.buffers number words).output =
+        ((found.filter (·.2)).map (Buffer.ofSlot words ·.1)).head? ∧
+      (found.filter (·.2)).length ≤ 1 := by
+    cases listed : linuxBufferSlots number with
+    | none =>
+      rw [listed, List.isEmpty_iff] at agrees
+      simp [SyscallSpec.linux, listed, agrees]
+    | some entry =>
+      obtain ⟨count, slots⟩ := entry
+      rw [listed] at agrees
+      by_cases same : conv.argWords = count
+      · simp only [same, beq_self_eq_true, ↓reduceIte, beq_iff_eq] at agrees
+        subst agrees
+        simp [SyscallSpec.linux, listed, length, same, linuxBufferSlots_writes listed]
+      · simp only [beq_iff_eq, same, ↓reduceIte, List.isEmpty_iff] at agrees
+        simp [SyscallSpec.linux, listed, length, same, agrees]
+  refine ⟨by simp [inputs, Function.comp_def, Buffer.ofSlot], ?_, ?_⟩
+  · rw [output]
+    generalize found.filter (·.2) = written at single ⊢
+    match written, single with
+    | [], _ => rfl
+    | [_], _ => simp [Buffer.ofSlot]
+  · simp only [SyscallSpec.linux]
+    split <;> (try split) <;> rfl
 
 /-- A function whose calls pass `checkFnCalls` calls only symbols its scope defines. -/
 theorem checkFnCalls_defines {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ())

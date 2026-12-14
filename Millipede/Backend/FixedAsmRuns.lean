@@ -658,8 +658,9 @@ theorem SyscallAbi.ready_of {R : Type} {abi : SyscallAbi R} {regs : R → Option
     ∃ number rest, vals = number :: rest ∧ abi.Ready regs number rest := by
   obtain ⟨number, rest, native, rfl, hgeneric, hreg, harity, hargs⟩ := h
   have hlt : native < 2 ^ 64 := by
-    unfold genericCanonical at hgeneric; split at hgeneric <;> first | omega | cases hgeneric
-  have : rest.length ≤ 3 := by
+    revert hgeneric; unfold genericCanonical; split <;> intro hgeneric <;>
+      first | (simp only [Option.some.injEq] at hgeneric; omega) | cases hgeneric | omega
+  have : rest.length ≤ 6 := by
     unfold linuxSyscallArity at harity; split at harity <;> simp at harity <;> omega
   exact ⟨number, rest, rfl, ⟨native, hlt, hcanon ▸ hgeneric, hreg⟩, harity, by omega, hargs⟩
 

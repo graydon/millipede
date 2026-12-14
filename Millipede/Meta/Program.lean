@@ -160,8 +160,8 @@ def elabMpExtern : CommandElab := fun stx => do
     let go : CheckM (List (Name × MTy) × MTy) := do
       let params ← readParams (binders.map (·.raw))
       for (x, ty) in params do
-        unless ty matches .scalar _ do
-          throwErrorAt id "the parameter `{x}` of an extern is a scalar"
+        unless ty matches .scalar _ | .slice _ (.scalar .u8) do
+          throwErrorAt id "the parameter `{x}` of an extern is a scalar or a byte slice"
       return (params, ← checkType resultStx)
     go.run' 0
   let labels ← liftTermElabM <| withSealedBodies <| (externLabels (binders.map (·.raw)) resultStx).run' 0

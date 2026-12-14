@@ -70,9 +70,9 @@ theorem run_regMoves : ∀ (known : List Spot) (seq : List (Backend.Move Spot)) 
 
 /-! ## The setup of a system call -/
 
-/-- A modelled system call's number is below `2^64` and it takes at most three arguments. -/
+/-- A modelled system call's number is below `2^64` and it takes at most six arguments. -/
 theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
-    number < 2 ^ 64 ∧ arity ≤ 3 := by
+    number < 2 ^ 64 ∧ arity ≤ 6 := by
   unfold linuxSyscallArity at h
   split at h <;> cases h <;> decide
 
@@ -80,7 +80,7 @@ theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number 
 theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     (h : syscallSetup ctx srcs = .ok code) :
     ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1) ∧
-      moves.parallelMove .r11 (regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs) = .ok code := by
+      moves.parallelMove .r11 (regMoves syscallRegs srcs) = .ok code := by
   unfold syscallSetup at h
   simp only [bind, Except.bind, pure, Except.pure, Backend.SelCtx.refuse] at h
   split at h
@@ -88,33 +88,28 @@ theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     split at h
     · cases h
     rename_i arity
-    have arity' : linuxSyscallArity number = some (srcs.length - 1) := by simpa using arity
-    have short : srcs.length ≤ 4 := by have := (linuxSyscallArity_lt arity').2; omega
-    rw [List.getElem?_eq_none (by omega), List.eraseIdx_of_length_le short] at h
-    split at h <;> cases h
-    exact ⟨number, head, arity', by simpa⟩
+    exact ⟨number, head, by simpa using arity, h⟩
   · cases h
 
 /-- **The parallel move of a system call's setup runs**, leaving each word in its register. -/
 theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     (defined : ∀ a, state.undef a = false)
     (held : ∀ src ∈ srcs, ∃ value, target.srcValue state src = some value)
-    (ran : moves.parallelMove .r11 (regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs) = .ok code) :
+    (ran : moves.parallelMove .r11 (regMoves syscallRegs srcs) = .ok code) :
     ∃ final, target.Straight code state final ∧
-      (∀ m ∈ regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs,
+      (∀ m ∈ regMoves syscallRegs srcs,
         target.spotValue final m.dst = target.srcValue state m.src) ∧
       ∃ regs : List Reg, target.Writes regs [] state final ∧
         ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs := by
-  have distinct : ((regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs).map (·.dst)).Nodup := by
-    rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, rest⟩⟩⟩⟩⟩⟩ <;>
-      simp [regMoves]
-  generalize hmoves : regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs = moveList at ran distinct ⊢
-  have inMoves : ∀ m ∈ moveList, ∃ r ∈ ([.rax, .rdi, .rsi, .rdx, .r8, .r9] : List Reg),
+  have distinct : ((regMoves syscallRegs srcs).map (·.dst)).Nodup := by
+    rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, _ | ⟨g, rest⟩⟩⟩⟩⟩⟩⟩ <;>
+      simp [regMoves, syscallRegs, syscallArgRegs]
+  generalize hmoves : regMoves syscallRegs srcs = moveList at ran distinct ⊢
+  have inMoves : ∀ m ∈ moveList, ∃ r ∈ syscallRegs,
       m.dst = .reg r ∧ m.src ∈ srcs := fun m hm => by
     obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp (hmoves ▸ hm)
     exact ⟨r, (List.of_mem_zip hp).1, rfl, (List.of_mem_zip hp).2⟩
-  have regsOk : ∀ r ∈ ([.rax, .rdi, .rsi, .rdx, .r8, .r9] : List Reg),
-      r ∈ saveOrder ∧ r ≠ .r11 := by decide
+  have regsOk : ∀ r ∈ syscallRegs, (r ∈ saveOrder ∨ r ∈ scratchRegs) ∧ r ≠ .r11 := by decide
   -- the code is that of the moves `parallelMoveGo` orders: x86-64 with `r11` as temporary is a
   -- target that `parallelMove_seq` applies to
   obtain ⟨seq, hgo, rfl⟩ : ∃ seq : List (Backend.Move Spot), parallelMoveGo (.reg .r11)
@@ -147,7 +142,7 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     rcases dstsSeq m hm with h | h
     · obtain ⟨m', hm', e⟩ := List.mem_map.mp h
       obtain ⟨r, hr, e', -⟩ := inMoves m' (keptIn m' hm')
-      exact ⟨r, e.symm.trans e', .inl (regsOk r hr).1⟩
+      exact ⟨r, e.symm.trans e', (regsOk r hr).1⟩
     · exact ⟨.r11, h, .inr (by decide)⟩
   -- the code runs them
   obtain ⟨final, straight, holdsFinal, writes⟩ := run_regMoves known seq state store
@@ -184,11 +179,11 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs; exact ⟨_, each j hj (by omega)⟩) ran
   refine ⟨final, straight, ?_, writes⟩
   -- the register of each word holds it
-  have atIndex : ∀ j (h : j < srcs.length) (h6 : j < 6),
-      final.regs ([.rax, .rdi, .rsi, .rdx, .r8, .r9] : List Reg)[j] = some vals[j] := by
-    intro j h h6
-    have := dsts _ (List.getElem_mem (l := regMoves [.rax, .rdi, .rsi, .rdx, .r8, .r9] srcs)
-      (n := j) (by simp [regMoves]; omega))
+  have atIndex : ∀ j (h : j < srcs.length) (h7 : j < 7),
+      final.regs syscallRegs[j] = some vals[j] := by
+    intro j h h7
+    have := dsts _ (List.getElem_mem (l := regMoves syscallRegs srcs)
+      (n := j) (by simp [regMoves, syscallRegs, syscallArgRegs]; omega))
     simp only [regMoves, List.getElem_map, List.getElem_zip] at this
     exact this.trans (each j h (by omega))
   -- the number is the first word and the arguments the rest
@@ -202,8 +197,8 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
   simp only [List.length_cons, Nat.add_right_cancel_iff] at len few arity
   refine ⟨word, rest, rfl, ?_, atIndex 0 (by simp) (by decide), fun i h h' => ?_⟩
   · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← len]; simpa using arity
-  · have := atIndex (i + 1) (by simp; omega) (by omega)
-    rcases i with _ | _ | _ | i <;> first | exact this | omega
+  · have := atIndex (i + 1) (by simp; omega) (by simp [syscallArgRegs] at h'; omega)
+    simpa [syscallRegs] using this
 
 /-! ## The trap -/
 

@@ -10,7 +10,7 @@ The model of the Linux system calls that the machine makes at a `syscall` instru
 is in `rax` and the arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`. The call reads and
 writes memory as the shared `SyscallSpec` says, and its result goes to `rax`. The kernel returns
 with `rcx` holding the next instruction's address and `r11` the flags, which the model leaves
-undefined. Only `read`, `write`, `exit` and `exit_group` are modelled.
+undefined. The calls modelled are those `linuxSyscallArity` lists.
 -/
 
 @[expose] public section
@@ -19,6 +19,9 @@ namespace Millipede.X64
 
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.rdi, .rsi, .rdx, .r10, .r8, .r9]
+
+/-- The registers that carry a system call's number and then its arguments. -/
+def syscallRegs : List Reg := .rax :: syscallArgRegs
 
 /-- The registers that carry the first six argument words of a C function under the System V
 convention, in order. They differ from a system call's in the fourth, which is `rcx`. -/

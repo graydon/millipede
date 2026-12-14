@@ -48,16 +48,19 @@ def Os.linux : Os where
   imports := []
 
 /-- Whether `SyscallSpec.linux` agrees with Core's view of a system call of `number` made at
-`sig`: `read`, number 0, writes its one exclusive byte slice and `write`, number 1, reads its one
-shared byte slice, each passed as the second and third of three argument words, and every other
-call passes no slice. The compile refuses a system call for which this fails. -/
+`sig`: a call that `linuxBufferSlots` lists, made with as many argument words as it takes, passes
+exactly the byte slices it lists, each as the word of its address and the word of its length,
+exclusive where the call writes it, and any other call passes no slice. The compile refuses a
+system call for which this fails. -/
 def SyscallSpec.linuxAgrees (width : Core.Width) (number : Nat) (sig : Core.Sig) : Bool :=
   match Lower.Convention.ofSig width sig with
   | .error _ => true
   | .ok conv =>
-    if (number == 0 || number == 1) && conv.argWords == 3 then
-      Lower.sliceSlots 0 sig.params conv.params == [(1, number == 0)]
-    else (Lower.sliceSlots 0 sig.params conv.params).isEmpty
+    match linuxBufferSlots number with
+    | some (count, slots) =>
+      if conv.argWords == count then Lower.sliceSlots 0 sig.params conv.params == slots
+      else (Lower.sliceSlots 0 sig.params conv.params).isEmpty
+    | none => (Lower.sliceSlots 0 sig.params conv.params).isEmpty
 
 namespace Backend
 

@@ -137,6 +137,103 @@ def externBinders (g : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.fu
   (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
     `(Lean.Parser.Term.funBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
 
+/-- The triple of a call of the extern `c`, whose declaration `g` passes byte slices, as
+`externTriple` gives it: one event of the extern's name, the result read from the answer's word,
+the bytes the call reads, which are those of the shared slices for a system call and of every
+slice for a C function, and the final bytes of each exclusive slice, which `Core.layBytes` gives
+from the answer's bytes after those of the exclusive slices before it. The call is evaluated at
+each width by the lemmas of `Core/ExternBytes.lean`. -/
+def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
+    TermElabM (Option (Option (Term × Term) × Term)) := do
+  let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
+  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let (calleeTerm, name, readsAll) ← match callee with
+    | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
+        ← `(Millipede.ExternName.cfn $(quote sym)), true)
+    | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
+        ← `(Millipede.ExternName.syscall $(quote n)), false)
+    | .fn _ => return none
+  let (b, ctx, v, e) := (mkIdent `__mp_b, mkIdent `__mp_ctx, mkIdent `__mp_v, mkIdent `__mp_e)
+  let sig := mkCIdent (c ++ `sig)
+  let paramYs := g.params.toArray.zip ys
+  -- the exclusive slices, whose final values the call gives back after its result
+  let finals := paramYs.filterMap fun ((_, ty), y) => if ty matches .slice true _ then some y else none
+  let finalTys ← finals.mapM fun _ => `(Millipede.Slice UInt8)
+  let tys := #[← g.result.lean] ++ finalTys
+  let outTy ← tys.pop.foldrM (init := tys.back!) fun t acc => `($t × $acc)
+  let outs ← tupleParts b finals.size
+  let finalVals ← outs[1:].toArray.mapM fun t => `(Millipede.Data.toVal $t)
+  let enc ← `(fun ($b : $outTy) => (Millipede.Data.toVal $(outs[0]!), [$finalVals,*]))
+  let generic ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $sig [$vals,*] __mp_w $enc
+    $name (fun _ _ => rfl))
+  let vOuts ← tupleParts (← `(($v).1)) finals.size
+  let res := vOuts[0]!
+  let some result ← (match g.result with
+    | .scalar .u64 => some <$> `(($res).toNat = ($e).answer.result % 2 ^ 64)
+    | .scalar .u8 => some <$> `(($res).toNat = ($e).answer.result % 2 ^ 8)
+    | .scalar .usize => some <$> `($res = ($e).answer.result % 2 ^ ($ctx).width.bits)
+    | .unit => some <$> `(True)
+    | _ => pure none : TermElabM (Option Term))
+    | throwError "an extern that passes a byte slice returns a word, a byte, a size or `Unit`"
+  -- the bytes the call reads, in parameter order
+  let read := paramYs.filterMap fun ((_, ty), y) =>
+    if ty matches .slice false _ || (readsAll && ty matches .slice true _) then some y else none
+  let readBytes ← read.mapM fun y => `(($y).toList)
+  let bytesIn ← if readBytes.isEmpty then `([]) else
+    readBytes.pop.foldrM (init := readBytes.back!) fun t acc => `($t ++ $acc)
+  -- each exclusive slice takes the answer's bytes past those of the exclusive slices before it
+  let mut out ← `(($e).answer.bytesOut)
+  let mut facts := #[← `(($e).call.bytesIn = $bytesIn)]
+  for (y, k) in finals.zipIdx do
+    facts := facts.push (← `(($(vOuts[k + 1]!)).toList = Millipede.Core.layBytes ($y).toList $out))
+    out ← `(List.drop ($y).toList.length $out)
+  let conj ← facts.foldrM (init := result) fun f acc => `($f ∧ $acc)
+  let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
+    $conj)
+  -- an extern with a contract gives back a result that meets it where its event meets it
+  let contract := (← getEnv).contains (c ++ `Assumption)
+  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
+    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* $res)
+  -- `externFinals` is read by the lemmas of byte slices rather than unfolded
+  let evalExtern ← simpArgs ((effectLemmas.filter (· != ``Millipede.Core.externFinals)).push
+    (c ++ `sig) ++ #[``Millipede.toNat_lt_u8, ``Millipede.toNat_le_255_u8,
+      ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one, ``Millipede.Data.toVal_slice,
+      ``Millipede.Effect.exists_toNat_u64, ``Millipede.Effect.exists_toNat_u8,
+      ``Millipede.Effect.exists_slice_toList, ``Millipede.Slice.bounded])
+  let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
+  let pre ← `(tactic| ($split <;> subst __mp_h <;>
+    simp (disch := first | omega | decide) [$evalExtern,*] at *))
+  let binders ← externBinders g
+  let forallBinders ← (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
+    `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
+  let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
+    Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
+      (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
+  -- the call's result is evaluated, substituted, and read back through the encoding
+  let event ← `(by
+    obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+    show $post
+    revert __mp_hr __mp_he __mp_hw
+    $split:tactic <;> subst __mp_h <;> intro __mp_hr __mp_he __mp_hw <;>
+    simp (disch := first | omega | decide) [$evalExtern,*] at __mp_hr <;> subst __mp_hr <;>
+    simp [Millipede.Data.toVal_slice] at __mp_he <;>
+    exact ⟨_, __mp_hw, rfl, by simp_all⟩)
+  let finParts ← (← tupleParts (mkIdent `__mp_x) (finals.size - 1)).mapM fun t =>
+    `(Millipede.Data.toVal $t)
+  let fin ← `(fun __mp_x => [$finParts,*])
+  let proved ← if contract && finals.isEmpty then
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
+    else if contract then
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called_finals
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) (fin := $fin) __mp_hv $e __mp_he
+        __mp_ha $ys* rfl⟩)
+    else pure event
+  let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
+    Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $pre:tactic)
+      (fun $v:ident __mp_hv => $proved))
+  return some (some (stmt, proof), generic)
+
 /-- The triple of a call of the extern `c`, whose declaration is `g`, at the run's context
 `__mp_ctx`, the arguments `__mp_y0 …` and the world `__mp_w`: the statement and proof that a call
 gives back one event of the extern's name, and for a word or a byte the answer's number modulo its
@@ -145,6 +242,7 @@ call is evaluated at each width in turn, so that the goals of a caller's proof h
 event. -/
 def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Term) × Term)) := do
   let some callee := g.extern? | return none
+  if g.params.any (·.2 matches .slice ..) then return ← bulkTriple c g callee
   let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
   let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
   let (calleeTerm, name) ← match callee with
