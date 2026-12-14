@@ -622,11 +622,11 @@ theorem val_eq_nil {q : Request} : bytesOf q.val q.vlen = [] ↔ q.vlen = 0 := b
   simp [bytesOf]
 
 /-- `encodeBE w` gives `w` bytes. -/
-@[simp] theorem length_encodeBE (w v : Nat) : (encodeBE w v).length = w := by
+@[simp] public theorem length_encodeBE (w v : Nat) : (encodeBE w v).length = w := by
   induction w generalizing v <;> simp_all [encodeBE]
 
 /-- No bytes of an array are none. -/
-@[simp] theorem bytesOf_zero {m : Nat} (a : Arr UInt8 m) : bytesOf a 0 = [] := by simp [bytesOf]
+@[simp] public theorem bytesOf_zero {m : Nat} (a : Arr UInt8 m) : bytesOf a 0 = [] := by simp [bytesOf]
 
 /-- The view of a store has an entry per used slot. -/
 theorem Store.length_view {s : Store} (hinv : s.cache.Inv) : s.view.length = s.cache.used :=
