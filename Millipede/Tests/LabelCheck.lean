@@ -11,11 +11,14 @@ reaches Core's check, and each is checked at labels under which it leaks and at 
 it does not. The leaks are a secret returned as public, a write to a public place under a secret
 branch, a return under a secret branch from a function with a public result, a secret written
 through a reference into a public cell, a secret passed to a public parameter of an extern, an
-extern called under a secret branch, an extern's answer for a public exclusive parameter read at an
-offset that a secret slice's length sets, and a label variable returned at a public result. Deleting
-the check in `Millipede/Compile/LabelCheck.lean` that refuses each makes its `#guard` fail. The
-accepted cases show that a `let` takes a secret label when a secret is assigned to it, directly or
-through a reference, and that a generic identity is accepted at its variable.
+extern called under a secret branch, a label variable returned at a public result, the length of a
+slice cut at a secret bound returned as public or passed to a slice parameter, and a slice
+parameter's array assigned whole. Deleting the check in `Millipede/Compile/LabelCheck.lean` that
+refuses each makes its `#guard` fail. The accepted cases show that a `let` takes a secret label
+when a secret is assigned to it, directly or through a reference, that a generic identity is
+accepted at its variable, and that a slice's length is public whatever its elements' label: a
+slice parameter's, a slice's of it at public bounds, and the offset in an extern's answer that a
+secret slice's length sets.
 -/
 
 namespace LabelCheckTests
@@ -34,12 +37,15 @@ def pure (params : List SigLabel) (result : SigLabel) (finals : List SigLabel :=
   { params, finals, result, effectful := false }
 
 /-- The labels of the extern `send`, whose parameter and result are public, of the extern `fill`,
-which takes a secret slice and a public reference, and of the extern `fillSecret`, which takes a
-secret slice and a secret reference. -/
+which takes a secret slice and a public reference, of the extern `fillSecret`, which takes a
+secret slice and a secret reference, and of the extern `zero`, which takes a secret slice. -/
 def callees : Callee → Option FnLabels
   | .externC "send" => some { params := [«public»], result := «public» }
-  | .externC "fill" => some { params := [secret, «public»], result := «public» }
-  | .externC "fillSecret" => some { params := [secret, secret], result := «public» }
+  | .externC "fill" =>
+    some { params := [secret, «public»], result := «public», slices := [true, false] }
+  | .externC "fillSecret" =>
+    some { params := [secret, secret], result := «public», slices := [true, false] }
+  | .externC "zero" => some { params := [secret], result := «public», slices := [true] }
   | _ => none
 
 /-- Whether the check accepts `f` at labels `own`. -/
@@ -112,7 +118,8 @@ def sendsIf : Fn :=
 #guard !accepts sendsIf { params := [secret], result := secret }
 
 /-- `name buf out`, with `buf : &mut [UInt8]` and then `out : &mut UInt64`. The answer's bytes for
-`out` come after as many as `buf` has, so `out`'s final value depends on `buf`'s length. -/
+`out` come after as many as `buf` has, so `out`'s final value depends on `buf`'s length, which is
+public. -/
 def fills (name : String) : Fn :=
   { name := "fills", sig := { params := [.slice true (.scalar .u8), .ref true .u64], result := .unit },
     body := .seq (.call (.externC name)
@@ -120,9 +127,63 @@ def fills (name : String) : Fn :=
       (.atom .unit) }
 
 #guard accepts (fills "fillSecret")
-  { params := [secret, secret], finals := [secret, secret], result := «public» }
+  { params := [secret, secret], finals := [secret, secret], result := «public»,
+    slices := [true, false] }
+#guard accepts (fills "fill")
+  { params := [secret, «public»], finals := [secret, «public»], result := «public»,
+    slices := [true, false] }
+-- labels that do not say which parameters are slices
 #guard !accepts (fills "fill")
   { params := [secret, «public»], finals := [secret, «public»], result := «public» }
+
+/-! ## Lengths of slices -/
+
+/-- The labels of a function of a secret count and a slice of secret bytes, with a public result. -/
+def countAndSlice : FnLabels := { pure [secret, secret] «public» with slices := [false, true] }
+
+/-- `buf.len`, with `buf : &[UInt8]`: a slice parameter's length, public whatever its elements'
+label. -/
+def lenOf : Fn :=
+  { name := "lenOf", sig := { params := [.slice false (.scalar .u8)], result := .usize },
+    body := .len (.var 0) }
+
+#guard accepts lenOf { params := [secret], result := «public», effectful := false, slices := [true] }
+
+/-- `let s := &buf[lo...<hi]; s.len`, with `k : usize` and then `buf : &[UInt8]`, where each bound
+is `k` or the literal 1. -/
+def cutLen (lo hi : Atom) : Fn :=
+  { name := "cutLen", sig := { params := [.usize, .slice false (.scalar .u8)], result := .usize },
+    body := .letIn (.slice false (.scalar .u8)) (.slice false (.var 0) lo hi) (.len (.var 0)) }
+
+-- at public bounds the cut is fixed and its length public; at a secret count it is secret
+#guard accepts (cutLen (.lit .usize 0) (.lit .usize 1)) countAndSlice
+#guard !accepts (cutLen (.lit .usize 0) (.var 1)) countAndSlice
+#guard !accepts (cutLen (.var 1) (.lit .usize 1)) countAndSlice
+#guard accepts (cutLen (.lit .usize 0) (.var 1)) { countAndSlice with result := secret }
+-- a public array is not cut at a secret count
+#guard !accepts (cutLen (.lit .usize 0) (.var 1))
+  { countAndSlice with params := [secret, «public»] }
+
+/-- `let s := &mut buf[0...<hi]; zero s`, with `k : usize` and then `buf : &mut [UInt8]`. -/
+def cutZero (hi : Atom) : Fn :=
+  { name := "cutZero", sig := { params := [.usize, .slice true (.scalar .u8)], result := .unit },
+    body := .letIn (.slice true (.scalar .u8)) (.slice true (.var 0) (.lit .usize 0) hi)
+      (.call (.externC "zero") { params := [.slice true (.scalar .u8)], result := .unit }
+        [.var 0]) }
+
+-- `zero` sees the length of the slice it is passed, public at a public bound
+#guard accepts (cutZero (.lit .usize 1)) { countAndSlice with finals := [secret] }
+#guard !accepts (cutZero (.var 1)) { countAndSlice with finals := [secret] }
+
+/-- `buf's array := [0]`, with `buf : &mut [UInt8]`, which names the array the slice parameter
+views and could shorten it. -/
+def shortens : Fn :=
+  { name := "shortens", sig := { params := [.slice true (.scalar .u8)], result := .unit },
+    body := .assign (.var 1) (.mk (.arr (.scalar .u8) 1) [.lit .u8 0]) }
+
+#guard !accepts shortens
+  { params := [secret], finals := [secret], result := «public», effectful := false,
+    slices := [true] }
 
 /-! ## The table of callees' labels -/
 

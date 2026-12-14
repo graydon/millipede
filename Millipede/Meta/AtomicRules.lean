@@ -30,6 +30,24 @@ theorem post_and {α : Type} {x : Option α} {pre : Prop} {ensures atomic : α �
   subst hr
   exact ⟨hens, hat⟩
 
+/-- The elements before a cut, the cut, and the elements after it make up the list again. When a
+callee lent the cut `&mut a[lo...<hi]` gives its elements back unchanged, the caller's write-back
+of them is this list, so `grind` reads that the array is as it was. The equation holds for every
+`lo` and `len`, because `take` and `drop` are total, so the only fact it needs is that the cut ends
+at `hi`. The end is a variable of the pattern, since `grind` folds a sum of numerals such as
+`1 + 2` into `3`, and the pattern would not match the sum. -/
+theorem cut_restore {α : Type} (l : List α) (lo len hi : Nat) (h : hi = lo + len) :
+    l.take lo ++ (l.drop lo).take len ++ l.drop hi = l := by
+  rw [h, List.append_assoc, ← List.drop_drop, List.take_append_drop, List.take_append_drop]
+
+grind_pattern cut_restore => l.take lo ++ (l.drop lo).take len ++ l.drop hi
+
+/-- An array is determined by its list of elements. The write-back of a slice is stated over the
+array's list, so `grind` reads with this that an array whose list is unchanged is unchanged. -/
+@[grind inj] theorem toList_injective {α : Type} {n : Nat} :
+    Function.Injective (Vector.toList : Vector α n → List α) :=
+  fun _ _ h => Vector.toList_inj.mp h
+
 /-- A call that leaves the state `s` as it was when it returns `err`, and keeps the invariant
 `inv` when it returns `ok`, keeps `inv` whatever it returns. -/
 theorem keeps {ε α σ : Type} {inv : σ → Prop} {r : Result ε α} {s s' : σ}

@@ -9,8 +9,8 @@ public import Millipede.Examples.AeadFacts
 This module joins the ChaCha20 block function of `Millipede/Examples/CtA.lean` and the Poly1305 of
 `Millipede/Examples/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
 encrypts a secret plaintext into a caller's buffer through a write cursor and appends the tag, and
-`aeadOpen` checks a tag in constant time and decrypts only when it holds, so a failed check leaves
-the output as it was.
+`aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
+so a failed check leaves the slice as it was.
 -/
 
 set_option experimental.vcgen true
@@ -115,8 +115,13 @@ mp prove streamByte by
     exact Rfc8439.byte_of_shift _ _ (Nat.mod_lt _ (by decide))
   all_goals omega
 
--- The ciphertext of `src` from block counter one, written through `w`. The ciphertext is
--- released byte by byte, since encryption is what makes it public.
+-- The byte `x` of a ciphertext, released, since encryption is what makes it public, written
+-- through `w`.
+mp def putCipher (w : &mut Writer UInt8) (x : Secret UInt8) requires w.pos < w.end
+    ensures w'.pos = w.pos + 1 ∧ w'.written = w.written ++ [x] : Unit := do
+  w.put (declassify x)
+
+-- The ciphertext of `src` from block counter one, written through `w` by `putCipher`.
 set_option mp.autoProve false in
 mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Secret UInt8])
     (w : &mut Writer UInt8) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
@@ -125,13 +130,13 @@ mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Sec
     Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   -- the bytes before `i` are encrypted, and `ks` holds the block of the key stream of byte `i - 1`
-  for i in 0...<min (declassify src.len) maxLen invariant pref _ =>
+  for i in 0...<min src.len maxLen invariant pref _ =>
       w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
       (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
         (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
     if i % 64 == 0 then
       keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
-    w.put (declassify (src[i] ^^^ streamByte (&ks) i))
+    putCipher (&mut w) (src[i] ^^^ streamByte (&ks) i)
 
 mp prove encryptTo by
   mp_vcgen
@@ -141,16 +146,22 @@ mp prove encryptTo by
     first
       | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
       | obtain ⟨_, _, -⟩ := hinv; grind [encryptTo.Pre]
-      | refine Rfc8439.stream_step hsplit hinv (by grind) ‹_› (fun _hk _hn => ?_)
-          ‹streamByte.Post _ _ _› _ _
-        first
-          | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
-            simp_all
-          | simp_all
+      | simp only [putCipher.Post, Slice.toList_ofVector, Nat.add_zero, Nat.sub_zero, and_self,
+          ite_true, Nat.zero_add] at *
+        refine Rfc8439.stream_step hsplit hinv (by grind) (by grind) (fun _hk _hn => ?_)
+          ‹streamByte.Post _ _ _› ?_
+        · first
+            | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
+              simp_all
+              rw [Nat.mod_eq_of_lt (by simp only [sizeMax] at *; omega)]
+            | simp_all
+        · simp_all [Slice.toVector, Window.pos]
+          obtain ⟨⟨hb1, hb2⟩, -⟩ := ‹(_ ∧ _) ∧ _›
+          rwa [hb1] at hb2
   mp_case loop_entry => simp [Rfc8439.encrypted_zero]
   mp_case loop_exit => exact Rfc8439.stream_exit (by grind [encryptTo.Pre]) hinv
   all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
-  all_goals grind [encryptTo.Pre]
+  all_goals grind [encryptTo.Pre, putCipher.Pre]
 
 -- The plaintext of `src` from block counter one, written through `w`, which stays secret.
 set_option mp.autoProve false in
@@ -161,7 +172,7 @@ mp def decryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UIn
     Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   -- the bytes before `i` are decrypted, and `ks` holds the block of the key stream of byte `i - 1`
-  for i in 0...<min (declassify src.len) maxLen invariant pref _ =>
+  for i in 0...<min src.len maxLen invariant pref _ =>
       w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
       (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
         (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
@@ -178,11 +189,16 @@ mp prove decryptTo by
       | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
       | obtain ⟨_, _, -⟩ := hinv; grind [decryptTo.Pre]
       | refine Rfc8439.stream_step hsplit hinv (by grind) ‹_› (fun _hk _hn => ?_)
-          ‹streamByte.Post _ _ _› _ _
-        first
-          | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
-            simp_all
-          | simp_all
+          ‹streamByte.Post _ _ _› ?_
+        · first
+            | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
+              simp_all
+              rw [Nat.mod_eq_of_lt (by simp only [sizeMax] at *; omega)]
+            | simp_all
+        · rw [‹x.lo = _ ∧ _›.1]
+          simp only [Nat.zero_add]
+          rw [written_put]
+          simp [Slice.toVector]
   mp_case loop_entry => simp [Rfc8439.encrypted_zero]
   mp_case loop_exit => exact Rfc8439.stream_exit (by grind [decryptTo.Pre]) hinv
   all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
@@ -296,8 +312,7 @@ mp def putTag (w : &mut Writer UInt8) (tag : &Arr (Secret UInt64) 4) requires w.
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
 mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
     (pt : &[Secret UInt8]) (out : &mut [UInt8]) : Result Unit usize := do
-  -- the plaintext's length is released, since the ciphertext shows it
-  let n := declassify pt.len
+  let n := pt.len
   if maxLen < aad.len || maxLen < n then return err ()
   if out.len < 16 then return err ()
   if out.len - 16 < n then return err ()
@@ -312,14 +327,18 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   putTag (&mut w) (&tag)
   return ok w.pos
 
--- Open the ciphertext `ct` with the additional data `aad` and the tag `received` under `key` and
--- `nonce`: when the tag is the ciphertext's, write the plaintext into `out` and give its length,
--- and otherwise give `err` and leave `out` as it was. The tags are compared in constant time, and
--- only whether they are equal is released.
+-- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
+-- whether a tag holds is what opening shows.
+mp def tagHolds (diff : Secret UInt64) : UInt64 := declassify (ctIsZero diff)
+
+-- Open the ciphertext `ct` with the additional data `aad` and the 16 bytes of the tag `received`
+-- under `key` and `nonce`: when the tag is the ciphertext's, write the plaintext into the first
+-- `ct.len` elements of `out` and give its length, and otherwise give `err` and leave `out` as it
+-- was. The tags are compared in constant time, and only whether they are equal is released.
 mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
-    (ct : &[UInt8]) (received : &Arr LE4 4) (out : &mut Arr (Secret UInt8) maxLen) :
-    Result Unit usize := do
+    (ct : &[UInt8]) (received : &[UInt8]) (out : &mut [Secret UInt8]) : Result Unit usize := do
   if maxLen < aad.len || maxLen < ct.len then return err ()
+  if out.len < ct.len || received.len != 16 then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
@@ -328,8 +347,8 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
   macTag (&kw) (&nw) aad ct (&mut tag)
   let mut diff := 0
   for k in 0...<4 do
-    diff := diff ||| (tag[k] ^^^ LE4.get received[k])
-  if declassify (ctIsZero diff) == 0 then return err ()
+    diff := diff ||| (tag[k] ^^^ wordAt received (k * 4))
+  if tagHolds diff == 0 then return err ()
   let mut w := out.writer
   decryptTo (&kw) (&nw) ct (&mut w)
   return ok ct.len

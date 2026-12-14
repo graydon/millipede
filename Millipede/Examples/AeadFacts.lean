@@ -118,15 +118,18 @@ theorem getD_keyStream (kw : List Nat) (nw : List Nat) (hkw : kw.length = 8) (hn
       rw [show counter + 1 + (i - 64) / 64 = counter + i / 64 by omega,
         show (i - 64) % 64 = i % 64 by omega]
 
+/-- A key stream of `n` blocks has 64 bytes for each. -/
+theorem length_keyStream (kw : List Nat) (counter : Nat) (nw : List Nat) (n : Nat)
+    (hkw : kw.length = 8) (hnw : nw.length = 3) : (keyStream kw counter nw n).length = 64 * n := by
+  induction n generalizing counter with
+  | zero => simp [keyStream]
+  | succ n ih => simp [keyStream, ih, hkw, hnw]; omega
+
 /-- An encryption has the length of its message. -/
 @[simp] theorem length_encryptWords (kw : List Nat) (counter : Nat) (nw msg : List Nat)
     (hkw : kw.length = 8) (hnw : nw.length = 3) :
     (encryptWords kw counter nw msg).length = msg.length := by
-  have hks : ∀ n c, (keyStream kw c nw n).length = 64 * n := by
-    intro n; induction n with
-    | zero => simp [keyStream]
-    | succ n ih => intro c; simp [keyStream, ih, hkw, hnw]; omega
-  simp [encryptWords, hks]; omega
+  simp [encryptWords, length_keyStream _ _ _ _ hkw hnw]; omega
 
 /-- The encryption of the first `k + 1` bytes is that of the first `k` followed by byte `k` added
 to the byte of the key stream at `k`. -/
@@ -200,28 +203,27 @@ theorem encrypted_succ {kw nw msg : List Nat} {k : Nat} {before out ks : List Na
   simp
 
 
-/-- One more byte written through a writer whose data is `d` and whose position is `pos`: the
-byte of the message added to the byte the code reads from the key stream `ks'`. -/
-theorem encrypted_put {n : Nat} {kw nw : List Nat} {src : List UInt8} {k pos : Nat}
-    {before ks : List Nat} {d : Vector UInt8 n} (hkw : kw.length = 8) (hnw : nw.length = 3)
-    (hk : k < src.length)
-    (h : Encrypted kw nw (src.map UInt8.toNat) k before (written (d.toList.map UInt8.toNat) pos) ks)
+/-- One more byte appended to what a loop has written: the byte of the message added to the byte
+`r` the code reads from the key stream `ks'`. -/
+theorem encrypted_put {kw nw : List Nat} {src : List UInt8} {k : Nat}
+    {before out out' ks : List Nat} (hkw : kw.length = 8) (hnw : nw.length = 3)
+    (hk : k < src.length) (h : Encrypted kw nw (src.map UInt8.toNat) k before out ks)
     (ks' : List Nat) (hks : ks' = if k % 64 = 0 then blockOf (stateOf kw (k / 64 + 1) nw) else ks)
-    (r : UInt8) (hr : r.toNat = (serialize ks').getD (k % 64) 0) (hpos : pos < n) :
-    Encrypted kw nw (src.map UInt8.toNat) (k + 1) before
-      (written ((d.set pos (src[k] ^^^ r) hpos).toList.map UInt8.toNat) (pos + 1)) ks' := by
-  rw [written_put]
+    (r : UInt8) (hr : r.toNat = (serialize ks').getD (k % 64) 0)
+    (hout : out' = out ++ [(src[k] ^^^ r).toNat]) :
+    Encrypted kw nw (src.map UInt8.toNat) (k + 1) before out' ks' := by
   have := encrypted_succ hkw hnw (by simpa using hk) h ks' hks
+  subst hout
   simpa [List.getD_eq_getElem?_getD, hk, hr, UInt8.toNat_xor] using this
-
 
 /-- What one iteration of a loop that adds the key stream to a slice `src` through a writer keeps,
 in the shape `mp_vcgen` gives it: the position after the write and the bytes written. The
 iteration writes `src[i]` plus the byte `r` of the block `b` of the key stream, where `b` is a new
-block at every 64th byte and the block `ks` of the last byte otherwise. -/
-theorem stream_step {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice UInt8} {n : Nat}
-    {before : List Nat} {d : Vector UInt8 n} {ks b : Vector UInt64 16} {pref suff : List Nat}
-    {i lo p q hi hi' qhi : Nat} {r : UInt8}
+block at every 64th byte and the block `ks` of the last byte otherwise, so that the writer's data
+goes from `d` to `d'`. -/
+theorem stream_step {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice UInt8} {n n' : Nat}
+    {before : List Nat} {d : Vector UInt8 n} {d' : Vector UInt8 n'} {ks b : Vector UInt64 16}
+    {pref suff : List Nat} {i lo p q hi hi' qhi : Nat} {r : UInt8}
     (hsplit : ({ lo := 0, hi := 16384 } : Range usize).toList = pref ++ i :: suff)
     (hinv : p = lo + min pref.length src.toList.length ∧ hi' = hi ∧
       (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
@@ -230,22 +232,21 @@ theorem stream_step {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice U
     (hlt : i < src.toList.length) (hx : q = p + 1 ∧ qhi = hi')
     (hks : Words (nats kw) → Words (nats nw) →
       nats b = if i % 64 = 0 then blockOf (stateOf (nats kw) (i / 64 + 1) (nats nw)) else nats ks)
-    (hr : r.toNat = (serialize (nats b)).getD (i % 64) 0) (hp : 0 + p < n)
-    (hsrc : 0 + i < src.toVector.size) :
+    (hr : r.toNat = (serialize (nats b)).getD (i % 64) 0)
+    (hw : written (d'.toList.map UInt8.toNat) q =
+      written (d.toList.map UInt8.toNat) p ++ [(src.toList[i] ^^^ r).toNat]) :
     q = lo + min (pref ++ [i]).length src.toList.length ∧ qhi = hi ∧
       (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
         (src.toList.map UInt8.toNat) (min (pref ++ [i]).length src.toList.length) before
-        (written ((d.set (0 + p) (src.toVector[0 + i] ^^^ r) hp).toList.map UInt8.toNat) q)
-        (nats b)) := by
+        (written (d'.toList.map UInt8.toNat) q) (nats b)) := by
   obtain ⟨rfl, -⟩ := Range.split_usize hsplit
   obtain ⟨hp', hhi, hE⟩ := hinv
   obtain ⟨rfl, rfl⟩ := hx
   simp only [List.length_append, List.length_singleton, Nat.min_eq_left hlt,
-    Nat.min_eq_left (Nat.le_of_lt hlt), Nat.zero_add] at hE hp' ⊢
+    Nat.min_eq_left (Nat.le_of_lt hlt)] at hE hp' ⊢
   refine ⟨by omega, hhi, fun hk hn => ?_⟩
-  have := encrypted_put (src := src.toList) (by simp [nats]) (by simp [nats]) hlt (hE hk hn)
-    (nats b) (hks hk hn) r hr (by simpa using hp)
-  simpa [Slice.toVector] using this
+  exact encrypted_put (src := src.toList) (by simp [nats]) (by simp [nats]) hlt (hE hk hn)
+    (nats b) (hks hk hn) r hr hw
 
 /-- A loop over `0...<n` that stops at a bound `len` that the counter `i` has reached has run
 `len` times, as if it had run to the end. -/
@@ -571,5 +572,87 @@ theorem macBlocks_macData (r : Nat) (aad ct : List Nat) (acc : Nat) :
   rw [hlen, show macData aad ct = (aad ++ pad16 aad) ++ ((ct ++ pad16 ct) ++
       (leBytes 8 aad.length ++ leBytes 8 ct.length)) by simp [macData],
     macBlocks_append _ _ _ _ _ ha, macBlocks_append _ _ _ _ _ hc]
+
+/-! ## Keys, nonces and tags as fields of bytes -/
+
+/-- The words of bytes given as fields of four are the little-endian numbers of the fields. -/
+theorem leWords_flatten (l : List (List Nat)) (h : ∀ f ∈ l, f.length = 4) :
+    leWords l.flatten = l.map leNum := by
+  induction l with
+  | nil => rfl
+  | cons f l ih =>
+    have hf := h f (by simp)
+    have hl : ∀ f ∈ l, f.length = 4 := fun g hg => h g (by simp [hg])
+    match f, hf with
+    | [a, b, c, d], _ => simp [leWords, ih hl]
+
+/-- An array of words is the list of the numbers `f` gives the elements of another array, when
+it is so at every index. -/
+theorem nats_eq_map {α : Type} {n : Nat} (v : Vector UInt64 n) (u : Vector α n) (f : α → Nat)
+    (h : ∀ j (hj : j < n), v[j].toNat = f u[j]) : nats v = u.toList.map f := by
+  apply List.ext_getElem (by simp [nats])
+  intro j h1 _
+  simp only [nats, List.getElem_map, Vector.getElem_toList]
+  exact h j (by simpa [nats] using h1)
+
+/-- Four words are equal to four others below `2^32` when their numbers are. -/
+theorem eq_of_wordsNum {v w : List Nat} (hv : Words v) (hw : Words w) (hlv : v.length = 4)
+    (hlw : w.length = 4) (h : wordsNum v = wordsNum w) : v = w := by
+  match v, w, hlv, hlw with
+  | [v0, v1, v2, v3], [w0, w1, w2, w3], _, _ =>
+    have := hv v0 (by simp); have := hv v1 (by simp); have := hv v2 (by simp)
+    have := hv v3 (by simp); have := hw w0 (by simp); have := hw w1 (by simp)
+    have := hw w2 (by simp); have := hw w3 (by simp)
+    simp only [wordsNum, List.foldr_cons, List.foldr_nil] at h
+    simp only [List.cons.injEq, and_true]
+    omega
+
+/-- Four bytes are the bytes of their little-endian number. -/
+theorem leBytes_leNum4 {a b c d : Nat} (ha : a < 256) (hb : b < 256) (hc : c < 256)
+    (hd : d < 256) : leBytes 4 (leNum [a, b, c, d]) = [a, b, c, d] := by
+  simp only [leBytes, leNum, List.foldr_cons, List.foldr_nil, List.cons.injEq, and_true]
+  omega
+
+/-- Sixteen bytes are the bytes of their four little-endian words. -/
+theorem serialize_padWords (l : List Nat) (hl : l.length = 16) (hb : ∀ x ∈ l, x < 256) :
+    serialize [padWord l 0, padWord l 4, padWord l 8, padWord l 12] = l := by
+  match l, hl with
+  | [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15], _ =>
+    simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hb
+    obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ := hb
+    simp only [serialize, padWord, List.flatMap_cons, List.flatMap_nil, List.getD_cons_zero,
+      List.getD_cons_succ, leBytes_leNum4 h0 h1 h2 h3, leBytes_leNum4 h4 h5 h6 h7,
+      leBytes_leNum4 h8 h9 h10 h11, leBytes_leNum4 h12 h13 h14 h15]
+    rfl
+
+/-- The bytes of four words are sixteen given bytes exactly when each word is the little-endian
+word of its four bytes. -/
+theorem serialize_eq_iff (ws l : List Nat) (hw : Words ws) (hn : ws.length = 4)
+    (hl : l.length = 16) (hb : ∀ x ∈ l, x < 256) :
+    serialize ws = l ↔ ws = [padWord l 0, padWord l 4, padWord l 8, padWord l 12] := by
+  have hp : Words [padWord l 0, padWord l 4, padWord l 8, padWord l 12] := by
+    simp only [Words, List.mem_cons, List.not_mem_nil, or_false]
+    rintro x (rfl | rfl | rfl | rfl) <;> exact padWord_lt l hb _
+  constructor
+  · intro h
+    apply eq_of_wordsNum hw hp hn rfl
+    rw [← leNum_serialize _ hw, ← leNum_serialize _ hp, h, serialize_padWords l hl hb]
+  · rintro rfl
+    exact serialize_padWords l hl hb
+
+/-! ## Decryption undoes encryption -/
+
+/-- The encryption of an encryption under the same key, nonce and counter is the message: each
+byte is added to the same byte of the key stream twice. -/
+theorem encryptWords_encryptWords (kw : List Nat) (c : Nat) (nw msg : List Nat)
+    (hkw : kw.length = 8) (hnw : nw.length = 3) :
+    encryptWords kw c nw (encryptWords kw c nw msg) = msg := by
+  have hlen := length_encryptWords kw c nw msg hkw hnw
+  have hks : msg.length ≤ (keyStream kw c nw ((msg.length + 63) / 64)).length := by
+    rw [length_keyStream kw c nw _ hkw hnw]; omega
+  apply List.ext_getElem (by rw [length_encryptWords kw c nw _ hkw hnw, hlen])
+  intro i h1 h2
+  simp only [encryptWords, List.getElem_zipWith, List.length_zipWith, Nat.min_eq_left hks]
+  rw [Nat.xor_assoc, Nat.xor_self, Nat.xor_zero]
 
 end Millipede.Examples.Rfc8439
