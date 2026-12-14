@@ -121,6 +121,13 @@ Each line gives the lead's verdict and what the agent judged, briefly.
 - The inliner never substitutes a callee with a slice parameter, a non-tail `return` or a second
   level of nesting, and leaves a call without saying so. A sticky writer's `put` is therefore a call
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
+  It substitutes callees with exclusive slice parameters, at 1,478 lines against a budget of 800,
+  most of them proof. Nested inlining is not done.
+- N5, additive cost bounds: done. A declared bound is the callee's own cost plus the declared
+  bounds of its calls, so it grows with depth, not with the product of depths. The false claim
+  about the cost of generic instances became a check in the compile. The estimates for generic
+  leaf instances are 100 to 1,600 times loose, which is safe as a bound against denial of service
+  but too loose to compare designs by.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
@@ -139,9 +146,9 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   label polymorphism, `LE4.get` is copied for secrets and encryption is written twice, and since
   `atomic` refuses slices, `open` writes into a fixed array of 16 KiB. Proofs over limbs need
   every product bound stated by hand, and the two larger modules take 63 and 85 seconds to
-  elaborate. A TLS record layer needs atomic slices and record framing, and a Noise
-  handshake adds X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold for ten thousand lines,
-  but duplication for labels would grow with the library.
+  elaborate. A TLS record layer needs atomic slices and record framing, and a Noise handshake adds
+  X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold
+  for ten thousand lines, but duplication for labels would grow with the library.
 
 ## Phases
 
