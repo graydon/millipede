@@ -2055,6 +2055,59 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
 - `w.finish` is `ok w.pos` when the flag holds and `err ()` otherwise, a `Result Unit usize`, which
   is linear and so cannot be ignored.
 
+## Map and Links (C2)
+
+- `Map V n` removes an entry by marking its slot removed, a tombstone, rather than by shifting the
+  entries after it back. A probe stops at the key, at a vacant slot or after `n` slots, and `n`
+  slots is the bound each operation's cost carries in any case, so tombstones cost nothing in the
+  worst case. Backward shift would move entries and need a proof that every probe the moves cross
+  stays intact, while a tombstone changes one tag and keeps every probe as it was. A map that has
+  seen many removals probes further on average; `Map.clear` resets it.
+- The invariant `MapWf` is a ghost field of `Map`, so a user never states it. It is a `def` with
+  its own `Decidable` instance, which the ghost needs. `Refine.ghost_eq_some` took the instance by
+  synthesis, which found a different term from the one the field's check builds when the
+  proposition is a `def`, so the lemma now takes it by unification.
+- `Map.get` and `Map.size` are the model, and no contract mentions a slot. The one hard fact,
+  `absent`, says that a probe which stops without finding a key shows the map has no entry for it.
+  `probe`'s contract `Probed` carries it, so the operations reason about a probe's result and not
+  its loop.
+- The operations are named `Map.insert`, `Links.pushBack` and so on, because `mp def` names live in
+  `Millipede.Lib` and bare names such as `insert` or `clear` would collide between containers.
+- `Map.insert`, `Map.update` and `Map.remove` are atomic generic functions, which G2 allows. The
+  automation proves `Map.update.atomic` but not `Map.insert.atomic` and `Map.remove.atomic`, whose
+  writes rebuild the map through its ghost field. As F6 decided, `mp prove` then proves the whole
+  postcondition, the clause of atomicity included, so callers see it in `f.Post` all the same.
+- `Links n` keeps the shape of its list, `Links.Inv`, outside the type, as a precondition and a
+  postcondition of each operation. A ghost field would make each of the up to four writes of a
+  link or an unlink rebuild the value and prove the invariant between writes, where it does not
+  hold.
+- A code is `0` for the sentinel and `j + 1` for slot `j`, so an array of zeros is an empty list,
+  and `head` and `tail` are the sentinel's next and prev. The model `toList` walks `n` steps from
+  the head, but the proofs never walk: `Links.Wf l L` says the arrays link the list `L` position by
+  position, and `toList_eq` shows that the walk of such arrays is `L`. `Wf.insert` and `Wf.erase`
+  then take a pointwise description of the arrays after a link or unlink at a position, so the
+  operations' proofs state what each write did and nothing about walks.
+- That every code is at most `n`, of an unlinked slot too, is the ghost field `Links.codes`. The
+  proof that a call is safe needs each `usize` in its arguments to fit a word, and it reads that
+  only from the callee's precondition or from a ghost field of the argument's type. With the bound
+  in `Links.Inv`, `Links.clear` could not be called on a root that `init` is given, which holds
+  anything. As a ghost field it holds of every value, each write of a code proves it for that code,
+  and `Links.clear` only resets the sentinel. The generated proofs do not instantiate a ghost
+  field's `∀` over an array, so `Links.next_lt` and its siblings state the bounds for `grind`
+  through `grind_pattern`. This is a limit of generic structures that hold sizes: such a type
+  bounds its sizes in a ghost field and publishes the bounds as patterns, or no caller can pass it.
+- `Lru.Cache` bounds its count of used slots by the ghost field `fits` for the same reason.
+- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
+  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first, or restate
+  a fact at `Nat`. A fact that another hypothesis's proof term depends on cannot be unfolded in
+  place, which is why the cache's lemmas restate their bounds.
+- `Examples/LruCache.lean` and `Examples/LruServer.lean` are an LRU cache over a `Map UInt64 16`
+  and a `Links 16`, and a server whose invariant is the cache's. The cache's invariant is stated on
+  the containers' models alone, and its three lemmas, `Cache.Inv.setVal`, `Cache.Inv.fill` and
+  `Cache.Inv.evict`, are about lists and finite maps. The program links with eleven instances of
+  the containers' functions at 16.
+- `length_range_usize`, the length of a loop over `0...<n`, moved to `Meta/Ops.lean` beside
+  `Range.split_usize`, since every container's loops use both.
 ## Containers
 
 - `Vec T n`, `Ring T n` and `SortedVec T n` count their elements with a `UInt64`, and the ghost

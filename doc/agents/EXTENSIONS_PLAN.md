@@ -171,8 +171,9 @@ minutes, and the following rules add to them.
   to the shared files `Meta/Check.lean`, `Meta/Translate.lean`, `Meta/Command.lean`,
   `Meta/Registry.lean`, `Meta/Ir.lean`, `Meta/Statements.lean` and `Compile/Driver.lean` small and
   additive: a new constructor, a new field with a default, a call into your file.
-- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild, and run
-  `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
+- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild every
+  target with `lake build Millipede Millipede.Tests MillipedeLib Millipede.Examples
+  Millipede.Tests.Programs MillipedeMulti`, and run `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
   when you touched the elaborator or the driver.
 - Write a non-trivial example of your feature, a piece of a realistic larger program such as a
   protocol handler, a codec or a table of a server, under `Millipede/Examples/` or
