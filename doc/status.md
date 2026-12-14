@@ -54,9 +54,12 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
   and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
-- `wg`, the initiator of a WireGuard session over UDP, whose handshake and transport are written in
-  constant-time mode from the primitives above, and whose steps are proved to conform to a monitor
-  of the order of its messages, in which the counters it sends strictly increase;
+- `wg`, the initiator of WireGuard sessions with one peer, a tunnel endpoint on a TUN interface
+  or an inherited descriptor that reads a `wg setconf` file, rekeys, resends initiations and sends
+  keepalives on timers, written in constant-time mode from the primitives above, whose steps are
+  proved to conform to a monitor in which a session starts only after an initiation and a
+  response and the counters of each session strictly increase below the protocol's limit, and
+  whose window of counters received is proved to accept each at most once;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
@@ -67,9 +70,11 @@ make `lz4d` exit with a status rather than a signal. `gzip` and `gunzip` exchang
 system's `gzip` in both directions, including its multi-member output, and corrupted files must
 make `gunzip` fail. The AEAD matches OpenSSL's libcrypto on generated inputs and the vectors of
 RFC 8439, X25519 matches OpenSSL and BLAKE2s Python's `hashlib`, and the CRC-32 of `crcRecords`
-and of the LZ4 frame matches zlib's. `wg` completes a handshake and 20 echoed transport messages
-with boringtun 0.6 in a Rust harness, which also injects forged responses, forged echoes and
-replays that `wg` must refuse. The other reactors are compared with the Python reference
+and of the LZ4 frame matches zlib's. `wg` carries thousands of packets each way through its
+device with boringtun 0.6 in a Rust harness, across rekeys, with packets out of order, duplicated,
+older than its window, forged or from outside `AllowedIPs`, which it must refuse, and with a lost
+initiation and keepalives; `scripts/examples/wg/tun-test.sh` pings through a real TUN interface
+where the capability to make one is granted, which it is not here. The other reactors are compared with the Python reference
 `scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`
 and `kvClient` run against each other over pipes.
 
