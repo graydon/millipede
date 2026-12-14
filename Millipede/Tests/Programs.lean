@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Tests.Programs.Lz4
 public import Millipede.Tests.Programs.Network
 
 /-!
