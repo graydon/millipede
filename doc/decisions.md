@@ -2382,3 +2382,41 @@ same public result and the same public final values. The proof has four parts:
 Because the headline theorem gives the machine the source's trace of events, the machine's traces
 noninterfere too. The constant-time half is still a test at the source.
 
+## AArch64's hidden result pointer in `x8` (H4)
+
+This section replaces the AArch64 paragraph of "C on AArch64 and RISC-V 64 (G1)" and the last
+paragraph of "Calls of C through a hidden result pointer on the fixed-width targets". A Millipede
+function on AArch64 whose result goes through a hidden pointer now takes the pointer in `x8` and
+its other words from `x0`, as AAPCS64 does, and every call at such a signature passes them so,
+whether the callee is C through `extern c`, C imported as a Millipede function, or Millipede code.
+`scripts/test-abi.sh` compiles every case on AArch64 again, and the seed `hidden-pointer` on
+`mp_y_triple` is caught there as on RISC-V.
+
+- The kind of a function is a `Bool`, whether its result is hidden. `Lin.Fn` records its own kind
+  in `hiddenResult` and the symbols it calls at a hidden signature in `hiddenCalls`, both from
+  `lower`. `hiddenCalls` replaces `cHidden` and lists Millipede callees as well as C ones, because
+  on AArch64 the registers of a call depend on the callee's kind and not on whether it is C.
+- The register convention gives the argument registers of each kind, `RegConv.argRegs`, from the
+  optional `hiddenArgs`. x86-64 has none, so the kind changes no register there, and the SysV
+  convention, which passes the pointer first and returns it in `rax`, is the word convention.
+  RISC-V names the same eight registers as `args`, so the kind changes no register there either.
+  AArch64 names `x8` and then `x0` to `x7`. The laws state `argRegs_ok`, `argRegs_nodup` and
+  `argRegs_long` for both kinds, in place of the four laws of `args` and `hidden`.
+- `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the kind. A callee's
+  realisation in `CalleesRealise` and `CalleesWithin` is at the kind its caller's `hiddenCalls`
+  gives it, and `hiddenAt` says that list matches the machine's C entries only on a target with
+  `hiddenArgs`, where the two kinds differ.
+- Every call at a hidden signature on a target with `hiddenArgs` uses `selectCallHidden`, which
+  copies no result. `hcall_runs` covers a C callee through `hccall_step` and a Millipede callee
+  through `call_runs` at the hidden kind, dropping the result word, which `lower` never reads. The
+  pattern now passes the words past the registers on the stack, as `selectCall` does, so the
+  former refusal of a C function with a hidden result and more words than registers is gone and
+  `hccall_step` on AArch64 and RISC-V reads stack words through `ArgsAt`.
+- In `Link/`, `CodeSite` carries the kind, which `ProgramCode.site` takes from the symbol's
+  declared signature by `ProgramCode.hiddenResult`. `canonical_realisesCore` takes the premise that
+  the site's kind is the signature's, and `RealisesCore`'s `EntryOk` is at that kind. The reactor
+  enters `init` and `step` at the word kind, since their result is `Unit`. The fact
+  `cHidden_cCall`, that only a C entry returns through a hidden pointer, is gone, since a
+  Millipede function now may.
+- The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
+  a `Bool` keeps `SelTarget` free of Core's types.

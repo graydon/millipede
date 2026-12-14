@@ -30,6 +30,9 @@ def regConv : Backend.RegConv Reg where
   calleeSaved := [.s1, .s2, .s3, .s4, .s5, .s6, .s7, .s8, .s9, .s10, .s11]
   callerSaved := [.ra, .t0, .t1, .t2, .a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7, .t3, .t4, .t5, .t6]
   args := [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7]
+  -- a function whose result goes through a hidden pointer takes it as its first word, as any
+  -- other function would, but need not give it back
+  hiddenArgs := some [.a0, .a1, .a2, .a3, .a4, .a5, .a6, .a7]
   results := [.a0, .a1]
   scratch := [.t5, .t6, .t4]
   reserved := [.zero, .ra, .sp, .gp, .tp, .s0]

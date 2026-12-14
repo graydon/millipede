@@ -19,13 +19,12 @@
 # fills the caller-saved registers with garbage on return, so a caller that relies on more than
 # the convention promises computes a wrong value. A C function that returns through a hidden
 # result pointer checks that the pointer, which AAPCS64 passes in x8 and the RISC-V convention as
-# the first word, points into the caller's frame, and neither convention gives it back. The harness also calls each Millipede function with canaries in
-# the callee-saved registers. Bugs are seeded into the compiled objects of each target with
-# scripts/abi/seed.py: the first two argument registers exchanged in a callee and in a caller, a
-# callee-saved register not restored, the stack pointer off by 8 at a call into C, and the hidden
-# result pointer passed in another register, on RISC-V also in a call of an imported function. On
-# AArch64 a case is left out when a Millipede function of it takes or passes a hidden result
-# pointer, because Millipede's word convention passes it in x0 and AAPCS64 in x8.
+# the first word, points into the caller's frame, and neither convention gives it back. The
+# harness also calls each Millipede function with canaries in the callee-saved registers. Bugs
+# are seeded into the compiled objects of each target with scripts/abi/seed.py: the first two
+# argument registers exchanged in a callee and in a caller, a callee-saved register not restored,
+# the stack pointer off by 8 at a call into C, and the hidden result pointer passed in another
+# register, in a call through `extern c` and in a call of an imported function.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -97,7 +96,7 @@ fixed_seeds=(
   "aarch64,riscv64 clobber-saved mp_x_call2 FAIL mp_x_call2: callee-saved"
   "aarch64,riscv64 misalign mp_x_call2 FAIL c_take2: sp % 16"
   "aarch64,riscv64 hidden-pointer mp_x_triple FAIL c_triple: hidden result pointer"
-  "riscv64 hidden-pointer mp_y_triple FAIL cimp_triple: hidden result pointer"
+  "aarch64,riscv64 hidden-pointer mp_y_triple FAIL cimp_triple: hidden result pointer"
 )
 fixed_summary=""
 

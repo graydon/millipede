@@ -77,14 +77,15 @@ theorem call_enters (laws : L.Laws) (patterns : L.Patterns) (code : ReactorCode 
   · rw [entrySpNat]; omega
   · obtain rfl : i = 0 := by simp at h'; omega
     obtain ⟨_, hr⟩ := List.getElem?_eq_some_iff.mp argAt
-    simp only [hr]
-    rw [keptRegs argReg (.inl (hr ▸ List.getElem_mem _))]
+    simp only [Backend.RegConv.argRegs, hr]
+    rw [keptRegs false argReg (.inl (hr ▸ List.getElem_mem _))]
     simpa using argHeld
   · exfalso
     simp at h
+    change L.kit.conv.args.length ≤ i at ge
     have : L.kit.conv.args.length ≤ 0 := by omega
     simp [List.length_eq_zero_iff.mp (Nat.le_zero.mp this)] at argAt
-  · rw [keptRegs r (.inr member)]
+  · rw [keptRegs false r (.inr member)]
     exact frame.kept r member
   · rw [entrySpNat]; omega
   · rw [entrySpNat]

@@ -80,9 +80,11 @@ structure Fn (L : Type) where
   stackSlots : Nat
   /-- the instructions -/
   code : List (Instr L)
-  /-- the symbols of the C functions it calls whose result goes through a hidden pointer, whose
-  calls follow the target's convention for such a result -/
-  cHidden : List String := []
+  /-- whether its result goes through a hidden pointer, which decides its argument registers -/
+  hiddenResult : Bool := false
+  /-- the symbols it calls at a signature whose result goes through a hidden pointer, whose calls
+  follow the target's convention for such a result -/
+  hiddenCalls : List String := []
   deriving Repr, Inhabited
 
 /-- A Lin module. This is data. -/

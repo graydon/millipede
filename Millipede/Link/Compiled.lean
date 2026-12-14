@@ -36,6 +36,13 @@ theorem mem_callees_of_callSites {e : Exp} {sym : String} {sig : Sig}
   rw [← callSites_callees]
   exact List.mem_map.mpr ⟨(sym, sig), member, rfl⟩
 
+/-- A callee of a term is called at some signature. -/
+theorem exists_callSites_of_callees {e : Exp} {sym : String} (member : sym ∈ e.callees) :
+    ∃ sig, (sym, sig) ∈ Lower.callSites e := by
+  rw [← callSites_callees] at member
+  obtain ⟨⟨_, sig⟩, site, rfl⟩ := List.mem_map.mp member
+  exact ⟨sig, site⟩
+
 /-! ## The checks -/
 
 /-- A function that passes the checks after the Core passes passes the type checker with the

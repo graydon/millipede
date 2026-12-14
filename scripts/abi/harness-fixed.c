@@ -12,11 +12,9 @@
    argument is the one the Millipede caller was built to pass: eight words arrive in the argument
    registers x0 to x7 or a0 to a7, and the ninth and tenth on the stack.
 
-   The cases are those of scripts/abi/harness.c in both directions. On AArch64 a case whose
-   Millipede function takes or passes a hidden result pointer is not compiled, because Millipede's
-   word convention passes that pointer in x0 and AAPCS64 in x8, while the RISC-V convention passes it
-   as the first word, as Millipede does. A C function that returns through a hidden pointer and is
-   called through `extern c` follows each target's convention.
+   The cases are those of scripts/abi/harness.c in both directions. A hidden result pointer goes in
+   x8 on AArch64, with the other words from x0, and as the first word on RISC-V, both when C calls
+   Millipede and when Millipede calls C, through `extern c` or an import.
 
    Every Millipede function is declared weak, so a case that was refused or not compiled has a null
    address and is left out. The harness prints a FAIL line for each failed check and exits with

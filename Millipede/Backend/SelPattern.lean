@@ -349,9 +349,9 @@ result goes through a hidden pointer when the target has one. -/
 theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym : String}
     {args : List (Src (Spot t.Reg))} {dsts : List (Loc t.Reg)} {pat : List t.Instr}
     (h : t.kit.selectCallAt ctx pc sym args dsts = .ok pat) :
-    ((t.kit.hidden.isSome → ctx.cHidden.contains sym = false) ∧
+    ((t.kit.conv.hiddenArgs.isSome → ctx.hiddenCalls.contains sym = false) ∧
       t.kit.selectCall ctx sym args (dsts.map ctx.spot) = .ok pat) ∨
-      ∃ regs, t.kit.hidden = some regs ∧ ctx.cHidden.contains sym = true ∧
+      ∃ regs, t.kit.conv.hiddenArgs = some regs ∧ ctx.hiddenCalls.contains sym = true ∧
         t.kit.selectCallHidden ctx pc regs sym args dsts = .ok pat := by
   unfold SelKit.selectCallAt at h
   split at h
