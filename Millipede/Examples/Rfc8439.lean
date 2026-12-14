@@ -46,17 +46,34 @@ def rotl (x n : Nat) : Nat := x * 2 ^ n % 2 ^ 32 + x / 2 ^ (32 - n)
 /-- The word at index `i` of the state `s`. -/
 def word (s : List Nat) (i : Nat) : Nat := s.getD i 0
 
-/-- The quarter round of section 2.2 on the words at `a`, `b`, `c` and `d` of the state `s`: the
-eight steps of section 2.1 in order, each of which writes one word of the state. -/
+/-- The four words a quarter round gives. This is data. -/
+structure Quad where
+  /-- the first word -/
+  a : Nat
+  /-- the second word -/
+  b : Nat
+  /-- the third word -/
+  c : Nat
+  /-- the fourth word -/
+  d : Nat
+
+/-- The quarter round of section 2.1 on four words, its eight steps in order. -/
+def qr (a b c d : Nat) : Quad :=
+  let a := add a b
+  let d := rotl (d ^^^ a) 16
+  let c := add c d
+  let b := rotl (b ^^^ c) 12
+  let a := add a b
+  let d := rotl (d ^^^ a) 8
+  let c := add c d
+  let b := rotl (b ^^^ c) 7
+  ⟨a, b, c, d⟩
+
+/-- The quarter round of section 2.2 on the words at `a`, `b`, `c` and `d` of the state `s`, which
+writes the four words it gives back in that order. -/
 def quarter (s : List Nat) (a b c d : Nat) : List Nat :=
-  let s := s.set a (add (word s a) (word s b))
-  let s := s.set d (rotl (word s d ^^^ word s a) 16)
-  let s := s.set c (add (word s c) (word s d))
-  let s := s.set b (rotl (word s b ^^^ word s c) 12)
-  let s := s.set a (add (word s a) (word s b))
-  let s := s.set d (rotl (word s d ^^^ word s a) 8)
-  let s := s.set c (add (word s c) (word s d))
-  s.set b (rotl (word s b ^^^ word s c) 7)
+  let q := qr (word s a) (word s b) (word s c) (word s d)
+  (((s.set a q.a).set b q.b).set c q.c).set d q.d
 
 /-- A double round: four quarter rounds on the columns of the state and four on its diagonals. -/
 def doubleRound (s : List Nat) : List Nat :=
@@ -69,11 +86,14 @@ def doubleRound (s : List Nat) : List Nat :=
   let s := quarter s 2 7 8 13
   quarter s 3 4 9 14
 
-/-- The state of section 2.3 for a key of 32 bytes, a block counter and a nonce of 12 bytes: four
-constants, the key's words, the counter and the nonce's words. -/
+/-- The state of section 2.3 for the eight words of a key, a block counter and the three words of
+a nonce: four constants, the key, the counter and the nonce. -/
+def stateOf (kw : List Nat) (counter : Nat) (nw : List Nat) : List Nat :=
+  [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574] ++ kw ++ [counter % 2 ^ 32] ++ nw
+
+/-- The state for a key of 32 bytes and a nonce of 12 bytes, each read as little-endian words. -/
 def initState (key : List Nat) (counter : Nat) (nonce : List Nat) : List Nat :=
-  [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574] ++ leWords key ++ [counter % 2 ^ 32] ++
-    leWords nonce
+  stateOf (leWords key) counter (leWords nonce)
 
 /-- The block function of section 2.3 on a state: twenty rounds, then each word added to the word
 of the state it started from. -/
@@ -87,15 +107,19 @@ def block (key : List Nat) (counter : Nat) (nonce : List Nat) : List Nat :=
 /-- The 64 bytes of a block, each word serialised in little-endian order. -/
 def serialize (ws : List Nat) : List Nat := ws.flatMap (leBytes 4)
 
-/-- The byte `i` of the key stream from the block counter `counter`: byte `i % 64` of the block
-`counter + i / 64`. -/
-def keyByte (key : List Nat) (counter : Nat) (nonce : List Nat) (i : Nat) : Nat :=
-  (serialize (block key (counter + i / 64) nonce)).getD (i % 64) 0
+/-- The byte `i` of the key stream from the block counter `counter`, for a key and a nonce given
+as words: byte `i % 64` of the block `counter + i / 64`. -/
+def keyByte (kw : List Nat) (counter : Nat) (nw : List Nat) (i : Nat) : Nat :=
+  (serialize (blockOf (stateOf kw (counter + i / 64) nw))).getD (i % 64) 0
 
-/-- The encryption of section 2.4: each byte of `msg` added to the byte of the key stream at its
-position. Decryption is the same function. -/
+/-- Each byte of `msg` added to the byte of the key stream at its position, for a key and a nonce
+given as words. -/
+def encryptWords (kw : List Nat) (counter : Nat) (nw : List Nat) (msg : List Nat) : List Nat :=
+  msg.mapIdx fun i m => m ^^^ keyByte kw counter nw i
+
+/-- The encryption of section 2.4. Decryption is the same function. -/
 def encrypt (key : List Nat) (counter : Nat) (nonce : List Nat) (msg : List Nat) : List Nat :=
-  msg.mapIdx fun i m => m ^^^ keyByte key counter nonce i
+  encryptWords (leWords key) counter (leWords nonce) msg
 
 /-! ## Poly1305 -/
 
