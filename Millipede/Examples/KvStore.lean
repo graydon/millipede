@@ -99,7 +99,7 @@ mp prove slotOf by
   case vc3 _ _ hpost _ hw hbig =>
     have := (Cache.Inv.key ‹c.Inv› _ _ (hpost.1 _ hw)).1
     have := Cache.fits c
-    unfold sizeMax at hbig; dsimp only [usize] at *; omega
+    unfold sizeMax at hbig; omega
   all_goals simp
 
 -- read the value of `key`, of length `klen` and hash `h`, into `rep`, and make its slot the most

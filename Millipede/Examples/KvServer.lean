@@ -225,7 +225,7 @@ theorem Io.phase_reading {io : Io} (side : io.txLen ≤ io.txPos) :
 theorem phaseOf_owed {r : Server} (open_ : r.closed = false) (start : r.eng.io.txPos = 0)
     (framed : r.eng.io.Framed) : phaseOf r = .owed := by
   obtain ⟨two, -⟩ := framed
-  have ne : r.eng.io.txLen ≠ 0 := by dsimp only [usize] at *; omega
+  have ne : r.eng.io.txLen ≠ 0 := by omega
   simp [phaseOf, Io.phase, open_, start, ne]
 
 /-- An exit between frames or after the close closes the server. -/
@@ -264,33 +264,33 @@ theorem moves_put {r r' : Server} {e : Event} (wf : r.eng.io.Wf) (open_ : r.clos
   have b1 := (r.eng.io.tx[1]'idx1).toNat_lt
   have bp := (r.eng.io.tx[r.eng.io.txPos]'fits).toNat_lt
   by_cases p0 : r.eng.io.txPos = 0
-  · have l0 : 0 < r.eng.io.txLen := by dsimp only [usize] at *; omega
-    have l1 : 1 < r.eng.io.txLen := by dsimp only [usize] at *; omega
+  · have l0 : 0 < r.eng.io.txLen := by omega
+    have l1 : 1 < r.eng.io.txLen := by omega
     simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, tx, p0,
       Phase.write, l0, l1]
     omega
   by_cases p1 : r.eng.io.txPos = 1
-  · have l1 : 1 < r.eng.io.txLen := by dsimp only [usize] at *; omega
+  · have l1 : 1 < r.eng.io.txLen := by omega
     have hb : (r.eng.io.tx[1]'idx1).toNat < 256 := b1
     by_cases e2 : 2 < r.eng.io.txLen
     · have hz : ¬((r.eng.io.tx[0]'idx0).toNat * 256 = 0 ∧ (r.eng.io.tx[1]'idx1).toNat = 0) := by
-        dsimp only [usize] at *; omega
+        omega
       have heq : (r.eng.io.tx[0]'idx0).toNat * 256 + (r.eng.io.tx[1]'idx1).toNat =
           r.eng.io.txLen - 2 := Nat.eq_sub_of_add_eq framed
       simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, p1, Phase.write, l1,
         e2, hb]
       simp only [hz, heq, ite_false]
     · have hz : (r.eng.io.tx[0]'idx0).toNat * 256 = 0 ∧ (r.eng.io.tx[1]'idx1).toNat = 0 := by
-        dsimp only [usize] at *; omega
+        omega
       simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, hdr, p1, h0,
         Phase.write, l1, e2, hz]
   · have hb : (r.eng.io.tx[r.eng.io.txPos]'fits).toNat < 256 := bp
     by_cases hl : r.eng.io.txPos + 1 < r.eng.io.txLen
-    · have hn : ¬r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
+    · have hn : ¬r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by omega
       simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, p0, p1,
         Phase.write, pending, hl, hn, hb]
-      dsimp only [usize] at *; omega
-    · have hn : r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
+      omega
+    · have hn : r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by omega
       simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, h0, hdr, p0, p1,
         Phase.write, pending, hl, hn, hb]
 
@@ -317,11 +317,11 @@ theorem moves_read {r r' : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r
     · exact absurd ((h1 c1).1 z) (by simp)
     · obtain ⟨-, d1, d2⟩ := (h1 c1).2 z
       simp [c1, d1, d2, Phase.read, hb']
-      dsimp only [usize] at *; omega
-  · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
+      omega
+  · have c2 : r.eng.io.hdr = 2 := by omega
     by_cases z : r.eng.io.left ≤ 1
     · exact absurd ((h2 c2).1 z) (by simp)
-    · obtain ⟨-, d1, d2⟩ := (h2 c2).2 (by dsimp only [usize] at *; omega)
+    · obtain ⟨-, d1, d2⟩ := (h2 c2).2 (by omega)
       simp [c0, c1, d1, d2, Phase.read, hb', z]
 
 /-- Reading the last byte of a request moves the monitor to the response it owes. -/
@@ -342,10 +342,10 @@ theorem moves_last {r : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r.cl
   · by_cases z : r.eng.io.lenHi * 256 + b.toNat = 0
     · simp [c1, Phase.read, hb, z]
     · exact absurd ((h1 c1).2 z).1 (by simp)
-  · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
+  · have c2 : r.eng.io.hdr = 2 := by omega
     by_cases z : r.eng.io.left ≤ 1
     · simp [c0, c1, Phase.read, hb, z]
-    · exact absurd ((h2 c2).2 (by dsimp only [usize] at *; omega)).1 (by simp)
+    · exact absurd ((h2 c2).2 (by omega)).1 (by simp)
 
 -- perform one action: exit after a close, write the next byte of a pending response, exit after a
 -- request to quit, or read the next byte of a request, serving it when it is the last
@@ -413,7 +413,7 @@ mp prove act by
   all_goals try subst_vars
   all_goals first
     | contradiction
-    | (dsimp only [usize] at *; omega)
+    | (omega)
     | (simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *; omega)
     | (simp only [UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *; omega)
     | exact ‹r.eng.io.Wf›.1
@@ -429,7 +429,7 @@ mp prove act by
       fun _ => moves_put ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› ‹_› rfl rfl rfl rfl⟩
     have wf : r.eng.io.Wf := ‹_›
     simp only [Io.Wf, Io.Framed] at wf ⊢
-    exact ⟨wf.1, fun _ => wf.2 (by dsimp only [usize] at *; omega)⟩
+    exact ⟨wf.1, fun _ => wf.2 (by omega)⟩
   -- an exit after a request to quit
   case vc12 =>
     exact ⟨⟨‹_›, ‹_›, ‹_›, ‹_›, ‹_›⟩, trivial,
@@ -447,7 +447,7 @@ mp prove act by
       fun _ => moves_read ‹_› ‹_› ‹_› (byte_of ‹_› ‹_›) ‹_› ‹_› rfl⟩
     obtain ⟨len, pos, -, left, -⟩ := fed
     unfold Io.Wf
-    exact ⟨left, fun _ => by dsimp only [usize] at *; omega⟩
+    exact ⟨left, fun _ => by omega⟩
   -- the last byte of a request, whose response is written
   all_goals
     have fed := ‹feed.Post _ _ true _›
@@ -493,7 +493,7 @@ theorem moves_first {r r' : Server} {e : Event} (wf : r.Wf) (open_ : r.closed = 
     protocol.run .owed [e] = some (phaseOf r') := by
   have two := framed.1
   rw [← phaseOf_owed open_ start framed]
-  refine moves_put wf.2.2.2.1 open_ (by rw [start]; dsimp only [usize] at *; omega)
+  refine moves_put wf.2.2.2.1 open_ (by rw [start]; omega)
     (by rw [start]; decide) name ?_ open'
     (by rw [pos, start]) len tx hdr
   simp only [start]
@@ -524,7 +524,7 @@ mp prove kvInit by
                  first
                    | exact Io.hdrOk _ | exact Io.lenHiOk _ | exact Io.leftOk _ | exact Io.flenOk _
                    | exact Io.gotOk _ | exact Io.lenOk _
-                   | (have := (‹Io.Framed _›).1; dsimp only [usize] at *; omega))
+                   | (have := (‹Io.Framed _›).1; omega))
   refine ⟨_, rfl, ?_, ‹_›, fun _ => ?_⟩
   case refine_2 =>
     apply moves_first ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›
@@ -533,7 +533,7 @@ mp prove kvInit by
   have := (‹Io.Framed _›).1
   unfold Server.Wf Io.Wf at *
   simp only at *
-  exact ⟨wf.1, wf.2.1, wf.2.2.1, ⟨wf.2.2.2.1.1, fun _ => wf.2.2.2.1.2 (by dsimp only [usize] at *; omega)⟩,
+  exact ⟨wf.1, wf.2.1, wf.2.2.1, ⟨wf.2.2.2.1.1, fun _ => wf.2.2.2.1.2 (by omega)⟩,
     wf.2.2.2.2⟩
 
 mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Mono, Millipede.Lib.Map,
