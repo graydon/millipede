@@ -2858,6 +2858,10 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   and `clear`, of `Ring`'s `peekFront`, `pushBack` and `popFront`, of `Pool8.free` and of the twelve
   byte-order accessors of `Lib/Bytes.lean` moved from `vcgen` and goals numbered `vcN` to
   `mp_vcgen` and named goals.
+- A proof that bound anonymous hypotheses by position with `rename_i` breaks when some of them
+  gain names. `Examples/Aead.lean` (`macTag`, `putTag`, `aeadSeal`, `aeadOpen`) and
+  `Examples/Poly1305.lean` (`polyPadded`) now cite their callees' postconditions and the tests of
+  their branches by name, and bind the rest with shorter `rename_i` lists.
 ## The AEAD meets RFC 8439 (E2)
 
 - The contracts of `Examples/Aead.lean` state the functions of `Examples/Rfc8439.lean` directly.

@@ -238,26 +238,27 @@ mp prove macTag by
   mp_case post =>
     first
       | (constructor <;> simp_all [sizeMax, macTag.Pre, maxLen, Slice.len]) <;> omega
-      | rename_i _ _ _ otk hkb _ st1 hinit xa ea _ st2 hp1 xc ec _ st3 hp2 _ ra hra _ hrc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el _ st4 hp3 _ tg hfin
+      | rename_i otk _ st1 xa ea _ st2 xc ec _ st3 _ ra _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el _
+          st4 _ tg
         simp only [macTag.Post, keyBlock.Post, polyInit.Post, polyPadded.Post, polyFinish.Post,
           LE8.of.Post, Slice.toList_toVector, and_self, ite_true] at *
         intro hk hn
-        have hB := hkb hk hn
+        have hB := h_keyBlock hk hn
         have hBw : Words (nats otk) := hB ▸ Rfc8439.words_blockOf _
-        obtain ⟨hR, hA, h0, hr, hpad⟩ := hinit hBw
-        obtain ⟨hA1, hr1, hp1', hm1⟩ := hp1 hA hR
-        obtain ⟨hA2, hr2, hp2', hm2⟩ := hp2 hA1 (hr1 ▸ hR)
-        obtain ⟨hA3, -, hp3', hm3⟩ := hp3 hA2 (hr2 ▸ hr1 ▸ hR)
+        obtain ⟨hR, hA, h0, hr, hpad⟩ := h_polyInit hBw
+        obtain ⟨hA1, hr1, hp1', hm1⟩ := h_polyPadded hA hR
+        obtain ⟨hA2, hr2, hp2', hm2⟩ := h_polyPadded_2 hA1 (hr1 ▸ hR)
+        obtain ⟨hA3, -, hp3', hm3⟩ := h_polyPadded_3 hA2 (hr2 ▸ hr1 ▸ hR)
         have hpw : Words (nats st4.pad) := by
           rw [hp3', hp2', hp1', hpad]
           exact fun x hx => hBw x (List.mem_of_mem_drop (List.mem_of_mem_take hx))
-        obtain ⟨htw, htv⟩ := hfin hA3 hpw
+        obtain ⟨htw, htv⟩ := h_polyFinish hA3 hpw
         -- the block of the lengths is their little-endian bytes
-        obtain ⟨hla, hlc⟩ := ‹macTag.Pre kw nw aad ct tag›
+        obtain ⟨hla, hlc⟩ := h_pre
         simp only [Slice.len, maxLen] at hla hlc
         have hl : x.toList.map UInt8.toNat = (ra.bytes.toList ++ r.bytes.toList).map UInt8.toNat := by
           rw [el, toList_eight ra.bytes, toList_eight r.bytes]; rfl
-        rw [hra, hrc, List.map_append, Rfc8439.map_encodeLE, Rfc8439.map_encodeLE,
+        rw [h_of, h_of_2, List.map_append, Rfc8439.map_encodeLE, Rfc8439.map_encodeLE,
           UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega),
           Nat.mod_eq_of_lt (by omega)] at hl
         have hxl : x.len = 16 := by
@@ -328,11 +329,11 @@ mp prove putTag by
         -- each write follows the last, and the four words' bytes follow each other
         rw [Rfc8439.serialize_four]
         simp only [Window.pos] at *
-        rename_i w0 _ _ _ _ s0 v0 e0 _ d0 b0 p0 u0 f0 c0 _ _ s1 v1 e1 _ d1 b1 p1 u1 f1 c1 _ _ s2 v2 e2 _
-          d2 b2 p2 u2 f2 c2 _ _ v3 e3 _ d3 b3 p3 f3 g0 k0 g1 k1 g2 k2 g3 k3
+        rename_i s0 v0 e0 _ d0 b0 u0 f0 c0 _ _ s1 v1 e1 _ d1 b1 u1 f1 c1 _ _ s2 v2 e2 _ d2 b2 u2 f2
+          c2 _ _ v3 e3 _ d3 b3 f3 g0 k0 g1 k1 g2 k2 g3 k3
         refine ⟨⟨by omega, ?_⟩, by omega⟩
-        rw [k3, f3.1, p3.1.2, e3.1, g3, f2.1, k2, p2.1.2, e2.1, g2, f1.1, k1, p1.1.2, e1.1, g1, f0.1,
-          k0, p0.1.2, e0.1, g0]
+        rw [k3, f3.1, h_putWord_4.1.2, e3.1, g3, f2.1, k2, h_putWord_3.1.2, e2.1, g2, f1.1, k1,
+          h_putWord_2.1.2, e1.1, g1, f0.1, k0, h_putWord.1.2, e0.1, g0]
         simp only [List.append_assoc]
       | grind [putTag.Pre, putWord.Pre]
   all_goals grind [putTag.Pre, putWord.Pre, putWord.Post]
@@ -367,23 +368,23 @@ mp prove aeadSeal by
       | (simp [aeadSeal.Post]; done)
       | (fail_if_success show aeadSeal.Post _ _ _ _ _ _ _); grind [aeadSeal.Pre]
       | show aeadSeal.Post _ _ _ _ _ _ _
-        rename_i _ _ _ _ _ _ _ kw hkw _ nw hnw w0 hw0 _ sp hsp so hso w1 hw1 _ d1 b1 henc u1 hu1 d2 hd2
-          _ sa hsa sc hsc _ tg hmac _ hx w3 hw3 _ d3 b3 hput hw hd
+        rename_i kw _ nw w0 hw0 _ sp hsp so hso w1 hw1 _ d1 b1 u1 hu1 d2 hd2 _ sa hsa sc hsc _ tg _
+          hx w3 hw3 _ d3 b3 hw hd
         simp only [aeadSeal.Post, keyWords.Post, nonceWords.Post, encryptTo.Post, macTag.Post,
           putTag.Post, Window.pos, Slice.len, Nat.add_zero,
           Nat.sub_zero, Nat.zero_add, and_self, ite_true, true_and, Slice.toList_ofVector,
           Slice.toList_toVector, not_true_eq_false] at *
         all_goals
-          obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
-          obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
-          rw [hsp] at henc
+          obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
+          obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
+          rw [hsp] at h_encryptTo
           -- the ciphertext is the first `pt.len` bytes of `out` once `encryptTo` has written them
           have hb1 : b1.lo = pt.toList.length := by
-            have := henc.1.1; have := hw1.1; have := hw0.1; omega
+            have := h_encryptTo.1.1; have := hw1.1; have := hw0.1; omega
           have hct : (d2.toList.map UInt8.toNat).take pt.toList.length =
               encryptWords (nats kw) 1 (nats nw) (pt.toList.map UInt8.toNat) := by
             show written _ _ = _
-            rw [hd2, ← hb1, henc.1.2 hWK hWN, hw1.1, hso, hw0.1, written, List.take_zero,
+            rw [hd2, ← hb1, h_encryptTo.1.2 hWK hWN, hw1.1, hso, hw0.1, written, List.take_zero,
               List.nil_append]
           have hsc' : sc.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw)
               (pt.toList.map UInt8.toNat) := by
@@ -393,15 +394,15 @@ mp prove aeadSeal by
             · rw [hsc, List.drop_zero]
           -- the tag follows it
           have hpos : w.lo = pt.toList.length + 16 := by
-            have := hw.1; have := hput.1.1; have := hw3.1; have := hu1.1; omega
+            have := hw.1; have := h_putTag.1.1; have := hw3.1; have := hu1.1; omega
           intro n hn
           cases hn
           refine ⟨hpos, ?_⟩
           show written _ _ = _
-          rw [hd, hw.1, hput.1.2, hw3.1, hx, hu1.1, hb1]
+          rw [hd, hw.1, h_putTag.1.2, hw3.1, hx, hu1.1, hb1]
           rw [written, hct, Rfc8439.aeadSeal_eq _ _ (aad.toList.map UInt8.toNat)
             (pt.toList.map UInt8.toNat) _ _ _ (serialize (nats tg)) hK hN rfl
-            (by rw [(hmac hWK hWN).2, hsa, hsc'])]
+            (by rw [(h_macTag hWK hWN).2, hsa, hsc'])]
   all_goals first
     | (simp_all [keyWords.Pre, nonceWords.Pre]; done)
     | grind [encryptTo.Pre, macTag.Pre, putTag.Pre, encryptTo.Post]
@@ -453,20 +454,20 @@ mp prove aeadOpen by
     first
       | (exfalso; contradiction)
       | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
-      | rename_i hx hr
+      | rename_i hx
         obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [wordAt.Post, and_self, ite_true, Slice.toList_toVector] at hx hr
-        rw [hx] at hr
+        simp only [wordAt.Post, and_self, ite_true, Slice.toList_toVector] at hx h_wordAt
+        rw [hx] at h_wordAt
         rw [Rfc8439.or_xor_eq_zero64, hinv]
         simp only [List.length_append, List.length_singleton]
         constructor
         · rintro ⟨hall, heq⟩ j hj hl
           rcases Nat.lt_succ_iff_lt_or_eq.mp hl with hl | rfl
           · exact hall j hj hl
-          · rw [heq]; exact hr
+          · rw [heq]; exact h_wordAt
         · intro hall
           exact ⟨fun j hj hl => hall j hj (by omega),
-            UInt64.toNat_inj.mp ((hall _ ‹_› (by omega)).trans hr.symm)⟩
+            UInt64.toNat_inj.mp ((hall _ ‹_› (by omega)).trans h_wordAt.symm)⟩
   mp_case loop_entry => simp
   mp_case loop_exit =>
     first
@@ -474,21 +475,20 @@ mp prove aeadOpen by
       | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
       | ((fail_if_success show aeadOpen.Post _ _ _ _ _ _ _ _); grind [decryptTo.Pre])
       | show aeadOpen.Post _ _ _ _ _ _ (ok _) _
-        rename_i kw hkw _ nw hnw sa hsa sc hsc _ tg hmac hr hne w0 hw0 _ sd hsd hso v1 hv1 _ d1 b1 hdec
-          _ hd
+        rename_i kw _ nw sa hsa sc hsc _ tg w0 hw0 _ sd hsd hso v1 hv1 _ d1 b1 _ hd
         simp only [keyWords.Post, nonceWords.Post, macTag.Post, decryptTo.Post, tagHolds.Post,
           Window.pos, Slice.len, Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true,
           Slice.toList_ofVector, Slice.toList_toVector, List.drop_zero, length_range_usize] at *
-        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
-        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
-        obtain ⟨hWT, hT⟩ := hmac hWK hWN
+        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
+        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
+        obtain ⟨hWT, hT⟩ := h_macTag hWK hWN
         -- the tag holds, so the opening is the decryption
         have h16 : received.toList.length = 16 := by simpa using ‹¬(_ != 16) = true›
         have hdiff : diff' = 0 := by
-          refine Decidable.byContradiction fun h => hne ?_
+          refine Decidable.byContradiction fun h => h_else_5 ?_
           have h' : diff'.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp (by simpa using e))
-          rw [ite_eq_right h'] at hr
-          have : r = 0 := UInt64.toNat_inj.mp (by simpa using hr)
+          rw [ite_eq_right h'] at h_tagHolds
+          have : r = 0 := UInt64.toNat_inj.mp (by simpa using h_tagHolds)
           simp [this]
         have hmatch : serialize (nats tg) = received.toList.map UInt8.toNat :=
           (Rfc8439.tags_match tg _ hWT (by simp [h16]) (by simp; exact fun a _ => a.toNat_lt)).2
@@ -502,23 +502,24 @@ mp prove aeadOpen by
           (by rw [hT, hsa, hsc]), ite_eq_left hmatch]
         -- the plaintext is what `decryptTo` wrote
         have hb1 : b1.lo = ct.toList.length := by
-          have := hdec.1.1; have := hv1.1; have := hw0.1; rw [hsd] at *; omega
+          have := h_decryptTo.1.1; have := hv1.1; have := hw0.1; rw [hsd] at *; omega
         rw [hd, ← hb1]
         show _ = some (written _ _)
-        rw [hdec.1.2 hWK hWN, hv1.1, hso, hw0.1, written, List.take_zero, List.nil_append, hsd]
+        rw [h_decryptTo.1.2 hWK hWN, hv1.1, hso, hw0.1, written, List.take_zero, List.nil_append,
+          hsd]
       | show aeadOpen.Post _ _ _ _ _ _ (err _) _
-        rename_i kw hkw _ nw hnw sa hsa hsc _ tg hmac hr heq
+        rename_i kw _ nw sa hsa hsc _ tg
         simp only [keyWords.Post, nonceWords.Post, macTag.Post, tagHolds.Post, and_self, ite_true,
           Slice.toList_toVector, List.drop_zero, length_range_usize] at *
-        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
-        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
-        obtain ⟨hWT, hT⟩ := hmac hWK hWN
+        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
+        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
+        obtain ⟨hWT, hT⟩ := h_macTag hWK hWN
         -- the tag does not hold, so there is no opening
         have h16 : received.toList.length = 16 := by simpa using ‹¬(_ != 16) = true›
         have hdiff : diff' ≠ 0 := by
           intro h
-          have : r = 0 := by simpa using heq
-          simp [h, this] at hr
+          have : r = 0 := by simpa using h_then
+          simp [h, this] at h_tagHolds
         have hne' : serialize (nats tg) ≠ received.toList.map UInt8.toNat := fun hm =>
           hdiff (hinv.2 fun j hj _ =>
             (Rfc8439.tags_match tg _ hWT (by simp [h16]) (by simp; exact fun a _ => a.toNat_lt)).1 hm j hj)

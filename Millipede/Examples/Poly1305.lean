@@ -519,22 +519,24 @@ mp prove polyPadded by
     first
       | rw [Rfc8439.min_range_of_le hsplit (by simp_all)]; exact hinv
       | constructor <;> simp_all [Slice.len, polyPadded.Pre, sizeMax] <;> omega
-      | rename_i _ e0 _ w0 _ e1 _ w1 _ e2 _ w2 e3 w3 _ _ hb
+      | rename_i _ e0 _ _ e1 _ _ e2 _ e3 _ _
         intro hA hR
         obtain ⟨hA', hr', hp', hacc⟩ := hinv hA hR
         obtain ⟨rfl, -⟩ := hs
         have hlt : pref.length < (data.toList.length + 15) / 16 := by simp_all
         simp only [Slice.toList_toVector, and_self, ite_true] at e0 e1 e2 e3
-        simp only [wordAt.Post, e0, e1, e2, e3] at w0 w1 w2 w3
-        simp only [polyBlock.Post] at hb
+        simp only [wordAt.Post, e0, e1, e2, e3] at h_wordAt h_wordAt_2 h_wordAt_3 h_wordAt_4
+        simp only [polyBlock.Post] at h_polyBlock
         have hw := Rfc8439.padWord_lt (data.toList.map UInt8.toNat) (by simp; exact fun a _ => a.toNat_lt)
-        obtain ⟨hb1, hb2, hb3, hb4⟩ := hb hA' (hr' ▸ hR) (by rw [w0]; exact hw _)
-          (by rw [w1]; exact hw _) (by rw [w2]; exact hw _) (by rw [w3]; exact hw _)
+        obtain ⟨hb1, hb2, hb3, hb4⟩ := h_polyBlock hA' (hr' ▸ hR) (by rw [h_wordAt]; exact hw _)
+          (by rw [h_wordAt_2]; exact hw _) (by rw [h_wordAt_3]; exact hw _)
+          (by rw [h_wordAt_4]; exact hw _)
         refine ⟨hb1, hb2.trans hr', hb3.trans hp', ?_⟩
         rw [hr'] at hb4
         simp only [List.length_append, List.length_singleton, Nat.min_eq_left (Nat.le_of_lt hlt),
           Nat.min_eq_left (Nat.succ_le_of_lt hlt)] at hacc ⊢
-        exact Rfc8439.padded_step (by simpa using hlt) hacc ⟨w0, w1, w2, w3⟩ hb4
+        exact Rfc8439.padded_step (by simpa using hlt) hacc
+          ⟨h_wordAt, h_wordAt_2, h_wordAt_3, h_wordAt_4⟩ hb4
   mp_case loop_exit =>
     simp only [length_range_usize] at hinv
     rwa [Nat.min_eq_right (by simp_all [polyPadded.Pre, Slice.len]; omega)] at hinv
