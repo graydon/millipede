@@ -2201,6 +2201,94 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
   name the function's parameters apart and close such goals with `assumption`.
 
+## LZ4 codec (P3)
+
+`Examples/Lz4Block.lean` holds an LZ4 block decoder and a greedy block encoder, and
+`Examples/Lz4Frame.lean` holds a frame of a header, length-prefixed blocks and a CRC-32 trailer.
+`Examples/Lz4.lean` holds the reactors `lz4c` and `lz4d`, which compress and decompress standard
+input. Every theorem of the three modules is proved, and the round trip is tested rather than
+proved.
+
+- The decoder is a single loop over the input bytes with a state number, rather than nested loops
+  for literals and matches. A generic function's declared cost multiplies nested loop limits, so
+  only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
+  nested loop, bounded by 19 or 255 bytes for each byte of input.
+- The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
+  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
+  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
+  instance" and `Tests/Programs/Lz4.lean` pins it.
+- The decoder tests, before each write, that the writer has room and that the offset reaches back
+  no further than the bytes it has written, so an overlapping match copies the byte it has just
+  written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
+- The encoder is not generic: its input is at most 65536 bytes and its table has 4096 entries.
+  Its loops nest, and as a generic function its declared cost would be quadratic. It writes
+  through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
+  positions.
+- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
+  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
+  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
+- The reactors pass each array of the root to a pure function as its own reference. A writer or a
+  cursor over a field of a reference is refused, and a slice of such a field is not covered by a
+  typed term.
+- The steps of the reactors call the externs in loops of their own bodies, not through helpers
+  lent the root. A helper lent `&mut root` that calls an extern leaves goals about the injectivity
+  of `Data.toVal` that `grind` does not prove. A loop inside an arm of an `if` or a `match` in an
+  effectful step also defeats the automation, so each step sets a status and every loop is a
+  statement of the body.
+- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
+  and not a mask.
+- `scripts/examples/bufio.c` buffers 64 KiB of input and of output, so that an extern call per
+  byte is not a system call per byte. `mp_flush` writes out the output before each exit.
+- `f.pre_of_isSome` first applies `Millipede.pre_of_isSome_guard`, which unifies with the test of
+  the precondition at the head of the normal form. The `simp` it tried alone reached its step limit
+  on the encoder's normal form.
+- An exclusive slice lent to a call counts its root as assigned in `lentIn`. A call lent an
+  exclusive slice inside a loop, such as each sticky `put`, otherwise left the loop's
+  `denote_eq` with a join the kernel refused.
+- A writer over an array whose length is a generic size names the size variable in its window,
+  where it had named the placeholder number of the size, which exceeds `2^64`.
+- A doc comment before `mp def` is refused with "expected 'bitfield', 'flags' or 'table'", so the
+  functions of these modules have line comments, as `LineProto.lean` has plain block comments.
+## ChaCha20-Poly1305 (P2)
+
+`Millipede/Examples/Aead.lean` seals and opens as section 2.8 of RFC 8439 specifies, in
+constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Poly1305.lean`.
+`Examples/Rfc8439.lean` is the specification, in Lean over lists of numbers.
+
+- Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
+  The bound keeps every `usize` sum and the block counter below their limits, and an input over
+  it gives `err`. A loop over an input runs to `min len maxLen`.
+- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
+  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
+  the first write, and `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
+  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+  it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
+  `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
+  plaintext through a `Writer (Secret UInt8)`.
+- The tags are compared by or-ing the exclusive or of their words, and only `ctIsZero` of the
+  result is released, so the time of `aeadOpen` depends on whether the tags are equal and not on
+  where they differ.
+- Poly1305 keeps five limbs of 26 bits in 64-bit words. Between blocks the accumulator's second
+  limb may reach `2^27`, because one carry is left to the next block, and `polyFinish` carries in
+  full before it subtracts the prime in constant time. `polyPadded` always adds the bit `2^128`
+  to a block and pads the last one with zeros, which is the padding of section 2.8 and not the
+  general MAC of section 2.5.
+- `putTag` writes each word of the tag through `putWord`, because sixteen `put`s in one function
+  took 42 seconds to prove, and with the calls the module elaborates in 24 seconds less.
+- The specification computes each block of the key stream once, so that `decide +kernel` checks
+  the vectors of sections 2.4.2, 2.5.2 and 2.8.2 in `Tests/Programs/Aead.lean` in reasonable time.
+- The block function is proved against the specification: `chachaBlock`'s contract is
+  `nats out' = blockOf (nats input)` when the input's words are below `2^32`. A quarter round is
+  written with four locals and four writes, because a contract over four reads and writes of the
+  array in sequence made terms that `grind` could not finish.
+- `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
+  `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
+  lemma over words, and it shows every product and column sum fits in 64 bits.
+- `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
+  precondition bounds leaves every caller's safety and contract unproved, because
+  `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
+  precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the

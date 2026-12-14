@@ -669,7 +669,9 @@ partial def lentIn : Ex → List (Nat × String)
   | .un _ _ _ a | .minLit a .. | .proj a .. | .ctor _ _ _ a => lentIn a
   | .ite c a b _ => lentIn c ++ lentIn a ++ lentIn b
   | .replace p e => lentInPl p ++ lentIn e
-  | .slice _ p lo hi => lentInPl p ++ lentIn lo ++ lentIn hi
+  -- an exclusive slice is passed to a call, which writes its elements back into the root
+  | .slice exclusive p lo hi =>
+    (if exclusive then [rootOf p] else []) ++ lentInPl p ++ lentIn lo ++ lentIn hi
   | .var .. | .lit .. | .unit => []
 
 /-- `lentIn` of the indices of a place. -/
@@ -1138,7 +1140,7 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
         throwError "a window of another type"
     else if let (.window _, .mk _ [_, .lit .usize n]) := (ty, rhs) then
       -- a writer's window lies inside the array it writes
-      unless ← isDefEq bound.2 (mkApp2 (tc ``Typed.Code.window) (mkNatLit 0) (mkNatLit n)) do
+      unless ← isDefEq bound.2 (mkApp2 (tc ``Typed.Code.window) (mkNatLit 0) (← natOf n)) do
         throwError "a window of another type"
     else unless ty matches .slice .. || bound.2 == (← codeOf ty) do
       throwError "a `let` of another type"

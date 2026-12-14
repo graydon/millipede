@@ -123,6 +123,25 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
+  with a declared cost linear in its input, and the encoder and both reactors are proved. They
+  interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
+  sticky writers, byte-order fields and `mp table` composed well. Generic functions fought: a
+  linear cost forced the decoder into one flat loop, and an instance cannot be lent a slice, a
+  writer or a cursor. Reactor steps must call externs in their own top-level loops. The modules
+  elaborate in about 115, 50 and 40 seconds and run 7 to 20 times slower than liblz4. DEFLATE needs
+  a bit cursor, Huffman tables, and generic views of slices first.
+- P2, ChaCha20-Poly1305: built across three modules in constant-time mode, it matches OpenSSL and
+  the vectors of RFC 8439. The block function and one Poly1305 block are proved against the RFC,
+  but the loops and the construction are not. Labels, byte-order fields, writers and calls of
+  constant-time helpers in other modules composed with no annotations inside bodies apart from
+  `declassify`, and `atomic` proved `open` with no proof written. Two features fought. Without
+  label polymorphism, `LE4.get` is copied for secrets and encryption is written twice, and since
+  `atomic` refuses slices, `open` writes into a fixed array of 16 KiB. Proofs over limbs need
+  every product bound stated by hand, and the two larger modules take 63 and 85 seconds to
+  elaborate. A TLS record layer needs atomic slices and record framing, and a Noise
+  handshake adds X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold for ten thousand lines,
+  but duplication for labels would grow with the library.
 
 ## Phases
 
