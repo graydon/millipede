@@ -7,6 +7,8 @@ the format scripts/examples/harness.c reads, and prints the result of each, one 
 the reactor writes, and exit with its exit status."""
 import ctypes
 import ctypes.util
+import hashlib
+import hmac
 import math
 import sys
 import zlib
@@ -317,6 +319,80 @@ def sums(data):
     return line.encode(), 0
 
 
+def gen(seed, stream, n):
+    # the bytes of the input `stream` that harness.c generates for `seed`
+    return bytes((seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                 for j in range(n))
+
+
+def spaced(data):
+    return "".join(f" {b}" for b in data)
+
+
+def blake2s(seed, key_len=0, data_len=0, out_len=0, *_):
+    # BLAKE2s of Python's hashlib, which is the reference implementation of BLAKE2
+    key_len, data_len, out_len = min(key_len, 64), min(data_len, 65537), min(out_len, 64)
+    if key_len > 32 or not 1 <= out_len <= 32 or data_len > 65536:
+        return "E"
+    return spaced(hashlib.blake2s(gen(seed, 3, data_len), key=gen(seed, 0, key_len),
+                                  digest_size=out_len).digest())
+
+
+def hkdf(seed, data_len=0, in_len=0, *_):
+    # the hash, MAC, HMAC, transcript step and key derivation of WireGuard over hashlib's BLAKE2s
+    key, data = gen(seed, 0, 32), gen(seed, 3, min(data_len, 65536))
+    inp = gen(seed, 1, min(in_len, 32))
+
+    def mac(k, m):
+        return hmac.new(k, m, hashlib.blake2s).digest()
+
+    def kdf(n):
+        t0, prev, out = mac(key, inp), b"", b""
+        for i in range(1, n + 1):
+            prev = mac(t0, prev + bytes([i]))
+            out += prev
+        return out
+    return spaced(hashlib.blake2s(data).digest() + hashlib.blake2s(data, key=key, digest_size=16)
+                  .digest() + mac(key, data) + hashlib.blake2s(key + data).digest() + kdf(1)
+                  + kdf(2) + kdf(3))
+
+
+def openssl_x25519(k, u):
+    # X25519 of OpenSSL's libcrypto, through its EVP interface, or None when the shared secret is
+    # zero, which OpenSSL refuses
+    lib = ctypes.CDLL(ctypes.util.find_library("crypto"))
+    ptr = ctypes.c_void_p
+    for f in (lib.EVP_PKEY_new_raw_private_key, lib.EVP_PKEY_new_raw_public_key):
+        f.restype, f.argtypes = ptr, [ctypes.c_int, ptr, ptr, ctypes.c_size_t]
+    lib.EVP_PKEY_CTX_new.restype, lib.EVP_PKEY_CTX_new.argtypes = ptr, [ptr, ptr]
+    lib.EVP_PKEY_derive_init.argtypes = [ptr]
+    lib.EVP_PKEY_derive_set_peer.argtypes = [ptr, ptr]
+    lib.EVP_PKEY_derive.argtypes = [ptr, ptr, ctypes.POINTER(ctypes.c_size_t)]
+    lib.EVP_PKEY_CTX_free.argtypes = [ptr]
+    lib.EVP_PKEY_free.argtypes = [ptr]
+    priv = lib.EVP_PKEY_new_raw_private_key(1034, None, bytes(k), 32)  # EVP_PKEY_X25519
+    peer = lib.EVP_PKEY_new_raw_public_key(1034, None, bytes(u), 32)
+    ctx = lib.EVP_PKEY_CTX_new(priv, None)
+    out, n = ctypes.create_string_buffer(32), ctypes.c_size_t(32)
+    ok = (lib.EVP_PKEY_derive_init(ctx) == 1 and lib.EVP_PKEY_derive_set_peer(ctx, peer) == 1
+          and lib.EVP_PKEY_derive(ctx, out, ctypes.byref(n)) == 1)
+    lib.EVP_PKEY_CTX_free(ctx)
+    lib.EVP_PKEY_free(priv)
+    lib.EVP_PKEY_free(peer)
+    return out.raw if ok else None
+
+
+def x25519(*xs):
+    # the shared secret of a scalar and a point, or the iteration of section 5.2 of RFC 7748
+    if len(xs) == 1:
+        k = u = bytes([9] + [0] * 31)
+        for _ in range(xs[0]):
+            k, u = openssl_x25519(k, u), k
+        return spaced(k)
+    r = openssl_x25519(xs[:32], xs[32:64])
+    return "Z" if r is None else spaced(r)
+
+
 CALLS = {
     "kindOf": lambda xs: kind_of(xs[0]),
     "capped": lambda xs: capped(xs[0]),
@@ -329,6 +405,9 @@ CALLS = {
     "wire": lambda xs: wire(*xs),
     "aead": lambda xs: aead(*xs),
     "record": lambda xs: record(*xs),
+    "blake2s": lambda xs: blake2s(*xs),
+    "hkdf": lambda xs: hkdf(*xs),
+    "x25519": lambda xs: x25519(*xs),
 }
 
 name = sys.argv[1]

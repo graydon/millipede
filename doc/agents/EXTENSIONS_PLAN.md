@@ -222,6 +222,24 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   minutes, so state is split into small records and bounds come from `min` and tables. Decoding is
   about 6 times slower than gzip and the compressor's output 1.5 times larger. No functional
   correctness is proved; E1's LZ4 equivalent took about 1,100 lines.
+- E4, the key-value server against a model: proved. Every prefix of the compiled server's trace
+  writes the greeting followed by the model's responses to the frames it has read, in order, with
+  LRU eviction and hash collisions stated as the code behaves. It took four layers: a model in
+  plain Lean, an abstraction per data structure with contracts strengthened in the model's terms, a
+  second monitor whose state is the model and the bytes owed, so each contract states one step,
+  and one induction from a run of that monitor to the stream. The step functions stayed automatic
+  given two `grind` patterns; the parser and the abstractions were proved by hand, about 1,030
+  example lines. A B-tree or a log would each need its own refinement, and several connections or
+  crash states are outside what the trace model expresses.
+- C3, WireGuard's primitives: BLAKE2s, HMAC and HKDF over it, and X25519, built in constant-time
+  mode and matching Python's `hashlib`, OpenSSL and the RFC vectors; SHA-256 was not reached and
+  WireGuard does not need it. BLAKE2s's compression and every field operation of X25519 (multiply,
+  carry, add, subtract, multiply by 121665) are proved against pure specifications of RFC 7693 and
+  RFC 7748; the loops over blocks, the inversion and the ladder are tested, not proved. Labels cost
+  nothing: BLAKE2s is generic over its label, so one copy serves public and secret data, and the
+  only releases are the public key and WireGuard's all-zero check. Loops with literal bounds of 255
+  overflow the kernel's depth in `denote_eq`, so the ladder takes its bound as a parameter, and the
+  field module takes about three minutes. The code runs 10 to 20 times slower than OpenSSL.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
