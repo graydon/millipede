@@ -2,12 +2,14 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper`, `reference.py http`, `reference.py lineServer` and `reference.py kv` instead
-read the input of the reactor, write what the reactor writes, and exit with its exit status."""
+`reference.py upper`, `reference.py http`, `reference.py lineServer`, `reference.py kv` and
+`reference.py crcRecords` instead read the input of the reactor, write what the reactor writes, and
+exit with its exit status."""
 import ctypes
 import ctypes.util
 import math
 import sys
+import zlib
 
 WORD = 2**64
 
@@ -199,6 +201,13 @@ def line_server(data):
     return b"hi\n" + replies + b"bye\n", 0
 
 
+def crc_records(data):
+    # the CRC-32 of each whole record of 64 bytes, four bytes with the low byte first
+    whole = len(data) - len(data) % 64
+    out = b"".join(zlib.crc32(data[i:i + 64]).to_bytes(4, "little") for i in range(0, whole, 64))
+    return out, 0
+
+
 def kv_response(status, ident, value):
     # a response frame: its length, the status, the identifier, the value's length and the value
     body = bytes([status]) + ident.to_bytes(4, "big") + len(value).to_bytes(2, "big") + value
@@ -296,7 +305,8 @@ CALLS = {
 }
 
 name = sys.argv[1]
-REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv}
+REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv,
+            "crcRecords": crc_records}
 if name in REACTORS:
     out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)
