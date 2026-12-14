@@ -26,23 +26,12 @@ open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
   Millipede.Examples.X25519 Millipede.Examples.Ct
 
 -- The four little-endian bytes of the low 32 bits of `v` at `pos` in `msg`.
-set_option mp.autoProve false in
 mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requires pos + 4 ≤ 256 :
     Unit := do
-  msg[pos] := (v &&& 255).toUInt8
-  msg[pos + 1] := (v >>> 8 &&& 255).toUInt8
-  msg[pos + 2] := (v >>> 16 &&& 255).toUInt8
-  msg[pos + 3] := (v >>> 24 &&& 255).toUInt8
-
-mp prove putLE4 by
-  mp_vcgen
-  -- each byte cut from the word is below 256, and each index below the end
-  all_goals first
-    | (simp [putLE4.Post]; done)
-    | (exfalso; rename_i h; exact h (toNat_and_255_lt _))
-    | (exfalso; rename_i h; exact absurd h (Nat.not_le.mpr (and_255_lt _)))
-    | (exfalso; simp_all [putLE4.Pre, sizeMax]; done)
-    | (exfalso; simp_all [putLE4.Pre, sizeMax]; omega)
+  msg[pos] := lowByte v
+  msg[pos + 1] := lowByte (v >>> 8)
+  msg[pos + 2] := lowByte (v >>> 16)
+  msg[pos + 3] := lowByte (v >>> 24)
 
 -- The start of the initiation: its type, the sender's index `sender` and the public key of the
 -- ephemeral private key `eph` in `msg`, and the chaining key `ck` and hash `h` after them, which
@@ -88,18 +77,22 @@ mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (ep
   return true
 
 -- Write the initiation of 148 bytes into `msg` with the sender's index `sender`, the ephemeral
--- private key `eph` and the TAI64N timestamp `ts`, and leave the chaining key in `ck` and the
--- hash in `h` for the response. False when a shared secret is zero.
-mp def initiation (keys : &Statics) (sec : &Secrets) (eph : &Arr (Secret UInt8) 32)
-    (sender : UInt64) (ts : &Arr UInt8 12) (ck : &mut Arr (Secret UInt8) 32)
-    (h : &mut Arr UInt8 32) (msg : &mut Arr UInt8 256) : Bool := do
+-- private key `eph`, the static private key `priv` and the TAI64N timestamp `ts`, and keep the
+-- chaining key in `ckOut` and the hash in `h` for the response. False when a shared secret is
+-- zero.
+mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
+    (ts : &Arr UInt8 12) (ckOut : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
+    (msg : &mut Arr UInt8 256) : Bool := do
   let mut ck0 : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   initHead (&keys.peer) (&eph) sender (&mut msg) (&mut ck0) (&mut h)
+  let mut ck : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   for i in 0...<32 do
     ck[i] := ck0[i]
-  if !initSealed (&keys.pub) (&keys.peer) (&sec.priv) (&eph) (&ts) (&mut msg) (&mut ck) (&mut h) then
+  if !initSealed (&keys.pub) (&keys.peer) (&priv) (&eph) (&ts) (&mut msg) (&mut ck) (&mut h) then
     return false
+  storeKey (&ck) (&mut ckOut)
   let mut m : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   mac1 (&keys.peer) (&msg[0...<116]) (&mut m)
   for i in 0...<16 do
@@ -152,12 +145,11 @@ mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
   return true
 
 -- Check the response `resp` of 92 bytes to the initiation that left the chaining key `ck0` and the
--- hash `h0`, made with the ephemeral private key `eph`, and write the keys of the transport into
--- `sess`: false, with `sess` as it was, when its MAC, a shared secret or its empty sealed message
--- is wrong.
-mp def consume (keys : &Statics) (sec : &Secrets) (eph : &Arr (Secret UInt8) 32)
-    (ck0 : &Arr (Secret UInt8) 32) (h0 : &Arr UInt8 32) (resp : &[UInt8]) (sess : &mut Session) :
-    Bool := do
+-- hash `h0`, made with the static private key `priv` and the ephemeral private key `eph`, with
+-- the pre-shared key `psk`, and keep the keys of the transport in `send` and `recv`: false, with
+-- both as they were, when its MAC, a shared secret or its empty sealed message is wrong.
+mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0 : &Arr UInt8 32)
+    (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
   if !respMacOk (&keys.pub) resp then
     return false
   if resp.len != 92 then
@@ -172,19 +164,25 @@ mp def consume (keys : &Statics) (sec : &Secrets) (eph : &Arr (Secret UInt8) 32)
   kdf1 (&ck0) (&epr) 32 (&mut ck)
   if !mixDh1 (&mut ck) (&eph) (&epr) then
     return false
-  if !mixDh1 (&mut ck) (&sec.priv) (&epr) then
+  if !mixDh1 (&mut ck) (&priv) (&epr) then
     return false
   let mut tau : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   let mut k : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   let last : Arr (Secret UInt8) 32 := ck
-  kdf3 (&last) (&sec.psk) 32 (&mut ck) (&mut tau) (&mut k)
+  kdf3 (&last) (&psk) 32 (&mut ck) (&mut tau) (&mut k)
   if !openEmpty (&h) (&tau) (&k) (&resp[44...<60]) then
     return false
   let none : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  kdf2 (&ck) (&none) 0 (&mut sess.send) (&mut sess.recv)
+  let mut ks : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut kr : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  kdf2 (&ck) (&none) 0 (&mut ks) (&mut kr)
+  storeKey (&ks) (&mut send)
+  storeKey (&kr) (&mut recv)
   return true
 
 end Millipede.Examples.Wg

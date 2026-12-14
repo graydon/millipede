@@ -58,6 +58,13 @@
 # Millipede/Examples/UdpEcho.lean is driven by scripts/examples/udpecho.py over the loopback
 # interface.
 #
+# The WireGuard peer `wg` of Millipede/Examples/Wg.lean runs against boringtun's `noise::Tunn` in
+# the Rust harness of scripts/examples/wg, which cargo builds outside the repository. The harness
+# must report that boringtun accepted the handshake and every transport message, that `wg` took
+# each echo and refused every forgery and replay it was sent, and that every check passed. Two
+# seeded links must fail it: one whose `mac1` writes zeros, and one whose `tagHolds` accepts every
+# tag, from scripts/examples/wg/seeded.c. Without cargo the test is skipped with a message.
+#
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
 # `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
@@ -93,7 +100,7 @@ gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
   "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/crc" "$clean/gzip/c" \
-  "$clean/cat" "$clean/sums" "$clean/echo"
+  "$clean/cat" "$clean/sums" "$clean/echo" "$clean/wg"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -116,6 +123,7 @@ import Millipede.Examples.Sums
 import Millipede.Examples.UdpEcho
 import Millipede.Examples.Hkdf
 import Millipede.Examples.X25519
+import Millipede.Examples.Wg
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -173,6 +181,22 @@ mp emit Millipede.Examples.SumHex "$clean/sums/sumhex.o"
 mp emit Millipede.Examples.Sums "$clean/sums/sums.o"
 mp build Millipede.Examples.Sums.sums "$clean/sums/sums.run" c ["$work/sys.o"]
 mp build Millipede.Examples.UdpEcho.udpEcho "$clean/echo/udpEcho.run" c ["$work/sys.o"]
+mp emit Millipede.Lib.Io "$clean/wg/io.o"
+mp emit Millipede.Lib.Args "$clean/wg/args.o"
+mp emit Millipede.Lib.Bytes "$clean/wg/bytes.o"
+mp emit Millipede.Examples.CtA "$clean/wg/cta.o"
+mp emit Millipede.Examples.Poly1305 "$clean/wg/poly1305.o"
+mp emit Millipede.Examples.Aead "$clean/wg/aead.o"
+mp emit Millipede.Examples.Blake2s "$clean/wg/blake2s.o"
+mp emit Millipede.Examples.Hkdf "$clean/wg/hkdf.o"
+mp emit Millipede.Examples.Field25519 "$clean/wg/field25519.o"
+mp emit Millipede.Examples.X25519 "$clean/wg/x25519.o"
+mp emit Millipede.Examples.WgNoise "$clean/wg/wgnoise.o"
+mp emit Millipede.Examples.WgHandshake "$clean/wg/wghandshake.o"
+mp emit Millipede.Examples.WgTransport "$clean/wg/wgtransport.o"
+mp emit Millipede.Examples.WgIo "$clean/wg/wgio.o"
+mp emit Millipede.Examples.Wg "$clean/wg/wg.o"
+mp build Millipede.Examples.Wg.wg "$clean/wg/wg.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 mp emit Millipede.Lib.Bytes "$clean/gzip/bytes.o"
@@ -333,6 +357,45 @@ run_gzip() {
   done
 }
 
+# Build the harness of `wg` and print its path, or print nothing and say why on standard error when
+# cargo is missing.
+build_wg_harness() {
+  [ -d "$HOME/.cargo/bin" ] && PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null; then
+    echo "test-examples: cargo is not on the PATH, so wg is not run against boringtun" >&2
+    return 0
+  fi
+  local target=${XDG_CACHE_HOME:-$HOME/.cache}/millipede/wg-harness
+  CARGO_TARGET_DIR=$target cargo build -q --release --locked \
+    --manifest-path "$corpus/wg/Cargo.toml" >"$work/cargo.log" 2>&1 \
+    || { cat "$work/cargo.log" >&2; return 1; }
+  echo "$target/release/wg-harness"
+}
+
+# Print wg for a run of `wg` against boringtun that fails, and wg/seeded-SEED for each seeded link
+# whose run the harness passes. Each seeded link is a copy of the objects of `wg` in which one
+# symbol is weak, linked by gcc with scripts/examples/wg/seeded.c built with -DSEED_SEED.
+run_wg() {
+  local harness
+  harness=$(build_wg_harness) || { echo wg-harness; return; }
+  [ -n "$harness" ] || return
+  if ! timeout 60 "$harness" "$clean/wg/wg.run" >"$clean/wg/run.log" 2>&1; then
+    cat "$clean/wg/run.log" >&2; echo wg
+  fi
+  for pair in MAC:Millipede.Examples.Wg.mac1:wgnoise.o TAG:Millipede.Examples.Aead.tagHolds:aead.o; do
+    local seed=${pair%%:*} rest=${pair#*:}
+    local dir=$work/wg-$seed
+    mkdir -p "$dir"
+    cp "$clean/wg"/*.o "$dir/"
+    objcopy --weaken-symbol="${rest%%:*}" "$dir/${rest##*:}"
+    gcc -O1 -ffreestanding -fno-stack-protector -fcf-protection=none -DSEED_$seed \
+      -c -o "$dir/seeded.o" "$corpus/wg/seeded.c" \
+      && gcc -nostdlib -static -o "$dir/wg" "$dir"/*.o "$work/sys.o" \
+      || { echo "wg/seeded-$seed-link"; continue; }
+    timeout 60 "$harness" "$dir/wg" >"$dir/run.log" 2>&1 && echo "wg/seeded-$seed"
+  done
+}
+
 status=0
 for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   ir=.lake/build/lib/lean/${source%.lean}.ir
@@ -347,7 +410,8 @@ for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv
     run_reactor "$clean/crc" crcRecords; run_lz4; run_gzip "$clean/gzip" "$clean/gzip/gunzip.run"
     run_reactor "$clean/sums" sums; run_cat
-    python3 -I "$corpus/udpecho.py" "$clean/echo/udpEcho.run" || echo udpEcho); do
+    python3 -I "$corpus/udpecho.py" "$clean/echo/udpEcho.run" || echo udpEcho
+    run_wg); do
   echo "test-examples: $name differs from the reference"
   status=1
 done

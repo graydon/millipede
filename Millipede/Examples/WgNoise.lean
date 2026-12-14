@@ -13,12 +13,13 @@ writes the first message of 148 bytes, and `consume` checks the responder's mess
 derives the two keys of the transport from it. The primitives are those of `Examples/Blake2s.lean`,
 `Examples/Hkdf.lean`, `Examples/X25519.lean` and `Examples/Aead.lean`.
 
-A private key, a pre-shared key, a chaining key and the keys derived from them are secret. The
-transcript hash is public until the pre-shared key's output `τ` is mixed into it, and its value
-after that is used only as the additional data of the response's empty ciphertext, so
-`openEmpty` releases it. A release makes a function trusted, so each is a small function:
-`openEmpty` releases that hash, `X25519.publicKey` the public keys, and `X25519.isZero` whether a
-shared secret is zero, which the handshake refuses.
+A private key, a pre-shared key, a chaining key and the keys derived from them are secret inside
+these functions. The transcript hash is public until the pre-shared key's output `τ` is mixed
+into it, and its value after that is used only as the additional data of the response's empty
+ciphertext, so `openEmpty` releases it. A release makes a function trusted, so each is a small
+function: `storeKey` releases a key the peer keeps between steps, `openEmpty` the last hash,
+`X25519.publicKey` the public keys, and `X25519.isZero` whether a shared secret is zero, which the
+handshake refuses.
 -/
 
 set_option experimental.vcgen true
@@ -37,23 +38,25 @@ public structure Statics where
   peer : Arr UInt8 32
   deriving Data
 
-/-- The secret keys the initiator is configured with. This is data, all secret. -/
-public structure Secrets where
-  /-- the initiator's static private key -/
-  priv : Arr (Secret UInt8) 32
-  /-- the key both peers share in advance -/
-  psk : Arr (Secret UInt8) 32
-  deriving Data
-
-/-- The keys of the transport that a handshake gives the initiator. This is data, all secret. -/
-public structure Session where
-  /-- the key of the messages the initiator sends -/
-  send : Arr (Secret UInt8) 32
-  /-- the key of the messages the initiator receives -/
-  recv : Arr (Secret UInt8) 32
-  deriving Data
-
 /-! ## ChaCha20-Poly1305 with WireGuard's nonce -/
+
+-- The low byte of `x`.
+set_option mp.autoProve false in
+mp def lowByte (x : UInt64) ensures result = x % 256 : UInt8 := (x &&& 255).toUInt8
+
+mp prove lowByte by
+  mp_vcgen
+  -- a word masked to its low byte is below 256, and is the word modulo 256
+  all_goals first
+    | (exfalso; rename_i h; exact h (toNat_and_255_lt _))
+    | (simp [lowByte.Post]; exact (Nat.and_two_pow_sub_one_eq_mod _ 8).trans (Nat.mod_mod _ _))
+
+-- The bytes of the key `k` in `out`, released. A peer keeps the keys it derives in its root
+-- between steps, and a variable has one label, so a root holding a secret key would make every
+-- field of it secret, the datagrams and counters with them, and no step could branch on those.
+mp def storeKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
+  for i in 0...<32 do
+    out[i] := declassify k[i]
 
 -- The key of the AEAD, eight little-endian fields of four bytes, from the 32 bytes of `k`.
 mp def aeadKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr (Secret LE4) 8) : Unit := do
@@ -62,22 +65,11 @@ mp def aeadKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr (Secret LE4) 8) : Un
 
 -- WireGuard's nonce for the counter `c`: four zero bytes and the counter's eight bytes,
 -- little-endian.
-set_option mp.autoProve false in
 mp def nonceOf (c : UInt64) (out : &mut Arr LE4 3) : Unit := do
   out[0] := ⟨#v[0, 0, 0, 0]⟩
-  out[1] := ⟨#v[(c &&& 255).toUInt8, (c >>> 8 &&& 255).toUInt8, (c >>> 16 &&& 255).toUInt8,
-    (c >>> 24 &&& 255).toUInt8]⟩
-  out[2] := ⟨#v[(c >>> 32 &&& 255).toUInt8, (c >>> 40 &&& 255).toUInt8,
-    (c >>> 48 &&& 255).toUInt8, (c >>> 56 &&& 255).toUInt8]⟩
+  out[1] := ⟨#v[lowByte c, lowByte (c >>> 8), lowByte (c >>> 16), lowByte (c >>> 24)]⟩
+  out[2] := ⟨#v[lowByte (c >>> 32), lowByte (c >>> 40), lowByte (c >>> 48), lowByte (c >>> 56)]⟩
 
-mp prove nonceOf by
-  mp_vcgen
-  -- each byte cut from the counter is below 256
-  all_goals first
-    | (simp [nonceOf.Post]; done)
-    | (exfalso; rename_i h; exact h (toNat_and_255_lt _))
-    | (exfalso; rename_i h; exact absurd h (Nat.not_le.mpr (and_255_lt _)))
-    | (exfalso; simp_all; done)
 
 -- Seal `pt` with the additional data `aad` under `key` and the counter `c` into the front of
 -- `out`, the plaintext's length and 16 bytes of tag: false when `out` has no room.
