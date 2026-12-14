@@ -415,8 +415,14 @@ to the protocol of `LineProto.lean`, a greeting, one reply per line and a closin
 `lineServer_conforms` carries this to the machine. The automation of `mp def` steps a monitor over
 the events of each path with `monitor_step` of `Millipede/Meta/MonitorStep.lean`, so the contract
 of `act` in `Millipede/Examples/KvServer.lean`, which states the monitor's run over one action, is
-proved without a lemma about the monitor. Global types, projection and typed channels are not
-built.
+proved without a lemma about the monitor. A global protocol of two parties is a monitor over
+directed messages, and `Monitor.project` of `Millipede/Meta/TwoParty.lean` gives each party's
+monitor along a port that reads its events as sends and receipts. The key-value server's protocol
+is the server's projection of `kvGlobal`, and `Examples/KvClient.lean` proves a client conforms to
+the client's. `project_coupled` merges the data of two conforming traces over an in-order channel
+into a transcript the global monitor accepts, where one party speaks at a time, and `kv_coupled` of
+`Examples/KvSession.lean` is its instance. Protocols of more than two parties and typed channels
+are not built.
 
 ### Capabilities
 
