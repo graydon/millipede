@@ -121,6 +121,10 @@ do what a C compiler would do, and preserve modularity.
     that name only by sabotage, and the statement is still type-checked.
   - The link compiles a generic instance from the private generic body of the unit that owns it,
     as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
+  - The audit after the fourth and fifth phases found no read beyond a module's imports. Relation
+    proofs now also cite a callee's `f.spec` and `f.pre_of_isSome` found by name, which widens
+    the risk above to those names. Only sabotage could forge them, and their statements are
+    type-checked.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
@@ -1062,7 +1066,7 @@ do what a C compiler would do, and preserve modularity.
 ## Targets
 
 - The compiler stays under 100,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`
-  does, leaving out blanks, comments and tests), proofs included, as WORKING.md requires; the
+  does, leaving out blanks, comments, the examples and the tests), proofs included, as WORKING.md requires; the
   owner raised it from 50,000 to 75,000 and then to 100,000 and set this way of counting. Proofs
   are factored and lean on automation, and state only the facts a theorem needs: many near-copies
   of lemmas were the failure of the previous implementation. Work that grows the library comes
@@ -2570,6 +2574,71 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
 
+## The LZ4 block decoder against a specification (E1)
+
+`Examples/Lz4Spec.lean` states the LZ4 block format as plain Lean over lists. A block parses into
+sequences, each with its literals, a match offset and a match length, and `Spec.decompress block
+capacity` is the expansion of the sequences when they parse, each match reaches back only into
+bytes already written, and the output fits. The decoder's postcondition now says that it computes
+exactly this.
+
+```lean
+ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
+  Spec.decompress (src.toList.take srcLen) m = some out ↔
+    result = ok out.length ∧ dst'.toList.take out.length = out
+```
+
+- The specification parses a sequence at a time, and the decoder reads a byte at a time. The proof
+  goes through a byte machine, `Decoder.step`, whose state is the decoder's variables. It has two
+  layers, in `Examples/Lz4Proof.lean`. The first is plain Lean: `Decoder.rest` gives, for a state
+  and the bytes left, what the specification makes of the whole block, and `Decoder.upto_rest`
+  shows by induction over the bytes that each step keeps it. The second is the decoder's own
+  proof, whose loop invariant `Decoder.Tracks` says that its variables are the machine's state
+  after the bytes read, or that it has returned an error where the machine fails.
+- The theorem is `decodeBlock.spec`, about the compiled function's normal form, and so it is
+  proved in `Lz4Block.lean` with `mp prove`. The function's body is private, so no other module
+  can prove a stronger postcondition of it. `Lz4Block` imports `Lz4Proof` for the lemmas.
+- Each path through the loop's body has its own lemma in `Lz4Proof`, stated in the terms the
+  verification conditions use, such as `tracks_write` for a literal and `tracks_match` for a
+  match's first bytes. The proof normalizes each remaining goal and closes it with the lemma of
+  its path, and its side conditions are linear arithmetic. The proof of `decodeBlock` runs with
+  `mp.proofHeartbeats` at 600000, half as much again as the default, because its goals are many
+  and their contexts large.
+- The copy loops run over `0...<min e N` and break at `e`, and the invariant is asked at the whole
+  range after a break or a return, so their invariants count `min pref.length e`, and an early
+  return is stated as an implication from `result`.
+- `subst_vars` over goals with many hypotheses about arrays of size `n` is the slowest step, so the
+  proof substitutes once and turns the loop's count of iterations into two inequalities, which
+  `subst_vars` leaves alone.
+
+## The LZ4 compressor's round trip (E1)
+
+`encodeBlock` now promises that its output decompresses to its input, for every input it accepts
+and every capacity at least the input's length.
+
+```lean
+ensures ∀ k, result = ok k → k ≤ dst.len ∧
+  ∀ cap, src.len ≤ cap → Spec.decompress (dst'.toList.take k) cap = some src.toList
+```
+
+- Each part of the compressor states the bytes it appends: `putExt` the bytes `Enc.extBytes`,
+  `putLiterals` the token and literals `Enc.litBytes`, and `putMatch` the offset and extension
+  `Enc.matchBytes`. A sticky writer may fail, so each says this only when the writer's flag is
+  still set, and that the flag was set before the call.
+- `read4` returns `Enc.quad`, the four bytes at a position, and `matchLength` that the bytes past
+  the first four agree at the two positions over the length it returns. Equal values of `read4`
+  give the first four, and the two together are the fact that a match copies bytes equal to the
+  ones it replaces, which `Enc.copyMatch_take` turns into the input.
+- The loop's invariant `Enc.Prefix` is stated about the parse that `Spec.decompress` runs, fused
+  with its expansion: whatever bytes follow, the parse of what is written and those bytes is the
+  parse of those bytes from the input before `anchor`. This needs no lemma about the parse of a
+  concatenation, only that the parse of one sequence followed by more bytes is that sequence's
+  output and the parse of the rest, `Enc.blockFrom_seq`.
+- The decoder fails when the output would pass its capacity, so the round trip is stated at every
+  capacity of at least the input's length, the form a caller with a fixed output array needs.
+- `Examples/Lz4RoundTrip.lean` puts the two specifications together as `encode_decode`: a block
+  that `encodeBlock` wrote decodes under `decodeBlock` to the input. It is a theorem about the
+  two postconditions and needs nothing of either body.
 ## Goals named by their branches (V2)
 
 - `mp_vcgen` appends to a goal's name the branches its path takes, after the part of the proof
