@@ -18,3 +18,4 @@ public import Millipede.Compile.InlineFrame
 public import Millipede.Compile.InlineCall
 public import Millipede.Compile.LabelSound
 public import Millipede.Compile.LabelSoundState
+public import Millipede.Compile.LabelSoundRun
