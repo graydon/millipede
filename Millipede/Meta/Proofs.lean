@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Meta.Sealed
+public import Millipede.Meta.MonitorStep
 public meta import Millipede.Meta.Sealed
+public meta import Millipede.Meta.MonitorStep
 
 /-!
 # The proofs that `mp def` and `mp prove` make
@@ -39,6 +41,35 @@ partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
 /-- The `simp` arguments naming `names`. -/
 def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
   names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+
+/-- Take apart every hypothesis that is a conjunction or an existential. -/
+partial def splitHyps : Tactic.TacticM Unit := do
+  let goal ← Tactic.getMainGoal
+  let found ← goal.withContext do
+    for decl in ← getLCtx do
+      if decl.isImplementationDetail then continue
+      let ty ← whnfR (← instantiateMVars decl.type)
+      if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then return some decl.fvarId
+    return none
+  let some fvar := found | return
+  let subgoals ← goal.cases fvar
+  Tactic.setGoals (subgoals.toList.map (·.mvarId) ++ (← Tactic.getGoals).tail)
+  splitHyps
+
+/-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
+elab "mp_split_hyps" : tactic => splitHyps
+
+/-- `mp_same_ty` proves `a = b` of two terms equal by unfolding any definition, such as the Core
+type `Data.ty T` and the literal type that a signature holds, with a proof whose type is the goal
+itself. It discharges `Data.admits_of_fits` in `simp`, which refuses a proof of another type, and
+it fails, without logging an error, on any goal that is not such an equation. -/
+elab "mp_same_ty" : tactic => do
+  let goal ← Tactic.getMainGoal
+  let ty ← instantiateMVars (← goal.getType)
+  let some (_, a, b) := ty.eq? | throwError "`mp_same_ty` proves an equation"
+  unless ← withTransparency .all (isDefEq a b) do throwError "`mp_same_ty`: the sides differ"
+  goal.assign (← mkExpectedTypeHint (← mkEqRefl a) ty)
+  Tactic.replaceMainGoal []
 
 /-- The lemmas that instantiate the Core term of a generic function at the arguments its
 statements are about, which replace each placeholder by a parameter's Lean variable. -/
@@ -93,6 +124,13 @@ def worldLemmas : Array Name :=
     ``List.self_eq_append_right, ``List.append_right_eq_self, ``exists_eq,
     ``List.length_append, ``List.length_cons, ``List.length_nil, ``Millipede.Trace.always_append,
     ``Millipede.Trace.always_cons, ``Millipede.Trace.always_nil, ``Millipede.Trace.Calls]
+
+/-- The lemmas that read the fit of what an effectful call gives back, `Sig.admitsResult` of the
+callee's signature, as the fit of each final value at its parameter's type. -/
+def admittedLemmas : Array Name :=
+  #[``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList,
+    ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admitsPassed, ``Bool.and_eq_true,
+    ``ite_true, ``ite_false, ``List.isEmpty_nil, ``and_true, ``true_and]
 
 /-- The binders of the arguments of a call of the extern `g`. -/
 def externBinders (g : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.funBinder)) :=
@@ -166,9 +204,12 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
 /-- The hypotheses of the proof of an effectful function's specification about its calls of the
 world, with the tactics that make them: for each effectful callee `g` among `callees`, the triple
 `Effect.call_triple` of a call of `g` in the normal form, from the fact that the run's environment
-meets `g.coreSpec`. Each triple also gives a fact for `grind`, last, that a result of the call
-meets the triple's postcondition where its precondition holds, which reads the hypothesis of
-`Spec.bind_ite` as `joinFacts` does. -/
+meets `g.coreSpec`. The postcondition of a call that gives back a value of a type without
+`Data.Fits`, such as a structure that holds a `usize`, also says that the value is
+`Data.Admitted`, from `Effect.call_triple_admits`, so a later call may be passed it. Each triple
+also gives a fact for `grind`, last, that a result of the call meets the triple's postcondition
+where its precondition holds, which reads the hypothesis of `Spec.bind_ite` as `joinFacts`
+does. -/
 def effectHyps (info : FnDecl) (callees : List Name) :
     TermElabM (Array (TSyntax `tactic) × Array (TSyntax ``Lean.Parser.Tactic.simpLemma) ×
       Array Ident × Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
@@ -220,12 +261,23 @@ def effectHyps (info : FnDecl) (callees : List Name) :
     let pre : Term ← if ys.isEmpty then pure preId else `($preId $ys*)
     let ctx := mkIdent `__mp_ctx
     let meets := mkIdent `__mp_meets
+    -- what the call gives back of a type that does not fit at every width is admitted, which a
+    -- later call that is passed it needs
+    let admitted ← ((g.result :: finals).toArray.zip vOuts).filterM fun (ty, _) => do
+      if ty matches .final .. | .unit then return false
+      let e ← elabType (← ty.lean)
+      return (← try some <$> synthInstance (← mkAppM ``Millipede.Data.Fits #[e])
+        catch _ => pure none).isNone
+    let admittedProps ← admitted.mapM fun (_, t) => `(Millipede.Data.Admitted ($ctx).width $t)
+    let post ← `(∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
+        $(mkCIdent (c ++ `Post)) $ys* $vOuts* __mp_w __mp_ev ($ctx).width)
+    let post ← if admittedProps.isEmpty then pure post else
+      `($post ∧ $(← admittedProps.pop.foldrM (init := admittedProps.back!) fun p acc => `($p ∧ $acc)))
     let stmt ← `(∀ $binders* (__mp_w : Millipede.World), Std.WP.Triple
       (Millipede.Effect.call $ctx (Millipede.Core.Callee.fn $(quote g.sym)) $(mkCIdent (c ++ `sig))
         [$vals,*] __mp_w (fun ($b : $outTy) => (Millipede.Data.toVal $(outs[0]!), [$finalVals,*])))
       ($pre ∧ Millipede.Core.Sig.admitsArgs $(mkCIdent (c ++ `sig)) ($ctx).width [$vals,*] = true)
-      (fun $v => ∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
-        $(mkCIdent (c ++ `Post)) $ys* $vOuts* __mp_w __mp_ev ($ctx).width) Lean.Order.bot)
+      (fun $v => $post) Lean.Order.bot)
     let specs := mkCIdent (info.name ++ `specs)
     let exactTac ← `(tactic| (intro __a __b __h; first
       | exact Subsingleton.elim __a __b
@@ -234,11 +286,24 @@ def effectHyps (info : FnDecl) (callees : List Name) :
          grind [UInt64.toNat_inj, UInt8.toNat_inj])
       | (simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at __h
          simp_all [Prod.ext_iff])))
-    setup := setup.push (← `(tactic| have $hyp:ident : $stmt := fun $ys* __mp_w =>
-      Millipede.Effect.call_triple (vals := fun _ => _)
-        ($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
-        (by skip; $exactTac:tactic)
-        $tuple __mp_w))
+    let holds ← `($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
+    let proof ← if admitted.isEmpty then
+        `(Millipede.Effect.call_triple (vals := fun _ => _) $holds (by skip; $exactTac:tactic)
+          $tuple __mp_w)
+      else
+        -- the fit of what the call gives back, read from the callee's signature, one value at a
+        -- time, each at the Core type of its Lean type
+        let sigLemmas ← simpArgs (admittedLemmas.push (c ++ `sig))
+        `(Millipede.Effect.triple_weaken (Millipede.Effect.call_triple_admits (vals := fun _ => _)
+          $holds (by skip; $exactTac:tactic) $tuple __mp_w) id (fun _ __mp_hv => by
+            refine ⟨?_, ?_⟩
+            · exact __mp_hv.1
+            have __mp_fits := __mp_hv.2
+            simp only [$sigLemmas,*] at __mp_fits
+            mp_split_hyps
+            repeat' apply And.intro
+            all_goals (refine Millipede.Data.admitted_of_same ?_ (by assumption); mp_same_ty)))
+    setup := setup.push (← `(tactic| have $hyp:ident : $stmt := fun $ys* __mp_w => $proof))
     hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
     externs := externs.push hyp
     facts := facts.push (← fact hyp)
@@ -272,34 +337,11 @@ def joinFacts (info : FnDecl) (callees : List Name) :
     params := params.push (← `(Lean.Parser.Tactic.grindParam| → ($h)))
   return (haves, params)
 
-/-- Take apart every hypothesis that is a conjunction or an existential. -/
-partial def splitHyps : Tactic.TacticM Unit := do
-  let goal ← Tactic.getMainGoal
-  let found ← goal.withContext do
-    for decl in ← getLCtx do
-      if decl.isImplementationDetail then continue
-      let ty ← whnfR (← instantiateMVars decl.type)
-      if ty.isAppOfArity ``And 2 || ty.isAppOfArity ``Exists 2 then return some decl.fvarId
-    return none
-  let some fvar := found | return
-  let subgoals ← goal.cases fvar
-  Tactic.setGoals (subgoals.toList.map (·.mvarId) ++ (← Tactic.getGoals).tail)
-  splitHyps
-
-/-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
-elab "mp_split_hyps" : tactic => splitHyps
-
-/-- `mp_same_ty` proves `a = b` of two terms equal by unfolding any definition, such as the Core
-type `Data.ty T` and the literal type that a signature holds, with a proof whose type is the goal
-itself. It discharges `Data.admits_of_fits` in `simp`, which refuses a proof of another type, and
-it fails, without logging an error, on any goal that is not such an equation. -/
-elab "mp_same_ty" : tactic => do
-  let goal ← Tactic.getMainGoal
-  let ty ← instantiateMVars (← goal.getType)
-  let some (_, a, b) := ty.eq? | throwError "`mp_same_ty` proves an equation"
-  unless ← withTransparency .all (isDefEq a b) do throwError "`mp_same_ty`: the sides differ"
-  goal.assign (← mkExpectedTypeHint (← mkEqRefl a) ty)
-  Tactic.replaceMainGoal []
+/-- `mp_admits_disch` discharges the side conditions of the lemmas that `admitLemmas` gives: an
+arithmetic bound, a hypothesis `Data.Admitted` of a value an earlier call gave back, or the
+equation of a Lean type's Core type with the literal type a signature holds. -/
+macro "mp_admits_disch" : tactic =>
+  `(tactic| first | omega | (with_reducible assumption) | mp_same_ty)
 
 /-- Whether a hypothesis is a fact about the result of a join, `x = some r`, which `Spec.bind_ite`
 and `Effect.bindJoin_triple` give. -/
@@ -338,15 +380,17 @@ elab "mp_first_error " tac:tactic : tactic =>
   withReader ({ · with recover := false }) (Lean.Elab.Tactic.evalTactic tac)
 
 /-- The `simp` arguments that show the arguments of the calls of effectful functions among
-`callees` admitted, as the arguments of `info` are, with the discharger `first | omega |
-mp_same_ty`. -/
+`callees` admitted, as the arguments of `info` are, with the discharger
+`mp_admits_disch`. -/
 def admitLemmas (info : FnDecl) (callees : List Name) :
     MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
   let env ← getEnv
   let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
   -- a value of a type that fits is admitted whatever computed it, before `Ty.admits` unfolds
   let fits ← `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Data.admits_of_fits):ident)
-  return #[fits] ++ (← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
+  let admitted ←
+    `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Data.admits_of_admitted):ident)
+  return #[fits, admitted] ++ (← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
     ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
     ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray))
 
@@ -412,7 +456,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     -- the goals are, so that the calls in the hypotheses of `Spec.bind_ite` keep the arguments that
     -- the facts of `effectHyps` name
     let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
-        ← `(tactic| intros), ← `(tactic| (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*] at *))] ++
+        ← `(tactic| intros), ← `(tactic| (try simp (disch := mp_admits_disch) only [$admitArgs,*] at *))] ++
       fxSetup ++ haves ++
       -- the goals `vcgen` leaves no longer need the triples, which would slow `grind` down
       #[← `(tactic| $vc:tactic)] ++
@@ -422,8 +466,8 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
           (try mp_simp_facts [$post:ident, $worldIds,*]) <;> (try subst_vars) <;>
           (try mp_simp_facts [$errIds,*]) <;>
-          (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
-          (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*]) <;> $grind:tactic))]
+          (try simp only [↓ List.append_assoc, $worldArgs,*]) <;> (try monitor_step) <;>
+          (try simp (disch := mp_admits_disch) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
   let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
   `(tactic| (intros; first

@@ -412,8 +412,11 @@ program conforms when a function of its root gives the monitor's state after the
 `Monitor.Conforms`, which it states as the trace invariant of `mp program`, and `Monitor.gives`
 reads that as acceptance. `Millipede/Examples/LineServer.lean` proves that a line server conforms
 to the protocol of `LineProto.lean`, a greeting, one reply per line and a closing message, and
-`lineServer_conforms` carries this to the machine. Global types, projection and typed channels are
-not built.
+`lineServer_conforms` carries this to the machine. The automation of `mp def` steps a monitor over
+the events of each path with `monitor_step` of `Millipede/Meta/MonitorStep.lean`, so the contract
+of `act` in `Millipede/Examples/KvServer.lean`, which states the monitor's run over one action, is
+proved without a lemma about the monitor. Global types, projection and typed channels are not
+built.
 
 ### Capabilities
 

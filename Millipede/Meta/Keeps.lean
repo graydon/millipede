@@ -13,7 +13,10 @@ does each join after an `if`, and `grind` then reads each pure callee's `keeps` 
 generic one's at the instance called. An effectful function's proof reads its effectful callees
 as the proof of its specification does, through the triples of their specifications, whose
 postconditions hold their relations, and its arguments fit its signature and meet its
-precondition, which those triples need.
+precondition, which those triples need. It reads its pure callees through their specifications
+too, and what an effectful callee gives back fits the callee's signature, `Data.Admitted`, so a
+later call's precondition and admission follow from what earlier calls ensure. A step may
+therefore call an effectful function twice.
 
 The functions `guardOps`, `guardTransitions` and `guardFields` make what `mp guard` declares: the
 instance `Guarded T` and the equation `T.guarded_rel`, which `grind` unfolds the relation with, and
@@ -34,9 +37,10 @@ open Lean Elab Command Term Meta
 partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops relates each
 carried value of a guarded parameter's type to that parameter, then `grind`. A call of a pure
 callee that publishes `keeps` is read with it and any other pure call with the triple that
-promises nothing. An effectful function's calls of the world are read with the triples its
-specification's proof uses, whose postconditions hold an effectful callee's relation, and their
-preconditions are the obligations that this proof shares with that one. -/
+promises nothing, except that an effectful function reads a pure callee with a specification
+through its postcondition as well. An effectful function's calls of the world are read with the
+triples its specification's proof uses, whose postconditions hold an effectful callee's relation,
+and their preconditions are the obligations that this proof shares with that one. -/
 def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     TermElabM (TSyntax `tactic) := do
   let env ← getEnv
@@ -68,11 +72,22 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
       else `(Lean.Parser.Term.funBinder| $y:ident)
     let binders := gBinders ++ binders
     let app ← `(@$(mkCIdent c) $gs* $ys*)
-    let proof ← if env.contains (c ++ `keeps) then
+    let keeps? ← if env.contains (c ++ `keeps) then
         let keeps := mkCIdent (c ++ `keeps)
         grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| → $keeps:ident))
-        `(Millipede.Guard.triple_of_post (@$keeps $gs* $ys*))
-      else `(Millipede.Guard.triple_true (x := $app))
+        pure (some (← `(@$keeps $gs* $ys*)))
+      else pure none
+    -- an effectful function reads a pure callee's postcondition too, which a later call's
+    -- precondition may need
+    let contract := info.effectful && d.generic.isEmpty && env.contains (c ++ `spec) &&
+      env.contains (c ++ `pre_of_isSome)
+    let proof ← match contract, keeps? with
+      | true, _ =>
+        let holds ← keeps?.getDM `(fun _ _ => trivial)
+        `(Millipede.Guard.triple_of_spec ($(mkCIdent (c ++ `spec)) $ys*)
+          ($(mkCIdent (c ++ `pre_of_isSome)) $ys*) $holds)
+      | false, some keeps => `(Millipede.Guard.triple_of_post $keeps)
+      | false, none => `(Millipede.Guard.triple_true (x := $app))
     let h := mkIdent (.mkSimple s!"__mp_call{specs.size}")
     let value ← if ys.isEmpty then pure proof else `(fun $binders* => $proof)
     haves := haves.push (← `(tactic| have $h := $value))
@@ -103,11 +118,13 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
     let admitArgs ← admitLemmas info callees
     let (ctx, meets, world) := (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world)
     let (admits, pre) := (mkIdent `__mp_admits, mkIdent `__mp_pre)
-    setup := #[← `(tactic| try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*] at $admits:ident)] ++
+    setup := #[← `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $admits:ident)] ++
       fxSetup
     joins := joins ++ fxIds
     intro ← `(tactic| intro $ctx $meets $world $xs* $admits $pre)
-    finish := #[← `(tactic| all_goals (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*]))]
+    -- what the calls gave back is admitted by hypotheses that the conjunctions hold
+    finish := #[← `(tactic| all_goals mp_split_hyps),
+      ← `(tactic| all_goals (try simp (disch := mp_admits_disch) only [$admitArgs,*]))]
     -- the precondition and the contracts of the callees, whose postconditions hold their relations
     let contracts := (info.name ++ `Pre) :: callees.eraseDups.flatMap fun c =>
       [c ++ `Pre, c ++ `Post].filter env.contains

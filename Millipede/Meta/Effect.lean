@@ -97,7 +97,7 @@ def spec {α β : Type} (sig : Sig) (vals : α → List Val) (pre : α → Prop)
 
 /-- A call of a function whose meaning meets an effectful contract, on encoded arguments that the
 signature admits and that meet the precondition, gives back a Lean value and a world after the
-call that meet the postcondition. -/
+call that meet the postcondition, and what it gives back fits the signature. -/
 theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : α → List Val}
     {pre : α → Prop} {enc : β → Val × List Val}
     {post : Width → α → β → World → List Event → Prop}
@@ -105,11 +105,14 @@ theorem call_spec {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals : 
     (xs : α) (world : World) (admits : sig.admitsArgs ctx.width (vals xs) = true)
     (hpre : pre xs) :
     ∃ b events, call ctx (.fn sym) sig (vals xs) world enc = some (b, world ++ events) ∧
-      post ctx.width xs b world events := by
-  obtain ⟨r, hr, -, ens⟩ := holds (vals xs) world admits ⟨xs, rfl, hpre⟩
+      post ctx.width xs b world events ∧
+      sig.admitsResult ctx.width (vals xs) ⟨(enc b).1, (enc b).2, world ++ events⟩ = true := by
+  obtain ⟨r, hr, fits, ens⟩ := holds (vals xs) world admits ⟨xs, rfl, hpre⟩
   obtain ⟨b, events, henc, hworld, hpost⟩ := ens xs rfl hpre
-  refine ⟨b, events, call_of_core exact ?_, hpost⟩
-  rw [Ctx.call, hr, henc, ← hworld]
+  refine ⟨b, events, call_of_core exact ?_, hpost, ?_⟩
+  · rw [Ctx.call, hr, henc, ← hworld]
+  · rw [henc, ← hworld]
+    exact fits
 
 /-- An extern's result of type `Unit` is `()`, whatever the answer. -/
 theorem externResult_unit (width : Width) (answer : ExternAnswer) (rest : List UInt8) :
@@ -156,9 +159,28 @@ theorem call_triple {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig} {vals 
       Lean.Order.bot := by
   apply Std.WP.Triple.intro
   intro ⟨hpre, admits⟩
-  obtain ⟨b, events, h, hpost⟩ := call_spec holds exact xs world admits hpre
+  obtain ⟨b, events, h, hpost, -⟩ := call_spec holds exact xs world admits hpre
   rw [h]
   exact ⟨events, rfl, hpost⟩
+
+open Std.WP in
+/-- `call_triple` with the fit of what the call gives back, which a caller reads when it passes a
+value the call gave back to another call, as `Data.Admitted` of each such value. -/
+theorem call_triple_admits {α β : Type} {ctx : Ctx} {sym : String} {sig : Sig}
+    {vals : α → List Val} {pre : α → Prop} {enc : β → Val × List Val}
+    {post : Width → α → β → World → List Event → Prop}
+    (holds : (spec sig vals pre enc post).Holds ctx.width (ctx.env sym)) (exact : Exact enc)
+    (xs : α) (world : World) :
+    Std.WP.Triple (call ctx (.fn sym) sig (vals xs) world enc)
+      (pre xs ∧ sig.admitsArgs ctx.width (vals xs) = true)
+      (fun v => (∃ events, v.2 = world ++ events ∧ post ctx.width xs v.1 world events) ∧
+        sig.admitsResult ctx.width (vals xs) ⟨(enc v.1).1, (enc v.1).2, v.2⟩ = true)
+      Lean.Order.bot := by
+  apply Std.WP.Triple.intro
+  intro ⟨hpre, admits⟩
+  obtain ⟨b, events, h, hpost, fits⟩ := call_spec holds exact xs world admits hpre
+  rw [h]
+  exact ⟨⟨events, rfl, hpost⟩, fits⟩
 
 open Std.WP in
 /-- A call of an extern, which the callee `callee` names as `name`, in a normal form: when Core's
