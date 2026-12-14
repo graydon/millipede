@@ -12,6 +12,9 @@ every iteration, `swap` carries two exclusive parameters through one loop, `coun
 parameter and a local, and `twice`, `bound` and `relay` call an atomic function and `match` on
 its result, bind it first, or return it as it is.
 
+`setAt` is generic over the length of its array, and its clause binds the length first; `setLate`
+is its refusal.
+
 The refusals name the write and the return of `err` after it: a write before a validation, the
 `ok` path of an atomic call before an `err`, the call of a function that is not atomic, and a write
 in a loop whose next iteration may return `err`. A function without a `Result`, without an
@@ -151,6 +154,26 @@ mp def atomic pure (v : UInt64) : Result Unit UInt64 := if v == 0 then err () el
 #guard_msgs in
 mp def atomic span (s : &mut [UInt64]) : Result Unit Unit := do
   if s.len == 0 then return err ()
+  return ok ()
+
+-- the length of the arrays of the generic functions
+variable {n : Nat}
+
+-- a generic function may be atomic, and its clause binds the length before the parameters
+mp def atomic setAt (a : &mut (Arr UInt64 n)) (i : usize) (v : UInt64) requires i < n :
+    Result Unit Unit := do
+  if v == 0 then return err ()
+  a[i] := v
+  return ok ()
+
+#check @setAt.atomic
+
+/-- error: `Millipede.TestAtomic.setLate` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `a[i]`; validate before the first write, and call an atomic function last or `match` on its result -/
+#guard_msgs in
+mp def atomic setLate (a : &mut (Arr UInt64 n)) (i : usize) (v : UInt64) requires i < n :
+    Result Unit Unit := do
+  a[i] := v
+  if v == 0 then return err ()
   return ok ()
 
 end Millipede.TestAtomic

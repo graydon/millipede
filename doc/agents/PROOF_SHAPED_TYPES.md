@@ -256,7 +256,11 @@ functional models this design follows.
 Status: the enablers are built. A structure's type and size parameters give its layout, and a
 generic function calls other generic functions, at its own parameters too.
 `Millipede/Examples/StackB.lean` defines `Stack T n` with `push`, `pop` and `peek` on its model
-`toList`, and `scripts/test-multimodule.sh` links and runs a program over `Stack UInt64 32`.
+`toList`, and `scripts/test-multimodule.sh` links and runs a program over `Stack UInt64 32`. `Map V n` of `Millipede/Lib/Map.lean` is built and proved: an open-addressed hash map with word
+keys, linear probing and tombstones, whose model is `Map.get` and `Map.size`, whose invariant is a
+ghost field, and whose `Map.insert`, `Map.update` and `Map.remove` are atomic. The key type is
+fixed to words, since a key type would need hashing and equality as parameters, which generic
+functions do not take.
 
 ### Index-linked lists
 
@@ -273,6 +277,13 @@ A user sees a list of keys, and separation stops being a problem because the nod
 the only state is two arrays. The hard lemma, that `unlink` keeps the list well formed, is proved
 once. The cost is library code, but this is likely the largest proof among the library entries.
 Prior art is Linux's `list.h`, Rust's `intrusive-collections` and the verified lists of VeriFast.
+
+Status: built and proved in `Millipede/Lib/Links.lean`, with `pushBack`, `pushFront`,
+`insertAfter`, `unlink`, `popFront`, `front` and `clear` on the model `toList`. The proofs never
+walk the list: `Links.Wf` describes the arrays position by position, and two lemmas, `Wf.insert`
+and `Wf.erase`, carry each link and unlink. The bound on codes is a ghost field and the shape of the
+list a precondition. `Examples/LruCache.lean` and `Examples/LruServer.lean` join it with `Map` in
+an LRU cache whose invariant is stated on the two models alone.
 
 ### Tables over finite types and tables derived from specifications
 
