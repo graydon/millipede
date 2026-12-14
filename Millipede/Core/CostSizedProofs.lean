@@ -19,22 +19,22 @@ namespace Millipede.Core
 
 /-! ## The facts survive a term that keeps them -/
 
-theorem FactsHold.nil (sizes : List Nat) (cells : List Val) : FactsHold sizes [] cells :=
+theorem FactsHold.nil (ok : SizeLin → Val → Prop) (cells : List Val) : FactsHold ok [] cells :=
   fun _ _ _ h => by simp at h
 
 /-- A new cell of which nothing is known keeps the facts of the cells below it. -/
-theorem FactsHold.push_none {sizes : List Nat} {facts : Facts} {cells : List Val}
-    (holds : FactsHold sizes facts cells) (v : Val) :
-    FactsHold sizes (none :: facts) (v :: cells) := fun i k w known found => by
+theorem FactsHold.push_none {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+    (holds : FactsHold ok facts cells) (v : Val) :
+    FactsHold ok (none :: facts) (v :: cells) := fun i k w known found => by
   cases i with
   | zero => simp at known
   | succ i => exact holds i k w (by simpa using known) (by simpa using found)
 
 /-- A new cell no larger than what its fact says keeps the facts. -/
-theorem FactsHold.push {sizes : List Nat} {facts : Facts} {cells : List Val} {fact : Option Nat}
-    {v : Val} (holds : FactsHold sizes facts cells)
-    (here : ∀ k, fact = some k → v.size ≤ sizes.getD k 0) :
-    FactsHold sizes (fact :: facts) (v :: cells) := fun i k w known found => by
+theorem FactsHold.push {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+    {fact : Option SizeLin} {v : Val} (holds : FactsHold ok facts cells)
+    (here : ∀ b, fact = some b → ok b v) :
+    FactsHold ok (fact :: facts) (v :: cells) := fun i k w known found => by
   cases i with
   | zero =>
     simp only [List.getElem?_cons_zero, Option.some.injEq] at known found
@@ -42,20 +42,21 @@ theorem FactsHold.push {sizes : List Nat} {facts : Facts} {cells : List Val} {fa
   | succ i => exact holds i k w (by simpa using known) (by simpa using found)
 
 /-- Removing the innermost cell keeps the facts of the cells below it. -/
-theorem FactsHold.tail {sizes : List Nat} {fact : Option Nat} {facts : Facts} {cells : List Val}
-    (holds : FactsHold sizes (fact :: facts) cells) : FactsHold sizes facts cells.tail :=
+theorem FactsHold.tail {ok : SizeLin → Val → Prop} {fact : Option SizeLin} {facts : Facts}
+    {cells : List Val}
+    (holds : FactsHold ok (fact :: facts) cells) : FactsHold ok facts cells.tail :=
   fun i k w known found => holds (i + 1) k w (by simpa using known) (by
     cases cells with
     | nil => simp at found
     | cons c cs => simpa using found)
 
 /-- The facts that hold after a term hold of every store of which the facts hold. -/
-theorem FactsHold.after {sizes : List Nat} {facts : Facts} {cells : List Val}
-    (holds : FactsHold sizes facts cells) (e : Exp) :
-    FactsHold sizes (Facts.after facts e) cells := by
+theorem FactsHold.after {ok : SizeLin → Val → Prop} {facts : Facts} {cells : List Val}
+    (holds : FactsHold ok facts cells) (e : Exp) :
+    FactsHold ok (Facts.after facts e) cells := by
   unfold Facts.after; split
   · exact holds
-  · exact FactsHold.nil sizes cells
+  · exact FactsHold.nil ok cells
 
 /-- Writing a part of a value keeps the value's size. -/
 theorem Val.set_cons_size {v v' new : Val} {k : Nat} {rest : List Nat}
@@ -64,12 +65,22 @@ theorem Val.set_cons_size {v v' new : Val} {k : Nat} {rest : List Nat}
   (repeat' split at h) <;> try contradiction
   cases h; simp [Val.size]
 
+/-- Writing a part of a value keeps what `ok` says of it. This is a `Prop`. -/
+def PartsKeep (ok : SizeLin → Val → Prop) : Prop :=
+  ∀ (b : SizeLin) (v v' new : Val) (k : Nat) (rest : List Nat), v.set (k :: rest) new = some v' →
+    ok b v → ok b v'
+
+/-- Writing a part of a value keeps its size. -/
+theorem sizeOk_set {sizes : List Nat} : PartsKeep (SizeOk sizes) := fun _ _ _ _ _ _ changed ok => by
+  simp only [SizeOk, Val.set_cons_size changed]; exact ok
+
 /-- Writing a place keeps the facts when the place is a part of a value, which keeps its size, or
 a cell of which nothing is known. -/
-theorem FactsHold.set {sizes : List Nat} {facts : Facts} {st st' : State} {path : Path} {v : Val}
-    (holds : FactsHold sizes facts st.cells) (written : st.set path v = some st')
+theorem FactsHold.set {ok : SizeLin → Val → Prop} {facts : Facts} {st st' : State} {path : Path}
+    {v : Val} (okSet : PartsKeep ok)
+    (holds : FactsHold ok facts st.cells) (written : st.set path v = some st')
     (allowed : path.sel ≠ [] ∨ facts.getD (st.cells.length - 1 - path.root) none = none) :
-    FactsHold sizes facts st'.cells := by
+    FactsHold ok facts st'.cells := by
   unfold State.set State.cellAt at written
   split at written <;> try contradiction
   rename_i cell found
@@ -89,8 +100,7 @@ theorem FactsHold.set {sizes : List Nat} {facts : Facts} {st st' : State} {path 
     · obtain ⟨k', rest, hsel⟩ := List.exists_cons_of_ne_nil nonempty
       rw [hsel] at changed
       subst at'
-      rw [Val.set_cons_size changed]
-      exact holds _ k cell known found
+      exact okSet _ _ _ _ _ _ changed (holds _ k cell known found)
     · simp [List.getD_eq_getElem?_getD, known] at unknown
   · exact holds i k w known at'
 
@@ -132,10 +142,10 @@ theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : Sta
 mutual
 /-- **A term that keeps the facts keeps them**: the cells it leaves are those it started with,
 each either unchanged, changed in a part, which keeps its size, or unknown. -/
-theorem Exp.eval_keeps_facts (ctx : Ctx) (sizes : List Nat) :
+theorem Exp.eval_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok) :
     ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome), e.keeps facts = true →
-      FactsHold sizes facts st.cells → e.eval ctx st = some out →
-        FactsHold sizes facts out.state.cells
+      FactsHold ok facts st.cells → e.eval ctx st = some out →
+        FactsHold ok facts out.state.cells
   | .atom _, _, st, out, _, holds, h | .bin .., _, st, out, _, holds, h
   | .checked .., _, st, out, _, holds, h | .un .., _, st, out, _, holds, h
   | .read _, _, st, out, _, holds, h | .borrow .., _, st, out, _, holds, h
@@ -154,66 +164,67 @@ theorem Exp.eval_keeps_facts (ctx : Ctx) (sizes : List Nat) :
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    all_goals rename_i hb; have first := Exp.eval_keeps_facts ctx sizes bound facts st.tick _ keeps.1 holds hb
+    all_goals rename_i hb; have first := Exp.eval_keeps_facts ctx okSet bound facts st.tick _ keeps.1 holds hb
     · obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact (Exp.eval_keeps_facts ctx sizes body _ _ _ keeps.2 (first.push_none _) ran).tail
+      exact (Exp.eval_keeps_facts ctx okSet body _ _ _ keeps.2 (first.push_none _) ran).tail
     · cases h; exact first
   | .assign p rhs, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    all_goals rename_i hb; have first := Exp.eval_keeps_facts ctx sizes rhs facts st.tick _ keeps.2 holds hb
+    all_goals rename_i hb; have first := Exp.eval_keeps_facts ctx okSet rhs facts st.tick _ keeps.2 holds hb
     · split at h <;> try contradiction
       rename_i path resolved
       obtain ⟨st'', written, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact first.set written (placeKeeps_resolve keeps.1 resolved)
+      exact first.set okSet written (placeKeeps_resolve keeps.1 resolved)
     · cases h; exact first
   | .seq a b, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    all_goals rename_i hb; have one := Exp.eval_keeps_facts ctx sizes a facts st.tick _ keeps.1 holds hb
-    · exact Exp.eval_keeps_facts ctx sizes b _ _ _ keeps.2 one h
+    all_goals rename_i hb; have one := Exp.eval_keeps_facts ctx okSet a facts st.tick _ keeps.1 holds hb
+    · exact Exp.eval_keeps_facts ctx okSet b _ _ _ keeps.2 one h
     · cases h; exact one
   | .ite _ a b, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
     split at h <;> try contradiction
-    · exact Exp.eval_keeps_facts ctx sizes a _ st.tick _ keeps.1 holds h
-    · exact Exp.eval_keeps_facts ctx sizes b _ st.tick _ keeps.2 holds h
+    · exact Exp.eval_keeps_facts ctx okSet a _ st.tick _ keeps.1 holds h
+    · exact Exp.eval_keeps_facts ctx okSet b _ st.tick _ keeps.2 holds h
   | .matchEnum _ arms, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps] at keeps
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
     obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-    exact (ExpList.evalArm_keeps_facts ctx sizes arms _ _ _ _ keeps (holds.push_none _) ran).tail
+    exact (ExpList.evalArm_keeps_facts ctx okSet arms _ _ _ _ keeps (holds.push_none _) ran).tail
   | .switch _ _ arms dflt, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps, Bool.and_eq_true] at keeps
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
-    · exact ExpList.evalArm_keeps_facts ctx sizes arms _ _ st.tick _ keeps.1 holds h
-    · exact Exp.eval_keeps_facts ctx sizes dflt _ st.tick _ keeps.2 holds h
+    · exact ExpList.evalArm_keeps_facts ctx okSet arms _ _ st.tick _ keeps.1 holds h
+    · exact Exp.eval_keeps_facts ctx okSet dflt _ st.tick _ keeps.2 holds h
   | .loop ty lo hi limit body, facts, st, out, keeps, holds, h => by
     simp only [Exp.keeps] at keeps
     simp only [Exp.eval] at h
     (repeat' split at h) <;> try contradiction
-    refine Exp.iterate_invariant (P := fun s => FactsHold sizes facts s.cells)
+    refine Exp.iterate_invariant (P := fun s => FactsHold ok facts s.cells)
       (fun i s o inv ran => ?_) _ _ st.tick _ holds h
     obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ran
-    exact (Exp.eval_keeps_facts ctx sizes body _ _ _ keeps (inv.push_none _) ranBody).tail
+    exact (Exp.eval_keeps_facts ctx okSet body _ _ _ keeps (inv.push_none _) ranBody).tail
 
 /-- Evaluating an arm keeps the facts, as `Exp.eval_keeps_facts` says of a term. -/
-theorem ExpList.evalArm_keeps_facts (ctx : Ctx) (sizes : List Nat) :
+theorem ExpList.evalArm_keeps_facts (ctx : Ctx) {ok : SizeLin → Val → Prop}
+    (okSet : PartsKeep ok) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
-      arms.keeps facts = true → FactsHold sizes facts st.cells → arms.evalArm ctx k st = some out →
-        FactsHold sizes facts out.state.cells
+      arms.keeps facts = true → FactsHold ok facts st.cells → arms.evalArm ctx k st = some out →
+        FactsHold ok facts out.state.cells
   | .nil, _, _, _, _, _, _, h => by simp [ExpList.evalArm] at h
   | .cons arm _, _, 0, _, _, keeps, holds, h => by
     simp only [ExpList.keeps, Bool.and_eq_true] at keeps
-    exact Exp.eval_keeps_facts ctx sizes arm _ _ _ keeps.1 holds h
+    exact Exp.eval_keeps_facts ctx okSet arm _ _ _ keeps.1 holds h
   | .cons _ rest, _, k + 1, _, _, keeps, holds, h => by
     simp only [ExpList.keeps, Bool.and_eq_true] at keeps
-    exact ExpList.evalArm_keeps_facts ctx sizes rest _ k _ _ keeps.2 holds h
+    exact ExpList.evalArm_keeps_facts ctx okSet rest _ k _ _ keeps.2 holds h
 end
 
 /-! ## The steps of a run -/
@@ -292,25 +303,41 @@ theorem guardSnapshot?_eq {body : Exp} {snapshot : Nat} (h : guardSnapshot? body
   exact ⟨_, _, rfl⟩
 
 /-- A fact read with a default of none is the fact at that index. -/
-theorem Facts.getD_some {facts : Facts} {j k : Nat} (h : facts.getD j none = some k) :
+theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin} (h : facts.getD j none = some k) :
     facts[j]? = some (some k) := by
   rw [List.getD_eq_getElem?_getD] at h
   cases found : facts[j]? <;> simp_all
 
+/-- An atom's value is no larger than what `atomFact` says of it. -/
+theorem atomFact_sound {width : Width} {sizes : List Nat} {facts : Facts} {cells : List Val}
+    {a : Atom} {v : Val} {b : SizeLin} (holds : FactsHold (SizeOk sizes) facts cells)
+    (known : atomFact facts a = some b) (found : a.eval width cells = some v) :
+    v.size ≤ b.eval sizes := by
+  cases a with
+  | var j => exact holds j b v (Facts.getD_some known) found
+  | lit ty n =>
+    simp only [atomFact, Option.some.injEq] at known
+    subst known
+    simp only [Atom.eval] at found
+    split at found <;> cases found
+    simp [Val.size]
+  | unit => cases known
+
 /-- The value a variable is bound to is no larger than what `factOf` says of it. -/
 theorem factOf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
-    {v : Val} {k : Nat} (holds : FactsHold sizes facts st.cells) (known : factOf facts bound = some k)
-    (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) : v.size ≤ sizes.getD k 0 := by
+    {v : Val} {k : SizeLin} (holds : FactsHold (SizeOk sizes) facts st.cells)
+    (known : factOf facts bound = some k)
+    (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) : v.size ≤ k.eval sizes := by
   unfold factOf at known
   split at known <;> try cases known
-  all_goals rename_i j
-  all_goals have fact := Facts.getD_some known
-  · -- a variable: its own value
-    simp only [Exp.eval, Atom.eval, Option.map_eq_some_iff] at ran
+  · -- an atom: its own value
+    simp only [Exp.eval, Option.map_eq_some_iff] at ran
     obtain ⟨w, found, same⟩ := ran
     cases same
-    exact holds j k _ fact found
+    exact atomFact_sound holds known found
   · -- the length of a variable: the length of the slice or array it holds
+    rename_i j
+    have fact := Facts.getD_some known
     simp only [Exp.eval] at ran
     cases found : st.cells[j]? with
     | none =>
@@ -325,9 +352,23 @@ theorem factOf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp
           show st.cells.length - 1 - (st.cells.length - 1 - j) = j by omega, found]
       have := holds j k cell fact found
       simp only [Place.resolve, lt, ↓reduceIte, get] at ran
-      cases cell <;> simp only [Outcome.value, Val.size, Option.some.injEq, Outcome.mk.injEq,
+      cases cell <;> simp only [Outcome.value, Option.some.injEq, Outcome.mk.injEq,
         Signal.normal.injEq, reduceCtorEq] at ran this <;> (try obtain ⟨⟨rfl⟩, -⟩ := ran) <;>
         simpa [Val.size] using this
+  · -- a slice: no longer than its upper end
+    rename_i hi
+    simp only [Exp.eval] at ran
+    split at ran <;> try cases ran
+    rename_i path l h _ _ hiIs
+    have upper : h ≤ k.eval sizes := by
+      simp only [Atom.evalScalar] at hiIs
+      split at hiIs <;> try cases hiIs
+      rename_i w n found
+      split at hiIs <;> cases hiIs
+      simpa [Val.size] using atomFact_sound holds known found
+    split at ran <;> try cases ran
+    all_goals split at ran <;> cases ran
+    all_goals simp only [Val.size]; omega
 
 /-- **A loop's steps stay within `loopSized`.** Each iteration takes at most the body's bound and
 keeps the facts when the body keeps them. A loop whose upper bound is a known variable runs at most
@@ -335,9 +376,9 @@ that variable's value times, one whose body starts with a guard at a known snaps
 first counter that reaches the snapshot, and any loop runs at most its static bound times. -/
 theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Scalar} {hi : Atom}
     {limit : Nat} {body : Exp} {st : State} {out : Outcome} {l h : Nat}
-    (holds : FactsHold sizes facts st.cells)
+    (holds : FactsHold (SizeOk sizes) facts st.cells)
     (hiIs : hi.evalScalar ctx.width st.cells ty = some h) (fits : h - l ≤ limit)
-    (bodyLe : ∀ s o, FactsHold sizes (Facts.after (none :: facts) body) s.cells →
+    (bodyLe : ∀ s o, FactsHold (SizeOk sizes) (Facts.after (none :: facts) body) s.cells →
       body.eval ctx s = some o →
         o.state.steps ≤ s.steps + (body.sized (Facts.after (none :: facts) body)).eval sizes)
     (ran : Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop)
@@ -346,42 +387,42 @@ theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Sc
       (loopSized facts hi limit body (body.sized (Facts.after (none :: facts) body))).eval sizes := by
   generalize bodyBound : body.sized (Facts.after (none :: facts) body) = B at bodyLe ⊢
   -- the facts an iteration starts from, which hold at every iteration when the body keeps them
-  let P : State → Prop := fun s => body.keeps (none :: facts) = true → FactsHold sizes facts s.cells
+  let P : State → Prop := fun s => body.keeps (none :: facts) = true → FactsHold (SizeOk sizes) facts s.cells
   have once : ∀ i s o, P s →
       (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop = some o →
         o.state.steps ≤ s.steps + B.eval sizes ∧ P o.state := by
     intro i s o inv ranOnce
     obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranOnce
-    have bodyFacts : FactsHold sizes (Facts.after (none :: facts) body)
+    have bodyFacts : FactsHold (SizeOk sizes) (Facts.after (none :: facts) body)
         (s.push (.scalar ty i)).cells := by
       unfold Facts.after; split
       · exact (inv ‹_›).push_none _
       · exact FactsHold.nil _ _
     refine ⟨by simpa [Outcome.pop, State.pop, State.push] using bodyLe _ _ bodyFacts ranBody,
       fun keeps => ?_⟩
-    exact (Exp.eval_keeps_facts ctx sizes body _ _ _ keeps ((inv keeps).push_none _) ranBody).tail
+    exact (Exp.eval_keeps_facts ctx sizeOk_set body _ _ _ keeps ((inv keeps).push_none _) ranBody).tail
   -- at most `count` iterations, the number the loop has
   have counted : ∀ n, h - l ≤ n → out.state.steps ≤ st.steps + 1 + n * B.eval sizes := fun n le =>
     Exp.iterate_steps_le (P := P) (stop := l + (h - l)) (h - l) l n st.tick out
       (fun i s o lo hi inv ranOnce => let ⟨le, keeps⟩ := once i s o inv ranOnce
         ⟨le, fun _ => ⟨keeps, hi⟩⟩) (.inl le) (fun _ => holds) ran
-  -- the upper bound is a variable no larger than argument `k`
+  -- the upper bound is a variable no larger than `k`
   have byKnown : ∀ k, B.isConst = true → knownBound facts hi = some k →
-      out.state.steps ≤ st.steps + (SizeLin.plus 1 (.single k B.const)).eval sizes := by
+      out.state.steps ≤ st.steps + (SizeLin.plus 1 (.scale B.const k)).eval sizes := by
     intro k isConst known
     cases hi with
     | var j =>
       have size := holds j k _ (Facts.getD_some known) (Atom.evalScalar_var.mp hiIs)
-      simp only [Val.size] at size
+      simp only [SizeOk, Val.size] at size
       have run := counted _ (Nat.le_trans (Nat.sub_le h l) size)
       have mul := Nat.mul_le_mul_right B.const size
       rw [SizeLin.eval_isConst isConst] at run
-      simp only [SizeLin.eval_plus, SizeLin.eval_single]
+      simp only [SizeLin.eval_plus, SizeLin.eval_scale]
       rw [Nat.mul_comm]; omega
     | _ => simp [knownBound] at known
-  -- the body starts with a guard at a snapshot no larger than argument `k`
+  -- the body starts with a guard at a snapshot no larger than `k`
   have byGuard : ∀ k, B.isConst = true → guardedBound facts body = some k →
-      out.state.steps ≤ st.steps + (SizeLin.plus (1 + B.const) (.single k B.const)).eval sizes := by
+      out.state.steps ≤ st.steps + (SizeLin.plus (1 + B.const) (.scale B.const k)).eval sizes := by
     intro k isConst guarded
     simp only [guardedBound, Option.bind_eq_some_iff] at guarded
     obtain ⟨snapshot, isGuard, guarded⟩ := guarded
@@ -389,8 +430,8 @@ theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Sc
     rename_i keeps
     obtain ⟨ty', rest, rfl⟩ := guardSnapshot?_eq isGuard
     -- an iteration that goes on has a counter below the snapshot, which argument `k` bounds
-    have stopped := Exp.iterate_steps_le (P := P) (stop := sizes.getD k 0) (h - l) l
-      (sizes.getD k 0 + 1) st.tick out
+    have stopped := Exp.iterate_steps_le (P := P) (stop := k.eval sizes) (h - l) l
+      (k.eval sizes + 1) st.tick out
       (fun i s o _ _ inv ranOnce => by
         obtain ⟨le, inv'⟩ := once i s o inv ranOnce
         refine ⟨le, fun going => ⟨inv', ?_⟩⟩
@@ -400,10 +441,10 @@ theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Sc
           Option.some.injEq, Val.scalar.injEq] at isSnap isCounter
         obtain ⟨-, rfl⟩ := isCounter
         have := (inv keeps) snapshot k _ (Facts.getD_some guarded) isSnap
-        simp only [Val.size] at this
+        simp only [SizeOk, Val.size] at this
         omega)
       (.inr ⟨by omega, by omega⟩) (fun _ => holds) ran
-    simp only [SizeLin.eval_plus, SizeLin.eval_single, SizeLin.eval_isConst isConst] at stopped ⊢
+    simp only [SizeLin.eval_plus, SizeLin.eval_scale, SizeLin.eval_isConst isConst] at stopped ⊢
     simp only [Nat.add_mul, Nat.one_mul, State.tick] at stopped
     rw [Nat.mul_comm B.const]; omega
   -- the static bound
@@ -425,7 +466,7 @@ follows `Exp.eval_steps_le` arm by arm: a binding's variable starts with the fac
 the facts after a term hold when it keeps them, and `loop_steps_sized` counts a loop's
 iterations. -/
 theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
-    ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome), FactsHold sizes facts st.cells →
+    ∀ (e : Exp) (facts : Facts) (st : State) (out : Outcome), FactsHold (SizeOk sizes) facts st.cells →
       e.eval ctx st = some out → out.state.steps ≤ st.steps + (e.sized facts).eval sizes
   | .letIn ty bound body, facts, st, out, holds, h => by
     simp only [Exp.sized, SizeLin.eval_plus, SizeLin.eval_add]
@@ -434,9 +475,9 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
     · rename_i v st' ran
       have first := Exp.eval_steps_sized ctx sizes bound facts st.tick _ holds ran
       obtain ⟨o, ranBody, rfl⟩ := Option.map_eq_some_iff.mp h
-      have after : FactsHold sizes (Facts.after facts bound) st'.cells := by
+      have after : FactsHold (SizeOk sizes) (Facts.after facts bound) st'.cells := by
         unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx sizes bound facts st.tick _ ‹_› holds ran
+        · exact Exp.eval_keeps_facts ctx sizeOk_set bound facts st.tick _ ‹_› holds ran
         · exact FactsHold.nil _ _
       have second := Exp.eval_steps_sized ctx sizes body _ (st'.push v) o
         (after.push fun k (known : letFact facts bound body = some k) =>
@@ -473,9 +514,9 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
     split at h <;> try contradiction
     · rename_i v st' ran
       have one := Exp.eval_steps_sized ctx sizes first facts st.tick _ holds ran
-      have after : FactsHold sizes (Facts.after facts first) st'.cells := by
+      have after : FactsHold (SizeOk sizes) (Facts.after facts first) st'.cells := by
         unfold Facts.after; split
-        · exact Exp.eval_keeps_facts ctx sizes first facts st.tick _ ‹_› holds ran
+        · exact Exp.eval_keeps_facts ctx sizeOk_set first facts st.tick _ ‹_› holds ran
         · exact FactsHold.nil _ _
       have two := Exp.eval_steps_sized ctx sizes second _ st' out after h
       simp only [State.tick] at one two ⊢
@@ -531,7 +572,7 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
 /-- The steps of a run of an arm stay within the largest bound of the arms. -/
 theorem ExpList.evalArm_steps_sized (ctx : Ctx) (sizes : List Nat) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
-      FactsHold sizes facts st.cells → arms.evalArm ctx k st = some out →
+      FactsHold (SizeOk sizes) facts st.cells → arms.evalArm ctx k st = some out →
         out.state.steps ≤ st.steps + (arms.sized facts).eval sizes
   | .nil, _, _, _, _, _, h => by simp [ExpList.evalArm] at h
   | .cons arm rest, facts, 0, st, out, holds, h => by
@@ -593,7 +634,7 @@ theorem entryCells_length : ∀ (tys : List Ty) (vals : List Val) (next : Nat) (
 /-- The facts of `entryFacts` hold of a call's entry cells. -/
 theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
     (entry : entryCells tys vals 0 = some en) :
-    FactsHold (vals.map Val.size) (entryFacts vals.length)
+    FactsHold (SizeOk (vals.map Val.size)) (entryFacts vals.length)
       (en.params.reverse ++ en.targets.reverse) := by
   obtain ⟨len, sizes⟩ := entryCells_params tys vals 0 en entry
   intro i k w known found
@@ -607,8 +648,8 @@ theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
   obtain ⟨v, atV⟩ : ∃ v, vals[vals.length - 1 - i]? = some v :=
     ⟨_, List.getElem?_eq_getElem (by omega)⟩
   have := sizes _ w v (by rw [len] at found; exact found) atV
-  simp only [List.getD_eq_getElem?_getD, List.getElem?_map, atV, Option.map_some,
-    Option.getD_some]
+  simp only [SizeOk, SizeLin.eval_single, Nat.one_mul, List.getD_eq_getElem?_getD, List.getElem?_map,
+    atV, Option.map_some, Option.getD_some]
   exact this
 
 /-- **The steps of a function's body stay within `Fn.sized`** at the sizes of its arguments, from

@@ -11,15 +11,15 @@ is the largest length any slice may have. `Exp.sized` bounds the steps of a term
 function in the sizes of the function's arguments, a `SizeLin`, where the size of a value is its
 number when it is a scalar and its length when it is an array or a slice, `Val.size`.
 
-The analysis knows of some variables that their value is no larger than an argument's size, which
-`Facts` records. A parameter's own cell starts so, and a variable bound to the length of a known
-variable, or to a known variable, inherits the fact. A loop whose upper bound is a known variable
-runs at most that argument's size times, and so does a loop whose body starts by leaving when its
-counter reaches a known variable, which is how `for i in 0...<min s.len n` is written. A
-variable bound to a known one stays unknown when its scope assigns it, so that its assignments keep
-the other facts. Otherwise a
-loop counts its static bound, as `Exp.stepBound` does. A loop whose body itself grows with the
-sizes counts its static bound too, so the bound stays linear.
+The analysis knows of some variables a linear function in the arguments' sizes that bounds their
+size, which `Facts` records. A parameter's cell is no larger than its argument. A variable bound to
+a literal is no larger than the literal, one bound to a known variable or to its length inherits
+its fact, and a slice is no longer than its upper end. A loop whose upper bound is a known variable
+runs at most that many times, and so does a loop whose body starts by leaving when its counter
+reaches a known variable, which is how `for i in 0...<min s.len n` is written. A variable bound to
+a known one stays unknown when its scope assigns it, so that its assignments keep the other facts.
+Otherwise a loop counts its static bound, as `Exp.stepBound` does. A loop whose body itself grows
+with the sizes counts its static bound too, so the bound stays linear.
 
 A fact about a variable survives a term that never replaces the variable's whole value, which
 `Exp.keeps` checks: the term calls nothing and assigns no known variable and no place behind a
@@ -165,20 +165,31 @@ def Val.size : Val → Nat
   | .slice _ _ len => len
   | .unit | .enum .. | .ref _ => 0
 
-/-- What the analysis knows of the cells of a store, innermost first: `some k` for a cell whose
-value is no larger than the size of argument `k`, and `none` for one it knows nothing of. A cell
-past the end of the list is unknown. -/
-abbrev Facts := List (Option Nat)
+/-- What the analysis knows of the cells of a store, innermost first: `some b` for a cell whose
+value's size is at most `b` at the sizes of the arguments, and `none` for one it knows nothing of.
+A cell past the end of the list is unknown. -/
+abbrev Facts := List (Option SizeLin)
 
-/-- The cells hold what the facts say, for arguments of sizes `sizes`. This is a `Prop`. -/
-def FactsHold (sizes : List Nat) (facts : Facts) (cells : List Val) : Prop :=
-  ∀ (i k : Nat) (v : Val), facts[i]? = some (some k) → cells[i]? = some v → v.size ≤ sizes.getD k 0
+/-- A value is no larger than a bound at the sizes `sizes`. This is a `Prop`. -/
+abbrev SizeOk (sizes : List Nat) (b : SizeLin) (v : Val) : Prop := v.size ≤ b.eval sizes
 
-/-- The fact a variable bound to a term starts with: what is known of `x` for `x` itself and for
-the length of `x`, and nothing otherwise. -/
-def factOf (facts : Facts) : Exp → Option Nat
-  | .atom (.var j) => facts.getD j none
+/-- The cells hold what the facts say, as `ok` reads a fact of a value, such as `SizeOk` at the
+sizes of the arguments. This is a `Prop`. -/
+def FactsHold (ok : SizeLin → Val → Prop) (facts : Facts) (cells : List Val) : Prop :=
+  ∀ (i : Nat) (b : SizeLin) (v : Val), facts[i]? = some (some b) → cells[i]? = some v → ok b v
+
+/-- What is known of the size of an atom's value: a known variable's fact and a literal's number. -/
+def atomFact (facts : Facts) : Atom → Option SizeLin
+  | .var j => facts.getD j none
+  | .lit _ n => some (.ofNat n)
+  | .unit => none
+
+/-- The fact a variable bound to a term starts with: what is known of an atom, of `x` for the
+length of `x`, and of the upper end of a slice for the slice, and nothing otherwise. -/
+def factOf (facts : Facts) : Exp → Option SizeLin
+  | .atom a => atomFact facts a
   | .len (.var j) => facts.getD j none
+  | .slice _ _ _ hi => atomFact facts hi
   | _ => none
 
 /-- Whether an assignment of a place may leave the size of every known cell as it was: the place
@@ -225,15 +236,14 @@ def guardSnapshot? : Exp → Option Nat
       (.ite (.var 0) .brk (.atom .unit))) _ => some snapshot
   | _ => none
 
-/-- The argument whose size bounds a loop's upper bound `hi`, when `hi` is a known variable. -/
-def knownBound (facts : Facts) : Atom → Option Nat
+/-- What bounds a loop's upper bound `hi`, when `hi` is a known variable. -/
+def knownBound (facts : Facts) : Atom → Option SizeLin
   | .var j => facts.getD j none
   | .lit .. | .unit => none
 
-/-- The argument whose size bounds the snapshot at which a loop's body leaves, when the body
-starts with `guardTerm` at a known snapshot and keeps the facts, so that the snapshot keeps its
-fact at every iteration. -/
-def guardedBound (facts : Facts) (body : Exp) : Option Nat :=
+/-- What bounds the snapshot at which a loop's body leaves, when the body starts with `guardTerm`
+at a known snapshot and keeps the facts, so that the snapshot keeps its fact at every iteration. -/
+def guardedBound (facts : Facts) (body : Exp) : Option SizeLin :=
   (guardSnapshot? body).bind fun snapshot =>
     if body.keeps (none :: facts) then facts.getD snapshot none else none
 
@@ -244,13 +254,13 @@ the sizes, and the static bound times the body otherwise. -/
 def loopSized (facts : Facts) (hi : Atom) (limit : Nat) (body : Exp) (bodyBound : SizeLin) :
     SizeLin :=
   match bodyBound.isConst, knownBound facts hi, guardedBound facts body with
-  | true, some k, _ => .plus 1 (.single k bodyBound.const)
-  | true, none, some k => .plus (1 + bodyBound.const) (.single k bodyBound.const)
+  | true, some b, _ => .plus 1 (.scale bodyBound.const b)
+  | true, none, some b => .plus (1 + bodyBound.const) (.scale bodyBound.const b)
   | _, _, _ => .plus 1 (.scale limit bodyBound)
 
 /-- The fact of the variable a `let` binds to `bound` for its body: `factOf`, when the body keeps
 it, so that a variable the body assigns is not known and its assignments keep the other facts. -/
-def letFact (facts : Facts) (bound body : Exp) : Option Nat :=
+def letFact (facts : Facts) (bound body : Exp) : Option SizeLin :=
   if body.keeps [factOf facts bound] then factOf facts bound else none
 
 mutual
@@ -277,7 +287,7 @@ end
 
 /-- The facts at a function's entry: each parameter's cell is no larger than its argument. The
 last parameter is variable 0. -/
-def entryFacts (params : Nat) : Facts := (List.range params).reverse.map some
+def entryFacts (params : Nat) : Facts := (List.range params).reverse.map fun k => some (.single k 1)
 
 /-- The bound on the steps of a run of a function's body, as a linear function in the sizes of its
 arguments. -/
