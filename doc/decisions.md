@@ -2477,3 +2477,32 @@ ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
 - `subst_vars` over goals with many hypotheses about arrays of size `n` is the slowest step, so the
   proof substitutes once and turns the loop's count of iterations into two inequalities, which
   `subst_vars` leaves alone.
+
+## The LZ4 compressor's round trip (E1)
+
+`encodeBlock` now promises that its output decompresses to its input, for every input it accepts
+and every capacity at least the input's length.
+
+```lean
+ensures ∀ k, result = ok k → k ≤ dst.len ∧
+  ∀ cap, src.len ≤ cap → Spec.decompress (dst'.toList.take k) cap = some src.toList
+```
+
+- Each part of the compressor states the bytes it appends: `putExt` the bytes `Enc.extBytes`,
+  `putLiterals` the token and literals `Enc.litBytes`, and `putMatch` the offset and extension
+  `Enc.matchBytes`. A sticky writer may fail, so each says this only when the writer's flag is
+  still set, and that the flag was set before the call.
+- `read4` returns `Enc.quad`, the four bytes at a position, and `matchLength` that the bytes past
+  the first four agree at the two positions over the length it returns. Equal values of `read4`
+  give the first four, and the two together are the fact that a match copies bytes equal to the
+  ones it replaces, which `Enc.copyMatch_take` turns into the input.
+- The loop's invariant `Enc.Prefix` is stated about the parse that `Spec.decompress` runs, fused
+  with its expansion: whatever bytes follow, the parse of what is written and those bytes is the
+  parse of those bytes from the input before `anchor`. This needs no lemma about the parse of a
+  concatenation, only that the parse of one sequence followed by more bytes is that sequence's
+  output and the parse of the rest, `Enc.blockFrom_seq`.
+- The decoder fails when the output would pass its capacity, so the round trip is stated at every
+  capacity of at least the input's length, the form a caller with a fixed output array needs.
+- `Examples/Lz4RoundTrip.lean` puts the two specifications together as `encode_decode`: a block
+  that `encodeBlock` wrote decodes under `decodeBlock` to the input. It is a theorem about the
+  two postconditions and needs nothing of either body.

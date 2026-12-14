@@ -28,7 +28,9 @@ agree and the offset fits in two bytes. Any value in the table is safe, because 
 checked before it is used. The compressor writes through a sticky writer, so it tests for room
 once, at the end. It keeps the rules of the format that the reference decoder relies on: the last
 five bytes are literals and no match starts in the last twelve. `matchLength`, `putLiterals`,
-`putMatch` and `putExt` are its parts, each with a contract that bounds the lengths it handles.
+`putMatch` and `putExt` are its parts, each with a contract that bounds the lengths it handles
+and says which bytes it appends. Its proved specification says that the block it writes
+decompresses, under `Spec.decompress`, to its input.
 -/
 
 set_option experimental.vcgen true
@@ -202,62 +204,154 @@ mp prove decodeBlock by
 
 -- The extension of a length of at least 15: `rest` is the length less 15, written as bytes of 255
 -- and one smaller byte.
-mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ 65536 : Unit := do
-  for _ in 0...<min (rest / 255) 258 do
+set_option mp.autoProve false in
+mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ 65536
+    ensures w'.ok → w.ok ∧ w'.written = w.written ++ (Enc.extBytes rest).map UInt8.toNat :
+    Unit := do
+  for _ in 0...<min (rest / 255) 258 invariant pref _ =>
+      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
+        written (w_data.toList.map UInt8.toNat) w.lo ++
+          List.replicate (min pref.length (rest / 255)) 255) do
     w.put 255
   w.put (rest % 255).toUInt8
 
--- The token of a sequence, with the match nibble `mTok`, then its literals.
-mp def putLiterals (w : &mut Sticky UInt8) (lits : &[UInt8]) (mTok : UInt8)
-    requires lits.len ≤ 65536 ∧ mTok < 16 : Unit := do
-  let litLen := lits.len
-  let litTok := if litLen < 15 then litLen else 15
-  w.put (litTok * 16 + mTok.toUsize).toUInt8
-  if litLen >= 15 then putExt (&mut w) (litLen - 15)
-  for k in 0...<min litLen 65536 do
-    w.put lits[k]
+mp prove putExt by
+  mp_vcgen
+  all_goals try have hsp := Range.split_usize hsplit
+  all_goals try grind (gen := 32) [putExt.Pre, putExt.Post, Lib.Writer.stickyPut.Pre,
+    Lib.Writer.stickyPut.Post, Millipede.Range.bounds_of_split, Millipede.sizeMax,
+    List.append_assoc, List.append_nil, Enc.map_extBytes, Enc.replicate_min_succ,
+    Millipede.length_range_usize, UInt8.toNat_ofNat]
+  next =>
+    intro hok
+    obtain ⟨h1, h2⟩ := hinv hok
+    refine ⟨h1, ?_⟩
+    rw [h2, Millipede.length_range_usize]
+    simp only [putExt.Pre, decide_eq_true_eq] at *
+    congr 2; omega
+  next =>
+    mp_split_hyps
+    simp only [Lib.Writer.stickyPut.Post, Nat.zero_add, Nat.sub_zero, List.length_append,
+      List.length_cons, List.length_nil, decide_eq_true_eq, Nat.not_le, Slice.toList_ofVector,
+      and_self, ↓reduceIte, Nat.le_refl] at *
+    grind [Enc.replicate_min_succ, List.append_assoc]
+  next =>
+    mp_split_hyps
+    simp only [Lib.Writer.stickyPut.Post, putExt.Post, Nat.zero_add, Nat.sub_zero,
+      Millipede.length_range_usize, Slice.toList_ofVector, and_self, ↓reduceIte, Nat.le_refl,
+      Enc.map_extBytes] at *
+    grind [List.append_assoc, putExt.Pre]
 
 -- The offset and the extension of the match length of a sequence.
+set_option mp.autoProve false in
 mp def putMatch (w : &mut Sticky UInt8) (offset : usize) (mlen : usize)
-    requires offset < 65536 ∧ 4 ≤ mlen ∧ mlen ≤ 65536 : Unit := do
+    requires offset < 65536 ∧ 4 ≤ mlen ∧ mlen ≤ 65536
+    ensures w'.ok → w.ok ∧
+      w'.written = w.written ++ (Enc.matchBytes offset mlen).map UInt8.toNat : Unit := do
   w.put (offset % 256).toUInt8
   w.put (offset / 256 % 256).toUInt8
   if mlen - 4 >= 15 then putExt (&mut w) (mlen - 4 - 15)
 
+mp prove putMatch by
+  mp_vcgen
+  all_goals try grind (gen := 32) [putMatch.Pre, putMatch.Post, putExt.Pre, putExt.Post,
+    Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Millipede.sizeMax,
+    List.append_assoc, List.append_nil, Enc.matchBytes]
+
 -- The four bytes at `i` as a little-endian number, which the compressor hashes and compares.
-mp def read4 (s : &[UInt8]) (i : usize) requires i + 4 ≤ s.len : UInt64 :=
+set_option mp.autoProve false in
+mp def read4 (s : &[UInt8]) (i : usize) requires i + 4 ≤ s.len
+    ensures result = Enc.quad s.toList i : UInt64 :=
   s[i].toUInt64 ||| s[i + 1].toUInt64 <<< 8 ||| s[i + 2].toUInt64 <<< 16 ||| s[i + 3].toUInt64 <<< 24
 
+mp prove read4 by
+  mp_vcgen
+  case post =>
+    simp only [read4.Post, Nat.zero_add]
+    rw [Enc.toNat_read4 _ _ (by first | omega | simp_all | (simp_all; omega))]
+    try simp
+  all_goals grind [read4.Pre, Millipede.sizeMax]
+
 -- The length of the match between `a` and `b`, at least the four bytes already compared and at
--- most `limit`.
+-- most `limit`, over which the bytes at the two positions agree.
 set_option mp.autoProve false in
 mp def matchLength (src : &[UInt8]) (a : usize) (b : usize) (limit : usize)
     requires a < b ∧ b + limit ≤ src.len ∧ 4 ≤ limit ∧ limit ≤ 65536
-    ensures 4 ≤ result ∧ result ≤ limit : usize := do
+    ensures 4 ≤ result ∧ result ≤ limit ∧
+      ∀ j, 4 ≤ j → j < result → src.toList[a + j]? = src.toList[b + j]? : usize := do
   let mut k : usize := 4
-  for _ in 0...<65536 do
+  for _ in 0...<65536 invariant pref _ => 4 ≤ k' ∧ k' ≤ limit ∧
+      ∀ j, 4 ≤ j → j < k' → src.toList[a + j]? = src.toList[b + j]? do
     if k >= limit then break
     if src[a + k] != src[b + k] then break
     k := k + 1
   k
 
 mp prove matchLength by
-  intro src a b limit
-  vcgen [matchLength, matchLength.Pre, matchLength.Post] invariants
-    · fun _ _ (s : Option Empty × Nat) => 4 ≤ s.2 ∧ s.2 ≤ limit
-  all_goals grind [matchLength.Pre, matchLength.Post]
+  mp_vcgen
+  all_goals try grind [matchLength.Pre, matchLength.Post, Millipede.sizeMax]
+  all_goals try (
+    obtain ⟨h4, hl, heq⟩ := hinv
+    simp only [bne_iff_ne, ne_eq, Decidable.not_not, Nat.zero_add, decide_eq_true_eq,
+      Nat.not_le] at *
+    refine ⟨by omega, by omega, fun j hj1 hj2 => ?_⟩
+    by_cases hj : j < k'
+    · exact heq j hj1 hj
+    · obtain rfl : j = k' := by omega
+      rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)]
+      simpa [Slice.toVector] using ‹src.toVector[a + j] = src.toVector[b + j]›)
 
--- The literals start at `anchor` and the search is at `pos`, and the proof's invariant is only that
--- `anchor ≤ pos ≤ len`; every other bound comes from a test or a callee's contract.
+-- The token of a sequence, with the match nibble `mTok`, then its literals.
+set_option mp.autoProve false in
+mp def putLiterals (w : &mut Sticky UInt8) (lits : &[UInt8]) (mTok : UInt8)
+    requires lits.len ≤ 65536 ∧ mTok < 16
+    ensures w'.ok → w.ok ∧
+      w'.written = w.written ++ (Enc.litBytes lits.toList mTok).map UInt8.toNat : Unit := do
+  let litLen := lits.len
+  let litTok := if litLen < 15 then litLen else 15
+  w.put (litTok * 16 + mTok.toUsize).toUInt8
+  if litLen >= 15 then putExt (&mut w) (litLen - 15)
+  for k in 0...<min litLen 65536 invariant pref _ =>
+      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
+        written (w_data.toList.map UInt8.toNat) w.lo ++
+          (lits.toList.take (min pref.length lits.toList.length)).map UInt8.toNat) do
+    w.put lits[k]
+
+mp prove putLiterals by
+  mp_vcgen
+  all_goals try have hsp := Range.split_usize hsplit
+  all_goals try grind (gen := 32) [putLiterals.Pre, putLiterals.Post, putExt.Pre, putExt.Post,
+    Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Millipede.Range.bounds_of_split,
+    Millipede.sizeMax, List.append_assoc, List.append_nil, Enc.map_litBytes, Enc.take_min_succ,
+    Millipede.length_range_usize, UInt8.toNat_ofNat, Enc.ite_min_15]
+  all_goals
+    mp_split_hyps
+    simp only [Lib.Writer.stickyPut.Post, putExt.Post, putLiterals.Post, putLiterals.Pre,
+      Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector, and_self,
+      ↓reduceIte, Nat.le_refl, Enc.map_litBytes, List.length_append, List.length_cons, List.length_nil, decide_eq_true_eq, Nat.not_le,
+      Slice.toVector, Vector.getElem_mk, List.getElem_toArray, Slice.len] at *
+    try subst_vars
+  all_goals first
+    | grind [List.append_assoc, Enc.take_min_succ, putExt.Pre, List.take_length, Nat.min_def]
+    | (intro hok; obtain ⟨h1, h2⟩ := hinv hok; refine ⟨h1, ?_⟩; rw [h2]; congr 3; omega)
+
+-- The literals start at `anchor` and the search is at `pos`. The invariant says that the bytes
+-- written so far are whole sequences that decompress to the input before `anchor`, and the
+-- last sequence's literals then complete it.
 set_option mp.autoProve false in
 mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mut [UInt8])
-    requires src.len ≤ 65536 ensures ∀ k, result = ok k → k ≤ dst.len : Result Unit usize := do
+    requires src.len ≤ 65536
+    ensures ∀ k, result = ok k → k ≤ dst.len ∧
+      ∀ cap, src.len ≤ cap → Spec.decompress (dst'.toList.take k) cap = some src.toList :
+    Result Unit usize := do
   let len := src.len
   let mut w := dst.sticky
   let mut anchor : usize := 0
   let mut pos : usize := 0
   if len >= 13 then
-    for _ in 0...<65536 do
+    for _ in 0...<65536 invariant pref _ => anchor' ≤ pos' ∧ pos' ≤ src.len ∧
+        (w_ok' → Enc.Prefix (written (dst'.toList.map UInt8.toNat) w'.lo)
+          (src.toList.take anchor')) do
       if pos + 12 > len then break
       let v := read4 src pos
       let h := ((v *% 2654435761) >>> 20) % 4096
@@ -276,12 +370,56 @@ mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mu
   w.finish
 
 mp prove encodeBlock by
-  intro src hashes dst
-  vcgen [encodeBlock, encodeBlock.Pre] invariants
-    · fun _ _ (s : Option Empty × Arr UInt64 4096 × Arr UInt8 dst.len × Bool × Window 0 dst.len ×
-          Nat × Nat) => s.2.2.2.2.2.1 ≤ s.2.2.2.2.2.2 ∧ s.2.2.2.2.2.2 ≤ src.len
-  all_goals grind [encodeBlock.Pre, encodeBlock.Post, putLiterals.Pre, putMatch.Pre,
-    matchLength.Pre, matchLength.Post, read4.Pre]
+  mp_vcgen
+  all_goals try grind [encodeBlock.Pre, encodeBlock.Post, putLiterals.Pre, putMatch.Pre,
+    matchLength.Pre, matchLength.Post, read4.Pre, Millipede.sizeMax,
+    Millipede.Range.bounds_of_split]
+  all_goals
+    mp_split_hyps
+    simp only [read4.Post, matchLength.Post, putLiterals.Post, putMatch.Post, encodeBlock.Pre,
+      Slice.toList_ofVector, Slice.toList_toVector, Enc.ite_slice, and_self, ↓reduceIte,
+      Nat.zero_add, Nat.add_zero, Nat.sub_zero, List.take_zero, true_and, Scalar.toNat_usize,
+      Scalar.toNat_u64, beq_iff_eq, decide_eq_true_eq] at *
+  -- Nothing is written before the loop.
+  case loop_entry =>
+    refine ⟨by omega, by omega, fun _ => ?_⟩
+    rw [show x.lo = 0 by omega]
+    exact Enc.prefix_nil
+  -- A sequence with a match extends the invariant, in each of the two cases of its token.
+  all_goals try (
+    refine ⟨by omega, by omega, fun hb => ?_⟩
+    obtain ⟨-, -, hm⟩ := ‹4 ≤ _ ∧ _ ≤ _ ∧ ∀ j, _›
+    simp only [UInt64.lt_iff_toNat_lt, UInt64.toNat_sub, UInt64.toNat_ofNat] at *
+    apply Enc.prefix_step anchor' pos' hm <;> first
+      | assumption | omega | (exact Eq.symm ‹_›) | grind | (simp [UInt8.toNat_ofNat]; omega))
+  -- The last literals complete the block, after the loop or without it.
+  case loop_exit =>
+    intro k hk
+    obtain rfl : w.lo = k := by cases hk; rfl
+    have hlw := w.inside
+    simp only [Slice.len] at *
+    refine ⟨by omega, fun cap hcap => ?_⟩
+    obtain ⟨hok, hw⟩ := ‹_ = true → w_ok' = true ∧ _› ‹_›
+    have he : List.take anchor' src.toList ++ x.toList = src.toList := by
+      rw [‹x.toList = _›, List.take_of_length_le (l := List.drop anchor' src.toList) (by simp),
+        List.take_append_drop]
+    rw [← he]
+    refine Enc.decompress_of_prefix (‹w_ok' = true → _› hok) ?_ ?_
+    · rw [List.map_take]
+      simp only [written, UInt8.toNat_zero] at * <;> grind
+    · rw [← List.length_append, he] <;> omega
+  case post =>
+    intro k hk
+    obtain rfl : w.lo = k := by cases hk; rfl
+    have hlw := w.inside
+    simp only [Slice.len] at *
+    refine ⟨by omega, fun cap hcap => ?_⟩
+    have hw := ‹_ = true → _› ‹_›
+    rw [show src.toList = [] ++ x.toList by simp [*]]
+    refine Enc.decompress_of_prefix Enc.prefix_nil ?_ ?_
+    · rw [List.map_take]
+      simp only [written, UInt8.toNat_zero] at * <;> grind
+    · simp only [List.length_nil, Nat.zero_add, *] <;> omega
 
 end Millipede.Examples.Lz4
 

@@ -19,6 +19,15 @@ that the end of the block agrees with the decoder's test at the end, and `Decode
 puts them together by induction over the bytes read. The decoder's invariant `Decoder.Tracks`
 says that its variables are `upto` of the bytes it has read, and `Decoder.finish_upto` is what
 the decoder's last test gives.
+
+The compressor `encodeBlock` writes a block one sequence at a time. `Enc.litBytes` and
+`Enc.matchBytes` are the bytes of a sequence's two halves as its parts write them, and
+`Enc.blockFrom_seq` says that the parse of a sequence followed by more bytes is that sequence's
+output followed by the parse of the rest. The compressor's invariant `Enc.Prefix` says that the
+bytes written so far parse to the input before the literals not yet written. `Enc.copyMatch_take`
+says that a match whose bytes agree with the bytes it replaces copies the input, which
+`Enc.prefix_step` uses to extend the invariant by one sequence, and `Enc.decompress_of_prefix`
+closes the block with its last literals.
 -/
 
 @[expose] public section
@@ -822,3 +831,275 @@ theorem take_copy_step {n pos k off c c' : Nat} {base : List UInt8} {d : Vector 
   rw [take_set_copy d h hoff hpos (by omega), hprev, copyMatch_add]
 
 end Millipede.Examples.Lz4.Decoder
+
+/-! ## The compressor's output -/
+
+namespace Millipede.Examples.Lz4.Enc
+
+open Millipede.Examples.Lz4.Spec
+
+/-- The bytes that extend a length by `rest`: as many bytes of 255 as fit, then the remainder. -/
+def extBytes (rest : Nat) : List UInt8 :=
+  List.replicate (rest / 255) 255 ++ [(rest % 255).toUInt8]
+
+/-- The token of a sequence with `count` literals and the match nibble `mTok`, the extension of
+the literal length and the literals. -/
+def litBytes (lits : List UInt8) (mTok : Nat) : List UInt8 :=
+  (min lits.length 15 * 16 + mTok).toUInt8 ::
+    ((if 15 ≤ lits.length then extBytes (lits.length - 15) else []) ++ lits)
+
+/-- A match's two-byte little-endian offset and the extension of its length. -/
+def matchBytes (offset mlen : Nat) : List UInt8 :=
+  (offset % 256).toUInt8 :: (offset / 256 % 256).toUInt8 ::
+    (if 15 ≤ mlen - 4 then extBytes (mlen - 4 - 15) else [])
+
+theorem toNat_toUInt8 {r : Nat} (h : r < 256) : r.toUInt8.toNat = r := by
+  simp [Nat.toUInt8, Nat.mod_eq_of_lt h]
+
+theorem extend_extBytes (acc rest : Nat) (more : List UInt8) :
+    extend acc (extBytes rest ++ more) = some ⟨acc + rest, more⟩ := by
+  have hr : (rest % 255).toUInt8.toNat = rest % 255 := toNat_toUInt8 (by omega)
+  have hne : (rest % 255).toUInt8 ≠ 255 := fun h => by
+    have := congrArg UInt8.toNat h; simp only [hr] at this; simp at this; omega
+  suffices ∀ q acc, extend acc (List.replicate q 255 ++ (rest % 255).toUInt8 :: more) =
+      some ⟨acc + 255 * q + rest % 255, more⟩ by
+    simp only [extBytes, List.append_assoc, List.singleton_append, this]
+    congr 2; omega
+  intro q
+  induction q with
+  | zero => intro acc; simp [extend, hne, hr]
+  | succ q ih =>
+    intro acc
+    simp only [List.replicate_succ, List.cons_append, extend, ↓reduceIte, ih]
+    congr 2; omega
+
+theorem lengthOf_lits (len : Nat) (more : List UInt8) :
+    lengthOf (min len 15) 0 ((if 15 ≤ len then extBytes (len - 15) else []) ++ more) =
+      some ⟨len, more⟩ := by
+  unfold lengthOf
+  split
+  · rw [ite_eq_left (by omega), extend_extBytes]; congr 2; omega
+  · rw [ite_eq_right (by omega)]; simp; omega
+
+theorem lengthOf_match {mlen mTok : Nat} (more : List UInt8) (h4 : 4 ≤ mlen)
+    (htok : mTok = min (mlen - 4) 15) :
+    lengthOf mTok 4 ((if 15 ≤ mlen - 4 then extBytes (mlen - 4 - 15) else []) ++ more) =
+      some ⟨mlen, more⟩ := by
+  subst htok
+  unfold lengthOf
+  split
+  · rw [ite_eq_left (by omega), extend_extBytes]; congr 2; omega
+  · rw [ite_eq_right (by omega)]; simp; omega
+
+theorem token_div {len mTok : Nat} (h : mTok < 16) :
+    (min len 15 * 16 + mTok).toUInt8.toNat / 16 = min len 15 := by
+  rw [toNat_toUInt8 (by omega)]; omega
+
+theorem token_mod {len mTok : Nat} (h : mTok < 16) :
+    (min len 15 * 16 + mTok).toUInt8.toNat % 16 = mTok := by
+  rw [toNat_toUInt8 (by omega)]; omega
+
+/-- The last sequence of a block, its literals, ends the block with them. -/
+theorem blockFrom_last (cap : Nat) (out lits : List UInt8) :
+    blockFrom cap out (litBytes lits 0) = ending cap (out ++ lits) := by
+  simp only [litBytes, blockFrom_cons, token_div (by omega : 0 < 16), lengthOf_lits,
+    Option.bind_some, withLits, Nat.lt_irrefl, ↓reduceIte, List.take_length, List.drop_length,
+    afterLits]
+
+/-- A sequence with a match, followed by more bytes, is its literals and its match, then the rest
+of the block after them. -/
+theorem blockFrom_seq {cap off mlen mTok : Nat} (out lits more : List UInt8) (h4 : 4 ≤ mlen)
+    (htok : mTok = min (mlen - 4) 15) (hoff : 0 < off) (hle : off ≤ out.length + lits.length)
+    (hlt : off < 65536) :
+    blockFrom cap out (litBytes lits mTok ++ (matchBytes off mlen ++ more)) =
+      blockFrom cap (copyMatch off (out ++ lits) mlen) more := by
+  have hm : mTok < 16 := by omega
+  have hlo : (off % 256).toUInt8.toNat = off % 256 := toNat_toUInt8 (by omega)
+  have hhi : (off / 256 % 256).toUInt8.toNat = off / 256 % 256 := toNat_toUInt8 (by omega)
+  have hoff' : off % 256 + 256 * (off / 256 % 256) = off := by omega
+  simp only [litBytes, List.cons_append, List.append_assoc, blockFrom_cons, token_div hm,
+    token_mod hm, lengthOf_lits, Option.bind_some, withLits, List.length_append]
+  rw [ite_eq_right (by omega), List.take_left' rfl, List.drop_left' rfl]
+  simp only [matchBytes, List.cons_append, afterLits, hlo, hhi, hoff', afterOffset,
+    lengthOf_match more h4 htok, Option.bind_some, List.length_append]
+  rw [ite_eq_left ⟨hoff, hle⟩]
+
+/-- A match inside `src`, from `s` to the position `p`, whose bytes agree with the bytes at `p`,
+copies those bytes. -/
+theorem copyMatch_take {src : List UInt8} {s p k : Nat} (hs : s < p) (hk : p + k ≤ src.length)
+    (heq : ∀ j, j < k → src[s + j]? = src[p + j]?) :
+    copyMatch (p - s) (src.take p) k = src.take (p + k) := by
+  induction k with
+  | zero => simp [copyMatch]
+  | succ k ih =>
+    rw [copyMatch_add, ih (by omega) (fun j hj => heq j (by omega)), copyMatch_one,
+      ← Nat.add_assoc, List.take_add_one]
+    have h1 : (src.take (p + k)).length = p + k := by simp; omega
+    have h2 : src[s + k]'(by omega) = src[p + k]'(by omega) := by
+      have := heq k (by omega)
+      rwa [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega),
+        Option.some.injEq] at this
+    simp only [h1, show p + k - (p - s) = s + k by omega, List.getD_eq_getElem?_getD,
+      List.getElem?_take, show s + k < p + k by omega, ↓reduceIte,
+      List.getElem?_eq_getElem (by omega : s + k < src.length),
+      List.getElem?_eq_getElem (by omega : p + k < src.length), Option.getD_some,
+      Option.toList_some, h2]
+
+/-- The bytes `W` the compressor has written, read back as bytes, make the start of a block that
+decompresses to `out`: whatever follows them decompresses as it would after `out`. -/
+def Prefix (W : List Nat) (out : List UInt8) : Prop :=
+  ∀ cap more, blockFrom cap [] (W.map Nat.toUInt8 ++ more) = blockFrom cap out more
+
+theorem map_toUInt8_toNat (l : List UInt8) : (l.map UInt8.toNat).map Nat.toUInt8 = l := by
+  simp [Function.comp_def, Nat.toUInt8]
+
+theorem prefix_nil : Prefix [] [] := fun _ _ => rfl
+
+theorem prefix_seq {W : List Nat} {out lits : List UInt8} {off mlen mTok : Nat}
+    (h : Prefix W out) (h4 : 4 ≤ mlen) (htok : mTok = min (mlen - 4) 15) (hoff : 0 < off)
+    (hle : off ≤ out.length + lits.length) (hlt : off < 65536) :
+    Prefix (W ++ (litBytes lits mTok).map UInt8.toNat ++ (matchBytes off mlen).map UInt8.toNat)
+      (copyMatch off (out ++ lits) mlen) := by
+  intro cap more
+  simp only [List.map_append, map_toUInt8_toNat, List.append_assoc]
+  rw [h, blockFrom_seq out lits more h4 htok hoff hle hlt]
+
+theorem decompress_of_prefix {W : List Nat} {out lits block : List UInt8} {cap : Nat}
+    (h : Prefix W out) (hb : block.map UInt8.toNat = W ++ (litBytes lits 0).map UInt8.toNat)
+    (hcap : out.length + lits.length ≤ cap) : decompress block cap = some (out ++ lits) := by
+  have := congrArg (List.map Nat.toUInt8) hb
+  simp only [map_toUInt8_toNat, List.map_append] at this
+  rw [decompress_eq, this, h, blockFrom_last]
+  simp [ending, hcap]
+
+/-- The four bytes of `l` from `i` as a little-endian number, which `read4` computes. -/
+def quad (l : List UInt8) (i : Nat) : Nat :=
+  (l.getD i 0).toNat + 2 ^ 8 * (l.getD (i + 1) 0).toNat + 2 ^ 16 * (l.getD (i + 2) 0).toNat +
+    2 ^ 24 * (l.getD (i + 3) 0).toNat
+
+/-- Two places with the same four bytes as a number have the same four bytes. -/
+theorem quad_eq {l : List UInt8} {i j : Nat} (h : quad l i = quad l j) (t : Nat) (ht : t < 4) :
+    l.getD (i + t) 0 = l.getD (j + t) 0 := by
+  unfold quad at h
+  have := (l.getD i 0).toNat_lt; have := (l.getD (i + 1) 0).toNat_lt
+  have := (l.getD (i + 2) 0).toNat_lt; have := (l.getD (i + 3) 0).toNat_lt
+  have := (l.getD j 0).toNat_lt; have := (l.getD (j + 1) 0).toNat_lt
+  have := (l.getD (j + 2) 0).toNat_lt; have := (l.getD (j + 3) 0).toNat_lt
+  rw [← UInt8.toNat_inj]
+  match t, ht with
+  | 0, _ => simp only [Nat.add_zero]; omega
+  | 1, _ => omega
+  | 2, _ => omega
+  | 3, _ => omega
+
+theorem or_mul {x y k : Nat} (hx : x < 2 ^ k) : x ||| y * 2 ^ k = x + 2 ^ k * y := by
+  rw [Nat.or_comm, Nat.mul_comm, ← Nat.two_pow_add_eq_or_of_lt hx]; omega
+
+/-- The bitwise little-endian word of four bytes, as `read4` computes it, is their number. -/
+theorem toNat_word4 (a b c d : UInt8) :
+    (a.toUInt64 ||| b.toUInt64 <<< 8 ||| c.toUInt64 <<< 16 ||| d.toUInt64 <<< 24).toNat =
+      a.toNat + 2 ^ 8 * b.toNat + 2 ^ 16 * c.toNat + 2 ^ 24 * d.toNat := by
+  have ha := a.toNat_lt; have hb := b.toNat_lt; have hc := c.toNat_lt; have hd := d.toNat_lt
+  simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64, Nat.shiftLeft_eq,
+    UInt64.reduceToNat, Nat.reduceMod]
+  rw [Nat.mod_eq_of_lt (by omega : b.toNat * 2 ^ 8 < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : c.toNat * 2 ^ 16 < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : d.toNat * 2 ^ 24 < 2 ^ 64),
+    or_mul (x := a.toNat) (by omega), or_mul (x := a.toNat + 2 ^ 8 * b.toNat) (by omega),
+    or_mul (x := a.toNat + 2 ^ 8 * b.toNat + 2 ^ 16 * c.toNat) (by omega)]
+
+theorem map_extBytes (rest : Nat) :
+    (extBytes rest).map UInt8.toNat = List.replicate (rest / 255) 255 ++ [rest % 255] := by
+  simp [extBytes, List.map_replicate, toNat_toUInt8 (by omega : rest % 255 < 256)]
+
+theorem replicate_min_succ {a q : Nat} {x : Nat} (h : a < q) :
+    List.replicate (min (a + 1) q) x = List.replicate (min a q) x ++ [x] := by
+  rw [show min (a + 1) q = min a q + 1 by omega, List.replicate_succ']
+
+/-- The bitwise word of the four bytes of an array from `i`, as `read4` computes it, is `quad` of
+them. -/
+theorem toNat_read4 {n : Nat} (v : Vector UInt8 n) (i : Nat) (h : i + 3 < n) :
+    (v[i].toUInt64 ||| v[i + 1].toUInt64 <<< 8 ||| v[i + 2].toUInt64 <<< 16 |||
+      v[i + 3].toUInt64 <<< 24).toNat = quad v.toList i := by
+  have e : ∀ j (hj : j < n), v.toList.getD j 0 = v[j] := by
+    intro j hj; simp [List.getD_eq_getElem?_getD, hj]
+  rw [toNat_word4, quad, e i (by omega), e (i + 1) (by omega), e (i + 2) (by omega),
+    e (i + 3) (by omega)]
+
+theorem take_min_succ {l : List UInt8} {a : Nat} (h : a < l.length) :
+    (l.take (min (a + 1) l.length)).map UInt8.toNat =
+      (l.take (min a l.length)).map UInt8.toNat ++ [l[a].toNat] := by
+  rw [show min (a + 1) l.length = a + 1 by omega, show min a l.length = a by omega,
+    List.take_add_one, List.getElem?_eq_getElem h, List.map_append]
+  rfl
+
+theorem ite_min_15 (len : Nat) : (if len < 15 then len else 15) = min len 15 := by
+  split <;> omega
+
+theorem map_litBytes (lits : List UInt8) (mTok : Nat) :
+    (litBytes lits mTok).map UInt8.toNat =
+      (min lits.length 15 * 16 + mTok) % 256 ::
+        ((if 15 ≤ lits.length then (extBytes (lits.length - 15)).map UInt8.toNat else []) ++
+          lits.map UInt8.toNat) := by
+  simp only [litBytes, List.map_cons, List.map_append]
+  split <;> simp [Nat.toUInt8, UInt8.toNat_ofNat]
+
+/-- A sequence the compressor writes keeps its invariant: its literals are the bytes from the
+anchor to the position `pos`, and its match, found at `c`, agrees with the bytes at `pos` in its
+first four bytes, by `quad`, and in the rest, by `matchLength`. -/
+theorem prefix_match {src lits : List UInt8} {W W2 : List Nat} {anchor pos c r mTok : Nat}
+    (h : Prefix W (src.take anchor)) (hlits : lits = (src.drop anchor).take (pos - anchor))
+    (hW : W2 = W ++ (litBytes lits mTok).map UInt8.toNat ++
+      (matchBytes (pos - c) r).map UInt8.toNat)
+    (hap : anchor ≤ pos) (hc : c < pos) (hoff : pos - c < 65536) (h4 : 4 ≤ r)
+    (hr : pos + r ≤ src.length) (htok : mTok = min (r - 4) 15) (hq : quad src c = quad src pos)
+    (hm : ∀ j, 4 ≤ j → j < r → src[c + j]? = src[pos + j]?) :
+    Prefix W2 (src.take (pos + r)) := by
+  subst hW hlits
+  have hlen : ((src.drop anchor).take (pos - anchor)).length = pos - anchor := by simp; omega
+  have := prefix_seq (off := pos - c) (lits := (src.drop anchor).take (pos - anchor)) h h4 htok
+    (by omega)
+    (by rw [List.length_take, hlen]; omega) hoff
+  have htake : src.take anchor ++ (src.drop anchor).take (pos - anchor) = src.take pos := by
+    rw [← List.take_add, show anchor + (pos - anchor) = pos by omega]
+  rw [htake, show pos - c = pos - c from rfl] at this
+  rw [← copyMatch_take hc hr]
+  · exact this
+  · intro j hj
+    by_cases h4j : 4 ≤ j
+    · exact hm j h4j hj
+    · have := quad_eq hq j (by omega)
+      rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD,
+        List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)] at this
+      simp only [Option.getD_some] at this
+      rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega), this]
+
+/-- The bytes of the slice `lo...<lo + len` of `l`, as a call that takes the slice reads them. -/
+theorem ite_slice (x l : List UInt8) (a b : Nat) :
+    (if a = 0 ∧ b = l.length then x = l else x = (l.drop a).take b) = (x = (l.drop a).take b) := by
+  split
+  · rename_i h; obtain ⟨rfl, rfl⟩ := h; simp
+  · rfl
+
+/-- `prefix_match` in the terms the compressor's proof has: the facts of the calls of `read4`,
+`matchLength`, `putLiterals` and `putMatch`, about the lists and the writers they were given. -/
+theorem prefix_step {src l2 l3 l4 lits : List UInt8} {W W2 WL WL0 WM WM0 : List Nat}
+    {ok0 ok1 ok2 : Bool} {r1 r2 : UInt64} (anchor pos : Nat) {c r mTok : Nat}
+    (hm : ∀ j, 4 ≤ j → j < r → l2[c + j]? = l2[pos + j]?) (hl2 : l2 = src)
+    (hM : ok2 = true → ok1 = true ∧ WM = WM0 ++ (matchBytes (pos - c) r).map UInt8.toNat)
+    (hL : ok1 = true → ok0 = true ∧ WL = WL0 ++ (litBytes lits mTok).map UInt8.toNat)
+    (h : ok0 = true → Prefix W (src.take anchor)) (hok : ok2 = true)
+    (hr1 : r1.toNat = quad l3 c) (hr2 : r2.toNat = quad l4 pos) (hr : r1 = r2)
+    (hl3 : l3 = src) (hl4 : l4 = src)
+    (hW : W2 = WM) (hW1 : WM0 = WL) (hW0 : WL0 = W)
+    (hlits : lits = (src.drop anchor).take (pos - anchor))
+    (hap : anchor ≤ pos) (hc : c < pos) (hoff : pos - c < 65536) (h4 : 4 ≤ r)
+    (hrl : pos + r ≤ src.length) (htok : mTok = min (r - 4) 15) :
+    Prefix W2 (src.take (pos + r)) := by
+  subst hl2 hl3 hl4 hr hW hW1 hW0
+  obtain ⟨h1, hM⟩ := hM hok
+  obtain ⟨h0, hL⟩ := hL h1
+  exact prefix_match (h h0) hlits (by rw [hM, hL]) hap hc hoff h4 hrl htok
+    (by rw [← hr1, ← hr2]) hm
+
+end Millipede.Examples.Lz4.Enc
