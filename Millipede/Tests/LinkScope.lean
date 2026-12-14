@@ -18,14 +18,14 @@ earlier whole-program premise, by name.
 open Millipede Millipede.Link
 
 /--
-info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (claims : FnClaims L)
-  (fn : FnBuild program) (facts : FnFacts program fn)
-  (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) : program.Realises fn.src.name
+info: Millipede.Link.FnBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (fn : FnBuild program)
+  (facts : FnFacts program fn) (callees : ∀ (sym : String), sym ∈ fn.sourceCalls → program.Realises sym) :
+  program.Realises fn.src.name
 -/
 #guard_msgs in #check FnBuild.realises
 
 /--
-info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts) (claims : FnClaims L)
+info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode L} (proved : L.Facts)
   (unit : UnitBuild program) (linked : UnitLinked program unit.step) (fn : FnBuild program) :
   fn ∈ unit.fns → program.Realises fn.src.name
 -/
@@ -35,16 +35,15 @@ info: Millipede.Link.UnitBuild.realises {L : LinkTarget} {program : ProgramCode 
 declarations it is compiled against, and `FnFacts` of the function alone. -/
 example {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) :
     UnitLinked program step ↔
-      (Driver.compileUnit L.toolchain step.imports step.module = .ok step.unit ∧
-        (∀ parts : Driver.UnitParts L.toolchain,
+      ((∀ parts : Driver.UnitParts L.toolchain,
           Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
           ∀ fn ∈ parts.rewritten.fns, ∀ sym sig, (sym, sig) ∈ Lower.externSites fn.body →
             program.CFn sym sig) ∧
         L.syscalls program.env = L.toolchain.syscalls ∧
-        UnitMeans program step ∧ ∀ decl ∈ step.imports, program.Realises decl.name) :=
-  ⟨fun linked => ⟨linked.compiled, linked.externs, linked.syscalls, linked.means, linked.imports⟩,
-    fun ⟨compiled, externs, syscalls, means, imports⟩ =>
-      ⟨compiled, externs, syscalls, means, imports⟩⟩
+        UnitMeans program step ∧
+        ∀ decl ∈ step.known, decl.generic = none → program.Realises decl.name) :=
+  ⟨fun linked => ⟨linked.externs, linked.syscalls, linked.means, linked.imports⟩,
+    fun ⟨externs, syscalls, means, imports⟩ => ⟨externs, syscalls, means, imports⟩⟩
 
 
 /-! The records the claims of the build give, and the claims themselves, pinned so that no
@@ -81,7 +80,7 @@ fields:
   Millipede.Link.FnBuild.dataFits : self.flatFn.dataBytes ≤ (L.frameOf self.allocated).dataBytes
   Millipede.Link.FnBuild.callSigs : ∀ (sym : String) (sig : Core.Sig),
       (sym, sig) ∈ Lower.callSites self.core.body → program.sigs sym = some sig
-  Millipede.Link.FnBuild.stack : L.stackNeed (program.placementAt self.addr) self.allocated =
+  Millipede.Link.FnBuild.stack : L.stackNeed (program.placementAt self.addr) self.allocated ≤
       program.symbolStack self.src.name
   Millipede.Link.FnBuild.declared : Driver.declare L.toolchain self.known
         { published := self.src, core := self.core, model := Driver.fnCostModel L.toolchain self.core,
@@ -90,7 +89,8 @@ fields:
   Millipede.Link.FnBuild.codeLength : Driver.checkCodeLength L.toolchain (Driver.fnCostModel L.toolchain self.core)
         self.core self.allocated =
       Except.ok ()
-  Millipede.Link.FnBuild.cost : program.symbolCost self.src.name = self.decl.bound
+  Millipede.Link.FnBuild.cost : ∀ (n : Nat),
+      program.symbolCost self.src.name = some n → ∃ b, self.decl.bound = some b ∧ b ≤ n
   Millipede.Link.FnBuild.knownCost : ∀ (sym : String) (d : Core.Decl),
       Core.Decl.find? self.known sym = some d → program.symbolCost sym = d.bound
   Millipede.Link.FnBuild.codeCalls : ∀ (sym : String),
@@ -117,14 +117,14 @@ constructor:
         (sp.toNat + L.retBytes) % 16 = 0 → L.dataAddrAt (L.frameOf allocated) sp % flatFn.dataAlign = 0)
     (dataFits : flatFn.dataBytes ≤ (L.frameOf allocated).dataBytes)
     (callSigs : ∀ (sym : String) (sig : Core.Sig), (sym, sig) ∈ Lower.callSites core.body → program.sigs sym = some sig)
-    (stack : L.stackNeed (program.placementAt addr) allocated = program.symbolStack src.name)
+    (stack : L.stackNeed (program.placementAt addr) allocated ≤ program.symbolStack src.name)
     (declared :
       Driver.declare L.toolchain known
           { published := src, core := core, model := Driver.fnCostModel L.toolchain core, allocated := allocated } =
         Except.ok decl)
     (codeLength :
       Driver.checkCodeLength L.toolchain (Driver.fnCostModel L.toolchain core) core allocated = Except.ok ())
-    (cost : program.symbolCost src.name = decl.bound)
+    (cost : ∀ (n : Nat), program.symbolCost src.name = some n → ∃ b, decl.bound = some b ∧ b ≤ n)
     (knownCost :
       ∀ (sym : String) (d : Core.Decl), Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound)
     (codeCalls :
@@ -152,7 +152,7 @@ fields:
         ∀ (sym : String),
           sym ∈ fn.sourceCalls →
             (∃ earlier, earlier < index ∧ Option.map (fun x => x.src.name) self.fns[earlier]? = some sym) ∨
-              ∃ decl, decl ∈ self.step.imports ∧ decl.name = sym
+              ∃ decl, decl ∈ self.step.known ∧ decl.name = sym ∧ decl.generic = none
   Millipede.Link.UnitBuild.inlinable : ∀ (index : Nat) (fn : FnBuild program),
       self.fns[index]? = some fn →
         fn.inlinable = Inline.visible self.step.imports (List.map (fun x => x.src) (List.take index self.fns))
@@ -169,7 +169,7 @@ constructor:
           ∀ (sym : String),
             sym ∈ fn.sourceCalls →
               (∃ earlier, earlier < index ∧ Option.map (fun x => x.src.name) fns[earlier]? = some sym) ∨
-                ∃ decl, decl ∈ step.imports ∧ decl.name = sym)
+                ∃ decl, decl ∈ step.known ∧ decl.name = sym ∧ decl.generic = none)
     (inlinable :
       ∀ (index : Nat) (fn : FnBuild program),
         fns[index]? = some fn →
@@ -244,7 +244,7 @@ fields:
                           L.patch (program.placementAt addr) asm = some bytes ∧
                             { base := addr, bytes := bytes } ∈ program.code
   Millipede.Link.UnitPlaced.decls : ∀ (decl : Core.Decl),
-      decl ∈ step.unit.interface.exports ++ step.imports →
+      decl ∈ step.unit.interface.exports ++ step.known →
         program.sigs decl.name = some decl.sig ∧
           program.symbolStack decl.name = decl.stack ∧ program.symbolCost decl.name = decl.bound
   Millipede.Link.UnitPlaced.syscalls : L.syscalls program.env = L.toolchain.syscalls
@@ -266,7 +266,7 @@ constructor:
                               { base := addr, bytes := bytes } ∈ program.code)
     (decls :
       ∀ (decl : Core.Decl),
-        decl ∈ step.unit.interface.exports ++ step.imports →
+        decl ∈ step.unit.interface.exports ++ step.known →
           program.sigs decl.name = some decl.sig ∧
             program.symbolStack decl.name = decl.stack ∧ program.symbolCost decl.name = decl.bound)
     (syscalls : L.syscalls program.env = L.toolchain.syscalls) : UnitPlaced program step
@@ -283,17 +283,18 @@ info: @unitBuilt : ∀ {L : LinkTarget} {program : ProgramCode L} {step : Compil
 info: structure Millipede.Link.UnitSetting {L : LinkTarget} (program : ProgramCode L) (step : CompileStep) : Prop
 number of parameters: 3
 fields:
-  Millipede.Link.UnitSetting.concrete : Driver.concrete step.module = true
+  Millipede.Link.UnitSetting.compiles : ∃ parts, StepFacts L.toolchain step parts
+  Millipede.Link.UnitSetting.concrete : ∀ (f : Core.Fn), f ∈ step.module.fns → f.params.isEmpty = true
   Millipede.Link.UnitSetting.distinct : (List.map (fun x => x.name) step.module.fns).Nodup
-  Millipede.Link.UnitSetting.compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit
   Millipede.Link.UnitSetting.cStack : ∀ (sym : String),
       sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack
   Millipede.Link.UnitSetting.placed : UnitPlaced program step
   Millipede.Link.UnitSetting.means : UnitMeans program step
 constructor:
   Millipede.Link.UnitSetting.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
-    (concrete : Driver.concrete step.module = true) (distinct : (List.map (fun x => x.name) step.module.fns).Nodup)
-    (compiled : Driver.compileUnit L.toolchain step.imports step.module = Except.ok step.unit)
+    (compiles : ∃ parts, StepFacts L.toolchain step parts)
+    (concrete : ∀ (f : Core.Fn), f ∈ step.module.fns → f.params.isEmpty = true)
+    (distinct : (List.map (fun x => x.name) step.module.fns).Nodup)
     (cStack : ∀ (sym : String), sym ∈ step.unit.cImports → program.symbolStack sym = Driver.cStack)
     (placed : UnitPlaced program step) (means : UnitMeans program step) : UnitSetting program step
 -/
@@ -335,7 +336,7 @@ fields:
       ¬sym ∈ declaredSymbols run.units → self.program.symbolStack sym = Driver.cStack
   Millipede.Link.ProgramBuilt.entries : ∀ (sym : String),
       sym = run.entry.init ∨ sym = run.entry.step →
-        (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym) ∧
+        (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
           (∃ addr, self.program.symbolAddr sym = some addr) ∧
             self.program.sigs sym = some run.entry.reactorSig ∧
               L.stubStack run.rootBytes + self.program.symbolStack sym ≤ run.config.stackSize ∧
@@ -362,7 +363,7 @@ constructor:
     (entries :
       ∀ (sym : String),
         sym = run.entry.init ∨ sym = run.entry.step →
-          (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym) ∧
+          (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
             (∃ addr, program.symbolAddr sym = some addr) ∧
               program.sigs sym = some run.entry.reactorSig ∧
                 L.stubStack run.rootBytes + program.symbolStack sym ≤ run.config.stackSize ∧

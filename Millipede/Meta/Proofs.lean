@@ -380,7 +380,9 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     ← `(Lean.Parser.Tactic.simpLemma| Millipede.Effect.bindJoin_triple)]
   let (haves, joinParams) ← joinFacts info callees
   let lemmas := lemmas ++ joinParams ++ fxFacts
-  let grind ← `(tactic| grind (abstractProof := false) [$lemmas,*])
+  -- each statement of a straight run, such as a serialiser's run of writes, adds a generation to
+  -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight
+  let grind ← `(tactic| grind (abstractProof := false) (gen := 32) [$lemmas,*])
   let vc ← if invTerms.isEmpty then
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*])
     else

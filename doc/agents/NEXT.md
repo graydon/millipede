@@ -4,26 +4,26 @@ This file lists the work that stands between the headline theorems and an uncond
 the order it should be done, for whoever resumes it. `doc/claims/` names each open claim and what
 blocks it, and `doc/PROOFS.md` describes what is proved.
 
-## The cost claim
+## Tighter cost bounds
 
-`Link.Pending.Cost.Statement` is the one assumption in `PassClaims` that the headlines for x86-64,
-AArch64 and RISC-V 64 rest on. The machine side of the bound is proved for every target:
-`Backend.select_correct_within` bounds the machine steps of selected code by
-`(n+1) * (2*length + limit)` for a Lin run of `n` steps, and `Link.core_realises_within` joins it
-with `Lower.statement`'s bound on Flat cost. What remains is that the declared bound does not yet
-use it.
+The headlines for x86-64, AArch64 and RISC-V 64 rest on no open claim of the passes, and the step
+bound they keep is generous. A function's declared cost is `Driver.costFactor` times twice its
+selected code plus `Driver.costFactor` times each callee's declared cost, because
+`Backend.select_correct_within` charges the largest callee's cost for every step of Lin rather than
+for every call. A chain of calls therefore multiplies the factors of its functions.
 
-- `Driver.bounds` should declare `factor * 2 * length` plus `factor` times each callee's declared
-  cost, with `factor = (stepBound + 1) * span + 1`, and `Driver.checkCodeLength` should require
-  that `Lin.tickSpan` exists. This change was written and tested once, and `doc/claims/link.md`
-  describes it.
-- It is blocked by the copy and zero loops that `Lower.wordLoop` emits for aggregates wider than
-  64 bytes, which charge no cost, so `Lin.tickSpan` fails on any function that names such an
-  array. Either those loops charge cost by the words they copy, with `Lower.Sim.Inv.cost`
-  proved again under that model, or the check is given a bound for them it can read.
-
-The bound exists to rule out denial of service, as DECISIONS.md 19 says, so a generous bound that
-is simple to prove is preferred to a tight one.
+- State in `Backend.SelTarget.SelectCorrectWithin` that a run makes at most as many calls as it
+  takes steps of Lin, and charge each call its callee's cost once. A call is a Core node that
+  charges a unit of cost, so the calls of a run are at most `Lower.tickBound`, and the declared
+  cost would add the callees' costs times that bound instead of multiplying them by the factor.
+- An instance of a generic function declares the cost its generic declaration computes under the
+  cost model, and the compile checks the instance's cost under that model, `Driver.modelCost`, not
+  under the bound its code keeps. A generic declaration of the code's bound needs a bound on the
+  span and length of every instance's code.
+- The `cost` clause of `mp def` and the elaborator's `f.cost` are checked against
+  `Core.Fn.costBound` under the cost model, while the declaration the driver gives the function,
+  which the headline's step bound uses, is the bound its code keeps. The reference manual's
+  section on declared cost describes the first, and the two should become one.
 
 ## Programs that call C
 
@@ -34,18 +34,22 @@ and that the ledger lists.
 `Link.Pending.CCall.Statement` is proved for x86-64, AArch64 and RISC-V 64 by
 `Link.Compose.x64_ccall`, `a64_ccall` and `rv64_ccall`, from `Lower.Sim.cCallMeaning_realises`,
 and the headline for a program that calls C, `Link.Headline.CStatement`, by
-`Link.Compose.x64_cheadline`. `Compose.link_cheadline` proves it for any Linux target that proves
-`LinkTarget.CFacts`.
+`Link.Compose.x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
 
-- Prove `LinkTarget.CFacts` for AArch64 and RISC-V, whose `Pending.CCall.Statement` is proved;
-  the rest of `X64.link_cfacts` is a lookup by address.
+- On AArch64 a Millipede function whose result goes through a hidden pointer takes the pointer as
+  its first word and passes it so to a callee, where AAPCS64 passes it in `x8` and the other words
+  from `x0`. C cannot call such a function, and a C function imported as a Millipede function at
+  such a signature gets its words in the wrong registers, while RISC-V and x86-64 conform. The fix
+  makes the argument registers a function of the callee's signature. `Lin.Fn` records whether its
+  result goes through a hidden pointer, from `lower`, and the kit gives the argument registers of
+  each kind, `x8` and then `x0` to `x7` for a hidden result on AArch64, which `kit.hidden` already
+  names. `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the callee's kind, the
+  entry pattern and the allocator's hints read the function's own, and a call of any symbol at a
+  hidden-result signature uses the pattern `selectCallHidden`, whose proof then also covers a
+  Millipede callee that realises its meaning under that kind and whose result word the caller
+  never reads. `ProgramCode.Realises` takes the kind from the symbol's declared signature. The
+  cases that `scripts/abi/Gen.lean` leaves out on AArch64 then come back, with the seed
+  `hidden-pointer` on `mp_y_triple` as on RISC-V.
 - `linkUnits` takes C functions at given addresses, `cSymbols`, but `mp build` has no syntax to
-  give them, so a program built from Lean still links its C functions as objects.
-- A call of an imported Millipede function at a signature with a hidden result keeps the word
-  convention on AArch64 and RISC-V, which differs from AAPCS64 and the RISC-V convention. That
-  is right for a Millipede callee, and wrong for a C function imported that way. `mp_y_triple`
-  and `mp_y_hidden8` of `Tests/AbiCases.lean` are left out of the fixed-width harness for this
-  reason. A call through `extern c` follows the platform's convention.
-- `Pending.Cost.Statement` takes `∀ sym ∈ fn.sourceCalls, program.Realises sym` besides the
-  callees of `fn.calls`, which `FnBuild.calleesWithin` needs to show that no symbol the body
-  calls as a function is a C entry with a hidden result.
+  give them. Nothing places C code at a fixed address of an executable that Millipede's linker
+  writes, so such syntax waits for a use that a test can run, such as routines in a boot ROM.

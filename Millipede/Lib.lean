@@ -2,5 +2,9 @@ module
 
 public import Millipede.Lib.Bump
 public import Millipede.Lib.Pool
+public import Millipede.Lib.Writer
 public import Millipede.Lib.Bytes
 public import Millipede.Lib.Mono
+public import Millipede.Lib.Vec
+public import Millipede.Lib.Ring
+public import Millipede.Lib.SortedVec

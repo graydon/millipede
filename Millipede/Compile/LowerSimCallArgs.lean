@@ -131,12 +131,12 @@ theorem atomOperand_holds {width : Width} {run : Run width} {scope : Scope} {all
     obtain ⟨t', a₁, ⟨rfl, rfl⟩, load, a₂, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
     have grows₂ := (grows_copy _ _ _ _ _ _ _ loadOk).slots
     rw [start.inv.scopeWidth] at loadOk
-    obtain ⟨fst₂, reach, w, fresh, holds⟩ := copy_stored (ctx := run.flat)
+    obtain ⟨fst₂, reach, w, fresh, holds⟩ := copy_stored_flat (ctx := run.flat)
       (alloc := { mid with nextSlot := mid.nextSlot + 1 }) (fst := fst₁) (dest := .slot mid.nextSlot)
       { bits := start.inv.runOk.bits, grows := Nat.le_refl _, holds := found.holds
         srcBelow := fun n h => Nat.lt_succ_of_lt (found.below n h)
         destBelow := by simp [destReads], fits := by simpa [destFits] using isWord
-        room := nofun, pairApart := nofun, memApart := nofun } loadOk
+        room := nofun, pairApart := nofun, memApart := nofun } loadOk (by simp)
     obtain ⟨admits, w', word, slotEq⟩ := holds
     have := grows.slots
     refine ⟨fst₂, found.reach.seq reach, found.fresh.trans ((OnlyFresh.set grows.slots w).trans

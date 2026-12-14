@@ -9,6 +9,7 @@ public import Millipede.Examples.MultiSame
 public import Millipede.Examples.Tokens
 public import Millipede.Examples.CapUpper
 public import Millipede.Examples.CursorB
+public import Millipede.Examples.WireB
 public import Millipede.Examples.Ipv4
 public import Millipede.Examples.Udp
 public import Millipede.Examples.CtB
@@ -18,3 +19,4 @@ public import Millipede.Examples.LineServer
 public import Millipede.Examples.Meter
 public import Millipede.Examples.Bounds
 public import Millipede.Examples.ConnB
+public import Millipede.Examples.TimerB

@@ -36,6 +36,35 @@ def MachEnv.cEntryAt (env : MachEnv) (addr : Nat) : Option CEntry :=
     env.cEntryAt (BitVec.ofNat 64 addr).toNat = env.cEntryAt addr := by
   simp [MachEnv.cEntryAt]
 
+/-- The environment with the entries of C functions `entries` in place of its own. -/
+def MachEnv.withC (env : MachEnv) (entries : List CEntry) : MachEnv :=
+  { env with cEntries := entries }
+
+/-- The entry at an address below `2^64` of an environment with `entries` is the first of them at
+that address. -/
+theorem MachEnv.cEntryAt_withC (env : MachEnv) (entries : List CEntry) {addr : Nat}
+    (below : addr < 2 ^ 64) :
+    (env.withC entries).cEntryAt addr = entries.find? (·.addr == addr) := by
+  simp [cEntryAt, withC, Nat.mod_eq_of_lt below]
+
+/-- An address below `2^64` that no entry is at has no entry. -/
+theorem MachEnv.cEntryAt_withC_none (env : MachEnv) {entries : List CEntry} {addr : Nat}
+    (below : addr < 2 ^ 64) (absent : ∀ entry ∈ entries, entry.addr ≠ addr) :
+    (env.withC entries).cEntryAt addr = none := by
+  rw [cEntryAt_withC env entries below]
+  exact List.find?_eq_none.mpr fun entry member same => absent entry member (by simpa using same)
+
+/-- An entry alone at its address below `2^64` is the entry there. -/
+theorem MachEnv.cEntryAt_withC_alone (env : MachEnv) {entries : List CEntry} {entry : CEntry}
+    (member : entry ∈ entries) (alone : ∀ other ∈ entries, other.addr = entry.addr → other = entry)
+    (below : entry.addr < 2 ^ 64) :
+    (env.withC entries).cEntryAt entry.addr = some entry := by
+  rw [cEntryAt_withC env entries below]
+  cases found : entries.find? (·.addr == entry.addr) with
+  | none => exact absurd (List.find?_eq_none.mp found entry member) (by simp)
+  | some other =>
+    rw [alone other (List.mem_of_find?_eq_some found) (by simpa using List.find?_some found)]
+
 /-- Whether every byte of `[addr, addr + count)` lies in an executable region. -/
 def MachEnv.executable (env : MachEnv) (addr count : Nat) : Bool :=
   (List.range count).all fun i => env.code.any fun region => region.contains (addr + i)

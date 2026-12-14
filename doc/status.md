@@ -1,9 +1,11 @@
 # Status
 
 The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
-`Millipede.Link.Compose.x64_headline` proves it from the open claims below, and
+`Millipede.Link.Compose.x64_headline` proves it with no open claim, and
 `Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, from the same claims. The compiler builds
+`Millipede.Link.Headline.CStatement`, with none either. `Millipede.Link.Compose.a64_cheadline` and
+`Millipede.Link.Compose.rv64_cheadline` prove the form with C for AArch64 and RISC-V 64, resting
+also on the axioms `bv_decide` adds. The compiler builds
 every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
 Millipede's own assembler.
 
@@ -48,20 +50,20 @@ since no macOS machine runs here. The Windows runtime's calls of kernel32 are th
 
 ## Open assumptions of the headline
 
-`Compose.x64_headline` rests on the one claim `Millipede.Link.PassClaims` holds, a claim of the
-composition, which `doc/claims/link.md` lists with what blocks it. The claims of the passes are
-proved: `Millipede.Inline.Statement`, that the inliner keeps the meaning of every
-function, by `Millipede.Inline.statement`, and `Millipede.Lower.Statement`, that `lower` keeps the
-meaning of each function it accepts, by `Millipede.Lower.statement`. That the link and the loader
-place each module's code at its symbols' addresses, give its symbols the signatures, stacks and
-costs of their declarations, and place the reactor's code at the entry is proved by
+`Compose.x64_headline`, `Compose.a64_headline` and `Compose.rv64_headline` prove the headline for
+x86-64, AArch64 and RISC-V 64 Linux and rest on no open claim; `doc/claims/link.md` lists what the
+headline does not yet cover. The claims of the passes are proved: `Millipede.Inline.Statement`,
+that the inliner keeps the meaning of every function, by `Millipede.Inline.statement`, and
+`Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts and
+charges at most `Millipede.Lower.tickBound` units of cost, by `Millipede.Lower.statement`. That
+the code of a function takes at most the instructions its declaration bounds a call by, when its
+callees keep theirs, is proved by `Millipede.Link.FnBuild.coreWithin`, and the runs of the machine
+model in `Millipede/Tests/E2EPrograms.lean` check the bound on examples. That the link and the
+loader place each module's code at its symbols' addresses, give its symbols the signatures, stacks
+and costs of their declarations, and place the reactor's code at the entry is proved by
 `Millipede.Link.programBuilt`. That a function that passes the checks gives back what fits its
 signature, `Millipede.TypeSound.MeaningFits`, and no reference when passed none, when its callees
 do, is proved by `Millipede.TypeSound.fn_fits` and `Millipede.TypeSound.fn_refFree`.
-
-- `Millipede.Link.Pending.Cost.Statement` says that the code of a function takes at most the
-  instructions its declaration bounds a call by, when its callees keep theirs. Its evidence is
-  the runs of the machine model in `Millipede/Tests/E2EPrograms.lean`.
 
 The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
 module: each of its functions realises its symbol's declaration, as
@@ -71,9 +73,9 @@ canonical call environment, `Millipede.Link.canonicalCalls`, within its declared
 and its Core meaning gives back what fits its signature and no reference and only appends
 events. The step for one function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols
 the function calls and nothing else of the program, and joins `Millipede.Inline.statement`,
-`Millipede.Link.core_realises`, which rests on `Millipede.Lower.statement` and
-`Millipede.X64.select_correct`, `Millipede.TypeSound.fn_fits`, `Millipede.TypeSound.fn_refFree`
-and the cost claim.
+`Millipede.Link.FnBuild.coreWithin`, which rests on `Millipede.Lower.statement` and the target's
+`Millipede.Backend.select_correct_within`, `Millipede.TypeSound.fn_fits` and
+`Millipede.TypeSound.fn_refFree`.
 `Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
 canonical environment realises the Core meanings a caller assumes and is realised by the code of
 each callee, because every outcome that represents a Core result agrees with the canonical one
@@ -115,10 +117,14 @@ RISC-V convention on those targets, by `Millipede.A64.hccall_step` and `Milliped
 ## Gaps
 
 The step bound is a generous bound against denial of service rather than a count. Each
-function's declared cost is `Core.Fn.costBound` under `X64.costModel`, chosen by the widest type
-the function itself names, with each callee's declared cost in place of its name, rounded up to a power
-of two. The compile of a module refuses it when the selected code of some function is longer
-than the model allows for one pass over its body. The link adds the reactor's own instructions
+function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
+`Driver.costFactor` times the declared cost of the callee of each call in its code, rounded up to a
+power of two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
+allocated code for each of the `Lower.tickBound` units of cost the run charges and one span
+more. The compile of a module refuses it when some cycle of a function's allocated code charges
+no cost, or when its selected code is longer than the cost model allows for one pass over its
+body. Because a caller's cost multiplies each callee's by its own factor, the bound grows with the
+depth of calls as a product of factors. The link adds the reactor's own instructions
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A C function declares
 its cost and its stack, which are trusted, with `mp extern c`, and a function that calls one that
@@ -126,11 +132,12 @@ declares both is bounded by them. A function that
 calls a C function that declares less, directly or through a callee, has a declaration marked unbounded, and a program whose
 `init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
 system calls themselves, the link refuses such a program when no unit calls C, because the
-headline needs the stack bound to show that the stack fits the loader's region. The x86-64
-machine model has no entries of C functions, so the headline theorem covers only programs that
-call no C: the units `Separate` compiles are all Millipede modules, and `Steps.noC` shows that the
-link leaves them no C function to call. It covers programs of concrete modules, which define no generic function and
-call no instance, because `Separate` does not list the units of instances. The link refuses a symbol two units declare, a C function that no object
+headline needs the stack bound to show that the stack fits the loader's region. The headline for
+programs that call C places an entry of each C function in the machine, whose call is one step, so
+it says nothing of the C code's own instructions. The headlines cover programs whose modules each
+define only generic functions or none, and whose instances `Separate` lists as compiles in the
+units of their generic functions, with the cost of each instance the open claim
+`Millipede.Link.InstanceCost.Statement`. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
 fields.
@@ -143,13 +150,24 @@ the same reason.
 A generic function is compiled once for each instance a program calls, by
 `Millipede.Driver.withInstances` at the link, from the body the unit of its module holds, and
 `Millipede.Driver.compileInstance_ok` shows that a compiled instance has the symbol and signature
-its declaration gives and code within its declared bounds. The modules that define or call
-generic functions, and the units of instances, are not covered by `Millipede.Link.Separate`,
-whose modules are concrete. The Core statements of a generic function hold for every value of
-its parameters, and its callers cite them at the instance they call, as
-`Millipede/Tests/MetaGeneric.lean` checks. The evidence of the compiled instances is
-`Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the program
-`generic` of `scripts/test-multimodule.sh`.
+its declaration gives, a stack within its declared stack, and a cost under the cost model,
+`Driver.modelCost`, within its declared cost. The cost of its code in machine steps is not
+checked against that declaration. `Millipede.Link.Separate` lists the unit of each instance as a
+compile of its own, `Millipede.Link.CompileStep.Compiles.inst`, after the unit of its generic
+function and the units of the instances it calls, and `Millipede.Link.realise_steps` gives every
+function that is not generic code that realises its declaration, the functions of instances
+among them, when each instance's code costs at most its declaration, which is the open claim
+`Millipede.Link.InstanceCost.Statement`. That claim holds of some instances and not of others,
+because the declaration of a generic function bounds its cost under the cost model and not from
+code, so the headline covers a program with instances only when the claim holds of each of them;
+`Millipede/Tests/Programs/GenericHeadline.lean` computes it for the programs `generic` and
+`stack`, where it fails for the instances of `generic` and for three of the six of `stack`. A
+module that defines generic functions and functions that are not generic is not covered, and
+neither is a function that is not generic calling an instance its own module defines. The Core
+statements of a generic function hold for every value of its parameters, and its callers cite
+them at the instance they call, as `Millipede/Tests/MetaGeneric.lean` checks. The evidence of the
+compiled instances is `Millipede/Tests/Generic.lean`, which runs such a program on the machine
+model, and the programs `generic` and `stack` of `scripts/test-multimodule.sh`.
 
 ## Checks
 

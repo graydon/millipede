@@ -50,11 +50,10 @@ end Millipede.X64
 
 namespace Millipede.Link
 
-/-- **The headline theorem of x86-64 Linux for programs that call C**, from the claims of the
-passes: it is `Compose.link_cheadline` for `X64.link`, whose machine `reactorSim` proves simulates
+/-- **The headline theorem of x86-64 Linux for programs that call C**: it is `Compose.link_cheadline` for `X64.link`, whose machine `reactorSim` proves simulates
 the source reactor and whose entries of C functions `X64.link_cfacts` proves what it needs of. -/
-theorem Compose.x64_cheadline (claims : PassClaims X64.link) : Headline.CStatement X64.link :=
-  Compose.link_cheadline X64.link_facts X64.link_cfacts claims
+theorem Compose.x64_cheadline : Headline.CStatement X64.link :=
+  Compose.link_cheadline X64.link_facts X64.link_cfacts
     (reactorSim X64.link_facts X64.reactorRun)
 
 end Millipede.Link

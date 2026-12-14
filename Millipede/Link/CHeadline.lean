@@ -69,8 +69,10 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
     obtain ⟨step, stepMember, parts, partsOk, fn, fnMember, siteMember⟩ :=
       ((sites steps compiles) site).mp member
     obtain ⟨index, found⟩ := List.getElem?_of_mem stepMember
+    obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
+    obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)
     refine ⟨step.unit, List.mem_append_right _ ?_,
-      Driver.compileUnit_externs (compiles.compile index step found).compiled partsOk fnMember
+      Driver.cImports_externs stepFacts.cImports fnMember
         (List.mem_map_of_mem (f := Prod.fst) siteMember)⟩
     rw [compiles.units]
     exact List.mem_map_of_mem stepMember
@@ -95,16 +97,16 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
   · intro addr sym sig meaning core free made isC
     exact cProved.ccall _ addr sym sig meaning core free made isC
 
-/-- **The headline theorem for programs that call C, of a Linux target**, from the claims of the
+/-- **The headline theorem for programs that call C, of a Linux target**, from the theorems of the
 passes, the target's proof that its machine simulates the reactor and what it proves of the
 entries of C functions: it is `Compose.link_run` for the run whose machine holds the entries the
 table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
 theorem Compose.link_cheadline {L : LinkTarget} (proved : L.Facts) (cProved : L.CFacts)
-    (claims : PassClaims L) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) :
     Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
-  exact Compose.link_run proved claims reactorSim
+  exact Compose.link_run proved reactorSim
     (run := { meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols,
               entries })
     assumptions (HeadlineRun.CLinked.of_table proved cProved sites table assumptions)

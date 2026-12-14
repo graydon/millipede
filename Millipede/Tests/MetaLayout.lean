@@ -11,8 +11,7 @@ field's number and the frame, which a caller's proof cites without reasoning abo
 set of an enum is built and queried through contracts over its model, and a table of 256 entries is
 read with a byte. Each refusal below is a breach of a rule of `Meta/Layout.lean` or of the byte
 index of `Meta/Check.lean`. The byte-order fields of `Lib/Bytes.lean` are tested in
-`Examples/Ipv4.lean` and `Examples/Udp.lean`, which this library cannot import, since its modules
-are precompiled and those are not.
+`Tests/Programs/Network.lean`, since a precompiled module of this library cannot import them.
 
 The suite has caught a seeded bug: when the clear mask of a setter in `Meta/Layout.lean` kept the
 lowest bit of the field, the proof of every setter below failed.
