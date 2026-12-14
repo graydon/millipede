@@ -9,9 +9,10 @@ public import Millipede.Core.Noninterference
 
 `Millipede.LabelSound.Statement` is the guarantee of Core's label check: a function it accepts
 noninterferes at every instantiation of its label variables. Two runs whose arguments agree on
-their public parts, from worlds that agree on public events and against oracles that give equal
-answers to equal public calls, give the same public events, the same result when it is public, and
-the same public final values. The callees are assumed to meet the same guarantee for their own
+their public parts and on the length of every slice, from worlds that agree on public events and
+against oracles that give equal answers to equal public calls, give the same public events, the
+same result when it is public, and the same public final values. A slice's length is so public
+whatever the label of its elements. The callees are assumed to meet the same guarantee for their own
 labels, to keep the world when their labels say that they do not reach it, and to give back
 values without references, so the guarantee of each function rests on its callees' as its
 contract does.
@@ -30,15 +31,16 @@ open Millipede.LabelCheck
 open Millipede.Borrow.NoAlias (refFree)
 
 /-- A meaning, under every oracle, noninterferes for the labels `own`: two calls whose arguments
-agree on the public parameters and hold no reference, from worlds with the same public part and
-against oracles that agree on public calls, that both give back, agree on the public part of the
-world after them, on the result when it is public, and on each public final value. This is a
-`Prop`. -/
+agree on the public parameters and on the lengths of the slices and hold no reference, from worlds
+with the same public part and against oracles that agree on public calls, that both give back,
+agree on the public part of the world after them, on the result when it is public, and on each
+public final value. This is a `Prop`. -/
 def Noninterferes (labels : Callee → Option FnLabels) (own : CallLabels)
     (meaning : Oracle → FnMeaning) : Prop :=
   ∀ (o₁ o₂ : Oracle) (args₁ args₂ : List Val) (w₁ w₂ : World) (r₁ r₂ : CallResult),
     OraclesAgree labels o₁ o₂ → publicTrace labels w₁ = publicTrace labels w₂ →
-    PublicAgree own.params args₁ args₂ → (∀ v ∈ args₁, refFree v = true) →
+    PublicAgree own.params args₁ args₂ → ShapeAgree own.slices args₁ args₂ →
+    (∀ v ∈ args₁, refFree v = true) →
     (∀ v ∈ args₂, refFree v = true) →
     meaning o₁ args₁ w₁ = some r₁ → meaning o₂ args₂ w₂ = some r₂ →
     publicTrace labels r₁.world = publicTrace labels r₂.world ∧

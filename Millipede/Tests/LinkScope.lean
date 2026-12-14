@@ -93,6 +93,11 @@ fields:
       program.symbolCost self.src.name = some n → ∃ b, self.decl.bound = some b ∧ b ≤ n
   Millipede.Link.FnBuild.knownCost : ∀ (sym : String) (d : Core.Decl),
       Core.Decl.find? self.known sym = some d → program.symbolCost sym = d.bound
+  Millipede.Link.FnBuild.sized : ∀ (b : Core.SizeLin),
+      program.symbolSized self.src.name = some b →
+        ∃ b', self.decl.sizeCost = some b' ∧ ∀ (sizes : List Nat), b'.eval sizes ≤ b.eval sizes
+  Millipede.Link.FnBuild.knownSized : ∀ (sym : String) (d : Core.Decl),
+      Core.Decl.find? self.known sym = some d → program.symbolSized sym = d.sizeCost
   Millipede.Link.FnBuild.codeCalls : ∀ (sym : String),
       sym ∈ Backend.callSyms self.allocated.code →
         sym ∈ self.core.body.callees ∨ sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body)
@@ -127,6 +132,12 @@ constructor:
     (cost : ∀ (n : Nat), program.symbolCost src.name = some n → ∃ b, decl.bound = some b ∧ b ≤ n)
     (knownCost :
       ∀ (sym : String) (d : Core.Decl), Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound)
+    (sized :
+      ∀ (b : Core.SizeLin),
+        program.symbolSized src.name = some b →
+          ∃ b', decl.sizeCost = some b' ∧ ∀ (sizes : List Nat), b'.eval sizes ≤ b.eval sizes)
+    (knownSized :
+      ∀ (sym : String) (d : Core.Decl), Core.Decl.find? known sym = some d → program.symbolSized sym = d.sizeCost)
     (codeCalls :
       ∀ (sym : String),
         sym ∈ Backend.callSyms allocated.code →
@@ -246,7 +257,8 @@ fields:
   Millipede.Link.UnitPlaced.decls : ∀ (decl : Core.Decl),
       decl ∈ step.unit.interface.exports ++ step.known →
         program.sigs decl.name = some decl.sig ∧
-          program.symbolStack decl.name = decl.stack ∧ program.symbolCost decl.name = decl.bound
+          program.symbolStack decl.name = decl.stack ∧
+            program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost
   Millipede.Link.UnitPlaced.syscalls : L.syscalls program.env = L.toolchain.syscalls
 constructor:
   Millipede.Link.UnitPlaced.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
@@ -268,7 +280,8 @@ constructor:
       ∀ (decl : Core.Decl),
         decl ∈ step.unit.interface.exports ++ step.known →
           program.sigs decl.name = some decl.sig ∧
-            program.symbolStack decl.name = decl.stack ∧ program.symbolCost decl.name = decl.bound)
+            program.symbolStack decl.name = decl.stack ∧
+              program.symbolCost decl.name = decl.bound ∧ program.symbolSized decl.name = decl.sizeCost)
     (syscalls : L.syscalls program.env = L.toolchain.syscalls) : UnitPlaced program step
 -/
 #guard_msgs in #print UnitPlaced
@@ -397,6 +410,16 @@ fields:
   Millipede.Link.ProgramCode.Realises.appends : ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
       program.core sym args world = some r → world <+: r.world
   Millipede.Link.ProgramCode.Realises.refFree : Inline.RefFree (program.core sym)
+  Millipede.Link.ProgramCode.Realises.sized : ∀ (b : Core.SizeLin),
+      program.symbolSized sym = some b →
+        ∀ (addr : Nat),
+          program.symbolAddr sym = some addr →
+            ∀ (allowed : List (List (Option Nat))) (n : Nat),
+              (∀ (bounds : List (Option Nat)), bounds ∈ allowed → ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
+                RealisesWithin (program.site addr sym) (some n) fun x x_1 world args mem outcome =>
+                  canonicalCalls Core.Width.w64 (fun x => Core.FnMeaning.restrict allowed (program.core sym))
+                      program.sigs sym world args mem =
+                    some outcome
 constructor:
   Millipede.Link.ProgramCode.Realises.mk {L : LinkTarget} {program : ProgramCode L} {sym : String}
     (code :
@@ -409,7 +432,19 @@ constructor:
     (appends :
       ∀ (args : List Core.Val) (world : World) (r : Core.CallResult),
         program.core sym args world = some r → world <+: r.world)
-    (refFree : Inline.RefFree (program.core sym)) : program.Realises sym
+    (refFree : Inline.RefFree (program.core sym))
+    (sized :
+      ∀ (b : Core.SizeLin),
+        program.symbolSized sym = some b →
+          ∀ (addr : Nat),
+            program.symbolAddr sym = some addr →
+              ∀ (allowed : List (List (Option Nat))) (n : Nat),
+                (∀ (bounds : List (Option Nat)), bounds ∈ allowed → ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
+                  RealisesWithin (program.site addr sym) (some n) fun x x_1 world args mem outcome =>
+                    canonicalCalls Core.Width.w64 (fun x => Core.FnMeaning.restrict allowed (program.core sym))
+                        program.sigs sym world args mem =
+                      some outcome) :
+    program.Realises sym
 -/
 #guard_msgs in #print ProgramCode.Realises
 

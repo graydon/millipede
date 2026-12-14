@@ -2,12 +2,14 @@
 which scripts/test-examples.sh compares the compiled code with. `reference.py NAME` reads the
 calls of the function or arena NAME from standard input, one call per line as decimal numbers in
 the format scripts/examples/harness.c reads, and prints the result of each, one per line.
-`reference.py upper`, `reference.py http` and `reference.py lineServer` instead read the input of
-the reactor, write what the reactor writes, and exit with its exit status."""
+`reference.py upper`, `reference.py http`, `reference.py lineServer`, `reference.py kv` and
+`reference.py crcRecords` instead read the input of the reactor, write what the reactor writes, and
+exit with its exit status."""
 import ctypes
 import ctypes.util
 import math
 import sys
+import zlib
 
 WORD = 2**64
 
@@ -191,12 +193,118 @@ def aead(seed, aad_len=0, pt_len=0, short=0, tamper=0, *_):
     return " ".join(map(str, [len(sealed)] + list(sealed))) + " " + opened
 
 
+def record(seed, len1=0, len2=0, tamper=0, *_):
+    # two records of the plaintexts harness.c generates for `seed`, opened in turn into a buffer of
+    # 4096 bytes: a forged record, or one that does not fit, gives `err` and adds nothing
+    def gen(stream, n):
+        return [(seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                for j in range(n)]
+    results, held = [], []
+    for k, n in enumerate([min(len1, 4000), min(len2, 4000)]):
+        if tamper == k + 1 or len(held) + n > 4096:
+            results.append("E")
+        else:
+            results.append(str(n))
+            held += gen(3 + k, n)
+    return " ".join(results + [str(len(held))] + list(map(str, held)) + ["kept"])
+
+
 def line_server(data):
     # a greeting, the length of each line modulo 1000 in three decimal places, and a closing
     # message
     lines = data.split(b"\n")[:-1]
     replies = b"".join(b"%03d\n" % (len(line) % 1000) for line in lines)
     return b"hi\n" + replies + b"bye\n", 0
+
+
+def crc_records(data):
+    # the CRC-32 of each whole record of 64 bytes, four bytes with the low byte first
+    whole = len(data) - len(data) % 64
+    out = b"".join(zlib.crc32(data[i:i + 64]).to_bytes(4, "little") for i in range(0, whole, 64))
+    return out, 0
+
+
+def kv_response(status, ident, value):
+    # a response frame: its length, the status, the identifier, the value's length and the value
+    body = bytes([status]) + ident.to_bytes(4, "big") + len(value).to_bytes(2, "big") + value
+    return len(body).to_bytes(2, "big") + body
+
+
+def fnv(key):
+    h = 14695981039346656037
+    for b in key:
+        h = ((h ^ b) * 1099511628211) % WORD
+    return h
+
+
+def kv(data):
+    # the key-value server of KvServer.lean: a store of 16 slots by the hash of the key, evicting
+    # the least recently used, where a delete marks a slot's value length 255
+    out = bytearray(kv_response(0, 0, b"kv1"))
+    index, order, hashes, lengths = {}, [], [0] * 16, [0] * 16
+    keys, values = [b""] * 16, [b""] * 16
+    served = 0
+    pos = 0
+    while True:
+        if pos + 2 > len(data):
+            return bytes(out), 0
+        size = int.from_bytes(data[pos:pos + 2], "big")
+        if pos + 2 + size > len(data):
+            return bytes(out), 0
+        body = data[pos + 2:pos + 2 + size]
+        pos += 2 + size
+        if served < 1000000000:
+            served += 1
+        if size > 64:
+            out += kv_response(3, 0, b"")
+            continue
+        if size < 9:
+            out += kv_response(2, 0, b"")
+            continue
+        op, ident = body[0], int.from_bytes(body[1:5], "big")
+        klen, vlen = int.from_bytes(body[5:7], "big"), int.from_bytes(body[7:9], "big")
+        if klen > 16 or vlen > 32 or size - 9 != klen + vlen:
+            out += kv_response(2, ident, b"")
+            continue
+        key, value = body[9:9 + klen], body[9 + klen:]
+        if op in (4, 5):
+            if klen or vlen:
+                out += kv_response(2, ident, b"")
+                continue
+            stats = served.to_bytes(8, "big") + len(order).to_bytes(8, "big")
+            out += kv_response(0, ident, stats if op == 4 else b"")
+            if op == 5:
+                return bytes(out), 0
+            continue
+        if op == 0 or op > 3 or klen == 0 or (op != 2 and vlen):
+            out += kv_response(2, ident, b"")
+            continue
+        h = fnv(key)
+        slot = index.get(h)
+        if op == 2:
+            if slot is None:
+                if len(order) < 16:
+                    slot = len(order)
+                else:
+                    slot = order.pop(0)
+                    del index[hashes[slot]]
+                index[h], hashes[slot] = slot, h
+            else:
+                order.remove(slot)
+            order.append(slot)
+            lengths[slot], keys[slot], values[slot] = vlen, key, value
+            out += kv_response(0, ident, b"")
+            continue
+        found = slot is not None and lengths[slot] <= 32 and keys[slot] == key
+        if op == 1 and found:
+            order.remove(slot)
+            order.append(slot)
+            out += kv_response(0, ident, values[slot])
+        elif op == 3 and found:
+            lengths[slot] = 255
+            out += kv_response(0, ident, b"")
+        else:
+            out += kv_response(1, ident, b"")
 
 
 CALLS = {
@@ -210,10 +318,12 @@ CALLS = {
     "pool": pool,
     "wire": lambda xs: wire(*xs),
     "aead": lambda xs: aead(*xs),
+    "record": lambda xs: record(*xs),
 }
 
 name = sys.argv[1]
-REACTORS = {"upper": upper, "http": http, "lineServer": line_server}
+REACTORS = {"upper": upper, "http": http, "lineServer": line_server, "kv": kv,
+            "crcRecords": crc_records}
 if name in REACTORS:
     out, status = REACTORS[name](sys.stdin.buffer.read())
     sys.stdout.buffer.write(out)

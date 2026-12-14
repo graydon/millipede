@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Syntax
 public import Millipede.Core.Decl
+public import Millipede.Core.CostCalls
 public import Millipede.Core.Generic
 public import Millipede.Compile.Unit
 public import Millipede.Compile.Linearize
@@ -222,6 +223,11 @@ def roundLin (e : Core.LinExpr) : Core.LinExpr :=
   { const := powerOfTwoAbove e.const,
     terms := e.terms.map fun term => (term.1, powerOfTwoAbove term.2) }
 
+/-- A linear function in the sizes of the arguments rounded up: its constant to a power of two,
+and each coefficient that is not zero. -/
+def roundSized (b : Core.SizeLin) : Core.SizeLin :=
+  ⟨powerOfTwoAbove b.const, b.perArg.map fun c => if c = 0 then 0 else powerOfTwoAbove c⟩
+
 /-! ## Cost -/
 
 /-- The number of nodes of a Core term. -/
@@ -309,6 +315,9 @@ structure Bounds where
   stack : Nat
   /-- whether every function the function calls has known bounds -/
   bounded : Bool
+  /-- the bound on the instructions of one call, linear in the sizes of its arguments, when
+  every callee's cost is a number -/
+  sizeCost : Core.SizeLin
 
 /-- The stack bytes the call of a C function leaves, its return address, of which no target's call
 leaves more than 16 bytes. It is charged for a C function without a declaration, and added to the
@@ -329,6 +338,13 @@ and one span more, by `Lin.tickSpan`. Each step of Lin takes at most two machine
 instruction of the selected code. -/
 def costFactor (ticks span : Nat) : Nat := (ticks + 1) * span + 1
 
+/-- The machine steps of `Link.machineBound` as a linear function in the sizes of the arguments,
+for units of cost `ticks` linear in them: the selected code's `length` instructions twice for one
+span and one step more, and for each unit of cost once more for each step of its span, with the
+callees' `calls.perTick`. -/
+def sizedCost (ticks : Core.SizeLin) (span length : Nat) (calls : Lin.CallBound) : Core.SizeLin :=
+  .plus ((span + 1) * (2 * length) + calls.entry) (.scale (span * (2 * length) + calls.perTick) ticks)
+
 /-- The Millipede functions that the term of a function calls with no declaration among
 `known`. -/
 def undeclaredCalls {toolchain : Toolchain} (known : List Core.Decl) (fn : CompiledFn toolchain) :
@@ -339,23 +355,40 @@ def undeclaredCalls {toolchain : Toolchain} (known : List Core.Decl) (fn : Compi
 def declaredCost (known : List Core.Decl) (sym : String) : Nat :=
   ((Core.Decl.find? known sym).map (·.cost.const)).getD 0
 
+/-- The charge of a call of `sym` from the function `core` in the sizes it passes: the most the
+callee's cost in the sizes of its arguments gives at the bounds `Core.Fn.allowed` finds for the
+calls of `core`, when it has such a cost, each call has such bounds and the most is less than its
+declared cost. -/
+def sizedCharge (known : List Core.Decl) (core : Core.Fn) (sym : String) : Option Nat := do
+  let callee ← Core.Decl.find? known sym
+  let sized ← callee.sizeCost
+  let each ← (core.allowed sym).mapM sized.evalWithin
+  let charge := each.foldr max 0
+  if charge < callee.cost.const then some charge else none
+
+/-- The cost a call of `sym` from the function `core` is charged: `sizedCharge` when it is a
+number, and the declared cost otherwise. -/
+def chargedCost (known : List Core.Decl) (core : Core.Fn) (sym : String) : Nat :=
+  (sizedCharge known core sym).getD (declaredCost known sym)
+
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
 cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
-the callees may cost: the declared cost of each callee called outside a loop once, and of each
-callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
+the callees may cost: the charge `chargedCost` of each callee called outside a loop once, and of
+each callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
 `Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
 instruction. The stack is the frame and the callees' largest declared stack. A C function has a
 declaration among them, which bounds a call only when it declares its cost and its stack. A call
 of a callee that does not bound a call, or of a C function without a declaration, makes the bounds
-unbounded, and charges `cStack` for the stack of a C function without one. -/
+unbounded, and charges `cStack` for the stack of a C function without one. The bound in the sizes
+of the arguments is the same with `Lower.tickSized` for `Lower.tickBound`. -/
 def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Bounds := do
   if let sym :: _ := undeclaredCalls known fn then
     throw s!"{fn.core.name} calls {sym}, which has no declaration"
   let length ← toolchain.codeLength fn.allocated
   let flatFn ← Lower.lowerFn toolchain.width fn.core
-  let some calls := Lin.callBound fn.allocated.code (declaredCost known)
+  let some calls := Lin.callBound fn.allocated.code (chargedCost known fn.core)
     | throw s!"the calls of {fn.core.name} have no bound"
   let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
   let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
@@ -368,7 +401,9 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
                      terms := calleeTerms.flatMap fun c =>
                        c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
            stack := toolchain.frameBytes fn.allocated + calleeStack,
-           bounded := callees.all fun callee => callee.any (·.bounded) }
+           bounded := callees.all fun callee => callee.any (·.bounded),
+           sizeCost := sizedCost (Lower.tickSized fn.core flatFn)
+             ((Lin.tickSpan fn.allocated.code).getD 0) length calls }
 
 /-- The C functions the units call, each with the cost and stack its declaration states, which the
 ledger lists as trusted: a function the units were not compiled against a declaration of, or
@@ -379,14 +414,17 @@ def cFunctions (units : List CompiledUnit) : List Ledger.CFunction :=
     { symbol := sym, cost := declared.map (·.cost.const),
       stack := declared.map (·.stack - cStack) }).eraseDups
 
-/-- The declaration of one compiled function: its bounds, rounded up, and an `inline` body. -/
+/-- The declaration of one compiled function: its bounds, rounded up, with the bound in the sizes
+of its arguments when its cost is a number, and an `inline` body. -/
 def declare (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn toolchain) :
     Except String Core.Decl := do
   let bounds ← bounds toolchain known fn
   return { name := fn.core.name, sig := fn.core.sig, cost := roundLin bounds.cost,
            stack := bounds.stack, bounded := bounds.bounded,
            inlineBody := if fn.published.inline then some fn.published else none,
-           labels := fn.published.labels.map (·.own) }
+           labels := fn.published.labels.map (·.own),
+           sizeCost := if bounds.bounded && bounds.cost.terms.isEmpty then
+             some (roundSized bounds.sizeCost) else none }
 
 /-- The declared cost and stack of a callee of the generic function with parameters `params`, as
 functions of them: a function's own, or for an instance among `requests`, which may name the

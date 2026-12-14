@@ -821,14 +821,26 @@ are given, discharges each loop's static bound, and names each goal left by wher
 - `pre.f`, the precondition of the callee `f` at a call;
 - `post`, the postcondition reached outside any loop.
 
+A goal reached through branches of `match` and `if` has the branches it takes appended to its name,
+in the order the program takes them. An arm of a `match` on the result of a call is named by the
+callee's last name and the constructor, as `find_ok`, an arm of a `match` on any other value by
+the constructor alone, and the branches of an `if` are `then` and `else`. In `Cache.put` of
+`Examples/LruCache.lean`, the postcondition reached when the key is new, the cache is full, and
+`Links.popFront`, `Map.remove` and `Map.insert` succeed is `post.find_err.else.popFront_ok.remove_ok.insert_ok`.
+
 A goal of `loop_step.i` has the counter values done and left under the names the clause binds,
 the counter as `i`, the fact `hsplit` that splits the range there, the variables the loop carries
 under their primed names, `result` first when the body returns, and the invariant `hinv`; a goal
 of `loop_exit.i` has the variables and `hinv`. Lean's `case loop_step => tac` proves the first goal
 of a name, and `mp_case n₁ n₂ => tac` runs `tac` on every goal named `n₁` or `n₂`, where a name
-also matches a tag it begins or ends, as in `case`. A goal's name does not depend on how many goals
-come before it, so an edit that adds a statement before a loop leaves the proof of the loop as it
-was, which `Tests/MetaInvariant.lean` checks. `alloc` is proved so:
+also matches a tag it begins or ends, as in `case`. So `mp_case post.find_err` addresses every
+postcondition under the arm `err` of the first `match`, and `remove_ok.insert_ok` every goal whose
+path ends so. When no goal answers to a name, `mp_case` fails with the names the goals have. A goal's name
+does not depend on how many goals come before it, so an edit that adds a statement before a loop
+leaves the proof of the loop as it was, and a branch added inside one arm leaves the names of the
+other arms' paths, which `Tests/MetaInvariant.lean` and `Tests/MetaBranch.lean` check. An `if`
+added ahead of a `match` puts `then` or `else` in front of the paths after it, which a name that a
+path ends with still matches. `alloc` is proved so:
 
 ```lean
 mp prove alloc by
@@ -1036,6 +1048,21 @@ A generic function may call another generic function, at its own variables too, 
 `Millipede/Examples/StackB.lean` calls `put` at its own `T` and `n`. The unit of its module records
 the instances each generic function calls, and the driver adds the instances that each instance
 calls at its arguments until no new one appears.
+
+A generic function may take slices, writers and cursors whose elements are of a type variable, and
+a call binds the variable through the elements of the view it lends. `putArr` of
+`Millipede/Examples/CodecA.lean` takes a `Writer T` and an `Arr T n` and lends its writer and a
+slice of all of its array to `putAll`:
+
+```lean
+mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end ∧ n ≤ sizeMax
+    ensures w'.written = w.written ++ a.toList : Unit := do
+  putAll (&mut w) (&a[0...<n])
+```
+
+A contract reads the elements a writer of `T` has written as values of `T`, and a caller whose
+writer holds bytes or words reads them as numbers, which `written_map` relates to the callee's
+contract.
 
 A type variable stands for a type that is not linear and holds no reference, slice or `usize`. A
 generic function is not marked `inline` and has no `cost` clause, because its cost is a function of

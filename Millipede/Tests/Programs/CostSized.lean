@@ -1,0 +1,66 @@
+module
+
+public import Millipede.Examples.Udp
+
+/-!
+# Tests of the cost in the sizes of the arguments
+
+A function whose loop runs over a slice declares, besides its cost as a number, a bound linear in
+the sizes of its arguments, `Core.Decl.sizeCost`, which `Link.FnBuild.coreWithinSized` proves its
+code keeps. The CRC-32 of `Examples/Udp.lean` loops to `min s.len 65536`, so its bound grows with
+the length of `s` alone and at a short slice is far below its declared cost.
+
+The last tests seed the mistake of trusting a variable bound to a parameter that its scope then
+assigns: a loop that runs to such a variable after it is raised counts the static limit, not the
+parameter's size.
+-/
+
+@[expose] public section
+
+namespace Millipede.Tests.Programs.CostSized
+open Millipede Millipede.Core
+
+/-- The declaration of the CRC-32 the unit of `Examples/Udp.lean` publishes. -/
+def crcDecl : Option Decl :=
+  Decl.find? Millipede.Examples.Udp.interface.exports "Millipede.Examples.Udp.crc32"
+
+-- the bound grows with the length of the slice, the second argument, and with nothing else
+example : (crcDecl.bind (·.sizeCost)).map (fun b => b.perArg.length == 2 &&
+    b.perArg[0]? == some 0 && 0 < b.perArg.getD 1 0) = some true := by
+  decide +kernel
+
+-- at a slice of 1500 bytes, an Ethernet frame's payload, the bound is below a fortieth of the
+-- declared cost
+example : (crcDecl.bind fun d => d.sizeCost.map fun b =>
+    decide (40 * b.eval [256, 1500, 0xFFFFFFFF] < d.cost.const)) = some true := by
+  decide +kernel
+
+-- a sum of the bytes of a slice, over each of its elements
+mp def sumBytes (s : &[UInt8]) : UInt64 := do
+  let mut t : UInt64 := 0
+  for b in s do
+    t := t +% b.toUInt64
+  t
+
+/-- A loop to a copy `m` of the parameter `n`, variable 0, that is raised to the static limit
+first, as `let mut m := n; m := 65536; for i in 0...<m do ()`. -/
+def raised : Exp :=
+  .letIn (.scalar .usize) (.atom (.var 0))
+    (.seq (.assign (.var 0) (.atom (.lit .usize 65536)))
+      (.loop .usize (.lit .usize 0) (.var 0) 65536 (.atom .unit)))
+
+-- a loop to a copy of a parameter counts the parameter's size when nothing assigns the copy
+example : ((Exp.letIn (.scalar .usize) (.atom (.var 0))
+    (.loop .usize (.lit .usize 0) (.var 0) 65536 (.atom .unit))).sized
+      [some (.single 0 1)]).isConst = false := by
+  decide +kernel
+
+-- a loop to a raised copy counts the static limit, not the parameter's size
+example : (raised.sized [some (.single 0 1)]).isConst = true := by decide +kernel
+
+-- a loop over each element of a slice counts the slice's length
+example : sumBytes.core.sized.perArg = [6] := by decide +kernel
+
+end Millipede.Tests.Programs.CostSized
+
+end

@@ -657,6 +657,7 @@ def program (link : RunLink L run steps) : ProgramCode L where
   symbolStack sym := ((Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.stack)).getD
     Driver.cStack
   symbolCost sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind Core.Decl.bound
+  symbolSized sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).bind (·.sizeCost)
   sigs sym := (Core.Decl.find? (CompiledUnit.exports run.units) sym).map (·.sig)
   core := run.meaning run.oracle
 

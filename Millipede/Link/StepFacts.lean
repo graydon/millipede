@@ -151,10 +151,27 @@ structure DeclCovers (own decl : Decl) : Prop where
   /-- at least the bound on the instructions, when it is a number -/
   cost : decl.bounded = true → decl.cost.terms = [] →
     own.bounded = true ∧ own.cost.terms = [] ∧ own.cost.const ≤ decl.cost.const
+  /-- at least the bound in the sizes of the arguments, when there is one -/
+  sized : ∀ b, decl.sizeCost = some b →
+    ∃ b', own.sizeCost = some b' ∧ ∀ sizes, b'.eval sizes ≤ b.eval sizes
 
 /-- A declaration covers itself. -/
 theorem DeclCovers.refl (decl : Decl) : DeclCovers decl decl :=
-  ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩⟩
+  ⟨rfl, rfl, Nat.le_refl _, fun bounded constant => ⟨bounded, constant, Nat.le_refl _⟩,
+    fun b found => ⟨b, found, fun _ => Nat.le_refl _⟩⟩
+
+/-- The declaration of an instance of a generic function has no cost in the sizes of its
+arguments. -/
+theorem instantiate_sizeCost {width : Width} {decl promised : Decl} {args : List GenericArg}
+    (instantiated : decl.instantiate width args = .ok promised) : promised.sizeCost = none := by
+  unfold Decl.instantiate at instantiated
+  simp only [bind, Except.bind, pure, Except.pure] at instantiated
+  split at instantiated
+  · rename_i generic _
+    cases fits : Generic.argsFit generic.params args <;>
+      simp [fits, throw, throwThe, MonadExceptOf.throw] at instantiated
+    rw [← instantiated]
+  · simp [throw, throwThe, MonadExceptOf.throw] at instantiated
 
 end Millipede.Driver
 
@@ -297,7 +314,8 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
       refine ⟨build.fn, build.own, build.promised, build.compiledFn, rfl,
         by simpa [CompileStep.known] using build.ownDeclared, ?_⟩
       refine ⟨?_, sigIs.trans ownSig.symm, build.stackWithin,
-        fun bounded _ => ⟨build.knownWithin bounded, build.costWithin⟩⟩
+        fun bounded _ => ⟨build.knownWithin bounded, build.costWithin⟩, fun b found => by
+          rw [Driver.instantiate_sizeCost build.instantiated] at found; cases found⟩
       rw [ownName, coreIs]
       simp [Driver.InstanceBuild.instFn, Driver.instanceFn]
 

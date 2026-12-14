@@ -12,8 +12,10 @@ runs the allocated function in a number of steps that `TickBounded` bounds by th
 charges, selected code takes at most twice the selected instructions for each of them, and the
 steps of the callees it calls, which the potential that `Lin.callBound` checks bounds by the units
 of cost, by `Backend.select_correct_within`. `core_realises_within` joins it with
-`Lower.statement`, which bounds the units of cost of the Flat run by `Core.Exp.stepBound` of the
-body, so the machine steps of a Core function are bounded by `machineBound`.
+`Lower.statement`, which bounds the units of cost of the Flat run by `Lower.tickBoundAt` at the
+call's arguments, so the machine steps of a Core function are bounded by `machineBound` of those.
+`Driver.declare_bound` and `Driver.declare_sized` relate the declared cost and the cost in the
+sizes of the arguments to `machineBound`.
 
 `TickBounded` is proved from the build's check that every cycle of the allocated code charges
 cost, `Lin.tickSpan`, by `tickBounded_of_span`.
@@ -120,13 +122,13 @@ theorem flat_realises_within {L : LinkTarget} (proved : L.Facts) {flatFn : Flat.
 
 /-- **The machine code of a compiled Core function realises its Core meaning in few steps**, when
 the symbols it calls realise theirs each within a cost and Lin runs the allocated function in steps
-bounded by its units of cost. The steps are at most `machineBound` of `Exp.stepBound` of the body,
-by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
+bounded by its units of cost. The steps of a call are at most `machineBound` of
+`Lower.tickBoundAt` at its arguments, by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
 theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
-    {cost : String → Option Nat} {span bound : Nat} {callCost : String → Nat}
-    {callBound : Lin.CallBound}
+    {cost : String → Option Nat} {span : Nat} {bound : List Core.Val → Nat}
+    {callCost : String → Nat} {callBound : Lin.CallBound}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
       allocated.hiddenCalls)
@@ -134,15 +136,27 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     (costsLe : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym)
     (callsChecked : Lin.callBound allocated.code callCost = some callBound)
-    (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
-      machineBound (Lower.tickBound .w64 f flatFn) span instrs.length callBound ≤ bound) :
-    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated)
-      (some bound) f.sig (f.meaning core) :=
-  core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
-      codeIn entryOk view defined ran costLe =>
-    flat_realises_within proved compiled.compiled callees checked costsLe callsChecked boundHolds
-      entry sp retAddr args linMem hidden out codeIn entryOk view defined
+    (boundHolds : ∀ vals instrs, L.kit.select allocated = .ok instrs →
+      machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+        bound vals) :
+    RealisesCoreAt L env placement.code placement.codeBase (L.stackNeed placement allocated)
+      (fun vals => some (bound vals)) f.sig (f.meaning core) :=
+  core_realises_of_flat lower compiled fun vals entry sp retAddr args linMem hidden out fuel
+      flatCost codeIn entryOk view defined ran costLe =>
+    flat_realises_within proved compiled.compiled callees checked costsLe callsChecked
+      (boundHolds vals) entry sp retAddr args linMem hidden out codeIn entryOk view defined
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
+
+/-- `machineBound` grows with the units of cost. -/
+theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.CallBound)
+    (le : ticks ≤ ticks') : machineBound ticks span length calls ≤
+      machineBound ticks' span length calls := by
+  unfold machineBound
+  have spans : (ticks + 1) * span ≤ (ticks' + 1) * span := Nat.mul_le_mul_right span (by omega)
+  have steps : ((ticks + 1) * span + 1) * (2 * length) ≤ ((ticks' + 1) * span + 1) * (2 * length) :=
+    Nat.mul_le_mul_right _ (by omega)
+  have perTick : calls.perTick * ticks ≤ calls.perTick * ticks' := Nat.mul_le_mul_left _ le
+  omega
 
 /-- What the bounds of a compiled function are when the driver computes them: from the length of
 its selected code, its lowered form, the bound `Lin.callBound` finds for its calls and the
@@ -152,7 +166,7 @@ theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List 
     (ok : Driver.bounds toolchain known fn = .ok bounds) :
     ∃ length flatFn calls, toolchain.codeLength fn.allocated = .ok length ∧
       Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
-      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       let ticks := Lower.tickBound toolchain.width fn.core flatFn
       let factor := Driver.costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
       let callees := (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
@@ -162,7 +176,9 @@ theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List 
                              c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
                  stack := toolchain.frameBytes fn.allocated +
                    (callees.map fun callee => (callee.map (·.stack)).getD Driver.cStack).foldr max 0,
-                 bounded := callees.all fun callee => callee.any (·.bounded) } := by
+                 bounded := callees.all fun callee => callee.any (·.bounded),
+                 sizeCost := Driver.sizedCost (Lower.tickSized fn.core flatFn)
+                   ((Lin.tickSpan fn.allocated.code).getD 0) length calls } := by
   unfold Driver.bounds at ok
   simp only [bind, Except.bind, pure, Except.pure] at ok
   split at ok
@@ -208,7 +224,7 @@ theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : L
       Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
       (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
         Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
-      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       machineBound (Lower.tickBound toolchain.width fn.core flatFn)
         ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤ bound := by
   simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
@@ -230,5 +246,77 @@ theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : L
     simp only [found, Option.map_some, Option.getD_some] at calleeTerms
     exact ⟨callee, found, by simp [Core.Decl.bound, calleeBounded, calleeTerms]⟩
   · exact le_powerOfTwoAbove _
+
+/-- `Driver.sizedCost` bounds `machineBound` for units of cost within `ticks`. -/
+theorem machineBound_le_sized {n span length : Nat} {calls : Lin.CallBound} {ticks : Core.SizeLin}
+    {sizes : List Nat} (le : n ≤ ticks.eval sizes) :
+    machineBound n span length calls ≤ (Driver.sizedCost ticks span length calls).eval sizes := by
+  simp only [machineBound, Driver.sizedCost, Core.SizeLin.eval_plus, Core.SizeLin.eval_scale]
+  have grows := Nat.mul_le_mul_left (span * (2 * length) + calls.perTick) le
+  have expand : ((n + 1) * span + 1) * (2 * length) =
+      n * (span * (2 * length)) + (span + 1) * (2 * length) := by
+    simp only [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]; omega
+  have split : (span * (2 * length) + calls.perTick) * n =
+      n * (span * (2 * length)) + calls.perTick * n := by
+    rw [Nat.add_mul, Nat.mul_comm _ n]
+  omega
+
+theorem dotNat_le_map {f : Nat → Nat} (grows : ∀ x, x ≤ f x) :
+    ∀ (a s : List Nat), Core.dotNat a s ≤ Core.dotNat (a.map f) s
+  | a :: as, x :: xs => by
+    have := dotNat_le_map grows as xs
+    have := Nat.mul_le_mul_right x (grows a)
+    simp only [List.map_cons, Core.dotNat]; omega
+  | [], _ => by simp [Core.dotNat]
+  | _ :: _, [] => by simp [Core.dotNat]
+
+/-- A linear function in the sizes rounded up is at least the function. -/
+theorem le_roundSized (b : Core.SizeLin) (sizes : List Nat) :
+    b.eval sizes ≤ (Driver.roundSized b).eval sizes := by
+  have := le_powerOfTwoAbove b.const
+  have := dotNat_le_map (f := fun c => if c = 0 then 0 else Driver.powerOfTwoAbove c)
+    (fun c => by split <;> first | omega | exact le_powerOfTwoAbove c) b.perArg sizes
+  simp only [Core.SizeLin.eval, Driver.roundSized]; omega
+
+/-- What a declaration with a bound in the sizes of the arguments says of the driver's bounds:
+it bounds a call by a number, and the cost of a call at arguments `vals` is at least
+`machineBound` of the selected code's length, the bound `Lin.callBound` finds for the calls and
+the units of cost `Lower.tickBoundAt` allows at `vals`. -/
+theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {sized : Core.SizeLin}
+    (declared : Driver.declare toolchain known fn = .ok decl) (isSized : decl.sizeCost = some sized) :
+    ∃ length flatFn calls, toolchain.codeLength fn.allocated = .ok length ∧
+      Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
+      (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
+        Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
+      ∀ vals, machineBound (Lower.tickBoundAt toolchain.width fn.core flatFn vals)
+        ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
+          sized.eval (vals.map Core.Val.size) := by
+  -- the condition that gives a bound in the sizes makes the cost a number
+  have isBound : decl.bound = some decl.cost.const := by
+    have declared' := declared
+    simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared'
+    split at declared'; · cases declared'
+    cases declared'
+    simp only at isSized
+    split at isSized
+    rotate_left; · cases isSized
+    rename_i isBounded
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at isBounded
+    simp [Core.Decl.bound, Driver.roundLin, isBounded.1, isBounded.2]
+  obtain ⟨-, -, -, -, -, found, -⟩ := Driver.declare_bound declared isBound
+  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
+  split at declared; · cases declared
+  rename_i bounds boundsOk
+  cases declared
+  obtain ⟨length, flatFn, calls, lengthOk, lowered, callsOk, rfl⟩ := Driver.bounds_ok boundsOk
+  simp only at isSized
+  split at isSized
+  rotate_left; · cases isSized
+  cases isSized
+  refine ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, fun vals => ?_⟩
+  exact Nat.le_trans (machineBound_le_sized (Lower.tickBoundAt_le_sized _ _ _ vals))
+    (le_roundSized _ _)
 
 end Millipede.Link
