@@ -1512,7 +1512,7 @@ Millipede.Examples.Deflate.finishStream.spec : <361 characters> #181931492625466
 Millipede.Examples.Deflate.finishStream.specs : Millipede.Core.Specs #91116433023271488 := <318 characters> #8851752368712061756
 _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.finishStream.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.finishStream.core_body✝ #6882533129207194970
 _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.finishStream.core_body._@.Millipede.Examples.Deflate._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <26329 characters> #2097127299667076186
-_private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.finishStream_body._@.Millipede.Examples.Deflate._hyg.1 : Millipede.Lib.BitOut →   Millipede.Arr UInt8 81920 →     UInt64 → UInt64 → Option (Prod Nat (Prod Millipede.Lib.BitOut (Millipede.Arr UInt8 81920))) #11071149674847611947 := <5819 characters> #13182588878596954935
+_private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.finishStream_body._@.Millipede.Examples.Deflate._hyg.1 : Millipede.Lib.BitOut →   Millipede.Arr UInt8 81920 →     UInt64 → UInt64 → Option (Prod Nat (Prod Millipede.Lib.BitOut (Millipede.Arr UInt8 81920))) #11071149674847611947 := <5819 characters> #15896985306622770069
 ## Millipede.Examples.Deflate Millipede.Examples.Deflate.fixedBlock
 Millipede.Examples.Deflate.fixedBlock : <329 characters> #7091564510225067352 := fun src hashes t o dst =>   _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.fixedBlock_body✝ src hashes t o dst #3411130466908527215
 Millipede.Examples.Deflate.fixedBlock.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <4797 characters> #12593966200968100937
@@ -1622,7 +1622,7 @@ Millipede.Examples.Deflate.packBlock.spec : <519 characters> #125941374023012850
 Millipede.Examples.Deflate.packBlock.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Deflate.fixedBlock") (Option.some Millipede.Examples.Deflate.fixedBlock.coreSpec)     (ite (Eq sym "Millipede.Examples.Deflate.storedBlock") (Option.some Millipede.Examples.Deflate.storedBlock.coreSpec)       Option.none) #175749543511082000
 _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.packBlock.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.packBlock.core_body✝ #6285511938984499945
 _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.packBlock.core_body._@.Millipede.Examples.Deflate._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <13253 characters> #10036960335140238066
-_private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.packBlock_body._@.Millipede.Examples.Deflate._hyg.1 : <315 characters> #2241172481015195744 := <2427 characters> #15001653687721451684
+_private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.packBlock_body._@.Millipede.Examples.Deflate._hyg.1 : <315 characters> #2241172481015195744 := <2427 characters> #11783010374942891566
 ## Millipede.Examples.Deflate Millipede.Examples.Deflate.putCopy
 Millipede.Examples.Deflate.putCopy : <388 characters> #97106057332178729 := fun w_data w w_ok o t len dist =>   _private.Millipede.Examples.Deflate.0.Millipede.Examples.Deflate.putCopy_body✝ w_data w w_ok o t len dist #17571319422320414393
 Millipede.Examples.Deflate.putCopy.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <7867 characters> #17082110120845773682
