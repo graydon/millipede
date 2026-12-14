@@ -530,9 +530,289 @@ mp prove polyPadded by
   all_goals simp_all [sizeMax, polyPadded.Pre, wordAt.Pre, polyBlock.Pre, Slice.len]
   all_goals omega
 
+/-! ## The tag -/
+
+/-- Five limbs carried: every limb below `2^26`, except that the second may be `2^26` when the
+three above it are zero. -/
+@[expose] public def Carried (l0 l1 l2 l3 l4 : Nat) : Prop :=
+  l0 < 2 ^ 26 ∧ l1 ≤ 2 ^ 26 ∧ l2 < 2 ^ 26 ∧ l3 < 2 ^ 26 ∧ l4 < 2 ^ 26 ∧
+    (l1 = 2 ^ 26 → l2 = 0 ∧ l3 = 0 ∧ l4 = 0)
+
+public theorem finishCarry (a0 a1 a2 a3 a4 : UInt64)
+    (ha : a0.toNat < 2^26 ∧ a1.toNat < 2^27 ∧ a2.toNat < 2^26 ∧ a3.toNat < 2^26 ∧ a4.toNat < 2^26) :
+    let c2 := a2 + (a1 >>> 26)
+    let c3 := a3 + (c2 >>> 26)
+    let c4 := a4 + (c3 >>> 26)
+    let c0 := a0 + (c4 >>> 26) * 5
+    let h0 := c0 &&& (0x3ffffff : UInt64)
+    let h1 := (a1 &&& (0x3ffffff : UInt64)) + (c0 >>> 26)
+    let h2 := c2 &&& (0x3ffffff : UInt64)
+    let h3 := c3 &&& (0x3ffffff : UInt64)
+    let h4 := c4 &&& (0x3ffffff : UInt64)
+    Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat ∧
+    val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime =
+      val a0.toNat a1.toNat a2.toNat a3.toNat a4.toNat % prime := by
+  intro c2 c3 c4 c0 h0 h1 h2 h3 h4
+  obtain ⟨ha0, ha1, ha2, ha3, ha4⟩ := ha
+  have e2 : c2.toNat = a2.toNat + a1.toNat / 2^26 := by
+    simp only [c2, UInt64.toNat_add, toNat_shr26]; omega
+  have e3 : c3.toNat = a3.toNat + c2.toNat / 2^26 := by
+    simp only [c3, UInt64.toNat_add, toNat_shr26]; omega
+  have e4 : c4.toNat = a4.toNat + c3.toNat / 2^26 := by
+    simp only [c4, UInt64.toNat_add, toNat_shr26]; omega
+  have e0 : c0.toNat = a0.toNat + c4.toNat / 2^26 * 5 := by
+    simp only [c0, UInt64.toNat_add, UInt64.toNat_mul, toNat_shr26, UInt64.reduceToNat]; omega
+  have f1 : h1.toNat = a1.toNat % 2^26 + c0.toNat / 2^26 := by
+    simp only [h1, UInt64.toNat_add, toNat_shr26, toNat_mask26]; omega
+  have f0 : h0.toNat = c0.toNat % 2^26 := toNat_mask26 _
+  have f2 : h2.toNat = c2.toNat % 2^26 := toNat_mask26 _
+  have f3 : h3.toNat = c3.toNat % 2^26 := toNat_mask26 _
+  have f4 : h4.toNat = c4.toNat % 2^26 := toNat_mask26 _
+  -- the second limb reaches `2^26` only through carries out of every limb above it
+  have edge : h1.toNat = 2 ^ 26 → h2.toNat = 0 ∧ h3.toNat = 0 ∧ h4.toNat = 0 := fun h => by
+    have : c0.toNat / 2 ^ 26 = 1 := by omega
+    have : c4.toNat = 2 ^ 26 := by omega
+    have : c3.toNat = 2 ^ 26 := by omega
+    have : c2.toNat = 2 ^ 26 := by omega
+    omega
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega, edge⟩, ?_⟩
+  have key : val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat + prime * (c4.toNat / 2^26) =
+      val a0.toNat a1.toNat a2.toNat a3.toNat a4.toNat := by
+    simp only [val, prime]; omega
+  rw [← key, Nat.add_mul_mod_self_left]
+
+public theorem finishSelect (h0 h1 h2 h3 h4 k s0 s1 s2 s3 s4 : UInt64)
+    (hh : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat) :
+    let g0 := h0 + 5
+    let g1 := h1 + (g0 >>> 26)
+    let g2 := h2 + (g1 >>> 26)
+    let g3 := h3 + (g2 >>> 26)
+    let g4 := (h4 + (g3 >>> 26)) - 0x4000000
+    k.toNat = (if (g4 >>> 63).toNat = 0 then 2 ^ 64 - 1 else 0) →
+    ((k.toNat = 2 ^ 64 - 1 → s0.toNat = (g0 &&& 0x3ffffff).toNat) ∧
+      (k.toNat = 0 → s0.toNat = h0.toNat)) →
+    ((k.toNat = 2 ^ 64 - 1 → s1.toNat = (g1 &&& 0x3ffffff).toNat) ∧
+      (k.toNat = 0 → s1.toNat = h1.toNat)) →
+    ((k.toNat = 2 ^ 64 - 1 → s2.toNat = (g2 &&& 0x3ffffff).toNat) ∧
+      (k.toNat = 0 → s2.toNat = h2.toNat)) →
+    ((k.toNat = 2 ^ 64 - 1 → s3.toNat = (g3 &&& 0x3ffffff).toNat) ∧
+      (k.toNat = 0 → s3.toNat = h3.toNat)) →
+    ((k.toNat = 2 ^ 64 - 1 → s4.toNat = (g4 &&& 0x3ffffff).toNat) ∧
+      (k.toNat = 0 → s4.toNat = h4.toNat)) →
+    Carried s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat ∧
+    val s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat =
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime := by
+  intro g0 g1 g2 g3 g4 hk hs0 hs1 hs2 hs3 hs4
+  obtain ⟨b0, b1, b2, b3, b4, b5⟩ := hh
+  have e0 : g0.toNat = h0.toNat + 5 := by simp only [g0, UInt64.toNat_add]; simp; omega
+  have e1 : g1.toNat = h1.toNat + g0.toNat / 2^26 := by
+    simp only [g1, UInt64.toNat_add, toNat_shr26]; omega
+  have e2 : g2.toNat = h2.toNat + g1.toNat / 2^26 := by
+    simp only [g2, UInt64.toNat_add, toNat_shr26]; omega
+  have e3 : g3.toNat = h3.toNat + g2.toNat / 2^26 := by
+    simp only [g3, UInt64.toNat_add, toNat_shr26]; omega
+  have e4' : (h4 + (g3 >>> 26)).toNat = h4.toNat + g3.toNat / 2^26 := by
+    simp only [UInt64.toNat_add, toNat_shr26]; omega
+  -- the top limb of `g` without wrapping, and whether it wrapped
+  have e4 : g4.toNat = (h4.toNat + g3.toNat / 2^26 + 2 ^ 64 - 2 ^ 26) % 2 ^ 64 := by
+    simp only [g4, UInt64.toNat_sub, e4']; simp; omega
+  have top : (g4 >>> 63).toNat = g4.toNat / 2 ^ 63 := by
+    simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  simp only [toNat_mask26, e4, top] at hk hs0 hs1 hs2 hs3 hs4
+  have hhi : val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat < 2 * prime := by
+    simp only [val, prime]; omega
+  by_cases hge : 2 ^ 26 ≤ h4.toNat + g3.toNat / 2^26
+  · -- the accumulator is at least the prime, and `g` is it minus the prime
+    have hk' : k.toNat = 2 ^ 64 - 1 := by rw [hk]; simp; omega
+    have g4v : (h4.toNat + g3.toNat / 2 ^ 26 + 2 ^ 64 - 2 ^ 26) % 2 ^ 64 =
+        h4.toNat + g3.toNat / 2 ^ 26 - 2 ^ 26 := by omega
+    rw [hs0.1 hk', hs1.1 hk', hs2.1 hk', hs3.1 hk', hs4.1 hk', g4v]
+    have hv : val (g0.toNat % 2 ^ 26) (g1.toNat % 2 ^ 26) (g2.toNat % 2 ^ 26) (g3.toNat % 2 ^ 26)
+        ((h4.toNat + g3.toNat / 2 ^ 26 - 2 ^ 26) % 2 ^ 26) + prime =
+        val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat := by
+      simp only [val, prime]; omega
+    have hlo : prime ≤ val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat := by
+      simp only [val, prime] at hge ⊢; omega
+    refine ⟨⟨by omega, by omega, by omega, by omega, by omega, fun _ => by omega⟩, ?_⟩
+    have hlt : val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat - prime < prime := by omega
+    rw [Nat.mod_eq_sub_mod hlo, Nat.mod_eq_of_lt hlt]
+    omega
+  · have hk' : k.toNat = 0 := by rw [hk]; simp; omega
+    rw [hs0.2 hk', hs1.2 hk', hs2.2 hk', hs3.2 hk', hs4.2 hk']
+    refine ⟨⟨b0, b1, b2, b3, b4, b5⟩, (Nat.mod_eq_of_lt ?_).symm⟩
+    simp only [val, prime] at hge ⊢
+    omega
+
+public theorem toNat_or_shl (x y k : UInt64) (hk : k.toNat < 64) (hy : y.toNat * 2 ^ k.toNat < 2 ^ 64)
+    (h : x.toNat < 2 ^ k.toNat ∨ y.toNat = 0) :
+    (x ||| (y <<< k)).toNat = x.toNat + y.toNat * 2 ^ k.toNat := by
+  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, Nat.mod_eq_of_lt hk, Nat.shiftLeft_eq,
+    Nat.mod_eq_of_lt hy]
+  rcases h with h | h
+  · rw [Nat.mul_comm, Nat.or_comm, ← Nat.two_pow_add_eq_or_of_lt h, Nat.add_comm]
+  · simp [h]
+
+public theorem toNat_mask32 (x : UInt64) : (x &&& 0xffffffff).toNat = x.toNat % 2 ^ 32 := by
+  rw [UInt64.toNat_and, show UInt64.toNat 0xffffffff = 2 ^ 32 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod]
+
+public theorem toNat_shr (x : UInt64) (k : Nat) (hk : k < 64) :
+    (x >>> k.toUInt64).toNat = x.toNat / 2 ^ k := by
+  simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, Nat.mod_eq_of_lt hk]
+
+public theorem finishWords (h0 h1 h2 h3 h4 p0 p1 p2 p3 : UInt64)
+    (hh : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat)
+    (hp : p0.toNat < 2 ^ 32 ∧ p1.toNat < 2 ^ 32 ∧ p2.toNat < 2 ^ 32 ∧ p3.toNat < 2 ^ 32) :
+    let f0 := ((h0 ||| (h1 <<< 26)) &&& (0xffffffff : UInt64)) + p0
+    let f1 := (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)) + p1 + (f0 >>> 32)
+    let f2 := (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)) + p2 + (f1 >>> 32)
+    let f3 := (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)) + p3 + (f2 >>> 32)
+    let t0 := f0 &&& (0xffffffff : UInt64)
+    let t1 := f1 &&& (0xffffffff : UInt64)
+    let t2 := f2 &&& (0xffffffff : UInt64)
+    let t3 := f3 &&& (0xffffffff : UInt64)
+    (t0.toNat < 2 ^ 32 ∧ t1.toNat < 2 ^ 32 ∧ t2.toNat < 2 ^ 32 ∧ t3.toNat < 2 ^ 32) ∧
+    t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat =
+      (val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat +
+        (p0.toNat + 2 ^ 32 * p1.toNat + 2 ^ 64 * p2.toNat + 2 ^ 96 * p3.toNat)) % 2 ^ 128 := by
+  intro f0 f1 f2 f3 t0 t1 t2 t3
+  obtain ⟨b0, b1, b2, b3, b4, b5⟩ := hh
+  obtain ⟨q0, q1, q2, q3⟩ := hp
+  -- the four words of the limbs: the parts joined never overlap
+  have w0 : ((h0 ||| (h1 <<< 26)) &&& (0xffffffff : UInt64)).toNat =
+      (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 := by
+    rw [toNat_mask32, toNat_or_shl _ _ _ (by decide) (by simp; omega) (.inl (by simpa using b0))]
+    rfl
+  have w1 : (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)).toNat =
+      (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32 := by
+    have : (h1 >>> 6).toNat = h1.toNat / 2 ^ 6 := toNat_shr h1 6 (by decide)
+    rw [toNat_mask32, toNat_or_shl _ _ _ (by decide) (by simp; omega)
+      (by by_cases e : h1.toNat = 2 ^ 26
+          · exact .inr (b5 e).1
+          · left; simp only [this]; simp; omega), this]
+    rfl
+  have w2 : (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)).toNat =
+      (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32 := by
+    have : (h2 >>> 12).toNat = h2.toNat / 2 ^ 12 := toNat_shr h2 12 (by decide)
+    rw [toNat_mask32, toNat_or_shl _ _ _ (by decide) (by simp; omega)
+      (.inl (by simp only [this]; simp; omega)), this]
+    rfl
+  have w3 : (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)).toNat =
+      (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32 := by
+    have : (h3 >>> 18).toNat = h3.toNat / 2 ^ 18 := toNat_shr h3 18 (by decide)
+    rw [toNat_mask32, toNat_or_shl _ _ _ (by decide) (by simp; omega)
+      (.inl (by simp only [this]; simp; omega)), this]
+    rfl
+  -- the words of the limbs are the limbs' number modulo `2^128`
+  have hw : (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 +
+      2 ^ 32 * ((h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32) +
+      2 ^ 64 * ((h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32) +
+      2 ^ 96 * ((h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32) =
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % 2 ^ 128 := by
+    simp only [val]
+    by_cases e : h1.toNat = 2 ^ 26
+    · obtain ⟨z2, z3, z4⟩ := b5 e
+      rw [e, z2, z3, z4]; omega
+    · omega
+  -- the sums with `s`, each with the carry of the word below
+  have e0 : f0.toNat = (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 + p0.toNat := by
+    simp only [f0, UInt64.toNat_add, w0]; omega
+  have e1 : f1.toNat = (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32 + p1.toNat +
+      f0.toNat / 2 ^ 32 := by
+    have c : (f0 >>> 32).toNat = f0.toNat / 2 ^ 32 := toNat_shr f0 32 (by decide)
+    simp only [f1, UInt64.toNat_add, w1, c]; omega
+  have e2 : f2.toNat = (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32 + p2.toNat +
+      f1.toNat / 2 ^ 32 := by
+    have c : (f1 >>> 32).toNat = f1.toNat / 2 ^ 32 := toNat_shr f1 32 (by decide)
+    simp only [f2, UInt64.toNat_add, w2, c]; omega
+  have e3 : f3.toNat = (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32 + p3.toNat +
+      f2.toNat / 2 ^ 32 := by
+    have c : (f2 >>> 32).toNat = f2.toNat / 2 ^ 32 := toNat_shr f2 32 (by decide)
+    simp only [f3, UInt64.toNat_add, w3, c]; omega
+  simp only [t0, t1, t2, t3, toNat_mask32]
+  refine ⟨⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
+    Nat.mod_lt _ (by decide)⟩, ?_⟩
+  rw [← Nat.mod_add_mod, ← hw]
+  generalize (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 = x0 at e0
+  generalize (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32 = x1 at e1
+  generalize (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32 = x2 at e2
+  generalize (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32 = x3 at e3
+  omega
+
+/-- The tag of `polyFinish`, in the shape its body computes it, given the contracts of `ctIsZero`
+and `ctSelect`: the words of the accumulator reduced modulo the prime, plus `s`, modulo `2^128`.
+The carries, the selection and the words are `finishCarry`, `finishSelect` and `finishWords`. -/
+public theorem finishSpec (st : Poly) (tag : Vector UInt64 4) (k s0 s1 s2 s3 s4 : UInt64) :
+    let c2 := st.acc[2] + (st.acc[1] >>> 26)
+    let c3 := st.acc[3] + (c2 >>> 26)
+    let c4 := st.acc[4] + (c3 >>> 26)
+    let c0 := st.acc[0] + (c4 >>> 26) * 5
+    let h0 := c0 &&& (0x3ffffff : UInt64)
+    let h1 := (st.acc[1] &&& (0x3ffffff : UInt64)) + (c0 >>> 26)
+    let h2 := c2 &&& (0x3ffffff : UInt64)
+    let h3 := c3 &&& (0x3ffffff : UInt64)
+    let h4 := c4 &&& (0x3ffffff : UInt64)
+    let g0 := h0 + 5
+    let g1 := h1 + (g0 >>> 26)
+    let g2 := h2 + (g1 >>> 26)
+    let g3 := h3 + (g2 >>> 26)
+    let g4 := (h4 + (g3 >>> 26)) - 0x4000000
+    let f0 := ((s0 ||| (s1 <<< 26)) &&& (0xffffffff : UInt64)) + st.pad[0]
+    let f1 := (((s1 >>> 6) ||| (s2 <<< 20)) &&& (0xffffffff : UInt64)) + st.pad[1] + (f0 >>> 32)
+    let f2 := (((s2 >>> 12) ||| (s3 <<< 14)) &&& (0xffffffff : UInt64)) + st.pad[2] + (f1 >>> 32)
+    let f3 := (((s3 >>> 18) ||| (s4 <<< 8)) &&& (0xffffffff : UInt64)) + st.pad[3] + (f2 >>> 32)
+    let tag' := (((tag.set 0 (f0 &&& 0xffffffff)).set 1 (f1 &&& 0xffffffff)).set 2
+      (f2 &&& 0xffffffff)).set 3 (f3 &&& 0xffffffff)
+    ctIsZero.Post (g4 >>> 63) k →
+    ctSelect.Post k (g0 &&& 0x3ffffff) h0 s0 → ctSelect.Post k (g1 &&& 0x3ffffff) h1 s1 →
+    ctSelect.Post k (g2 &&& 0x3ffffff) h2 s2 → ctSelect.Post k (g3 &&& 0x3ffffff) h3 s3 →
+    ctSelect.Post k (g4 &&& 0x3ffffff) h4 s4 →
+    AccBound st.acc → Words (nats st.pad) → Words (nats tag') ∧
+      wordsNum (nats tag') = (limbs st.acc % prime + wordsNum (nats st.pad)) % 2 ^ 128 := by
+  intro c2 c3 c4 c0 h0 h1 h2 h3 h4 g0 g1 g2 g3 g4 f0 f1 f2 f3 tag' hk hs0 hs1 hs2 hs3 hs4 hA hP
+  have HC : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat ∧
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime = limbs st.acc % prime :=
+    finishCarry _ _ _ _ _ hA
+  obtain ⟨hc, hv⟩ := HC
+  have HS : Carried s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat ∧
+      val s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat =
+        val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime :=
+    finishSelect h0 h1 h2 h3 h4 k s0 s1 s2 s3 s4 hc hk hs0 hs1 hs2 hs3 hs4
+  obtain ⟨hs, hsv⟩ := HS
+  have hp : st.pad[0].toNat < 2 ^ 32 ∧ st.pad[1].toNat < 2 ^ 32 ∧ st.pad[2].toNat < 2 ^ 32 ∧
+      st.pad[3].toNat < 2 ^ 32 := by
+    simp only [Words, nats, toList_four, List.map_cons, List.map_nil, List.mem_cons,
+      List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hP
+    exact hP
+  have HW : ((f0 &&& 0xffffffff).toNat < 2 ^ 32 ∧
+      (f1 &&& 0xffffffff).toNat < 2 ^ 32 ∧ (f2 &&& 0xffffffff).toNat < 2 ^ 32 ∧
+      (f3 &&& 0xffffffff).toNat < 2 ^ 32) ∧
+      (f0 &&& 0xffffffff).toNat + 2 ^ 32 * (f1 &&& 0xffffffff).toNat +
+        2 ^ 64 * (f2 &&& 0xffffffff).toNat + 2 ^ 96 * (f3 &&& 0xffffffff).toNat =
+      (val s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat + (st.pad[0].toNat +
+        2 ^ 32 * st.pad[1].toNat + 2 ^ 64 * st.pad[2].toNat + 2 ^ 96 * st.pad[3].toNat)) %
+        2 ^ 128 :=
+    finishWords s0 s1 s2 s3 s4 st.pad[0] st.pad[1] st.pad[2] st.pad[3] hs hp
+  obtain ⟨⟨t0, t1, t2, t3⟩, ht⟩ := HW
+  have hn : nats tag' = [(f0 &&& 0xffffffff).toNat, (f1 &&& 0xffffffff).toNat,
+      (f2 &&& 0xffffffff).toNat, (f3 &&& 0xffffffff).toNat] := by
+    simp [tag', nats, toList_four]
+  rw [hn]
+  refine ⟨?_, ?_⟩
+  · simp only [Words, List.mem_cons, List.not_mem_nil, or_false]
+    rintro x (rfl | rfl | rfl | rfl) <;> assumption
+  · rw [hsv, hv] at ht
+    simp only [wordsNum, nats, toList_four, List.foldr_cons, List.foldr_nil, List.map_cons,
+      List.map_nil] at ht ⊢
+    omega
+
 -- The tag of the state as four words of 32 bits: the accumulator carried fully, reduced modulo
 -- the prime by a selection without a branch, and added to `s` modulo `2^128`.
-mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4) : Unit := do
+set_option mp.autoProve false in
+mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4)
+    ensures AccBound st.acc → Words (nats st.pad) → Words (nats tag') ∧
+      wordsNum (nats tag') = (limbs st.acc % prime + wordsNum (nats st.pad)) % 2 ^ 128 :
+    Unit := do
   -- carry every limb below 26 bits, the carry out of the top limb back into the bottom one
   let mut h0 := st.acc[0]
   let mut h1 := st.acc[1]
@@ -570,7 +850,15 @@ mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4) : Unit := do
   tag[2] := f2 &&& 0xffffffff
   tag[3] := f3 &&& 0xffffffff
 
-#mp_open
+mp prove polyFinish by
+  intro st tag
+  vcgen [polyFinish]
+  all_goals try simp only [polyFinish.Post]
+  all_goals first
+    | (apply finishSpec st tag <;> assumption)
+    | (simp [ctIsZero.Pre, ctSelect.Pre]; done)
+    | (exfalso; simp_all)
+
 end Millipede.Examples.Aead
 
 mp unit
