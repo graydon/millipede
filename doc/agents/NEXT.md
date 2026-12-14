@@ -11,8 +11,9 @@ bound they keep is generous. A function's declared cost is `Driver.costFactor` t
 selected code, plus the charge of each callee called outside every cycle of its code once, plus
 the sum of the charges of the callees called on cycles for each unit of cost the function may
 charge, by `Lin.callBound`. A callee's charge is its declared cost, or its cost in the sizes of its
-arguments at the static bounds of what the calls pass when that is less, `Driver.chargedCost`. Costs add along a chain of calls and multiply where a loop calls a
-function, which a real run does too.
+arguments at the static bounds of what the calls pass when that is less, `Driver.chargedCost`.
+Costs add along a chain of calls and multiply where a loop calls a function, which a real run does
+too.
 
 - A callee called in a loop is paid for each unit of cost the whole function charges, not for each
   iteration of its loop, so a function that does much work besides a short loop overstates the
@@ -39,9 +40,9 @@ function, which a real run does too.
 - `Core.Exp.sized` counts a loop by an argument's size only when its upper bound, or the variable
   its first test compares the counter with, is no larger than an argument, and its body's bound
   does not itself grow with the sizes. The second form, `for i in 0...<min s.len n`, also needs a
-  body that passes no call anything exclusive and assigns no such variable. A loop of that form that calls a
-  function, a loop nested in a loop over a slice and a loop over a slice held in a field still
-  count their static bound.
+  body that passes no call anything exclusive and assigns no such variable. A loop of that form
+  that passes a call something exclusive, a loop nested in a loop over a slice and a loop over a
+  slice held in a field still count their static bound.
 - A generic declaration estimates its instances' code from the cost model, so the instances of
   the examples that call nothing declare 100 to 1,600 times their code's cost, and an instance
   whose code exceeds the estimates, such as one with copy loops, is refused. Bounds on the span

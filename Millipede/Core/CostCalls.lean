@@ -491,7 +491,8 @@ theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
   rename_i notRef
   simp only [Option.some.injEq] at isB
   subst isB
-  rw [List.getElem?_append_left (by simp [len]; omega), List.getElem?_reverse (by simp [len]; omega),
+  rw [List.getElem?_append_left (by simp [len]; omega),
+    List.getElem?_reverse (by simp [len]; omega),
     len] at found
   obtain ⟨ty, atTy⟩ : ∃ ty, tys[tys.length - 1 - i]? = some ty :=
     ⟨_, List.getElem?_eq_getElem (by omega)⟩

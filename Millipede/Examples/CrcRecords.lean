@@ -13,9 +13,9 @@ ends with status 0, and a last record shorter than 64 bytes has no CRC.
 Each step reads one record into the buffer of its root, which holds 65536 bytes, and `recordCrc`
 calls the CRC-32 of `Examples/Udp.lean` on the slice of the buffer that holds the record. The
 CRC-32 declares a cost for a slice of any length up to 65536 and a cost in the length of the
-slice, `Core.Decl.sizeCost`. The slice ends at a literal, so `Driver.chargedCost` charges the call the
-CRC-32's cost at a slice of 64 bytes, and the declared costs of `recordCrc` and of the step, and
-the program's step bound, are far below what the CRC-32's declared cost would give.
+slice, `Core.Decl.sizeCost`. The slice ends at a literal, so `Driver.chargedCost` charges the call
+the CRC-32's cost at a slice of 64 bytes, and the declared costs of `recordCrc` and of the step,
+and the program's step bound, are far below what the CRC-32's declared cost would give.
 -/
 
 set_option experimental.vcgen true

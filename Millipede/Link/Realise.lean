@@ -841,7 +841,8 @@ theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts 
     fn.callee_of_code _ _ facts callees' sym (List.mem_append_left _ member)) facts callees'
   obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
   simp only [checked, Option.getD_some] at le
-  have charged := core_realises_within (bound := bound) proved Lower.statement compiled within checked
+  have charged := core_realises_within (bound := bound) proved Lower.statement compiled within
+    checked
     (fun sym member => ?_) callsOk (fun vals instrs selected => ?_)
   · -- the meaning is the same where the callees are narrowed
     refine RealisesCoreAt.narrow (fun vals world r free called => ⟨?_, fun b' isSome =>

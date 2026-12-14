@@ -373,8 +373,8 @@ def chargedCost (known : List Core.Decl) (core : Core.Fn) (sym : String) : Nat :
 
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
 cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
-the callees may cost: the charge `chargedCost` of each callee called outside a loop once, and of each
-callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
+the callees may cost: the charge `chargedCost` of each callee called outside a loop once, and of
+each callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
 `Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
 instruction. The stack is the frame and the callees' largest declared stack. A C function has a

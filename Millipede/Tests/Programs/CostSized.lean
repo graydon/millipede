@@ -51,7 +51,8 @@ def raised : Exp :=
 
 -- a loop to a copy of a parameter counts the parameter's size when nothing assigns the copy
 example : ((Exp.letIn (.scalar .usize) (.atom (.var 0))
-    (.loop .usize (.lit .usize 0) (.var 0) 65536 (.atom .unit))).sized [some (.single 0 1)]).isConst = false := by
+    (.loop .usize (.lit .usize 0) (.var 0) 65536 (.atom .unit))).sized
+      [some (.single 0 1)]).isConst = false := by
   decide +kernel
 
 -- a loop to a raised copy counts the static limit, not the parameter's size
