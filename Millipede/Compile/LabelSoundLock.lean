@@ -1165,4 +1165,63 @@ theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterf
     finals (call_free envOk passedFree₁ hc₁) (call_free envOk passedFree₂ hc₂) hw₁ hw₂
   exact ⟨⟨held₁, held₂, rel'.same, world⟩, fun _ pub => result (by simpa [callLabels, Out.at] using pub)⟩
 
+/-! ## Every term -/
+
+mutual
+/-- Every two runs of a term the check accepts under a public program counter lock, by structural
+induction on the term. -/
+theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+    (agree : OraclesAgree scope.labels o₁ o₂) : (e : Exp) → LockOk scope env width o₁ o₂ e
+  | .atom a => atom_lock a
+  | .bin op ty a b => arith_lock _ (.inl ⟨op, ty, a, b, rfl⟩)
+  | .checked op ty a b => arith_lock _ (.inr (.inl ⟨op, ty, a, b, rfl⟩))
+  | .un op ty a => arith_lock _ (.inr (.inr ⟨op, ty, a, rfl⟩))
+  | .read p => read_lock p
+  | .borrow x p => ref_lock _ (.inl ⟨x, p, rfl⟩)
+  | .borrow2 p q => ref_lock _ (.inr (.inl ⟨p, q, rfl⟩))
+  | .slice x p lo hi => ref_lock _ (.inr (.inr ⟨x, p, lo, hi, rfl⟩))
+  | .len p => len_lock p
+  | .mk ty args => mk_lock ty args
+  | .ctor ty tag a => ctor_lock ty tag a
+  | .call callee sig args => call_lock envOk ext agree callee sig args
+  | .letIn _ bound body =>
+    letIn_lock envOk (locks envOk ext agree bound) (locks envOk ext agree body)
+  | .assign _ rhs => assign_lock envOk (locks envOk ext agree rhs)
+  | .seq first second => seq_lock envOk (locks envOk ext agree first) (locks envOk ext agree second)
+  | .ite _ t f => ite_lock envOk (locks envOk ext agree t) (locks envOk ext agree f)
+  | .matchEnum _ arms => matchEnum_lock envOk (armsLocks envOk ext agree arms)
+  | .switch _ _ arms dflt =>
+    switch_lock envOk (armsLocks envOk ext agree arms) (locks envOk ext agree dflt)
+  | .loop _ _ _ _ body => loop_lock envOk (locks envOk ext agree body)
+  | .brk => exit_lock _ (.inl rfl)
+  | .cont => exit_lock _ (.inr rfl)
+  | .ret a => ret_lock a
+/-- Every two runs of the same arm of a list the check accepts lock. -/
+theorem armsLocks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+    (agree : OraclesAgree scope.labels o₁ o₂) : (arms : ExpList) → ArmsLockOk scope env width o₁ o₂ arms
+  | .nil => fun _ _ _ _ _ _ _ _ _ ev => by cases ev
+  | .cons e es => cons_lock (locks envOk ext agree e) (armsLocks envOk ext agree es)
+end
+
+/-- **Two runs of a checked term lock**: in an environment whose functions meet `EnvLabelled`,
+with externs that noninterfere and oracles that agree on public calls, two runs of a term that
+Core's label check accepts under a public program counter, from related stores, end in related
+stores. Their signals agree unless the term may leave early under a secret program counter: both
+finish normally, with the same value when the value's label is public, or both leave by the same
+`break`, `continue` or `return`, with the same returned value when the result is public. -/
+theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+    (agree : OraclesAgree scope.labels o₁ o₂) {e : Exp} {cells : List Cell} {out : Out}
+    {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : check scope cells false e = .ok out)
+    (rel : Rel scope.labels cells st₁ st₂) (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
+    (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
+  locks envOk ext agree e cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+
+/-- Two runs of the same arm of a list the check accepts lock, as `lock` says of a term. -/
+theorem lockArms (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
+    (agree : OraclesAgree scope.labels o₁ o₂) {arms : ExpList} {k : Nat} {cells : List Cell}
+    {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : checkArms scope cells false arms = .ok out)
+    (rel : Rel scope.labels cells st₁ st₂) (ev₁ : arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁)
+    (ev₂ : arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
+  armsLocks envOk ext agree arms cells out k st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+
 end Millipede.LabelSound
