@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimFnEntry
 public import Millipede.Compile.BorrowSoundParts
+public import Millipede.Core.CostSizedProofs
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -16,7 +17,8 @@ there and `emitReturn` returns it, and a body that returns returns itself; eithe
 and memory represent the result, the targets' cells hold the final values, and `Inv` keeps the
 caller's memory outside the free stack and the exclusive spans. The entry charges nothing, `Inv`
 bounds the body's cost by `work + 1` units for each of its steps, and `emitReturn` charges at
-most `work` more, so the run's cost is within `tickBound`.
+most `work` more, so the run's cost is within `tickBoundAt`, by `Exp.eval_steps_le` and
+`Fn.steps_le_sized`.
 -/
 
 @[expose] public section
@@ -366,8 +368,8 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
     (flatFn : Flat.Fn) (dataAddr : Nat) (free : Nat → Bool) (simBody : ExpSim width f.body)
     (lowered : lowerFn width f = .ok flatFn)
     (premises : Premises width core flat f flatFn dataAddr free) :
-    Realises width free f.sig (f.meaning core)
-      (Runs width flat flatFn dataAddr (tickBound width f flatFn)) := by
+    RealisesAt width free f.sig (f.meaning core)
+      fun vals => Runs width flat flatFn dataAddr (tickBoundAt width f flatFn vals) := by
   intro conv convOk vals world r words mem small view freeOk called
   simp only [lowerFn, convOk, bind, Except.bind, pure, Except.pure] at lowered
   split at lowered; · cases lowered
@@ -532,14 +534,17 @@ theorem fn_sim (width : Width) (core : Core.Ctx) (flat : Flat.Ctx width.bits) (f
           world, cost := 0 } = .ret vals' { fstF with cost := fstF.cost + charged } := ran
     simp [ran', len]
   · -- Flat's cost is at most `work + 1` units for each node of Core's run, whose steps stay
-    -- within the bound, and at most `work` more for the return
+    -- within both bounds, and at most `work` more for the return
     have steps : out.state.steps ≤ f.body.stepBound width := by
       simpa [premises.sameWidth] using Exp.eval_steps_le core f.body _ out evalBody
+    have sized : out.state.steps ≤ f.sized.eval (vals.map Val.size) :=
+      Fn.steps_le_sized hen evalBody
     have cost : fstF.cost + 1 + charged ≤ (flatFn.work + 1) * (out.state.steps + 1) :=
       charge_le invF.cost le
     have := Nat.mul_le_mul_left (flatFn.work + 1)
-      (show out.state.steps + 1 ≤ f.body.stepBound width + 2 by omega)
-    show _ ≤ (flatFn.work + 1) * (f.body.stepBound width + 2)
+      (show out.state.steps + 1 ≤ min (f.body.stepBound width) (f.sized.eval (vals.map Val.size)) + 2
+        by omega)
+    show _ ≤ (flatFn.work + 1) * (min (f.body.stepBound width) (f.sized.eval (vals.map Val.size)) + 2)
     omega
   · -- the result, through the hidden pointer when there is one, the first word
     rw [resultRepresents_words (w := e.run.hidden) fun b h => by

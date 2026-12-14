@@ -11100,6 +11100,28 @@ Millipede.Tests.Programs.Containers.pushPop.specs : Millipede.Core.Specs #911164
 _private.Millipede.Tests.Programs.Containers.0.Millipede.Tests.Programs.Containers.pushPop.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.Programs.Containers.0.Millipede.Tests.Programs.Containers.pushPop.core_body✝ #6251956957521232791
 _private.Millipede.Tests.Programs.Containers.0.Millipede.Tests.Programs.Containers.pushPop.core_body._@.Millipede.Tests.Programs.Containers._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3393 characters> #3767137996460899456
 _private.Millipede.Tests.Programs.Containers.0.Millipede.Tests.Programs.Containers.pushPop_body._@.Millipede.Tests.Programs.Containers._hyg.1 : Millipede.Lib.Vec UInt64 8 → UInt64 → Option (Prod UInt64 (Millipede.Lib.Vec UInt64 8)) #2498130456351136685 := <580 characters> #7013894872427078871
+## Millipede.Tests.Programs.CostSized Millipede.Tests.Programs.CostSized.sumBytes
+Millipede.Tests.Programs.CostSized.sumBytes : Millipede.Slice UInt8 → Option UInt64 #12159445182891209159 := fun s => _private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes_body✝ s #10458986277159401865
+Millipede.Tests.Programs.CostSized.sumBytes.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <432 characters> #7878708741546086969
+Millipede.Tests.Programs.CostSized.sumBytes.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies     _private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes.core width     Millipede.Tests.Programs.CostSized.sumBytes.specs Millipede.Tests.Programs.CostSized.sumBytes.coreSpec #11214946158593990886
+Millipede.Tests.Programs.CostSized.sumBytes.CostLe : Prop #16206377925492777055 := <307 characters> #14052608568388713127
+Millipede.Tests.Programs.CostSized.sumBytes.DenoteEq : Prop #16206377925492777055 := <344 characters> #3473902673287952397
+Millipede.Tests.Programs.CostSized.sumBytes.Post : Millipede.Slice UInt8 → UInt64 → Prop #13475271512675400150 := fun s result => True #4658635950900636405
+Millipede.Tests.Programs.CostSized.sumBytes.Pre : Millipede.Slice UInt8 → Prop #11996364165763700438 := fun s => True #773712096921616811
+Millipede.Tests.Programs.CostSized.sumBytes.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes.core     width Millipede.Tests.Programs.CostSized.sumBytes.specs Millipede.Tests.Programs.CostSized.sumBytes.coreSpec #16047338712538855098
+Millipede.Tests.Programs.CostSized.sumBytes.contract : Millipede.Tests.Programs.CostSized.sumBytes.Contract #13031874348371025306
+Millipede.Tests.Programs.CostSized.sumBytes.coreSpec : Millipede.Core.Spec #15653003677477802974 := <728 characters> #17505465172129178386
+Millipede.Tests.Programs.CostSized.sumBytes.cost : Nat #17138770655250818868 := 549755813888 #6141241497607023630
+Millipede.Tests.Programs.CostSized.sumBytes.cost_le : Millipede.Tests.Programs.CostSized.sumBytes.CostLe #17273664184702047459
+Millipede.Tests.Programs.CostSized.sumBytes.denote_eq : Millipede.Tests.Programs.CostSized.sumBytes.DenoteEq #14816278410433942645
+Millipede.Tests.Programs.CostSized.sumBytes.pre_of_isSome : (s : Millipede.Slice UInt8) →   Eq (Option.isSome (Millipede.Tests.Programs.CostSized.sumBytes s)) Bool.true →     Millipede.Tests.Programs.CostSized.sumBytes.Pre s #4321605698411209320
+Millipede.Tests.Programs.CostSized.sumBytes.safe : Millipede.Tests.Programs.CostSized.sumBytes.SafeGoal #9475751482455849979
+Millipede.Tests.Programs.CostSized.sumBytes.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.slice Bool.false (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u8)) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #7652838714107835602
+Millipede.Tests.Programs.CostSized.sumBytes.spec : ∀ (s : Millipede.Slice UInt8),   Std.WP.Triple (Millipede.Tests.Programs.CostSized.sumBytes s) (Millipede.Tests.Programs.CostSized.sumBytes.Pre s)     (fun __mp_r => Millipede.Tests.Programs.CostSized.sumBytes.Post s __mp_r) Lean.Order.bot #8264914176207377963
+Millipede.Tests.Programs.CostSized.sumBytes.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes.core_body✝ #15217857134534183495
+_private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes.core_body._@.Millipede.Tests.Programs.CostSized._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1542 characters> #6870293346090240452
+_private.Millipede.Tests.Programs.CostSized.0.Millipede.Tests.Programs.CostSized.sumBytes_body._@.Millipede.Tests.Programs.CostSized._hyg.1 : Millipede.Slice UInt8 → Option UInt64 #12159445182891209159 := <508 characters> #6214890413347728332
 ## Millipede.Tests.Programs.GenericViews Millipede.Tests.Programs.GenericViews.fill
 Millipede.Tests.Programs.GenericViews.fill : {T : Type} → (s : Millipede.Slice T) → T → Option (Prod Unit (Millipede.Arr T s.len)) #10584767996635742867 := fun {T} s x => _private.Millipede.Tests.Programs.GenericViews.0.Millipede.Tests.Programs.GenericViews.fill_body✝ T s x #438048373912532160
 Millipede.Tests.Programs.GenericViews.fill.Agrees : {T : Type} → [Millipede.Data T] → Millipede.Core.FnMeaning → Prop #7682963091534775158 := <578 characters> #692120763259431255
