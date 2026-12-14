@@ -143,6 +143,11 @@ theorem exists_eq_toNat_u64 {n : Nat} : (∃ x : UInt64, n = x.toNat) ↔ n < 2 
 theorem lt_pow_bits (width : Width) {n : Nat} (h : n < 2 ^ 32) : n < 2 ^ width.bits := by
   rcases width.valid with hw | hw <;> rw [hw] <;> omega
 
+/-- The size of a word of every target is at least `2^32`, which `grind` reads at each word size it
+meets, so that an offset no larger than a slice's length is a word. -/
+theorem pow_bits_ge (width : Width) : 2 ^ 32 ≤ 2 ^ width.bits := by
+  rcases width.valid with hw | hw <;> rw [hw] <;> decide
+
 /-- A number is the number of a byte exactly when it is below `2^8`. -/
 theorem exists_toNat_u8 {n : Nat} : (∃ x : UInt8, x.toNat = n) ↔ n < 2 ^ 8 :=
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt8.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
@@ -271,6 +276,15 @@ theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
 @[simp] theorem exists_slice_toList {α : Type} {l : List α} :
     (∃ s : Millipede.Slice α, s.toList = l) ↔ l.length ≤ Millipede.sizeMax :=
   ⟨fun ⟨s, same⟩ => same ▸ s.bounded, fun bounded => ⟨⟨l, bounded⟩, rfl⟩⟩
+
+/-- A slice of values of a type that fits is admitted as what a call passes for a slice of that
+type, whatever computed it, which the automation rewrites with before it unfolds
+`Ty.admitsPassed`, as it does with `Data.admits_of_fits`. -/
+theorem admitsPassed_slice {α : Type} [Data α] [Data.Fits α] {width : Width} {exclusive : Bool}
+    {ty : Ty} (s : Millipede.Slice α) (same : Data.ty α = ty) :
+    (Ty.slice exclusive ty).admitsPassed width (Data.toVal s) = true := by
+  subst same
+  simp [Ty.admitsPassed, Data.Fits.fits]
 
 /-! ## Extern contracts -/
 

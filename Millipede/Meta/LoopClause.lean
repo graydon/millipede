@@ -12,7 +12,8 @@ variables in scope at the loop. `pref` and `suff` are the counter values done an
 Lean's own clause. A variable that the loop assigns names, in `P`, its value before the loop,
 and its primed name its current value, as a contract names a parameter's value before and after
 the call. When the body may `return`, `result` is the value returned, `none` while the loop goes
-on.
+on. A loop of an effectful function carries the world first in its state, and its invariant also
+keeps that world an extension of the world before the call, as the loop without a clause does.
 
 The checker records each clause with `register` and gives the loop a name that carries the
 clause's number, which reaches the normal form as the name of the loop body's counter binder.
@@ -153,6 +154,17 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β body : Expr) : TermEl
       if p.hasSyntheticSorry || p.hasMVar then throwErrorAt prop "the invariant does not elaborate"
       -- the lets are read by their values, which `vcgen` takes apart
       return (p.replaceFVars viewLets (views.map (·.2))).replaceFVars lets (decls.map (·.2))
+    -- a loop that carries the world, first in its state, keeps it an extension of the world
+    -- before the call, as the loops without a clause of an effectful function do
+    let inv ← match (← getLCtx).findFromUserName? `__mp_world, (← whnfR β).getAppFnArgs with
+      | some world, (``Prod, #[carriedTy, _]) =>
+        if ← isDefEq carriedTy (mkConst ``Millipede.World) then
+          let carriedWorld ← mkAppM ``Prod.fst #[current]
+          let extends_ ← withLocalDeclD `__mp_ev (mkConst ``Millipede.World) fun ev => do
+            mkLambdaFVars #[ev] (← mkEq carriedWorld (← mkAppM ``HAppend.hAppend #[world.toExpr, ev]))
+          mkAppM ``And #[inv, ← mkAppM ``Exists #[extends_]]
+        else pure inv
+      | _, _ => pure inv
     -- a loop that has not finished has not returned, which every iteration may rely on
     let inv ← if returns then
         mkAppM ``And #[← mkArrow (← mkAppM ``Ne #[suff, ← mkAppOptM ``List.nil #[α]])
