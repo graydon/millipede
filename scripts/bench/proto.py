@@ -1,4 +1,4 @@
-# Not part of the gate: writes a Lean module that times the verified translation of doc/decisions.md.
+# Not part of the gate: writes a Lean module that times the verified translation of doc/decisions/elaborator.md.
 import sys, random
 sys.setrecursionlimit(100000)
 # proto.py N K IFS : N functions of K word statements over two variables, every 4th an `if`

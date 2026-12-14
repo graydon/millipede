@@ -1,0 +1,140 @@
+# Types, places and views
+
+These notes cover ghost data and refinements, type indices, linearity and units, places and aliases,
+slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describes the forms under
+"Types", "References and borrowing", "Cursors and writers" and "Types that carry facts".
+
+## Ghost data and refinements
+
+- Ghost data, a field whose type is a proposition, is erased by the elaborator, so Core, `lower`,
+  the backend and the correctness theorem never see a proposition, and a structure lays out as a C
+  structure with the same data members does. `DESIGN.md` has `lower` erase it; the elaborator does.
+- A refinement type is an `abbrev` of a Lean `Subtype` and lays out as a structure of one field.
+- The obligation of building a value with ghost data lives in the normal form alone: the checked
+  constructor `T.mk?` returns `none` when a proposition fails, and the Core term builds the value
+  with no test. A function that builds a bad value may have `f.safe` proved while `f.spec` stays
+  unproved, and no caller's proof can use it.
+- Assigning a field that no proposition mentions keeps the proofs; assigning one that a proposition
+  mentions rebuilds the value through `T.mk?`.
+- A ghost field's proposition needs a `Decidable` instance, because `T.mk?` tests it. Without one
+  the function is refused as not covered by a typed term. A proposition that is a `def` has its own
+  instance, which `Refine.ghost_eq_some` takes by unification.
+- `deriving Data` tags each ghost field that mentions a data field `@[grind! .]`. A tag for which
+  `grind` finds no pattern is dropped silently, and on the terms a caller's goal holds the tag often
+  does not fire, so a module states `grind_pattern`s that bring the invariant in wherever its model
+  or a constrained field appears.
+- The proof that a call's arguments fit the callee's Core types unfolds fields and elements and
+  bounds each size by the callee's precondition and the invariants of the values passed. A size
+  passed with no bound leaves `safe` unproved, since a Lean size has no upper bound.
+- The checked construction `?`, which would test a proposition at run time, and validated decoding
+  are not built; a body writes the test as an `if`.
+
+## Type indices, linearity and units
+
+- An argument of a user type, as in `Door .opened` or `Q ms`, is a type index, reduced with every
+  exposed definition unfolded in the public view by `reduceIndex`. A field's type may not depend on
+  an index, so every index has one Core type. An index that names a variable is refused, because a
+  function generic over an index would need unit polymorphism, which DECISIONS 6 leaves out.
+- A type is linear by `deriving Linear, Data` in its own module, with `Linear` first, because Lean
+  runs handlers in the order written and the `Data` instance cannot change once made. An attribute
+  would have needed a registry outside the extensions the code audit allows.
+- Core has no form that takes a structure apart, so reading a field of a linear structure, or a
+  linear field, uses the variable up: each linear field may be read once and must be read before the
+  scope ends. `let ⟨a, b⟩ := x` reads every field. A field of a linear value is read without using
+  it up only through a reference.
+- `let x := replace p e` is the Core term `let x := p; p := e`, which `Borrow.linExp` recognises by
+  shape. Its indices are variables or numerals.
+- The elaborator checks linearity on the typed body, with the same rules as the compile's check on
+  Core, so that a refusal names the variable as the source writes it.
+- Quantities are `Q u` over `Measure D`, whose Core type is a structure of one `UInt64`, one word in
+  one register. `Q.conv` multiplies by the exact factor from a coarse unit to a fine one, with the
+  obligation, or divides the other way, rounding down. Units whose scales do not divide each other,
+  such as `KiB` and `kB`, do not convert. A unit is declared with `abbrev`, since one whose value is
+  not exposed has no scale anywhere.
+
+## Places and aliases
+
+- An accessor is an `mp def inline` whose result type is a reference, taken by a second command
+  elaborator in `Meta/Accessor.lean`. It must be `inline`, because its place crosses the module
+  boundary as an inline body does, and `effects`, `ensures` and `cost` are refused. Its `FnDecl`
+  holds the typed place in `accessor?`, because the caller's check needs the parts' types. A use
+  substitutes the arguments, so an index of the place is a value parameter or a numeral, used at
+  most once.
+- An accessor's precondition is a `require` statement put before the statement that uses it, tested
+  in the normal form by `Op.ghost` and left out of Core. It is an obligation of the whole statement,
+  which is conservative inside a branch of an `if` expression.
+- A loop over an array's elements names `a[i]` and reads it again at each use, so the body sees its
+  own writes. The indices of `a` are numerals or `let`-bound variables, and the body may not bind
+  `a`'s root again. The counter is a hidden variable, and the loop is the range loop of DECISIONS
+  10.
+- A reference bound by `let r := &mut p`, or `&p`, is a place alias, bound in `checkBlock` by
+  `refAlias?` with no statement, so `r` passed is `&mut p` and a write through `r` writes `p` in
+  Core and the normal form alike. Refused: a write through a shared alias, an index that is a
+  variable assigned in the function, and returning `r`. A use of `p` while `r` is live acts on the
+  same place with no borrow conflict. `Millipede/Tests/MetaRefLet.lean` proves the cases and seeds a
+  bug that binds the alias as a value, which then fails `denote_eq` and `safe`.
+- A call that lends an element of an array and another place at once is not covered by a typed term.
+
+## Slices and cursors
+
+- A slice's normal form is a `Slice T`, a list with the ghost bound `len ≤ sizeMax`, because Core
+  passes a slice to a call as the array of its elements, so the normal form needs no addresses.
+  Every slice is cut from an array whose size the program knows, and `Op.sliceArr` tests it.
+- An exclusive slice parameter `s` is an `Arr T s.len` in the body, so its final value has the
+  length lent, and the caller writes it back with `Op.splice`. An exclusive slice is not bound by
+  `let`; a body writes through one only by passing it to a call.
+- A typed term holds a slice as a `Span` and reads an element when the read runs, as Core does. A
+  callee with an exclusive slice parameter is seen through `Fun.via`, which passes elements at the
+  callee's types and converts the final value back.
+- A cursor is a shared slice and a window, two `let` variables in Core and the normal form; a cursor
+  parameter is `c_data : &[T]` and `c : &mut Window`, which C calls as a pointer, a length and a
+  pointer to the window. Core refuses assigning a slice, so a cursor narrows by assigning its
+  window.
+- `Window lo₀ hi₀` holds its bounds as ghost data, so a function that takes a cursor gives back a
+  `Window c.lo c.hi`, and the type states that the window only narrows. The window is passed whole
+  with positions into the whole slice. A call recasts it with `Window.recastK`.
+- A loop `for x in s` is bounded by `s.len` at run time and by `sizeMax` statically, so its declared
+  cost is a multiple of `sizeMax`.
+
+## Writers
+
+- A writer is a cursor whose slice is exclusive, `w_data : &mut [T]` and `w : &mut Window`, so its
+  final window type says that the position only advances. The functions of `Meta/Slice.lean` take a
+  kind, read, write or sticky, rather than a copy per kind.
+- A local writer names the array variable, the array of a `&mut` parameter, or the exclusive slice
+  parameter it writes, because Core refuses binding an exclusive slice. `w.put b` assigns element
+  `w.pos` and then the window. `w.written` is computed from the slice and the window, so a writer
+  has no ghost state.
+- The automation does not find the invariant `w'.end = w.end` of a loop that writes, so such a loop
+  states it. A type that fixed the end would need a second window code in `Typed.Code`.
+- `vcgen` reads `Window.mk?`, `Op.spanElems` and `Op.spanWrite` by triples rather than unfolding
+  them, because unfolded terms doubled with each write or call and four calls took minutes. Their
+  triples state the whole-array span apart, as an `if` branch, since a writer is lent whole and
+  `take`/`drop` facts sent `grind` to its instance limit.
+- A writer refuses the cursor's moves because a position moved without a write would make
+  `w.written` hold bytes that no `put` wrote.
+- `Sticky T` is a writer and a flag `w_ok : &mut Bool`, so it is lent to a writer parameter as its
+  writer; a flag in every writer would add a parameter and a conjunct to every call. Its `put` calls
+  the `inline` function `stickyPut` and is read through its contract, because an `if` in place was a
+  join the automation could not take apart. A precompiled module cannot import
+  `Millipede.Lib.Writer`, so it cannot write through a sticky writer.
+- `stickyPut` takes a writer of bytes, so a function generic in its element type cannot write
+  through a sticky writer; one generic only in sizes can. The flag only falls because `stickyPut`
+  alone writes it and the checker refuses assigning `w_ok`; no type states this.
+- A writer or cursor over a field of a reference is refused, and a slice of such a field is not
+  covered by a typed term, so reactors pass each array of the root to a function as its own
+  reference.
+
+## Layout descriptions
+
+- A byte-order field is a structure with the order as a type index, and its round trip is proved
+  once for every width. It is read with `BE2.get x` and made with `BE2.of v` because the language
+  has no dot-call.
+- The bitfield commands' proofs cite lemmas of `Meta/Bits.lean` and prove by `decide` only the mask
+  facts; neither `bv_decide` nor `native_decide` is used. `Flags E` and its lemmas are in
+  `Meta/Bits.lean`, because `mp flags` generates code that names them and the library is not
+  precompiled. There is no `S.empty`, since a function without parameters cannot be called.
+- `mp table` makes `t.make ()` because Core has no read-only data. Its entries are computed by the
+  kernel's `whnf` and `t.make` is proved by `rfl`, so the specification must reduce in the kernel,
+  iterating with `Nat.repeat`, since a loop over a range is well-founded recursion. A table indexed
+  by an enum is not built: an enum has no operation that gives its tag.

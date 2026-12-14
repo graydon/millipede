@@ -1,0 +1,138 @@
+# The example programs
+
+These notes cover the choices in the larger examples under `Millipede/Examples/`: what each proves,
+what is only tested, and the shapes the automation forced. `doc/status.md` lists which other
+implementations each is tested against.
+
+## LZ4
+
+- The decoder is one loop over the input bytes with a state number, because a generic function's
+  declared cost multiplies nested loop limits and only a flat loop gives a cost linear in the input.
+  A match's copy is the one nested loop, of 19 or 255 bytes per input byte. It is generic in the
+  input size `n` and output size `m`, and writes the whole array `&mut (Arr UInt8 m)`.
+- The decoder tests before each write that the writer has room and that the offset reaches back no
+  further than what it has written, so an overlapping match copies the byte just written, and
+  `decodeBlock.safe` covers every input.
+- `Lz4Spec.lean` states the block format over lists, and `decodeBlock.spec` says the decoder
+  computes exactly `Spec.decompress`. The proof goes through a byte machine, `Decoder.step`, in
+  `Lz4Proof.lean`: `Decoder.upto_rest` shows each step keeps what the specification makes of the
+  block, and the loop invariant `Decoder.Tracks` ties the variables to the machine. Each path of the
+  body has its own lemma, and the proof runs with `mp.proofHeartbeats` at 600000. The theorem is
+  proved in `Lz4Block.lean` with `mp prove`, because the body is private to its module.
+- The encoder is not generic: its input is at most 65536 bytes and its table 4096 entries, and its
+  nested loops would make a generic cost quadratic. It writes through a sticky writer and tests
+  once. `encodeBlock` promises that its output decompresses to its input at every capacity of at
+  least the input's length. Each part states the bytes it appends while the writer's flag holds, and
+  the loop invariant `Enc.Prefix` is stated on the parse fused with its expansion, so no lemma about
+  the parse of a concatenation is needed.
+- `Lz4RoundTrip.lean` proves `encode_decode` from the two postconditions alone. The frame format and
+  the reactors are tested, not proved.
+- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
+  and not a mask.
+
+## DEFLATE and gzip
+
+- `Lib/BitCursor.lean` reads bits least significant first into a 64-bit `BitBuf` with a sticky flag,
+  so a decoder checks once a part. `BitOut` keeps fewer than eight bits between calls, a ghost
+  field.
+- A Huffman code keeps a canonical code's counts and symbols, as zlib's `puff` does, and a table of
+  512 entries for the first nine bits, filled by calling the slow decoder on each value, so the fast
+  path agrees with the slow one by construction.
+- `inflate` does one part a call, a block header, a run of stored bytes, or one literal or copy, and
+  the caller's loop refills input and moves the window, so every function has a bounded body. Its
+  state is split into `Block`, `Codes` and `BitBuf`.
+- The gzip reader stops a step while fewer than 1024 bytes remain and input has not ended, since a
+  dynamic header is about 570 bytes. The window is 98304 bytes: 32768 of history and 65536 of new
+  output, which one call of the CRC-32 covers. One bit cursor reads header, stream and trailer, so
+  multi-member files decode with no bytes pushed back.
+- The compressor writes fixed-Huffman blocks of at most 65535 bytes from a hash table of 16384
+  heads, falls back to a stored block, and reuses `Lz4.read4` and `Lz4.matchLength`. Its output is
+  about half again the size of `gzip -6`'s, and `gzip -dc` reads it.
+- The seeded link of `scripts/test-examples.sh` replaces `verdict` with one that accepts every
+  trailer, so some corrupted files must then pass.
+- Nothing of DEFLATE is proved against a specification.
+
+## ChaCha20-Poly1305
+
+- `Aead.lean` seals and opens as RFC 8439 section 2.8 specifies, in constant-time mode, and
+  `Rfc8439.lean` is the specification over lists of numbers. Every length is at most `maxLen`,
+  16384, the largest TLS plaintext, which keeps sums and the block counter in range; a longer input
+  gives `err`.
+- `aeadOpen` is atomic and decrypts into the caller's slice through a writer; a failed tag or a
+  short `out` returns before the first write. For inputs of the right sizes its contract gives `ok
+  n` exactly when the specification's opening succeeds, with the plaintext in `out`; `err` also
+  covers a long input, a short `out` and a tag that is not 16 bytes. `AeadProof.lean` proves the
+  round trip for a 32-byte key and 12-byte nonce and joins it to `aeadSeal`'s contract.
+- The key and nonce are arrays of `LE4`, so byte order is in their types, entering the specification
+  through `fieldBytes`. The tags are compared by or-ing the exclusive or of their words and
+  releasing only `ctIsZero`, which matches a byte comparison only for 32-bit words, `tags_match`.
+- `chachaBlock` is proved against the specification. A quarter round uses four locals and four
+  writes, because four reads and writes of the array in sequence made terms `grind` could not
+  finish.
+- Poly1305 keeps five 26-bit limbs; between blocks the second limb may reach `2^27`, and
+  `polyFinish` carries in full before subtracting the prime in constant time. `polyBlock` is proved
+  to multiply modulo `2^130 - 5`. `polyPadded` implements the padding of section 2.8, not the
+  general MAC of section 2.5.
+- `putCipher` and `tagHolds` release one byte and one bit; they are the construction's trusted
+  functions, so the rest is checked over Core. The specification computes each key-stream block
+  once, so `decide +kernel` checks the RFC's vectors in `Tests/Programs/Aead.lean`.
+- `Record.lean` is a record layer in a second module: `openRecord` lends the free end of its receive
+  buffer, cut at its count, to `aeadOpen`, and `openRecord.atomic` is proved, so a short, long or
+  forged record leaves buffer and count unchanged. It takes buffer and count as two parameters,
+  because a structure field cannot be cut.
+
+## WireGuard's primitives
+
+- BLAKE2s holds 32-bit words in `UInt64` and is generic over a label, so one hash serves a public
+  transcript and a secret key. `round` masks each schedule entry to four bits, so an index's bound
+  is a fact of the mask. A message is at most 65536 bytes. `hashInto` takes an array of up to 128
+  bytes followed by a slice, and keys are 32-byte arrays, because a secret computed inside the hash
+  cannot be passed as a slice.
+- `compress` is proved to compute RFC 7693's compression function; the block loop, padding and byte
+  loading are tested against `hashlib` and the RFC's vector.
+- An X25519 field element is ten limbs of 26 and 25 bits, because Millipede has no 128-bit product.
+  A product of limbs below `3 * 2^26`, times 38, sums below `2^64` per column, so sums and
+  differences of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`,
+  `feAdd` and `feSub` are proved modulo the prime; inversion, encoding and the ladder are tested
+  against OpenSSL and RFC 7748, not proved. `ladder` takes its bit count as a parameter, because a
+  constant bound of 255 ran the kernel out of depth.
+- `releaseKey` and `isZero` are the only releases, each a small function, since a function that
+  declassifies is trusted rather than checked.
+
+## The key-value server
+
+- The store is the LRU cache over the key's FNV-1a hash, with sixteen slots of a 16-byte key and a
+  32-byte value. A slot keeps its key and a read compares it, so a collision never returns another
+  key's value. A deletion writes a tombstone length. `handle` is atomic.
+- The server reads and writes one byte per extern call, so a request spans steps and is assembled in
+  the root; each step is four actions. `cfg` is frozen after `init`, and the request count is a
+  `Mono` counter.
+- The monitor has the phases owed, idle, reading and closed, a function `phaseOf` of the root. The
+  server greets first, so the monitor starts owing a response. The automation proves `act`, `kvStep`
+  and `kvInit` with no lemma about the monitor's moves.
+- `KvModel.lean` refines the store into 16 entries keyed by hash; two keys with one hash share an
+  entry, as they share a slot, so the refinement assumes nothing about collisions. `handle` states
+  the model only under the limits 16 and 32 that `init` sets. `parse` and `parseFrame` are proved by
+  hand, since `grind` does not follow a loop's prefix of a slice, and `greet` by hand.
+- The wire is a second monitor, `Spec.wire` of `KvWire.lean`, whose state is the model, the place in
+  the request stream and the bytes owed, so each contract states one step. `kv_serves` of
+  `KvServes.lean` says the bytes written, followed by those owed, are the greeting and the model's
+  responses to the frames read. The monitor starts from the root's request count, which `setup` does
+  not reset, so `kv_serves` quantifies over it.
+- `KvClient.lean` conforms to the client's projection of the global protocol, checks each response
+  against `respond`, and exits with 1 on a mismatch. `scripts/examples/kvpair.py` relays bytes
+  between client and server, and a byte it flips must make the client exit with 1.
+
+## The LRU cache and the timer
+
+- `LruModel.lean` is a list of entries from least to most recently used, over natural numbers, so
+  contracts and model meet without conversions. `Cache.view` reads the slots in order, and the
+  contracts of `lookup` and `put` carry `Cache.Placed`, which speaks only of slots, so the cache
+  does not import the model. `lruStep` states the model, `Served r r' 4`, because a step's contract
+  is all a later proof sees.
+- The program has no externs, so its trace says nothing; `lru_refines` is stated over a fold of the
+  step, `serveBatches`. The server writes 0 for a miss and for a put, so a cached 0 is
+  indistinguishable from a miss, in the theorem as in the program.
+- `TimerA.lean` takes elements from a container's front in two loops, each proved by an invariant
+  and about ten lines of cases. `tick` computes the clock in a separate function so that no `if`
+  precedes a loop.

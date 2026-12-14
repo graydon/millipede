@@ -12,7 +12,7 @@ namespace Millipede.Tests.RefLet
 
 /- A reference bound by `let` is an alias of the place it borrows, so it is passed on and written
 through as the place is. A seeded bug is to bind it as a value again: the first three functions
-then fail `denote_eq` and `safe`, as `doc/decisions.md` records. -/
+then fail `denote_eq` and `safe`, as `doc/decisions/types.md` records. -/
 
 mp def viaLet (a : UInt64) (b : UInt64) : UInt64 := do
   let mut x := a

@@ -503,7 +503,7 @@ Python.
 | `storeVar`, which builds a `Var` | `Millipede/Meta/Translate.lean` |
 | the meaning of the source | `doc/REFERENCE.md` |
 | tests of normal forms and of compiled programs | `Millipede/Tests/MetaIndices.lean`, `scripts/test-examples.sh` |
-| the measurements | `doc/decisions.md`, the times of `elaborate.sh` with the translation and with `mp_eval` |
+| the measurements | `doc/decisions/elaborator.md`, the times of `elaborate.sh` with the translation and with symbolic evaluation |
 
 ### Invariants carried by the type of the tree
 
@@ -616,14 +616,14 @@ carry proofs as fields beside their data, which their docs mark as a mix of data
 No decision records why these properties stay outside the indices. A likely reason is that each
 would have to be threaded through the type of every constructor and kept by every function that
 builds terms, while a decidable check costs one evaluation. The shape of a `match` shows a related
-trade, which `doc/decisions.md` does record. A `match` is a chain of terms, one for each
+trade, which `doc/decisions/elaborator.md` does record. A `match` is a chain of terms, one for each
 constructor, so that the typed term stays one inductive type and `Exp.sound` stays one induction,
 and `Exp.ok` checks that the links of the chain agree.
 
 | name | where |
 |---|---|
 | `Exp.ok`, `Ctor` | `Millipede/Translate/Term.lean` |
-| the chain of arms | `doc/decisions.md`, the decision on `match` as a chain of typed terms |
+| the chain of arms | `doc/decisions/elaborator.md`, the decision on `match` as a chain of typed terms |
 
 ### Proofs and sealing
 
@@ -735,7 +735,7 @@ importer reads only declarations. `mp` commands refuse to run in a module that u
 | the tests of what an importer sees | `Millipede/Examples/MultiImporter.lean`, `scripts/test-multimodule.sh` |
 | what an importer sees, and what a proof may cite | the module doc of `Millipede/Meta/Command.lean` |
 | the design of modules and declarations | `doc/agents/DESIGN.md`, the section on modules and declarations |
-| the refusal of `import all` | `doc/decisions.md` |
+| the refusal of `import all` | `doc/decisions.md`, Modularity |
 
 ## Facts checked before the compile
 

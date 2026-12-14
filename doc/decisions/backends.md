@@ -1,0 +1,115 @@
+# Backends, object formats and systems
+
+These notes cover the shared backend layer, each target's choices, object formats, operating
+systems, and how a result passed through a hidden pointer is called. The standing rules on targets
+and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust".
+
+## The shared layer
+
+- `Millipede/Backend/` holds the toolchain and target records, `Backend/Toolchain.lean`; the branch
+  pass and register allocation over any register file a `RegConv` describes; the frame layout
+  `Backend.Frame`; the assembled function `Backend.AsmOut` and its placement, `Backend.emitModule`;
+  the form table of a 32-bit encoding, `Backend.FormTable.find?_eq`; the frame of a target whose
+  save slots serve only system calls; the system-call model `Backend.SyscallAbi.perform`; and a
+  function's bytes patched as the linker patches them, `Backend.patchedBytes`. x86-64 keeps its own
+  patching of a 32-bit relative field.
+- The frame layout is shared because x86-64 and AArch64 both keep a 16-byte record of the caller's
+  frame pointer and return address at the top of the frame, callee-saved registers below it, and
+  everything else addressed from the stack pointer.
+- Selection is written once, `Backend.SelKit.select`, and each target gives a `SelKit`: moves, frame
+  convention, the code of a binary operation, address, load, store, conditional jump, system-call
+  setup, prologue head and epilogue. What selection must achieve is stated once,
+  `Backend.SelTarget.SelectCorrect`; a target proves `SelTarget.Laws` and `SelTarget.Patterns`, and
+  `Backend.select_correct` proves the rest. `SelTarget.OneStep` speaks only of plain instructions,
+  because RISC-V takes a long branch in two steps.
+- Selection refuses a function whose frame and parameter words reach `2^63` bytes, because beyond
+  that the caller's stack words wrap onto the callee's spill slots. `Millipede.Tests.RV64` checks
+  it.
+- An object format, `ObjectFormat` of `Object/Format.lean`, is the writer and reader of relocatable
+  files, the linker, the writer of executables and the loader model. `ObjectFormat.Verified` is what
+  each proves: reading back an object gives it, the loader starts a linked image in
+  `Loader.Loaded.ofImage`, and the stack is placed as `Loader.StackPlaced` says. ELF, Mach-O and PE
+  are proved by `elf_verified`, `macho_verified` and `pe_verified`. Shared parts are the
+  little-endian fields and string tables of `Object/Bytes.lean`, segment placement of
+  `Object/Image.lean`, and the linker and loader state of `Object/Loader.lean`.
+- An object and an image name their machine, `Obj.Machine`; the linker refuses an object for another
+  machine. Relocation kinds are shared, with `call26` for the AArch64 `bl` and `jal` for the RISC-V
+  `jal ra`, whose fields are the whole instruction word.
+- An operating system, `Os` of `Backend/Os.lean`, is how a system call is made, the entry symbol,
+  and the functions every executable imports. The calls a program may make are the same on every
+  system, by their x86-64 Linux numbers. A system with a table of service functions has each system
+  call turned into a call by `Backend.callServices` before register allocation, and refuses a number
+  its table lacks. The loader's stack is `ObjectFormat.stackResidue` above a multiple of 16: 8 on
+  Windows, which calls the entry, and 0 elsewhere.
+- An executable that imports functions from shared libraries is linked by `Linker.linkImports`,
+  which puts first an object of thunks, one per import, each jumping through a word of `.data` the
+  system's loader fills. The machine model treats a call that reaches a thunk as a call of the
+  function it names, so the thunks' code and the system's loader are trusted.
+
+## The targets
+
+- On x86-64 a system call's fourth argument goes in `r10`, which a parallel move may not name, so
+  `syscallSetup` moves into `rax`, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and then copies `rcx`
+  to `r10`.
+- AArch64 Linux keeps `x16` and `x17` as scratch registers and `x30` as a third inside one pattern;
+  `x18` is never allocated. A system call saves each register it overwrites that is live after it;
+  saving every such register regardless of liveness gets stuck on an undefined register. Every frame
+  word is addressed from `sp` with the scaled 12-bit offset, so a frame over 32760 bytes is refused,
+  and a function longer than one MiB, the reach of `b.cond`, is refused. An address not in a
+  register is built in `x16` with the offset in `x17`. The reactor zeroes every register first, and
+  the model is stuck on reading an undefined one. Segments are aligned to 4 KiB, which a kernel with
+  64 KiB pages refuses. AArch64 and RISC-V Linux share the kernel's generic system-call table,
+  `Backend.genericNumber`, and record events under the x86-64 numbers.
+- RISC-V 64 Linux is RV64IM without compressed instructions, LP64, soft-float ELF. It keeps `t5` and
+  `t6` as scratch and `t4` for frame words beyond a 12-bit offset, so no frame is refused for size;
+  `gp` and `tp` are never allocated. A call is `jal ra`, which reaches 1 MiB, and the linker refuses
+  further; `auipc` and `jalr` reach further but are two instructions under one relocation. A
+  function shorter than 4 KiB has single conditional branches, and a longer one inverts every branch
+  over a `j`, so the assembler stays one pass. `divu` and `remu` by zero are corrected to Lin's 0 by
+  multiplying with `sltu`. The model does not check `sp`'s alignment, which Linux does not fault on.
+- arm64 macOS reuses the AArch64 backend with Mach-O. macOS has no stable system-call interface, so
+  `Os.macos` calls libSystem's `_read`, `_write`, `__exit` and `_exit`, imported from
+  `libSystem.B.dylib`, and dyld calls the reactor through `LC_MAIN`. `A64.macosStep` is the trusted
+  model of those entry points. The writer gives no code signature, so an executable must be signed
+  with `codesign -s -` before it runs. No macOS machine runs the tests; `scripts/test-macho.sh`
+  checks the files with the LLVM tools. Mach-O keeps the addend of `ARM64_RELOC_UNSIGNED` in the
+  patched word and has no single arm64 relocation for `pc32`. The writer spells names as bytes,
+  since proofs cannot compute the bytes of a string.
+- x86-64 Windows reuses the x86-64 backend with COFF and PE32+. Every program links a runtime,
+  `__mp_read`, `__mp_write` and `__mp_exit`, which take System V arguments and call kernel32's
+  `ReadFile`, `WriteFile` or `ExitProcess` on `GetStdHandle(-10 - fd)`; `exit_group` is refused.
+  `X64.windowsStep` is the trusted model of kernel32's entry points. Its standard handles come from
+  `LoadConfig.stdHandles`, so a theorem holds for every choice of them, and the loader refuses
+  handles that are not three distinct ones. The runtime is trusted until `X64.RuntimeCall.Statement`
+  is proved. A read or write count takes 32 bits, so a run matches its source only while each asks
+  for fewer than `2^32` bytes. Calls between Millipede functions keep System V, so only the runtime
+  makes Win64 calls; calling C needs the Win64 convention in selection.
+- A PE executable is `DYNAMIC_BASE` and `HIGH_ENTROPY_VA` with no base relocations, since a linked
+  image holds no absolute address. It reserves and commits the same 1 MiB of stack, so frames need
+  no probes, and the loader model refuses a configuration whose stack is larger than that. Each
+  import has its own descriptor, and the loader model takes the thunk of the import whose word is
+  `n` bytes into the import table to be the code `n` bytes into the first section, as Millipede's
+  linker places it, which puts that placement in the trusted model.
+- A call of a libSystem function or of the Windows runtime counts as a call of C in `Driver.bounds`,
+  so such programs that make system calls have no stack or step bound. Declaring the service
+  functions with bounds would give them back.
+
+## Results through a hidden pointer
+
+- On the Linux targets and macOS, a function whose result goes through a hidden pointer takes and
+  passes it as the platform's C convention does. The kind of a function is a `Bool`, whether its
+  result is hidden: `Lin.Fn` records its own in `hiddenResult` and the symbols it calls at a hidden
+  signature in `hiddenCalls`, Millipede and C alike. A `Bool` keeps `SelTarget` free of Core's
+  types.
+- `RegConv.argRegs` gives the argument registers of each kind from the optional `hiddenArgs`. x86-64
+  has none, since System V passes the pointer first and returns it in `rax` as the word convention
+  does. RISC-V passes it as the first word, so the kind changes no register. AArch64 names `x8` and
+  then `x0` to `x7`.
+- `SelTarget.ArgsAt`, `EntryOk`, `Realises` and `RealisesWithin` take the kind, and a callee's
+  realisation is at the kind its caller's `hiddenCalls` gives. `hiddenAt` says the list matches the
+  machine's C entries only on a target with `hiddenArgs`. Every call at a hidden signature on such a
+  target uses `selectCallHidden`, which copies no result and passes words past the registers on the
+  stack. The reactor enters `init` and `step` at the word kind.
+- `scripts/test-abi.sh` runs calls in both directions on AArch64 and RISC-V, with the seed
+  `hidden-pointer`. Its `abi_enter` keeps the caller's registers in static memory so that a
+  Millipede function called from C finds its stack arguments where C put them.
