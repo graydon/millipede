@@ -16,8 +16,11 @@
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
 # on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/LineServer.lean, whose
 # C functions are declared in LineProto.lean, runs on the inputs of scripts/examples/lineServer, and
-# its ledger must list the contract of `mp_readbyte`. Every output and exit status is compared with
-# that of scripts/examples/reference.py.
+# its ledger must list the contract of `mp_readbyte`. The key-value server `kv` of
+# Millipede/Examples/KvServer.lean, built from nine units of Millipede/Lib and Millipede/Examples and
+# the instances of their generic functions, runs on the binary inputs of scripts/examples/kv, which
+# scripts/examples/kv/corpus.py writes, malformed requests among them. Every output and exit status
+# is compared with that of scripts/examples/reference.py.
 #
 # The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
 # C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
@@ -60,7 +63,7 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/lz4"
+  "$clean/line" "$clean/lz4" "$clean/kv"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -71,6 +74,7 @@ import Millipede.Examples.GenericC
 import Millipede.Examples.CursorB
 import Millipede.Examples.WireB
 import Millipede.Examples.LineServer
+import Millipede.Examples.KvServer
 import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
 import Millipede.Lib
@@ -93,6 +97,17 @@ mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o
 mp emit Millipede.Examples.LineProto "$clean/line/lineproto.o"
 mp emit Millipede.Examples.LineServer "$clean/line/lineserver.o"
 mp build Millipede.Examples.Line.lineServer "$clean/line/lineServer.run" c ["$work/sys.o"]
+mp emit Millipede.Lib.Bytes "$clean/kv/bytes.o"
+mp emit Millipede.Lib.Writer "$clean/kv/writer.o"
+mp emit Millipede.Lib.Mono "$clean/kv/mono.o"
+mp emit Millipede.Lib.Map "$clean/kv/map.o"
+mp emit Millipede.Lib.Links "$clean/kv/links.o"
+mp emit Millipede.Examples.LruCache "$clean/kv/lrucache.o"
+mp emit Millipede.Examples.WireA "$clean/kv/wirea.o"
+mp emit Millipede.Examples.KvProto "$clean/kv/kvproto.o"
+mp emit Millipede.Examples.KvStore "$clean/kv/kvstore.o"
+mp emit Millipede.Examples.KvServer "$clean/kv/kvserver.o"
+mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
@@ -189,7 +204,7 @@ for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
 done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
-    run_reactor "$clean/line" lineServer; run_lz4); do
+    run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv; run_lz4); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
