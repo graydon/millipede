@@ -411,8 +411,9 @@ body: the length of the code by what the cost model allows for one pass over the
 `checkCodeLength` checks of every function, its span by the instructions of one node and an entry,
 since the code of every node starts with a unit of cost, its units of cost by `Lower.tickBound`
 with no copy loop, and its callees by the declared cost of each call, and of each call in a loop
-once more for each unit. Nothing trusts these estimates: the compile of each instance checks its
-own declaration against this one. -/
+once more for each unit; and the whole twice, since an instance's declaration rounds its bound up
+to a power of two. Nothing trusts these estimates: the compile of each instance checks its own
+declaration against this one. -/
 def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : List Core.Instance)
     (fn : Core.Fn) : Except String Core.Decl := do
   let width : Core.Width := toolchain.width
@@ -444,8 +445,8 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
     { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 } fn.body
   let sumCosts (syms : List String) : Core.LinExpr :=
     (syms.map fun sym => (calleeCost.lookup sym).getD (.ofNat 0)).foldl (· + ·) (.ofNat 0)
-  let cost : Core.LinExpr := ((ticks + .ofNat 1) * span + .ofNat 1) * (.ofNat 2 * length) +
-    sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks
+  let cost : Core.LinExpr := .ofNat 2 * (((ticks + .ofNat 1) * span + .ofNat 1) *
+    (.ofNat 2 * length) + sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks)
   let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body) + calleeStack +
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
