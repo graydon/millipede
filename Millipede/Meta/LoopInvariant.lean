@@ -17,6 +17,11 @@ the loop's static bound holds, the invariant holds on entry, each iteration pres
 gives what follows the loop. Each premise opens with a hypothesis `Loop.Origin names kind`, which
 proves nothing but says where a goal comes from, and the tactic `mp_vcgen` names each goal after
 it, so that a proof addresses a goal as `case loop_step` rather than by its position.
+
+An arm of a `match` or a branch of an `if` in the normal form is `Branch.arm name x`, which is `x`
+with the name of the branch attached. `vcgen` unfolds it, and `mp_vcgen` instead applies
+`Branch.arm_spec`, which leaves the hypothesis `Branch.Taken name` in every goal that the branch
+reaches, so each goal can be named by the branches taken to reach it.
 -/
 
 @[expose] public section
@@ -87,3 +92,28 @@ invariant at the end of the range when it leaves the loop. The proof restates th
   · exact absurd (limitOk ⟨⟩ hpre) ‹_›
 
 end Millipede.Loop
+
+namespace Millipede.Branch
+
+/-- A goal is reached through the branch `name`, an arm of a `match` or a branch of an `if`. It
+holds trivially and only labels the goal. -/
+structure Taken (name : String) : Prop where
+  intro ::
+
+/-- The branch `x` of a `match` or an `if`, named `name`. `vcgen` unfolds it, and only
+`Branch.arm_spec` reads the name. -/
+@[spec] def arm {α : Type} (_name : String) (x : Option α) : Option α := x
+
+/-- A branch is `x` itself. -/
+@[simp, grind =] theorem arm_eq {α : Type} (name : String) (x : Option α) : arm name x = x := rfl
+
+open Std.WP Lean.Order in
+/-- **A named branch meets a postcondition that its code meets once the branch is taken.** The
+premise opens with the label `Taken name`, which `mp_vcgen` reads to name the goals of the
+branch. -/
+theorem arm_spec {α : Type} {name : String} {x : Option α} {pre : Prop} {post : α → Prop}
+    {epost : Unit → Prop} (h : Taken name → pre → wp x post epost) :
+    pre ⊑ wp (arm name x) post epost :=
+  fun hpre => h ⟨⟩ hpre
+
+end Millipede.Branch

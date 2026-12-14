@@ -19,8 +19,10 @@
 # its ledger must list the contract of `mp_readbyte`. The key-value server `kv` of
 # Millipede/Examples/KvServer.lean, built from nine units of Millipede/Lib and Millipede/Examples and
 # the instances of their generic functions, runs on the binary inputs of scripts/examples/kv, which
-# scripts/examples/kv/corpus.py writes, malformed requests among them. Every output and exit status
-# is compared with that of scripts/examples/reference.py.
+# scripts/examples/kv/corpus.py writes, malformed requests among them. The reactor `crcRecords` of
+# Millipede/Examples/CrcRecords.lean runs on the inputs of scripts/examples/crcRecords, and the step
+# bound of its ledger must be below the one its CRC-32's declared cost gives. Every output and exit
+# status is compared with that of scripts/examples/reference.py.
 #
 # The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
 # C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
@@ -63,7 +65,7 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/lz4" "$clean/kv"
+  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -77,6 +79,8 @@ import Millipede.Examples.LineServer
 import Millipede.Examples.KvServer
 import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
+import Millipede.Examples.CrcRecords
+import Millipede.Examples.Record
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -86,6 +90,7 @@ mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
 mp emit Millipede.Examples.CtA "$clean/examples/cta.o"
 mp emit Millipede.Examples.Poly1305 "$clean/examples/poly1305.o"
 mp emit Millipede.Examples.Aead "$clean/examples/aead.o"
+mp emit Millipede.Examples.Record "$clean/examples/record.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
@@ -108,6 +113,10 @@ mp emit Millipede.Examples.KvProto "$clean/kv/kvproto.o"
 mp emit Millipede.Examples.KvStore "$clean/kv/kvstore.o"
 mp emit Millipede.Examples.KvServer "$clean/kv/kvserver.o"
 mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
+mp emit Millipede.Examples.Ipv4 "$clean/crc/ipv4.o"
+mp emit Millipede.Examples.Udp "$clean/crc/udp.o"
+mp emit Millipede.Examples.CrcRecords "$clean/crc/crcrecords.o"
+mp build Millipede.Examples.CrcRecords.crcRecords "$clean/crc/crcRecords.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
@@ -204,7 +213,8 @@ for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
 done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
-    run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv; run_lz4); do
+    run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv
+    run_reactor "$clean/crc" crcRecords; run_lz4); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
@@ -217,6 +227,12 @@ fi
 # assumption about the world.
 if ! grep -q '^extern contract: mp_readbyte' "$clean/line/lineServer.run.ledger"; then
   echo "test-examples: the ledger of lineServer does not list the contract of mp_readbyte"; status=1
+fi
+# The reactor crcRecords charges its call of the CRC-32 the cost at its slice of 64 bytes, so the
+# step bound its ledger states is below 2^34, which charging the CRC-32's declared cost gives.
+bound=$(sed -n 's/^instruction bound per step: //p' "$clean/crc/crcRecords.run.ledger")
+if ! [ "${bound:-17179869184}" -lt 17179869184 ] 2>/dev/null; then
+  echo "test-examples: the step bound of crcRecords is ${bound:-missing}"; status=1
 fi
 # Run the executable of the target $1 under the emulator $2 and print its output and exit status.
 run_target() { timeout 20 $2 "$clean/targets/$1" 2>&1; echo "exit $?"; }

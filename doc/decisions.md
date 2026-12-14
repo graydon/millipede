@@ -1837,12 +1837,8 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   clause is `s' = s.toVector`, and a loop's invariant states the same of the array it carries.
 - A call that lends an exclusive slice of a tracked place, or a tracked slice itself, writes that
   place, so a return of `err` after it is refused by the check rather than left to the proof.
-- An atomic function does not lend a slice of an exclusive parameter to an atomic callee. On `err`
-  the callee gives back the slice's elements unchanged, and the caller would need that writing them
-  back with `splice` leaves the array as it was, `take lo l ++ (l.drop lo).take (hi - lo) ++
-  l.drop hi = l`, read through the dependent type of the final value. `grind` does not find it, and
-  a rule the automation reads for it is what is missing. Lending all of the place by `&mut` to an
-  atomic callee works.
+- An atomic function may lend a slice of an exclusive parameter to an atomic callee, as the
+  section on H1 describes.
 - A cursor's final window is not of its parameter's type, and no clause states that it is
   unchanged, so an atomic function takes no cursor.
 ## C on AArch64 and RISC-V 64 (G1)
@@ -2249,11 +2245,12 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
 - Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
   The bound keeps every `usize` sum and the block counter below their limits, and an input over
   it gives `err`. A loop over an input runs to `min len maxLen`.
-- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
-  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
-  the first write, and `aeadOpen.atomic` is proved by the automation.
-- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
-  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+- `aeadOpen` is `atomic` and decrypts into the caller's slice `out` through a writer it cuts from
+  it. A failed tag, or an `out` shorter than the ciphertext, returns before the first write, and
+  `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce is an array of `LE4`, so their byte order is in
+  their types. The received tag is a slice of 16 bytes, which `wordAt` reads as little-endian
+  words, so a record layer passes the tag of the record it holds. `LE4.get` has public parameters and a secret cannot be passed to
   it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
   `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
   plaintext through a `Writer (Secret UInt8)`.
@@ -2309,6 +2306,34 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
   precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
 
+## Atomic callees lent a cut slice (H1)
+
+- An atomic function may lend a cut `&mut a[lo...<hi]` of an exclusive place, or of an exclusive
+  slice it holds, to an atomic callee. The check treats the call as it treats a call that lends the
+  whole place: it writes the place only when it gives `ok`, so a `match` on its result counts the
+  write in the `ok` arm, and a result returned as it is excuses it.
+- On `err` the callee gives back the cut's elements unchanged, `b = x.toVector`, and the caller's
+  write-back of them is `a'.toList = a.toList.take lo ++ b.toList ++ a.toList.drop hi`. Two rules,
+  published in `Meta/AtomicRules.lean` for every proof, let `grind` read that `a' = a`.
+  `Atomic.cut_restore` says that a list cut and joined again is the list, with the grind pattern
+  `l.take lo ++ (l.drop lo).take len ++ l.drop hi` and the side fact `hi = lo + len`, which
+  `grind` proves by arithmetic. `Atomic.toList_injective` is a `grind inj` theorem: an array is
+  determined by its list. The dependent length of `b` needs nothing more, because `grind` reaches
+  `b.toList = x.toList` by congruence from `b = x.toVector`.
+- The end of the cut is a variable of the pattern rather than `lo + len`, because `grind` folds a
+  sum of numerals such as `1 + 2` into `3` and the pattern would not match it. The equation needs
+  no bound on the cut, because `take` and `drop` are total.
+- Injectivity is a `grind inj` theorem rather than the pattern `a.toList, b.toList`, which would be
+  instantiated for every pair of arrays of one type in every proof.
+- `aeadOpen` decrypts into the caller's slice `out` and takes the tag as a slice of 16 bytes, and
+  it gives `err` when `out` is shorter than the ciphertext. `Examples/Record.lean` is a record
+  layer in a second module: `openRecord` reads a record's header, lends the free end of its receive
+  buffer, cut at the count of bytes it holds, to `aeadOpen`, and counts the plaintext on `ok`. Its
+  `openRecord.atomic` is proved by the automation, so a record that is short, too long or forged
+  leaves the buffer and its count as they were.
+- A structure field cannot be cut, `&mut b.data[lo...<hi]`, because a typed term slices only an
+  array variable or a reference's array. The record layer therefore takes the buffer and its count
+  as two parameters.
 ## Cost in the sizes of the arguments (H5)
 
 `Core.Exp.sized` bounds the steps of a Core term by a `Core.SizeLin`, a constant plus a
@@ -2338,6 +2363,39 @@ one at the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
   coefficient zero. A declaration has `sizeCost` only when its cost is a number.
 - The CRC-32 of `Examples/Udp.lean` declares 2^31 steps and `32768 + 32768 * s.len` in the sizes,
   which `Tests/Programs/CostSized.lean` checks.
+## Callees charged in the sizes a call passes (H5)
+
+A function charges a callee that declares `Core.Decl.sizeCost` that cost at the static bounds of
+what its calls of the callee pass, when that is less than the callee's declared cost. The
+declarations, the headline and its statement keep one number per symbol, and no claim is added.
+
+- `Core.Exp.sites` lists the calls of a term with a static bound on the size of each value a call
+  passes: a literal, a variable whose fact is a constant, or a slice up to one. A reference passes
+  the value it names, so it has none. The facts are those of `Core.Exp.sized`, which now bound a
+  variable by a `Core.SizeLin` rather than by one argument's size, so a constant is a fact.
+- `Core.Fn.meaning_restrict` proves that a function means the same in an environment whose callees
+  are narrowed to calls within its sites' bounds, `Core.Env.restrict`, for arguments without
+  references. The facts it reads, `Core.PassOk`, also say that a known cell holds no reference,
+  because a slice parameter passed a reference would pass the value it names.
+- The proof of a function charges the callees in a narrowed program, `FnBuild.charged`, where each
+  narrowed callee means less and costs its charge. `ProgramCode.Realises.sized` is the callee's
+  side: its code realises its canonical meaning narrowed to any static bounds within the most its
+  cost in the sizes gives there, which `FnBuild.realises` proves from `coreWithinSized`.
+  `ProgramCode` carries `symbolSized` for it, and `DeclCovers` asks that a unit's declaration's
+  cost in the sizes, when it has one, be no less than the function's.
+- A call that passes nothing exclusive writes no cell back, so it keeps the facts,
+  `Core.Exp.keeps`, and a slice bound before such a call keeps its bound at the call.
+- The reactor `crcRecords` of `Examples/CrcRecords.lean` reads records of 64 bytes and calls the
+  CRC-32 on a slice of its root's 65536-byte buffer up to 64. Its ledger's instruction bound per
+  step is 4,294,967,296, where charging the CRC-32's declared cost gives 17,179,869,184, and
+  `recordCrc` declares 2^30 rather than 2^32. Most of what is left is the 2^29 of `crcTab.make`,
+  which builds the table at each call.
+  `Tests/Programs/CostCalls.lean` checks the charge, and that a slice to a parameter and one
+  before a call passed an exclusive reference are charged the declared cost.
+- The coefficient 32768 is `span · 2 · length` for each unit of cost, rounded, not the rounding,
+  so it stays; NEXT.md says what would tighten it. The `cost` clause of `mp def` stays separate
+  from the driver's declaration, as NEXT.md says.
+
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
@@ -2512,6 +2570,85 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
 
+## Goals named by their branches (V2)
+
+- `mp_vcgen` appends to a goal's name the branches its path takes, after the part of the proof
+  it falls in, so `post.find_err.else.popFront_ok` is a postcondition and
+  `pre.Millipede.Lib.Map.insert.find_err.then` a callee's precondition on that path. The part
+  comes first so the names of the section above stay prefixes, and a proof addresses a subtree
+  of paths by a prefix and the end of a path by a suffix, as `case` and `mp_case` match names. A
+  name in the middle of a path is not matched, because `loop_step` would then also address
+  `obligation.loop_step`, which the proofs of loops keep apart.
+- A branch's name is derived from the source. An arm of a `match` on a call's result is the
+  callee's last name and the constructor, because a function often matches on several calls and
+  the constructor alone, `ok`, would not say which. An arm of a `match` on any other value is the
+  constructor, and an `if` gives `then` and `else`. A short form of the condition was rejected as
+  hard to derive for arbitrary conditions and unstable when the condition is edited, and a label
+  written by the user was not needed in the proofs listed at the end of this section. `then` and `else` are keywords, but a
+  dotted name such as `post.find_err.else` is an identifier, so `case` and `mp_case` take it.
+- `Meta/Branch.lean` wraps each branch of the partially evaluated normal form in
+  `Branch.arm name x`, which is `x` by definition, so `denote_eq`, which holds by definition, and
+  the core term are unchanged. A `match` with one arm or on several values, an `if` on a
+  proposition rather than a `Bool`, such as the test of a precondition, and a branch whose type
+  is not `Option` are left alone. The name is a string, as V1's are, because the code audit refuses `Lean.Name` in a term.
+- `Branch.arm` is a `@[spec]` definition, so plain `vcgen` unfolds it and a proof by `vcgen` sees
+  the same goals, numbered the same, as for a normal form without labels. `mp_vcgen` erases that rule and passes
+  `Branch.arm_spec`, whose premise opens with the label `Branch.Taken name`, which `nameGoal`
+  reads and clears as it does `Loop.Origin`. `arm_eq` is a `simp` and `grind` rule, because the
+  automation of `mp def` reads `Spec.bind_ite`'s hypothesis that an `if` gave a result, and the
+  branches in that hypothesis carry their labels.
+- An `if` added ahead of a `match` puts the rest of the body on each of its branches, so the paths
+  after it gain a leading `then` or `else`. A suffix still names them. Numbering the branches of a
+  function would not have survived either edit.
+- A loop bounded by `min e N` tests `e` at the head of each iteration and leaves when the counter
+  reaches it, so the goals of its step take `then` for that iteration and `else` for the others.
+- `mp_case` with a name no goal has lists the names the goals have, which is how a proof's author
+  learns them.
+- `Examples/LruCache.lean` (`Cache.put`, `touch`, `clear`, `lookup`), `Lib/Map.lean` (`contains`,
+  `find`, `insert`, `update`, `remove`) and `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
+  `insertAfter`) name their goals. `Tests/MetaBranch.lean` proves a function before and after an
+  edit that adds a call ahead of its `match` and an `if` in one arm, with the same proof text.
+## Public lengths of slices (L1)
+
+This section replaces the sentences on lengths in "Labels II (G3)" and its paragraph on an
+extern's result. A slice's length is public whatever its elements' label when the slice is fixed.
+A slice parameter is fixed, and so is a slice of a fixed slice at public bounds. Any other
+slice's length has its elements' label, as before. Noninterference states the standard form: two
+runs whose public arguments agree and whose slice arguments have the same lengths give the same
+public events, result and final values.
+
+- `Cell.fixed` marks the array of a slice parameter and a fixed slice. The body reaches the array
+  only through the parameter, so the check refuses a place that names it, and a write through the
+  slice keeps its length. A fixed slice is equal in two runs, since its bounds are public and its
+  array's length is. `Cell.seen` is the cells two related runs hold equal: the public ones and the
+  fixed slices.
+- `FnLabels.slices` says which parameters are slices, padded with `false`, and `slicesFit` checks
+  it against the signature at each call and at the function's own entry. `ShapeAgree` is the
+  hypothesis of `Noninterferes` that the slices' arrays have equal lengths. A slice parameter is
+  passed a fixed slice or one of public elements, so a callee's hypothesis holds at each call.
+- The join of an extern's result into its final values is gone. The bytes an extern answers for
+  each exclusive parameter are as many as its type's size or its slice's length, both now public,
+  so each final value lies at the same offset in the two answers. `ExclAgree` in
+  `LabelSoundFn.lean` states this agreement in shape.
+- The elaborator's check sees a fixed slice's length as the least label, records the slices bound
+  by `let` that are fixed, and refuses a slice argument whose length is secret. A slice bound by
+  `let` that stops being fixed as labels rise makes a loop walk its body again.
+- A slice argument cut at bounds that are computed was bound by a `let` whose own bound held the
+  `let`s of its bounds, which Core's check refuses. `genAtom` and its typed twin `trAtom` now bind
+  the bounds first and the slice after them, so `f (&x[a...<a + n])` passes the check.
+- Core's check does not see types, so it takes the length of a slice of a secret array as secret,
+  whatever the array's type says. The elaborator's check reads the length from the type only in a
+  function that releases, which Core does not check, so `checkTag` of `Examples/CtB.lean` still
+  lends its secret tag, an array of eight bytes, to `ctEqBytes`. Seeing local arrays as fixed over
+  Core needs the array's length kept across whole writes and calls that lend it, and was left out.
+- `Examples/Aead.lean` releases no length. `putCipher` releases one byte of ciphertext and
+  `tagHolds` whether a tag holds, and they are the construction's trusted functions, so
+  `encryptTo`, `decryptTo`, `aeadSeal` and `aeadOpen` are checked over Core. `openRecord` in `Examples/Record.lean` takes its receive
+  buffer as a slice, `&mut [Secret UInt8]`, since a slice of an array that a reference names has a
+  secret length when the array is secret: the check cannot see that its length is the type's.
+- A length computed from secret contents is still secret: a slice cut at a secret count has a
+  secret length, and returning it as public or passing the slice to a slice parameter is refused,
+  as `Tests/LabelCheck.lean` and `Tests/MetaLabels.lean` test.
 ## A key-value server (P1)
 
 `Examples/KvProto.lean`, `Examples/KvStore.lean` and `Examples/KvServer.lean` hold a key-value
@@ -2590,3 +2727,32 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - With these, the automation proves `act`, `kvStep` and `kvInit` of the key-value server, which
   needs no lemma about the monitor's moves.
 
+- `Phase.exits` replaces an equality of phases in the monitor, because the derived `DecidableEq`
+  of a public inductive does not reduce in the kernel of a module that imports it.
+## The LRU cache refines its model (E3)
+
+- The model of `Examples/LruModel.lean` is a list of entries, each a key and a value, from the
+  least recently used to the most, with `Model.get`, `Model.put` and `Model.run` over requests
+  `Op`. Keys and values are natural numbers, because a contract reads a word as the number it
+  stands for, so the cache's contracts and the model meet without conversions.
+- The abstraction `Cache.view` of `Examples/LruRefine.lean` reads the entries of the slots in the
+  order. What `Cache.get` gives hides the order, so the contracts of `Cache.lookup` and
+  `Cache.put` each carry the conjunct `Cache.Placed c c' (c.slotFor k) k v`: the slot
+  `Cache.slotFor` picks holds the key and the value and moves to the back of the order, and every
+  other slot keeps its entry. `Cache.touch` also ensures its keys and its order, and a lookup that
+  gives `err` leaves the cache as it was. The conjunct speaks only of slots, so `LruCache` does
+  not import the model, and `LruRefine` holds the facts that turn a moved slot into a moved
+  entry, among them that the slots of the order hold distinct keys. The proofs of `put` build the
+  conjunct in `Cache.Inv.fill`, `Cache.Inv.evict` and the case of a cached key.
+- `lruStep`'s contract states the model, `Served r r' 4`, because a step's normal form is sealed
+  and its contract is all a later proof sees, so `LruServer` imports `LruRefine`. Its loop
+  states `Served` for the requests done in an `invariant` clause, and `Served.put` and
+  `Served.lookup` close the two paths of the body.
+- The program has no externs, so its trace is empty and says nothing of its answers. The run is
+  stated over a fold of the step function, `serveBatches`, which places each batch in the inbox
+  before a step, and gives the outboxes. `lruInit` ensures that no key
+  is cached, which `Cache.clear_view` turns into the empty view, so `lru_refines` starts from the
+  empty model.
+- The server writes 0 for a miss and for a put, so the theorem compares each answer with the
+  model's through `getD 0`, and a cached value of 0 is indistinguishable from a miss in the
+  outbox, as it is in the program.

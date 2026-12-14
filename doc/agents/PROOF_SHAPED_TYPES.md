@@ -587,14 +587,17 @@ followed by an `err`, naming both, and gives `vcgen` one invariant per loop. `f.
 clause, `mp def` proves it automatically and conjoins it into `f.Post`, and `f.spec` is proved from
 the `ensures` part and `f.atomic` by `Atomic.post_and`. An atomic function may be generic, and may
 be effectful, where on `err` its exclusive parameters are unchanged while the world may have
-advanced. An exclusive slice's clause is `s' = s.toVector`. An atomic function takes no cursor,
-and does not lend a slice of an exclusive parameter to an atomic callee, since the proof does not
-read that the elements written back unchanged leave the place as it was. `f.atomic` has no proof
-by hand: when the
-automation fails, it stays unproved, and `mp prove` proves the whole of `f.Post`. `Examples/Sessions.lean` and `Examples/SessionServer.lean` are a
-session table and a handler in another module, whose `handle_keeps` uses `Atomic.keeps` and the
-`ok` path alone, `Examples/ConnA.lean` has an atomic `accept` that answers through the world, and
-`Tests/MetaAtomic.lean` and `Tests/MetaEffectRelation.lean` hold the refusals.
+advanced. An exclusive slice's clause is `s' = s.toVector`. An atomic function takes no cursor.
+It may lend a cut `&mut a[lo...<hi]` of an exclusive place or slice to an atomic callee, and the
+grind rules `Atomic.cut_restore` and `Atomic.toList_injective` read the cut written back unchanged
+as the place it was. `f.atomic` has no proof by hand: when the automation fails, it stays
+unproved, and `mp prove` proves the whole of `f.Post`. `Examples/Sessions.lean` and
+`Examples/SessionServer.lean` are a session table and a handler in another module, whose
+`handle_keeps` uses `Atomic.keeps` and the `ok` path alone, `Examples/ConnA.lean` has an atomic
+`accept` that answers through the world, and `Examples/Record.lean` is a record layer whose
+atomic `openRecord` lends the free end of its receive buffer to the atomic `aeadOpen` of
+`Examples/Aead.lean`. `Tests/MetaAtomic.lean`, `Tests/MetaEffectRelation.lean` and
+`Tests/MetaAtomicSlice.lean` hold the refusals.
 
 ### Event budgets
 
