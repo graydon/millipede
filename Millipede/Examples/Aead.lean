@@ -8,8 +8,8 @@ public import Millipede.Examples.Poly1305
 This module joins the ChaCha20 block function of `Millipede/Examples/CtA.lean` and the Poly1305 of
 `Millipede/Examples/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
 encrypts a secret plaintext into a caller's buffer through a write cursor and appends the tag, and
-`aeadOpen` checks a tag in constant time and decrypts only when it holds, so a failed check leaves
-the output as it was.
+`aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
+so a failed check leaves the slice as it was.
 -/
 
 set_option experimental.vcgen true
@@ -150,14 +150,14 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   putTag (&mut w) (&tag)
   return ok w.pos
 
--- Open the ciphertext `ct` with the additional data `aad` and the tag `received` under `key` and
--- `nonce`: when the tag is the ciphertext's, write the plaintext into `out` and give its length,
--- and otherwise give `err` and leave `out` as it was. The tags are compared in constant time, and
--- only whether they are equal is released.
+-- Open the ciphertext `ct` with the additional data `aad` and the 16 bytes of the tag `received`
+-- under `key` and `nonce`: when the tag is the ciphertext's, write the plaintext into the first
+-- `ct.len` elements of `out` and give its length, and otherwise give `err` and leave `out` as it
+-- was. The tags are compared in constant time, and only whether they are equal is released.
 mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
-    (ct : &[UInt8]) (received : &Arr LE4 4) (out : &mut Arr (Secret UInt8) maxLen) :
-    Result Unit usize := do
+    (ct : &[UInt8]) (received : &[UInt8]) (out : &mut [Secret UInt8]) : Result Unit usize := do
   if maxLen < aad.len || maxLen < ct.len then return err ()
+  if out.len < ct.len || received.len != 16 then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
@@ -166,7 +166,7 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
   macTag (&kw) (&nw) aad ct (&mut tag)
   let mut diff := 0
   for k in 0...<4 do
-    diff := diff ||| (tag[k] ^^^ LE4.get received[k])
+    diff := diff ||| (tag[k] ^^^ wordAt received (k * 4))
   if declassify (ctIsZero diff) == 0 then return err ()
   let mut w := out.writer
   decryptTo (&kw) (&nw) ct (&mut w)

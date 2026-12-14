@@ -73,6 +73,7 @@ import Millipede.Examples.WireB
 import Millipede.Examples.LineServer
 import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
+import Millipede.Examples.Record
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -82,6 +83,7 @@ mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
 mp emit Millipede.Examples.CtA "$clean/examples/cta.o"
 mp emit Millipede.Examples.Poly1305 "$clean/examples/poly1305.o"
 mp emit Millipede.Examples.Aead "$clean/examples/aead.o"
+mp emit Millipede.Examples.Record "$clean/examples/record.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"

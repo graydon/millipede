@@ -1838,12 +1838,8 @@ as `PROOF_SHAPED_TYPES.md` describes it, with the departures below.
   clause is `s' = s.toVector`, and a loop's invariant states the same of the array it carries.
 - A call that lends an exclusive slice of a tracked place, or a tracked slice itself, writes that
   place, so a return of `err` after it is refused by the check rather than left to the proof.
-- An atomic function does not lend a slice of an exclusive parameter to an atomic callee. On `err`
-  the callee gives back the slice's elements unchanged, and the caller would need that writing them
-  back with `splice` leaves the array as it was, `take lo l ++ (l.drop lo).take (hi - lo) ++
-  l.drop hi = l`, read through the dependent type of the final value. `grind` does not find it, and
-  a rule the automation reads for it is what is missing. Lending all of the place by `&mut` to an
-  atomic callee works.
+- An atomic function may lend a slice of an exclusive parameter to an atomic callee, as the
+  section on H1 describes.
 - A cursor's final window is not of its parameter's type, and no clause states that it is
   unchanged, so an atomic function takes no cursor.
 ## C on AArch64 and RISC-V 64 (G1)
@@ -2259,11 +2255,12 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
 - Every length is at most `maxLen`, 16384 bytes, which is the largest plaintext of a TLS record.
   The bound keeps every `usize` sum and the block counter below their limits, and an input over
   it gives `err`. A loop over an input runs to `min len maxLen`.
-- `aeadOpen` is `atomic`, and `atomic` refuses slices and writers as parameters, so its output is
-  a fixed `&mut Arr (Secret UInt8) maxLen` that a local writer fills. A failed tag returns before
-  the first write, and `aeadOpen.atomic` is proved by the automation.
-- The key is `Arr (Secret LE4) 8` and the nonce and the received tag are arrays of `LE4`, so their
-  byte order is in their types. `LE4.get` has public parameters and a secret cannot be passed to
+- `aeadOpen` is `atomic` and decrypts into the caller's slice `out` through a writer it cuts from
+  it. A failed tag, or an `out` shorter than the ciphertext, returns before the first write, and
+  `aeadOpen.atomic` is proved by the automation.
+- The key is `Arr (Secret LE4) 8` and the nonce is an array of `LE4`, so their byte order is in
+  their types. The received tag is a slice of 16 bytes, which `wordAt` reads as little-endian
+  words, so a record layer passes the tag of the record it holds. `LE4.get` has public parameters and a secret cannot be passed to
   it, so `le32` is a secret copy of it. Without label polymorphism there are two encryption loops:
   `encryptTo` releases each byte of ciphertext with `declassify`, and `decryptTo` writes secret
   plaintext through a `Writer (Secret UInt8)`.
@@ -2290,6 +2287,35 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   precondition bounds leaves every caller's safety and contract unproved, because
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
   precondition, and the goal left is `decide (y + 1 ≤ 2 ^ width.bits) = false`.
+
+## Atomic callees lent a cut slice (H1)
+
+- An atomic function may lend a cut `&mut a[lo...<hi]` of an exclusive place, or of an exclusive
+  slice it holds, to an atomic callee. The check treats the call as it treats a call that lends the
+  whole place: it writes the place only when it gives `ok`, so a `match` on its result counts the
+  write in the `ok` arm, and a result returned as it is excuses it.
+- On `err` the callee gives back the cut's elements unchanged, `b = x.toVector`, and the caller's
+  write-back of them is `a'.toList = a.toList.take lo ++ b.toList ++ a.toList.drop hi`. Two rules,
+  published in `Meta/AtomicRules.lean` for every proof, let `grind` read that `a' = a`.
+  `Atomic.cut_restore` says that a list cut and joined again is the list, with the grind pattern
+  `l.take lo ++ (l.drop lo).take len ++ l.drop hi` and the side fact `hi = lo + len`, which
+  `grind` proves by arithmetic. `Atomic.toList_injective` is a `grind inj` theorem: an array is
+  determined by its list. The dependent length of `b` needs nothing more, because `grind` reaches
+  `b.toList = x.toList` by congruence from `b = x.toVector`.
+- The end of the cut is a variable of the pattern rather than `lo + len`, because `grind` folds a
+  sum of numerals such as `1 + 2` into `3` and the pattern would not match it. The equation needs
+  no bound on the cut, because `take` and `drop` are total.
+- Injectivity is a `grind inj` theorem rather than the pattern `a.toList, b.toList`, which would be
+  instantiated for every pair of arrays of one type in every proof.
+- `aeadOpen` decrypts into the caller's slice `out` and takes the tag as a slice of 16 bytes, and
+  it gives `err` when `out` is shorter than the ciphertext. `Examples/Record.lean` is a record
+  layer in a second module: `openRecord` reads a record's header, lends the free end of its receive
+  buffer, cut at the count of bytes it holds, to `aeadOpen`, and counts the plaintext on `ok`. Its
+  `openRecord.atomic` is proved by the automation, so a record that is short, too long or forged
+  leaves the buffer and its count as they were.
+- A structure field cannot be cut, `&mut b.data[lo...<hi]`, because a typed term slices only an
+  array variable or a reference's array. The record layer therefore takes the buffer and its count
+  as two parameters.
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
