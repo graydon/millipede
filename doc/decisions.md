@@ -109,6 +109,18 @@ do what a C compiler would do, and preserve modularity.
   under `Init`, `Std` and `Lean` (exploitable only by shadowing the toolchain's own packages), and
   `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of
   `scripts/test-multimodule.sh` rather than by the edit auditor or the hash pin.
+- The audit of the extensions round found one whole-program read and fixed it. `mp program` took
+  the contracts of every imported extern into `p.Assumed` and the ledger. It now takes only those
+  of the externs whose effect classes `init` and `step` declare. That audit recorded these residual
+  risks:
+  - Two sibling modules may declare one C symbol with different bounds or effect classes, since
+    each module checks agreement only within its own imports. The link's ledger then lists both.
+    This is a missing check, not a read beyond a module's imports.
+  - `keeps` and the relation checks find a function's published relation by the name `f.keeps`
+    rather than through an entry keyed by its owner. A module other than the owner could define
+    that name only by sabotage, and the statement is still type-checked.
+  - The link compiles a generic instance from the private generic body of the unit that owns it,
+    as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
