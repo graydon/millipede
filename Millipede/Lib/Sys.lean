@@ -23,6 +23,8 @@ functions, because `openat` takes a path ended by a zero byte rather than a leng
 C functions are in `scripts/examples/sys.c`, written with raw Linux system calls. `openPath`
 opens a path of at most 255 bytes relative to the working directory, and a program reads its
 command line by opening `/proc/self/cmdline`, whose arguments each end with a zero byte.
+`clockTime` reads a clock with `clock_gettime`, which writes a `timespec` through a pointer with
+no length, so it is a C function too.
 -/
 
 set_option mp.targets "x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows"
@@ -56,6 +58,10 @@ mp extern c "mp_open" openPath (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
 received into the front of `buf`, with the sender's address at the front of `peer`. -/
 mp extern c "mp_recvfrom" recvFrom (fd : UInt64) (buf : &mut [UInt8]) (peer : &mut [UInt8])
   stack 64 cost 64 : usize
+/- `clock_gettime(clock, ts)` when `ts` has room for a `timespec`, its seconds and then its
+nanoseconds as little-endian words of eight bytes: 0, or a negated error number. -/
+mp extern c "mp_clock_gettime" clockTime (clock : UInt64) (ts : &mut [UInt8])
+  stack 16 cost 64 : UInt64
 
 end Millipede.Lib.Sys
 

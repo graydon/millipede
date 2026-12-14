@@ -2,8 +2,8 @@
    written with raw Linux system calls so that they link without the C library. `mp_readbyte`
    reads one byte from a file descriptor and returns it, or 256 at the end of the input or on an
    error, and `mp_writebyte` writes one byte and returns what `write` returns. `mp_open` and
-   `mp_recvfrom` are the C functions of Millipede/Lib/Sys.lean, whose system calls take arguments
-   that are not slices. */
+   `mp_recvfrom` and `mp_clock_gettime` are the C functions of Millipede/Lib/Sys.lean, whose
+   system calls take arguments that are not slices. */
 #include <stdint.h>
 
 static long syscall3(long number, long a, long b, long c) {
@@ -42,6 +42,13 @@ uint64_t mp_recvfrom(uint64_t fd, unsigned char *buf, uint64_t len, unsigned cha
                      uint64_t peer_len) {
   unsigned int size = peer_len > 128 ? 128 : (unsigned int)peer_len;
   return (uint64_t)syscall6(45, (long)fd, (long)buf, (long)len, 0, (long)peer, (long)&size);
+}
+
+/* `clock_gettime(clock, ts)` into the `len` bytes at `ts`, or -EINVAL when they are fewer than
+   the 16 bytes of an x86-64 `timespec`. */
+uint64_t mp_clock_gettime(uint64_t clock, unsigned char *ts, uint64_t len) {
+  if (len < 16) return (uint64_t)-22;
+  return (uint64_t)syscall3(228, (long)clock, (long)ts, 0);
 }
 
 uint64_t mp_readbyte(uint64_t fd) {
