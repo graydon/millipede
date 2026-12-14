@@ -186,6 +186,18 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   calls `act` twice, and `monitor_step` lets `grind` run protocol monitors, which replaced about
   210 lines of hand proof with a few attributes. Preconditions across joins and loops in a `keeps`
   proof are still lost, which any server that loops over its input will meet.
+- E1, LZ4 functional correctness: proved. The block decoder computes a list-level specification
+  of the format, or fails exactly when the input is not a block, and decoding what the encoder
+  writes gives back its input. Contracts that name list functions composed without reading bodies;
+  the proofs are long, with anonymous contexts that V3's names now address. The frame and CRC-32
+  are not proved: the table-driven CRC needs about 300 lines of linearity over GF(2).
+- E2, the AEAD against RFC 8439: proved. `aeadSeal` writes exactly the RFC's sealed message, and
+  `aeadOpen` gives the plaintext exactly when the RFC's open does, or fails for a stated size
+  reason; what `aeadSeal` writes opens to its plaintext. Once the loops carried invariants in the
+  specification's terms, each step was a short lemma. The cost was plumbing: chains of windows and
+  slices with length-dependent types that `simp_all` loops on, limb bounds fed to `omega` by hand,
+  and about 750 lines of facts. A Noise or TLS stack needs X25519 and HKDF contracts in this style
+  and a tactic that normalises slice chains.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

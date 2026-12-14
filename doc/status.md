@@ -1,174 +1,110 @@
 # Status
 
-The headline theorem is stated as `Millipede.Link.Headline.Statement`, and for x86-64 Linux
-`Millipede.Link.Compose.x64_headline` proves it with no open claim, and
-`Millipede.Link.Compose.x64_cheadline` proves its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, with none either. `Millipede.Link.Compose.a64_cheadline` and
-`Millipede.Link.Compose.rv64_cheadline` prove the form with C for AArch64 and RISC-V 64, resting
-also on the axioms `bv_decide` adds. The compiler builds
-every stage of DESIGN.md, and the reactor's entry code is `X64.reactorInstrs`, assembled by
-Millipede's own assembler.
+The headline theorem, `Millipede.Link.Headline.Statement`, says that the executable a target
+builds from a program behaves as the program does: the machine never gets stuck, its traces of
+extern calls are the source's, and it keeps the declared bounds on stack and instructions. It is
+proved for x86-64, AArch64 and RISC-V 64 Linux by `Millipede.Link.Compose.x64_headline`,
+`a64_headline` and `rv64_headline`, and its form for programs that call C,
+`Millipede.Link.Headline.CStatement`, by `x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
+None of them rests on an open claim, and the x86-64 theorems rest on Lean's three standard axioms
+alone, while the AArch64 and RISC-V 64 theorems also rest on the axioms `bv_decide` adds for their
+encoding lemmas. The one open claim of the library, `Millipede.X64.RuntimeCall.Statement`, is
+about the runtime of Windows executables. `doc/PROOFS.md` describes the proofs, and `doc/claims/`
+lists the claims.
 
-The compiler works one module at a time. `Millipede.Driver.compileUnit` compiles one module
-against the declarations of the functions it imports, `Millipede.Core.Decl`, and gives a
-`CompiledUnit`, the module's object and the declarations of its exports.
-`Millipede.Link.linkUnits` links units, reading their objects and interfaces only, and takes the
-program's stack and step bounds from the declarations of `init` and `step`. The source meaning of
-a program is extended one module at a time by `Millipede.Link.moduleEnv`, and
-`Millipede.Link.Separate` relates the two. `scripts/test-e2e.sh` compiles four Core programs,
-one of them of three modules, to executables, links each with Millipede's linker and with
-`gcc -nostdlib`, runs them on the host and compares their exit status and output with the
-source's behaviour in `Millipede/Tests/E2EPrograms.lean`. The same file checks that an edit of a
-body that keeps the module's declarations leaves an importer's object byte-identical, and that a
-call at a signature other than its declaration's is refused.
+## What works end to end
 
-## Targets
+The compiler works one module at a time. `Millipede.Driver.compileUnit` compiles one module against
+the declarations of the functions it imports, and `Millipede.Link.linkUnits` links the units,
+reading only their objects and interfaces, after `Driver.withInstances` compiles each instance of a
+generic function once in the unit of its module. The compiler builds for five targets, x86-64,
+AArch64 and RISC-V 64 Linux, arm64 macOS and x86-64 Windows, with Millipede's own selector,
+assembler, object writers and linker, and needs no external toolchain for Millipede's own code.
 
-The compiler builds for five targets, x86-64 Linux, AArch64 Linux, RISC-V 64 Linux, arm64 macOS
-and x86-64 Windows, from the same Core modules, each module compiled on its own for the target `Millipede.toolchainNamed?`
-names. The backend's generic layer in `Millipede/Backend/` holds the toolchain record, register
-allocation, the frame layout, the parallel move, the form table of a 32-bit encoding, the Linux
-system-call model and the placement of functions in an object, and each target gives its
-registers, selector pieces, encoder and models. Selection is proved once for every target,
-`Millipede.Backend.select_correct`, from each target's laws and patterns. The headline theorem is
-proved for x86-64, AArch64 and RISC-V 64 (`Millipede.Link.Compose.x64_headline`,
-`Millipede.Link.Compose.a64_headline` and `Millipede.Link.Compose.rv64_headline`). For AArch64 and RISC-V the encoder is proved inverse to the decoder by
-`Millipede.A64.decode_encode` and `Millipede.RV64.decode_encode`, selection by
-`Millipede.A64.select_correct` and `Millipede.RV64.select_correct`, and `scripts/test-a64.sh` and
-`scripts/test-rv64.sh` run the programs of the end-to-end test under qemu against their x86-64
-runs and compare the encoder with an external assembler.
+`scripts/test-e2e.sh` links four Core programs, one of three modules, with Millipede's linker
+and with `gcc -nostdlib`, runs them on the host and compares their exit status and output with the
+source's. `scripts/test-a64.sh` and `scripts/test-rv64.sh` run the same programs under qemu, and
+`scripts/test-pe.sh` runs the Windows executables under wine. `scripts/test-macho.sh` checks the
+macOS files with the LLVM tools, since no macOS machine runs here. `scripts/test-abi.sh` runs
+compiled code against C compiled by gcc or clang in both directions on the three Linux targets,
+62 cases on AArch64 and RISC-V 64, including results through a hidden pointer, which AArch64
+passes in `x8` as AAPCS64 does.
 
-Each target's files come from an object format, `Millipede.ObjectFormat`, whose writers, reader
-and loader model are proved to fit together by `ObjectFormat.Verified`: ELF by
-`Millipede.ObjectFormat.elf_verified`, Mach-O by `Millipede.ObjectFormat.macho_verified` and
-PE/COFF by `Millipede.ObjectFormat.pe_verified`. Each target's system calls come from an
-operating system, `Millipede.Os`, which takes them at the trap instruction on Linux and through
-libSystem on macOS and kernel32 on Windows. `scripts/test-pe.sh` runs the Windows executables
-under wine, and `scripts/test-macho.sh` checks the macOS files with the LLVM tools and `ld64.lld`,
-since no macOS machine runs here. The Windows runtime's calls of kernel32 are the open claim
-`Millipede.X64.RuntimeCall.Statement` of `doc/claims/object.md`.
+`scripts/test-examples.sh` and `scripts/test-multimodule.sh` compile the example programs, link
+them with `mp build`, which writes a ledger beside each executable and refuses a program with an
+unproved theorem unless told otherwise, and run them. The programs are the following:
 
-## Open assumptions of the headline
+- `upper`, `http`, `capUpper` and `lineServer`, small reactors over standard input;
+- `kv`, a key-value server over a binary protocol built from nine units, whose trace conforms to
+  its protocol's monitor by `Millipede.Examples.Kv.kv_conforms`;
+- `lruDemo`, which runs the LRU cache of `Examples/LruCache.lean` on a fixed sequence of requests,
+  and the LRU cache server of `Examples/LruServer.lean`, which is compiled but not run and whose
+  answers refine a list model by `Millipede.Examples.Lru.lru_refines`;
+- `crcRecords`, which checksums records with a CRC-32 whose cost is linear in its input;
+- `lz4c` and `lz4d`, an LZ4 codec in a frame with a CRC-32, whose decoder is proved safe on every
+  input;
+- the ChaCha20-Poly1305 AEAD of `Examples/Aead.lean`, written in constant-time mode, whose four
+  functions pass the label check over Core with two one-line release helpers trusted, called from a
+  C harness;
+- `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
+  every target without the check of its theorems, and its runs under qemu are compared with its
+  run on x86-64.
 
-`Compose.x64_headline`, `Compose.a64_headline` and `Compose.rv64_headline` prove the headline for
-x86-64, AArch64 and RISC-V 64 Linux and rest on no open claim; `doc/claims/link.md` lists what the
-headline does not yet cover. The claims of the passes are proved: `Millipede.Inline.Statement`,
-that the inliner keeps the meaning of every function, by `Millipede.Inline.statement`, and
-`Millipede.Lower.Statement`, that `lower` keeps the meaning of each function it accepts and
-charges at most `Millipede.Lower.tickBound` units of cost, by `Millipede.Lower.statement`. That
-the code of a function takes at most the instructions its declaration bounds a call by, when its
-callees keep theirs, is proved by `Millipede.Link.FnBuild.coreWithin`, and the runs of the machine
-model in `Millipede/Tests/E2EPrograms.lean` check the bound on examples. That the link and the
-loader place each module's code at its symbols' addresses, give its symbols the signatures, stacks
-and costs of their declarations, and place the reactor's code at the entry is proved by
-`Millipede.Link.programBuilt`. That a function that passes the checks gives back what fits its
-signature, `Millipede.TypeSound.MeaningFits`, and no reference when passed none, when its callees
-do, is proved by `Millipede.TypeSound.fn_fits` and `Millipede.TypeSound.fn_refFree`.
+Most of these run against other implementations. When liblz4 is installed, as it is here, `lz4c` and
+`lz4d` exchange blocks with that reference library in both directions, and corrupted frames must
+make `lz4d` exit with a status rather than a signal. The AEAD matches OpenSSL's libcrypto on
+generated inputs and the vectors of RFC 8439, and the CRC-32 of `crcRecords` and of the LZ4 frame
+matches zlib's. The other reactors are compared with the Python reference
+`scripts/examples/reference.py`, and the corpus of `kv` holds malformed and split requests.
 
-The composition from these is proved. `Millipede.Link.UnitBuild.realises` is the theorem of one
-module: each of its functions realises its symbol's declaration, as
-`Millipede.Link.ProgramCode.Realises` says, when the declarations the module is compiled against
-realise theirs. A symbol realises its declaration when its code realises its meaning in the
-canonical call environment, `Millipede.Link.canonicalCalls`, within its declared stack and cost,
-and its Core meaning gives back what fits its signature and no reference and only appends
-events. The step for one function, `Millipede.Link.FnBuild.realises`, assumes this of the symbols
-the function calls and nothing else of the program, and joins `Millipede.Inline.statement`,
-`Millipede.Link.FnBuild.coreWithin`, which rests on `Millipede.Lower.statement` and the target's
-`Millipede.Backend.select_correct_within`, `Millipede.TypeSound.fn_fits` and
-`Millipede.TypeSound.fn_refFree`.
-`Millipede.Link.canonical_realises` and `Millipede.Link.realisesCore_canonical` show that the
-canonical environment realises the Core meanings a caller assumes and is realised by the code of
-each callee, because every outcome that represents a Core result agrees with the canonical one
-where a caller can see, by `Millipede.Link.represents_agree`.
+## Size and build time
 
-`Millipede.Link.realise_steps` composes the theorems of the modules in link order, each module's
-conclusions discharging the premises of the modules that import it. `Millipede.Link.unitBuilt`
-proves that the compile of each module gives the build that theorem takes: each function compiled
-from the inliner's output and placed at its symbol's address with the stack and cost of its
-declaration, in the setting the link and the loader give. What a module's theorem assumes of its
-own symbols the link gives. `Millipede.Link.Separate.steps` proves that each
-function's symbol means the function in the program's meanings, because `linkUnits` refuses a
-symbol that two units declare and each function calls only functions before it.
-`Millipede.Link.Steps.noC` proves that no unit of a linked program calls C, because `linkUnits`
-refuses a C function that no object defines or that a unit declares, and the object of a
-compiled unit defines only what the unit declares. `Millipede.Link.UnitBuild.fnFacts` gives each
-function the checks `lower` assumes, which the compile runs again after the inliner, and the
-agreement of each of its system calls with the model, which `Millipede.Driver.linuxAgrees_sound`
-proves from the compile's check. `Millipede.Link.programBuilt` proves that the link and the
-loader give the setting: `Millipede.Link.LoadedLink.fn_placed` places each function of each unit's
-object, and the reactor's, at its symbol's address, patched as the selector's proof assumes.
-`Millipede.Link.reactorCode_holds` gives from these the code of `init` and `step` that
-`Millipede.Link.reactorSim` needs to prove that the machine simulates the source reactor. The
-reactor's own code is proved on the machine model: `Millipede.X64.prologue_state` runs the
-prologue of `X64.reactorInstrs`, `Millipede.X64.reactor_enter` runs a call into the callee's
-entry, and
-`Millipede.Link.stepN_events` shows that the process ends at the first event that ends it, as the
-source reactor cuts a call's events.
+`scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
+budget of 100,000 lines with its proofs, holds 78,524, of which `Compile` has 27,234, `Meta`
+10,050, `Target` 10,608, `Backend` 8,385, `Link` 6,991, `Object` 6,270, `Core` 4,613, `Translate`
+2,295 and `Lib` 1,945. The examples, 4,146 lines, and the tests, 8,508, are counted apart.
 
-The passes from Flat to the machine carry no open claim: `Millipede.X64.select_correct` proves
-that the selected and assembled code of a Lin function realises the function's Lin meaning on the
-machine, C and system calls included, and `Millipede.Link.flat_realises` joins it with
-`Millipede.Linearize.correct` and `Millipede.Backend.runFn_sound`. On each target the machine's
-call of a C function is Core's extern call of it, by `Millipede.Link.Compose.x64_ccall`,
-`Millipede.Link.Compose.a64_ccall` and `Millipede.Link.Compose.rv64_ccall`. A call through
-`extern c` of a C function whose result goes through a hidden pointer follows AAPCS64 and the
-RISC-V convention on those targets, by `Millipede.A64.hccall_step` and `Millipede.RV64.hccall_step`.
+A clean build of the library and the examples takes about ten minutes on the development
+machine's 72 cores while other builds share them, and the tests take about one minute more, so a
+clean build exceeds the budget of five minutes for a build cycle. The slowest modules are the
+examples, of which `WireA`, `Lz4Block` and `Aead` take 90 to 125 seconds each to elaborate, and the
+slowest modules of the library, such as `Translate.Sound` and `Lib.Links`, take about 45
+seconds.
 
 ## Gaps
 
-The step bound is a generous bound against denial of service rather than a count. Each
-function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
-the declared cost of each callee called outside a loop once and of each callee called in a loop
-once for each unit of cost the function charges, by `Lin.callBound`, rounded up to a power of
-two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
-allocated code for each of the `Lower.tickBound` units of cost the run charges and one span
-more. The compile of a module refuses it when some cycle of a function's allocated code charges
-no cost, or when its selected code is longer than the cost model allows for one pass over its
-body. Declared costs add along a chain of calls, and multiply only where a loop calls a function.
-The link adds the reactor's own instructions
-to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
-function's frame and the largest declared stack of its callees, not rounded. A C function declares
-its cost and its stack, which are trusted, with `mp extern c`, and a function that calls one that
-declares both is bounded by them. A function that
-calls a C function that declares less, directly or through a callee, has a declaration marked unbounded, and a program whose
-`init` or `step` is unbounded has no stack or step bound. On Linux, whose programs make their
-system calls themselves, the link refuses such a program when no unit calls C, because the
-headline needs the stack bound to show that the stack fits the loader's region. The headline for
-programs that call C places an entry of each C function in the machine, whose call is one step, so
-it says nothing of the C code's own instructions. The headlines cover programs whose modules each
-define only generic functions or none, and whose instances `Separate` lists as compiles in the
-units of their generic functions. The link refuses a symbol two units declare, a C function that no object
-defines or that a unit declares, a root whose starting value is not written as zero bytes or
-which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
-fields.
+The step bound is a bound against denial of service rather than a count. A function's declared
+cost adds its callees' costs along a chain of calls and multiplies only where a loop calls a
+function, but each step of Lin is bounded by twice the whole selected code, so the CRC-32 is
+charged 32,768 instructions for each byte. A cost in the sizes of a function's arguments reaches
+one level of calls, and the instances of generic functions declare 100 to 1,600 times their
+code's cost. The `cost` clause of `mp def` is checked apart from the declaration the driver
+computes, which is the one the headline uses.
 
-`Core.Exp.loop` takes its static bound `limit` as a number, so a loop over the elements of a
-slice, bounded by the slice's length at run time, has `sizeMax` as its static bound and a cost
-bound that is a multiple of `sizeMax`. Cost bounds linear in the size of an input are blocked for
-the same reason.
+The headline covers a C function as one step of the machine, so it says nothing of the C code's own
+instructions, and a program whose C functions do not declare their cost and stack has no bounds.
+It covers programs whose modules each define only generic functions or none. A program's
+`SourceObligations` are not yet assembled from what `mp def` proves, so `kv_conforms` and the
+other theorems about traces take them as a hypothesis, together with the contracts of the
+program's externs as assumptions about the oracle. The event budgets assume one classification of
+externs for the whole program, which nothing checks across modules.
 
-A generic function is compiled once for each instance a program calls, by
-`Millipede.Driver.withInstances` at the link, from the body the unit of its module holds, and
-`Millipede.Driver.compileInstance_ok` shows that a compiled instance has the symbol and signature
-its declaration gives, and a declaration from its code, `Driver.declare`, within its declared
-stack and cost. `Millipede.Link.Separate` lists the unit of each instance as a
-compile of its own, `Millipede.Link.CompileStep.Compiles.inst`, after the unit of its generic
-function and the units of the instances it calls, and `Millipede.Link.realise_steps` gives every
-function that is not generic code that realises its declaration, the functions of instances
-among them. The declaration of a generic function estimates its instances' code from the cost
-model, loosely: the instances of the programs `generic` and `stack` that call nothing declare
-100 to 1,600 times their code's cost. A module that defines generic functions and functions that
-are not generic is not covered, and neither is a function that is not generic calling an instance
-its own module defines. The Core statements of a generic function hold for every value of its
-parameters, and its callers cite them at the instance they call, as
-`Millipede/Tests/MetaGeneric.lean` checks. The evidence of the compiled instances is
-`Millipede/Tests/Generic.lean`, which runs such a program on the machine model, and the programs
-`generic` and `stack` of `scripts/test-multimodule.sh`.
+The label check over Core has a proved guarantee for each function, but no theorem joins them for
+a program, a function that releases a secret is trusted, and constant time has no theorem. A slice
+of a secret local array has a secret length over Core, since the check there sees no types.
+Relations across steps carry only the relation across a join or a loop, so a precondition after an
+`if` or inside a loop in a `keeps` proof must follow from the relation. An atomic function takes no
+cursor, and a caller cannot cut a structure's field to lend it.
+
+Of the examples, the LZ4 round trip is tested rather than proved, the loops of the AEAD
+construction are tested against OpenSSL rather than proved against the RFC, and the LRU theorem
+is about the step's normal form, since that server makes no extern call. The key-value server
+reads and writes one byte per extern call.
 
 ## Checks
 
-`scripts/gate.sh` builds the library and its tests, runs every `scripts/test-*.sh`, runs the
-audit and records the line counts of `scripts/loc.sh`. `scripts/audit.sh` fails on `sorry`,
-`admit`, `axiom`, `native_decide` and on `bv_decide` outside a target's encoding lemmas. It also
-fails on a claim missing from `doc/claims`, and on a change of the axioms that
+`scripts/gate.sh` builds the library, the examples and the tests, runs every `scripts/test-*.sh`,
+runs the audit and records the line counts of `scripts/loc.sh`. `scripts/audit.sh` fails on
+`sorry`, `admit`, `axiom`, `native_decide` and on `bv_decide` outside a target's encoding lemmas,
+on a claim missing from `doc/claims`, and on a change of the axioms that
 `Millipede/Tests/Axioms.lean` records for the theorems the headline rests on.
