@@ -182,7 +182,7 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   if e.isConstOf ``UInt64 then return .u64
   if e.isConstOf ``UInt8 then return .u8
   if e.isConstOf ``Bool then return .bool
-  if e.isConstOf ``Millipede.usize || e.isConstOf ``Nat then return .usize
+  if e.isConstOf ``Nat then return .usize
   if e.isConstOf ``Unit || e.isConstOf ``PUnit then return .unit
   let args := e.getAppArgs
   match e.getAppFn.constName?, args.size with

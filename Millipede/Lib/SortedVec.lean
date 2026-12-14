@@ -375,6 +375,7 @@ mp prove find by
   all_goals first
     | trivial
     | omega
+    | exact ⟨by omega, by grind [sizeMax]⟩
     | refine ⟨fun i hi => ?_, fun h => nomatch h⟩
       cases hi
       refine ⟨?_, hb.1⟩
