@@ -62,7 +62,7 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRdm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRnm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packWide_reads._native.bv_decide.ax_1_24,
- _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_38]
+ _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_39]
 -/
 #guard_msgs in #print axioms Millipede.Link.Compose.a64_headline
 
@@ -80,7 +80,7 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRdm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRnm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packWide_reads._native.bv_decide.ax_1_24,
- _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_38]
+ _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_39]
 -/
 #guard_msgs in #print axioms Millipede.Link.Compose.a64_cheadline
 

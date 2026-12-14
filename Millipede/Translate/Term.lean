@@ -833,6 +833,12 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .u8, a, b, k => k ((a : UInt8) * b)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
+  | .mulHi =>
+    match s, a, b, k with
+    | .u64, a, b, k => k (mulHi (a : UInt64) b)
+    | .u8, _, _, _ => none
+    | .bool, _, _, _ => none
+    | .usize, _, _, _ => none
   | .band =>
     match s, a, b, k with
     | .u64, a, b, k => k ((a : UInt64) &&& b)

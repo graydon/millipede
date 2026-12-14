@@ -66,6 +66,8 @@ inductive RegOp where
   | add | sub | and | orr | eor
   /-- `mul`, the low 64 bits of the product -/
   | mul
+  /-- `umulh`, the high 64 bits of the unsigned product -/
+  | umulh
   /-- `udiv`, unsigned division, which gives zero for a zero divisor -/
   | udiv
   /-- `lslv`, a left shift by the low six bits of the second operand -/

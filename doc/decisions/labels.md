@@ -72,5 +72,7 @@ constant time".
 - The variable-latency operations belong to the target, `Toolchain.variableLatency`, but the
   elaborator does not know the target, so it refuses the union of the targets' lists, and a test
   checks that every target's list is in it.
+- `mulHi` is in no target's `variableLatency`, as `*%` is not, so constant-time mode allows a
+  secret operand; its patterns, `mul`, `umulh` and `mulhu`, have no branch.
 - Constant time has no theorem. `Tests/MetaLabels.lean` runs Core's semantics on pairs of secrets
   and compares step counts, and the machine model is not run.

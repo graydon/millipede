@@ -25,7 +25,7 @@ def keepsRsp : Instr → Bool
   | .movRR dst _ | .movRI dst _ | .load64 dst _ | .load32 dst _ | .load16 dst _ | .load8 dst _
   | .lea dst _ | .aluRR _ dst _ | .aluRI _ dst _ | .imulRR dst _ | .shiftCL _ dst | .shiftI _ dst _
   | .notR dst | .setcc _ dst => dst != .rsp
-  | .store64 .. | .store32 .. | .store16 .. | .store8 .. | .div _ | .testRR .. => true
+  | .store64 .. | .store32 .. | .store16 .. | .store8 .. | .div _ | .mulR _ | .testRR .. => true
   | _ => false
 
 /-- An instruction that `keepsRsp` accepts is plain. -/

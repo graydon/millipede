@@ -184,7 +184,9 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
         else (readLE 1 rest).bind fun amount => plainAt (.shiftI shiftOp dst amount.value) amount.rest
     else none
   else if op = 0xF7 then
-    if rex.r = 0 && modrm.ext = 2 then plainAt (.notR dst) rest else none
+    if rex.r = 0 && modrm.ext = 2 then plainAt (.notR dst) rest
+    else if rex.r = 0 && modrm.ext = 4 then plainAt (.mulR dst) rest
+    else none
   else
     (AluOp.ofOpcodeRM op).bind fun aluOp => plainAt (.aluRR aluOp dst (Reg.ofNum modrm.reg)) rest
 

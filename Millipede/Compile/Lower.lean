@@ -451,7 +451,7 @@ def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Na
   match op with
   | .add => (.add, none) | .sub => (.sub, none) | .mul => (.mul, none)
   | .div => (.udiv, none) | .mod => (.urem, none)
-  | .addW => (.add, mask) | .subW => (.sub, mask) | .mulW => (.mul, mask)
+  | .addW => (.add, mask) | .subW => (.sub, mask) | .mulW => (.mul, mask) | .mulHi => (.mulhu, none)
   | .band => (.band, none) | .bor => (.bor, none) | .bxor => (.bxor, none)
   | .shl => (.shl, mask) | .shr => (.shr, none)
   | .eq => (.eq, none) | .ne => (.ne, none) | .lt => (.ult, none) | .le => (.ule, none)

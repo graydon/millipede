@@ -112,6 +112,13 @@ everywhere. The checked operators `+?`, `-?` and `*?` test at run time whether t
 give a `Result Unit α`, which is `ok r` or `err ()`, so `match a +? b with | ok s => … | err _ => …`
 handles the overflow.
 
+`mulHi a b` gives the high word of the unsigned product of two words, the product divided by
+`2^64`, and is defined everywhere. With `a *% b`, the low word, it gives the whole product of 128
+bits, and `toNat_mul_wide` states that the product's number is the high word's times `2^64` plus
+the low word's. It applies to words only, so a byte or a size is widened with `toUInt64` first. On
+x86-64 it compiles to `mul`, on AArch64 to `umulh` and on RISC-V to `mulhu`, each of which takes
+the same time whatever its operands, so constant-time mode allows a secret operand.
+
 The bitwise operators `&&&`, `|||`, `^^^` and `~~~` apply to words and bytes. A byte is not
 shifted, so a program widens it with `toUInt64` first. The comparisons `==`, `!=`, `≠`, `<`, `≤`,
 `>` and `≥` take two operands of one scalar type, and a `Bool` is compared only for equality. The

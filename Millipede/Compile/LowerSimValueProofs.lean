@@ -149,6 +149,7 @@ theorem BinOp.apply_fits {op : Core.BinOp} {ty : Scalar} {x y : Nat}
     | exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
     | exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hx
     | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) hx
+    | exact Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' hx hy)
 
 /-- A cell that holds a scalar holds a number below its type's size. -/
 theorem Holds.scalar_lt {homeOf : Path → Option PathHome} {cell : Cell} {n : Nat}

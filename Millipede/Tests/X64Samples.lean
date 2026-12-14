@@ -46,7 +46,7 @@ def samples : List MachInstr :=
     (allRegs.flatMap fun a => allRegs.flatMap fun b =>
       [.movRR a b, .imulRR a b, .testRR a b] ++ aluOps.map fun op => .aluRR op a b) ++
     (allRegs.flatMap fun r =>
-      [.div r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
+      [.div r, .mulR r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
       (aluOps.flatMap fun op => sampleInts.map (.aluRI op r)) ++
       (shifts.flatMap fun op => [.shiftCL op r, .shiftI op r 1, .shiftI op r 0, .shiftI op r 63]) ++
       conds.map fun c => .setcc c r) ++
@@ -121,6 +121,7 @@ def Instr.intel : Instr → List String
   | .aluRI op dst imm => [s!"{op.mnemonic} {Reg.name 64 dst},{intelImm64 imm}"]
   | .imulRR dst src => [s!"imul {Reg.name 64 dst},{Reg.name 64 src}"]
   | .div src => ["xor edx,edx", s!"div {Reg.name 64 src}"]
+  | .mulR src => [s!"mul {Reg.name 64 src}"]
   | .shiftCL op dst => [s!"{op.mnemonic} {Reg.name 64 dst},cl"]
   | .shiftI op dst amount =>
     [s!"{op.mnemonic} {Reg.name 64 dst}," ++ (if amount = 1 then "1" else intelHex amount)]

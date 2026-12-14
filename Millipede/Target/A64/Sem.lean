@@ -89,6 +89,7 @@ def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   | .orr => lhs ||| rhs
   | .eor => lhs ^^^ rhs
   | .mul => lhs * rhs
+  | .umulh => BitVec.ofNat 64 (lhs.toNat * rhs.toNat / 2 ^ 64)
   | .udiv => if rhs = 0 then 0 else lhs / rhs
   | .lslv => lhs <<< (rhs.toNat % 64)
   | .lsrv => lhs >>> (rhs.toNat % 64)

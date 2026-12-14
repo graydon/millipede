@@ -42,7 +42,7 @@ def gen_case(rng):
     depth = 0
     for _ in range(rng.randint(3, 14)):
         d, s = rng.choice(DSTS), rng.choice(REGS)
-        kind = rng.randrange(17)
+        kind = rng.randrange(18)
         if kind == 0:
             instrs.append(f".movRR .{d} .{s}")
         elif kind == 1:
@@ -83,6 +83,8 @@ def gen_case(rng):
             depth -= 1
         elif kind == 16:
             instrs.append(f".load64 .{d} {mem('rsp', rng.randint(-0x100, 0x80) & ~7)}")
+        elif kind == 17:
+            instrs.append(f".mulR .{s}")
     return regs, instrs
 
 

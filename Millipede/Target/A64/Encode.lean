@@ -88,8 +88,8 @@ inductive Form where
 
 /-- Every form, in the order the decoder tries them. -/
 def Form.all : List Form :=
-  [.reg .add, .reg .sub, .reg .and, .reg .orr, .reg .eor, .reg .mul, .reg .udiv, .reg .lslv,
-   .reg .lsrv, .mvn, .msub, .addImm, .subImm, .cmp, .cmpImm, .movz, .movk, .cset, .ldr .w1,
+  [.reg .add, .reg .sub, .reg .and, .reg .orr, .reg .eor, .reg .mul, .reg .umulh, .reg .udiv,
+   .reg .lslv, .reg .lsrv, .mvn, .msub, .addImm, .subImm, .cmp, .cmpImm, .movz, .movk, .cset, .ldr .w1,
    .ldr .w2, .ldr .w4, .ldr .w8, .str .w1, .str .w2, .str .w4, .str .w8, .b, .bcond, .bl, .ret,
    .svc]
 
@@ -112,6 +112,7 @@ def Form.shape : Form → Shape
 def Form.pattern : Form → BitVec 32
   | .reg .add => 0x8B000000 | .reg .sub => 0xCB000000 | .reg .and => 0x8A000000
   | .reg .orr => 0xAA000000 | .reg .eor => 0xCA000000 | .reg .mul => 0x9B007C00
+  | .reg .umulh => 0x9BC07C00
   | .reg .udiv => 0x9AC00800 | .reg .lslv => 0x9AC02000 | .reg .lsrv => 0x9AC02400
   | .mvn => 0xAA2003E0 | .msub => 0x9B008000 | .addImm => 0x91000000
   | .subImm => 0xD1000000 | .cmp => 0xEB00001F | .cmpImm => 0xF100001F | .movz => 0xD2800000
