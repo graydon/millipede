@@ -6,19 +6,20 @@ public import Millipede.Examples.ConnA
 # A connection table: the server
 
 The root of a small server holds its configuration, which `serverInit` sets and nothing changes
-afterwards, a monotone counter that gives each accepted connection its identifier, a table of eight
-connections and an inbox of four segments. Each step reads the inbox and moves the connections the
-segments name, with a work budget for the step that only falls as the bytes of data segments are
-charged to it.
+afterwards, a monotone counter that gives each accepted connection its identifier, and a table of
+eight connections. Each step reads four segments from the world and moves the connections they
+name, answering each opening segment through the world, with a work budget for the step that only
+falls as the bytes of data segments are charged to it.
 
 The functions of `Millipede.Examples.ConnA` are seen here through their declarations alone, whose
 `keeps` say that a connection's state moved only along its diagram and that the budget was only
-spent. So `serverStep.keeps`, which `mp def` proves without an invariant, relates the root before a
-step to the root after it, and `mp program` publishes it as `server.StepKeeps`. The theorems at the
-end of the file read three cross-step facts from it alone: a closed connection stays closed, an
-identifier handed out before a step is below the counter after it, so it is never handed out again,
-and the configuration never changes, which proves the program's invariant without unfolding
-`serverStep`.
+spent. `handle` calls the world, so its relation reaches `serverStep` through its postcondition,
+and `mp def` proves `serverStep.keeps`, which relates the root before a step to the root after it
+whatever the world answered. `mp program` publishes it as `server.StepKeeps`. The theorems at the
+end of the file read three facts from it alone across any number of steps of a run: a closed
+connection stays closed, an identifier handed out before a step is below the counter after it, so
+it is never handed out again, and the configuration never changes, which proves the program's
+trace invariant without unfolding `serverStep`.
 -/
 
 set_option experimental.vcgen true
@@ -45,62 +46,75 @@ structure Server where
   nextId : Mono
   /-- the connections, by slot -/
   conns : Arr Conn 8
-  /-- the segments of this step -/
-  inbox : Arr Segment 4
   deriving Data
 
 mp guard Server frozen [cfg]
 
+-- set the configuration and announce the server to the world
 mp def serverInit (r : &mut Server) ensures r'.cfg.work = 64 : Unit := do
   r.cfg := ⟨8, 64⟩
   Mono.raise (&mut r.nextId) 1
+  let _ := send 0 0
 
+-- read four segments and apply each to the connection it names
 mp def serverStep (r : &mut Server) : Unit := do
   let mut budget : Budget := ⟨r.cfg.work⟩
-  for i in 0...<4 do
-    let seg := r.inbox[i]
-    if seg.slot < 8 then
+  for _ in 0...<4 do
+    let seg := recvSeg 0
+    let kind := seg % 256
+    let slot := (seg / 256) % 256
+    if slot < 8 then
       if r.nextId.val < 1000000000 then
         let mut got : UInt64 := 0
-        if seg.kind == 5 then
-          got := drain (&mut budget) seg.len
-        let k := seg.slot.toUsize
-        let took := handle (&mut r.conns[k]) seg.kind r.nextId.val got
+        if kind == 5 then
+          got := drain (&mut budget) (seg / 65536)
+        let k := slot.toUsize
+        let took := handle (&mut r.conns[k]) kind r.nextId.val got
         if took then
           Mono.incr (&mut r.nextId)
-    r.inbox[i].kind := 0
 
 mp program server (root : Server) init serverInit step serverStep
-  invariant fun r => r.cfg.work = 64
+  trace (fun r _ => r.cfg.work = 64) invariant fun _ => True
 
-/-- A connection that has closed is closed at every later step. -/
-theorem closed_stays {a b : Server} (i : Nat) (hi : i < 8) (h : Steps serverStep a b)
-    (closed : a.conns[i].state = .closed) : b.conns[i].state = .closed := by
-  refine Steps.recall (P := fun r => r.conns[i].state = .closed) server.step_keeps
+/-- The runs of the server's steps at the context `ctx`, from roots that the step's relation
+covers. -/
+abbrev ServerRuns (ctx : Core.Ctx) : Server × World → Server × World → Prop :=
+  Runs (serverStep ctx) (Guard.Ready serverStep.sig serverStep.Pre ctx.width)
+
+/-- A connection that has closed is closed at every later step, whatever the world answers. -/
+theorem closed_stays {ctx : Core.Ctx} (meets : ctx.env.Meets ctx.width serverStep.specs)
+    {a b : Server × World} (i : Nat) (hi : i < 8) (h : ServerRuns ctx a b)
+    (closed : a.1.conns[i].state = .closed) : b.1.conns[i].state = .closed := by
+  refine Runs.recall (P := fun r => r.conns[i].state = .closed) (server.step_keeps ctx meets)
     (fun x y rel hx => ?_) h closed
   simp only [Server.guarded_rel, Guarded.rel_arr, Conn.guarded_rel, ConnState.guarded_rel] at rel
   exact ConnState.closed_stays (hx ▸ rel.2.2 i hi)
 
 /-- An identifier below the counter at one step is below it at every later step, so the counter
 never hands it out again. -/
-theorem id_fresh {a b : Server} (id : Nat) (h : Steps serverStep a b)
-    (taken : id < a.nextId.val.toNat) : id < b.nextId.val.toNat := by
-  refine Steps.recall (P := fun r => id < r.nextId.val.toNat) server.step_keeps
+theorem id_fresh {ctx : Core.Ctx} (meets : ctx.env.Meets ctx.width serverStep.specs)
+    {a b : Server × World} (id : Nat) (h : ServerRuns ctx a b)
+    (taken : id < a.1.nextId.val.toNat) : id < b.1.nextId.val.toNat := by
+  refine Runs.recall (P := fun r => id < r.nextId.val.toNat) (server.step_keeps ctx meets)
     (fun x y rel hx => ?_) h taken
   simp only [Server.guarded_rel, Mono.guarded_rel] at rel
   omega
 
 /-- The configuration is the same at every later step. -/
-theorem config_frozen {a b : Server} (h : Steps serverStep a b) : b.cfg = a.cfg :=
-  ((h.rel server.step_keeps).1).symm
+theorem config_frozen {ctx : Core.Ctx} (meets : ctx.env.Meets ctx.width serverStep.specs)
+    {a b : Server × World} (h : ServerRuns ctx a b) : b.1.cfg = a.1.cfg :=
+  ((h.rel (server.step_keeps ctx meets)).1).symm
 
-/-- The program's invariant holds after each step, read from the relation alone. -/
-theorem server_preserves : server.StepPreserves := by
-  intro r r' inv step
-  have rel := server.step_keeps r r' step
-  simp only [server.Invariant, Server.guarded_rel] at *
-  rw [← rel.1]
-  exact inv
+/-- The program's trace invariant holds: `serverInit` sets the configuration, and each step keeps
+it, read from the relation in `serverStep`'s postcondition alone. -/
+theorem server_traceObligations : server.TraceObligations where
+  establishes _ _ _ _ _ _ post := post
+  preserves _ _ _ _ _ inv _ _ post := by
+    simp only [serverStep.Post, Server.guarded_rel] at post
+    simp only [server.TraceInvariant] at inv ⊢
+    rw [← post.2.1]
+    exact inv
+  enables _ _ _ := trivial
 
 end Millipede.Examples.Conn
 

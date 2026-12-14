@@ -58,3 +58,4 @@ public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaTraceContract
 public import Millipede.Tests.MetaEvents
 public import Millipede.Tests.MetaRelation
+public import Millipede.Tests.MetaEffectRelation

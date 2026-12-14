@@ -1048,6 +1048,32 @@ if ! lake env lean "$work/headline/check.lean" >"$work/headline/check.log" 2>&1;
   head "$work/headline/check.log"; status=1
 fi
 
+# The containers of Millipede/Lib across modules. TimerA keeps a `Ring` of ready work and a
+# `SortedVec` of timers, and TimerB's reactor arms four timers, two of them at the same deadline,
+# and runs the work due at each step. The program `timerRun` folds each piece of work into a
+# checksum in the order it ran and exits with the checksum's low byte, 224, once the clock reaches
+# 100, so a ring that gave its work back out of order, or a sorted insert that put an equal key
+# first, would change it. Every theorem of the two modules is proved.
+lake build Millipede.Examples.TimerB >"$work/timer.log" 2>&1 \
+  || { echo "test-multimodule: the timer modules do not build"; grep -E 'error' "$work/timer.log" | head; exit 1; }
+if grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | grep -qE 'Timer|Lib/(Vec|Ring|SortedVec)'; then
+  echo "test-multimodule: a theorem of the timer program is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | head -3; status=1
+fi
+mkdir -p "$work/timer"
+cat >"$work/timer/emit.lean" <<EOF
+import Millipede.Examples.TimerB
+mp build Millipede.Examples.Timer.timerRun "$work/timer/timer.run"
+EOF
+if lake env lean "$work/timer/emit.lean" >"$work/timer/emit.log" 2>&1; then
+  ran=$(timeout 10 "$work/timer/timer.run"; echo "$?")
+  if [ "$ran" != "224" ]; then
+    echo "test-multimodule: the timer program exited with $ran, not 224"; status=1
+  fi
+else
+  echo "test-multimodule: the timer program does not link:"; head "$work/timer/emit.log"; status=1
+fi
+
 # Indices, units and linearity across modules. MultiIdxA defines a door whose state is a type
 # index, units of time and a linear token; MultiIdxB and MultiIdxC call its functions at those
 # types, and their `#guard_msgs` hold the refusals of a door in the wrong state, a time in the

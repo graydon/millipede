@@ -220,6 +220,24 @@ theorem bindJoin_triple {α β : Type} {w : World} {x : Option (World × α)}
   obtain rfl : w' = w ++ events := hr
   exact h events a rfl
 
+open Std.WP in
+/-- The triple of an effectful function's postcondition, which says that the world after the call
+extends the one before by events that meet `ensures`, and a clause that every result meets where
+the precondition holds, give the triple of the postcondition conjoined with the clause. `mp def`
+proves the specification of a function that publishes `keeps` or is marked `atomic` this way, so
+the automation or `mp prove` proves the `ensures` clause alone. -/
+theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
+    {worldOf : α → World} {ensures : α → List Event → Prop} {clause : α → Prop}
+    (hensures : Std.WP.Triple x pre
+      (fun r => ∃ events, worldOf r = world ++ events ∧ ensures r events) Lean.Order.bot)
+    (hclause : pre → ∀ r, x = some r → clause r) :
+    Std.WP.Triple x pre
+      (fun r => ∃ events, worldOf r = world ++ events ∧ (ensures r events ∧ clause r))
+      Lean.Order.bot := by
+  refine ⟨fun hpre => ?_⟩
+  obtain ⟨r, rfl, events, hw, hens⟩ := Triple.option_some hensures hpre
+  exact ⟨events, hw, hens, hclause hpre r rfl⟩
+
 /-! ## Extern contracts -/
 
 /-- An extern call appends one event, the call of its name with the words of the passed values,

@@ -22,3 +22,4 @@ public import Millipede.Examples.ConnB
 public import Millipede.Examples.LruCache
 public import Millipede.Examples.LruServer
 public import Millipede.Examples.LruDemo
+public import Millipede.Examples.TimerB

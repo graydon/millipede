@@ -7,3 +7,6 @@ public import Millipede.Lib.Bytes
 public import Millipede.Lib.Mono
 public import Millipede.Lib.Map
 public import Millipede.Lib.Links
+public import Millipede.Lib.Vec
+public import Millipede.Lib.Ring
+public import Millipede.Lib.SortedVec
