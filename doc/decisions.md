@@ -2115,3 +2115,52 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   In a hand-written proof, an invariant given to `vcgen` is elaborated where a binder of the body
   may shadow its names, and `‹_›` with an unknown type takes the first hypothesis, so the proofs
   name the function's parameters apart and close such goals with `assumption`.
+
+## LZ4 codec (P3)
+
+`Examples/Lz4Block.lean` holds an LZ4 block decoder and a greedy block encoder, and
+`Examples/Lz4Frame.lean` holds a frame of a header, length-prefixed blocks and a CRC-32 trailer.
+`Examples/Lz4.lean` holds the reactors `lz4c` and `lz4d`, which compress and decompress standard
+input. Every theorem of the three modules is proved, and the round trip is tested rather than
+proved.
+
+- The decoder is a single loop over the input bytes with a state number, rather than nested loops
+  for literals and matches. A generic function's declared cost multiplies nested loop limits, so
+  only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
+  nested loop, bounded by 19 or 255 bytes for each byte of input.
+- The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
+  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
+  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
+  instance" and `Tests/Programs/Lz4.lean` pins it.
+- The decoder tests, before each write, that the writer has room and that the offset reaches back
+  no further than the bytes it has written, so an overlapping match copies the byte it has just
+  written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
+- The encoder is not generic: its input is at most 65536 bytes and its table has 4096 entries.
+  Its loops nest, and as a generic function its declared cost would be quadratic. It writes
+  through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
+  positions.
+- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
+  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
+  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
+- The reactors pass each array of the root to a pure function as its own reference. A writer or a
+  cursor over a field of a reference is refused, and a slice of such a field is not covered by a
+  typed term.
+- The steps of the reactors call the externs in loops of their own bodies, not through helpers
+  lent the root. A helper lent `&mut root` that calls an extern leaves goals about the injectivity
+  of `Data.toVal` that `grind` does not prove. A loop inside an arm of an `if` or a `match` in an
+  effectful step also defeats the automation, so each step sets a status and every loop is a
+  statement of the body.
+- `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
+  and not a mask.
+- `scripts/examples/bufio.c` buffers 64 KiB of input and of output, so that an extern call per
+  byte is not a system call per byte. `mp_flush` writes out the output before each exit.
+- `f.pre_of_isSome` first applies `Millipede.pre_of_isSome_guard`, which unifies with the test of
+  the precondition at the head of the normal form. The `simp` it tried alone reached its step limit
+  on the encoder's normal form.
+- An exclusive slice lent to a call counts its root as assigned in `lentIn`. A call lent an
+  exclusive slice inside a loop, such as each sticky `put`, otherwise left the loop's
+  `denote_eq` with a join the kernel refused.
+- A writer over an array whose length is a generic size names the size variable in its window,
+  where it had named the placeholder number of the size, which exceeds `2^64`.
+- A doc comment before `mp def` is refused with "expected 'bitfield', 'flags' or 'table'", so the
+  functions of these modules have line comments, as `LineProto.lean` has plain block comments.

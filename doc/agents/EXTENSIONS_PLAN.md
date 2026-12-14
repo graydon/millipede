@@ -124,6 +124,14 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
 - N4, cleanups: 663 lines removed. The x86-64 reactor proof and selection statement now use the
   generic interfaces.
+- P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
+  with a declared cost linear in its input, and the encoder and both reactors are proved. They
+  interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
+  sticky writers, byte-order fields and `mp table` composed well. Generic functions fought: a
+  linear cost forced the decoder into one flat loop, and an instance cannot be lent a slice, a
+  writer or a cursor. Reactor steps must call externs in their own top-level loops. The modules
+  elaborate in about 115, 50 and 40 seconds and run 7 to 20 times slower than liblz4. DEFLATE needs
+  a bit cursor, Huffman tables, and generic views of slices first.
 
 ## Phases
 
