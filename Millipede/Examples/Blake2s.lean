@@ -32,19 +32,32 @@ public abbrev maxLen : Nat := 65536
 /-- The message schedule of RFC 7693, row after row, computed at elaboration. -/
 mp table sigmaTab : Arr UInt8 160 := Arr.ofFn fun i => (Rfc7693.sched (i / 16) (i % 16)).toUInt8
 
+/-! ## Words as numbers -/
+
+open Rfc8439 (word add rotl)
+
+/-- A rotation right by `n` bits is a rotation left by `32 - n`. -/
+public theorem rotr_eq (x n : Nat) (h : n ≤ 32) : Rfc7693.rotr x n = rotl x (32 - n) := by
+  rw [Rfc7693.rotr, rotl, Nat.sub_sub_self h, Nat.add_comm]
+
+/-! ## The compression function -/
+
+set_option mp.autoProve false in
 -- The mixing function G on the words `a`, `b`, `c` and `d` of `v` with the message words `x` and
 -- `y`, which reads the four words, computes, and writes them back in that order.
 mp def mix (v : &mut Arr (Labeled ℓ UInt64) 16) (a b c d : usize) (x y : Labeled ℓ UInt64)
-    requires a < 16 ∧ b < 16 ∧ c < 16 ∧ d < 16 : Unit := do
+    requires a < 16 ∧ b < 16 ∧ c < 16 ∧ d < 16
+    ensures Words (nats v) → Words (nats v') ∧ nats v' = Rfc7693.mix (nats v) a b c d x y :
+    Unit := do
   let mut va := v[a]
   let mut vb := v[b]
   let mut vc := v[c]
   let mut vd := v[d]
-  va := (va +% vb +% x) &&& 0xffffffff
+  va := (((va +% vb) &&& 0xffffffff) +% x) &&& 0xffffffff
   vd := rotl32 (vd ^^^ va) 16
   vc := (vc +% vd) &&& 0xffffffff
   vb := rotl32 (vb ^^^ vc) 20
-  va := (va +% vb +% y) &&& 0xffffffff
+  va := (((va +% vb) &&& 0xffffffff) +% y) &&& 0xffffffff
   vd := rotl32 (vd ^^^ va) 24
   vc := (vc +% vd) &&& 0xffffffff
   vb := rotl32 (vb ^^^ vc) 25
@@ -53,11 +66,43 @@ mp def mix (v : &mut Arr (Labeled ℓ UInt64) 16) (a b c d : usize) (x y : Label
   v[c] := vc
   v[d] := vd
 
+mp prove mix by
+  intro v a b c d x y
+  vcgen [mix]
+  -- each word read as a number of the list, each masked sum as `add`, and each rotation through
+  -- the contract of `rotl32`, a rotation right by `n` being one left by `32 - n`
+  all_goals try simp only [mix.Pre, mix.Post, rotl32.Pre, rotl32.Post, toNat_add_mask,
+    UInt64.toNat_xor, toNat_getElem, nats_set] at *
+  all_goals try decide
+  all_goals first
+    | (simp_all; done)
+    | (intro hw; have := word_lt hw
+       grind [Rfc7693.mix, rotr_eq, add_lt, xor_lt, Words.set])
+
+/-- Every entry of the message schedule is a word index below 16, so it reads back from its
+byte. -/
+public theorem sched_bytes : ∀ r < 10, ∀ k < 16,
+    ((Rfc7693.sched ((r * 16 + k) / 16) ((r * 16 + k) % 16)).toUInt8 &&& 15).toNat =
+      Rfc7693.sched r k := by
+  decide
+
+/-- The entry `k` of row `r` of the table, masked as `round` masks it, is the specification's. -/
+public theorem sigmaTab_entry (r k : Nat) (hr : r < 10) (hk : k < 16) (h : r * 16 + k < 160) :
+    (sigmaTab[r * 16 + k] &&& 15).toNat = Rfc7693.sched r k := by
+  rw [sigmaTab.get _ h]; exact sched_bytes r hr k hk
+
+/-- The first entry of row `r`, where the index has no `+ 0`. -/
+public theorem sigmaTab_entry0 (r : Nat) (hr : r < 10) (h : r * 16 < 160) :
+    (sigmaTab[r * 16] &&& 15).toNat = Rfc7693.sched r 0 :=
+  sigmaTab_entry r 0 hr (by decide) h
+
+set_option mp.autoProve false in
 -- Round `r` of the compression of the block `m` into the working vector `v`, which reads the
 -- message words in the order of row `r` of the schedule `sig`.
-set_option mp.autoProve false in
 mp def round (v : &mut Arr (Labeled ℓ UInt64) 16) (m : &Arr (Labeled ℓ UInt64) 16)
-    (sig : &Arr UInt8 160) (r : usize) requires r < 10 : Unit := do
+    (sig : &Arr UInt8 160) (r : usize) requires r < 10
+    ensures sig = sigmaTab → Words (nats v) →
+      Words (nats v') ∧ nats v' = Rfc7693.round (nats m) r (nats v) : Unit := do
   let s := r * 16
   mix (&mut v) 0 4 8 12 m[(sig[s] &&& 15).toUsize] m[(sig[s + 1] &&& 15).toUsize]
   mix (&mut v) 1 5 9 13 m[(sig[s + 2] &&& 15).toUsize] m[(sig[s + 3] &&& 15).toUsize]
@@ -70,24 +115,174 @@ mp def round (v : &mut Arr (Labeled ℓ UInt64) 16) (m : &Arr (Labeled ℓ UInt6
 
 mp prove round by
   mp_vcgen
+  -- the eight calls are the eight steps of the round, each word index read from the table
+  mp_case post =>
+    intro hsig hw
+    subst hsig
+    simp only [round.Pre, mix.Post, toNat_getElem] at *
+    simp (disch := omega) only [sigmaTab_entry0, sigmaTab_entry] at *
+    simp only [Rfc7693.round]
+    grind
   -- each index into the block is masked below 16, and the rest is arithmetic on `r`
   all_goals first
     | exact toNat_and_15_lt _
     | (rename_i h; exact absurd (toNat_and_15_lt _) h)
-    | (simp_all [mix.Pre, round.Post, round.Pre, Scalar.toNat, Scalar.bound, sizeMax]; try omega)
+    | (simp_all [mix.Pre, round.Pre, Scalar.toNat, Scalar.bound, sizeMax]; try omega)
 
+/-- An array whose every word is the exclusive or of the word of `h` and the two words of `v` at
+its index and eight above holds the numbers the compression function gives. -/
+public theorem nats_xor_halves {h' h : Vector UInt64 8} {v : Vector UInt64 16}
+    (H : ∀ j (hj : j < 8), h'[j] = h[j] ^^^ v[j] ^^^ v[j + 8]) :
+    nats h' = (List.range 8).map fun i => word (nats h) i ^^^ word (nats v) i ^^^
+      word (nats v) (i + 8) := by
+  apply List.ext_getElem (by simp [nats])
+  intro j h1 h2
+  simp only [nats, List.length_map, Vector.length_toList] at h1
+  rw [List.getElem_map, List.getElem_range, ← toNat_getElem h j h1, ← toNat_getElem v j (by omega),
+    ← toNat_getElem v (j + 8) (by omega), ← UInt64.toNat_xor, ← UInt64.toNat_xor, ← H j h1]
+  simp [nats]
+
+/-- A word added by exclusive or to words of 32 bits keeps them words. -/
+public theorem Words.xor_halves (h v : List Nat) (hh : Words h) (hv : Words v) :
+    Words ((List.range 8).map fun i => word h i ^^^ word v i ^^^ word v (i + 8)) := by
+  intro x hx
+  simp only [List.mem_map, List.mem_range] at hx
+  obtain ⟨i, _, rfl⟩ := hx
+  exact xor_lt (xor_lt (word_lt hh i) (word_lt hv i)) (word_lt hv (i + 8))
+
+/-- The numbers of an array of eight words, one by one. -/
+public theorem nats_eight (h : Vector UInt64 8) :
+    nats h = [h[0].toNat, h[1].toNat, h[2].toNat, h[3].toNat, h[4].toNat, h[5].toNat, h[6].toNat,
+      h[7].toNat] := by
+  apply List.ext_getElem (by simp [nats])
+  intro j h1 _
+  simp only [nats, List.length_map, Vector.length_toList] at h1
+  simp only [nats, List.getElem_map, Vector.getElem_toList]
+  rcases j with _ | _ | _ | _ | _ | _ | _ | _ | j <;> first | rfl | omega
+
+/-- The low word of a count is the count modulo `2^32`. -/
+public theorem toNat_and_mask32 (t : UInt64) : (t &&& 4294967295).toNat = t.toNat % 2 ^ 32 := by
+  rw [UInt64.toNat_and, show (4294967295 : UInt64).toNat = 2 ^ 32 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod]
+
+/-- The high word of a count is the count over `2^32`, a word since the count has 64 bits. -/
+public theorem toNat_shift32 (t : UInt64) : (t >>> 32).toNat = t.toNat / 2 ^ 32 % 2 ^ 32 := by
+  have := t.toNat_lt
+  rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow,
+    show (32 : UInt64).toNat % 64 = 32 from rfl, Nat.mod_eq_of_lt (a := t.toNat / 2 ^ 32) (by omega)]
+
+/-- The working vector that `compress` lays out holds the numbers of RFC 7693's, with the word 14
+given. -/
+public theorem nats_init (h : Vector UInt64 8) (t w14 : UInt64) :
+    nats (#v[h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1779033703, 3144134277, 1013904242,
+      2773480762, 1359893119 ^^^ t &&& 4294967295, (2600822924 : UInt64) ^^^ t >>> 32, w14,
+      1541459225] : Vector UInt64 16) =
+    nats h ++ [word Rfc7693.iv 0, word Rfc7693.iv 1, word Rfc7693.iv 2, word Rfc7693.iv 3,
+      word Rfc7693.iv 4 ^^^ (t.toNat % 2 ^ 32), word Rfc7693.iv 5 ^^^ (t.toNat / 2 ^ 32 % 2 ^ 32),
+      w14.toNat, word Rfc7693.iv 7] := by
+  rw [nats_eight h]
+  simp only [nats, Vector.toList_mk, List.map_cons, List.map_nil, List.cons_append,
+    List.nil_append, UInt64.toNat_xor, toNat_and_mask32, toNat_shift32]
+  rfl
+
+/-- The working vector of the last block. -/
+public theorem nats_init_last (h : Vector UInt64 8) (t : UInt64) :
+    nats (#v[h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1779033703, 3144134277, 1013904242,
+      2773480762, 1359893119 ^^^ t &&& 4294967295, (2600822924 : UInt64) ^^^ t >>> 32,
+      528734635 ^^^ 4294967295, 1541459225] : Vector UInt64 16) =
+    Rfc7693.initVec (nats h) t.toNat true := by
+  rw [nats_init]; rfl
+
+/-- The working vector of a block before the last. -/
+public theorem nats_init_more (h : Vector UInt64 8) (t : UInt64) :
+    nats (#v[h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1779033703, 3144134277, 1013904242,
+      2773480762, 1359893119 ^^^ t &&& 4294967295, (2600822924 : UInt64) ^^^ t >>> 32, 528734635,
+      1541459225] : Vector UInt64 16) =
+    Rfc7693.initVec (nats h) t.toNat false := by
+  rw [nats_init]; rfl
+
+/-- A loop over `0...<n` runs `n` times. -/
+public theorem range_length (n : Nat) : ({ lo := 0, hi := n } : Range usize).toList.length = n := by
+  simp [Range.toList]
+
+/-- The working vector of words of 32 bits is words of 32 bits. -/
+public theorem Words.initVec {h : List Nat} (hh : Words h) (t : Nat) (last : Bool) :
+    Words (Rfc7693.initVec h t last) := by
+  have hiv : ∀ k, word Rfc7693.iv k < 2 ^ 32 := word_lt (by unfold Words; decide)
+  intro x hx
+  simp only [Rfc7693.initVec, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with hx | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact hh x hx
+  all_goals first
+    | exact hiv _
+    | exact xor_lt (hiv _) (Nat.mod_lt _ (by decide))
+    | (split <;> first | exact hiv _ | exact xor_lt (hiv _) (by decide))
+
+set_option mp.autoProve false in
 -- The compression function F of the state `h` with the block `m`, after `t` bytes in all, the
 -- last block when `last` holds.
 mp def compress (h : &mut Arr (Labeled ℓ UInt64) 8) (m : &Arr (Labeled ℓ UInt64) 16)
-    (sig : &Arr UInt8 160) (t : UInt64) (last : Bool) : Unit := do
+    (sig : &Arr UInt8 160) (t : UInt64) (last : Bool)
+    ensures sig = sigmaTab → Words (nats h) →
+      Words (nats h') ∧ nats h' = Rfc7693.compress (nats h) (nats m) t last : Unit := do
   let mut v : Arr (Labeled ℓ UInt64) 16 := #v[h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
     0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F ^^^ (t &&& 0xffffffff),
-    0x9B05688C ^^^ (t >>> 32), 0x1F83D9AB, 0x5BE0CD19]
-  if last then v[14] := 0x1F83D9AB ^^^ 0xffffffff
-  for r in 0...<10 do
+    0x9B05688C ^^^ (t >>> 32), if last then 0x1F83D9AB ^^^ 0xffffffff else 0x1F83D9AB,
+    0x5BE0CD19]
+  for r in 0...<10 invariant pref _ => sig = sigmaTab → Words (nats v) →
+      Words (nats v') ∧ nats v' = Rfc7693.rounds (nats m) pref.length (nats v) do
     round (&mut v) (&m) (&sig) r
-  for i in 0...<8 do
+  for i in 0...<8 invariant pref _ =>
+      ∀ j (hj : j < 8), h'[j] = if j < pref.length then h[j] ^^^ v[j] ^^^ v[j + 8] else h[j] do
     h[i] := h[i] ^^^ v[i] ^^^ v[i + 8]
+
+mp prove compress by
+  mp_vcgen
+  -- the rounds start from the working vector, and the state is unchanged before the second loop
+  mp_case loop_entry.r => exact ⟨‹_›, rfl⟩
+  mp_case loop_entry.i => simp
+  -- a round's number is the loop's counter
+  mp_case pre => simp only [round.Pre]; have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
+  -- one round more
+  mp_case loop_step.r =>
+    intro hs hw
+    obtain ⟨hr, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+    obtain ⟨hw', he⟩ := ‹sig = sigmaTab → _ → _ ∧ _› hs hw
+    obtain ⟨hb, hb'⟩ := ‹round.Post _ _ _ _ _ _› hs hw'
+    refine ⟨hb, ?_⟩
+    rw [hb', he, hr, List.length_append, List.length_singleton]
+    rfl
+  -- one word of the state more
+  mp_case loop_step.i =>
+    intro j hj
+    obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+    have := hinv j hj
+    have := hinv _ ‹_ < 8›
+    simp only [Vector.getElem_set, List.length_append, List.length_singleton]
+    grind
+  -- the state after both loops is the specification's
+  mp_case loop_exit =>
+    subst_vars
+    intro hs hw
+    have hr := ‹sig = sigmaTab → _ → _ ∧ _›
+    simp only [range_length, nats_init_last, nats_init_more] at hr hinv
+    obtain ⟨hwv, hev⟩ := hr hs (Words.initVec hw _ _)
+    have H : ∀ j (hj : j < 8), h'[j] = h[j] ^^^ v'[j] ^^^ v'[j + 8] := fun j hj => by
+      simpa [hj] using hinv j hj
+    rw [nats_xor_halves H]
+    refine ⟨Words.xor_halves _ _ hw hwv, ?_⟩
+    rw [hev]
+    simp only [Rfc7693.compress]
+    -- the branch on `last` leaves its value as a hypothesis
+    all_goals cases last <;> simp_all
+  -- the counter is below its bound, and a shift below 64
+  all_goals exfalso
+  all_goals first
+    | omega
+    | (have := Range.split_usize hsplit
+       try simp only [Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+       omega)
+    | simp_all
 
 -- The byte at position `p` of the message that is the first `headLen` bytes of `head` followed by
 -- `tail`, or zero past its end.

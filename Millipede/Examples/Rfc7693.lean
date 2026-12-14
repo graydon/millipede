@@ -74,10 +74,10 @@ def round (m : List Nat) (r : Nat) (v : List Nat) : List Nat :=
   let v := mix v 2 7 8 13 (x 12) (x 13)
   mix v 3 4 9 14 (x 14) (x 15)
 
-/-- The rounds from `r` on, `n` of them. -/
-def rounds (m : List Nat) : Nat → Nat → List Nat → List Nat
-  | 0, _, v => v
-  | n + 1, r, v => rounds m n (r + 1) (round m r v)
+/-- The first `n` rounds of the compression of the block `m`, from round 0. -/
+def rounds (m : List Nat) : Nat → List Nat → List Nat
+  | 0, v => v
+  | n + 1, v => round m n (rounds m n v)
 
 /-- The working vector at the start of a compression, from the state `h` and the count `t` of
 bytes compressed: the state, the initialisation vector, the count added into words 12 and 13, and
@@ -91,7 +91,7 @@ def initVec (h : List Nat) (t : Nat) (last : Bool) : List Nat :=
 `m`: ten rounds, then each word of the state added to both halves of the working vector by
 exclusive or. -/
 def compress (h m : List Nat) (t : Nat) (last : Bool) : List Nat :=
-  let v := rounds m 10 0 (initVec h t last)
+  let v := rounds m 10 (initVec h t last)
   (List.range 8).map fun i => word h i ^^^ word v i ^^^ word v (i + 8)
 
 /-- The state after the blocks of `d` from the state `h`, for `n` blocks of 64 bytes each, the

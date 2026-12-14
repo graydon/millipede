@@ -24,6 +24,11 @@
 # bound of its ledger must be below the one its CRC-32's declared cost gives. Every output and exit
 # status is compared with that of scripts/examples/reference.py.
 #
+# The corpora `blake2s`, `hkdf` and `x25519` run BLAKE2s, HMAC-BLAKE2s and WireGuard's key
+# derivation of Millipede/Examples/Blake2s.lean and Hkdf.lean, and X25519 of
+# Millipede/Examples/X25519.lean, which reference.py computes with Python's hashlib and with
+# OpenSSL's libcrypto; the corpus of X25519 holds the vectors of RFC 7748 and points of small order.
+#
 # The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
 # C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
 # writes must come back unchanged through `lz4c` and then `lz4d`. When the reference library
@@ -81,6 +86,8 @@ import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
 import Millipede.Examples.CrcRecords
 import Millipede.Examples.Record
+import Millipede.Examples.Hkdf
+import Millipede.Examples.X25519
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -91,6 +98,10 @@ mp emit Millipede.Examples.CtA "$clean/examples/cta.o"
 mp emit Millipede.Examples.Poly1305 "$clean/examples/poly1305.o"
 mp emit Millipede.Examples.Aead "$clean/examples/aead.o"
 mp emit Millipede.Examples.Record "$clean/examples/record.o"
+mp emit Millipede.Examples.Blake2s "$clean/examples/blake2s.o"
+mp emit Millipede.Examples.Hkdf "$clean/examples/hkdf.o"
+mp emit Millipede.Examples.Field25519 "$clean/examples/field25519.o"
+mp emit Millipede.Examples.X25519 "$clean/examples/x25519.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
