@@ -37,3 +37,4 @@ public import Millipede.Examples.KvClient
 public import Millipede.Examples.KvSession
 public import Millipede.Examples.TimerB
 public import Millipede.Examples.CodecB
+public import Millipede.Examples.GzipTool

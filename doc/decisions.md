@@ -2859,6 +2859,47 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   gain names. `Examples/Aead.lean` (`macTag`, `putTag`, `aeadSeal`, `aeadOpen`) and
   `Examples/Poly1305.lean` (`polyPadded`) now cite their callees' postconditions and the tests of
   their branches by name, and bind the rest with shorter `rename_i` lists.
+## DEFLATE and gzip (D1)
+
+- `Lib/BitCursor.lean` reads bits least significant first, as DEFLATE packs them, from a byte
+  cursor into a 64-bit buffer `BitBuf`, and its flag `ok` is sticky like a writer's: a read past
+  the end clears it and gives zero bits, so a decoder checks the flag once a part instead of after
+  every read. `BitOut` is the writer's side and keeps fewer than eight bits between calls, a ghost
+  field that its `put` needs to emit whole bytes in a loop of five.
+- A Huffman code of `Examples/Huffman.lean` keeps the counts and the symbols of a canonical code,
+  as zlib's `puff` does, and a table of 512 entries for the first nine bits. The table is filled
+  by calling the slow decoder `search` on each nine-bit value, so the fast path agrees with the
+  slow one by construction, and a code longer than nine bits falls back to `search`.
+- `inflate` does one part a call: a block's header, a run of stored bytes, or one literal or
+  copy. The caller's loop refills the input and moves the window, so every function has a
+  bounded body, and its precondition names only the room in the window, never the input.
+- The decoder's state is split into the records `Block`, `Codes` and `BitBuf`. One record of
+  fourteen fields made each goal carry all of them, and the module took three minutes to
+  elaborate; split, each function sees only the records it changes.
+- Loops over the code lengths take their bound from `min n 288` or from a table made by
+  `mp table`, never from a literal loop of hundreds of iterations, whose unrolled goals take
+  minutes.
+- The reader of `Examples/Gzip.lean` stops a step while fewer than 1024 bytes of input remain and
+  the input has not ended. The longest part it reads at once is a dynamic block's header, of
+  about 570 bytes, so a part never sees the end of the buffer unless the file ends there.
+- The window holds 98304 bytes, the 32768 a distance may reach back and 65536 of new output. A
+  step writes at most 65536 bytes, which is what one call of the CRC-32 of `Examples/Udp.lean`
+  covers, and then slides the last 32768 bytes to the front.
+- One bit cursor reads the gzip header, the DEFLATE stream and the trailer, so the bits after the
+  last block are not lost to a second reader, and a file of several members decodes member after
+  member with no bytes pushed back.
+- The compressor of `Examples/Deflate.lean` writes fixed-Huffman blocks of at most 65535 input
+  bytes with matches from a hash table of 16384 heads, and falls back to a stored block when the
+  fixed block is larger. It reuses `Lz4.read4` and `Lz4.matchLength` of `Examples/Lz4Block.lean`.
+  Its output is about half again the size of `gzip -6`'s, and `gzip -dc` reads it.
+- The step of the program `gunzip` copies its output into a buffer and writes it in a loop
+  indexed by a counter, because a loop that calls an extern with a computed index leaves goals on
+  the world that the effect tactics do not close.
+- The names `build`, `flags`, `from` and `step` are keywords of the embedding, so the functions
+  and fields that would carry them are named `fromLengths`, `flg` and `base`.
+- The seeded link of `scripts/test-examples.sh` replaces `verdict`, the comparison of the trailer
+  with the CRC-32 and the length of the output, with one that accepts every trailer, and some
+  corrupted copies of a gzip file must then be accepted, which shows that the test reaches it.
 ## The AEAD meets RFC 8439 (E2)
 
 - The contracts of `Examples/Aead.lean` state the functions of `Examples/Rfc8439.lean` directly.
