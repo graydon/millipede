@@ -453,4 +453,123 @@ theorem clamp_words {w0 w1 w2 w3 : Nat} (h0 : w0 < 2 ^ 32) (h1 : w1 < 2 ^ 32) (h
   simp only [Nat.and_zero, Nat.mul_zero, Nat.add_zero]
   omega
 
+/-! ## Tags as bytes -/
+
+open Millipede.Examples.Ct
+
+/-- The bytes of `encodeLE`, as numbers, are `leBytes`. -/
+theorem map_encodeLE (n v : Nat) : (Millipede.Lib.encodeLE n v).map UInt8.toNat = leBytes n v := by
+  induction n generalizing v with
+  | zero => rfl
+  | succ n ih =>
+    simp only [Millipede.Lib.encodeLE, Millipede.Lib.encodeBE, List.reverse_append,
+      List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append, List.map_cons,
+      leBytes, UInt8.toNat_ofNat']
+    rw [← ih]; rfl
+
+/-- The bytes of a number depend on it only modulo `256` to their count. -/
+theorem leBytes_mod (n v : Nat) : leBytes n (v % 256 ^ n) = leBytes n v := by
+  induction n generalizing v with
+  | zero => rfl
+  | succ n ih =>
+    simp only [leBytes]
+    rw [Nat.pow_succ', Nat.mod_mul_right_div_self, ih, Nat.mod_mul_right_mod]
+
+/-- The bytes of a number, the first `m` and then the rest. -/
+theorem leBytes_add (m n v : Nat) : leBytes (m + n) v = leBytes m v ++ leBytes n (v / 256 ^ m) := by
+  induction m generalizing v with
+  | zero => simp [leBytes]
+  | succ m ih =>
+    rw [show m + 1 + n = (m + n) + 1 by omega]
+    simp only [leBytes, ih, List.cons_append, Nat.div_div_eq_div_mul, Nat.pow_succ']
+
+/-- The number of the bytes of a number is the number modulo `256` to their count. -/
+theorem leNum_leBytes (n v : Nat) : leNum (leBytes n v) = v % 256 ^ n := by
+  induction n generalizing v with
+  | zero => simp [leNum, leBytes, Nat.mod_one]
+  | succ n ih =>
+    simp only [leBytes, leNum, List.foldr_cons] at ih ⊢
+    rw [ih, Nat.pow_succ', Nat.mod_mul]
+
+/-- The bytes of words are the bytes of the number of the words. -/
+theorem serialize_eq_leBytes (ws : List Nat) (h : Words ws) :
+    serialize ws = leBytes (4 * ws.length) (wordsNum ws) := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have hw : w < 2 ^ 32 := h w (by simp)
+    have hs : Words ws := fun x hx => h x (by simp [hx])
+    rw [show 4 * (w :: ws).length = 4 + 4 * ws.length by simp; omega, leBytes_add, ← leBytes_mod 4]
+    simp only [serialize, List.flatMap_cons, wordsNum, List.foldr_cons] at ih ⊢
+    rw [ih hs]
+    congr 2 <;> omega
+
+/-- The number of the bytes of words is the number of the words. -/
+theorem leNum_serialize (ws : List Nat) (h : Words ws) : leNum (serialize ws) = wordsNum ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    have hw : w < 2 ^ 32 := h w (by simp)
+    have hs : Words ws := fun x hx => h x (by simp [hx])
+    simp only [serialize, List.flatMap_cons, wordsNum, List.foldr_cons] at ih ⊢
+    rw [leNum_append, ih hs, leNum_leBytes, length_leBytes]
+    omega
+
+/-- The bytes of the first `k` words. -/
+theorem serialize_take (ws : List Nat) (k : Nat) :
+    (serialize ws).take (4 * k) = serialize (ws.take k) := by
+  induction ws generalizing k with
+  | nil => simp [serialize]
+  | cons w ws ih =>
+    cases k with
+    | zero => simp [serialize]
+    | succ k =>
+      simp only [serialize, List.flatMap_cons, List.take_succ_cons] at ih ⊢
+      rw [show 4 * (k + 1) = (leBytes 4 w).length + 4 * k by simp; omega, List.take_length_add_append,
+        ih]
+
+/-- The bytes past the first `k` words. -/
+theorem serialize_drop (ws : List Nat) (k : Nat) :
+    (serialize ws).drop (4 * k) = serialize (ws.drop k) := by
+  induction ws generalizing k with
+  | nil => simp [serialize]
+  | cons w ws ih =>
+    cases k with
+    | zero => simp [serialize]
+    | succ k =>
+      simp only [serialize, List.flatMap_cons, List.drop_succ_cons] at ih ⊢
+      rw [show 4 * (k + 1) = (leBytes 4 w).length + 4 * k by simp; omega, List.drop_length_add_append,
+        ih]
+
+/-- The MAC under the first 32 bytes of a block of words, in the words: `r` is the clamp of the
+first four, and `s` the next four. -/
+theorem mac_words (b : List Nat) (hb : Words b) (msg : List Nat) :
+    mac ((serialize b).take 32) msg = leBytes 16
+      (macBlocks (clamp (wordsNum (b.take 4))) ((msg.length + 15) / 16) msg 0 +
+        wordsNum ((b.drop 4).take 4)) := by
+  have ht : ∀ k, Words (b.take k) := fun k x hx => hb x (List.mem_of_mem_take hx)
+  have hd : Words ((b.drop 4).take 4) := fun x hx =>
+    hb x (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+  simp only [mac, List.take_take, List.drop_take, Nat.min_def]
+  simp only [Nat.reduceLeDiff, ↓reduceIte, Nat.reduceSub]
+  rw [show (16 : Nat) = 4 * 4 from rfl, serialize_take, serialize_drop, serialize_take,
+    leNum_serialize _ (ht 4), leNum_serialize _ hd]
+
+/-- The blocks of the message of section 2.8: those of the additional data, padded, then those of
+the ciphertext, padded, then the block of the two lengths. -/
+theorem macBlocks_macData (r : Nat) (aad ct : List Nat) (acc : Nat) :
+    macBlocks r (((macData aad ct).length + 15) / 16) (macData aad ct) acc =
+      macBlocks r 1 (leBytes 8 aad.length ++ leBytes 8 ct.length)
+        (macBlocks r ((ct.length + 15) / 16) (ct ++ pad16 ct)
+          (macBlocks r ((aad.length + 15) / 16) (aad ++ pad16 aad) acc)) := by
+  have ha := length_pad16 aad
+  have hc := length_pad16 ct
+  have hlen : ((macData aad ct).length + 15) / 16 =
+      (aad.length + 15) / 16 + ((ct.length + 15) / 16 + 1) := by
+    simp only [macData, List.length_append, length_leBytes] at ha hc ⊢
+    omega
+  rw [hlen, show macData aad ct = (aad ++ pad16 aad) ++ ((ct ++ pad16 ct) ++
+      (leBytes 8 aad.length ++ leBytes 8 ct.length)) by simp [macData],
+    macBlocks_append _ _ _ _ _ ha, macBlocks_append _ _ _ _ _ hc]
+
 end Millipede.Examples.Rfc8439

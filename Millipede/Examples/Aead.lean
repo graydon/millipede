@@ -145,8 +145,12 @@ mp prove decryptTo by
 -- The tag of the ciphertext `ct` with the additional data `aad`, as four words of 32 bits: the
 -- Poly1305 of both, each padded to 16 bytes, and of their lengths as little-endian fields of eight
 -- bytes, under the one-time key of block counter zero.
+set_option mp.autoProve false in
 mp def macTag (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (aad ct : &[UInt8])
-    (tag : &mut Arr (Secret UInt64) 4) requires aad.len ≤ maxLen ∧ ct.len ≤ maxLen : Unit := do
+    (tag : &mut Arr (Secret UInt64) 4) requires aad.len ≤ maxLen ∧ ct.len ≤ maxLen
+    ensures Words (nats kw) → Words (nats nw) →
+      serialize (nats tag') = Rfc8439.mac ((serialize (blockOf (stateOf (nats kw) 0 (nats nw)))).take 32)
+        (Rfc8439.macData (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)) : Unit := do
   let mut otk : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   keyBlock (&kw) 0 (&nw) (&mut otk)
   let mut st : Poly := ⟨#v[0, 0, 0, 0, 0], #v[0, 0, 0, 0, 0], #v[0, 0, 0, 0]⟩
@@ -160,6 +164,51 @@ mp def macTag (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (aad ct : &[UIn
     c.bytes[4], c.bytes[5], c.bytes[6], c.bytes[7]]
   polyPadded (&mut st) (&lens)
   polyFinish (&st) (&mut tag)
+
+mp prove macTag by
+  mp_vcgen
+  mp_case post =>
+    first
+      | (constructor <;> simp_all [sizeMax, macTag.Pre, maxLen, Slice.len]) <;> omega
+      | rename_i _ _ _ otk hkb _ st1 hinit xa ea _ st2 hp1 xc ec _ st3 hp2 _ ra hra _ hrc _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el _ st4 hp3 _ tg hfin
+        simp only [macTag.Post, keyBlock.Post, polyInit.Post, polyPadded.Post, polyFinish.Post,
+          LE8.of.Post, Slice.toList_toVector, and_self, ite_true] at *
+        intro hk hn
+        have hB := hkb hk hn
+        have hBw : Words (nats otk) := hB ▸ Rfc8439.words_blockOf _
+        obtain ⟨hR, hA, h0, hr, hpad⟩ := hinit hBw
+        obtain ⟨hA1, hr1, hp1', hm1⟩ := hp1 hA hR
+        obtain ⟨hA2, hr2, hp2', hm2⟩ := hp2 hA1 (hr1 ▸ hR)
+        obtain ⟨hA3, -, hp3', hm3⟩ := hp3 hA2 (hr2 ▸ hr1 ▸ hR)
+        have hpw : Words (nats st4.pad) := by
+          rw [hp3', hp2', hp1', hpad]
+          exact fun x hx => hBw x (List.mem_of_mem_drop (List.mem_of_mem_take hx))
+        obtain ⟨htw, htv⟩ := hfin hA3 hpw
+        -- the block of the lengths is their little-endian bytes
+        obtain ⟨hla, hlc⟩ := ‹macTag.Pre kw nw aad ct tag›
+        simp only [Slice.len, maxLen] at hla hlc
+        have hl : x.toList.map UInt8.toNat = (ra.bytes.toList ++ r.bytes.toList).map UInt8.toNat := by
+          rw [el, toList_eight ra.bytes, toList_eight r.bytes]; rfl
+        rw [hra, hrc, List.map_append, Rfc8439.map_encodeLE, Rfc8439.map_encodeLE,
+          UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega),
+          Nat.mod_eq_of_lt (by omega)] at hl
+        have hxl : x.len = 16 := by
+          have := congrArg List.length hl; simp only [List.length_map, List.length_append,
+            Rfc8439.length_leBytes] at this; exact this
+        -- the accumulator through the three messages
+        simp only [Slice.len, ea, ec] at hm1 hm2
+        rw [hxl, hl] at hm3
+        rw [h0, Nat.zero_mod] at hm1
+        rw [hr1, hm1] at hm2
+        rw [hr2, hr1, hm2] at hm3
+        have hB' : nats otk = blockOf (stateOf (nats kw) 0 (nats nw)) := by simpa using hB
+        rw [Rfc8439.serialize_eq_leBytes _ htw, htv, ← hB', Rfc8439.mac_words _ hBw,
+          Rfc8439.macBlocks_macData, ← hr, show 4 * (nats tg).length = 16 by simp [nats],
+          show (2 : Nat) ^ 128 = 256 ^ 16 from rfl, Rfc8439.leBytes_mod, hp3', hp2', hp1', hpad, hm3]
+        simp [Rfc8439.pad16]
+  all_goals simp_all [keyBlock.Pre, polyInit.Pre, polyPadded.Pre, polyFinish.Pre, LE8.of.Pre,
+    macTag.Pre, Slice.len, maxLen, sizeMax]
+  all_goals omega
 
 -- The low 32 bits of `x` as four little-endian bytes into `w`.
 mp def putWord (w : &mut Writer UInt8) (x : UInt64) requires w.pos + 4 ≤ w.end
