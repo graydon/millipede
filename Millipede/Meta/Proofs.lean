@@ -484,16 +484,18 @@ def withStdWP {α : Type} (x : CommandElabM α) : CommandElabM α := do
   try x finally popScope
 
 /-- Add the theorem `name` of type `ty` with the proof `value`, which `checkSealed` checks, and
-record it as a contract theorem of its function. Constants that the proof made since `env` stay
-private. On refusal, return why and restore `env`. -/
-def addProof (name : Name) (ty value : Expr) (env : Environment) : TermElabM (Option MessageData) := do
+record it as a contract theorem of its function unless `record` is false. Constants that the
+proof made since `env` stay private. On refusal, return why and restore `env`. -/
+def addProof (name : Name) (ty value : Expr) (env : Environment) (record := true) :
+    TermElabM (Option MessageData) := do
   let value ← keepNewConstantsPrivate env value
   if let some why ← checkSealed name.getPrefix ty value then
     setEnv env
     return some m!"`{name}` is refused: {why}"
   addDecl <| .thmDecl { name, levelParams := [], type := ty, value := ← withStandardAxioms value }
-  enableRealizationsForConst name
-  modifyEnv (recordContract · name name.getPrefix)
+  if record then
+    enableRealizationsForConst name
+    modifyEnv (recordContract · name name.getPrefix)
   return none
 
 /-- `set_option mp.proofHeartbeats n` bounds each proof that `mp def` and `mp prove` attempt to
@@ -510,7 +512,7 @@ left as a message and add nothing. The lemmas that the tactic realizes stay priv
 either way, and the proof is refused when it relies on the body of another function of the
 module. -/
 def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
-    (goal? : Option (TermElabM Expr) := none) :
+    (goal? : Option (TermElabM Expr) := none) (record := true) :
     CommandElabM (Option MessageData) := withStdWP <| liftTermElabM <| withCurrHeartbeats <|
     -- the tactic's own bound is below, and what follows it, such as the checks of the proof, has
     -- as much again
@@ -554,7 +556,7 @@ def tryProve (name : Name) (stmt : TermElabM Expr) (tac : TSyntax `tactic)
   if let some msg := failure? then
     setEnv env
     return some msg
-  addProof name ty value env
+  addProof name ty value env record
 
 /-- Add the theorem `name` of a function with the proof term that `proof` builds of `stmt`, as
 `tryProve` adds one that a tactic proves, and return why it is refused, if it is. -/
@@ -614,34 +616,14 @@ def calleeAdmits? (callee : FnDecl) : CommandElabM (Option Name) := do
   if ((← getEnv).setExporting false).contains name then return some name
   let ys := (Array.range callee.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
   let tac ← `(tactic| (intro __mp_width $ys* this; $(← admitsTactic callee ys #[]):tactic))
-  let budget := mp.proofHeartbeats.get (← getOptions)
-  liftTermElabM <| withCurrHeartbeats <|
-      withTheReader Core.Context (fun c => { c with maxHeartbeats := budget * 1000 }) do
-    let env ← getEnv
-    let before ← Core.getMessageLog
-    let type ← withParamsOf callee <| withParamVars callee.params fun xs =>
-      withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
-        let fits ← mkEq (mkApp3 (Lean.mkConst ``Millipede.Core.Sig.admitsArgs)
-          (Lean.mkConst (callee.name ++ `sig)) width (← valsExpr xs)) (toExpr true)
-        mkForallFVars (#[width] ++ xs)
-          (← mkImp (← appExpr (Lean.mkConst (callee.name ++ `Pre)) xs) fits)
-    let goal ← mkFreshExprMVar type
-    Core.resetMessageLog
-    let proved ← tryCatchRuntimeEx (do
-        let left ← Tactic.run goal.mvarId! (Tactic.evalTactic tac)
-        return left.isEmpty && !(← Core.getMessageLog).hasErrors)
-      fun _ => pure false
-    Core.setMessageLog before
-    let value ← instantiateMVars goal
-    unless proved && !value.hasSyntheticSorry && !value.hasMVar do
-      setEnv env
-      return none
-    let value ← keepNewConstantsPrivate env value
-    if (← checkSealed .anonymous type value).isSome then
-      setEnv env
-      return none
-    addDecl <| .thmDecl { name, levelParams := [], type, value := ← withStandardAxioms value }
-    return some name
+  let stmt := withParamsOf callee <| withParamVars callee.params fun xs =>
+    withLocalDeclD `width (Lean.mkConst ``Millipede.Core.Width) fun width => do
+      let fits ← mkEq (mkApp3 (Lean.mkConst ``Millipede.Core.Sig.admitsArgs)
+        (Lean.mkConst (callee.name ++ `sig)) width (← valsExpr xs)) (toExpr true)
+      mkForallFVars (#[width] ++ xs)
+        (← mkImp (← appExpr (Lean.mkConst (callee.name ++ `Pre)) xs) fits)
+  -- the theorem's name is no function's, so `checkSealed` seals the body of every function
+  return if (← tryProve name stmt tac (record := false)).isNone then some name else none
 
 /-- The tactic step that proves `hyp : g.Agrees (setting.env "g")` for a callee `g` of `f` in the
 proof of `f.safe` or `f.contract`, from the hypothesis that the environment meets `g`'s spec,

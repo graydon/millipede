@@ -201,33 +201,22 @@ partial def addFileConstants (env : Environment) (sealedNames : NameSet) (e : Ex
     if (← get).2.contains c || (env.getModuleIdxFor? c).isSome then continue
     let some info := env.find? c | continue
     modify fun (k, added) => (k, added.insert c)
+    let sealed := sealedNames.contains c
+    unless info matches .inductInfo _ | .ctorInfo _ | .recInfo _ do
+      addFileConstants env sealedNames info.type
+      unless sealed do (info.value? (allowOpaque := true)).forM (addFileConstants env sealedNames)
     let decl ← match info with
       | .defnInfo d =>
-        addFileConstants env sealedNames d.type
-        if sealedNames.contains c then
-          pure (.opaqueDecl { d with isUnsafe := false, all := [c] })
-        else
-          addFileConstants env sealedNames d.value
-          pure (.defnDecl d)
-      | .thmInfo t => do
-        addFileConstants env sealedNames t.type
-        addFileConstants env sealedNames t.value
-        pure (.thmDecl t)
-      | .opaqueInfo o => do
-        addFileConstants env sealedNames o.type
-        addFileConstants env sealedNames o.value
-        pure (.opaqueDecl o)
-      | .axiomInfo a => do
-        addFileConstants env sealedNames a.type
-        pure (.axiomDecl a)
+        pure <| if sealed then .opaqueDecl { d with isUnsafe := false, all := [c] } else .defnDecl d
+      | .thmInfo t => pure (.thmDecl t)
+      | .opaqueInfo o => pure (.opaqueDecl o)
+      | .axiomInfo a => pure (.axiomDecl a)
       | .ctorInfo k => addFileConstants env sealedNames (mkConst k.induct); return
       | .recInfo r => addFileConstants env sealedNames (mkConst r.getMajorInduct); return
       | .inductInfo i => do
         let types ← i.all.mapM fun n => do
           let .inductInfo t ← env.find? n | failure
-          let ctors ← t.ctors.mapM fun k => do
-            let some kinfo := env.find? k | failure
-            pure { name := k, type := kinfo.type : Constructor }
+          let ctors ← t.ctors.mapM fun k => return { name := k, type := (← env.find? k).type }
           pure { name := n, type := t.type, ctors : InductiveType }
         modify fun (k, added) =>
           (k, types.foldl (init := added) fun s t =>
@@ -254,13 +243,10 @@ def sealedKernelEnv (env : Environment) (sealedNames : List Name) (type value : 
     (do addFileConstants env names type; addFileConstants env names value).run
       (imports.toKernelEnv, {})
   if let some ((), kenv, _) := found then return kenv
-  let mut kenv := env.toKernelEnv
-  for n in sealedNames do
-    if let some (.defnInfo d) := env.find? n then
-      if let .ok k := Kernel.Environment.addDeclWithoutChecking kenv
-          (.opaqueDecl { d with isUnsafe := false, all := [n] }) then
-        kenv := k
-  return kenv
+  sealedNames.foldl (init := env.toKernelEnv) fun kenv n => match env.find? n with
+    | some (.defnInfo d) => (kenv.addDeclWithoutChecking
+        (.opaqueDecl { d with isUnsafe := false, all := [n] })).toOption.getD kenv
+    | _ => kenv
 
 /-- Check a proof of a theorem of the function `owner`, with the bodies of the current module's
 other functions sealed: each constant that holds one becomes an opaque constant, which the kernel
