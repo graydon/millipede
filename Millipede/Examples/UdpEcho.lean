@@ -14,6 +14,12 @@ the socket cannot be bound or a receive fails.
 makes the socket with the system calls `socket` and `bind`, and keeps its descriptor in the root.
 Each `udpEchoStep` receives one datagram with the C function `recvFrom`, which also gives the
 sender's address, and answers it with the system call `sendto` to that address.
+
+The monitor `echoProtocol` steps on these bulk events: a receive moves it to answering, a send
+moves it back to waiting, and after a receive it accepts the exit in place of the send. The
+contract of `echoOnce` says that the monitor runs over each step's events from waiting to waiting,
+or to closed when the step exits, which `monitor_step` and `grind` prove from the triples of the
+two externs.
 -/
 
 set_option experimental.vcgen true
@@ -34,6 +40,28 @@ public structure EchoRoot where
   /-- the command line -/
   line : Arr UInt8 4096
   deriving Data
+
+/-- The phase of the echo protocol: waiting for a datagram, answering one, or closed by the exit.
+This is proof-only data. -/
+public inductive EchoPhase where
+  /-- before a receive -/
+  | waiting
+  /-- after a receive, before its answer -/
+  | answering
+  /-- after the exit -/
+  | closed
+
+/-- The echo protocol as a monitor: a receive is answered by one send, or by the exit. -/
+@[expose] public def echoProtocol : Trace.Monitor EchoPhase where
+  start := .waiting
+  step phase e :=
+    match phase with
+    | .waiting => if e.call.name = .cfn "mp_recvfrom" then some .answering else none
+    | .answering =>
+      if e.call.name = .syscall 44 then some .waiting
+      else if e.call.name = .syscall 60 then some .closed
+      else none
+    | .closed => none
 
 /- The number written in decimal in bytes `start` to `stop` of `buf`, or 0 when one of them is not
 a digit or the number is larger than 65535. -/
@@ -77,8 +105,9 @@ mp def udpEchoInit (r : &mut EchoRoot) : Unit := do
       let _ := sysExit 1
 
 /- Receive one datagram on `fd` and send it back to its sender. -/
-mp def echoOnce (fd : UInt64) (datagram : &mut Arr UInt8 1536) (peer : &mut Arr UInt8 16) :
-    Unit := do
+mp def echoOnce (fd : UInt64) (datagram : &mut Arr UInt8 1536) (peer : &mut Arr UInt8 16)
+    ensures echoProtocol.run .waiting events = some .waiting ∨
+      echoProtocol.run .waiting events = some .closed : Unit := do
   let n := recvFrom fd (&mut datagram[0...<1536]) (&mut peer[0...<16])
   if n == 0 then
     let _ := sysExit 0

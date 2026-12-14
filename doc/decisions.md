@@ -2872,4 +2872,13 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   `usize` field has no `Data.Fits`, and the automation does not show that such a structure is
   admitted when it is passed to an effectful callee.
 - `sums` is a program of ten modules. Each is compiled alone, the link reads their objects and
-  interfaces, and an edit of a body rebuilds that module alone.
+  interfaces and takes about two seconds, and an edit of the body of `fnvUpdate` rebuilds
+  `SumFnv` alone, in about five seconds. Nothing broke at that scale.
+- A bulk event has the shape of every other event, so `monitor_step` steps a monitor over it
+  unchanged. `echoProtocol` of `Examples/UdpEcho.lean` reads the events of a step by their names.
+  A clause over the length of a send's bytes, which the triple of `sendto` gives as the bytes of
+  its two slices, made the automation of `echoOnce` run for more than ten minutes, so the
+  protocol does not read the bytes.
+- The ledger of every program says `system calls: none`, because `Build.ledger` leaves the list
+  empty and no caller fills it. Filling it needs the system calls of each unit in its record, as
+  the C functions are in `cImports`.
