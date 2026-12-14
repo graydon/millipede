@@ -189,6 +189,79 @@ def holdsByDefinition (sealedEnv : Environment) (type : Expr) : MetaM Bool :=
     let some (_, a, b) := body.eq? | return false
     return Kernel.isDefEqGuarded sealedEnv (← getLCtx) a b
 
+/-- The constants of the file being elaborated that `e` uses, through the types and values of
+those constants, added to `kenv` without checking, each after the constants its type and value use.
+A constant of `sealedNames` is added as an opaque constant, which the kernel never unfolds, and the
+types of an inductive type of the file and of its constructors are added as one declaration, from
+which the kernel makes its recursors. `added` holds the constants added or found, and the result is
+`none` when a constant cannot be added. -/
+partial def addFileConstants (env : Environment) (sealedNames : NameSet) (e : Expr) :
+    StateT (Kernel.Environment × NameSet) Option Unit := do
+  for c in e.getUsedConstants do
+    if (← get).2.contains c || (env.getModuleIdxFor? c).isSome then continue
+    let some info := env.find? c | continue
+    modify fun (k, added) => (k, added.insert c)
+    let decl ← match info with
+      | .defnInfo d =>
+        addFileConstants env sealedNames d.type
+        if sealedNames.contains c then
+          pure (.opaqueDecl { d with isUnsafe := false, all := [c] })
+        else
+          addFileConstants env sealedNames d.value
+          pure (.defnDecl d)
+      | .thmInfo t => do
+        addFileConstants env sealedNames t.type
+        addFileConstants env sealedNames t.value
+        pure (.thmDecl t)
+      | .opaqueInfo o => do
+        addFileConstants env sealedNames o.type
+        addFileConstants env sealedNames o.value
+        pure (.opaqueDecl o)
+      | .axiomInfo a => do
+        addFileConstants env sealedNames a.type
+        pure (.axiomDecl a)
+      | .ctorInfo k => addFileConstants env sealedNames (mkConst k.induct); return
+      | .recInfo r => addFileConstants env sealedNames (mkConst r.getMajorInduct); return
+      | .inductInfo i => do
+        let types ← i.all.mapM fun n => do
+          let .inductInfo t ← env.find? n | failure
+          let ctors ← t.ctors.mapM fun k => do
+            let some kinfo := env.find? k | failure
+            pure { name := k, type := kinfo.type : Constructor }
+          pure { name := n, type := t.type, ctors : InductiveType }
+        modify fun (k, added) =>
+          (k, types.foldl (init := added) fun s t =>
+            t.ctors.foldl (·.insert ·.name) (s.insert t.name))
+        for t in types do
+          addFileConstants env sealedNames t.type
+          for k in t.ctors do addFileConstants env sealedNames k.type
+        pure (.inductDecl i.levelParams i.numParams types i.isUnsafe)
+      | .quotInfo _ => return
+    let (k, added) ← get
+    set (← (Kernel.Environment.addDeclWithoutChecking k decl).toOption, added)
+
+/-- The kernel environment in which `checkSealed` checks a proof of `type` by `value`: the
+imported constants, and the file's constants that the proof uses through the types and values of
+the constants it uses, with the bodies `sealedNames` of the module's other functions as opaque
+constants. It starts from the environment just after the imports, so it does not wait for the
+kernel's checks of the file's declarations, which run in the background, and it adds the file's
+constants unchecked, as those checks will. When the imports are not known, or a constant cannot be
+added, it starts from the file's environment with every constant checked, which waits. -/
+def sealedKernelEnv (env : Environment) (sealedNames : List Name) (type value : Expr) :
+    Kernel.Environment := Id.run do
+  let names := sealedNames.foldl (·.insert ·) {}
+  let found := env.importEnv?.bind fun imports =>
+    (do addFileConstants env names type; addFileConstants env names value).run
+      (imports.toKernelEnv, {})
+  if let some ((), kenv, _) := found then return kenv
+  let mut kenv := env.toKernelEnv
+  for n in sealedNames do
+    if let some (.defnInfo d) := env.find? n then
+      if let .ok k := Kernel.Environment.addDeclWithoutChecking kenv
+          (.opaqueDecl { d with isUnsafe := false, all := [n] }) then
+        kenv := k
+  return kenv
+
 /-- Check a proof of a theorem of the function `owner`, with the bodies of the current module's
 other functions sealed: each constant that holds one becomes an opaque constant, which the kernel
 never unfolds. The proof is checked again in the kernel, and so is each constant of the module
@@ -207,13 +280,7 @@ def checkSealed (owner : Name) (type value : Expr) : TermElabM (Option MessageDa
   -- a proof names another function's normal form, as its contract does, but nothing else of it
   let hidden := others.flatMap fun fn => (bodyConsts env fn).filter (· != fn.name)
   let fns := fnConstants env owner
-  let mut kenv := env.toKernelEnv
-  for n in sealedNames do
-    if let some (.defnInfo d) := env.find? n then
-      if let .ok k := Kernel.Environment.addDeclWithoutChecking kenv
-          (.opaqueDecl { d with isUnsafe := false, all := [n] }) then
-        kenv := k
-  let sealedEnv := Environment.ofKernelEnv kenv
+  let sealedEnv := Environment.ofKernelEnv (sealedKernelEnv env sealedNames type value)
   let checks (type value : Expr) : Bool := match Kernel.check sealedEnv {} value with
     | .ok ty => Kernel.isDefEqGuarded sealedEnv {} ty type
     | .error _ => false
