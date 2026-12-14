@@ -15,8 +15,14 @@ as the proof of its specification does, through the triples of their specificati
 postconditions hold their relations, and its arguments fit its signature and meet its
 precondition, which those triples need. It reads its pure callees through their specifications
 too, and what an effectful callee gives back fits the callee's signature, `Data.Admitted`, so a
-later call's precondition and admission follow from what earlier calls ensure. A step may
-therefore call an effectful function twice.
+later call's precondition and admission follow from what earlier calls ensure.
+
+Those facts also hold after a join and in a loop. A join gives the code after it the hypothesis
+that names its result, from which `grind` reads what the calls in its branches ensure, and in an
+effectful function the join and every loop that calls the world carry the admission of what they
+give back, `Guard.Admits`. A loop with an `invariant` clause carries the clause beside the
+relation in an effectful function, so a call in the loop or after it may rely on the clause. A
+step may therefore call an effectful function after an `if` or in a loop.
 
 The functions `guardOps`, `guardTransitions` and `guardFields` make what `mp guard` declares: the
 instance `Guarded T` and the equation `T.guarded_rel`, which `grind` unfolds the relation with, and
@@ -34,8 +40,10 @@ namespace Millipede.Meta
 open Lean Elab Command Term Meta
 
 /-- The tactic that proves `f.keeps`, stated of the definition that holds `f`'s body: a
-partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops relates each
-carried value of a guarded parameter's type to that parameter, then `grind`. A call of a pure
+partial-correctness triple by `vcgen`, whose invariant for each of the `loops` loops without a
+clause relates each carried value of a guarded parameter's type to that parameter, then `grind`.
+A loop with a clause is read with `Guard.runWith_tracks`, which adds the clause, in an effectful
+function, and with `Guard.runWith_only`, which drops it, in a pure one. A call of a pure
 callee that publishes `keeps` is read with it and any other pure call with the triple that
 promises nothing, except that an effectful function reads a pure callee with a specification
 through its postcondition as well. An effectful function's calls of the world are read with the
@@ -47,8 +55,12 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let f := mkCIdent (hiddenName env info.name)
   let xs := info.params.toArray.map fun (x, _) => mkIdent x
   let s := mkIdent `__mp_s
+  let width ← `($(mkIdent `__mp_ctx).width)
   let holds ← (← guardedFinals info.params).toArray.mapM fun (_, x) =>
     `(Millipede.Guard.Tracks.holds $(mkIdent x) ($s).2)
+  -- an effectful function's loop that calls the world keeps what it carries admitted, too
+  let holds ← if info.effectful then
+      pure (holds.push (← `(Millipede.Guard.Tracks.holds $width ($s).2))) else pure holds
   let invBody ← holds.pop.foldrM (init := holds.back!) fun h acc => `($h ∧ $acc)
   let inv ← `(fun _ _ $s => $invBody)
   let invs ← (Array.replicate loops inv).mapM fun t =>
@@ -104,7 +116,15 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let places ← lent.pop.foldrM (init := lent.back!) fun x acc => `(Millipede.Guard.Both.mk $x $acc)
   let join := mkIdent `__mp_join
   haves := haves.push (← `(tactic| have $join := @Millipede.Guard.bind_ite_tracks _ $places))
-  let mut joins := #[f, join]
+  -- a join or a loop that calls the world tracks the width too, so what it carries is admitted
+  let tracked ← if info.effectful then `(Millipede.Guard.Both.mk $width $places) else pure places
+  -- a loop with an `invariant` clause carries the clause too in an effectful function, whose
+  -- proof has the precondition the clause may need, and the places alone in a pure one
+  let loopRule := mkIdent `__mp_loop
+  let rule := if info.effectful then ``Millipede.Guard.runWith_tracks
+    else ``Millipede.Guard.runWith_only
+  haves := haves.push (← `(tactic| have $loopRule := @$(mkCIdent rule) _ $tracked))
+  let mut joins := #[f, join, loopRule]
   -- an effectful function reads its calls of the world as its specification's proof does
   let mut setup : Array (TSyntax `tactic) := #[]
   let gs := info.genericIdents
@@ -112,32 +132,44 @@ def keepsTactic (info : FnDecl) (loops : Nat) (callees : List Name) :
   let mut finish : Array (TSyntax `tactic) := #[]
   if info.effectful then
     let joinFx := mkIdent `__mp_joinFx
-    haves := haves.push (← `(tactic| have $joinFx := @Millipede.Guard.bindJoin_tracks _ $places))
+    haves := haves.push (← `(tactic| have $joinFx := @Millipede.Guard.bindJoin_tracks _ $tracked))
     joins := joins.push joinFx
-    let (fxSetup, _, fxIds, _) ← effectHyps info callees
+    let (fxSetup, _, fxIds, fxFacts) ← effectHyps info callees
+    -- what the calls inside a join ensure, read from the hypothesis that names the join's result
+    let (postHaves, postParams) ← joinFacts info callees
+    haves := haves ++ postHaves
+    -- the last parameters are the callees' facts, and the others, the operations, are given above
+    grindArgs := grindArgs ++ fxFacts ++ postParams.extract (postParams.size - postHaves.size)
     let admitArgs ← admitLemmas info callees
     let (ctx, meets, world) := (mkIdent `__mp_ctx, mkIdent `__mp_meets, mkIdent `__mp_world)
     let (admits, pre) := (mkIdent `__mp_admits, mkIdent `__mp_pre)
-    setup := #[← `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $admits:ident)] ++
+    setup := #[← `(tactic| mp_admitted_args),
+      ← `(tactic| try simp (disch := mp_admits_disch) only [$admitArgs,*] at $admits:ident)] ++
       fxSetup
     joins := joins ++ fxIds
     intro ← `(tactic| intro $ctx $meets $world $xs* $admits $pre)
     -- what the calls gave back is admitted by hypotheses that the conjunctions hold
+    -- the world after a loop is the world before it followed by events, as the clause says
+    let worldArgs ← simpArgs worldLemmas
     finish := #[← `(tactic| all_goals mp_split_hyps),
+      ← `(tactic| all_goals (try simp only [↓ List.append_assoc, $worldArgs,*])),
       ← `(tactic| all_goals (try simp (disch := mp_admits_disch) only [$admitArgs,*]))]
     -- the precondition and the contracts of the callees, whose postconditions hold their relations
     let contracts := (info.name ++ `Pre) :: callees.eraseDups.flatMap fun c =>
       [c ++ `Pre, c ++ `Post].filter env.contains
     for n in contracts do
       grindArgs := grindArgs.push (← `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident))
-  let vcArgs ← (joins ++ specs).mapM fun i => `(Lean.Parser.Tactic.simpLemma| $i:ident)
+  let erase ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Loop.runWith_spec):ident)
+  let vcArgs := (← (joins ++ specs).mapM fun i => `(Lean.Parser.Tactic.simpLemma| $i:ident)).push
+    ⟨erase.raw⟩
   let vc ← if loops == 0 then `(tactic| vcgen [$vcArgs,*])
     else `(tactic| vcgen [$vcArgs,*] invariants $invs*)
   let grind ← `(tactic| grind (abstractProof := false) [$grindArgs,*])
   let tacs := #[intro, ← `(tactic| refine Millipede.Guard.post_of_triple ?_)] ++ setup ++ haves ++
     #[vc, ← `(tactic| all_goals (try exact $inv:term)),
       ← `(tactic| all_goals
-        (try simp only [Millipede.Guard.Tracks.holds, and_true, true_and] at *))] ++ finish ++
+        (try simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, and_true,
+          true_and] at *))] ++ finish ++
     #[← `(tactic| all_goals $grind:tactic)]
   `(tactic| mp_first_error ($tacs;*))
 

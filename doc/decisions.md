@@ -741,7 +741,7 @@ do what a C compiler would do, and preserve modularity.
   `effectHyps` gives `grind` the fact that the call's result meets its postcondition where its
   precondition holds. A join whose branches call the world gives back the world first, and what
   follows it is `Effect.bindJoin` of the world `w` before it. `vcgen` reads that with
-  `Effect.bindJoin_triple`: the branches give back `w` followed by some events, and what follows
+  `Guard.bindJoin_world_tracks`: the branches give back `w` followed by some events, and what follows
   is verified once, from `w ++ events`. So the goals after the join hold the world as appends,
   which `simp` regroups as it does after a call, and not as a component of the join's result,
   for which `grind` would have to find the events itself. The rule keeps only that the branches
