@@ -102,7 +102,8 @@ copied.
 The scalar types are `UInt64`, `UInt8`, `Bool` and `usize`. A `UInt64` is an unsigned word of 64
 bits, a `UInt8` a byte and a `Bool` either `true` or `false`. A `usize` is a size, a length or an
 index, which is held in a machine word but is a different type from `UInt64`, so a size and a word
-never mix in one operation. The type `Unit` has the single value `()`.
+never mix in one operation. In Lean, `usize` is another name for `Nat`, so a proof reads a size as
+a natural number and `omega` reads a comparison of sizes. The type `Unit` has the single value `()`.
 
 A numeral takes the type its context expects, and a numeral with no expected type is a `UInt64`,
 or a `usize` in the bounds of a loop. A numeral must fit its type, and a size numeral must be below
@@ -742,6 +743,12 @@ the natural number it stands for, so the postcondition `result * result ≤ x` o
 `isqrt` in `Examples/Basic.lean` bounds the mathematical product. A field keeps its Lean type, which is why `enter` writes `d.cur.toNat`. A
 contract may use any Lean definition, such as the predicate `Pool8.Owns` of the pool arena.
 
+A size fits a word on every target, so the precondition of a function that takes a size `x` by
+value ends with `x < 2 ^ 32`, after the `requires` clause. A caller proves it with the rest of the
+precondition, and the obligations of size arithmetic and of conversions to `usize`, which are
+checked against `sizeMax` on every target, already bound each size they give below `2 ^ 32`. The
+body may assume the bound.
+
 A call of a function with a precondition adds that precondition to the caller's obligations. The
 obligations of a function are proved once, for all its calls, and the proof may assume the
 function's own precondition. In the following functions of `Tests/Meta.lean`, the obligation that
@@ -1029,6 +1036,21 @@ A generic function may call another generic function, at its own variables too, 
 `Millipede/Examples/StackB.lean` calls `put` at its own `T` and `n`. The unit of its module records
 the instances each generic function calls, and the driver adds the instances that each instance
 calls at its arguments until no new one appears.
+
+A generic function may take slices, writers and cursors whose elements are of a type variable, and
+a call binds the variable through the elements of the view it lends. `putArr` of
+`Millipede/Examples/CodecA.lean` takes a `Writer T` and an `Arr T n` and lends its writer and a
+slice of all of its array to `putAll`:
+
+```lean
+mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end ∧ n ≤ sizeMax
+    ensures w'.written = w.written ++ a.toList : Unit := do
+  putAll (&mut w) (&a[0...<n])
+```
+
+A contract reads the elements a writer of `T` has written as values of `T`, and a caller whose
+writer holds bytes or words reads them as numbers, which `written_map` relates to the callee's
+contract.
 
 A type variable stands for a type that is not linear and holds no reference, slice or `usize`. A
 generic function is not marked `inline` and has no `cost` clause, because its cost is a function of

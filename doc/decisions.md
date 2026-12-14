@@ -2139,10 +2139,6 @@ units of instances. It now lists them, and `Link.realise_steps` composes them wi
   through `grind_pattern`. This is a limit of generic structures that hold sizes: such a type
   bounds its sizes in a ghost field and publishes the bounds as patterns, or no caller can pass it.
 - `Lru.Cache` bounds its count of used slots by the ghost field `fits` for the same reason.
-- A contract compares a `usize` parameter at type `usize`, so `p ≤ n` is `@LE.le usize _ p n`,
-  which `omega` does not read. The proofs unfold `usize` with `dsimp only [usize]` first, or restate
-  a fact at `Nat`. A fact that another hypothesis's proof term depends on cannot be unfolded in
-  place, which is why the cache's lemmas restate their bounds.
 - `Examples/LruCache.lean` and `Examples/LruServer.lean` are an LRU cache over a `Map UInt64 16`
   and a `Links 16`, and a server whose invariant is the cache's. The cache's invariant is stated on
   the containers' models alone, and its three lemmas, `Cache.Inv.setVal`, `Cache.Inv.fill` and
@@ -2211,9 +2207,7 @@ proved.
   only a flat loop over the input gives a cost linear in its size. The copy of a match is the one
   nested loop, bounded by 19 or 255 bytes for each byte of input.
 - The decoder is generic in the input's size `n` and the output's size `m`, and its output is the
-  whole array `&mut (Arr UInt8 m)` rather than a slice. A caller cannot lend an instance of a
-  generic function a slice, a writer or a cursor; the refusal is "a typed term does not view an
-  instance" and `Tests/Programs/Lz4.lean` pins it.
+  whole array `&mut (Arr UInt8 m)` rather than a slice.
 - The decoder tests, before each write, that the writer has room and that the offset reaches back
   no further than the bytes it has written, so an overlapping match copies the byte it has just
   written. Its precondition bounds only the lengths, so `decodeBlock.safe` covers every input.
@@ -2221,9 +2215,6 @@ proved.
   Its loops nest, and as a generic function its declared cost would be quadratic. It writes
   through a sticky writer and tests once with `w.finish`, and two invariants by hand bound the
   positions.
-- A `usize` parameter has no bound in the normal form, and the bridge from the normal form to
-  Core needs one, so each function that takes a `usize` length requires a bound, or takes a
-  `UInt64` and tests it. `putLength` and `unpackBlock` take a `UInt64` for this reason.
 - The reactors pass each array of the root to a pure function as its own reference. A writer or a
   cursor over a field of a reference is refused, and a slice of such a field is not covered by a
   typed term.
@@ -2283,6 +2274,34 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
 - `polyBlock` is proved to multiply modulo the prime: from the bounds of the accumulator and of
   `r`, its limbs after one block stand for `(acc + block) * r` modulo `2^130 - 5`. `mulStep` is the
   lemma over words, and it shows every product and column sum fits in 64 bits.
+- `wordAt` requires its index at most `65536`, so that `i + k` fits a size for each of the four
+  bytes it reads.
+
+## Sizes in proofs (H3)
+
+- `usize` is another name for the constant `Nat`, added by `Lean.addAlias` in `Meta/Ops.lean`, so
+  the name elaborates to `Nat` itself. `omega` matches the type of a comparison against `Nat`
+  syntactically and unfolds no definition to get there, so a size must be a `Nat` for it to read a
+  comparison. Every comparison of sizes is then at `Nat`, in contracts, in structure fields and
+  their ghost fields, and in the normal form, and a goal shows `Nat` where the source says `usize`.
+  A notation for `Nat` would make `usize` a token, and so a keyword wherever a constructor named
+  `usize` is declared or written `.usize`.
+- `mp def` ends the precondition of a function with `x < 2 ^ 32` for each size `x` it takes by
+  value, joined at the right end of the `requires` clause's chain of conjuncts, so a proof that
+  takes the clause apart by its first conjuncts still does. The proof that a call agrees with the
+  callee's Core meaning, `g.Agrees`, holds for every Lean argument on which the normal form gives a
+  result, while the callee's Core contract covers only arguments that fit their types, so the
+  normal form's test of the precondition must bound each size. A bound read from the type instead
+  would need an invariant that every value of a run fits its type, carried through every case of
+  `Exp.sound`, so a caller proves the bound as it proves the rest of the precondition.
+- The bound is `2 ^ 32` and not `Word.max`, because a pure function's contract names no width,
+  while its theorems hold at every width, and a size fits a 32-bit word only below `2 ^ 32`. The
+  bound is the one `sizeMax` names, which `x.toUsize` and the size operations already check on
+  every target, since 64-bit sizes and `requires Word.max = 2^64 - 1` are not built. When they
+  are, a function that asks for 64-bit sizes has a width in its contract, and its bound becomes
+  `x ≤ Word.max`. The bound is written as a numeral so that `omega` reads it.
+- A structure argument that holds a size still needs a ghost field that bounds it, as `Links.codes`
+  and `Cache.fits` do, because the bound is added only for a size passed by value.
 - `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no
   precondition bounds leaves every caller's safety and contract unproved, because
   `calleeAgreement` of `Meta/Proofs.lean` bounds the callee's size arguments only through its
@@ -2316,6 +2335,35 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
 - A structure field cannot be cut, `&mut b.data[lo...<hi]`, because a typed term slices only an
   array variable or a reference's array. The record layer therefore takes the buffer and its count
   as two parameters.
+## Cost in the sizes of the arguments (H5)
+
+`Core.Exp.sized` bounds the steps of a Core term by a `Core.SizeLin`, a constant plus a
+coefficient for the size of each argument, where `Core.Val.size` is a scalar's number or an array's
+or slice's length. `Core.Fn.steps_le_sized` proves it of a function's body, `Lower.statement` now
+bounds the units of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this
+one at the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
+`Link.FnBuild.coreWithinSized` proves the function's code keeps.
+
+- The analysis tracks facts of the form "variable `i` is no larger than argument `k`". A
+  parameter's cell has one, and a `let` of a known variable or of its length inherits it. A
+  loop whose upper bound is known, or whose body starts with the test `for i in 0...<min e n`
+  lowers to with a known snapshot of `e`, counts that argument's size times its body.
+- A fact survives a term that calls nothing and assigns no known variable as a whole and nothing
+  behind a reference, `Core.Exp.keeps`. Assigning an element or a field keeps a size, so those
+  are allowed. A `let` whose scope does not keep its fact leaves the variable unknown, so the
+  copy `let mut c := init` that the loop then assigns does not cost the loop its other facts.
+- A loop whose body's bound grows with the sizes counts its static bound, so the bound stays
+  linear. A nested loop over a slice is therefore counted as before.
+- The headline keeps one number per symbol. `RealisesWithin`, `CalleesWithin` and the potential
+  `Lin.callBound` checks take a callee's declared cost as a number, so a caller charges a callee
+  its number, and the sized bound reaches only the realisation of one function,
+  `RealisesCoreAt`, whose bound may depend on the call's arguments. `RealisesCore` is that with a
+  constant bound.
+- `Driver.sizedCost` is `Link.machineBound` with `Lower.tickSized` for the units of cost, which is
+  affine in them, and `Driver.roundSized` rounds it as the number is rounded, leaving a zero
+  coefficient zero. A declaration has `sizeCost` only when its cost is a number.
+- The CRC-32 of `Examples/Udp.lean` declares 2^31 steps and `32768 + 32768 * s.len` in the sizes,
+  which `Tests/Programs/CostSized.lean` checks.
 ## Loop invariants at the loop (V1)
 
 - A loop states its invariant in Lean's own `invariant pref suff => P` clause of `for`, which the
@@ -2350,6 +2398,49 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   (`putBytes`) state their loops' invariants at the loop. `Lib/Ring.lean` has no loop, and
   `Examples/TimerA.lean` keeps `vcgen`'s numbered goals.
 
+## Views lent to generic instances (H2)
+
+A caller lends an instance of a generic function a shared or exclusive slice, a writer, a sticky
+writer or a cursor as it lends one to any other function. `Examples/CodecA.lean` and
+`Examples/CodecB.lean` are the example, and `Tests/Programs/GenericViews.lean` the test.
+
+- Three things stopped such a call. `matchParams` had no case for a slice, so a parameter `&[T]`
+  never bound `T` and the call was refused as not fitting. A call of a function that takes an
+  exclusive slice or a cursor reads the callee through a view of conversions, `viewCallee`, which
+  named the callee's `Agrees` without the instance's arguments, so `calleeEntry` refused every
+  instance with "a typed term does not view an instance". And an array lent to a slice parameter
+  is accepted by checking the argument against the parameter's type, which a generic call does
+  not know until the call has bound its parameters.
+- `matchParams` binds through the elements of a slice, and a cursor's window matches any window,
+  because the window's type names the slice variable of the caller's or the callee's own scope.
+  `MTy.instArgs` instantiates slices and final values. An array lent to a slice parameter binds
+  through its elements, `lentElem?`, and is checked again against the parameter's type once the
+  call has bound the parameters, so it is lent as the slice of all of it, as at any other call.
+- `viewCallee` takes the instance, applies the callee's `Agrees` to the instance's arguments with
+  `instApp`, names the instance's symbol and gives the evidence `wfProof` of an instance whose
+  arguments name the caller's own parameters. The view's agreement is then `Typed.Fun.via_agree`
+  as for any other callee, so the caller's `denote_eq` is proved by the kernel as before and a
+  generic function lends views to another at its own type parameter, as `putArr` does.
+- A contract reads the elements a writer has written as numbers when they are bytes or words, and
+  any other element as itself, where it had read it through `id`. A generic writer's contract
+  reads its elements as values of `T`, and at an instance at bytes a caller's contract reads them
+  as numbers, so `written_map` says that what a writer has written read by `f` is `f` mapped over
+  what it has written, and the automation proves `usePut` of the test and `packTag` of the example
+  from the generic callee's contract. `written_set` and `written_set_after` are `written_put` and
+  `written_put_after` without the reading, for the loops of generic writers.
+- The headline needs nothing new. An instance that takes a view is compiled as a concrete function
+  that takes one, and `Driver.withInstances` and the separation of the units do not look at
+  parameter types. `Tests/Programs/GenericHeadline.lean` checks the decided premises of the
+  headline for `codec`, whose five instances take writers, cursors and slices, and
+  `scripts/test-multimodule.sh` runs it and checks that it exits with 88.
+- A sticky writer's `put` calls `stickyPut`, which takes a writer of bytes, so a function generic
+  in its element type cannot write through a sticky writer, while one generic only in sizes can,
+  as `putSome` of the test does. A generic `stickyPut` would have to be `inline`, which a generic
+  function is not.
+- A loop over the elements of a slice has the static limit `sizeMax`, the most elements a slice
+  holds, so the step bound the ledger of `codec` states is `2^62` instructions. The cost of a
+  generic codec is linear in the length of what it reads only when the length is a size
+  parameter, as the LZ4 decoder's is.
 ## Labels II (G3)
 
 A function may be generic over labels. A label variable is a section variable with a

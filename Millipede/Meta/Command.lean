@@ -282,6 +282,24 @@ register_option mp.autoProve : Bool := {
   descr := "whether `mp def` tries to prove a function's specification by its automation"
 }
 
+/-- The conjunction `t ∧ extra`, with `extra` joined at the right end of `t`'s own chain of
+conjuncts, so that `a ∧ b` becomes `a ∧ b ∧ extra` and a proof that takes `t` apart by its first
+conjuncts still does. -/
+partial def appendConjunct (t extra : Term) : MacroM Term := do
+  match t with
+  | `($a ∧ $b) => `($a ∧ $(← appendConjunct b extra))
+  | _ => `($t ∧ $extra)
+
+/-- The precondition `requires?` followed by the bound `x < 2 ^ 32` of each size `x` that a function
+takes by value. The proof that a call of the function agrees with its Core meaning needs each size
+argument to fit a word, which `2 ^ 32` bounds on every target, so a caller proves the bound with the
+rest of the precondition, and the body may assume it. -/
+def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : MacroM (Option Term) := do
+  let bounds ← (params.filter (·.2 == .usize)).mapM fun (x, _) => `($(mkIdent x) < 2 ^ 32)
+  bounds.foldlM (init := requires?) fun acc b => match acc with
+    | some t => some <$> appendConjunct t b
+    | none => pure (some b)
+
 @[command_elab mpDef] def elabMpDef : CommandElab := fun stx => failClosed do
   requireModule stx "mp def"
   liftCoreM (refuseTacticBlocks stx "mp def")
@@ -289,7 +307,6 @@ register_option mp.autoProve : Bool := {
   let id := view.id
   let name := (← getCurrNamespace) ++ id.getId
   refuseTakenNames name
-  let requires? := view.requires?
   -- a generic function is checked once, with its section variables as its parameters
   let generic ← genericVars (view.binders.push view.result)
   setGenericScope generic
@@ -298,6 +315,7 @@ register_option mp.autoProve : Bool := {
   let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
     withLabelVars labelVars <|
       checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
+  let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
   let instanceCalls ← liftCoreM takeInstances
   -- the writes to guarded places, and whether the function writes a frozen field
   let scan ← withRef id <| liftTermElabM (scanGuarded body)

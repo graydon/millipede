@@ -122,6 +122,9 @@ partial def matchParams (bound : Array (Option MArg)) : MTy → MTy → Option (
       else none
     matchParams bound pattern actual
   | .ref x pattern, .ref y actual => if x == y then matchParams bound pattern actual else none
+  | .slice x pattern, .slice y actual => if x == y then matchParams bound pattern actual else none
+  -- a cursor's window names the caller's slice, which the parameter's names the callee's
+  | .window _, .window _ => some bound
   | .result e o, .result e' o' | .pair e o, .pair e' o' => do
     matchParams (← matchParams bound e e') o o'
   -- a type with type or size parameters binds them through the types of its fields
@@ -150,7 +153,7 @@ partial def MTy.pattern : MTy → Expr
   | .scalar .u64 => mkConst ``UInt64
   | .scalar .u8 => mkConst ``UInt8
   | .scalar .bool => mkConst ``Bool
-  | .scalar .usize => mkConst ``Millipede.usize
+  | .scalar .usize => mkConst ``Nat
   | .arr elem len => mkApp2 (mkConst ``Millipede.Arr) elem.pattern (sizePattern len)
   | .struct head _ | .enum head _ => head.type
   | .result e o => mkApp2 (mkConst ``Millipede.Result) e.pattern o.pattern
@@ -180,6 +183,8 @@ partial def MTy.instArgs (args : Array MArg) : MTy → MTy
       else len
     .arr (elem.instArgs args) len
   | .ref x target => .ref x (target.instArgs args)
+  | .slice x elem => .slice x (elem.instArgs args)
+  | .final name ty => .final name (ty.instArgs args)
   | .result e o => .result (e.instArgs args) (o.instArgs args)
   | .pair a b => .pair (a.instArgs args) (b.instArgs args)
   | .struct head fields =>
@@ -187,6 +192,15 @@ partial def MTy.instArgs (args : Array MArg) : MTy → MTy
   | .enum head ctors =>
     .enum (head.instArgs args) (ctors.map fun (c, ty?) => (c, ty?.map (·.instArgs args)))
   | ty => ty
+
+/-- The element type of a slice parameter of type `param` and that of an argument of type `arg`
+lent to it as the slice of all of it: an array or a slice borrowed at least as the parameter is,
+or an exclusive slice lent to a shared slice parameter. -/
+def lentElem? (param arg : MTy) : Option (MTy × MTy) :=
+  match param, arg with
+  | .slice x p, .ref y (.arr a _) | .slice x p, .ref y (.slice _ a) | .slice x p, .slice y a =>
+    if y || !x then some (p, a) else none
+  | _, _ => none
 
 /-- Take the calls of instances recorded since the last call, one for each instance. -/
 def takeInstances : CoreM (List InstanceCall) := do
@@ -210,11 +224,15 @@ def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term)
     let ty := info.params[i]!.2
     if isNumeral a && !ty.core.closed then continue
     let e ← check a (if ty.core.closed then some ty else none)
-    let some next := matchParams bound ty e.ty
-      | throwErrorAt a "this argument has type {e.ty.display}, which does not fit the parameter \
-          type {ty.display} of `{info.name}`"
-    bound := next
-    checked := checked.set! i (some e)
+    if let some next := matchParams bound ty e.ty then
+      bound := next
+      checked := checked.set! i (some e)
+    -- an array or slice lent to a slice parameter binds through its elements, and is checked
+    -- again against the parameter's type once the parameters are bound, which lends all of it
+    else if let some next := (lentElem? ty e.ty).bind fun (p, a) => matchParams bound p a then
+      bound := next
+    else throwErrorAt a "this argument has type {e.ty.display}, which does not fit the parameter \
+        type {ty.display} of `{info.name}`"
   let args' ← bound.mapIdxM fun k arg? => match arg? with
     | some arg => pure arg
     | none => throwErrorAt stx "the call does not determine the parameter `{info.generic[k]!.1}` \

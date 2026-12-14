@@ -3,6 +3,7 @@ module
 public import Millipede.Compile.Lower
 public import Millipede.Compile.BorrowSoundCall
 public import Millipede.Compile.FlatSem
+public import Millipede.Core.CostSized
 
 /-!
 # The correctness of lower
@@ -266,6 +267,20 @@ def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning
         Represents width free sig conv words mem
           (callView width sig conv vals words mem).spans r out
 
+/-- A Flat meaning that may depend on the Core arguments realises a Core meaning, as `Realises`
+says with the Flat meaning at the arguments of each call. -/
+def RealisesAt (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
+    (flat : List Val → World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
+  ∀ (conv : Convention), Convention.ofSig width sig = .ok conv →
+    ∀ (vals : List Val) (world : World) (r : CallResult) (words : List Nat) (mem : Memory),
+      (∀ w ∈ words, w < 2 ^ width.bits) →
+      (callView width sig conv vals words mem).represents = true →
+      (∀ a, free a = true → (mem.regions.any fun region => region.contains a) = false) →
+      core vals world = some r →
+      ∃ out, flat vals world words mem out ∧
+        Represents width free sig conv words mem
+          (callView width sig conv vals words mem).spans r out
+
 /-- The result words of a call of a function with signature `sig` as a caller of a C function
 reads them: word `k` cut to the bytes of the result it carries, because C leaves the bytes above
 a narrow result unspecified. -/
@@ -369,17 +384,41 @@ and exit charge at most `flatFn.work` each. This is data. -/
 def tickBound (width : Width) (f : Fn) (flatFn : Flat.Fn) : Nat :=
   (flatFn.work + 1) * (f.body.stepBound width + 2)
 
+/-- The units of cost a run of a lowered function may charge for the arguments `vals`: as
+`tickBound`, with the nodes of Core's run bounded also by `Fn.sized` at the sizes of the
+arguments. This is data. -/
+def tickBoundAt (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) : Nat :=
+  (flatFn.work + 1) * (min (f.body.stepBound width) (f.sized.eval (vals.map Val.size)) + 2)
+
+/-- The units of cost at given arguments are at most those of every call. -/
+theorem tickBoundAt_le (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
+    tickBoundAt width f flatFn vals ≤ tickBound width f flatFn :=
+  Nat.mul_le_mul_left _ (Nat.add_le_add_right (Nat.min_le_left _ _) 2)
+
+/-- The units of cost of `tickBoundAt` as a linear function in the sizes of the arguments, from
+`Fn.sized` alone. This is data. -/
+def tickSized (f : Fn) (flatFn : Flat.Fn) : SizeLin :=
+  .scale (flatFn.work + 1) (.plus 2 f.sized)
+
+/-- The units of cost at given arguments are at most `tickSized` at their sizes. -/
+theorem tickBoundAt_le_sized (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
+    tickBoundAt width f flatFn vals ≤ (tickSized f flatFn).eval (vals.map Val.size) := by
+  simp only [tickBoundAt, tickSized, SizeLin.eval_scale, SizeLin.eval_plus]
+  have := Nat.min_le_right (f.body.stepBound width) (f.sized.eval (vals.map Val.size))
+  exact Nat.mul_le_mul_left _ (by omega)
+
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
-`free`, and the run charges at most `tickBound` units of cost, because each node of Core's run is
-one unit of cost in Flat's and its copy and zero loops a bounded number more. -/
+`free`, and a call's run charges at most `tickBoundAt` units of cost at its arguments, because
+each node of Core's run is one unit of cost in Flat's and its copy and zero loops a bounded number
+more. -/
 def Statement : Prop :=
   ∀ (width : Width) (core : Ctx) (flat : Flat.Ctx width.bits) (f : Fn) (flatFn : Flat.Fn)
     (dataAddr : Nat) (free : Nat → Bool),
     lowerFn width f = .ok flatFn →
     Premises width core flat f flatFn dataAddr free →
-    Realises width free f.sig (f.meaning core)
-      (Runs width flat flatFn dataAddr (tickBound width f flatFn))
+    RealisesAt width free f.sig (f.meaning core)
+      fun vals => Runs width flat flatFn dataAddr (tickBoundAt width f flatFn vals)
 
 /-- Arguments that words and memory represent hold no reference, because each has an
 encoding. -/
