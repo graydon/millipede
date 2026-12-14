@@ -21,8 +21,13 @@ cache's field directly keeps the cache's invariant, which says nothing of length
 `handle` serves one request against the store and is `atomic`: it validates the request against
 the configuration first and returns `err` with the status of the refusal before it writes anything,
 so a refused request leaves the store and the reply as they were, and its `ensures` clause speaks
-only of requests it serves. Every function here keeps the cache's invariant, which is all the
-server's proofs need of the store.
+only of requests it serves. Every function here keeps the cache's invariant.
+
+The store refines the model of `KvModel`. `Store.view` reads the model's entries from the cache's
+order and the slots, and the contracts of `Store.get`, `Store.put` and `Store.del` are the model's
+operations on that view. `handle`'s contract is that, with the configuration's limits those of the
+model, the model's answer to the request is the store's view afterwards and the response that
+`Reply.response` reads from the result and the reply.
 -/
 
 set_option experimental.vcgen true

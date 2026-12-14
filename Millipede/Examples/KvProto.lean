@@ -17,7 +17,8 @@ the server's events.
 
 `parse` reads a request's body through a read cursor, with the header's fields as byte-order
 fields, so a little-endian read of one is a type error, and it checks that the lengths the header
-gives add up to the body. `respond` writes a response through a write cursor, and its contract is
+gives add up to the body. Its contract is the model's `decode`: the request it reads, or the status
+and identifier of the refusal. `respond` writes a response through a write cursor, and its contract is
 the response's encoding, `encodeResp`, built from `be16` of `WireA`, whose serialisers it calls.
 
 The server reads and writes one byte per extern call, and it greets the client with a response

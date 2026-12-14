@@ -29,6 +29,13 @@ The automation proves the contracts of `act`, `kvStep` and `kvInit`. It steps th
 path's events with `monitor_step` and gives `grind` the phase functions, which each definition
 lists. The step's second action has the precondition `Server.Wf`, which the first action's
 postcondition gives, and the proof that the step keeps the frozen configuration reads it there.
+
+The same contracts say that the monitor `Spec.wire` of `KvWire`, the protocol with the model's
+answers, moves from `connOf` of the root before the call to `connOf` of the root after it. `feed`
+reads a byte as the model's `Input.feed` does, which `feed_input` states, and `serve` answers a
+frame as the model's `answerFrame` does and owes the encoding of the response. `Io.owed_next` and
+`feed_input` carry patterns for `grind`, which then proves the conjuncts of the monitor like those
+of `protocol`. `KvServes` states the theorem over the compiled program's trace.
 -/
 
 set_option experimental.vcgen true

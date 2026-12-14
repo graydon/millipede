@@ -2760,3 +2760,35 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - The server writes 0 for a miss and for a put, so the theorem compares each answer with the
   model's through `getD 0`, and a cached value of 0 is indistinguishable from a miss in the
   outbox, as it is in the program.
+
+## The key-value server answers as its model does (E4)
+
+- The model of `Examples/KvModel.lean` builds on the LRU model of E3: 16 entries whose keys are
+  the words FNV-1a gives, each binding the key's bytes, of at most 16, to a value of at most 32,
+  or to a tombstone after a delete. Two keys with one hash share an entry, as they share a slot in
+  the store, so a read of a key whose hash another key holds is a miss, and a write evicts the
+  other key. The model states the collision, so the refinement needs no assumption that hashes
+  differ.
+- The store refines the model through `Store.view`, which reads the cache's view of E3 and the
+  slots' bytes. The contracts of `hashKey`, `keyEq`, `Store.get`, `Store.put`, `Store.del` and
+  `handle` gained conjuncts in the model's terms, and no other contract changed. `handle` states
+  the model only under the limits 16 and 32, the configuration `init` sets, because the model
+  fixes them.
+- `parse` and `parseFrame` state the model's `decode`; their proofs are by hand, since `grind`
+  does not follow a loop's prefix of a slice. `feed` states its fields, and the separate lemma
+  `feed_input` reads them as the model's `Input.feed`, because `grind` did not prove the equation
+  of `Input` directly.
+- The wire is a second monitor, `Spec.wire` of `Examples/KvWire.lean`, whose state is the model,
+  the place in the stream of requests and the bytes owed, rather than a fold over the whole trace,
+  so each contract states one step of it as `protocol`'s conjunct does. `wire_stream` turns a run
+  of the monitor into the statement over the trace: the bytes written, followed by those owed, are
+  the greeting and the encodings of the model's responses to the frames of the bytes read.
+- `act`, `kvStep` and `kvInit` keep F9's automation. `act` needs `grind` patterns on two lemmas:
+  `Io.owed_next` with the multi-pattern of two `Io.owed` terms, since an equation would unfold the
+  bytes owed one byte further at each instance, and `feed_input` on `feed.Post`. `greet` is proved
+  by hand, because `grind` does not evaluate the three bytes it writes.
+- The monitor starts from the count of requests the root holds when `init` runs, which `setup`
+  does not reset, so `kv_serves` quantifies over it, and `wire_run` says the monitor's step does
+  not read it.
+- `Examples/KvServes.lean` gives the theorem over the compiled program's trace, `kv_serves`, with
+  its own trace invariant through `TraceObligations.ofReactor`, alongside `kv_conforms`.
