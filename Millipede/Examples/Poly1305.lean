@@ -3,6 +3,7 @@ module
 public import Millipede.Examples.CtA
 public import Millipede.Lib.Bytes
 public import Millipede.Examples.Rfc8439
+public import Millipede.Examples.AeadFacts
 
 /-!
 # Poly1305 in limbs of 26 bits
@@ -51,28 +52,6 @@ public structure Poly where
 mp def inline le32 (x : Secret LE4) : Secret UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
-
--- The state for the one-time key whose eight words are the first eight of `otk`: `r` from the
--- first four, clamped and cut into limbs, and `s` from the next four.
-mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly) : Unit := do
-  let t0 := otk[0] &&& 0x0fffffff
-  let t1 := otk[1] &&& 0x0ffffffc
-  let t2 := otk[2] &&& 0x0ffffffc
-  let t3 := otk[3] &&& 0x0ffffffc
-  st.r[0] := t0 &&& 0x3ffffff
-  st.r[1] := ((t0 >>> 26) ||| (t1 <<< 6)) &&& 0x3ffffff
-  st.r[2] := ((t1 >>> 20) ||| (t2 <<< 12)) &&& 0x3ffffff
-  st.r[3] := ((t2 >>> 14) ||| (t3 <<< 18)) &&& 0x3ffffff
-  st.r[4] := t3 >>> 8
-  st.pad[0] := otk[4]
-  st.pad[1] := otk[5]
-  st.pad[2] := otk[6]
-  st.pad[3] := otk[7]
-  st.acc[0] := 0
-  st.acc[1] := 0
-  st.acc[2] := 0
-  st.acc[3] := 0
-  st.acc[4] := 0
 
 /-! ## Numbers in limbs -/
 
@@ -292,6 +271,92 @@ public theorem blockLimbs (t0 t1 t2 t3 : UInt64) (h0 : t0.toNat < 2^32) (h1 : t1
   simp only [val, e0, e1, e2, e3, l4, j4]
   omega
 
+/-- The limbs of `r` from four words of 32 bits: each below `2^26`, and together the number of the
+words. -/
+public theorem keyLimbs (t0 t1 t2 t3 : UInt64) (h0 : t0.toNat < 2^32) (h1 : t1.toNat < 2^32)
+    (h2 : t2.toNat < 2^32) (h3 : t3.toNat < 2^32) :
+    let l0 := t0 &&& (0x3ffffff : UInt64)
+    let l1 := ((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)
+    let l2 := ((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)
+    let l3 := ((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)
+    let l4 := t3 >>> 8
+    l0.toNat < 2^26 ∧ l1.toNat < 2^26 ∧ l2.toNat < 2^26 ∧ l3.toNat < 2^26 ∧ l4.toNat < 2^26 ∧
+    val l0.toNat l1.toNat l2.toNat l3.toNat l4.toNat =
+      t0.toNat + 2^32 * t1.toNat + 2^64 * t2.toNat + 2^96 * t3.toNat := by
+  intro l0 l1 l2 l3 l4
+  have j1 := toNat_join t0 t1 26 6 (by decide) h0 h1
+  have j2 := toNat_join t1 t2 20 12 (by decide) h1 h2
+  have j3 := toNat_join t2 t3 14 18 (by decide) h2 h3
+  have j4 : l4.toNat = t3.toNat / 2 ^ 8 := by
+    simp [l4, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  simp only [UInt64.reduceToNat, Nat.reducePow] at j1 j2 j3 j4
+  have e0 : l0.toNat = t0.toNat % 2^26 := toNat_mask26 _
+  have e1 : l1.toNat = (t0.toNat / 67108864 + t1.toNat * 64) % 2^26 := by
+    simp only [l1, toNat_mask26, j1]
+  have e2 : l2.toNat = (t1.toNat / 1048576 + t2.toNat * 4096) % 2^26 := by
+    simp only [l2, toNat_mask26, j2]
+  have e3 : l3.toNat = (t2.toNat / 16384 + t3.toNat * 262144) % 2^26 := by
+    simp only [l3, toNat_mask26, j3]
+  simp only [val, e0, e1, e2, e3, j4]
+  omega
+
+-- The state for the one-time key whose eight words are the first eight of `otk`: `r` from the
+-- first four, clamped and cut into limbs, and `s` from the next four.
+set_option mp.autoProve false in
+mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
+    ensures Words (nats otk) → RBound st'.r ∧ AccBound st'.acc ∧ limbs st'.acc = 0 ∧
+      limbs st'.r = clamp (wordsNum ((nats otk).take 4)) ∧
+      nats st'.pad = ((nats otk).drop 4).take 4 : Unit := do
+  let t0 := otk[0] &&& 0x0fffffff
+  let t1 := otk[1] &&& 0x0ffffffc
+  let t2 := otk[2] &&& 0x0ffffffc
+  let t3 := otk[3] &&& 0x0ffffffc
+  st.r[0] := t0 &&& 0x3ffffff
+  st.r[1] := ((t0 >>> 26) ||| (t1 <<< 6)) &&& 0x3ffffff
+  st.r[2] := ((t1 >>> 20) ||| (t2 <<< 12)) &&& 0x3ffffff
+  st.r[3] := ((t2 >>> 14) ||| (t3 <<< 18)) &&& 0x3ffffff
+  st.r[4] := t3 >>> 8
+  st.pad[0] := otk[4]
+  st.pad[1] := otk[5]
+  st.pad[2] := otk[6]
+  st.pad[3] := otk[7]
+  st.acc[0] := 0
+  st.acc[1] := 0
+  st.acc[2] := 0
+  st.acc[3] := 0
+  st.acc[4] := 0
+
+mp prove polyInit by
+  intro otk st
+  vcgen [polyInit]
+  all_goals try simp only [polyInit.Post, AccBound, RBound, limbs, Vector.getElem_set,
+    Nat.reduceEqDiff, ↓reduceIte]
+  case vc1 =>
+    intro hw
+    have hn : nats otk = [otk[0].toNat, otk[1].toNat, otk[2].toNat, otk[3].toNat, otk[4].toNat,
+        otk[5].toNat, otk[6].toNat, otk[7].toNat, otk[8].toNat, otk[9].toNat, otk[10].toNat,
+        otk[11].toNat, otk[12].toNat, otk[13].toNat, otk[14].toNat, otk[15].toNat] := by
+      simp only [nats, toList_sixteen, List.map_cons, List.map_nil]
+    rw [hn] at hw
+    have w0 := hw otk[0].toNat (by simp)
+    have w1 := hw otk[1].toNat (by simp)
+    have w2 := hw otk[2].toNat (by simp)
+    have w3 := hw otk[3].toNat (by simp)
+    -- each word masked by the clamp is still a word
+    have m : ∀ (x : UInt64) (c : Nat), c < 2 ^ 32 → (x.toNat &&& c) < 2 ^ 32 :=
+      fun _ _ hc => Nat.and_lt_two_pow _ hc
+    obtain ⟨b0, b1, b2, b3, b4, hv⟩ := keyLimbs (otk[0] &&& 268435455) (otk[1] &&& 268435452)
+      (otk[2] &&& 268435452) (otk[3] &&& 268435452)
+      (by rw [UInt64.toNat_and]; exact m _ _ (by decide))
+      (by rw [UInt64.toNat_and]; exact m _ _ (by decide))
+      (by rw [UInt64.toNat_and]; exact m _ _ (by decide))
+      (by rw [UInt64.toNat_and]; exact m _ _ (by decide))
+    refine ⟨⟨b0, b1, b2, b3, b4⟩, by simp, by simp [val], ?_, ?_⟩
+    · rw [hv, hn]
+      simp only [List.take, clamp_words w0 w1 w2 w3, UInt64.toNat_and, UInt64.reduceToNat]
+    · rw [hn]; simp [nats, toList_four]
+  all_goals exfalso; simp_all [Scalar.toNat]
+
 -- One block of 16 bytes, given as four words of 32 bits, with the bit above its 128: the block
 -- added to the accumulator, and the sum multiplied by `r` modulo the prime, its limbs carried
 -- back below 26 bits except the second, which may exceed them by a little.
@@ -363,15 +428,66 @@ mp prove polyBlock by
 
 -- The little-endian word of the four bytes of `data` from `i`, a byte past the end of `data` read
 -- as zero, which pads the last block.
-mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536 : UInt64 := do
+set_option mp.autoProve false in
+mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
+    ensures result = padWord (data.toList.map UInt8.toNat) i : UInt64 := do
   let mut b : Arr UInt8 4 := #v[0, 0, 0, 0]
-  for k in 0...<4 do
+  -- the bytes before `k` are read, and the others are zero
+  for k in 0...<4 invariant pref _ => ∀ j, j < 4 → (b'.toList.map UInt8.toNat).getD j 0 =
+      if j < pref.length then (data.toList.map UInt8.toNat).getD (i + j) 0 else 0 do
     if i + k < data.len then b[k] := data[i + k]
   LE4.get ⟨b⟩
 
+mp prove wordAt by
+  mp_vcgen
+  mp_case loop_entry =>
+    rename_i j _
+    rcases j with _ | _ | _ | _ | j <;> simp
+  -- a byte in range is read into its place, and one past the end stays zero
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    intro j hj
+    have hb := hinv j hj
+    simp only [List.length_append, List.length_singleton, Nat.lt_succ_iff_lt_or_eq] at hb ⊢
+    by_cases hjk : j = pref.length
+    · subst hjk
+      first
+        | rw [Rfc8439.getD_map_set]
+          simp [Slice.toVector, List.getD_eq_getElem?_getD,
+            List.getElem?_eq_getElem ‹i + pref.length < data.toList.length›]
+        | simp_all [List.getD_eq_getElem?_getD]
+    · first
+        | rw [Rfc8439.getD_map_set, if_neg hjk]; simp_all
+        | simp_all
+  -- the four bytes read are the word's
+  mp_case loop_exit =>
+    obtain ⟨hr, -⟩ := ‹LE4.get.Post _ _›
+    have h0 := hinv 0 (by decide)
+    have h1 := hinv 1 (by decide)
+    have h2 := hinv 2 (by decide)
+    have h3 := hinv 3 (by decide)
+    simp only [length_range_usize, toList_four b', List.map_cons, List.map_nil,
+      List.getD_cons_zero, List.getD_cons_succ] at h0 h1 h2 h3
+    simp only [wordAt.Post, hr, Rfc8439.decodeLE_eq_leNum, toList_four b', List.map_cons,
+      List.map_nil, Rfc8439.padWord, h0, h1, h2, h3]
+    simp
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp_all [sizeMax, wordAt.Pre, LE4.get.Pre]
+  all_goals omega
+
 -- The blocks of `data`, the last one padded with zero bytes.
-mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536 : Unit := do
-  for j in 0...<min ((data.len + 15) / 16) 4096 do
+set_option mp.autoProve false in
+mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536
+    ensures AccBound st.acc → RBound st.r → AccBound st'.acc ∧ st'.r = st.r ∧ st'.pad = st.pad ∧
+      limbs st'.acc % prime = macBlocks (limbs st.r) ((data.len + 15) / 16)
+        (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat)) (limbs st.acc % prime) :
+    Unit := do
+  -- the blocks before `j` are accumulated, and `r` and `s` are as they were
+  for j in 0...<min ((data.len + 15) / 16) 4096 invariant pref _ =>
+      AccBound st.acc → RBound st.r → AccBound st'.acc ∧ st'.r = st.r ∧ st'.pad = st.pad ∧
+        limbs st'.acc % prime = macBlocks (limbs st.r) (min pref.length ((data.len + 15) / 16))
+          (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat))
+          (limbs st.acc % prime) do
     let i := j * 16
     let i4 := i + 4
     let i8 := i + 8
@@ -381,6 +497,38 @@ mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536
     let t2 := wordAt data i8
     let t3 := wordAt data i12
     polyBlock (&mut st) t0 t1 t2 t3
+
+mp prove polyPadded by
+  mp_vcgen
+  mp_case loop_entry => simp [macBlocks]
+  -- each block is the four words `wordAt` reads, which `polyBlock` accumulates
+  mp_case loop_step =>
+    have hs := Range.split_usize hsplit
+    first
+      | rw [Rfc8439.min_range_of_le hsplit (by simp_all)]; exact hinv
+      | constructor <;> simp_all [Slice.len, polyPadded.Pre, sizeMax] <;> omega
+      | rename_i _ e0 _ w0 _ e1 _ w1 _ e2 _ w2 e3 w3 _ _ hb
+        intro hA hR
+        obtain ⟨hA', hr', hp', hacc⟩ := hinv hA hR
+        obtain ⟨rfl, -⟩ := hs
+        have hlt : pref.length < (data.toList.length + 15) / 16 := by simp_all
+        simp only [Slice.toList_toVector, and_self, ite_true] at e0 e1 e2 e3
+        simp only [wordAt.Post, e0, e1, e2, e3] at w0 w1 w2 w3
+        simp only [polyBlock.Post] at hb
+        have hw := Rfc8439.padWord_lt (data.toList.map UInt8.toNat) (by simp; exact fun a _ => a.toNat_lt)
+        obtain ⟨hb1, hb2, hb3, hb4⟩ := hb hA' (hr' ▸ hR) (by rw [w0]; exact hw _)
+          (by rw [w1]; exact hw _) (by rw [w2]; exact hw _) (by rw [w3]; exact hw _)
+        refine ⟨hb1, hb2.trans hr', hb3.trans hp', ?_⟩
+        rw [hr'] at hb4
+        simp only [List.length_append, List.length_singleton, Nat.min_eq_left (Nat.le_of_lt hlt),
+          Nat.min_eq_left (Nat.succ_le_of_lt hlt)] at hacc ⊢
+        exact Rfc8439.padded_step (by simpa using hlt) hacc ⟨w0, w1, w2, w3⟩ hb4
+  mp_case loop_exit =>
+    simp only [length_range_usize] at hinv
+    rwa [Nat.min_eq_right (by simp_all [polyPadded.Pre, Slice.len]; omega)] at hinv
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp_all [sizeMax, polyPadded.Pre, wordAt.Pre, polyBlock.Pre, Slice.len]
+  all_goals omega
 
 -- The tag of the state as four words of 32 bits: the accumulator carried fully, reduced modulo
 -- the prime by a selection without a branch, and added to `s` modulo `2^128`.
@@ -422,6 +570,7 @@ mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4) : Unit := do
   tag[2] := f2 &&& 0xffffffff
   tag[3] := f3 &&& 0xffffffff
 
+#mp_open
 end Millipede.Examples.Aead
 
 mp unit

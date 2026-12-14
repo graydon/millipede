@@ -247,11 +247,11 @@ theorem stream_step {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice U
     (nats b) (hks hk hn) r hr (by simpa using hp)
   simpa [Slice.toVector] using this
 
-/-- A loop over `0...<16384` that stops at a length `len` that the counter `i` has reached has run
+/-- A loop over `0...<n` that stops at a bound `len` that the counter `i` has reached has run
 `len` times, as if it had run to the end. -/
-theorem min_range_of_le {pref suff : List Nat} {i len : Nat}
-    (hsplit : ({ lo := 0, hi := 16384 } : Range usize).toList = pref ++ i :: suff) (hlen : len ≤ i) :
-    min ({ lo := 0, hi := 16384 } : Range usize).toList.length len = min pref.length len := by
+theorem min_range_of_le {n : Nat} {pref suff : List Nat} {i len : Nat}
+    (hsplit : ({ lo := 0, hi := n } : Range usize).toList = pref ++ i :: suff) (hlen : len ≤ i) :
+    min ({ lo := 0, hi := n } : Range usize).toList.length len = min pref.length len := by
   have := Range.split_usize hsplit
   rw [length_range_usize]; omega
 
@@ -272,5 +272,185 @@ theorem stream_exit {kw : Vector UInt64 8} {nw : Vector UInt64 3} {src : Slice U
   simp only [length_range_usize, Nat.min_eq_right hlen] at hlo hE
   refine ⟨⟨hlo, fun hk hn => ?_⟩, hhi⟩
   rw [(hE hk hn).1, List.take_of_length_le (by simp [nats])]
+
+end Millipede.Examples.Rfc8439
+
+namespace Millipede.Examples.Rfc8439
+
+/-! ## Poly1305 -/
+
+/-- The number of a list of words of 32 bits, least significant first. -/
+def wordsNum (ws : List Nat) : Nat := ws.foldr (fun w acc => w + 2 ^ 32 * acc) 0
+
+/-- The little-endian word of the four bytes of `d` from `i`, a byte past the end of `d` read as
+zero. -/
+def padWord (d : List Nat) (i : Nat) : Nat :=
+  leNum [d.getD i 0, d.getD (i + 1) 0, d.getD (i + 2) 0, d.getD (i + 3) 0]
+
+/-- A little-endian number of bytes read as its stored bytes is the specification's number. -/
+theorem decodeLE_eq_leNum (l : List UInt8) : Millipede.Lib.decodeLE l = leNum (l.map UInt8.toNat) := by
+  induction l with
+  | nil => rfl
+  | cons b l ih =>
+    simp only [Millipede.Lib.decodeLE, List.reverse_cons, Millipede.Lib.decodeBE_append] at ih ⊢
+    rw [ih]; simp [leNum]; omega
+
+end Millipede.Examples.Rfc8439
+
+namespace Millipede.Examples.Rfc8439
+
+/-- An element of an array of bytes after a write, as a contract reads the bytes. -/
+theorem getD_map_set {n : Nat} (b : Vector UInt8 n) (k j : Nat) (v : UInt8) (h : k < n) :
+    ((b.set k v h).toList.map UInt8.toNat).getD j 0 =
+      if j = k then v.toNat else (b.toList.map UInt8.toNat).getD j 0 := by
+  simp only [List.getD_eq_getElem?_getD, Vector.toList_set, List.map_set, List.getElem?_set]
+  by_cases hjk : j = k
+  · subst hjk; simp [h]
+  · simp [Ne.symm hjk, hjk]
+
+end Millipede.Examples.Rfc8439
+
+namespace Millipede.Examples.Rfc8439
+
+/-- The number of two lists of bytes one after the other. -/
+theorem leNum_append (a b : List Nat) : leNum (a ++ b) = leNum a + 256 ^ a.length * leNum b := by
+  induction a with
+  | nil => simp [leNum]
+  | cons x a ih =>
+    simp only [List.cons_append, leNum, List.foldr_cons, List.length_cons] at ih ⊢
+    rw [ih, Nat.pow_succ, Nat.mul_add]; ac_rfl
+
+/-- Four bytes from `i` of a list that holds them. -/
+theorem take_four_drop (l : List Nat) (i : Nat) (h : i + 4 ≤ l.length) :
+    (l.drop i).take 4 = [l.getD i 0, l.getD (i + 1) 0, l.getD (i + 2) 0, l.getD (i + 3) 0] := by
+  have hd : ∀ k, l.getD (i + k) 0 = (l.drop i).getD k 0 := fun k => by
+    simp [List.getD_eq_getElem?_getD, List.getElem?_drop]
+  have hl : 4 ≤ (l.drop i).length := by simp; omega
+  rw [show l.getD i 0 = l.getD (i + 0) 0 from rfl, hd 0, hd 1, hd 2, hd 3]
+  generalize l.drop i = m at hl ⊢
+  match m, hl with
+  | _ :: _ :: _ :: _ :: _, _ => rfl
+
+/-- A message padded with zeros reads as the message, and as zero past its end. -/
+theorem getD_pad16 (d : List Nat) (k : Nat) : (d ++ pad16 d).getD k 0 = d.getD k 0 := by
+  by_cases hk : k < d.length
+  · exact getD_append_left hk
+  · rw [getD_append_right (by omega)]
+    simp [pad16, List.getD_eq_getElem?_getD, List.getElem?_replicate,
+      List.getElem?_eq_none (show d.length ≤ k by omega)]
+    split <;> rfl
+
+/-- A message padded to 16 bytes has `16` bytes for each of its blocks. -/
+theorem length_pad16 (d : List Nat) : (d ++ pad16 d).length = 16 * ((d.length + 15) / 16) := by
+  simp [pad16]; omega
+
+/-- Four bytes of a padded message from `i`, read as a number, are the word of the message there. -/
+theorem leNum_four_pad (d : List Nat) (i : Nat) :
+    leNum [(d ++ pad16 d).getD i 0, (d ++ pad16 d).getD (i + 1) 0, (d ++ pad16 d).getD (i + 2) 0,
+      (d ++ pad16 d).getD (i + 3) 0] = padWord d i := by
+  simp only [getD_pad16, padWord]
+
+/-- Block `j` of a message padded to 16 bytes, read as a number, is its four words, each read with
+zeros past the end. -/
+theorem leNum_block (d : List Nat) (j : Nat) (hj : j < (d.length + 15) / 16) :
+    leNum (((d ++ pad16 d).drop (16 * j)).take 16) = padWord d (16 * j) +
+      2 ^ 32 * padWord d (16 * j + 4) + 2 ^ 64 * padWord d (16 * j + 8) +
+      2 ^ 96 * padWord d (16 * j + 12) ∧
+    (((d ++ pad16 d).drop (16 * j)).take 16).length = 16 := by
+  have hlen := length_pad16 d
+  refine ⟨?_, by rw [List.length_take, List.length_drop, hlen]; omega⟩
+  -- the block is four runs of four bytes
+  rw [show 16 = 4 + (4 + (4 + 4)) from rfl, List.take_add, List.take_add, List.take_add]
+  simp only [List.drop_drop]
+  rw [take_four_drop _ _ (by rw [hlen]; omega), take_four_drop _ _ (by rw [hlen]; omega),
+    take_four_drop _ _ (by rw [hlen]; omega), take_four_drop _ _ (by rw [hlen]; omega)]
+  rw [leNum_append, leNum_append, leNum_append, leNum_four_pad, leNum_four_pad, leNum_four_pad,
+    leNum_four_pad]
+  simp only [List.length_cons, List.length_nil, Nat.add_assoc, Nat.reduceAdd]
+  omega
+
+/-- A word read with zeros past the end of a list of bytes is a word. -/
+theorem padWord_lt (d : List Nat) (hd : ∀ x ∈ d, x < 256) (i : Nat) : padWord d i < 2 ^ 32 := by
+  have hb : ∀ k, d.getD k 0 < 256 := fun k => by
+    rw [List.getD_eq_getElem?_getD]
+    cases h : d[k]? with
+    | none => simp
+    | some x => exact hd x (List.mem_of_getElem? h)
+  have := hb i; have := hb (i + 1); have := hb (i + 2); have := hb (i + 3)
+  simp only [padWord, leNum, List.foldr_cons, List.foldr_nil]
+  omega
+
+/-- The accumulator after one more block at the end of a message. -/
+theorem macBlocks_succ (r : Nat) (n : Nat) (msg : List Nat) (acc : Nat) :
+    macBlocks r (n + 1) msg acc = (macBlocks r n msg acc + leNum ((msg.drop (16 * n)).take 16) +
+      2 ^ (8 * ((msg.drop (16 * n)).take 16).length)) * r % prime := by
+  induction n generalizing msg acc with
+  | zero => simp [macBlocks]
+  | succ n ih =>
+    rw [macBlocks, ih, macBlocks, List.drop_drop, show 16 + 16 * n = 16 * (n + 1) by omega]
+
+/-- The accumulator over a message in two parts, the first a whole number of blocks. -/
+theorem macBlocks_append (r : Nat) (n m : Nat) (a b : List Nat) (ha : a.length = 16 * n)
+    (acc : Nat) : macBlocks r (n + m) (a ++ b) acc = macBlocks r m b (macBlocks r n a acc) := by
+  induction n generalizing a acc with
+  | zero => simp_all [macBlocks]
+  | succ n ih =>
+    rw [show n + 1 + m = (n + m) + 1 by omega, macBlocks, macBlocks,
+      List.take_append_of_le_length (by omega), List.drop_append_of_le_length (by omega)]
+    exact ih _ (by simp; omega) _
+
+/-- One more block of a padded message: the accumulator plus the block's four words and the bit
+`2^128`, times `r`, modulo the prime. -/
+theorem macBlocks_padded_succ (r : Nat) (d : List Nat) (j : Nat) (hj : j < (d.length + 15) / 16)
+    (acc : Nat) : macBlocks r (j + 1) (d ++ pad16 d) acc =
+      (macBlocks r j (d ++ pad16 d) acc + padWord d (16 * j) + 2 ^ 32 * padWord d (16 * j + 4) +
+        2 ^ 64 * padWord d (16 * j + 8) + 2 ^ 96 * padWord d (16 * j + 12) + 2 ^ 128) * r % prime := by
+  obtain ⟨hnum, hlen⟩ := leNum_block d j hj
+  rw [macBlocks_succ, hnum, hlen]
+  simp only [Nat.add_assoc, Nat.reduceMul]
+
+/-- A sum times `r` modulo the prime depends on the first term only modulo the prime. -/
+theorem mod_add_mul (a x r : Nat) : (a + x) * r % prime = (a % prime + x) * r % prime := by
+  rw [Nat.mul_mod, Nat.mul_mod (a % prime + x), Nat.mod_add_mod]
+
+/-- One block of a padded message, in the shape the loop of `polyPadded` meets it: when the
+accumulator stands for the first `j` blocks, and the next is the accumulator plus the block's four
+words and the bit `2^128`, times `r`, the next stands for the first `j + 1`. -/
+theorem padded_step {r a0 acc acc' : Nat} {d : List Nat} {j : Nat}
+    (hj : j < (d.length + 15) / 16) (hacc : acc % prime = macBlocks r j (d ++ pad16 d) a0)
+    {t0 t1 t2 t3 : Nat}
+    (ht : t0 = padWord d (j * 16) ∧ t1 = padWord d (j * 16 + 4) ∧ t2 = padWord d (j * 16 + 8) ∧
+      t3 = padWord d (j * 16 + 12))
+    (hstep : acc' % prime =
+      (acc + t0 + 2 ^ 32 * t1 + 2 ^ 64 * t2 + 2 ^ 96 * t3 + 2 ^ 128) * r % prime) :
+    acc' % prime = macBlocks r (j + 1) (d ++ pad16 d) a0 := by
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := ht
+  rw [hstep, macBlocks_padded_succ r d j hj, ← hacc, Nat.mul_comm j 16]
+  simp only [Nat.add_assoc]
+  exact mod_add_mul _ _ _
+
+/-- A mask on a number of two parts, cut at bit `k`, is the mask on each part. -/
+theorem and_split {a b m0 m1 k : Nat} (ha : a < 2 ^ k) (hm : m0 < 2 ^ k) :
+    (a + 2 ^ k * b) &&& (m0 + 2 ^ k * m1) = (a &&& m0) + 2 ^ k * (b &&& m1) := by
+  have ham : a &&& m0 < 2 ^ k := Nat.and_lt_two_pow _ hm
+  apply Nat.eq_of_testBit_eq; intro i
+  rw [Nat.add_comm a, Nat.add_comm m0, Nat.add_comm (a &&& m0), Nat.testBit_and,
+    Nat.testBit_two_pow_mul_add _ ha, Nat.testBit_two_pow_mul_add _ hm,
+    Nat.testBit_two_pow_mul_add _ ham]
+  split <;> simp
+
+/-- The clamp of a number of four words of 32 bits is the clamp of each word. -/
+theorem clamp_words {w0 w1 w2 w3 : Nat} (h0 : w0 < 2 ^ 32) (h1 : w1 < 2 ^ 32) (h2 : w2 < 2 ^ 32)
+    (h3 : w3 < 2 ^ 32) :
+    clamp (wordsNum [w0, w1, w2, w3]) = (w0 &&& 0x0fffffff) + 2 ^ 32 * (w1 &&& 0x0ffffffc) +
+      2 ^ 64 * (w2 &&& 0x0ffffffc) + 2 ^ 96 * (w3 &&& 0x0ffffffc) := by
+  have hm : (0x0ffffffc0ffffffc0ffffffc0fffffff : Nat) =
+      0x0fffffff + 2 ^ 32 * (0x0ffffffc + 2 ^ 32 * (0x0ffffffc + 2 ^ 32 * (0x0ffffffc + 2 ^ 32 * 0))) :=
+    rfl
+  simp only [clamp, wordsNum, List.foldr_cons, List.foldr_nil, hm]
+  rw [and_split h0 (by decide), and_split h1 (by decide), and_split h2 (by decide),
+    and_split h3 (by decide)]
+  simp only [Nat.and_zero, Nat.mul_zero, Nat.add_zero]
+  omega
 
 end Millipede.Examples.Rfc8439
