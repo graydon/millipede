@@ -13,7 +13,9 @@ answer of a `read`, an event like any other.
 `readCmdline` reads the first 4096 bytes of the command line into a buffer. `argStart` and
 `argEnd` find the bounds of an argument in them, and `openArg` opens the path an argument names
 for reading, which a tool such as `cat` or `gzip` does with its first argument, and gives a
-descriptor the caller names, such as standard input's, when there is no such argument.
+descriptor the caller names, such as standard input's, when there is no such argument. The
+contracts of `readCmdline` and `openArg` say that each of their events opens, reads or closes a
+file, `ReadsFile`, so a program's monitor can let them pass.
 -/
 
 set_option experimental.vcgen true
@@ -23,9 +25,16 @@ namespace Millipede.Lib.Args
 
 open Millipede.Lib.Sys
 
+/-- An event that opens, reads or closes a file. -/
+@[expose] public def ReadsFile (e : Event) : Prop :=
+  e.call.name = .cfn "mp_open" ∨ e.call.name = .syscall 0 ∨ e.call.name = .syscall 3
+
 /- Read the command line into the front of `buf`: the number of bytes read, at most 4096, and 0
 when the file cannot be opened. -/
-mp def readCmdline (buf : &mut Arr UInt8 4096) ensures result ≤ 4096 : usize := do
+attribute [local grind =] ReadsFile Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+mp def readCmdline (buf : &mut Arr UInt8 4096)
+    ensures result ≤ 4096 ∧ Trace.Always ReadsFile events : usize := do
   let path : Arr UInt8 18 :=
     #v[47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 99, 109, 100, 108, 105, 110, 101]
   let fd := openPath (&path[0...<18]) 0 0
@@ -33,7 +42,7 @@ mp def readCmdline (buf : &mut Arr UInt8 4096) ensures result ≤ 4096 : usize :
     return 0
   let mut len : usize := 0
   let mut ended := false
-  for _ in 0...<4096 invariant _ _ => len' ≤ 4096 do
+  for _ in 0...<4096 invariant _ _ => len' ≤ 4096 ∧ Trace.Always ReadsFile events do
     if !ended && len < 4096 then
       let n := sysRead fd (&mut buf[len...<4096])
       if n == 0 || n > 4096 - len then
@@ -72,7 +81,9 @@ mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
 
 /- Open for reading the path that argument `index` of the command line names, with `buf` to hold
 the command line: the descriptor, or `absent` when there is no such argument. -/
-mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : UInt64) : UInt64 := do
+attribute [local grind =] ReadsFile in
+mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : UInt64)
+    ensures Trace.Always ReadsFile events : UInt64 := do
   let len := readCmdline (&mut buf)
   let start := argStart (&buf) len index
   if start ≥ len then

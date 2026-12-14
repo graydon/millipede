@@ -65,16 +65,20 @@ struct Harness {
 }
 
 impl Harness {
-    /// The next datagram `wg` sends, or `None` after a timeout.
+    /// The next datagram `wg` sends, or `None` after ten seconds or once `wg` has exited.
     fn receive(&mut self) -> Option<Vec<u8>> {
         let mut buf = [0u8; 2048];
-        match self.socket.recv_from(&mut buf) {
-            Ok((n, from)) => {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if let Ok((n, from)) = self.socket.recv_from(&mut buf) {
                 self.peer = Some(from);
-                Some(buf[..n].to_vec())
+                return Some(buf[..n].to_vec());
             }
-            Err(_) => None,
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return None;
+            }
         }
+        None
     }
 
     /// Send `data` to `wg`.
@@ -103,7 +107,7 @@ fn main() {
     let responder_public = PublicKey::from(&responder);
 
     let socket = UdpSocket::bind("127.0.0.1:0").expect("bind");
-    socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     let port = socket.local_addr().unwrap().port();
     let dir = std::env::temp_dir().join(format!("wg-harness-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -206,8 +210,10 @@ fn main() {
     }
     println!("harness: boringtun accepted {echoed} transport messages and sealed their echoes");
 
-    // `wg` must exit with 0 and report every echo and every refusal.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // `wg` must exit with 0 and report every echo and every refusal. After a failure it waits for
+    // a datagram that will not come, so it is given only a moment.
+    let grace = if h.failures.is_empty() { 20 } else { 1 };
+    let deadline = Instant::now() + Duration::from_secs(grace);
     let status = loop {
         match h.child.try_wait() {
             Ok(Some(status)) => break Some(status),
@@ -216,16 +222,18 @@ fn main() {
         }
     };
     let total = start.elapsed();
+    // a `wg` that has not exited is killed first, so that its output ends
+    if status.is_none() {
+        let _ = h.child.kill();
+        let _ = h.child.wait();
+    }
     let mut report = String::new();
     if let Some(mut stdout) = h.child.stdout.take() {
         let _ = stdout.read_to_string(&mut report);
     }
     print!("{report}");
     match status {
-        None => {
-            let _ = h.child.kill();
-            h.fail("wg did not exit".into());
-        }
+        None => h.fail("wg did not exit".into()),
         Some(status) if !status.success() => h.fail(format!("wg exited with {status}")),
         Some(_) => {}
     }

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.WgNoise
+public import Millipede.Examples.WgProto
 public import Millipede.Lib.Args
 
 /-!
@@ -130,9 +131,16 @@ mp def loadConfig (line : &mut Arr UInt8 4096) (net : &mut Net) (st : &mut Stati
   for i in 0...<98 do
     line[i] := 0
 
+/-- Reading a file neither sends nor receives a datagram. -/
+theorem quiet_of_reads {t : List Event} (reads : Trace.Always ReadsFile t) : Trace.Always Quiet t :=
+  fun e he => by rcases reads e he with h | h | h <;> simp [Quiet, h]
+
 -- Read the configuration file named by the first argument into `line`: false when it cannot be
--- opened or is not 98 bytes.
-mp def readConfig (line : &mut Arr UInt8 4096) : Bool := do
+-- opened or is not 98 bytes. It neither sends nor receives a datagram, nor does any function here.
+attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+attribute [local grind →] quiet_of_reads in
+mp def readConfig (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : Bool := do
   let fd := openArg (&mut line) 1 0xFFFFFFFFFFFFFFFF
   if fd ≥ 0x8000000000000000 then
     return false
@@ -142,8 +150,10 @@ mp def readConfig (line : &mut Arr UInt8 4096) : Bool := do
 
 -- Read 36 bytes from `/dev/urandom` into the ephemeral private key and the initiator's index:
 -- false when they cannot be read.
-mp def readRandom (line : &mut Arr UInt8 4096) (keys : &mut Keys) (sender : &mut UInt64) :
-    Bool := do
+attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+mp def readRandom (line : &mut Arr UInt8 4096) (keys : &mut Keys) (sender : &mut UInt64)
+    ensures Trace.Always Quiet events : Bool := do
   let path : Arr UInt8 12 := #v[47, 100, 101, 118, 47, 117, 114, 97, 110, 100, 111, 109]
   let fd := openPath (&path[0...<12]) 0 0
   if fd ≥ 0x8000000000000000 then
@@ -187,7 +197,9 @@ mp def putNum (buf : &mut Arr UInt8 32) (pos : usize) (v : UInt64) requires pos 
   return pos + 1
 
 -- Print `wg: E echoed, R rejected` and exit with status 0.
-mp def finish (prog : &Progress) : Unit := do
+attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
+attribute [local grind .] Trace.always_nil in
+mp def finish (prog : &Progress) ensures Trace.Always Quiet events : Unit := do
   let mut buf : Arr UInt8 32 := #v[119, 103, 58, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   let mut cur := putNum (&mut buf) 4 prog.echoed

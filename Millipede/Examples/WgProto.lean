@@ -21,8 +21,8 @@ state as it was. `phaseOf` of `Examples/Wg.lean` reads the state from the root, 
 of `wgInit` and `wgStep` say that each moves the monitor from the root's state before it to the
 root's state after it, whatever the network sends.
 
-`step_initiation`, `step_transport` and `step_receive` give the monitor's step on each kind of
-event, which the proofs of the program's functions cite.
+The lemmas tagged for `grind` read the type and the counter of a message from the first 16 bytes
+of the array it is sent from, and `run_quiet` lets the other events pass.
 -/
 
 @[expose] public section
@@ -42,7 +42,7 @@ structure Phase where
   deriving DecidableEq
 
 /-- The type of the message an event sends, its first byte. -/
-def kindOf (e : Event) : Nat := (e.call.bytesIn.headD 0).toNat
+def kindOf (e : Event) : Nat := ((e.call.bytesIn.take 16).headD 0).toNat
 
 /-- The counter of the transport message an event sends, the little-endian number of its bytes 8
 to 16. -/
@@ -64,6 +64,20 @@ def protocol : Trace.Monitor Phase where
       some { p with responded := p.responded || (p.initSent && receivesResponse e) }
     else some p
 
+/-- The monitor's step, for `grind`. -/
+@[grind =] theorem step_eq (p : Phase) (e : Event) : protocol.step p e =
+    if e.call.name = .syscall 44 then
+      if kindOf e = 1 ∧ p.initSent = false then some { p with initSent := true }
+      else if kindOf e = 4 ∧ p.initSent = true ∧ p.responded = true ∧ p.next ≤ counterOf e then
+        some { p with next := counterOf e + 1 }
+      else none
+    else if e.call.name = .cfn "mp_recvfrom" then
+      some { p with responded := p.responded || (p.initSent && receivesResponse e) }
+    else some p := rfl
+
+/-- The monitor starts before the initiation, with no counter used. -/
+@[grind =] theorem start_eq : protocol.start = ⟨false, false, 0⟩ := rfl
+
 /-- The header of the transport message `c` to the receiver `receiver`. -/
 def header (receiver c : Nat) : List UInt8 := [4, 0, 0, 0] ++ encodeLE 4 receiver ++ encodeLE 8 c
 
@@ -75,41 +89,28 @@ theorem length_encodeBE (w v : Nat) : (encodeBE w v).length = w := by
 theorem length_encodeLE (w v : Nat) : (encodeLE w v).length = w := by
   simp [encodeLE, length_encodeBE]
 
-/-- The monitor's step on the initiation, which it allows once. -/
-theorem step_initiation {p : Phase} {e : Event} (send : e.call.name = .syscall 44)
-    (kind : e.call.bytesIn.head? = some 1) (first : p.initSent = false) :
-    protocol.step p e = some { p with initSent := true } := by
-  simp [protocol, send, kindOf, kind, first]
+/-- The type of a transport message is 4. -/
+@[grind =] theorem headD_header (receiver c : Nat) : (header receiver c).headD 0 = 4 := rfl
 
-/-- The monitor's step on a transport message whose first 16 bytes are the header of the counter
-`c`, below `2^64`, after a response: the least counter allowed after it is `c + 1`. -/
-theorem step_transport {p : Phase} {e : Event} {receiver c : Nat} (send : e.call.name = .syscall 44)
-    (head : e.call.bytesIn.take 16 = header receiver c) (fits : c < 2 ^ 64)
-    (sent : p.initSent = true) (responded : p.responded = true) (above : p.next ≤ c) :
-    protocol.step p e = some { p with next := c + 1 } := by
-  -- the counter is the last eight bytes of the header, and the type its first
-  have hc : counterOf e = c := by
-    rw [counterOf, head, header]
-    simp only [List.cons_append, List.drop_succ_cons, List.nil_append,
-      List.drop_left' (length_encodeLE 4 receiver), decodeLE_encodeLE, Nat.mod_eq_of_lt fits]
-  have hk : kindOf e = 4 := by
-    have := congrArg List.head? head
-    simp only [List.head?_take, header, List.cons_append, List.head?_cons] at this
-    obtain ⟨rest, hrest⟩ := List.head?_eq_some_iff.mp (show e.call.bytesIn.head? = some 4 by
-      simpa using this)
-    simp [kindOf, hrest]
-  simp [protocol, send, hk, hc, sent, responded, above]
+/-- The counter of a transport message is its counter modulo `2^64`. -/
+@[grind =] theorem decodeLE_header (receiver c : Nat) :
+    decodeLE ((header receiver c).drop 8) = c % 2 ^ 64 := by
+  simp only [header, List.cons_append, List.drop_succ_cons, List.nil_append,
+    List.drop_left' (length_encodeLE 4 receiver), decodeLE_encodeLE]
 
-/-- The monitor's step on a receive, which notes a datagram of a response's type. -/
-theorem step_receive {p : Phase} {e : Event} (recv : e.call.name = .cfn "mp_recvfrom") :
-    protocol.step p e =
-      some { p with responded := p.responded || (p.initSent && receivesResponse e) } := by
-  simp [protocol, recv]
+/-- The first of the first sixteen bytes of a buffer of a message is its first byte. -/
+@[grind =] theorem headD_take_sixteen (v : Vector UInt8 256) :
+    (v.toList.take 16).headD 0 = v[0] := by
+  rcases v with ⟨⟨l⟩, h⟩
+  cases l with
+  | nil => simp at h
+  | cons a l => rfl
 
-/-- The monitor's step on any other event leaves the state as it was. -/
-theorem step_other {p : Phase} {e : Event} (send : e.call.name ≠ .syscall 44)
-    (recv : e.call.name ≠ .cfn "mp_recvfrom") : protocol.step p e = some p := by
-  simp [protocol, send, recv]
+/-- The first `k` bytes of a message sent from the first `n` bytes of a buffer, with `k ≤ n`, are
+the buffer's first `k`. -/
+theorem take_take_append {α : Type} {k n : Nat} {l a : List α} (h : k ≤ n) (hl : k ≤ l.length) :
+    List.take k (List.take n l ++ a) = List.take k l := by
+  rw [List.take_append_of_le_length (by simp; omega), List.take_take, Nat.min_eq_left h]
 
 /-- An event that neither sends nor receives a datagram, which the monitor lets pass. -/
 def Quiet (e : Event) : Prop := e.call.name ≠ .syscall 44 ∧ e.call.name ≠ .cfn "mp_recvfrom"
@@ -121,7 +122,8 @@ def Quiet (e : Event) : Prop := e.call.name ≠ .syscall 44 ∧ e.call.name ≠ 
   | nil => rfl
   | cons e t ih =>
     simp only [Trace.always_cons] at quiet
-    rw [Trace.Monitor.run_cons, step_other quiet.1.1 quiet.1.2, Option.bind_some, ih quiet.2]
+    rw [Trace.Monitor.run_cons, show protocol.step p e = some p by
+      simp [protocol, quiet.1.1, quiet.1.2], Option.bind_some, ih quiet.2]
 
 /-- The first sixteen elements of an array of at least sixteen, one by one. -/
 theorem take_sixteen {α : Type} {n : Nat} (v : Vector α n) (h : 16 ≤ n) :

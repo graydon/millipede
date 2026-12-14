@@ -74,7 +74,9 @@ mp prove putHeader by
 -- Seal the packet `pkt` as the transport message `c` to the receiver `receiver` under `key` into
 -- the front of `out`: the message's length, or 0 when the packet is longer than 208 bytes.
 mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) (pkt : &[UInt8])
-    (out : &mut Arr UInt8 256) : usize := do
+    (out : &mut Arr UInt8 256)
+    ensures result = 0 ∨ (32 ≤ result ∧ result ≤ 240 ∧ out'.toList.take 16 = header receiver c) :
+    usize := do
   if pkt.len > 208 then
     return 0
   let none : Arr UInt8 1 := #v[0]
