@@ -564,12 +564,26 @@ mp prove putBE8 by
        try simp only [putBE8.Pre, Scalar.toNat, Scalar.bound, id, sizeMax] at *
        omega)
 
+/-- The response to the request of identifier `id` that `handle` gives by its result `r` and its
+reply `rep`: the reply's status and value when it serves the request, and the status it refuses the
+request with and no value otherwise. -/
+@[expose] public def Reply.response (r : Result UInt8 Unit) (rep : Reply) (id : Nat) :
+    Spec.Response :=
+  match r with
+  | ok _ => ⟨rep.status.toNat, id, bytesOf rep.val rep.vlen⟩
+  | err e => ⟨e.toNat, id, []⟩
+
 -- serve the request `q`, whose statistics are `served`, the requests served before it, and the
 -- slots in use, writing the reply into `rep`; refuse a request that the configuration does not
--- allow with `err` and its status before writing anything
+-- allow with `err` and its status before writing anything. Under the configuration of the model,
+-- the store's view and the response are the model's.
+set_option mp.autoProve false in
 mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : UInt64)
     (rep : &mut Reply) requires s.cache.Inv ∧ cfg.maxKey.toNat ≤ 16 ∧ cfg.maxVal.toNat ≤ 32
-    ensures ∀ u, result = ok u → s'.cache.Inv : Result UInt8 Unit := do
+    ensures (∀ u, result = ok u → s'.cache.Inv) ∧
+      (cfg.maxKey.toNat = 16 → cfg.maxVal.toNat = 32 →
+        (⟨s.view, served⟩ : Spec.Model).answer q.spec =
+          ⟨⟨s'.view, served⟩, Reply.response result rep' q.id.toNat⟩) : Result UInt8 Unit := do
   let op := q.op
   if op == 4 || op == 5 then
     if q.klen != 0 || q.vlen != 0 then return err statusBad
@@ -596,6 +610,70 @@ mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : U
     rep.status := if found then statusOk else statusMissing
     rep.vlen := 0
   return ok ()
+
+/-- The key of a request is empty exactly when its length is 0. -/
+theorem key_eq_nil {q : Request} : bytesOf q.key q.klen = [] ↔ q.klen = 0 := by
+  have := q.klenOk
+  simp [bytesOf]
+
+/-- The value of a request is empty exactly when its length is 0. -/
+theorem val_eq_nil {q : Request} : bytesOf q.val q.vlen = [] ↔ q.vlen = 0 := by
+  have := q.vlenOk
+  simp [bytesOf]
+
+/-- `encodeBE w` gives `w` bytes. -/
+@[simp] theorem length_encodeBE (w v : Nat) : (encodeBE w v).length = w := by
+  induction w generalizing v <;> simp_all [encodeBE]
+
+/-- No bytes of an array are none. -/
+@[simp] theorem bytesOf_zero {m : Nat} (a : Arr UInt8 m) : bytesOf a 0 = [] := by simp [bytesOf]
+
+/-- The view of a store has an entry per used slot. -/
+theorem Store.length_view {s : Store} (hinv : s.cache.Inv) : s.view.length = s.cache.used :=
+  hinv.length_viewOf
+
+/-- The request a `Request` holds is its opcode, its identifier, its key and its value. -/
+theorem spec_eq (q : Request) :
+    q.spec = ⟨q.op.toNat, q.id.toNat, bytesOf q.key q.klen, bytesOf q.val q.vlen⟩ := rfl
+
+mp prove handle by
+  mp_vcgen
+  all_goals simp only [handle.Pre, putBE8.Pre, putBE8.Post, hashKey.Pre, hashKey.Post,
+    Store.get.Pre, Store.get.Post, Store.put.Pre, Store.put.Post, Store.del.Pre, Store.del.Post,
+    beq_iff_eq, bne_iff_ne, ne_eq, decide_eq_true_eq] at *
+  all_goals mp_split_hyps
+  all_goals try subst_vars
+  -- a path that serves the request keeps the invariant, and each path's tests are the model's
+  all_goals try (refine ⟨by simp_all, fun hk hv => ?_⟩)
+  all_goals try simp only [← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at *
+  all_goals try (
+    have hk16 := q.klenOk
+    have hv32 := q.vlenOk
+    rw [spec_eq]
+    simp_all [Spec.Model.answer, Reply.response, key_eq_nil, val_eq_nil, UInt64.lt_iff_toNat_lt,
+      Nat.mod_eq_of_lt (show q.klen < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show q.vlen < 2 ^ 64 by omega)])
+  -- the statistics are the count of requests served and the length of the view
+  all_goals try (
+    have hl := Store.length_view ‹s.cache.Inv›
+    have := s.cache.fits
+    simp only [not_true_eq_false, ↓reduceIte, hl,
+      Nat.mod_eq_of_lt (show s.cache.used < 2 ^ 64 by omega)] at *
+    simp_all [bytesOf]
+    simp only [← List.append_assoc]
+    rw [List.take_left' (by simp)])
+  -- the remaining goals are the bounds of the callees' arguments, and paths that cannot be taken
+  all_goals
+    have := q.klenOk
+    have := q.vlenOk
+    have := s.cache.fits
+    try unfold sizeMax at *
+    first
+      | contradiction
+      | omega
+      | exact ⟨‹_›, by omega⟩
+      | (intro; omega)
+      | (exfalso; apply ‹¬(_ ∧ _)›; exact ⟨‹_›, ‹_›, ‹_›⟩)
 
 end Millipede.Examples.Kv
 
