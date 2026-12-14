@@ -6,6 +6,7 @@ public import Millipede.Meta.Events
 public meta import Millipede.Meta.Keeps
 public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
+public meta import Millipede.Compile.InlineShape
 
 /-!
 # The `mp def` and `mp prove` commands
@@ -301,6 +302,11 @@ register_option mp.autoProve : Bool := {
                                     instances := instanceCalls.map (·.request),
                                     body := { info.body with params := generic.map (·.2) },
                                     writesFrozen := scan.writesFrozen }
+  -- a function marked `inline` that the inliner never substitutes says why
+  if view.inline then
+    if let some reason := Inline.refusal info.body then
+      logWarningAt id m!"`{id.getId}` is marked `inline`, but the inliner never substitutes a \
+        call of it, because {reason}, so every call of it stays a call"
   -- a function that calls an extern, directly or through a callee, has an effect set and no
   -- pure normal form
   let info := { info with
@@ -353,7 +359,9 @@ register_option mp.autoProve : Bool := {
     if let some (b, _) := typed? then proveTypedDenote info b
   modifyEnv fun env => addLocalFn env info
   if stated then provePreOfSome info
-  -- the clause of atomicity is proved first, so the specification is left the `ensures` clause
+  -- `f.keeps` and the clause of atomicity are proved first, so the specification is left the
+  -- `ensures` clause
+  if let some msg ← withRef id (proveKeeps info.toFnDecl body) then logErrorAt id msg
   let atomicMsg ← if view.atomic then Atomic.prove info hints else pure none
   -- try to prove the specification of the normal form, then the Core statements
   let auto ← liftTermElabM do
@@ -363,7 +371,6 @@ register_option mp.autoProve : Bool := {
       proveSpec info.toFnDecl (← Atomic.specTactic info.toFnDecl auto) else pure none
   -- what is left to `mp prove` is reported by it, so it gives no warning here
   let deferred := info.hasNormalForm && !tryAuto
-  if let some msg ← withRef id (proveKeeps info.toFnDecl body) then logErrorAt id msg
   let coreMsgs ← if stated then
       proveCore info info.callees (if tryAuto then some auto else none)
     else recordUnstated info

@@ -279,7 +279,7 @@ theorem declare_stack {toolchain : Toolchain} {known : List Decl} {fn : Compiled
   simp only [declare, bind, Except.bind, pure, Except.pure] at declared
   split at declared; · cases declared
   rename_i bounds boundsOk
-  obtain ⟨_, _, -, -, same⟩ := Driver.bounds_ok boundsOk
+  obtain ⟨_, _, _, -, -, -, same⟩ := Driver.bounds_ok boundsOk
   cases declared
   simp only [same, List.map_map]
   rfl

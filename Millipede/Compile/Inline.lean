@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Decl
+public import Millipede.Compile.InlineShape
 public import Millipede.Compile.BorrowSound
 
 /-!
@@ -18,11 +19,15 @@ the copies just below them, as a callee sees its parameters and their targets, s
 renaming. Because the substitute copies as the call does, it keeps the call's meaning whether or
 not two arguments name one place.
 
-A body can be substituted only when every `return` in it is in tail position, where its value is
-the value of the body, and when no parameter is a slice, whose elements Core cannot copy into a
-variable, or a reference to a linear value. A tail `return a` becomes the atom `a`, and a
-function whose body returns from elsewhere, such as from inside a loop, is called as before.
-The inliner substitutes once, so a call inside a substituted body stays a call.
+A slice is passed through rather than copied, as a C compiler passes it, so the body indexes the
+caller's array. Its argument is bound with the references, its copy is `()`, which keeps the cells
+of the body where a callee has them, and its parameter is the argument. The inliner substitutes
+a slice only when it is exclusive and comes before every reference parameter, so the call writes
+the slice's elements back before any reference's value, as the substitute writes them in place
+before its write-backs, and the two end alike even when a reference points into the slice's
+array. `Millipede.Compile.InlineShape` says which bodies and parameters the inliner can
+substitute, and a call of any other function stays a call. The inliner substitutes once, so a
+call inside a substituted body stays a call.
 
 `Inline.Statement` says that the pass keeps the meaning of every function, and
 `Inline.statement` of `Millipede.Compile.InlineCall` proves it: a substitute runs as the call it
@@ -41,57 +46,10 @@ def shiftAtom (k : Nat) : Atom → Atom
   | .var idx => .var (idx + k)
   | a => a
 
-mutual
-/-- The term with each `return` in tail position replaced by its atom, or `none` when a
-`return` is somewhere else. -/
-def tailValue : Exp → Option Exp
-  | .ret a => some (.atom a)
-  | .letIn ty bound body => do
-    guard (noRet bound)
-    return .letIn ty bound (← tailValue body)
-  | .seq first second => do
-    guard (noRet first)
-    return .seq first (← tailValue second)
-  | .ite c t e => return .ite c (← tailValue t) (← tailValue e)
-  | .matchEnum p arms => return .matchEnum p (← tailArms arms)
-  | .switch a cases arms dflt => return .switch a cases (← tailArms arms) (← tailValue dflt)
-  | .assign p rhs => do guard (noRet rhs); return .assign p rhs
-  | .loop ty lo hi limit body => do guard (noRet body); return .loop ty lo hi limit body
-  | e@(.atom _) | e@(.bin ..) | e@(.checked ..) | e@(.un ..) | e@(.read _) | e@(.borrow ..)
-  | e@(.borrow2 ..) | e@(.slice ..) | e@(.len _) | e@(.mk ..) | e@(.ctor ..) | e@(.call ..)
-  | e@.brk | e@.cont => some e
-/-- The arms with their tail `return`s replaced. -/
-def tailArms : ExpList → Option ExpList
-  | .nil => some .nil
-  | .cons arm rest => return .cons (← tailValue arm) (← tailArms rest)
-/-- Whether a term has no `return`. -/
-def noRet : Exp → Bool
-  | .ret _ => false
-  | .letIn _ a b | .seq a b | .ite _ a b => noRet a && noRet b
-  | .matchEnum _ arms => armsNoRet arms
-  | .switch _ _ arms dflt => armsNoRet arms && noRet dflt
-  | .assign _ rhs => noRet rhs
-  | .loop _ _ _ _ body => noRet body
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice ..
-  | .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont => true
-/-- Whether no arm has a `return`. -/
-def armsNoRet : ExpList → Bool
-  | .nil => true
-  | .cons arm rest => noRet arm && armsNoRet rest
-end
-
 /-- The type a reference points at, or the type itself when it is not a reference. -/
 def refTarget : Ty → Ty
   | .ref _ target => target
   | ty => ty
-
-/-- Whether the inliner can pass an argument of a parameter type: by value, or by a reference to
-a value that is not linear, which the substitute copies. A slice parameter cannot be passed,
-because Core has no term that copies a slice's elements into a variable. -/
-def passable : Ty → Bool
-  | .slice .. => false
-  | .ref _ target => !target.isLinear
-  | _ => true
 
 /-- The types of the parameters passed by reference with their arguments, in parameter order. -/
 def refArgs {α : Type} : List Ty → List α → List (Ty × α)
@@ -105,19 +63,22 @@ def bindRefs (rest : Exp) : List (Ty × Atom) → Nat → Exp
   | (ty, a) :: more, k => .letIn ty (.atom (shiftAtom k a)) (bindRefs rest more (k + 1))
 
 /-- `rest` under a `let` of a copy of the value each of `count` references of types `tys` points
-at, each read through the reference bound `count` bindings before it. -/
+at, each read through the reference bound `count` bindings before it. A slice's elements are not
+copied, and its copy is `()`. -/
 def bindCopies (rest : Exp) (count : Nat) : List Ty → Exp
   | [] => rest
   | ty :: more =>
-    .letIn (refTarget ty) (.read (.deref (.var (count - 1)))) (bindCopies rest count more)
+    if isSlice ty then .letIn .unit (.atom .unit) (bindCopies rest count more)
+    else .letIn (refTarget ty) (.read (.deref (.var (count - 1)))) (bindCopies rest count more)
 
 /-- The body under a `let` of each parameter, in order, above the `count` references and their
-`count` copies: parameter `i`, the `j`th passed by reference, borrows its copy, and any other
-parameter is its argument. -/
+`count` copies: parameter `i`, the `j`th passed by reference, borrows its copy or, for a slice,
+is the argument bound with the references, and any other parameter is its argument. -/
 def bindParams (body : Exp) (count : Nat) : List Ty → List Atom → Nat → Nat → Exp
   | ty :: tys, a :: as, i, j =>
     if ty.isByRef then
-      .letIn ty (.borrow ty.isExclusive (.var (count + i - j - 1)))
+      .letIn ty (if isSlice ty then .atom (.var (2 * count + i - j - 1))
+          else .borrow ty.isExclusive (.var (count + i - j - 1)))
         (bindParams body count tys as (i + 1) (j + 1))
     else .letIn ty (.atom (shiftAtom (2 * count + i) a)) (bindParams body count tys as (i + 1) j)
   | _, _, _, _ => body
@@ -128,7 +89,7 @@ through the reference in parameter order, and the value is the body's. -/
 def writeBacks (count : Nat) : List Ty → Nat → Exp
   | [], _ => .atom (.var 0)
   | ty :: more, j =>
-    if ty.isExclusive then
+    if writesBack ty then
       .seq (.assign (.deref (.var (2 * count - j))) (.read (.var (count - j))))
         (writeBacks count more (j + 1))
     else writeBacks count more (j + 1)
@@ -136,14 +97,14 @@ def writeBacks (count : Nat) : List Ty → Nat → Exp
 /-- The substitute for a call of `g` with arguments `args`: the call's copy-in, the body with its
 tail `return`s made values, and the call's write-back, or `none` when `g` cannot be substituted. -/
 def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
-  guard (args.length == g.sig.params.length && g.sig.params.all passable)
+  guard (args.length == g.sig.params.length && (refusal g).isNone)
   let body ← tailValue g.body
   let refs := refArgs g.sig.params args
   let tys := refs.map (·.1)
   let count := refs.length
   let call := bindParams body count g.sig.params args 0 0
   let inner :=
-    if tys.any (·.isExclusive) then .letIn g.sig.result call (writeBacks count tys 0) else call
+    if tys.any writesBack then .letIn g.sig.result call (writeBacks count tys 0) else call
   return bindRefs (bindCopies inner count tys) refs 0
 
 /-- The substitute for a call of a function marked `inline` among `inlinable`, if there is one. -/

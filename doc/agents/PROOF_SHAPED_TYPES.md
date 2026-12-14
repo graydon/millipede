@@ -258,6 +258,11 @@ word so that containers nest, with stored values passed as `&T`. `SortedVec` ord
 word key and a value, and its `find` is a binary search of 32 rounds. The timer queue of
 `Millipede/Examples/TimerA.lean` and `TimerB.lean` uses a `Ring` of work and a `SortedVec` of
 deadlines, and proves its reactor's invariant from the containers' contracts by lemmas on lists.
+`Map V n` is built and proved in `Millipede/Lib/Map.lean`: an open-addressed hash map with word
+keys, linear probing and tombstones, whose model is `Map.get` and `Map.size`, whose invariant is a
+ghost field, and whose `Map.insert`, `Map.update` and `Map.remove` are atomic. Its key type is
+fixed to words, since a key type would need hashing and equality as parameters, which generic
+functions do not take.
 
 ### Index-linked lists
 
@@ -274,6 +279,13 @@ A user sees a list of keys, and separation stops being a problem because the nod
 the only state is two arrays. The hard lemma, that `unlink` keeps the list well formed, is proved
 once. The cost is library code, but this is likely the largest proof among the library entries.
 Prior art is Linux's `list.h`, Rust's `intrusive-collections` and the verified lists of VeriFast.
+
+Status: built and proved in `Millipede/Lib/Links.lean`, with `pushBack`, `pushFront`,
+`insertAfter`, `unlink`, `popFront`, `front` and `clear` on the model `toList`. The proofs never
+walk the list: `Links.Wf` describes the arrays position by position, and two lemmas, `Wf.insert`
+and `Wf.erase`, carry each link and unlink. The bound on codes is a ghost field and the shape of the
+list a precondition. `Examples/LruCache.lean` and `Examples/LruServer.lean` join it with `Map` in
+an LRU cache whose invariant is stated on the two models alone.
 
 ### Tables over finite types and tables derived from specifications
 
@@ -403,10 +415,14 @@ resources of Iris, Liskov and Wing's history constraints and Dafny's two-state p
 
 Status: built and proved. `mp guard` of `Millipede/Meta/GuardCommand.lean` declares a guard as an
 instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` refuse every other write to a
-lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every pure, non-generic function
-lent a guarded place. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
-`Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall. A function that reaches the
-world or is generic publishes no `keeps`, so a guarded place is not lent to one.
+lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every function lent a guarded
+place that has a normal form: pure ones, generic ones for every value of their parameters, and
+effectful ones over `f ctx world xs`, whose relation is also conjoined to `f.Post` so a caller
+reads it from the declaration. `mp program` publishes `p.StepKeeps` and proves `p.step_keeps`, and
+`Steps.recall` of `Millipede/Meta/Guard.lean` is witness and recall, or `Runs.recall` for a step
+that calls the world, across any answers. A generic effectful function publishes no `keeps`, so a
+guarded place is not lent to one. `Examples/ConnB.lean` is a server whose effectful step reads
+segments from the world and whose cross-step theorems and trace invariant use the relation alone.
 `Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table, and
 `Millipede/Tests/MetaRelation.lean` tests the checks and the refusals.
 
@@ -567,11 +583,16 @@ and database transactions.
 Status: built as `Millipede/Meta/Atomic.lean`, with `mp def atomic f …`. The check refuses a write
 followed by an `err`, naming both, and gives `vcgen` one invariant per loop. `f.atomic` states the
 clause, `mp def` proves it automatically and conjoins it into `f.Post`, and `f.spec` is proved from
-the `ensures` part and `f.atomic` by `Atomic.post_and`. An atomic function is not generic or
-effectful and takes no exclusive slice or cursor. `f.atomic` has no proof by hand: when the
+the `ensures` part and `f.atomic` by `Atomic.post_and`. An atomic function may be generic, and may
+be effectful, where on `err` its exclusive parameters are unchanged while the world may have
+advanced. An exclusive slice's clause is `s' = s.toVector`. An atomic function takes no cursor,
+and does not lend a slice of an exclusive parameter to an atomic callee, since the proof does not
+read that the elements written back unchanged leave the place as it was. `f.atomic` has no proof
+by hand: when the
 automation fails, it stays unproved, and `mp prove` proves the whole of `f.Post`. `Examples/Sessions.lean` and `Examples/SessionServer.lean` are a
 session table and a handler in another module, whose `handle_keeps` uses `Atomic.keeps` and the
-`ok` path alone, and `Tests/MetaAtomic.lean` holds the refusals.
+`ok` path alone, `Examples/ConnA.lean` has an atomic `accept` that answers through the world, and
+`Tests/MetaAtomic.lean` and `Tests/MetaEffectRelation.lean` hold the refusals.
 
 ### Event budgets
 

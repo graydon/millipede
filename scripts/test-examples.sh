@@ -10,7 +10,9 @@
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
 # input of scripts/examples/upper and scripts/examples/http. The corpus `wire` writes DNS-style
 # responses with the writers of Millipede/Examples/WireA.lean and WireB.lean, once with a test of
-# room and once with a sticky writer, and compares the bytes written. The reactor `capUpper` of
+# room and once with a sticky writer, and compares the bytes written; the inliner substitutes the
+# sticky writer's `put`, so their objects name no `stickyPut` and link without the object of
+# Millipede/Lib/Writer.lean. The reactor `capUpper` of
 # Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
 # on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/LineServer.lean, whose
 # C functions are declared in LineProto.lean, runs on the inputs of scripts/examples/lineServer, and
@@ -66,7 +68,6 @@ mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
 mp emit Millipede.Examples.CursorB "$clean/examples/cursorb.o"
 mp emit Millipede.Examples.WireA "$clean/examples/wirea.o"
 mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
-mp emit Millipede.Lib.Writer "$clean/examples/writer.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
@@ -150,6 +151,11 @@ for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
   echo "test-examples: $name differs from the reference"
   status=1
 done
+# The inliner substitutes a sticky writer's `put`, so the objects of WireA and WireB name no
+# `stickyPut`, and the harness links them without the object of Millipede.Lib.Writer.
+if nm "$clean/examples/wirea.o" "$clean/examples/wireb.o" | grep -q stickyPut; then
+  echo "test-examples: the object of WireA or WireB names stickyPut"; status=1
+fi
 # The ledger `mp build` writes beside the line server lists the contract of `readByte` as an
 # assumption about the world.
 if ! grep -q '^extern contract: mp_readbyte' "$clean/line/lineServer.run.ledger"; then
