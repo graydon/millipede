@@ -221,7 +221,9 @@ def effectHyps (info : FnDecl) (callees : List Name) :
       | exact Subsingleton.elim __a __b
       | (simp only [Prod.mk.injEq, List.cons.injEq, and_true, true_and, Millipede.Data.toVal_u64,
           Millipede.Data.toVal_u8, Millipede.Data.toVal_bool, Millipede.Data.toVal_usize] at __h
-         grind [UInt64.toNat_inj, UInt8.toNat_inj])))
+         grind [UInt64.toNat_inj, UInt8.toNat_inj])
+      | (simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at __h
+         simp_all [Prod.ext_iff])))
     setup := setup.push (← `(tactic| have $hyp:ident : $stmt := fun $ys* __mp_w =>
       Millipede.Effect.call_triple (vals := fun _ => _)
         ($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
@@ -277,6 +279,18 @@ partial def splitHyps : Tactic.TacticM Unit := do
 /-- `mp_split_hyps` takes apart every hypothesis that is a conjunction or an existential. -/
 elab "mp_split_hyps" : tactic => splitHyps
 
+/-- `mp_same_ty` proves `a = b` of two terms equal by unfolding any definition, such as the Core
+type `Data.ty T` and the literal type that a signature holds, with a proof whose type is the goal
+itself. It discharges `Data.admits_of_fits` in `simp`, which refuses a proof of another type, and
+it fails, without logging an error, on any goal that is not such an equation. -/
+elab "mp_same_ty" : tactic => do
+  let goal ← Tactic.getMainGoal
+  let ty ← instantiateMVars (← goal.getType)
+  let some (_, a, b) := ty.eq? | throwError "`mp_same_ty` proves an equation"
+  unless ← withTransparency .all (isDefEq a b) do throwError "`mp_same_ty`: the sides differ"
+  goal.assign (← mkExpectedTypeHint (← mkEqRefl a) ty)
+  Tactic.replaceMainGoal []
+
 /-- Whether a hypothesis is a fact about the result of a join, `x = some r`, which `Spec.bind_ite`
 and `Effect.bindJoin_triple` give. -/
 def isJoinFact (ty : Expr) : Bool :=
@@ -312,6 +326,19 @@ elab "mp_simp_facts " "[" names:ident,* "]" : tactic => do
 at the first goal that fails, with its error, rather than trying the remaining goals. -/
 elab "mp_first_error " tac:tactic : tactic =>
   withReader ({ · with recover := false }) (Lean.Elab.Tactic.evalTactic tac)
+
+/-- The `simp` arguments that show the arguments of the calls of effectful functions among
+`callees` admitted, as the arguments of `info` are, with the discharger `first | omega |
+mp_same_ty`. -/
+def admitLemmas (info : FnDecl) (callees : List Name) :
+    MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
+  let env ← getEnv
+  let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
+  -- a value of a type that fits is admitted whatever computed it, before `Ty.admits` unfolds
+  let fits ← `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Data.admits_of_fits):ident)
+  return #[fits] ++ (← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
+    ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
+    ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray))
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
@@ -362,18 +389,20 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
       `(tactic| vcgen [$f:ident, $pre:ident, $post:ident, $vcArgs,*] invariants $invs*)
   if info.effectful then
     let worldArgs ← simpArgs worldLemmas
-    let worldIds := worldLemmas.map mkCIdent
-    -- the arguments of the calls of effectful functions are admitted, as the function's own are
-    let sigs := (callees.eraseDups.filter fun c => (findFn? env c).any (·.effectful)).map (· ++ `sig)
-    let admitArgs ← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
-      ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
-      ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray)
+    -- the postconditions of effectful callees are read in the facts, where a clause over the
+    -- `err` of a `Result Unit _` loses its quantifier, which `grind` would not instantiate
+    let calleePosts := (callees.eraseDups.filter fun c =>
+      (findFn? env c).any (·.effectful) && env.contains (c ++ `Post)).map fun c => mkCIdent (c ++ `Post)
+    let errIds := #[``forall_const, ``Millipede.Result.err.injEq, ``forall_eq', ``forall_eq].map
+      mkCIdent
+    let worldIds := worldLemmas.map mkCIdent ++ calleePosts.toArray ++ errIds
+    let admitArgs ← admitLemmas info callees
     let ctx := mkIdent `__mp_ctx
     -- the hypothesis that the arguments are admitted is read before `vcgen`, and afterwards only
     -- the goals are, so that the calls in the hypotheses of `Spec.bind_ite` keep the arguments that
     -- the facts of `effectHyps` name
     let tacs := #[← `(tactic| intro $ctx $(mkIdent `__mp_meets) $(mkIdent `__mp_world)),
-        ← `(tactic| intros), ← `(tactic| (try simp (disch := omega) only [$admitArgs,*] at *))] ++
+        ← `(tactic| intros), ← `(tactic| (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*] at *))] ++
       fxSetup ++ haves ++
       -- the goals `vcgen` leaves no longer need the triples, which would slow `grind` down
       #[← `(tactic| $vc:tactic)] ++
@@ -382,8 +411,9 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
       (← invTerms.toList.reverse.mapM fun t => `(tactic| all_goals (try exact $t:term))).toArray ++
       #[← `(tactic| all_goals ((try clear $fxIds* $(mkIdent `__mp_meets)) <;> mp_split_hyps <;>
           (try mp_simp_facts [$post:ident, $worldIds,*]) <;> (try subst_vars) <;>
+          (try mp_simp_facts [$errIds,*]) <;>
           (try simp only [↓ List.append_assoc, $worldArgs,*]) <;>
-          (try simp (disch := omega) only [$admitArgs,*]) <;> $grind:tactic))]
+          (try simp (disch := first | omega | mp_same_ty) only [$admitArgs,*]) <;> $grind:tactic))]
     return ← `(tactic| mp_first_error ($tacs;*))
   let tacs := haves.push (← `(tactic| ($vc <;> $grind:tactic)))
   `(tactic| (intros; first

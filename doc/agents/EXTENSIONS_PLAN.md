@@ -98,6 +98,27 @@ Each line gives the lead's verdict and what the agent judged, briefly.
 - G1, the C headline for AArch64 and RISC-V: proved. A Millipede function exported to C with a
   hidden result still deviates from AAPCS64 on AArch64, which passes the pointer in `x8`. Fixing it
   reshapes the realisation statements in `Link`, so it waits until nobody else is editing there.
+- G4, generic instances under the headline: the composition is proved, for modules that define
+  only generic functions or none. It rests on the new open claim `Link.InstanceCost.Statement`,
+  which is false for most example instances, by up to six times. The cause is that generic
+  declarations bound cost under the cost model rather than from the code. Until N5 fixes that, the
+  headline is vacuous for generic programs.
+- C1, `Vec`, `Ring` and `SortedVec`: keep. A reactor's invariant becomes list membership, and the
+  timer example's preservation proof is one line. Loops remain the hard part. Each needs a bound,
+  a break, an invariant written by hand, and proof cases that vcgen numbers by position, so the
+  names shift when a body changes. Generators would hide the bound and the break but not the
+  invariant, so the evidence does not call for them. Stable names for proof obligations, with
+  invariants written at the loop, are the next need at scale, and V1 builds them.
+- G2, `keeps` and `atomic` for effectful and generic functions: keep. The connection table now
+  serves real I/O, and its facts across steps hold over any number of steps whatever the world
+  answers. Atomic exclusive slices work for the callee, but a caller cannot yet lend a cut slice
+  to an atomic callee, because `grind` fails over dependent vector lengths. Deriving `Data.Inj` and
+  `Data.Fits` lets callers read structure results of effectful calls, which helps every server.
+- C2, `Map` and `Links`: keep. An LRU cache server proves its invariant from the models alone,
+  and it compiles, links and runs. Most of the effort was friction rather than mathematics.
+  Comparisons at `usize` are opaque to `omega`, call safety reads only a callee's precondition or
+  ghost fields, and case names shift. The `atomic` clauses of `Map.insert` and `Map.remove` are
+  not proved by the automation.
 - The inliner never substitutes a callee with a slice parameter, a non-tail `return` or a second
   level of nesting, and leaves a call without saying so. A sticky writer's `put` is therefore a call
   per byte. I1 passes slices through and warns when an `inline` function can never be substituted.
@@ -156,8 +177,9 @@ minutes, and the following rules add to them.
   to the shared files `Meta/Check.lean`, `Meta/Translate.lean`, `Meta/Command.lean`,
   `Meta/Registry.lean`, `Meta/Ir.lean`, `Meta/Statements.lean` and `Compile/Driver.lean` small and
   additive: a new constructor, a new field with a default, a call into your file.
-- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild, and run
-  `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
+- Before reporting, merge the current `main` into your branch (`git merge main`), rebuild every
+  target with `lake build Millipede Millipede.Tests MillipedeLib Millipede.Examples
+  Millipede.Tests.Programs MillipedeMulti`, and run `scripts/quick.sh`, your tests, and `scripts/test-multimodule.sh` and `scripts/test-examples.sh`
   when you touched the elaborator or the driver.
 - Write a non-trivial example of your feature, a piece of a realistic larger program such as a
   protocol handler, a codec or a table of a server, under `Millipede/Examples/` or

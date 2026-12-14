@@ -69,8 +69,10 @@ theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) (cProve
     obtain ⟨step, stepMember, parts, partsOk, fn, fnMember, siteMember⟩ :=
       ((sites steps compiles) site).mp member
     obtain ⟨index, found⟩ := List.getElem?_of_mem stepMember
+    obtain ⟨parts', stepFacts⟩ := (compiles.compile index step found).compiles.facts
+    obtain rfl : parts' = parts := Except.ok.inj (stepFacts.partsOk.symm.trans partsOk)
     refine ⟨step.unit, List.mem_append_right _ ?_,
-      Driver.compileUnit_externs (compiles.compile index step found).compiled partsOk fnMember
+      Driver.cImports_externs stepFacts.cImports fnMember
         (List.mem_map_of_mem (f := Prod.fst) siteMember)⟩
     rw [compiles.units]
     exact List.mem_map_of_mem stepMember

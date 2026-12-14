@@ -140,6 +140,10 @@ def tupleParts (t : Term) (finals : Nat) : MetaM (Array Term) := do
 def FnDecl.paramIdents (info : FnDecl) : Array Ident :=
   info.params.toArray.map fun (x, _) => mkIdent x
 
+/-- Identifiers for the parameters of a generic function, which its statements bind first. -/
+def FnDecl.genericIdents (info : FnDecl) : Array Ident :=
+  info.generic.toArray.map fun (x, _) => mkIdent x
+
 /-- The `&mut` parameters of a function, whose final values it gives back, with the types of their
 final values. -/
 def FnDecl.finals (info : FnDecl) : List (Name × MTy) := finalsOf info.params
@@ -440,6 +444,24 @@ def addStatement (name : Name) (type value : Expr) (expose : Bool)
   enableRealizationsForConst name
   unless expose do addEqnLemmas name
 
+/-- A triple about an effectful function's normal form `fn` from its precondition to `post`, which
+reads the run's context, the world before the call, the arguments and the result: for every run
+whose callees meet their contracts, every world, and arguments that fit the signature. -/
+def effectStatement (info : FnDecl) (fn : Name)
+    (post : Expr → Expr → Array Expr → Expr → TermElabM Expr) : TermElabM Expr :=
+  withLocalDeclD `__mp_ctx (Lean.mkConst ``Millipede.Core.Ctx) fun ctx => do
+    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+    let meets ← mkAppM ``Millipede.Core.Env.Meets
+      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, Lean.mkConst (info.name ++ `specs)]
+    withLocalDeclD `__mp_world (Lean.mkConst ``Millipede.World) fun world =>
+    withParamVars info.params fun xs => do
+      -- for arguments of the signature's types, as every call passes
+      let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
+        #[Lean.mkConst (info.name ++ `sig), width, ← valsExpr xs]) (Lean.mkConst ``Bool.true)
+      let triple ← tripleExpr (← appExpr (Lean.mkConst fn) (#[ctx, world] ++ xs))
+        (← appExpr (Lean.mkConst (info.name ++ `Pre)) xs) (post ctx world xs)
+      mkForallFVars #[ctx] (← mkImp meets (← mkForallFVars (#[world] ++ xs) (← mkImp admits triple)))
+
 /-- The statement `f.spec` of a function: for all arguments, and for every value of the
 parameters of a generic function, the normal form meets the postcondition when the precondition
 holds. The proofs of the function's own theorems state it of the definition `fn` that holds the
@@ -451,25 +473,14 @@ def specStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
   let pre := Lean.mkConst (info.name ++ `Pre)
   let post := Lean.mkConst (info.name ++ `Post)
   if info.effectful then
-    return ← withLocalDeclD `__mp_ctx (Lean.mkConst ``Millipede.Core.Ctx) fun ctx => do
-    let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
-    let meets ← mkAppM ``Millipede.Core.Env.Meets
-      #[← mkAppM ``Millipede.Core.Ctx.env #[ctx], width, Lean.mkConst (info.name ++ `specs)]
-    withLocalDeclD `__mp_world (Lean.mkConst ``Millipede.World) fun world =>
-    withParamVars info.params fun xs => do
-      -- for arguments of the signature's types, as every call passes
-      let admits ← mkEq (← mkAppM ``Millipede.Core.Sig.admitsArgs
-        #[Lean.mkConst (info.name ++ `sig), width, ← valsExpr xs]) (Lean.mkConst ``Bool.true)
-      let postFn (r : Expr) : TermElabM Expr := do
-        let parts ← tuplePartExprs r (info.finals.length + 1)
-        let events ← withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
-          let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
-          let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
-          mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
-        mkAppM ``Exists #[events]
-      let triple ← tripleExpr (← appExpr (Lean.mkConst fn) (#[ctx, world] ++ xs)) (← appExpr pre xs)
-        postFn
-      mkForallFVars #[ctx] (← mkImp meets (← mkForallFVars (#[world] ++ xs) (← mkImp admits triple)))
+    return ← effectStatement info fn fun ctx world xs r => do
+      let width ← mkAppM ``Millipede.Core.Ctx.width #[ctx]
+      let parts ← tuplePartExprs r (info.finals.length + 1)
+      let events ← withLocalDeclD `__mp_events (Lean.mkConst ``Millipede.World) fun events => do
+        let extends_ ← mkEq parts.back! (← mkAppM ``HAppend.hAppend #[world, events])
+        let holds ← appExpr post (xs ++ parts.pop ++ #[world, events, width])
+        mkLambdaFVars #[events] (← mkAppM ``And #[extends_, holds])
+      mkAppM ``Exists #[events]
   -- a generic function's specification holds for every value of its parameters
   withGenericVars info false fun gs => withParamVars info.params fun xs => do
     let postFn (r : Expr) : TermElabM Expr := do
@@ -489,22 +500,43 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
 /-- The clause of atomicity of a function marked `atomic`, as a contract over its parameters, its
 result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
 def atomicClause (info : FnDecl) : TermElabM Expr := do
-  let eqs ← info.finals.mapM fun (x, _) => `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
+  -- an exclusive slice's final value is an array of its length, which holds its elements unchanged
+  -- when it is the array `toVector` gives
+  let eqs ← info.finals.mapM fun (x, ty) =>
+    if ty matches .final _ (.slice ..) then
+      `($(mkIdent (x.appendAfter "'")) = Millipede.Slice.toVector $(mkIdent x))
+    else `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
   let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
   let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)
   let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
   elabContract (info.params ++ [(`result, info.result)] ++ primed) stx
 
 /-- The statement `f.atomic` of a function marked `atomic`: where the precondition holds, the
-normal form `fn` gives a result that meets the clause of atomicity. -/
-def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr := do
+normal form `fn` gives a result that meets the clause of atomicity. An effectful function's is
+stated as its specification is, and says nothing of the world, which an `err` may have
+advanced. -/
+def atomicStatement (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
+  withParamsOf info do
+  -- an effectful function's holds as its specification does, and the world may have advanced
+  if info.effectful then
+    let atomic ← atomicClause info
+    return ← effectStatement info fn fun _ _ xs r => do
+      let parts ← tuplePartExprs r (info.finals.length + 1)
+      return (mkAppN atomic (xs ++ parts.pop)).headBeta
+  -- a generic function's holds for every value of its parameters
+  withGenericVars info false fun gs => do
   let atomic ← atomicClause info
   withParamVars info.params fun xs => do
     let post (r : Expr) : TermElabM Expr := do
       return (mkAppN atomic (xs ++ (← tuplePartExprs r info.finals.length))).headBeta
     let triple ← tripleExpr (← appExpr (mkConst fn) xs) (← appExpr (mkConst (info.name ++ `Pre)) xs)
       post
-    mkForallFVars xs triple
+    mkForallFVars (gs ++ xs) triple
+
+/-- The statement `f.keeps` that `keepsStatement` gives, which a generic function's states for
+every value of its parameters. -/
+def keepsStatementOf (info : FnDecl) (fn : Name := info.name) : TermElabM Expr :=
+  withParamsOf info (keepsStatement info fn (withGenericVars info false))
 
 /-- `f` applied to the arguments `xs`, which is `f` itself when there are none. -/
 def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs : Array Ident) :
@@ -512,7 +544,7 @@ def appIdents {m : Type → Type} [Monad m] [MonadQuotation m] (f : Ident) (xs :
   if xs.isEmpty then pure f else `($f $xs*)
 
 /-- The statement that `mp` gives the contract theorem `thm` of the function `decl`: `f.spec`
-states `specStatement`, `f.atomic` states `atomicStatement`, `f.keeps` states `keepsStatement`,
+states `specStatement`, `f.atomic` states `atomicStatement`, `f.keeps` states `keepsStatementOf`,
 and `f.safe`, `f.contract`, `f.denote_eq` and `f.cost_le` state `f.SafeGoal`, `f.Contract`,
 `f.DenoteEq` and `f.CostLe`. -/
 def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := do
@@ -525,7 +557,7 @@ def contractStatement (decl : FnDecl) (thm : Name) : TermElabM (Option Expr) := 
   | .str _ "contract" => goal `Contract
   | .str _ "denote_eq" => goal `DenoteEq
   | .str _ "cost_le" => goal `CostLe
-  | .str _ "keeps" => return some (← keepsStatement decl)
+  | .str _ "keeps" => return some (← keepsStatementOf decl)
   | _ => return none
 
 /-- Define the normal form `f` as an alias of `hidden`, the private definition that holds its

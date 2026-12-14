@@ -102,6 +102,56 @@ def enumDataInstance (decl : Name) : CommandElabM Unit := do
     elabCommand (← `(@[simp] public theorem $thm $binders* $fieldBinders* :
         Millipede.Data.toVal $pat = $val := (rfl)))
 
+/-- Add the instance `cls` of the structure or enum `decl`, named `decl ++ inst`, over the
+instances `cls` of its type parameters, proved by `tac` after taking the value apart by its
+constructor; a type for which `tac` fails gets none. -/
+def derivedFact (decl inst cls : Name) (binder : Name) (tac : TSyntax `tactic) :
+    CommandElabM Unit := do
+  let head ← liftTermElabM <| withInstanceHead decl fun head _ => pure head
+  let binders : Array (TSyntax ``Lean.Parser.Term.bracketedBinder) ←
+      head.binders.flatMapM fun (b : TSyntax ``Lean.Parser.Term.bracketedBinder) => do
+    match b with
+    | `(bracketedBinder| [Millipede.Data $x]) =>
+      return #[b, ← `(bracketedBinder| [$(mkCIdent cls):ident $x])]
+    | _ => return #[b]
+  let env ← getEnv
+  let before := (← get).messages
+  elabCommand (← `(public instance $(rootIdent (decl ++ inst)):ident $binders* :
+      $(mkCIdent cls) $head.self := ⟨fun $(mkIdent binder) => by $tac:tactic⟩))
+  if errorCount (← get).messages > errorCount before then
+    setEnv env
+    modify ({ · with messages := before })
+
+/-- The rewrite rules of the encoding of `decl`'s own constructors, and not of its fields' types. -/
+def encodingLemmas (decl : Name) : CommandElabM (List Name) := do
+  let env ← getEnv
+  return ((decl ++ `toVal_eq) :: (List.range 256).map fun k =>
+    decl ++ Name.appendIndexAfter `toVal_eq k).filter env.contains
+
+/-- The `Data.Inj` and `Data.Fits` instances of a structure or an enum, whose encoding loses
+nothing and fits its Core type when its fields' encodings do. Two values with one encoding have
+the same constructor, by its tag, and fields with one encoding each, and a ghost field is a proof.
+A value fits field by field, each field read as a whole by `Data.admits_of_fits`. A type with a
+field whose type has no such instance gets none: its values are then not read back from an
+effectful call, or its admission is proved field by field at each call. -/
+def factInstances (decl : Name) : CommandElabM Unit := do
+  let lemmas (names : List Name) := names.toArray.mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let enc ← encodingLemmas decl
+  let injLemmas ← lemmas (enc ++ [``Millipede.Core.Val.agg.injEq, ``Millipede.Core.Val.enum.injEq,
+    ``List.cons.injEq, ``and_true, ``Millipede.Data.toVal_inj])
+  let (a, b, h) := (mkIdent `a, mkIdent `b, mkIdent `h)
+  derivedFact decl `instDataInj ``Millipede.Data.Inj `a (← `(tactic|
+    (intro $b:ident $h:ident; cases $a:ident <;> cases $b:ident <;>
+      (try simp only [$injLemmas,*] at $h:ident) <;> simp_all)))
+  let fitsLemmas ← lemmas ([decl ++ `layout_ty] ++ enc ++ [``Millipede.Data.admits_struct,
+    ``Millipede.Data.admitsAll_cons, ``Millipede.Data.admitsAll_nil, ``Millipede.Data.admits_enum,
+    ``Millipede.Data.admitsAt_zero, ``Millipede.Data.admitsAt_succ, ``Millipede.Data.admits_unit,
+    ``Bool.and_true, ``Millipede.Data.toVal_unit])
+  derivedFact decl `instDataFits ``Millipede.Data.Fits `w (← `(tactic|
+    (intro $a:ident; cases $a:ident <;>
+      simp (disch := mp_same_ty) only [↓ Millipede.Data.admits_of_fits, $fitsLemmas,*])))
+
 /-- The entries that the attribute `grind` has added in this file, the newest first. -/
 def grindEntries (env : Environment) : List (ScopedEnvExtension.Entry Grind.Entry) :=
   (Grind.grindExt.ext.getState env).newEntries
@@ -199,6 +249,7 @@ def mkDataInstances (decls : Array Name) : CommandElabM Bool := do
     else
       return false
     liftTermElabM <| layoutTheorem decl
+    factInstances decl
   return true
 
 /-- Declare each of `decls` linear, for every value of its parameters. `Data` is derived after

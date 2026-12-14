@@ -201,6 +201,10 @@ theorem Range.split_usize {n : Nat} {pref suff : List Nat} {cur : Nat}
   simp only [Scalar.toNat_usize] at this
   omega
 
+/-- A loop over `0...<n` of sizes runs `n` times. -/
+theorem length_range_usize (n : Nat) : ({ lo := 0, hi := n } : Range usize).toList.length = n := by
+  simp [Range.toList]
+
 /-- A loop over a range is a loop over its list of counter values, so `vcgen` proves it with an
 invariant over the values done and the values left. -/
 @[spec] theorem Range.forIn_eq {α β : Type} {m : Type → Type} [Monad m] [Counter α] (r : Range α)
