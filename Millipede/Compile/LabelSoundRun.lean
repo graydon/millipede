@@ -6,11 +6,18 @@ public import Millipede.Compile.BorrowSoundCall
 /-!
 # One run of a term the label check accepts
 
-A run of a term that Core's label check accepts keeps the facts `Holds` states of its store, gives
-back values without references, and under a secret program counter changes no public cell and no
-event and leaves its block early only where the check says it may. `run` proves this by structural
-induction over the term, one lemma per constructor, and `exit_result` proves that the check allows
-an early exit under a secret program counter only when the function's result is secret.
+A run of a term that Core's label check accepts keeps what `Holds` says of its store and gives
+back values without references. Under a secret program counter it also changes no public cell and
+no event, and it leaves its block early only where the check's outcome says that it may. `run`
+proves this by structural induction over the term, with one lemma per constructor, and `runArms`
+proves it of the arms of a `match`.
+
+Each constructor's lemma reads what the check gave the term's parts from an inversion lemma such
+as `check_letIn`. `Holds.set` and `Holds.writeBack` cover the writes of assignments and calls,
+`refBound_run` covers the reference or slice a `let` binds, and `call_run` covers calls, whose
+callees meet `EnvLabelled`. `check_bounded` proves that the check gives a value at least the
+program counter's label, which `assign_run` uses, and `exit_result`, that the check allows an
+early exit under a secret program counter only when the function's result is secret.
 -/
 
 @[expose] public section
@@ -23,7 +30,10 @@ open Millipede.Borrow.NoAlias (refFree pointsBelow allPointBelow allPointBelow_i
   held_set_sublist held_of_refFree pointsBelow_of_held mapM_getElem? passArgs_getElem?
   callExtern_refFree)
 
-/-! ## What the check gives -/
+/-! ## What the check gives
+
+Each lemma below reads, from a check of a term that succeeded, the checks of its parts and the
+outcome built from them. -/
 
 /-- A step of the check succeeds only when the step before it does. -/
 theorem ok_of_bind {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
@@ -115,7 +125,8 @@ theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar}
     ∃ inner o, (pc = true → inner = true) ∧
       check scope (⟨inner, false⟩ :: cells) inner body = .ok o ∧
       (out = .at pc false o.exit ∨ inner = false ∧
-        ∃ o', check scope (⟨true, false⟩ :: cells) true body = .ok o' ∧ out = .at pc false o'.exit) := by
+        ∃ o', check scope (⟨true, false⟩ :: cells) true body = .ok o' ∧
+          out = .at pc false o'.exit) := by
   simp only [check] at h
   obtain ⟨ll, hll, h⟩ := ok_of_bind h
   obtain ⟨lh, hlh, h⟩ := ok_of_bind h
@@ -174,6 +185,11 @@ theorem Bounded.at {scope : Scope} {pc value exit : Bool} (ok : exit = true → 
     Bounded scope pc (.at pc value exit) :=
   ⟨fun e => by simp [Out.at, e], ok⟩
 
+/-- Two early exits joined need a secret result when each does. -/
+theorem exit_or {a b result : Bool} (ha : a = true → result = true) (hb : b = true → result = true) :
+    (a || b) = true → result = true := by
+  cases a <;> simp_all
+
 mutual
 /-- **The check bounds the labels it gives**: a term's value label is at least the program
 counter, and a term may leave early under a secret program counter only when the function's result
@@ -191,34 +207,26 @@ theorem check_bounded (scope : Scope) : ∀ (e : Exp) (cells : List Cell) (pc : 
   | .letIn _ bound body, cells, pc, out, h => by
     rcases check_letIn h with ⟨target, -, -, hb⟩ | ⟨-, b, secret, o, hb, ho, rfl⟩
     · exact check_bounded scope body _ _ _ hb
-    · exact Bounded.at fun e => by
-        rcases Bool.or_eq_true_iff.mp e with e | e
-        · exact (check_bounded scope bound _ _ _ hb).exit e
-        · exact (check_bounded scope body _ _ _ ho).exit e
+    · exact Bounded.at (exit_or (check_bounded scope bound _ _ _ hb).exit
+        (check_bounded scope body _ _ _ ho).exit)
   | .assign _ rhs, _, _, _, h => by
     obtain ⟨r, -, hr, -, -, rfl⟩ := check_assign h
     exact Bounded.at (check_bounded scope rhs _ _ _ hr).exit
   | .seq first second, _, _, _, h => by
     obtain ⟨a, b, ha, hb, rfl⟩ := check_seq h
-    exact Bounded.at fun e => by
-      rcases Bool.or_eq_true_iff.mp e with e | e
-      · exact (check_bounded scope first _ _ _ ha).exit e
-      · exact (check_bounded scope second _ _ _ hb).exit e
+    exact Bounded.at (exit_or (check_bounded scope first _ _ _ ha).exit
+      (check_bounded scope second _ _ _ hb).exit)
   | .ite _ t f, _, _, _, h => by
     obtain ⟨_, ot, of, -, ht, hf, rfl⟩ := check_ite h
-    exact Bounded.at fun e => by
-      rcases Bool.or_eq_true_iff.mp e with e | e
-      · exact (check_bounded scope t _ _ _ ht).exit e
-      · exact (check_bounded scope f _ _ _ hf).exit e
+    exact Bounded.at (exit_or (check_bounded scope t _ _ _ ht).exit
+      (check_bounded scope f _ _ _ hf).exit)
   | .matchEnum _ arms, _, _, _, h => by
     obtain ⟨_, o, -, ho, rfl⟩ := check_matchEnum h
     exact Bounded.at (checkArms_bounded scope arms _ _ _ ho).exit
   | .switch _ _ arms dflt, _, _, _, h => by
     obtain ⟨_, oa, od, -, ha, hd, rfl⟩ := check_switch h
-    exact Bounded.at fun e => by
-      rcases Bool.or_eq_true_iff.mp e with e | e
-      · exact (checkArms_bounded scope arms _ _ _ ha).exit e
-      · exact (check_bounded scope dflt _ _ _ hd).exit e
+    exact Bounded.at (exit_or (checkArms_bounded scope arms _ _ _ ha).exit
+      (check_bounded scope dflt _ _ _ hd).exit)
   | .loop _ _ _ _ body, _, _, _, h => by
     obtain ⟨_, o, -, ho, rfl | ⟨-, o', ho', rfl⟩⟩ := check_loop h
     · exact Bounded.at (check_bounded scope body _ _ _ ho).exit
@@ -236,10 +244,7 @@ theorem checkArms_bounded (scope : Scope) : ∀ (arms : ExpList) (cells : List C
     obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
     have one := check_bounded scope e _ _ _ ho
     have rest := checkArms_bounded scope es _ _ _ hos
-    exact ⟨fun e => by simp [one.value e], fun e => by
-      rcases Bool.or_eq_true_iff.mp e with e | e
-      · exact one.exit e
-      · exact rest.exit e⟩
+    exact ⟨fun e => by simp [one.value e], exit_or one.exit rest.exit⟩
 end
 
 /-- **An early exit needs a secret result**: a term the check accepts leaves early under a secret
@@ -319,21 +324,6 @@ def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
 
 /-! ## Terms that only compute a value -/
 
-theorem binOp_free {width : Width} {op : BinOp} {ty : Scalar} {a b : Nat} {v : Val}
-    (h : op.apply width ty a b = some v) : refFree v = true := by
-  cases op <;> simp only [BinOp.apply, Scalar.result] at h <;> (try split at h) <;> cases h <;> rfl
-
-theorem checkedOp_free {width : Width} {op : CheckedOp} {ty : Scalar} {a b : Nat} {v : Val}
-    (h : op.apply width ty a b = some v) : refFree v = true := by
-  simp only [CheckedOp.apply] at h
-  split at h
-  · cases op <;> simp only [Option.some.injEq] at h <;> subst h <;> split <;> rfl
-  · cases h
-
-theorem unOp_free {width : Width} {op : UnOp} {ty : Scalar} {a : Nat} {v : Val}
-    (h : op.apply width ty a = some v) : refFree v = true := by
-  cases op <;> simp only [UnOp.apply] at h <;> (try split at h) <;> cases h <;> rfl
-
 theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
   intro cells pc out st r h holds ev
   simp only [check] at h
@@ -341,29 +331,20 @@ theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.atom_free hl hv)
 
-theorem bin_run (scope : Scope) (ctx : Ctx) (op : BinOp) (ty : Scalar) (a b : Atom) :
-    RunOk scope ctx (.bin op ty a b) := by
+/-- An operation on scalars gives a scalar or a `Result` of one, which holds no reference. -/
+theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
+    (arith : (∃ op ty a b, e = .bin op ty a b) ∨ (∃ op ty a b, e = .checked op ty a b) ∨
+      ∃ op ty a, e = .un op ty a) : RunOk scope ctx e := by
   intro cells pc out st r h holds ev
-  simp only [Exp.eval] at ev
-  split at ev <;> try cases ev
-  obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
-  exact Ran.value holds (binOp_free hv)
-
-theorem checked_run (scope : Scope) (ctx : Ctx) (op : CheckedOp) (ty : Scalar) (a b : Atom) :
-    RunOk scope ctx (.checked op ty a b) := by
-  intro cells pc out st r h holds ev
-  simp only [Exp.eval] at ev
-  split at ev <;> try cases ev
-  obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
-  exact Ran.value holds (checkedOp_free hv)
-
-theorem un_run (scope : Scope) (ctx : Ctx) (op : UnOp) (ty : Scalar) (a : Atom) :
-    RunOk scope ctx (.un op ty a) := by
-  intro cells pc out st r h holds ev
-  simp only [Exp.eval] at ev
-  split at ev <;> try cases ev
-  obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
-  exact Ran.value holds (unOp_free hv)
+  rcases arith with ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, rfl⟩ <;>
+    simp only [Exp.eval] at ev <;> split at ev <;> (try cases ev) <;>
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev <;> refine Ran.value holds ?_
+  · cases op <;> simp only [BinOp.apply, Scalar.result] at hv <;> (try split at hv) <;> cases hv <;>
+      rfl
+  · simp only [CheckedOp.apply] at hv
+    split at hv <;> cases op <;> simp only [Option.some.injEq, reduceCtorEq] at hv <;> subst hv <;>
+      split <;> rfl
+  · cases op <;> simp only [UnOp.apply] at hv <;> (try split at hv) <;> cases hv <;> rfl
 
 theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
   intro cells pc out st r h holds ev
@@ -414,7 +395,8 @@ theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
 
 /-- A reference made outside a `let` is refused. -/
 theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp)
-    (ref : (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨ ∃ x p lo hi, e = .slice x p lo hi) :
+    (ref : (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨
+      ∃ x p lo hi, e = .slice x p lo hi) :
     RunOk scope ctx e := by
   intro cells pc out st r h
   rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases h
@@ -527,7 +509,8 @@ theorem CellOk.top {cells : List Cell} {target : Bool} {v : Val} {path : Path}
     CellOk (⟨target, true⟩ :: cells) 0 ⟨target, true⟩ v := by
   refine ⟨nofun, fun _ => ⟨path, points, by simp; omega, ?_⟩⟩
   show (⟨target, true⟩ :: cells)[(cells.length + 1) - 1 - path.root]? = _
-  rw [show cells.length + 1 - 1 - path.root = (cells.length - 1 - path.root) + 1 by have := lies.1; omega]
+  have lt := lies.1
+  rw [show cells.length + 1 - 1 - path.root = (cells.length - 1 - path.root) + 1 by omega]
   exact lies.2
 
 /-- A cell that holds a reference or slice points into an older cell of its label. -/
@@ -755,8 +738,8 @@ theorem writesOk_secret :
   | [], _, _, _, _, _, _, _, ht, _, _ => by simp at ht
   | ty :: tys, a :: as, l :: ls, finals, h, i, t, l', ht, ex, hl => by
     simp only [writesOk] at h
-    have later : ∀ {finals}, writesOk true tys as ls finals = .ok () → ∀ i, (ty :: tys)[i + 1]? = some t →
-        (l :: ls)[i + 1]? = some l' → l' = true := fun h i ht hl =>
+    have later : ∀ {finals}, writesOk true tys as ls finals = .ok () → ∀ i,
+        (ty :: tys)[i + 1]? = some t → (l :: ls)[i + 1]? = some l' → l' = true := fun h i ht hl =>
       writesOk_secret h i t l' (by simpa using ht) ex (by simpa using hl)
     split at h
     · split at h
@@ -884,7 +867,8 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
   rename_i result hcall
   obtain ⟨st', hw, rfl⟩ := Option.map_eq_some_iff.mp ev
   -- each argument points into a cell of its label, or holds no reference
-  have each : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v → ∃ l, ls[i]? = some l ∧
+  have each : ∀ (i : Nat) (ty : Ty) (v : Val), sig.params[i]? = some ty → vals[i]? = some v →
+      ∃ l, ls[i]? = some l ∧
       (ty.isByRef = true → ∃ path, v.target = some path ∧ LiesIn cells path l) ∧
         (ty.isByRef = false → refFree v = true) := by
     intro i ty v hty hv
@@ -893,7 +877,8 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
     exact ⟨l, hl, holds.arg hal hav⟩
   have passedFree := holds.passArgs (fun i ty v hty hv => by
     obtain ⟨l, -, byRef, byVal⟩ := each i ty v hty hv
-    exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩, byVal⟩)
+    exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩,
+      byVal⟩)
     hpassed
   -- what the callee gives back holds no reference
   have back : refFree result.result = true ∧ ∀ f ∈ result.finals, refFree f = true := by
@@ -905,7 +890,8 @@ theorem call_run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled sco
       obtain ⟨path, points, lies⟩ := byRef (isByRef_of_isExclusive ex)
       exact ⟨path, l, points, lies, fun e => writesOk_secret (e ▸ writes) i ty l hty ex hl⟩)
     back.2 hw
-  refine ⟨⟨written.1.length, written.1.cell⟩, back.1, fun e => ⟨(written.2 e).same, ?_⟩, nofun⟩
+  refine ⟨⟨written.1.length, written.1.cell⟩, back.1, fun e => ⟨(written.2 e).same, ?_⟩,
+    nofun⟩
   -- under a secret program counter the callee is a function that keeps the world
   have quiet := reach e
   cases callee with
@@ -920,9 +906,9 @@ term. -/
 theorem runs {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
     (width : Width) (o : Oracle) : (e : Exp) → RunOk scope ⟨width, env o, o⟩ e
   | .atom a => atom_run _ _ a
-  | .bin op ty a b => bin_run _ _ op ty a b
-  | .checked op ty a b => checked_run _ _ op ty a b
-  | .un op ty a => un_run _ _ op ty a
+  | .bin op ty a b => arith_run _ _ _ (.inl ⟨op, ty, a, b, rfl⟩)
+  | .checked op ty a b => arith_run _ _ _ (.inr (.inl ⟨op, ty, a, b, rfl⟩))
+  | .un op ty a => arith_run _ _ _ (.inr (.inr ⟨op, ty, a, rfl⟩))
   | .read p => read_run _ _ p
   | .borrow x p => ref_run _ _ _ (.inl ⟨x, p, rfl⟩)
   | .borrow2 p q => ref_run _ _ _ (.inr (.inl ⟨p, q, rfl⟩))
