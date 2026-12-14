@@ -181,6 +181,13 @@ message broker or key-value server, a constant-time cipher, and a compressor wit
 reference manual gains the new features, a second agent reads it cold, and `NEXT.md` and the
 extension documents are brought up to date.
 
+Phase 4 takes the gaps that more than one report named. H1 lets a caller lend a cut slice to an
+`atomic` callee. H2 lends slices, writers and cursors to generic instances. H3 removes the
+friction of `usize` in contracts and in the bridge to Core. H4 makes hidden results on AArch64
+follow AAPCS64. H5 makes the declared cost that the headline uses the `cost` clause of the source,
+linear in the lengths of the inputs. V1 writes loop invariants at the loop and names the goals of
+vcgen by their origin.
+
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.
 
