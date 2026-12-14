@@ -105,10 +105,12 @@ def nameHyps (goal : MVarId) (o : Origin) : MetaM MVarId := goal.withContext do
   if o.kind != `loop_step && o.kind != `loop_exit then return goal
   -- the parts of the state come before the first proposition, which is the invariant
   let props ← rest.mapM fun d => isProp d.type
-  let state := (rest.zip props).toList.takeWhile (!·.2) |>.map (·.1)
+  let parts := (rest.zip props).toList.takeWhile (!·.2) |>.map (·.1)
+  -- a loop that carries no variable carries `()`, which has no name
+  let state := parts.filter fun d => !(d.type.isConstOf ``PUnit || d.type.isConstOf ``Unit)
   if state.length == o.state.length then
     for (d, n) in state.zip o.state do goal ← goal.rename d.fvarId n
-  if let some inv := rest[state.length]? then goal ← goal.rename inv.fvarId `hinv
+  if let some inv := rest[parts.length]? then goal ← goal.rename inv.fvarId `hinv
   return goal
 
 /-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in, and
