@@ -74,6 +74,12 @@ def originOf? (d : LocalDecl) : Option Origin := do
   return { decl := d, pref := ← nameOf? pref, suff := ← nameOf? suff, counter := ← nameOf? counter,
            state := ← namesOf? state, kind := ← nameOf? kind }
 
+/-- The hypothesis `d` with the name of its branch, if it is a `Branch.Taken`. -/
+def takenOf? (d : LocalDecl) : Option (LocalDecl × String) :=
+  match d.type.getAppFnArgs with
+  | (``Millipede.Branch.Taken, #[.lit (.strVal s)]) => some (d, s)
+  | _ => none
+
 /-- The name of the goals that fall in the part `o` of a loop's proof. -/
 def Origin.tag (o : Origin) : Name := o.kind ++ o.counter
 
@@ -115,13 +121,17 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
         then some c.getPrefix else none
     | _ => none
   let place := (origins.back?.map (·.tag)).getD .anonymous
-  let tag := if failure then `obligation ++ place
+  let kind := if failure then `obligation ++ place
     else if let some c := callee? then `pre ++ c
     else if origins.isEmpty then `post else place
+  -- the branches taken, in the order the program takes them
+  let taken := decls.filterMap takenOf?
+  let tag := taken.foldl (fun t (_, n) => t.str n) kind
   let mut goal := goal
   -- the hypotheses of an outer loop are named first, so an inner loop's shadow them
   for o in origins do goal ← nameHyps goal o
   for o in origins do goal ← goal.clear o.decl.fvarId
+  for (d, _) in taken do goal ← goal.clear d.fvarId
   for d in decls do
     if (← instantiateMVars d.type).isAppOf ``Lean.Order.top then goal ← goal.tryClear d.fvarId
   goal.setTag tag
@@ -162,8 +172,12 @@ syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
     | throwError "`mp_vcgen` proves the specification of a Millipede function"
   let fn := pre.constName!.getPrefix
   let body : Term := mkCIdent (hiddenName env fn)
-  let args ← (#[body, mkCIdent (fn ++ `Pre), mkCIdent (fn ++ `Post)] ++ extra).mapM fun t =>
+  let args ← (#[body, mkCIdent (fn ++ `Pre), mkCIdent (fn ++ `Post),
+      mkCIdent ``Millipede.Branch.arm_spec] ++ extra).mapM fun t =>
     `(Lean.Parser.Tactic.simpLemma| $t:term)
+  -- a branch is read through `Branch.arm_spec`, which labels its goals, rather than unfolded
+  let erase ← `(Lean.Parser.Tactic.simpErase| -$(mkCIdent ``Millipede.Branch.arm):ident)
+  let args := args.push ⟨erase.raw⟩
   evalTactic (← `(tactic| vcgen [$args,*]))
   evalTactic (← `(tactic| mp_name_vcs))
   -- a loop's bound is a fact about numbers that the range's bounds give
