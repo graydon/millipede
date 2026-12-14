@@ -690,4 +690,13 @@ theorem fields_words {n : Nat} (v : Vector Millipede.Lib.LE4 n) (w : Vector UInt
     simp only [List.map_cons, List.map_nil, leNum, List.foldr_cons, List.foldr_nil]
     omega
 
+/-- A sealed message is the ciphertext and then the tag over it, for the words of the key and the
+nonce. -/
+theorem aeadSeal_eq (K N A P kw nw ct tg : List Nat) (hk : kw = leWords K) (hn : nw = leWords N)
+    (hct : ct = encryptWords kw 1 nw P)
+    (htg : tg = mac ((serialize (blockOf (stateOf kw 0 nw))).take 32) (macData A ct)) :
+    aeadSeal K N A P = ct ++ tg := by
+  subst_vars
+  simp only [aeadSeal, tag, macKey, block, initState, encrypt]
+
 end Millipede.Examples.Rfc8439

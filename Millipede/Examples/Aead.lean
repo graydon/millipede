@@ -332,8 +332,12 @@ mp prove putTag by
 
 -- Seal `pt` with the additional data `aad` under `key` and `nonce`: write the ciphertext and its
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
+set_option mp.autoProve false in
 mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
-    (pt : &[Secret UInt8]) (out : &mut [UInt8]) : Result Unit usize := do
+    (pt : &[Secret UInt8]) (out : &mut [UInt8])
+    ensures ∀ n, result = ok n → n = pt.len + 16 ∧ (out'.toList.map UInt8.toNat).take n =
+      Rfc8439.aeadSeal (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+        (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat) : Result Unit usize := do
   let n := pt.len
   if maxLen < aad.len || maxLen < n then return err ()
   if out.len < 16 then return err ()
@@ -348,6 +352,52 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
   putTag (&mut w) (&tag)
   return ok w.pos
+
+mp prove aeadSeal by
+  mp_vcgen
+  mp_case post =>
+    first
+      | (simp [aeadSeal.Post]; done)
+      | (fail_if_success show aeadSeal.Post _ _ _ _ _ _ _); grind [aeadSeal.Pre]
+      | show aeadSeal.Post _ _ _ _ _ _ _
+        rename_i _ _ _ _ _ _ _ kw hkw _ nw hnw w0 hw0 _ sp hsp so hso w1 hw1 _ d1 b1 henc u1 hu1 d2 hd2
+          _ sa hsa sc hsc _ tg hmac _ hx w3 hw3 _ d3 b3 hput hw hd
+        simp only [aeadSeal.Post, keyWords.Post, nonceWords.Post, encryptTo.Post, macTag.Post,
+          putTag.Post, Window.pos, Slice.len, Nat.add_zero,
+          Nat.sub_zero, Nat.zero_add, and_self, ite_true, true_and, Slice.toList_ofVector,
+          Slice.toList_toVector, not_true_eq_false] at *
+        all_goals
+          obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw hkw
+          obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw hnw
+          rw [hsp] at henc
+          -- the ciphertext is the first `pt.len` bytes of `out` once `encryptTo` has written them
+          have hb1 : b1.lo = pt.toList.length := by
+            have := henc.1.1; have := hw1.1; have := hw0.1; omega
+          have hct : (d2.toList.map UInt8.toNat).take pt.toList.length =
+              encryptWords (nats kw) 1 (nats nw) (pt.toList.map UInt8.toNat) := by
+            show written _ _ = _
+            rw [hd2, ← hb1, henc.1.2 hWK hWN, hw1.1, hso, hw0.1, written, List.take_zero,
+              List.nil_append]
+          have hsc' : sc.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw)
+              (pt.toList.map UInt8.toNat) := by
+            rw [← hct, ← List.map_take]
+            split at hsc
+            · next h => rw [hsc, List.take_of_length_le (by simp; omega)]
+            · rw [hsc, List.drop_zero]
+          -- the tag follows it
+          have hpos : w.lo = pt.toList.length + 16 := by
+            have := hw.1; have := hput.1.1; have := hw3.1; have := hu1.1; omega
+          intro n hn
+          cases hn
+          refine ⟨hpos, ?_⟩
+          show written _ _ = _
+          rw [hd, hw.1, hput.1.2, hw3.1, hx, hu1.1, hb1]
+          rw [written, hct, Rfc8439.aeadSeal_eq _ _ (aad.toList.map UInt8.toNat)
+            (pt.toList.map UInt8.toNat) _ _ _ (serialize (nats tg)) hK hN rfl
+            (by rw [hmac hWK hWN, hsa, hsc'])]
+  all_goals first
+    | (simp_all [keyWords.Pre, nonceWords.Pre]; done)
+    | grind [encryptTo.Pre, macTag.Pre, putTag.Pre, encryptTo.Post]
 
 -- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
 -- whether a tag holds is what opening shows.
