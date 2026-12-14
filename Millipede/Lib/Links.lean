@@ -379,11 +379,9 @@ mp def Links.splice (l : &mut (Links n)) (j : usize) (p : usize) (q : usize)
     l.prev[q - 1] := j + 1
 
 mp prove Links.splice by
-  intro n l j p q
-  vcgen [Links.splice, Links.splice.Pre, Links.splice.Post]
+  mp_vcgen
   all_goals try simp only [Links.splice.Pre, beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals try contradiction
-  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := h_pre
   all_goals have := l.codes.1
   all_goals try omega
   all_goals try (unfold sizeMax at *; omega)
@@ -535,13 +533,12 @@ mp def Links.popFront (l : &mut (Links n)) requires l.Inv
   return ok j
 
 mp prove Links.popFront by
-  intro n l
-  vcgen [Links.popFront, Links.popFront.Pre, Links.popFront.Post]
+  mp_vcgen
   all_goals try simp only [Links.popFront.Pre, Links.popFront.Post, Links.unlink.Pre,
     Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
   -- the head is `0` for an empty list and the code of the first slot otherwise
   all_goals
-    have hw : l.Wf l.toList := ‹l.Inv›
+    have hw : l.Wf l.toList := h_pre
     have hh := hw.head
     have := head_lt l
     generalize l.toList = L at *
@@ -556,12 +553,11 @@ mp def Links.front (l : &(Links n)) requires l.Inv
   return ok (l.head - 1)
 
 mp prove Links.front by
-  intro n l
-  vcgen [Links.front, Links.front.Pre, Links.front.Post]
+  mp_vcgen
   all_goals try simp only [Links.front.Pre, Links.front.Post, beq_iff_eq, Scalar.toNat_usize] at *
   -- the head is `0` for an empty list and the code of the first slot otherwise
   all_goals
-    have hw : l.Wf l.toList := ‹l.Inv›
+    have hw : l.Wf l.toList := h_pre
     have hh := hw.head
     generalize l.toList = L at *
     rcases L with _ | ⟨x, t⟩ <;> simp_all
@@ -573,8 +569,7 @@ mp def Links.clear (l : &mut (Links n)) ensures l'.Inv ∧ l'.toList = [] : Unit
   l.tail := 0
 
 mp prove Links.clear by
-  intro n l
-  vcgen [Links.clear, Links.clear.Pre, Links.clear.Post]
+  mp_vcgen
   -- each write keeps every code at most `n`
   all_goals try
     exfalso; apply ‹¬Codes _ _ _ _›

@@ -2781,5 +2781,9 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - Hypotheses that `vcgen` leaves anonymous for other reasons stay anonymous: the facts of a bound
   check on an index, the values a `match` arm binds and the final values of `&mut` arguments.
 - `Examples/LruCache.lean` (`Cache.touch`, `lookup`, `put`), `Lib/Map.lean` (`contains`, `find`,
-  `insert`, `update`, `remove`) and `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
-  `insertAfter`) use the names, with no hypothesis fetched by its type from a callee's contract.
+  `insert`, `update`, `remove`), `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
+  `insertAfter`) and `Examples/LruServer.lean` (`lruStep`) use the names, with no hypothesis
+  fetched by its type from a callee's contract. The proofs of `Links.splice`, `popFront`, `front`
+  and `clear`, of `Ring`'s `peekFront`, `pushBack` and `popFront`, of `Pool8.free` and of the twelve
+  byte-order accessors of `Lib/Bytes.lean` moved from `vcgen` and goals numbered `vcN` to
+  `mp_vcgen` and named goals.
