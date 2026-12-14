@@ -99,10 +99,9 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   hidden result still deviates from AAPCS64 on AArch64, which passes the pointer in `x8`. Fixing it
   reshapes the realisation statements in `Link`, so it waits until nobody else is editing there.
 - G4, generic instances under the headline: the composition is proved, for modules that define
-  only generic functions or none. It rests on the new open claim `Link.InstanceCost.Statement`,
-  which is false for most example instances, by up to six times. The cause is that generic
-  declarations bound cost under the cost model rather than from the code. Until N5 fixes that, the
-  headline is vacuous for generic programs.
+  only generic functions or none. The cost of an instance needs no claim, since N5: the compile
+  checks the declaration from the instance's code against its generic declaration, which
+  estimates that bound from the body.
 - C1, `Vec`, `Ring` and `SortedVec`: keep. A reactor's invariant becomes list membership, and the
   timer example's preservation proof is one line. Loops remain the hard part. Each needs a bound,
   a break, an invariant written by hand, and proof cases that vcgen numbers by position, so the

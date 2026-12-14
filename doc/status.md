@@ -118,13 +118,14 @@ RISC-V convention on those targets, by `Millipede.A64.hccall_step` and `Milliped
 
 The step bound is a generous bound against denial of service rather than a count. Each
 function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
-`Driver.costFactor` times the declared cost of the callee of each call in its code, rounded up to a
-power of two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
+the declared cost of each callee called outside a loop once and of each callee called in a loop
+once for each unit of cost the function charges, by `Lin.callBound`, rounded up to a power of
+two. The factor is one more than the steps of Lin a run may take, `Lin.tickSpan` of the
 allocated code for each of the `Lower.tickBound` units of cost the run charges and one span
 more. The compile of a module refuses it when some cycle of a function's allocated code charges
 no cost, or when its selected code is longer than the cost model allows for one pass over its
-body. Because a caller's cost multiplies each callee's by its own factor, the bound grows with the
-depth of calls as a product of factors. The link adds the reactor's own instructions
+body. Declared costs add along a chain of calls, and multiply only where a loop calls a function.
+The link adds the reactor's own instructions
 to the costs of `init` and `step` and rounds up to a power of two. A declared stack is the
 function's frame and the largest declared stack of its callees, not rounded. A C function declares
 its cost and its stack, which are trusted, with `mp extern c`, and a function that calls one that
@@ -136,8 +137,7 @@ headline needs the stack bound to show that the stack fits the loader's region. 
 programs that call C places an entry of each C function in the machine, whose call is one step, so
 it says nothing of the C code's own instructions. The headlines cover programs whose modules each
 define only generic functions or none, and whose instances `Separate` lists as compiles in the
-units of their generic functions, with the cost of each instance the open claim
-`Millipede.Link.InstanceCost.Statement`. The link refuses a symbol two units declare, a C function that no object
+units of their generic functions. The link refuses a symbol two units declare, a C function that no object
 defines or that a unit declares, a root whose starting value is not written as zero bytes or
 which cannot pass by reference, and an image whose numbers do not fit an ELF executable's
 fields.
@@ -150,18 +150,14 @@ the same reason.
 A generic function is compiled once for each instance a program calls, by
 `Millipede.Driver.withInstances` at the link, from the body the unit of its module holds, and
 `Millipede.Driver.compileInstance_ok` shows that a compiled instance has the symbol and signature
-its declaration gives, a stack within its declared stack, and a cost under the cost model,
-`Driver.modelCost`, within its declared cost. The cost of its code in machine steps is not
-checked against that declaration. `Millipede.Link.Separate` lists the unit of each instance as a
+its declaration gives, and a declaration from its code, `Driver.declare`, within its declared
+stack and cost. `Millipede.Link.Separate` lists the unit of each instance as a
 compile of its own, `Millipede.Link.CompileStep.Compiles.inst`, after the unit of its generic
 function and the units of the instances it calls, and `Millipede.Link.realise_steps` gives every
 function that is not generic code that realises its declaration, the functions of instances
-among them, when each instance's code costs at most its declaration, which is the open claim
-`Millipede.Link.InstanceCost.Statement`. That claim holds of some instances and not of others,
-because the declaration of a generic function bounds its cost under the cost model and not from
-code, so the headline covers a program with instances only when the claim holds of each of them;
-`Millipede/Tests/Programs/GenericHeadline.lean` computes it for the programs `generic` and
-`stack`, where it fails for the instances of `generic` and for three of the six of `stack`. A
+among them. The declaration of a generic function estimates its instances' code from the cost
+model, loosely: the instances of the programs `generic` and `stack` that call nothing declare
+100 to 800 times their code's cost. A
 module that defines generic functions and functions that are not generic is not covered, and
 neither is a function that is not generic calling an instance its own module defines. The Core
 statements of a generic function hold for every value of its parameters, and its callers cite

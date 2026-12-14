@@ -188,10 +188,16 @@ structure SelPlaced (t : SelTarget) (image : t.SelImage) : Prop where
   callees : t.CalleesWithin image.env image.placement image.calls image.cost (callSyms image.fn.code)
     image.fn.cHidden
 
-/-- Every symbol the function calls has a cost, none above `limit`, so a call of one takes at most
-`limit` steps. -/
-def SelImage.CalleesLe {t : SelTarget} (image : t.SelImage) (limit : Nat) : Prop :=
-  ∀ sym ∈ callSyms image.fn.code, ∃ bound, image.cost sym = some bound ∧ bound ≤ limit
+/-- Every symbol the function calls has a cost, at most what `callCost` gives it, so a call of one
+takes at most that many steps. -/
+def SelImage.CostsLe {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) : Prop :=
+  ∀ sym ∈ callSyms image.fn.code, ∃ bound, image.cost sym = some bound ∧ bound ≤ callCost sym
+
+/-- The machine steps the instruction at `pc` may take besides its own pattern's: `callCost` of
+its callee when it is a call. -/
+def SelImage.callCharge {t : SelTarget} (image : t.SelImage) (callCost : String → Nat) (pc : Nat) :
+    Nat :=
+  ((image.fn.code[pc]?).map (·.callCharge callCost)).getD 0
 
 /-- A placed image is `Placed` in every memory that holds the code. -/
 theorem SelPlaced.placedIn {t : SelTarget} {image : t.SelImage} (placed : t.SelPlaced image)

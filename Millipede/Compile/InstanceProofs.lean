@@ -71,9 +71,9 @@ namespace Driver
 
 /-- What a successful compile of the instance `request` in the unit `owner` gives: the generic
 function the unit holds and its declaration, the instance's declaration, the instance's Core
-function compiled as a module of its own, and the bounds of its code, which are within the
-instance's declaration. This is a mix: the generic function, the declarations, the parts, the
-compiled function and the bounds are data, the other fields proofs. -/
+function compiled as a module of its own, and the declaration computed from its code, which is
+within the instance's declaration. This is a mix: the generic function, the declarations, the
+parts and the compiled function are data, the other fields proofs. -/
 structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner : CompiledUnit)
     (request : Core.Instance) where
   /-- the generic function the owner's unit holds -/
@@ -100,20 +100,16 @@ structure InstanceBuild (toolchain : Toolchain) (known : List Core.Decl) (owner 
   /-- it is the compiled form of the instance's function -/
   compiledFn : Driver.compiledFn toolchain parts (instanceFn owner generic promised.name request) =
     .ok fn
-  /-- the bounds of its code -/
-  actual : Bounds
-  /-- they are computed from the declarations the compile knows -/
-  bounded : bounds toolchain known fn = .ok actual
-  /-- the cost of its code under its cost model -/
-  cost : Core.LinExpr
+  /-- the declaration computed from its code -/
+  own : Core.Decl
   /-- it is computed from the declarations the compile knows -/
-  costed : modelCost toolchain known fn = .ok cost
-  /-- it is a number within the declared cost -/
-  costWithin : cost.terms = [] ∧ cost.const ≤ promised.cost.const
+  ownDeclared : declare toolchain known fn = .ok own
+  /-- its cost is a number within the declared cost -/
+  costWithin : own.cost.terms = [] ∧ own.cost.const ≤ promised.cost.const
   /-- its stack is within the declared stack -/
-  stackWithin : actual.stack ≤ promised.stack
+  stackWithin : own.stack ≤ promised.stack
   /-- it calls only functions of known bounds when the declaration says it does -/
-  knownWithin : promised.bounded = true → actual.bounded = true
+  knownWithin : promised.bounded = true → own.bounded = true
   /-- the object defines only the instance -/
   defines : checkDefines parts.object [promised] = .ok ()
 
@@ -178,9 +174,7 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   split at compiles; · cases compiles
   rename_i fn compiledOk
   split at compiles; · cases compiles
-  rename_i actual boundedOk
-  split at compiles; · cases compiles
-  rename_i cost costedOk
+  rename_i own ownOk
   split at compiles
   rotate_left; · split at compiles <;> simp_all [throw, throwThe, MonadExceptOf.throw]
   rename_i costOk
@@ -196,8 +190,8 @@ theorem compileInstance_ok {toolchain : Toolchain} {known : List Core.Decl}
   subst compiles
   refine ⟨{ generic, held, decl, declared, sameSig, promised,
             instantiated := stageOk instantiated, parts, compiled, fn,
-            compiledFn := compiledOk, actual, bounded := stageOk boundedOk, cost,
-            costed := stageOk costedOk, costWithin := by simpa using costOk, stackWithin := stackOk,
+            compiledFn := compiledOk, own, ownDeclared := stageOk ownOk,
+            costWithin := by simpa using costOk, stackWithin := stackOk,
             knownWithin := fun known => by simpa [known] using knownOk,
             defines := definesOk }, rfl⟩
 
