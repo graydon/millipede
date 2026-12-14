@@ -1062,7 +1062,7 @@ do what a C compiler would do, and preserve modularity.
 ## Targets
 
 - The compiler stays under 100,000 lines of code (`scripts/loc.sh`, which counts code as `tokei`
-  does, leaving out blanks, comments and tests), proofs included, as WORKING.md requires; the
+  does, leaving out blanks, comments, the examples and the tests), proofs included, as WORKING.md requires; the
   owner raised it from 50,000 to 75,000 and then to 100,000 and set this way of counting. Proofs
   are factored and lean on automation, and state only the facts a theorem needs: many near-copies
   of lemmas were the failure of the previous implementation. Work that grows the library comes
