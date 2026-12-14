@@ -618,46 +618,82 @@ theorem RealisesCoreAt.mono_cost {env : L.Env} {code : List Backend.CodePiece} {
   obtain ⟨b, isB, le⟩ := cheaper vals b' isSome
   exact Nat.le_trans (bounded b isB) le
 
+/-- A function's code realises the meaning of its body after the inliner within `bound` at each
+call's arguments, when every callee its code calls has a declaration that bounds a call by a
+number and `bound` is at least `machineBound` of the selected code's length, of the bound
+`Lin.callBound` finds for the calls against the callees' declared costs, and of
+`Lower.tickBoundAt` at the arguments. -/
+theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
+    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) {bound : List Core.Val → Nat}
+    {length : Nat} {calls : Lin.CallBound}
+    (lengthOk : L.toolchain.codeLength fn.allocated = .ok length)
+    (found : ∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
+      Core.Decl.find? fn.known sym = some callee ∧ callee.bound = some callee.cost.const)
+    (callsOk : Lin.callBound fn.allocated.code (Driver.declaredCost fn.known) = some calls)
+    (le : ∀ vals, machineBound (Lower.tickBoundAt .w64 fn.core fn.flatFn vals)
+      ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤ bound vals) :
+    RealisesCoreAt L program.env (program.placementAt fn.addr).code
+      (program.placementAt fn.addr).codeBase (L.stackNeed (program.placementAt fn.addr) fn.allocated)
+      (fun vals => some (bound vals)) fn.core.sig (fn.core.meaning program.coreCtx) := by
+  have compiled := fn.coreCompiled facts callees
+  have within := fn.calleesWithin proved (fun sym member =>
+    fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees
+  obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
+  simp only [checked, Option.getD_some] at le
+  refine core_realises_within proved Lower.statement compiled within checked
+    (fun sym member => ?_) callsOk (fun vals instrs selected => ?_)
+  · -- each callee's cost is its declared cost
+    obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
+    exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
+      by simp [Driver.declaredCost, isCallee]⟩
+  · -- the selected code is no longer than the length the declaration counts
+    have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
+    refine Nat.le_trans ?_ (le vals)
+    simp only [machineBound]
+    have := Nat.mul_le_mul_left (((Lower.tickBoundAt .w64 fn.core fn.flatFn vals) + 1) * span + 1)
+      (show 2 * instrs.length ≤ 2 * length by omega)
+    omega
+
 /-- **A function's code keeps its declared cost.** The code of a function realises the meaning of
 its body after the inliner within the instructions its declaration bounds a call by, when that
 bound is a number, and within no bound otherwise. The declaration is at least `machineBound` of
-`Lower.tickBound` and of the bound `Lin.callBound` finds for the calls against the callees'
-declared costs, so `core_realises_within` gives the bound. -/
+`Lower.tickBound`, which is at least `Lower.tickBoundAt` at every call's arguments, so
+`coreWithinBy` gives the bound. -/
 theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     RealisesCore L program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase (L.stackNeed (program.placementAt fn.addr) fn.allocated)
       (program.symbolCost fn.src.name) fn.core.sig (fn.core.meaning program.coreCtx) := by
-  have compiled := fn.coreCompiled facts callees
-  have within := fn.calleesWithin proved (fun sym member =>
-    fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees
   cases symbolIs : program.symbolCost fn.src.name with
-  | none => exact core_realises proved Lower.statement compiled within.toRealise
+  | none =>
+    exact core_realises proved Lower.statement (fn.coreCompiled facts callees)
+      (fn.calleesWithin proved (fun sym member =>
+        fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees).toRealise
   | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
+    obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
+      Driver.declare_bound fn.declared isBound
+    obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
     refine RealisesCoreAt.mono_cost (cost := fun _ => some bound)
-      (fun _ b' isSome => ⟨bound, rfl, ?_⟩) ?_
-    · cases isSome; exact boundLe
-    · -- the declaration bounds every callee by a number and the code by its span and length
-      obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
-      obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
-        Driver.declare_bound fn.declared isBound
-      obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
-      simp only [checked, Option.getD_some] at le
-      refine core_realises_within (bound := fun _ => bound) proved Lower.statement compiled
-        within checked (fun sym member => ?_) callsOk (fun vals instrs selected => ?_)
-      · -- each callee's cost is its declared cost
-        obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
-        exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
-          by simp [Driver.declaredCost, isCallee]⟩
-      · -- the selected code is no longer than the length the declaration counts
-        have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
-        refine Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) ?_
-        refine Nat.le_trans ?_ le
-        simp only [machineBound]
-        have := Nat.mul_le_mul_left (((Lower.tickBound .w64 fn.core fn.flatFn) + 1) * span + 1)
-          (show 2 * instrs.length ≤ 2 * length by omega)
-        omega
+      (fun _ b' isSome => ⟨bound, rfl, by cases isSome; exact boundLe⟩)
+      (coreWithinBy proved fn facts callees lengthOk found callsOk fun vals => ?_)
+    exact Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) le
+
+/-- **A function's code keeps its cost in the sizes of its arguments.** When the declaration of a
+function has a bound in the sizes of its arguments, its code realises the meaning of its body after
+the inliner within that bound at the sizes of each call's arguments, by `coreWithinBy` with
+`Driver.declare_sized`. -/
+theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
+    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) {sized : Core.SizeLin}
+    (isSized : fn.decl.sizeCost = some sized) :
+    RealisesCoreAt L program.env (program.placementAt fn.addr).code
+      (program.placementAt fn.addr).codeBase (L.stackNeed (program.placementAt fn.addr) fn.allocated)
+      (fun vals => some (sized.eval (vals.map Core.Val.size))) fn.core.sig
+      (fn.core.meaning program.coreCtx) := by
+  obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
+    Driver.declare_sized fn.declared isSized
+  obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
+  exact coreWithinBy proved fn facts callees lengthOk found callsOk le
 
 /-- **One function realises its declaration** when the symbols it calls realise theirs.
 `core_realises` gives code that realises the meaning of its body after the inliner, which gives

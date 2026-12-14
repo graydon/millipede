@@ -174,7 +174,9 @@ theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List 
                              c.terms.map fun t => (t.1, (ticks + 1) * t.2) },
                  stack := toolchain.frameBytes fn.allocated +
                    (callees.map fun callee => (callee.map (·.stack)).getD Driver.cStack).foldr max 0,
-                 bounded := callees.all fun callee => callee.any (·.bounded) } := by
+                 bounded := callees.all fun callee => callee.any (·.bounded),
+                 sizeCost := Driver.sizedCost (Lower.tickSized fn.core flatFn)
+                   ((Lin.tickSpan fn.allocated.code).getD 0) length calls } := by
   unfold Driver.bounds at ok
   simp only [bind, Except.bind, pure, Except.pure] at ok
   split at ok
@@ -242,5 +244,76 @@ theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : L
     simp only [found, Option.map_some, Option.getD_some] at calleeTerms
     exact ⟨callee, found, by simp [Core.Decl.bound, calleeBounded, calleeTerms]⟩
   · exact le_powerOfTwoAbove _
+
+/-- `Driver.sizedCost` bounds `machineBound` for units of cost within `ticks`. -/
+theorem machineBound_le_sized {n span length : Nat} {calls : Lin.CallBound} {ticks : Core.SizeLin}
+    {sizes : List Nat} (le : n ≤ ticks.eval sizes) :
+    machineBound n span length calls ≤ (Driver.sizedCost ticks span length calls).eval sizes := by
+  simp only [machineBound, Driver.sizedCost, Core.SizeLin.eval_plus, Core.SizeLin.eval_scale]
+  have grows := Nat.mul_le_mul_left (span * (2 * length) + calls.perTick) le
+  have expand : ((n + 1) * span + 1) * (2 * length) =
+      n * (span * (2 * length)) + (span + 1) * (2 * length) := by
+    simp only [Nat.add_mul, Nat.one_mul, Nat.mul_assoc]; omega
+  have split : (span * (2 * length) + calls.perTick) * n =
+      n * (span * (2 * length)) + calls.perTick * n := by
+    rw [Nat.add_mul, Nat.mul_comm _ n]
+  omega
+
+theorem dotNat_le_map {f : Nat → Nat} (grows : ∀ x, x ≤ f x) :
+    ∀ (a s : List Nat), Core.dotNat a s ≤ Core.dotNat (a.map f) s
+  | a :: as, x :: xs => by
+    have := dotNat_le_map grows as xs
+    have := Nat.mul_le_mul_right x (grows a)
+    simp only [List.map_cons, Core.dotNat]; omega
+  | [], _ => by simp [Core.dotNat]
+  | _ :: _, [] => by simp [Core.dotNat]
+
+/-- A linear function in the sizes rounded up is at least the function. -/
+theorem le_roundSized (b : Core.SizeLin) (sizes : List Nat) :
+    b.eval sizes ≤ (Driver.roundSized b).eval sizes := by
+  have := le_powerOfTwoAbove b.const
+  have := dotNat_le_map le_powerOfTwoAbove b.perArg sizes
+  simp only [Core.SizeLin.eval, Driver.roundSized]; omega
+
+/-- What a declaration with a bound in the sizes of the arguments says of the driver's bounds:
+it bounds a call by a number, and the cost of a call at arguments `vals` is at least
+`machineBound` of the selected code's length, the bound `Lin.callBound` finds for the calls and
+the units of cost `Lower.tickBoundAt` allows at `vals`. -/
+theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {decl : Core.Decl} {sized : Core.SizeLin}
+    (declared : Driver.declare toolchain known fn = .ok decl) (isSized : decl.sizeCost = some sized) :
+    ∃ length flatFn calls, toolchain.codeLength fn.allocated = .ok length ∧
+      Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
+      (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
+        Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
+      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      ∀ vals, machineBound (Lower.tickBoundAt toolchain.width fn.core flatFn vals)
+        ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
+          sized.eval (vals.map Core.Val.size) := by
+  -- the condition that gives a bound in the sizes makes the cost a number
+  have isBound : decl.bound = some decl.cost.const := by
+    have declared' := declared
+    simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared'
+    split at declared'; · cases declared'
+    cases declared'
+    simp only at isSized
+    split at isSized
+    rotate_left; · cases isSized
+    rename_i isBounded
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at isBounded
+    simp [Core.Decl.bound, Driver.roundLin, isBounded.1, isBounded.2]
+  obtain ⟨-, -, -, -, -, found, -⟩ := Driver.declare_bound declared isBound
+  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
+  split at declared; · cases declared
+  rename_i bounds boundsOk
+  cases declared
+  obtain ⟨length, flatFn, calls, lengthOk, lowered, callsOk, rfl⟩ := Driver.bounds_ok boundsOk
+  simp only at isSized
+  split at isSized
+  rotate_left; · cases isSized
+  cases isSized
+  refine ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, fun vals => ?_⟩
+  exact Nat.le_trans (machineBound_le_sized (Lower.tickBoundAt_le_sized _ _ _ vals))
+    (le_roundSized _ _)
 
 end Millipede.Link

@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Contract
 public import Millipede.Core.Cost
+public import Millipede.Core.CostSized
 
 /-!
 # Declarations
@@ -57,6 +58,9 @@ structure Decl where
   parameters, whose `cost` is a linear function in the named quantities of `Generic.quantity`,
   and whose `stack` is unused; none for a function that is not generic -/
   generic : Option GenericDecl := none
+  /-- a second bound on the steps of one call, linear in the sizes of its arguments as
+  `Core.Val.size` measures them; none when `cost` is not a number -/
+  sizeCost : Option SizeLin := none
   deriving Inhabited
 
 /-- The interface of a compiled module: its name and the declarations of its exports. This is

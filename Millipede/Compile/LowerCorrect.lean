@@ -410,6 +410,18 @@ theorem tickBoundAt_le (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List 
     tickBoundAt width f flatFn vals ≤ tickBound width f flatFn :=
   Nat.mul_le_mul_left _ (Nat.add_le_add_right (Nat.min_le_left _ _) 2)
 
+/-- The units of cost of `tickBoundAt` as a linear function in the sizes of the arguments, from
+`Fn.sized` alone. This is data. -/
+def tickSized (f : Fn) (flatFn : Flat.Fn) : SizeLin :=
+  .scale (flatFn.work + 1) (.plus 2 f.sized)
+
+/-- The units of cost at given arguments are at most `tickSized` at their sizes. -/
+theorem tickBoundAt_le_sized (width : Width) (f : Fn) (flatFn : Flat.Fn) (vals : List Val) :
+    tickBoundAt width f flatFn vals ≤ (tickSized f flatFn).eval (vals.map Val.size) := by
+  simp only [tickBoundAt, tickSized, SizeLin.eval_scale, SizeLin.eval_plus]
+  have := Nat.min_le_right (f.body.stepBound width) (f.sized.eval (vals.map Val.size))
+  exact Nat.mul_le_mul_left _ (by omega)
+
 /-- `lower` keeps the meaning of every function it accepts: under the premises, for every
 placement of its data block, the lowered function realises the Core function, with the free stack
 `free`, and a call's run charges at most `tickBoundAt` units of cost at its arguments, because
