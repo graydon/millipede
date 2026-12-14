@@ -12,7 +12,9 @@ variables in scope at the loop. `pref` and `suff` are the counter values done an
 Lean's own clause. A variable that the loop assigns names, in `P`, its value before the loop,
 and its primed name its current value, as a contract names a parameter's value before and after
 the call. When the body may `return`, `result` is the value returned, `none` while the loop goes
-on.
+on. A loop that calls the world names `events`, the events since the loop began, as a contract
+names those of a call, and its invariant states that the world is the loop's first world followed
+by them, so the code after the loop knows the world it gives back.
 
 The checker records each clause with `register` and gives the loop a name that carries the
 clause's number, which reaches the normal form as the name of the loop body's counter binder.
@@ -108,6 +110,18 @@ def writerViews : MetaM (Array (Name × Expr)) := do
     out := out.push (Name.str (.mkSimple s) "written", written)
   return out
 
+/-- The conjuncts of the proposition `p`. -/
+partial def conjuncts (p : Expr) : List Expr :=
+  match p.getAppFnArgs with
+  | (``And, #[a, b]) => conjuncts a ++ conjuncts b
+  | _ => [p]
+
+/-- The conjunction of `ps`, `True` when there are none. -/
+def conjoin (ps : List Expr) : Expr :=
+  match ps.getLast? with
+  | none => Lean.mkConst ``True
+  | some last => ps.dropLast.foldr mkAnd last
+
 /-- The names of an `invariant` clause's binders and its proposition. -/
 def destruct (clause : Syntax) : TermElabM (Name × Name × Syntax) := do
   let fn := clause[1]
@@ -126,15 +140,23 @@ def destruct (clause : Syntax) : TermElabM (Name × Name × Syntax) := do
 and carries a state of type `β`, whose body is `body`: the clause `clause` elaborated where the
 loop stands, as a function of the counter values done, those left and the pair of the value
 returned and the carried state. The `Loop.Names` of the loop come with it. -/
-def elabInvariant (clause : Syntax) (tag : Name) (α ρ β body : Expr) : TermElabM (Expr × Expr) := do
+def elabInvariant (clause : Syntax) (tag : Name) (α ρ β init body : Expr) :
+    TermElabM (Expr × Expr) := do
   let (prefName, suffName, prop) ← destruct clause
   let .lam _ _ (.lam stName stTy b _) _ := body
     | throwErrorAt clause "the body of a loop with an `invariant` clause has no state"
   let returns := !(← whnfR ρ).isConstOf ``Empty
   let listTy := mkApp (.const ``List [.zero]) α
   let stateTy ← mkAppM ``Prod #[← mkAppM ``Option #[ρ], β]
+  -- a loop that calls the world carries it first, and its clause names the events since the
+  -- loop began `events`
+  let world := Lean.mkConst `Millipede.World
+  let carriesWorld ← do
+    let β ← whnfR β
+    if β.isAppOfArity ``Prod 2 then isDefEq β.appFn!.appArg! world else pure false
   withLocalDeclD prefName listTy fun pref => withLocalDeclD suffName listTy fun suff => do
   withLocalDeclD (← mkFreshUserName `s) stateTy fun s => do
+  withLocalDeclD `events (mkApp (.const ``List [.zero]) (Lean.mkConst `Millipede.Event)) fun events => do
   withLocalDeclD (← mkFreshUserName stName) stTy fun st => do
     -- each carried variable's primed name is its projection of the current state
     let vars := carried st (b.instantiate1 st)
@@ -157,6 +179,18 @@ def elabInvariant (clause : Syntax) (tag : Name) (α ρ β body : Expr) : TermEl
     let inv ← if returns then
         mkAppM ``And #[← mkArrow (← mkAppM ``Ne #[suff, ← mkAppOptM ``List.nil #[α]])
           (← mkEq result (← mkAppOptM ``Option.none #[ρ])), inv]
+      else pure inv
+    -- the world is the loop's first world followed by the events since, and the conjuncts that
+    -- name them come after the others, so a proof that needs no events drops them all at once
+    let inv ← if carriesWorld then do
+        let parts := conjuncts inv
+        let (named, rest) := parts.partition (·.containsFVar events.fvarId!)
+        let now ← mkAppM ``Prod.fst #[current]
+        let first ← mkAppM ``HAppend.hAppend #[← mkAppM ``Prod.fst #[init], events]
+        let ofEvents ← mkAppM ``And #[← mkEq now first, conjoin named]
+        mkAppM ``And #[conjoin rest, ← mkAppM ``Exists #[← mkLambdaFVars #[events] ofEvents]]
+      else if inv.containsFVar events.fvarId! then
+        throwErrorAt prop "only a loop that calls the world names its `events`"
       else pure inv
     let names := mkAppN (Lean.mkConst ``Millipede.Loop.Names.mk)
       #[toExpr (str prefName), toExpr (str suffName), toExpr (str tag),
@@ -214,9 +248,10 @@ partial def visit (clauses : Array (Syntax × Name)) (e : Expr) : TermElabM Expr
       let some (clause, tag) := clauses[k]? | throwError "a loop's clause {k} is not recorded"
       let body' ← visit clauses body
       let some (_, lam) := named? body' | throwError "a loop body lost its name"
-      let (inv, names) ← withRef clause (elabInvariant clause tag α ρ β lam)
+      let init' ← visit clauses init
+      let (inv, names) ← withRef clause (elabInvariant clause tag α ρ β init' lam)
       return mkAppN (mkConst ``Millipede.Loop.runWith)
-        #[α, ρ, β, inst, ← visit clauses range, limit, ← visit clauses init, body', names, inv]
+        #[α, ρ, β, inst, ← visit clauses range, limit, init', body', names, inv]
     | _ => visitApp e
   | _ => return e
 where

@@ -9,8 +9,8 @@ public import Millipede.Link.Traces
 
 `kv` serves the protocol of `KvProto` over standard input and output, with the store of `KvStore`.
 Its `init` sets the configuration, empties the store and owes the client a greeting, a response
-frame of identifier 0 whose value is `kv1`, and writes its first byte. Each step then performs two
-actions with `act`, each of them one byte of I/O: it writes the next byte of a response while one
+frame of identifier 0 whose value is `kv1`, and writes its first byte. Each step then performs four
+actions in a loop of `act`, each of them one byte of I/O: it writes the next byte of a response while one
 is pending, and otherwise reads the next byte of a request. A request whose bytes span several
 steps is assembled across them in the root, and the read of a request's last byte serves it and
 writes its response into the root's output buffer. The end of input closes the server, and so
@@ -20,14 +20,16 @@ The root's configuration is frozen after `init`, and a monotone counter counts t
 which a request for statistics reports. `act` says in its contract that the protocol's monitor
 moves from the root's phase before the action to its phase after it, so the monitor's state is a
 function of the root, `phaseOf`, and costs nothing at run time. Its budget is two events of
-standard I/O and two of the process, the sum of its branches, and the step's is twice that. The
+standard I/O and two of the process, the sum of its branches, and the step's is four times that. The
 program's trace invariant is conformance to the monitor, the root's well-formedness `Server.Wf`
 and the frozen configuration.
 
 The automation proves the contracts of `act`, `kvStep` and `kvInit`. It steps the monitor over each
 path's events with `monitor_step` and gives `grind` the phase functions, which each definition
-lists. The step's second action has the precondition `Server.Wf`, which the first action's
-postcondition gives, and the proof that the step keeps the frozen configuration reads it there.
+lists. The step's loop states in its `invariant` clause that the root stays well formed, its
+configuration as it was and the monitor's run over the events so far, so each action's
+precondition `Server.Wf` holds, and the proof that the step keeps the frozen configuration reads
+the clause without the monitor's run.
 -/
 
 set_option experimental.vcgen true
@@ -270,16 +272,17 @@ mp def setup (r : &mut Server)
   Store.clear (&mut r.eng.store)
   greet (&mut r.eng.io) (&mut r.eng.rep.val)
 
--- perform two actions, so that a step reads or writes up to two bytes; the second action's
--- precondition follows from the first's postcondition
+-- perform four actions, so that a step reads or writes up to four bytes; the loop's clause carries
+-- each action's precondition to the next and the monitor's run over the events so far
 attribute [local grind =] Server.Wf in
 mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
-    events [stdio ≤ 4, proc ≤ 4] requires r.Wf
+    events [stdio ≤ 8, proc ≤ 8] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
       (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) :
     Unit := do
-  act (&mut r) (&io) (&proc)
-  act (&mut r) (&io) (&proc)
+  for _ in 0...<4 invariant _ _ => r'.Wf ∧ r'.cfg = r.cfg ∧
+      (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) do
+    act (&mut r) (&io) (&proc)
 
 -- set the server up and write the first byte of the greeting
 attribute [local grind =] phaseOf Io.phase Phase.write Server.Wf Io.Wf Io.Framed in

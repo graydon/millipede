@@ -14,6 +14,7 @@ public import Millipede.Examples.Ipv4
 public import Millipede.Examples.Udp
 public import Millipede.Examples.CtB
 public import Millipede.Examples.Aead
+public import Millipede.Examples.AeadProof
 public import Millipede.Examples.Record
 public import Millipede.Examples.Rfc8439
 public import Millipede.Examples.SessionServer
@@ -32,5 +33,7 @@ public import Millipede.Examples.LruDemo
 public import Millipede.Examples.KvProto
 public import Millipede.Examples.KvStore
 public import Millipede.Examples.KvServer
+public import Millipede.Examples.KvClient
+public import Millipede.Examples.KvSession
 public import Millipede.Examples.TimerB
 public import Millipede.Examples.CodecB
