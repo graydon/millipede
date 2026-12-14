@@ -401,6 +401,7 @@ def opShown : BinOp → String
   | .mod => "%"
   | .mul => "*"
   | .mulW => "*%"
+  | .mulHi => "mulHi"
   | .shl => "<<<"
   | .shr => ">>>"
   | _ => "this operation"

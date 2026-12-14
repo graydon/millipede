@@ -84,6 +84,16 @@ quantifies again over alternatives the build has already fixed.
 Progress is measured by the open assumptions of the headline theorem, so a report lists them,
 says which moved and says when one turned out false, and merges and line counts come second.
 
+Elaboration time is measured while code is written, not after. Each new declaration is timed
+with `leanq profile` as soon as it proves. A declaration over about 30 seconds, or a `grind` call
+over a few seconds, is a sign that the code has the wrong shape, and the code is split as STYLE's
+item 12 says before more proof is written. The first LZ4 decoder and the first WireGuard step
+were proved whole and then took about 230 seconds and over 20 minutes; each was rewritten.
+
+A brief for a program proof asks for a contract that says when each fallible function succeeds,
+and for a specification of an external format to be checked against the format's document, with
+the constraints the producer must meet stated and proved.
+
 When a feature seems too big, ask what a C compiler does. A feature C handles routinely is
 usually a local rewrite with a small proof, such as spilling a parameter whose address is taken
 into a local at entry.

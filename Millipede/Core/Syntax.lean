@@ -48,6 +48,8 @@ inductive BinOp where
   | subW
   /-- `*%`, which wraps -/
   | mulW
+  /-- `mulHi`, the high word of the unsigned product of two words, defined on `UInt64` only -/
+  | mulHi
   /-- bitwise and, also `&&` on `Bool` operands already evaluated -/
   | band
   /-- bitwise or -/

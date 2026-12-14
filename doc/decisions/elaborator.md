@@ -197,9 +197,11 @@ describes the proofs of the compiler.
   failed attempt at `putBytes` of `Examples/WireA` ran to 7 MB and took 85 s to print.
 - Every module of `MillipedeLib` and of the examples loads the library's shared object as a plugin,
   so none starts until the whole library is compiled and linked, about 245 s into a clean build.
-  After that the longest chain runs through `Examples/Lz4Block`, `Lz4Frame` and `Lz4` to the LZ4
-  program's test, and `Lz4Block` takes four fifths of it, most of that in the written proof of
-  `decodeBlock`. The next runs through `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
+  After that the longest chain ran through `Examples/Lz4Block`, `Lz4Frame` and `Lz4` to the LZ4
+  program's test, and `Lz4Block` took four fifths of it, most of that in the written proof of
+  `decodeBlock`. Split into `Lz4Decode` and `Lz4Encode`, with a function per part of a sequence,
+  the codec takes about 35 and 110 seconds where `Lz4Block` took about 230. The next chain runs
+  through `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
 
 ## Known limits
 
@@ -222,5 +224,10 @@ describes the proofs of the compiler.
 - A derived `DecidableEq` of a public inductive is written `deriving @[expose] DecidableEq`, since
   without it `decide` in an importing module is stuck in the kernel. The key-value monitor compares
   phases with `Phase.exits` rather than with equality for the same reason.
+- In a contract, a parameter of type `UInt8` or `UInt64` reads as its `Nat` value while a record's
+  fields keep their Lean types, so a contract that applies a pure function to a byte parameter
+  writes `b.toUInt8`.
+- `case` and `mp_case` match a goal's tag by suffix, so a side goal can take a path's name. Side
+  goals are closed before paths are dispatched by name.
 - `build`, `flags`, `from` and `step` are keywords of the embedding, and a doc comment before `mp
   def` is refused, so the examples use line comments.

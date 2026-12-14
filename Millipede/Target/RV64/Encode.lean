@@ -79,7 +79,7 @@ inductive Form where
 /-- Every form, in the order the decoder tries them. -/
 def Form.all : List Form :=
   [.reg .add, .reg .sub, .reg .and, .reg .or, .reg .xor, .reg .sll, .reg .srl, .reg .sltu,
-   .reg .mul, .reg .divu, .reg .remu, .imm .addi, .imm .xori, .imm .sltiu, .slli, .lui,
+   .reg .mul, .reg .mulhu, .reg .divu, .reg .remu, .imm .addi, .imm .xori, .imm .sltiu, .slli, .lui,
    .load .w1, .load .w2, .load .w4, .load .w8, .store .w1, .store .w2, .store .w4, .store .w8,
    .branch .eq, .branch .ne, .branch .ltu, .branch .geu, .jal, .ret, .ecall]
 
@@ -99,7 +99,7 @@ def Form.pattern : Form → BitVec 32
   | .reg .add => 0x00000033 | .reg .sub => 0x40000033 | .reg .sll => 0x00001033
   | .reg .sltu => 0x00003033 | .reg .xor => 0x00004033 | .reg .srl => 0x00005033
   | .reg .or => 0x00006033 | .reg .and => 0x00007033 | .reg .mul => 0x02000033
-  | .reg .divu => 0x02005033 | .reg .remu => 0x02007033
+  | .reg .mulhu => 0x02003033 | .reg .divu => 0x02005033 | .reg .remu => 0x02007033
   | .imm .addi => 0x00000013 | .imm .sltiu => 0x00003013 | .imm .xori => 0x00004013
   | .slli => 0x00001013 | .lui => 0x00000037
   | .load .w1 => 0x00004003 | .load .w2 => 0x00005003 | .load .w4 => 0x00006003

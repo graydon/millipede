@@ -47,6 +47,10 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 
 ## The targets
 
+- On x86-64 the high word of a product is `mul r11` with the left operand in `rax`, and the pattern
+  moves it from `rdx` to `r11`. Like a division it keeps `rax` and `rdx` in their save slots when
+  they are live, `wideStart` and `wideRestore`, but it has no branch. `mulx` would need BMI2, which
+  the target does not assume.
 - On x86-64 a system call's fourth argument goes in `r10`, which a parallel move may not name, so
   `syscallSetup` moves into `rax`, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and then copies `rcx`
   to `r10`.

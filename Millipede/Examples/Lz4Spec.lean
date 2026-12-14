@@ -5,7 +5,7 @@ module
 
 An LZ4 block is a run of sequences, each of which appends some literal bytes to the output and
 then copies a match, a run of bytes found earlier in the output. This module states the format as
-plain Lean over lists, so that the codec of `Millipede.Examples.Lz4Block` can be proved against
+plain Lean over lists, so that the codec of `Lz4Decode` and `Lz4Encode` can be proved against
 it. Nothing here runs in a compiled program.
 
 A sequence `Seq` holds its literals, the offset of its match and the match's length, and the last
@@ -14,6 +14,11 @@ of sequences, copying each match one byte at a time, so that a match that overla
 writes repeats them as the format requires. `parse` reads the sequences from the bytes of a
 block, and `decompress` is what a block decompresses to: the expansion of its sequences, when
 they parse, every match reaches back only into bytes already written, and the output fits.
+
+`format` writes the bytes of a run of sequences as the format document lays them out, and
+`WellFormed` states the document's rules for the end of a block, which a decoder need not check
+but an encoder must keep. `Encodes data block` says that `block` parses to well-formed sequences
+that decode to `data`, and `compressBound` is the room an encoder may need.
 -/
 
 @[expose] public section
@@ -103,5 +108,68 @@ expansion fits. -/
 def decompress (block : List UInt8) (capacity : Nat) : Option (List UInt8) :=
   (parse block).bind fun seqs =>
     if reaches 0 seqs ∧ (decode seqs).length ≤ capacity then some (decode seqs) else none
+
+/-! ## Writing a block
+
+The format document describes a block by the bytes of its sequences, which `format` writes. A
+decoder reads every block that `parse` accepts, but an encoder writes only blocks that also keep
+the rules of `WellFormed` for the end of a block, which the reference decoder relies on to copy
+in long strides.
+-/
+
+/-- The bytes that extend a length by `rest`: a byte of 255 for each whole 255 in `rest`, then the
+remainder, which is under 255 and so ends the extension. -/
+def extBytes (rest : Nat) : List UInt8 :=
+  List.replicate (rest / 255) 255 ++ [(rest % 255).toUInt8]
+
+/-- The bytes after a token that extend a length `len` held in a nibble as `min len 15`: none when
+`len` is under 15, and the extension by `len - 15` otherwise. -/
+def lengthExt (len : Nat) : List UInt8 := if 15 ≤ len then extBytes (len - 15) else []
+
+/-- The first half of a sequence: the token, whose high nibble counts the literals and whose low
+nibble is `matchNibble`, then the extension of the literal count, then the literals. -/
+def literalBytes (lits : List UInt8) (matchNibble : Nat) : List UInt8 :=
+  (min lits.length 15 * 16 + matchNibble).toUInt8 :: (lengthExt lits.length ++ lits)
+
+/-- The second half of a sequence with a match: the offset as two little-endian bytes, then the
+extension of the match length less four. -/
+def matchBytes (offset length : Nat) : List UInt8 :=
+  (offset % 256).toUInt8 :: (offset / 256 % 256).toUInt8 :: lengthExt (length - 4)
+
+/-- The bytes of one sequence. The last sequence has no match, so it is its literals' half with a
+low nibble of zero. Any other is its literals' half with the match length less four in the low
+nibble, followed by its match's half. -/
+def seqBytes (s : Seq) : List UInt8 :=
+  if s.length = 0 then literalBytes s.lits 0
+  else literalBytes s.lits (min (s.length - 4) 15) ++ matchBytes s.offset s.length
+
+/-- The bytes of a block made of the sequences `seqs`. -/
+def format (seqs : List Seq) : List UInt8 := seqs.flatMap seqBytes
+
+/-- The rules that the format document sets on the sequences of a block and that an encoder must
+keep, beyond what `parse` checks. This is proof-only evidence, and each field is one rule. -/
+structure WellFormed (seqs : List Seq) : Prop where
+  /-- the block ends with a sequence of literals only, whose offset and length are zero -/
+  endsWithLiterals : ∃ body lits, seqs = body ++ [⟨lits, 0, 0⟩]
+  /-- every sequence before the last has a match of at least four bytes at an offset from 1 to
+  65535 -/
+  matchesOk : ∀ s ∈ seqs.dropLast, 4 ≤ s.length ∧ 1 ≤ s.offset ∧ s.offset ≤ 65535
+  /-- every match reaches back only into bytes already written -/
+  reachesBack : reaches 0 seqs = true
+  /-- the last five bytes of the output, or all of it when it is shorter, are literals -/
+  lastFive : ∀ body last, seqs = body ++ [last] → min 5 (decode seqs).length ≤ last.lits.length
+  /-- the last match starts at least 12 bytes before the end of the output -/
+  lastMatch : ∀ body pen last, seqs = body ++ [pen, last] → 12 ≤ pen.length + last.lits.length
+  /-- an output of under 13 bytes is a single run of literals -/
+  short : (decode seqs).length < 13 → seqs.length = 1
+
+/-- `block` is a well-formed block whose sequences decode to `data`, which is what an encoder
+must write for `data`. -/
+def Encodes (data block : List UInt8) : Prop :=
+  ∃ seqs, parse block = some seqs ∧ WellFormed seqs ∧ decode seqs = data
+
+/-- The room an encoder may need to write a block for `n` bytes of input, as liblz4's
+`LZ4_COMPRESSBOUND` gives it. -/
+def compressBound (n : Nat) : Nat := n + n / 255 + 16
 
 end Millipede.Examples.Lz4.Spec

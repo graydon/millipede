@@ -58,6 +58,8 @@ inductive RegOp where
   | sltu
   /-- `mul`, the low 64 bits of the product -/
   | mul
+  /-- `mulhu`, the high 64 bits of the unsigned product -/
+  | mulhu
   /-- `divu`, unsigned division, which gives all ones for a zero divisor -/
   | divu
   /-- `remu`, unsigned remainder, which gives the dividend for a zero divisor -/

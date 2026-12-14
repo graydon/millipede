@@ -88,8 +88,8 @@ budget of 100,000 lines with its proofs, holds 79,045, of which `Compile` has 27
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
 clean build exceeds the budget of five minutes for a build cycle. The slowest modules are the
-examples, of which `Lz4Block` takes about 300 seconds to elaborate, nearly all of it in the proof
-of `decodeBlock`, and `WireA`, `Aead`, `Deflate` and `Field25519` 90 to 180 seconds each, and the
+examples, of which `Lz4Encode` takes about 110 seconds to elaborate, and `WireA`, `Aead`,
+`Deflate` and `Field25519` 90 to 180 seconds each, and the
 slowest modules of the library, such as `Translate.Sound` and `Lib.Links`, take about 45
 seconds.
 

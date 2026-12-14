@@ -115,6 +115,14 @@ example : resultOf capped [.u64 2] = some (.u64 204) := by decide
 example : resultOf capped [.u64 10] = some (.u64 515) := by decide
 example : resultOf capped [.u64 (2 ^ 64 - 1)] = some (.u64 504) := by decide
 
+/-- `mulHi` gives the high word of the product of two words, and it is not defined on bytes. -/
+example : resultOf { capped with body := .bin .mulHi .u64 (.var 0) (.var 0) } [.u64 (2 ^ 64 - 1)]
+    = some (.u64 (2 ^ 64 - 2)) := by decide
+example : resultOf { capped with body := .bin .mulHi .u64 (.var 0) (.lit .u64 (2 ^ 63)) }
+    [.u64 6] = some (.u64 3) := by decide
+example : resultOf { capped with sig := ⟨[.u8], .u8⟩, body := .bin .mulHi .u8 (.var 0) (.var 0) }
+    [.u8 255] = none := by decide
+
 /-- A plain addition that does not fit is stuck. -/
 theorem add_overflow_stuck :
     resultOf { capped with body := .bin .add .u64 (.var 0) (.lit .u64 1) } [.u64 (2 ^ 64 - 1)]

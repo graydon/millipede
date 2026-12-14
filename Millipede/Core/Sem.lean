@@ -180,6 +180,7 @@ def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option 
   | .addW => ty.result ty.hasWrap ((a + b) % size)
   | .subW => ty.result ty.hasWrap ((a + size - b) % size)
   | .mulW => ty.result ty.hasWrap ((a * b) % size)
+  | .mulHi => ty.result (ty == .u64) (a * b / size)
   | .band => ty.result ty.hasBits (a &&& b)
   | .bor => ty.result ty.hasBits (a ||| b)
   | .bxor => ty.result ty.hasBits (a ^^^ b)

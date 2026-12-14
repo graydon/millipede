@@ -140,6 +140,23 @@ def retPairFn : Fn where
     .letIn .u64 (.bin .addW .u64 (.var 1) (word 1)) <|
     .mk (.pair .u64 .u64) [.var 1, .var 0]
 
+/-- `mp_mul_wide(a, b)` returns the whole product of `a` and `b` as its low and high words,
+`(a *% b, mulHi a b)`, in two words. -/
+def mulWideFn : Fn where
+  name := "mp_mul_wide"
+  sig := ⟨[.u64, .u64], .pair .u64 .u64⟩
+  body :=
+    .letIn .u64 (.bin .mulW .u64 (.var 1) (.var 0)) <|
+    .letIn .u64 (.bin .mulHi .u64 (.var 2) (.var 1)) <|
+    .mk (.pair .u64 .u64) [.var 1, .var 0]
+
+/-- `mp_mul_hi_keep(a, b, c)` returns `mulHi a b +% c`, so the third argument, which arrives in
+`rdx` on x86-64, lives across the high word of the product. -/
+def mulHiKeepFn : Fn where
+  name := "mp_mul_hi_keep"
+  sig := ⟨[.u64, .u64, .u64], .u64⟩
+  body := .letIn .u64 (.bin .mulHi .u64 (.var 2) (.var 1)) (.bin .addW .u64 (.var 0) (.var 1))
+
 /-- `mp_ret_small(a, b)` returns the two bytes `(b, a)` in one word. -/
 def retSmallFn : Fn where
   name := "mp_ret_small"
@@ -593,7 +610,8 @@ structure AbiCase where
 /-- The cases of the test, one module each, each compiled alone. -/
 def cases : List AbiCase := List.map AbiCase.mk <|
   (List.range 9).map (fun n => single (argsFn n)) ++
-  [mixedFn, unitParamFn, retU8Fn, retBoolFn, retPairFn, retSmallFn, retWideFn, retEnumFn,
+  [mixedFn, unitParamFn, retU8Fn, retBoolFn, retPairFn, mulWideFn, mulHiKeepFn, retSmallFn,
+    retWideFn, retEnumFn,
     retTripleFn, retHidden8Fn, retArrFn, paramSmallFn, refAddFn, refReadFn, refU8Fn, refFieldFn,
     sliceSumFn, sliceFillFn, sliceFill2Fn, sliceLateFn, sliceStackFn].map (single ·) ++
   (List.range 11).map (fun n =>

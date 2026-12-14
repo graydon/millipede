@@ -133,6 +133,8 @@ def BinOp.check (op : BinOp) (ty : Scalar) (a b : Nat × Nat) : Option AVal :=
   | .div => if ty.hasArith ∧ 0 < b.1 then some (.range ty 0 a.2) else none
   | .mod => if ty.hasArith ∧ 0 < b.1 then some (.range ty 0 a.2) else none
   | .addW | .subW | .mulW => if ty.hasWrap then some whole else none
+  | .mulHi => if ty = .u64 then some (.range .u64 (a.1 * b.1 / 2 ^ 64) (a.2 * b.2 / 2 ^ 64))
+    else none
   | .band | .bor | .bxor => if ty.hasBits then some whole else none
   | .shl | .shr => if ty.hasWrap ∧ b.2 < ty.shiftBits then some whole else none
   | .eq | .ne | .lt | .le => some (.range .bool 0 1)
@@ -378,7 +380,16 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
   have hpos : 0 < ty.size width := by cases ty <;> simp [Scalar.size] <;> exact Nat.two_pow_pos _
   have := Nat.mul_le_mul ha2 hb2; have := Nat.mul_le_mul ha1 hb1
   have := Nat.div_le_self a b; have := Nat.mod_le a b; have := Nat.shiftRight_le a b
-  cases op <;> simp only [BinOp.check] at h <;> (try split at h) <;> (try cases h) <;>
+  cases op
+  -- the high word of a product is monotone in both factors, and below the size of a word
+  case mulHi =>
+    simp only [BinOp.check] at h; split at h <;> cases h
+    subst ty
+    simp only [Scalar.size] at ha hb
+    exact ⟨_, rfl, _, rfl, Nat.div_le_div_right ‹a1 * b1 ≤ a * b›,
+      Nat.div_le_div_right ‹a * b ≤ a2 * b2›, (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 64)).2
+        (Nat.mul_lt_mul_of_lt_of_lt ha hb)⟩
+  all_goals simp only [BinOp.check] at h <;> (try split at h) <;> (try cases h) <;>
     simp only [BinOp.apply, Scalar.result]
   all_goals first
     | refine ⟨_, rfl, ?_⟩
