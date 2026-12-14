@@ -125,8 +125,8 @@ by `core_realises_of_flat` with the machine run `flat_realises_within` gives. -/
 theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
     {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
-    {cost : String → Option Nat} {span bound : Nat} {callCost : String → Nat}
-    {callBound : Lin.CallBound}
+    {cost : String → Option Nat} {span : Nat} {bound : List Core.Val → Nat}
+    {callCost : String → Nat} {callBound : Lin.CallBound}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
     (callees : L.CalleesWithin env placement calls cost (Backend.callSyms allocated.code)
       allocated.cHidden)
@@ -134,15 +134,27 @@ theorem core_realises_within {L : LinkTarget} (proved : L.Facts) (lower : Lower.
     (costsLe : ∀ sym ∈ Backend.callSyms allocated.code,
       ∃ bound, cost sym = some bound ∧ bound ≤ callCost sym)
     (callsChecked : Lin.callBound allocated.code callCost = some callBound)
-    (boundHolds : ∀ instrs, L.kit.select allocated = .ok instrs →
-      machineBound (Lower.tickBound .w64 f flatFn) span instrs.length callBound ≤ bound) :
-    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated)
-      (some bound) f.sig (f.meaning core) :=
-  core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
-      codeIn entryOk view defined ran costLe =>
-    flat_realises_within proved compiled.compiled callees checked costsLe callsChecked boundHolds
-      entry sp retAddr args linMem hidden out codeIn entryOk view defined
+    (boundHolds : ∀ vals instrs, L.kit.select allocated = .ok instrs →
+      machineBound (Lower.tickBoundAt .w64 f flatFn vals) span instrs.length callBound ≤
+        bound vals) :
+    RealisesCoreAt L env placement.code placement.codeBase (L.stackNeed placement allocated)
+      (fun vals => some (bound vals)) f.sig (f.meaning core) :=
+  core_realises_of_flat lower compiled fun vals entry sp retAddr args linMem hidden out fuel
+      flatCost codeIn entryOk view defined ran costLe =>
+    flat_realises_within proved compiled.compiled callees checked costsLe callsChecked
+      (boundHolds vals) entry sp retAddr args linMem hidden out codeIn entryOk view defined
       ⟨fuel, ⟨out, flatCost⟩, ran, costLe, rfl⟩
+
+/-- `machineBound` grows with the units of cost. -/
+theorem machineBound_mono {ticks ticks' : Nat} (span length : Nat) (calls : Lin.CallBound)
+    (le : ticks ≤ ticks') : machineBound ticks span length calls ≤
+      machineBound ticks' span length calls := by
+  unfold machineBound
+  have spans : (ticks + 1) * span ≤ (ticks' + 1) * span := Nat.mul_le_mul_right span (by omega)
+  have steps : ((ticks + 1) * span + 1) * (2 * length) ≤ ((ticks' + 1) * span + 1) * (2 * length) :=
+    Nat.mul_le_mul_right _ (by omega)
+  have perTick : calls.perTick * ticks ≤ calls.perTick * ticks' := Nat.mul_le_mul_left _ le
+  omega
 
 /-- What the bounds of a compiled function are when the driver computes them: from the length of
 its selected code, its lowered form, the bound `Lin.callBound` finds for its calls and the

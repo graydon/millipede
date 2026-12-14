@@ -141,14 +141,14 @@ def flatCtx (L : LinkTarget) (env : L.Env) (calls : CallEnv 64) : Flat.Ctx 64 :=
   { env := calls, oracle := L.oracle env, syscalls := L.syscalls env }
 
 /-- The code at `addr` realises the Core meaning `core` of a function with signature `sig`, using
-`need` bytes of stack and, when `cost` is a number, at most that many instructions: from every
-entry under the C convention with the code pieces `code` in place and no byte undefined, whose
-memory, as Lin views it with the call's stack hidden, represents the Core arguments, and for which
-the Core call gives back a result, the machine returns with an outcome that represents the result,
-or ends the process on the way, and its stack pointer stays within the call's stack. This is a
-`Prop`. -/
-def RealisesCore (L : LinkTarget) (env : L.Env) (code : List Backend.CodePiece) (addr need : Nat)
-    (cost : Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
+`need` bytes of stack and, when `cost` at the call's Core arguments is a number, at most that many
+instructions: from every entry under the C convention with the code pieces `code` in place and no
+byte undefined, whose memory, as Lin views it with the call's stack hidden, represents the Core
+arguments, and for which the Core call gives back a result, the machine returns with an outcome
+that represents the result, or ends the process on the way, and its stack pointer stays within the
+call's stack. This is a `Prop`. -/
+def RealisesCoreAt (L : LinkTarget) (env : L.Env) (code : List Backend.CodePiece) (addr need : Nat)
+    (cost : List Core.Val → Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
   ∀ (entry : L.State) (sp retAddr : BitVec 64) (args : List (BitVec 64))
     (linMem : Memory) (hidden : Nat → Bool) (conv : Convention) (vals : List Core.Val)
     (result : Core.CallResult),
@@ -165,7 +165,13 @@ def RealisesCore (L : LinkTarget) (env : L.Env) (code : List Backend.CodePiece) 
       L.stepN env steps entry = some final ∧
       (L.ExitOk entry sp retAddr need hidden outcome final ∨ L.ExitedEarly outcome final) ∧
       L.SpWithin env entry steps (sp.toNat + L.retBytes - need) (sp.toNat + L.retBytes) ∧
-      ∀ bound, cost = some bound → steps ≤ bound
+      ∀ bound, cost vals = some bound → steps ≤ bound
+
+/-- The code at `addr` realises the Core meaning `core` as `RealisesCoreAt` says, within a cost
+that is the same for every call. -/
+abbrev RealisesCore (L : LinkTarget) (env : L.Env) (code : List Backend.CodePiece) (addr need : Nat)
+    (cost : Option Nat) (sig : Core.Sig) (core : Core.FnMeaning) : Prop :=
+  RealisesCoreAt L env code addr need (fun _ => cost) sig core
 
 /-- How one Core function was compiled and placed, and what `Lower.Statement` assumes of it at
 every entry: lowered to `flatFn`, compiled from there as `FlatCompiled` says, and, for every
@@ -216,18 +222,20 @@ theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : Bit
   simp only [Backend.SelTarget.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset] at *
   omega
 
-/-- The machine code of a compiled Core function realises the function's Core meaning within a cost,
-when the machine runs the code as the Flat function runs, within that cost, from every Flat run that
-charges at most the steps of the function's body. `Lower.Statement`, applied to the caller's memory
+/-- The machine code of a compiled Core function realises the function's Core meaning within a cost
+at each call's arguments, when the machine runs the code as the Flat function runs, within that
+cost, from every Flat run that charges at most `Lower.tickBoundAt` at those arguments. `Lower.Statement`, applied to the caller's memory
 with the data block's bytes taken from the machine, gives a Flat run that represents the Core
 result, and `machine` gives a machine run that ends as that Flat run does. The two memories differ
 only in the data block, which lies in the call's stack, where the caller's memory has no region. -/
 theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
     {core : Core.Ctx} {f : Core.Fn} {flatFn : Flat.Fn} {allocated : Lin.Fn (Lin.Loc L.Reg)}
-    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64} {cost : Option Nat}
+    {env : L.Env} {placement : Backend.Placement} {calls : CallEnv 64}
+    {cost : List Core.Val → Option Nat}
     (compiled : CoreCompiled core f flatFn allocated env placement calls)
-    (machine : ∀ (entry : L.State) (sp retAddr : BitVec 64) (args : List (BitVec 64))
-      (linMem : Memory) (hidden : Nat → Bool) (out : CallOutcome 64) (fuel flatCost : Nat),
+    (machine : ∀ (vals : List Core.Val) (entry : L.State) (sp retAddr : BitVec 64)
+      (args : List (BitVec 64)) (linMem : Memory) (hidden : Nat → Bool) (out : CallOutcome 64)
+      (fuel flatCost : Nat),
       L.CodeIn env (L.mem entry) placement.code →
       L.EntryOk placement.codeBase args retAddr (L.stackNeed placement allocated) entry sp →
       Backend.MemView linMem (L.mem entry) (fun a => hidden a || Backend.inRange
@@ -237,13 +245,13 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
       flatFn.run (flatCtx L env calls) fuel (L.dataAddrAt (L.frameOf allocated) sp) (L.world entry)
         args (Backend.withMachineBlock linMem (L.mem entry) (L.dataAddrAt (L.frameOf allocated) sp)
           (L.frameOf allocated).dataBytes) = .returned ⟨out, flatCost⟩ →
-      flatCost ≤ Lower.tickBound .w64 f flatFn →
+      flatCost ≤ Lower.tickBoundAt .w64 f flatFn vals →
       ∃ (steps : Nat) (final : L.State), L.stepN env steps entry = some final ∧
         (L.ExitOk entry sp retAddr (L.stackNeed placement allocated) hidden out final ∨
           L.ExitedEarly out final) ∧
         L.SpWithin env entry steps (sp.toNat + L.retBytes - L.stackNeed placement allocated)
-          (sp.toNat + L.retBytes) ∧ ∀ bound, cost = some bound → steps ≤ bound) :
-    RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) cost
+          (sp.toNat + L.retBytes) ∧ ∀ bound, cost vals = some bound → steps ≤ bound) :
+    RealisesCoreAt L env placement.code placement.codeBase (L.stackNeed placement allocated) cost
       f.sig (f.meaning core) := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents coreReturns
@@ -296,8 +304,8 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   rw [argsBack] at ran
   -- selection gives a machine run that ends as the Flat run does
   obtain ⟨steps, final, stepped, exit, within, stepsLe⟩ :=
-    machine entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined ran
-      flatCostLe
+    machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined
+      ran flatCostLe
   rw [sameView] at outRepresents
   exact ⟨out, steps, final, Represents.of_agree (mem := linMem) (mem' := flatMem) rfl outside outRepresents,
     stepped, exit, within, stepsLe⟩
@@ -313,7 +321,7 @@ theorem core_realises {L : LinkTarget} (proved : L.Facts) (lower : Lower.Stateme
       allocated.cHidden) :
     RealisesCore L env placement.code placement.codeBase (L.stackNeed placement allocated) none
       f.sig (f.meaning core) :=
-  core_realises_of_flat lower compiled fun entry sp retAddr args linMem hidden out fuel flatCost
+  core_realises_of_flat lower compiled fun _ entry sp retAddr args linMem hidden out fuel flatCost
       codeIn entryOk view defined ran _ =>
     let ⟨steps, final, stepped, exit, within⟩ := flat_realises proved compiled.compiled callees
       entry sp retAddr args linMem hidden out codeIn entryOk view defined

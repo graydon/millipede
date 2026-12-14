@@ -604,18 +604,18 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
       (callees sym (List.mem_append_left _ member)).refFree }
 
 /-- Code that realises a Core meaning within a cost realises it within any larger one. -/
-theorem RealisesCore.mono_cost {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
-    {cost cost' : Option Nat} {sig : Core.Sig} {meaning : Core.FnMeaning}
-    (cheaper : ∀ b', cost' = some b' → ∃ b, cost = some b ∧ b ≤ b')
-    (realises : RealisesCore L env code addr need cost sig meaning) :
-    RealisesCore L env code addr need cost' sig meaning := by
+theorem RealisesCoreAt.mono_cost {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
+    {cost cost' : List Core.Val → Option Nat} {sig : Core.Sig} {meaning : Core.FnMeaning}
+    (cheaper : ∀ vals b', cost' vals = some b' → ∃ b, cost vals = some b ∧ b ≤ b')
+    (realises : RealisesCoreAt L env code addr need cost sig meaning) :
+    RealisesCoreAt L env code addr need cost' sig meaning := by
   intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
     represents called
   obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
     realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
       represents called
   refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
-  obtain ⟨b, isB, le⟩ := cheaper b' isSome
+  obtain ⟨b, isB, le⟩ := cheaper vals b' isSome
   exact Nat.le_trans (bounded b isB) le
 
 /-- **A function's code keeps its declared cost.** The code of a function realises the meaning of
@@ -635,7 +635,8 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
   | none => exact core_realises proved Lower.statement compiled within.toRealise
   | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
-    refine RealisesCore.mono_cost (fun b' isSome => ⟨bound, rfl, ?_⟩) ?_
+    refine RealisesCoreAt.mono_cost (cost := fun _ => some bound)
+      (fun _ b' isSome => ⟨bound, rfl, ?_⟩) ?_
     · cases isSome; exact boundLe
     · -- the declaration bounds every callee by a number and the code by its span and length
       obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
@@ -643,14 +644,15 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
         Driver.declare_bound fn.declared isBound
       obtain rfl : flatFn = fn.flatFn := Except.ok.inj (lowered.symm.trans fn.lowered)
       simp only [checked, Option.getD_some] at le
-      refine core_realises_within proved Lower.statement compiled within checked
-        (fun sym member => ?_) callsOk (fun instrs selected => ?_)
+      refine core_realises_within (bound := fun _ => bound) proved Lower.statement compiled
+        within checked (fun sym member => ?_) callsOk (fun vals instrs selected => ?_)
       · -- each callee's cost is its declared cost
         obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
         exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
           by simp [Driver.declaredCost, isCallee]⟩
       · -- the selected code is no longer than the length the declaration counts
         have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
+        refine Nat.le_trans (machineBound_mono _ _ _ (Lower.tickBoundAt_le _ _ _ vals)) ?_
         refine Nat.le_trans ?_ le
         simp only [machineBound]
         have := Nat.mul_le_mul_left (((Lower.tickBound .w64 fn.core fn.flatFn) + 1) * span + 1)
