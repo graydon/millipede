@@ -33,3 +33,5 @@ public import Millipede.Examples.KvStore
 public import Millipede.Examples.KvServer
 public import Millipede.Examples.TimerB
 public import Millipede.Examples.CodecB
+public import Millipede.Examples.Cat
+public import Millipede.Examples.UdpEcho

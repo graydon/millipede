@@ -130,7 +130,8 @@ callee's signature, as the fit of each final value at its parameter's type. -/
 def admittedLemmas : Array Name :=
   #[``Millipede.Core.Sig.admitsResult, ``Millipede.Core.admitsFinalList,
     ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admitsPassed, ``Bool.and_eq_true,
-    ``ite_true, ``ite_false, ``List.isEmpty_nil, ``and_true, ``true_and]
+    ``ite_true, ``ite_false, ``List.isEmpty_nil, ``and_true, ``true_and, ``Bool.false_eq_true,
+    ``Bool.and_true, ``reduceIte]
 
 /-- The binders of the arguments of a call of the extern `g`. -/
 def externBinders (g : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.funBinder)) :=
@@ -199,7 +200,8 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
     (c ++ `sig) ++ #[``Millipede.toNat_lt_u8, ``Millipede.toNat_le_255_u8,
       ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one, ``Millipede.Data.toVal_slice,
       ``Millipede.Effect.exists_toNat_u64, ``Millipede.Effect.exists_toNat_u8,
-      ``Millipede.Effect.exists_slice_toList, ``Millipede.Slice.bounded])
+      ``Millipede.Effect.exists_slice_toList, ``Millipede.Slice.bounded,
+      ``Millipede.Effect.map_toVal_u8])
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let pre ← `(tactic| ($split <;> subst __mp_h <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at *))
@@ -216,7 +218,7 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
     revert __mp_hr __mp_he __mp_hw
     $split:tactic <;> subst __mp_h <;> intro __mp_hr __mp_he __mp_hw <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at __mp_hr <;> subst __mp_hr <;>
-    simp [Millipede.Data.toVal_slice] at __mp_he <;>
+    simp [Millipede.Data.toVal_slice, Millipede.Effect.map_toVal_u8] at __mp_he <;>
     exact ⟨_, __mp_hw, rfl, by simp_all⟩)
   let finParts ← (← tupleParts (mkIdent `__mp_x) (finals.size - 1)).mapM fun t =>
     `(Millipede.Data.toVal $t)

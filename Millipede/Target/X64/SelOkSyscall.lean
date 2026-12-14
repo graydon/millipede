@@ -76,11 +76,14 @@ theorem linuxSyscallArity_lt {number arity : Nat} (h : linuxSyscallArity number 
   unfold linuxSyscallArity at h
   split at h <;> cases h <;> decide
 
-/-- What `syscallSetup` checked: a modelled call's number, its arguments, and the parallel move. -/
+/-- What `syscallSetup` checked: a modelled call's number, its arguments, the parallel move, and
+the copy into `r10` after it. -/
 theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     (h : syscallSetup ctx srcs = .ok code) :
-    ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1) ∧
-      moves.parallelMove .r11 (regMoves syscallRegs srcs) = .ok code := by
+    ∃ number argCode, srcs.head? = some (.imm number) ∧
+      linuxSyscallArity number = some (srcs.length - 1) ∧
+      moves.parallelMove .r11 (regMoves syscallStageRegs srcs) = .ok argCode ∧
+      code = argCode ++ r10Copy srcs := by
   unfold syscallSetup at h
   simp only [bind, Except.bind, pure, Except.pure, Backend.SelCtx.refuse] at h
   split at h
@@ -88,28 +91,32 @@ theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Instr}
     split at h
     · cases h
     rename_i arity
-    exact ⟨number, head, by simpa using arity, h⟩
+    split at h
+    · cases h
+    rename_i argCode ran
+    cases h
+    exact ⟨number, argCode, head, by simpa using arity, ran, rfl⟩
   · cases h
 
 /-- **The parallel move of a system call's setup runs**, leaving each word in its register. -/
 theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
     (defined : ∀ a, state.undef a = false)
     (held : ∀ src ∈ srcs, ∃ value, target.srcValue state src = some value)
-    (ran : moves.parallelMove .r11 (regMoves syscallRegs srcs) = .ok code) :
+    (ran : moves.parallelMove .r11 (regMoves syscallStageRegs srcs) = .ok code) :
     ∃ final, target.Straight code state final ∧
-      (∀ m ∈ regMoves syscallRegs srcs,
+      (∀ m ∈ regMoves syscallStageRegs srcs,
         target.spotValue final m.dst = target.srcValue state m.src) ∧
       ∃ regs : List Reg, target.Writes regs [] state final ∧
         ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs := by
-  have distinct : ((regMoves syscallRegs srcs).map (·.dst)).Nodup := by
+  have distinct : ((regMoves syscallStageRegs srcs).map (·.dst)).Nodup := by
     rcases srcs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, _ | ⟨e, _ | ⟨f, _ | ⟨g, rest⟩⟩⟩⟩⟩⟩⟩ <;>
-      simp [regMoves, syscallRegs, syscallArgRegs]
-  generalize hmoves : regMoves syscallRegs srcs = moveList at ran distinct ⊢
-  have inMoves : ∀ m ∈ moveList, ∃ r ∈ syscallRegs,
+      simp [regMoves, syscallStageRegs]
+  generalize hmoves : regMoves syscallStageRegs srcs = moveList at ran distinct ⊢
+  have inMoves : ∀ m ∈ moveList, ∃ r ∈ syscallStageRegs,
       m.dst = .reg r ∧ m.src ∈ srcs := fun m hm => by
     obtain ⟨⟨r, src⟩, hp, rfl⟩ := List.mem_map.mp (hmoves ▸ hm)
     exact ⟨r, (List.of_mem_zip hp).1, rfl, (List.of_mem_zip hp).2⟩
-  have regsOk : ∀ r ∈ syscallRegs, (r ∈ saveOrder ∨ r ∈ scratchRegs) ∧ r ≠ .r11 := by decide
+  have regsOk : ∀ r ∈ syscallStageRegs, (r ∈ saveOrder ∨ r ∈ scratchRegs) ∧ r ≠ .r11 := by decide
   -- the code is that of the moves `parallelMoveGo` orders: x86-64 with `r11` as temporary is a
   -- target that `parallelMove_seq` applies to
   obtain ⟨seq, hgo, rfl⟩ : ∃ seq : List (Backend.Move Spot), parallelMoveGo (.reg .r11)
@@ -162,6 +169,23 @@ theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List Instr}
   · have hk : m ∈ kept := hkept ▸ List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (holdsFinal m.dst (by simp [writtenSeq m hk])).trans (by rw [done.dsts m hk])
 
+/-- The copy into `r10` runs, after which `r10` holds what `rcx` held when the call has a fourth
+argument. It writes only `r10`. -/
+theorem r10Copy_runs (srcs : List Src) (final : MachState)
+    (rcx : 4 < srcs.length → ∃ v, final.regs .rcx = some v) :
+    ∃ next, target.Straight (r10Copy srcs) final next ∧
+      (4 < srcs.length → next.regs .r10 = final.regs .rcx) ∧
+      target.Writes [.r10] [] final next := by
+  unfold r10Copy
+  split
+  · rename_i more
+    obtain ⟨v, hv⟩ := rcx more
+    obtain ⟨next, ran, value, writes⟩ := run_moveTo_reg .r10 (.loc (.reg .rcx)) (state := final)
+      (value := v) hv
+    exact ⟨next, straight_of_run (moveTo_keepsRsp _ _ fun _ e => by cases e; decide) ran,
+      fun _ => value.trans hv.symm, writes⟩
+  · exact ⟨final, .nil _, fun h => absurd h ‹_›, (Writes.refl _).mono (by simp) (by simp)⟩
+
 /-- **The setup of a system call puts its number and arguments where `syscall` reads them.** -/
 theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
     (args : List (Lin.Operand (Loc Reg))) (code : List Instr) (vals : List (BitVec 64))
@@ -173,19 +197,30 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
       ∃ regs : List Reg, target.Writes regs [] state next ∧
         ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs := by
   generalize args.map ctx.src = srcs at selected held
-  obtain ⟨number, head, arity, ran⟩ := syscallSetup_ok selected
+  obtain ⟨number, argCode, head, arity, ran, rfl⟩ := syscallSetup_ok selected
   obtain ⟨len, each⟩ := mapM_some_iff (α := Src).mp held
-  obtain ⟨final, straight, dsts, writes⟩ := regMoves_runs body.defined (fun src hs => by
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs; exact ⟨_, each j hj (by omega)⟩) ran
-  refine ⟨final, straight, ?_, writes⟩
+  obtain ⟨final, straight, dsts, regs, writes, which⟩ := regMoves_runs body.defined
+    (fun src hs => by
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs; exact ⟨_, each j hj (by omega)⟩) ran
   -- the register of each word holds it
   have atIndex : ∀ j (h : j < srcs.length) (h7 : j < 7),
-      final.regs syscallRegs[j] = some vals[j] := by
+      final.regs syscallStageRegs[j] = some vals[j] := by
     intro j h h7
-    have := dsts _ (List.getElem_mem (l := regMoves syscallRegs srcs)
-      (n := j) (by simp [regMoves, syscallRegs, syscallArgRegs]; omega))
+    have := dsts _ (List.getElem_mem (l := regMoves syscallStageRegs srcs)
+      (n := j) (by simp [regMoves, syscallStageRegs]; omega))
     simp only [regMoves, List.getElem_map, List.getElem_zip] at this
     exact this.trans (each j h (by omega))
+  -- the fourth argument is copied into `r10`, and the other registers are kept
+  obtain ⟨next, copied, r10, writesCopy⟩ := r10Copy_runs srcs final
+    (fun more => ⟨_, atIndex 4 more (by decide)⟩)
+  have kept : ∀ r, r ≠ .r10 → next.regs r = final.regs r :=
+    fun r ne => writesCopy.regs r fun h => ne (List.mem_singleton.mp h)
+  refine ⟨next, straight.append copied, ?_, regs ++ [.r10], writes_trans writes writesCopy,
+    fun r hr => ?_⟩
+  rotate_left
+  · rcases List.mem_append.mp hr with hr | hr
+    · exact which r hr
+    · simp only [List.mem_singleton] at hr; subst hr; exact .inr (by decide)
   -- the number is the first word and the arguments the rest
   rcases srcs with _ | ⟨src, tail⟩
   · simp at head
@@ -195,10 +230,19 @@ theorem setup_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState)
   have hword : word = BitVec.ofNat 64 number := (Option.some.inj (each 0 (by simp) (by simp))).symm
   obtain ⟨small, few⟩ := linuxSyscallArity_lt arity
   simp only [List.length_cons, Nat.add_right_cancel_iff] at len few arity
-  refine ⟨word, rest, rfl, ?_, atIndex 0 (by simp) (by decide), fun i h h' => ?_⟩
+  refine ⟨word, rest, rfl, ?_, ?_, fun i h h' => ?_⟩
   · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← len]; simpa using arity
-  · have := atIndex (i + 1) (by simp; omega) (by simp [syscallArgRegs] at h'; omega)
-    simpa [syscallRegs] using this
+  · rw [kept .rax (by decide)]; exact atIndex 0 (by simp) (by decide)
+  · have h6 : i < 6 := by simpa [syscallArgRegs] using h'
+    have at' := atIndex (i + 1) (by simp; omega) (by omega)
+    rcases i with _ | _ | _ | _ | _ | _ | i
+    all_goals first
+      | omega
+      | (simp only [syscallArgRegs, syscallStageRegs, List.getElem_cons_succ,
+          List.getElem_cons_zero] at at' ⊢
+         first
+         | (rw [kept _ (by decide)]; exact at')
+         | (rw [r10 (by simp; omega)]; exact at'))
 
 /-! ## The trap -/
 

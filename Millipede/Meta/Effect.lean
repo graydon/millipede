@@ -268,8 +268,8 @@ theorem post_and {α : Type} {x : Option α} {pre : Prop} {world : World}
   exact ⟨events, hw, hens, hclause hpre r rfl⟩
 
 /-- The values of a run of bytes are their `Core.byteVal`s, which the lemmas of
-`Core/ExternBytes.lean` read. -/
-@[simp] theorem map_toVal_u8 (bytes : List UInt8) :
+`Core/ExternBytes.lean` read. The triple of an extern that moves bytes rewrites with it. -/
+theorem map_toVal_u8 (bytes : List UInt8) :
     bytes.map Data.toVal = bytes.map Core.byteVal := rfl
 
 /-- A slice holds a list exactly when the list is no longer than a size counts. -/

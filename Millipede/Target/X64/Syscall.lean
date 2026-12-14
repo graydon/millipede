@@ -20,8 +20,9 @@ namespace Millipede.X64
 /-- The registers that carry the arguments of a Linux system call, in order. -/
 def syscallArgRegs : List Reg := [.rdi, .rsi, .rdx, .r10, .r8, .r9]
 
-/-- The registers that carry a system call's number and then its arguments. -/
-def syscallRegs : List Reg := .rax :: syscallArgRegs
+/-- The registers that selection moves a system call's number and arguments into at once: `rax`
+and then those of `syscallArgRegs`, with `rcx` for the scratch register `r10`. -/
+def syscallStageRegs : List Reg := [.rax, .rdi, .rsi, .rdx, .rcx, .r8, .r9]
 
 /-- The registers that carry the first six argument words of a C function under the System V
 convention, in order. They differ from a system call's in the fourth, which is `rcx`. -/
