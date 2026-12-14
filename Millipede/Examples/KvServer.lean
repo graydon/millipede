@@ -458,7 +458,7 @@ mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Mo
   trace (fun r t => protocol.Conforms phaseOf r t ∧ r.Wf ∧ r.cfg = cfg0) invariant fun _ => True
 
 /-- The program assumes of the world at least the contract of `readByte`. -/
-theorem assumed_reads {t : List Event} (assumed : Trace.Always kv.Assumed t) :
+public theorem assumed_reads {t : List Event} (assumed : Trace.Always kv.Assumed t) :
     Trace.Always readByte.Assumption t :=
   assumed.mono fun _ h => by simpa [kv.Assumed] using h
 
