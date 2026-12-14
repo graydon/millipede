@@ -196,7 +196,8 @@ def answers (name tag : Name) : Bool :=
   name == tag || name.isPrefixOf tag || name.isSuffixOf tag
 
 /-- `mp_case n₁ n₂ … => tac` runs `tac` on every goal named `n₁`, `n₂` and so on, as `case`
-runs it on the first, and fails when no goal has one of the names. -/
+runs it on the first, and fails when no goal has one of the names, listing the names the goals
+have. -/
 syntax (name := mpCase) "mp_case " (ppSpace ident)+ " => " tacticSeq : tactic
 
 @[tactic mpCase] def evalMpCase : Tactic := fun stx => do
@@ -211,7 +212,9 @@ syntax (name := mpCase) "mp_case " (ppSpace ident)+ " => " tacticSeq : tactic
       evalTactic (← `(tactic| ($tac)))
       kept := kept ++ (← getUnsolvedGoals)
     else kept := kept.push g
-  unless found do throwError "no goal is named {names.toList}"
+  unless found do
+    let tags ← kept.mapM (·.getTag)
+    throwError "no goal is named {names.toList}; the goals are named {tags.toList.eraseDups}"
   setGoals kept.toList
 
 end Millipede.Meta.VcNames
