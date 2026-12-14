@@ -137,7 +137,7 @@ and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`.
 `link` is defined in its `Toolchain.lean`, and its `linuxToolchain` and `linux` are its `toolchain`
 and `target`.
 
-### The theorems for x86-64 and AArch64 Linux
+### The theorems for the three Linux targets
 
 `Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
 for a `LinkTarget` `L` from `L.Facts` and a proof that the machine simulates the reactor given
@@ -181,10 +181,11 @@ in its own section below. That a checked function gives results of
 its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the section on the
 checks describes.
 
-`Tests/Axioms.lean` prints the axioms of `Compose.x64_headline` and of the main theorems beneath it,
-and the build fails if the list differs from `propext`, `Classical.choice` and `Quot.sound`. It
-prints those of `Compose.a64_headline` too, which also rest on the eleven axioms `bv_decide` adds
-for the lemmas on the encodings of AArch64 instructions, listed in `doc/claims/a64.md`.
+`Tests/Axioms.lean` prints the axioms of `Compose.x64_headline`, `Compose.x64_cheadline` and the
+main theorems beneath them, and the build fails if the list differs from `propext`,
+`Classical.choice` and `Quot.sound`. It prints those of the AArch64 and RISC-V 64 headlines too,
+which also rest on the axioms `bv_decide` adds for the lemmas on the encodings of their
+instructions, eleven for AArch64.
 
 ## The trusted base
 
@@ -199,6 +200,10 @@ proof:
 - the model of the operating system's system calls;
 - the loader model of the object format;
 - the declared contracts, costs and stacks of the C functions a program calls.
+
+The theorems about a program's traces add one assumption of their own, that the oracle answers as
+the contracts of the program's externs say, and the guarantee of the label check trusts the labels
+of a function that releases a secret.
 
 The x86-64 machine model is `Millipede/Target/X64/Sem.lean`. One step fetches the bytes at `rip`
 from executable memory, decodes one instruction of the subset and executes it. A step is stuck when
@@ -370,14 +375,16 @@ can see, so the machine's outcome and the canonical one agree there.
 A `ProgramCode` in `Millipede/Link/Realise.lean` is the setting of the theorems of a program's
 modules: the machine, the placed code, and for each symbol its address, stack, cost, signature and
 Core meaning. `ProgramCode.Realises` says what it is for a symbol to realise its declaration, and
-lists six facts:
+lists seven facts:
 
 - its code realises its canonical meaning within its stack and its cost;
 - no C entry sits at its address;
 - its stack holds at least its return address;
 - its Core meaning gives back what fits its signature;
 - its Core meaning only appends events;
-- its Core meaning gives back no reference when passed none.
+- its Core meaning gives back no reference when passed none;
+- when it declares a cost in the sizes of its arguments, its code realises its canonical meaning,
+  narrowed to calls within any static bounds, within the most that cost gives at them.
 
 A symbol a function's code calls is a `ProgramCode.Callee`: a symbol that realises its declaration,
 or a C function, `ProgramCode.CFn`. The program's call environment, `ProgramCode.calls`, gives a
@@ -466,6 +473,19 @@ module n  ──UnitBuild.realises──▶  exports of module n realised, init 
 The declarations a compile imports are exports of earlier units, whose functions realise their
 declarations by the induction hypothesis, and `unitBuilt` gives the `UnitBuild` of each compile. `ProgramBuilt.entryCode` then gives the code of `init` and `step` that `ReactorCode`
 asks for, and `reactorCode_holds` assembles the rest from `programBuilt`.
+
+The instances of generic functions are compiles like the modules', so the headline covers them.
+`Driver.withInstances` places the instances of one generic module in an order in which each follows
+the instances it calls, as `Separate` asks. A compiled instance calls its callees under their
+instance symbols, and `Core.Fn.meaning_renameCalls` proves that renaming the calls of a body keeps
+its meaning in the environment that looks up the renamed symbols. `Driver.compileInstance_ok` proves
+that a compiled instance has the symbol and signature its declaration gives, and the compile checks
+the declaration computed from the instance's code against the generic one, so no claim states the
+cost of an instance. The generic declaration states more stack and cost than the code needs, and
+`RealisesCoreAt.mono_cost` and `SelTarget.RealisesWithin.mono_need` carry a realisation to the
+larger bounds. A module's compile in `Separate` must be `CompileStep.separable`, so a module that
+defines both generic functions and others, or calls an instance at an argument that is still a
+placeholder, is outside the theorem.
 
 ### Why the proofs are modular
 
@@ -573,6 +593,36 @@ covers every instance, and a caller cites them at the arguments of the instance 
 also states `f.CostLe`, that the cost bound inferred from the Core term with each callee's declared
 cost is at most the declared `f.cost`, and proves it by `decide` as `f.cost_le`.
 
+### Failure atomicity
+
+A function marked `mp def atomic` returns a `Result`, and its `err` leaves each exclusive parameter
+as it was, so a caller's proof of an invariant needs only the `ok` path. `mp def` states the clause
+alone as `f.atomic`, proves it first and conjoins it to the postcondition, so a caller's `vcgen`
+sees it with no new lemma, and `Atomic.post_and` proves `f.spec` from the `ensures` clause and
+`f.atomic`. The check of `Meta/Atomic.lean`, a dataflow pass over the typed body, refuses a write
+that may precede an `err` and gives `vcgen` an invariant for each loop. The kernel checks
+`f.atomic`, so a wrong check would leave it unproved. An effectful function may be atomic too, and
+its clause speaks of memory alone, since an event already made stays made. An exclusive slice gives
+back an array of its length, and a caller may lend a cut slice `buf[a...<b]` to an atomic callee and
+see the buffer unchanged on failure. A cursor cannot be lent to an atomic function, and a
+structure's field cannot be cut.
+
+### Relations across steps
+
+A guard is a reflexive and transitive relation on a type, declared with `mp guard` as an instance
+of `Guarded`, and a structure is guarded field by field, with `frozen` fields related by equality.
+A function lent a place of a guarded type publishes `f.keeps`, that the place's final value is
+related to its first, and proves it over the normal form by one run of `vcgen` over a triple of
+partial correctness, whose loop invariant `Guard.Tracks.holds` relates every carried value to the
+lent place. The proof reads a pure callee through `Guard.triple_of_spec`, whose postcondition is
+the callee's postcondition and relation, so a later call's precondition may follow from what an
+earlier call ensures. An effectful function's `keeps` holds whatever the world answers, and a
+generic function's holds for every value of its parameters. A program whose root is guarded
+publishes `p.StepKeeps`, proved from `step.keeps`, and `Runs.rel` and `Runs.recall` carry the
+relation, and any predicate it keeps, along every run of steps. The relation alone crosses a join
+or a loop in such a proof, so a precondition after an `if` or inside a loop must follow from the
+relation or from the call's own arguments.
+
 ## The checks and the borrow checker
 
 The checks run before any pass, and their results are premises of the proofs of the inliner and of
@@ -622,6 +672,38 @@ facts of its callees.
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
 it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
 of runs of random accepted functions.
+
+## The label check and noninterference
+
+A function may label its parameters, result and variables from a lattice such as `Secret` and
+`Public`, and the label check makes sure that nothing secret flows to anything public. The
+elaborator checks labels on the typed body and publishes them in the function's declaration. Core
+carries each function's labels and the labels of its callees as published, `Fn.labels` and
+`Decl.labels`, so the compile checks them again over Core. `LabelCheck.module` of
+`Compile/LabelCheck.lean` runs after the checks of types and borrows and before the inliner,
+compares each function's record of its callees with their declarations, and checks the body against
+those labels alone, once for each instantiation of the function's label variables. A function that
+releases a secret with `declassify` or `endorse` is not checked, and its labels are trusted as an
+extern's are.
+
+The guarantee is `LabelSound.Statement` in `Compile/LabelSound.lean`, proved by
+`LabelSound.statement` of `Compile/LabelSoundFn.lean`. A function the check accepts noninterferes at
+every instantiation of its label variables, when its callees noninterfere for the labels they
+publish, keep the world when their labels say they do not reach it, and give back values without
+references. Two runs whose arguments hold no references and agree on their public parts and on the
+length of every slice, from worlds that agree on public events and against oracles that give equal
+answers to equal public calls, give the same public events, the same result when it is public and
+the same public final values. A slice parameter's length is therefore public whatever its elements'
+label. This is the standard form of noninterference, in which the two runs agree on the shapes of
+secret values. `LabelSound.run` shows that one run keeps the labels the check gives each cell and
+changes no public cell and no event under a secret condition, and `LabelSound.lock` that two runs
+under a public condition end in stores that agree on their public cells.
+
+The headline gives the machine the source's traces under every oracle, so the machine makes the
+events whose public part the theorem fixes. No theorem yet joins the guarantees of a program's
+functions into one about the program's traces. Constant-time mode refuses secret branch
+conditions, indices and operands of instructions whose latency varies, and it has no theorem, so
+`Tests/MetaLabels.lean` instead compares the step counts of Core runs on pairs of secrets.
 
 ## The inliner
 
@@ -901,17 +983,19 @@ bounded stacks when no unit calls C. A C function that declares its cost and sta
 bounded stacks. The stack bound of the headline is therefore proved from the
 realisation of each function, with `programBuilt`, which reads these numbers off the link.
 
-A function's declared cost is `Driver.costFactor` times twice the length of its selected code,
-plus what `Lin.callBound` finds its callees may cost, rounded up to a power of two by
-`Driver.bounds`. The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the
-function and `span` is `Lin.tickSpan` of its allocated code. A callee called outside every cycle
-of the allocated code adds its declared cost once, a C function's being what its `cost` clause
-declares, and the callees called on cycles add at most the sum of their costs for each of the
-`ticks` units of cost, so declared costs add along a chain of calls. It is a generous bound meant
-to rule out denial of service: an attacker must not be able to amplify the machine work of a
-program beyond a number the build computes and checks. The compile refuses a function some cycle
-of whose allocated code charges no cost, and one whose selected code is longer than its cost model
-allows for one pass over its body, by `Driver.checkCodeLength`.
+A function's declared cost is `Driver.costFactor` times twice the length of its selected code, plus
+what `Lin.callBound` finds its callees may cost, rounded up to a power of two by `Driver.bounds`.
+The factor is `(ticks + 1) * span + 1`, where `ticks` is `Lower.tickBound` of the function and
+`span` is `Lin.tickSpan` of its allocated code. A callee called outside every cycle of the allocated
+code adds its charge once, and the callees called on cycles add at most the sum of their charges for
+each of the `ticks` units of cost, so declared costs add along a chain of calls and multiply only
+where a loop calls a function. A callee's charge, `Driver.chargedCost`, is its declared cost, a C
+function's being what its `cost` clause declares, or its cost in the sizes of its arguments at the
+static bounds of what the calls pass, when that is less. It is a generous bound meant to rule out
+denial of service: an attacker must not be able to amplify the machine work of a program beyond a
+number the build computes and checks. The compile refuses a function some cycle of whose allocated
+code charges no cost, and one whose selected code is longer than its cost model allows for one pass
+over its body, by `Driver.checkCodeLength`.
 
 `Core.Exp.eval_steps_le` in `Core/Cost.lean` proves that a Core run takes at most `Exp.stepBound`
 steps. Every node of a lowered term charges one unit of cost, and each iteration of the loops that
@@ -935,37 +1019,108 @@ entry and `perTick` for each unit of cost. `Lin.callBound` computes such a poten
 `(cost + 1) * span`, and `Link.core_realises_within` joins these with `Lower.statement` into
 `Link.machineBound`. `Link.FnBuild.coreWithin` reads the declaration back with
 `Driver.declare_bound` and proves that the code of a function realises its meaning within its
-declared cost, so the step bound of the headline is proved.
+declared cost, so the step bound of the headline is proved and rests on no claim.
+
+A function's cost may also depend on the sizes of its arguments, where a size is a scalar's number
+or an array's or slice's length. `Core.Exp.sized` bounds the steps of a term by a `Core.SizeLin`,
+a constant and a coefficient for each argument's size, from facts that a variable is no larger
+than an argument, so a loop over a slice parameter counts its length rather than its static bound.
+`Core.Fn.steps_le_sized` proves the bound of a function's body, `Lower.statement` bounds the units
+of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at the
+call's arguments, and the driver declares `Core.Decl.sizeCost`, which
+`Link.FnBuild.coreWithinSized` proves the function's code keeps. The CRC-32 of
+`Examples/Udp.lean` declares 2^31 steps, and `32768 + 32768 * s.len` in the sizes.
+
+A caller charges such a callee at the static bounds of what its calls pass, `Core.Fn.allowed`, which
+a literal, a variable whose bound is a constant or a slice that ends at one gives. The headline
+keeps one number per symbol, so the bound in the sizes reaches one level of calls.
+`Core.Fn.meaning_restrict` proves that a function means the same in a program whose callees are
+narrowed to calls within those bounds, `FnBuild.charged`, where each narrowed callee costs its
+charge by `ProgramCode.Realises.sized`, and `FnBuild.coreWithinBy` proves the function's code within
+its declared cost there. The coefficient for each element is large, because each step of Lin is
+bounded by twice the whole selected code, and the `cost` clause of `mp def` is still checked apart
+from the driver's declaration.
 
 The declared cost and stack of a C function are trusted, and `Driver.cFunctions` lists them for the
 ledger of an executable, with `undeclared` for a C function that declares less than both.
 `Tests/MetaCExtern.lean` checks the declared cost and stack of callers of C functions and the
 ledger's list.
 
+## Properties of a program's traces
+
+The headline says that every finite prefix of the machine's trace is a prefix of the source
+reactor's, so a property that every prefix of the source's traces has, the machine's traces have
+too, with no proof about any pass. `Headline.Holds.prefixTraces_of` in `Link/Traces.lean` states
+this, and the theorems of this section are about the source and reach the machine through it.
+
+An event budget bounds the events of one class that a call emits, as a function's `events` clause
+declares and its declaration publishes. `mp def` proves each function's check against its callees'
+budgets as `f.events_le`, and `Link.Checked.keeps` of `Link/Events.lean` proves from these checks
+that every function of a program keeps its budgets. `Headline.events_within` carries the bound to
+the machine, since every trace of the machine is a prefix of the trace of some `n` reactor steps of
+the source, and so holds at most `n` times a step's budget of events of the class. It assumes one
+classification of externs for the whole program, which the elaborator does not yet check across
+modules.
+
+An extern's contract, `mp extern … ensures Q`, is an assumption about the world that no theorem of
+the compiler takes as a fact about every oracle. It defines `f.Assumption`, that an event of `f`
+answers as `Q` says, and a caller reads `Q` only where its events meet it. A program's `p.Assumed`
+joins the assumptions of its externs, and the ledger that `mp build` writes beside the executable
+lists each contract. The trace invariant of `mp program … trace T` relates the root to the trace so
+far, and its obligations, `p.TraceObligations`, say that `init` establishes it and `step` preserves
+it, each by its contract and under `p.Assumed`. `Link.TraceObligations.ofReactor` reads these
+obligations over Core values, and `Headline.Holds.prefixTraces_of_invariant` gives the invariant's
+property of every prefix of the machine's trace, when the oracle meets the assumptions,
+`Link.OracleMeets`, and the sources meet `SourceObligations`.
+
+A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes, and a
+program conforms when its trace invariant says that the monitor accepts the trace from a state
+the root determines, `Trace.Monitor.Conforms`. The contracts of a reactor's functions state how
+each call moves the monitor, and `monitor_step` of `Meta/MonitorStep.lean` rewrites a run of the
+monitor over known events into one step per event, so `grind` proves those contracts.
+
+## Functional correctness of the examples
+
+Two examples prove what they compute, beyond safety and the movement of data.
+`Examples.Kv.kv_conforms` of `Examples/KvServer.lean` proves that every prefix of the trace of
+the compiled key-value server is accepted by its protocol's monitor, whatever the client sends: the
+server answers each request with one response, and after it closes it only exits. The theorem
+assumes the headline's conclusion for the program, its `SourceObligations`, that the contracts of
+its `init` and `step` are those of `kvInit` and `kvStep`, that the source reactor starts, and that
+the oracle meets the program's assumptions, `kv.Assumed`, which include the contract of
+`readByte`. `Examples.Lru.lru_refines` of `Examples/LruServer.lean` proves
+that from `init`, the LRU cache server answers every sequence of requests as a list model of
+capacity 16 that evicts the least recently used key, `Examples/LruModel.lean`, with 0 for a miss.
+The server makes no extern call, so this theorem is about the normal form of its step and not
+about a trace. The contract of `chachaBlock` in `Examples/CtA.lean` states that it computes the
+block function of RFC 8439, `blockOf` of `Examples/Rfc8439.lean`, and `polyBlock` in
+`Examples/Poly1305.lean` that it multiplies modulo `2^130 - 5`, while the loops of the AEAD
+construction are tested against OpenSSL and not proved.
+
 ## Open claims
 
-The library defines each statement it needs but has not proved as a definition ending in `Statement`
-of type `Prop`, lists each one in `doc/claims/` with what blocks it, and `scripts/audit.sh` checks
-that the list and the library name the same claims. Four such definitions are proved and stay
-definitions because tests evaluate them: `Lower.Statement` by `Lower.statement`,
-`Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`, `Inline.Statement` by `Inline.statement`
-and `Inline.Call.Statement` by `Inline.call_statement`. The open ones are the following.
+The library defines each statement it needs as a definition ending in `Statement` of type `Prop`,
+lists each one in `doc/claims/` with what blocks it, and `scripts/audit.sh` checks that the list and
+the library name the same nine. Five are proved and stay definitions: `Lower.Statement` by
+`Lower.statement`, `Borrow.NoAlias.Statement` by `Borrow.NoAlias.statement`, `Inline.Statement` by
+`Inline.statement`, `Inline.Call.Statement` by `Inline.call_statement` and `LabelSound.Statement` by
+`LabelSound.statement`. Three are stated for every target and proved for x86-64, AArch64 and RISC-V
+64 Linux: `Link.Headline.Statement`, `Link.Headline.CStatement` and `Link.Pending.CCall.Statement`.
 
-`X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime every Windows
-executable carries, which turns `read`, `write` and `exit` into calls of kernel32, runs to the event
-of the system call and returns as the System V convention says. It is blocked by a proof that runs
-the runtime's instructions on `X64.windowsStep`. It does not bear on the x86-64 Linux headline.
-
-`Headline.Statement` itself is listed in `doc/claims/link.md`, because it is stated for every
-target and proved for x86-64, AArch64 and RISC-V 64 Linux.
+One claim is open. `X64.RuntimeCall.Statement` in `Target/X64/Windows.lean` says that the runtime
+every Windows executable carries, which turns `read`, `write` and `exit` into calls of kernel32,
+runs to the event of the system call and returns as the System V convention says. It is blocked by
+a proof that runs the runtime's instructions on `X64.windowsStep`, and it does not bear on the
+headlines for Linux.
 
 The headline also has limits that no claim states. A C function enters it as an entry of the
 machine whose call is one step, so the theorem says nothing of the C code's own instructions. A
 function that calls a C function that declares less than both its cost and its stack has unbounded
 bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline does not
-cover a module that defines both generic functions and others. It is proved for x86-64, AArch64 and RISC-V 64
-Linux. A program's `SourceObligations` are not yet assembled from what `mp def` proves.
-`doc/claims/abi.md` lists the cases on which the conformance test against C fails.
+cover a module that defines both generic functions and others. A program's `SourceObligations` are
+not yet assembled from what `mp def` proves, so the theorems about a program's traces take them as
+a hypothesis. No theorem joins the label guarantees of a program's functions, and constant time
+has no theorem.
 
 ## Statements that were false
 
@@ -1012,6 +1167,20 @@ Core term was stuck. The normal form of a loop now tests the bound as the Core t
 at which a borrow, a read, a `let` or an enum `match` breaks the guarantee. The invariant
 `Ghost.inv` therefore refuses some states that no run reaches, and in exchange each term keeps it on
 its own.
+
+`LabelSound.Statement` was false for a check that took a slice's length to be public while
+an extern answered into later parameters, because the bytes of the answer are placed at offsets
+that the earlier slices' lengths set, so a secret length moved what a public final value read. The
+statement now asks that the two runs' slices have equal lengths, `ShapeAgree`, and the check
+refuses a slice argument whose length is secret.
+
+`Headline.CStatement` as first written was false in three ways. It took any table of C addresses
+rather than the build's, it asked only that the stack region hold the stack bound, which a program
+that calls C may lack, and it allowed two entries at one address. Each was fixed in the statement,
+and `Tests/CLink.lean` runs a table one byte off to a different trace.
+
+A generic declaration's cost was false as a bound on the instances of the examples `generic` and
+`stack`, so the compile now checks each instance's code against the declaration.
 
 ## A map from theorem to file
 
@@ -1091,5 +1260,15 @@ under `Millipede/` that holds each.
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
+| `Driver.compileInstance_ok`, `Core.Fn.meaning_renameCalls` | `Compile/InstanceProofs.lean`, `Core/Rename.lean` | a compiled instance has its declaration, and renaming calls keeps a body's meaning |
+| `Core.Fn.steps_le_sized`, `Link.FnBuild.coreWithinSized` | `Core/CostSizedProofs.lean`, `Link/Realise.lean` | a function's cost in the sizes of its arguments |
+| `Core.Fn.meaning_restrict`, `Link.FnBuild.coreWithinBy` | `Core/CostCalls.lean`, `Link/Realise.lean` | callees charged at the bounds of what calls pass |
+| `LabelSound.statement`, `run`, `lock` | `Compile/LabelSoundFn.lean`, `Compile/LabelSoundRun.lean`, `Compile/LabelSoundLock.lean` | the label check gives noninterference |
+| `Link.Checked.keeps`, `Link.Headline.events_within` | `Link/Events.lean` | event budgets, kept on the machine |
+| `Link.Headline.Holds.prefixTraces_of`, `prefixTraces_of_invariant`, `TraceObligations.ofReactor` | `Link/Traces.lean` | trace properties and invariants reach the machine |
+| `Guard.triple_of_spec`, `Runs.rel`, `Runs.recall` | `Meta/Guard.lean` | relations across calls and steps |
+| `Atomic.post_and`, `Atomic.keeps` | `Meta/AtomicRules.lean` | failure atomicity in a caller's proof |
+| `Examples.Kv.kv_conforms` | `Examples/KvServer.lean` | the key-value server conforms to its protocol |
+| `Examples.Lru.lru_refines` | `Examples/LruServer.lean` | the LRU cache server refines its model |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

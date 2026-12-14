@@ -23,6 +23,7 @@ public import Millipede.Examples.Meter
 public import Millipede.Examples.Bounds
 public import Millipede.Examples.ConnB
 public import Millipede.Examples.Lz4
+public import Millipede.Examples.Lz4RoundTrip
 public import Millipede.Examples.LruModel
 public import Millipede.Examples.LruCache
 public import Millipede.Examples.LruRefine
