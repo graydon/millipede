@@ -2766,8 +2766,8 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - The model of `Examples/KvModel.lean` builds on the LRU model of E3: 16 entries whose keys are
   the words FNV-1a gives, each binding the key's bytes, of at most 16, to a value of at most 32,
   or to a tombstone after a delete. Two keys with one hash share an entry, as they share a slot in
-  the store, so a read of a key whose hash another key holds is a miss, and a write evicts the
-  other key. The model states the collision, so the refinement needs no assumption that hashes
+  the store, so a read of a key whose hash another key holds is a miss, and a write gives the
+  entry to the newer key. The model states the collision, so the refinement needs no assumption that hashes
   differ.
 - The store refines the model through `Store.view`, which reads the cache's view of E3 and the
   slots' bytes. The contracts of `hashKey`, `keyEq`, `Store.get`, `Store.put`, `Store.del` and
