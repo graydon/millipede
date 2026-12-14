@@ -2897,6 +2897,37 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - The seeded link of `scripts/test-examples.sh` replaces `verdict`, the comparison of the trailer
   with the CRC-32 and the length of the output, with one that accepts every trailer, and some
   corrupted copies of a gzip file must then be accepted, which shows that the test reaches it.
+## The key-value server answers as its model does (E4)
+
+- The model of `Examples/KvModel.lean` builds on the LRU model of E3: 16 entries whose keys are
+  the words FNV-1a gives, each binding the key's bytes, of at most 16, to a value of at most 32,
+  or to a tombstone after a delete. Two keys with one hash share an entry, as they share a slot in
+  the store, so a read of a key whose hash another key holds is a miss, and a write gives the
+  entry to the newer key. The model states the collision, so the refinement needs no assumption that hashes
+  differ.
+- The store refines the model through `Store.view`, which reads the cache's view of E3 and the
+  slots' bytes. The contracts of `hashKey`, `keyEq`, `Store.get`, `Store.put`, `Store.del` and
+  `handle` gained conjuncts in the model's terms, and no other contract changed. `handle` states
+  the model only under the limits 16 and 32, the configuration `init` sets, because the model
+  fixes them.
+- `parse` and `parseFrame` state the model's `decode`; their proofs are by hand, since `grind`
+  does not follow a loop's prefix of a slice. `feed` states its fields, and the separate lemma
+  `feed_input` reads them as the model's `Input.feed`, because `grind` did not prove the equation
+  of `Input` directly.
+- The wire is a second monitor, `Spec.wire` of `Examples/KvWire.lean`, whose state is the model,
+  the place in the stream of requests and the bytes owed, rather than a fold over the whole trace,
+  so each contract states one step of it as `protocol`'s conjunct does. `wire_stream` turns a run
+  of the monitor into the statement over the trace: the bytes written, followed by those owed, are
+  the greeting and the encodings of the model's responses to the frames of the bytes read.
+- `act`, `kvStep` and `kvInit` keep F9's automation. `act` needs `grind` patterns on two lemmas:
+  `Io.owed_next` with the multi-pattern of two `Io.owed` terms, since an equation would unfold the
+  bytes owed one byte further at each instance, and `feed_input` on `feed.Post`. `greet` is proved
+  by hand, because `grind` does not evaluate the three bytes it writes.
+- The monitor starts from the count of requests the root holds when `init` runs, which `setup`
+  does not reset, so `kv_serves` quantifies over it, and `wire_run` says the monitor's step does
+  not read it.
+- `Examples/KvServes.lean` gives the theorem over the compiled program's trace, `kv_serves`, with
+  its own trace invariant through `TraceObligations.ofReactor`, alongside `kv_conforms`.
 ## The AEAD meets RFC 8439 (E2)
 
 - The contracts of `Examples/Aead.lean` state the functions of `Examples/Rfc8439.lean` directly.
@@ -2921,6 +2952,49 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - A proof that passes a lemma's list arguments as `_` and lets an equation between lists fix them
   can send the unifier through the definitions of `List.map` and `encryptWords` until it reaches
   the recursion limit, so the proofs of `aeadSeal` and `aeadOpen` give those arguments.
+
+## WireGuard's primitives: BLAKE2s, HKDF and X25519 (C3)
+
+- BLAKE2s holds a word of 32 bits in a `UInt64`, as ChaCha20 does, and calls `rotl32` of
+  `Examples/CtA.lean`. Its functions are generic over a label, so one hash serves a transcript,
+  which is public, and a key, which is secret. The message schedule is an `mp table` of bytes,
+  and `round` reads each entry masked to four bits, so the bound of an index into the block is
+  a fact about the mask rather than about the table.
+- A slice parameter's length is public, and a slice of a secret array has a secret length, so a
+  secret computed inside the hash cannot pass as a slice. `hashInto` takes the message as an
+  array of up to 128 bytes, which holds a padded key or the inner hash of HMAC, followed by a
+  slice that the caller gives. The keys of `mac`, `hmac` and the key derivation are arrays of 32
+  bytes for the same reason.
+- A message is at most 65536 bytes, the largest datagram of UDP, because the loop over blocks
+  needs a bound known before the program runs.
+- `compress` ensures RFC 7693's compression function of `Examples/Rfc7693.lean`, through `mix`
+  and `round`. The loop over blocks, the padding and the loading of bytes are tested against
+  `hashlib` and checked on the RFC's vector, and are not proved against the specification.
+- WireGuard's key derivation gives one, two or three outputs, `kdf1`, `kdf2` and `kdf3`, each
+  of 32 bytes, from a chaining key of 32 bytes and an input of up to 32, which covers its uses:
+  a key from X25519, a pre-shared key, and the empty input.
+- A field element of X25519 is ten limbs of 26 and 25 bits in words, because Millipede has no
+  product of 128 bits. A product of two limbs below `3 * 2^26`, times 38 at most, sums to below
+  `2^64` in a column, so a sum or difference of two reduced elements goes into a product
+  without a carry first. A difference adds twice the prime limb by limb, which keeps each limb
+  from going below zero.
+- `feCarry`, `feMul`, `feMulA24`, `feAdd` and `feSub` ensure their numbers modulo the prime,
+  with the bounds on limbs that the next operation needs. The product's proof is E2's for
+  Poly1305 with ten limbs: the columns are exact on words, and stand for the product modulo the
+  prime by an identity that `grind` proves in a few seconds. The inversion, the encoding and
+  decoding of bytes, and the ladder are tested against OpenSSL and on RFC 7748's vectors, and
+  are not proved against `Examples/Rfc7748.lean`.
+- `ladder` takes the number of bits as a parameter, which `x25519` gives as 255. With the
+  constant bound `0...<255` in `x25519`'s body, the kernel ran out of depth on the proof that
+  the body agrees with its Core term, and on the body's equation lemmas. On a body that reads an
+  array, that proof's time grows with a constant number of iterations, but not with a bound
+  that a `min` with a parameter gives.
+- The field operations are their own module, `Examples/Field25519.lean`, so that the ladder
+  elaborates without them.
+- `releaseKey`, which `publicKey` calls, releases the bytes of a public key, and `isZero`
+  releases whether a shared secret is zero, which WireGuard refuses. They are the only uses of
+  `declassify`, and each is a small function of its own, because a function that declassifies is
+  trusted rather than checked by the Core label check.
 ## Two-party protocols (S1)
 
 `Millipede/Meta/TwoParty.lean` derives the protocol of each party of a two-party protocol from one

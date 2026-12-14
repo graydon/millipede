@@ -178,6 +178,120 @@ static void run_record(const uint64_t *nums) {
   printf(kept ? " kept\n" : " changed\n");
 }
 
+/* BLAKE2s of Millipede/Examples/Blake2s.lean and HMAC-BLAKE2s and the key derivation of
+   Millipede/Examples/Hkdf.lean. `blake2s` takes the key, the data and the output as slices and
+   gives `err` for a key or an output it cannot take, whose layout is one word, the tag. The
+   others take keys and outputs of fixed size as pointers. */
+extern uint64_t b2_blake2s(const uint8_t *key, uint64_t key_len, const uint8_t *data,
+                           uint64_t data_len, uint8_t *out, uint64_t out_len)
+    __asm__("Millipede.Examples.Blake2s.blake2s");
+extern void b2_hash(const uint8_t *data, uint64_t data_len, uint8_t *out)
+    __asm__("Millipede.Examples.Blake2s.hash");
+extern void b2_mix_hash(uint8_t *h, const uint8_t *data, uint64_t data_len)
+    __asm__("Millipede.Examples.Blake2s.mixHash");
+extern void b2_mac(const uint8_t *key, const uint8_t *data, uint64_t data_len, uint8_t *out)
+    __asm__("Millipede.Examples.Blake2s.mac");
+extern void b2_hmac(const uint8_t *key, const uint8_t *data, uint64_t data_len, uint8_t *out)
+    __asm__("Millipede.Examples.Blake2s.hmac");
+extern void b2_kdf1(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1)
+    __asm__("Millipede.Examples.Blake2s.kdf1");
+extern void b2_kdf2(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1,
+                    uint8_t *t2) __asm__("Millipede.Examples.Blake2s.kdf2");
+extern void b2_kdf3(const uint8_t *key, const uint8_t *in, uint64_t in_len, uint8_t *t1,
+                    uint8_t *t2, uint8_t *t3) __asm__("Millipede.Examples.Blake2s.kdf3");
+
+static void print_bytes(const uint8_t *p, uint64_t n) {
+  for (uint64_t i = 0; i < n; i++) printf(" %u", p[i]);
+}
+
+/* Run a line that holds a seed and the lengths of the key, the data and the output of `blake2s`,
+   and print its result and the bytes it wrote. */
+static uint8_t b2_data[65600];
+static void run_blake2s(const uint64_t *nums) {
+  uint64_t seed = nums[0], key_len = nums[1] > 64 ? 64 : nums[1];
+  uint64_t data_len = nums[2] > 65537 ? 65537 : nums[2], out_len = nums[3] > 64 ? 64 : nums[3];
+  uint8_t key[64], out[64];
+  for (uint64_t j = 0; j < key_len; j++) key[j] = gen(seed, 0, j);
+  for (uint64_t j = 0; j < data_len; j++) b2_data[j] = gen(seed, 3, j);
+  memset(out, 0, sizeof out);
+  uint64_t r = b2_blake2s(key, key_len, b2_data, data_len, out, out_len);
+  if (r != 0) printf("E");
+  else print_bytes(out, out_len);
+  printf("\n");
+}
+
+/* Run a line that holds a seed, the length of the data, up to 65536, and the length of the input
+   of the key derivation, up to 32. Print the hash of the data, its MAC and HMAC under a key of 32
+   bytes, the transcript step from the key, and the outputs of `kdf1`, `kdf2` and `kdf3` from the
+   key and the input. */
+static void run_hkdf(const uint64_t *nums) {
+  uint64_t seed = nums[0], data_len = nums[1] > 65536 ? 65536 : nums[1];
+  uint64_t in_len = nums[2] > 32 ? 32 : nums[2];
+  uint8_t key[32], in[32], out[32], t[6][32];
+  for (uint64_t j = 0; j < 32; j++) key[j] = gen(seed, 0, j);
+  for (uint64_t j = 0; j < 32; j++) in[j] = gen(seed, 1, j);
+  for (uint64_t j = 0; j < data_len; j++) b2_data[j] = gen(seed, 3, j);
+  b2_hash(b2_data, data_len, out);
+  print_bytes(out, 32);
+  b2_mac(key, b2_data, data_len, out);
+  print_bytes(out, 16);
+  b2_hmac(key, b2_data, data_len, out);
+  print_bytes(out, 32);
+  memcpy(out, key, 32);
+  b2_mix_hash(out, b2_data, data_len);
+  print_bytes(out, 32);
+  b2_kdf1(key, in, in_len, t[0]);
+  b2_kdf2(key, in, in_len, t[1], t[2]);
+  b2_kdf3(key, in, in_len, t[3], t[4], t[5]);
+  for (int k = 0; k < 6; k++) print_bytes(t[k], 32);
+  printf("\n");
+}
+
+/* X25519 of Millipede/Examples/X25519.lean. `x25519` takes the output, the scalar and the point,
+   `publicKey` the private key and the output, and `isZero` a shared secret. */
+extern void x_x25519(uint8_t *out, const uint8_t *scalar, const uint8_t *point)
+    __asm__("Millipede.Examples.X25519.x25519");
+extern void x_public_key(const uint8_t *scalar, uint8_t *pub)
+    __asm__("Millipede.Examples.X25519.publicKey");
+extern uint8_t x_is_zero(const uint8_t *k) __asm__("Millipede.Examples.X25519.isZero");
+
+/* Run a line that holds a scalar and a point of 32 bytes each, and print the shared secret, or Z
+   when it is zero. For the base point 9, the public key must equal it. A line of one number `n`
+   runs the iteration of section 5.2 of RFC 7748 `n` times from `k = u = 9` and prints `k`. */
+static void run_x25519(const uint64_t *nums, int count) {
+  uint8_t k[32], u[32], out[32];
+  for (int j = 0; j < 32; j++) {
+    k[j] = (uint8_t)nums[j];
+    u[j] = (uint8_t)nums[32 + j];
+  }
+  if (count == 1) {
+    memset(k, 0, 32);
+    k[0] = 9;
+    memcpy(u, k, 32);
+    for (uint64_t i = 0; i < nums[0]; i++) {
+      x_x25519(out, k, u);
+      memcpy(u, k, 32);
+      memcpy(k, out, 32);
+    }
+    print_bytes(k, 32);
+    printf("\n");
+    return;
+  }
+  x_x25519(out, k, u);
+  int base = u[0] == 9;
+  for (int j = 1; j < 32; j++) base &= u[j] == 0;
+  if (base) {
+    uint8_t pub[32];
+    x_public_key(k, pub);
+    if (memcmp(pub, out, 32)) printf("publicKey differs: ");
+  }
+  if (x_is_zero(out)) printf("Z\n");
+  else {
+    print_bytes(out, 32);
+    printf("\n");
+  }
+}
+
 /* Run a line of arena operations, pairs of an operation and its argument, from an empty arena:
    1 allocates, 2 reads, and 3 resets a bump arena or frees a key of a pool. */
 static void run_arena(int pool, const uint64_t *nums, int count) {
@@ -242,6 +356,18 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(name, "record")) {
       run_record(nums);
+      continue;
+    }
+    if (!strcmp(name, "blake2s")) {
+      run_blake2s(nums);
+      continue;
+    }
+    if (!strcmp(name, "hkdf")) {
+      run_hkdf(nums);
+      continue;
+    }
+    if (!strcmp(name, "x25519")) {
+      run_x25519(nums, count);
       continue;
     }
     if (!strcmp(name, "bump") || !strcmp(name, "pool")) {
