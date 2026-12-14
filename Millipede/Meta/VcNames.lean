@@ -32,6 +32,14 @@ and left by the names the clause binds, the counter by its own name, the fact th
 range `hsplit`, the carried state by the primed names of its variables with `result` first, and
 the invariant `hinv`. In `loop_exit` the state and the invariant are named the same way.
 
+Every goal also has the hypotheses that the source names. A callee's postcondition is named after
+the callee, so a call of `Map.find` gives `h_find`, and the equation of a `match` arm or the test
+of an `if` is named after its branch, as `h_find_ok` or `h_then`, and keeps the form `vcgen`
+gives it, such as `decide (i < n) = true`. The function's own precondition is `h_pre`. A name that comes again on one path is numbered from its second time on, as `h_find_2`,
+so an edit changes a goal's names only when it adds a call of the same callee or a branch of the
+same name ahead of them on that path. A goal with a hypothesis `False`, or with a hypothesis and its
+negation, is closed.
+
 Lean's `case loop_step => tac` addresses the first goal of a name, as it does any tag, and
 `mp_case loop_step => tac` runs `tac` on every goal of the name, since one part of a loop's proof
 gives a goal for each path through the body. A name addresses the goals whose names begin or end
@@ -114,18 +122,48 @@ def nameHyps (goal : MVarId) (o : Origin) : MetaM MVarId := goal.withContext do
   if let some inv := rest[parts.length]? then goal ← goal.rename inv.fvarId `hinv
   return goal
 
-/-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in, and
-take away the labels and the trivial hypotheses that `vcgen` leaves. -/
+/-- The Millipede function whose contract part `part`, `Pre` or `Post`, the proposition `ty` is. -/
+def contractOf? (env : Environment) (part : String) (ty : Expr) : Option Name :=
+  match ty.getAppFn with
+  | .const c _ => if c.isStr && c.getString! == part && (findFn? env c.getPrefix).isSome
+      then some c.getPrefix else none
+  | _ => none
+
+/-- Name the hypotheses of `goal` by the source, in the order of the path: a callee's
+postcondition `h_find` after the callee `Map.find`, the equation of a `match` arm or the test of
+an `if` after its branch, as `h_find_ok` or `h_then`, and the function's own precondition `h_pre`.
+A name that comes again on the path is numbered from its second time, as `h_find_2`. -/
+def nameSourceHyps (goal : MVarId) (decls : Array LocalDecl) : MetaM MVarId := do
+  let env ← getEnv
+  let mut goal := goal
+  let mut seen : Std.HashMap String Nat := {}
+  -- a branch's label directly follows its condition, when the branch has one
+  let mut prev : Option LocalDecl := none
+  for d in decls do
+    let ty ← instantiateMVars d.type
+    let cond := prev.filter fun (l : LocalDecl) => l.type.isAppOf ``Eq || l.type.isAppOf ``Not
+    let base? := if let some (_, b) := takenOf? d then cond.map (b, ·)
+      else if let some c := contractOf? env "Post" ty then some (c.getString!, d)
+      else if (contractOf? env "Pre" ty).isSome && !seen.contains "pre" then some ("pre", d)
+      else none
+    if let some (base, h) := base? then
+      let k := seen.getD base 0 + 1
+      seen := seen.insert base k
+      let name := Name.mkSimple (if k == 1 then s!"h_{base}" else s!"h_{base}_{k}")
+      goal ← goal.rename h.fvarId name
+    prev := some d
+  return goal
+
+/-- Name the goal `goal` by where it comes from, name the hypotheses of each loop it falls in and
+those the source names, and take away the labels and the trivial hypotheses that `vcgen`
+leaves. -/
 def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   let env ← getEnv
   let decls := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
   let origins := decls.filterMap originOf?
   let target ← instantiateMVars (← goal.getType)
   let failure := (← whnfR target).isAppOf ``Lean.Order.bot || target.isConstOf ``False
-  let callee? := match target.getAppFn with
-    | .const c _ => if c.isStr && c.getString! == "Pre" && (findFn? env c.getPrefix).isSome
-        then some c.getPrefix else none
-    | _ => none
+  let callee? := contractOf? env "Pre" target
   let place := (origins.back?.map (·.tag)).getD .anonymous
   let kind := if failure then `obligation ++ place
     else if let some c := callee? then `pre ++ c
@@ -133,7 +171,7 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   -- the branches taken, in the order the program takes them
   let taken := decls.filterMap takenOf?
   let tag := taken.foldl (fun t (_, n) => t.str n) kind
-  let mut goal := goal
+  let mut goal ← nameSourceHyps goal decls
   -- the hypotheses of an outer loop are named first, so an inner loop's shadow them
   for o in origins do goal ← nameHyps goal o
   for o in origins do goal ← goal.clear o.decl.fvarId
@@ -143,23 +181,39 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   goal.setTag tag
   return goal
 
+/-- Close `goal` when a hypothesis is `False` or is the negation of another, as the same term, and
+say whether it was closed. The test is syntactic, so it costs little on large contexts. -/
+def closeContradiction (goal : MVarId) : MetaM Bool := goal.withContext do
+  let decls := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
+  let types ← decls.mapM fun d => instantiateMVars d.type
+  for (d, ty) in decls.zip types do
+    if ty.isConstOf ``False then
+      goal.assign (← mkFalseElim (← goal.getType) d.toExpr); return true
+    let some p := ty.not? | continue
+    if let some i := types.findIdx? (· == p) then
+      goal.assign (← mkAbsurd (← goal.getType) decls[i]!.toExpr d.toExpr); return true
+  return false
+
 /-- `mp_name_vcs` names each goal by where it comes from, after `vcgen`. -/
 elab "mp_name_vcs" : tactic => do
   let goals ← getUnsolvedGoals
   let named ← goals.mapM fun g => liftMetaM (nameGoal g)
   setGoals named
-  -- the pairs that `vcgen` builds of the state's parts are read by their parts
+  -- the pairs that `vcgen` builds of the state's parts are read by their parts, and a goal whose
+  -- hypotheses contradict each other, such as a branch's test and a bound's failure, is closed
   let mut out := #[]
   for g in named do
     setGoals [g]
     evalTactic (← `(tactic| try dsimp only at *))
-    out := out ++ (← getUnsolvedGoals)
+    for g in ← getUnsolvedGoals do
+      unless ← closeContradiction g do out := out.push g
   setGoals out.toList
 
 /-- `mp_vcgen [lemmas]` proves the specification of the function that `mp prove` proves by
 `vcgen`, with its body, precondition and postcondition unfolded and the extra `lemmas`, and names
-each goal left by where it comes from. The parameters are introduced under their names. A
-loop's static bound, which is a fact about numbers, is discharged. -/
+each goal left by where it comes from and its hypotheses by the source. The parameters are
+introduced under their names. A loop's static bound, which is a fact about numbers, is discharged,
+and so is a goal whose hypotheses contradict each other. -/
 syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
 
 @[tactic mpVcgen] def evalMpVcgen : Tactic := fun stx => do
@@ -172,11 +226,8 @@ syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
   let target ← instantiateMVars (← getMainTarget)
   let env ← getEnv
   -- the function is the one whose precondition the specification states
-  let some pre := target.find? fun
-      | .const c _ => c.isStr && c.getString! == "Pre" && (findFn? env c.getPrefix).isSome
-      | _ => false
+  let some fn := (target.find? (contractOf? env "Pre" · |>.isSome)).bind (contractOf? env "Pre")
     | throwError "`mp_vcgen` proves the specification of a Millipede function"
-  let fn := pre.constName!.getPrefix
   let body : Term := mkCIdent (hiddenName env fn)
   let args ← (#[body, mkCIdent (fn ++ `Pre), mkCIdent (fn ++ `Post),
       mkCIdent ``Millipede.Branch.arm_spec] ++ extra).mapM fun t =>

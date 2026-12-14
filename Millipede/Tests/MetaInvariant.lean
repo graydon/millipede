@@ -158,8 +158,7 @@ error: `Millipede.TestInvariant.totalAgain.spec` is not proved: no goal is named
  loop_step.i.then,
  loop_step.i.else,
  obligation.loop_step.i.else,
- loop_exit.i,
- obligation]
+ loop_exit.i]
 -/
 #guard_msgs in
 mp prove totalAgain by

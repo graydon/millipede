@@ -158,27 +158,24 @@ mp def popFront (r : &mut (Ring T n)) requires 0 < r.toList.length
   x
 
 mp prove peekFront by
-  intro T n r
-  vcgen [peekFront, peekFront.Pre, peekFront.Post]
-  case vc1 => exact head?_toList r (by grind [peekFront.Pre])
+  mp_vcgen
+  case post => exact head?_toList r (by grind [peekFront.Pre])
   all_goals grind [peekFront.Pre]
 
 mp prove pushBack by
-  intro T n r x
-  vcgen [pushBack, pushBack.Pre, pushBack.Post]
+  mp_vcgen
   -- `x` is written at the slot `count` after the front, which `toList_push` reads
-  case vc2 _ _ _ k hk _ _ _ =>
-    simp only [index.Post] at hk
-    subst hk
+  case post =>
+    simp only [index.Post] at h_index
+    subst h_index
     exact toList_push _ _ _ (by grind [pushBack.Pre]) rfl rfl (by grind)
   all_goals grind [pushBack.Pre, index.Pre, index.Post]
 
 mp prove popFront by
-  intro T n r
-  vcgen [popFront, popFront.Pre, popFront.Post]
+  mp_vcgen
   -- the front moves one slot on, which `toList_pop` reads
-  case vc2 _ _ _ _ k hk hk' _ _ _ =>
-    simp only [index.Post] at hk
+  case post =>
+    simp only [index.Post] at h_index
     exact toList_pop _ _ (by grind [popFront.Pre]) rfl (by grind) (by grind)
   all_goals grind [popFront.Pre, index.Pre, index.Post]
 

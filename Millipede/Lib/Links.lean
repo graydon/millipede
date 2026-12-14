@@ -379,11 +379,9 @@ mp def Links.splice (l : &mut (Links n)) (j : usize) (p : usize) (q : usize)
     l.prev[q - 1] := j + 1
 
 mp prove Links.splice by
-  intro n l j p q
-  vcgen [Links.splice, Links.splice.Pre, Links.splice.Post]
+  mp_vcgen
   all_goals try simp only [Links.splice.Pre, beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals try contradiction
-  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := h_pre
   all_goals have := l.codes.1
   all_goals try omega
   all_goals try (unfold sizeMax at *; omega)
@@ -423,9 +421,8 @@ mp def Links.unlink (l : &mut (Links n)) (x : usize) requires l.Inv ∧ x ∈ l.
 mp prove Links.unlink by
   mp_vcgen
   all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
-  all_goals try contradiction
   -- the slot is at some position `i`, and its codes are those of its neighbours
-  all_goals obtain ⟨hinv, hx, -⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, hx, -⟩ := h_pre
   all_goals obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
   all_goals
     have hnd := hinv.nodup
@@ -468,16 +465,14 @@ mp prove Links.pushBack by
   mp_vcgen
   all_goals try simp only [Links.pushBack.Pre, Links.pushBack.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the tail is the code of the slot before the end, and nothing is after it
-  case pre.Millipede.Lib.Links.splice h =>
-    obtain ⟨hinv, hj, hnot, hj32⟩ := h
+  case pre.Millipede.Lib.Links.splice =>
+    obtain ⟨hinv, hj, hnot, hj32⟩ := h_pre
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.getLast?) fun _ h => List.mem_of_mem_getLast? h
     exact ⟨hinv, hj, hnot, hw.tail ▸ this, Nat.zero_le _, hj32, tail_lt l, by decide⟩
-  case post h _ _ hpost =>
-    obtain ⟨hinv, -, -⟩ := h
+  case post =>
     rw [← List.insertIdx_length_self]
-    exact hpost _ (Nat.le_refl _) (by rw [before_length]; exact hinv.tail) (by simp)
-  all_goals contradiction
+    exact h_splice _ (Nat.le_refl _) (by rw [before_length]; exact h_pre.1.tail) (by simp)
 
 -- link slot `j` at the front of the list
 set_option mp.autoProve false in
@@ -489,16 +484,14 @@ mp prove Links.pushFront by
   mp_vcgen
   all_goals try simp only [Links.pushFront.Pre, Links.pushFront.Post, Links.splice.Pre, Links.splice.Post] at *
   -- the head is the code of the slot at the front, and nothing is before it
-  case pre.Millipede.Lib.Links.splice h =>
-    obtain ⟨hinv, hj, hnot, hj32⟩ := h
+  case pre.Millipede.Lib.Links.splice =>
+    obtain ⟨hinv, hj, hnot, hj32⟩ := h_pre
     have hw : l.Wf l.toList := hinv
     have := hw.enc_le (o := l.toList.head?) fun _ h => List.mem_of_mem_head? h
     exact ⟨hinv, hj, hnot, Nat.zero_le _, hw.head ▸ this, hj32, by decide, head_lt l⟩
-  case post h _ _ hpost =>
-    obtain ⟨hinv, -, -⟩ := h
+  case post =>
     rw [← List.insertIdx_zero]
-    exact hpost 0 (Nat.zero_le _) rfl (by rw [← List.head?_eq_getElem?]; exact hinv.head)
-  all_goals contradiction
+    exact h_splice 0 (Nat.zero_le _) rfl (by rw [← List.head?_eq_getElem?]; exact h_pre.1.head)
 
 -- link slot `j` after slot `a` of the list
 set_option mp.autoProve false in
@@ -511,12 +504,11 @@ mp prove Links.insertAfter by
   mp_vcgen
   all_goals try simp only [Links.insertAfter.Pre, Links.insertAfter.Post, Links.splice.Pre,
     Links.splice.Post, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals obtain ⟨hinv, ha, hj, hnot, -, hj32⟩ := ‹l.Inv ∧ _›
+  all_goals obtain ⟨hinv, ha, hj, hnot, -, hj32⟩ := h_pre
   all_goals have hw : l.Wf l.toList := hinv
   all_goals have hi := List.idxOf_lt_length_of_mem ha
   all_goals have hai : l.toList[l.toList.idxOf a] = a := List.getElem_idxOf hi
   all_goals have hlt := hw.lt a ha
-  all_goals try contradiction
   -- `a` is linked, and its next is the code of the slot after it
   all_goals
     have hnext : ∀ h : a < n, l.next[a] = enc l.toList[l.toList.idxOf a + 1]? := fun h => by
@@ -526,8 +518,8 @@ mp prove Links.insertAfter by
   case pre.Millipede.Lib.Links.splice => exact ⟨hinv, hj, hnot, hlt, by
     rw [hnext]; exact hw.enc_le fun _ h => List.mem_of_getElem? h, hj32,
     by have := l.codes.1; unfold sizeMax at *; omega, next_lt l a hlt⟩
-  case post _ _ _ _ _ hpost _ =>
-    exact hpost _ hi (by rw [before_succ, List.getElem?_eq_getElem hi, hai]; rfl) (hnext _)
+  case post =>
+    exact h_splice _ hi (by rw [before_succ, List.getElem?_eq_getElem hi, hai]; rfl) (hnext _)
   all_goals have := l.codes.1; unfold sizeMax at *; omega
 
 -- unlink the slot at the front of the list and give it, or `err` when the list is empty
@@ -541,13 +533,12 @@ mp def Links.popFront (l : &mut (Links n)) requires l.Inv
   return ok j
 
 mp prove Links.popFront by
-  intro n l
-  vcgen [Links.popFront, Links.popFront.Pre, Links.popFront.Post]
+  mp_vcgen
   all_goals try simp only [Links.popFront.Pre, Links.popFront.Post, Links.unlink.Pre,
     Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
   -- the head is `0` for an empty list and the code of the first slot otherwise
   all_goals
-    have hw : l.Wf l.toList := ‹l.Inv›
+    have hw : l.Wf l.toList := h_pre
     have hh := hw.head
     have := head_lt l
     generalize l.toList = L at *
@@ -562,12 +553,11 @@ mp def Links.front (l : &(Links n)) requires l.Inv
   return ok (l.head - 1)
 
 mp prove Links.front by
-  intro n l
-  vcgen [Links.front, Links.front.Pre, Links.front.Post]
+  mp_vcgen
   all_goals try simp only [Links.front.Pre, Links.front.Post, beq_iff_eq, Scalar.toNat_usize] at *
   -- the head is `0` for an empty list and the code of the first slot otherwise
   all_goals
-    have hw : l.Wf l.toList := ‹l.Inv›
+    have hw : l.Wf l.toList := h_pre
     have hh := hw.head
     generalize l.toList = L at *
     rcases L with _ | ⟨x, t⟩ <;> simp_all
@@ -579,8 +569,7 @@ mp def Links.clear (l : &mut (Links n)) ensures l'.Inv ∧ l'.toList = [] : Unit
   l.tail := 0
 
 mp prove Links.clear by
-  intro n l
-  vcgen [Links.clear, Links.clear.Pre, Links.clear.Post]
+  mp_vcgen
   -- each write keeps every code at most `n`
   all_goals try
     exfalso; apply ‹¬Codes _ _ _ _›
