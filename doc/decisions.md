@@ -2850,3 +2850,62 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
 - A proof that passes a lemma's list arguments as `_` and lets an equation between lists fix them
   can send the unifier through the definitions of `List.map` and `encryptWords` until it reaches
   the recursion limit, so the proofs of `aeadSeal` and `aeadOpen` give those arguments.
+## Two-party protocols (S1)
+
+`Millipede/Meta/TwoParty.lean` derives the protocol of each party of a two-party protocol from one
+global monitor. `Examples/KvProto.lean` states the key-value protocol as `kvGlobal`, the server's
+`protocol` and the client's `clientProtocol` are its two projections, and `Examples/KvClient.lean`
+is a client that conforms to its projection. `Examples/KvSession.lean` couples the two, and
+`scripts/test-examples.sh` runs the client against the server over pipes.
+
+- A `Trace.Monitor` reads letters of any type, `Event` unless its second parameter says otherwise,
+  so a global protocol is a monitor over `Msg`, a direction and a letter. `Monitor.comap` pulls a
+  monitor back along a map that gives each letter of another alphabet as a list of the monitor's
+  letters, or `none` for a letter it refuses. A list lets one event of bulk I/O stand for many
+  bytes.
+- A port reads an event of either party as the letters it sends and receives, and
+  `Monitor.project` reads a send of the server or a receipt of the client as a message to the
+  client, and the other two as a message to the server. The server and the client of the
+  key-value protocol call the same externs, so one port, `kvPort`, serves both, and their protocols
+  differ only by the role.
+- The end of a party's input and the close of its output are different letters, `Chunk.eof` and
+  `Chunk.close`. A projection constrains what a party sends, but a party reads whatever the world
+  answers, so its projection must accept every answer where it reads, or no program conforms for
+  every oracle. The server may not close in the middle of a response, yet the client sees the end
+  of its input there if the server fails, so `kvGlobal` accepts `eof` to the client in every phase
+  and `close` from the server only between frames. Bytes need no such care, since the phases count
+  a frame's bytes whatever they are.
+- `protocol` accepts exactly the traces the monitor it replaces accepted, and the automation proves
+  `act`, `kvStep` and `kvInit` of the server without a change to them. `reduceMonitorStep` unfolds a
+  projection's step to the global monitor's run over the port's letters, with the port's definition
+  unfolded at the event, and `monitor_step` pushes the run into the port's branches and steps the
+  global monitor. A `match` under `Option.map` stays folded, so a port branches with `if`, and
+  `kvPort` tests the length of a write's arguments rather than matching on them.
+- The coupling needs three conditions. In each state of the global monitor only one party may send
+  data, `OneSpeaker`; after an end no data passes, `EndsFinal`; and the channel delivers each
+  direction in order, so that the data one party received is a prefix of the data the other sent,
+  `InOrder`. Then one party's view of the data is a prefix of the other's, `comparable`, and the
+  longer view holds every message either party sent, so the global monitor accepts it,
+  `project_coupled`. The condition is on reads: what a party reads is a prefix of what the other
+  wrote, and not the other way round.
+- `InOrder` says nothing of time, so without one speaker it admits two views in which each party
+  receives a message the other sends only after receiving its own. `OneSpeaker` rules that out,
+  since both parties then speak in turn from the same state.
+- The coupling of the whole streams, ends included, is false for the key-value protocol. After the
+  response to a request to quit, the server may close while the client sends another request, and
+  `Tests/Programs/KvSession.lean` shows that `kvGlobal` refuses both orders of the close and the
+  byte. So `kv_coupled` merges the bytes and leaves out the ends, which may race. A protocol in
+  which only one party may close in any state would need no such restriction.
+- The client follows each frame with a `Frame` count of the bytes that pass, moved by `track` on
+  each byte it writes or reads, so its phase is a function of its root, as the server's is, and
+  the automation proves the contract of its `act`. It checks each response against the one
+  `respond` of `KvProto` writes for it and exits with 1 when one differs. The shape of the client
+  follows from what the automation proves. The state of the connection is a `Conn` apart from the
+  root, because `act` may pass a structure to an extern call only if no pure call has changed it
+  first, and the pure `receive` and `sent` move a `Conn` by one byte after the extern call. Every
+  `usize` field has a ghost bound, which admission needs. The bodies are straight-line with `if`
+  expressions, since facts are lost where an `if` statement's branches join, and `greet` is split
+  from `setup` because `grind` times out on a dozen nested field assignments.
+  `scripts/examples/kvpair.py`
+  relays the bytes between the two programs and checks the server's output against the reference
+  for the client's requests; a byte it flips in a response must make the client exit with 1.

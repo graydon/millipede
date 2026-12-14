@@ -43,6 +43,8 @@ Deferred or cut:
   layout, with its padding and eight-byte `usize`, and byte-order fields, bitfields and cursors
   are what format code uses. A format-description language can grow from bitfield layouts later.
 - Multiparty session types, with global types and projection, are cut in favour of the monitor.
+  S1 later built the two-party case on monitors: a global monitor projected to each end, with a
+  coupling theorem.
 - Index-linked lists, scoped acquisition and a bit-level cursor for compression are candidates for
   the last phase, if capacity remains. Range types, fixed point and register blocks are left out.
 
@@ -198,6 +200,14 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   slices with length-dependent types that `simp_all` loops on, limb bounds fed to `omega` by hand,
   and about 750 lines of facts. A Noise or TLS stack needs X25519 and HKDF contracts in this style
   and a tactic that normalises slice chains.
+- S1, two-party protocols from one definition: keep, in 212 lines. A global monitor `kvGlobal`
+  projects to the server's and the client's monitors, both programs are proved to conform, and
+  `Monitor.project_coupled` shows that two conforming parties agree on the bytes exchanged when
+  one party speaks at a time, no data follows an end of stream, and each direction is delivered in
+  order. The real client and server run together over pipes. Coupling with stream ends included is
+  false for the key-value protocol, since a server may close while a client still sends, so the
+  theorem covers bytes only. This is the useful core of multiparty session types for two parties;
+  more parties and choice by a third are not attempted.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
