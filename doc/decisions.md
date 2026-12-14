@@ -121,6 +121,10 @@ do what a C compiler would do, and preserve modularity.
     that name only by sabotage, and the statement is still type-checked.
   - The link compiles a generic instance from the private generic body of the unit that owns it,
     as `DESIGN.md` allows. It is the one place where the link reads a body rather than an object.
+  - The audit after the fourth and fifth phases found no read beyond a module's imports. Relation
+    proofs now also cite a callee's `f.spec` and `f.pre_of_isSome` found by name, which widens
+    the risk above to those names. Only sabotage could forge them, and their statements are
+    type-checked.
 - The elaborator's registries keep an imported entry only when it comes from the module that owns
   it: a unit from the module of that name, a declaration or contract record from the module that
   defines the function's `f.sig`. A function's declaration is read only from its own module's
