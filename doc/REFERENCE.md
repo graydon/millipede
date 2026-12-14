@@ -905,15 +905,33 @@ the C function keeps them. A caller's declared cost includes `N` for each call, 
 stack includes `S` and the return address of the call. A C function that declares only one of them,
 or neither, makes its callers unbounded, and so does a call of one that is declared nowhere. A
 symbol has one declaration, so a second `mp extern c` of the same symbol states the same bounds.
-The parameters of an extern are scalars. A call of an extern is one event
+The parameters of an extern are scalars and byte slices, `&[UInt8]` and `&mut [UInt8]`, and its
+result is a scalar or `Unit`. A call of an extern is one event
 of the world, which records the extern's name, its argument words, the bytes it reads and writes,
 and its answer, and the world is the list of events so far. The answer comes from an oracle, which
 stands for everything outside the program, so a theorem about a program holds for every oracle. The
 system calls `exit` and `exit_group` end the process.
 
-Because an extern takes only scalars, a program reads and writes bytes through small C functions,
-such as `mp_readbyte` and `mp_writebyte` of `scripts/examples/sys.c`, which the build links with
-the program.
+A byte slice crosses the call as the word of its address and the word of its length, so a
+program reads and writes a buffer at a time with the system calls themselves:
+
+```lean
+mp extern syscall 0 sysRead (fd : UInt64) (buf : &mut [UInt8]) : usize
+mp extern syscall 1 sysWrite (fd : UInt64) (data : &[UInt8]) : usize
+```
+
+`let n := sysRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block`. The event
+records the bytes of each shared slice a system call passes and of every slice a C function passes,
+and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past
+them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
+argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
+descriptor is whatever the system answers, and Linux answers an error as its negated number, so a
+program compares a count with the slice's length before using it. `Millipede/Lib/Sys.lean`
+declares these externs, with `openPath` and `recvFrom`, C functions of `scripts/examples/sys.c`
+for `openat` and `recvfrom`, whose buffers are not an address followed by a length.
+`Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
+`Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`. The C functions
+`mp_readbyte` and `mp_writebyte` of `scripts/examples/sys.c` read and write one byte per call.
 
 ### Effectful functions
 

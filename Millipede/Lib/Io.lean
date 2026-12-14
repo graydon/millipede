@@ -12,7 +12,8 @@ again for what a short write leaves, and `readBlock` reads one block of at most 
 `Input` and `Output` buffer a descriptor for a reader or writer of single bytes, such as a
 decompressor. Each holds the descriptor and its counts, and its 4096 bytes are an array the caller
 keeps beside it, because a slice is taken of an array, not of a field reached through a
-reference. `getByte` gives the next byte of an `Input`, or 256 at the end of the input or after an
+reference. Its counts are words rather than sizes, so that an `Input` or `Output` fits in every
+call that passes it. `getByte` gives the next byte of an `Input`, or 256 at the end of the input or after an
 error, which it records in `failed`. `putByte` appends a byte to an `Output` and writes the block
 out when it is full, and `flush` writes out what it holds; a failed write is recorded in
 `failed`, and the bytes after it are dropped.
@@ -61,9 +62,9 @@ public structure Input where
   /-- the descriptor -/
   fd : UInt64
   /-- the bytes of the buffer given out -/
-  pos : usize
+  pos : UInt64
   /-- the bytes of the buffer read -/
-  len : usize
+  len : UInt64
   /-- whether the input has ended -/
   ended : Bool
   /-- whether a read failed -/
@@ -75,7 +76,7 @@ public structure Output where
   /-- the descriptor -/
   fd : UInt64
   /-- the bytes of the buffer waiting to be written -/
-  len : usize
+  len : UInt64
   /-- whether a write failed -/
   failed : Bool
   deriving Data
@@ -91,7 +92,7 @@ mp def Input.start (inp : &mut Input) (fd : UInt64) : Unit := do
 /- The next byte of `inp`, whose buffer is `buf`, or 256 at the end of the input. -/
 mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096) ensures result ≤ 256 : UInt64 := do
   if inp.pos < inp.len && inp.len ≤ 4096 then
-    let b := buf[inp.pos]
+    let b := buf[inp.pos.toUsize]
     inp.pos := inp.pos + 1
     return b.toUInt64
   if inp.ended then
@@ -104,7 +105,7 @@ mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096) ensures result ≤
     inp.len := 0
     return 256
   inp.pos := 1
-  inp.len := n
+  inp.len := n.toUInt64
   return buf[0].toUInt64
 
 /- An `Output` of `fd` with nothing waiting. -/
@@ -120,7 +121,7 @@ mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
   if n > 4096 then
     n := 4096
   if !out.failed && n > 0 then
-    let ok := writeAll out.fd (&buf[0...<n])
+    let ok := writeAll out.fd (&buf[0...<n.toUsize])
     out.failed := !ok
   out.len := 0
   return !out.failed
@@ -128,7 +129,7 @@ mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
 /- Append `b` to `out`, whose buffer is `buf`, writing the buffer out first when it is full. -/
 mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8) : Unit := do
   if out.len < 4096 then
-    buf[out.len] := b
+    buf[out.len.toUsize] := b
     out.len := out.len + 1
   else
     let _ := flush (&mut out) (&mut buf)

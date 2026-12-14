@@ -271,6 +271,9 @@ theorem toNat_lt_u8 (x : UInt8) : x.toNat < 256 := x.toNat_lt_size
 /-- A byte's number is at most 255, the form `simp` leaves of `x.toNat < 256`. -/
 theorem toNat_le_255_u8 (x : UInt8) : x.toNat ≤ 255 := Nat.lt_succ_iff.mp x.toNat_lt
 
+/-- A word's number is at most `2^64 - 1`, the form `simp` leaves of `x.toNat < 2^64`. -/
+theorem toNat_le_u64 (x : UInt64) : x.toNat ≤ 18446744073709551615 := Nat.lt_succ_iff.mp x.toNat_lt
+
 end Millipede
 
 namespace Millipede.Syntax

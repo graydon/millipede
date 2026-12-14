@@ -3,7 +3,8 @@ scripts/test-examples.sh as `python3 -I udpecho.py SERVER`. It starts SERVER on 
 127.0.0.1, sends it datagrams of 1 to 1500 bytes from two sockets, and checks that each comes back
 unchanged to the socket that sent it. An empty datagram must then end the server with status 0.
 It also checks that the server exits with status 2 when its argument is not a port. It prints
-nothing and exits with 0 when every check passes, and prints the failed check otherwise."""
+nothing and exits with 0 when every check passes, and prints each failed check on standard error
+otherwise."""
 
 import os
 import random
@@ -64,7 +65,7 @@ def main():
         for client in clients:
             client.close()
     for failure in failures:
-        print(f"udpEcho: {failure}")
+        print(f"udpEcho: {failure}", file=sys.stderr)
     return 1 if failures else 0
 
 

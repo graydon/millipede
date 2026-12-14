@@ -31,6 +31,15 @@
 # into a frame for `lz4d`, and both must give the file back. Frames that lz4ref.py corrupts must
 # make `lz4d` exit with 0, 1 or 2, never by a signal or a timeout.
 #
+# The programs of the bulk system calls of Millipede/Lib/Sys.lean read and write a block at a time.
+# The reactor `cat` of Millipede/Examples/Cat.lean must copy a file of 3 MiB unchanged, from
+# standard input, from a pipe and from the path its first argument names, as must its link with
+# gcc, and must exit with 1 on a path that does not exist. The reactor `sums` of
+# Millipede/Examples/Sums.lean, linked from ten modules, runs on the inputs of scripts/examples/sums
+# and on the file of 3 MiB, by its path. The UDP echo server `udpEcho` of
+# Millipede/Examples/UdpEcho.lean is driven by scripts/examples/udpecho.py over the loopback
+# interface.
+#
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
 # `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
@@ -65,7 +74,7 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc"
+  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc" "$clean/cat" "$clean/sums" "$clean/echo"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -81,6 +90,9 @@ import Millipede.Examples.Lz4
 import Millipede.Examples.Aead
 import Millipede.Examples.CrcRecords
 import Millipede.Examples.Record
+import Millipede.Examples.Cat
+import Millipede.Examples.Sums
+import Millipede.Examples.UdpEcho
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -117,6 +129,21 @@ mp emit Millipede.Examples.Ipv4 "$clean/crc/ipv4.o"
 mp emit Millipede.Examples.Udp "$clean/crc/udp.o"
 mp emit Millipede.Examples.CrcRecords "$clean/crc/crcrecords.o"
 mp build Millipede.Examples.CrcRecords.crcRecords "$clean/crc/crcRecords.run" c ["$work/sys.o"]
+mp emit Millipede.Lib.Io "$clean/cat/io.o"
+mp emit Millipede.Lib.Args "$clean/cat/args.o"
+mp emit Millipede.Examples.Cat "$clean/cat/cat.o"
+mp build Millipede.Examples.Cat.cat "$clean/cat/cat.run" c ["$work/sys.o"]
+mp emit Millipede.Lib.Bytes "$clean/sums/bytes.o"
+mp emit Millipede.Examples.Ipv4 "$clean/sums/ipv4.o"
+mp emit Millipede.Examples.Udp "$clean/sums/udp.o"
+mp emit Millipede.Lib.Io "$clean/sums/io.o"
+mp emit Millipede.Lib.Args "$clean/sums/args.o"
+mp emit Millipede.Examples.SumAdler "$clean/sums/sumadler.o"
+mp emit Millipede.Examples.SumFnv "$clean/sums/sumfnv.o"
+mp emit Millipede.Examples.SumHex "$clean/sums/sumhex.o"
+mp emit Millipede.Examples.Sums "$clean/sums/sums.o"
+mp build Millipede.Examples.Sums.sums "$clean/sums/sums.run" c ["$work/sys.o"]
+mp build Millipede.Examples.UdpEcho.udpEcho "$clean/echo/udpEcho.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
@@ -202,6 +229,31 @@ run_lz4() {
   done
 }
 
+# Print cat/NAME for each copy of `cat` that differs from its input or exits other than with 0,
+# and sums/big for a run of `sums` on the file of 3 MiB that differs from the reference's.
+run_cat() {
+  local dir=$clean/cat
+  gcc -nostdlib -static -o "$dir/cat.gcc" "$dir"/*.o "$work/sys.o" || { echo "cat-link"; return; }
+  python3 -I -c 'import random, sys; sys.stdout.buffer.write(random.Random(5).randbytes(3 << 20) + b"end\n")' \
+    >"$dir/big.in"
+  : >"$dir/empty.in"
+  for exe in "$dir/cat.run" "$dir/cat.gcc"; do
+    for input in big empty; do
+      timeout 20 "$exe" <"$dir/$input.in" >"$dir/$input.got" && cmp -s "$dir/$input.in" "$dir/$input.got" \
+        || echo "cat/$input-stdin"
+      timeout 20 "$exe" "$dir/$input.in" >"$dir/$input.got" && cmp -s "$dir/$input.in" "$dir/$input.got" \
+        || echo "cat/$input-path"
+    done
+    { timeout 20 "$exe" <"$dir/big.in" | timeout 20 "$exe" >"$dir/big.got"; } \
+      && cmp -s "$dir/big.in" "$dir/big.got" || echo "cat/big-pipe"
+    timeout 10 "$exe" "$dir/missing" >/dev/null
+    [ $? = 1 ] || echo "cat/missing"
+  done
+  python3 -I "$corpus/reference.py" sums <"$dir/big.in" >"$dir/sums.expect"
+  timeout 20 "$clean/sums/sums.run" "$dir/big.in" >"$dir/sums.got" \
+    && cmp -s "$dir/sums.expect" "$dir/sums.got" || echo "sums/big"
+}
+
 status=0
 for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   ir=.lake/build/lib/lean/${source%.lean}.ir
@@ -214,7 +266,8 @@ done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
     run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv
-    run_reactor "$clean/crc" crcRecords; run_lz4); do
+    run_reactor "$clean/crc" crcRecords; run_lz4; run_reactor "$clean/sums" sums; run_cat
+    python3 -I "$corpus/udpecho.py" "$clean/echo/udpEcho.run" || echo udpEcho); do
   echo "test-examples: $name differs from the reference"
   status=1
 done

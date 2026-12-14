@@ -493,7 +493,8 @@ def admitLemmas (info : FnDecl) (callees : List Name) :
   let slice ← `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Effect.admitsPassed_slice):ident)
   return #[fits, admitted, slice] ++ (← simpArgs (calleeLemmas ++ #[info.name ++ `sig, ``Millipede.Data.ty,
     ``Millipede.Core.Ty.admits, ``Millipede.Data.toVal_usize, ``Millipede.Data.toVal_u8,
-    ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8] ++ sigs.toArray))
+    ``Millipede.Data.toVal_bool, ``Millipede.toNat_lt_u8, ``Millipede.toNat_le_u64] ++
+    sigs.toArray))
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
@@ -515,7 +516,7 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   let contracts := contracts.toArray
   let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts ++
       #[mkCIdent ``Millipede.Range.bounds_of_split, mkCIdent ``Millipede.sizeMax,
-        mkCIdent ``Millipede.Effect.pow_bits_ge]).mapM fun i =>
+        mkCIdent ``Millipede.Effect.pow_bits_ge, mkCIdent ``Millipede.toNat_le_u64]).mapM fun i =>
     `(Lean.Parser.Tactic.grindParam| $i:ident)
   -- a loop that carries the world keeps it an extension of the world before the call
   let invTerms ← invariants?.getDM <| loops.toArray.mapM fun
