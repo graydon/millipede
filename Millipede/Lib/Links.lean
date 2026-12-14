@@ -39,7 +39,9 @@ namespace Millipede.Lib
 /-- The code of a slot or of the sentinel: `0` for none, and `j + 1` for slot `j`. -/
 def enc (o : Option Nat) : Nat := (o.map (· + 1)).getD 0
 
+/-- The sentinel's code is `0`. -/
 @[simp] theorem enc_none : enc none = 0 := rfl
+/-- Slot `j`'s code is `j + 1`. -/
 @[simp] theorem enc_some (j : Nat) : enc (some j) = j + 1 := rfl
 
 -- the number of slots a list links
@@ -130,6 +132,7 @@ theorem Inv.nodup {l : Links n} (h : l.Inv) : l.toList.Nodup := Wf.nodup h
 /-- A list links only slots of the row. -/
 theorem Inv.lt {l : Links n} (h : l.Inv) (x : Nat) (hx : x ∈ l.toList) : x < n := Wf.lt h x hx
 
+/-- Arrays that link some list meet the invariant, since that list is their walk. -/
 theorem Inv.of_wf {l : Links n} {L : List Nat} (hw : l.Wf L) : l.Inv := by
   unfold Inv; rw [toList_eq hw]; exact hw
 
@@ -144,12 +147,15 @@ theorem Wf.enc_le {l : Links n} {L : List Nat} {o : Option Nat} (hw : l.Wf L)
 theorem next_lt (l : Links n) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; dsimp only [usize] at *; omega
 
+/-- Every predecessor code fits in a size. -/
 theorem prev_lt (l : Links n) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; dsimp only [usize] at *; omega
 
+/-- The head's code fits in a size. -/
 theorem head_lt (l : Links n) : l.head < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
 
+/-- The tail's code fits in a size. -/
 theorem tail_lt (l : Links n) : l.tail < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; dsimp only [usize] at *; omega
 
@@ -170,14 +176,17 @@ theorem Codes.set_next {next prev : Arr usize n} {head tail i v : Nat} {hi : i <
     (h : Codes next prev head tail) (hv : v ≤ n) : Codes (next.set i v hi) prev head tail := by
   unfold Codes at *; grind
 
+/-- Writing a predecessor code of at most `n` keeps every code at most `n`. -/
 theorem Codes.set_prev {next prev : Arr usize n} {head tail i v : Nat} {hi : i < n}
     (h : Codes next prev head tail) (hv : v ≤ n) : Codes next (prev.set i v hi) head tail := by
   unfold Codes at *; grind
 
+/-- Writing a head code of at most `n` keeps every code at most `n`. -/
 theorem Codes.set_head {next prev : Arr usize n} {head tail v : Nat}
     (h : Codes next prev head tail) (hv : v ≤ n) : Codes next prev v tail := by
   unfold Codes at *; grind
 
+/-- Writing a tail code of at most `n` keeps every code at most `n`. -/
 theorem Codes.set_tail {next prev : Arr usize n} {head tail v : Nat}
     (h : Codes next prev head tail) (hv : v ≤ n) : Codes next prev head v := by
   unfold Codes at *; grind

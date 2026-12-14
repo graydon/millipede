@@ -54,25 +54,32 @@ section Wrap
 -- the slots of a row: the start, an offset, a slot and the row's length
 variable {h d i n : Nat}
 
+/-- A slot of the row is in the row. -/
 theorem slotAt_lt (hh : h < n) (hd : d < n) : slotAt h d n < n := by
   unfold slotAt; split <;> omega
 
+/-- The slot at a slot's distance from a home is that slot. -/
 theorem slotAt_dist (hh : h < n) (hi : i < n) : slotAt h (dist h i n) n = i := by
   unfold slotAt dist; split <;> split <;> omega
 
+/-- A distance within the row is less than its length. -/
 theorem dist_lt (hh : h < n) (hi : i < n) : dist h i n < n := by
   unfold dist; split <;> omega
 
+/-- The distance of the slot at distance `d` is `d`. -/
 theorem dist_slotAt (hh : h < n) (hd : d < n) : dist h (slotAt h d n) n = d := by
   unfold slotAt dist; split <;> split <;> omega
 
+/-- The slot at distance `0` is the home. -/
 theorem slotAt_zero (hh : h < n) : slotAt h 0 n = h := by
   unfold slotAt; split <;> omega
 
+/-- The slot one further on is the next slot, wrapping at the end of the row. -/
 theorem slotAt_succ (hh : h < n) (hd : d < n) :
     slotAt h (d + 1) n = if slotAt h d n + 1 = n then 0 else slotAt h d n + 1 := by
   unfold slotAt; split <;> split <;> split <;> omega
 
+/-- A key's home is a slot of the row. -/
 theorem homeOf_lt (k : Nat) (hn : 0 < n) : homeOf k n < n := Nat.mod_lt k hn
 
 end Wrap
@@ -115,17 +122,21 @@ section Slots
 -- the keys and tags of a row of slots, a slot, a key and a tag
 variable {keys : Arr UInt64 n} {tags : Arr UInt8 n} {i j : Nat} {k : Nat} {t : UInt8}
 
+/-- A slot is full after a write of its tag exactly when the tag written is `1`. -/
 @[simp] theorem full_set (hi : i < n) : Full (tags.set i t hi) j ↔ if i = j then t = 1 else Full tags j := by
   unfold Full; rw [Vector.getElem?_set]; split <;> simp
 
+/-- A slot is vacant after a write of its tag exactly when the tag written is `0`. -/
 @[simp] theorem vacant_set (hi : i < n) :
     Vacant (tags.set i t hi) j ↔ if i = j then t = 0 else Vacant tags j := by
   unfold Vacant; rw [Vector.getElem?_set]; split <;> simp
 
+/-- A slot's key after a write of a key is the key written, at that slot. -/
 @[simp] theorem keyOf_set {x : UInt64} (hi : i < n) :
     keyOf (keys.set i x hi) j = if i = j then x.toNat else keyOf keys j := by
   unfold keyOf; rw [Vector.getElem?_set]; split <;> simp
 
+/-- A full slot is not vacant. -/
 theorem not_vacant_of_full (h : Full tags i) : ¬ Vacant tags i := by
   unfold Full Vacant at *; simp [h]
 
@@ -217,8 +228,10 @@ def get (m : Map V n) (k : Nat) : Option V :=
 /-- The number of entries of a map. -/
 def size (m : Map V n) : Nat := m.tags.toList.count 1
 
+/-- A map has at least one slot. -/
 theorem pos (m : Map V n) : 0 < n := m.wf.1.1
 
+/-- A map's length fits in a size. -/
 theorem le_sizeMax (m : Map V n) : n ≤ sizeMax := m.wf.1.2
 
 /-- Two lists on whose members two predicates agree find the same element. -/
@@ -342,6 +355,7 @@ theorem get_of_none_full {m : Map V n} (h : ∀ j, j < n → ¬ Full m.tags j) (
     m.get x = none :=
   get_eq_none.mpr fun j hj hf => absurd hf (h j hj)
 
+/-- A map with no full slot has no entries. -/
 theorem size_of_none_full {m : Map V n} (h : ∀ j, j < n → ¬ Full m.tags j) : m.size = 0 := by
   refine List.count_eq_zero.mpr fun hmem => ?_
   obtain ⟨j, hj, hget⟩ := List.getElem_of_mem hmem
@@ -416,6 +430,7 @@ theorem start (hi : i = homeOf k n) : ProbeInv m k 0 i n := by
   · rw [slotAt_zero (homeOf_lt k m.pos), hi]
   all_goals intros; omega
 
+/-- A probe that has passed fewer than `n` slots is at a slot of the row. -/
 theorem lt (h : ProbeInv m k d i free) (hd : d < n) : i < n := by
   rw [h.2.1]; exact slotAt_lt (homeOf_lt k m.pos) hd
 
@@ -496,6 +511,7 @@ theorem found (hi : i < n) (hfull : m.tags[i] = 1) (hkey : m.keys[i].toNat = k) 
 
 end ProbeInv
 
+/-- A slot is full exactly when its tag is `1`. -/
 theorem full_iff {tags : Arr UInt8 n} {i : Nat} (hi : i < n) : Full tags i ↔ tags[i] = 1 := by
   simp [Full, Vector.getElem?_eq_getElem hi]
 
@@ -504,6 +520,7 @@ namespace Probed
 -- the map probed, its key and the slot the probe gives
 variable {m : Map V n} {k r : Nat}
 
+/-- A probe gives a slot of the row or `n`. -/
 theorem le (h : Probed m k r) : r ≤ n := by
   rcases h with ⟨hr, -⟩ | ⟨-, hr, -⟩ <;> omega
 
@@ -572,6 +589,7 @@ theorem get_fill (hnot : m.tags[i] ≠ 1) {k : UInt64} {v : V}
   get_put hi (fun j hj => by simp [Ne.symm hj]) (by simp [Full])
     (by simp [keyOf]) (by simp) (fun hf => absurd ((full_iff hi).mp hf) hnot) x
 
+/-- Filling a slot that is not full adds one entry. -/
 theorem size_fill (hnot : m.tags[i] ≠ 1) {keys : Arr UInt64 n} {vals : Arr V n}
     {w : MapWf keys (m.tags.set i 1 hi)} :
     ({ keys, vals, tags := m.tags.set i 1 hi, wf := w } : Map V n).size = m.size + 1 := by
@@ -584,6 +602,7 @@ theorem get_remove (hfull : m.tags[i] = 1) {w : MapWf m.keys (m.tags.set i 2 hi)
   get_erase hi (fun j hj => by simp [Ne.symm hj]) ((full_iff hi).mpr hfull)
     (by simp [Full]) x
 
+/-- Removing a full slot's entry takes one away. -/
 theorem size_remove (hfull : m.tags[i] = 1) {w : MapWf m.keys (m.tags.set i 2 hi)} :
     ({ keys := m.keys, vals := m.vals, tags := m.tags.set i 2 hi, wf := w } : Map V n).size + 1 =
       m.size := by
