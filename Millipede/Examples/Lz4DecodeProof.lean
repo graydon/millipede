@@ -384,7 +384,7 @@ theorem rest_litLength {cap : Nat} {s : DState} (h : s.vars.state = 1)
     simp only [e, ↓reduceIte, extend, Option.bind_some]
     by_cases h255 : b = 255
     · subst h255
-      simp [h]
+      simp
       rw [Nat.mod_eq_of_lt (by omega)]
     · simp [h255, hsum]
 
@@ -408,7 +408,7 @@ theorem rest_literal {cap : Nat} {s : DState} (h : s.vars.state = 2) (g2 : 0 < s
     · have e : s.vars.lit - 1 ≠ 0 := fun e =>
         h1 (by have := congrArg UInt64.toNat e; simp at this; omega)
       obtain ⟨k, hk⟩ : ∃ k, s.vars.lit.toNat = k + 1 := ⟨s.vars.lit.toNat - 1, by omega⟩
-      simp [e, withLits, hsub, hk, h]
+      simp [e, withLits, hsub, hk]
 
 theorem rest_offsetLow {cap : Nat} {s : DState} (h : s.vars.state = 3) (b : UInt8)
     (bs : List UInt8) : rest cap s (b :: bs) = rest cap { s with vars := offsetLow s.vars b } bs := by
@@ -456,7 +456,7 @@ theorem rest_matchExt {cap : Nat} {s : DState} (h : s.vars.state = 5)
     by_cases h255 : b = 255
     · subst h255
       simp (config := { decide := true }) [extend, extend_eq 255, Option.bind_map,
-        Function.comp_def, copyMatch_add, h]
+        Function.comp_def, copyMatch_add]
     · simp [extend, h255]
   · simp only [hfit, ↓reduceIte, Option.map_none, Option.bind_none]
     cases he : extend 0 (b :: bs) with
@@ -498,7 +498,7 @@ theorem step_good {cap rest : Nat} {s s' : DState} {b : UInt8} (g : Good cap s)
   have gof := g.offFits
   rcases state_cases g.state with hs | hs | hs | hs | hs | hs <;>
     simp only [step, hs, token, litLength, literal, offsetLow, offsetHigh, matchExt, copyIn,
-      ↓reduceIte, reduceCtorEq] at h
+      ↓reduceIte] at h
   all_goals (repeat' split at h) <;> simp only [Option.some.injEq, reduceCtorEq, Option.map_some,
     Option.map_none] at h
   all_goals subst h

@@ -134,6 +134,58 @@ mp prove matchLength by
       rw [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega)]
       simpa [Slice.toVector] using ‹src.toVector[a + j] = src.toVector[b + j]›)
 
+-- The token of a sequence with `litLen` literals and the match nibble `mTok`, then the extension
+-- of the literal length.
+set_option mp.autoProve false in
+mp def putToken (w : &mut Sticky UInt8) (litLen : usize) (mTok : UInt8)
+    requires litLen ≤ 65536 ∧ mTok < 16
+    ensures (w'.ok → w.ok ∧
+        w'.written = w.written ++ (Enc.tokenBytes litLen mTok).map UInt8.toNat) ∧
+      (w.ok → w.pos + (Enc.tokenBytes litLen mTok).length ≤ w.end →
+        w'.ok ∧ w'.pos = w.pos + (Enc.tokenBytes litLen mTok).length) ∧ w'.end = w.end :
+    Unit := do
+  let litTok := if litLen < 15 then litLen else 15
+  w.put (litTok * 16 + mTok.toUsize).toUInt8
+  if litLen >= 15 then putExt (&mut w) (litLen - 15)
+
+mp prove putToken by
+  mp_vcgen
+  all_goals simp only [putToken.Pre, putToken.Post, putExt.Pre, putExt.Post,
+    Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Enc.tokenBytes, Spec.lengthExt,
+    Window.pos, Window.end, decide_eq_true_eq, UInt8.toNat_ofNat'] at *
+  all_goals try grind [List.append_assoc, Enc.map_extBytes, sizeMax]
+  -- the extension of the literal length, written after the token
+  case post.else.then =>
+    simp only [h_then, ↓reduceIte, List.length_cons, Enc.length_extBytes, List.map_cons,
+      Enc.map_extBytes, show min litLen 15 = 15 by omega] at *
+    grind [List.append_assoc]
+
+-- The literals of a sequence.
+set_option mp.autoProve false in
+mp def putRun (w : &mut Sticky UInt8) (lits : &[UInt8]) requires lits.len ≤ 65536
+    ensures (w'.ok → w.ok ∧ w'.written = w.written ++ lits.toList.map UInt8.toNat) ∧
+      (w.ok → w.pos + lits.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + lits.len) ∧ w'.end = w.end :
+    Unit := do
+  for k in 0...<min lits.len 65536 invariant pref _ =>
+      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
+        written (w_data.toList.map UInt8.toNat) w.lo ++
+          (lits.toList.take (min pref.length lits.toList.length)).map UInt8.toNat) ∧
+      (w_ok → w.lo + lits.toList.length ≤ w.hi →
+        w_ok' ∧ w'.lo = w.lo + min pref.length lits.toList.length) ∧ w'.hi = w.hi do
+    w.put lits[k]
+
+mp prove putRun by
+  mp_vcgen
+  all_goals try have hsp := Range.split_usize hsplit
+  all_goals try simp only [Lib.Writer.stickyPut.Post, Lib.Writer.stickyPut.Pre, putRun.Post,
+    putRun.Pre, Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector,
+    and_self, ↓reduceIte, Nat.le_refl, List.length_append, List.length_cons, List.length_nil,
+    decide_eq_true_eq, Nat.not_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
+    Slice.len, Window.pos, Window.end, Window.start_lo, Window.start_hi] at *
+  all_goals try (mp_split_hyps; subst_vars)
+  all_goals try grind [List.append_assoc, Enc.take_min_succ, List.take_length, Nat.min_def,
+    written, sizeMax]
+
 -- The token of a sequence, with the match nibble `mTok`, then its literals.
 set_option mp.autoProve false in
 mp def putLiterals (w : &mut Sticky UInt8) (lits : &[UInt8]) (mTok : UInt8)
@@ -143,37 +195,17 @@ mp def putLiterals (w : &mut Sticky UInt8) (lits : &[UInt8]) (mTok : UInt8)
       (w.ok → w.pos + (Spec.literalBytes lits.toList mTok).length ≤ w.end →
         w'.ok ∧ w'.pos = w.pos + (Spec.literalBytes lits.toList mTok).length) ∧ w'.end = w.end :
     Unit := do
-  let litLen := lits.len
-  let litTok := if litLen < 15 then litLen else 15
-  w.put (litTok * 16 + mTok.toUsize).toUInt8
-  if litLen >= 15 then putExt (&mut w) (litLen - 15)
-  for k in 0...<min litLen 65536 invariant pref _ =>
-      (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
-        written (w_data.toList.map UInt8.toNat) w.lo ++
-          (lits.toList.take (min pref.length lits.toList.length)).map UInt8.toNat) ∧
-      (w_ok → w.lo + lits.toList.length ≤ w.hi →
-        w_ok' ∧ w'.lo = w.lo + min pref.length lits.toList.length) ∧ w'.hi = w.hi do
-    w.put lits[k]
+  putToken (&mut w) lits.len mTok
+  putRun (&mut w) (&lits)
 
 mp prove putLiterals by
   mp_vcgen
-  all_goals try have hsp := Range.split_usize hsplit
-  all_goals try simp only [Lib.Writer.stickyPut.Post, Lib.Writer.stickyPut.Pre, putExt.Post,
-    putExt.Pre, putLiterals.Post, putLiterals.Pre, Nat.zero_add, Nat.sub_zero,
-    Millipede.length_range_usize, Slice.toList_ofVector, and_self, ↓reduceIte, Nat.le_refl,
-    Enc.map_literalBytes, Enc.length_literalBytes, Enc.length_lengthExt, List.length_append,
-    List.length_cons, List.length_nil, decide_eq_true_eq, Nat.not_le, Slice.toVector,
-    Vector.getElem_mk, List.getElem_toArray, Slice.len, Window.pos, Window.end,
-    Window.start_lo, Window.start_hi, Enc.map_extBytes] at *
-  all_goals try (mp_split_hyps; subst_vars)
-  all_goals try grind [List.append_assoc, Enc.take_min_succ, List.take_length, Nat.min_def,
-    written, sizeMax]
-  -- the literals of a token with a literal length of at least 15
-  case loop_exit.k.else.then =>
-    rw [show min 65536 lits.toList.length = lits.toList.length by omega, List.take_length] at *
-    simp only [h_then, ↓reduceIte, UInt8.toNat_ofNat',
-      show min lits.toList.length 15 = 15 by omega] at *
-    grind [List.append_assoc]
+  all_goals simp only [putLiterals.Pre, putLiterals.Post, putToken.Pre, putToken.Post,
+    putRun.Pre, putRun.Post, Enc.literalBytes_eq, List.map_append, List.length_append,
+    Window.pos, Window.end, Slice.toList_ofVector, Slice.len] at *
+  all_goals try (mp_split_hyps; simp only [Nat.zero_add, Nat.sub_zero, ↓reduceIte,
+    and_self, Window.start_lo, Window.start_hi, Vector.toList, Slice.toVector] at *)
+  all_goals grind [List.append_assoc, sizeMax]
 
 -- The literals start at `anchor` and the search is at `pos`. The invariant is `Enc.Progress`.
 set_option mp.autoProve false in
@@ -208,11 +240,16 @@ mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mu
 
 mp prove encodeBlock by
   mp_vcgen
-  all_goals try grind [encodeBlock.Pre, encodeBlock.Post, putLiterals.Pre, putMatch.Pre,
-    matchLength.Pre, matchLength.Post, read4.Pre, Millipede.sizeMax,
-    Millipede.Range.bounds_of_split]
-  -- the obligations of the loop's arithmetic, from the invariant
-  all_goals try (have := hinv.order; have := hinv.inside; grind [encodeBlock.Pre, sizeMax])
+  -- the preconditions of the calls and the obligations of the arithmetic, the loop's from the
+  -- invariant, leaving the goals of the paths
+  all_goals try (
+    fail_if_success show Enc.Progress _ _ _ _ _ _ _ _
+    fail_if_success show encodeBlock.Post _ _ _ _ _ _
+    try (have := hinv.order; have := hinv.inside)
+    grind [encodeBlock.Pre, putLiterals.Pre, putMatch.Pre, matchLength.Pre, matchLength.Post,
+      read4.Pre, sizeMax, Range.bounds_of_split])
+  -- the path out of the loop keeps the invariant, and the paths with contradictory tests
+  all_goals try (first | assumption | contradiction)
   all_goals
     mp_split_hyps
     simp only [read4.Post, matchLength.Post, putLiterals.Post, putMatch.Post, encodeBlock.Post,

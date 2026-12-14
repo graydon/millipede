@@ -46,6 +46,15 @@ open Millipede.Examples.Lz4.Spec
     (matchBytes offset length).length = 2 + (lengthExt (length - 4)).length := by
   simp [matchBytes]; omega
 
+/-- The token of a sequence with `len` literals and the match nibble `matchNibble`, then the
+extension of the literal length: the bytes of `literalBytes` before the literals. -/
+def tokenBytes (len matchNibble : Nat) : List UInt8 :=
+  (min len 15 * 16 + matchNibble).toUInt8 :: lengthExt len
+
+theorem literalBytes_eq (lits : List UInt8) (matchNibble : Nat) :
+    literalBytes lits matchNibble = tokenBytes lits.length matchNibble ++ lits := by
+  simp [literalBytes, tokenBytes]
+
 /-- A sequence with a match takes no more bytes than the input it covers and one in 255 more, so
 after the input before `anchor` at most `anchor + anchor / 255` bytes are written. -/
 theorem size_extend {written anchor matchLen : Nat} (lits : List UInt8) (offset : Nat)
