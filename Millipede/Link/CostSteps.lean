@@ -166,7 +166,7 @@ theorem _root_.Millipede.Driver.bounds_ok {toolchain : Toolchain} {known : List 
     (ok : Driver.bounds toolchain known fn = .ok bounds) :
     ∃ length flatFn calls, toolchain.codeLength fn.allocated = .ok length ∧
       Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
-      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       let ticks := Lower.tickBound toolchain.width fn.core flatFn
       let factor := Driver.costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
       let callees := (Backend.callSyms fn.allocated.code).map (Core.Decl.find? known)
@@ -224,7 +224,7 @@ theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : L
       Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
       (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
         Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
-      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       machineBound (Lower.tickBound toolchain.width fn.core flatFn)
         ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤ bound := by
   simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
@@ -289,7 +289,7 @@ theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : L
       Lower.lowerFn toolchain.width fn.core = .ok flatFn ∧
       (∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
         Core.Decl.find? known sym = some callee ∧ callee.bound = some callee.cost.const) ∧
-      Lin.callBound fn.allocated.code (Driver.declaredCost known) = some calls ∧
+      Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       ∀ vals, machineBound (Lower.tickBoundAt toolchain.width fn.core flatFn vals)
         ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
           sized.eval (vals.map Core.Val.size) := by

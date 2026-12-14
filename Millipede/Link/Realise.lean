@@ -150,6 +150,50 @@ theorem canonical_realisesCore {L : LinkTarget} {site : CodeSite L} {cost : Opti
       canonical
   exact ⟨outcome, steps, final, outRepresents, ran, exit, within, fewer⟩
 
+/-- A canonical call of a symbol whose Core meaning gives fewer results is a canonical call of it
+with the larger meaning. -/
+theorem canonicalCalls_mono {core core' : Core.Env} {sigs : String → Option Core.Sig} {sym : String}
+    (sub : ∀ vals world r, core sym vals world = some r → core' sym vals world = some r)
+    {world : World} {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
+    (called : canonicalCalls .w64 core sigs sym world args mem = some outcome) :
+    canonicalCalls .w64 core' sigs sym world args mem = some outcome := by
+  simp only [canonicalCalls, bind, Option.bind_eq_some_iff] at called ⊢
+  obtain ⟨sig, sigOk, conv, convOk, vals, valsOk, rest⟩ := called
+  refine ⟨sig, sigOk, conv, convOk, vals, valsOk, ?_⟩
+  split at rest
+  · cases rest
+  · rename_i represents
+    simp only [Option.bind_eq_some_iff] at rest
+    obtain ⟨r, called, rest⟩ := rest
+    split
+    · contradiction
+    · rw [Option.bind_eq_some_iff]
+      exact ⟨r, sub _ _ _ called, rest⟩
+
+/-- Code that realises a Core meaning within a cost realises a meaning that gives fewer results,
+from arguments without references, within a cost no smaller at each of them. -/
+theorem RealisesCoreAt.narrow {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
+    {addr need : Nat} {cost cost' : List Core.Val → Option Nat} {sig : Core.Sig}
+    {meaning meaning' : Core.FnMeaning}
+    (narrower : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+      meaning' vals world = some r →
+        meaning vals world = some r ∧ ∀ b', cost' vals = some b' → ∃ b, cost vals = some b ∧ b ≤ b')
+    (realises : RealisesCoreAt L env code addr need cost sig meaning) :
+    RealisesCoreAt L env code addr need cost' sig meaning' := by
+  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    represents called
+  obtain ⟨larger, cheaper⟩ := narrower _ _ _ (Lower.callView_refFree represents) called
+  obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
+    realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+      represents larger
+  refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
+  obtain ⟨b, isB, le⟩ := cheaper b' isSome
+  exact Nat.le_trans (bounded b isB) le
+
+/-- A value without references or slices is no reference. -/
+theorem isRef_of_refFree {v : Core.Val} (free : Borrow.NoAlias.refFree v = true) :
+    v.isRef = false := by
+  cases v <;> simp_all [Core.Val.isRef, Borrow.NoAlias.pointsBelow]
 
 /-! ## What the build gives -/
 
@@ -168,6 +212,9 @@ structure ProgramCode (L : LinkTarget) where
   /-- the instructions a call of each symbol may take, when its declaration bounds them by a
   number -/
   symbolCost : String → Option Nat
+  /-- the instructions a call of each symbol may take in the sizes of its arguments, when its
+  declaration bounds them so -/
+  symbolSized : String → Option Core.SizeLin
   /-- the signature of each symbol, as its declaration states it -/
   sigs : String → Option Core.Sig
   /-- the Core meaning of each symbol, under the machine's oracle -/
@@ -253,6 +300,15 @@ structure Realises (program : ProgramCode L) (sym : String) : Prop where
   appends : ∀ args world r, program.core sym args world = some r → world <+: r.world
   /-- its Core meaning gives back no reference when passed none -/
   refFree : Inline.RefFree (program.core sym)
+  /-- its code realises its canonical meaning narrowed to calls whose arguments' sizes are within
+  one of the static bounds `allowed`, within the most its cost in the sizes of its arguments gives
+  at them -/
+  sized : ∀ b, program.symbolSized sym = some b → ∀ addr, program.symbolAddr sym = some addr →
+    ∀ (allowed : List (List (Option Nat))) (n : Nat),
+      (∀ bounds ∈ allowed, ∃ m, b.evalWithin bounds = some m ∧ m ≤ n) →
+      RealisesWithin (program.site addr sym) (some n) fun _ _ world args mem outcome =>
+        canonicalCalls .w64 (fun _ => (program.core sym).restrict allowed) program.sigs sym world
+          args mem = some outcome
 
 /-- **A C function of the program, as the trusted assumption has it.** The machine marks the
 function's address as the entry of a C function, whose call is one step that makes one extern
@@ -289,6 +345,45 @@ theorem Realises.codeCanonical {program : ProgramCode L} {sym : String} (realise
         canonicalCalls .w64 program.core program.sigs sym world args mem = some outcome :=
   (realised.code addr placed).mono fun _ _ world args mem outcome called => by
     simpa [canonical, program.calls_of_noC realised.noC] using called
+
+/-- The program with other Core meanings and costs for its symbols, as a caller that charges a
+callee less where it calls it with small arguments sees it. -/
+abbrev narrow (program : ProgramCode L) (core : Core.Env) (cost : String → Option Nat) :
+    ProgramCode L :=
+  { program with core, symbolCost := cost }
+
+/-- A C function of the program is one of the program with other meanings and costs. -/
+theorem CFn.narrow {program : ProgramCode L} {sym : String} {sig : Core.Sig}
+    (isC : program.CFn sym sig) (core : Core.Env) (cost : String → Option Nat) :
+    (program.narrow core cost).CFn sym sig :=
+  ⟨isC.made, isC.entry, isC.agrees, isC.stackRoom⟩
+
+/-- A symbol that realises its declaration realises it in the program with a Core meaning for it
+that gives fewer results, when its code realises the canonical meaning of that within its cost
+there. -/
+theorem Realises.narrow {program : ProgramCode L} {sym : String} (realised : program.Realises sym)
+    {core : Core.Env} {cost : String → Option Nat}
+    (sub : ∀ vals world r, core sym vals world = some r → program.core sym vals world = some r)
+    (code : ∀ addr, program.symbolAddr sym = some addr →
+      RealisesWithin (program.site addr sym) (cost sym) fun _ _ world args mem outcome =>
+        canonicalCalls .w64 core program.sigs sym world args mem = some outcome) :
+    (program.narrow core cost).Realises sym where
+  code addr found := (code addr found).mono fun _ _ world args mem outcome called => by
+    have called : (program.narrow core cost).calls sym world args mem = some outcome := called
+    rw [show (program.narrow core cost).calls sym = _ from
+      (program.narrow core cost).calls_of_noC realised.noC] at called
+    exact called
+  noC := realised.noC
+  stackRoom := realised.stackRoom
+  typed sig found := (realised.typed sig found).mono fun vals world r _ called => sub _ _ _ called
+  appends args world r called := realised.appends args world r (sub _ _ _ called)
+  refFree passed world r free called := realised.refFree passed world r free (sub _ _ _ called)
+  sized b found addr placed allowed n le :=
+    (realised.sized b found addr placed allowed n le).mono fun _ _ world args mem outcome called =>
+      canonicalCalls_mono (fun vals world r narrowed => by
+        obtain ⟨called, within⟩ := Core.FnMeaning.restrict_some narrowed
+        simp only [Core.FnMeaning.restrict, within, ↓reduceIte]
+        exact sub _ _ _ called) called
 
 end ProgramCode
 
@@ -412,6 +507,13 @@ structure FnBuild {L : LinkTarget} (program : ProgramCode L) where
   cost : ∀ n, program.symbolCost src.name = some n → ∃ b, decl.bound = some b ∧ b ≤ n
   /-- the symbols of the declarations before it have their declarations' costs -/
   knownCost : ∀ sym d, Core.Decl.find? known sym = some d → program.symbolCost sym = d.bound
+  /-- its symbol's cost in the sizes of its arguments, when it has one, is at least its
+  declaration's, which then has one -/
+  sized : ∀ b, program.symbolSized src.name = some b →
+    ∃ b', decl.sizeCost = some b' ∧ ∀ sizes, b'.eval sizes ≤ b.eval sizes
+  /-- the symbols of the declarations before it have their declarations' costs in the sizes of
+  their arguments -/
+  knownSized : ∀ sym d, Core.Decl.find? known sym = some d → program.symbolSized sym = d.sizeCost
   /-- its code calls only the functions its term after the inliner calls, and the C functions it
   names -/
   codeCalls : ∀ sym ∈ Backend.callSyms allocated.code,
@@ -486,10 +588,12 @@ theorem hiddenCalls_declared (fn : FnBuild program) {sym : String} {sig : Core.S
 declaration or is a C function, the functions its body calls realise their declarations, and its C
 functions are the program's. A C function's meaning is the machine's model of it, which carries
 no step count. -/
-theorem calleesWithin (proved : L.Facts) (fn : FnBuild program)
-    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym)
-    (facts : FnFacts program fn) (sources : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
-    L.CalleesWithin program.env (program.placementAt fn.addr) program.calls program.symbolCost
+theorem calleesWithin (proved : L.Facts) (fn : FnBuild program) (core : Core.Env)
+    (cost : String → Option Nat)
+    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, (program.narrow core cost).Callee sym)
+    (facts : FnFacts program fn)
+    (sources : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym) :
+    L.CalleesWithin program.env (program.placementAt fn.addr) (program.narrow core cost).calls cost
       (Backend.callSyms fn.allocated.code) fn.allocated.hiddenCalls where
   hiddenAt _ sym member addr found isC := by
     have found' : program.symbolAddr sym = some addr := found
@@ -534,18 +638,19 @@ theorem calleesWithin (proved : L.Facts) (fn : FnBuild program)
     rcases callees sym member with realised | ⟨sig, -, ⟨meaning', isC'⟩, -, -⟩
     · rw [realised.noC addr found] at isC; cases isC
     · have found' : program.symbolAddr sym = some addr := found
-      have same : program.cMeaning sym = some meaning := by simp [ProgramCode.cMeaning, found', isC]
+      have same : (program.narrow core cost).cMeaning sym = some meaning := by
+        simp [ProgramCode.cMeaning, found', isC]
       simpa [ProgramCode.calls, same] using called
   appends sym member world args mem outcome called := by
     rcases callees sym member with realised | ⟨sig, -, ⟨meaning, isC⟩, -, -⟩
-    · rw [ProgramCode.calls_of_noC program realised.noC] at called
+    · rw [ProgramCode.calls_of_noC (program.narrow core cost) realised.noC] at called
       exact canonicalCalls_appends called
     · obtain ⟨addr, -, entry⟩ := program.cMeaning_some isC
       simp only [ProgramCode.calls, isC] at called
       exact proved.cCall_appends _ _ _ entry _ _ _ _ called
   keepsRegions sym member world args mem outcome called := by
     rcases callees sym member with realised | ⟨sig, -, ⟨meaning, isC⟩, -, -⟩
-    · rw [ProgramCode.calls_of_noC program realised.noC] at called
+    · rw [ProgramCode.calls_of_noC (program.narrow core cost) realised.noC] at called
       exact canonicalCalls_keepsRegions called
     · obtain ⟨addr, -, entry⟩ := program.cMeaning_some isC
       simp only [ProgramCode.calls, isC] at called
@@ -563,7 +668,7 @@ theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
     (facts : FnFacts program fn) (sources : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
       (Backend.callSyms fn.allocated.code) fn.allocated.hiddenCalls :=
-  (fn.calleesWithin proved callees facts sources).toRealise
+  (fn.calleesWithin proved program.core program.symbolCost callees facts sources).toRealise
 
 /-- A symbol a function's body calls after the inliner is among the functions its body calls. -/
 theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig : Core.Sig}
@@ -572,25 +677,27 @@ theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig 
 
 /-- Each symbol a function's code calls is a callee, when the functions its body calls realise
 their declarations and its C functions are the program's. -/
-theorem callee_of_code (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
-    ∀ sym ∈ fn.calls, program.Callee sym := by
+theorem callee_of_code (fn : FnBuild program) (core : Core.Env) (cost : String → Option Nat)
+    (facts : FnFacts program fn)
+    (callees : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym) :
+    ∀ sym ∈ fn.calls, (program.narrow core cost).Callee sym := by
   intro sym member
   rcases List.mem_append.mp member with code | source
   · rcases fn.codeCalls sym code with called | extern
     · exact Or.inl (callees sym (List.mem_append_left _ called))
     · obtain ⟨⟨_, sig⟩, site, rfl⟩ := List.mem_map.mp extern
-      exact Or.inr ⟨sig, facts.externs _ sig site⟩
+      exact Or.inr ⟨sig, (facts.externs _ sig site).narrow core cost⟩
   · exact Or.inl (callees sym source)
 
 /-- What `Lower.Statement` assumes of a function holds at every entry of its code: its data
 block is aligned and lies in the call's stack, its callees are realised by the canonical
 environment, the C functions it calls are the program's, and its system calls and checks are as the
 build found. -/
-theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
-    CoreCompiled program.coreCtx fn.core fn.flatFn fn.allocated program.env
-      (program.placementAt fn.addr) program.calls where
+theorem coreCompiled (fn : FnBuild program) (core : Core.Env) (cost : String → Option Nat)
+    (facts : FnFacts program fn)
+    (callees : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym) :
+    CoreCompiled (program.narrow core cost).coreCtx fn.core fn.flatFn fn.allocated program.env
+      (program.placementAt fn.addr) (program.narrow core cost).calls where
   lowered := fn.lowered
   compiled := fn.compiled
   premises sp aligned room noWrap := {
@@ -607,8 +714,8 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
       (canonical_realises (fn.callSigs sym sig member)
         (callee.typed sig (fn.callSigs sym sig member)).representable callee.appends _).flat
         fun world words mem out called => by
-          show program.calls sym world _ mem = some out
-          rw [program.calls_of_noC callee.noC]; exact called
+          show (program.narrow core cost).calls sym world _ mem = some out
+          rw [(program.narrow core cost).calls_of_noC callee.noC]; exact called
     externs := fun sym sig member => by
       obtain ⟨meaning, isC⟩ := (facts.externs sym sig member).entry
       refine fun conv convOk vals world r words mem fits represents free' called => ?_
@@ -616,8 +723,9 @@ theorem coreCompiled (fn : FnBuild program) (facts : FnFacts program fn)
         (facts.externs sym sig member).agrees meaning isC _ conv convOk vals world r words mem
           fits represents free' called
       refine ⟨_, ⟨raw, ?_, rfl⟩, represents⟩
-      show program.calls sym world _ mem = some raw
-      simp only [ProgramCode.calls, isC]
+      have isC' : (program.narrow core cost).cMeaning sym = some meaning := isC
+      show (program.narrow core cost).calls sym world _ mem = some raw
+      simp only [ProgramCode.calls, isC']
       exact ran
     syscalls := facts.syscalls
     checked := facts.checked
@@ -639,34 +747,111 @@ theorem RealisesCoreAt.mono_cost {env : L.Env} {code : List Backend.CodePiece} {
   obtain ⟨b, isB, le⟩ := cheaper vals b' isSome
   exact Nat.le_trans (bounded b isB) le
 
+/-- The callees a function charges in the sizes its calls pass, `Driver.sizedCharge`, each
+narrowed to the static bounds of its calls. -/
+def narrowing (fn : FnBuild program) : String → Option (List (List (Option Nat))) := fun sym =>
+  (Driver.sizedCharge fn.known fn.core sym).map fun _ => fn.core.allowed sym
+
+/-- The cost a function charges each symbol: `Driver.sizedCharge` when it is a number, and the
+symbol's cost otherwise. -/
+def charges (fn : FnBuild program) : String → Option Nat := fun sym =>
+  (Driver.sizedCharge fn.known fn.core sym).or (program.symbolCost sym)
+
+/-- The program as a function sees it when it charges some callees in the sizes it passes them:
+their meanings narrowed to its calls' static bounds, and its charges as their costs. -/
+abbrev charged (fn : FnBuild program) : ProgramCode L :=
+  program.narrow (program.core.restrict fn.narrowing) fn.charges
+
+/-- What a charge in the sizes of the arguments is: the most a callee's cost in them gives at the
+bounds of each of the function's calls of it, less than its declared cost. -/
+theorem _root_.Millipede.Driver.sizedCharge_some {known : List Core.Decl} {core : Core.Fn}
+    {sym : String} {c : Nat} (charged : Driver.sizedCharge known core sym = some c) :
+    ∃ callee sized, Core.Decl.find? known sym = some callee ∧ callee.sizeCost = some sized ∧
+      c < callee.cost.const ∧
+        ∀ bounds ∈ core.allowed sym, ∃ m, sized.evalWithin bounds = some m ∧ m ≤ c := by
+  simp only [Driver.sizedCharge, bind, Option.bind_eq_some_iff] at charged
+  obtain ⟨callee, found, sized, isSized, each, eachOk, rest⟩ := charged
+  by_cases less : each.foldr max 0 < callee.cost.const
+  · simp only [less, ↓reduceIte, Option.some.injEq] at rest
+    subst rest
+    refine ⟨callee, sized, found, isSized, less, fun bounds member => ?_⟩
+    obtain ⟨i, lt, rfl⟩ := List.getElem_of_mem member
+    obtain ⟨len, at'⟩ := mapM_some_iff.mp eachOk
+    exact ⟨each[i]'(len ▸ lt), at' i lt _,
+      Backend.SelTarget.le_foldr_max (List.getElem_mem _)⟩
+  · simp [less] at rest
+
+/-- A symbol that realises its declaration realises it as a function that charges it sees it. -/
+theorem realises_charged (fn : FnBuild program) {sym : String} (realised : program.Realises sym) :
+    fn.charged.Realises sym := by
+  refine realised.narrow (fun vals world r called => ?_) (fun addr found => ?_)
+  · cases narrowed : fn.narrowing sym with
+    | none => simpa [Core.Env.restrict, narrowed] using called
+    | some allowed =>
+      simp only [Core.Env.restrict, narrowed] at called
+      exact (Core.FnMeaning.restrict_some called).1
+  · cases charge : Driver.sizedCharge fn.known fn.core sym with
+    | none =>
+      have same : fn.charges sym = program.symbolCost sym := by simp [charges, charge]
+      rw [same]
+      exact (realised.codeCanonical found).mono fun _ _ world args mem outcome called =>
+        canonicalCalls_mono (fun vals world r narrowed => by
+          simpa [Core.Env.restrict, narrowing, charge] using narrowed) called
+    | some c =>
+      have same : fn.charges sym = some c := by simp [charges, charge]
+      rw [same]
+      obtain ⟨callee, sized, isCallee, isSized, -, within⟩ := Driver.sizedCharge_some charge
+      have symbolSized : program.symbolSized sym = some sized := by
+        rw [fn.knownSized sym callee isCallee, isSized]
+      exact (realised.sized sized symbolSized addr found (fn.core.allowed sym) c within).mono
+        fun _ _ world args mem outcome called =>
+          canonicalCalls_mono (fun vals world r narrowed => by
+            simpa [Core.Env.restrict, narrowing, charge] using narrowed) called
+
 /-- A function's code realises the meaning of its body after the inliner within `bound` at each
 call's arguments, when every callee its code calls has a declaration that bounds a call by a
 number and `bound` is at least `machineBound` of the selected code's length, of the bound
-`Lin.callBound` finds for the calls against the callees' declared costs, and of
-`Lower.tickBoundAt` at the arguments. -/
+`Lin.callBound` finds for the calls against the charges `Driver.chargedCost`, and of
+`Lower.tickBoundAt` at the arguments. The code realises the meaning in the program as the function
+sees it, `charged`, where it is the same by `Core.Fn.meaning_restrict`, since each call the
+function makes passes values within its site's static bounds. -/
 theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) {bound : List Core.Val → Nat}
     {length : Nat} {calls : Lin.CallBound}
     (lengthOk : L.toolchain.codeLength fn.allocated = .ok length)
     (found : ∀ sym ∈ Backend.callSyms fn.allocated.code, ∃ callee,
       Core.Decl.find? fn.known sym = some callee ∧ callee.bound = some callee.cost.const)
-    (callsOk : Lin.callBound fn.allocated.code (Driver.declaredCost fn.known) = some calls)
+    (callsOk : Lin.callBound fn.allocated.code (Driver.chargedCost fn.known fn.core) = some calls)
     (le : ∀ vals, machineBound (Lower.tickBoundAt .w64 fn.core fn.flatFn vals)
       ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤ bound vals) :
     RealisesCoreAt L program.env (program.placementAt fn.addr).code
       (program.placementAt fn.addr).codeBase (L.stackNeed (program.placementAt fn.addr) fn.allocated)
       (fun vals => some (bound vals)) fn.core.sig (fn.core.meaning program.coreCtx) := by
-  have compiled := fn.coreCompiled facts callees
-  have within := fn.calleesWithin proved (fun sym member =>
-    fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees
+  have callees' : ∀ sym ∈ fn.sourceCalls, fn.charged.Realises sym := fun sym member =>
+    fn.realises_charged (callees sym member)
+  have compiled := fn.coreCompiled _ _ facts callees'
+  have within := fn.calleesWithin proved _ _ (fun sym member =>
+    fn.callee_of_code _ _ facts callees' sym (List.mem_append_left _ member)) facts callees'
   obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
   simp only [checked, Option.getD_some] at le
-  refine core_realises_within proved Lower.statement compiled within checked
+  have charged := core_realises_within (bound := bound) proved Lower.statement compiled within checked
     (fun sym member => ?_) callsOk (fun vals instrs selected => ?_)
-  · -- each callee's cost is its declared cost
+  · -- the meaning is the same where the callees are narrowed
+    refine RealisesCoreAt.narrow (fun vals world r free called => ⟨?_, fun b' isSome =>
+      ⟨b', isSome, Nat.le_refl _⟩⟩) charged
+    exact Core.Fn.meaning_restrict program.coreCtx fn.core _
+      (Core.Fn.sitesAgree program.coreCtx fn.core fn.narrowing fun sym allowed isSome => by
+        obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp isSome; rfl)
+      (fun v member => isRef_of_refFree (free v member)) called
+  · -- each callee's charge is its charge in the sizes or its declared cost
     obtain ⟨callee, isCallee, calleeBound⟩ := found sym member
-    exact ⟨callee.cost.const, by rw [fn.knownCost sym callee isCallee, calleeBound],
-      by simp [Driver.declaredCost, isCallee]⟩
+    cases charge : Driver.sizedCharge fn.known fn.core sym with
+    | none =>
+      refine ⟨callee.cost.const, ?_, by simp [Driver.chargedCost, charge, Driver.declaredCost,
+        isCallee]⟩
+      simp only [charges, charge, Option.none_or]
+      rw [fn.knownCost sym callee isCallee, calleeBound]
+    | some c => exact ⟨c, by simp [charges, charge], by simp [Driver.chargedCost, charge]⟩
   · -- the selected code is no longer than the length the declaration counts
     have := proved.codeLength_ge fn.allocated length instrs lengthOk selected
     refine Nat.le_trans ?_ (le vals)
@@ -687,9 +872,10 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
       (program.symbolCost fn.src.name) fn.core.sig (fn.core.meaning program.coreCtx) := by
   cases symbolIs : program.symbolCost fn.src.name with
   | none =>
-    exact core_realises proved Lower.statement (fn.coreCompiled facts callees)
-      (fn.calleesWithin proved (fun sym member =>
-        fn.callee_of_code facts callees sym (List.mem_append_left _ member)) facts callees).toRealise
+    exact core_realises proved Lower.statement (fn.coreCompiled _ _ facts callees)
+      (fn.calleesWithin proved program.core program.symbolCost (fun sym member =>
+        fn.callee_of_code _ _ facts callees sym (List.mem_append_left _ member)) facts
+        callees).toRealise
   | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
     obtain ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, le⟩ :=
@@ -757,9 +943,12 @@ theorem realises (proved : L.Facts) (fn : FnBuild program)
     Core.Fn.meaning_world (f := fn.src) (fun sym member =>
       (callees sym (List.mem_append_right _ (List.mem_append_left _ member))).appends)
       (by rw [facts.source] at called; exact called)
+  have kind : program.hiddenResult fn.src.name = Lower.Convention.hiddenOf .w64 fn.src.sig := by
+    simp [ProgramCode.hiddenResult, fn.sig]
   refine ⟨fun addr found => ?_, fun addr found => ?_, fun addr found => ?_,
     fun sig found => ?_, appends, fun passed world r free called =>
-      TypeSound.fn_refFree premises passed world r free (inlined passed world r free called)⟩
+      TypeSound.fn_refFree premises passed world r free (inlined passed world r free called),
+    fun b isSized addr found allowed n le => ?_⟩
   · -- its code, by the passes, within its declared cost
     have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
     subst sameAddr
@@ -769,8 +958,6 @@ theorem realises (proved : L.Facts) (fn : FnBuild program)
     have noC : ∀ addr, program.symbolAddr fn.src.name = some addr →
         L.cCall program.env addr = none := fun addr found' => by
       rw [Option.some.inj (found'.symm.trans fn.placed)]; exact fn.noCEntry
-    have kind : program.hiddenResult fn.src.name = Lower.Convention.hiddenOf .w64 fn.src.sig := by
-      simp [ProgramCode.hiddenResult, fn.sig]
     exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stack
       (RealisesWithin.mono (site := { program.site fn.addr fn.src.name with
           need := L.stackNeed (program.placementAt fn.addr) fn.allocated })
@@ -785,6 +972,30 @@ theorem realises (proved : L.Facts) (fn : FnBuild program)
     omega
   · rw [Option.some.inj (found.symm.trans fn.sig)]
     exact typed
+  · -- its code, narrowed to calls within static bounds, within its cost in the sizes there
+    have sameAddr : addr = fn.addr := Option.some.inj (found.symm.trans fn.placed)
+    subst sameAddr
+    obtain ⟨own, isOwn, ownLe⟩ := fn.sized b isSized
+    have core := fn.coreWithinSized proved facts callees isOwn
+    rw [sameSig] at core
+    let narrowed := (program.core fn.src.name).restrict allowed
+    have source : RealisesCore L program.env (program.placementAt fn.addr).code
+        (program.placementAt fn.addr).codeBase
+        (L.stackNeed (program.placementAt fn.addr) fn.allocated) (some n) fn.src.sig narrowed :=
+      RealisesCoreAt.narrow (fun vals world r free called => by
+        obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some called
+        refine ⟨inlined vals world r free full, fun n' isN => ⟨_, rfl, ?_⟩⟩
+        cases isN
+        obtain ⟨bounds, member, fits⟩ := List.any_eq_true.mp inside
+        obtain ⟨m, isM, mLe⟩ := le bounds member
+        exact Nat.le_trans (ownLe _)
+          (Nat.le_trans (Core.SizeLin.eval_le_evalWithin fits isM) mLe)) core
+    have narrowedFits : TypeSound.MeaningFits fn.src.sig narrowed :=
+      typed.mono fun _ _ _ _ called => (Core.FnMeaning.restrict_some called).1
+    have canonical := realisesCore_canonical (core := fun _ => narrowed) fn.sig
+      narrowedFits.representable source
+    rw [← kind] at canonical
+    exact Backend.SelTarget.RealisesWithin.mono_need _ fn.stack canonical
 
 end FnBuild
 

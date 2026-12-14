@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Syntax
 public import Millipede.Core.Decl
+public import Millipede.Core.CostCalls
 public import Millipede.Core.Generic
 public import Millipede.Compile.Unit
 public import Millipede.Compile.Linearize
@@ -354,9 +355,25 @@ def undeclaredCalls {toolchain : Toolchain} (known : List Core.Decl) (fn : Compi
 def declaredCost (known : List Core.Decl) (sym : String) : Nat :=
   ((Core.Decl.find? known sym).map (·.cost.const)).getD 0
 
+/-- The charge of a call of `sym` from the function `core` in the sizes it passes: the most the
+callee's cost in the sizes of its arguments gives at the bounds `Core.Fn.allowed` finds for the
+calls of `core`, when it has such a cost, each call has such bounds and the most is less than its
+declared cost. -/
+def sizedCharge (known : List Core.Decl) (core : Core.Fn) (sym : String) : Option Nat := do
+  let callee ← Core.Decl.find? known sym
+  let sized ← callee.sizeCost
+  let each ← (core.allowed sym).mapM sized.evalWithin
+  let charge := each.foldr max 0
+  if charge < callee.cost.const then some charge else none
+
+/-- The cost a call of `sym` from the function `core` is charged: `sizedCharge` when it is a
+number, and the declared cost otherwise. -/
+def chargedCost (known : List Core.Decl) (core : Core.Fn) (sym : String) : Nat :=
+  (sizedCharge known core sym).getD (declaredCost known sym)
+
 /-- The bounds of one compiled function, from the declarations of the functions before it. The
 cost is `costFactor` times twice the length of the selected code, plus what `Lin.callBound` finds
-the callees may cost: the declared cost of each callee called outside a loop once, and of each
+the callees may cost: the charge `chargedCost` of each callee called outside a loop once, and of each
 callee called in a loop once for each unit of cost. This bounds the machine steps of a call by
 `Link.machineBound`: a function charges at most `Lower.tickBound` units of cost, its code at most
 `Lin.tickSpan` steps of Lin per unit, and each step of Lin at most two machine steps per selected
@@ -371,7 +388,7 @@ def bounds (toolchain : Toolchain) (known : List Core.Decl) (fn : CompiledFn too
     throw s!"{fn.core.name} calls {sym}, which has no declaration"
   let length ← toolchain.codeLength fn.allocated
   let flatFn ← Lower.lowerFn toolchain.width fn.core
-  let some calls := Lin.callBound fn.allocated.code (declaredCost known)
+  let some calls := Lin.callBound fn.allocated.code (chargedCost known fn.core)
     | throw s!"the calls of {fn.core.name} have no bound"
   let ticks : Nat := Lower.tickBound toolchain.width fn.core flatFn
   let factor : Nat := costFactor ticks ((Lin.tickSpan fn.allocated.code).getD 0)
