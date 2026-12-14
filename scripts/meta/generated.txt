@@ -2058,11 +2058,11 @@ Millipede.Examples.Kv.parse.Agrees : Millipede.Core.FnMeaning → Prop #24353767
 Millipede.Examples.Kv.parse.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse.core width     Millipede.Examples.Kv.parse.specs Millipede.Examples.Kv.parse.coreSpec #12280477589312558843
 Millipede.Examples.Kv.parse.CostLe : Prop #16206377925492777055 := <417 characters> #16678369363203413928
 Millipede.Examples.Kv.parse.DenoteEq : Prop #16206377925492777055 := <452 characters> #8706178581947292150
-Millipede.Examples.Kv.parse.Post : Millipede.Slice UInt8 → Millipede.Examples.Kv.Request → UInt8 → Millipede.Examples.Kv.Request → Prop #17565887827213027874 := fun f q result q' => True #6674264891199040138
+Millipede.Examples.Kv.parse.Post : Millipede.Slice UInt8 → Millipede.Examples.Kv.Request → UInt8 → Millipede.Examples.Kv.Request → Prop #17565887827213027874 := <330 characters> #4397094466791144596
 Millipede.Examples.Kv.parse.Pre : Millipede.Slice UInt8 → Millipede.Examples.Kv.Request → Prop #18214648588505269185 := fun f q => True #14332397506141042462
 Millipede.Examples.Kv.parse.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse.core width     Millipede.Examples.Kv.parse.specs Millipede.Examples.Kv.parse.coreSpec #13464372793826942368
 Millipede.Examples.Kv.parse.contract : Millipede.Examples.Kv.parse.Contract #12846174815753980059
-Millipede.Examples.Kv.parse.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1967 characters> #12828367503688659996
+Millipede.Examples.Kv.parse.coreSpec : Millipede.Core.Spec #15653003677477802974 := <3215 characters> #15026025558691309088
 Millipede.Examples.Kv.parse.cost : Nat #17138770655250818868 := 16384 #9362037590204575833
 Millipede.Examples.Kv.parse.cost_le : Millipede.Examples.Kv.parse.CostLe #10432190799674309516
 Millipede.Examples.Kv.parse.denote_eq : Millipede.Examples.Kv.parse.DenoteEq #8216040209061766144
@@ -2073,7 +2073,7 @@ Millipede.Examples.Kv.parse.spec : ∀ (f : Millipede.Slice UInt8) (q : Milliped
 Millipede.Examples.Kv.parse.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.BE2.get") (Option.some Millipede.Lib.BE2.get.coreSpec)     (ite (Eq sym "Millipede.Lib.BE4.get") (Option.some Millipede.Lib.BE4.get.coreSpec) Option.none) #1582865412563008012
 _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse.core_body✝ #16347706179480058259
 _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse.core_body._@.Millipede.Examples.KvProto._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <34569 characters> #1581967366340508248
-_private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse_body._@.Millipede.Examples.KvProto._hyg.1 : Millipede.Slice UInt8 → Millipede.Examples.Kv.Request → Option (Prod UInt8 Millipede.Examples.Kv.Request) #15626854738218680054 := <8466 characters> #11149461010958324230
+_private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.parse_body._@.Millipede.Examples.KvProto._hyg.1 : Millipede.Slice UInt8 → Millipede.Examples.Kv.Request → Option (Prod UInt8 Millipede.Examples.Kv.Request) #15626854738218680054 := <11298 characters> #501463747656372256
 ## Millipede.Examples.KvProto Millipede.Examples.Kv.putResp
 Millipede.Examples.Kv.putResp : (w_data : Millipede.Slice UInt8) →   (w : Millipede.Window 0 w_data.len) →     UInt8 →       UInt64 →         Millipede.Slice UInt8 → Option (Prod Unit (Prod (Millipede.Arr UInt8 w_data.len) (Millipede.Window w.lo w.hi))) #5947609636672861061 := fun w_data w status id val =>   _private.Millipede.Examples.KvProto.0.Millipede.Examples.Kv.putResp_body✝ w_data w status id val #7254728322185464975
 Millipede.Examples.Kv.putResp.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1030 characters> #1091517337176149078
@@ -2124,7 +2124,7 @@ Millipede.Examples.Kv.act.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMeani
 Millipede.Examples.Kv.act.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.act.core width     Millipede.Examples.Kv.act.specs Millipede.Examples.Kv.act.coreSpec #8168451337764953787
 Millipede.Examples.Kv.act.CostLe : Prop #16206377925492777055 := <637 characters> #12267964473796802999
 Millipede.Examples.Kv.act.DenoteEq : Prop #16206377925492777055 := <593 characters> #8807016038699781636
-Millipede.Examples.Kv.act.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <787 characters> #632401266120441534
+Millipede.Examples.Kv.act.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <1292 characters> #10124528306863036543
 Millipede.Examples.Kv.act.Pre : Millipede.Examples.Kv.Server → Prop #8424349537761699514 := fun r => Millipede.Examples.Kv.Server.Wf r #15443552565899459051
 Millipede.Examples.Kv.act.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.act.core width     Millipede.Examples.Kv.act.specs Millipede.Examples.Kv.act.coreSpec #8021107958000472778
 Millipede.Examples.Kv.act.contract : Millipede.Examples.Kv.act.Contract #15370287856019860311
@@ -2145,7 +2145,7 @@ Millipede.Examples.Kv.feed.Agrees : Millipede.Core.FnMeaning → Prop #243537672
 Millipede.Examples.Kv.feed.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.feed.core width     Millipede.Examples.Kv.feed.specs Millipede.Examples.Kv.feed.coreSpec #6025126998088870293
 Millipede.Examples.Kv.feed.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.feed.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Kv.feed.cost #12225974677312810091
 Millipede.Examples.Kv.feed.DenoteEq : Prop #16206377925492777055 := <303 characters> #14610645714612207177
-Millipede.Examples.Kv.feed.Post : Millipede.Examples.Kv.Io → UInt8 → Bool → Millipede.Examples.Kv.Io → Prop #6042853365159072367 := <1856 characters> #6160413874859173910
+Millipede.Examples.Kv.feed.Post : Millipede.Examples.Kv.Io → UInt8 → Bool → Millipede.Examples.Kv.Io → Prop #6042853365159072367 := <3323 characters> #8275271826762992553
 Millipede.Examples.Kv.feed.Pre : Millipede.Examples.Kv.Io → UInt8 → Prop #4506523405280516859 := fun io c => Eq (Millipede.Examples.Kv.Io.hdr io) 2 → instLENat.le 1 (Millipede.Examples.Kv.Io.left io) #5886640103560557922
 Millipede.Examples.Kv.feed.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.feed.core width     Millipede.Examples.Kv.feed.specs Millipede.Examples.Kv.feed.coreSpec #958294883430941848
 Millipede.Examples.Kv.feed.contract : Millipede.Examples.Kv.feed.Contract #1041175554321380397
@@ -2167,7 +2167,7 @@ Millipede.Examples.Kv.greet.Agrees : Millipede.Core.FnMeaning → Prop #24353767
 Millipede.Examples.Kv.greet.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.greet.core width     Millipede.Examples.Kv.greet.specs Millipede.Examples.Kv.greet.coreSpec #1749435501094354054
 Millipede.Examples.Kv.greet.CostLe : Prop #16206377925492777055 := <349 characters> #4776877382578631339
 Millipede.Examples.Kv.greet.DenoteEq : Prop #16206377925492777055 := <394 characters> #6327817062849950895
-Millipede.Examples.Kv.greet.Post : Millipede.Examples.Kv.Io → Millipede.Arr UInt8 32 → Unit → Millipede.Examples.Kv.Io → Millipede.Arr UInt8 32 → Prop #9225909795516597317 := fun io val result io' val' =>   And (Eq (Millipede.Examples.Kv.Io.hdr io') 0)     (And (Eq (Millipede.Examples.Kv.Io.txPos io') 0) (Millipede.Examples.Kv.Io.Framed io')) #11063802982998475156
+Millipede.Examples.Kv.greet.Post : Millipede.Examples.Kv.Io → Millipede.Arr UInt8 32 → Unit → Millipede.Examples.Kv.Io → Millipede.Arr UInt8 32 → Prop #9225909795516597317 := <321 characters> #12315094006993418624
 Millipede.Examples.Kv.greet.Pre : Millipede.Examples.Kv.Io → Millipede.Arr UInt8 32 → Prop #13664996478730774477 := fun io val => True #9987537077401306385
 Millipede.Examples.Kv.greet.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.greet.core width     Millipede.Examples.Kv.greet.specs Millipede.Examples.Kv.greet.coreSpec #15562306530713945324
 Millipede.Examples.Kv.greet.contract : Millipede.Examples.Kv.greet.Contract #14124342084300524234
@@ -2189,7 +2189,7 @@ Millipede.Examples.Kv.kvInit.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMe
 Millipede.Examples.Kv.kvInit.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.kvInit.core width     Millipede.Examples.Kv.kvInit.specs Millipede.Examples.Kv.kvInit.coreSpec #5920119127164867836
 Millipede.Examples.Kv.kvInit.CostLe : Prop #16206377925492777055 := <425 characters> #7418989443788179170
 Millipede.Examples.Kv.kvInit.DenoteEq : Prop #16206377925492777055 := <441 characters> #6616346206007713753
-Millipede.Examples.Kv.kvInit.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <413 characters> #12624259102784765008
+Millipede.Examples.Kv.kvInit.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <833 characters> #11315660923981179153
 Millipede.Examples.Kv.kvInit.Pre : Millipede.Examples.Kv.Server → Prop #8424349537761699514 := fun r => True #9101810982038314344
 Millipede.Examples.Kv.kvInit.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.kvInit.core width     Millipede.Examples.Kv.kvInit.specs Millipede.Examples.Kv.kvInit.coreSpec #11015956651586020636
 Millipede.Examples.Kv.kvInit.contract : Millipede.Examples.Kv.kvInit.Contract #15860852650810862994
@@ -2210,7 +2210,7 @@ Millipede.Examples.Kv.kvStep.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMe
 Millipede.Examples.Kv.kvStep.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.kvStep.core width     Millipede.Examples.Kv.kvStep.specs Millipede.Examples.Kv.kvStep.coreSpec #13760135285500686047
 Millipede.Examples.Kv.kvStep.CostLe : Prop #16206377925492777055 := <348 characters> #8121615601745983143
 Millipede.Examples.Kv.kvStep.DenoteEq : Prop #16206377925492777055 := <356 characters> #9699641141989738544
-Millipede.Examples.Kv.kvStep.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <787 characters> #632401266120441534
+Millipede.Examples.Kv.kvStep.Post : Millipede.Examples.Kv.Server →   Unit → Millipede.Examples.Kv.Server → Millipede.World → List Millipede.Event → Millipede.Core.Width → Prop #4217981243397677608 := <1292 characters> #10124528306863036543
 Millipede.Examples.Kv.kvStep.Pre : Millipede.Examples.Kv.Server → Prop #8424349537761699514 := fun r => Millipede.Examples.Kv.Server.Wf r #15443552565899459051
 Millipede.Examples.Kv.kvStep.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.kvStep.core width     Millipede.Examples.Kv.kvStep.specs Millipede.Examples.Kv.kvStep.coreSpec #12735537893829254757
 Millipede.Examples.Kv.kvStep.contract : Millipede.Examples.Kv.kvStep.Contract #8180387488773428627
@@ -2231,11 +2231,11 @@ Millipede.Examples.Kv.parseFrame.Agrees : Millipede.Core.FnMeaning → Prop #243
 Millipede.Examples.Kv.parseFrame.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.parseFrame.core width     Millipede.Examples.Kv.parseFrame.specs Millipede.Examples.Kv.parseFrame.coreSpec #15327219145431761693
 Millipede.Examples.Kv.parseFrame.CostLe : Prop #16206377925492777055 := <345 characters> #11749404212929471197
 Millipede.Examples.Kv.parseFrame.DenoteEq : Prop #16206377925492777055 := <400 characters> #1153779346564833749
-Millipede.Examples.Kv.parseFrame.Post : Millipede.Arr UInt8 64 → Nat → Millipede.Examples.Kv.Request → UInt8 → Millipede.Examples.Kv.Request → Prop #4957146056667303344 := fun rx n q result q' => True #6907012727699701945
+Millipede.Examples.Kv.parseFrame.Post : Millipede.Arr UInt8 64 → Nat → Millipede.Examples.Kv.Request → UInt8 → Millipede.Examples.Kv.Request → Prop #4957146056667303344 := <341 characters> #13865499512459089063
 Millipede.Examples.Kv.parseFrame.Pre : Millipede.Arr UInt8 64 → Nat → Millipede.Examples.Kv.Request → Prop #10966202264648390685 := fun rx n q => And (instLENat.le n 64) (instLTNat.lt n (instHPow.hPow 2 32)) #17265840707426125684
 Millipede.Examples.Kv.parseFrame.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.parseFrame.core width     Millipede.Examples.Kv.parseFrame.specs Millipede.Examples.Kv.parseFrame.coreSpec #18035656138361370288
 Millipede.Examples.Kv.parseFrame.contract : Millipede.Examples.Kv.parseFrame.Contract #3073133335531567108
-Millipede.Examples.Kv.parseFrame.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2495 characters> #6701973001417127635
+Millipede.Examples.Kv.parseFrame.coreSpec : Millipede.Core.Spec #15653003677477802974 := <4037 characters> #13060761017156363364
 Millipede.Examples.Kv.parseFrame.cost : Nat #17138770655250818868 := 32768 #190895376045459193
 Millipede.Examples.Kv.parseFrame.cost_le : Millipede.Examples.Kv.parseFrame.CostLe #16776382910851424939
 Millipede.Examples.Kv.parseFrame.denote_eq : Millipede.Examples.Kv.parseFrame.DenoteEq #12109137154809009014
@@ -2253,7 +2253,7 @@ Millipede.Examples.Kv.serve.Agrees : Millipede.Core.FnMeaning → Prop #24353767
 Millipede.Examples.Kv.serve.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve.core width     Millipede.Examples.Kv.serve.specs Millipede.Examples.Kv.serve.coreSpec #4073956531848644151
 Millipede.Examples.Kv.serve.CostLe : Prop #16206377925492777055 := <532 characters> #7417762549980172701
 Millipede.Examples.Kv.serve.DenoteEq : Prop #16206377925492777055 := <582 characters> #16101688205198746245
-Millipede.Examples.Kv.serve.Post : Millipede.Examples.Kv.Engine → Millipede.Examples.Kv.Config → UInt64 → Bool → Millipede.Examples.Kv.Engine → Prop #14849504755322457268 := <658 characters> #5668924823375464175
+Millipede.Examples.Kv.serve.Post : Millipede.Examples.Kv.Engine → Millipede.Examples.Kv.Config → UInt64 → Bool → Millipede.Examples.Kv.Engine → Prop #14849504755322457268 := <2507 characters> #2816827332148249208
 Millipede.Examples.Kv.serve.Pre : Millipede.Examples.Kv.Engine → Millipede.Examples.Kv.Config → UInt64 → Prop #950750152119280224 := <301 characters> #14965822780754837774
 Millipede.Examples.Kv.serve.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve.core width     Millipede.Examples.Kv.serve.specs Millipede.Examples.Kv.serve.coreSpec #13001469648230036931
 Millipede.Examples.Kv.serve.contract : Millipede.Examples.Kv.serve.Contract #11488947670205517412
@@ -2268,14 +2268,14 @@ Millipede.Examples.Kv.serve.spec : <301 characters> #4278311336258324036
 Millipede.Examples.Kv.serve.specs : Millipede.Core.Specs #91116433023271488 := <336 characters> #14003963942099068384
 _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve.core_body✝ #12961723551158857953
 _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve.core_body._@.Millipede.Examples.KvServer._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <34515 characters> #13275222777729349155
-_private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve_body._@.Millipede.Examples.KvServer._hyg.1 : Millipede.Examples.Kv.Engine → Millipede.Examples.Kv.Config → UInt64 → Option (Prod Bool Millipede.Examples.Kv.Engine) #13982713107044565545 := <91861 characters> #9548667468763970557
+_private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.serve_body._@.Millipede.Examples.KvServer._hyg.1 : Millipede.Examples.Kv.Engine → Millipede.Examples.Kv.Config → UInt64 → Option (Prod Bool Millipede.Examples.Kv.Engine) #13982713107044565545 := <91861 characters> #1089787648487126495
 ## Millipede.Examples.KvServer Millipede.Examples.Kv.setup
 Millipede.Examples.Kv.setup : Millipede.Examples.Kv.Server → Option (Prod Unit Millipede.Examples.Kv.Server) #12766028806560775629 := fun r => _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.setup_body✝ r #1966532063988163091
 Millipede.Examples.Kv.setup.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1022 characters> #15531893766650239843
 Millipede.Examples.Kv.setup.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.setup.core width     Millipede.Examples.Kv.setup.specs Millipede.Examples.Kv.setup.coreSpec #1811048740645330528
 Millipede.Examples.Kv.setup.CostLe : Prop #16206377925492777055 := <447 characters> #12599337787988229123
 Millipede.Examples.Kv.setup.DenoteEq : Prop #16206377925492777055 := <489 characters> #4268270607234636170
-Millipede.Examples.Kv.setup.Post : Millipede.Examples.Kv.Server → Unit → Millipede.Examples.Kv.Server → Prop #18003124683677551395 := <474 characters> #10295541594038192159
+Millipede.Examples.Kv.setup.Post : Millipede.Examples.Kv.Server → Unit → Millipede.Examples.Kv.Server → Prop #18003124683677551395 := <677 characters> #2970797047301431637
 Millipede.Examples.Kv.setup.Pre : Millipede.Examples.Kv.Server → Prop #8424349537761699514 := fun r => True #9101810982038314344
 Millipede.Examples.Kv.setup.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvServer.0.Millipede.Examples.Kv.setup.core width     Millipede.Examples.Kv.setup.specs Millipede.Examples.Kv.setup.coreSpec #6935914153448302124
 Millipede.Examples.Kv.setup.contract : Millipede.Examples.Kv.setup.Contract #16852558327612021275
@@ -2297,7 +2297,7 @@ Millipede.Examples.Kv.Store.clear.Agrees : Millipede.Core.FnMeaning → Prop #24
 Millipede.Examples.Kv.Store.clear.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.clear.core width     Millipede.Examples.Kv.Store.clear.specs Millipede.Examples.Kv.Store.clear.coreSpec #16738233683658474890
 Millipede.Examples.Kv.Store.clear.CostLe : Prop #16206377925492777055 := <356 characters> #986171534734229644
 Millipede.Examples.Kv.Store.clear.DenoteEq : Prop #16206377925492777055 := <415 characters> #2092195077074837051
-Millipede.Examples.Kv.Store.clear.Post : Millipede.Examples.Kv.Store → Unit → Millipede.Examples.Kv.Store → Prop #8817127547626746698 := fun s result s' => Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s') #6615658674512602478
+Millipede.Examples.Kv.Store.clear.Post : Millipede.Examples.Kv.Store → Unit → Millipede.Examples.Kv.Store → Prop #8817127547626746698 := fun s result s' =>   And (Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s'))     (Eq (Millipede.Examples.Kv.Store.view s') List.nil) #14237072999769320576
 Millipede.Examples.Kv.Store.clear.Pre : Millipede.Examples.Kv.Store → Prop #17813053097657200245 := fun s => True #4023989985348024198
 Millipede.Examples.Kv.Store.clear.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.clear.core width     Millipede.Examples.Kv.Store.clear.specs Millipede.Examples.Kv.Store.clear.coreSpec #15553259567620029918
 Millipede.Examples.Kv.Store.clear.contract : Millipede.Examples.Kv.Store.clear.Contract #13015008456493034832
@@ -2319,7 +2319,7 @@ Millipede.Examples.Kv.Store.del.Agrees : Millipede.Core.FnMeaning → Prop #2435
 Millipede.Examples.Kv.Store.del.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del.core width     Millipede.Examples.Kv.Store.del.specs Millipede.Examples.Kv.Store.del.coreSpec #2011031515048813748
 Millipede.Examples.Kv.Store.del.CostLe : Prop #16206377925492777055 := <440 characters> #11004389926805957185
 Millipede.Examples.Kv.Store.del.DenoteEq : Prop #16206377925492777055 := <486 characters> #5700079831282036229
-Millipede.Examples.Kv.Store.del.Post : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Bool → Millipede.Examples.Kv.Store → Prop #15317180311027432120 := fun s h key klen result s' => Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s') #13674806375795497565
+Millipede.Examples.Kv.Store.del.Post : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Bool → Millipede.Examples.Kv.Store → Prop #15317180311027432120 := <471 characters> #7670379853271849803
 Millipede.Examples.Kv.Store.del.Pre : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Prop #13285838109892838826 := fun s h key klen =>   And (Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s))     (And (instLENat.le klen 16) (instLTNat.lt klen (instHPow.hPow 2 32))) #7656701096968753812
 Millipede.Examples.Kv.Store.del.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del.core width     Millipede.Examples.Kv.Store.del.specs Millipede.Examples.Kv.Store.del.coreSpec #16075691670905108274
 Millipede.Examples.Kv.Store.del.contract : Millipede.Examples.Kv.Store.del.Contract #3725456971242812826
@@ -2334,14 +2334,14 @@ Millipede.Examples.Kv.Store.del.spec : <314 characters> #6817900309075051217
 Millipede.Examples.Kv.Store.del.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Kv.slotOf") (Option.some Millipede.Examples.Kv.slotOf.coreSpec)     (ite (Eq sym "Millipede.Examples.Kv.keyEq") (Option.some Millipede.Examples.Kv.keyEq.coreSpec) Option.none) #18013980470546865472
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del.core_body✝ #13035236036697847322
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <11737 characters> #14786864158965282598
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Option (Prod Bool Millipede.Examples.Kv.Store) #12204955226419259465 := <3009 characters> #11775208590984221726
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.del_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Option (Prod Bool Millipede.Examples.Kv.Store) #12204955226419259465 := <3009 characters> #15032250442036358222
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.Store.get
 Millipede.Examples.Kv.Store.get : Millipede.Examples.Kv.Store →   UInt64 →     Millipede.Arr UInt8 16 →       Nat →         Millipede.Examples.Kv.Reply → Option (Prod Unit (Prod Millipede.Examples.Kv.Store Millipede.Examples.Kv.Reply)) #13912777568324041876 := fun s h key klen rep => _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get_body✝ s h key klen rep #5036619547392021989
 Millipede.Examples.Kv.Store.get.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <2296 characters> #491071696200395267
 Millipede.Examples.Kv.Store.get.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get.core width     Millipede.Examples.Kv.Store.get.specs Millipede.Examples.Kv.Store.get.coreSpec #3731078496766523018
 Millipede.Examples.Kv.Store.get.CostLe : Prop #16206377925492777055 := <527 characters> #2385571558645420935
 Millipede.Examples.Kv.Store.get.DenoteEq : Prop #16206377925492777055 := <589 characters> #15923090708880258658
-Millipede.Examples.Kv.Store.get.Post : Millipede.Examples.Kv.Store →   UInt64 →     Millipede.Arr UInt8 16 →       Nat → Millipede.Examples.Kv.Reply → Unit → Millipede.Examples.Kv.Store → Millipede.Examples.Kv.Reply → Prop #15469222744987162763 := fun s h key klen rep result s' rep' => Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s') #10238500221681152565
+Millipede.Examples.Kv.Store.get.Post : Millipede.Examples.Kv.Store →   UInt64 →     Millipede.Arr UInt8 16 →       Nat → Millipede.Examples.Kv.Reply → Unit → Millipede.Examples.Kv.Store → Millipede.Examples.Kv.Reply → Prop #15469222744987162763 := <544 characters> #2380564362194451178
 Millipede.Examples.Kv.Store.get.Pre : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Examples.Kv.Reply → Prop #18131901649021069550 := fun s h key klen rep =>   And (Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s))     (And (instLENat.le klen 16) (instLTNat.lt klen (instHPow.hPow 2 32))) #8301209194395848979
 Millipede.Examples.Kv.Store.get.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get.core width     Millipede.Examples.Kv.Store.get.specs Millipede.Examples.Kv.Store.get.coreSpec #9079534207547015661
 Millipede.Examples.Kv.Store.get.contract : Millipede.Examples.Kv.Store.get.Contract #12202577250968964995
@@ -2356,14 +2356,14 @@ Millipede.Examples.Kv.Store.get.spec : <391 characters> #3175355043051468777
 Millipede.Examples.Kv.Store.get.specs : Millipede.Core.Specs #91116433023271488 := <344 characters> #10117505175770012294
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get.core_body✝ #14821839359994957371
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <19381 characters> #9076633886206925393
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store →   UInt64 →     Millipede.Arr UInt8 16 →       Nat →         Millipede.Examples.Kv.Reply → Option (Prod Unit (Prod Millipede.Examples.Kv.Store Millipede.Examples.Kv.Reply)) #13912777568324041876 := <4575 characters> #3667043218062443581
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.get_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store →   UInt64 →     Millipede.Arr UInt8 16 →       Nat →         Millipede.Examples.Kv.Reply → Option (Prod Unit (Prod Millipede.Examples.Kv.Store Millipede.Examples.Kv.Reply)) #13912777568324041876 := <4575 characters> #17802993824944723271
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.Store.put
 Millipede.Examples.Kv.Store.put : Millipede.Examples.Kv.Store →   UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Option (Prod Unit Millipede.Examples.Kv.Store) #12803121891277605605 := fun s h key klen val vlen =>   _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put_body✝ s h key klen val vlen #11187459190090699813
 Millipede.Examples.Kv.Store.put.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <1959 characters> #13839316729556650978
 Millipede.Examples.Kv.Store.put.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put.core width     Millipede.Examples.Kv.Store.put.specs Millipede.Examples.Kv.Store.put.coreSpec #4425706564505015382
 Millipede.Examples.Kv.Store.put.CostLe : Prop #16206377925492777055 := <446 characters> #6865576549120943145
 Millipede.Examples.Kv.Store.put.DenoteEq : Prop #16206377925492777055 := <496 characters> #2234439611248596530
-Millipede.Examples.Kv.Store.put.Post : Millipede.Examples.Kv.Store →   UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Unit → Millipede.Examples.Kv.Store → Prop #9297111198148762394 := fun s h key klen val vlen result s' => Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s') #16644281687073764972
+Millipede.Examples.Kv.Store.put.Post : Millipede.Examples.Kv.Store →   UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Unit → Millipede.Examples.Kv.Store → Prop #9297111198148762394 := <347 characters> #8852325519259100582
 Millipede.Examples.Kv.Store.put.Pre : Millipede.Examples.Kv.Store → UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Prop #8822329248715197315 := fun s h key klen val vlen =>   And (Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s))     (And (instLENat.le klen 16)       (And (instLENat.le vlen 32)         (And (instLTNat.lt klen (instHPow.hPow 2 32)) (instLTNat.lt vlen (instHPow.hPow 2 32))))) #4881615213726450056
 Millipede.Examples.Kv.Store.put.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put.core width     Millipede.Examples.Kv.Store.put.specs Millipede.Examples.Kv.Store.put.coreSpec #10171335393669128873
 Millipede.Examples.Kv.Store.put.contract : Millipede.Examples.Kv.Store.put.Contract #8378663103409523489
@@ -2378,14 +2378,14 @@ Millipede.Examples.Kv.Store.put.spec : <391 characters> #15941267738721698872
 Millipede.Examples.Kv.Store.put.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Examples.Lru.Cache.put") (Option.some Millipede.Examples.Lru.Cache.put.coreSpec)     (ite (Eq sym "Millipede.Examples.Kv.slotOf") (Option.some Millipede.Examples.Kv.slotOf.coreSpec) Option.none) #3346345673491656421
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put.core_body✝ #13490923508688036113
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <12696 characters> #4609316015832645702
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store →   UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Option (Prod Unit Millipede.Examples.Kv.Store) #12803121891277605605 := <2063 characters> #16673549512337497666
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.Store.put_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Kv.Store →   UInt64 → Millipede.Arr UInt8 16 → Nat → Millipede.Arr UInt8 32 → Nat → Option (Prod Unit Millipede.Examples.Kv.Store) #12803121891277605605 := <2063 characters> #1098233579654990284
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.handle
 Millipede.Examples.Kv.handle : Millipede.Examples.Kv.Store →   Millipede.Examples.Kv.Request →     Millipede.Examples.Kv.Config →       UInt64 →         Millipede.Examples.Kv.Reply →           Option (Prod (Millipede.Result UInt8 Unit) (Prod Millipede.Examples.Kv.Store Millipede.Examples.Kv.Reply)) #1350174777798112647 := fun s q cfg served rep => _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.handle_body✝ s q cfg served rep #3390204139395031405
 Millipede.Examples.Kv.handle.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <2475 characters> #1445434585106274363
 Millipede.Examples.Kv.handle.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.handle.core width     Millipede.Examples.Kv.handle.specs Millipede.Examples.Kv.handle.coreSpec #17548733282509918953
 Millipede.Examples.Kv.handle.CostLe : Prop #16206377925492777055 := <697 characters> #9839363189872401952
 Millipede.Examples.Kv.handle.DenoteEq : Prop #16206377925492777055 := <781 characters> #811281055784667167
-Millipede.Examples.Kv.handle.Post : Millipede.Examples.Kv.Store →   Millipede.Examples.Kv.Request →     Millipede.Examples.Kv.Config →       UInt64 →         Millipede.Examples.Kv.Reply →           Millipede.Result UInt8 Unit → Millipede.Examples.Kv.Store → Millipede.Examples.Kv.Reply → Prop #3537505125949115969 := fun s q cfg served rep result s' rep' =>   And     ((u : Unit) →       Eq result (Millipede.Result.ok u) → Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s'))     (∀ (e : UInt8), Eq result (Millipede.Result.err e) → And (Eq s' s) (Eq rep' rep)) #8267837166896413171
+Millipede.Examples.Kv.handle.Post : Millipede.Examples.Kv.Store →   Millipede.Examples.Kv.Request →     Millipede.Examples.Kv.Config →       UInt64 →         Millipede.Examples.Kv.Reply →           Millipede.Result UInt8 Unit → Millipede.Examples.Kv.Store → Millipede.Examples.Kv.Reply → Prop #3537505125949115969 := <918 characters> #1084077373892674042
 Millipede.Examples.Kv.handle.Pre : Millipede.Examples.Kv.Store →   Millipede.Examples.Kv.Request → Millipede.Examples.Kv.Config → UInt64 → Millipede.Examples.Kv.Reply → Prop #1195656257513831409 := fun s q cfg served rep =>   And (Millipede.Examples.Lru.Cache.Inv (Millipede.Examples.Kv.Store.cache s))     (And (instLENat.le (UInt64.toNat (Millipede.Examples.Kv.Config.maxKey cfg)) 16)       (instLENat.le (UInt64.toNat (Millipede.Examples.Kv.Config.maxVal cfg)) 32)) #3643539513906047201
 Millipede.Examples.Kv.handle.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.handle.core width     Millipede.Examples.Kv.handle.specs Millipede.Examples.Kv.handle.coreSpec #5795688581485245289
 Millipede.Examples.Kv.handle.contract : Millipede.Examples.Kv.handle.Contract #17842497014857864081
@@ -2407,11 +2407,11 @@ Millipede.Examples.Kv.hashKey.Agrees : Millipede.Core.FnMeaning → Prop #243537
 Millipede.Examples.Kv.hashKey.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core width     Millipede.Examples.Kv.hashKey.specs Millipede.Examples.Kv.hashKey.coreSpec #13086832166790510296
 Millipede.Examples.Kv.hashKey.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Kv.hashKey.cost #9719696015384613765
 Millipede.Examples.Kv.hashKey.DenoteEq : Prop #16206377925492777055 := <308 characters> #1832029079036877408
-Millipede.Examples.Kv.hashKey.Post : Millipede.Arr UInt8 16 → Nat → UInt64 → Prop #14181693123830916848 := fun key klen result => True #15480832501938319868
+Millipede.Examples.Kv.hashKey.Post : Millipede.Arr UInt8 16 → Nat → UInt64 → Prop #14181693123830916848 := fun key klen result => Eq result.toNat (Millipede.Examples.Kv.Spec.fnv (Millipede.Examples.Kv.bytesOf 16 key klen)) #16421498290743937185
 Millipede.Examples.Kv.hashKey.Pre : Millipede.Arr UInt8 16 → Nat → Prop #18311504640802484141 := fun key klen => And (instLENat.le klen 16) (instLTNat.lt klen (instHPow.hPow 2 32)) #4767010873259172368
 Millipede.Examples.Kv.hashKey.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core width     Millipede.Examples.Kv.hashKey.specs Millipede.Examples.Kv.hashKey.coreSpec #14619206874381395040
 Millipede.Examples.Kv.hashKey.contract : Millipede.Examples.Kv.hashKey.Contract #362959742243733496
-Millipede.Examples.Kv.hashKey.coreSpec : Millipede.Core.Spec #15653003677477802974 := <889 characters> #8653838277217040368
+Millipede.Examples.Kv.hashKey.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1434 characters> #15572157031425770733
 Millipede.Examples.Kv.hashKey.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
 Millipede.Examples.Kv.hashKey.cost_le : Millipede.Examples.Kv.hashKey.CostLe #15591881545371824022
 Millipede.Examples.Kv.hashKey.denote_eq : Millipede.Examples.Kv.hashKey.DenoteEq #6594794593597018332
@@ -2422,18 +2422,18 @@ Millipede.Examples.Kv.hashKey.spec : ∀ (key : Millipede.Arr UInt8 16) (klen : 
 Millipede.Examples.Kv.hashKey.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core_body✝ #13474363085576049768
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2227 characters> #15083411867793204509
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 16 → Nat → Option UInt64 #8888837820061359277 := <863 characters> #603100333387235041
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.hashKey_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 16 → Nat → Option UInt64 #8888837820061359277 := <1181 characters> #7034022679793258925
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.keyEq
 Millipede.Examples.Kv.keyEq : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Option Bool #17679404319938609882 := fun a b n => _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq_body✝ a b n #10333207222901259484
 Millipede.Examples.Kv.keyEq.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <545 characters> #17093108500478485350
 Millipede.Examples.Kv.keyEq.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core width     Millipede.Examples.Kv.keyEq.specs Millipede.Examples.Kv.keyEq.coreSpec #4868638603055162789
 Millipede.Examples.Kv.keyEq.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   Millipede.Examples.Kv.keyEq.cost #7232571843121879961
 Millipede.Examples.Kv.keyEq.DenoteEq : Prop #16206377925492777055 := <304 characters> #17582955060479682883
-Millipede.Examples.Kv.keyEq.Post : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Bool → Prop #16382150101354358791 := fun a b n result => True #12899921425557567533
+Millipede.Examples.Kv.keyEq.Post : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Bool → Prop #16382150101354358791 := fun a b n result =>   Iff (Eq result Bool.true) (Eq (Millipede.Examples.Kv.bytesOf 16 a n) (Millipede.Examples.Kv.bytesOf 16 b n)) #17053606720678950870
 Millipede.Examples.Kv.keyEq.Pre : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Prop #11444909361086527158 := fun a b n => And (instLENat.le n 16) (instLTNat.lt n (instHPow.hPow 2 32)) #1138506941071290986
 Millipede.Examples.Kv.keyEq.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core width     Millipede.Examples.Kv.keyEq.specs Millipede.Examples.Kv.keyEq.coreSpec #13381263097681730345
 Millipede.Examples.Kv.keyEq.contract : Millipede.Examples.Kv.keyEq.Contract #270863230965417543
-Millipede.Examples.Kv.keyEq.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1015 characters> #1077646180681931122
+Millipede.Examples.Kv.keyEq.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1657 characters> #5558144078959097167
 Millipede.Examples.Kv.keyEq.cost : Nat #17138770655250818868 := 4096 #13795494230387995085
 Millipede.Examples.Kv.keyEq.cost_le : Millipede.Examples.Kv.keyEq.CostLe #14407046072328483874
 Millipede.Examples.Kv.keyEq.denote_eq : Millipede.Examples.Kv.keyEq.DenoteEq #14811954584132973643
@@ -2444,18 +2444,18 @@ Millipede.Examples.Kv.keyEq.spec : ∀ (a b : Millipede.Arr UInt8 16) (n : Nat),
 Millipede.Examples.Kv.keyEq.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core_body✝ #8001095716749406853
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <2057 characters> #3192444791538104707
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Option Bool #17679404319938609882 := <1057 characters> #2526915112478984491
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.keyEq_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 16 → Millipede.Arr UInt8 16 → Nat → Option Bool #17679404319938609882 := <1733 characters> #12206134665052262522
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.putBE8
 Millipede.Examples.Kv.putBE8 : Millipede.Arr UInt8 32 → Nat → UInt64 → Option (Prod Unit (Millipede.Arr UInt8 32)) #5121937709680288110 := fun val off v => _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8_body✝ val off v #13457345595781059398
 Millipede.Examples.Kv.putBE8.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <658 characters> #13199289824430670341
 Millipede.Examples.Kv.putBE8.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8.core width     Millipede.Examples.Kv.putBE8.specs Millipede.Examples.Kv.putBE8.coreSpec #12227086963004183888
 Millipede.Examples.Kv.putBE8.CostLe : Prop #16206377925492777055 := <328 characters> #7569994921470250721
 Millipede.Examples.Kv.putBE8.DenoteEq : Prop #16206377925492777055 := <377 characters> #12752529493189120611
-Millipede.Examples.Kv.putBE8.Post : Millipede.Arr UInt8 32 → Nat → UInt64 → Unit → Millipede.Arr UInt8 32 → Prop #13156206412172664258 := fun val off v result val' => True #9123664026253009429
+Millipede.Examples.Kv.putBE8.Post : Millipede.Arr UInt8 32 → Nat → UInt64 → Unit → Millipede.Arr UInt8 32 → Prop #13156206412172664258 := fun val off v result val' =>   Eq (Vector.toList val')     (instHAppendOfAppend.hAppend       (instHAppendOfAppend.hAppend (List.take off (Vector.toList val)) (Millipede.Lib.encodeBE 8 v.toNat))       (List.drop (instHAdd.hAdd off 8) (Vector.toList val))) #14921395451508426593
 Millipede.Examples.Kv.putBE8.Pre : Millipede.Arr UInt8 32 → Nat → UInt64 → Prop #10176926274659944503 := fun val off v => And (instLENat.le off 24) (instLTNat.lt off (instHPow.hPow 2 32)) #17629719269890268499
 Millipede.Examples.Kv.putBE8.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8.core width     Millipede.Examples.Kv.putBE8.specs Millipede.Examples.Kv.putBE8.coreSpec #6723584085695240597
 Millipede.Examples.Kv.putBE8.contract : Millipede.Examples.Kv.putBE8.Contract #7163928351467285934
-Millipede.Examples.Kv.putBE8.coreSpec : Millipede.Core.Spec #15653003677477802974 := <1188 characters> #8373260554323455500
+Millipede.Examples.Kv.putBE8.coreSpec : Millipede.Core.Spec #15653003677477802974 := <2018 characters> #16136524412855259714
 Millipede.Examples.Kv.putBE8.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
 Millipede.Examples.Kv.putBE8.cost_le : Millipede.Examples.Kv.putBE8.CostLe #12298022926968898838
 Millipede.Examples.Kv.putBE8.denote_eq : Millipede.Examples.Kv.putBE8.DenoteEq #3509022510302101582
@@ -2466,14 +2466,14 @@ Millipede.Examples.Kv.putBE8.spec : ∀ (val : Millipede.Arr UInt8 32) (off : Na
 Millipede.Examples.Kv.putBE8.specs : Millipede.Core.Specs #91116433023271488 := fun sym => ite (Eq sym "Millipede.Lib.BE8.of") (Option.some Millipede.Lib.BE8.of.coreSpec) Option.none #4929954109124165641
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8.core_body✝ #13870709333262596723
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <1728 characters> #5104515485141106202
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 32 → Nat → UInt64 → Option (Prod Unit (Millipede.Arr UInt8 32)) #5121937709680288110 := <883 characters> #5483224610706358496
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.putBE8_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Arr UInt8 32 → Nat → UInt64 → Option (Prod Unit (Millipede.Arr UInt8 32)) #5121937709680288110 := <1386 characters> #11898274886451801862
 ## Millipede.Examples.KvStore Millipede.Examples.Kv.slotOf
 Millipede.Examples.Kv.slotOf : Millipede.Examples.Lru.Cache → UInt64 → Option (Millipede.Result Unit Nat) #16882682818448783465 := fun c h => _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf_body✝ c h #6624290775727796169
 Millipede.Examples.Kv.slotOf.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <918 characters> #9070087256679642640
 Millipede.Examples.Kv.slotOf.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf.core width     Millipede.Examples.Kv.slotOf.specs Millipede.Examples.Kv.slotOf.coreSpec #18353271730375469677
 Millipede.Examples.Kv.slotOf.CostLe : Prop #16206377925492777055 := <335 characters> #14826525261257977476
 Millipede.Examples.Kv.slotOf.DenoteEq : Prop #16206377925492777055 := <421 characters> #8080595437315255764
-Millipede.Examples.Kv.slotOf.Post : Millipede.Examples.Lru.Cache → UInt64 → Millipede.Result Unit Nat → Prop #4144423588287326772 := fun c h result => ∀ (i : Nat), Eq result (Millipede.Result.ok i) → instLTNat.lt i (Millipede.Examples.Lru.Cache.used c) #6200418582348923497
+Millipede.Examples.Kv.slotOf.Post : Millipede.Examples.Lru.Cache → UInt64 → Millipede.Result Unit Nat → Prop #4144423588287326772 := <464 characters> #15870634994166675386
 Millipede.Examples.Kv.slotOf.Pre : Millipede.Examples.Lru.Cache → UInt64 → Prop #9921723614641662144 := fun c h => Millipede.Examples.Lru.Cache.Inv c #16325968426879940295
 Millipede.Examples.Kv.slotOf.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf.core width     Millipede.Examples.Kv.slotOf.specs Millipede.Examples.Kv.slotOf.coreSpec #17722279065412862158
 Millipede.Examples.Kv.slotOf.contract : Millipede.Examples.Kv.slotOf.Contract #3806908987739055476
@@ -2488,7 +2488,7 @@ Millipede.Examples.Kv.slotOf.spec : ∀ (c : Millipede.Examples.Lru.Cache) (h : 
 Millipede.Examples.Kv.slotOf.specs : Millipede.Core.Specs #91116433023271488 := fun sym =>   ite (Eq sym "Millipede.Lib.Map.find$16$w")     (Option.some (Millipede.Lib.Map.find.coreSpec 16 UInt64 Millipede.instDataUInt64)) Option.none #4847951251255185758
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf.core_body✝ #18408052481059641868
 _private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf.core_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <5852 characters> #10507503625742421806
-_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Lru.Cache → UInt64 → Option (Millipede.Result PUnit Nat) #17429913705735540659 := <702 characters> #12364893356750098329
+_private.Millipede.Examples.KvStore.0.Millipede.Examples.Kv.slotOf_body._@.Millipede.Examples.KvStore._hyg.1 : Millipede.Examples.Lru.Cache → UInt64 → Option (Millipede.Result PUnit Nat) #17429913705735540659 := <702 characters> #5238565607449848617
 ## Millipede.Examples.LineProto Millipede.Examples.Line.writeCount
 Millipede.Examples.Line.writeCount : Millipede.Core.Ctx → Millipede.World → UInt64 → Option (Prod Unit Millipede.World) #4244660665921636907 := fun __mp_ctx __mp_world n =>   _private.Millipede.Examples.LineProto.0.Millipede.Examples.Line.writeCount_body✝ __mp_ctx __mp_world n #2664802938998050522
 Millipede.Examples.Line.writeCount.Agrees : Millipede.Core.Ctx → Millipede.Core.FnMeaning → Prop #5639795950913945933 := <451 characters> #10507467710641360253
