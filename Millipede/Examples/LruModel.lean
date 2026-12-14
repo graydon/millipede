@@ -86,4 +86,15 @@ theorem run_append (m : Model) (xs ys : List Op) :
 
 end Model
 
+/-- The requests of the run of `LruDemo`: keys 1 to 20 put with ten times their value, a get of
+key 5, a put of key 21, and gets of keys 1, 5, 6 and 7. -/
+def demoOps : List Op :=
+  (List.range 20).map (fun i => .put (i + 1) (10 * (i + 1))) ++
+    [.get 5, .put 21 210, .get 1, .get 5, .get 6, .get 7]
+
+/-- The model answers the last four gets of `LruDemo` as the compiled program reads them: the
+puts evict keys 1 to 4, the put of key 21 evicts key 6, and keys 5 and 7 stay cached. -/
+theorem demo_answers : (Model.run [] demoOps).answers.drop 22 = [none, some 50, none, some 70] := by
+  decide
+
 end Millipede.Examples.Lru
