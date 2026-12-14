@@ -155,6 +155,10 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   now compose, lending writers and slices of arrays to each other, and the headline needed
   nothing new. Without interfaces, serialising a `T` can only mean copying `T`s, and sticky writers
   take bytes only, so a DEFLATE-style library next needs interfaces or generic `inline` functions.
+- H5, cost in the sizes of the arguments: half done. Each function's code has a proved step
+  bound linear in its arguments' sizes, crc32's `32768 + 32768·len` against its static `2^31`,
+  but the headline still charges each callee one number, so the program's bound is unchanged.
+  Charging callees by their arguments at each call is the next step.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
