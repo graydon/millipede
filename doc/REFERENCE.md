@@ -596,6 +596,15 @@ of a `match` on the result of a call is named by the callee's last name and the 
 `post.find_err.else.popFront_ok.remove_ok.insert_ok`. A goal's name does not depend on the goals
 before it, so an edit before a loop or inside one arm leaves the proofs of the others as they were.
 
+The hypotheses of each goal are named from the source too. A callee's postcondition takes the
+callee's last name, so a call of `Map.find` gives `h_find`, and the equation of a `match` arm or
+the test of an `if` takes its branch's name, as `h_find_ok : r = ok s` or
+`h_then : decide (c.used < 16) = true`. The function's own precondition is `h_pre`. A name that
+comes again on one path is numbered from its second time on, so a second call of `Map.find` gives
+`h_find_2`. A goal with a hypothesis `False`, or with a hypothesis and its negation, is closed. In
+that goal of `Cache.put`, the eviction is proved by
+`h_pre.evict h_else h_find h_popFront.2 h_remove.1 h_remove.2 h_insert.1 h_insert.2 h_pushBack`.
+
 A goal of `loop_step.i` has in scope the lists the clause names, the counter `i`, the fact `hsplit`
 that splits the range there, the carried variables under their primed names, `result` first when
 the body returns, and the invariant `hinv`, and a goal of `loop_exit.i` has the variables and

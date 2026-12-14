@@ -2823,6 +2823,42 @@ runs it on the corpus of `scripts/examples/kv`, malformed requests among it, aga
   model's through `getD 0`, and a cached value of 0 is indistinguishable from a miss in the
   outbox, as it is in the program.
 
+## Hypotheses named by the source (V3)
+
+- `mp_vcgen` names the hypotheses of each goal after the source: a callee's postcondition
+  `h_find` after the callee's last name, the equation of a `match` arm or the test of an `if`
+  `h_find_ok` or `h_then` after its branch, and the function's own precondition `h_pre`. Naming
+  a result after the callee rather than the bound variable was chosen because a `match` on a call
+  binds no variable, and the callee is also what V2's branch names already use.
+- A name that comes again on one path is numbered from its second time on, `h_find_2`. Numbering
+  from the first occurrence changes a name only when an edit adds a call of the same callee or a
+  branch of the same name ahead of it on that path. Shadowing the earlier hypothesis instead would
+  have kept the latest name stable but left the earlier one unreachable.
+- `Meta/VcNames.lean` finds the names in the local context that `vcgen` builds, so the normal form,
+  `denote_eq` and the core term are unchanged and no new label is added. A branch's condition is
+  the hypothesis directly before its `Branch.Taken` label when that is an equation or a negation;
+  a postcondition is a hypothesis whose head is `f.Post` for a Millipede function `f`.
+- The names change no hypothesis's type, so `simp` and `grind` see the goals they saw before. A
+  rewrite of each test `decide p = true` to `p` was tried and dropped: it sent the `grind` calls of
+  the LZ4 encoder's proofs past their heartbeats, since `grind` instantiates far more lemmas from an
+  inequality than from a `decide`.
+- `mp_vcgen` closes a goal with a hypothesis `False`, or with a hypothesis and its negation as the
+  same term, because each ported proof began or ended with `contradiction` for the goal where the
+  precondition's test fails. The check is syntactic because `contradiction` on every goal of the
+  LZ4 encoder used up the heartbeats of its proof.
+- Hypotheses that `vcgen` leaves anonymous for other reasons stay anonymous: the facts of a bound
+  check on an index, the values a `match` arm binds and the final values of `&mut` arguments.
+- `Examples/LruCache.lean` (`Cache.touch`, `lookup`, `put`), `Lib/Map.lean` (`contains`, `find`,
+  `insert`, `update`, `remove`), `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
+  `insertAfter`) and `Examples/LruServer.lean` (`lruStep`) use the names, with no hypothesis
+  fetched by its type from a callee's contract. The proofs of `Links.splice`, `popFront`, `front`
+  and `clear`, of `Ring`'s `peekFront`, `pushBack` and `popFront`, of `Pool8.free` and of the twelve
+  byte-order accessors of `Lib/Bytes.lean` moved from `vcgen` and goals numbered `vcN` to
+  `mp_vcgen` and named goals.
+- A proof that bound anonymous hypotheses by position with `rename_i` breaks when some of them
+  gain names. `Examples/Aead.lean` (`macTag`, `putTag`, `aeadSeal`, `aeadOpen`) and
+  `Examples/Poly1305.lean` (`polyPadded`) now cite their callees' postconditions and the tests of
+  their branches by name, and bind the rest with shorter `rename_i` lists.
 ## DEFLATE and gzip (D1)
 
 - `Lib/BitCursor.lean` reads bits least significant first, as DEFLATE packs them, from a byte

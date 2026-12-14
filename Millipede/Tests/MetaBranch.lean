@@ -14,10 +14,14 @@ inside another arm.
 `Before.classify` and `After.classify` are one function before and after an edit that adds a call
 ahead of the `match` and an `if` inside its arm `err`, and the two proofs are the same text.
 `vcgen` numbers the goals in the order it meets them, and the call adds a goal ahead of the
-`match`, so the edit gives every goal of the arm `ok` a new number while its name stays.
+`match`, so the edit gives every goal of the arm `ok` a new number while its name stays. The
+proofs use the hypotheses' names, `h_half` for the postcondition of `half`, `h_half_ok` for the
+equation of the arm and `h_then` and `h_else` for the test of the `if`, which the edit leaves as they were.
+`quarter` calls `half` twice on one path, whose postconditions are `h_half` and `h_half_2`.
 
 The suite catches seeded bugs: a branch that gives the wrong value leaves `wrong.spec` unproved,
-and `mp_case` with a path that no goal takes fails and lists the names the goals have.
+`mp_case` with a path that no goal takes fails and lists the names the goals have, and a proof
+that names a hypothesis the path does not have fails.
 -/
 
 set_option experimental.vcgen true
@@ -51,16 +55,17 @@ mp def classify (x : UInt64) (big : Bool)
 
 mp prove classify by
   mp_vcgen
-  mp_case post => obtain ⟨hok, herr⟩ := ‹half.Post _ _›
   -- an odd word
-  mp_case post.half_err => simp_all [classify.Post]
+  mp_case post.half_err => simp_all [classify.Post, half.Post]
   -- an even word whose half is below 10, and one whose half is not
   case post.half_ok.then =>
-    have := hok _ ‹_›
-    simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
+    have := h_half.1 _ h_half_ok
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_then
+    simp_all [classify.Post]; omega
   case post.half_ok.else =>
-    have := hok _ ‹_›
-    simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
+    have := h_half.1 _ h_half_ok
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_else
+    simp_all [classify.Post]; omega
   all_goals grind [half.Pre, bump.Pre]
 
 end Before
@@ -83,19 +88,39 @@ mp def classify (x : UInt64) (big : Bool)
 
 mp prove classify by
   mp_vcgen
-  mp_case post => obtain ⟨hok, herr⟩ := ‹half.Post _ _›
   -- an odd word
-  mp_case post.half_err => simp_all [classify.Post]
+  mp_case post.half_err => simp_all [classify.Post, half.Post]
   -- an even word whose half is below 10, and one whose half is not
   case post.half_ok.then =>
-    have := hok _ ‹_›
-    simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
+    have := h_half.1 _ h_half_ok
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_then
+    simp_all [classify.Post]; omega
   case post.half_ok.else =>
-    have := hok _ ‹_›
-    simp_all [classify.Post, UInt64.lt_iff_toNat_lt] <;> omega
+    have := h_half.1 _ h_half_ok
+    simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at h_else
+    simp_all [classify.Post]; omega
   all_goals grind [half.Pre, bump.Pre]
 
 end After
+
+-- a quarter of a word divisible by four, which calls `half` twice on the path of `ok`
+set_option mp.autoProve false in
+mp def quarter (x : UInt64) ensures ∀ q, result = ok q → x = 4 * q.toNat : Result Unit UInt64 := do
+  match half x with
+  | err e => return err e
+  | ok h =>
+    match half h with
+    | err e => return err e
+    | ok q => return ok q
+
+mp prove quarter by
+  mp_vcgen
+  case post.half_ok.half_ok =>
+    have := h_half.1 _ h_half_ok
+    have := h_half_2.1 _ h_half_ok_2
+    simp_all [quarter.Post]
+    omega
+  all_goals simp_all [quarter.Post, half.Pre]
 
 /-! The seeded bugs. -/
 
@@ -126,6 +151,23 @@ mp prove wrong by
 /-- error: Unknown constant `Millipede.TestBranch.wrong.spec` -/
 #guard_msgs in
 #check wrong.spec
+
+-- a single call of `half` on the path names no second postcondition
+set_option mp.autoProve false in
+mp def once (x : UInt64) ensures ∀ q, result = ok q → x = 2 * q.toNat : Result Unit UInt64 := do
+  match half x with
+  | err e => return err e
+  | ok h => return ok h
+
+#guard_msgs (drop error) in
+mp prove once by
+  mp_vcgen
+  case post.half_ok => exact fun _ hq => by cases hq; exact h_half_2.1 _ h_half_ok
+  all_goals simp_all [once.Post, half.Pre]
+
+/-- error: Unknown constant `Millipede.TestBranch.once.spec` -/
+#guard_msgs in
+#check once.spec
 
 -- no path takes the arm `none`, so `mp_case` refuses the name and lists those that the goals have
 set_option mp.autoProve false in

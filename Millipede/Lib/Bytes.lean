@@ -220,9 +220,8 @@ mp def inline BE2.get (x : BE2)
   x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64
 
 mp prove BE2.get by
-  intro x
-  vcgen [BE2.get]
-  case vc1 =>
+  mp_vcgen
+  case post =>
     unfold BE2.get.Post
     have hlt := decodeBE_lt x.bytes.toList
     rw [toList_two, ← toNat_wordBE _ (by simp)] at *
@@ -234,9 +233,8 @@ mp def inline LE2.get (x : LE2)
   x.bytes[1].toUInt64 <<< 8 ||| x.bytes[0].toUInt64
 
 mp prove LE2.get by
-  intro x
-  vcgen [LE2.get]
-  case vc1 =>
+  mp_vcgen
+  case post =>
     unfold LE2.get.Post decodeLE
     have hlt := decodeBE_lt x.bytes.toList.reverse
     rw [toList_two, ← toNat_wordBE _ (by simp)] at *
@@ -248,9 +246,8 @@ mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toLis
   ⟨#v[(v >>> 8 &&& 255).toUInt8, (v &&& 255).toUInt8]⟩
 
 mp prove BE2.of by
-  intro v
-  vcgen [BE2.of]
-  case vc1 => simp only [BE2.of.Post, encodeBE_two]; rfl
+  mp_vcgen
+  case post => simp only [BE2.of.Post, encodeBE_two]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 mp def inline LE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeLE 2 v :
@@ -258,9 +255,8 @@ mp def inline LE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toLis
   ⟨#v[(v &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8]⟩
 
 mp prove LE2.of by
-  intro v
-  vcgen [LE2.of]
-  case vc1 => simp only [LE2.of.Post, encodeLE, encodeBE_two]; rfl
+  mp_vcgen
+  case post => simp only [LE2.of.Post, encodeLE, encodeBE_two]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 /-! ## Four bytes -/
@@ -271,9 +267,8 @@ mp def inline BE4.get (x : BE4)
     x.bytes[3].toUInt64
 
 mp prove BE4.get by
-  intro x
-  vcgen [BE4.get]
-  case vc1 =>
+  mp_vcgen
+  case post =>
     unfold BE4.get.Post
     have hlt := decodeBE_lt x.bytes.toList
     rw [toList_four, ← toNat_wordBE _ (by simp)] at *
@@ -286,9 +281,8 @@ mp def inline LE4.get (x : LE4)
     x.bytes[0].toUInt64
 
 mp prove LE4.get by
-  intro x
-  vcgen [LE4.get]
-  case vc1 =>
+  mp_vcgen
+  case post =>
     unfold LE4.get.Post decodeLE
     have hlt := decodeBE_lt x.bytes.toList.reverse
     rw [toList_four, ← toNat_wordBE _ (by simp)] at *
@@ -301,9 +295,8 @@ mp def inline BE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toLis
     (v &&& 255).toUInt8]⟩
 
 mp prove BE4.of by
-  intro v
-  vcgen [BE4.of]
-  case vc1 => simp only [BE4.of.Post, encodeBE_four]; rfl
+  mp_vcgen
+  case post => simp only [BE4.of.Post, encodeBE_four]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeLE 4 v :
@@ -312,9 +305,8 @@ mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toLis
     (v >>> 24 &&& 255).toUInt8]⟩
 
 mp prove LE4.of by
-  intro v
-  vcgen [LE4.of]
-  case vc1 => simp only [LE4.of.Post, encodeLE, encodeBE_four]; rfl
+  mp_vcgen
+  case post => simp only [LE4.of.Post, encodeLE, encodeBE_four]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 /-! ## Eight bytes -/
@@ -325,9 +317,8 @@ mp def inline BE8.get (x : BE8) ensures result = decodeBE x.bytes.toList : UInt6
     x.bytes[6].toUInt64) <<< 8 ||| x.bytes[7].toUInt64
 
 mp prove BE8.get by
-  intro x
-  vcgen [BE8.get]
-  case vc1 => unfold BE8.get.Post; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
+  mp_vcgen
+  case post => unfold BE8.get.Post; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
   all_goals simp_all [Scalar.toNat]
 
 mp def inline LE8.get (x : LE8) ensures result = decodeLE x.bytes.toList : UInt64 :=
@@ -336,9 +327,8 @@ mp def inline LE8.get (x : LE8) ensures result = decodeLE x.bytes.toList : UInt6
     x.bytes[1].toUInt64) <<< 8 ||| x.bytes[0].toUInt64
 
 mp prove LE8.get by
-  intro x
-  vcgen [LE8.get]
-  case vc1 => unfold LE8.get.Post decodeLE; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
+  mp_vcgen
+  case post => unfold LE8.get.Post decodeLE; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
   all_goals simp_all [Scalar.toNat]
 
 mp def inline BE8.of (v : UInt64) ensures result.bytes.toList = encodeBE 8 v : BE8 :=
@@ -347,9 +337,8 @@ mp def inline BE8.of (v : UInt64) ensures result.bytes.toList = encodeBE 8 v : B
     (v >>> 8 &&& 255).toUInt8, (v &&& 255).toUInt8]⟩
 
 mp prove BE8.of by
-  intro v
-  vcgen [BE8.of]
-  case vc1 => simp only [BE8.of.Post, encodeBE_eight]; rfl
+  mp_vcgen
+  case post => simp only [BE8.of.Post, encodeBE_eight]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 mp def inline LE8.of (v : UInt64) ensures result.bytes.toList = encodeLE 8 v : LE8 :=
@@ -358,9 +347,8 @@ mp def inline LE8.of (v : UInt64) ensures result.bytes.toList = encodeLE 8 v : L
     (v >>> 48 &&& 255).toUInt8, (v >>> 56 &&& 255).toUInt8]⟩
 
 mp prove LE8.of by
-  intro v
-  vcgen [LE8.of]
-  case vc1 => simp only [LE8.of.Post, encodeLE, encodeBE_eight]; rfl
+  mp_vcgen
+  case post => simp only [LE8.of.Post, encodeLE, encodeBE_eight]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
 end Millipede.Lib

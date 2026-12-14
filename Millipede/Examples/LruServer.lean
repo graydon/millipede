@@ -136,7 +136,7 @@ mp def lruStep (r : &mut LruRoot) requires r.cache.Inv ensures r'.cache.Inv ∧ 
 mp prove lruStep by
   mp_vcgen
   -- before the loop no request is served, and after it all four are
-  case loop_entry => exact ⟨‹lruStep.Pre r›, rfl, Served.zero r⟩
+  case loop_entry => exact ⟨h_pre, rfl, Served.zero r⟩
   case loop_exit => exact ⟨hinv.1, by simpa [length_range_usize] using hinv.2.2⟩
   -- each request is served by the contract of `Cache.put` or `Cache.lookup`
   mp_case loop_step =>
@@ -144,12 +144,11 @@ mp prove lruStep by
     simp only [List.length_append, List.length_singleton, beq_iff_eq] at *
     subst_vars
     first
-      | exact ⟨‹Cache.put.Post _ _ _ _ _›.1, hinv.2.1, .put _ ‹_› hinv ‹_›⟩
-      | exact ⟨‹Cache.lookup.Post _ _ _ _›.1, hinv.2.1, .lookup _ ‹_› hinv ‹_› rfl⟩
+      | exact ⟨h_put.1, hinv.2.1, .put _ h_then hinv h_put⟩
+      | exact ⟨h_lookup.1, hinv.2.1, .lookup _ h_else hinv h_lookup rfl⟩
   -- the cache meets its invariant at each call, and the counter is below its bound
   all_goals first
     | exact hinv.1
-    | contradiction
     | (exfalso; have := Range.split_usize hsplit; omega)
 
 mp program lru units [Millipede.Lib.Map, Millipede.Lib.Links, Millipede.Examples.LruCache]
