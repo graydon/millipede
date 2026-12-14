@@ -156,8 +156,8 @@ compile of its own, `Millipede.Link.CompileStep.Compiles.inst`, after the unit o
 function and the units of the instances it calls, and `Millipede.Link.realise_steps` gives every
 function that is not generic code that realises its declaration, the functions of instances
 among them. The declaration of a generic function estimates its instances' code from the cost
-model, loosely: the instances of the programs `generic` and `stack` declare 60 to 400 times
-their code's cost. A
+model, loosely: the instances of the programs `generic` and `stack` that call nothing declare
+100 to 800 times their code's cost. A
 module that defines generic functions and functions that are not generic is not covered, and
 neither is a function that is not generic calling an instance its own module defines. The Core
 statements of a generic function hold for every value of its parameters, and its callers cite
