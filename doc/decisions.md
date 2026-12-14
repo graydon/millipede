@@ -2309,9 +2309,13 @@ constant-time mode, over the primitives of `Examples/CtA.lean` and `Examples/Pol
   result, while the callee's Core contract covers only arguments that fit their types, so the
   normal form's test of the precondition must bound each size. A bound read from the type instead
   would need an invariant that every value of a run fits its type, carried through every case of
-  `Exp.sound`, so a caller proves the bound as it proves the rest of the precondition. Size
-  arithmetic, numerals and conversions to `usize` already keep the sizes they give below `2 ^ 32`.
-  The bound is written as a numeral so that `omega` reads it.
+  `Exp.sound`, so a caller proves the bound as it proves the rest of the precondition.
+- The bound is `2 ^ 32` and not `Word.max`, because a pure function's contract names no width,
+  while its theorems hold at every width, and a size fits a 32-bit word only below `2 ^ 32`. The
+  bound is the one `sizeMax` names, which `x.toUsize` and the size operations already check on
+  every target, since 64-bit sizes and `requires Word.max = 2^64 - 1` are not built. When they
+  are, a function that asks for 64-bit sizes has a width in its contract, and its bound becomes
+  `x ≤ Word.max`. The bound is written as a numeral so that `omega` reads it.
 - A structure argument that holds a size still needs a ghost field that bounds it, as `Links.codes`
   and `Cache.fits` do, because the bound is added only for a size passed by value.
 - `wordAt` and `streamByte` require their index below `65536`. A callee whose `usize` parameter no

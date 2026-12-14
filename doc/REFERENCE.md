@@ -745,8 +745,9 @@ contract may use any Lean definition, such as the predicate `Pool8.Owns` of the 
 
 A size fits a word on every target, so the precondition of a function that takes a size `x` by
 value ends with `x < 2 ^ 32`, after the `requires` clause. A caller proves it with the rest of the
-precondition, and the obligations of size arithmetic and of conversions to `usize` already bound
-each size they give below `2 ^ 32`. The body may assume the bound.
+precondition, and the obligations of size arithmetic and of conversions to `usize`, which are
+checked against `sizeMax` on every target, already bound each size they give below `2 ^ 32`. The
+body may assume the bound.
 
 A call of a function with a precondition adds that precondition to the caller's obligations. The
 obligations of a function are proved once, for all its calls, and the proof may assume the
