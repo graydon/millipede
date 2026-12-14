@@ -18,8 +18,10 @@ proved from the contracts of `countInit` and `countStep`. A trace invariant over
 calls no extern is refused, since such a function has no trace contract.
 
 `toggle` is a monitor over two names, which accepts `a b a` and not `b`, and whose acceptance is
-closed under prefixes. The past-time operators read the last event of a trace. The ledger lists an
-extern's contract with its statement.
+closed under prefixes. `pairUp` states in its contract that the monitor `pairs` runs over its
+events from the state before to the state after, and the automation proves it, as it proves the
+same of `pairTwice`, which calls `pairUp` twice. The past-time operators read the last event of a
+trace. The ledger lists an extern's contract with its statement.
 
 The suite catches a seeded bug, which was checked by hand: when `Proofs.externTriple` leaves out
 the conjunct of an extern's contract, `twoDigits.contract` stays unproved and its `#check` fails.
@@ -107,6 +109,33 @@ example : toggle.Accepts [ev "a", ev "b", ev "a"] := ⟨true, rfl⟩
 example : ¬toggle.Accepts [ev "b"] := by simp [Trace.Monitor.Accepts, toggle, ev]
 example : toggle.Accepts [ev "a"] :=
   toggle.accepts_prefixClosed _ _ ⟨[ev "b"], rfl⟩ ⟨false, rfl⟩
+
+mp extern c "mp_tc_a" sendA (x : UInt64) stack 32 cost 64 : Unit
+mp extern c "mp_tc_b" sendB (x : UInt64) stack 32 cost 64 : Unit
+
+/-- A monitor that pairs each call of `mp_tc_a` with a call of `mp_tc_b` after it; its state says
+whether an `a` waits for its `b`. -/
+def pairs : Trace.Monitor Bool where
+  start := false
+  step waiting e :=
+    if e.call.name = .cfn "mp_tc_a" ∧ waiting = false then some true
+    else if e.call.name = .cfn "mp_tc_b" ∧ waiting = true then some false
+    else none
+
+-- the automation steps the monitor over the events of each path, one pair or two
+mp def pairUp (n : UInt64) ensures pairs.run false events = some false : Unit := do
+  let _ := sendA n
+  let _ := sendB n
+  if n == 0 then
+    let _ := sendA n
+    let _ := sendB n
+
+-- and joins the runs over the events of two calls
+mp def pairTwice ensures pairs.run false events = some false : Unit := do
+  pairUp 0
+  pairUp 1
+
+#check (pairTwice.contract : pairTwice.Contract)
 
 example : Trace.Previously (Trace.Calls (.cfn "b")) [ev "a", ev "b"] := ⟨ev "b", rfl, rfl⟩
 example : ¬Trace.Previously (Trace.Calls (.cfn "b")) [ev "b", ev "a"] := by

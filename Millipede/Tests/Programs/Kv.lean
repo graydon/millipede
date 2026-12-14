@@ -31,15 +31,9 @@ def statsRequest : List Event := [0, 9, 4, 0, 0, 0, 1, 0, 0, 0, 0].map rd
 /-- A response to request 1 with an empty value. -/
 def emptyResponse : List Event := [0, 7, 0, 0, 0, 0, 1, 0, 0].map wr
 
-/-- The monitor reaches the close. The derived equality of phases is private to `KvProto`, so the
-kernel reads the phase by its constructor here. -/
-def closes : Option Phase → Bool
-  | some .closed => true
-  | _ => false
-
 -- the greeting, a request, its response and an exit
-example : closes (protocol.run protocol.start (greeting ++ statsRequest ++ emptyResponse ++ [bye]))
-    := by decide +kernel
+example : protocol.run protocol.start (greeting ++ statsRequest ++ emptyResponse ++ [bye]) =
+    some .closed := by decide +kernel
 
 -- a second response is refused
 example : protocol.run protocol.start (greeting ++ statsRequest ++ emptyResponse ++
@@ -57,8 +51,8 @@ example : protocol.run protocol.start (greeting ++ statsRequest.take 5 ++ [bye])
   decide +kernel
 
 -- the end of input closes the server in the middle of a request, and only exits follow
-example : closes (protocol.run protocol.start (greeting ++ statsRequest.take 5 ++
-    [rd 256, bye, bye])) := by decide +kernel
+example : protocol.run protocol.start (greeting ++ statsRequest.take 5 ++
+    [rd 256, bye, bye]) = some .closed := by decide +kernel
 example : protocol.run protocol.start (greeting ++ [rd 256, rd 0]) = none := by decide +kernel
 example : protocol.run protocol.start (greeting ++ [rd 256, wr 0]) = none := by decide +kernel
 
