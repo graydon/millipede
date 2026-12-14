@@ -213,6 +213,16 @@ def reachesWorld (callee : Callee) (labels : FnLabels) : Bool :=
   | .fn _ => labels.effectful
   | _ => true
 
+/-- The label of the result of a call of `callee` at the instantiation `inst`: a function's as its
+labels say, and an extern's its own label joined with the labels of its exclusive parameters. The
+answer's bytes are split over the exclusive parameters at offsets that the lengths of the earlier
+ones set, and a wide result takes the bytes left after them, so a secret slice's length shifts
+what every later final value and the result read. -/
+def callResult (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Nat → Bool) : Bool :=
+  match callee with
+  | .fn _ => labels.result.at inst
+  | _ => labels.result.at inst || (exclusiveLabels tys (labels.params.map (·.at inst))).any id
+
 /-- The labels of the final values a call of `callee` gives at the instantiation `inst`: a
 function's as its labels say, and an extern's the label of its parameter joined with the label of
 its result, because the oracle chooses what an extern writes. -/
@@ -220,7 +230,7 @@ def finalLabels (callee : Callee) (labels : FnLabels) (tys : List Ty) (inst : Na
     List Bool :=
   match callee with
   | .fn _ => labels.finals.map (·.at inst)
-  | _ => exclusiveLabels tys (labels.params.map fun p => p.at inst || labels.result.at inst)
+  | _ => exclusiveLabels tys (labels.params.map fun p => p.at inst || callResult callee labels tys inst)
 
 /-- Whether a label names no label variable. -/
 def _root_.Millipede.Core.SigLabel.fixed (label : SigLabel) : Bool := label.vars.isEmpty
@@ -239,7 +249,7 @@ def callLabel (labels : Callee → Option FnLabels) (cells : List Cell) (pc : Bo
   if reachesWorld callee own && pc then
     refuse "a call that reaches the world is made under a secret condition" else
   writesOk pc sig.params args argLs (finalLabels callee own sig.params inst)
-  return own.result.at inst
+  return callResult callee own sig.params inst
 
 /-! ## Terms -/
 

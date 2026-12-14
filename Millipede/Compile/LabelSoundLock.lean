@@ -889,16 +889,18 @@ theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : 
 
 /-- The labels of a call of `callee`, whose labels are `own`, with parameter types `tys` at the
 instantiation `inst`: its parameters', its final values' as `finalLabels` gives them, and its
-result's. -/
+result's as `callResult` gives it. -/
 def callLabels (callee : Callee) (own : FnLabels) (tys : List Ty) (inst : Nat → Bool) : CallLabels :=
-  ⟨own.params.map (·.at inst), finalLabels callee own tys inst, own.result.at inst⟩
+  ⟨own.params.map (·.at inst), finalLabels callee own tys inst, callResult callee own tys inst⟩
 
-/-- The hypothesis that every extern call noninterferes for the labels the check gives it, when
-the extern's labels name no label variable. Its result has its declared label, and each final value
-the label of its parameter joined with the result's. This is a `Prop`. -/
+/-- Every extern call noninterferes for the labels the check gives it, when the extern's labels
+name no label variable and give each parameter a label. Its result has the label `callResult`
+gives, and each final value the label of its parameter joined with the result's. This is a
+`Prop`. -/
 def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : Prop :=
   ∀ (name : ExternName) (sig : Sig) (own : FnLabels) (inst : Nat → Bool),
     labels (calleeOf name) = some own → (own.params.all (·.fixed) && own.result.fixed) = true →
+    own.params.length = sig.params.length →
     Noninterferes labels (callLabels (calleeOf name) own sig.params inst)
       (fun o => (⟨width, fun _ _ _ => none, o⟩ : Ctx).callExtern name sig)
 
@@ -908,13 +910,14 @@ theorem callee_noninterferes (envOk : EnvLabelled scope.labels env)
     (ext : ExternsNoninterfere width scope.labels) {callee : Callee} {own : FnLabels} {sig : Sig}
     (inst : Nat → Bool) (hown : scope.labels callee = some own)
     (fixed : (∀ sym, callee = .fn sym → False) →
-      (own.params.all (·.fixed) && own.result.fixed) = true) :
+      (own.params.all (·.fixed) && own.result.fixed) = true)
+    (len : own.params.length = sig.params.length) :
     Noninterferes scope.labels (callLabels callee own sig.params inst)
       (fun o => (⟨width, env o, o⟩ : Ctx).call callee sig) := by
   cases callee with
   | fn sym => exact envOk.noninterferes sym own hown inst
-  | externC sym => exact ext (.cfn sym) sig own inst hown (fixed nofun)
-  | syscall n => exact ext (.syscall n) sig own inst hown (fixed nofun)
+  | externC sym => exact ext (.cfn sym) sig own inst hown (fixed nofun) len
+  | syscall n => exact ext (.syscall n) sig own inst hown (fixed nofun) len
 
 /-- What a callee gives back holds no reference. -/
 theorem call_free (envOk : EnvLabelled scope.labels env) {o : Oracle} {callee : Callee} {sig : Sig}
@@ -969,6 +972,13 @@ theorem flowsAll_getElem : ∀ {ls ps : List Bool} {k : Nat} {p : Bool}, flowsAl
     | zero => simp at hp; subst hp; exact ⟨l, rfl, h.1⟩
     | succ k => simpa using flowsAll_getElem h.2 (by simpa using hp)
   | [], _ :: _, _, _, h, _ | _ :: _, [], _, _, h, _ => by simp [flowsAll] at h
+
+theorem flowsAll_length : ∀ {ls ps : List Bool}, flowsAll ls ps = true → ls.length = ps.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by
+    simp only [flowsAll, Bool.and_eq_true] at h
+    simp [flowsAll_length h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [flowsAll] at h
 
 /-- Two related runs give an argument of public label the same value. -/
 theorem Rel.arg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
@@ -1146,7 +1156,8 @@ theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterf
     exact ⟨fun e => by obtain ⟨path, points, lies⟩ := byRef e; exact ⟨path, l, points, lies⟩, byVal⟩)
     hp₂
   obtain ⟨world, result, finals⟩ := callee_noninterferes envOk ext (sig := sig)
-    (instOf own.params ls) hown fixed o₁ o₂ passed₁ passed₂ st₁.world st₂.world res₁ res₂ agree
+    (instOf own.params ls) hown fixed
+    (by simpa [argLabels_length hls] using (flowsAll_length flows).symm) o₁ o₂ passed₁ passed₂ st₁.world st₂.world res₁ res₂ agree
     rel.world (rel.passed_agree hls flows hv₁ hv₂ hp₁ hp₂) passedFree₁ passedFree₂ hc₁ hc₂
   -- each exclusive argument points into a cell of its label, the same in both runs when public
   have rel' := rel.writeBack writes (fun i ty v₁ v₂ hty ex h₁ h₂ => by

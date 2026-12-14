@@ -5,14 +5,15 @@ public import Millipede.Compile.LabelSoundLock
 /-!
 # Functions the label check accepts noninterfere
 
-`noninterferes_of_externs` proves the guarantee that `Millipede.LabelSound.Statement` states, for
-every function Core's label check accepts and at every instantiation of its label variables, under
-the hypothesis `ExternsNoninterfere` that each extern call noninterferes for the labels the check
-gives it. Core's extern calls do not meet that hypothesis when a secret exclusive slice comes
-before a public exclusive parameter, because the answer's bytes for the later parameter start
-after as many bytes as the slice has.
+`statement` proves `Millipede.LabelSound.Statement`: every function Core's label check accepts
+noninterferes at every instantiation of its label variables. `externs_noninterfere` proves that
+each extern call noninterferes for the labels the check gives it. The call shows its words and
+bytes only when every parameter is public, and its answer only when its result is public. Its
+result and final values are public only when its declared result and every exclusive parameter
+are, because the answer's bytes are split over the exclusive parameters at offsets that their
+lengths set. `noninterferes_of_externs` proves the guarantee for a function from that fact.
 
-The proof reads, from the check of the function at an instantiation that agrees with the given one
+The proof for a function reads, from the check of the function at an instantiation that agrees with the given one
 on its label variables, the check of the body on the store at entry. The two runs' stores at entry
 are related, since their public arguments are equal, and `lock` relates the stores and signals at
 the end. A public result means that the body never leaves early under a secret program counter,
@@ -397,6 +398,221 @@ theorem Rel.cellAt_same {labels : Callee → Option FnLabels} {tys : List Ty} {s
   simp only [State.cellAt, l₁, l₂, jlt', ↓reduceIte]
   exact label
 
+/-! ## Externs -/
+
+/-- Two lists of how parameters cross an extern call agree on which parameters are exclusive, and
+are equal at those. This is a `Prop`. -/
+def ExclAgree : List ExternParam → List ExternParam → Prop
+  | [], [] => True
+  | p :: ps, q :: qs => p.exclusive = q.exclusive ∧ (p.exclusive = true → p = q) ∧ ExclAgree ps qs
+  | _, _ => False
+
+/-- The answer's bytes give the same final values over parameters that agree where exclusive. -/
+theorem externFinals_agree {width : Width} : ∀ {ps qs : List ExternParam}, ExclAgree ps qs →
+    ∀ out, externFinals width ps out = externFinals width qs out
+  | [], [], _, _ => rfl
+  | p :: ps, q :: qs, ⟨ex, same, rest⟩, out => by
+    cases e : p.exclusive
+    · obtain ⟨pw, pp, pb, pe⟩ := p
+      obtain ⟨qw, qp, qb, qe⟩ := q
+      simp only at e ex
+      subst e ex
+      cases pp <;> cases qp <;> exact externFinals_agree rest out
+    · obtain rfl := same e
+      simp only [externFinals, externFinals_agree rest]
+
+theorem externFinals_length {width : Width} : ∀ {ps : List ExternParam} {out : List UInt8}
+    {r : ExternFinals}, (∀ p ∈ ps, p.exclusive = true → p.passes.isSome = true) →
+    externFinals width ps out = some r → r.finals.length = (ps.map (·.exclusive)).count true
+  | [], _, _, _, h => by simp only [externFinals, Option.some.injEq] at h; subst h; rfl
+  | p :: ps, out, r, passes, h => by
+    have rest := fun q hq => passes q (List.mem_cons_of_mem _ hq)
+    obtain ⟨pw, pp, pb, pe⟩ := p
+    cases pe
+    · cases pp <;> simpa using externFinals_length rest h
+    · obtain ⟨ty, rfl⟩ := Option.isSome_iff_exists.mp (passes _ (List.mem_cons_self ..) rfl)
+      simp only [externFinals] at h
+      split at h <;> try cases h
+      rename_i later _ hl
+      simp [externFinals_length rest hl]
+
+theorem externParam_shape {width : Width} {ty : Ty} {v : Val} {p : ExternParam}
+    (h : externParam width ty v = some p) :
+    p.exclusive = ty.isExclusive ∧ (p.exclusive = true → p.passes.isSome = true) := by
+  unfold externParam at h
+  split at h
+  · split at h <;> cases h; simp [Ty.isExclusive]
+  · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h; simp [Ty.isExclusive]
+  · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h; simp [Ty.isExclusive]
+  · split at h
+    · obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp h; simp [Ty.isExclusive]
+    · cases h
+  · split at h <;> try cases h
+    split at h <;> cases h
+    cases ty <;> simp_all [Ty.isExclusive]
+
+theorem externParams_shape {width : Width} : ∀ {tys : List Ty} {vs : List Val}
+    {ps : List ExternParam}, externParams width tys vs = some ps →
+    vs.length = tys.length ∧ ps.map (·.exclusive) = tys.map (·.isExclusive) ∧
+      ∀ p ∈ ps, p.exclusive = true → p.passes.isSome = true
+  | [], [], _, h => by simp only [externParams, Option.some.injEq] at h; subst h; simp
+  | ty :: tys, v :: vs, ps, h => by
+    simp only [externParams] at h
+    split at h <;> try cases h
+    rename_i here later hh hl
+    obtain ⟨ex, passes⟩ := externParam_shape hh
+    obtain ⟨len, exs, rest⟩ := externParams_shape hl
+    exact ⟨by simp [len], by simp [ex, exs], fun q hq => by
+      rcases List.mem_cons.mp hq with rfl | hq
+      · exact passes
+      · exact rest q hq⟩
+  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [externParams] at h
+
+/-- Two runs that agree on the public arguments, where every exclusive parameter is public, cross
+an extern call alike at the exclusive parameters. -/
+theorem externParams_agree {width : Width} : ∀ {tys : List Ty} {secret : List Bool}
+    {vs₁ vs₂ : List Val} {ps₁ ps₂ : List ExternParam}, secret.length = tys.length →
+    PublicAgree secret vs₁ vs₂ → (exclusiveLabels tys secret).any id = false →
+    externParams width tys vs₁ = some ps₁ → externParams width tys vs₂ = some ps₂ →
+    ExclAgree ps₁ ps₂
+  | [], _, [], [], _, _, _, _, _, h₁, h₂ => by
+    simp only [externParams, Option.some.injEq] at h₁ h₂; subst h₁ h₂; trivial
+  | ty :: tys, s :: ss, v₁ :: vs₁, v₂ :: vs₂, ps₁, ps₂, len, agree, pub, h₁, h₂ => by
+    simp only [externParams] at h₁ h₂
+    split at h₁ <;> try cases h₁
+    rename_i here₁ later₁ hh₁ hl₁
+    split at h₂ <;> try cases h₂
+    rename_i here₂ later₂ hh₂ hl₂
+    have ex₁ := (externParam_shape hh₁).1
+    have ex₂ := (externParam_shape hh₂).1
+    have tail : (exclusiveLabels tys ss).any id = false := by
+      by_cases e : ty.isExclusive <;> simp_all [exclusiveLabels]
+    refine ⟨by rw [ex₁, ex₂], fun e => ?_, externParams_agree (by simpa using len)
+      (PublicAgree.tail agree) tail hl₁ hl₂⟩
+    have : s = false := by simp_all [exclusiveLabels]
+    rw [PublicAgree.head agree this, hh₂, Option.some.injEq] at hh₁
+    exact hh₁.symm
+  | [], _, _ :: _, _, _, _, _, _, _, h₁, _ | _ :: _, _, [], _, _, _, _, _, _, h₁, _
+  | [], _, [], _ :: _, _, _, _, _, _, _, h₂ | _ :: _, _, _ :: _, [], _, _, _, _, _, _, h₂ => by
+    simp [externParams] at *
+  | _ :: _, [], _ :: _, _ :: _, _, _, len, _, _, _, _ => by simp at len
+
+/-- Lists that agree where the labels are public, with only public labels, are equal. -/
+theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val} (agree : PublicAgree secret vs₁ vs₂)
+    (len : vs₁.length = secret.length) (pub : secret.any id = false) : vs₁ = vs₂ :=
+  List.ext_getElem? fun k => by
+    by_cases lt : k < secret.length
+    · refine agree.2 k ?_
+      rw [List.getElem?_eq_getElem lt, Option.some.injEq]
+      simpa using List.any_eq_false.mp pub _ (List.getElem_mem lt)
+    · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by have := agree.1; omega)]
+
+theorem mem_exclusiveLabels {α : Type} {x : α} :
+    ∀ {tys : List Ty} {ls : List α}, x ∈ exclusiveLabels tys ls → x ∈ ls
+  | ty :: tys, l :: ls, h => by
+    by_cases e : ty.isExclusive <;> simp only [exclusiveLabels, e, ite_true, ite_false,
+      Bool.false_eq_true] at h
+    · rcases List.mem_cons.mp h with rfl | h
+      · exact List.mem_cons_self ..
+      · exact List.mem_cons_of_mem _ (mem_exclusiveLabels h)
+    · exact List.mem_cons_of_mem _ (mem_exclusiveLabels h)
+  | [], _, h | _ :: _, [], h => by simp [exclusiveLabels] at h
+
+/-- The call an extern call records, given how its parameters cross it. -/
+def externCall (name : ExternName) (ps : List ExternParam) : ExternCall :=
+  let readsExclusive : Bool := match name with
+    | .cfn _ => true
+    | .syscall _ => false
+  { name, args := ps.flatMap (·.words),
+    bytesIn := ps.flatMap fun p => if p.exclusive && !readsExclusive then [] else p.bytes }
+
+theorem callExtern_some {ctx : Ctx} {name : ExternName} {sig : Sig} {passed : List Val}
+    {world : World} {r : CallResult} (h : ctx.callExtern name sig passed world = some r) :
+    ∃ ps written, externParams ctx.width sig.params passed = some ps ∧
+      externFinals ctx.width ps (ctx.oracle world (externCall name ps)).bytesOut = some written ∧
+      externResult ctx.width sig.result (ctx.oracle world (externCall name ps)) written.rest =
+        some r.result ∧ r.finals = written.finals ∧
+      r.world = world ++ [⟨externCall name ps, ctx.oracle world (externCall name ps)⟩] := by
+  cases name <;> simp only [Ctx.callExtern, Bool.true_or, Bool.false_or, ite_true] at h
+  all_goals
+    repeat' split at h
+  all_goals first
+    | (cases h; done)
+    | (cases h; exact ⟨_, _, by assumption, by assumption, by assumption, rfl, rfl⟩)
+
+theorem externCall_name {name : ExternName} {ps : List ExternParam} :
+    (externCall name ps).name = name := rfl
+
+theorem SigLabel.at_fixed {l : SigLabel} (inst : Nat → Bool) (h : l.fixed = true) :
+    l.at inst = l.secret := by
+  simp only [SigLabel.fixed, List.isEmpty_iff] at h
+  simp [SigLabel.at, h]
+
+/-- **Externs noninterfere**: an extern call noninterferes for the labels the check gives it. Its
+public events are equal, because the call shows its words and bytes only when every parameter is
+public, and its answer, which the oracles agree on, only when its result is public. When the
+result `callResult` gives is public, the declared result and every exclusive parameter are
+public, so both runs lay the same answer over the same exclusive parameters and read the same
+final values and result. -/
+theorem externs_noninterfere (width : Width) (labels : Callee → Option FnLabels) :
+    ExternsNoninterfere width labels := by
+  intro name sig own inst hown fixed len o₁ o₂ args₁ args₂ w₁ w₂ r₁ r₂ agree trace pub _ _ m₁ m₂
+  simp only [Bool.and_eq_true, List.all_eq_true] at fixed
+  have hp : own.params.map (·.at inst) = own.params.map (·.secret) :=
+    List.map_congr_left fun l hl => SigLabel.at_fixed inst (fixed.1 l hl)
+  have hr : own.result.at inst = own.result.secret := SigLabel.at_fixed inst fixed.2
+  obtain ⟨ps₁, wr₁, hps₁, hw₁, hres₁, hfin₁, hworld₁⟩ := callExtern_some m₁
+  obtain ⟨ps₂, wr₂, hps₂, hw₂, hres₂, hfin₂, hworld₂⟩ := callExtern_some m₂
+  simp only at hps₁ hw₁ hres₁ hworld₁ hps₂ hw₂ hres₂ hworld₂
+  obtain ⟨len₁, ex₁, passes₁⟩ := externParams_shape hps₁
+  obtain ⟨-, ex₂, passes₂⟩ := externParams_shape hps₂
+  simp only [callLabels] at pub ⊢
+  rw [hp] at pub
+  have plen : (own.params.map (·.secret)).length = sig.params.length := by simpa using len
+  -- the public parts of the two calls are equal
+  have pcall : publicCall labels (externCall name ps₁) = publicCall labels (externCall name ps₂) := by
+    simp only [publicCall, externCall, hown]
+    split
+    · rfl
+    · rename_i none
+      obtain rfl := eq_of_public pub (by rw [len₁, plen]) (by simpa [List.any_map] using none)
+      rw [hps₁, Option.some.injEq] at hps₂
+      subst hps₂
+      rfl
+  have answer : answerPublic labels name = true →
+      o₁ w₁ (externCall name ps₁) = o₂ w₂ (externCall name ps₂) :=
+    agree w₁ w₂ _ _ trace pcall
+  have res : callResult (calleeOf name) own sig.params inst =
+      (own.result.secret || (exclusiveLabels sig.params (own.params.map (·.secret))).any id) := by
+    cases name <;> simp [callResult, calleeOf, hr, hp]
+  refine ⟨?_, fun quiet => ?_, ?_⟩
+  · simp only [publicTrace, hworld₁, hworld₂, List.map_append] at trace ⊢
+    rw [trace]
+    by_cases hc : answerPublic labels name = true <;>
+      simp [publicEvent, pcall, externCall_name, hc, answer]
+  · rw [res, Bool.or_eq_false_iff] at quiet
+    have same := answer (by simp [answerPublic, hown, quiet.1])
+    rw [same, externFinals_agree (externParams_agree plen pub quiet.2 hps₁ hps₂), hw₂,
+      Option.some.injEq] at hw₁
+    subst hw₁
+    rw [same, hres₂, Option.some.injEq] at hres₁
+    exact hres₁.symm
+  · rw [hfin₁, hfin₂]
+    cases r : callResult (calleeOf name) own sig.params inst
+    · rw [res, Bool.or_eq_false_iff] at r
+      have same := answer (by simp [answerPublic, hown, r.1])
+      rw [same, externFinals_agree (externParams_agree plen pub r.2 hps₁ hps₂), hw₂,
+        Option.some.injEq] at hw₁
+      subst hw₁
+      exact ⟨rfl, fun _ _ => rfl⟩
+    · refine ⟨by rw [externFinals_length passes₁ hw₁, externFinals_length passes₂ hw₂, ex₁, ex₂],
+        fun k hk => ?_⟩
+      have : finalLabels (calleeOf name) own sig.params inst =
+          exclusiveLabels sig.params (own.params.map fun p => p.at inst || true) := by
+        cases name <;> simp only [finalLabels, calleeOf] <;> rw [← r] <;> rfl
+      rw [this] at hk
+      simpa using mem_exclusiveLabels (List.mem_of_getElem? hk)
+
 /-! ## Functions -/
 
 /-- **A checked function noninterferes, given that externs do**: a function that Core's label
@@ -457,5 +673,10 @@ theorem noninterferes_of_externs (width : Width) (labels : Callee → Option FnL
     refine finalValues_agree len (fun j c hc pub => ?_) hfin₁ hfin₂
     rw [Nat.zero_add]
     exact lk.rel.cellAt_same hc pub
+
+/-- **Core's label check is sound**: a function the check accepts noninterferes at every
+instantiation of its label variables, in every environment whose functions meet `EnvLabelled`. -/
+theorem statement : Statement := fun width labels env f own ok envOk inst =>
+  noninterferes_of_externs width labels env f own ok envOk (externs_noninterfere width labels) inst
 
 end Millipede.LabelSound

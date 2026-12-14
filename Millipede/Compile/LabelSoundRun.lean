@@ -709,7 +709,7 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
       flowsAll ls (own.params.map (·.at (instOf own.params ls))) = true ∧
       (pc = true → reachesWorld callee own = false) ∧
       writesOk pc sig.params args ls (finalLabels callee own sig.params (instOf own.params ls)) =
-        .ok () ∧ value = own.result.at (instOf own.params ls) := by
+        .ok () ∧ value = callResult callee own sig.params (instOf own.params ls) := by
   simp only [callLabel] at h
   rcases hown : labels callee with _ | own <;> simp only [hown] at h
   · cases h

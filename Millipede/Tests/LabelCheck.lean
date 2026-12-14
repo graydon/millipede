@@ -11,7 +11,8 @@ reaches Core's check, and each is checked at labels under which it leaks and at 
 it does not. The leaks are a secret returned as public, a write to a public place under a secret
 branch, a return under a secret branch from a function with a public result, a secret written
 through a reference into a public cell, a secret passed to a public parameter of an extern, an
-extern called under a secret branch, and a label variable returned at a public result. Deleting
+extern called under a secret branch, an extern's answer for a public exclusive parameter read at an
+offset that a secret slice's length sets, and a label variable returned at a public result. Deleting
 the check in `Millipede/Compile/LabelCheck.lean` that refuses each makes its `#guard` fail. The
 accepted cases show that a `let` takes a secret label when a secret is assigned to it, directly or
 through a reference, and that a generic identity is accepted at its variable.
@@ -32,9 +33,13 @@ def «public» : SigLabel := {}
 def pure (params : List SigLabel) (result : SigLabel) (finals : List SigLabel := []) : FnLabels :=
   { params, finals, result, effectful := false }
 
-/-- The labels of the extern `send`, whose parameter and result are public. -/
+/-- The labels of the extern `send`, whose parameter and result are public, of the extern `fill`,
+which takes a secret slice and a public reference, and of the extern `fillSecret`, which takes a
+secret slice and a secret reference. -/
 def callees : Callee → Option FnLabels
   | .externC "send" => some { params := [«public»], result := «public» }
+  | .externC "fill" => some { params := [secret, «public»], result := «public» }
+  | .externC "fillSecret" => some { params := [secret, secret], result := «public» }
   | _ => none
 
 /-- Whether the check accepts `f` at labels `own`. -/
@@ -105,6 +110,19 @@ def sendsIf : Fn :=
 
 #guard accepts sendsIf { params := [«public»], result := «public» }
 #guard !accepts sendsIf { params := [secret], result := secret }
+
+/-- `name buf out`, with `buf : &mut [UInt8]` and then `out : &mut UInt64`. The answer's bytes for
+`out` come after as many as `buf` has, so `out`'s final value depends on `buf`'s length. -/
+def fills (name : String) : Fn :=
+  { name := "fills", sig := { params := [.slice true (.scalar .u8), .ref true .u64], result := .unit },
+    body := .seq (.call (.externC name)
+      { params := [.slice true (.scalar .u8), .ref true .u64], result := .unit } [.var 1, .var 0])
+      (.atom .unit) }
+
+#guard accepts (fills "fillSecret")
+  { params := [secret, secret], finals := [secret, secret], result := «public» }
+#guard !accepts (fills "fill")
+  { params := [secret, «public»], finals := [secret, «public»], result := «public» }
 
 /-! ## The table of callees' labels -/
 
