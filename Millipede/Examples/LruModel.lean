@@ -12,7 +12,7 @@ they stand for.
 `Model.get` reads a key's value and moves its entry to the back. `Model.put` replaces a cached
 key's entry by one at the back, or appends a new key's entry, dropping the front entry first when
 the model already holds 16. `Model.serve` answers one request, and `Model.run` answers a list of
-them in order, which is what the server's run is compared with.
+them in order, which is what `lru_refines` in `LruServer` compares the server's answers with.
 -/
 
 @[expose] public section
@@ -86,14 +86,15 @@ theorem run_append (m : Model) (xs ys : List Op) :
 
 end Model
 
-/-- The requests of the run of `LruDemo`: keys 1 to 20 put with ten times their value, a get of
-key 5, a put of key 21, and gets of keys 1, 5, 6 and 7. -/
+/-- The requests of the run of `LruDemo`: keys 1 to 20, each put with ten times the key as its
+value, a get of key 5, a put of key 21, and gets of keys 1, 5, 6 and 7. -/
 def demoOps : List Op :=
   (List.range 20).map (fun i => .put (i + 1) (10 * (i + 1))) ++
     [.get 5, .put 21 210, .get 1, .get 5, .get 6, .get 7]
 
-/-- The model answers the last four gets of `LruDemo` as the compiled program reads them: the
-puts evict keys 1 to 4, the put of key 21 evicts key 6, and keys 5 and 7 stay cached. -/
+/-- The model answers the last four gets of `demoOps` with `none`, 50, `none` and 70, which match
+the 0, 50, 0 and 70 that `LruDemo` sums, because the puts evict keys 1 to 4, the put of key 21
+evicts key 6, and keys 5 and 7 stay cached. -/
 theorem demo_answers : (Model.run [] demoOps).answers.drop 22 = [none, some 50, none, some 70] := by
   decide
 

@@ -13,14 +13,15 @@ most, which is the model a cache stands for. The headline theorems `Cache.put_re
 cache that meets `Cache.Inv`, gives the cache whose view is what the model's operation gives from
 the old view, and that `Cache.lookup` answers what `Model.get` answers.
 
-The proofs read the operations' contracts alone, never their bodies. Each is derived from the
-lemma of its contract, `Cache.put_view`, `Cache.lookup_view` or `Cache.clear_view`. Those rest on
-three facts about a cache that meets the invariant: the order holds each slot once and has
-`used` slots, so a full cache's view holds 16 entries (`Cache.Inv.length_order`); the view
-answers a key as `Cache.get` does (`Cache.Inv.lookup_view`); and the slots of the order hold
-distinct keys, so dropping a key's entry from the view drops its slot from the order
-(`Cache.Inv.without_view`). `Cache.Placed.view` gives the view after a slot moves, which is what
-the contracts of `put` and `lookup` say happens.
+The proofs read the operations' contracts alone, never their bodies. Each headline theorem is
+derived from the lemma of its contract, `Cache.put_view`, `Cache.lookup_view` or
+`Cache.clear_view`. The lemmas for `put` and `lookup` rest on facts about a cache that meets the
+invariant. `Cache.Inv.length_order` says that the order holds each used slot once, so a full
+cache's view holds 16 entries, and `Cache.Inv.lookup_view` says that the view answers a key as
+`Cache.get` does. `Cache.Inv.without_view` says that dropping a key's entry from the view drops
+its slot from the order, because the slots of the order hold distinct keys. `Cache.Placed.view`
+gives the view after a slot moves, which is what the contracts of `put` and `lookup` say
+happens.
 -/
 
 @[expose] public section
@@ -75,10 +76,11 @@ end Entries
 used to the most. -/
 def Cache.view (c : Cache) : Model := c.order.toList.map c.entry
 
--- a cache that meets the invariant, and a key
+-- a cache and a key
 variable {c : Cache} {k : Nat}
 
-/-- The order of a cache holds exactly its used slots, once each, so its length is `used`. -/
+/-- The order of a cache that meets the invariant holds exactly its used slots, once each, so its
+length is `used`. -/
 theorem Cache.Inv.length_order (hinv : c.Inv) : c.order.toList.length = c.used := by
   have hperm : c.order.toList.Perm (List.range c.used) :=
     (List.perm_ext_iff_of_nodup hinv.order.nodup List.nodup_range).mpr fun s => by

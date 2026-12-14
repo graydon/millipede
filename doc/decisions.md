@@ -2491,22 +2491,21 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
   `Op`. Keys and values are natural numbers, because a contract reads a word as the number it
   stands for, so the cache's contracts and the model meet without conversions.
 - The abstraction `Cache.view` of `Examples/LruRefine.lean` reads the entries of the slots in the
-  order. The contracts of `Cache.lookup` and `Cache.put` said only what `Cache.get` gives, which
-  hides the order, so each gains one conjunct, `Cache.Placed c c' (c.slotFor k) k v`: the slot
-  `Cache.slotFor` picks takes the key and the value and moves to the back of the order, and every
+  order. What `Cache.get` gives hides the order, so the contracts of `Cache.lookup` and
+  `Cache.put` each carry the conjunct `Cache.Placed c c' (c.slotFor k) k v`: the slot
+  `Cache.slotFor` picks holds the key and the value and moves to the back of the order, and every
   other slot keeps its entry. `Cache.touch` also ensures its keys and its order, and a lookup that
-  gives `err` leaves the cache as it was. The conjunct speaks of slots and not of the model, so
-  `LruCache` does not import the model, and the facts about lists that turn a moved slot into a
-  moved entry, that distinct slots hold distinct keys, live in `LruRefine`. The proofs of `put`
-  change only where they build the conjunct, in `Cache.Inv.fill`, `Cache.Inv.evict` and the case
-  of a cached key.
+  gives `err` leaves the cache as it was. The conjunct speaks only of slots, so `LruCache` does
+  not import the model, and `LruRefine` holds the facts that turn a moved slot into a moved
+  entry, among them that the slots of the order hold distinct keys. The proofs of `put` build the
+  conjunct in `Cache.Inv.fill`, `Cache.Inv.evict` and the case of a cached key.
 - `lruStep`'s contract states the model, `Served r r' 4`, because a step's normal form is sealed
   and its contract is all a later proof sees, so `LruServer` imports `LruRefine`. Its loop
   states `Served` for the requests done in an `invariant` clause, and `Served.put` and
   `Served.lookup` close the two paths of the body.
 - The program has no externs, so its trace is empty and says nothing of its answers. The run is
   stated over a fold of the step function, `serveBatches`, which places each batch in the inbox
-  before a step, as the environment would, and gives the outboxes. `lruInit` ensures that no key
+  before a step, and gives the outboxes. `lruInit` ensures that no key
   is cached, which `Cache.clear_view` turns into the empty view, so `lru_refines` starts from the
   empty model.
 - The server writes 0 for a miss and for a put, so the theorem compares each answer with the

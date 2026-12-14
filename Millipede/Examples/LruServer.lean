@@ -15,10 +15,10 @@ the list. `lru_establishes` and `lru_preserves` prove it from the contracts of `
 `Cache.put` and `Cache.lookup` alone, so neither the map's probes nor the list's codes appear here,
 and the contracts of the containers in `Millipede/Lib` cross two module boundaries to reach it.
 
-The server also answers as an LRU cache does. `lruStep`'s contract says that a step serves the
-four requests of its inbox as the model of `LruModel` serves them from the view of the cache,
-`Served r r' 4`, and its loop keeps `Served` for the requests done, by `Served.put` and
-`Served.lookup`, which read the refinement theorems of `LruRefine`. The headline theorem
+The server also answers as an LRU cache does. `lruStep`'s contract, `Served r r' 4`, says that a
+step serves the four requests of its inbox as the model of `LruModel` serves them from the view
+of the cache. Its loop keeps `Served` for the requests done by `Served.put` and `Served.lookup`,
+which rest on `Cache.put_view` and `Cache.lookup_view` of `LruRefine`. The headline theorem
 `lru_refines` follows a run from `init` through any list of batches, each placed in the inbox
 before a step, and says that the outboxes hold what an empty model answers to the requests in
 order, with 0 where the model answers `none`. `serveBatches_refines` is its induction on the
@@ -59,20 +59,21 @@ def Request.toOp (q : Request) : Op :=
 /-- The model's requests for a batch of the server's requests. -/
 def opsOf (b : Arr Request 4) : List Op := b.toList.map Request.toOp
 
-/-- A step from `r` to `r'` served the first `n` requests of the inbox as the model does from the
-view of the cache: the cache of `r'` stands for the model after them, and the first `n` answers
-of the outbox are theirs, with 0 for a put or an absent key. -/
+/-- Root `r'` holds what serving the first `n` requests of `r`'s inbox gives in the model, from
+the view of `r`'s cache: the cache of `r'` stands for the model after them, and the first `n`
+answers of the outbox are theirs, with 0 for a put or an absent key. -/
 def Served (r r' : LruRoot) (n : Nat) : Prop :=
   r'.cache.view = (r.cache.view.run ((opsOf r.inbox).take n)).after ∧
     (r'.outbox.toList.take n).map UInt64.toNat =
       (r.cache.view.run ((opsOf r.inbox).take n)).answers.map (·.getD 0)
 
-/-- No request is served before the first. -/
+/-- Every root holds what serving none of its requests gives. -/
 theorem Served.zero (r : LruRoot) : Served r r 0 := by
   simp [Served, Model.run]
 
-/-- Serving request `i` after the first `i` serves `i + 1`, when the cache after it stands for the
-model after it and the answer written is the model's. -/
+/-- When the first `i` requests are served and the inbox is unchanged, writing request `i`'s
+answer in the model and taking a cache whose view is the model's after the request serves the
+first `i + 1`. -/
 theorem Served.step {r r' : LruRoot} {c : Cache} {i : Nat} {x : UInt64} {a : Option Nat}
     (hi : i < 4) (h : Served r r' i) (hin : r'.inbox = r.inbox)
     (hrep : r'.cache.view.serve r'.inbox[i].toOp = ⟨a, c.view⟩) (hx : x.toNat = a.getD 0) :
@@ -164,9 +165,9 @@ theorem lru_preserves : lru.StepPreserves := by
   intro r r' _ h
   exact (Triple.post_of_eq_some r' (lruStep.spec r) (lruStep.pre_of_isSome r) h).1
 
-/-- The answers of the server's run on a list of batches of requests, one outbox per batch in
-order: before each step the next batch is placed in the inbox, and the run gives `none` if a step
-fails. -/
+/-- The answers of the server's run on a list of batches of requests, the outboxes of its steps
+joined in order: before each step the next batch is placed in the inbox, and the run gives `none`
+if a step fails. -/
 noncomputable def serveBatches (r : LruRoot) : List (Arr Request 4) → Option (List UInt64)
   | [] => some []
   | b :: bs => match lruStep { r with inbox := b } with

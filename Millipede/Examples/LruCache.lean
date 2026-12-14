@@ -15,8 +15,8 @@ are the first `used`.
 The number of slots used is at most 16 by the ghost field `fits`. The invariant `Cache.Inv` is stated on the abstract models of the two containers alone, `Map.get`
 and `Links.toList`, and never on probes or codes: the slots in the order are the used ones, the map
 sends a key to a used slot holding that key, it sends the key of each used slot to that slot, and
-its size is the number of slots used. The model of the cache is `Cache.get`, the value cached under
-a key.
+its size is the number of slots used. What the cache holds is read through `Cache.get`, the value
+cached under a key.
 
 `Cache.lookup` reads a key's value and moves its slot to the back of the order. `Cache.put`
 updates a cached key, or fills the next unused slot, or, when every slot is used, pops the least
@@ -26,7 +26,7 @@ codes of the list never appear in them. `LruServer` serves requests with the cac
 module.
 
 The contracts of `Cache.lookup` and `Cache.put` also say which slot each one moves, by
-`Cache.Placed`: the slot that `Cache.slotFor` picks takes the key and the value and moves to the
+`Cache.Placed`: the slot that `Cache.slotFor` picks holds the key and the value and moves to the
 back of the order, and every other slot keeps its entry. `LruRefine` derives from this that the
 cache behaves as the model of an LRU cache in `LruModel`.
 -/
@@ -90,8 +90,8 @@ def Cache.slotFor (c : Cache) (k : Nat) : Nat :=
   | some s => s.toNat
   | none => if c.used < 16 then c.used else c.order.toList.headD 0
 
-/-- `c'` is `c` with key `k` and value `v` in slot `s`, which has moved to the back of the order
-as the most recently used, while every other slot keeps its entry. -/
+/-- Slot `s` of `c'` holds key `k` and value `v` and has moved to the back of `c`'s order as the
+most recently used, and every other slot keeps its entry from `c`. This is proof-only. -/
 structure Cache.Placed (c c' : Cache) (s k v : Nat) : Prop where
   /-- the slot leaves the order and comes back at its end -/
   order : c'.order.toList = c.order.toList.erase s ++ [s]
@@ -108,8 +108,8 @@ theorem Cache.entry_set {c c' : Cache} {s : Nat} {k v : UInt64} {h1 h2 : s < 16}
   · simp [h]
   · simp [Ne.symm h]
 
-/-- A cached key's slot that took the value `v` and moved to the back of the order is placed with
-the key and `v`, because the slot already holds the key. -/
+/-- When a cached key's slot takes the value `v` and moves to the back of the order, the key and
+`v` are placed in the slot `Cache.slotFor` picks, because the slot already holds the key. -/
 theorem Cache.Inv.placed {c c' : Cache} {k s v : UInt64} {hs : s.toNat < 16} (hinv : c.Inv)
     (hk : c.index.get k.toNat = some s) (hkeys : c'.keys = c.keys)
     (hvals : c'.vals = c.vals.set s.toNat v hs)
@@ -286,7 +286,8 @@ mp prove Cache.touch by
       (Links.Inv.nodup hinv.order).mem_erase_iff, hinv.slots]
     by_cases hs : s = i <;> simp [hs, hi]
 
-/-- A cached key's slot that `touch` moved to the back is placed with the key and its value. -/
+/-- When `touch` moves a cached key's slot to the back, the key and its value are placed in the
+slot `Cache.slotFor` picks. -/
 theorem Cache.Inv.placed_touch {c c' : Cache} {k s : UInt64} (hinv : c.Inv)
     (hk : c.index.get k.toNat = some s) (hs : s.toNat < 16)
     (ht : Cache.touch.Post c s.toNat () c') :
