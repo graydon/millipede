@@ -113,13 +113,14 @@ def defineExternContract (decl : FnDecl) (contract : Term) : CommandElabM Unit :
   checkGenerated (name ++ `Assumption) #[] value ty
 
 /-- The contracts of the externs that a program whose functions have the effect classes `reached`
-may call: each extern of the imported declarations that states one and has a class in `reached`,
-with the assumption about the world it makes. The classes come from the declarations of `init`
-and `step`, so an imported extern that no code of the program can reach adds no assumption. -/
+may call: each extern of the imported declarations that states one and has a class that a class
+in `reached` covers, with the assumption about the world it makes. The classes come from the
+declarations of `init` and `step`, so an imported extern that no code of the program can reach adds
+no assumption, and a step of class `stdio` reaches an extern of class `stdio.in`. -/
 def externContracts (env : Environment) (reached : List Name) : List FnDecl :=
   (declExt.getState env).toList.filterMap fun (n, info) =>
     if info.extern?.isSome && env.contains (n ++ `Assumption) &&
-        info.effects.any reached.contains then some info else none
+        info.effects.any (fun c => reached.any (·.isPrefixOf c)) then some info else none
 
 /-- The ledger's entry of an extern's contract: the extern and the statement of `f.Post`. -/
 def ledgerContract (info : FnDecl) : CommandElabM Ledger.ExternContract := do

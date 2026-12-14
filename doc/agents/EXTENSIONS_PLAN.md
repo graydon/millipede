@@ -178,6 +178,17 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   elaborate. A TLS record layer needs atomic slices and record framing, and a Noise handshake adds
   X25519 and HKDF over SHA-256. The checker is per function and compositional, so it would hold
   for ten thousand lines, but duplication for labels would grow with the library.
+- P1, a key-value server: the codec, the LRU store and the server are proved, and the program's
+  trace conforms to its protocol's monitor whatever the client sends. It matches a Python
+  reference on a corpus with malformed and split requests. Cursors, byte-order fields, writers,
+  `Map` with `Links`, `atomic`, `Mono` and the frozen guard composed with almost no proof: the
+  store, the codec and the atomic handler are automatic. Guards fought effectful calls. A
+  caller's `keeps` reads only its callees' `keeps`, so a step cannot call `act` twice, and each
+  step is one byte of I/O. The monitor proof is by hand, about 60 lines and 150 of lemmas, since
+  `grind` does not run monitors and a join of branches stops the automation. The modules
+  elaborate in about 60 to 70 seconds each. A networked server needs sockets as externs, a table
+  of connections, and reads and writes of many bytes per event. A 50,000-line database would hold
+  in its codecs and stores, but each action on a guarded root would need its own step.
 
 ## Phases
 

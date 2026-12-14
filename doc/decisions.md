@@ -2551,3 +2551,38 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
   `find`, `insert`, `update`, `remove`) and `Lib/Links.lean` (`unlink`, `pushBack`, `pushFront`,
   `insertAfter`) name their goals. `Tests/MetaBranch.lean` proves a function before and after an
   edit that adds a call ahead of its `match` and an `if` in one arm, with the same proof text.
+## A key-value server (P1)
+
+`Examples/KvProto.lean`, `Examples/KvStore.lean` and `Examples/KvServer.lean` hold a key-value
+server with a binary protocol, the program `Millipede.Examples.Kv.kv`. `scripts/test-examples.sh`
+runs it on the corpus of `scripts/examples/kv`, malformed requests among it, against
+`reference.py kv`, and `Tests/Programs/Kv.lean` runs its monitor on traces.
+
+- A frame is a big-endian length of 16 bits and a body. The body's header is an opcode, a request
+  identifier of 32 bits and the lengths of the key and the value of 16 bits each, which `parse`
+  reads through a read cursor as byte-order fields and checks against the body's length. A response is a
+  length, a status, the identifier and a value, written through a sticky writer.
+- The store is the LRU cache of `Examples/LruCache.lean`, a `Map` from the key's FNV-1a hash to a
+  slot and an order of slots in `Links`, with sixteen slots of a 16-byte key and a 32-byte value. A slot keeps its key
+  beside its value and a read compares them, so two keys with one hash share a slot and a read
+  never returns the other key's value. `Lru.Cache` has no removal, so a deletion writes a tombstone length into the
+  slot. A put, a delete and a clear go through `handle`, which is `atomic`, so a refused request
+  leaves the store as it was, and the automation proves it.
+- The server reads and writes one byte per extern call, `mp_readbyte` and `mp_putbyte` of
+  `scripts/examples/sys.c`, so a request spans steps and is assembled in the root. Each step is one
+  action. A step that called `act` twice was refused: its `keeps` for the guarded root reads the
+  `keeps` of `act` and not its contract, so the second call cannot be given `Server.Wf`.
+- `cfg` is frozen after `init` by `mp guard`, and the count of requests served is a `Mono`
+  counter that a request for statistics reports.
+- The protocol's monitor has the phases owed, idle, reading and closed. Its state is the function
+  `phaseOf` of the root, and `act` says in its contract that the monitor moves from the phase
+  before to the phase after, so conformance follows from the contract in three lines. The server
+  greets the client with a response before it reads, so the monitor starts owing a response.
+- The extern triple gives each argument word of an extern whose parameters are all bytes, with
+  simp lemmas for the bound of a byte, so an extern with a byte parameter elaborates.
+- `p.Assumed` takes the contract of each extern whose class a class of `init` or `step` covers, as
+  the capability check reads classes, and not only of those whose class is one of theirs. The step
+  of `kv` declares `stdio` and `readByte` has the class `stdio.in`, so the exact match left the
+  program assuming nothing of its reads. `Tests/MetaTraceContract.lean` checks the covering.
+- `Phase.exits` replaces an equality of phases in the monitor, because the derived `DecidableEq`
+  of a public inductive does not reduce in the kernel of a module that imports it.
