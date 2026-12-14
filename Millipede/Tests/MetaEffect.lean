@@ -21,7 +21,7 @@ The `#check`s fail when a theorem is not proved.
 
 The suite catches a seeded bug: when the triple of an extern call said nothing of the name of
 the extern its event records, the trace contracts of `step` and `writeNumber`, and so of
-`twoNumbers`, stayed unproved and the `#check`s failed. Without `Effect.bindJoin_triple`, `vcgen`
+`twoNumbers`, stayed unproved and the `#check`s failed. Without `Guard.bindJoin_world_tracks`, `vcgen`
 found no rule for what follows a join of `threeIfs`, whose `safe` and `contract` stayed unproved.
 `wrongCount` states a false trace contract, and its `contract` stays unproved. When typed terms
 did not cover reference parameters, `countLines` and `countTwice` had no normal form, and the

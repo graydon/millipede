@@ -208,6 +208,11 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   false for the key-value protocol, since a server may close while a client still sends, so the
   theorem covers bytes only. This is the useful core of multiparty session types for two parties;
   more parties and choice by a third are not attempted.
+- F10, callee facts across joins and loops: keep, in 229 lines. The key-value server's step now
+  loops over `act` four times, and its spec, `keeps` and monitor prove automatically. Clauses
+  that name `events` inside a loop are dropped from `keeps` because `grind` took over 15 minutes
+  on them, which is a heuristic; monitor clauses in loops must stay small. A `usize` struct
+  returned by a pure callee is still not known to fit at a later effectful call.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
