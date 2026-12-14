@@ -2,10 +2,10 @@
 
 This document assesses fourteen language features against the frontend. For each feature it says
 what the code has today, what adding the rest would take, roughly how large the work is, and
-which stages of the compiler it reaches. It ends with a small set of general mechanisms that
-would carry most of the features, ordered by value and cost. Everything beyond the description
-of the present code is a proposal, and the code examples are sketches of proposed syntax that do
-not compile today.
+which stages of the compiler it reaches, and a status line closes each feature with what is built
+and where the reference manual, `doc/REFERENCE.md`, describes it. A code example of a feature that
+is not built is a sketch of proposed syntax. The document ends with the six general mechanisms
+that carry most of the features.
 
 ## The frontend as it stands
 
@@ -23,14 +23,14 @@ only in `MTy` therefore costs nothing after the elaborator, because Core, `lower
 the correctness theorem never see it. The normal form is typed by the Lean types themselves, so
 Lean checks the same distinction again in the normal form.
 
-What a caller sees of a function is held in two records. `Core.Decl` in
-`Millipede/Core/Decl.lean` is the data that the compile of a caller reads, which is the symbol,
-the Core signature, the cost and stack bounds and an inline body. `FnDecl` in
-`Millipede/Meta/Registry.lean` is the elaborator's record, which `declExt` publishes to importers.
-It holds the `MTy` of each parameter and of the result, whether the function has an `ensures`
-clause, its effect set, its capability parameters, and its generic parameters. The contract travels as the public
-statements `f.Pre`, `f.Post` and `f.coreSpec`. A feature whose checks need more of a callee
-extends `FnDecl` or the contract, and leaves `Core.Decl` alone unless the compile must act on it.
+What a caller sees of a function is held in two records. `Core.Decl` in `Millipede/Core/Decl.lean`
+is the data that the compile of a caller reads, which is the symbol, the Core signature, the cost
+and stack bounds and an inline body. `FnDecl` in `Millipede/Meta/Registry.lean` is the elaborator's
+record, which `declExt` publishes to importers. It holds the `MTy` of each parameter and of the
+result, whether the function has an `ensures` clause, its effect set, its capability parameters, and
+its generic parameters. The contract travels as the public statements `f.Pre`, `f.Post` and
+`f.coreSpec`. A feature whose checks need more of a callee extends `FnDecl` or the contract, and
+leaves `Core.Decl` alone unless the compile must act on it.
 
 Three facts about the existing design recur in what follows.
 
@@ -38,12 +38,9 @@ Three facts about the existing design recur in what follows.
   `f.SafeGoal`, and its normal form, an `Op` of `Millipede/Meta/Ops.lean`, returns `none` when
   the obligation fails. A new kind of obligation needs only a new `Op` and a rule in the checker.
 - `Core.Contract.ensures` in `Millipede/Core/Contract.lean` receives the world before a call and a
-  `CallResult` that holds the world after it, but `elabContract` in `Millipede/Meta/Command.lean`
-  lets a surface contract name only the parameters, `result` and the final values `p'`. A
-  function that calls an extern, directly or through a callee, is `effectful` and has no normal
-  form, and when it has no `ensures` its contract is `True`. `Examples/Upper.lean` and
-  `Examples/Http.lean`, two examples that do I/O, state that their safety is not proved and are
-  linked with `mp build … unproved`.
+  `CallResult` that holds the world after it. A function that calls an extern, directly or
+  through a callee, is `effectful`, and its normal form takes the world, so its contract may name
+  the events the call appends.
 - `Headline.Holds.traces` in `Millipede/Link/Headline.lean` says that the machine's finite trace
   prefixes are exactly the source reactor's, and `Headline.Statement` claims this for every
   oracle. A property of the source's traces that is closed under prefixes therefore holds of the
@@ -60,7 +57,7 @@ tokens are in DESIGN.md, and the other two are needs that this document identifi
 | `Slots T n` | `Ty.slots`, its layout and encoding | absent |
 | units `Q u` | not needed | `Q u` and `Measure` in `Meta/Units.lean`, checked by `Meta/Quantity.lean` |
 | user-declared linear types | the `linear` flag of `Ty.struct` and `Ty.enum` | `deriving Linear, Data` sets the flag |
-| user types with parameters | not needed, since types are structural | type indices, which `MTy.core` erases |
+| user types with parameters | placeholders that an instance fills, `Core.Ty.inst` | type indices, which `MTy.core` erases, and the type and size parameters of generic structures |
 | capability tokens for `init` | not needed, since tokens are erased | `Cap c` in `Meta/Cap.lean`, checked and erased by `Meta/Capability.lean` |
 
 ## Features expected to exist
@@ -76,15 +73,17 @@ builds them with `⟨…⟩` or a constructor and takes an enum apart with `matc
 and a structure `Depth`, and every example's root is a structure.
 
 A constructor of several fields has the structure of its fields as its Core payload, and a
-pattern binds each field. A user type may take parameters, which are type indices, described
-under typestate below, but not a type parameter whose fields depend on it, so `Pair α β` cannot be
-declared. A field of a parent that `extends` embeds is read by its own name. `Tests/MetaIndices.lean`
-covers both.
+pattern binds each field. A user type may take type indices, described under typestate below, and
+type and size parameters that its fields name, as `Vec T n` of `Millipede/Lib/Vec.lean` does. A
+field of a parent that `extends` embeds is read by its own name, which `Tests/MetaIndices.lean`
+covers.
 
 The algebraic types have three limits. An enum has at least two constructors. Comparison with
 `==` applies only to scalars, because `compare` in `Meta/Check.lean` requires a scalar operand,
 so an enum is told apart only by `match`. DESIGN.md forbids a type that contains itself, and
 `mtyOfExpr` has no check that refuses one with a message.
+
+Status: built, described under "Structures and enums" and "Generic structures" in the manual.
 
 ### One-shot accessors and scoped iterators
 
@@ -108,15 +107,15 @@ of its reference parameters.
 mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &mut p.cells[k]
 ```
 
-A use `cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`, which the caller reads,
-assigns or borrows in place, and the accessor makes no Core function. It is an `inline` function
-whose published inline body is its place, which its declaration record `FnDecl` holds, so an
-importing module expands the accessor one module at a time. The precondition `cell.Pre` is an obligation of each statement that
-uses the accessor, which the normal form tests and the Core term leaves out, so a use inside one
-branch of an `if` expression needs it on both branches, while an `if` statement keeps it to its
-own. The place's indices are value parameters, each used once, or numerals, and a place of a
-parameter passed by value is refused, because a reference to it would outlive the call. A use of
-an accessor whose result is `&T` is never written.
+A use `cell (&mut r.pool) i` stands for the place `r.pool.cells[i]`, which the caller reads, assigns
+or borrows in place, and the accessor makes no Core function. It is an `inline` function whose
+published inline body is its place, which its declaration record `FnDecl` holds, so an importing
+module expands the accessor one module at a time. The precondition `cell.Pre` is an obligation of
+each statement that uses the accessor, which the normal form tests and the Core term leaves out, so
+a use inside one branch of an `if` expression needs it on both branches, while an `if` statement
+keeps it to its own. The place's indices are value parameters, each used once, or numerals, and a
+place of a parameter passed by value is refused, because a reference to it would outlive the call. A
+use of an accessor whose result is `&T` is never written.
 
 A loop over the elements of an array binds a place alias for each element. The loop
 `for x in &mut a do x := x +% 1` is checked as `for i in 0...<n do a[i] := a[i] +% 1`, whose index
@@ -152,6 +151,11 @@ code agrees with the fold for every body that agrees with its step. This is abou
 lines and the hardest item of this document, though it stays in the elaborator and in lemmas about
 Core.
 
+Status: accessors and loops over elements are built, described under "Accessors" and "Loops over the
+elements of an array" in the manual. Generators are deferred by the triage of `EXTENSIONS_PLAN.md`,
+because index loops over containers cover iteration, and the container examples showed that the hard
+part of a loop is its invariant, which a generator does not remove.
+
 ### Linear values and moves
 
 Moves of linear values are present, while a value is copied unless its type contains a `Result`.
@@ -179,6 +183,8 @@ One rule of the calling convention matters for linear values. DECISIONS 23 refus
 parameter wider than one word, so a wide linear value can be passed only by `&mut` and never
 changes owner at a call. Linear values that move between functions are therefore small handles,
 with their data kept in an arena or in the root, which suits every feature below.
+
+Status: built, described under "Linear types" in the manual.
 
 ## Features expected not to exist
 
@@ -219,27 +225,15 @@ automation of `denote_eq` through extern calls. Core's semantics, the passes and
 unchanged, and the contract of an imported function reaches a caller as `g.coreSpec`, whose
 `ensures` would mention the events.
 
-Status: built. An effectful function with an `ensures` clause has the normal form
-`f ctx world xs`. Its calls of the world are `Effect.call`, which is Core's own call of the callee
-(`Millipede/Meta/Effect.lean`). Its contract is `Effect.spec`, and its `ensures` may name `trace`,
-`events` and `width`. `mp def` proves the function's `denote_eq`, `spec`, `safe` and `contract`.
-An effectful function without `ensures` gets the contract `ensures True`, and so a normal form. A
-call of a Millipede function is read through `g.coreSpec` (`Effect.call_triple`). A call of an
-extern is read through `e.triple`, which `mp extern` proves once: the call appends one event of
-the extern's name. An extern may state `ensures Q` over a result of a word, a byte or `Unit`,
-which defines the assumption `e.Assumption` about its events. The triple gives `Q` where the event
-meets the assumption, and `mp build` lists the contract in the ledger it writes beside the
-executable. `mp program ... trace T` states a trace invariant over the root and the trace, and
-`p.TraceObligations`, which the program proves from the contracts of `init` and `step` under
-`p.Assumed`. `Link.Headline.Holds.prefixTraces_of_invariant` carries a property that the invariant
-gives, closed under prefixes, to the machine's traces of an oracle that meets the assumptions.
-`Link.Headline.Holds.prefixTraces_of` in `Millipede/Link/Traces.lean` is the corollary of
-`Headline.Holds.traces`. `upperStep`, `writeNumber`, `multiStep`, `genStep` and the line server of
-`Millipede/Examples/LineServer.lean` carry trace contracts, and `Millipede/Tests/MetaEffect.lean`
-and `MetaTraceContract.lean` test them. An effectful function lent a guarded place publishes
-`f.keeps` and carries the relation in its postcondition, and one marked `atomic` leaves its
-exclusive parameters unchanged on `err` while the world may have advanced, which
-`Millipede/Examples/ConnB.lean` and `Millipede/Tests/MetaEffectRelation.lean` use.
+Status: built, described under "Externs", "Effectful functions" and "Programs" in the manual. An
+effectful function has the normal form `f ctx world xs` of `Millipede/Meta/Effect.lean`, its
+`ensures` may name `trace`, `events` and `width`, and `mp def` proves its `denote_eq`, `spec`,
+`safe` and `contract`. An extern's `ensures Q` over a result of a word, a byte or `Unit` defines the
+assumption `e.Assumption`, which the ledger lists. `mp program … trace T` states a trace invariant
+that the program proves from the contracts of `init` and `step`, and
+`Link.Headline.Holds.prefixTraces_of_invariant` carries what it gives, closed under prefixes, to the
+machine's traces of an oracle that meets the assumptions. The line server and the key-value server
+use them, and `Millipede/Tests/MetaEffect.lean` and `MetaTraceContract.lean` test them.
 
 ### Temporal properties of traces
 
@@ -253,11 +247,10 @@ reactor, which may be stopped at any step and whose oracle may withhold input, b
 within one step is a safety property because every step is bounded. The library is about 300 to
 600 lines.
 
-Status: built as `Millipede/Meta/Trace.lean`, with `Always`, `Eventually`, `Until`, `Calls` and
-`PrefixClosed`, the past-time `Previously`, `Since` and `Historically` with their rules for one
-more event, and the lemmas that `simp` and `grind` use in contracts. A monitor is
-`Trace.Monitor`, described under session types below; its state is a function of the root, so it
-costs nothing at run time without ghost data.
+Status: built in `Millipede/Meta/Trace.lean`, described under "Temporal properties and monitors" in
+the manual. It has `Always`, `Eventually`, `Until`, `Calls` and `PrefixClosed`, and the past-time
+`Previously`, `Since` and `Historically` with their rules for one more event. A monitor's state is a
+function of the root, so it costs nothing at run time without ghost data.
 
 ### Typestate
 
@@ -295,6 +288,8 @@ states stand for a resource outside the program, such as a file, the guarantee w
 trace property, for instance that `close` is called only on an open handle. Trace contracts state
 it, and the typestate discharges their obligations.
 
+Status: built on type indices, described under "Type indices" in the manual.
+
 ### Refinement types
 
 Refinement inside data is present as ghost data, which `Millipede/Meta/Ghost.lean` implements. A
@@ -324,19 +319,22 @@ proposition mentions builds the value again through the same constructor, so the
 checked at every update, while assigning any other field keeps the proofs as they are.
 
 Where a value is used, its proposition is a fact. `deriving Data` tags each ghost field that
-mentions a data field for `grind`, as Lean tags `Subtype.property`, so the automation of `mp def` uses the invariant of every
-value whose fields a goal mentions. A refined parameter adds its proposition to the callee's
-precondition with no new code, because `f.coreSpec` quantifies over Lean values of the parameter
-types, and a caller in another module therefore sees the invariant through the declaration. The
-same invariant bounds the sizes in a structure that a caller passes, which the proof of the call
-needs. `Millipede/Tests/Ghost.lean` calls the functions of `GhostA` from another module and checks
-that a construction that breaks an invariant leaves its obligation unproved. The bump arena of
-`Millipede/Lib/Bump.lean` keeps its count of cells handed out within the arena by a ghost field,
-so none of its operations states that bound as a precondition.
+mentions a data field for `grind`, as Lean tags `Subtype.property`, so the automation of `mp def`
+uses the invariant of every value whose fields a goal mentions. A refined parameter adds its
+proposition to the callee's precondition with no new code, because `f.coreSpec` quantifies over Lean
+values of the parameter types, and a caller in another module therefore sees the invariant through
+the declaration. The same invariant bounds the sizes in a structure that a caller passes, which the
+proof of the call needs. `Millipede/Tests/Ghost.lean` calls the functions of `GhostA` from another
+module and checks that a construction that breaks an invariant leaves its obligation unproved. The
+bump arena of `Millipede/Lib/Bump.lean` keeps its count of cells handed out within the arena by a
+ghost field, so none of its operations states that bound as a precondition.
 
 The `?` form, which would test a decidable proposition at run time and return a `Result`, is
 absent. A body writes the test as an `if` whose condition the proof of the obligation uses, as
 `nonZero` in `GhostA` does.
+
+Status: built as ghost data, described under "Ghost data and refinement types" in the manual. The
+`?` form is open.
 
 ### Units of measure
 
@@ -379,8 +377,9 @@ another, is refused.
 Units reach a caller through the declaration. The `MTy` of each parameter and of the result holds
 its unit, so `FnDecl` publishes it, and `Core.Decl` is unchanged. The contract statements are over
 the Lean values of the parameter types, so a contract mentions `t.val` and reads it in the unit of
-`t`. Typestate, the indices of capability tokens and information-flow labels erase a type index in
-the same way, and unit polymorphism, which a label-generic function also needs, is deferred as
+`t`. Typestate and the indices of capability tokens erase a type index in the same way.
+
+Status: built, described under "Units of measure" in the manual. Unit polymorphism is deferred, as
 DECISIONS 6 says.
 
 ### Session types
@@ -406,14 +405,15 @@ multiparty session types only when every participant conforms, and proving that 
 would take a further 1500 lines or more, which no program needs in order to prove its own
 conformance.
 
-Status: built as a monitor library rather than session types. A protocol is a deterministic
-`Trace.Monitor` over events, whose `Accepts` is closed under prefixes (`accepts_prefixClosed`). A
-program conforms when a function of its root gives the monitor's state after the trace so far,
-`Monitor.Conforms`, which it states as the trace invariant of `mp program`, and `Monitor.gives`
-reads that as acceptance. `Millipede/Examples/LineServer.lean` proves that a line server conforms
-to the protocol of `LineProto.lean`, a greeting, one reply per line and a closing message, and
-`lineServer_conforms` carries this to the machine. Global types, projection and typed channels are
-not built.
+Status: built as a monitor library, described under "Temporal properties and monitors" in the
+manual. Global types, projection and typed channels are cut by the triage of `EXTENSIONS_PLAN.md`,
+because one participant needs only a monitor of its own events. A protocol is a deterministic
+`Trace.Monitor` whose acceptance is closed under prefixes, and a program conforms when a function of
+its root gives the monitor's state after the trace so far, `Monitor.Conforms`, which it states as
+its trace invariant. The line server of `Millipede/Examples/LineServer.lean` conforms to its
+protocol on the machine, and the key-value server of `KvServer.lean` to its own whatever the client
+sends. The automation steps a monitor over each path's events with `monitor_step`, so the key-value
+server's proof needs no lemma about its monitor.
 
 ### Capabilities
 
@@ -446,18 +446,14 @@ Core's semantics as it is. Effect sets are about 150 to 300 lines, tokens about 
 the lemma about Core about 100 to 200. A token is a type index with no constructor, and the set
 of granted classes belongs in the ledger.
 
-Status: built, except the ledger entry and a theorem per function. `FnDecl.effects` is the effect
-set, and `mp def … effects [c]` declares one, which `effectSet` in
-`Millipede/Meta/Capability.lean` holds the callees to. An extern declares its classes with the
-same clause, and a class covers the classes whose names it begins. `Cap "c"` of
-`Millipede/Meta/Cap.lean` is a linear token, held as a parameter `Cap c` or `&Cap c`, which
-`mp program` grants to `init` and `step` and `Cap.narrow` attenuates; `eraseCaps` checks that a
-function holds a token for each gated extern it calls and erases tokens before Core. The index is
-a string, `Cap "stdio.out"`. `Core.Fn.meaning_appendsOnly` in `Millipede/Core/SemProofs.lean` is
-the meaning of an effect set, an instance of `Core.Exp.eval_keeps`, the generalisation of
-`Exp.eval_world`. `Millipede/Examples/CapUpper.lean` is a reactor whose `step` alone holds tokens,
-run by `scripts/test-examples.sh`, and `Millipede/Tests/MetaCaps.lean` tests attenuation, effect
-sets and the refusals.
+Status: built, described under "Effect sets" and "Capability tokens" in the manual, except a ledger
+entry for the granted classes and a theorem stated for each function. `FnDecl.effects` is the effect
+set, which `effectSet` in `Millipede/Meta/Capability.lean` holds the callees to, and a class covers
+the classes whose names it begins. `Cap "c"` of `Millipede/Meta/Cap.lean` is a linear token indexed
+by a string, which `mp program` grants to `init` and `step`, `Cap.narrow` attenuates and `eraseCaps`
+erases before Core. `Core.Fn.meaning_appendsOnly` in `Millipede/Core/SemProofs.lean` is the meaning
+of an effect set. `Millipede/Examples/CapUpper.lean` is a reactor whose `step` alone holds tokens,
+and `Millipede/Tests/MetaCaps.lean` tests attenuation, effect sets and the refusals.
 
 ### Information-flow control
 
@@ -498,20 +494,17 @@ normal form, such as `∀ s₁ s₂ p, f s₁ p = f s₂ p`. Such a statement re
 contracts speak of one, so it does not compose across modules, which is why the checker is the
 mechanism worth building.
 
-Status: built, with noninterference proved over Core. `Labeled`, `LabelLattice`, `Secrecy`,
-`Trust`, `declassify` and `endorse` are in `Millipede/Meta/Labeled.lean`. `checkLabels` of
-`Millipede/Meta/Label.lean` checks each `mp def`, including functions generic over label
-variables, which callers instantiate, and publishes the labels in `FnDecl.labels`. The labels go
-on to Core, and the compile checks each function's body again over Core in
-`Millipede/Compile/LabelCheck.lean`, against its callees' published labels.
-`Millipede.LabelSound.statement` proves that a function this check accepts noninterferes, given
-that its callees do. A slice parameter's length is public whatever its elements' label, and so is
-the length of a slice of one at public bounds, so `Millipede/Examples/Aead.lean` releases no
-length, and only `putCipher` and `tagHolds`, which release a byte of ciphertext and whether a
-tag holds, are trusted rather than checked. Functions that release are trusted. `Millipede/Tests/MetaLabels.lean` and
-`Millipede/Tests/LabelCheck.lean` test the refusals, and `Millipede/Examples/CtB.lean` refuses a
-key passed to an extern that sends. `doc/decisions.md` describes the design under "Labels II" and
-"Public lengths of slices".
+Status: built, described under "Labels and constant time" in the manual, with noninterference proved
+for each function over Core. `checkLabels` of `Millipede/Meta/Label.lean` checks each `mp def`,
+including functions generic over label variables, and the compile checks each body again over Core
+in `Millipede/Compile/LabelCheck.lean` against its callees' published labels.
+`Millipede.LabelSound.statement` proves that a function this check accepts noninterferes when its
+callees do. A slice parameter's length is public whatever its elements' label, so the four functions
+of `Millipede/Examples/Aead.lean` are checked, and only two helpers that release a byte of
+ciphertext and whether a tag holds are trusted. Three parts are open. A function that releases with
+`declassify` or `endorse` is trusted rather than checked, no theorem states noninterference for a
+whole program, and a slice of a secret local array has a secret length over Core, whose check sees
+no types.
 
 ### Constant-time code
 
@@ -532,13 +525,13 @@ several thousand lines. The cheaper course is the source check, plus a test that
 model on pairs of secrets and compares instruction counts and addresses, with the preservation
 listed in the ledger as a trusted assumption.
 
-Status: built at the source, as `set_option mp.constantTime true`. The check refuses secret
-branch conditions, loop bounds, indices, slice bounds and operands of `ctVariableLatency`, the
-union of the targets' `Toolchain.variableLatency`. `Millipede/Examples/CtA.lean` holds
-`ctSelect`, `ctIsZero`, `rotl32` and a constant-time byte comparison, each generic over its label
-and written once, and the ChaCha20 block function, and `CtB.lean` a tag check that
-uses them across the module boundary. The test on pairs of secrets runs Core's semantics rather
-than the machine model and compares step counts, and the preservation is not in the ledger.
+Status: built at the source as `set_option mp.constantTime true`, described under "Constant-time
+mode" in the manual. The check refuses secret branch conditions, loop bounds, indices, slice bounds
+and operands of `ctVariableLatency`, the union of the targets' `Toolchain.variableLatency`.
+`Millipede/Examples/CtA.lean` holds constant-time helpers, each generic over its label and written
+once, and the ChaCha20 block function, and `CtB.lean` a tag check that uses them from another
+module. A theorem of constant time is open. The test on pairs of secrets runs Core's semantics and
+compares step counts, and the preservation to the machine is not in the ledger.
 
 ### Derived serialisation
 
@@ -566,6 +559,10 @@ parsers of untrusted input are derived from format descriptions, and a type's ow
 such description, so this would be built as the first producer of format descriptions, which
 later descriptions of variable-length formats extend.
 
+Status: cut by the triage of `EXTENSIONS_PLAN.md`. Real formats are not Millipede's layout in
+memory, with its padding and eight-byte `usize`, and format code uses byte-order fields, bitfields
+and cursors, which are built. A language of format descriptions may grow from bitfield layouts.
+
 ### Record extension and subtyping
 
 Record extension is partial, through C's idiom of an embedded structure. `mtyOfExpr` reads a
@@ -575,45 +572,37 @@ out with its `Point` first, and `&mut q.toPoint` is a reference to it that any f
 `&mut Point` accepts. `applyMember` looks a field up among the direct fields and then among the
 parents', so `q.x` reads `q.toPoint.x`, which `Tests/MetaIndices.lean` covers.
 
-Width subtyping on references without an embedded parent would reach Core, because a call copies
-the whole target of an `&mut` in and out and `Ty.admitsPassed` checks it against the parameter's
-type, so a longer structure would not fit. Row polymorphism would need interfaces for generic functions, which do not exist, and would
-compile one instance per row. The embedded parent avoids both changes.
+Width subtyping on references without an embedded parent would reach Core, because a call copies the
+whole target of an `&mut` in and out and `Ty.admitsPassed` checks it against the parameter's type,
+so a longer structure would not fit. Row polymorphism would need interfaces for generic functions,
+which do not exist, and would compile one instance per row. The embedded parent avoids both changes.
+
+Status: partly built. Embedded parents are described under "Structures and enums" in the manual, and
+width subtyping and row polymorphism are open.
 
 ## Synthesis
 
-Most of the fourteen features are instances of six general mechanisms. The following table lists
-them in the recommended order, which weighs the features each one carries against its cost. The
-sizes are the sums of the estimates above.
+Most of the fourteen features are instances of six general mechanisms, which the following table
+lists in the order they were recommended, weighing the features each carries against its cost.
+All six are built, and the last column gives what of each is still open.
 
-| mechanism | carries | stages reached | size in lines |
+| mechanism | carries | stages reached | status |
 |---|---|---|---|
-| type indices, declared linearity, destructuring and `replace` | typestate, session endpoints, units of measure, the indices of tokens and labels | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
-| effectful normal forms and trace contracts | trace observations, temporal properties, session conformance, extern assumptions | elaborator, a corollary in `Link` | 1600 to 2600 |
-| proposition fields as obligations | refinement types, structure invariants, validated decoding | elaborator, normal form | built, without validated decoding |
-| effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | built, `Tests/MetaCaps.lean` |
-| place aliases | accessors, element iteration, later generators | elaborator | built, `Tests/MetaPlace.lean`, and 1500 to 2500 for generators |
-| a label checker over Core | information flow, constant time at the source | elaborator, a statement about Core | built in the elaborator, `Tests/MetaLabels.lean`, and 2000 to 3500 for the proof |
+| type indices, declared linearity, destructuring and `replace` | typestate, units of measure, the indices of tokens | elaborator, linearity check | built, `Tests/MetaIndices.lean` |
+| effectful normal forms and trace contracts | trace observations, temporal properties, protocol monitors, extern assumptions | elaborator, a corollary in `Link` | built, `Tests/MetaEffect.lean` |
+| proposition fields as obligations | refinement types, structure invariants | elaborator, normal form | built, without the `?` form |
+| effect sets and capability tokens | static capabilities, attenuation | elaborator, a lemma about Core | built, without a ledger entry for granted classes |
+| place aliases | accessors, element iteration | elaborator | built, `Tests/MetaPlace.lean`, with generators deferred |
+| a label checker over Core | information flow, constant time at the source | elaborator, labels in Core's declarations, a check in the compile | built, with noninterference proved for each function and constant time without a theorem |
 
-Type indices, built first because four other features need them, carry typestate and units of
-measure. Trace contracts come second because they carry the most, and because without them a
-function that calls an extern has no normal form on which to prove its contract. Proposition
-fields, which are DESIGN.md's ghost data, are built. Effect sets and tokens are cheap once the
-first two exist. Place aliases are built at their first two levels, and generators can wait for a
-program that needs them. The label checker comes last because its value lies in its
-noninterference proof, which is the largest single proof here.
-
-Some work sits outside the six mechanisms because it uses them and adds no mechanism of its own.
-It is the session library, 600 to 1200 lines, the temporal library, 300 to 600, derived
-serialisation, 800 to 1500, whose reader would take a cursor. The lookup of parent fields,
-constructors with several fields, and slices and cursors are built.
+The work that uses these mechanisms and adds none of its own has these statuses. The temporal
+library is built, the monitor library replaces session types, derived serialisation is cut, and
+the lookup of parent fields, constructors with several fields, and slices and cursors are built.
 
 None of the six changes Core's semantics, `lower`, the later intermediate forms Flat and Lin, the
 backend, objects, the linker or the headline theorem. Each one's checks run on one module at a
-time, from what `FnDecl` and the contract statements publish. The additions to a declaration are
-the indices and labels inside its `MTy`s, its effect set, the place an accessor names, and the
-trace terms of its contract. Three changes would reach the middle and back end, and the plan
-avoids each of them: constant time on the machine needs every pass to preserve a leakage trace,
-width subtyping without an embedded parent needs calls to copy a longer value than the
-parameter's type, and moving a wide linear value into a call needs a convention that DECISIONS 23
-refuses.
+time, from what `FnDecl`, `Core.Decl` and the contract statements publish. Three changes would
+reach the middle and back end, and each is avoided: constant time on the machine needs every pass
+to preserve a leakage trace, width subtyping without an embedded parent needs calls to copy a
+longer value than the parameter's type, and moving a wide linear value into a call needs a
+convention that DECISIONS 23 refuses.

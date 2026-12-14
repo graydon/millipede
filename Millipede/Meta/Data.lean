@@ -122,6 +122,24 @@ theorem Data.admits_of_fits {α : Type} [Data α] [Data.Fits α] {width : Core.W
     {ty : Core.Ty} (a : α) (same : Data.ty α = ty) : ty.admits width (Data.toVal a) = true :=
   same ▸ Data.Fits.fits width a
 
+/-- The value `a` fits its Core type at the width `width`, which a caller knows of a value an
+effectful call gave back, since the callee's signature admits it, and needs when it passes the
+value to another call. It is a definition of its own, so the automation reads it only as a
+hypothesis. This is proof-only. -/
+def Data.Admitted {α : Type} [Data α] (width : Core.Width) (a : α) : Prop :=
+  (Data.ty α).admits width (Data.toVal a) = true
+
+/-- A value admitted at a Core type equal to its own type is `Data.Admitted`. -/
+theorem Data.admitted_of_same {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} {a : α}
+    (same : Data.ty α = ty) (h : ty.admits width (Data.toVal a) = true) : Data.Admitted width a := by
+  unfold Data.Admitted; rw [same]; exact h
+
+/-- A value that is `Data.Admitted` is admitted at its type's Core type, which the automation
+rewrites with before it unfolds `Ty.admits`, as it does with `admits_of_fits`. -/
+theorem Data.admits_of_admitted {α : Type} [Data α] {width : Core.Width} {ty : Core.Ty} (a : α)
+    (same : Data.ty α = ty) (h : Data.Admitted width a) : ty.admits width (Data.toVal a) = true := by
+  rw [← same]; exact h
+
 /-! The admission of a structure's fields and of an enum's payload, one rule per shape, which the
 proof of a derived `Data.Fits` reads without unfolding `Ty.admits` at its fields. -/
 

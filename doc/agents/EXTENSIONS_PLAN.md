@@ -181,6 +181,16 @@ Each line gives the lead's verdict and what the agent judged, briefly.
   lend `buf[a...<b]` to an atomic callee and see the buffer unchanged on failure. AEAD's `open`
   decrypts into the caller's slice, and a record layer, `openRecord`, has its failure guarantee
   proved with no proof written. Structure fields still cannot be cut.
+- F9, callee contracts in relations and stepping monitors: keep, at 128 lines fewer. The facts a
+  callee's contract and admission give now carry to a later call, so the key-value server's step
+  calls `act` twice, and `monitor_step` lets `grind` run protocol monitors, which replaced about
+  210 lines of hand proof with a few attributes. Preconditions across joins and loops in a `keeps`
+  proof are still lost, which any server that loops over its input will meet.
+- E1, LZ4 functional correctness: proved. The block decoder computes a list-level specification
+  of the format, or fails exactly when the input is not a block, and decoding what the encoder
+  writes gives back its input. Contracts that name list functions composed without reading bodies;
+  the proofs are long, with anonymous contexts that V3's names now address. The frame and CRC-32
+  are not proved: the table-driven CRC needs about 300 lines of linearity over GF(2).
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
@@ -256,6 +266,16 @@ block format and the round trip of the codec. E2 proves the AEAD equal to RFC 84
 loops included. E3 proves the LRU cache refines an abstract LRU model, eviction included. V2 names
 vcgen's goals by their path through branches, so proofs survive edits to other arms. L1 makes a
 slice's length public, so the AEAD functions are checked rather than trusted.
+
+Phase 6 runs overnight, at the owner's request, and takes the examples toward running systems
+that are tested against other implementations. X1 adds the plumbing: system calls and C calls for
+files and sockets that move whole buffers, and programs of many modules. D1 writes DEFLATE and a
+gzip tool that `gzip` itself reads and writes. C3 writes BLAKE2s, HKDF, X25519 and SHA-256 in
+constant time against their specifications. S1 derives a client's and a server's monitors from one
+protocol and proves a client. E5 makes the slowest modules elaborate faster. W1, once X1 and C3
+land, writes the handshake and transport of WireGuard over UDP and tests it against boringtun's
+library. F10 carries facts across joins and loops in relation proofs, and V3 names the hypotheses
+of vcgen's goals.
 
 Every agent writes a non-trivial example of its feature and a short evaluation of whether the
 feature earns its place in a large program, which the owner reviews.
