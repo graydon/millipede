@@ -26,9 +26,448 @@ set_option mp.constantTime true
 namespace Millipede.Examples.X25519
 
 open Millipede Millipede.Examples.Ct
+open Millipede.Examples.Rfc7748 (prime)
 
 /-- A field element: ten limbs of 26 and 25 bits, each in a word, and secret. -/
 public abbrev Fe := Arr (Secret UInt64) 10
+
+/-! ## Numbers in limbs -/
+
+/-- The number that ten limbs stand for, the limb `i` at bit `⌈25.5 i⌉`. -/
+@[expose] public def val (l0 l1 l2 l3 l4 l5 l6 l7 l8 l9 : Nat) : Nat :=
+  l0 + 2 ^ 26 * l1 + 2 ^ 51 * l2 + 2 ^ 77 * l3 + 2 ^ 102 * l4 + 2 ^ 128 * l5 + 2 ^ 153 * l6 +
+    2 ^ 179 * l7 + 2 ^ 204 * l8 + 2 ^ 230 * l9
+
+/-- The number a field element stands for, which the prime may not yet reduce. -/
+@[expose] public def feVal (v : Vector UInt64 10) : Nat :=
+  val v[0].toNat v[1].toNat v[2].toNat v[3].toNat v[4].toNat v[5].toNat v[6].toNat v[7].toNat
+    v[8].toNat v[9].toNat
+
+/-- A reduced element: every limb within its width, except the second, which a carry may leave
+below `2^26`. -/
+@[expose] public def Reduced (v : Vector UInt64 10) : Prop :=
+  v[0].toNat < 2 ^ 26 ∧ v[1].toNat < 2 ^ 26 ∧ v[2].toNat < 2 ^ 26 ∧ v[3].toNat < 2 ^ 25 ∧
+    v[4].toNat < 2 ^ 26 ∧ v[5].toNat < 2 ^ 25 ∧ v[6].toNat < 2 ^ 26 ∧ v[7].toNat < 2 ^ 25 ∧
+    v[8].toNat < 2 ^ 26 ∧ v[9].toNat < 2 ^ 25
+
+/-- A loose element, a sum or difference of reduced ones: every limb below `3 * 2^26`. -/
+@[expose] public def Loose (v : Vector UInt64 10) : Prop :=
+  v[0].toNat < 3 * 2 ^ 26 ∧ v[1].toNat < 3 * 2 ^ 26 ∧ v[2].toNat < 3 * 2 ^ 26 ∧
+    v[3].toNat < 3 * 2 ^ 26 ∧ v[4].toNat < 3 * 2 ^ 26 ∧ v[5].toNat < 3 * 2 ^ 26 ∧
+    v[6].toNat < 3 * 2 ^ 26 ∧ v[7].toNat < 3 * 2 ^ 26 ∧ v[8].toNat < 3 * 2 ^ 26 ∧
+    v[9].toNat < 3 * 2 ^ 26
+
+/-- The limbs a carry takes: every one below `3 * 2^62`, so that no carry into it overflows. -/
+@[expose] public def CarryIn (v : Vector UInt64 10) : Prop :=
+  v[0].toNat < 3 * 2 ^ 62 ∧ v[1].toNat < 3 * 2 ^ 62 ∧ v[2].toNat < 3 * 2 ^ 62 ∧
+    v[3].toNat < 3 * 2 ^ 62 ∧ v[4].toNat < 3 * 2 ^ 62 ∧ v[5].toNat < 3 * 2 ^ 62 ∧
+    v[6].toNat < 3 * 2 ^ 62 ∧ v[7].toNat < 3 * 2 ^ 62 ∧ v[8].toNat < 3 * 2 ^ 62 ∧
+    v[9].toNat < 3 * 2 ^ 62
+
+/-- A reduced element is loose. -/
+public theorem Reduced.loose {v : Vector UInt64 10} (h : Reduced v) : Loose v := by
+  unfold Reduced Loose at *; omega
+
+/-! ## Words -/
+
+/-- A word masked to its low `k` bits, for the widths of the limbs, is its number modulo `2^k`. -/
+public theorem toNat_mask26 (x : UInt64) : (x &&& 0x3ffffff).toNat = x.toNat % 2 ^ 26 := by
+  rw [UInt64.toNat_and, show UInt64.toNat 0x3ffffff = 2 ^ 26 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod]
+
+public theorem toNat_mask25 (x : UInt64) : (x &&& 0x1ffffff).toNat = x.toNat % 2 ^ 25 := by
+  rw [UInt64.toNat_and, show UInt64.toNat 0x1ffffff = 2 ^ 25 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod]
+
+/-- A word shifted right by `k` bits is its number divided by `2^k`. -/
+public theorem toNat_shr26 (x : UInt64) : (x >>> 26).toNat = x.toNat / 2 ^ 26 := by
+  simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+
+public theorem toNat_shr25 (x : UInt64) : (x >>> 25).toNat = x.toNat / 2 ^ 25 := by
+  simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+
+/-- A product of bounded numbers is below the product of the bounds. -/
+public theorem mul_lt_of {a b A B : Nat} (ha : a < A) (hb : b < B) : a * b < A * B :=
+  Nat.mul_lt_mul_of_lt_of_le ha (Nat.le_of_lt hb) (by omega)
+
+/-- A sum of ten products of words, whose number fits in a word, is computed exactly. -/
+public theorem toNat_dot10 (x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 y0 y1 y2 y3 y4 y5 y6 y7 y8 y9 : UInt64)
+    (h : x0.toNat * y0.toNat + x1.toNat * y1.toNat + x2.toNat * y2.toNat + x3.toNat * y3.toNat +
+      x4.toNat * y4.toNat + x5.toNat * y5.toNat + x6.toNat * y6.toNat + x7.toNat * y7.toNat +
+      x8.toNat * y8.toNat + x9.toNat * y9.toNat < 2 ^ 64) :
+    (x0 * y0 + x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4 + x5 * y5 + x6 * y6 + x7 * y7 + x8 * y8 +
+      x9 * y9).toNat = x0.toNat * y0.toNat + x1.toNat * y1.toNat + x2.toNat * y2.toNat +
+      x3.toNat * y3.toNat + x4.toNat * y4.toNat + x5.toNat * y5.toNat + x6.toNat * y6.toNat +
+      x7.toNat * y7.toNat + x8.toNat * y8.toNat + x9.toNat * y9.toNat := by
+  simp only [UInt64.toNat_add, UInt64.toNat_mul]; omega
+
+/-! ## The product -/
+
+/-- The product of two numbers in limbs, as `feMul` sums it in ten columns, with `19 g` for the
+products past `2^255`, which is 19 modulo the prime, and `2 f` for the products of two odd limbs,
+whose offsets sum to one more than their column's. The columns and the products past `2^255`
+sum to the product. -/
+public theorem limb_product (f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 : Nat) :
+    (f0 * g0 + (f1 * 2) * (g9 * 19) + f2 * (g8 * 19) + (f3 * 2) * (g7 * 19) + f4 * (g6 * 19) +
+      (f5 * 2) * (g5 * 19) + f6 * (g4 * 19) + (f7 * 2) * (g3 * 19) + f8 * (g2 * 19) +
+      (f9 * 2) * (g1 * 19)) + 2 ^ 26 * (f0 * g1 + f1 * g0 + f2 * (g9 * 19) + f3 * (g8 * 19) +
+      f4 * (g7 * 19) + f5 * (g6 * 19) + f6 * (g5 * 19) + f7 * (g4 * 19) + f8 * (g3 * 19) +
+      f9 * (g2 * 19)) + 2 ^ 51 * (f0 * g2 + (f1 * 2) * g1 + f2 * g0 + (f3 * 2) * (g9 * 19) +
+      f4 * (g8 * 19) + (f5 * 2) * (g7 * 19) + f6 * (g6 * 19) + (f7 * 2) * (g5 * 19) +
+      f8 * (g4 * 19) + (f9 * 2) * (g3 * 19)) + 2 ^ 77 * (f0 * g3 + f1 * g2 + f2 * g1 + f3 * g0 +
+      f4 * (g9 * 19) + f5 * (g8 * 19) + f6 * (g7 * 19) + f7 * (g6 * 19) + f8 * (g5 * 19) +
+      f9 * (g4 * 19)) + 2 ^ 102 * (f0 * g4 + (f1 * 2) * g3 + f2 * g2 + (f3 * 2) * g1 + f4 * g0 +
+      (f5 * 2) * (g9 * 19) + f6 * (g8 * 19) + (f7 * 2) * (g7 * 19) + f8 * (g6 * 19) +
+      (f9 * 2) * (g5 * 19)) + 2 ^ 128 * (f0 * g5 + f1 * g4 + f2 * g3 + f3 * g2 + f4 * g1 +
+      f5 * g0 + f6 * (g9 * 19) + f7 * (g8 * 19) + f8 * (g7 * 19) + f9 * (g6 * 19)) +
+      2 ^ 153 * (f0 * g6 + (f1 * 2) * g5 + f2 * g4 + (f3 * 2) * g3 + f4 * g2 + (f5 * 2) * g1 +
+      f6 * g0 + (f7 * 2) * (g9 * 19) + f8 * (g8 * 19) + (f9 * 2) * (g7 * 19)) +
+      2 ^ 179 * (f0 * g7 + f1 * g6 + f2 * g5 + f3 * g4 + f4 * g3 + f5 * g2 + f6 * g1 + f7 * g0 +
+      f8 * (g9 * 19) + f9 * (g8 * 19)) + 2 ^ 204 * (f0 * g8 + (f1 * 2) * g7 + f2 * g6 +
+      (f3 * 2) * g5 + f4 * g4 + (f5 * 2) * g3 + f6 * g2 + (f7 * 2) * g1 + f8 * g0 +
+      (f9 * 2) * (g9 * 19)) + 2 ^ 230 * (f0 * g9 + f1 * g8 + f2 * g7 + f3 * g6 + f4 * g5 +
+      f5 * g4 + f6 * g3 + f7 * g2 + f8 * g1 + f9 * g0) +
+    prime * ((2 * f1 * g9) + (f2 * g8) + 2 ^ 26 * (f2 * g9) + (2 * f3 * g7) +
+      2 ^ 26 * (f3 * g8) + 2 ^ 51 * (2 * f3 * g9) + (f4 * g6) + 2 ^ 26 * (f4 * g7) +
+      2 ^ 51 * (f4 * g8) + 2 ^ 77 * (f4 * g9) + (2 * f5 * g5) + 2 ^ 26 * (f5 * g6) +
+      2 ^ 51 * (2 * f5 * g7) + 2 ^ 77 * (f5 * g8) + 2 ^ 102 * (2 * f5 * g9) + (f6 * g4) +
+      2 ^ 26 * (f6 * g5) + 2 ^ 51 * (f6 * g6) + 2 ^ 77 * (f6 * g7) + 2 ^ 102 * (f6 * g8) +
+      2 ^ 128 * (f6 * g9) + (2 * f7 * g3) + 2 ^ 26 * (f7 * g4) + 2 ^ 51 * (2 * f7 * g5) +
+      2 ^ 77 * (f7 * g6) + 2 ^ 102 * (2 * f7 * g7) + 2 ^ 128 * (f7 * g8) +
+      2 ^ 153 * (2 * f7 * g9) + (f8 * g2) + 2 ^ 26 * (f8 * g3) + 2 ^ 51 * (f8 * g4) +
+      2 ^ 77 * (f8 * g5) + 2 ^ 102 * (f8 * g6) + 2 ^ 128 * (f8 * g7) + 2 ^ 153 * (f8 * g8) +
+      2 ^ 179 * (f8 * g9) + (2 * f9 * g1) + 2 ^ 26 * (f9 * g2) + 2 ^ 51 * (2 * f9 * g3) +
+      2 ^ 77 * (f9 * g4) + 2 ^ 102 * (2 * f9 * g5) + 2 ^ 128 * (f9 * g6) +
+      2 ^ 153 * (2 * f9 * g7) + 2 ^ 179 * (f9 * g8) + 2 ^ 204 * (2 * f9 * g9)) =
+    val f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 * val g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 := by
+  unfold val prime; grind
+
+/-- The ten columns of the product of two loose elements, on words: every product and column
+sum fits in a word, so the code's arithmetic is exact, each column is below `3 * 2^62`, and the
+columns stand for the product modulo the prime, by `limb_product`. -/
+public theorem mulCols (f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 g0 g1 g2 g3 g4 g5 g6 g7 g8 g9 : UInt64)
+    (hf : f0.toNat < 3 * 2 ^ 26 ∧ f1.toNat < 3 * 2 ^ 26 ∧ f2.toNat < 3 * 2 ^ 26 ∧
+      f3.toNat < 3 * 2 ^ 26 ∧ f4.toNat < 3 * 2 ^ 26 ∧ f5.toNat < 3 * 2 ^ 26 ∧
+      f6.toNat < 3 * 2 ^ 26 ∧ f7.toNat < 3 * 2 ^ 26 ∧ f8.toNat < 3 * 2 ^ 26 ∧
+      f9.toNat < 3 * 2 ^ 26)
+    (hg : g0.toNat < 3 * 2 ^ 26 ∧ g1.toNat < 3 * 2 ^ 26 ∧ g2.toNat < 3 * 2 ^ 26 ∧
+      g3.toNat < 3 * 2 ^ 26 ∧ g4.toNat < 3 * 2 ^ 26 ∧ g5.toNat < 3 * 2 ^ 26 ∧
+      g6.toNat < 3 * 2 ^ 26 ∧ g7.toNat < 3 * 2 ^ 26 ∧ g8.toNat < 3 * 2 ^ 26 ∧
+      g9.toNat < 3 * 2 ^ 26) :
+    let f1_2 := f1 * 2
+    let f3_2 := f3 * 2
+    let f5_2 := f5 * 2
+    let f7_2 := f7 * 2
+    let f9_2 := f9 * 2
+    let g1_19 := g1 * 19
+    let g2_19 := g2 * 19
+    let g3_19 := g3 * 19
+    let g4_19 := g4 * 19
+    let g5_19 := g5 * 19
+    let g6_19 := g6 * 19
+    let g7_19 := g7 * 19
+    let g8_19 := g8 * 19
+    let g9_19 := g9 * 19
+    let c0 := f0 * g0 + f1_2 * g9_19 + f2 * g8_19 + f3_2 * g7_19 + f4 * g6_19 + f5_2 * g5_19 +
+      f6 * g4_19 + f7_2 * g3_19 + f8 * g2_19 + f9_2 * g1_19
+    let c1 := f0 * g1 + f1 * g0 + f2 * g9_19 + f3 * g8_19 + f4 * g7_19 + f5 * g6_19 +
+      f6 * g5_19 + f7 * g4_19 + f8 * g3_19 + f9 * g2_19
+    let c2 := f0 * g2 + f1_2 * g1 + f2 * g0 + f3_2 * g9_19 + f4 * g8_19 + f5_2 * g7_19 +
+      f6 * g6_19 + f7_2 * g5_19 + f8 * g4_19 + f9_2 * g3_19
+    let c3 := f0 * g3 + f1 * g2 + f2 * g1 + f3 * g0 + f4 * g9_19 + f5 * g8_19 + f6 * g7_19 +
+      f7 * g6_19 + f8 * g5_19 + f9 * g4_19
+    let c4 := f0 * g4 + f1_2 * g3 + f2 * g2 + f3_2 * g1 + f4 * g0 + f5_2 * g9_19 + f6 * g8_19 +
+      f7_2 * g7_19 + f8 * g6_19 + f9_2 * g5_19
+    let c5 := f0 * g5 + f1 * g4 + f2 * g3 + f3 * g2 + f4 * g1 + f5 * g0 + f6 * g9_19 +
+      f7 * g8_19 + f8 * g7_19 + f9 * g6_19
+    let c6 := f0 * g6 + f1_2 * g5 + f2 * g4 + f3_2 * g3 + f4 * g2 + f5_2 * g1 + f6 * g0 +
+      f7_2 * g9_19 + f8 * g8_19 + f9_2 * g7_19
+    let c7 := f0 * g7 + f1 * g6 + f2 * g5 + f3 * g4 + f4 * g3 + f5 * g2 + f6 * g1 + f7 * g0 +
+      f8 * g9_19 + f9 * g8_19
+    let c8 := f0 * g8 + f1_2 * g7 + f2 * g6 + f3_2 * g5 + f4 * g4 + f5_2 * g3 + f6 * g2 +
+      f7_2 * g1 + f8 * g0 + f9_2 * g9_19
+    let c9 := f0 * g9 + f1 * g8 + f2 * g7 + f3 * g6 + f4 * g5 + f5 * g4 + f6 * g3 + f7 * g2 +
+      f8 * g1 + f9 * g0
+    (c0.toNat < 3 * 2 ^ 62 ∧ c1.toNat < 3 * 2 ^ 62 ∧ c2.toNat < 3 * 2 ^ 62 ∧
+      c3.toNat < 3 * 2 ^ 62 ∧ c4.toNat < 3 * 2 ^ 62 ∧ c5.toNat < 3 * 2 ^ 62 ∧
+      c6.toNat < 3 * 2 ^ 62 ∧ c7.toNat < 3 * 2 ^ 62 ∧ c8.toNat < 3 * 2 ^ 62 ∧
+      c9.toNat < 3 * 2 ^ 62) ∧
+    val c0.toNat c1.toNat c2.toNat c3.toNat c4.toNat
+      c5.toNat c6.toNat c7.toNat c8.toNat c9.toNat % prime =
+      val f0.toNat f1.toNat f2.toNat f3.toNat f4.toNat
+        f5.toNat f6.toNat f7.toNat f8.toNat f9.toNat *
+      val g0.toNat g1.toNat g2.toNat g3.toNat g4.toNat
+        g5.toNat g6.toNat g7.toNat g8.toNat g9.toNat % prime := by
+  intro f1_2 f3_2 f5_2 f7_2 f9_2 g1_19 g2_19 g3_19 g4_19 g5_19 g6_19 g7_19 g8_19 g9_19 c0 c1 c2 c3
+    c4 c5 c6 c7 c8 c9
+  obtain ⟨hf0, hf1, hf2, hf3, hf4, hf5, hf6, hf7, hf8, hf9⟩ := hf
+  obtain ⟨hg0, hg1, hg2, hg3, hg4, hg5, hg6, hg7, hg8, hg9⟩ := hg
+  -- the doubled and the multiplied limbs fit, and so does every product of two
+  have e1_2 : f1_2.toNat = f1.toNat * 2 := by
+    simp only [f1_2, UInt64.toNat_mul]; simp; omega
+  have e3_2 : f3_2.toNat = f3.toNat * 2 := by
+    simp only [f3_2, UInt64.toNat_mul]; simp; omega
+  have e5_2 : f5_2.toNat = f5.toNat * 2 := by
+    simp only [f5_2, UInt64.toNat_mul]; simp; omega
+  have e7_2 : f7_2.toNat = f7.toNat * 2 := by
+    simp only [f7_2, UInt64.toNat_mul]; simp; omega
+  have e9_2 : f9_2.toNat = f9.toNat * 2 := by
+    simp only [f9_2, UInt64.toNat_mul]; simp; omega
+  have e1_19 : g1_19.toNat = g1.toNat * 19 := by
+    simp only [g1_19, UInt64.toNat_mul]; simp; omega
+  have e2_19 : g2_19.toNat = g2.toNat * 19 := by
+    simp only [g2_19, UInt64.toNat_mul]; simp; omega
+  have e3_19 : g3_19.toNat = g3.toNat * 19 := by
+    simp only [g3_19, UInt64.toNat_mul]; simp; omega
+  have e4_19 : g4_19.toNat = g4.toNat * 19 := by
+    simp only [g4_19, UInt64.toNat_mul]; simp; omega
+  have e5_19 : g5_19.toNat = g5.toNat * 19 := by
+    simp only [g5_19, UInt64.toNat_mul]; simp; omega
+  have e6_19 : g6_19.toNat = g6.toNat * 19 := by
+    simp only [g6_19, UInt64.toNat_mul]; simp; omega
+  have e7_19 : g7_19.toNat = g7.toNat * 19 := by
+    simp only [g7_19, UInt64.toNat_mul]; simp; omega
+  have e8_19 : g8_19.toNat = g8.toNat * 19 := by
+    simp only [g8_19, UInt64.toNat_mul]; simp; omega
+  have e9_19 : g9_19.toNat = g9.toNat * 19 := by
+    simp only [g9_19, UInt64.toNat_mul]; simp; omega
+  have b1_2 : f1.toNat * 2 < 6 * 2 ^ 26 := by omega
+  have b3_2 : f3.toNat * 2 < 6 * 2 ^ 26 := by omega
+  have b5_2 : f5.toNat * 2 < 6 * 2 ^ 26 := by omega
+  have b7_2 : f7.toNat * 2 < 6 * 2 ^ 26 := by omega
+  have b9_2 : f9.toNat * 2 < 6 * 2 ^ 26 := by omega
+  have b1_19 : g1.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b2_19 : g2.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b3_19 : g3.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b4_19 : g4.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b5_19 : g5.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b6_19 : g6.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b7_19 : g7.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b8_19 : g8.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have b9_19 : g9.toNat * 19 < 57 * 2 ^ 26 := by omega
+  have := mul_lt_of hf0 hg0
+  have := mul_lt_of b1_2 b9_19
+  have := mul_lt_of hf2 b8_19
+  have := mul_lt_of b3_2 b7_19
+  have := mul_lt_of hf4 b6_19
+  have := mul_lt_of b5_2 b5_19
+  have := mul_lt_of hf6 b4_19
+  have := mul_lt_of b7_2 b3_19
+  have := mul_lt_of hf8 b2_19
+  have := mul_lt_of b9_2 b1_19
+  have := mul_lt_of hf0 hg1
+  have := mul_lt_of hf1 hg0
+  have := mul_lt_of hf2 b9_19
+  have := mul_lt_of hf3 b8_19
+  have := mul_lt_of hf4 b7_19
+  have := mul_lt_of hf5 b6_19
+  have := mul_lt_of hf6 b5_19
+  have := mul_lt_of hf7 b4_19
+  have := mul_lt_of hf8 b3_19
+  have := mul_lt_of hf9 b2_19
+  have := mul_lt_of hf0 hg2
+  have := mul_lt_of b1_2 hg1
+  have := mul_lt_of hf2 hg0
+  have := mul_lt_of b3_2 b9_19
+  have := mul_lt_of hf4 b8_19
+  have := mul_lt_of b5_2 b7_19
+  have := mul_lt_of hf6 b6_19
+  have := mul_lt_of b7_2 b5_19
+  have := mul_lt_of hf8 b4_19
+  have := mul_lt_of b9_2 b3_19
+  have := mul_lt_of hf0 hg3
+  have := mul_lt_of hf1 hg2
+  have := mul_lt_of hf2 hg1
+  have := mul_lt_of hf3 hg0
+  have := mul_lt_of hf4 b9_19
+  have := mul_lt_of hf5 b8_19
+  have := mul_lt_of hf6 b7_19
+  have := mul_lt_of hf7 b6_19
+  have := mul_lt_of hf8 b5_19
+  have := mul_lt_of hf9 b4_19
+  have := mul_lt_of hf0 hg4
+  have := mul_lt_of b1_2 hg3
+  have := mul_lt_of hf2 hg2
+  have := mul_lt_of b3_2 hg1
+  have := mul_lt_of hf4 hg0
+  have := mul_lt_of b5_2 b9_19
+  have := mul_lt_of hf6 b8_19
+  have := mul_lt_of b7_2 b7_19
+  have := mul_lt_of hf8 b6_19
+  have := mul_lt_of b9_2 b5_19
+  have := mul_lt_of hf0 hg5
+  have := mul_lt_of hf1 hg4
+  have := mul_lt_of hf2 hg3
+  have := mul_lt_of hf3 hg2
+  have := mul_lt_of hf4 hg1
+  have := mul_lt_of hf5 hg0
+  have := mul_lt_of hf6 b9_19
+  have := mul_lt_of hf7 b8_19
+  have := mul_lt_of hf8 b7_19
+  have := mul_lt_of hf9 b6_19
+  have := mul_lt_of hf0 hg6
+  have := mul_lt_of b1_2 hg5
+  have := mul_lt_of hf2 hg4
+  have := mul_lt_of b3_2 hg3
+  have := mul_lt_of hf4 hg2
+  have := mul_lt_of b5_2 hg1
+  have := mul_lt_of hf6 hg0
+  have := mul_lt_of b7_2 b9_19
+  have := mul_lt_of hf8 b8_19
+  have := mul_lt_of b9_2 b7_19
+  have := mul_lt_of hf0 hg7
+  have := mul_lt_of hf1 hg6
+  have := mul_lt_of hf2 hg5
+  have := mul_lt_of hf3 hg4
+  have := mul_lt_of hf4 hg3
+  have := mul_lt_of hf5 hg2
+  have := mul_lt_of hf6 hg1
+  have := mul_lt_of hf7 hg0
+  have := mul_lt_of hf8 b9_19
+  have := mul_lt_of hf9 b8_19
+  have := mul_lt_of hf0 hg8
+  have := mul_lt_of b1_2 hg7
+  have := mul_lt_of hf2 hg6
+  have := mul_lt_of b3_2 hg5
+  have := mul_lt_of hf4 hg4
+  have := mul_lt_of b5_2 hg3
+  have := mul_lt_of hf6 hg2
+  have := mul_lt_of b7_2 hg1
+  have := mul_lt_of hf8 hg0
+  have := mul_lt_of b9_2 b9_19
+  have := mul_lt_of hf0 hg9
+  have := mul_lt_of hf1 hg8
+  have := mul_lt_of hf2 hg7
+  have := mul_lt_of hf3 hg6
+  have := mul_lt_of hf4 hg5
+  have := mul_lt_of hf5 hg4
+  have := mul_lt_of hf6 hg3
+  have := mul_lt_of hf7 hg2
+  have := mul_lt_of hf8 hg1
+  have := mul_lt_of hf9 hg0
+  -- each column fits in a word
+  have hc0 : c0.toNat = _ := toNat_dot10 f0 f1_2 f2 f3_2 f4 f5_2 f6 f7_2 f8 f9_2
+    g0 g9_19 g8_19 g7_19 g6_19 g5_19 g4_19 g3_19 g2_19 g1_19
+      (by simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e1_19, e2_19, e3_19, e4_19, e5_19, e6_19,
+        e7_19, e8_19, e9_19]; omega)
+  have hc1 : c1.toNat = _ := toNat_dot10 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
+    g1 g0 g9_19 g8_19 g7_19 g6_19 g5_19 g4_19 g3_19 g2_19
+      (by simp only [e2_19, e3_19, e4_19, e5_19, e6_19, e7_19, e8_19, e9_19]; omega)
+  have hc2 : c2.toNat = _ := toNat_dot10 f0 f1_2 f2 f3_2 f4 f5_2 f6 f7_2 f8 f9_2
+    g2 g1 g0 g9_19 g8_19 g7_19 g6_19 g5_19 g4_19 g3_19
+      (by simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e3_19, e4_19, e5_19, e6_19, e7_19, e8_19,
+        e9_19]; omega)
+  have hc3 : c3.toNat = _ := toNat_dot10 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
+    g3 g2 g1 g0 g9_19 g8_19 g7_19 g6_19 g5_19 g4_19
+      (by simp only [e4_19, e5_19, e6_19, e7_19, e8_19, e9_19]; omega)
+  have hc4 : c4.toNat = _ := toNat_dot10 f0 f1_2 f2 f3_2 f4 f5_2 f6 f7_2 f8 f9_2
+    g4 g3 g2 g1 g0 g9_19 g8_19 g7_19 g6_19 g5_19
+      (by simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e5_19, e6_19, e7_19, e8_19, e9_19]; omega)
+  have hc5 : c5.toNat = _ := toNat_dot10 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
+    g5 g4 g3 g2 g1 g0 g9_19 g8_19 g7_19 g6_19
+      (by simp only [e6_19, e7_19, e8_19, e9_19]; omega)
+  have hc6 : c6.toNat = _ := toNat_dot10 f0 f1_2 f2 f3_2 f4 f5_2 f6 f7_2 f8 f9_2
+    g6 g5 g4 g3 g2 g1 g0 g9_19 g8_19 g7_19
+      (by simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e7_19, e8_19, e9_19]; omega)
+  have hc7 : c7.toNat = _ := toNat_dot10 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
+    g7 g6 g5 g4 g3 g2 g1 g0 g9_19 g8_19
+      (by simp only [e8_19, e9_19]; omega)
+  have hc8 : c8.toNat = _ := toNat_dot10 f0 f1_2 f2 f3_2 f4 f5_2 f6 f7_2 f8 f9_2
+    g8 g7 g6 g5 g4 g3 g2 g1 g0 g9_19
+      (by simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e9_19]; omega)
+  have hc9 : c9.toNat = _ := toNat_dot10 f0 f1 f2 f3 f4 f5 f6 f7 f8 f9
+    g9 g8 g7 g6 g5 g4 g3 g2 g1 g0 (by omega)
+  simp only [e1_2, e3_2, e5_2, e7_2, e9_2, e1_19, e2_19, e3_19, e4_19, e5_19, e6_19, e7_19, e8_19,
+    e9_19] at *
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega,
+    by omega, by omega, by omega⟩, ?_⟩
+  rw [hc0, hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, ← limb_product,
+    Nat.add_mul_mod_self_left]
+  rfl
+
+/-- The carry of `feCarry`, on words: each limb carried into the next, the carry out of the top
+limb back into the bottom one times 19, and the bottom one carried once more. The limbs that
+result are reduced, and their number is the one carried modulo the prime, since `2^255` is 19
+modulo the prime. -/
+public theorem carry (h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 : UInt64)
+    (hh : h0.toNat < 3 * 2 ^ 62 ∧ h1.toNat < 3 * 2 ^ 62 ∧ h2.toNat < 3 * 2 ^ 62 ∧
+      h3.toNat < 3 * 2 ^ 62 ∧ h4.toNat < 3 * 2 ^ 62 ∧ h5.toNat < 3 * 2 ^ 62 ∧
+      h6.toNat < 3 * 2 ^ 62 ∧ h7.toNat < 3 * 2 ^ 62 ∧ h8.toNat < 3 * 2 ^ 62 ∧
+      h9.toNat < 3 * 2 ^ 62) :
+    let a1 := h1 + (h0 >>> 26)
+    let b0 := h0 &&& 0x3ffffff
+    let a2 := h2 + (a1 >>> 25)
+    let b1 := a1 &&& 0x1ffffff
+    let a3 := h3 + (a2 >>> 26)
+    let b2 := a2 &&& 0x3ffffff
+    let a4 := h4 + (a3 >>> 25)
+    let b3 := a3 &&& 0x1ffffff
+    let a5 := h5 + (a4 >>> 26)
+    let b4 := a4 &&& 0x3ffffff
+    let a6 := h6 + (a5 >>> 25)
+    let b5 := a5 &&& 0x1ffffff
+    let a7 := h7 + (a6 >>> 26)
+    let b6 := a6 &&& 0x3ffffff
+    let a8 := h8 + (a7 >>> 25)
+    let b7 := a7 &&& 0x1ffffff
+    let a9 := h9 + (a8 >>> 26)
+    let b8 := a8 &&& 0x3ffffff
+    let e0 := b0 + (a9 >>> 25) * 19
+    let b9 := a9 &&& 0x1ffffff
+    let c1 := b1 + (e0 >>> 26)
+    let c0 := e0 &&& 0x3ffffff
+    (c0.toNat < 2 ^ 26 ∧ c1.toNat < 2 ^ 26 ∧ b2.toNat < 2 ^ 26 ∧ b3.toNat < 2 ^ 25 ∧
+      b4.toNat < 2 ^ 26 ∧ b5.toNat < 2 ^ 25 ∧ b6.toNat < 2 ^ 26 ∧ b7.toNat < 2 ^ 25 ∧
+      b8.toNat < 2 ^ 26 ∧ b9.toNat < 2 ^ 25) ∧
+    val c0.toNat c1.toNat b2.toNat b3.toNat b4.toNat
+      b5.toNat b6.toNat b7.toNat b8.toNat b9.toNat % prime =
+    val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat
+      h5.toNat h6.toNat h7.toNat h8.toNat h9.toNat % prime := by
+  intro a1 b0 a2 b1 a3 b2 a4 b3 a5 b4 a6 b5 a7 b6 a8 b7 a9 b8 e0 b9 c1 c0
+  obtain ⟨hh0, hh1, hh2, hh3, hh4, hh5, hh6, hh7, hh8, hh9⟩ := hh
+  -- each carry fits, since no limb comes near `2^64`
+  have ha1 : a1.toNat = h1.toNat + h0.toNat / 2 ^ 26 := by
+    simp only [a1, UInt64.toNat_add, toNat_shr26]; omega
+  have hb0 : b0.toNat = h0.toNat % 2 ^ 26 := toNat_mask26 _
+  have ha2 : a2.toNat = h2.toNat + a1.toNat / 2 ^ 25 := by
+    simp only [a2, UInt64.toNat_add, toNat_shr25]; omega
+  have hb1 : b1.toNat = a1.toNat % 2 ^ 25 := toNat_mask25 _
+  have ha3 : a3.toNat = h3.toNat + a2.toNat / 2 ^ 26 := by
+    simp only [a3, UInt64.toNat_add, toNat_shr26]; omega
+  have hb2 : b2.toNat = a2.toNat % 2 ^ 26 := toNat_mask26 _
+  have ha4 : a4.toNat = h4.toNat + a3.toNat / 2 ^ 25 := by
+    simp only [a4, UInt64.toNat_add, toNat_shr25]; omega
+  have hb3 : b3.toNat = a3.toNat % 2 ^ 25 := toNat_mask25 _
+  have ha5 : a5.toNat = h5.toNat + a4.toNat / 2 ^ 26 := by
+    simp only [a5, UInt64.toNat_add, toNat_shr26]; omega
+  have hb4 : b4.toNat = a4.toNat % 2 ^ 26 := toNat_mask26 _
+  have ha6 : a6.toNat = h6.toNat + a5.toNat / 2 ^ 25 := by
+    simp only [a6, UInt64.toNat_add, toNat_shr25]; omega
+  have hb5 : b5.toNat = a5.toNat % 2 ^ 25 := toNat_mask25 _
+  have ha7 : a7.toNat = h7.toNat + a6.toNat / 2 ^ 26 := by
+    simp only [a7, UInt64.toNat_add, toNat_shr26]; omega
+  have hb6 : b6.toNat = a6.toNat % 2 ^ 26 := toNat_mask26 _
+  have ha8 : a8.toNat = h8.toNat + a7.toNat / 2 ^ 25 := by
+    simp only [a8, UInt64.toNat_add, toNat_shr25]; omega
+  have hb7 : b7.toNat = a7.toNat % 2 ^ 25 := toNat_mask25 _
+  have ha9 : a9.toNat = h9.toNat + a8.toNat / 2 ^ 26 := by
+    simp only [a9, UInt64.toNat_add, toNat_shr26]; omega
+  have hb8 : b8.toNat = a8.toNat % 2 ^ 26 := toNat_mask26 _
+  have he0 : e0.toNat = b0.toNat + a9.toNat / 2 ^ 25 * 19 := by
+    simp only [e0, UInt64.toNat_add, UInt64.toNat_mul, toNat_shr25, UInt64.reduceToNat]; omega
+  have hb9 : b9.toNat = a9.toNat % 2 ^ 25 := toNat_mask25 _
+  have hc1 : c1.toNat = b1.toNat + e0.toNat / 2 ^ 26 := by
+    simp only [c1, UInt64.toNat_add, toNat_shr26]; omega
+  have hc0 : c0.toNat = e0.toNat % 2 ^ 26 := toNat_mask26 _
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega,
+    by omega, by omega, by omega⟩, ?_⟩
+  -- the carries keep the number but for the top one, which comes back times 19
+  have key : val c0.toNat c1.toNat b2.toNat b3.toNat b4.toNat
+      b5.toNat b6.toNat b7.toNat b8.toNat b9.toNat + prime * (a9.toNat / 2 ^ 25) =
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat
+        h5.toNat h6.toNat h7.toNat h8.toNat h9.toNat := by
+    simp only [val, prime]; omega
+  rw [← key, Nat.add_mul_mod_self_left]
 
 -- The sum of `f` and `g`, limb by limb, without a carry.
 mp def feAdd (h : &mut Fe) (f g : &Fe) : Unit := do
@@ -60,7 +499,9 @@ mp def feSub (h : &mut Fe) (f g : &Fe) : Unit := do
 -- The limbs of `h` carried into their widths, the carry out of the top limb back into the bottom
 -- one times 19, and the bottom one carried once more, so that only the second limb may exceed its
 -- width.
-mp def feCarry (h : &mut Fe) : Unit := do
+set_option mp.autoProve false in
+mp def feCarry (h : &mut Fe)
+    ensures CarryIn h → Reduced h' ∧ feVal h' % prime = feVal h % prime : Unit := do
   let mut h0 := h[0]
   let mut h1 := h[1]
   let mut h2 := h[2]
@@ -104,10 +545,22 @@ mp def feCarry (h : &mut Fe) : Unit := do
   h[8] := h8
   h[9] := h9
 
+mp prove feCarry by
+  intro h
+  vcgen [feCarry]
+  all_goals try simp only [feCarry.Post, CarryIn, Reduced, feVal, Vector.getElem_set,
+    Nat.reduceEqDiff, ↓reduceIte]
+  -- the limbs written are those of `carry`
+  all_goals first
+    | (intro hc; exact carry _ _ _ _ _ _ _ _ _ _ hc)
+    | (exfalso; simp_all)
+
 -- The product of `f` and `g`, reduced: the ten columns of the schoolbook product, each product
 -- past `2^255` times 19 and each product of two odd limbs doubled, then carried.
 set_option mp.autoProve false in
-mp def feMul (h : &mut Fe) (f g : &Fe) : Unit := do
+mp def feMul (h : &mut Fe) (f g : &Fe)
+    ensures Loose f → Loose g → Reduced h' ∧ feVal h' % prime = feVal f * feVal g % prime :
+    Unit := do
   let f0 := f[0]
   let f1 := f[1]
   let f2 := f[2]
@@ -165,8 +618,18 @@ mp def feMul (h : &mut Fe) (f g : &Fe) : Unit := do
   feCarry (&mut h)
 
 mp prove feMul by
-  mp_vcgen
-  all_goals simp_all [feCarry.Pre, feMul.Post]
+  intro h f g
+  vcgen [feMul]
+  all_goals try simp only [feMul.Post, feCarry.Post, Loose, Reduced, CarryIn, feVal,
+    Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
+  -- the columns are those of `mulCols`, and the carry keeps their number modulo the prime
+  all_goals first
+    | (intro hf hg
+       obtain ⟨hb, hv⟩ := mulCols _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf hg
+       obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
+       exact ⟨hr, hv'.trans hv⟩)
+    | trivial
+    | (exfalso; simp_all; done)
 
 -- The product of `f` and the constant 121665 of the ladder, reduced.
 mp def feMulA24 (h : &mut Fe) (f : &Fe) : Unit := do
