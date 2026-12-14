@@ -310,8 +310,11 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
   -- a generic function is checked once, with its section variables as its parameters
   let generic ← genericVars (view.binders.push view.result)
   setGenericScope generic
+  -- a label variable is in scope while the types are read, and erased with the labels
+  let labelVars ← labelVars (view.binders.push view.result)
   let (info, body, ids) ← runTerm (!generic.isEmpty) <| withSealedBodies <|
-    checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
+    withLabelVars labelVars <|
+      checkMpDef name view.binders view.result view.body view.ensures?.isSome view.inline
   let requires? ← liftMacroM (withSizeBounds info.params view.requires?)
   let instanceCalls ← liftCoreM takeInstances
   -- the writes to guarded places, and whether the function writes a frozen field
@@ -331,6 +334,7 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
     effects := ← liftCoreM (effectSet name info.callees view.effects?)
     hasRequires := requires?.isSome
     atomic := view.atomic, hasEnsures := info.hasEnsures || view.atomic }
+  let info := { info with body := { info.body with labels := coreLabelInfo (← getEnv) info } }
   let hints ← if view.atomic then liftTermElabM (withRef id (Atomic.check info ids body))
     else pure #[]
   -- an effectful function without a trace contract gets the trivial one, `ensures True`, and so a

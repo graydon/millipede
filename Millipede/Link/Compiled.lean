@@ -292,6 +292,7 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
   split at compiled; · cases compiled
   rename_i checked checkedOk
   split at compiled; · cases compiled
+  split at compiled; · cases compiled
   rename_i rewritten rewrittenOk
   split at compiled; · cases compiled
   rename_i recheckedOk

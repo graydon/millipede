@@ -111,6 +111,46 @@ inductive Callee where
   | syscall (number : Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- A label of a function's signature over the two labels public and secret, which Core's label
+check reads: secret when `secret` is, or when one of the function's label variables `vars` is
+instantiated secret. This is data. -/
+structure SigLabel where
+  /-- whether the label is secret whatever its variables are -/
+  secret : Bool := false
+  /-- the label variables it joins, by number -/
+  vars : List Nat := []
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The label at an instantiation `inst` of the label variables. -/
+def SigLabel.at (inst : Nat → Bool) (label : SigLabel) : Bool := label.secret || label.vars.any inst
+
+/-- The labels of a function's parameters and results, which its declaration publishes to callers.
+This is data. -/
+structure FnLabels where
+  /-- the number of label variables -/
+  vars : Nat := 0
+  /-- the label of each parameter, in order -/
+  params : List SigLabel := []
+  /-- the label of the final value of each exclusive reference or slice parameter, in order -/
+  finals : List SigLabel := []
+  /-- the label of the result -/
+  result : SigLabel := {}
+  /-- whether a call may append events to the world -/
+  effectful : Bool := true
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What Core's label check reads of a function: its own labels, the labels the declaration of
+each function and extern it calls publishes, and whether it releases information with `declassify`
+or `endorse`, which makes its labels trusted as an extern's are. This is data. -/
+structure LabelInfo where
+  /-- the function's own labels -/
+  own : FnLabels
+  /-- the labels of each callee, as the elaborator read them from its declaration -/
+  callees : List (Callee × FnLabels)
+  /-- whether the body releases information, so that Core does not check it -/
+  releases : Bool := false
+  deriving Repr, Inhabited
+
 mutual
 /-- A place, a variable or a part of one. -/
 inductive Place where
@@ -224,6 +264,8 @@ structure Fn where
   body name type parameter `k` as `Generic.typeHole k` and size parameter `k` as
   `Generic.sizeHole k`, and the function is compiled only as its instances -/
   params : List GenericParam := []
+  /-- the labels the label check reads, none for a function that names no label -/
+  labels : Option LabelInfo := none
 
 /-- A Millipede module as Core: its functions in order of definition, and the signatures of the
 functions it imports. A function calls only functions before it or imports. This is data, the

@@ -42,15 +42,31 @@ structure CapSig where
   deriving Inhabited
 
 /-- The labels of a function's parameters and result, which callers' checks read and nothing
-after the elaborator does. Each is the join of the labels written in the type, reduced, or `none`
-for a type without labels, which has the least label. This is data. -/
+after the elaborator does. A label is a constant part joined with some of the function's label
+variables. The constant part is the join of the constant labels written in the type, reduced, or
+`none` when it is the least label. This is data. -/
 structure LabelSig where
-  /-- the label of each parameter as a caller writes it, capabilities included, in order -/
+  /-- the constant part of the label of each parameter as a caller writes it, capabilities
+  included, in order -/
   params : List (Option Expr) := []
-  /-- the label of the result -/
+  /-- the constant part of the label of the result -/
   result : Option Expr := none
   /-- whether the body was checked in constant-time mode -/
   constantTime : Bool := false
+  /-- the names of the function's label variables; variable `k` is the `k`th -/
+  vars : List Name := []
+  /-- the label variables each parameter's label joins, by index into `vars`, in the order of
+  `params` -/
+  paramVars : List (List Nat) := []
+  /-- the label variables the result's label joins -/
+  resultVars : List Nat := []
+  /-- whether the label check walked the body, which it does when the function, its `let`s or its
+  callees name a label -/
+  checked : Bool := false
+  /-- whether the body uses `declassify` or `endorse` -/
+  releases : Bool := false
+  /-- the Lean type of the labels, when the function names any -/
+  lattice : Option Expr := none
   deriving Inhabited
 
 /-- The declaration record of a Millipede function or extern: what a caller's check, its normal

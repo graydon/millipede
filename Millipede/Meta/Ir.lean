@@ -39,6 +39,9 @@ deriving instance Repr for Core.Place, Core.Exp, Core.ExpList
 deriving instance ToExpr for Core.GenericParam
 deriving instance ToExpr for Core.GenericArg
 deriving instance ToExpr for Core.Instance
+deriving instance ToExpr for Core.SigLabel
+deriving instance ToExpr for Core.FnLabels
+deriving instance ToExpr for Core.LabelInfo
 deriving instance ToExpr for Core.Fn
 deriving instance Repr for Core.Fn
 
