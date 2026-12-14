@@ -12,8 +12,8 @@ four, and a nibble of 15 is extended by the following bytes, each added to it, u
 that is not 255. A match copies `length` bytes from `offset` bytes back in the output, which may
 overlap the bytes it writes. The last sequence of a block has literals and no match.
 
-`decodeBlock` decompresses a block of at most `n` bytes, where `n` is the capacity of the array
-that holds it, through a read cursor over its input and a write cursor over its output. It is
+`decodeBlock` decompresses a block of at most `n` bytes into at most `m`, where `n` and `m` are
+the capacities of the arrays that hold them, through a read cursor over its input and a write cursor over its output. It is
 memory-safe for every input, which its proved specification says, because each read and write is
 guarded by a test of the cursor's room and each match is tested against the bytes written. It is
 one loop that consumes one input byte per iteration, as a machine over the parts of a sequence,
@@ -38,6 +38,8 @@ open Millipede
 
 -- the capacity of the array that holds a compressed block
 variable {n : Nat}
+-- the capacity of the array a block decompresses into
+variable {m : Nat}
 
 /-! ## Decompression -/
 
@@ -45,10 +47,9 @@ variable {n : Nat}
 -- literal length's extension, 2 the literals, 3 and 4 the offset, 5 the match length's extension.
 -- The block may end only after its literals, in state 3. Every index is guarded by a test on the
 -- spot, so the loop needs no invariant beyond what the cursors' types give.
-mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut [UInt8])
-    requires n ≤ sizeMax : Result Unit usize := do
+mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt8 m))
+    requires srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax : Result Unit usize := do
   let mut c := src.cursor
-  if srcLen > c.len then return err ()
   c.dropBack (c.len - srcLen)
   let mut w := dst.writer
   let mut state : UInt64 := 0
@@ -152,7 +153,7 @@ mp prove matchLength by
 -- `anchor ≤ pos ≤ len`; every other bound comes from a test or a callee's contract.
 set_option mp.autoProve false in
 mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mut [UInt8])
-    requires src.len ≤ 65536 : Result Unit usize := do
+    requires src.len ≤ 65536 ensures ∀ k, result = ok k → k ≤ dst.len : Result Unit usize := do
   let len := src.len
   let mut w := dst.sticky
   let mut anchor : usize := 0
