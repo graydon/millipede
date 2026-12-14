@@ -9,3 +9,4 @@ public import Millipede.Meta.Program
 public import Millipede.Meta.Accessor
 public import Millipede.Meta.Layout
 public import Millipede.Meta.GuardCommand
+public import Millipede.Meta.VcNames

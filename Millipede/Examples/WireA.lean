@@ -86,7 +86,9 @@ end fields
 
 mp def putBytes (w : &mut Writer UInt8) (src : &[UInt8]) requires w.pos + src.len ≤ w.end
     ensures w'.written = w.written ++ src.toList.map UInt8.toNat : Unit := do
-  for b in src do
+  -- the bytes of `src` before the current one are written, and the position follows them
+  for b in src invariant pref _ => w'.lo = w.lo + pref.length ∧ w'.hi = w.hi ∧
+      w'.written = w.written ++ (src.toList.take pref.length).map UInt8.toNat do
     w.put b
 
 /-- A loop over the positions of a slice of `n` elements runs `n` times. -/
@@ -99,15 +101,9 @@ theorem getElem_toVector (s : Slice UInt8) (i : Nat) (h : i < s.len) :
   simp [Slice.toVector]
 
 mp prove putBytes by
-  intro w_data w src
-  vcgen [putBytes, putBytes.Pre, putBytes.Post] invariants
-    · fun pref _ (s : Option Empty × Arr UInt8 w_data.len × Window w.lo w.hi) =>
-        s.2.2.lo = w.lo + pref.length ∧ s.2.2.hi = w.hi ∧
-        written (s.2.1.toList.map UInt8.toNat) s.2.2.lo =
-          written (w_data.toList.map UInt8.toNat) w.lo ++ (src.toList.take pref.length).map UInt8.toNat
-  -- the loop over the positions of `src` has written the bytes before the current one, and has
-  -- room for the current one
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  mp_vcgen
+  -- each iteration writes the current byte, for which the writer has room
+  all_goals try have := Range.split_usize hsplit
   all_goals try simp only [range_length, getElem_toVector] at *
   all_goals grind [putBytes.Pre, putBytes.Post, List.take_succ_eq_append_getElem]
 
