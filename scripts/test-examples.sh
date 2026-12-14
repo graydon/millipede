@@ -31,6 +31,15 @@
 # into a frame for `lz4d`, and both must give the file back. Frames that lz4ref.py corrupts must
 # make `lz4d` exit with 0, 1 or 2, never by a signal or a timeout.
 #
+# The reactors `gunzip` and `gzip` of Millipede/Examples/GzipTool.lean read and write through the
+# same C functions. Each file of the corpus that scripts/examples/gzipcorpus.py writes must come
+# back unchanged when the system's `gzip -c` compresses it and `gunzip` decompresses it, and when
+# `gzip` compresses it and `gzip -dc` decompresses it. Files that `gzip` writes at levels 1 and 9,
+# and two members joined, must decompress too. Copies of a gzip file that gzipcorpus.py corrupts,
+# with a changed CRC or length, cut short or with a flipped bit, must make `gunzip` exit with 1 or
+# 2. The seeded link replaces `verdict` with one that accepts every trailer, and the corrupted
+# copies must then be caught.
+#
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
 # `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
@@ -65,7 +74,7 @@ lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeM
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
 mkdir -p "$clean/examples" "$clean/upper" "$clean/http" "$clean/capupper" "$clean/targets" \
-  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc"
+  "$clean/line" "$clean/lz4" "$clean/kv" "$clean/crc" "$clean/gzip/c"
 gcc -O2 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/bufio.o" "$corpus/bufio.c" || exit 1
 cat >"$work/emit.lean" <<EOF
@@ -78,6 +87,7 @@ import Millipede.Examples.WireB
 import Millipede.Examples.LineServer
 import Millipede.Examples.KvServer
 import Millipede.Examples.Lz4
+import Millipede.Examples.GzipTool
 import Millipede.Examples.Aead
 import Millipede.Examples.CrcRecords
 import Millipede.Examples.Record
@@ -119,6 +129,19 @@ mp emit Millipede.Examples.CrcRecords "$clean/crc/crcrecords.o"
 mp build Millipede.Examples.CrcRecords.crcRecords "$clean/crc/crcRecords.run" c ["$work/sys.o"]
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
+mp emit Millipede.Lib.Bytes "$clean/gzip/bytes.o"
+mp emit Millipede.Lib.Writer "$clean/gzip/writer.o"
+mp emit Millipede.Lib.BitCursor "$clean/gzip/bitcursor.o"
+mp emit Millipede.Examples.Ipv4 "$clean/gzip/ipv4.o"
+mp emit Millipede.Examples.Udp "$clean/gzip/udp.o"
+mp emit Millipede.Examples.Lz4Block "$clean/gzip/lz4block.o"
+mp emit Millipede.Examples.Huffman "$clean/gzip/huffman.o"
+mp emit Millipede.Examples.Inflate "$clean/gzip/inflate.o"
+mp emit Millipede.Examples.Gzip "$clean/gzip/gzip.o"
+mp emit Millipede.Examples.Deflate "$clean/gzip/deflate.o"
+mp emit Millipede.Examples.GzipTool "$clean/gzip/gziptool.o"
+mp build Millipede.Examples.Deflate.gunzip "$clean/gzip/gunzip.run" c ["$work/bufio.o"]
+mp build Millipede.Examples.Deflate.gzip "$clean/gzip/c/gzip.run" c ["$work/bufio.o"]
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
 mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
@@ -133,7 +156,9 @@ printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"
 # The seeded links: the same objects, in which the symbols of the right functions are weak, so
 # that the object of Seeded overrides them, and no executable of Millipede's linker.
 cp -r "$clean" "$work/seeded"
-rm -r "$work/seeded"/*/*.run "$work/seeded/lz4"
+rm -r "$work/seeded"/*/*.run "$work/seeded/lz4" "$work/seeded/gzip/c"
+objcopy --weaken-symbol=Millipede.Examples.Deflate.verdict "$work/seeded/gzip/gzip.o"
+cp "$work/seeded.o" "$work/seeded/gzip/"
 objcopy --weaken-symbol=Millipede.Examples.kindOf "$work/seeded/examples/basic.o"
 objcopy --weaken-symbol=Millipede.Examples.upperOf "$work/seeded/upper/upper.o"
 cp "$work/seeded.o" "$work/seeded/examples/"
@@ -202,6 +227,41 @@ run_lz4() {
   done
 }
 
+# Print gzip/NAME for each file of the corpus that does not come back unchanged through `gzip -c`
+# and the executable GUNZIP, or through the `gzip` in DIR and `gzip -dc`, and gzip/mutated/SEED for
+# each corrupted copy that GUNZIP does not refuse with status 1 or 2. Without a `gzip` in DIR,
+# only the corrupted copies are tried, which is how the seeded link runs.
+run_gzip() {
+  local dir=$1 gunzip=$2
+  mkdir -p "$dir/in" "$dir/out"
+  python3 -I "$corpus/gzipcorpus.py" corpus "$dir/in"
+  for input in "$dir/in"/*; do
+    name=$(basename "$input")
+    gzip -c "$input" >"$dir/out/$name.gz"
+    [ -e "$dir/c/gzip.run" ] || continue
+    timeout 20 "$gunzip" <"$dir/out/$name.gz" >"$dir/out/$name.got" \
+      && cmp -s "$input" "$dir/out/$name.got" || echo "gzip/$name"
+    timeout 20 "$dir/c/gzip.run" <"$input" >"$dir/out/$name.ours" \
+      && gzip -dc <"$dir/out/$name.ours" >"$dir/out/$name.back" \
+      && cmp -s "$input" "$dir/out/$name.back" || echo "gzip/$name-to-gzip"
+  done
+  if [ -e "$dir/c/gzip.run" ]; then
+    gzip -1 -c <"$dir/in/large" >"$dir/out/fast.gz"
+    gzip -9 -c <"$dir/in/text" >"$dir/out/best.gz"
+    cat "$dir/out/text.gz" "$dir/out/binary.gz" >"$dir/out/two.gz"
+    cat "$dir/in/text" "$dir/in/binary" >"$dir/out/two"
+    for pair in fast:in/large best:in/text two:out/two; do
+      timeout 20 "$gunzip" <"$dir/out/${pair%%:*}.gz" | cmp -s "$dir/${pair##*:}" - \
+        || echo "gzip/${pair%%:*}"
+    done
+  fi
+  for seed in $(seq 1 40); do
+    python3 -I "$corpus/gzipcorpus.py" mutate "$seed" <"$dir/out/text.gz" >"$dir/out/mutated.gz"
+    timeout 10 "$gunzip" <"$dir/out/mutated.gz" >/dev/null
+    case $? in 1|2) ;; *) echo "gzip/mutated/$seed" ;; esac
+  done
+}
+
 status=0
 for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
   ir=.lake/build/lib/lean/${source%.lean}.ir
@@ -214,7 +274,7 @@ done
 for name in $(run_examples "$clean/examples"; run_reactor "$clean/upper" upper
     run_reactor "$clean/http" http; run_reactor "$clean/capupper" upper
     run_reactor "$clean/line" lineServer; run_reactor "$clean/kv" kv
-    run_reactor "$clean/crc" crcRecords; run_lz4); do
+    run_reactor "$clean/crc" crcRecords; run_lz4; run_gzip "$clean/gzip" "$clean/gzip/gunzip.run"); do
   echo "test-examples: $name differs from the reference"
   status=1
 done
@@ -257,8 +317,12 @@ printf 'import Millipede.Examples.Upper\nmp build Millipede.Examples.upper "%s" 
 if ! lake env lean "$work/refused.lean" 2>&1 | grep -q 'not compiled for aarch64-linux'; then
   echo "test-examples: a unit was linked with another target's"; status=1
 fi
-seeded=$(run_examples "$work/seeded/examples"; run_reactor "$work/seeded/upper" upper)
-if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed; then
+gcc -nostdlib -static -o "$work/seeded/gzip/gunzip" "$work/seeded/gzip"/*.o "$work/bufio.o" \
+  || echo "test-examples: the seeded gunzip does not link"
+seeded=$(run_examples "$work/seeded/examples"; run_reactor "$work/seeded/upper" upper
+  run_gzip "$work/seeded/gzip" "$work/seeded/gzip/gunzip")
+if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed \
+    || ! echo "$seeded" | grep -q gzip/mutated/; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1
 fi
