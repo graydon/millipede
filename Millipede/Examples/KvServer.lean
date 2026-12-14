@@ -230,10 +230,10 @@ theorem moves_exit {r r' : Server} {e : Event} (name : e.call.name = .syscall 60
     (closed : r'.closed = true) : protocol.run (phaseOf r) [e] = some (phaseOf r') := by
   rw [protocol_run_one]
   rcases between with c | ⟨h, side⟩
-  · simp [protocol, phaseOf, name, c, closed]
+  · simp [protocol, phaseOf, name, c, closed, Phase.exits]
   · by_cases c : r.closed = true
-    · simp [protocol, phaseOf, name, c, closed]
-    · simp [protocol, phaseOf, name, c, closed, Io.phase_reading side, h]
+    · simp [protocol, phaseOf, name, c, closed, Phase.exits]
+    · simp [protocol, phaseOf, name, c, closed, Io.phase_reading side, h, Phase.exits]
 
 /-- The end of input closes the server. -/
 theorem moves_end {r r' : Server} {e : Event} (open_ : r.closed = false)
@@ -262,7 +262,7 @@ theorem moves_put {r r' : Server} {e : Event} (wf : r.eng.io.Wf) (open_ : r.clos
   by_cases p0 : r.eng.io.txPos = 0
   · have l0 : 0 < r.eng.io.txLen := by dsimp only [usize] at *; omega
     have l1 : 1 < r.eng.io.txLen := by dsimp only [usize] at *; omega
-    simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, tx, h0, p0,
+    simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, tx, p0,
       Phase.write, l0, l1]
     omega
   by_cases p1 : r.eng.io.txPos = 1
@@ -279,11 +279,11 @@ theorem moves_put {r r' : Server} {e : Event} (wf : r.eng.io.Wf) (open_ : r.clos
     · have hz : (r.eng.io.tx[0]'idx0).toNat * 256 = 0 ∧ (r.eng.io.tx[1]'idx1).toNat = 0 := by
         dsimp only [usize] at *; omega
       simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, hdr, p1, h0,
-        Phase.write, l1, e2, hz, hb]
+        Phase.write, l1, e2, hz]
   · have hb : (r.eng.io.tx[r.eng.io.txPos]'fits).toNat < 256 := bp
     by_cases hl : r.eng.io.txPos + 1 < r.eng.io.txLen
     · have hn : ¬r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
-      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, h0, hdr, p0, p1,
+      simp [protocol, phaseOf, open_, open', name, args, Io.phase, pos, len, p0, p1,
         Phase.write, pending, hl, hn, hb]
       dsimp only [usize] at *; omega
     · have hn : r.eng.io.txLen ≤ 1 + r.eng.io.txPos := by dsimp only [usize] at *; omega
@@ -312,7 +312,7 @@ theorem moves_read {r r' : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r
   · by_cases z : r.eng.io.lenHi * 256 + b.toNat = 0
     · exact absurd ((h1 c1).1 z) (by simp)
     · obtain ⟨-, d1, d2⟩ := (h1 c1).2 z
-      simp [c0, c1, d1, d2, Phase.read, hb', z]
+      simp [c1, d1, d2, Phase.read, hb']
       dsimp only [usize] at *; omega
   · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
     by_cases z : r.eng.io.left ≤ 1
@@ -336,7 +336,7 @@ theorem moves_last {r : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r.cl
   · exact absurd (h0 c0).1 (by simp)
   by_cases c1 : r.eng.io.hdr = 1
   · by_cases z : r.eng.io.lenHi * 256 + b.toNat = 0
-    · simp [c0, c1, Phase.read, hb, z]
+    · simp [c1, Phase.read, hb, z]
     · exact absurd ((h1 c1).2 z).1 (by simp)
   · have c2 : r.eng.io.hdr = 2 := by dsimp only [usize] at *; omega
     by_cases z : r.eng.io.left ≤ 1
@@ -347,7 +347,7 @@ theorem moves_last {r : Server} {e : Event} {b : UInt8} {io' : Io} (open_ : r.cl
 -- request to quit, or read the next byte of a request, serving it when it is the last
 set_option mp.autoProve false in
 mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
-    requires r.Wf
+    events [stdio ≤ 2, proc ≤ 2] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
       (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) :
     Unit := do
@@ -402,7 +402,7 @@ mp prove act by
   vcgen [act, act.Pre, act.Post, h1, h2, h3, Millipede.Spec.bind_ite,
     Millipede.Effect.bindJoin_triple]
   all_goals clear h1 h2 h3
-  all_goals simp only [act.Pre, act.Post, feed.Pre, serve.Pre, Mono.incr.Pre, Server.Wf,
+  all_goals simp only [act.Pre, feed.Pre, serve.Pre, Mono.incr.Pre, Server.Wf,
     decide_eq_true_eq, Bool.not_eq_true, Bool.not_eq_false, Bool.not_eq_eq_eq_not, Bool.not_true,
     Nat.not_lt] at *
   all_goals mp_split_hyps
@@ -456,4 +456,120 @@ mp prove act by
     unfold Io.Wf
     exact ⟨fun h => absurd (z.symm.trans h) (by decide), fun _ => ⟨z, framed⟩⟩
 
+-- reset the connection and owe the client the greeting, a response of identifier 0 whose value is
+-- `kv1`, which `val` holds afterwards
+attribute [local grind =] Io.Framed in
+mp def greet (io : &mut Io) (val : &mut Arr UInt8 32)
+    ensures io'.hdr = 0 ∧ io'.txPos = 0 ∧ io'.Framed : Unit := do
+  io.hdr := 0
+  io.txPos := 0
+  val[0] := 107
+  val[1] := 118
+  val[2] := 49
+  let n := respond (&mut io.tx) statusOk 0 (&val) 3
+  io.txLen := n
+
+-- set the configuration, empty the store, and owe the client the greeting
+attribute [local grind =] Server.Wf Io.Wf Io.Framed cfg0 in
+mp def setup (r : &mut Server)
+    ensures r'.Wf ∧ r'.cfg = cfg0 ∧ r'.closed = false ∧ r'.eng.io.txPos = 0 ∧ r'.eng.io.Framed :
+    Unit := do
+  r.cfg := ⟨16, 32⟩
+  r.closed := false
+  r.quit := false
+  Store.clear (&mut r.eng.store)
+  greet (&mut r.eng.io) (&mut r.eng.rep.val)
+
+/-- Writing the first byte of the greeting moves the monitor from its start. -/
+theorem moves_first {r r' : Server} {e : Event} (wf : r.Wf) (open_ : r.closed = false)
+    (start : r.eng.io.txPos = 0) (framed : r.eng.io.Framed) (name : e.call.name = putName)
+    (args : e.call.args = [(r.eng.io.tx[0]'idx0).toNat]) (open' : r'.closed = false)
+    (pos : r'.eng.io.txPos = 1) (len : r'.eng.io.txLen = r.eng.io.txLen)
+    (tx : r'.eng.io.tx = r.eng.io.tx) (hdr : r'.eng.io.hdr = r.eng.io.hdr) :
+    protocol.run .owed [e] = some (phaseOf r') := by
+  have two := framed.1
+  rw [← phaseOf_owed open_ start framed]
+  refine moves_put wf.2.2.2.1 open_ (by rw [start]; dsimp only [usize] at *; omega)
+    (by rw [start]; decide) name ?_ open'
+    (by rw [pos, start]) len tx hdr
+  simp only [start]
+  exact args
+
+-- set the server up and write the first byte of the greeting
+set_option mp.autoProve false in
+mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
+    ensures r'.Wf ∧ r'.cfg = cfg0 ∧
+      (Trace.Always readByte.Assumption events → protocol.run .owed events = some (phaseOf r')) :
+    Unit := do
+  setup (&mut r)
+  let _ := putByte r.eng.io.tx[0]
+  r.eng.io.txPos := 1
+
+mp prove kvInit by
+  intro ctx _ world r
+  intros
+  have h2 := putByte.triple ctx
+  vcgen [kvInit, kvInit.Pre, kvInit.Post, h2, Millipede.Spec.bind_ite,
+    Millipede.Effect.bindJoin_triple]
+  all_goals clear h2
+  all_goals simp only [kvInit.Pre, kvInit.Post, setup.Pre, setup.Post] at *
+  all_goals mp_split_hyps
+  all_goals try subst_vars
+  -- the ghost fields of the root after `setup` bound its counts
+  all_goals try (exfalso; apply ‹¬_›
+                 first
+                   | exact Io.hdrOk _ | exact Io.lenHiOk _ | exact Io.leftOk _ | exact Io.flenOk _
+                   | exact Io.gotOk _ | exact Io.lenOk _
+                   | (have := (‹Io.Framed _›).1; dsimp only [usize] at *; omega))
+  refine ⟨_, rfl, ?_, ‹_›, fun _ => ?_⟩
+  case refine_2 =>
+    apply moves_first ‹_› ‹_› ‹_› ‹_› ‹_› ‹_›
+    all_goals first | rfl | assumption
+  have wf : Server.Wf _ := ‹_›
+  have := (‹Io.Framed _›).1
+  unfold Server.Wf Io.Wf at *
+  simp only at *
+  exact ⟨wf.1, wf.2.1, wf.2.2.1, ⟨wf.2.2.2.1.1, fun _ => wf.2.2.2.1.2 (by dsimp only [usize] at *; omega)⟩,
+    wf.2.2.2.2⟩
+
+mp program kv units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede.Lib.Mono, Millipede.Lib.Map,
+  Millipede.Lib.Links, Millipede.Examples.LruCache, Millipede.Examples.WireA,
+  Millipede.Examples.KvProto, Millipede.Examples.KvStore]
+  (root : Server) init kvInit step act
+  trace (fun r t => protocol.Conforms phaseOf r t ∧ r.Wf ∧ r.cfg = cfg0) invariant fun _ => True
+
+/-- The program's trace invariant holds: `kvInit` moves the monitor from its start, where the
+greeting is owed, and leaves the root well formed with its configuration set, and each action
+moves the monitor on and keeps the root well formed and the configuration as it was. -/
+public theorem kv_traceObligations : kv.TraceObligations where
+  establishes _ _ _ _ _ assumed post :=
+    ⟨Trace.Monitor.Conforms.init (post.2.2 assumed), post.1, post.2.1⟩
+  preserves _ _ _ _ _ inv _ assumed post :=
+    ⟨inv.1.step (post.1.2.2 assumed), post.1.1, post.1.2.1.trans inv.2.2⟩
+  enables _ _ inv := inv.2.1
+
+open Link Sim in
+/-- Where the headline theorem holds of the program, its sources meet their obligations, the
+contracts of its reactor are those of `kvInit` and `act`, and the oracle meets the contract of
+`readByte`, the protocol accepts every prefix of the compiled program's trace: the server answers
+each request with one response, and after it closes it only exits. -/
+public theorem kv_conforms {toolchain : Toolchain} {meaning : Oracle → Core.Env}
+    {specs : ProgramSpecs} {oracle : Oracle} {sourceStart : Reactor.State} {machine : Semantics}
+    {start : machine.State} {stackPointer : machine.State → Nat} {stackTop : Nat}
+    {stackBound stepBound : Option Nat}
+    (holds : Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) kv)
+      machine sourceStart start stackPointer stackTop stackBound stepBound)
+    (obligations : SourceObligations toolchain meaning kv specs)
+    (contracts : specs.contracts kv.init = kvInit.coreSpec.contract ∧
+      specs.contracts kv.step = act.coreSpec.contract)
+    (meets : OracleMeets oracle kv.Assumed)
+    (starts : Reactor.start toolchain.width kv = some sourceStart) :
+    ∀ trace, machine.PrefixTraces start trace → protocol.Accepts trace :=
+  holds.prefixTraces_of_invariant obligations
+    (TraceObligations.ofReactor kv_traceObligations
+      ⟨protocol.accepts_prefixClosed, ⟨protocol.start, rfl⟩, fun _ _ h => h.1.accepts⟩ contracts)
+    meets starts
+
 end Millipede.Examples.Kv
+
+mp unit

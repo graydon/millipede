@@ -19,13 +19,14 @@ fields, so a little-endian read of one is a type error, and it checks that the l
 gives add up to the body. `respond` writes a response through a write cursor, and its contract is
 the response's encoding, `encodeResp`, built from `be16` of `WireA`, whose serialisers it calls.
 
-The server reads and writes one byte per extern call. `protocol` follows the frames in both
-directions: it reads the length of each request from the bytes the server reads, allows no write
-until the request's last byte is read, then reads the length of the response from the bytes the
-server writes and allows no read until the response's last byte is written. So the server answers
-each request with exactly one response frame, and the monitor refuses a read that would start the
-next request early, a second response, and every event but an exit after the server closes. The
-end of input closes the server, and so does an exit between frames.
+The server reads and writes one byte per extern call, and it greets the client with a response
+frame before it reads. `protocol` follows the frames in both directions: it reads the length of
+each request from the bytes the server reads, allows no write until the request's last byte is
+read, then reads the length of the response from the bytes the server writes and allows no read
+until the response's last byte is written. So the server answers each request with exactly one
+response frame, and the monitor refuses a read that would start the next request early, a second
+response, and every event but an exit after the server closes. The end of input closes the server,
+and so does an exit between frames.
 -/
 
 set_option experimental.vcgen true
@@ -89,17 +90,23 @@ public inductive Phase where
     else none
   | _ => none
 
-/-- The protocol as a monitor: a read moves it by the byte read, a write by the byte written, and an
-exit is allowed only between frames or after the close. -/
+/-- The phases between frames and after the close, where the server may exit. -/
+@[expose] public def Phase.exits : Phase → Bool
+  | .idle | .closed => true
+  | _ => false
+
+/-- The protocol as a monitor: the server owes the client a greeting, a response frame, before it
+reads anything; a read moves the monitor by the byte read, a write by the byte written, and an exit
+is allowed only between frames or after the close. -/
 @[expose] public def protocol : Trace.Monitor Phase where
-  start := .idle
+  start := .owed
   step phase e :=
     if e.call.name = readName then phase.read (e.answer.result % 2 ^ 64)
     else if e.call.name = putName then
       match e.call.args with
       | [b] => phase.write b
       | _ => none
-    else if e.call.name = .syscall 60 ∧ (phase = .idle ∨ phase = .closed) then some .closed
+    else if e.call.name = .syscall 60 ∧ phase.exits then some .closed
     else none
 
 /-! ## Requests -/
@@ -150,9 +157,10 @@ public abbrev statusTooLarge : UInt8 := 3
 
 -- read the request in the body `f` into `q`, and give `statusOk`, or `statusBad` when the body is
 -- shorter than a header, the key or the value is longer than its buffer, or the lengths of the
--- header do not add up to the body
+-- header do not add up to the body; a body shorter than a header leaves the identifier 0
 mp def parse (f : &[UInt8]) (q : &mut Request) : UInt8 := do
   let mut c := f.cursor
+  q.id := 0
   if c.len < 9 then return statusBad
   let h : ReqHeader := ⟨c[0], ⟨#v[c[1], c[2], c[3], c[4]]⟩, ⟨#v[c[5], c[6]]⟩, ⟨#v[c[7], c[8]]⟩⟩
   c.advance 9
