@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Writer
+public import Millipede.Examples.Lz4Proof
 
 /-!
 # The LZ4 block format
@@ -45,10 +46,16 @@ variable {m : Nat}
 
 -- The machine's states are the part of a sequence the next byte belongs to: 0 the token, 1 the
 -- literal length's extension, 2 the literals, 3 and 4 the offset, 5 the match length's extension.
--- The block may end only after its literals, in state 3. Every index is guarded by a test on the
--- spot, so the loop needs no invariant beyond what the cursors' types give.
+-- The block may end only after its literals, in state 3. The loop's invariant says that its
+-- variables are the state of `Decoder.step` after the bytes read, or that it has returned an
+-- error where that machine fails, and each copy loop's that the bytes written are the match's
+-- first bytes. `Lz4Proof` relates the machine to `Spec.decompress`.
+set_option mp.autoProve false in
 mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt8 m))
-    requires srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax : Result Unit usize := do
+    requires srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax
+    ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
+      Spec.decompress (src.toList.take srcLen) m = some out ↔
+        result = ok out.length ∧ dst'.toList.take out.length = out : Result Unit usize := do
   let mut c := src.cursor
   c.dropBack (c.len - srcLen)
   let mut w := dst.writer
@@ -58,7 +65,10 @@ mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt
   let mut offLo : UInt8 := 0
   let mut off : usize := 0
   -- each iteration consumes one byte, so `n` iterations read every byte of the block
-  for _ in 0...<n do
+  for _ in 0...<n invariant pref _ => c'.hi = srcLen ∧ (w'.hi = m ∧ w'.lo ≤ m) ∧ c'.lo ≤ srcLen ∧
+      (result = none → c'.lo = min pref.length srcLen) ∧
+      Decoder.Tracks m (src.toList.take srcLen) c'.lo result
+        ⟨state', lit', nibble', offLo', off', dst'.toList.take w'.lo⟩ do
     if c.len == 0 then break
     let b := c.peek
     c.advance 1
@@ -86,19 +96,107 @@ mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt
       off := offLo.toUsize + b.toUsize * 256
       if off == 0 || off > w.pos then return err ()
       -- the match's first `nibble + 4` bytes, byte by byte, so an overlapping match repeats itself
-      for _ in 0...<min (nibble.toUInt64 + 4) 19 do
+      for _ in 0...<min (nibble.toUInt64 + 4) 19 invariant pref _ => w'.hi = m ∧
+          (result = none → w'.lo = w.lo + min pref.length (nibble.toNat + 4) ∧
+            dst'.toList.take w'.lo =
+              Spec.copyMatch off (dst.toList.take w.lo) (min pref.length (nibble.toNat + 4))) ∧
+          (result ≠ none → result = some (err ()) ∧ m < w.lo + (nibble.toNat + 4)) do
         if w.len == 0 || off > w.pos then return err ()
         w.put dst[w.pos - off]
       if nibble == 15 then state := 5 else state := 0
     else
       -- an extension byte of the match length copies that many more bytes of the match
       if off == 0 then return err ()
-      for _ in 0...<min b.toUInt64 255 do
+      for _ in 0...<min b.toUInt64 255 invariant pref _ => w'.hi = m ∧
+          (result = none → w'.lo = w.lo + min pref.length b.toNat ∧
+            dst'.toList.take w'.lo =
+              Spec.copyMatch off (dst.toList.take w.lo) (min pref.length b.toNat)) ∧
+          (result ≠ none → result = some (err ()) ∧ (m < w.lo + b.toNat ∨ w.lo < off)) do
         if w.len == 0 || off > w.pos then return err ()
         w.put dst[w.pos - off]
       if b != 255 then state := 0
   if state == 3 then return ok w.pos
   return err ()
+
+-- The proof's goals are the steps of the loops and the postcondition. `grind` proves most of the
+-- steps of the main loop, the second pass the steps through states 0, 1 and 3, and the third the
+-- postcondition. The last pass normalizes the rest, which are the paths through the literals and
+-- the matches, and closes each with the lemma of `Lz4Proof` for its path.
+mp prove decodeBlock by
+  mp_vcgen
+  all_goals try grind [decodeBlock.Pre, Millipede.Range.bounds_of_split, Millipede.sizeMax]
+  all_goals try (
+    have hr : result = none := hinv.1 (by simp)
+    subst hr
+    obtain ⟨-, hhi, hwhi, -, hlo, htr⟩ := hinv
+    have hlo := hlo rfl
+    refine ⟨by simp, by grind, by grind, by grind, by grind, ?_⟩
+    first
+      | apply Decoder.tracks_ok htr (by omega) (by simp; omega)
+      | apply Decoder.tracks_err htr (by omega) (by simp; omega)
+    simp_all [Decoder.step]; done)
+  all_goals try (
+    show decodeBlock.Post _ _ _ _ _
+    mp_split_hyps
+    simp only [beq_iff_eq, not_true_eq_false, false_implies, Range.toList, List.length_map,
+      List.length_range', Scalar.toNat_usize, Nat.sub_zero, decodeBlock.Pre, Millipede.sizeMax] at *
+    subst_vars
+    simp only [true_implies, reduceCtorEq] at *
+    simp only [decodeBlock.Post]
+    first
+      | exact Decoder.post_err (by assumption) (by simp; omega) (by simp; omega)
+      | exact Decoder.post_end (by assumption) (by simp; omega) (by simp; omega) rfl
+          (by have := w'.inside; omega) rfl
+      | exact Decoder.post_end_err (by assumption) (by simp; omega) (by simp; omega)
+          (by assumption))
+  all_goals (
+    mp_split_hyps
+    try have hsp0 := Range.split_eq hsplit
+    try (obtain ⟨hsp, hsp'⟩ := hsp0; rw [Nat.eq_iff_le_and_ge] at hsp')
+    simp only [reduceCtorEq, not_false_eq_true, List.cons_ne_nil, ne_eq,
+      not_true_eq_false, false_implies, implies_true, forall_const, Scalar.toNat_usize,
+      Scalar.toNat_u64, Scalar.bound_usize, Scalar.bound_u64, Nat.sub_zero, decodeBlock.Pre,
+      Millipede.sizeMax, Range.toList, List.length_map, List.length_range', List.length_append,
+      List.length_cons, List.length_nil, Nat.zero_add, Nat.add_zero, beq_iff_eq,
+      decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.toNat_add, UInt8.toNat_toUInt64,
+      UInt64.reduceToNat, Nat.reducePow, bne_iff_ne, Decidable.not_not] at *
+    mp_split_hyps
+    subst_vars
+    try simp only [forall_const, reduceCtorEq, not_false_eq_true, Option.some.injEq] at *
+    mp_split_hyps
+    try (obtain rfl := ‹_ = (err () : Result Unit Nat)›)
+    try have hw' := w'.inside
+    try have hx := x.inside
+    try have hbl := (src[c'.lo]'(by omega)).toNat_lt
+    try (obtain rfl := Decoder.tracks_five (by assumption) (by omega) (by omega) (by omega)
+          (by assumption) (by assumption) (by assumption) (by assumption) (by assumption))
+    try (have hg := Decoder.good_src (by assumption) (by omega) (by omega) (by omega)
+         obtain ⟨-, hgn, -, -, -, hgo⟩ := hg)
+    try simp only at hgn
+    try simp only [List.length_take, Vector.length_toList, UInt64.reduceToNat] at hgo
+    repeat' apply And.intro
+    all_goals try exact True.intro
+    all_goals try omega
+    all_goals try (simp only [Nat.zero_min, Spec.copyMatch]; done)
+    all_goals first
+      | (apply Decoder.tracks_start <;> omega)
+      | (apply Decoder.tracks_full (by assumption) <;> omega)
+      | (apply Decoder.tracks_write (by assumption) <;>
+          first | omega | (exact Decoder.ite_of_pos (by first | assumption | decide)) |
+            (exact Decoder.ite_of_neg (by first | assumption | decide)))
+      | (apply Decoder.tracks_badOff (by assumption) <;> omega)
+      | (apply Decoder.tracks_matchFull (by assumption) <;> omega)
+      | (apply Decoder.tracks_match (by assumption) <;>
+          first | assumption | omega | (exact Decoder.ite_of_pos (by first | assumption | decide)) |
+            (exact Decoder.ite_of_neg (by first | assumption | decide)))
+      | (apply Decoder.tracks_extFull (by assumption) <;> omega)
+      | (apply Decoder.tracks_ext (by assumption) <;>
+          first | assumption | omega | (exact Decoder.ite_of_pos (by first | assumption | decide)) |
+            (exact Decoder.ite_of_neg (by first | assumption | decide)))
+      | (apply Decoder.copy_congr (by assumption) (by omega))
+      | (apply Decoder.take_copy_step (by assumption) <;> omega)
+      | skip
+    done)
 
 /-! ## Compression -/
 

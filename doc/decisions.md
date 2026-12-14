@@ -2441,3 +2441,39 @@ whether the callee is C through `extern c`, C imported as a Millipede function, 
   Millipede function now may.
 - The kind is a `Bool` and not the signature, because the registers depend on nothing else, and
   a `Bool` keeps `SelTarget` free of Core's types.
+
+## The LZ4 block decoder against a specification (E1)
+
+`Examples/Lz4Spec.lean` states the LZ4 block format as plain Lean over lists. A block parses into
+sequences, each with its literals, a match offset and a match length, and `Spec.decompress block
+capacity` is the expansion of the sequences when they parse, each match reaches back only into
+bytes already written, and the output fits. The decoder's postcondition now says that it computes
+exactly this.
+
+```lean
+ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
+  Spec.decompress (src.toList.take srcLen) m = some out ↔
+    result = ok out.length ∧ dst'.toList.take out.length = out
+```
+
+- The specification parses a sequence at a time, and the decoder reads a byte at a time. The proof
+  goes through a byte machine, `Decoder.step`, whose state is the decoder's variables. It has two
+  layers, in `Examples/Lz4Proof.lean`. The first is plain Lean: `Decoder.rest` gives, for a state
+  and the bytes left, what the specification makes of the whole block, and `Decoder.upto_rest`
+  shows by induction over the bytes that each step keeps it. The second is the decoder's own
+  proof, whose loop invariant `Decoder.Tracks` says that its variables are the machine's state
+  after the bytes read, or that it has returned an error where the machine fails.
+- The theorem is `decodeBlock.spec`, about the compiled function's normal form, and so it is
+  proved in `Lz4Block.lean` with `mp prove`. The function's body is private, so no other module
+  can prove a stronger postcondition of it. `Lz4Block` imports `Lz4Proof` for the lemmas.
+- Each path through the loop's body has its own lemma in `Lz4Proof`, stated in the terms the
+  verification conditions use, such as `tracks_write` for a literal and `tracks_match` for a
+  match's first bytes. The proof normalizes each remaining goal and closes it with the lemma of
+  its path, and its side conditions are linear arithmetic. This keeps the proof of `decodeBlock`
+  inside the default bound on heartbeats.
+- The copy loops run over `0...<min e N` and break at `e`, and the invariant is asked at the whole
+  range after a break or a return, so their invariants count `min pref.length e`, and an early
+  return is stated as an implication from `result`.
+- `subst_vars` over goals with many hypotheses about arrays of size `n` is the slowest step, so the
+  proof substitutes once and turns the loop's count of iterations into two inequalities, which
+  `subst_vars` leaves alone.
