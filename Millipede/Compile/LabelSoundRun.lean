@@ -483,4 +483,231 @@ theorem cons_run {scope : Scope} {ctx : Ctx} {e : Exp} {es : ExpList} (okArm : R
   | succ k =>
     exact (okRest _ _ _ _ _ _ hos holds ev).sub (fun _ => Keeps.refl cells st) id (by simp_all)
 
+/-! ## Writes -/
+
+/-- **A write keeps the store**: writing a value without references into a cell that holds no
+reference keeps what the store holds, and changes only that cell, so a write into a secret cell
+keeps the public cells and the world. The written cell held no reference, and a part of it
+replaced by a value without one leaves it without one. -/
+theorem Holds.set {cells : List Cell} {st st' : State} {path : Path} {secret : Bool} {v : Val}
+    (h : Holds cells st) (lies : LiesIn cells path secret) (free : refFree v = true)
+    (set : st.set path v = some st') : Holds cells st' ∧ (secret = true → Keeps cells st st') := by
+  unfold State.set at set
+  split at set <;> try cases set
+  rename_i cell hcell
+  split at set <;> cases set
+  rename_i cell' hset
+  have lt : path.root < st.cells.length := h.length ▸ lies.1
+  have label : cells[st.cells.length - 1 - path.root]? = some ⟨secret, false⟩ := by
+    rw [h.length]; exact lies.2
+  rw [cellAt_eq lt] at hcell
+  have new : refFree cell' = true := by
+    have old := (h.cell _ _ _ label hcell).1 rfl
+    exact pointsBelow_of_held fun x hx => by
+      simpa [held_of_refFree _ old] using (held_set_sublist free hset).subset hx
+  -- the cell at the path's root is the only one that changes
+  refine ⟨⟨by simp [h.length], fun idx c w hc hw => ?_⟩, fun s => ⟨fun idx c hc pub => ?_, rfl⟩⟩
+  · by_cases same : st.cells.length - 1 - path.root = idx
+    · subst same
+      rw [label] at hc; cases hc
+      simp only [List.getElem?_set_self (show st.cells.length - 1 - path.root < st.cells.length by
+        omega), Option.some.injEq] at hw
+      subst hw; exact ⟨fun _ => new, nofun⟩
+    · exact h.cell idx c w hc (by simpa [List.getElem?_set_ne same] using hw)
+  · by_cases same : st.cells.length - 1 - path.root = idx
+    · subst same; rw [label] at hc; cases hc; simp_all
+    · exact List.getElem?_set_ne same
+
+/-! ## References bound by `let` -/
+
+/-- A cell bound to a reference or slice into a cell of label `target` that holds no reference
+holds what its label says. -/
+theorem CellOk.top {cells : List Cell} {target : Bool} {v : Val} {path : Path}
+    (points : v.target = some path) (lies : LiesIn cells path target) :
+    CellOk (⟨target, true⟩ :: cells) 0 ⟨target, true⟩ v := by
+  refine ⟨nofun, fun _ => ⟨path, points, by simp; omega, ?_⟩⟩
+  show (⟨target, true⟩ :: cells)[(cells.length + 1) - 1 - path.root]? = _
+  rw [show cells.length + 1 - 1 - path.root = (cells.length - 1 - path.root) + 1 by have := lies.1; omega]
+  exact lies.2
+
+/-- A cell that holds a reference or slice points into an older cell of its label. -/
+theorem Holds.copy {cells : List Cell} {st : State} {idx : Nat} {c : Cell} {v : Val}
+    (h : Holds cells st) (hc : cells[idx]? = some c) (ref : c.ref = true)
+    (got : st.cells[idx]? = some v) : ∃ path, v.target = some path ∧ LiesIn cells path c.secret := by
+  obtain ⟨path, points, lt, label⟩ := (h.cell idx c v hc got).2 ref
+  exact ⟨path, points, by omega, label⟩
+
+/-- A place the check accepts as an array or slice resolves into a cell of the label it gives,
+or holds a slice into one. -/
+theorem Holds.view {cells : List Cell} {st : State} {width : Width} {p : Place} {l : PlaceLabel}
+    {path : Path} {v : Val} (h : Holds cells st) (hl : viewPlace cells p = .ok l)
+    (hr : p.resolve width st = some path) (got : st.get path = some v) :
+    (∀ elems, v = .agg elems → LiesIn cells path l.root) ∧
+    (∀ array start len, v = .slice array start len → LiesIn cells array l.root) := by
+  cases p with
+  | var idx =>
+    simp only [Place.resolve] at hr; split at hr <;> cases hr
+    exact h.resolve_view hl (by assumption) got
+  | _ =>
+    have lies := h.resolve hl hr
+    refine ⟨fun _ _ => lies, fun _ _ _ hv => ?_⟩
+    have := h.get_free lies.2 got; subst hv; simp [pointsBelow] at this
+
+/-- **A bound reference points where its label says**: a term that `refBound` recognises gives,
+without changing the store, a reference or slice into a cell that holds no reference and has the
+label `refBound` gives. A borrow resolves its place into such a cell, a slice views one, and a
+copy of a reference variable points where the variable's own cell does. -/
+theorem refBound_run {cells : List Cell} {bound : Exp} {target : Bool} {direct : Option Nat}
+    {ctx : Ctx} {st : State} {r : Outcome} (h : refBound cells bound = some (.ok (target, direct)))
+    (holds : Holds cells st) (ev : bound.eval ctx st = some r) :
+    ∃ v, r = .value v st.tick ∧ CellOk (⟨target, true⟩ :: cells) 0 ⟨target, true⟩ v := by
+  match bound with
+  | .borrow x p =>
+    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    split at h <;> cases h
+    obtain ⟨path, hpath, rfl⟩ := Option.map_eq_some_iff.mp ev
+    exact ⟨_, rfl, CellOk.top rfl (holds.resolve hl hpath)⟩
+  | .slice x p lo hi =>
+    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨_, -, h⟩ := ok_of_bind h
+    obtain ⟨_, -, h⟩ := ok_of_bind h
+    dsimp only at h
+    split at h <;> cases h
+    simp only [Exp.eval] at ev
+    split at ev <;> try cases ev
+    rename_i path _ _ hpath _ _
+    split at ev <;> try cases ev
+    · rename_i elems got
+      split at ev <;> cases ev
+      exact ⟨_, rfl, CellOk.top rfl ((holds.view hl hpath got).1 elems rfl)⟩
+    · rename_i array start len got
+      split at ev <;> cases ev
+      exact ⟨_, rfl, CellOk.top rfl ((holds.view hl hpath got).2 array start len rfl)⟩
+  | .atom (.var idx) =>
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
+    obtain ⟨path, points, lies⟩ := holds.copy hc ‹_› hv
+    exact ⟨v, rfl, CellOk.top points lies⟩
+  | .read (.var idx) =>
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    simp only [Exp.eval] at ev
+    split at ev <;> try cases ev
+    rename_i path hpath
+    simp only [Place.resolve] at hpath
+    split at hpath <;> cases hpath
+    rename_i lt
+    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
+    obtain ⟨path, points, lies⟩ := holds.copy hc ‹_› (by rwa [get_var lt] at hv)
+    exact ⟨v, rfl, CellOk.top points lies⟩
+
+/-! ## Terms that bind or write -/
+
+theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
+    (okBound : RunOk scope ctx bound) (okBody : RunOk scope ctx body) :
+    RunOk scope ctx (.letIn ty bound body) := by
+  intro cells pc out st r h holds ev
+  simp only [Exp.eval] at ev
+  rcases check_letIn h with ⟨target, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, ho, rfl⟩
+  · -- a reference or slice, which points into a cell of label `target`
+    split at ev
+    · rename_i v st' hv
+      obtain ⟨w, hw, top⟩ := refBound_run hl holds.tick hv
+      cases hw
+      obtain ⟨r', ran, rfl⟩ := Option.map_eq_some_iff.mp ev
+      exact (okBody _ _ _ _ _ hb (holds.tick.tick.push top) ran).pop.sub
+        (fun _ => (Keeps.tick cells st).trans (Keeps.tick cells _)) id (fun _ e => e)
+    · rename_i hne hv
+      obtain ⟨w, hw, -⟩ := refBound_run hl holds.tick hv
+      cases hw; exact (hne _ rfl).elim
+    · cases ev
+  · -- any other value, which holds no reference
+    split at ev
+    · rename_i v st' hv
+      have one := okBound _ _ _ _ _ hb holds.tick hv
+      obtain ⟨r', ran, rfl⟩ := Option.map_eq_some_iff.mp ev
+      exact (okBody _ _ _ _ _ ho (one.holds.push ⟨fun _ => one.free, nofun⟩) ran).pop.sub
+        (fun e => (Keeps.tick cells st).trans (one.keeps e)) (by simp_all) (by simp_all [Out.at])
+    · rename_i hv; cases ev
+      exact (okBound _ _ _ _ _ hb holds.tick hv).sub (fun _ => Keeps.tick cells st) id
+        (by simp_all [Out.at])
+    · cases ev
+
+theorem assign_run {scope : Scope} {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RunOk scope ctx rhs) :
+    RunOk scope ctx (.assign p rhs) := by
+  intro cells pc out st r h holds ev
+  obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
+  simp only [Exp.eval] at ev
+  split at ev
+  · -- the place lies in a cell that holds no reference, secret under a secret program counter
+    rename_i v st' hv
+    have one := okRhs _ _ _ _ _ ho holds.tick hv
+    split at ev <;> try cases ev
+    rename_i path hpath
+    obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp ev
+    have written := one.holds.set (one.holds.resolve hl hpath) one.free hset
+    exact ⟨written.1, rfl, fun e => (Keeps.tick cells st).trans ((one.keeps e).trans
+      (written.2 (fits ((check_bounded scope rhs _ _ _ ho).value e)))), nofun⟩
+  · rename_i hv; cases ev
+    exact (okRhs _ _ _ _ _ ho holds.tick hv).sub (fun _ => Keeps.tick cells st) id
+      (by simp_all [Out.at])
+  · cases ev
+
+theorem matchEnum_run {scope : Scope} {ctx : Ctx} {p : Place} {arms : ExpList}
+    (okArms : ArmsRunOk scope ctx arms) : RunOk scope ctx (.matchEnum p arms) := by
+  intro cells pc out st r h holds ev
+  obtain ⟨l, o, hl, ho, rfl⟩ := check_matchEnum h
+  simp only [Exp.eval] at ev
+  split at ev <;> try cases ev
+  rename_i path hpath
+  split at ev <;> try cases ev
+  rename_i tag payload got
+  obtain ⟨r', ran, rfl⟩ := Option.map_eq_some_iff.mp ev
+  -- the payload is read from a cell that holds no reference
+  have free : refFree payload = true := by
+    simpa [pointsBelow] using holds.get_free (holds.resolve hl hpath).2 got
+  exact (okArms _ _ _ _ _ _ ho (holds.tick.push ⟨fun _ => free, nofun⟩) ran).pop.sub
+    (fun _ => Keeps.tick cells st) (by simp_all) (by simp_all [Out.at])
+
+/-- Iterations of a loop body that each keep the store keep it. -/
+theorem iterate_ran {cells : List Cell} {pc : Bool} {out : Out}
+    {body : Nat → State → Option Outcome}
+    (step : ∀ i st r, Holds cells st → body i st = some r → Ran cells pc out st r) :
+    ∀ (count counter : Nat) (st : State) (r : Outcome), Holds cells st →
+      Exp.iterate body count counter st = some r → Ran cells pc out st r
+  | 0, _, st, r, holds, ev => by cases ev; exact ⟨holds, rfl, fun _ => Keeps.refl cells st, nofun⟩
+  | count + 1, counter, st, r, holds, ev => by
+    simp only [Exp.iterate] at ev
+    split at ev
+    case' h_1 | h_2 =>
+      rename_i hb
+      have one := step _ _ _ holds hb
+      exact (iterate_ran step count (counter + 1) _ r one.holds ev).sub one.keeps id (fun _ e => e)
+    · rename_i hb; cases ev
+      have one := step _ _ _ holds hb
+      exact ⟨one.holds, rfl, one.keeps, nofun⟩
+    · rename_i hb; cases ev; exact step _ _ _ holds hb
+    · cases ev
+
+theorem loop_run {scope : Scope} {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat}
+    {body : Exp} (okBody : RunOk scope ctx body) : RunOk scope ctx (.loop ty lo hi limit body) := by
+  intro cells pc out st r h holds ev
+  obtain ⟨inner, o, raised, ho, alt⟩ := check_loop h
+  simp only [Exp.eval] at ev
+  split at ev <;> try cases ev
+  split at ev <;> try cases ev
+  -- each iteration runs the body with the counter, a scalar, in one more cell
+  have ran := iterate_ran (cells := cells) (pc := inner) (out := o) (fun i s r' held step => by
+      obtain ⟨r'', ran, rfl⟩ := Option.map_eq_some_iff.mp step
+      exact (okBody _ _ _ _ _ ho (held.push ⟨fun _ => rfl, nofun⟩) ran).pop) _ _ _ _ holds.tick ev
+  refine ran.sub (fun _ => Keeps.tick cells st) raised fun e x => ?_
+  rcases alt with rfl | ⟨off, -⟩
+  · exact x
+  · simp_all
+
 end Millipede.LabelSound
