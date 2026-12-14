@@ -1,0 +1,649 @@
+module
+
+public import Millipede.Compile.LabelSoundRun
+
+/-!
+# Two runs of a term the label check accepts
+
+Two runs of a term that Core's label check accepts under a public program counter, from stores
+that `Rel` relates and against oracles that agree on public calls, end in related stores. Their
+signals agree unless the check's outcome says that the term may leave early under a secret
+program counter: both finish normally, with the same value when the value is public, or both
+leave by the same `break`, `continue` or `return`, with the same returned value when the result
+is public. `lock` proves this by structural induction over the term, as `run` proves its facts
+about one run.
+
+Where a term branches on a secret, or goes on in one run after the other has left early, the
+check has raised the program counter, so `run` confines what each run does there to secret cells
+and `Rel.keeps` relates the ends. A call meets its callee's guarantee: a function's from
+`EnvLabelled`, and an extern's from the hypothesis `ExternsNoninterfere`.
+-/
+
+@[expose] public section
+
+namespace Millipede.LabelSound
+
+open Millipede.Core
+open Millipede.Core.Noninterference
+open Millipede.LabelCheck
+open Millipede.Borrow.NoAlias (refFree pointsBelow mapM_getElem? passArgs_getElem?)
+
+/-! ## Signals that agree -/
+
+/-- Two runs' signals agree for an observer: they are of the same kind, with the same value when
+`value`, the label of the term's value, is public, and the same returned value when the result is
+public. This is a `Prop`. -/
+def Agree (scope : Scope) (value : Bool) : Signal → Signal → Prop
+  | .normal v₁, .normal v₂ => value = false → v₁ = v₂
+  | .brk, .brk | .cont, .cont => True
+  | .ret v₁, .ret v₂ => scope.result = false → v₁ = v₂
+  | _, _ => False
+
+theorem Agree.mono {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
+    (le : v' = false → v = false) : Agree scope v' s₁ s₂ := by
+  cases s₁ <;> cases s₂ <;> simp_all [Agree]
+
+/-- Signals that agree leave early together. -/
+theorem Agree.early {scope : Scope} {v : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂) :
+    s₁.early = s₂.early := by
+  cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.early]
+
+/-- Early signals that agree do so whatever the label of the value. -/
+theorem Agree.of_early {scope : Scope} {v v' : Bool} {s₁ s₂ : Signal} (h : Agree scope v s₁ s₂)
+    (early : s₁.early = true) : Agree scope v' s₁ s₂ := by
+  cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.early]
+
+/-- What two runs of a term the check accepts under a public program counter, with outcome
+`out`, give: related stores, and signals that agree unless the term may leave early under a
+secret program counter. This is a `Prop`. -/
+structure Lock (scope : Scope) (cells : List Cell) (out : Out) (r₁ r₂ : Outcome) : Prop where
+  /-- the stores after the runs are related -/
+  rel : Rel scope.labels cells r₁.state r₂.state
+  /-- the signals agree when the term does not leave early under a secret program counter -/
+  agree : out.exit = false → Agree scope out.value r₁.signal r₂.signal
+
+theorem Lock.mono {scope : Scope} {cells : List Cell} {o out : Out} {r₁ r₂ : Outcome}
+    (l : Lock scope cells o r₁ r₂) (exit : out.exit = false → o.exit = false)
+    (value : out.value = false → o.value = false) : Lock scope cells out r₁ r₂ :=
+  ⟨l.rel, fun e => (l.agree (exit e)).mono value⟩
+
+theorem Lock.pop {scope : Scope} {cells : List Cell} {c : Cell} {out : Out} {r₁ r₂ : Outcome}
+    (l : Lock scope (c :: cells) out r₁ r₂) : Lock scope cells out r₁.pop r₂.pop :=
+  ⟨l.rel.pop, l.agree⟩
+
+theorem Rel.keep₁ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
+    (rel : Rel labels cells st₁ st₂) (k : Keeps cells st₁ st) (h : Holds cells st) :
+    Rel labels cells st st₂ :=
+  rel.keeps k (Keeps.refl _ _) h rel.holds₂
+
+theorem Rel.keep₂ {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st : State}
+    (rel : Rel labels cells st₁ st₂) (k : Keeps cells st₂ st) (h : Holds cells st) :
+    Rel labels cells st₁ st :=
+  rel.keeps (Keeps.refl _ _) k rel.holds₁ h
+
+/-- A run under a secret program counter whose outcome allows no early exit finishes normally. -/
+theorem Ran.normal {cells : List Cell} {out : Out} {st : State} {r : Outcome}
+    (ran : Ran cells true out st r) (exit : out.exit = false) : ∃ v, r.signal = .normal v := by
+  cases h : r.signal with
+  | normal v => exact ⟨v, rfl⟩
+  | _ => have := ran.exit rfl (by simp [h, Signal.early]); simp_all
+
+/-- **Two confined runs lock**: two runs from related stores, each confined under a secret
+program counter, end in related stores, and both finish normally when the outcome allows no early
+exit. -/
+theorem lock_secret {scope : Scope} {cells : List Cell} {out : Out} {st₁ st₂ : State}
+    {r₁ r₂ : Outcome} (rel : Rel scope.labels cells st₁ st₂) (ran₁ : Ran cells true out st₁ r₁)
+    (ran₂ : Ran cells true out st₂ r₂)
+    (value : out.value = false → out.exit = false → r₁.signal = r₂.signal) :
+    Lock scope cells out r₁ r₂ := by
+  refine ⟨rel.keeps (ran₁.keeps rfl) (ran₂.keeps rfl) ran₁.holds ran₂.holds, fun e => ?_⟩
+  obtain ⟨v₁, h₁⟩ := ran₁.normal e
+  obtain ⟨v₂, h₂⟩ := ran₂.normal e
+  rw [h₁, h₂]
+  exact fun hv => by simpa [h₁, h₂] using value hv e
+
+/-! ## Places -/
+
+theorem Rel.length {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    (rel : Rel labels cells st₁ st₂) : st₁.cells.length = st₂.cells.length :=
+  rel.holds₁.length.trans rel.holds₂.length.symm
+
+/-- Two related stores agree at a path into a public cell. -/
+theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {path : Path} (rel : Rel labels cells st₁ st₂) (lies : LiesIn cells path false) :
+    st₁.get path = st₂.get path := by
+  have l₁ := rel.holds₁.length
+  have l₂ := rel.holds₂.length
+  rw [get_eq (by omega : path.root < st₁.cells.length), get_eq (by omega : path.root < st₂.cells.length),
+    l₁, l₂, rel.same _ _ lies.2 rfl]
+
+/-- Two related stores agree at a path that a place of public root resolves to. -/
+theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {width : Width} {p : Place} {l : PlaceLabel} {path : Path} (rel : Rel labels cells st₁ st₂)
+    (hl : placeLabel cells p = .ok l) (root : l.root = false) (hp : p.resolve width st₁ = some path) :
+    st₁.get path = st₂.get path :=
+  rel.get_same (by have := rel.holds₁.resolve hl hp; rwa [root] at this)
+
+/-- Two related stores agree at a public variable's cell. -/
+theorem Rel.var_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {idx : Nat} {c : Cell} (rel : Rel labels cells st₁ st₂) (hc : cells[idx]? = some c)
+    (pub : c.secret = false) :
+    idx < st₁.cells.length ∧ idx < st₂.cells.length ∧
+      st₁.get ⟨st₁.cells.length - 1 - idx, []⟩ = st₂.get ⟨st₂.cells.length - 1 - idx, []⟩ := by
+  have lt := (List.getElem?_eq_some_iff.mp hc).1
+  have l₁ := rel.holds₁.length
+  have l₂ := rel.holds₂.length
+  refine ⟨by omega, by omega, ?_⟩
+  rw [get_var (by omega), get_var (by omega)]
+  exact rel.same idx c hc pub
+
+theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
+    (h : placeLabel cells p = .ok l) : viewPlace cells p = .ok l := by
+  cases p with
+  | var idx =>
+    simp only [placeLabel] at h
+    simp only [viewPlace, viewLabel]
+    split at h
+    · split at h <;> simp_all [refuse]
+    · cases h
+  | _ => exact h
+
+/-- **Public places resolve alike**: two related stores resolve a place whose labels are public
+to the same path, and agree on the value there. -/
+theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {width : Width} (rel : Rel labels cells st₁ st₂) :
+    ∀ {p : Place} {l : PlaceLabel}, viewPlace cells p = .ok l → l.root = false → l.index = false →
+      p.resolve width st₁ = p.resolve width st₂ ∧
+        ∀ path, p.resolve width st₁ = some path → st₁.get path = st₂.get path
+  | .var idx, l, hl, root, _ => by
+    simp only [viewPlace, viewLabel] at hl
+    rcases hc : cells[idx]? with _ | c <;> rw [hc] at hl
+    · cases hl
+    cases hl
+    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc root
+    refine ⟨by simp [Place.resolve, lt₂, rel.length], fun path hp => ?_⟩
+    simp only [Place.resolve, lt₁, ite_true, Option.some.injEq] at hp
+    subst hp; rw [same, rel.length]
+  | .field base k, l, hl, root, index => by
+    have hb : placeLabel cells base = .ok l := hl
+    have ih := (rel.view_eq (width := width) (viewPlace_of_placeLabel hb) root index).1
+    exact ⟨by simp only [Place.resolve, ih], fun _ hp => rel.lies (p := .field base k) hl root hp⟩
+  | .index base i, l, hl, root, index => by
+    obtain ⟨view, li, hview, hli, hroot, hindex⟩ := placeLabel_index hl
+    have pub : view.index = false ∧ li = false := by simpa [index] using hindex.symm
+    have ih := rel.view_eq (width := width) hview (hroot ▸ root) pub.1
+    have hi := rel.atom_scalar (width := width) (ty := .usize) (pub.2 ▸ hli)
+    refine ⟨?_, fun _ hp => rel.lies (p := .index base i) hl root hp⟩
+    cases hr : base.resolve width st₂ <;> cases hn : i.evalScalar width st₂.cells .usize <;>
+      simp only [Place.resolve, ih.1, hi, hr, hn]
+    rw [ih.2 _ (by rw [ih.1]; exact hr)]
+  | .deref (.var idx), l, hl, root, _ => by
+    have hp : placeLabel cells (.deref (.var idx)) = .ok l := hl
+    simp only [placeLabel, bind, Except.bind] at hp
+    split at hp
+    · cases hp
+    rename_i lr hlr
+    cases hp
+    simp only [refLabel] at hlr
+    rcases hc : cells[idx]? with _ | c <;> rw [hc] at hlr
+    · cases hlr
+    cases hcr : c.ref <;> simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true,
+      reduceCtorEq, Except.ok.injEq] at hlr
+    subst hlr
+    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc root
+    refine ⟨?_, fun _ hp => rel.lies (p := .deref (.var idx)) hl root hp⟩
+    simp only [Place.resolve, lt₁, lt₂, ite_true, same]
+  | .deref (.field ..), _, hl, _, _ | .deref (.index ..), _, hl, _, _
+  | .deref (.deref ..), _, hl, _, _ => by cases hl
+
+theorem Rel.resolve_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {width : Width} {p : Place} {l : PlaceLabel} (rel : Rel labels cells st₁ st₂)
+    (hl : placeLabel cells p = .ok l) (root : l.root = false) (index : l.index = false) :
+    p.resolve width st₁ = p.resolve width st₂ :=
+  (rel.view_eq (viewPlace_of_placeLabel hl) root index).1
+
+/-- Writing the same value at the same path into a public cell of two related stores keeps them
+related. -/
+theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ st₁' st₂' : State}
+    {path : Path} {v : Val} (rel : Rel labels cells st₁ st₂) (lies : LiesIn cells path false)
+    (free : refFree v = true) (s₁ : st₁.set path v = some st₁') (s₂ : st₂.set path v = some st₂') :
+    Rel labels cells st₁' st₂' := by
+  have h₁ := (rel.holds₁.set lies free s₁).1
+  have h₂ := (rel.holds₂.set lies free s₂).1
+  have l₁ := rel.holds₁.length
+  have l₂ := rel.holds₂.length
+  have same := rel.same _ _ lies.2 rfl
+  unfold State.set at s₁ s₂
+  rw [cellAt_eq (by omega), l₁] at s₁
+  rw [cellAt_eq (by omega), l₂] at s₂
+  rw [same] at s₁
+  split at s₂ <;> try cases s₂
+  rename_i cell hcell
+  rw [hcell] at s₁
+  split at s₂ <;> cases s₂
+  rename_i cell' hset
+  simp only [hset, Option.some.injEq] at s₁
+  subst s₁
+  refine ⟨h₁, h₂, fun idx c hc pub => ?_, rel.world⟩
+  by_cases e : cells.length - 1 - path.root = idx
+  · subst e; simp [List.getElem?_set, l₁, l₂]
+  · rw [List.getElem?_set_ne e, List.getElem?_set_ne e]; exact rel.same idx c hc pub
+
+/-! ## Terms that only compute a value -/
+
+/-- Two runs of a term that finishes at once lock when their values are equal where the value's
+label is public. -/
+theorem lock_value {scope : Scope} {cells : List Cell} {l : Bool} {st₁ st₂ : State} {v₁ v₂ : Val}
+    (rel : Rel scope.labels cells st₁ st₂) (same : l = false → v₁ = v₂) :
+    Lock scope cells (.at false l false) (.value v₁ st₁.tick) (.value v₂ st₂.tick) :=
+  ⟨rel.tick, fun _ h => same (by simpa [Out.at] using h)⟩
+
+/-- Every two runs of a term the check accepts under a public program counter, from related
+stores and against oracles `o₁` and `o₂`, lock. This is a `Prop`. -/
+def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle) (e : Exp) : Prop :=
+  ∀ (cells : List Cell) (out : Out) (st₁ st₂ : State) (r₁ r₂ : Outcome),
+    check scope cells false e = .ok out → Rel scope.labels cells st₁ st₂ →
+    e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁ → e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂ →
+    Lock scope cells out r₁ r₂
+
+/-- Every two runs of the same arm of a list the check accepts under a public program counter
+lock. This is a `Prop`. -/
+def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle)
+    (arms : ExpList) : Prop :=
+  ∀ (cells : List Cell) (out : Out) (k : Nat) (st₁ st₂ : State) (r₁ r₂ : Outcome),
+    checkArms scope cells false arms = .ok out → Rel scope.labels cells st₁ st₂ →
+    arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁ →
+    arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂ → Lock scope cells out r₁ r₂
+
+variable {scope : Scope} {env : Oracle → Env} {width : Width} {o₁ o₂ : Oracle}
+
+theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  simp only [check] at h
+  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  cases h
+  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  exact lock_value rel fun e => by subst e; rw [rel.atom_eq hl] at hv₁; simp_all
+
+theorem arith_lock (e : Exp)
+    (arith : (∃ op ty a b, e = .bin op ty a b) ∨ (∃ op ty a b, e = .checked op ty a b) ∨
+      ∃ op ty a, e = .un op ty a) : LockOk scope env width o₁ o₂ e := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  rcases arith with ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, rfl⟩ <;>
+    simp only [check] at h <;> simp only [Exp.eval] at ev₁ ev₂
+  case' inl | inr.inl =>
+    obtain ⟨la, ha, h⟩ := ok_of_bind h
+    obtain ⟨lb, hb, h⟩ := ok_of_bind h
+    cases h
+    split at ev₁ <;> try cases ev₁
+    split at ev₂ <;> try cases ev₂
+    obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+    refine lock_value rel fun e => ?_
+    simp only [Bool.or_eq_false_iff] at e
+    obtain ⟨rfl, rfl⟩ := e
+    simp_all [rel.atom_scalar ha, rel.atom_scalar hb]
+  case inr.inr =>
+    obtain ⟨la, ha, h⟩ := ok_of_bind h
+    cases h
+    split at ev₁ <;> try cases ev₁
+    split at ev₂ <;> try cases ev₂
+    obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+    refine lock_value rel fun e => ?_
+    subst e
+    simp_all [rel.atom_scalar ha]
+
+theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  simp only [check] at h
+  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  cases h
+  simp only [Exp.eval] at ev₁ ev₂
+  split at ev₁ <;> try cases ev₁
+  rename_i path₁ hp₁
+  split at ev₂ <;> try cases ev₂
+  rename_i path₂ hp₂
+  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  refine lock_value rel fun e => ?_
+  simp only [Bool.or_eq_false_iff] at e
+  rw [rel.lies hl e.1 hp₁] at hv₁
+  rw [rel.resolve_eq hl e.1 e.2, hp₂, Option.some.injEq] at hp₁
+  subst hp₁
+  rw [hv₂, Option.some.injEq] at hv₁
+  exact hv₁.symm
+
+theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  simp only [check] at h
+  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  cases h
+  simp only [Exp.eval] at ev₁ ev₂
+  split at ev₁ <;> try cases ev₁
+  rename_i path₁ hp₁
+  split at ev₂ <;> try cases ev₂
+  rename_i path₂ hp₂
+  by_cases e : (l.root || l.index) = false
+  · simp only [Bool.or_eq_false_iff] at e
+    have view := rel.view_eq (width := width) hl e.1 e.2
+    have same := view.2 _ hp₁
+    rw [view.1, hp₂, Option.some.injEq] at hp₁
+    subst hp₁
+    rw [same] at ev₁
+    split at ev₂ <;> simp only [*, reduceCtorEq, Option.some.injEq] at ev₁ ev₂ <;> subst ev₁ ev₂ <;>
+      exact lock_value rel fun _ => rfl
+  · repeat' split at ev₁ <;> try cases ev₁
+    all_goals repeat' split at ev₂ <;> try cases ev₂
+    all_goals exact lock_value rel fun e' => absurd e' e
+
+theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys → ∀ x ∈ xs, ∃ y ∈ ys, f x = .ok y
+  | [], _, _, _, hx => by simp at hx
+  | x :: xs, _, h, y, hy => by
+    simp only [List.mapM_cons] at h
+    obtain ⟨b, hb, h⟩ := ok_of_bind h
+    obtain ⟨bs, hbs, h⟩ := ok_of_bind h
+    cases h
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨b, by simp, hb⟩
+    · obtain ⟨z, hz, e⟩ := mapM_mem hbs y hy; exact ⟨z, by simp [hz], e⟩
+
+theorem mapM_congr {α β : Type} {f g : α → Option β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, f x = g x) → xs.mapM f = xs.mapM g
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.mapM_cons, h x (by simp),
+      mapM_congr (xs := xs) fun y hy => h y (List.mem_cons_of_mem _ hy)]
+
+theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  simp only [check] at h
+  obtain ⟨ls, hls, h⟩ := ok_of_bind h
+  cases h
+  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  refine lock_value rel fun e => ?_
+  rw [mapM_congr fun a ha => ?_, hv₂, Option.some.injEq] at hv₁
+  · rw [hv₁]
+  obtain ⟨l, hl, ha⟩ := mapM_mem hls a ha
+  have : l = false := by
+    cases l
+    · rfl
+    · have := List.any_eq_false.mp e true hl; simp at this
+  exact rel.atom_eq (this ▸ ha)
+
+theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) : LockOk scope env width o₁ o₂ (.ctor ty tag a) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  simp only [check] at h
+  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  cases h
+  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  exact lock_value rel fun e => by subst e; rw [rel.atom_eq hl] at hv₁; simp_all
+
+/-- A reference made outside a `let` is refused. -/
+theorem ref_lock (e : Exp) (ref : (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .borrow2 p q) ∨
+    ∃ x p lo hi, e = .slice x p lo hi) : LockOk scope env width o₁ o₂ e := by
+  intro cells out st₁ st₂ r₁ r₂ h
+  rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases h
+
+theorem exit_lock (e : Exp) (leaves : e = .brk ∨ e = .cont) : LockOk scope env width o₁ o₂ e := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨-, rfl⟩ := check_exit leaves h
+  rcases leaves with rfl | rfl <;> cases ev₁ <;> cases ev₂ <;> exact ⟨rel.tick, fun _ => trivial⟩
+
+theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨l, hl, ok, rfl⟩ := check_ret h
+  obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
+  obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
+  refine ⟨rel.tick, fun _ pub => ?_⟩
+  have : l = false := by cases l <;> simp_all
+  subst this
+  rw [rel.atom_eq hl, hv₂, Option.some.injEq] at hv₁
+  exact hv₁.symm
+
+/-! ## Terms that run a part first -/
+
+/-- A run of a term that runs a part first and goes on only when the part finishes normally either
+goes on from the part's normal end or ends with the part's early signal. -/
+theorem eval_then {x : Option Outcome} {k : Val → State → Option Outcome} {r : Outcome}
+    (ev : (match x with
+      | some ⟨.normal v, st'⟩ => k v st'
+      | some ⟨signal, st'⟩ => some ⟨signal, st'⟩
+      | none => none) = some r) :
+    ∃ r', x = some r' ∧
+      ((∃ v, r'.signal = .normal v ∧ k v r'.state = some r) ∨ (r'.signal.early = true ∧ r = r')) := by
+  split at ev
+  · exact ⟨_, rfl, .inl ⟨_, rfl, ev⟩⟩
+  · rename_i signal st' ne
+    cases ev
+    refine ⟨_, rfl, .inr ⟨?_, rfl⟩⟩
+    cases signal <;> simp_all [Signal.early]
+  · cases ev
+
+/-- Two runs that end at once stay related when each is confined under a secret program counter,
+and their signals need not agree when the outcome allows an early exit. -/
+theorem lock_keeps {cells : List Cell} {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome}
+    (rel : Rel scope.labels cells st₁ st₂) (k₁ : Holds cells r₁.state ∧ Keeps cells st₁ r₁.state)
+    (k₂ : Holds cells r₂.state ∧ Keeps cells st₂ r₂.state) (exit : out.exit = true) :
+    Lock scope cells out r₁ r₂ :=
+  ⟨rel.keeps k₁.2 k₂.2 k₁.1 k₂.1, fun e => by simp_all⟩
+
+/-- **Two runs of a part and then the rest lock**: when the parts lock and the rests lock after
+two normal ends, the wholes lock. A part that ends early in one run only may leave early under a
+secret program counter, so the rest of the other run is confined, which `one₁` and `one₂` say. -/
+theorem lock_then {cells : List Cell} {a out : Out} {x₁ x₂ r₁ r₂ : Outcome}
+    {k₁ k₂ : Val → State → Option Outcome} (first : Lock scope cells a x₁ x₂)
+    (exit : out.exit = false → a.exit = false)
+    (both : ∀ v₁ v₂, x₁.signal = .normal v₁ → x₂.signal = .normal v₂ → k₁ v₁ x₁.state = some r₁ →
+      k₂ v₂ x₂.state = some r₂ → Lock scope cells out r₁ r₂)
+    (one₁ : a.exit = true → ∀ v, x₁.signal = .normal v → k₁ v x₁.state = some r₁ →
+      Holds cells r₁.state ∧ Keeps cells x₁.state r₁.state)
+    (one₂ : a.exit = true → ∀ v, x₂.signal = .normal v → k₂ v x₂.state = some r₂ →
+      Holds cells r₂.state ∧ Keeps cells x₂.state r₂.state)
+    (ev₁ : (∃ v, x₁.signal = .normal v ∧ k₁ v x₁.state = some r₁) ∨
+      (x₁.signal.early = true ∧ r₁ = x₁))
+    (ev₂ : (∃ v, x₂.signal = .normal v ∧ k₂ v x₂.state = some r₂) ∨
+      (x₂.signal.early = true ∧ r₂ = x₂)) : Lock scope cells out r₁ r₂ := by
+  -- a part that ends early in one run only may leave early under a secret program counter
+  have split : x₁.signal.early ≠ x₂.signal.early → a.exit = true := fun ne => by
+    cases ae : a.exit
+    · exact absurd (first.agree ae).early ne
+    · rfl
+  rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, rfl⟩ <;> rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, rfl⟩
+  · exact both v₁ v₂ s₁ s₂ k₁ k₂
+  · have ae := split (by rw [s₁, e₂]; simp [Signal.early])
+    exact ⟨first.rel.keep₁ (one₁ ae v₁ s₁ k₁).2 (one₁ ae v₁ s₁ k₁).1, fun e => by simp_all⟩
+  · have ae := split (by rw [s₂, e₁]; simp [Signal.early])
+    exact ⟨first.rel.keep₂ (one₂ ae v₂ s₂ k₂).2 (one₂ ae v₂ s₂ k₂).1, fun e => by simp_all⟩
+  · exact ⟨first.rel, fun e => (first.agree (exit e)).of_early e₁⟩
+
+theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : Exp}
+    (okFirst : LockOk scope env width o₁ o₂ first) (okSecond : LockOk scope env width o₁ o₂ second) :
+    LockOk scope env width o₁ o₂ (.seq first second) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨a, b, ha, hb, rfl⟩ := check_seq h
+  obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
+  obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
+  have first := okFirst _ _ _ _ _ _ ha rel.tick hx₁ hx₂
+  -- after a part that may leave early under a secret program counter, the rest is confined
+  have conf : a.exit = true → ∀ {o : Oracle} {x r : Outcome}, Holds cells x.state →
+      second.eval ⟨width, env o, o⟩ x.state = some r →
+      Holds cells r.state ∧ Keeps cells x.state r.state := fun ae _ _ _ h ev => by
+    have ran := run envOk (by simpa [ae] using hb) h ev
+    exact ⟨ran.holds, ran.keeps rfl⟩
+  refine lock_then first (fun e => by simp_all [Out.at]) (fun v₁ v₂ _ _ k₁ k₂ => ?_)
+    (fun ae _ _ k => conf ae first.rel.holds₁ k) (fun ae _ _ k => conf ae first.rel.holds₂ k) ev₁ ev₂
+  cases ae : a.exit
+  · exact (okSecond _ _ _ _ _ _ (by simpa [ae] using hb) first.rel k₁ k₂).mono
+      (by simp_all [Out.at]) (by simp_all [Out.at])
+  · exact lock_keeps first.rel (conf ae first.rel.holds₁ k₁) (conf ae first.rel.holds₂ k₂)
+      (by simp [Out.at])
+
+/-- What an assignment does once its right-hand side has finished with the value `v`: it writes
+`v` at the place `p`. -/
+abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : Option Outcome :=
+  match p.resolve width st with
+  | some path => (st.set path v).map fun st'' => Outcome.value .unit st''
+  | none => none
+
+theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Exp}
+    (okRhs : LockOk scope env width o₁ o₂ rhs) : LockOk scope env width o₁ o₂ (.assign p rhs) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
+  obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
+  obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
+  have first := okRhs _ _ _ _ _ _ ho rel.tick hx₁ hx₂
+  have free₁ := (run envOk ho rel.holds₁.tick hx₁).free
+  have free₂ := (run envOk ho rel.holds₂.tick hx₂).free
+  -- each run writes into the cell of label `l.root` that the place resolves to
+  have write : ∀ {x r : Outcome} {v : Val}, Holds cells x.state → x.signal.free = true →
+      x.signal = .normal v → assignRest width p v x.state = some r →
+      ∃ path, p.resolve width x.state = some path ∧ x.state.set path v = some r.state ∧
+        r.signal = .normal .unit ∧ refFree v = true ∧ Holds cells r.state ∧
+        (l.root = true → Keeps cells x.state r.state) := by
+    intro x r v h free sig ev
+    unfold assignRest at ev
+    split at ev <;> try cases ev
+    rename_i path hp
+    obtain ⟨st', hs, rfl⟩ := Option.map_eq_some_iff.mp ev
+    have fv : refFree v = true := by simpa [sig, Signal.free] using free
+    exact ⟨path, hp, hs, rfl, fv, h.set (h.resolve hl hp) fv hs⟩
+  -- an assignment after an early exit under a secret program counter writes a secret cell
+  have secret : o.exit = true → l.root = true := fun e =>
+    fits (by simp [(check_bounded scope rhs _ _ _ ho).exitValue e])
+  refine lock_then (k₁ := assignRest width p) (k₂ := assignRest width p) first
+    (fun e => by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_) (fun ae v s k => ?_)
+    (fun ae v s k => ?_) ev₁ ev₂
+  · obtain ⟨path₁, hp₁, set₁, sig₁, fv, h₁, keep₁⟩ := write first.rel.holds₁ free₁ s₁ k₁
+    obtain ⟨path₂, hp₂, set₂, sig₂, -, h₂, keep₂⟩ := write first.rel.holds₂ free₂ s₂ k₂
+    refine ⟨?_, fun _ => by rw [sig₁, sig₂]; exact fun _ => rfl⟩
+    cases root : l.root
+    · -- a public place: both runs write the same value at the same path
+      have pub : o.value = false ∧ l.index = false := by
+        cases hv : o.value <;> cases hi : l.index <;> simp_all
+      have ox : o.exit = false := by
+        cases hx : o.exit
+        · rfl
+        · simp [(check_bounded scope rhs _ _ _ ho).exitValue hx] at pub
+      have same : v₁ = v₂ := by have := first.agree ox; rw [s₁, s₂] at this; exact this pub.1
+      subst same
+      rw [first.rel.resolve_eq hl root pub.2, hp₂, Option.some.injEq] at hp₁
+      subst hp₁
+      exact first.rel.set_same (root ▸ first.rel.holds₂.resolve hl hp₂) fv set₁ set₂
+    · exact first.rel.keeps (keep₁ root) (keep₂ root) h₁ h₂
+  · obtain ⟨-, -, -, -, -, h₁, keep₁⟩ := write first.rel.holds₁ free₁ s k
+    exact ⟨h₁, keep₁ (secret ae)⟩
+  · obtain ⟨-, -, -, -, -, h₂, keep₂⟩ := write first.rel.holds₂ free₂ s k
+    exact ⟨h₂, keep₂ (secret ae)⟩
+
+/-- Two related stores give a reference or slice of public label that a `let` binds the same
+value. -/
+theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {bound : Exp} {target : Bool} {direct : Option Nat} {e₁ e₂ : Env}
+    (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (target, direct)))
+    (pub : target = false) :
+    (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) = (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
+  match bound with
+  | .borrow x p =>
+    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    split at h <;> cases h
+    rename_i fits
+    simp only [Exp.eval, Option.map_map, rel.resolve_eq hl pub (by simpa [pub] using fits)]
+    rfl
+  | .slice x p lo hi =>
+    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨llo, hlo, h⟩ := ok_of_bind h
+    obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
+    dsimp only at h
+    split at h
+    · cases h
+    rename_i fits
+    cases h
+    simp only [pub, Bool.not_false, Bool.and_true, Bool.or_eq_true, not_or, Bool.not_eq_true] at fits
+    have view := rel.view_eq (width := width) hl pub fits.1
+    simp only [Exp.eval, view.1, rel.atom_scalar (fits.2.1 ▸ hlo), rel.atom_scalar (fits.2.2 ▸ hhi)]
+    cases hr : p.resolve width st₂ with
+    | none => rfl
+    | some path =>
+      cases lo.evalScalar width st₂.cells .usize <;> cases hi.evalScalar width st₂.cells .usize <;>
+        try rfl
+      simp only [view.2 path (by rw [view.1]; exact hr)]
+      repeat' split
+      all_goals rfl
+  | .atom (.var idx) =>
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    simp only [Exp.eval, Atom.eval, Option.map_map, rel.same idx c hc pub]
+    rfl
+  | .read (.var idx) =>
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc pub
+    simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true, Option.map_map, same]
+    rfl
+
+theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
+    (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
+    LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
+  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
+  obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
+  rcases check_letIn h with ⟨target, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, raised, ho, rfl⟩
+  · -- a reference or slice, the same in both runs when it points into a public cell
+    obtain ⟨w₁, rfl, top₁⟩ := refBound_run hl rel.holds₁.tick hx₁
+    obtain ⟨w₂, rfl, top₂⟩ := refBound_run hl rel.holds₂.tick hx₂
+    have same : target = false → w₁ = w₂ := fun pub => by
+      have := rel.tick.refBound_eq (width := width) (o₁ := o₁) (o₂ := o₂) (e₁ := env o₁) (e₂ := env o₂)
+        hl pub
+      rw [hx₁, hx₂] at this
+      simpa [Outcome.value] using this
+    rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, -⟩
+    · rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, -⟩
+      · cases s₁; cases s₂
+        obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+        obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+        exact (okBody _ _ _ _ _ _ hb (rel.tick.tick.push top₁ top₂ same) ey₁ ey₂).pop
+      · simp [Outcome.value, Signal.early] at e₂
+    · simp [Outcome.value, Signal.early] at e₁
+  · -- any other value, which holds no reference
+    have first := okBound _ _ _ _ _ _ hb rel.tick hx₁ hx₂
+    have free₁ := (run envOk hb rel.holds₁.tick hx₁).free
+    have free₂ := (run envOk hb rel.holds₂.tick hx₂).free
+    have conf : b.exit = true → ∀ {o' : Oracle} {x : Outcome} {v : Val} {r : Outcome},
+        Holds cells x.state → x.signal.free = true → x.signal = .normal v →
+        (body.eval ⟨width, env o', o'⟩ (x.state.push v)).map Outcome.pop = some r →
+        Holds cells r.state ∧ Keeps cells x.state r.state := fun be _ _ v _ h free sig k => by
+      obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
+      have ran := (run envOk (by simpa [be] using ho)
+        (h.push (c := ⟨secret, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩)
+        ev).pop
+      exact ⟨ran.holds, ran.keeps rfl⟩
+    refine lock_then (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
+      (k₂ := fun v st => (body.eval ⟨width, env o₂, o₂⟩ (st.push v)).map Outcome.pop) first
+      (fun e => by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
+      (fun be _ s k => conf be first.rel.holds₁ free₁ s k)
+      (fun be _ s k => conf be first.rel.holds₂ free₂ s k) ev₁ ev₂
+    cases be : b.exit
+    · obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
+      obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+      have same : secret = false → v₁ = v₂ := fun pub => by
+        have := first.agree be; rw [s₁, s₂] at this
+        exact this (by cases hv : b.value <;> simp_all)
+      have top : ∀ {x : Outcome} {v : Val}, x.signal.free = true → x.signal = .normal v →
+          CellOk (⟨secret, false⟩ :: cells) 0 ⟨secret, false⟩ v := fun free sig =>
+        ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
+      exact (okBody _ _ _ _ _ _ (by simpa [be] using ho)
+        (first.rel.push (top free₁ s₁) (top free₂ s₂) same) ey₁ ey₂).pop.mono
+        (by simp_all [Out.at]) (by simp_all [Out.at])
+    · exact lock_keeps first.rel (conf be first.rel.holds₁ free₁ s₁ k₁)
+        (conf be first.rel.holds₂ free₂ s₂ k₂) (by simp [Out.at])
+
+end Millipede.LabelSound
