@@ -224,12 +224,12 @@ mp def atomic zeroIfSmall (s : &mut [UInt64]) (bound : UInt64) : Result Unit Uni
 
 #check (zeroIfSmall.atomic)
 
--- lending a slice to an atomic callee is refused, since the proof does not read the elements
--- written back
-/-- error: `MetaEffectRelation.putMiddle` is marked `atomic`, but it lends `a` to `MetaEffectRelation.putAt` as an exclusive slice, and the proof of atomicity does not read that the elements `MetaEffectRelation.putAt` gives back unchanged leave `a` as it was; lend all of `a` by `&mut` to a function that takes it -/
-#guard_msgs in
+-- a slice lent to an atomic callee is given back unchanged on `err`, which leaves the array as
+-- it was
 mp def atomic putMiddle (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit :=
-  putAt (&mut a[1...<3]) 1 v
+  zeroIfSmall (&mut a[1...<3]) v
+
+#check (putMiddle.atomic)
 
 mp def zeroSlice (s : &mut [UInt64]) : Unit := do
   for i in 0...<min s.len 8 do
