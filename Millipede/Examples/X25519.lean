@@ -19,6 +19,22 @@ namespace Millipede.Examples.X25519
 
 open Millipede Millipede.Examples.Ct
 
+/-- The bits of a scalar that the ladder runs over, from bit 254 down. -/
+public abbrev scalarBits : Nat := 255
+
+/-- The bytes of a scalar, of a u-coordinate and of a key. -/
+public abbrev keyLen : Nat := 32
+
+/-- The mask of a scalar's first byte, which clears its three low bits, so that the scalar is a
+multiple of the cofactor 8, as section 5 clamps it. -/
+public abbrev clampLow : UInt8 := 248
+
+/-- The mask of a scalar's last byte, which clears its top bit. -/
+public abbrev clampHigh : UInt8 := 127
+
+/-- The bit set in a scalar's last byte, bit 254 of the scalar. -/
+public abbrev clampTop : UInt8 := 64
+
 -- One step of the ladder: from the points `(x2, z2)` and `(x3, z3)`, whose difference has the
 -- u-coordinate `x1`, the double of the first and the sum of the two.
 mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe) : Unit := do
@@ -58,13 +74,13 @@ mp def ladderStep (x1 : &Fe) (x2 z2 x3 z3 : &mut Fe) : Unit := do
 -- since the proof that a body agrees with its Core term grows with a constant number of
 -- iterations, and past the kernel's depth for a body as long as `ladderStep`'s.
 mp def ladder (x2 z2 : &mut Fe) (k : &Arr (Secret UInt8) 32) (x1 : &Fe) (bits : usize)
-    requires bits ≤ 255 : Unit := do
+    requires bits ≤ scalarBits : Unit := do
   x2 := #v[1, 0, 0, 0, 0]
   z2 := #v[0, 0, 0, 0, 0]
   let mut x3 : Fe := x1
   let mut z3 : Fe := #v[1, 0, 0, 0, 0]
   let mut swap : Secret UInt64 := 0
-  for i in 0...<min bits 255 do
+  for i in 0...<min bits scalarBits do
     let t := bits - 1 - i
     let kt := (k[t / 8].toUInt64 >>> (t % 8).toUInt64) &&& 1
     swap := swap ^^^ kt
@@ -77,16 +93,16 @@ mp def ladder (x2 z2 : &mut Fe) (k : &Arr (Secret UInt8) 32) (x1 : &Fe) (bits : 
 
 -- X25519 of RFC 7748: the 32 bytes of the u-coordinate of `scalar`, clamped, times the point
 -- whose u-coordinate is `point`, into `out`.
-mp def x25519 (out : &mut Arr (Secret UInt8) 32) (scalar : &Arr (Secret UInt8) 32)
-    (point : &Arr UInt8 32) : Unit := do
-  let mut k : Arr (Secret UInt8) 32 := scalar
-  k[0] := k[0] &&& 248
-  k[31] := (k[31] &&& 127) ||| 64
+mp def x25519 (out : &mut Arr (Secret UInt8) keyLen) (scalar : &Arr (Secret UInt8) keyLen)
+    (point : &Arr UInt8 keyLen) : Unit := do
+  let mut k : Arr (Secret UInt8) keyLen := scalar
+  k[0] := k[0] &&& clampLow
+  k[keyLen - 1] := (k[keyLen - 1] &&& clampHigh) ||| clampTop
   let mut x1 : Fe := #v[0, 0, 0, 0, 0]
   feDecode (&mut x1) (&point)
   let mut x2 : Fe := #v[0, 0, 0, 0, 0]
   let mut z2 : Fe := #v[0, 0, 0, 0, 0]
-  ladder (&mut x2) (&mut z2) (&k) (&x1) 255
+  ladder (&mut x2) (&mut z2) (&k) (&x1) scalarBits
   let mut zi : Fe := #v[0, 0, 0, 0, 0]
   feInvert (&mut zi) (&z2)
   let mut r : Fe := #v[0, 0, 0, 0, 0]
@@ -94,24 +110,24 @@ mp def x25519 (out : &mut Arr (Secret UInt8) 32) (scalar : &Arr (Secret UInt8) 3
   feEncode (&mut out) (&r)
 
 -- The bytes of a public key, released, since a public key is what a peer is sent.
-mp def releaseKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
-  for i in 0...<32 do
+mp def releaseKey (k : &Arr (Secret UInt8) keyLen) (out : &mut Arr UInt8 keyLen) : Unit := do
+  for i in 0...<keyLen do
     out[i] := declassify k[i]
 
 -- The public key of the private key `scalar`: X25519 of the scalar and the base point 9, released
 -- into `pub`.
-mp def publicKey (scalar : &Arr (Secret UInt8) 32) (pub : &mut Arr UInt8 32) : Unit := do
-  let base : Arr UInt8 32 := #x"0900000000000000000000000000000000000000000000000000000000000000"
-  let mut k : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+mp def publicKey (scalar : &Arr (Secret UInt8) keyLen) (pub : &mut Arr UInt8 keyLen) : Unit := do
+  let base : Arr UInt8 keyLen := #x"0900000000000000000000000000000000000000000000000000000000000000"
+  let mut k : Arr (Secret UInt8) keyLen := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   x25519 (&mut k) (&scalar) (&base)
   releaseKey (&k) (&mut pub)
 
 -- Whether the 32 bytes of `k` are all zero, released, since a shared secret of zero, from a point
 -- of small order, is a failure the protocol reports. Its time does not depend on `k`.
-mp def isZero (k : &Arr (Secret UInt8) 32) : Bool := do
+mp def isZero (k : &Arr (Secret UInt8) keyLen) : Bool := do
   let mut acc : Secret UInt64 := 0
-  for i in 0...<32 do
+  for i in 0...<keyLen do
     acc := acc ||| k[i].toUInt64
   declassify (ctIsZero acc) != 0
 

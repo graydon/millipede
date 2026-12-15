@@ -37,6 +37,37 @@ open Millipede.Examples.Rfc7748 (prime)
 /-- A field element: five limbs of 51 bits, each in a word, and secret. -/
 public abbrev Fe := Arr (Secret UInt64) 5
 
+/-- The bits of a limb. -/
+public abbrev limbBits : UInt64 := 51
+
+/-- The low 51 bits of a word, which a carry keeps in its limb. -/
+public abbrev limbMask : UInt64 := 0x7ffffffffffff
+
+/-- The factor of a carry out of the top limb into the bottom one, since `2^255` is 19 modulo the
+prime. -/
+public abbrev wrapFactor : UInt64 := 19
+
+/-- The left shift of a limb before `mulHi`, so that the high word of a product holds its bits
+from 53 up: `64 - 53`. -/
+public abbrev splitShift : UInt64 := 11
+
+/-- The factor of a column's high part in the next column, since `2^53` is `4 * 2^51`. -/
+public abbrev upFactor : UInt64 := 4
+
+/-- The factor of the top column's high part in the bottom column, `upFactor * wrapFactor`. -/
+public abbrev wrapUpFactor : UInt64 := 76
+
+/-- The constant `a24` of the ladder, 121665, shifted left by `splitShift` as `feMul` shifts the
+second factor. -/
+public abbrev a24Split : UInt64 := 249169920
+
+/-- The bottom limb of twice the prime, `2 * (2^51 - 19)`, which `feSub` adds before it
+subtracts. -/
+public abbrev twoPrime0 : UInt64 := 0xfffffffffffda
+
+/-- Every other limb of twice the prime, `2 * (2^51 - 1)`. -/
+public abbrev twoPrimeN : UInt64 := 0xffffffffffffe
+
 /-! ## Numbers in limbs -/
 
 /-- The number that five limbs stand for, the limb `i` at bit `51 i`. -/
@@ -348,11 +379,11 @@ set_option mp.autoProve false in
 mp def feSub (h : &mut Fe) (f g : &Fe)
     ensures Reduced f → Reduced g → Loose h' ∧ feVal h' = feVal f + 2 * prime - feVal g :
     Unit := do
-  h[0] := f[0] +% 0xfffffffffffda -% g[0]
-  h[1] := f[1] +% 0xffffffffffffe -% g[1]
-  h[2] := f[2] +% 0xffffffffffffe -% g[2]
-  h[3] := f[3] +% 0xffffffffffffe -% g[3]
-  h[4] := f[4] +% 0xffffffffffffe -% g[4]
+  h[0] := f[0] +% twoPrime0 -% g[0]
+  h[1] := f[1] +% twoPrimeN -% g[1]
+  h[2] := f[2] +% twoPrimeN -% g[2]
+  h[3] := f[3] +% twoPrimeN -% g[3]
+  h[4] := f[4] +% twoPrimeN -% g[4]
 
 mp prove feSub by
   intro h f g
@@ -376,18 +407,18 @@ mp def feCarry (h : &mut Fe)
   let mut h2 := h[2]
   let mut h3 := h[3]
   let mut h4 := h[4]
-  h1 := h1 +% (h0 >>> 51)
-  h0 := h0 &&& 0x7ffffffffffff
-  h2 := h2 +% (h1 >>> 51)
-  h1 := h1 &&& 0x7ffffffffffff
-  h3 := h3 +% (h2 >>> 51)
-  h2 := h2 &&& 0x7ffffffffffff
-  h4 := h4 +% (h3 >>> 51)
-  h3 := h3 &&& 0x7ffffffffffff
-  h0 := h0 +% (h4 >>> 51) *% 19
-  h4 := h4 &&& 0x7ffffffffffff
-  h1 := h1 +% (h0 >>> 51)
-  h0 := h0 &&& 0x7ffffffffffff
+  h1 := h1 +% (h0 >>> limbBits)
+  h0 := h0 &&& limbMask
+  h2 := h2 +% (h1 >>> limbBits)
+  h1 := h1 &&& limbMask
+  h3 := h3 +% (h2 >>> limbBits)
+  h2 := h2 &&& limbMask
+  h4 := h4 +% (h3 >>> limbBits)
+  h3 := h3 &&& limbMask
+  h0 := h0 +% (h4 >>> limbBits) *% wrapFactor
+  h4 := h4 &&& limbMask
+  h1 := h1 +% (h0 >>> limbBits)
+  h0 := h0 &&& limbMask
   h[0] := h0
   h[1] := h1
   h[2] := h2
@@ -415,37 +446,37 @@ mp def feMul (h : &mut Fe) (f g : &Fe)
   let f2 := f[2]
   let f3 := f[3]
   let f4 := f[4]
-  let f1_19 := f1 *% 19
-  let f2_19 := f2 *% 19
-  let f3_19 := f3 *% 19
-  let f4_19 := f4 *% 19
-  let g0s := g[0] <<< 11
-  let g1s := g[1] <<< 11
-  let g2s := g[2] <<< 11
-  let g3s := g[3] <<< 11
-  let g4s := g[4] <<< 11
-  let l0 := ((f0 *% g0s) >>> 11) +% ((f1_19 *% g4s) >>> 11) +% ((f2_19 *% g3s) >>> 11) +%
-    ((f3_19 *% g2s) >>> 11) +% ((f4_19 *% g1s) >>> 11)
+  let f1_19 := f1 *% wrapFactor
+  let f2_19 := f2 *% wrapFactor
+  let f3_19 := f3 *% wrapFactor
+  let f4_19 := f4 *% wrapFactor
+  let g0s := g[0] <<< splitShift
+  let g1s := g[1] <<< splitShift
+  let g2s := g[2] <<< splitShift
+  let g3s := g[3] <<< splitShift
+  let g4s := g[4] <<< splitShift
+  let l0 := ((f0 *% g0s) >>> splitShift) +% ((f1_19 *% g4s) >>> splitShift) +% ((f2_19 *% g3s) >>> splitShift) +%
+    ((f3_19 *% g2s) >>> splitShift) +% ((f4_19 *% g1s) >>> splitShift)
   let k0 := mulHi f0 g0s +% mulHi f1_19 g4s +% mulHi f2_19 g3s +% mulHi f3_19 g2s +%
     mulHi f4_19 g1s
-  let l1 := ((f0 *% g1s) >>> 11) +% ((f1 *% g0s) >>> 11) +% ((f2_19 *% g4s) >>> 11) +%
-    ((f3_19 *% g3s) >>> 11) +% ((f4_19 *% g2s) >>> 11)
+  let l1 := ((f0 *% g1s) >>> splitShift) +% ((f1 *% g0s) >>> splitShift) +% ((f2_19 *% g4s) >>> splitShift) +%
+    ((f3_19 *% g3s) >>> splitShift) +% ((f4_19 *% g2s) >>> splitShift)
   let k1 := mulHi f0 g1s +% mulHi f1 g0s +% mulHi f2_19 g4s +% mulHi f3_19 g3s +%
     mulHi f4_19 g2s
-  let l2 := ((f0 *% g2s) >>> 11) +% ((f1 *% g1s) >>> 11) +% ((f2 *% g0s) >>> 11) +%
-    ((f3_19 *% g4s) >>> 11) +% ((f4_19 *% g3s) >>> 11)
+  let l2 := ((f0 *% g2s) >>> splitShift) +% ((f1 *% g1s) >>> splitShift) +% ((f2 *% g0s) >>> splitShift) +%
+    ((f3_19 *% g4s) >>> splitShift) +% ((f4_19 *% g3s) >>> splitShift)
   let k2 := mulHi f0 g2s +% mulHi f1 g1s +% mulHi f2 g0s +% mulHi f3_19 g4s +% mulHi f4_19 g3s
-  let l3 := ((f0 *% g3s) >>> 11) +% ((f1 *% g2s) >>> 11) +% ((f2 *% g1s) >>> 11) +%
-    ((f3 *% g0s) >>> 11) +% ((f4_19 *% g4s) >>> 11)
+  let l3 := ((f0 *% g3s) >>> splitShift) +% ((f1 *% g2s) >>> splitShift) +% ((f2 *% g1s) >>> splitShift) +%
+    ((f3 *% g0s) >>> splitShift) +% ((f4_19 *% g4s) >>> splitShift)
   let k3 := mulHi f0 g3s +% mulHi f1 g2s +% mulHi f2 g1s +% mulHi f3 g0s +% mulHi f4_19 g4s
-  let l4 := ((f0 *% g4s) >>> 11) +% ((f1 *% g3s) >>> 11) +% ((f2 *% g2s) >>> 11) +%
-    ((f3 *% g1s) >>> 11) +% ((f4 *% g0s) >>> 11)
+  let l4 := ((f0 *% g4s) >>> splitShift) +% ((f1 *% g3s) >>> splitShift) +% ((f2 *% g2s) >>> splitShift) +%
+    ((f3 *% g1s) >>> splitShift) +% ((f4 *% g0s) >>> splitShift)
   let k4 := mulHi f0 g4s +% mulHi f1 g3s +% mulHi f2 g2s +% mulHi f3 g1s +% mulHi f4 g0s
-  h[0] := l0 +% k4 *% 76
-  h[1] := l1 +% k0 *% 4
-  h[2] := l2 +% k1 *% 4
-  h[3] := l3 +% k2 *% 4
-  h[4] := l4 +% k3 *% 4
+  h[0] := l0 +% k4 *% wrapUpFactor
+  h[1] := l1 +% k0 *% upFactor
+  h[2] := l2 +% k1 *% upFactor
+  h[3] := l3 +% k2 *% upFactor
+  h[4] := l4 +% k3 *% upFactor
   feCarry (&mut h)
 
 mp prove feMul by
@@ -472,11 +503,11 @@ mp def feMulA24 (h : &mut Fe) (f : &Fe)
   let f2 := f[2]
   let f3 := f[3]
   let f4 := f[4]
-  h[0] := ((f0 *% 249169920) >>> 11) +% mulHi f4 249169920 *% 76
-  h[1] := ((f1 *% 249169920) >>> 11) +% mulHi f0 249169920 *% 4
-  h[2] := ((f2 *% 249169920) >>> 11) +% mulHi f1 249169920 *% 4
-  h[3] := ((f3 *% 249169920) >>> 11) +% mulHi f2 249169920 *% 4
-  h[4] := ((f4 *% 249169920) >>> 11) +% mulHi f3 249169920 *% 4
+  h[0] := ((f0 *% a24Split) >>> splitShift) +% mulHi f4 a24Split *% wrapUpFactor
+  h[1] := ((f1 *% a24Split) >>> splitShift) +% mulHi f0 a24Split *% upFactor
+  h[2] := ((f2 *% a24Split) >>> splitShift) +% mulHi f1 a24Split *% upFactor
+  h[3] := ((f3 *% a24Split) >>> splitShift) +% mulHi f2 a24Split *% upFactor
+  h[4] := ((f4 *% a24Split) >>> splitShift) +% mulHi f3 a24Split *% upFactor
   feCarry (&mut h)
 
 /-- The limbs of a loose element times the constant of the ladder, on words, as `feMulA24`
@@ -597,13 +628,13 @@ mp def load8 (s : &Arr UInt8 32) (b : usize) requires b ≤ 24 : UInt64 :=
   load4 (&s) b ||| (load4 (&s) (b + 4) <<< 32)
 
 -- The field element of the u-coordinate `s`, its top bit masked: each limb cut from the eight
--- bytes that hold it.
+-- bytes that hold it. Limb `i` starts at bit `51 i`, which is bit `51 i % 8` of byte `51 i / 8`.
 mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32) : Unit := do
-  h[0] := load8 (&s) 0 &&& 0x7ffffffffffff
-  h[1] := (load8 (&s) 6 >>> 3) &&& 0x7ffffffffffff
-  h[2] := (load8 (&s) 12 >>> 6) &&& 0x7ffffffffffff
-  h[3] := (load8 (&s) 19 >>> 1) &&& 0x7ffffffffffff
-  h[4] := (load8 (&s) 24 >>> 12) &&& 0x7ffffffffffff
+  h[0] := load8 (&s) 0 &&& limbMask
+  h[1] := (load8 (&s) 6 >>> 3) &&& limbMask
+  h[2] := (load8 (&s) 12 >>> 6) &&& limbMask
+  h[3] := (load8 (&s) 19 >>> 1) &&& limbMask
+  h[4] := (load8 (&s) 24 >>> 12) &&& limbMask
 
 -- The 32 bytes of the reduced element `f` modulo the prime. The carries of `f + 19` give `q`,
 -- which is 1 exactly when `f` is at least the prime, and `f + 19 q` carried with its top carry
@@ -615,22 +646,23 @@ mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
   let mut h2 := f[2]
   let mut h3 := f[3]
   let mut h4 := f[4]
-  let mut q := (h0 +% 19) >>> 51
-  q := (h1 +% q) >>> 51
-  q := (h2 +% q) >>> 51
-  q := (h3 +% q) >>> 51
-  q := (h4 +% q) >>> 51
-  h0 := h0 +% 19 *% q
-  h1 := h1 +% (h0 >>> 51)
-  h0 := h0 &&& 0x7ffffffffffff
-  h2 := h2 +% (h1 >>> 51)
-  h1 := h1 &&& 0x7ffffffffffff
-  h3 := h3 +% (h2 >>> 51)
-  h2 := h2 &&& 0x7ffffffffffff
-  h4 := h4 +% (h3 >>> 51)
-  h3 := h3 &&& 0x7ffffffffffff
-  h4 := h4 &&& 0x7ffffffffffff
-  let w0 := h0 ||| (h1 <<< 51)
+  let mut q := (h0 +% wrapFactor) >>> limbBits
+  q := (h1 +% q) >>> limbBits
+  q := (h2 +% q) >>> limbBits
+  q := (h3 +% q) >>> limbBits
+  q := (h4 +% q) >>> limbBits
+  h0 := h0 +% wrapFactor *% q
+  h1 := h1 +% (h0 >>> limbBits)
+  h0 := h0 &&& limbMask
+  h2 := h2 +% (h1 >>> limbBits)
+  h1 := h1 &&& limbMask
+  h3 := h3 +% (h2 >>> limbBits)
+  h2 := h2 &&& limbMask
+  h4 := h4 +% (h3 >>> limbBits)
+  h3 := h3 &&& limbMask
+  h4 := h4 &&& limbMask
+  -- limb `i` goes to bit `51 i`, which is bit `51 i % 64` of word `51 i / 64`
+  let w0 := h0 ||| (h1 <<< limbBits)
   let w1 := (h1 >>> 13) ||| (h2 <<< 38)
   let w2 := (h2 >>> 26) ||| (h3 <<< 25)
   let w3 := (h3 >>> 39) ||| (h4 <<< 12)
