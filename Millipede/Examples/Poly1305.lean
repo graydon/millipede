@@ -35,6 +35,38 @@ open Millipede Millipede.Lib Millipede.Examples.Ct Millipede.Examples.Rfc8439
 @[grind .] public theorem toNat_and_32_lt (x : UInt64) : (x &&& 4294967295).toNat < 2 ^ 32 :=
   Nat.lt_of_le_of_lt (UInt64.toNat_and x 4294967295 ▸ Nat.and_le_right) (by decide)
 
+/-- The bits of a limb of the accumulator and of `r`. -/
+public abbrev polyLimbBits : UInt64 := 26
+
+/-- The low 26 bits of a word, which a carry keeps in its limb. -/
+public abbrev polyLimbMask : UInt64 := 0x3ffffff
+
+/-- The factor of a carry out of the top limb into the bottom one, since `2^130` is 5 modulo the
+prime `2^130 - 5`. -/
+public abbrev polyFold : UInt64 := 5
+
+/-- The bit `2^128` that section 2.5.1 adds to a block of 16 bytes, which is bit 24 of the top
+limb. -/
+public abbrev polyPadBit : UInt64 := 0x1000000
+
+/-- The bit `2^130` in the top limb, which `polyFinish` subtracts to compare with the prime. -/
+public abbrev polyTopBit : UInt64 := 0x4000000
+
+/-- The clamp of `r`'s first word, which clears its top four bits, as section 2.5.1 clamps it. -/
+public abbrev clampR0 : UInt64 := 0x0fffffff
+
+/-- The clamp of `r`'s other words, which clears their top four bits and bottom two. -/
+public abbrev clampR : UInt64 := 0x0ffffffc
+
+/-- The low 32 bits of a word, a word of the tag. -/
+public abbrev lowWordMask : UInt64 := 0xffffffff
+
+/-- The bytes of a block of Poly1305. -/
+public abbrev polyBlockLen : Nat := 16
+
+/-- The most blocks `polyPadded` takes, 65536 bytes of data. -/
+public abbrev maxPolyBlocks : Nat := 4096
+
 /-- The state of a Poly1305 computation: the accumulator and the clamped `r` as five limbs of 26
 bits, and `s`, the second half of the one-time key, as four words of 32 bits. This is data, and
 every field is secret. -/
@@ -319,14 +351,15 @@ mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
     ensures Words (nats otk) → RBound st'.r ∧ AccBound st'.acc ∧ limbs st'.acc = 0 ∧
       limbs st'.r = clamp (wordsNum ((nats otk).take 4)) ∧
       nats st'.pad = ((nats otk).drop 4).take 4 : Unit := do
-  let t0 := otk[0] &&& 0x0fffffff
-  let t1 := otk[1] &&& 0x0ffffffc
-  let t2 := otk[2] &&& 0x0ffffffc
-  let t3 := otk[3] &&& 0x0ffffffc
-  st.r[0] := t0 &&& 0x3ffffff
-  st.r[1] := ((t0 >>> 26) ||| (t1 <<< 6)) &&& 0x3ffffff
-  st.r[2] := ((t1 >>> 20) ||| (t2 <<< 12)) &&& 0x3ffffff
-  st.r[3] := ((t2 >>> 14) ||| (t3 <<< 18)) &&& 0x3ffffff
+  -- `r` is the first four words clamped, and limb `i` is bits `26 i` up of them
+  let t0 := otk[0] &&& clampR0
+  let t1 := otk[1] &&& clampR
+  let t2 := otk[2] &&& clampR
+  let t3 := otk[3] &&& clampR
+  st.r[0] := t0 &&& polyLimbMask
+  st.r[1] := ((t0 >>> 26) ||| (t1 <<< 6)) &&& polyLimbMask
+  st.r[2] := ((t1 >>> 20) ||| (t2 <<< 12)) &&& polyLimbMask
+  st.r[3] := ((t2 >>> 14) ||| (t3 <<< 18)) &&& polyLimbMask
   st.r[4] := t3 >>> 8
   st.pad[0] := otk[4]
   st.pad[1] := otk[5]
@@ -378,31 +411,31 @@ mp def polyBlock (st : &mut Poly) (t0 t1 t2 t3 : Secret UInt64)
       t3 < 2 ^ 32 → AccBound st'.acc ∧ st'.r = st.r ∧ st'.pad = st.pad ∧
       limbs st'.acc % prime = (limbs st.acc + t0 + 2 ^ 32 * t1 + 2 ^ 64 * t2 + 2 ^ 96 * t3 +
         2 ^ 128) * limbs st.r % prime : Unit := do
-  let h0 := st.acc[0] +% (t0 &&& 0x3ffffff)
-  let h1 := st.acc[1] +% (((t0 >>> 26) ||| (t1 <<< 6)) &&& 0x3ffffff)
-  let h2 := st.acc[2] +% (((t1 >>> 20) ||| (t2 <<< 12)) &&& 0x3ffffff)
-  let h3 := st.acc[3] +% (((t2 >>> 14) ||| (t3 <<< 18)) &&& 0x3ffffff)
-  let h4 := st.acc[4] +% ((t3 >>> 8) ||| 0x1000000)
+  let h0 := st.acc[0] +% (t0 &&& polyLimbMask)
+  let h1 := st.acc[1] +% (((t0 >>> polyLimbBits) ||| (t1 <<< 6)) &&& polyLimbMask)
+  let h2 := st.acc[2] +% (((t1 >>> 20) ||| (t2 <<< 12)) &&& polyLimbMask)
+  let h3 := st.acc[3] +% (((t2 >>> 14) ||| (t3 <<< 18)) &&& polyLimbMask)
+  let h4 := st.acc[4] +% ((t3 >>> 8) ||| polyPadBit)
   let r0 := st.r[0]
   let r1 := st.r[1]
   let r2 := st.r[2]
   let r3 := st.r[3]
   let r4 := st.r[4]
-  let s1 := r1 *% 5
-  let s2 := r2 *% 5
-  let s3 := r3 *% 5
-  let s4 := r4 *% 5
+  let s1 := r1 *% polyFold
+  let s2 := r2 *% polyFold
+  let s3 := r3 *% polyFold
+  let s4 := r4 *% polyFold
   let d0 := h0 *% r0 +% h1 *% s4 +% h2 *% s3 +% h3 *% s2 +% h4 *% s1
-  let d1 := h0 *% r1 +% h1 *% r0 +% h2 *% s4 +% h3 *% s3 +% h4 *% s2 +% (d0 >>> 26)
-  let d2 := h0 *% r2 +% h1 *% r1 +% h2 *% r0 +% h3 *% s4 +% h4 *% s3 +% (d1 >>> 26)
-  let d3 := h0 *% r3 +% h1 *% r2 +% h2 *% r1 +% h3 *% r0 +% h4 *% s4 +% (d2 >>> 26)
-  let d4 := h0 *% r4 +% h1 *% r3 +% h2 *% r2 +% h3 *% r1 +% h4 *% r0 +% (d3 >>> 26)
-  let e0 := (d0 &&& 0x3ffffff) +% (d4 >>> 26) *% 5
-  st.acc[0] := e0 &&& 0x3ffffff
-  st.acc[1] := (d1 &&& 0x3ffffff) +% (e0 >>> 26)
-  st.acc[2] := d2 &&& 0x3ffffff
-  st.acc[3] := d3 &&& 0x3ffffff
-  st.acc[4] := d4 &&& 0x3ffffff
+  let d1 := h0 *% r1 +% h1 *% r0 +% h2 *% s4 +% h3 *% s3 +% h4 *% s2 +% (d0 >>> polyLimbBits)
+  let d2 := h0 *% r2 +% h1 *% r1 +% h2 *% r0 +% h3 *% s4 +% h4 *% s3 +% (d1 >>> polyLimbBits)
+  let d3 := h0 *% r3 +% h1 *% r2 +% h2 *% r1 +% h3 *% r0 +% h4 *% s4 +% (d2 >>> polyLimbBits)
+  let d4 := h0 *% r4 +% h1 *% r3 +% h2 *% r2 +% h3 *% r1 +% h4 *% r0 +% (d3 >>> polyLimbBits)
+  let e0 := (d0 &&& polyLimbMask) +% (d4 >>> polyLimbBits) *% polyFold
+  st.acc[0] := e0 &&& polyLimbMask
+  st.acc[1] := (d1 &&& polyLimbMask) +% (e0 >>> polyLimbBits)
+  st.acc[2] := d2 &&& polyLimbMask
+  st.acc[3] := d3 &&& polyLimbMask
+  st.acc[4] := d4 &&& polyLimbMask
 
 mp prove polyBlock by
   intro st t0 t1 t2 t3
@@ -515,12 +548,12 @@ mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536
         (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat)) (limbs st.acc % prime) :
     Unit := do
   -- the blocks before `j` are accumulated, and `r` and `s` are as they were
-  for j in 0...<min ((data.len + 15) / 16) 4096 invariant pref _ =>
+  for j in 0...<min ((data.len + 15) / 16) maxPolyBlocks invariant pref _ =>
       AccBound st.acc → RBound st.r → AccBound st'.acc ∧ st'.r = st.r ∧ st'.pad = st.pad ∧
         limbs st'.acc % prime = macBlocks (limbs st.r) (min pref.length ((data.len + 15) / 16))
           (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat))
           (limbs st.acc % prime) do
-    let i := j * 16
+    let i := j * polyBlockLen
     let i4 := i + 4
     let i8 := i + 8
     let i12 := i + 12
@@ -850,39 +883,39 @@ mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4)
   -- carry every limb below 26 bits, the carry out of the top limb back into the bottom one
   let mut h0 := st.acc[0]
   let mut h1 := st.acc[1]
-  let mut h2 := st.acc[2] +% (h1 >>> 26)
-  h1 := h1 &&& 0x3ffffff
-  let mut h3 := st.acc[3] +% (h2 >>> 26)
-  h2 := h2 &&& 0x3ffffff
-  let mut h4 := st.acc[4] +% (h3 >>> 26)
-  h3 := h3 &&& 0x3ffffff
-  h0 := h0 +% (h4 >>> 26) *% 5
-  h4 := h4 &&& 0x3ffffff
-  h1 := h1 +% (h0 >>> 26)
-  h0 := h0 &&& 0x3ffffff
+  let mut h2 := st.acc[2] +% (h1 >>> polyLimbBits)
+  h1 := h1 &&& polyLimbMask
+  let mut h3 := st.acc[3] +% (h2 >>> polyLimbBits)
+  h2 := h2 &&& polyLimbMask
+  let mut h4 := st.acc[4] +% (h3 >>> polyLimbBits)
+  h3 := h3 &&& polyLimbMask
+  h0 := h0 +% (h4 >>> polyLimbBits) *% polyFold
+  h4 := h4 &&& polyLimbMask
+  h1 := h1 +% (h0 >>> polyLimbBits)
+  h0 := h0 &&& polyLimbMask
   -- `g` is the accumulator plus 5 minus `2^130`, whose top bit is set when the accumulator is
   -- below the prime
-  let g0 := h0 +% 5
-  let g1 := h1 +% (g0 >>> 26)
-  let g2 := h2 +% (g1 >>> 26)
-  let g3 := h3 +% (g2 >>> 26)
-  let g4 := (h4 +% (g3 >>> 26)) -% 0x4000000
+  let g0 := h0 +% polyFold
+  let g1 := h1 +% (g0 >>> polyLimbBits)
+  let g2 := h2 +% (g1 >>> polyLimbBits)
+  let g3 := h3 +% (g2 >>> polyLimbBits)
+  let g4 := (h4 +% (g3 >>> polyLimbBits)) -% polyTopBit
   let keep := ctIsZero (g4 >>> 63)
-  h0 := ctSelect keep (g0 &&& 0x3ffffff) h0
-  h1 := ctSelect keep (g1 &&& 0x3ffffff) h1
-  h2 := ctSelect keep (g2 &&& 0x3ffffff) h2
-  h3 := ctSelect keep (g3 &&& 0x3ffffff) h3
-  h4 := ctSelect keep (g4 &&& 0x3ffffff) h4
+  h0 := ctSelect keep (g0 &&& polyLimbMask) h0
+  h1 := ctSelect keep (g1 &&& polyLimbMask) h1
+  h2 := ctSelect keep (g2 &&& polyLimbMask) h2
+  h3 := ctSelect keep (g3 &&& polyLimbMask) h3
+  h4 := ctSelect keep (g4 &&& polyLimbMask) h4
   -- the four words of 32 bits of the accumulator, each added to the word of `s` with the carry
   -- of the word below
-  let f0 := ((h0 ||| (h1 <<< 26)) &&& 0xffffffff) +% st.pad[0]
-  let f1 := (((h1 >>> 6) ||| (h2 <<< 20)) &&& 0xffffffff) +% st.pad[1] +% (f0 >>> 32)
-  let f2 := (((h2 >>> 12) ||| (h3 <<< 14)) &&& 0xffffffff) +% st.pad[2] +% (f1 >>> 32)
-  let f3 := (((h3 >>> 18) ||| (h4 <<< 8)) &&& 0xffffffff) +% st.pad[3] +% (f2 >>> 32)
-  tag[0] := f0 &&& 0xffffffff
-  tag[1] := f1 &&& 0xffffffff
-  tag[2] := f2 &&& 0xffffffff
-  tag[3] := f3 &&& 0xffffffff
+  let f0 := ((h0 ||| (h1 <<< 26)) &&& lowWordMask) +% st.pad[0]
+  let f1 := (((h1 >>> 6) ||| (h2 <<< 20)) &&& lowWordMask) +% st.pad[1] +% (f0 >>> 32)
+  let f2 := (((h2 >>> 12) ||| (h3 <<< 14)) &&& lowWordMask) +% st.pad[2] +% (f1 >>> 32)
+  let f3 := (((h3 >>> 18) ||| (h4 <<< 8)) &&& lowWordMask) +% st.pad[3] +% (f2 >>> 32)
+  tag[0] := f0 &&& lowWordMask
+  tag[1] := f1 &&& lowWordMask
+  tag[2] := f2 &&& lowWordMask
+  tag[3] := f3 &&& lowWordMask
 
 mp prove polyFinish by
   intro st tag

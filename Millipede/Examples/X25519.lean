@@ -117,7 +117,8 @@ mp def releaseKey (k : &Arr (Secret UInt8) keyLen) (out : &mut Arr UInt8 keyLen)
 -- The public key of the private key `scalar`: X25519 of the scalar and the base point 9, released
 -- into `pub`.
 mp def publicKey (scalar : &Arr (Secret UInt8) keyLen) (pub : &mut Arr UInt8 keyLen) : Unit := do
-  let base : Arr UInt8 keyLen := #x"0900000000000000000000000000000000000000000000000000000000000000"
+  let base : Arr UInt8 keyLen :=
+    #x"0900000000000000000000000000000000000000000000000000000000000000"
   let mut k : Arr (Secret UInt8) keyLen := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   x25519 (&mut k) (&scalar) (&base)

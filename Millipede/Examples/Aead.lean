@@ -35,6 +35,15 @@ open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords keyStrea
 /-- The longest message and the longest additional data, the payload of a TLS record. -/
 public abbrev maxLen : Nat := 16384
 
+/-- The bytes of a block of ChaCha20's key stream. -/
+public abbrev chachaBlockLen : Nat := 64
+
+/-- The most blocks of the key stream that `maxLen` bytes take. -/
+public abbrev maxChachaBlocks : Nat := 256
+
+/-- The bytes of a tag. -/
+public abbrev tagLen : Nat := 16
+
 -- The eight words of a key, each a secret little-endian field of four bytes.
 set_option mp.autoProve false in
 mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
@@ -163,9 +172,9 @@ mp def cipherTail (ct : &mut [UInt8]) (src : &[Secret UInt8]) (ks : &Arr (Secret
     ensures XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat)
       (src.toList.map UInt8.toNat) (serialize (nats ks)) base src.len : Unit := do
   -- the bytes before `k` are added
-  for k in 0...<min (src.len - base) 64 invariant pref _ => XorAt (ct.toList.map UInt8.toNat)
-      (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
-      (base + min pref.length (src.len - base)) do
+  for k in 0...<min (src.len - base) chachaBlockLen invariant pref _ =>
+      XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
+        (serialize (nats ks)) base (base + min pref.length (src.len - base)) do
     let i := base + k
     ct[i] := release (src[i] ^^^ ((ks[k / 4] >>> ((k % 4).toUInt64 * 8)) &&& 255).toUInt8)
 
@@ -210,17 +219,17 @@ mp def encryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[S
       ct'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
     Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let blocks := src.len / 64
+  let blocks := src.len / chachaBlockLen
   -- the blocks before `b` are added
-  for b in 0...<min blocks 256 invariant pref _ => Words (nats kw) → Words (nats nw) →
+  for b in 0...<min blocks maxChachaBlocks invariant pref _ => Words (nats kw) → Words (nats nw) →
       XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
         (keyStream (nats kw) 1 (nats nw) (min pref.length blocks)) 0
         (64 * min pref.length blocks) do
     keyBlock (&kw) (b + 1).toUInt64 (&nw) (&mut ks)
-    cipherBlock ct src (&ks) (64 * b)
-  if 64 * blocks < src.len then
+    cipherBlock ct src (&ks) (chachaBlockLen * b)
+  if chachaBlockLen * blocks < src.len then
     keyBlock (&kw) (blocks + 1).toUInt64 (&nw) (&mut ks)
-    cipherTail ct src (&ks) (64 * blocks)
+    cipherTail ct src (&ks) (chachaBlockLen * blocks)
 
 mp prove encryptInto by
   mp_vcgen
@@ -332,9 +341,9 @@ mp def plainTail (pt : &mut [Secret UInt8]) (src : &[UInt8]) (ks : &Arr (Secret 
     ensures XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat)
       (src.toList.map UInt8.toNat) (serialize (nats ks)) base src.len : Unit := do
   -- the bytes before `k` are added
-  for k in 0...<min (src.len - base) 64 invariant pref _ => XorAt (pt.toList.map UInt8.toNat)
-      (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
-      (base + min pref.length (src.len - base)) do
+  for k in 0...<min (src.len - base) chachaBlockLen invariant pref _ =>
+      XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
+        (serialize (nats ks)) base (base + min pref.length (src.len - base)) do
     let i := base + k
     pt[i] := src[i] ^^^ ((ks[k / 4] >>> ((k % 4).toUInt64 * 8)) &&& 255).toUInt8
 
@@ -378,17 +387,17 @@ mp def decryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[U
       pt'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
     Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let blocks := src.len / 64
+  let blocks := src.len / chachaBlockLen
   -- the blocks before `b` are added
-  for b in 0...<min blocks 256 invariant pref _ => Words (nats kw) → Words (nats nw) →
+  for b in 0...<min blocks maxChachaBlocks invariant pref _ => Words (nats kw) → Words (nats nw) →
       XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
         (keyStream (nats kw) 1 (nats nw) (min pref.length blocks)) 0
         (64 * min pref.length blocks) do
     keyBlock (&kw) (b + 1).toUInt64 (&nw) (&mut ks)
-    plainBlock pt src (&ks) (64 * b)
-  if 64 * blocks < src.len then
+    plainBlock pt src (&ks) (chachaBlockLen * b)
+  if chachaBlockLen * blocks < src.len then
     keyBlock (&kw) (blocks + 1).toUInt64 (&nw) (&mut ks)
-    plainTail pt src (&ks) (64 * blocks)
+    plainTail pt src (&ks) (chachaBlockLen * blocks)
 
 mp prove decryptInto by
   mp_vcgen
@@ -525,7 +534,7 @@ mp prove macTag by
 set_option mp.autoProve false in
 mp def putWord (w : &mut Writer UInt8) (x : UInt64) requires w.pos + 4 ≤ w.end
     ensures w'.pos = w.pos + 4 ∧ w'.written = w.written ++ Rfc8439.leBytes 4 x : Unit := do
-  let f := LE4.of (x &&& 0xffffffff)
+  let f := LE4.of (x &&& lowWordMask)
   w.put f.bytes[0]
   w.put f.bytes[1]
   w.put f.bytes[2]
@@ -606,8 +615,8 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
         (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat) : Result Unit usize := do
   let n := pt.len
   if maxLen < aad.len || maxLen < n then return err ()
-  if out.len < 16 then return err ()
-  if out.len - 16 < n then return err ()
+  if out.len < tagLen then return err ()
+  if out.len - tagLen < n then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
@@ -615,8 +624,8 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   encryptInto (&kw) (&nw) pt (&mut out[0...<n])
   let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
   macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
-  storeTag (&mut out[n...<n + 16]) (&tag)
-  return ok (n + 16)
+  storeTag (&mut out[n...<n + tagLen]) (&tag)
+  return ok (n + tagLen)
 
 mp prove aeadSeal by
   mp_vcgen
@@ -689,7 +698,7 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
           (received.toList.map UInt8.toNat) = none) :
     Result Unit usize := do
   if maxLen < aad.len || maxLen < ct.len then return err ()
-  if out.len < ct.len || received.len != 16 then return err ()
+  if out.len < ct.len || received.len != tagLen then return err ()
   let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
