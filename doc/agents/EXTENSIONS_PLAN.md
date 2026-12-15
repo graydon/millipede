@@ -311,6 +311,22 @@ by any script, and whether to delete them is the owner's call.
 - B1, build time (after the round): keep. Programs load a library of only the elaborator's modules,
   linked once, so examples start about 100 s earlier. The clean build is still over five
   minutes, and its longest chain now runs through the WireGuard modules.
+- CG1, x86-64 code generation (after the round): keep. Selection computes in the destination
+  register, drops dead stores and turns a power of two into a shift, and lowering turns an array
+  element at a literal index into a fixed offset. That makes an array state as fast as a flat
+  structure. ChaCha20's double round fell from 703 instructions to 407, against 305 from
+  `gcc -O1`. Inlining and scalar replacement of records are proposed but not built.
+- INT, signed and 32-bit integers (after the round): keep. `Int64` and `UInt32` are Core scalars
+  stored as bit patterns, and lowering erases the type into signed compares, division, remainder
+  and arithmetic shift on each target, tested against gcc's C ABI. The system calls gained `Int64`
+  externs, so an error reads `r < 0`. `Int32`, signed intervals and the remaining conversions went
+  to INT2.
+- W3, WireGuard for real use (after the round): keep. `wg` runs as initiator and responder for up
+  to 16 peers, routes by `AllowedIPs` with a lookup proved against a longest-prefix
+  specification, follows a roaming peer, and answers boringtun's cookie replies under load. It
+  interoperates with boringtun in each of these cases. The TUN path has still never run here. Its
+  text parser was written as index arithmetic over ASCII codes, which the owner judged to read as
+  assembly, so WI is rewriting it with cursors, `Result` and named constants.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
