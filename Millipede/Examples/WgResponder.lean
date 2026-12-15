@@ -103,7 +103,7 @@ mp def initOpen (priv : &Arr (Secret UInt8) 32) (msg : &[UInt8]) (epub : &Arr UI
 -- when its length is wrong, a shared secret is zero or a tag does not hold.
 mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
     (init : &mut Init) : Bool := do
-  if msg.len != 148 then
+  if msg.len != initiationLen then
     return false
   let mut ck0 : Arr UInt8 32 := .replicate _ 0
   initStart (&pub) msg (&mut init.epub) (&mut ck0) (&mut init.h)

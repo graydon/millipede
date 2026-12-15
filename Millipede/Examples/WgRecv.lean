@@ -35,12 +35,12 @@ open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Exam
 
 /-! ## Events -/
 
--- Read a packet from the device `fd` into `pkt`: its length, or a number above 2048 on an error,
--- such as when none is waiting.
+-- Read a packet from the device `fd` into `pkt`: its length, or a negated error number, such as
+-- when none is waiting.
 attribute [local grind =] Quiet in
 mp def readDev (fd : UInt64) (pkt : &mut Arr UInt8 2048) ensures Trace.Always Quiet events :
-    usize := do
-  return sysRead fd (&mut pkt[0...<2048])
+    Int64 := do
+  return fdRead fd (&mut pkt[0...<2048])
 
 /-- The first of the first `k` bytes of a list, for `k` at least 1, is its first. -/
 theorem headD_take_of_pos {l : List UInt8} {k : Nat} (hk : 0 < k) :
@@ -52,7 +52,7 @@ theorem headD_take_of_pos {l : List UInt8} {k : Nat} (hk : 0 < k) :
 attribute [local grind =] Quiet startsSession headD_take_of_pos List.drop_zero in
 mp def writeDev (fd : UInt64) (pkt : &Arr UInt8 2048) (len : usize)
     requires 1 ≤ len ∧ len ≤ 2048 ∧ pkt[0] < 112 ensures Trace.Always Quiet events : Unit := do
-  let _ := sysWrite fd (&pkt[0...<len])
+  let _ := fdWrite fd (&pkt[0...<len])
 
 /-! ## Sessions -/
 
@@ -84,7 +84,7 @@ mp def startSession (s : &mut Session) (keys : &KeyPair) (index : UInt64) (remot
 -- hold.
 mp def consumeResp (priv : &Arr UInt8 32) (conf : &PeerConf) (hs : &Handshake)
     (d : &Arr UInt8 2048) (keys : &mut KeyPair) : Bool := do
-  return consume (&conf.statics) (&priv) (&conf.psk) (&hs.eph) (&hs.ck) (&hs.h) (&d[0...<92])
+  return consume (&conf.statics) (&priv) (&conf.psk) (&hs.eph) (&hs.ck) (&hs.h) (&d[0...<responseLen])
     (&mut keys.send) (&mut keys.recv)
 
 -- Start the session of the keys in `bufs.keys` from the response in `rx`, after writing
@@ -111,7 +111,7 @@ mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
     (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  if rx.datagram[0] != 2 || n != 92 || !peer.hs.active || !peer.mon.pending ||
+  if rx.datagram[0] != 2 || n != responseLen || !peer.hs.active || !peer.mon.pending ||
       peer.mon.sentAt ≥ iface.recvs then
     return
   if le32At (&rx.datagram) 8 != peer.hs.sender then
@@ -134,13 +134,13 @@ mp def sameKey (a : &Arr UInt8 32) (b : &Arr UInt8 32) : Bool := do
 -- Whether the initiation in the first 148 bytes of `d` carries the first MAC of the interface
 -- whose public key is `pub`.
 mp def initMacOk (pub : &Arr UInt8 32) (d : &Arr UInt8 2048) : Bool :=
-  mac1Ok (&pub) (&d[0...<148])
+  mac1Ok (&pub) (&d[0...<initiationLen])
 
 -- Check the initiation in the first 148 bytes of `d` to the interface of the keys `priv` and
 -- `pub`, and keep what it carries in `init`: false when it does not hold.
 mp def takeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 2048)
     (init : &mut Init) : Bool :=
-  consumeInit (&priv) (&pub) (&d[0...<148]) (&mut init)
+  consumeInit (&priv) (&pub) (&d[0...<initiationLen]) (&mut init)
 
 -- Make the response to the initiation in `bufs.init` with a new ephemeral key and the index
 -- `index`, read from `bufs.rnd`, into `bufs.hs`, and its keys into `bufs.keys`: false when a
@@ -166,7 +166,7 @@ mp def sendResponse (iface : &Iface) (slot : UInt64) (rx : &Rx) (mon : &mut Mon)
     requires slot < 16 ∧ rx.datagram[0] = 1
     ensures mon'.live = mon.live ∧ mon'.next = mon.next ∧
       (peerMon slot (ctxOf iface rx)).run mon.phase events = some mon'.phase : Unit := do
-  sendKind iface.udp (&mut bufs.hs) 92 (&addr) slot 2
+  sendKind iface.udp (&mut bufs.hs) responseLen (&addr) slot 2
   mon.responded := true
   startSession (&mut next) (&bufs.keys) index bufs.init.sender iface.now
 
@@ -199,7 +199,7 @@ mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bu
     (n : usize) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  if rx.datagram[0] != 1 || n != 148 then
+  if rx.datagram[0] != 1 || n != initiationLen then
     return
   if !sameKey (&bufs.init.peer) (&peer.conf.statics.peer) then
     return
@@ -211,7 +211,7 @@ mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bu
 -- whose first MAC `marks` keeps, and keep the cookie it carries in `marks` with the time `now`.
 mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d : &Arr UInt8 2048)
     (n : usize) : Unit := do
-  if n != 64 then
+  if n != cookieReplyLen then
     return
   let mut key : Arr UInt8 32 := .replicate _ 0
   cookieKey (&pc.statics.peer) (&mut key)

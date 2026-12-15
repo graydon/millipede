@@ -139,6 +139,15 @@ mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
   kdf2 (&prev) (&dh) 32 (&mut ck) (&mut k)
   return true
 
+/-! ## The lengths of the messages -/
+
+/-- The length of a handshake initiation, the first message, in bytes. -/
+public abbrev initiationLen : Nat := 148
+/-- The length of a handshake response, the second message, in bytes. -/
+public abbrev responseLen : Nat := 92
+/-- The length of a cookie reply, which a responder under load sends instead, in bytes. -/
+public abbrev cookieReplyLen : Nat := 64
+
 end Millipede.Examples.Wg
 
 mp unit

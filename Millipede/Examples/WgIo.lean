@@ -283,7 +283,7 @@ attribute [local grind .] Trace.always_nil in
 mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16)
     ensures Trace.Always Quiet events : Bool := do
   tsp := .replicate 16 0
-  return clockTime clock (&mut tsp[0...<16]) == 0
+  return clockGet clock (&mut tsp[0...<16]) == 0
 
 -- The time of the monotonic clock in milliseconds: false, with the time as it was, when it cannot
 -- be read.
@@ -299,7 +299,7 @@ attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires len ≤ 64
     ensures Trace.Always Quiet events : Bool := do
-  return sysRead rand (&mut out[0...<len]) == len
+  return fdRead rand (&mut out[0...<len]) == len.toInt64
 
 /-! ## Messages -/
 
@@ -330,7 +330,7 @@ mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤
       buf[pos] := digits[k]
       pos := pos + 1
   buf[pos] := '\n'
-  let _ := sysWrite fd (&buf[0...<pos + 1])
+  let _ := fdWrite fd (&buf[0...<pos + 1])
 
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
 attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
@@ -343,7 +343,7 @@ mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
   buf[4 + what.len] := '\n'
   -- the first byte, `w`, stated again for the monitor
   buf[0] := 'w'
-  let _ := sysWrite 2 (&buf[0...<5 + what.len])
+  let _ := fdWrite 2 (&buf[0...<5 + what.len])
   let _ := sysExit status
 
 end Millipede.Examples.Wg

@@ -124,7 +124,7 @@ mp def sealCookie (key : &Arr UInt8 32) (nonce : &Arr UInt8 24) (cookie : &Arr U
 -- function that releases may lend.
 mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16)
     (cookie : &mut Arr UInt8 16) : Bool := do
-  if reply.len != 64 then
+  if reply.len != cookieReplyLen then
     return false
   let mut nonce : Arr UInt8 24 := .replicate _ 0
   for i in 0...<24 do

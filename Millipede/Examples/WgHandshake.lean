@@ -98,7 +98,7 @@ mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender 
 -- Whether the first MAC of the response `resp` of 92 bytes, under the key of the initiator's
 -- public key `pub`, is the one it carries at bytes 60 to 76.
 mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
-  if resp.len != 92 then
+  if resp.len != responseLen then
     return false
   let mut m : Arr UInt8 16 := .replicate _ 0
   mac1 (&pub) (&resp[0...<60]) (&mut m)
@@ -144,7 +144,7 @@ mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0
     (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
   if !respMacOk (&keys.pub) resp then
     return false
-  if resp.len != 92 then
+  if resp.len != responseLen then
     return false
   let mut epr : Arr UInt8 32 := .replicate _ 0
   for i in 0...<32 do

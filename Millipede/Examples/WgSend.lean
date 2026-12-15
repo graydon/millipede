@@ -100,7 +100,7 @@ mp def logSession (slot : UInt64) (role : UInt8) (count : UInt64) requires slot 
   buf[8] := lowByte (48 + slot / 10)
   buf[9] := lowByte (48 + slot % 10)
   buf[11] := role
-  let _ := sysWrite 1 (&buf[0...<pos + 1])
+  let _ := fdWrite 1 (&buf[0...<pos + 1])
 
 /-! ## Transport messages -/
 
@@ -248,7 +248,7 @@ mp def sendInitiation (iface : &Iface) (slot : UInt64) (pc : &PeerConf) (hs : &m
   if !prepare (&iface) (&pc) (&mut hs) (&mut bufs.rnd) (&mut bufs.hs) then
     return
   stampMacs iface.now (&mut marks) (&mut bufs.hs)
-  sendKind iface.udp (&mut bufs.hs) 148 (&pc.endpoint) slot 1
+  sendKind iface.udp (&mut bufs.hs) initiationLen (&pc.endpoint) slot 1
   mon.pending := true
   mon.sentAt := iface.recvs
   hs.active := true
