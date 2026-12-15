@@ -244,6 +244,18 @@ def Ty.isWord : Ty → Bool
   | .scalar _ | .ref _ _ => true
   | _ => false
 
+/-- The code that makes slot `r` hold the canonical word of a scalar of type `s` from a word
+whose low bytes, `s.bytes`, are the scalar's: nothing for a type as wide as a word, a mask for a
+narrower unsigned type, and for a narrower signed type a shift left and an arithmetic shift right,
+which copy its top bit into the bits above it. -/
+def canonOf (width : Width) (s : Scalar) (r : Nat) : Flat.Stmt :=
+  if s.bytes width < width.bytes then
+    if s.signed then
+      let k := width.bits - 8 * s.bytes width
+      .seq (.bin r .shl (.slot r) (.imm k)) (.bin r .sar (.slot r) (.imm k))
+    else .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes width) - 1))
+  else .skip
+
 /-- Code that copies a value of type `ty` from `src` to `dest`. -/
 def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt := do
   match src, dest with
@@ -254,7 +266,13 @@ def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt := do
   | .pair f, .pair g => return seqs [.mov g (.slot f), .mov (g + 1) (.slot (f + 1))]
   | .pair f, .mem a o =>
     return seqs [.store .w8 (.slot a) o (.slot f), .store .w8 (.slot a) (o + 8) (.slot (f + 1))]
-  | .mem a o, .slot n => return .load n (← accessOf (← wordBytes width ty)) (.slot a) o
+  | .mem a o, .slot n => do
+    let load := Flat.Stmt.load n (← accessOf (← wordBytes width ty)) (.slot a) o
+    -- a load zero-extends, so a narrow signed scalar is sign-extended after it
+    match ty with
+    | .scalar s =>
+      return if s.signed && s.bytes width < width.bytes then .seq load (canonOf width s n) else load
+    | _ => return load
   | .mem a o, .pair g =>
     return seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)]
   | .mem a o, .mem b p => copyBytes (ty.size width) a o b p
@@ -277,7 +295,7 @@ def varSrc (scope : Scope) (idx : Nat) : M (Flat.Stmt × Src × Ty) := do
 
 /-- The type and the location of an atom's value. -/
 def atomSrc (scope : Scope) : Atom → M (Flat.Stmt × Src × Ty)
-  | .lit ty value => return (.skip, .word (.imm value), .scalar ty)
+  | .lit ty value => return (.skip, .word (.imm (ty.word value)), .scalar ty)
   | .unit => return (.skip, .none, .unit)
   | .var idx => varSrc scope idx
 
@@ -449,26 +467,31 @@ def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : 
     return .seq (make t) (← copy width ty (.word (.slot t)) dest)
 
 /-- The Flat operation of a Core binary operation, and the mask that wraps its result to the
-type, if one is needed. -/
+type, if one is needed. A narrow signed type's division, remainder, right shift and bitwise
+operations are made canonical too, so that their words need no argument of their own. -/
 def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Nat :=
   let mask : Option Nat := if ty.bytes width < 8 then some (2 ^ (8 * ty.bytes width) - 1) else none
   let signed := ty.signed
+  let signedMask : Option Nat := if signed then mask else none
   match op with
   | .add => (.add, none) | .sub => (.sub, none) | .mul => (.mul, none)
-  | .div => (if signed then .sdiv else .udiv, none) | .mod => (if signed then .srem else .urem, none)
+  | .div => (if signed then .sdiv else .udiv, signedMask)
+  | .mod => (if signed then .srem else .urem, signedMask)
   | .addW => (.add, mask) | .subW => (.sub, mask) | .mulW => (.mul, mask) | .mulHi => (.mulhu, none)
-  | .band => (.band, none) | .bor => (.bor, none) | .bxor => (.bxor, none)
-  | .shl => (.shl, mask) | .shr => (if signed then .sar else .shr, none)
+  | .band => (.band, signedMask) | .bor => (.bor, signedMask) | .bxor => (.bxor, signedMask)
+  | .shl => (.shl, mask) | .shr => (if signed then .sar else .shr, signedMask)
   | .eq => (.eq, none) | .ne => (.ne, none)
   | .lt => (if signed then .slt else .ult, none) | .le => (if signed then .sle else .ule, none)
 
 /-- The code that puts into slot `t` the value of a Core binary operation on two operands: the
-Flat operation, then the mask that wraps its result to the type, if one is needed. -/
+Flat operation, then the mask or sign extension that makes its result canonical for the type, if
+one is needed. -/
 def binCode (width : Width) (op : BinOp) (ty : Scalar) (t : Nat) (a b : Flat.Operand) :
     Flat.Stmt :=
   match binOpOf width op ty with
   | (fop, none) => .bin t fop a b
-  | (fop, some m) => .seq (.bin t fop a b) (.bin t .band (.slot t) (.imm m))
+  | (fop, some m) => .seq (.bin t fop a b)
+      (if ty.signed then canonOf width ty t else .bin t .band (.slot t) (.imm m))
 
 /-- The destination's address slot and offset, which a value built in memory needs. -/
 def memDest (dest : Dest) (what : String) : M (Nat × Nat) :=
@@ -505,9 +528,14 @@ def argWords (scope : Scope) (cls : ParamClass) (a : Atom) :
     | .pair f => return (c, [.slot f, .slot (f + 1)])
     | _ => refuse "a slice argument that is not a slice"
   | .word bytes =>
-    let (c, src, _) ← atomSrc scope a
+    let (c, src, ty) ← atomSrc scope a
     match src with
-    | .word op => return (c, [op])
+    | .word op =>
+      -- an `Int32`'s word extends its sign, and an argument's word is its number
+      if ty = .scalar .i32 then
+        let t ← freshSlot
+        return (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
+      else return (c, [op])
     | .mem addr off =>
       let t ← freshSlot
       return (.seq c (← bytesToWord bytes addr off t), [.slot t])
@@ -529,7 +557,12 @@ def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt := do
   | .none => return .ret []
   | .words count bytes =>
     match src with
-    | .word op => return .ret [op]
+    | .word op =>
+      -- an `Int32` returns its number, as an argument passes it
+      if scope.resultTy = .scalar .i32 then
+        let t ← freshSlot
+        return .seq (.bin t .band op (.imm 4294967295)) (.ret [.slot t])
+      else return .ret [op]
     | .mem a o =>
       let r1 ← freshSlot
       let first ← bytesToWord (min bytes 8) a o r1
@@ -584,14 +617,12 @@ def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.
     | [d] => pure (Flat.Stmt.syscall (.imm number :: words) d)
     | _ => refuse "a system call returns at most one word"
 
-/-- The code that takes a scalar result narrower than a word modulo the size of its type, as
-Core takes an extern's result, and because a C callee leaves the bytes above it unspecified. -/
+/-- The code that makes a scalar result narrower than a word canonical, as Core takes an
+extern's result modulo the size of its type, because a C callee leaves the bytes above it
+unspecified. -/
 def maskOf (width : Width) (ty : Ty) (dsts : List Nat) : Flat.Stmt :=
   match ty, dsts with
-  | .scalar s, [r] =>
-    if s.bytes width < width.bytes then
-      .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes width) - 1))
-    else .skip
+  | .scalar s, [r] => canonOf width s r
   | _, _ => .skip
 
 /-- The code that writes the result words `dsts` of a result of type `ty` and class `result`
@@ -685,10 +716,14 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
       | .conv target | .convW target => .scalar target
     let make : Nat → Flat.Stmt := fun t => match op, ty with
       | .not, .bool => .bin t .bxor a (.imm 1)
-      | .not, s => .bin t .bxor a (.imm (s.size scope.width - 1))
+      | .not, s => .bin t .bxor a (.imm (s.word (s.size scope.width - 1)))
       | .toU8W, _ => .bin t .band a (.imm 255)
+      -- an `Int32`'s number is the low half of its word
+      | .toU64, .i32 | .toUsize, .i32 => .bin t .band a (.imm 4294967295)
       | .convW target, _ =>
-        if target.bytes scope.width < 8 then .bin t .band a (.imm (target.size scope.width - 1))
+        if target.bytes scope.width < 8 then
+          if target.signed then .seq (.mov t a) (canonOf scope.width target t)
+          else .bin t .band a (.imm (target.size scope.width - 1))
         else .mov t a
       | _, _ => .mov t a
     return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
@@ -900,16 +935,16 @@ def lowerParams (width : Width) (body : Exp) :
       | .none, _ => pure (Var.mk ty .none false, Flat.Stmt.skip)
       | .ref, _ => pure (⟨ty, .slot slot, false⟩, .skip)
       | .slice, _ => pure (⟨ty, .slot slot, false⟩, .skip)
-      | .word bytes, .scalar _ =>
+      | .word bytes, .scalar s =>
         if borrowed then do
           let off ← allocData width ty
           let t ← freshSlot
           let store ← wordToBytes bytes (.slot slot) t 0
           pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, store])
-        else if bytes < width.bytes then
-          -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared
-          pure (⟨ty, .slot slot, false⟩, .bin slot .band (.slot slot) (.imm (2 ^ (8 * bytes) - 1)))
-        else pure (⟨ty, .slot slot, false⟩, .skip)
+        else
+          -- a C caller leaves the bytes above a narrow scalar unspecified, so they are cleared, or
+          -- set to copies of the sign bit for a signed one
+          pure (⟨ty, .slot slot, false⟩, canonOf width s slot)
       | .word bytes, _ => do
         let off ← allocData width ty
         let t ← freshSlot

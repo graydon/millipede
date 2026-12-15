@@ -20,15 +20,36 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   conversion that reinterprets or wraps, `UnOp.convW`, keeps the number modulo the target's size,
   `UnOp.convW_number`, which is a move for a 64-bit target and a mask for a narrower one, because
   every size divides `2^64`.
-- `Int32` is not built. Its canonical word would be sign-extended, which is not its number, so the
-  relation between a Core value and its Flat word, `wordOf` in `LowerSimInv`, would need a case for
-  it, and its shifts and widening would need sign extension in every backend.
+- An `Int32`'s Core number is its 32-bit pattern, but its word in a Flat slot is sign-extended,
+  `Scalar.word`, so `wordOf` in `LowerSimInv` gives `s.word n` and every other scalar's word stays
+  its number by `Scalar.word_of_ne`. `Lower.canonOf` makes a slot canonical from its low bits: a
+  mask for a narrow unsigned type, and a shift left by 32 and an arithmetic shift right by 32 for
+  `Int32`, used where a word comes from outside a slot, a parameter, a call's result and a load.
+  The operations then compute on canonical words, and `binWord_correct` and `un_reaches` in the
+  lowering proofs state the result as the canonical word of the Core result.
+- A word that crosses a call holds the value's number, as every other scalar's does: an `Int32`
+  argument is masked to 32 bits by `argWords`, and an `Int32` result by `emitReturn`, so
+  `ArgHolds` and `resultRepresents` did not change. The callee and the caller sign-extend it again
+  with `canonOf`. A `match` on an `Int32` is refused, since its cases are numbers and its word is
+  not, and a loop counter or checked arithmetic is never an `Int32`.
+- Every conversion between two of `UInt8`, `UInt32`, `UInt64`, `Int32`, `Int64` and `usize` is
+  `UnOp.conv`, which Core defines once for every pair, so the work of a pair is in the
+  elaborator: a row of the conversion table in `Meta/Check.lean`, a Lean function in the normal
+  form, an `Op` with the obligation when the target may not hold the value, and a case of
+  `unK_conv`. The older `toU64`, `toU8` and `toUsize` operations stay for the conversions of bytes,
+  words and sizes that predate it.
 - Checked arithmetic, `+?`, `-?` and `*?`, applies to `UInt64`, `UInt8` and `usize` only, by
   `Scalar.hasChecked`. A checked operation's `Result` is stored by code proved for a payload of a
   word or a byte, and an `Int64`'s overflow test is a different comparison.
-- The interval analysis gives up on an `Int64`'s arithmetic and right shift and on every
-  conversion, so a loop bound or a cost that depends on them is not inferred. Its comparisons,
-  wrapping and bitwise operations are analysed as a word's.
+- The interval analysis keeps a range of numbers, which for a signed type are two's-complement
+  patterns, so a range that holds a negative integer is not an interval of integers. It analyses a
+  signed `+ - * / %` and `>>>` only on ranges below the type's `natBound`, half its size, where
+  every number stands for itself and the operation is the unsigned one, with the obligation that
+  the result stays below `natBound`; `BinOp.checkSigned_sound` proves it by one case per
+  operation. A conversion that keeps the integer is analysed on the same ranges, and a wrapping
+  conversion gives the target's whole range. A negative operand, a negative literal among them, is
+  left to the other tactics. Comparisons, wrapping and bitwise operations are analysed as a
+  word's.
 - In a contract an `Int64` reads as its `Int` and a `UInt32` as its `Nat`. The normal form uses
   Lean's `Int64` and `UInt32`, and the checked operations `Op.sadd`, `Op.ssub`, `Op.smul`,
   `Op.sdiv`, `Op.smod`, `Op.sshl` and `Op.sshr` state their obligations through the class `Signed`,

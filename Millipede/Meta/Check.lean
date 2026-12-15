@@ -83,6 +83,7 @@ def scalarBound : Core.Scalar → Nat
   | .usize => 2 ^ 32
   | .i64 => 2 ^ 63
   | .u32 => 2 ^ 32
+  | .i32 => 2 ^ 31
 
 /-! ## Types -/
 
@@ -185,6 +186,7 @@ partial def mtyOfExpr (e : Expr) : MetaM MTy := do
   if e.isConstOf ``UInt8 then return .u8
   if e.isConstOf ``Int64 then return .i64
   if e.isConstOf ``UInt32 then return .u32
+  if e.isConstOf ``Int32 then return .i32
   if e.isConstOf ``Bool then return .bool
   if e.isConstOf ``Nat then return .usize
   if e.isConstOf ``Unit || e.isConstOf ``PUnit then return .unit
@@ -278,6 +280,9 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) :=
   if ty.isConstOf ``Int64 then
     let v ← withRef stx do evalStaticNat (← `(($(mkCIdent n) : Int64).toBitVec.toNat))
     return some (.lit .i64 v)
+  if ty.isConstOf ``Int32 then
+    let v ← withRef stx do evalStaticNat (← `(($(mkCIdent n) : Int32).toBitVec.toNat))
+    return some (.lit .i32 v)
   if ty.isConstOf ``Bool then
     let v ← withRef stx do evalStaticNat (← `(Bool.toNat $(mkCIdent n)))
     return some (.lit .bool v)
@@ -498,16 +503,18 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
       | some ty => expectScalar stx ty "a character"
       | none => pure .u64
     return ← scalarLit stx s c.toNat
-  -- a negative numeral is an `Int64`, held as its two's-complement bits
+  -- a negative numeral is an `Int64` or an `Int32`, held as its two's-complement bits
   if let `(-$t) := stx then
     if let some v := t.raw.isNatLit? then
       let s ← match expected with
         | some ty => expectScalar stx ty "a numeral"
         | none => pure .i64
-      unless s == .i64 do
-        throwErrorAt stx "a negative numeral is an Int64, but {(MTy.scalar s).display} is expected"
-      unless v ≤ 2 ^ 63 do throwErrorAt stx "the numeral -{v} does not fit in Int64"
-      return .lit .i64 ((2 ^ 64 - v) % 2 ^ 64)
+      unless s.signed do
+        throwErrorAt stx "a negative numeral is signed, but {(MTy.scalar s).display} is expected"
+      let bits := s.shiftBits
+      unless v ≤ 2 ^ (bits - 1) do
+        throwErrorAt stx "the numeral -{v} does not fit in {(MTy.scalar s).display}"
+      return .lit s ((2 ^ bits - v) % 2 ^ bits)
   if let some pieces ← pieces? stx then return ← sugarLiteral ctx stx pieces expected
   let e ← checkExprCore ctx stx expected
   match expected with
@@ -662,8 +669,8 @@ partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option 
       width of a word"
   if s == .usize && (op == .band || op == .bor || op == .bxor || op == .shl || op == .shr) then
     throwErrorAt a "a size has no bitwise operations"
-  if (s == .u8 || s == .u32) && (op == .shl || op == .shr) then
-    throwErrorAt a "only a word or an Int64 is shifted; widen it with `toUInt64` first"
+  if s == .u8 && (op == .shl || op == .shr) then
+    throwErrorAt a "a byte is not shifted; widen it with `toUInt64` first"
   if s != .u64 && op == .mulHi then
     throwErrorAt a "`mulHi` applies to words; widen the operands with `toUInt64` first"
   return .bin op s a' b'
@@ -677,8 +684,8 @@ partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
   let (a', b') ← operands ctx a b operandTy
   let s ← expectScalar a a'.ty "an operand of checked arithmetic"
   if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
-  if s == .i64 then throwErrorAt a "checked arithmetic applies to unsigned types; an Int64's \
-    arithmetic has the obligation that its result fits"
+  if s.signed then throwErrorAt a "checked arithmetic applies to unsigned types; a signed \
+    type's arithmetic has the obligation that its result fits"
   return .checked op s a' b'
 
 /-- Check a comparison, whose operands have one scalar type. With `swap` the operands are
@@ -753,6 +760,24 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt64, .scalar .u32 => return .un (.conv .u64) .u32 .u64 e
   | `toUsize, .scalar .i64 => return .un (.conv .usize) .i64 .usize e
   | `toUInt32, .scalar .u64 => return .un (.conv .u32) .u64 .u32 e
+  | `toInt64, .scalar .i32 => return .un (.conv .i64) .i32 .i64 e
+  | `toInt32, .scalar .i64 => return .un (.conv .i32) .i64 .i32 e
+  | `toUInt32, .scalar .u8 => return .un (.conv .u32) .u8 .u32 e
+  | `toUInt32, .scalar .usize => return .un (.conv .u32) .usize .u32 e
+  | `toUInt32, .scalar .i64 => return .un (.conv .u32) .i64 .u32 e
+  | `toUInt32, .scalar .i32 => return .un (.conv .u32) .i32 .u32 e
+  | `toInt32, .scalar .u8 => return .un (.conv .i32) .u8 .i32 e
+  | `toInt32, .scalar .u32 => return .un (.conv .i32) .u32 .i32 e
+  | `toInt32, .scalar .u64 => return .un (.conv .i32) .u64 .i32 e
+  | `toInt32, .scalar .usize => return .un (.conv .i32) .usize .i32 e
+  | `toInt64, .scalar .u8 => return .un (.conv .i64) .u8 .i64 e
+  | `toInt64, .scalar .u32 => return .un (.conv .i64) .u32 .i64 e
+  | `toUInt64, .scalar .i32 => return .un (.conv .u64) .i32 .u64 e
+  | `toUsize, .scalar .u32 => return .un (.conv .usize) .u32 .usize e
+  | `toUsize, .scalar .i32 => return .un (.conv .usize) .i32 .usize e
+  | `toUInt8, .scalar .u32 => return .un (.conv .u8) .u32 .u8 e
+  | `toUInt8, .scalar .i32 => return .un (.conv .u8) .i32 .u8 e
+  | `toUInt8, .scalar .i64 => return .un (.conv .u8) .i64 .u8 e
   | `len, .slice .. => return .len (← exToPlace stx e)
   | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
@@ -831,6 +856,10 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return .un (.convW .i64) .u64 .i64 (← checkExpr ctx args[0]! (some (.scalar .u64)))
   if callee? == some ``Millipede.bitsToUInt64 && args.size == 1 then
     return .un (.convW .u64) .i64 .u64 (← checkExpr ctx args[0]! (some (.scalar .i64)))
+  if callee? == some ``Millipede.bitsToInt32 && args.size == 1 then
+    return .un (.convW .i32) .u32 .i32 (← checkExpr ctx args[0]! (some (.scalar .u32)))
+  if callee? == some ``Millipede.bitsToUInt32 && args.size == 1 then
+    return .un (.convW .u32) .i32 .u32 (← checkExpr ctx args[0]! (some (.scalar .i32)))
   if callee? == some ``Millipede.replace then
     throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
   if callee? == some ``Millipede.Q.conv && args.size == 1 then
