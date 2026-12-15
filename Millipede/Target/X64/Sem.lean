@@ -11,9 +11,10 @@ The model of the x86-64 machine that runs compiled code. One step fetches the by
 from executable memory, decodes one instruction of the subset and executes it. A step is stuck,
 `none`, when the bytes are not executable or not an instruction of the subset, when an access
 leaves the accessible memory, when an instruction reads an undefined register or flag, and on a
-division by zero. A register or flag is undefined when the processor leaves it unspecified, such
-as the flags after `div`, or when the model does not track it, such as `r11` after `syscall`, so
-code that never gets stuck never depends on such a value.
+division by zero or a signed division whose quotient does not fit. A register or flag is undefined
+when the processor leaves it unspecified, such as the flags after `div`, or when the model does not
+track it, such as `r11` after `syscall`, so code that never gets stuck never depends on such a
+value.
 
 A call to an address that the loader marks as the entry of a C function is one step, which makes
 one extern call against the oracle. It rests on the trusted assumption that the C function keeps
@@ -203,6 +204,11 @@ def ShiftOp.eval (op : ShiftOp) (value : BitVec 64) (count : Nat) (flags : Flags
     { value := result,
       flags := { zf := some (result == 0), cf := some (value.getLsbD (count - 1)),
                  sf := some result.msb, of := if count = 1 then some value.msb else none } }
+  | .sar =>
+    let result := value.sshiftRight count
+    { value := result,
+      flags := { zf := some (result == 0), cf := some (value.getLsbD (count - 1)),
+                 sf := some result.msb, of := if count = 1 then some false else none } }
 
 /-- Whether a condition holds, or `none` when a flag it reads is undefined. -/
 def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
@@ -213,10 +219,31 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   | .ae => return !(← flags.cf)
   | .be => return (← flags.cf) || (← flags.zf)
   | .a => return !(← flags.cf) && !(← flags.zf)
+  | .l => return (← flags.sf) != (← flags.of)
+  | .le => return (← flags.zf) || ((← flags.sf) != (← flags.of))
+
+/-- The quotient and remainder of a division. This is data. -/
+structure Divided where
+  /-- the quotient -/
+  quotient : BitVec 64
+  /-- the remainder -/
+  remainder : BitVec 64
+
+/-- What `cqo; idiv src` computes: `rax` sign-extended into `rdx` and divided by `src`, truncating,
+or `none` for a zero divisor or a quotient that does not fit, the smallest integer by -1, on which
+the processor faults. -/
+def MachState.idiv (state : MachState) (src : Reg) : Option Divided := do
+  let dividend ← state.regs .rax
+  let divisor ← if src = .rdx then some (if dividend.msb then BitVec.allOnes 64 else 0)
+    else state.regs src
+  if divisor = 0 ∨ (dividend = BitVec.intMin 64 ∧ divisor = BitVec.allOnes 64) then none
+  else return { quotient := dividend.sdiv divisor, remainder := dividend.srem divisor }
 
 /-- The state after a plain instruction, never a label, jump or call, given the next address. -/
 def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .movRR dst src => do return { (state.setReg dst (← state.regs src)) with rip := next }
+  | .movRR32 dst src => do
+    return { (state.setReg dst (((← state.regs src).setWidth 32).setWidth 64)) with rip := next }
   | .movRI dst imm => return { (state.setReg dst (BitVec.ofNat 64 imm)) with rip := next }
   | .load64 dst src => do return { (state.setReg dst (← state.load 8 src)) with rip := next }
   | .load32 dst src => do return { (state.setReg dst (← state.load 4 src)) with rip := next }
@@ -253,6 +280,10 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
     let dividend ← state.regs .rax
     if divisor = 0 then none
     else return { ((state.setReg .rax (dividend / divisor)).setReg .rdx (dividend % divisor)) with
+      flags := Flags.undefined, rip := next }
+  | .idiv src => do
+    let divided ← state.idiv src
+    return { ((state.setReg .rax divided.quotient).setReg .rdx divided.remainder) with
       flags := Flags.undefined, rip := next }
   | .mulR src => do
     let product := (← state.regs .rax).toNat * (← state.regs src).toNat

@@ -93,11 +93,13 @@ theorem execPlain_rip (state : MachState) (next next' : BitVec 64) (instr : Inst
     (hret : instr ≠ .ret) :
     execPlain state next' instr = (execPlain state next instr).map fun t => { t with rip := next' } := by
   cases instr <;> simp [execPlain, Function.comp_def] at hret ⊢
-  -- `div`, whose divisor may be zero
-  split
-  · simp
-  · cases state.regs _ <;> cases state.regs .rax <;> simp
-    split <;> simp
+  -- `div` and `idiv`, whose divisor may be zero
+  case div src =>
+    split
+    · simp
+    · cases state.regs src <;> cases state.regs .rax <;> simp
+      split <;> simp
+
 
 /-! ## The checked layout -/
 

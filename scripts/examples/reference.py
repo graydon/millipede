@@ -10,6 +10,7 @@ import ctypes.util
 import hashlib
 import hmac
 import math
+import struct
 import sys
 import zlib
 
@@ -393,6 +394,160 @@ def x25519(*xs):
     return "Z" if r is None else spaced(r)
 
 
+def rotl32(x, n):
+    return ((x << n) | (x >> (32 - n))) & 0xffffffff
+
+
+def hchacha20(key, nonce):
+    # HChaCha20 of section 2.2 of draft-irtf-cfrg-xchacha-03: the ChaCha20 state of the key and the
+    # first 16 bytes of the nonce after its twenty rounds, its first and last four words
+    s = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574] + list(struct.unpack("<8I", key)) \
+        + list(struct.unpack("<4I", nonce[:16]))
+
+    def qr(a, b, c, d):
+        s[a] = (s[a] + s[b]) & 0xffffffff
+        s[d] = rotl32(s[d] ^ s[a], 16)
+        s[c] = (s[c] + s[d]) & 0xffffffff
+        s[b] = rotl32(s[b] ^ s[c], 12)
+        s[a] = (s[a] + s[b]) & 0xffffffff
+        s[d] = rotl32(s[d] ^ s[a], 8)
+        s[c] = (s[c] + s[d]) & 0xffffffff
+        s[b] = rotl32(s[b] ^ s[c], 7)
+    for _ in range(10):
+        qr(0, 4, 8, 12), qr(1, 5, 9, 13), qr(2, 6, 10, 14), qr(3, 7, 11, 15)
+        qr(0, 5, 10, 15), qr(1, 6, 11, 12), qr(2, 7, 8, 13), qr(3, 4, 9, 14)
+    return struct.pack("<8I", *(s[0:4] + s[12:16]))
+
+
+def xseal(key, nonce, aad, pt):
+    # XChaCha20-Poly1305: OpenSSL's ChaCha20-Poly1305 under the subkey of HChaCha20
+    return openssl_seal(hchacha20(key, nonce), bytes(4) + nonce[16:], aad, pt)
+
+
+def b2mac(key, data):
+    return hashlib.blake2s(data, key=key, digest_size=16).digest()
+
+
+# the outputs that draft-irtf-cfrg-xchacha-03 publishes for its vectors of HChaCha20 and of
+# XChaCha20-Poly1305, the tag after the ciphertext's first 32 bytes
+HCHACHA_VECTOR = bytes.fromhex("82413b4227b27bfed30e42508a877d73a0f9e4d58a74a853c12ec41326d3ecdc")
+XCHACHA_VECTOR = (bytes.fromhex("bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb"),
+                  bytes.fromhex("c0875924c1c7987947deafd8780acf49"))
+
+
+def cookie(seed, pt_len=0, tamper=0, *_):
+    # what harness.c prints for the cookie case `seed`, or for the vectors of the draft for seed 0
+    def gen(stream, n):
+        return bytes((seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                     for j in range(n))
+    pt_len = min(pt_len, 256)
+    key, nonce, aad, pt = gen(0, 32), gen(1, 24), gen(2, 16), gen(3, pt_len)
+    hkey, hnonce = key, nonce
+    if seed == 0:
+        key, hkey = bytes(range(0x80, 0xa0)), bytes(range(32))
+        nonce = bytes(range(0x40, 0x58))
+        hnonce = bytes.fromhex("000000090000004a0000000031415927")
+        aad = bytes([0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7])
+        pt = RFC_PLAINTEXT
+    # the cookie reply is sealed with the 16 bytes the harness holds as associated data, the
+    # draft's 12 followed by what it wrote before them
+    first = aad + gen(2, 16)[len(aad):]
+    out = list(hchacha20(hkey, hnonce))
+    sealed = xseal(key, nonce, aad, pt)
+    if seed == 0:
+        assert bytes(out) == HCHACHA_VECTOR, "HChaCha20 differs from the draft's vector"
+        assert (sealed[:32], sealed[-16:]) == XCHACHA_VECTOR, "XChaCha20 differs from the draft's"
+    out += [1] + list(sealed)
+    out += [0, "kept"] if 0 < tamper <= len(sealed) else [1] + list(pt)
+    ckey = hashlib.blake2s(b"cookie--" + key).digest()
+    made = b2mac(key, nonce[4:8] + nonce[2:4])
+    out += list(ckey) + list(made) + list(b2mac(made, pt))
+    out += [1] + list(xseal(ckey, nonce, first, made))
+    # a flipped byte of the reply's nonce, sealed cookie or tag breaks the tag; the type and the
+    # index before them are not read
+    out += [0] + [0xaa] * 16 if 8 < tamper <= 64 else [1] + list(made)
+    msg = gen(4, 148)
+    mac1 = b2mac(hashlib.blake2s(b"mac1----" + key).digest(), msg[:116])
+    mac2 = b2mac(made, msg[:116] + mac1)
+    # the first MAC covers the message before it and itself, the second everything
+    out += list(mac1 + mac2) + [1, 1, int(seed % 148 >= 132), 0]
+    return "".join(f" {x}" for x in out)
+
+
+def x25519_pub(k):
+    return openssl_x25519(k, bytes([9] + [0] * 31))
+
+
+def noise(seed, tamper=0, *_):
+    # the handshake of WireGuard, Noise IKpsk2, as section 5.4 of its paper writes it, with an
+    # initiation whose byte `tamper - 1` is flipped before the responder takes it
+    def gen(stream, n):
+        return bytes((seed * 167 + stream * 59 + j * 13 + (j >> 8) * 7 + (j * j >> 5)) % 256
+                     for j in range(n))
+
+    def h(*parts):
+        return hashlib.blake2s(b"".join(parts)).digest()
+
+    def mac(k, m):
+        return hmac.new(k, m, hashlib.blake2s).digest()
+
+    def kdf(key, data, n):
+        t0, out, prev = mac(key, data), [], b""
+        for i in range(1, n + 1):
+            prev = mac(t0, prev + bytes([i]))
+            out.append(prev)
+        return out
+
+    def aead(k, pt, aad):
+        return openssl_seal(k, bytes(12), aad, pt)
+    spriv_i, spriv_r, psk, epriv_i, epriv_r = (gen(s, 32) for s in range(5))
+    ts = gen(5, 12)
+    sender, index = (seed * 7919 + 1) & 0xffffffff, (seed * 104729 + 3) & 0xffffffff
+    spub_i, spub_r, epub_i, epub_r = map(x25519_pub, (spriv_i, spriv_r, epriv_i, epriv_r))
+    c = h(b"Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s")
+    hh = h(h(c, b"WireGuard v1 zx2c4 Jason@zx2c4.com"), spub_r)
+    hh = h(hh, epub_i)
+    c = kdf(c, epub_i, 1)[0]
+    c, k = kdf(c, openssl_x25519(epriv_i, spub_r), 2)
+    enc_static = aead(k, spub_i, hh)
+    hh = h(hh, enc_static)
+    c, k = kdf(c, openssl_x25519(spriv_i, spub_r), 2)
+    enc_ts = aead(k, ts, hh)
+    hh = h(hh, enc_ts)
+    msg = bytes([1, 0, 0, 0]) + sender.to_bytes(4, "little") + epub_i + enc_static + enc_ts
+    msg += b2mac(h(b"mac1----", spub_r), msg) + bytes(16)
+    out = [1] + list(msg)
+    pos = tamper - 1
+    if 8 <= pos < 116:
+        # the ephemeral key, the sealed static key and the sealed timestamp are authenticated
+        return finish_noise(out + [0], ts, seed)
+    if 4 <= pos < 8:
+        # the index is not, and the response carries the flipped one back
+        sender ^= 1 << ((pos - 4) * 8)
+    out += [1] + list(spub_i) + list(ts) + [sender]
+    hr = h(hh, epub_r)
+    cr = kdf(c, epub_r, 1)[0]
+    cr = kdf(cr, openssl_x25519(epriv_r, epub_i), 1)[0]
+    cr = kdf(cr, openssl_x25519(epriv_r, spub_i), 1)[0]
+    cr, tau, k = kdf(cr, psk, 3)
+    hr = h(hr, tau)
+    resp = bytes([2, 0, 0, 0]) + index.to_bytes(4, "little") + sender.to_bytes(4, "little") \
+        + epub_r + aead(k, b"", hr)
+    resp += b2mac(h(b"mac1----", spub_i), resp) + bytes(16)
+    t1, t2 = kdf(cr, b"", 2)
+    # the responder sends with the second key and receives with the first, the initiator the reverse
+    out += [1] + list(resp) + list(t2) + list(t1) + [1] + list(t1) + list(t2)
+    return finish_noise(out, ts, seed)
+
+
+def finish_noise(out, ts, seed):
+    # three comparisons of timestamps: one with itself, and with one whose byte is flipped
+    ts2 = bytearray(ts)
+    ts2[11 - seed % 12] ^= 1
+    out += [0, int(bytes(ts2) > ts), int(ts > bytes(ts2))]
+    return " ".join(map(str, out))
+
+
 CALLS = {
     "kindOf": lambda xs: kind_of(xs[0]),
     "capped": lambda xs: capped(xs[0]),
@@ -408,6 +563,8 @@ CALLS = {
     "blake2s": lambda xs: blake2s(*xs),
     "hkdf": lambda xs: hkdf(*xs),
     "x25519": lambda xs: x25519(*xs),
+    "cookie": lambda xs: cookie(*xs),
+    "noise": lambda xs: noise(*xs),
 }
 
 name = sys.argv[1]

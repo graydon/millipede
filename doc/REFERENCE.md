@@ -82,8 +82,10 @@ copied.
 
 ### Scalars and sizes
 
-The scalar types are `UInt64`, `UInt8`, `Bool` and `usize`. A `UInt64` is an unsigned word of 64
-bits, a `UInt8` a byte and a `Bool` either `true` or `false`. A `usize` is a size, a length or an
+The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Bool` and `usize`. A `UInt64` is an
+unsigned word of 64 bits, a `UInt32` an unsigned integer of 32 bits, a `UInt8` a byte and a `Bool`
+either `true` or `false`. An `Int64` is a signed word, an integer from `-2^63` to `2^63 - 1`, held
+as its two's-complement bits, so it is laid out as a C `long` on a 64-bit target. A `usize` is a size, a length or an
 index, held in a machine word but a different type from `UInt64`, so a size and a word never mix in
 one operation. Every size is at most `sizeMax`, which is `2^32 - 1` on every target. In Lean
 `usize` is another name for `Nat`, so a goal shows `Nat` where the source says `usize`. The type
@@ -104,6 +106,17 @@ obligations:
 - `a - b`, that `b ≤ a`;
 - `a / b` and `a % b`, that `b` is not zero;
 - `a <<< b` and `a >>> b` on words, that `b` is below 64.
+
+On an `Int64` the same operators read their operands as integers. `a + b`, `a - b` and `a * b`
+carry the obligation that the result lies between `-2^63` and `2^63 - 1`; `a / b` truncates toward
+zero and `a % b` has the sign of `a`, as in C, with the obligation that `b` is not zero and, for
+`/`, that the quotient is not the one that overflows, `-2^63 / -1`; `a >>> b` shifts in copies of
+the sign bit; and `<` and `≤` compare integers. `a <<< b` shifts the bits, with the obligation that
+`b` is between 0 and 63. The wrapping and bitwise operators apply to an `Int64`'s bits, as to a
+word's. The checked operators apply to unsigned types only.
+
+A `UInt32` has the plain, wrapping and bitwise operators of a word, at 32 bits, and is not
+shifted.
 
 The wrapping operators `+%`, `-%` and `*%` compute modulo the width of the type and are defined
 everywhere. The checked operators `+?`, `-?` and `*?` test at run time whether the result fits and
@@ -131,6 +144,15 @@ or a word with the obligation that it is at most `sizeMax`. `x.toUInt64` convert
 to a word, and `x.toUInt8` converts a size or a word to a byte, with the obligation that it is
 below 256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`.
 
+The conversions of the signed and 32-bit types keep the integer and carry the obligation that the
+target holds it. `x.toInt64` converts a word, with the obligation that it is below `2^63`, or a
+size. `x.toUInt64` converts an `Int64` that is not negative, or a `UInt32` with no obligation.
+`x.toUsize` converts an `Int64` between 0 and `sizeMax`, and `x.toUInt32` a word below `2^32`. Two
+functions reinterpret bits and are defined everywhere: `bitsToInt64 w` is the `Int64` whose bits
+are the word `w`'s, so a word of `2^63` or more is negative, and `bitsToUInt64 i` is the word whose
+bits are `i`'s. Every conversion compiles to a move, since an integer's word is the same in every
+type that holds it.
+
 ### Arrays, pairs and results
 
 `Arr T n` is an array of `n` elements of type `T`, where `n` is known before the program runs. An
@@ -150,7 +172,8 @@ used exactly once, so an error cannot be ignored.
 A numeral is written in decimal, in hex after `0x`, in binary after `0b` or in octal after `0o`,
 and `_` may separate its digits, as in `0xffff_ffff` or `1_000_000`. A numeral takes the type its
 context expects, or `UInt64` when the context expects none, and it must fit its type. A character
-literal such as `'a'` or `'\n'` is a numeral whose value is the character's code, so `'a'` is 97.
+literal such as `'a'` or `'\n'` is a numeral whose value is the character's code, so `'a'` is 97. A
+negative numeral such as `-1` is an `Int64`, and is refused where another type is expected.
 
 A string literal is an array of bytes, `Arr UInt8 n` where `n` is the number of its bytes, because
 Millipede has no type of strings. A string literal stands for the array literal `#v[…]` of its
@@ -179,6 +202,18 @@ mp def writeOk (unused : UInt64) : Unit := do
 
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
 `String`.
+
+A fill `.replicate n x`, also written `Vector.replicate n x`, is the array literal of `n` copies of
+`x`, which is a numeral or a character. Its count may be written `_` where an array type is
+expected, and the type's length gives it. The operator `++` joins string literals, fills and array
+literals into one array literal, so text followed by padding is written as one literal:
+
+```lean
+mp def padded (u : Unit) : Arr UInt8 8 := #b"ab\x00" ++ #v[7, 'c'] ++ .replicate _ 0xff
+```
+
+A fill and a join mean what Lean's `Vector.replicate` and `++` on vectors mean, so a contract may
+use them over `#b"…"`, `#x"…"` and `#v[…]`.
 
 ### Structures and enums
 
@@ -532,8 +567,8 @@ mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
   if d.max < d.cur then d.max := d.cur
 ```
 
-In a contract, a parameter or result of type `UInt64` or `UInt8`, or a reference to one, reads as
-the natural number it stands for, so `ensures result * result ≤ x` bounds the mathematical product.
+In a contract, a parameter or result of type `UInt64`, `UInt32` or `UInt8`, or a reference to one,
+reads as the natural number it stands for, and one of type `Int64` as the integer, an `Int`, so `ensures result * result ≤ x` bounds the mathematical product.
 A field keeps its Lean type, which is why `enter` writes `d.cur.toNat`. A contract may use any Lean
 definition, such as the predicate `Pool8.Owns` of the pool arena. The precondition of a function
 that takes a size `x` by value ends with `x < 2 ^ 32`, which `mp def` adds and the body may assume.
@@ -1064,25 +1099,29 @@ A byte slice crosses the call as the word of its address and the word of its len
 program reads and writes a buffer at a time with the system calls themselves:
 
 ```lean
-mp extern syscall 0 sysRead (fd : UInt64) (buf : &mut [UInt8]) : usize
-mp extern syscall 1 sysWrite (fd : UInt64) (data : &[UInt8]) : usize
+mp extern syscall 0 fdRead (fd : UInt64) (buf : &mut [UInt8]) : Int64
+mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
 ```
 
-`let n := sysRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block`. The event
+`let n := fdRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block`, and answers the
+count or, on an error, the negated error number, so a program tests `n < 0` before it converts the
+count with `n.toUsize`. The event
 records the bytes of each shared slice a system call passes and of every slice a C function passes,
 and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past
 them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
 argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
-descriptor is whatever the system answers, and Linux answers an error as its negated number, so a
-program compares a count with the slice's length before using it. `Millipede/Lib/Sys.lean`
-declares these externs, with `openPath`, `recvFrom` and `clockTime`, C functions of
-`scripts/examples/sys.c` for `openat`, `recvfrom` and `clock_gettime`, whose buffers are not an
-address followed by a length.
+descriptor is whatever the system answers, so a program compares a count with the slice's length
+before using it. `Millipede/Lib/Sys.lean` declares these externs answering an `Int64`, such as
+`fdRead`, and keeps `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom` and `sysExit`, which answer a
+word or a size, in which an error reads as a number of at least `2^63`. It also declares C functions
+of `scripts/examples/sys.c` for the system calls whose arguments a slice does not give, which are
+`openAt` for `openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockGet` for
+`clock_gettime`, `fdPoll` and `fdIoctl` for `poll` and `ioctl`, and `fdNonblock` for `fcntl`.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 
 The clause `ensures Q` states a contract of the extern over its parameters and its `result`, which
-is a word, a byte or `Unit`. The oracle may answer anything, so the contract is an assumption about
+is a word, an `Int64`, a byte or `Unit`. The oracle may answer anything, so the contract is an assumption about
 the world, `f.Assumption`, that an event of `f` answers as `Q` says, and a caller's proof reads `Q`
 only where the call's event meets it. A program's `p.Assumed` is the conjunction of the assumptions
 of the externs whose classes the effect sets of its `init` and `step` cover, and its theorems about

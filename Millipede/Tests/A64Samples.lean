@@ -28,11 +28,13 @@ def regW (reg : Reg) : String := if reg = .sp then "wsp" else s!"w{reg.num}"
 /-- The assembler's name of a condition. -/
 def condGnu : Cond → String
   | .eq => "eq" | .ne => "ne" | .hs => "hs" | .lo => "lo" | .hi => "hi" | .ls => "ls"
+  | .ge => "ge" | .lt => "lt" | .gt => "gt" | .le => "le"
 
 /-- The assembler's mnemonic of a register operation. -/
 def opGnu : RegOp → String
   | .add => "add" | .sub => "sub" | .and => "and" | .orr => "orr" | .eor => "eor" | .mul => "mul"
-  | .umulh => "umulh" | .udiv => "udiv" | .lslv => "lslv" | .lsrv => "lsrv"
+  | .umulh => "umulh" | .udiv => "udiv" | .sdiv => "sdiv" | .lslv => "lslv" | .lsrv => "lsrv"
+  | .asrv => "asrv"
 
 /-- The suffix and register name of a load or store of a width. -/
 def widthGnu (width : Flat.Width) (reg : Reg) : String × String :=
@@ -74,10 +76,11 @@ def gpRegs : List Reg :=
    .x17, .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
 
 /-- The register operations. -/
-def regOps : List RegOp := [.add, .sub, .and, .orr, .eor, .mul, .umulh, .udiv, .lslv, .lsrv]
+def regOps : List RegOp :=
+  [.add, .sub, .and, .orr, .eor, .mul, .umulh, .udiv, .sdiv, .lslv, .lsrv, .asrv]
 
 /-- The conditions. -/
-def conds : List Cond := [.eq, .ne, .hs, .lo, .hi, .ls]
+def conds : List Cond := [.eq, .ne, .hs, .lo, .hi, .ls, .ge, .lt, .gt, .le]
 
 /-- The access widths. -/
 def widths : List Flat.Width := [.w1, .w2, .w4, .w8]

@@ -47,6 +47,10 @@ inductive Cond where
   | a
   /-- unsigned above or equal -/
   | ae
+  /-- signed less, SF ≠ OF -/
+  | l
+  /-- signed less or equal, ZF or SF ≠ OF -/
+  | le
   deriving DecidableEq, Repr, Inhabited
 
 /-- A two-operand arithmetic or logical operation, `dst := dst op src`, which sets the flags. -/
@@ -56,7 +60,7 @@ inductive AluOp where
 
 /-- A shift. -/
 inductive ShiftOp where
-  | shl | shr
+  | shl | shr | sar
   deriving DecidableEq, Repr, Inhabited
 
 /-- An x86-64 instruction. A jump names a label local to its function, and a call names a
@@ -64,6 +68,8 @@ symbol, which the encoder turns into a relocation. -/
 inductive Instr where
   /-- `mov dst, src` between registers -/
   | movRR (dst src : Reg)
+  /-- `mov dst32, src32`, which zero-extends the low 32 bits of `src` into `dst` -/
+  | movRR32 (dst src : Reg)
   /-- `mov dst, imm`, with the shortest encoding of the immediate -/
   | movRI (dst : Reg) (imm : Nat)
   /-- `mov dst, qword [mem]` -/
@@ -92,6 +98,8 @@ inductive Instr where
   | imulRR (dst src : Reg)
   /-- `xor edx, edx; div src`: unsigned divide `rdx:rax` by `src` -/
   | div (src : Reg)
+  /-- `cqo; idiv src`: signed divide `rdx:rax`, with `rdx` the sign of `rax`, by `src` -/
+  | idiv (src : Reg)
   /-- `mul src`: the unsigned product of `rax` and `src` into `rdx:rax` -/
   | mulR (src : Reg)
   /-- `op dst, cl` -/

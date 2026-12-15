@@ -82,6 +82,8 @@ def Scalar.bytes (width : Width) : Scalar → Nat
   | .u8 => 1
   | .bool => 1
   | .usize => width.bytes
+  | .i64 => 8
+  | .u32 => 4
 
 /-- The shapes of the two constructors of a `Slots` cell: empty, and full with an element of
 shape `elem`. -/

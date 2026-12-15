@@ -78,9 +78,14 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
   | .lo => return !(← flags.c)
   | .hi => return (← flags.c) && !(← flags.z)
   | .ls => return !(← flags.c) || (← flags.z)
+  | .ge => return (← flags.n) == (← flags.v)
+  | .lt => return (← flags.n) != (← flags.v)
+  | .gt => return !(← flags.z) && (← flags.n) == (← flags.v)
+  | .le => return (← flags.z) || (← flags.n) != (← flags.v)
 
-/-- The value of a register operation. A division by zero gives zero and a shift takes its
-count modulo 64, as the processor does. -/
+/-- The value of a register operation. A division by zero gives zero, a signed division of the
+smallest integer by -1 gives the smallest integer, and a shift takes its count modulo 64, as the
+processor does. -/
 def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   match op with
   | .add => lhs + rhs
@@ -91,8 +96,10 @@ def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   | .mul => lhs * rhs
   | .umulh => BitVec.ofNat 64 (lhs.toNat * rhs.toNat / 2 ^ 64)
   | .udiv => if rhs = 0 then 0 else lhs / rhs
+  | .sdiv => if rhs = 0 then 0 else lhs.sdiv rhs
   | .lslv => lhs <<< (rhs.toNat % 64)
   | .lsrv => lhs >>> (rhs.toNat % 64)
+  | .asrv => lhs.sshiftRight (rhs.toNat % 64)
 
 /-- The state of the machine: registers, program counter, flags, memory, the world of events so
 far, and the exit status once the process has ended. This is data. -/

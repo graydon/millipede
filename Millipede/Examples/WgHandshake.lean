@@ -38,11 +38,9 @@ mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requires pos
 -- are still public.
 mp def initHead (peer : &Arr UInt8 32) (eph : &Arr (Secret UInt8) 32) (sender : UInt64)
     (msg : &mut Arr UInt8 256) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) : Unit := do
-  let mut start : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut start : Arr UInt8 32 := .replicate _ 0
   chainStart (&peer) (&mut start) (&mut h)
-  let mut epub : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut epub : Arr UInt8 32 := .replicate _ 0
   publicKey (&eph) (&mut epub)
   msg[0] := 1
   msg[1] := 0
@@ -62,8 +60,7 @@ mp def initHead (peer : &Arr UInt8 32) (eph : &Arr (Secret UInt8) 32) (sender : 
 mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (eph : &Arr (Secret UInt8) 32) (ts : &Arr UInt8 12)
     (msg : &mut Arr UInt8 256) (ck : &mut Arr (Secret UInt8) 32) (h : &mut Arr UInt8 32) :
     Bool := do
-  let mut k : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut k : Arr (Secret UInt8) 32 := .replicate _ 0
   if !mixDh (&mut ck) (&mut k) (&eph) (&peer) then
     return false
   if !sealMsg (&k) 0 (&h[0...<32]) (&pub[0...<32]) (&mut msg[40...<88]) then
@@ -83,17 +80,15 @@ mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (ep
 mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
     (ts : &Arr UInt8 12) (ckOut : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
     (msg : &mut Arr UInt8 256) : Bool := do
-  let mut ck0 : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ck0 : Arr UInt8 32 := .replicate _ 0
   initHead (&keys.peer) (&eph) sender (&mut msg) (&mut ck0) (&mut h)
-  let mut ck : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ck : Arr (Secret UInt8) 32 := .replicate _ 0
   for i in 0...<32 do
     ck[i] := ck0[i]
   if !initSealed (&keys.pub) (&keys.peer) (&priv) (&eph) (&ts) (&mut msg) (&mut ck) (&mut h) then
     return false
   storeKey (&ck) (&mut ckOut)
-  let mut m : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut m : Arr UInt8 16 := .replicate _ 0
   mac1 (&keys.peer) (&msg[0...<116]) (&mut m)
   for i in 0...<16 do
     msg[116 + i] := m[i]
@@ -103,9 +98,9 @@ mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender 
 -- Whether the first MAC of the response `resp` of 92 bytes, under the key of the initiator's
 -- public key `pub`, is the one it carries at bytes 60 to 76.
 mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
-  if resp.len != 92 then
+  if resp.len != responseLen then
     return false
-  let mut m : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut m : Arr UInt8 16 := .replicate _ 0
   mac1 (&pub) (&resp[0...<60]) (&mut m)
   let mut same := true
   for i in 0...<16 do
@@ -119,13 +114,11 @@ mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
 -- plaintext is written into a slice of a local array, which only a function that releases may lend.
 mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (Secret UInt8) 32)
     (tag : &[UInt8]) : Bool := do
-  let mut mixed : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut mixed : Arr (Secret UInt8) 32 := .replicate _ 0
   for i in 0...<32 do
     mixed[i] := h[i]
   Blake2s.mixHash (&mut mixed) (&tau[0...<32])
-  let mut aad : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut aad : Arr UInt8 32 := .replicate _ 0
   for i in 0...<32 do
     aad[i] := declassify mixed[i]
   let mut none : Arr (Secret UInt8) 1 := #v[0]
@@ -135,8 +128,7 @@ mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (S
 -- was, when it is zero.
 mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
     (pub : &Arr UInt8 32) : Bool := do
-  let mut dh : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
   x25519 (&mut dh) (&priv) (&pub)
   if isZero (&dh) then
     return false
@@ -152,10 +144,9 @@ mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0
     (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
   if !respMacOk (&keys.pub) resp then
     return false
-  if resp.len != 92 then
+  if resp.len != responseLen then
     return false
-  let mut epr : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut epr : Arr UInt8 32 := .replicate _ 0
   for i in 0...<32 do
     epr[i] := resp[12 + i]
   let mut h : Arr UInt8 32 := h0
@@ -166,20 +157,15 @@ mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0
     return false
   if !mixDh1 (&mut ck) (&priv) (&epr) then
     return false
-  let mut tau : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut k : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut tau : Arr (Secret UInt8) 32 := .replicate _ 0
+  let mut k : Arr (Secret UInt8) 32 := .replicate _ 0
   let last : Arr (Secret UInt8) 32 := ck
   kdf3 (&last) (&psk) 32 (&mut ck) (&mut tau) (&mut k)
   if !openEmpty (&h) (&tau) (&k) (&resp[44...<60]) then
     return false
-  let none : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut ks : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut kr : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let none : Arr UInt8 32 := .replicate _ 0
+  let mut ks : Arr (Secret UInt8) 32 := .replicate _ 0
+  let mut kr : Arr (Secret UInt8) 32 := .replicate _ 0
   kdf2 (&ck) (&none) 0 (&mut ks) (&mut kr)
   storeKey (&ks) (&mut send)
   storeKey (&kr) (&mut recv)

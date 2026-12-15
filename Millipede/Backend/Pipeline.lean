@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.BranchCheck
+public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -8,11 +9,12 @@ public import Millipede.Backend.RegAlloc
 
 `Backend.run` takes a Lin module over frame slots to one over the locations of a target, against
 the target's `RegConv`. For each function it runs the branch pass and checks it with
-`checkBranch`, proposes an allocation with `allocate` and checks it with `checkAlloc`, and checks
+`checkBranch`, drops dead stores, proposes an allocation with `allocate` and checks it with `checkAlloc`, and checks
 that every location is one the selector accepts. A refusal names the function.
 
 `Backend.runFn_sound` says that what a function returns over slots, its result through the
-backend returns over locations. It joins `BranchCheck.runs_iff` and `AllocCheck.sound`.
+backend returns over locations. It joins `BranchCheck.runs_iff`, `dropDeadStoresFn_runs` and
+`AllocCheck.sound`.
 -/
 
 @[expose] public section
@@ -34,11 +36,13 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The backend's passes over one Lin function: branches, allocation for `conv`, and checks. -/
+/-- The backend's passes over one Lin function: branches, dead stores, allocation for `conv`, and
+checks. -/
 def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let allocated ← checkAlloc conv.callClobbers branched (allocate conv branched)
+  let pruned : Fn Nat := dropDeadStoresFn branched
+  let allocated ← checkAlloc conv.callClobbers pruned (allocate conv pruned)
   checkAssignable conv allocated
   return allocated
 
@@ -96,7 +100,8 @@ structure BackendAccepted (conv : RegConv R) where
 /-- When the backend accepts a function, whatever it returns on a call under the setting `src`
 over slots, the function it gives returns under the setting `dst` over registers, when the
 settings agree but for junk words and the registers a call destroys. The branch pass keeps every
-run, by `BranchCheck.runs_iff`, and the allocation every return, by `AllocCheck.sound`. -/
+run, by `BranchCheck.runs_iff`, and dropping dead stores and the allocation every return, by
+`dropDeadStoresFn_runs` and `AllocCheck.sound`. -/
 theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
     (accepted : BackendAccepted conv)
     (settings : AgreeingSettings conv.callClobbers width) (call : CallInputs width) :
@@ -109,7 +114,7 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out
-    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs)
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (dropDeadStoresFn_runs _ _ call out
+    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs))
 
 end Millipede.Backend

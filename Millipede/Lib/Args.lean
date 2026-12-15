@@ -36,19 +36,20 @@ attribute [local grind .] Trace.always_nil in
 mp def readCmdline (buf : &mut Arr UInt8 4096)
     ensures result ≤ 4096 ∧ Trace.Always ReadsFile events : usize := do
   let path : Arr UInt8 18 := "/proc/self/cmdline"
-  let fd := openPath (&path[0...<18]) 0 0
-  if fd ≥ 0x8000000000000000 then
+  let r := openAt (&path[0...<18]) 0 0
+  if r < 0 then
     return 0
+  let fd := r.toUInt64
   let mut len : usize := 0
   let mut ended := false
   for _ in 0...<4096 invariant _ _ => len' ≤ 4096 ∧ Trace.Always ReadsFile events do
     if !ended && len < 4096 then
-      let n := sysRead fd (&mut buf[len...<4096])
-      if n == 0 || n > 4096 - len then
+      let n := fdRead fd (&mut buf[len...<4096])
+      if n ≤ 0 || n > (4096 - len).toInt64 then
         ended := true
       else
-        len := len + n
-  let _ := sysClose fd
+        len := len + n.toUsize
+  let _ := fdClose fd
   return len
 
 /- Where argument `index` of the command line held in the first `len` bytes of `buf` starts: the
@@ -79,16 +80,17 @@ mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
   return stop
 
 /- Open for reading the path that argument `index` of the command line names, with `buf` to hold
-the command line: the descriptor, or `absent` when there is no such argument. -/
+the command line: the descriptor or a negated error number, or `absent` when there is no such
+argument. -/
 attribute [local grind =] ReadsFile in
-mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : UInt64)
-    ensures Trace.Always ReadsFile events : UInt64 := do
+mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : Int64)
+    ensures Trace.Always ReadsFile events : Int64 := do
   let len := readCmdline (&mut buf)
   let start := argStart (&buf) len index
   if start ≥ len then
     return absent
   let stop := argEnd (&buf) len start
-  return openPath (&buf[start...<stop]) 0 0
+  return openAt (&buf[start...<stop]) 0 0
 
 end Millipede.Lib.Args
 

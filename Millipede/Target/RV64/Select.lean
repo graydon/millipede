@@ -147,7 +147,7 @@ def regOpOf : BinOp → Option RegOp
   | .add => some .add | .sub => some .sub | .mul => some .mul | .mulhu => some .mulhu
   | .band => some .and
   | .bor => some .or | .bxor => some .xor | .shl => some .sll | .shr => some .srl
-  | .ult => some .sltu
+  | .ult => some .sltu | .sar => some .sra | .slt => some .slt
   | _ => none
 
 /-- The immediate that adds the constant `rhs` for `op`, when there is one: the constant itself
@@ -170,9 +170,16 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
     | .urem =>
       [.reg .remu scratch0 lhs rhs, .reg .sltu scratch1 .zero rhs,
        .reg .mul target scratch0 scratch1]
+    | .sdiv =>
+      [.reg .div scratch0 lhs rhs, .reg .sltu scratch1 .zero rhs,
+       .reg .mul target scratch0 scratch1]
+    | .srem =>
+      [.reg .rem scratch0 lhs rhs, .reg .sltu scratch1 .zero rhs,
+       .reg .mul target scratch0 scratch1]
     | .eq => [.reg .xor scratch0 lhs rhs, .imm .sltiu target scratch0 1]
     | .ne => [.reg .xor scratch0 lhs rhs, .reg .sltu target .zero scratch0]
     | .ule => [.reg .sltu target rhs lhs, .imm .xori target target 1]
+    | .sle => [.reg .slt target rhs lhs, .imm .xori target target 1]
     | _ => [.reg .sltu target lhs rhs]
 
 /-- The pattern of a binary operation: the operands into registers, the operation, and the result

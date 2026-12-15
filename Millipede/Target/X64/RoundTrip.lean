@@ -269,7 +269,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
       Prefix.rex, memBytes_not_rip (enc := htail)]
     -- `store8` of `spl` to `dil` forces a REX prefix, which the decoder asks for
     try (intro hneeds hnot; simp [hneeds] at hnot)
-  case movRR dst src | aluRR op dst src | imulRR dst src | testRR dst src | notR dst
+  case movRR dst src | movRR32 dst src | aluRR op dst src | imulRR dst src | testRR dst src | notR dst
       | mulR dst | shiftCL op dst =>
     cases enc
     try cases op
@@ -323,6 +323,13 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
   case div src =>
     cases enc
     simp [decodeParsed, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg, Prefix.rex]
+  case idiv src =>
+    -- `cqo` reads as REX.W and the opcode `0x99`, which the decoder takes for the start of `idiv`
+    cases enc
+    rw [show ([0x48, 0x99] ++ regForm { w := 1 } [0xF7] 7 src) ++ rest =
+      Prefix.bytes { w := 1 } ++ 0x99 :: (regForm { w := 1 } [0xF7] 7 src ++ rest) from rfl,
+      decodeParsed_prefix _ _ _ (by simp)]
+    simp [decodeOpcode, Prefix.rex, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg]
   case setcc c dst =>
     cases enc
     cases c <;>

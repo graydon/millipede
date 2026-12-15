@@ -262,6 +262,8 @@ theorem size_pow (s : Scalar) : ∃ k, s.size .w64 = 2 ^ k := by
   · exact ⟨8, rfl⟩
   · exact ⟨1, rfl⟩
   · exact ⟨64, rfl⟩
+  · exact ⟨64, rfl⟩
+  · exact ⟨32, rfl⟩
 
 /-- An operation on numbers of a scalar type gives a value of its result type. -/
 theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : Nat} {ty : Ty}
@@ -269,8 +271,17 @@ theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : 
     (typed : Check.binTy op s = .ok ty) (applied : op.apply .w64 s a b = some v) :
     ValOk tys bound ty v := by
   obtain ⟨k, pow⟩ := size_pow s
+  -- a signed operation gives an `Int64` modulo its size, or a comparison's `Bool`
+  by_cases signed : (s.signed && op.isSigned) = true
+  · obtain rfl := Scalar.eq_i64 (Bool.and_eq_true _ _ ▸ signed).1
+    simp only [BinOp.apply, signed, ↓reduceIte] at applied
+    cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;> cases typed <;>
+      simp only [BinOp.applySigned, Scalar.result] at applied <;> (try split at applied) <;>
+      cases applied <;> refine .of_fits rfl (fits_scalar.mpr ⟨_, rfl, ?_⟩) <;>
+      first | (simp only [Scalar.ofInt, Scalar.size]; omega) | (split <;> decide)
+  rw [BinOp.apply_of_nat (by simpa using signed)] at applied
   cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;> cases typed <;>
-    simp only [BinOp.apply, Scalar.result] at applied <;> (try split at applied) <;>
+    simp only [BinOp.applyNat, Scalar.result] at applied <;> (try split at applied) <;>
     cases applied <;> refine .of_fits rfl (fits_scalar.mpr ⟨_, rfl, ?_⟩)
   all_goals first
     | omega
@@ -305,7 +316,18 @@ theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a : Nat}
     {v : Val} (fitsA : a < s.size .w64) (typed : Check.unTy op s = .ok ty)
     (applied : op.apply .w64 s a = some v) : ValOk tys bound ty v := by
   have below : s.size .w64 ≤ 2 ^ 64 := by cases s <;> simp [Scalar.size, Width.w64]
-  cases op <;> cases s <;> simp only [Check.unTy] at typed <;> cases typed <;>
+  -- a conversion keeps the number, or takes it modulo the target's size
+  cases op
+  case conv t =>
+    simp only [Check.unTy] at typed; (repeat' split at typed) <;> cases typed
+    obtain ⟨rfl, lt⟩ := UnOp.conv_number applied fitsA
+    exact .of_fits rfl (fits_scalar.mpr ⟨_, rfl, lt⟩)
+  case convW t =>
+    simp only [Check.unTy] at typed; (repeat' split at typed) <;> cases typed
+    obtain rfl := UnOp.convW_number applied
+    exact .of_fits rfl (fits_scalar.mpr ⟨_, rfl,
+      Nat.mod_lt _ (by cases t <;> simp [Scalar.size, Width.w64])⟩)
+  all_goals cases s <;> simp only [Check.unTy] at typed <;> cases typed <;>
     simp only [UnOp.apply] at applied <;> (try split at applied) <;> cases applied <;>
     refine .of_fits rfl (fits_scalar.mpr ⟨_, rfl, ?_⟩) <;>
     simp_all [Scalar.size, Width.w64, Width.max] <;> omega

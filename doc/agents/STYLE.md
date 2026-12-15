@@ -86,7 +86,9 @@ says plainly when something failed, when a statement turned out false, or when a
    theorem about a private body proved by `rfl` is written `:= (rfl)`.
 6. Check every API name against the installed toolchain's source or with `#check`, because
    training data lags the toolchain. Deprecation warnings are work items.
-7. Each test suite is shown to catch a seeded bug.
+7. Each test suite is shown to catch a seeded bug. A test that compares two programs checks that
+   they still compile differently, since an optimisation can make them identical and the test
+   vacuous.
 8. Proofs are short and driven by automation and shared lemmas.
    - For induction or case analysis over a recursive definition that ends in arithmetic, first
      try `induction x <;> intro …` then `all_goals grind [f, g, …]`, listing the definitions to
@@ -99,6 +101,8 @@ says plainly when something failed, when a statement turned out false, or when a
      instruction, not by enumerating cases.
    - Do not `cases` or `subst` an equation with a large concrete term on one side. Prove an
      inversion lemma and rewrite with it.
+   - Bounds left as side goals are closed by `omega` and a targeted `simp only` before
+     `simp_all`, which halved the proof time of the AEAD's functions.
    - A linear equality between sums is proved as a lemma over fresh `Nat` variables whose context
      holds nothing else. `omega` reads every hypothesis, and with many equations of large
      coefficients in the context it stalled for minutes on one column of a field product that
@@ -134,6 +138,9 @@ says plainly when something failed, when a statement turned out false, or when a
       `netOnce`, with three such calls, ran over three minutes; split in two, it takes 4 s each.
     - A callee is passed the sub-records it needs, not a record with many `Bool` fields, on which
       `grind` splits every combination until it reaches its limit.
+    - A loop that writes its output byte by byte states its invariant as one predicate over the
+      whole output, such as "bytes below `i` are the input combined with the key stream", with a
+      lemma for one step, so each step's proof is one `refine`.
     - Facts about the machine are lemmas over the pure model, with few parameters. One bridge
       lemma relates the code's view, such as arrays, cursors and positions, to the model. A lemma
       that takes both the code's arrays and the machine's fields is fusing the two layers, and its
@@ -167,3 +174,18 @@ says plainly when something failed, when a statement turned out false, or when a
     - Sections and `variable` are for truly ambient vocabulary only, one per line, each commented.
     - A module doc names its headline theorems and which lemma feeds which.
     - A proof over a few lines opens with a comment on its idea and has a comment per block.
+13. A Millipede program uses the language's own forms, which exist so that contracts state what
+    the code means rather than the bookkeeping of indices.
+    - A parser reads a slice through a cursor, whose window carries its bounds as facts, rather
+      than passing pairs of positions into a fixed array with inequalities such as `a ≤ b ∧ b ≤ n`
+      in every contract and loop invariant.
+    - A function that can fail returns `Result`, and one that writes its arguments only on success
+      is `atomic`. A sentinel number such as `0xFFFFFFFFFFFFFFFF` for "not a number" is not used.
+    - A byte that stands for a character is written as a character literal, `'='` rather than `61`,
+      and fixed text is a string literal.
+    - A size, limit, offset, message type or protocol constant is a named `abbrev` with a doc. A
+      bare numeral is for 0, 1 and values whose meaning is plain where they stand.
+    - Where a form is blocked, by a proof that does not converge or a check that refuses it, the
+      plain form carries a comment naming the block, and the block is reported. The WireGuard
+      configuration parser was first written as index arithmetic over ASCII codes, which no
+      check refused and which read as assembly.

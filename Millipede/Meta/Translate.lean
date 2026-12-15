@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Translate.Sound
+public import Millipede.Translate.Term
 public import Millipede.Meta.Registry
 public import Millipede.Meta.LoopInvariant
 public meta import Millipede.Meta.Registry
@@ -248,7 +248,7 @@ def viewCallee (decl : FnDecl) (windows : List Expr) (inst? : Option InstanceCal
   let result ← codeOf (decl.result.instArgs args)
   let cs := mkApp (tc ``Typed.Param.codes) paramsE
   let outT := mkApp2 (tc ``Typed.Out) result paramsE
-  let read := mkApp2 (tc ``Typed.outRead) result paramsE
+  let read := mkApp2 (tc `Millipede.Typed.outRead) result paramsE
   let n := decl.params.length
   let finals := (decl.params.zipIdx.filter fun ((_, ty), _) => ty matches .ref true _ | .slice true _)
   withLocalDeclD `m (tc ``Core.FnMeaning) fun m => do
@@ -325,7 +325,7 @@ def viewCallee (decl : FnDecl) (windows : List Expr) (inst? : Option InstanceCal
   let sym := (inst?.map (·.request.symbol)).getD decl.sym
   let callee := mkApp5 (tc ``Typed.Callee.mk) paramsE result fn (mkStrLit sym)
     (← wfProof (inst?.any (!·.request.closed)) paramsE)
-  let agree ← mkAppM ``Typed.Fun.via_agree #[pre, call, post, enc, readR, hcall, hpre, hpost]
+  let agree ← mkAppM `Millipede.Typed.Fun.via_agree #[pre, call, post, enc, readR, hcall, hpre, hpost]
   return (callee, ← mkLambdaFVars #[m, h] agree)
 
 /-- The evidence `∀ …, upd … = some z → …` that a checked constructor `upd`, a structure's `mk?` or
@@ -435,6 +435,8 @@ def size32 : Core.Scalar → Nat
   | .u8 => 256
   | .bool => 2
   | .usize => 2 ^ 32
+  | .i64 => 2 ^ 64
+  | .u32 => 2 ^ 32
 
 /-- The `Typed.FxCallee` of an extern or effectful function `fn`, which a call names as `callee`,
 with the evidence that its signature's parameters are its parameters' types and that those passed
@@ -1566,17 +1568,17 @@ def denoteProof (b : Body) (stmt : Expr) : MetaM Expr :=
       let agree ← b.agrees.foldrM (init := tc ``True.intro) fun (i, a) acc => do
         let h := hyps[i]!
         mkAppM ``And.intro #[a.beta #[(← inferType h).appArg!, h], acc]
-      let setting := mkApp3 (tc ``Typed.Setting.mk) b.callees ctx agree
+      let setting := mkApp3 (tc `Millipede.Typed.Setting.mk) b.callees ctx agree
       -- the Core term is the erasure by evaluation, which the kernel checks
-      let erases := mkAppN (tc ``Typed.Erases.mk) #[b.callees, b.result, core, b.params, b.term,
+      let erases := mkAppN (tc `Millipede.Typed.Erases.mk) #[b.callees, b.result, core, b.params, b.term,
         ← mkEqRefl (mkApp (tc ``Core.Fn.body) core),
         ← mkEqRefl (mkApp (tc ``Core.Sig.params) (mkApp (tc ``Core.Fn.sig) core)),
         ← wfProof (g > 0) b.params, ← reflTrue]
       let store ← storeOf xs
       let tail := #[store, ← entersProof b.params store, world, defined]
       let args := #[b.callees, b.result, setting, b.params, b.term, core, erases]
-      if b.fx then mkLambdaFVars ys (mkAppN (tc ``Typed.Exp.agreesFx) (args ++ tail))
-      else mkLambdaFVars ys (mkAppN (tc ``Typed.Exp.agrees) (args.push (← mkEqRefl (toExpr false)) ++ tail))
+      if b.fx then mkLambdaFVars ys (mkAppN (tc `Millipede.Typed.Exp.agreesFx) (args ++ tail))
+      else mkLambdaFVars ys (mkAppN (tc `Millipede.Typed.Exp.agrees) (args.push (← mkEqRefl (toExpr false)) ++ tail))
     mkLambdaFVars hs proof
 
 end Millipede.Meta.Translate

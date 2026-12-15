@@ -116,7 +116,7 @@ static void saved_ok(const char *where) {
    crashing the C code. It then fills rcx, rsi, rdi and r8 to r11 with garbage, and rax and rdx
    as far as the result leaves them undefined: mode 0 for no result, 1 for one word, 2 for two
    words, 3 for a byte or Bool, 4 for two bytes, 5 for a word and a byte, 6 for the hidden result
-   pointer in rax. */
+   pointer in rax, 7 for 32 bits. */
 uint64_t tr_ret, tr_rsp, tr_rdi, tr_n;
 const char *tr_name;
 __asm__(
@@ -145,6 +145,8 @@ __asm__(
   "  orq %r11, %rax\n  movq %rcx, %rdx\n  .endif\n"
   "  .if \\mode == 4\n  movzwl %ax, %eax\n  movabsq $0x5A5A5A5A5A5A0000, %r11\n"
   "  orq %r11, %rax\n  movq %rcx, %rdx\n  .endif\n"
+  "  .if \\mode == 7\n  movl %eax, %eax\n  movabsq $0x5A5A5A5A00000000, %r11\n"
+  "  orq %r11, %rax\n  movq %rcx, %rdx\n  .endif\n"
   "  .if \\mode == 5\n  movzbl %dl, %edx\n  movabsq $0x5A5A5A5A5A5A5A00, %r11\n"
   "  orq %r11, %rdx\n  .endif\n"
   "  movq %rcx, %r11\n"
@@ -160,6 +162,7 @@ __asm__(
   "  TRAMP c_take10, 1, take_impl, 10\n  TRAMP cimp_take7, 1, take_impl, 7\n"
   "  TRAMP cimp_take8, 1, take_impl, 8\n  TRAMP c_mixed, 1, mixed_impl\n"
   "  TRAMP c_ret_u8, 3, ret_u8_impl\n  TRAMP c_ret_bool, 3, ret_bool_impl\n"
+  "  TRAMP c_ret_long, 1, ret_long_impl\n  TRAMP c_ret_u32, 7, ret_u32_impl\n"
   "  TRAMP c_bytes, 1, bytes_impl\n  TRAMP c_void, 0, void_impl\n"
   "  TRAMP c_ref, 0, ref_impl\n  TRAMP cimp_ref, 0, ref_impl\n"
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
@@ -211,6 +214,8 @@ uint64_t mixed_impl(uint8_t a, uint8_t b, uint64_t c, size_t d, uint8_t e, uint8
 
 uint8_t ret_u8_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return (uint8_t)(x * 3); }
 _Bool ret_bool_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return x & 1; }
+long ret_long_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return -(long)(x & 0xFF) - 1; }
+unsigned ret_u32_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return (unsigned)(x * 3); }
 
 /* `c_bytes` gets a slice of the caller's array [1, 2, 3, 4, 5], folds it and writes byte 4. */
 uint64_t bytes_impl(uint8_t *p, size_t n, uint64_t x) {
@@ -327,6 +332,10 @@ MP uint64_t mp_mixed(uint8_t, _Bool, uint64_t, size_t, uint8_t, _Bool, uint8_t, 
 MP uint64_t mp_unit_param(uint64_t, uint64_t);
 MP uint8_t mp_ret_u8(uint64_t);
 MP _Bool mp_ret_bool(uint64_t, uint64_t);
+MP long mp_i64_ops(long, long), mp_i64_sar(long);
+MP _Bool mp_i64_lt(long, long);
+MP unsigned mp_u32_wrap(unsigned, unsigned);
+MP uint64_t mp_u32_wide(unsigned);
 MP struct P2 mp_ret_pair(uint64_t, uint64_t);
 MP struct P2 mp_mul_wide(uint64_t, uint64_t);
 MP uint64_t mp_mul_hi_keep(uint64_t, uint64_t, uint64_t);
@@ -351,6 +360,7 @@ MP uint64_t mp_slice_stack(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uin
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
+  mp_x_ret_long, mp_x_ret_u32,
   mp_x_bytes, mp_x_void, mp_x_ref,
   mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
   mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
@@ -399,6 +409,39 @@ static void test_c_calls_millipede(void) {
   CASE(mp_ret_u8) {
     EQ("mp_ret_u8", "result", VIA(mp_ret_u8)(0x1234567890ABCDEFull), 0xEF);
     saved_ok("mp_ret_u8");
+  }
+  /* The signed operations: a division, remainder, comparison or shift that reads the words as
+     unsigned gives a different result. */
+  CASE(mp_i64_ops) {
+    EQ("mp_i64_ops", "result of -7000 and 3", VIA(mp_i64_ops)(-7000, 3), -2333001);
+    saved_ok("mp_i64_ops");
+    EQ("mp_i64_ops", "result of 7001 and -3", VIA(mp_i64_ops)(7001, -3), -2333000 + 2);
+    saved_ok("mp_i64_ops");
+  }
+  CASE(mp_i64_lt) {
+    typedef uint8_t (*byte2)(uint64_t, uint64_t);
+    EQ("mp_i64_lt", "result of -1 < 1", VIA_AS(byte2, mp_i64_lt)(-1, 1), 1);
+    saved_ok("mp_i64_lt");
+    EQ("mp_i64_lt", "result of 1 < -1", VIA_AS(byte2, mp_i64_lt)(1, -1), 0);
+    saved_ok("mp_i64_lt");
+  }
+  CASE(mp_i64_sar) {
+    EQ("mp_i64_sar", "result of -64", VIA(mp_i64_sar)(-64), -8);
+    saved_ok("mp_i64_sar");
+  }
+  /* A 32-bit argument has undefined bits above it, as a byte does. */
+  CASE(mp_u32_wrap) {
+    typedef uint64_t (*word2)(uint64_t, uint64_t);
+    EQ("mp_u32_wrap", "result", (uint32_t)VIA(mp_u32_wrap)(0xFFFFFFF0u, 0x20u), 0x10);
+    saved_ok("mp_u32_wrap");
+    EQ("mp_u32_wrap", "the bits above the result",
+       VIA_AS(word2, mp_u32_wrap)(DIRTY | 0xFFFFFFF0u, DIRTY | 0x20u) & 0xFFFFFFFFull, 0x10);
+    saved_ok("mp_u32_wrap");
+  }
+  CASE(mp_u32_wide) {
+    EQ("mp_u32_wide", "result with garbage above the argument",
+       VIA_AS(word1 *, mp_u32_wide)(DIRTY | 0x89ABCDEFu), 0x89ABCDEFu);
+    saved_ok("mp_u32_wide");
   }
   CASE(mp_ret_bool) {
     /* Read the result as a byte, whose bits 1 to 7 must be zero. */
@@ -568,6 +611,8 @@ static void test_millipede_calls_c(void) {
     {"mp_x_mixed", mp_x_mixed, s, FOLD((uint8_t)s, 1, s, s, 0xCD, 0, (uint8_t)s, s) + s},
     {"mp_x_ret_u8", mp_x_ret_u8, x, (uint8_t)(x * 3) + x},
     {"mp_x_ret_bool", mp_x_ret_bool, x, 100}, {"mp_x_ret_bool", mp_x_ret_bool, s, 200},
+    {"mp_x_ret_long", mp_x_ret_long, x, 100},
+    {"mp_x_ret_u32", mp_x_ret_u32, x, (uint64_t)(uint32_t)(x * 3) + x},
     {"mp_x_bytes", mp_x_bytes, x, FOLD(1, 2, 3, 4, 5) + (uint8_t)(x + 7)},
     {"mp_x_void", mp_x_void, x, x + 1},
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},

@@ -136,6 +136,12 @@ def localTyOk : Ty → Bool
     !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b
   | t => !Lower.Ty.holdsRef t
 
+/-- Whether a scalar type is `Int64` or `UInt32`, whose conversions are `conv` and
+`convW`. -/
+def _root_.Millipede.Core.Scalar.usesConv : Scalar → Bool
+  | .i64 | .u32 => true
+  | _ => false
+
 /-- The type of a scalar operation's result, or a refusal when the type lacks the operation. -/
 def binTy (op : BinOp) (s : Scalar) : Except String Ty :=
   let ok (allowed : Bool) (name : String) : Except String Ty :=
@@ -156,6 +162,12 @@ def unTy (op : UnOp) (s : Scalar) : Except String Ty :=
   | .toU64, _ => .ok .u64
   | .toU8, _ | .toU8W, _ => .ok .u8
   | .toUsize, _ => .ok .usize
+  | .conv target, s =>
+    if s != .bool && target != .bool && (s.usesConv || target.usesConv) then .ok (.scalar target)
+    else .error s!"no conversion from {repr s} to {repr target}"
+  | .convW target, s =>
+    if s.hasWrap && target.hasWrap && (s.usesConv || target.usesConv) then .ok (.scalar target)
+    else .error s!"no wrapping conversion from {repr s} to {repr target}"
 
 /-- Whether two places are the same path. -/
 def samePlace : Place → Place → Bool
@@ -220,7 +232,7 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .checked _ s lhs rhs => do
     expectAtom ctx lhs (.scalar s) "an operand"
     expectAtom ctx rhs (.scalar s) "an operand"
-    unless s.hasArith do throw s!"checked arithmetic is not defined on {repr s}"
+    unless s.hasChecked do throw s!"checked arithmetic is not defined on {repr s}"
     return some (.result .unit (.scalar s))
   | .un op s arg => do
     expectAtom ctx arg (.scalar s) "an operand"

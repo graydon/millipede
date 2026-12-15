@@ -52,9 +52,16 @@ gives it a meaning as an ordinary Lean function.
 
 ### Types
 
-The scalar types are `UInt64`, `UInt8`, `Bool` and `usize`. A `usize`
-is a size, a length, an index or an offset, which is held in a machine
-word like a `UInt64`. `Unit`, pairs and fixed-size arrays `Arr T n`
+The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Bool` and
+`usize`. A `usize` is a size, a length, an index or an offset, which is
+held in a machine word like a `UInt64`. `Int64` is a signed word: it is
+a different type from `UInt64` to the checker, but it shares the word's
+representation, its two's-complement bits, so signedness is erased below
+Core into the choice of operation, a signed comparison, division or
+right shift, as C compilers and LLVM do. A narrow type is held in a word
+in a canonical form, zero-extended for an unsigned type. `Int32`, whose
+canonical form would be sign-extended, is not yet built. `Unit`, pairs
+and fixed-size arrays `Arr T n`
 complete the built-in types. A Lean structure or enum becomes usable
 when it is declared with `deriving Data`, which fixes its layout in
 memory the way a C compiler lays out a structure. An enum is laid out

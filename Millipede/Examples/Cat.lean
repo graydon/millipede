@@ -31,20 +31,22 @@ public structure CatRoot where
   deriving Data
 
 mp def catInit (r : &mut CatRoot) : Unit := do
-  r.fd := openArg (&mut r.block) 1 0
-  if r.fd ≥ 0x8000000000000000 then
+  let fd := openArg (&mut r.block) 1 0
+  if fd < 0 then
     let _ := sysExit 1
+  else
+    r.fd := fd.toUInt64
 
 /- Copy one block of `fd` to standard output through `block`, and exit at the end of the input or
 on an error. -/
 mp def copyBlock (fd : UInt64) (block : &mut Arr UInt8 4096) : Unit := do
-  let n := sysRead fd (&mut block[0...<4096])
+  let n := fdRead fd (&mut block[0...<4096])
   if n == 0 then
     let _ := sysExit 0
-  else if n > 4096 then
+  else if n < 0 || n > 4096 then
     let _ := sysExit 1
   else
-    let ok := writeAll 1 (&block[0...<n])
+    let ok := writeAll 1 (&block[0...<n.toUsize])
     if !ok then
       let _ := sysExit 1
 

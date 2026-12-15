@@ -32,6 +32,12 @@
 # derivation of Millipede/Examples/Blake2s.lean and Hkdf.lean, and X25519 of
 # Millipede/Examples/X25519.lean, which reference.py computes with Python's hashlib and with
 # OpenSSL's libcrypto; the corpus of X25519 holds the vectors of RFC 7748 and points of small order.
+# The corpus `cookie` runs HChaCha20, XChaCha20-Poly1305 and WireGuard's cookies and MACs of
+# Millipede/Examples/WgCookie.lean, and its first line the vectors of sections 2.2.1 and A.3.1 of
+# draft-irtf-cfrg-xchacha-03, which reference.py checks its own results against. The corpus `noise`
+# runs WireGuard's handshake between the initiator of WgHandshake.lean and the responder of
+# WgResponder.lean, which reference.py computes as section 5.4 of WireGuard's paper writes it, with
+# a byte of the initiation flipped on some lines.
 #
 # The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
 # C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
@@ -80,7 +86,8 @@
 # in lower case, under the symbols of the right functions. The script makes those symbols weak
 # in the objects of Basic and Upper and links them with the object of Seeded, so the calls reach
 # the seeded functions, and the comparison must fail on the corpus of `kindOf` and on the input
-# `mixed` of `upper`. The script fails if a seeded bug goes unnoticed. The corpus `cursor` caught
+# `mixed` of `upper`. The seeded functions of scripts/examples/seeded-wg.c replace `hchacha20` and
+# `stampAfter` of the corpora `cookie` and `noise` in the same way. The script fails if a seeded bug goes unnoticed. The corpus `cursor` caught
 # the seeded bug of `skipSpaces` skipping `!` where it should skip spaces.
 #
 # The compiled code of a module, its .ir file, is loaded by every module that imports it with
@@ -96,7 +103,8 @@ trap 'rm -rf "$work"' EXIT
 corpus=scripts/examples
 clean=$work/clean
 # every module whose compiled code is checked below is built here, those of `multi` included
-lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeMulti >"$work/build.log" 2>&1 \
+lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeMulti \
+  Millipede.Examples.WgCookie Millipede.Examples.WgResponder >"$work/build.log" 2>&1 \
   || { grep -E 'error' "$work/build.log" | head; exit 1; }
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" || exit 1
@@ -126,6 +134,8 @@ import Millipede.Examples.UdpEcho
 import Millipede.Examples.Hkdf
 import Millipede.Examples.X25519
 import Millipede.Examples.Wg
+import Millipede.Examples.WgCookie
+import Millipede.Examples.WgResponder
 import Millipede.Lib
 mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
 mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
@@ -140,6 +150,10 @@ mp emit Millipede.Examples.Blake2s "$clean/examples/blake2s.o"
 mp emit Millipede.Examples.Hkdf "$clean/examples/hkdf.o"
 mp emit Millipede.Examples.Field25519 "$clean/examples/field25519.o"
 mp emit Millipede.Examples.X25519 "$clean/examples/x25519.o"
+mp emit Millipede.Examples.WgNoise "$clean/examples/wgnoise.o"
+mp emit Millipede.Examples.WgHandshake "$clean/examples/wghandshake.o"
+mp emit Millipede.Examples.WgCookie "$clean/examples/wgcookie.o"
+mp emit Millipede.Examples.WgResponder "$clean/examples/wgresponder.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
@@ -194,12 +208,19 @@ mp emit Millipede.Examples.Hkdf "$clean/wg/hkdf.o"
 mp emit Millipede.Examples.Field25519 "$clean/wg/field25519.o"
 mp emit Millipede.Examples.X25519 "$clean/wg/x25519.o"
 mp emit Millipede.Examples.WgNoise "$clean/wg/wgnoise.o"
+mp emit Millipede.Examples.WgRoute "$clean/wg/wgroute.o"
+mp emit Millipede.Examples.WgText "$clean/wg/wgtext.o"
 mp emit Millipede.Examples.WgConfig "$clean/wg/wgconfig.o"
+mp emit Millipede.Examples.WgCookie "$clean/wg/wgcookie.o"
 mp emit Millipede.Examples.WgReplay "$clean/wg/wgreplay.o"
 mp emit Millipede.Examples.WgHandshake "$clean/wg/wghandshake.o"
+mp emit Millipede.Examples.WgResponder "$clean/wg/wgresponder.o"
 mp emit Millipede.Examples.WgTransport "$clean/wg/wgtransport.o"
 mp emit Millipede.Examples.WgIo "$clean/wg/wgio.o"
-mp emit Millipede.Examples.WgPeer "$clean/wg/wgpeer.o"
+mp emit Millipede.Examples.WgSend "$clean/wg/wgsend.o"
+mp emit Millipede.Examples.WgRecv "$clean/wg/wgrecv.o"
+mp emit Millipede.Examples.WgTimers "$clean/wg/wgtimers.o"
+mp emit Millipede.Examples.WgTable "$clean/wg/wgtable.o"
 mp emit Millipede.Examples.WgSetup "$clean/wg/wgsetup.o"
 mp emit Millipede.Examples.Wg "$clean/wg/wg.o"
 mp build Millipede.Examples.Wg.wg "$clean/wg/wg.run" c ["$work/sys.o"]
@@ -238,6 +259,10 @@ cp "$work/seeded.o" "$work/seeded/gzip/"
 objcopy --weaken-symbol=Millipede.Examples.kindOf "$work/seeded/examples/basic.o"
 objcopy --weaken-symbol=Millipede.Examples.upperOf "$work/seeded/upper/upper.o"
 cp "$work/seeded.o" "$work/seeded/examples/"
+# `hchacha20` writes a subkey of zeros and `stampAfter` takes every timestamp for a later one
+objcopy --weaken-symbol=Millipede.Examples.Wg.hchacha20 "$work/seeded/examples/wgcookie.o"
+objcopy --weaken-symbol=Millipede.Examples.Wg.stampAfter "$work/seeded/examples/wgresponder.o"
+gcc -O1 -c -o "$work/seeded/examples/seededwg.o" "$corpus/seeded-wg.c" || exit 1
 cp "$work/seeded.o" "$work/seeded/upper/"
 
 # Link the harness from the objects in DIR and print the name of each corpus whose results differ
@@ -481,6 +506,7 @@ gcc -nostdlib -static -o "$work/seeded/gzip/gunzip" "$work/seeded/gzip"/*.o "$wo
 seeded=$(run_examples "$work/seeded/examples"; run_reactor "$work/seeded/upper" upper
   run_gzip "$work/seeded/gzip" "$work/seeded/gzip/gunzip")
 if ! echo "$seeded" | grep -qx kindOf || ! echo "$seeded" | grep -qx upper/mixed \
+    || ! echo "$seeded" | grep -qx cookie || ! echo "$seeded" | grep -qx noise \
     || ! echo "$seeded" | grep -q gzip/mutated/; then
   echo "test-examples: a seeded bug was not caught (failures: $(echo $seeded))"
   status=1

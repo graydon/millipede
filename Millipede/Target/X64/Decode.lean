@@ -30,7 +30,7 @@ def Reg.ofNum : Nat → Reg
 /-- The condition with a number, among those of the subset. -/
 def Cond.ofCode : Nat → Option Cond
   | 2 => some .b | 3 => some .ae | 4 => some .e | 5 => some .ne | 6 => some .be | 7 => some .a
-  | _ => none
+  | 12 => some .l | 14 => some .le | _ => none
 
 /-- The operation of the subset that a reg field selects in the immediate forms. -/
 def AluOp.ofExt : Nat → Option AluOp
@@ -44,7 +44,7 @@ def AluOp.ofOpcodeRM : Nat → Option AluOp
 
 /-- The shift that a reg field selects in the shift group. -/
 def ShiftOp.ofExt : Nat → Option ShiftOp
-  | 4 => some .shl | 5 => some .shr | _ => none
+  | 4 => some .shl | 5 => some .shr | 7 => some .sar | _ => none
 
 /-- The little-endian number in the first `count` bytes. -/
 def readLE : Nat → List UInt8 → Option (Parsed Nat)
@@ -162,7 +162,8 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
   let modrm := modrm.value
   if opcode.twoByte then
     if op = 0xAF && rex.w = 1 then plainAt (.imulRR (Reg.ofNum modrm.reg) dst) rest else none
-  else if rex.w != 1 then none
+  else if rex.w != 1 then
+    if op = 0x89 then plainAt (.movRR32 dst (Reg.ofNum modrm.reg)) rest else none
   else if op = 0x89 then plainAt (.movRR dst (Reg.ofNum modrm.reg)) rest
   else if op = 0x85 then plainAt (.testRR dst (Reg.ofNum modrm.reg)) rest
   else if op = 0xC7 then
@@ -231,6 +232,23 @@ def isRipModRM : List UInt8 → Bool
   | modrm :: _ => modrm.toNat / 64 = 0 && modrm.toNat % 8 = 5
   | [] => false
 
+/-- Decode `div src` after its leading `xor edx, edx`, or `idiv src` after its leading `cqo` when
+`signed` holds. -/
+def decodeDivTail (signed : Bool) (bytes : List UInt8) : Option (Parsed MachInstr) :=
+  let pre := readPrefixes bytes
+  match pre.rest with
+  | op :: tail =>
+    if op.toNat != 0xF7 then none
+    else if pre.value.opsize || pre.value.rex.w != 1 || pre.value.rex.r != 0 ||
+        pre.value.rex.x != 0 then none
+    else (readModRM pre.value.rex tail).bind fun modrm =>
+      match modrm.value.operand with
+      | .reg src =>
+        if signed then (if modrm.value.ext = 7 then plainAt (.idiv src) modrm.rest else none)
+        else if modrm.value.ext = 6 then plainAt (.div src) modrm.rest else none
+      | .mem _ => none
+  | _ => none
+
 /-- Decode the instruction after the prefixes. -/
 def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
   | [] => none
@@ -258,6 +276,9 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
         (AluOp.ofExt (op / 8)).bind fun aluOp =>
           (readSigned 4 rest).bind fun imm => plainAt (.aluRI aluOp .rax imm.value) imm.rest
       else none
+    else if op = 0x99 then
+      -- `cqo`, which the subset uses only before `idiv`
+      if rex.present && rex.w = 1 && rex.r = 0 && rex.b = 0 then decodeDivTail true rest else none
     else if op = 0xC3 then if rex.present then none else plainAt .ret rest
     else if op = 0xE8 then
       if rex.present then none
@@ -310,25 +331,11 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
         | .reg dst => decodeRegForm rex { twoByte := false, byte := op } modrm dst
         | .mem mem => decodeMemForm pre { twoByte := false, byte := op } modrm mem
 
-/-- Decode `div src` after its leading `xor edx, edx`. -/
-def decodeDivTail (bytes : List UInt8) : Option (Parsed MachInstr) :=
-  let pre := readPrefixes bytes
-  match pre.rest with
-  | op :: tail =>
-    if op.toNat != 0xF7 then none
-    else if pre.value.opsize || pre.value.rex.w != 1 || pre.value.rex.r != 0 ||
-        pre.value.rex.x != 0 then none
-    else (readModRM pre.value.rex tail).bind fun modrm =>
-      match modrm.value.operand with
-      | .reg src => if modrm.value.ext = 6 then plainAt (.div src) modrm.rest else none
-      | .mem _ => none
-  | _ => none
-
 /-- Decode one instruction from the front of `bytes`, giving it and the bytes after it. -/
 def decodeParsed (bytes : List UInt8) : Option (Parsed MachInstr) :=
   match bytes with
   | first :: second :: rest =>
-    if first.toNat = 0x31 && second.toNat = 0xD2 then decodeDivTail rest
+    if first.toNat = 0x31 && second.toNat = 0xD2 then decodeDivTail false rest
     else decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
   | _ => decodeOpcode (readPrefixes bytes).value (readPrefixes bytes).rest
 

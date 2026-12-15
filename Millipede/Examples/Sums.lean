@@ -64,9 +64,12 @@ mp def sumsStart (st : &mut Sums) (fd : UInt64) : Unit := do
 /- Read one block into `block` and add it to the checksums: the number of bytes read, 0 at the
 end of the input, or more than 4096 on an error. -/
 mp def absorb (st : &mut Sums) (block : &mut Arr UInt8 4096) : usize := do
-  let n := sysRead st.fd (&mut block[0...<4096])
-  if n == 0 || n > 4096 then
-    return n
+  let r := fdRead st.fd (&mut block[0...<4096])
+  if r == 0 then
+    return 0
+  if r < 0 || r > 4096 then
+    return 4097
+  let n := r.toUsize
   let tab := Udp.crcTab.make ()
   st.crc := Udp.crc32 (&tab) (&block[0...<n]) st.crc
   adlerUpdate (&mut st.adler) (&block[0...<n])
@@ -88,10 +91,10 @@ mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 4096) : Boo
 
 mp def sumsInit (r : &mut SumsRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
-  if fd ≥ 0x8000000000000000 then
+  if fd < 0 then
     let _ := sysExit 1
   else
-    sumsStart (&mut r.sums) fd
+    sumsStart (&mut r.sums) fd.toUInt64
     Output.start (&mut r.out) 1
 
 mp def sumsStep (r : &mut SumsRoot) : Unit := do

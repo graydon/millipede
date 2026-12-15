@@ -299,6 +299,34 @@ by any script, and whether to delete them is the owner's call.
   monitor says counters strictly increase within each session, and a seeded window that accepts
   everything fails the run. It makes about 2.2 system calls a packet and spends 20 to 50 times
   boringtun's CPU. The TUN path has never run here, since there is no `/dev/net/tun`.
+- O2, the AEAD's speed (after the round): keep. It went from 9 to 43 MB/s, 8.8 times slower than
+  scalar OpenSSL. Multiplying or dividing by a power of two on x86-64 became a shift or a mask
+  (1.4 times), ChaCha20's state became sixteen fields instead of an array (2.9 times on the
+  block), and encryption writes a key-stream word's four bytes in place instead of calling a
+  writer per byte. The contracts and the equality with RFC 8439 are unchanged. What remains is
+  code generation: 417 of `doubleRoundStep`'s 705 instructions are moves.
+- LIT, byte-string literals (after the round): keep, at 62 library lines. `"text"`, `#b"…"`,
+  `#x"…"` and `&"…"` expand to the `#v[…]` of their bytes, and the swept modules' stored
+  statements did not change.
+- B1, build time (after the round): keep. Programs load a library of only the elaborator's modules,
+  linked once, so examples start about 100 s earlier. The clean build is still over five
+  minutes, and its longest chain now runs through the WireGuard modules.
+- CG1, x86-64 code generation (after the round): keep. Selection computes in the destination
+  register, drops dead stores and turns a power of two into a shift, and lowering turns an array
+  element at a literal index into a fixed offset. That makes an array state as fast as a flat
+  structure. ChaCha20's double round fell from 703 instructions to 407, against 305 from
+  `gcc -O1`. Inlining and scalar replacement of records are proposed but not built.
+- INT, signed and 32-bit integers (after the round): keep. `Int64` and `UInt32` are Core scalars
+  stored as bit patterns, and lowering erases the type into signed compares, division, remainder
+  and arithmetic shift on each target, tested against gcc's C ABI. The system calls gained `Int64`
+  externs, so an error reads `r < 0`. `Int32`, signed intervals and the remaining conversions went
+  to INT2.
+- W3, WireGuard for real use (after the round): keep. `wg` runs as initiator and responder for up
+  to 16 peers, routes by `AllowedIPs` with a lookup proved against a longest-prefix
+  specification, follows a roaming peer, and answers boringtun's cookie replies under load. It
+  interoperates with boringtun in each of these cases. The TUN path has still never run here. Its
+  text parser was written as index arithmetic over ASCII codes, which the owner judged to read as
+  assembly, so WI is rewriting it with cursors, `Result` and named constants.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
