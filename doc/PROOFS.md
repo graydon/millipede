@@ -864,9 +864,11 @@ jump is reached only from the comparison before it.
 
 The register allocator proposes a location for each frame slot, and `checkAlloc` of
 `Backend/AllocCheck.lean` validates it one instruction at a time. It asks that the slots an
-instruction reads are live before it, that liveness is closed under the flow of the code, that a
-written slot shares its location with no other live slot, and that a slot live across a call sits
-where calls keep it. `AllocCheck.sound` proves that the new function returns whatever the old one
+instruction reads are live before it, unless the instruction is a dead definition it drops, that
+liveness is closed under the flow of the code, that a written slot shares its location with no
+other live slot, and that a slot live across a call sits where calls keep it. The allocator takes
+its liveness from the code without its dead definitions, so that it also drops what only they read.
+`AllocCheck.sound` proves that the new function returns whatever the old one
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 

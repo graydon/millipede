@@ -153,7 +153,7 @@ def checkAt (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (entry : Option (I
     Except String Unit :=
   let inn : List Nat := liveAt ctx.live pc
   let out : List Nat := ctx.liveAfter pc instr
-  if !(usesOf instr).all inn.contains then
+  if !(usesOf instr).all inn.contains && !(entry.isNone && (defsOf instr).all (!out.contains ·)) then
     .error s!"instruction {pc} reads a slot that is not live before it"
   else if !out.all (fun x => (defsOf instr).contains x || inn.contains x) then
     .error s!"the slots live after instruction {pc} are not live before it"
@@ -189,7 +189,8 @@ def checkAlloc (clobbers : M → Bool) (fn : Fn Nat) (alloc : Allocation M) : Ex
 structure CheckedAt (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (entry : Option (Instr M)) :
     Prop where
   /-- the slots the instruction reads are live before it -/
-  uses : ∀ x ∈ usesOf instr, x ∈ liveAt ctx.live pc
+  uses : (∀ x ∈ usesOf instr, x ∈ liveAt ctx.live pc) ∨
+    (entry = none ∧ ∀ d ∈ defsOf instr, d ∉ ctx.liveAfter pc instr)
   /-- a slot live after the instruction is written by it or live before it -/
   closed : ∀ x ∈ ctx.liveAfter pc instr, x ∈ defsOf instr ∨ x ∈ liveAt ctx.live pc
   /-- a kept instruction is renamed and keeps the live slots; a dropped one may be dropped -/
@@ -205,7 +206,13 @@ theorem checkAt_ok {ctx : CheckCtx M} {pc : Nat} {instr : Instr Nat} {entry : Op
   simp only [checkAt] at ok
   split at ok; · simp at ok
   split at ok; · simp at ok
-  refine ⟨by simp_all, by simp_all; grind, ?_⟩
+  refine ⟨?_, by simp_all; grind, ?_⟩
+  · rename_i notUses
+    simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_imp, not_imp,
+      Bool.not_eq_false] at notUses
+    by_cases all : (usesOf instr).all (liveAt ctx.live pc).contains = true
+    · exact .inl (by simpa using all)
+    · cases entry <;> simp_all
   cases entry <;> simp only [checkEntry] at ok ⊢ <;> split at ok <;> (try split at ok) <;> simp_all
 
 omit [Inhabited M] in
@@ -527,7 +534,8 @@ theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : 
         refine stay _ fun x hout => ?_
         by_cases hxd : x = d
         · subst hxd
-          rw [same, m.vals y (chk.uses y (by simp [usesOf, operandLocs]))]
+          have used := chk.uses.resolve_right fun ⟨_, dead⟩ => dead x (by simp [defsOf]) hout
+          rw [same, m.vals y (used y (by simp [usesOf, operandLocs]))]
           simp [setVal, Operand.eval]
         · simp [setVal, hxd, m.vals x (by simpa [defsOf, hxd] using chk.closed x hout)]
       · exact dead d _ rfl (by simpa using notLive)
@@ -568,7 +576,7 @@ theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     rw [m.pc]; exact keptBefore_get he
   -- the slots the instruction reads have their words at their locations
   have uses : ∀ x ∈ usesOf instr, tstate.vals (alloc.loc x) = state.vals x :=
-    fun x hx => m.vals x (chk.uses x hx)
+    fun x hx => m.vals x (chk.uses.resolve_right (fun ⟨e, _⟩ => by cases e) x hx)
   -- an instruction that writes nothing keeps every slot live after it
   have keepAll : defsOf instr = [] →
       ∀ x ∈ liveAfter fn.code alloc.live state.pc instr, tstate.vals (alloc.loc x) = state.vals x :=
