@@ -394,6 +394,7 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
   rw [sw] at hi
   have inv₁ := (fb.fresh.inv inv).realloc (inv.allocated.grow g₁)
   obtain ⟨fuel, fst₂, exec₂, fresh₂, iopv⟩ := atomOperand_word inv₁ idxOk (Atom.evalScalar_eval hi)
+  rw [Scalar.word_of_ne (by decide)] at iopv
   have iopBelow : ∀ k, iop = .slot k → k < a₂.nextSlot := fun k hk => by
     subst hk; exact atomOperand_below inv₁ idxOk
   have fresh := fb.fresh.trans (fresh₂.mono g₁.slots)
@@ -954,8 +955,10 @@ theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : A
   obtain ⟨rfl, ⟨fst₁, found⟩, writable⟩ := before.placeFound rOk typedP hres
   have inv₁ := (found.fresh.inv inv₀).realloc (inv₀.allocated.grow g₁)
   obtain ⟨fuelL, fst₂, execL, freshL, lv⟩ := atomOperand_word inv₁ loOk (Atom.evalScalar_eval hl)
+  rw [Scalar.word_of_ne (by decide)] at lv
   have inv₂ := (freshL.inv inv₁).realloc (inv₀.allocated.grow (g₁.trans g₂))
   obtain ⟨fuelH, fst₃, execH, freshH, hv⟩ := atomOperand_word inv₂ hiOk (Atom.evalScalar_eval hh)
+  rw [Scalar.word_of_ne (by decide)] at hv
   have hLt : h < 2 ^ width.bits := by
     simpa [Scalar.size] using inv₀.atom_lt (Atom.evalScalar_eval hh)
   have lBelow : ∀ k, lop = .slot k → k < m₂.nextSlot := by

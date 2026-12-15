@@ -191,9 +191,10 @@ def TyList.encodeAtIn (width : Width) (homeOf : Path → Option PathHome) :
     | k + 1 => TyList.encodeAtIn width homeOf ts k v
 end
 
-/-- The word that holds a scalar or a reference of a type. -/
+/-- The word that holds a scalar or a reference of a type: a scalar's word is `Scalar.word` of
+its number, which sign-extends an `Int32`. -/
 def wordOf (homeOf : Path → Option PathHome) : Ty → Val → Option Nat
-  | .scalar _, .scalar _ n => some n
+  | .scalar _, .scalar s n => some (s.word n)
   | .ref exclusive target, .ref path => refAddr homeOf exclusive target path
   | _, _ => none
 

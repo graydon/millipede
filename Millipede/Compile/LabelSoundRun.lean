@@ -734,6 +734,11 @@ theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : O
     obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
     rw [get_var lt] at hv
     exact ⟨v, rfl, CellOk.top ‹_› (holds.copy hc ‹_› hv), holds.slices idx v hv⟩
+  -- every other term binds no reference; listing them spares the match a search for them
+  | .atom (.lit ..) | .atom .unit | .bin .. | .checked .. | .un .. | .read (.field ..)
+  | .read (.index ..) | .read (.deref ..) | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call ..
+  | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk
+  | .cont | .ret .. => simp [refBound] at h
 
 /-! ## Terms that bind or write -/
 

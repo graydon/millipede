@@ -136,10 +136,10 @@ def localTyOk : Ty → Bool
     !Lower.Ty.holdsRef a && !Lower.Ty.holdsRef b
   | t => !Lower.Ty.holdsRef t
 
-/-- Whether a scalar type is `Int64` or `UInt32`, whose conversions are `conv` and
+/-- Whether a scalar type is `Int64`, `UInt32` or `Int32`, whose conversions are `conv` and
 `convW`. -/
 def _root_.Millipede.Core.Scalar.usesConv : Scalar → Bool
-  | .i64 | .u32 => true
+  | .i64 | .u32 | .i32 => true
   | _ => false
 
 /-- The type of a scalar operation's result, or a refusal when the type lacks the operation. -/
@@ -344,7 +344,9 @@ def typeOf (ctx : Ctx) : Exp → Except String (Option Ty)
   | .switch scrut cases arms dflt => do
     match ← atomTy ctx scrut with
     | .scalar s =>
-      unless cases.all (· < s.size ctx.width) do throw "a `match` case that does not fit"
+      -- an `Int32`'s word is not its number, which the cases are compared with
+      unless s != .i32 && cases.all (· < s.size ctx.width) do
+        throw "a `match` on numerals of an Int32, or a case that does not fit"
       let armsT ← casesTy ctx cases.length arms
       join armsT (← typeOf ctx dflt) "the arms of a `match`"
     | t => throw s!"a `match` on numerals of a value of type {repr t}"

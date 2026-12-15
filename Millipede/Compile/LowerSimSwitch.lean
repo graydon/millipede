@@ -176,7 +176,7 @@ and arms and a default whose types join into the `match`'s. -/
 theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
     {dflt : Exp} {ty : Option Ty}
     (h : Check.typeOf ctx (.switch scrut cases arms dflt) = .ok ty) :
-    ∃ s armsTy dfltTy, Check.atomTy ctx scrut = .ok (.scalar s) ∧
+    ∃ s armsTy dfltTy, Check.atomTy ctx scrut = .ok (.scalar s) ∧ s ≠ .i32 ∧
       (∀ c ∈ cases, c < s.size ctx.width) ∧
       Check.casesTy ctx cases.length arms = .ok armsTy ∧ Check.typeOf ctx dflt = .ok dfltTy ∧
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
@@ -194,7 +194,7 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
   obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := by
     simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
   dsimp only at h₃
-  obtain ⟨s, armsTy, dfltTy, scrutTy, fits, armsTyped, dfltTyped, joined⟩ :=
+  obtain ⟨s, armsTy, dfltTy, scrutTy, notI32, fits, armsTyped, dfltTyped, joined⟩ :=
     typed_switch before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [Borrow.borrowExp, except_bind_ok] at borrowed
@@ -214,6 +214,9 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     unfold Atom.evalNat at hn; split at hn <;> simp_all
   have inv₀ := before.inv.tick
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
+  -- the scrutinee is of its type, which is not `Int32`, so its word is its number
+  obtain rfl := inv₀.atom_scalar before.agrees scrutTy vScrut
+  rw [Scalar.word_of_ne notI32] at word
   have start : ∀ {fst'}, OnlyFresh m₂ fst₁ fst' →
       OnlyFresh low.before { fst with cost := fst.cost + 1 } fst' :=
     fun fresh => fresh₁.trans (fresh.mono (g₁.trans g₂).slots)
@@ -223,7 +226,7 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
       below := fun j hj => Nat.lt_of_lt_of_le (atomOperand_below inv₀ (hj ▸ h₁)) g₂.slots
       small := Nat.lt_of_lt_of_le (inv₀.atom_lt vScrut) (Scalar.size_le_64 bits s')
       casesSmall := fun c' mem => Nat.lt_of_lt_of_le (fits c' mem) (by
-        rw [before.agrees.width.trans before.inv.scopeWidth]; exact Scalar.size_le_64 bits s) }
+        rw [before.agrees.width.trans before.inv.scopeWidth]; exact Scalar.size_le_64 bits s') }
     (fun none fst' fresh => by
       simp only [none] at eval soundAll
       exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₁, m₂, dfltCode⟩)

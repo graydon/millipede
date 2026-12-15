@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LowerSimInv
 public import Millipede.Compile.LowerSimAlloc
+public import Millipede.Compile.LowerScalar
 
 /-!
 # Shared lemmas of the simulation of lower
@@ -431,14 +432,14 @@ theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) : mem.readNat ad
   unfold Memory.readNat Memory.readBytes
   induction List.range count <;> simp_all [Layout.bytesToNat]; omega
 
-/-- The operand `atomOperand` gives a scalar atom holds the atom's number after the operand's
-code runs, and the code changes only temporaries. -/
+/-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code
+runs, and the code changes only temporaries. -/
 theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : Flat.Stmt}
     {op : Flat.Operand} {after : Alloc}
     (lowered : atomOperand scope a alloc = .ok ((code, op), after)) {s : Scalar} {n : Nat}
     (value : a.eval width st.cells = some (.scalar s n)) : ∃ fuel fst', Flat.exec run.flat fuel code
     fst = .normal fst' ∧ OnlyFresh alloc fst fst' ∧ op.eval fst'.frame = BitVec.ofNat width.bits
-    n := by
+    (s.word n) := by
   simp only [atomOperand, M.bind_ok] at lowered
   obtain ⟨⟨srcCode, src, ty⟩, mid, srcOk, rest⟩ := lowered
   cases a with
@@ -475,19 +476,22 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
       -- the variable's bytes are loaded through its address in a fresh slot
       simp only [home, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at srcOk
       obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk
-      simp only [copy, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at rest
-      obtain ⟨t', a₂, ⟨rfl, rfl⟩, load, a₃, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
-      obtain ⟨bytes, a₄, bytesOk, w, a₅, accessOk, rfl, rfl⟩ := loadOk
-      obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
-      rw [inv.scopeWidth] at bytesOk
       have vc : varCell run.dataAddr v = ⟨v.ty, .mem (run.dataAddr + off), v.writable⟩ := by
         simp [varCell, home]
       have spans := inv.spans _ (List.mem_of_getElem? cell)
         ⟨run.dataAddr + off, v.ty.size width, v.writable⟩ (by rw [vc]; rfl)
       obtain ⟨enc, encOk, readOk⟩ := vc ▸ holds
       -- the variable is a scalar of the atom's type, whose bytes are its number's
-      cases hty : v.ty <;> simp [hty, wordBytes, Ty.encodeIn, Ty.encode] at bytesOk encOk
-      rename_i s'; obtain ⟨rfl, rfl⟩ := bytesOk; obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
+      cases hty : v.ty <;> simp [hty, Ty.encodeIn, Ty.encode] at encOk
+      rename_i s'; obtain ⟨⟨rfl, small⟩, rfl⟩ := encOk
+      simp only [copy, hty, M.bind_ok, M.pure_ok, freshSlot_ok, Prod.mk.injEq] at rest
+      obtain ⟨t', a₂, ⟨rfl, rfl⟩, load, a₃, loadOk, ⟨rfl, rfl⟩, rfl⟩ := rest
+      obtain ⟨bytes, a₅, bytesOk, accessOk⟩ := loadOk
+      simp only [wordBytes, M.pure_ok] at bytesOk
+      obtain ⟨rfl, rfl⟩ := bytesOk
+      obtain ⟨w, a₆, accessOk, rfl, rfl⟩ := accessOk
+      obtain ⟨wBytes, -⟩ := accessOf_ok accessOk
+      rw [inv.scopeWidth] at wBytes ⊢
       simp only [hty, show Ty.size width (.scalar s') = s'.bytes width from rfl] at spans
       have pos : 0 < s'.bytes width := by cases s' <;> simp [Scalar.bytes, Width.bytes_pos]
       have addrLt : run.dataAddr + off < 2 ^ width.bits := by omega
@@ -495,13 +499,37 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
         rw [readNat_eq_bytesToNat, ← Memory.natBytes_length n (s'.bytes width), readOk,
           Layout.bytesToNat_natBytes,
           Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le small (Layout.scalar_size_le width s'))]
-      refine ⟨2, _, ?_, (OnlyFresh.set (n := alloc.nextSlot) (Nat.le_refl _)
+      have fresh := (OnlyFresh.set (fst := fst) (n := alloc.nextSlot) (Nat.le_refl _)
         (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).trans
         (OnlyFresh.set (alloc := alloc) (n := alloc.nextSlot + 1) (by omega)
-          (BitVec.ofNat width.bits n)), by simp [Flat.Operand.eval, Flat.Frame.set]⟩
-      simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
-        inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
-        BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
+          (BitVec.ofNat width.bits (s'.word n)))
+      split
+      · -- a narrow signed scalar is sign-extended after the load
+        have nLt : n < 2 ^ (8 * s'.bytes width) := by
+          have := Layout.scalar_size_le width s'
+          rw [show (2 : Nat) ^ (8 * s'.bytes width) = 256 ^ s'.bytes width by rw [Nat.pow_mul]]
+          omega
+        rename_i narrow
+        have hb : 8 * s'.bytes width ≤ width.bits := by
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at narrow
+          rcases width.valid with h | h <;> simp only [Width.bytes, h] at narrow ⊢ <;> omega
+        refine ⟨4, _, ?_, fresh, by simp [Flat.Operand.eval, Flat.Frame.set]⟩
+        simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
+          inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
+          BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
+        rw [exec_canonOf_word (n := n) _ 0]
+        · simp only [Flat.Frame.set, Flat.Outcome.normal.injEq, Flat.State.mk.injEq,
+            Flat.Frame.mk.injEq, and_true]
+          funext k; by_cases hk : k = alloc.nextSlot + 1 <;> simp [hk]
+        · simp only [ite_true, BitVec.toNat_ofNat]
+          rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le nLt (Nat.pow_le_pow_right (by omega) hb)),
+            Nat.mod_eq_of_lt nLt]
+      · rename_i wide
+        refine ⟨2, _, ?_, fresh, by simp [Flat.Operand.eval, Flat.Frame.set]⟩
+        rw [ofNat_word_of_wide small (by simpa using wide)]
+        simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, Flat.Frame.set, ite_true,
+          inv.dataAddr, wBytes, effectiveAddr, BitVec.ofNat_add_ofNat, Nat.add_zero,
+          BitVec.toNat_ofNat, Nat.mod_eq_of_lt addrLt, loadWord, spans.2.1, readNat]
 
 /-! ## Callees -/
 

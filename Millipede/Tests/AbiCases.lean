@@ -148,6 +148,30 @@ def i64SarFn : Fn where
   sig := ⟨[.i64], .i64⟩
   body := .bin .shr .i64 (.var 0) (.lit .i64 3)
 
+/-- `mp_i32_ops(a, b)` returns `a / b * 100 + a % b` on `Int32`s, a C `int`, whose words have
+undefined bits above 32, so an operation on a word that is not sign-extended from them gives a
+different result. -/
+def i32OpsFn : Fn where
+  name := "mp_i32_ops"
+  sig := ⟨[.i32, .i32], .i32⟩
+  body :=
+    .letIn .i32 (.bin .div .i32 (.var 1) (.var 0)) <|
+    .letIn .i32 (.bin .mod .i32 (.var 2) (.var 1)) <|
+    .letIn .i32 (.bin .mul .i32 (.var 1) (.lit .i32 100)) <|
+    .bin .add .i32 (.var 0) (.var 1)
+
+/-- `mp_i32_wide(a)` returns an `Int32` widened to an `Int64`. -/
+def i32WideFn : Fn where
+  name := "mp_i32_wide"
+  sig := ⟨[.i32], .i64⟩
+  body := .un (.conv .i64) .i32 (.var 0)
+
+/-- `mp_i32_lt(a, b)` returns `a < b` on `Int32`s. -/
+def i32LtFn : Fn where
+  name := "mp_i32_lt"
+  sig := ⟨[.i32, .i32], .bool⟩
+  body := .bin .lt .i32 (.var 1) (.var 0)
+
 /-- `mp_u32_wrap(a, b)` returns `a +% b` on `UInt32`s, which wraps at `2^32`. -/
 def u32WrapFn : Fn where
   name := "mp_u32_wrap"
@@ -410,6 +434,28 @@ def xRetU32Fn : Fn where
     .letIn .u64 (.un (.conv .u64) .u32 (.var 0)) <|
     .bin .addW .u64 (.var 0) (.var 2)
 
+/-- `mp_x_ret_int(x)` returns `c_ret_int(x)`, a C `int`, widened to an `Int64` and read as a word,
+plus `x`. The harness leaves garbage above the 32 bits in `rax`. -/
+def xRetIntFn : Fn where
+  name := "mp_x_ret_int"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .i32 (.call (.externC "c_ret_int") ⟨[.u64], .i32⟩ [.var 0]) <|
+    .letIn .i64 (.un (.conv .i64) .i32 (.var 0)) <|
+    .letIn .u64 (.un (.convW .u64) .i64 (.var 0)) <|
+    .bin .addW .u64 (.var 0) (.var 3)
+
+/-- `mp_x_take_int(x)` passes the low 32 bits of `x` and -7 to `c_take_int` as C `int`s and returns
+its result plus `x`. -/
+def xTakeIntFn : Fn where
+  name := "mp_x_take_int"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .i32 (.un (.convW .i32) .u64 (.var 0)) <|
+    .letIn .u64 (.call (.externC "c_take_int") ⟨[.i32, .i32], .u64⟩
+      [.var 0, .lit .i32 4294967289]) <|
+    .bin .addW .u64 (.var 0) (.var 2)
+
 /-- `mp_x_ret_bool(x)` returns 100 when `c_ret_bool(x)` holds and 200 otherwise. The harness
 leaves garbage above the byte in `rax`. -/
 def xRetBoolFn : Fn where
@@ -665,14 +711,15 @@ structure AbiCase where
 /-- The cases of the test, one module each, each compiled alone. -/
 def cases : List AbiCase := List.map AbiCase.mk <|
   (List.range 9).map (fun n => single (argsFn n)) ++
-  [mixedFn, unitParamFn, retU8Fn, i64OpsFn, i64LtFn, i64SarFn, u32WrapFn, u32WideFn, retBoolFn, retPairFn, mulWideFn, mulHiKeepFn, retSmallFn,
+  [mixedFn, unitParamFn, retU8Fn, i64OpsFn, i64LtFn, i64SarFn, i32OpsFn, i32WideFn, i32LtFn,
+    u32WrapFn, u32WideFn, retBoolFn, retPairFn, mulWideFn, mulHiKeepFn, retSmallFn,
     retWideFn, retEnumFn,
     retTripleFn, retHidden8Fn, retArrFn, paramSmallFn, refAddFn, refReadFn, refU8Fn, refFieldFn,
     sliceSumFn, sliceFillFn, sliceFill2Fn, sliceLateFn, sliceStackFn].map (single ·) ++
   (List.range 11).map (fun n =>
     single (callWords s!"mp_x_call{n}" (.externC s!"c_take{n}") n)) ++
-  [xMixedFn, xRetU8Fn, xRetLongFn, xRetU32Fn, xRetBoolFn, xBytesFn, xVoidFn, xRefFn, xPairFn, xTripleFn,
-    xHidden7Fn].map (single ·) ++
+  [xMixedFn, xRetU8Fn, xRetLongFn, xRetU32Fn, xRetIntFn, xTakeIntFn, xRetBoolFn, xBytesFn,
+    xVoidFn, xRefFn, xPairFn, xTripleFn, xHidden7Fn].map (single ·) ++
   [single (callWords "mp_y_take8" (.fn "cimp_take8") 8)
       [("cimp_take8", ⟨List.replicate 8 .u64, .u64⟩)],
     single (callWords "mp_y_take7" (.fn "cimp_take7") 7)

@@ -127,6 +127,8 @@ abbrev usize : MTy := .scalar .usize
 abbrev i64 : MTy := .scalar .i64
 /-- `UInt32` -/
 abbrev u32 : MTy := .scalar .u32
+/-- `Int32` -/
+abbrev i32 : MTy := .scalar .i32
 
 /-- The Core type of a Millipede type. -/
 partial def core : MTy → Ty
@@ -176,6 +178,7 @@ partial def lean : MTy → MetaM Term
   | .scalar .usize => `(Nat)
   | .scalar .i64 => `(Int64)
   | .scalar .u32 => `(UInt32)
+  | .scalar .i32 => `(Int32)
   | .arr elem len => do
     let lenTerm : Term ← match ← sizeParamName? len with
       | some name => pure (mkIdent name)
@@ -202,6 +205,7 @@ partial def display : MTy → String
   | .scalar .usize => "usize"
   | .scalar .i64 => "Int64"
   | .scalar .u32 => "UInt32"
+  | .scalar .i32 => "Int32"
   | .arr elem len => s!"Arr {elem.display} {len}"
   | .struct head _ | .enum head _ => head.shown
   | .result err ok => s!"Result {err.display} {ok.display}"
