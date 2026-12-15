@@ -8,9 +8,14 @@ public import Millipede.Examples.AeadFacts
 
 This module joins the ChaCha20 block function of `Millipede/Examples/CtA.lean` and the Poly1305 of
 `Millipede/Examples/Poly1305.lean` into the AEAD construction of RFC 8439, section 2.8. `aeadSeal`
-encrypts a secret plaintext into a caller's buffer through a write cursor and appends the tag, and
+encrypts a secret plaintext into the front of a caller's buffer and appends the tag, and
 `aeadOpen` checks a tag in constant time and decrypts into a caller's slice only when it holds,
 so a failed check leaves the slice as it was.
+
+Both encrypt a block of 64 bytes at a time: a block of the key stream is computed into 16 words,
+and each word is combined with four bytes of the input, written at their index of the output. The
+bytes after the last whole block are combined one at a time. `release` makes a byte of the
+ciphertext public, and it is the only per-byte release of the construction.
 
 The contracts state the functions of `Millipede/Examples/Rfc8439.lean`. `aeadSeal` writes
 `Rfc8439.aeadSeal` of the bytes of the key and the nonce, the additional data and the plaintext.
@@ -25,7 +30,7 @@ set_option mp.constantTime true
 namespace Millipede.Examples.Aead
 
 open Millipede Millipede.Lib Millipede.Examples.Ct
-open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords streamBlock Encrypted)
+open Millipede.Examples.Rfc8439 (serialize blockOf stateOf encryptWords keyStream XorAt)
 
 /-- The longest message and the longest additional data, the payload of a TLS record. -/
 public abbrev maxLen : Nat := 16384
@@ -104,111 +109,347 @@ mp prove keyBlock by
   -- the state of words is a list of words, so the block function's contract applies
   all_goals exact fun hk hn => by apply_assumption; exact Rfc8439.words_stateOf hk hn _
 
--- The byte `i % 64` of the block of the key stream `ks`.
-set_option mp.autoProve false in
-mp def inline streamByte (ks : &Arr (Secret UInt64) 16) (i : usize)
-    ensures result = (serialize (nats ks)).getD (i % 64) 0 : Secret UInt8 :=
-  ((ks[i % 64 / 4] >>> ((i % 4).toUInt64 * 8)) &&& 255).toUInt8
+-- The byte `x` of a ciphertext, released, since encryption is what makes it public.
+mp def inline release (x : Secret UInt8) ensures result = x : UInt8 := declassify x
 
-mp prove streamByte by
-  intro ks i
-  vcgen [streamByte]
-  all_goals simp_all [streamByte.Post, Scalar.toNat, and_255_lt, sizeMax]
-  case vc1 =>
-    -- the byte of the word the index falls in, by shifting and masking
-    rw [← List.getD_eq_getElem?_getD, Rfc8439.getD_serialize,
-      Nat.mod_mod_of_dvd _ (by decide : 4 ∣ 64)]
-    exact Rfc8439.byte_of_shift _ _ (Nat.mod_lt _ (by decide))
+-- The 64 bytes of `src` from `base`, each added to the byte of the key-stream block `ks` at its
+-- offset in the block and released into the same index of `ct`, four bytes for each word of `ks`.
+set_option mp.autoProve false in
+mp def cipherBlock (ct : &mut [UInt8]) (src : &[Secret UInt8]) (ks : &Arr (Secret UInt64) 16)
+    (base : usize) requires base + 64 ≤ src.len ∧ src.len = ct.len
+    ensures XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base (base + 64) : Unit := do
+  -- the words before `j` are added
+  for j in 0...<16 invariant pref _ => XorAt (ct.toList.map UInt8.toNat)
+      (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+      (base + 4 * pref.length) do
+    let k := ks[j]
+    let i := base + 4 * j
+    ct[i] := release (src[i] ^^^ (k &&& 255).toUInt8)
+    ct[i + 1] := release (src[i + 1] ^^^ ((k >>> 8) &&& 255).toUInt8)
+    ct[i + 2] := release (src[i + 2] ^^^ ((k >>> 16) &&& 255).toUInt8)
+    ct[i + 3] := release (src[i + 3] ^^^ ((k >>> 24) &&& 255).toUInt8)
+
+mp prove cipherBlock by
+  mp_vcgen
+  mp_case loop_entry =>
+    simpa [Slice.toVector] using Rfc8439.xorAt_nil (ct.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+  -- the four bytes of word `j`
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [release.Post] at h_release h_release_2 h_release_3 h_release_4
+    simp only [Vector.toList_set, List.map_set, Nat.zero_add, List.length_append,
+      List.length_singleton]
+    refine Rfc8439.xorAt_word hinv (by simp; omega) ?_ ?_ ?_ ?_
+    all_goals first | rw [h_release] | rw [h_release_2] | rw [h_release_3] | rw [h_release_4]
+    all_goals first | rw [Rfc8439.toNat_xor_shift _ _ _ (by decide)] | rw [Rfc8439.toNat_xor_low]
+    all_goals simp [Slice.toVector, nats, List.getD_eq_getElem?_getD, *]
+  mp_case loop_exit => simpa [cipherBlock.Post, length_range_usize] using hinv
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp only [cipherBlock.Pre, Slice.len] at h_pre
+  -- the bounds, most of them a fact of arithmetic that the last hypothesis denies
+  all_goals first
+    | omega
+    | (exfalso; rename_i h; simp only [Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
+        sizeMax] at h <;> omega)
+    | (have := ct.bounded; simp_all [release.Pre, and_255_lt] <;> omega)
+
+-- The bytes of `src` from `base` to its end, fewer than 64, each added to the byte of the
+-- key-stream block `ks` at its offset in the block and released into the same index of `ct`.
+set_option mp.autoProve false in
+mp def cipherTail (ct : &mut [UInt8]) (src : &[Secret UInt8]) (ks : &Arr (Secret UInt64) 16)
+    (base : usize) requires base ≤ src.len ∧ src.len < base + 64 ∧ src.len = ct.len
+    ensures XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base src.len : Unit := do
+  -- the bytes before `k` are added
+  for k in 0...<min (src.len - base) 64 invariant pref _ => XorAt (ct.toList.map UInt8.toNat)
+      (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+      (base + min pref.length (src.len - base)) do
+    let i := base + k
+    ct[i] := release (src[i] ^^^ ((ks[k / 4] >>> ((k % 4).toUInt64 * 8)) &&& 255).toUInt8)
+
+mp prove cipherTail by
+  mp_vcgen
+  mp_case loop_entry =>
+    simpa [Slice.toVector] using Rfc8439.xorAt_nil (ct.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+  -- the byte `k` until the end of `src`
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
+      Vector.toList_set, List.map_set, Nat.zero_add, cipherTail.Pre, Slice.len] at *
+    first
+      | rwa [show min 64 (src.toList.length - base) = min pref.length (src.toList.length - base)
+          by omega]
+      | rw [show min (pref.length + 1) (src.toList.length - base) = pref.length + 1 by omega]
+        rw [show min pref.length (src.toList.length - base) = pref.length by omega] at hinv
+        have e : (UInt64.ofNat (pref.length % 4) * 8).toNat = pref.length % 4 * 8 := by
+          simp [UInt64.toNat_mul]; omega
+        refine Rfc8439.xorAt_byte hinv (by simp; omega) ?_
+        rw [h_release, Rfc8439.toNat_xor_shift _ _ _ (by omega), e]
+        simp [Slice.toVector, nats, List.getD_eq_getElem?_getD, *]
+  mp_case loop_exit =>
+    simp only [cipherTail.Pre, cipherTail.Post, Slice.len, length_range_usize] at *
+    rwa [show base + min 64 (src.toList.length - base) = src.toList.length by omega] at hinv
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp only [cipherTail.Pre, Slice.len] at h_pre
+  -- the bounds, most of them a fact of arithmetic that the last hypothesis denies
+  all_goals first
+    | omega
+    | (exfalso; rename_i h; simp only [Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
+        Scalar.bound_u64, sizeMax] at h <;> omega)
+    | (have := ct.bounded; simp_all [release.Pre, and_255_lt] <;> omega)
+
+-- The ciphertext of `src` from block counter one, released into `ct`, a block of the key stream
+-- at a time.
+set_option mp.autoProve false in
+mp def encryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Secret UInt8])
+    (ct : &mut [UInt8]) requires src.len ≤ maxLen ∧ src.len = ct.len
+    ensures Words (nats kw) → Words (nats nw) →
+      ct'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
+    Unit := do
+  let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let blocks := src.len / 64
+  -- the blocks before `b` are added
+  for b in 0...<min blocks 256 invariant pref _ => Words (nats kw) → Words (nats nw) →
+      XorAt (ct.toList.map UInt8.toNat) (ct'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
+        (keyStream (nats kw) 1 (nats nw) (min pref.length blocks)) 0
+        (64 * min pref.length blocks) do
+    keyBlock (&kw) (b + 1).toUInt64 (&nw) (&mut ks)
+    cipherBlock ct src (&ks) (64 * b)
+  if 64 * blocks < src.len then
+    keyBlock (&kw) (blocks + 1).toUInt64 (&nw) (&mut ks)
+    cipherTail ct src (&ks) (64 * blocks)
+
+mp prove encryptInto by
+  mp_vcgen
+  mp_case loop_entry =>
+    simpa [Slice.toVector, keyStream] using Rfc8439.xorAt_nil (ct.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) [] 0
+  -- the block `b` of the key stream, added to its bytes
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
+      encryptInto.Pre, Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      and_self,
+      ite_true, Slice.toList_toVector, Slice.toList_ofVector, cipherBlock.Post, keyBlock.Post] at *
+    first
+      | rwa [show min 256 (src.toList.length / 64) = min pref.length (src.toList.length / 64)
+          by omega]
+      | rename_i hx hs ha
+        intro hk hn
+        simp only [hx, hs] at h_cipherBlock
+        have hi := hinv hk hn
+        rw [show min pref.length (src.toList.length / 64) = pref.length by omega] at hi
+        have hl := Rfc8439.length_keyStream (nats kw) 1 (nats nw) pref.length (by simp [nats])
+          (by simp [nats])
+        have := Rfc8439.xorAt_trans hi (by omega) (by omega) (by omega) h_cipherBlock
+        rw [show (UInt64.ofNat (pref.length + 1)).toNat = 1 + pref.length by simp; omega]
+          at h_keyBlock
+        rw [h_keyBlock hk hn, ← Rfc8439.keyStream_succ] at this
+        rwa [ha, show min (pref.length + 1) (src.toList.length / 64) = pref.length + 1
+          by omega, show 64 * (pref.length + 1) = 64 * pref.length + 64 by omega]
+      | skip
+  -- the last block of the key stream, when it is not full, then the whole of `src`
+  mp_case loop_exit =>
+    simp only [decide_eq_true_eq, length_range_usize, encryptInto.Pre, encryptInto.Post,
+      Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Slice.toList_toVector, Slice.toList_ofVector, cipherTail.Post, keyBlock.Post] at *
+    first
+      | rename_i hx hs ha
+        intro hk hn
+        simp only [hx, hs] at h_cipherTail
+        have hi := hinv hk hn
+        rw [show min 256 (src.toList.length / 64) = src.toList.length / 64 by omega] at hi
+        have hl := Rfc8439.length_keyStream (nats kw) 1 (nats nw) (src.toList.length / 64)
+          (by simp [nats]) (by simp [nats])
+        have := Rfc8439.xorAt_trans hi (by omega) (by omega) (by omega) h_cipherTail
+        rw [show (UInt64.ofNat (src.toList.length / 64 + 1)).toNat = 1 + src.toList.length / 64 by
+          simp; omega] at h_keyBlock
+        rw [h_keyBlock hk hn, ← Rfc8439.keyStream_succ] at this
+        rw [ha]
+        exact Rfc8439.xorAt_encryptWords (by simp [nats]) (by simp [nats]) this (by simp)
+          (by simp only [List.length_map]; omega) (by omega)
+      | intro hk hn
+        have hi := hinv hk hn
+        rw [show min 256 (src.toList.length / 64) = src.toList.length / 64 by omega,
+          show 64 * (src.toList.length / 64) = src.toList.length by omega] at hi
+        exact Rfc8439.xorAt_encryptWords (by simp [nats]) (by simp [nats]) hi (by simp)
+          (by simp only [List.length_map]; omega) (by omega)
+      | skip
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals (have := ct.bounded; have := src.bounded; simp_all [keyBlock.Pre, cipherBlock.Pre,
+    cipherTail.Pre, encryptInto.Pre, Slice.len, sizeMax])
   all_goals omega
 
--- The byte `x` of a ciphertext, released, since encryption is what makes it public, written
--- through `w`.
-mp def putCipher (w : &mut Writer UInt8) (x : Secret UInt8) requires w.pos < w.end
-    ensures w'.pos = w.pos + 1 ∧ w'.written = w.written ++ [x] : Unit := do
-  w.put (declassify x)
-
--- The ciphertext of `src` from block counter one, written through `w` by `putCipher`.
+-- The 64 bytes of `src` from `base`, each added to the byte of the key-stream block `ks` at its
+-- offset in the block and stored at the same index of `pt`, which stays secret.
 set_option mp.autoProve false in
-mp def encryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[Secret UInt8])
-    (w : &mut Writer UInt8) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
-    ensures w'.pos = w.pos + src.len ∧ (Words (nats kw) → Words (nats nw) →
-      w'.written = w.written ++ encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat)) :
+mp def plainBlock (pt : &mut [Secret UInt8]) (src : &[UInt8]) (ks : &Arr (Secret UInt64) 16)
+    (base : usize) requires base + 64 ≤ src.len ∧ src.len = pt.len
+    ensures XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base (base + 64) : Unit := do
+  -- the words before `j` are added
+  for j in 0...<16 invariant pref _ => XorAt (pt.toList.map UInt8.toNat)
+      (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+      (base + 4 * pref.length) do
+    let k := ks[j]
+    let i := base + 4 * j
+    pt[i] := src[i] ^^^ (k &&& 255).toUInt8
+    pt[i + 1] := src[i + 1] ^^^ ((k >>> 8) &&& 255).toUInt8
+    pt[i + 2] := src[i + 2] ^^^ ((k >>> 16) &&& 255).toUInt8
+    pt[i + 3] := src[i + 3] ^^^ ((k >>> 24) &&& 255).toUInt8
+
+mp prove plainBlock by
+  mp_vcgen
+  mp_case loop_entry =>
+    simpa [Slice.toVector] using Rfc8439.xorAt_nil (pt.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+  -- the four bytes of word `j`
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [Vector.toList_set, List.map_set, Nat.zero_add, List.length_append,
+      List.length_singleton]
+    refine Rfc8439.xorAt_word hinv (by simp; omega) ?_ ?_ ?_ ?_
+    all_goals first | rw [Rfc8439.toNat_xor_shift _ _ _ (by decide)] | rw [Rfc8439.toNat_xor_low]
+    all_goals simp [Slice.toVector, nats, List.getD_eq_getElem?_getD, *]
+  mp_case loop_exit => simpa [plainBlock.Post, length_range_usize] using hinv
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp only [plainBlock.Pre, Slice.len] at h_pre
+  -- the bounds, most of them a fact of arithmetic that the last hypothesis denies
+  all_goals first
+    | omega
+    | (exfalso; rename_i h; simp only [Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
+        sizeMax] at h <;> omega)
+    | (have := pt.bounded; simp_all [and_255_lt] <;> omega)
+
+-- The bytes of `src` from `base` to its end, fewer than 64, each added to the byte of the
+-- key-stream block `ks` at its offset in the block and stored at the same index of `pt`.
+set_option mp.autoProve false in
+mp def plainTail (pt : &mut [Secret UInt8]) (src : &[UInt8]) (ks : &Arr (Secret UInt64) 16)
+    (base : usize) requires base ≤ src.len ∧ src.len < base + 64 ∧ src.len = pt.len
+    ensures XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base src.len : Unit := do
+  -- the bytes before `k` are added
+  for k in 0...<min (src.len - base) 64 invariant pref _ => XorAt (pt.toList.map UInt8.toNat)
+      (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+      (base + min pref.length (src.len - base)) do
+    let i := base + k
+    pt[i] := src[i] ^^^ ((ks[k / 4] >>> ((k % 4).toUInt64 * 8)) &&& 255).toUInt8
+
+mp prove plainTail by
+  mp_vcgen
+  mp_case loop_entry =>
+    simpa [Slice.toVector] using Rfc8439.xorAt_nil (pt.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) (serialize (nats ks)) base
+  -- the byte `k` until the end of `src`
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
+      Vector.toList_set, List.map_set, Nat.zero_add, plainTail.Pre, Slice.len] at *
+    first
+      | rwa [show min 64 (src.toList.length - base) = min pref.length (src.toList.length - base)
+          by omega]
+      | rw [show min (pref.length + 1) (src.toList.length - base) = pref.length + 1 by omega]
+        rw [show min pref.length (src.toList.length - base) = pref.length by omega] at hinv
+        have e : (UInt64.ofNat (pref.length % 4) * 8).toNat = pref.length % 4 * 8 := by
+          simp [UInt64.toNat_mul]; omega
+        refine Rfc8439.xorAt_byte hinv (by simp; omega) ?_
+        rw [Rfc8439.toNat_xor_shift _ _ _ (by omega), e]
+        simp [Slice.toVector, nats, List.getD_eq_getElem?_getD, *]
+  mp_case loop_exit =>
+    simp only [plainTail.Pre, plainTail.Post, Slice.len, length_range_usize] at *
+    rwa [show base + min 64 (src.toList.length - base) = src.toList.length by omega] at hinv
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals simp only [plainTail.Pre, Slice.len] at h_pre
+  -- the bounds, most of them a fact of arithmetic that the last hypothesis denies
+  all_goals first
+    | omega
+    | (exfalso; rename_i h; simp only [Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
+        Scalar.bound_u64, sizeMax] at h <;> omega)
+    | (have := pt.bounded; simp_all [and_255_lt] <;> omega)
+
+-- The plaintext of `src` from block counter one into `pt`, a block of the key stream at a time.
+set_option mp.autoProve false in
+mp def decryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UInt8])
+    (pt : &mut [Secret UInt8]) requires src.len ≤ maxLen ∧ src.len = pt.len
+    ensures Words (nats kw) → Words (nats nw) →
+      pt'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
     Unit := do
   let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  -- the bytes before `i` are encrypted, and `ks` holds the block of the key stream of byte `i - 1`
-  for i in 0...<min src.len maxLen invariant pref _ =>
-      w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
-      (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
-        (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
-    if i % 64 == 0 then
-      keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
-    putCipher (&mut w) (src[i] ^^^ streamByte (&ks) i)
+  let blocks := src.len / 64
+  -- the blocks before `b` are added
+  for b in 0...<min blocks 256 invariant pref _ => Words (nats kw) → Words (nats nw) →
+      XorAt (pt.toList.map UInt8.toNat) (pt'.toList.map UInt8.toNat) (src.toList.map UInt8.toNat)
+        (keyStream (nats kw) 1 (nats nw) (min pref.length blocks)) 0
+        (64 * min pref.length blocks) do
+    keyBlock (&kw) (b + 1).toUInt64 (&nw) (&mut ks)
+    plainBlock pt src (&ks) (64 * b)
+  if 64 * blocks < src.len then
+    keyBlock (&kw) (blocks + 1).toUInt64 (&nw) (&mut ks)
+    plainTail pt src (&ks) (64 * blocks)
 
-mp prove encryptTo by
+mp prove decryptInto by
   mp_vcgen
-  -- the room for each write, then the byte written and the block of the key stream it used
+  mp_case loop_entry =>
+    simpa [Slice.toVector, keyStream] using Rfc8439.xorAt_nil (pt.toList.map UInt8.toNat)
+      (src.toList.map UInt8.toNat) [] 0
+  -- the block `b` of the key stream, added to its bytes
   mp_case loop_step =>
-    have := Range.split_usize hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
+      decryptInto.Pre, Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      and_self,
+      ite_true, Slice.toList_toVector, Slice.toList_ofVector, plainBlock.Post, keyBlock.Post] at *
     first
-      | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
-      | obtain ⟨_, _, -⟩ := hinv; grind [encryptTo.Pre]
-      | simp only [putCipher.Post, Slice.toList_ofVector, Nat.add_zero, Nat.sub_zero, and_self,
-          ite_true, Nat.zero_add] at *
-        refine Rfc8439.stream_step hsplit hinv (by grind) (by grind) (fun _hk _hn => ?_)
-          ‹streamByte.Post _ _ _› ?_
-        · first
-            | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
-              simp_all
-              rw [Nat.mod_eq_of_lt (by simp only [sizeMax] at *; omega)]
-            | simp_all
-        · simp_all [Slice.toVector, Window.pos]
-          obtain ⟨⟨hb1, hb2⟩, -⟩ := ‹(_ ∧ _) ∧ _›
-          rwa [hb1] at hb2
-  mp_case loop_entry => simp [Rfc8439.encrypted_zero]
-  mp_case loop_exit => exact Rfc8439.stream_exit (by grind [encryptTo.Pre]) hinv
-  all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
-  all_goals grind [encryptTo.Pre, putCipher.Pre]
-
--- The plaintext of `src` from block counter one, written through `w`, which stays secret.
-set_option mp.autoProve false in
-mp def decryptTo (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[UInt8])
-    (w : &mut Writer (Secret UInt8)) requires src.len ≤ maxLen ∧ w.pos + src.len ≤ w.end
-    ensures w'.pos = w.pos + src.len ∧ (Words (nats kw) → Words (nats nw) →
-      w'.written = w.written ++ encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat)) :
-    Unit := do
-  let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  -- the bytes before `i` are decrypted, and `ks` holds the block of the key stream of byte `i - 1`
-  for i in 0...<min src.len maxLen invariant pref _ =>
-      w'.pos = w.pos + min pref.length src.len ∧ w'.end = w.end ∧
-      (Words (nats kw) → Words (nats nw) → Encrypted (nats kw) (nats nw)
-        (src.toList.map UInt8.toNat) (min pref.length src.len) w.written w'.written (nats ks')) do
-    if i % 64 == 0 then
-      keyBlock (&kw) (i / 64 + 1).toUInt64 (&nw) (&mut ks)
-    w.put (src[i] ^^^ streamByte (&ks) i)
-
-mp prove decryptTo by
-  mp_vcgen
-  -- the room for each write, then the byte written and the block of the key stream it used
-  mp_case loop_step =>
-    have := Range.split_usize hsplit
+      | rwa [show min 256 (src.toList.length / 64) = min pref.length (src.toList.length / 64)
+          by omega]
+      | rename_i hx hs ha
+        intro hk hn
+        simp only [hx, hs] at h_plainBlock
+        have hi := hinv hk hn
+        rw [show min pref.length (src.toList.length / 64) = pref.length by omega] at hi
+        have hl := Rfc8439.length_keyStream (nats kw) 1 (nats nw) pref.length (by simp [nats])
+          (by simp [nats])
+        have := Rfc8439.xorAt_trans hi (by omega) (by omega) (by omega) h_plainBlock
+        rw [show (UInt64.ofNat (pref.length + 1)).toNat = 1 + pref.length by simp; omega]
+          at h_keyBlock
+        rw [h_keyBlock hk hn, ← Rfc8439.keyStream_succ] at this
+        rwa [ha, show min (pref.length + 1) (src.toList.length / 64) = pref.length + 1
+          by omega, show 64 * (pref.length + 1) = 64 * pref.length + 64 by omega]
+      | skip
+  -- the last block of the key stream, when it is not full, then the whole of `src`
+  mp_case loop_exit =>
+    simp only [decide_eq_true_eq, length_range_usize, decryptInto.Pre, decryptInto.Post,
+      Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Slice.toList_toVector, Slice.toList_ofVector, plainTail.Post, keyBlock.Post] at *
     first
-      | rw [Rfc8439.min_range_of_le hsplit (by grind)]; exact hinv
-      | obtain ⟨_, _, -⟩ := hinv; grind [decryptTo.Pre]
-      | refine Rfc8439.stream_step hsplit hinv (by grind) ‹_› (fun _hk _hn => ?_)
-          ‹streamByte.Post _ _ _› ?_
-        · first
-            | have := ‹keyBlock.Post _ _ _ _ _ _› _hk _hn
-              simp_all
-              rw [Nat.mod_eq_of_lt (by simp only [sizeMax] at *; omega)]
-            | simp_all
-        · rw [‹x.lo = _ ∧ _›.1]
-          simp only [Nat.zero_add]
-          rw [written_put]
-          simp [Slice.toVector]
-  mp_case loop_entry => simp [Rfc8439.encrypted_zero]
-  mp_case loop_exit => exact Rfc8439.stream_exit (by grind [decryptTo.Pre]) hinv
-  all_goals simp_all [keyBlock.Pre, streamByte.Pre, Range.toList, sizeMax]
-  all_goals grind [decryptTo.Pre]
+      | rename_i hx hs ha
+        intro hk hn
+        simp only [hx, hs] at h_plainTail
+        have hi := hinv hk hn
+        rw [show min 256 (src.toList.length / 64) = src.toList.length / 64 by omega] at hi
+        have hl := Rfc8439.length_keyStream (nats kw) 1 (nats nw) (src.toList.length / 64)
+          (by simp [nats]) (by simp [nats])
+        have := Rfc8439.xorAt_trans hi (by omega) (by omega) (by omega) h_plainTail
+        rw [show (UInt64.ofNat (src.toList.length / 64 + 1)).toNat = 1 + src.toList.length / 64 by
+          simp; omega] at h_keyBlock
+        rw [h_keyBlock hk hn, ← Rfc8439.keyStream_succ] at this
+        rw [ha]
+        exact Rfc8439.xorAt_encryptWords (by simp [nats]) (by simp [nats]) this (by simp)
+          (by simp only [List.length_map]; omega) (by omega)
+      | intro hk hn
+        have hi := hinv hk hn
+        rw [show min 256 (src.toList.length / 64) = src.toList.length / 64 by omega,
+          show 64 * (src.toList.length / 64) = src.toList.length by omega] at hi
+        exact Rfc8439.xorAt_encryptWords (by simp [nats]) (by simp [nats]) hi (by simp)
+          (by simp only [List.length_map]; omega) (by omega)
+      | skip
+  all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+  all_goals (have := pt.bounded; have := src.bounded; simp_all [keyBlock.Pre, plainBlock.Pre,
+    plainTail.Pre, decryptInto.Pre, Slice.len, sizeMax])
+  all_goals omega
 
 -- The tag of the ciphertext `ct` with the additional data `aad`, as four words of 32 bits: the
 -- Poly1305 of both, each padded to 16 bytes, and of their lengths as little-endian fields of eight
@@ -338,6 +579,23 @@ mp prove putTag by
       | grind [putTag.Pre, putWord.Pre]
   all_goals grind [putTag.Pre, putWord.Pre, putWord.Post]
 
+-- The 16 bytes of a tag, released, into `out`.
+set_option mp.autoProve false in
+mp def storeTag (out : &mut [UInt8]) (tag : &Arr (Secret UInt64) 4) requires out.len = 16
+    ensures out'.toList.map UInt8.toNat = serialize (nats tag) : Unit := do
+  let mut w := out.writer
+  putTag (&mut w) (&tag)
+
+mp prove storeTag by
+  mp_vcgen
+  all_goals (have := out.bounded; simp_all [storeTag.Post, putTag.Post, storeTag.Pre, putTag.Pre,
+    written, Slice.len])
+  -- `putTag` has written all 16 bytes of `out`
+  obtain ⟨⟨hp, ht⟩, -⟩ := h_putTag
+  simp only [Window.pos] at hp
+  rw [← ht, hp, List.take_of_length_le]
+  simp_all
+
 -- Seal `pt` with the additional data `aad` under `key` and `nonce`: write the ciphertext and its
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
 set_option mp.autoProve false in
@@ -354,58 +612,59 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   keyWords (&key) (&mut kw)
   let mut nw : Arr UInt64 3 := #v[0, 0, 0]
   nonceWords (&nonce) (&mut nw)
-  let mut w := out.writer
-  encryptTo (&kw) (&nw) pt (&mut w)
+  encryptInto (&kw) (&nw) pt (&mut out[0...<n])
   let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
   macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
-  putTag (&mut w) (&tag)
-  return ok w.pos
+  storeTag (&mut out[n...<n + 16]) (&tag)
+  return ok (n + 16)
 
 mp prove aeadSeal by
   mp_vcgen
   mp_case post =>
     first
+      | (exfalso; contradiction)
       | (simp [aeadSeal.Post]; done)
       | (fail_if_success show aeadSeal.Post _ _ _ _ _ _ _); grind [aeadSeal.Pre]
       | show aeadSeal.Post _ _ _ _ _ _ _
-        rename_i kw _ nw w0 hw0 _ sp hsp so hso w1 hw1 _ d1 b1 u1 hu1 d2 hd2 _ sa hsa sc hsc _ tg _
-          hx w3 hw3 _ d3 b3 hw hd
-        simp only [aeadSeal.Post, keyWords.Post, nonceWords.Post, encryptTo.Post, macTag.Post,
-          putTag.Post, Window.pos, Slice.len, Nat.add_zero,
-          Nat.sub_zero, Nat.zero_add, and_self, ite_true, true_and, Slice.toList_ofVector,
-          Slice.toList_toVector, not_true_eq_false] at *
-        all_goals
-          obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
-          obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
-          rw [hsp] at h_encryptTo
-          -- the ciphertext is the first `pt.len` bytes of `out` once `encryptTo` has written them
-          have hb1 : b1.lo = pt.toList.length := by
-            have := h_encryptTo.1.1; have := hw1.1; have := hw0.1; omega
-          have hct : (d2.toList.map UInt8.toNat).take pt.toList.length =
-              encryptWords (nats kw) 1 (nats nw) (pt.toList.map UInt8.toNat) := by
-            show written _ _ = _
-            rw [hd2, ← hb1, h_encryptTo.1.2 hWK hWN, hw1.1, hso, hw0.1, written, List.take_zero,
-              List.nil_append]
-          have hsc' : sc.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw)
-              (pt.toList.map UInt8.toNat) := by
-            rw [← hct, ← List.map_take]
-            split at hsc
-            · next h => rw [hsc, List.take_of_length_le (by simp; omega)]
-            · rw [hsc, List.drop_zero]
-          -- the tag follows it
-          have hpos : w.lo = pt.toList.length + 16 := by
-            have := hw.1; have := h_putTag.1.1; have := hw3.1; have := hu1.1; omega
-          intro n hn
-          cases hn
-          refine ⟨hpos, ?_⟩
-          show written _ _ = _
-          rw [hd, hw.1, h_putTag.1.2, hw3.1, hx, hu1.1, hb1]
-          rw [written, hct, Rfc8439.aeadSeal_eq _ _ (aad.toList.map UInt8.toNat)
-            (pt.toList.map UInt8.toNat) _ _ _ (serialize (nats tg)) hK hN rfl
-            (by rw [(h_macTag hWK hWN).2, hsa, hsc'])]
+        rename_i _ _ kw _ nw _ sp hsp so hso _ ctv o1 hw1 _ sa hsa sc hsc _ tg _ _ hst _ tb hw2 _
+        simp only [aeadSeal.Post, keyWords.Post, nonceWords.Post, encryptInto.Post, macTag.Post,
+          storeTag.Post, Slice.len, Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true,
+          Slice.toList_ofVector, Slice.toList_toVector, decide_eq_true_eq, Nat.not_lt,
+          Nat.add_sub_cancel_left, true_and] at *
+        obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
+        obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
+        -- the ciphertext is written into the first `pt.len` bytes of `out`
+        have hso' := Rfc8439.span_read (fun _ => ⟨by omega, by omega⟩) hso
+        have hct : ctv.toList.map UInt8.toNat =
+            encryptWords (nats kw) 1 (nats nw) (pt.toList.map UInt8.toNat) := by
+          rw [← hsp]; exact h_encryptInto hWK hWN
+        have hlc : ctv.toList.length = pt.toList.length := by
+          rw [Vector.length_toList, hso']; simp; omega
+        have hw1' := Rfc8439.span_write (fun _ => ⟨by omega, by omega⟩) hw1
+        have ho1 : o1.toList.take pt.toList.length = ctv.toList := by
+          rw [hw1', List.take_zero, List.nil_append, List.take_left' hlc]
+        have hsc' := Rfc8439.span_read
+          (fun _ => ⟨by omega, by simp only [Vector.length_toList]; omega⟩) hsc
+        rw [List.drop_zero, ho1] at hsc'
+        -- the tag follows it
+        have hst' := Rfc8439.span_read
+          (fun _ => ⟨by omega, by simp only [Vector.length_toList]; omega⟩) hst
+        have hlt : tb.toList.length = 16 := by rw [Vector.length_toList, hst']; simp; omega
+        have hw2' := Rfc8439.span_write
+          (fun _ => ⟨by omega, by simp only [Vector.length_toList]; omega⟩) hw2
+        intro n hn
+        cases hn
+        refine ⟨rfl, ?_⟩
+        have hlen : (ctv.toList.map UInt8.toNat).length = pt.toList.length := by simp [hlc]
+        rw [hw2', ho1, List.map_append, List.map_append, List.append_assoc, List.take_append, hlen,
+          List.take_of_length_le (l := ctv.toList.map UInt8.toNat) (by rw [hlen]; omega),
+          Nat.add_sub_cancel_left, List.take_left' (by simpa using hlt), hct, h_storeTag]
+        exact (Rfc8439.aeadSeal_eq _ _ _ _ _ _ _ _ hK hN rfl
+          (by rw [(h_macTag hWK hWN).2, hsa, hsc', hct])).symm
   all_goals first
+    | (exfalso; contradiction)
     | (simp_all [keyWords.Pre, nonceWords.Pre]; done)
-    | grind [encryptTo.Pre, macTag.Pre, putTag.Pre, encryptTo.Post]
+    | grind [encryptInto.Pre, macTag.Pre, storeTag.Pre]
 
 -- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
 -- whether a tag holds is what opening shows.
@@ -443,8 +702,7 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
       tag[j].toNat = Rfc8439.padWord (received.toList.map UInt8.toNat) (j * 4)) do
     diff := diff ||| (tag[k] ^^^ wordAt received (k * 4))
   if tagHolds diff == 0 then return err ()
-  let mut w := out.writer
-  decryptTo (&kw) (&nw) ct (&mut w)
+  decryptInto (&kw) (&nw) ct (&mut out[0...<ct.len])
   return ok ct.len
 
 mp prove aeadOpen by
@@ -473,12 +731,12 @@ mp prove aeadOpen by
     first
       | (exfalso; contradiction)
       | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
-      | ((fail_if_success show aeadOpen.Post _ _ _ _ _ _ _ _); grind [decryptTo.Pre])
+      | ((fail_if_success show aeadOpen.Post _ _ _ _ _ _ _ _); grind [decryptInto.Pre])
       | show aeadOpen.Post _ _ _ _ _ _ (ok _) _
-        rename_i kw _ nw sa hsa sc hsc _ tg w0 hw0 _ sd hsd hso v1 hv1 _ d1 b1 _ hd
-        simp only [keyWords.Post, nonceWords.Post, macTag.Post, decryptTo.Post, tagHolds.Post,
-          Window.pos, Slice.len, Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true,
-          Slice.toList_ofVector, Slice.toList_toVector, List.drop_zero, length_range_usize] at *
+        rename_i _ kw _ nw sa hsa sc hsc _ tg _ sd hsd hso _ ptv hw
+        simp only [keyWords.Post, nonceWords.Post, macTag.Post, decryptInto.Post, tagHolds.Post,
+          Slice.len, Nat.add_zero, Nat.sub_zero, Nat.zero_add, and_self, ite_true, true_and,
+          Slice.toList_ofVector, Slice.toList_toVector, length_range_usize] at *
         obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key kw h_keyWords
         obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce nw h_nonceWords
         obtain ⟨hWT, hT⟩ := h_macTag hWK hWN
@@ -500,13 +758,13 @@ mp prove aeadOpen by
           (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)
           (received.toList.map UInt8.toNat) (nats kw) (nats nw) (serialize (nats tg)) hK hN
           (by rw [hT, hsa, hsc]), ite_eq_left hmatch]
-        -- the plaintext is what `decryptTo` wrote
-        have hb1 : b1.lo = ct.toList.length := by
-          have := h_decryptTo.1.1; have := hv1.1; have := hw0.1; rw [hsd] at *; omega
-        rw [hd, ← hb1]
-        show _ = some (written _ _)
-        rw [h_decryptTo.1.2 hWK hWN, hv1.1, hso, hw0.1, written, List.take_zero, List.nil_append,
-          hsd]
+        -- the plaintext is what `decryptInto` wrote into the first `ct.len` elements of `out`
+        have hso' := Rfc8439.span_read (fun _ => ⟨by omega, by omega⟩) hso
+        have hlp : ptv.toList.length = ct.toList.length := by
+          rw [Vector.length_toList, hso']; simp; omega
+        have hw' := Rfc8439.span_write (fun _ => ⟨by omega, by omega⟩) hw
+        rw [hw', List.take_zero, List.nil_append, List.map_append, List.take_left' (by simp [hlp]),
+          h_decryptInto hWK hWN, hsd]
       | show aeadOpen.Post _ _ _ _ _ _ (err _) _
         rename_i kw _ nw sa hsa hsc _ tg
         simp only [keyWords.Post, nonceWords.Post, macTag.Post, tagHolds.Post, and_self, ite_true,
@@ -534,7 +792,8 @@ mp prove aeadOpen by
     | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
     | (refine ⟨⟨fun n hn => (nomatch hn), fun _ => ?_⟩, fun _ _ => rfl⟩; simp_all [maxLen, Slice.len])
     | (simp; done)
-    | grind [keyWords.Pre, nonceWords.Pre, macTag.Pre, wordAt.Pre, tagHolds.Pre, decryptTo.Pre]
+    | grind [keyWords.Pre, nonceWords.Pre, macTag.Pre, wordAt.Pre, tagHolds.Pre, decryptInto.Pre]
+
 
 end Millipede.Examples.Aead
 

@@ -76,28 +76,46 @@ implementations each is tested against.
   `Rfc8439.lean` is the specification over lists of numbers. Every length is at most `maxLen`,
   16384, the largest TLS plaintext, which keeps sums and the block counter in range; a longer input
   gives `err`.
-- `aeadOpen` is atomic and decrypts into the caller's slice through a writer; a failed tag or a
-  short `out` returns before the first write. For inputs of the right sizes its contract gives `ok
+- `aeadOpen` is atomic and decrypts into the front of the caller's slice; a failed tag or a short
+  `out` returns before the first write. For inputs of the right sizes its contract gives `ok
   n` exactly when the specification's opening succeeds, with the plaintext in `out`; `err` also
   covers a long input, a short `out` and a tag that is not 16 bytes. `AeadProof.lean` proves the
   round trip for a 32-byte key and 12-byte nonce and joins it to `aeadSeal`'s contract.
 - The key and nonce are arrays of `LE4`, so byte order is in their types, entering the specification
   through `fieldBytes`. The tags are compared by or-ing the exclusive or of their words and
   releasing only `ctIsZero`, which matches a byte comparison only for 32-bit words, `tags_match`.
-- `chachaBlock` is proved against the specification. A quarter round uses four locals and four
-  writes, because four reads and writes of the array in sequence made terms `grind` could not
-  finish.
+- `chachaBlock` is proved against the specification. During the double rounds the state is a
+  structure of 16 word fields, `State`, rather than an array, and a quarter round is an inline
+  function on four words that gives a structure of four, `Quarter`. The backend keeps neither in
+  registers, but a field is a fixed offset, where an array's element is an index computed and
+  bounds-checked at every use; this took the block from 24.5 to 70 MB/s. The contract of a step
+  states it on the fields' list, `State.words`, and the specification's `doubleRound`. A
+  structure nested in `State` made terms the kernel could not check in time, so the fields are
+  flat.
+- Encryption and decryption combine a block of the key stream with the input a word at a time:
+  each word gives four bytes, written at their index of the output, and the bytes after the last
+  whole block are combined one at a time. `XorAt` in `AeadFacts.lean` says which bytes of the
+  output are encrypted so far, so a loop's invariant is one `XorAt` and the step is `xorAt_word`
+  or `xorAt_byte`. A writer, or a helper that takes the output as an exclusive slice, costs a
+  call and a cursor's bounds per byte, and its reborrows give each step a pair of equations a
+  `rw` cannot use, because the slice's length is in a type.
+- Poly1305's `wordAt` reads a word with one `LE4` read when its four bytes are in the message,
+  and falls back to the byte-wise `wordPad` at the end.
 - Poly1305 keeps five 26-bit limbs; between blocks the second limb may reach `2^27`, and
   `polyFinish` carries in full before subtracting the prime in constant time. `polyBlock` is proved
   to multiply modulo `2^130 - 5`. `polyPadded` implements the padding of section 2.8, not the
   general MAC of section 2.5.
-- `putCipher` and `tagHolds` release one byte and one bit; they are the construction's trusted
+- `release` and `tagHolds` release one byte and one bit; they are the construction's trusted
   functions, so the rest is checked over Core. The specification computes each key-stream block
   once, so `decide +kernel` checks the RFC's vectors in `Tests/Programs/Aead.lean`.
 - `Record.lean` is a record layer in a second module: `openRecord` lends the free end of its receive
   buffer, cut at its count, to `aeadOpen`, and `openRecord.atomic` is proved, so a short, long or
   forged record leaves buffer and count unchanged. It takes buffer and count as two parameters,
   because a structure field cannot be cut.
+- `aeadSeal` of 16 KiB runs at 43 MB/s on x86-64 (it ran at 9.0 before O2), against 380 MB/s for
+  OpenSSL without SIMD and 1200 MB/s with it. The key stream alone runs at 70 MB/s and Poly1305
+  at 370 MB/s. Under callgrind the double rounds take half the time, the encryption of a block
+  13%, `polyBlock` 11% and `wordAt` 9%; what remains is the backend's, `compiler.md`.
 
 ## WireGuard's primitives
 
