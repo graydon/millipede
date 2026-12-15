@@ -12,8 +12,9 @@ the socket cannot be bound or a receive fails.
 
 `udpEchoInit` reads the port from the command line with the helpers of `Millipede.Lib.Args`,
 makes the socket with the system calls `socket` and `bind`, and keeps its descriptor in the root.
-Each `udpEchoStep` receives one datagram with the C function `recvFrom`, which also gives the
-sender's address, and answers it with the system call `sendto` to that address.
+Each `udpEchoStep` receives one datagram with the C function `socketRecvFrom`, which also gives the
+sender's address, and answers it with the system call `sendto` to that address. Each extern answers
+an `Int64`, negative on an error.
 
 The monitor `echoProtocol` steps on these bulk events: a receive moves it to answering, a send
 moves it back to waiting, and after a receive it accepts the exit in place of the send. The
@@ -80,16 +81,16 @@ mp def parsePort (buf : &Arr UInt8 4096) (start : usize) (stop : usize) ensures 
     return 0
   return port
 
-/- The socket bound to `port` of 127.0.0.1, or a number of at least `2^63` on an error. -/
-mp def bindLoopback (port : UInt64) requires port < 65536 : UInt64 := do
-  let fd := sysSocket 2 2 0
-  if fd ≥ 0x8000000000000000 then
+/- The socket bound to `port` of 127.0.0.1, or a negative number on an error. -/
+mp def bindLoopback (port : UInt64) requires port < 65536 : Int64 := do
+  let fd := socketOpen 2 2 0
+  if fd < 0 then
     return fd
   let addr : Arr UInt8 16 := #v[2, 0, (port / 256).toUInt8, (port % 256).toUInt8, 127, 0, 0, 1,
     0, 0, 0, 0, 0, 0, 0, 0]
-  let bound := sysBind fd (&addr[0...<16])
+  let bound := socketBind fd.toUInt64 (&addr[0...<16])
   if bound != 0 then
-    return 0xFFFFFFFFFFFFFFFF
+    return -1
   return fd
 
 mp def udpEchoInit (r : &mut EchoRoot) : Unit := do
@@ -100,21 +101,23 @@ mp def udpEchoInit (r : &mut EchoRoot) : Unit := do
   if port == 0 then
     let _ := sysExit 2
   else
-    r.fd := bindLoopback port
-    if r.fd ≥ 0x8000000000000000 then
+    let fd := bindLoopback port
+    if fd < 0 then
       let _ := sysExit 1
+    else
+      r.fd := fd.toUInt64
 
 /- Receive one datagram on `fd` and send it back to its sender. -/
 mp def echoOnce (fd : UInt64) (datagram : &mut Arr UInt8 1536) (peer : &mut Arr UInt8 16)
     ensures echoProtocol.run .waiting events = some .waiting ∨
       echoProtocol.run .waiting events = some .closed : Unit := do
-  let n := recvFrom fd (&mut datagram[0...<1536]) (&mut peer[0...<16])
+  let n := socketRecvFrom fd (&mut datagram[0...<1536]) (&mut peer[0...<16])
   if n == 0 then
     let _ := sysExit 0
-  else if n > 1536 then
+  else if n < 0 || n > 1536 then
     let _ := sysExit 1
   else
-    let _ := sysSendTo fd (&datagram[0...<n]) 0 (&peer[0...<16])
+    let _ := socketSendTo fd (&datagram[0...<n.toUsize]) 0 (&peer[0...<16])
 
 mp def udpEchoStep (r : &mut EchoRoot) : Unit := do
   echoOnce r.fd (&mut r.datagram) (&mut r.peer)

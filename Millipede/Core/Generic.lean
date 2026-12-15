@@ -225,6 +225,7 @@ def Scalar.key : Scalar → String
   | .usize => "z"
   | .i64 => "l"
   | .u32 => "u"
+  | .i32 => "i"
 
 /-- The number of types in a list. -/
 def TyList.length : TyList → Nat

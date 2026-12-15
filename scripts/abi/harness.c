@@ -163,6 +163,7 @@ __asm__(
   "  TRAMP cimp_take8, 1, take_impl, 8\n  TRAMP c_mixed, 1, mixed_impl\n"
   "  TRAMP c_ret_u8, 3, ret_u8_impl\n  TRAMP c_ret_bool, 3, ret_bool_impl\n"
   "  TRAMP c_ret_long, 1, ret_long_impl\n  TRAMP c_ret_u32, 7, ret_u32_impl\n"
+  "  TRAMP c_ret_int, 7, ret_int_impl\n  TRAMP c_take_int, 1, take_int_impl\n"
   "  TRAMP c_bytes, 1, bytes_impl\n  TRAMP c_void, 0, void_impl\n"
   "  TRAMP c_ref, 0, ref_impl\n  TRAMP cimp_ref, 0, ref_impl\n"
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
@@ -216,6 +217,15 @@ uint8_t ret_u8_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return (ui
 _Bool ret_bool_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return x & 1; }
 long ret_long_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return -(long)(x & 0xFF) - 1; }
 unsigned ret_u32_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return (unsigned)(x * 3); }
+int ret_int_impl(uint64_t x) { ENTER(); EQ(w, "argument", x, g_x); return (int)(x * 3); }
+
+/* `c_take_int` checks the 32 bits of its two `int` arguments, the low bits of g_x and -7. */
+uint64_t take_int_impl(int a, int b) {
+  ENTER();
+  EQ(w, "argument 1 (int)", (unsigned)a, (unsigned)g_x);
+  EQ(w, "argument 2 (int)", (unsigned)b, (unsigned)-7);
+  return (unsigned)a ^ (unsigned)b;
+}
 
 /* `c_bytes` gets a slice of the caller's array [1, 2, 3, 4, 5], folds it and writes byte 4. */
 uint64_t bytes_impl(uint8_t *p, size_t n, uint64_t x) {
@@ -334,6 +344,9 @@ MP uint8_t mp_ret_u8(uint64_t);
 MP _Bool mp_ret_bool(uint64_t, uint64_t);
 MP long mp_i64_ops(long, long), mp_i64_sar(long);
 MP _Bool mp_i64_lt(long, long);
+MP int mp_i32_ops(int, int);
+MP long mp_i32_wide(int);
+MP _Bool mp_i32_lt(int, int);
 MP unsigned mp_u32_wrap(unsigned, unsigned);
 MP uint64_t mp_u32_wide(unsigned);
 MP struct P2 mp_ret_pair(uint64_t, uint64_t);
@@ -360,7 +373,7 @@ MP uint64_t mp_slice_stack(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uin
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
-  mp_x_ret_long, mp_x_ret_u32,
+  mp_x_ret_long, mp_x_ret_u32, mp_x_ret_int, mp_x_take_int,
   mp_x_bytes, mp_x_void, mp_x_ref,
   mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
   mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
@@ -428,6 +441,35 @@ static void test_c_calls_millipede(void) {
   CASE(mp_i64_sar) {
     EQ("mp_i64_sar", "result of -64", VIA(mp_i64_sar)(-64), -8);
     saved_ok("mp_i64_sar");
+  }
+  /* An `int` argument has undefined bits above its 32, and an `int` result is read in its 32. */
+  CASE(mp_i32_ops) {
+    typedef uint64_t (*word2)(uint64_t, uint64_t);
+    EQ("mp_i32_ops", "result of -7 and 2", (unsigned)VIA(mp_i32_ops)(-7, 2), (unsigned)-301);
+    saved_ok("mp_i32_ops");
+    EQ("mp_i32_ops", "result of 7001 and -3 with garbage above them",
+       VIA_AS(word2, mp_i32_ops)(DIRTY | 7001u, DIRTY | (unsigned)-3) & 0xFFFFFFFFull,
+       (unsigned)-233298);
+    saved_ok("mp_i32_ops");
+  }
+  CASE(mp_i32_wide) {
+    EQ("mp_i32_wide", "result of -5", VIA(mp_i32_wide)(-5), (uint64_t)-5);
+    saved_ok("mp_i32_wide");
+    EQ("mp_i32_wide", "result of -5 with garbage above it",
+       VIA_AS(word1 *, mp_i32_wide)(DIRTY | (unsigned)-5), (uint64_t)-5);
+    saved_ok("mp_i32_wide");
+    EQ("mp_i32_wide", "result of 5 with garbage above it",
+       VIA_AS(word1 *, mp_i32_wide)(DIRTY | 5u), 5);
+    saved_ok("mp_i32_wide");
+  }
+  CASE(mp_i32_lt) {
+    typedef uint8_t (*byte2)(uint64_t, uint64_t);
+    EQ("mp_i32_lt", "result of -1 < 1", VIA_AS(byte2, mp_i32_lt)(DIRTY | 0xFFFFFFFFu, DIRTY | 1u),
+       1);
+    saved_ok("mp_i32_lt");
+    EQ("mp_i32_lt", "result of 1 < -1", VIA_AS(byte2, mp_i32_lt)(DIRTY | 1u, DIRTY | 0xFFFFFFFFu),
+       0);
+    saved_ok("mp_i32_lt");
   }
   /* A 32-bit argument has undefined bits above it, as a byte does. */
   CASE(mp_u32_wrap) {
@@ -613,6 +655,8 @@ static void test_millipede_calls_c(void) {
     {"mp_x_ret_bool", mp_x_ret_bool, x, 100}, {"mp_x_ret_bool", mp_x_ret_bool, s, 200},
     {"mp_x_ret_long", mp_x_ret_long, x, 100},
     {"mp_x_ret_u32", mp_x_ret_u32, x, (uint64_t)(uint32_t)(x * 3) + x},
+    {"mp_x_ret_int", mp_x_ret_int, x, (uint64_t)(long)(int)(x * 3) + x},
+    {"mp_x_take_int", mp_x_take_int, x, (uint64_t)((unsigned)x ^ (unsigned)-7) + x},
     {"mp_x_bytes", mp_x_bytes, x, FOLD(1, 2, 3, 4, 5) + (uint8_t)(x + 7)},
     {"mp_x_void", mp_x_void, x, x + 1},
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},

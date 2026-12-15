@@ -17,6 +17,8 @@ The bugs are the following.
   misalign         grow every `sub`/`add` of an immediate to rsp by 8, so rsp is off by 8 at a call
   hidden-result    return rsi in rax instead of the hidden result pointer rdi
   unsigned-compare read every signed comparison as unsigned: `setl` as `setb`, `jge` as `jae`
+  missing-sext     shift right logically where the code shifts arithmetically, `shr` for `sar`,
+                   so a 32-bit value is zero-extended where it should be sign-extended
 
 On aarch64 and riscv64 the bugs are swap-args, which exchanges the first two argument registers,
 clobber-saved, which restores the first callee-saved register the function uses into a scratch
@@ -25,7 +27,8 @@ at a call, and hidden-pointer, which moves the hidden result pointer of the firs
 returns through one into another register than the one the callee reads it from: `x9` for `x8`
 on aarch64 and `t0` for `a0` on riscv64. On both, unsigned-compare reads every signed comparison
 as unsigned: the conditions lt, le, gt and ge as lo, ls, hi and hs on aarch64, and `slt` as `sltu`
-on riscv64.
+on riscv64, and missing-sext shifts right logically where the code shifts arithmetically, `lsr` for
+`asr` and `srl` for `sra`.
 """
 import os
 import re
@@ -69,8 +72,20 @@ def unsigned_rv(text):
     return re.sub(r"^slt\b", "sltu", text)
 
 
+def zero_extend_x64(text):
+    return re.sub(r"^sar(q?)\s", lambda m: "shr" + m.group(1) + " ", text)
+
+
+def zero_extend_a64(text):
+    return re.sub(r"^asr\b", "lsr", text)
+
+
+def zero_extend_rv(text):
+    return re.sub(r"^sra(i?)\b", lambda m: "srl" + m.group(1), text)
+
+
 BUGS = {"unsigned-compare": unsigned_x64, "swap-args": swap_args, "clobber-rbx": clobber_rbx, "misalign": misalign,
-        "hidden-result": hidden_result}
+        "hidden-result": hidden_result, "missing-sext": zero_extend_x64}
 
 
 def swap_a64(text):
@@ -138,12 +153,12 @@ ARCHES = {
                 lambda: {"swap-args": swap_a64, "clobber-saved": clobber_a64,
                          "misalign": misalign_a64(),
                          "hidden-pointer": first_only(r"^(\w+) x8,", r"\1 x9,"),
-                         "unsigned-compare": unsigned_a64}),
+                         "unsigned-compare": unsigned_a64, "missing-sext": zero_extend_a64}),
     "riscv64": ("riscv64-linux-gnu-", ["-march=rv64im"], r"\s+#.*$", b"",
                 lambda: {"swap-args": swap_rv, "clobber-saved": clobber_rv,
                          "misalign": misalign_rv(),
                          "hidden-pointer": first_only(r"^mv a0,(s\d+)$", r"mv t0,\1"),
-                         "unsigned-compare": unsigned_rv}),
+                         "unsigned-compare": unsigned_rv, "missing-sext": zero_extend_rv}),
 }
 
 

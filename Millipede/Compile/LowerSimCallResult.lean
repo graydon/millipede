@@ -104,29 +104,15 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
     -- after the mask, the slot holds the number
     obtain ⟨fst₁, mask, fresh, slotEq⟩ : ∃ fst₁, Reaches run.flat
         (maskOf width (.scalar s) [alloc.nextSlot]) fst fst₁ ∧ OnlyFresh alloc fst fst₁ ∧
-        fst₁.frame.slots alloc.nextSlot = BitVec.ofNat width.bits n := by
+        fst₁.frame.slots alloc.nextSlot = BitVec.ofNat width.bits (s.word n) := by
       have rawMod := congrArg Layout.bytesToNat w₀
       simp only [Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt nLt, Ty.size, Ty.shape] at rawMod
       simp only [maskOf]
-      split
-      · -- a narrow scalar is masked to its bytes
-        refine ⟨_, Reaches.bin fst _ .band _ _, OnlyFresh.set (Nat.le_refl _) _, ?_⟩
-        simp only [Frame.set_slots, ↓reduceIte, Flat.BinOp.eval, Operand.eval_slot,
-          Operand.eval_imm]
-        rw [show fst.frame.slots alloc.nextSlot = BitVec.ofNat width.bits
-          (fst.frame.slots alloc.nextSlot).toNat by simp]
-        generalize (fst.frame.slots alloc.nextSlot).toNat = x at rawMod ⊢
-        rw [bits, mask_ofNat _ _ (by omega), Nat.pow_mul, show (2 : Nat) ^ 8 = 256 from rfl, rawMod]
-      · -- a scalar of a whole word is its word
-        rename_i notLt
-        have full : s.bytes width = 8 := by rw [bytes8] at notLt; omega
-        rw [full, show (256 : Nat) ^ 8 = 2 ^ 64 from rfl,
-          Nat.mod_eq_of_lt (pow ▸ (fst.frame.slots alloc.nextSlot).isLt)] at rawMod
-        exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _, BitVec.eq_of_toNat_eq (by
-          simp [rawMod, pow, Nat.mod_eq_of_lt nSmall])⟩
+      refine ⟨_, ⟨2, exec_canonOf_word _ 0 s _ n fst ?_⟩, OnlyFresh.set (Nat.le_refl _) _, by simp⟩
+      rw [Nat.pow_mul]; exact rawMod
     obtain ⟨fst₂, reach, stored⟩ := copy_stored_flat (ctx := run.flat) (alloc := alloc) (mid := mid)
       (fst := fst₁) (ty := .scalar s) (v := .scalar s n) (src := .word (.slot alloc.nextSlot))
-      { bits, grows := by omega, holds := ⟨by simp [Ty.admits, lt], n, rfl, by simp [slotEq]⟩
+      { bits, grows := by omega, holds := ⟨by simp [Ty.admits, lt], _, rfl, by simp [slotEq]⟩
         srcBelow := by simp [srcSlots]; omega
         destBelow := fun n h => Nat.lt_of_lt_of_le (destBelow n h) (by omega), fits
         room := fun a o h pos => by
