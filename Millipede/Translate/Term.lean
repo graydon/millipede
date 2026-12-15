@@ -83,6 +83,7 @@ abbrev _root_.Millipede.Core.Scalar.lean : Core.Scalar → Type
   | .usize => usize
   | .i64 => Int64
   | .u32 => UInt32
+  | .i32 => Int32
 
 /-- The code of a scalar. -/
 abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
@@ -92,6 +93,7 @@ abbrev _root_.Millipede.Core.Scalar.code : Core.Scalar → Code
   | .usize => ⟨usize, inferInstance⟩
   | .i64 => ⟨Int64, inferInstance⟩
   | .u32 => ⟨UInt32, inferInstance⟩
+  | .i32 => ⟨Int32, inferInstance⟩
 
 /-- The value of a numeral of a scalar type; a `Bool` numeral is 0 or 1. The `Bool` cases are
 equations, which `dsimp` rewrites with at a literal, where it leaves a `match` on one as it is. -/
@@ -103,6 +105,7 @@ def ofNat : (s : Core.Scalar) → Nat → s.code.lean
   | .usize, n => (OfNat.ofNat n : usize)
   | .i64, n => Int64.ofNat n
   | .u32, n => (OfNat.ofNat n : UInt32)
+  | .i32, n => Int32.ofNat n
 
 /-- The values of a list of codes, the innermost variable first. A store of the cells a body
 sees, and the tuple a join gives back. -/
@@ -799,6 +802,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => bind (Op.add (α := usize) a b) k
     | .i64, a, b, k => bind (Op.sadd (α := Int64) a b) k
+    | .i32, a, b, k => bind (Op.sadd (α := Int32) a b) k
     | .u32, a, b, k => bind (Op.add (α := UInt32) a b) k
   | .sub =>
     match s, a, b, k with
@@ -807,6 +811,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => bind (Op.sub (α := usize) a b) k
     | .i64, a, b, k => bind (Op.ssub (α := Int64) a b) k
+    | .i32, a, b, k => bind (Op.ssub (α := Int32) a b) k
     | .u32, a, b, k => bind (Op.sub (α := UInt32) a b) k
   | .mul =>
     match s, a, b, k with
@@ -815,6 +820,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => bind (Op.mul (α := usize) a b) k
     | .i64, a, b, k => bind (Op.smul (α := Int64) a b) k
+    | .i32, a, b, k => bind (Op.smul (α := Int32) a b) k
     | .u32, a, b, k => bind (Op.mul (α := UInt32) a b) k
   | .div =>
     match s, a, b, k with
@@ -823,6 +829,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => bind (Op.div (α := usize) a b) k
     | .i64, a, b, k => bind (Op.sdiv (α := Int64) a b) k
+    | .i32, a, b, k => bind (Op.sdiv (α := Int32) a b) k
     | .u32, a, b, k => bind (Op.div (α := UInt32) a b) k
   | .mod =>
     match s, a, b, k with
@@ -831,6 +838,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => bind (Op.mod (α := usize) a b) k
     | .i64, a, b, k => bind (Op.smod (α := Int64) a b) k
+    | .i32, a, b, k => bind (Op.smod (α := Int32) a b) k
     | .u32, a, b, k => bind (Op.mod (α := UInt32) a b) k
   | .addW =>
     match s, a, b, k with
@@ -839,6 +847,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) + b)
+    | .i32, a, b, k => k ((a : Int32) + b)
     | .u32, a, b, k => k ((a : UInt32) + b)
   | .subW =>
     match s, a, b, k with
@@ -847,6 +856,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) - b)
+    | .i32, a, b, k => k ((a : Int32) - b)
     | .u32, a, b, k => k ((a : UInt32) - b)
   | .mulW =>
     match s, a, b, k with
@@ -855,6 +865,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) * b)
+    | .i32, a, b, k => k ((a : Int32) * b)
     | .u32, a, b, k => k ((a : UInt32) * b)
   | .mulHi =>
     match s, a, b, k with
@@ -863,6 +874,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, _, _, _ => none
+    | .i32, _, _, _ => none
     | .u32, _, _, _ => none
   | .band =>
     match s, a, b, k with
@@ -871,6 +883,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, a, b, k => k ((a : Bool) && b)
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) &&& b)
+    | .i32, a, b, k => k ((a : Int32) &&& b)
     | .u32, a, b, k => k ((a : UInt32) &&& b)
   | .bor =>
     match s, a, b, k with
@@ -879,6 +892,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, a, b, k => k ((a : Bool) || b)
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) ||| b)
+    | .i32, a, b, k => k ((a : Int32) ||| b)
     | .u32, a, b, k => k ((a : UInt32) ||| b)
   | .bxor =>
     match s, a, b, k with
@@ -887,6 +901,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, a, b, k => k ((a : Bool) ^^ b)
     | .usize, _, _, _ => none
     | .i64, a, b, k => k ((a : Int64) ^^^ b)
+    | .i32, a, b, k => k ((a : Int32) ^^^ b)
     | .u32, a, b, k => k ((a : UInt32) ^^^ b)
   | .shl =>
     match s, a, b, k with
@@ -895,6 +910,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, a, b, k => bind (Op.sshl (α := Int64) 64 a b) k
+    | .i32, a, b, k => bind (Op.sshl (α := Int32) 32 a b) k
     | .u32, a, b, k => bind (Op.shl (α := UInt32) 32 a b) k
   | .shr =>
     match s, a, b, k with
@@ -903,6 +919,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, _, _, _ => none
     | .i64, a, b, k => bind (Op.sshr (α := Int64) 64 a b) k
+    | .i32, a, b, k => bind (Op.sshr (α := Int32) 32 a b) k
     | .u32, a, b, k => bind (Op.shr (α := UInt32) 32 a b) k
   | .eq =>
     match s, a, b, k with
@@ -911,6 +928,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, a, b, k => k ((a : Bool) == b)
     | .usize, a, b, k => k ((a : usize) == b)
     | .i64, a, b, k => k ((a : Int64) == b)
+    | .i32, a, b, k => k ((a : Int32) == b)
     | .u32, a, b, k => k ((a : UInt32) == b)
   | .ne =>
     match s, a, b, k with
@@ -919,6 +937,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, a, b, k => k ((a : Bool) != b)
     | .usize, a, b, k => k ((a : usize) != b)
     | .i64, a, b, k => k ((a : Int64) != b)
+    | .i32, a, b, k => k ((a : Int32) != b)
     | .u32, a, b, k => k ((a : UInt32) != b)
   | .lt =>
     match s, a, b, k with
@@ -927,6 +946,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => k (decide ((a : usize) < b))
     | .i64, a, b, k => k (decide ((a : Int64) < b))
+    | .i32, a, b, k => k (decide ((a : Int32) < b))
     | .u32, a, b, k => k (decide ((a : UInt32) < b))
   | .le =>
     match s, a, b, k with
@@ -935,6 +955,7 @@ def binK {A : Type} (op : BinOp) (s : Core.Scalar) (a b : s.code.lean)
     | .bool, _, _, _ => none
     | .usize, a, b, k => k (decide ((a : usize) ≤ b))
     | .i64, a, b, k => k (decide ((a : Int64) ≤ b))
+    | .i32, a, b, k => k (decide ((a : Int32) ≤ b))
     | .u32, a, b, k => k (decide ((a : UInt32) ≤ b))
 
 /-- A unary operation on a Lean value, passed to `k`: a partial one through `bind`, and `none` for
@@ -949,27 +970,28 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     | .bool, a, k => k (!(a : Bool))
     | .usize, _, _ => none
     | .i64, a, k => k (~~~(a : Int64))
+    | .i32, a, k => k (~~~(a : Int32))
     | .u32, a, k => k (~~~(a : UInt32))
   | .toU64 =>
     match s, a, k with
     | .u64, a, k => k (a : UInt64)
     | .u8, a, k => k (UInt8.toUInt64 a)
     | .usize, a, k => bind (Op.usizeToWord a) k
-    | .bool, _, _ | .i64, _, _ | .u32, _, _ => none
+    | .bool, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
   | .toU8 =>
     match s, a, k with
     | .u64, a, k => bind (Op.wordToU8 a) k
     | .usize, a, k => bind (Op.usizeToU8 a) k
-    | .u8, _, _ | .bool, _, _ | .i64, _, _ | .u32, _, _ => none
+    | .u8, _, _ | .bool, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
   | .toU8W =>
     match s, a, k with
     | .u64, a, k => k (UInt64.toUInt8 a)
-    | .u8, _, _ | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ => none
+    | .u8, _, _ | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
   | .toUsize =>
     match s, a, k with
     | .u64, a, k => bind (Op.wordToUsize a) k
     | .u8, a, k => k (UInt8.toNat a)
-    | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ => none
+    | .bool, _, _ | .usize, _, _ | .i64, _, _ | .u32, _, _ | .i32, _, _ => none
   | .conv t =>
     match s, t, a, k with
     | .u64, .i64, a, k => bind (Op.wordToI64 a) k
@@ -978,12 +1000,33 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     | .usize, .i64, a, k => bind (Op.usizeToI64 a) k
     | .u32, .u64, a, k => k (UInt32.toUInt64 a)
     | .u64, .u32, a, k => bind (Op.wordToU32 a) k
+    | .i32, .i64, a, k => k (Int32.toInt64 a)
+    | .i64, .i32, a, k => bind (Op.i64ToI32 a) k
+    | .u8, .u32, a, k => k (UInt8.toUInt32 a)
+    | .usize, .u32, a, k => bind (Op.usizeToU32 a) k
+    | .i64, .u32, a, k => bind (Op.i64ToU32 a) k
+    | .i32, .u32, a, k => bind (Op.i32ToU32 a) k
+    | .u8, .i32, a, k => k (UInt8.toUInt32 a).toInt32
+    | .u32, .i32, a, k => bind (Op.u32ToI32 a) k
+    | .u64, .i32, a, k => bind (Op.wordToI32 a) k
+    | .usize, .i32, a, k => bind (Op.usizeToI32 a) k
+    | .u8, .i64, a, k => k (UInt8.toUInt64 a).toInt64
+    | .u32, .i64, a, k => k (UInt32.toUInt64 a).toInt64
+    | .i32, .u64, a, k => bind (Op.i32ToWord a) k
+    | .u32, .usize, a, k => k (UInt32.toNat a)
+    | .i32, .usize, a, k => bind (Op.i32ToUsize a) k
+    | .u32, .u8, a, k => bind (Op.u32ToU8 a) k
+    | .i32, .u8, a, k => bind (Op.i32ToU8 a) k
+    | .i64, .u8, a, k => bind (Op.i64ToU8 a) k
     | _, _, _, _ => none
   | .convW t =>
     match s, t, a, k with
     | .u64, .i64, a, k => k (UInt64.toInt64 a)
     | .i64, .u64, a, k => k (Int64.toUInt64 a)
     | .u64, .u32, a, k => k (UInt64.toUInt32 a)
+    | .i64, .i32, a, k => k (Int64.toInt32 a)
+    | .u32, .i32, a, k => k (UInt32.toInt32 a)
+    | .i32, .u32, a, k => k (Int32.toUInt32 a)
     | _, _, _, _ => none
 
 /-- The variables an `if` or a loop assigns, each with the name the program gives it, which a join
@@ -1182,6 +1225,7 @@ counter, and its instance here only makes the function total. -/
   | .usize => inferInstanceAs (Counter usize)
   | .i64 => inferInstanceAs (Counter Int64)
   | .u32 => inferInstanceAs (Counter UInt32)
+  | .i32 => inferInstanceAs (Counter Int32)
   | .bool =>
     { toNat := fun b => if b then 1 else 0, bound := 2, ofNat := fun n => n != 0,
       toNat_ofNat := fun n x h => by cases x <;> simp_all <;> omega }

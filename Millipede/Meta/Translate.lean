@@ -437,6 +437,7 @@ def size32 : Core.Scalar → Nat
   | .usize => 2 ^ 32
   | .i64 => 2 ^ 64
   | .u32 => 2 ^ 32
+  | .i32 => 2 ^ 32
 
 /-- The `Typed.FxCallee` of an extern or effectful function `fn`, which a call names as `callee`,
 with the evidence that its signature's parameters are its parameters' types and that those passed

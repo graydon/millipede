@@ -199,20 +199,48 @@ theorem argWords_holds {width : Width} {run : Run width} {scope : Scope} {alloc 
     have grows := grows_atomSrc _ _ _ _ _ srcOk
     cases src with
     | word op =>
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := M.pure_ok.1 rest
       obtain ⟨admits, w, word, opWord⟩ := found.holds
-      refine ⟨fst₁, found.reach, found.fresh, fun op h n e => found.below n (by
-        simp at h; subst h e; simp [srcSlots]), ?_⟩
       cases ty <;> cases v <;> simp only [wordOf, reduceCtorEq, Option.some.injEq] at word
       case ref.ref => simp [Ty.isByRef] at notRef
       rename_i s s' n; obtain rfl := word
       simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at admits
       obtain ⟨rfl, lt⟩ := admits
       have le := Layout.scalar_size_le width s
-      refine ⟨Memory.natBytes n (s.bytes width), by simp [Ty.encode, lt],
-        by simpa [Ty.size, Ty.shape] using sizeEq, ?_⟩
-      simp [opWord, pow, Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt (by omega : n < 256 ^ s.bytes width),
-        Nat.mod_eq_of_lt (show n < 2 ^ 64 by have := Scalar.size_le_64 bits s; omega)]
+      have bytesEq : ∀ x, x % 2 ^ 64 = n →
+          ∃ bytes, (Ty.scalar s).encode width (.scalar s n) = some bytes ∧ bytes.length = size ∧
+            [x % 2 ^ 64] = [Layout.bytesToNat bytes] := fun x hx =>
+        ⟨Memory.natBytes n (s.bytes width), by simp [Ty.encode, lt],
+          by simpa [Ty.size, Ty.shape] using sizeEq, by
+            simp [hx, Layout.bytesToNat_natBytes,
+              Nat.mod_eq_of_lt (by omega : n < 256 ^ s.bytes width)]⟩
+      by_cases i32 : s = .i32
+      · -- an `Int32` is masked to its number
+        subst i32
+        simp only [↓reduceIte, M.bind_ok, freshSlot_ok, M.pure_ok, Prod.mk.injEq] at rest
+        obtain ⟨t, a₁, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩ := rest
+        refine ⟨_, found.reach.seq (Reaches.bin _ _ _ _ _), found.fresh.trans
+          (OnlyFresh.set (by have := grows.slots; omega) _), fun op h k e => by
+            simp at h; subst h; cases e; simp, ?_⟩
+        simp only [ArgHolds, List.map_cons, List.map_nil, Operand.eval_slot, Frame.set_slots,
+          ↓reduceIte, Operand.eval_imm, Flat.BinOp.eval, opWord]
+        have nLt : n < 4294967296 := by simpa [Scalar.size] using lt
+        refine ⟨Memory.natBytes n 4, by simp [Ty.encode, lt, Scalar.bytes],
+          by simpa [Ty.size, Ty.shape, Scalar.bytes] using sizeEq, ?_⟩
+        simp only [List.cons.injEq, and_true, Layout.bytesToNat_natBytes]
+        rw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, pow,
+          show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
+          Nat.mod_eq_of_lt (a := 2 ^ 32 - 1) (by decide), Nat.and_two_pow_sub_one_eq_mod,
+          Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)]
+        simp only [Scalar.word, Nat.reducePow]; split <;> omega
+      · simp only [show ¬(Ty.scalar s = .scalar .i32) by simpa using i32, ↓reduceIte, M.pure_ok,
+          Prod.mk.injEq] at rest
+        obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
+        refine ⟨fst₁, found.reach, found.fresh, fun op h n e => found.below n (by
+          simp at h; subst h e; simp [srcSlots]), ?_⟩
+        simp only [List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, pow,
+          Scalar.word_of_ne i32]
+        exact bytesEq _ (Nat.mod_eq_of_lt (show n < 2 ^ 64 by
+          have := Scalar.size_le_64 bits s; omega))
     | mem t o =>
       obtain rfl := atomSrc_mem_zero srcOk
       simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest

@@ -20,7 +20,9 @@ calls, references and `match`.
 
 The ranges do not depend on the width of a word: a `usize` operation is accepted only when its
 result is below `2^32`, the size on every target, and a conversion to `usize` only when its
-operand is at most `2^32 - 1`.
+operand is at most `2^32 - 1`. A range of a signed type is a range of two's-complement patterns, so
+a signed operation or conversion is analysed only on numbers below `Scalar.natBound`, which stand
+for themselves.
 -/
 
 @[expose] public section
@@ -44,7 +46,7 @@ def Scalar.minSize : Scalar → Nat
   | .bool => 2
   | .usize => 2 ^ 32
   | .i64 => 2 ^ 64
-  | .u32 => 2 ^ 32
+  | .u32 | .i32 => 2 ^ 32
 
 /-- The largest number of a scalar type on any target. -/
 def Scalar.maxAll : Scalar → Nat
@@ -52,7 +54,14 @@ def Scalar.maxAll : Scalar → Nat
   | .u8 => 255
   | .bool => 1
   | .usize | .i64 => 2 ^ 64 - 1
-  | .u32 => 2 ^ 32 - 1
+  | .u32 | .i32 => 2 ^ 32 - 1
+
+/-- The bound below which a number of a scalar type stands for itself as an integer on every
+target: half the size of a signed type, and the size on every target of an unsigned one. -/
+def Scalar.natBound : Scalar → Nat
+  | .i64 => 9223372036854775808
+  | .i32 => 2147483648
+  | s => s.minSize
 
 /-- The size of a scalar type on every target is at most its size on any one. -/
 theorem Scalar.minSize_le (width : Width) (s : Scalar) : s.minSize ≤ s.size width := by
@@ -64,6 +73,42 @@ theorem Scalar.lt_size_le_maxAll (width : Width) (s : Scalar) (n : Nat) (h : n <
     n ≤ s.maxAll := by
   cases s <;> simp [Scalar.maxAll, Scalar.size] at h ⊢ <;> try omega
   rcases width.valid with hw | hw <;> simp [hw] at h <;> omega
+
+/-- A number below a type's `natBound` is below its size. -/
+theorem Scalar.lt_size_of_lt (width : Width) {s : Scalar} {n : Nat} (h : n < s.natBound) :
+    n < s.size width := by
+  have := Scalar.minSize_le width s
+  have : s.natBound ≤ s.minSize := by cases s <;> simp [Scalar.natBound, Scalar.minSize]
+  omega
+
+/-- A number below a type's `natBound` stands for itself. -/
+theorem Scalar.toInt_of_lt (width : Width) {s : Scalar} {n : Nat} (h : n < s.natBound) :
+    s.toInt width n = n := by
+  unfold Scalar.toInt
+  cases hs : s.signed
+  · simp
+  · rcases Scalar.signed_cases hs with rfl | rfl <;> simp only [Scalar.natBound] at h
+    · have size : Scalar.size width .i64 = 18446744073709551616 := rfl
+      rw [ite_eq_right_iff.mpr (fun c => by
+        simp only [Bool.true_and, decide_eq_true_eq, size] at c; omega)]
+    · have size : Scalar.size width .i32 = 4294967296 := rfl
+      rw [ite_eq_right_iff.mpr (fun c => by
+        simp only [Bool.true_and, decide_eq_true_eq, size] at c; omega)]
+
+/-- An integer that is a number below a type's `natBound` fits the type, as that number. -/
+theorem Scalar.fits_ofInt_of_lt (width : Width) {s : Scalar} {n : Nat} (h : n < s.natBound) :
+    s.fits width n = true ∧ s.ofInt width n = n := by
+  have lt := Scalar.lt_size_of_lt width h
+  refine ⟨?_, by
+    simp only [Scalar.ofInt]
+    rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) (by exact_mod_cast lt)]; rfl⟩
+  cases hs : s.signed
+  · simp only [Scalar.fits, Scalar.minInt, Scalar.maxInt, hs, Bool.false_eq_true, ↓reduceIte,
+      decide_eq_true_eq]
+    omega
+  · rcases Scalar.signed_cases hs with rfl | rfl <;> simp only [Scalar.natBound] at h
+    · rw [Scalar.fits_i64]; simp only [decide_eq_true_eq]; omega
+    · rw [Scalar.fits_i32]; simp only [decide_eq_true_eq]; omega
 
 /-- Whether an element is a scalar of a type, when a type is given. -/
 def AVal.ElemHolds (width : Width) : Option Scalar → Val → Prop
@@ -124,11 +169,25 @@ def Atom.checkRange (env : AEnv) (ty : Scalar) (a : Atom) : Option (Nat × Nat) 
   | some (.range ty' lo hi) => if ty' = ty then some (lo, hi) else none
   | _ => none
 
+/-- The abstract value of a signed operation on ranges of numbers below the type's `natBound`,
+which stand for themselves, so the operation is the unsigned one. -/
+def BinOp.checkSigned (op : BinOp) (ty : Scalar) (a b : Nat × Nat) : Option AVal :=
+  match op with
+  | .add => if a.2 + b.2 < ty.natBound then some (.range ty (a.1 + b.1) (a.2 + b.2)) else none
+  | .sub => if b.2 ≤ a.1 then some (.range ty (a.1 - b.2) (a.2 - b.1)) else none
+  | .mul => if a.2 * b.2 < ty.natBound then some (.range ty (a.1 * b.1) (a.2 * b.2)) else none
+  | .div | .mod => if 0 < b.1 then some (.range ty 0 a.2) else none
+  | .shr => if b.2 < ty.shiftBits then some (.range ty 0 a.2) else none
+  | _ => none
+
 /-- The abstract value of a binary operation on ranges, when its obligation holds on them. -/
 def BinOp.check (op : BinOp) (ty : Scalar) (a b : Nat × Nat) : Option AVal :=
   let whole := AVal.range ty 0 ty.maxAll
-  -- the analysis leaves the signed arithmetic and right shift to the other tactics
-  if ty.signed && op.isSigned && op != .lt && op != .le then none else
+  -- a signed operation is analysed on numbers that stand for themselves, and a negative number
+  -- is left to the other tactics
+  if ty.signed && op.isSigned && op != .lt && op != .le then
+    if a.2 < ty.natBound ∧ b.2 < ty.natBound then op.checkSigned ty a b else none
+  else
   match op with
   | .add => if ty.hasArith ∧ a.2 + b.2 < ty.minSize then some (.range ty (a.1 + b.1) (a.2 + b.2))
     else none
@@ -152,7 +211,9 @@ def UnOp.check (op : UnOp) (ty : Scalar) (a : Nat × Nat) : Option AVal :=
   | .toU8 => if a.2 < 256 then some (.range .u8 a.1 a.2) else none
   | .toU8W => some (.range .u8 0 255)
   | .toUsize => if a.2 < 2 ^ 32 then some (.range .usize a.1 a.2) else none
-  | .conv _ | .convW _ => none
+  | .conv t => if ty != .bool && t != .bool && a.2 < ty.natBound && a.2 < t.natBound then
+      some (.range t a.1 a.2) else none
+  | .convW t => if ty.hasWrap && t.hasWrap then some (.range t 0 t.maxAll) else none
 
 /-- The variable a place is part of, when the place does not go through a reference. -/
 def Place.root? : Place → Option Nat
@@ -373,6 +434,52 @@ theorem Atom.checkRange_sound {width : Width} (vars : Described width) {a : Atom
   obtain ⟨v, hv, n, rfl, h1, h2, h3⟩ := Atom.check_sound vars hc
   exact ⟨⟨(lo, hi), n, h1, h2, h3⟩, rfl, by simp [Atom.evalScalar, hv]⟩
 
+/-- A result that is a number below its type's `natBound` is that number, which a range around it
+describes. -/
+theorem Scalar.result_of_lt {width : Width} {ty : Scalar} {n lo hi : Nat} {ok : Bool}
+    (h : n < ty.natBound) (hok : ok = true) (hlo : lo ≤ n) (hhi : n ≤ hi) :
+    ∃ v, ty.result ok (ty.ofInt width n) = some v ∧ (AVal.range ty lo hi).Holds width v := by
+  rw [(Scalar.fits_ofInt_of_lt width h).2, hok]
+  exact ⟨_, rfl, n, rfl, hlo, hhi, Scalar.lt_size_of_lt width h⟩
+
+/-- A signed operation that the analysis accepts on ranges of numbers below the type's
+`natBound` is defined on every two numbers in them, and its abstract value describes the
+result. -/
+theorem BinOp.checkSigned_sound {width : Width} {ty : Scalar} {op : BinOp} {a1 a2 b1 b2 a b : Nat}
+    {av : AVal} (ha1 : a1 ≤ a) (ha2 : a ≤ a2) (hb1 : b1 ≤ b) (hb2 : b ≤ b2)
+    (aBound : a2 < ty.natBound) (bBound : b2 < ty.natBound)
+    (h : op.checkSigned ty (a1, a2) (b1, b2) = some av) :
+    ∃ v, op.applySigned width ty a b = some v ∧ av.Holds width v := by
+  have x := Scalar.toInt_of_lt width (Nat.lt_of_le_of_lt ha2 aBound)
+  have y := Scalar.toInt_of_lt width (Nat.lt_of_le_of_lt hb2 bBound)
+  have := Nat.mul_le_mul ha2 hb2; have := Nat.mul_le_mul ha1 hb1
+  have := Nat.div_le_self a b; have := Nat.mod_le a b; have := Nat.shiftRight_le a b
+  cases op <;> simp only [BinOp.checkSigned] at h <;> (try split at h) <;> cases h <;>
+    simp only [BinOp.applySigned, x, y]
+  case add =>
+    rw [← Int.natCast_add]
+    exact Scalar.result_of_lt (by omega) (Scalar.fits_ofInt_of_lt width (s := ty) (by omega)).1
+      (by omega) (by omega)
+  case sub =>
+    rw [← Int.ofNat_sub (by omega)]
+    exact Scalar.result_of_lt (by omega) (Scalar.fits_ofInt_of_lt width (s := ty) (by omega)).1
+      (by omega) (by omega)
+  case mul =>
+    rw [← Int.natCast_mul]
+    exact Scalar.result_of_lt (by omega) (Scalar.fits_ofInt_of_lt width (s := ty) (by omega)).1
+      (by omega) (by omega)
+  case div =>
+    refine Scalar.result_of_lt (ty := ty) (n := a / b) (by omega) ?_ (Nat.zero_le _) (by omega)
+    have : (b : Int) ≠ 0 := by omega
+    have : (b : Int) ≠ -1 := by omega
+    simp [*]; omega
+  case mod =>
+    refine Scalar.result_of_lt (ty := ty) (n := a % b) (by omega) ?_ (Nat.zero_le _) (by omega)
+    simp only [bne_iff_ne, ne_eq]; omega
+  case shr =>
+    refine Scalar.result_of_lt (ty := ty) (n := a >>> b) (by omega) ?_ (Nat.zero_le _) (by omega)
+    simp only [decide_eq_true_eq]; omega
+
 /-- A binary operation that the analysis accepts on two ranges is defined on every two numbers
 in them, and its abstract value describes the result. -/
 theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width ty) {op : BinOp}
@@ -395,7 +502,14 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
   -- any other operation the analysis accepts reads the numbers as natural numbers
   simp only [BinOp.check] at h
   split at h
-  · cases h
+  · -- a signed operation on numbers that stand for themselves
+    rename_i signed
+    simp only [Bool.and_eq_true] at signed
+    split at h
+    · have cond : (ty.signed && op.isSigned) = true := by simp [signed.1.1.1, signed.1.1.2]
+      simp only [BinOp.apply, cond, ↓reduceIte]
+      exact BinOp.checkSigned_sound ha1 ha2 hb1 hb2 ‹_ ∧ _›.1 ‹_ ∧ _›.2 h
+    · cases h
   rename_i unsigned
   rw [BinOp.apply_of_nat (by cases op <;> simp_all [BinOp.isSigned])]
   clear unsigned
@@ -436,7 +550,26 @@ theorem UnOp.check_sound {width : Width} {ty : Scalar} (arg : Ranged width ty) {
   obtain ⟨⟨a1, a2⟩, a, ha1, ha2, ha⟩ := arg
   dsimp only at h ha1 ha2 ⊢
   have : 2 ^ 32 - 1 ≤ width.max := by rcases width.valid with h | h <;> simp [Width.max, h]
-  cases op <;> simp only [UnOp.check] at h <;> (try split at h) <;> (try cases h) <;>
+  cases op
+  -- a conversion of numbers that stand for themselves keeps them
+  case conv t =>
+    simp only [UnOp.check] at h; split at h <;> cases h
+    rename_i hc
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at hc
+    obtain ⟨fits, ofInt⟩ := Scalar.fits_ofInt_of_lt width (s := t) (n := a) (by omega)
+    simp only [UnOp.apply, Scalar.toInt_of_lt width (s := ty) (by omega : a < ty.natBound), fits,
+      Bool.and_true, ofInt]
+    have cond : (ty != .bool && t != .bool) = true := by simp [hc.1.1.1, hc.1.1.2]
+    simp only [cond, ↓reduceIte]
+    exact ⟨_, rfl, a, rfl, ha1, ha2, Scalar.lt_size_of_lt width (by omega)⟩
+  -- a conversion that wraps stays in the whole range of the target
+  case convW t =>
+    simp only [UnOp.check] at h; split at h <;> cases h
+    rename_i hc
+    simp only [UnOp.apply, hc, ↓reduceIte, Scalar.ofInt_toInt]
+    exact ⟨_, rfl, AVal.holds_whole (Nat.mod_lt _
+      (Nat.pos_of_dvd_of_pos (Scalar.size_dvd width t) (by decide)))⟩
+  all_goals simp only [UnOp.check] at h <;> (try split at h) <;> (try cases h) <;>
     simp only [UnOp.apply]
   -- `not` stays in the whole range of its type
   · rename_i hc

@@ -264,6 +264,7 @@ theorem size_pow (s : Scalar) : ∃ k, s.size .w64 = 2 ^ k := by
   · exact ⟨64, rfl⟩
   · exact ⟨64, rfl⟩
   · exact ⟨32, rfl⟩
+  · exact ⟨32, rfl⟩
 
 /-- An operation on numbers of a scalar type gives a value of its result type. -/
 theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : Nat} {ty : Ty}
@@ -273,8 +274,8 @@ theorem binOp_ok {tys : List Ty} {bound : Nat} {op : BinOp} {s : Scalar} {a b : 
   obtain ⟨k, pow⟩ := size_pow s
   -- a signed operation gives an `Int64` modulo its size, or a comparison's `Bool`
   by_cases signed : (s.signed && op.isSigned) = true
-  · obtain rfl := Scalar.eq_i64 (Bool.and_eq_true _ _ ▸ signed).1
-    simp only [BinOp.apply, signed, ↓reduceIte] at applied
+  · rcases Scalar.signed_cases (Bool.and_eq_true _ _ ▸ signed).1 with rfl | rfl <;>
+    simp only [BinOp.apply, signed, ↓reduceIte] at applied <;>
     cases op <;> simp only [Check.binTy] at typed <;> (try split at typed) <;> cases typed <;>
       simp only [BinOp.applySigned, Scalar.result] at applied <;> (try split at applied) <;>
       cases applied <;> refine .of_fits rfl (fits_scalar.mpr ⟨_, rfl, ?_⟩) <;>
@@ -320,7 +321,7 @@ theorem unOp_ok {tys : List Ty} {bound : Nat} {op : UnOp} {s : Scalar} {a : Nat}
   cases op
   case conv t =>
     simp only [Check.unTy] at typed; (repeat' split at typed) <;> cases typed
-    obtain ⟨rfl, lt⟩ := UnOp.conv_number applied fitsA
+    obtain ⟨_, rfl, lt, -⟩ := UnOp.conv_word applied fitsA
     exact .of_fits rfl (fits_scalar.mpr ⟨_, rfl, lt⟩)
   case convW t =>
     simp only [Check.unTy] at typed; (repeat' split at typed) <;> cases typed
