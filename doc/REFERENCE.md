@@ -206,6 +206,18 @@ mp def writeOk (unused : UInt64) : Unit := do
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
 `String`.
 
+A fill `.replicate n x`, also written `Vector.replicate n x`, is the array literal of `n` copies of
+`x`, which is a numeral or a character. Its count may be written `_` where an array type is
+expected, and the type's length gives it. The operator `++` joins string literals, fills and array
+literals into one array literal, so text followed by padding is written as one literal:
+
+```lean
+mp def padded (u : Unit) : Arr UInt8 8 := #b"ab\x00" ++ #v[7, 'c'] ++ .replicate _ 0xff
+```
+
+A fill and a join mean what Lean's `Vector.replicate` and `++` on vectors mean, so a contract may
+use them over `#b"…"`, `#x"…"` and `#v[…]`.
+
 ### Structures and enums
 
 A Lean structure or inductive type becomes usable in Millipede when it is declared with
@@ -1103,12 +1115,12 @@ and an exclusive slice afterwards holds the answer's bytes from its front and it
 them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
 argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
 descriptor is whatever the system answers, so a program compares a count with the slice's length
-before using it. `Millipede/Lib/Sys.lean` declares these externs, answering an `Int64`, with
-`openAt` and `socketRecvFrom`, and the older forms that answer a word or a size, such as `sysRead`,
-in which an error reads as a number of at least `2^63`, with `openPath`, `recvFrom` and
-`clockTime`, C functions of
-`scripts/examples/sys.c` for `openat`, `recvfrom` and `clock_gettime`, whose buffers are not an
-address followed by a length.
+before using it. `Millipede/Lib/Sys.lean` declares these externs answering an `Int64`, such as
+`fdRead`, and keeps `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom` and `sysExit`, which answer a
+word or a size, in which an error reads as a number of at least `2^63`. It also declares C functions
+of `scripts/examples/sys.c` for the system calls whose arguments a slice does not give, which are
+`openAt` for `openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockGet` for
+`clock_gettime`, `fdPoll` and `fdIoctl` for `poll` and `ioctl`, and `fdNonblock` for `fcntl`.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 

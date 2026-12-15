@@ -10,7 +10,7 @@ public import Millipede.Examples.WgIo
 opens the device. The device is the TUN interface `IFNAME`, which `/dev/net/tun` and the request
 `TUNSETIFF` of `ioctl` make, or, when the configuration names `MillipedeDeviceFd`, that inherited
 descriptor, which a test passes in. Past this point the peer treats both alike: it reads one IPv4
-packet per `read` and writes one per `write`.
+or IPv6 packet per `read` and writes one per `write`.
 
 A configuration that cannot be read or parsed ends the program with status 2 and a line on
 standard error naming the line of the file at fault, and a system call that fails ends it with
@@ -46,23 +46,20 @@ theorem quiet_nonblock {e : Event} (h : e.call.name = .cfn "mp_nonblock") : Quie
 attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 mp def failLine (line : UInt64) ensures Trace.Always Quiet events : Unit := do
-  let mut buf : Arr UInt8 64 := #v['w', 'g', ':', ' ', 'c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'i',
-    'n', 'e', ' ', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut digits : Arr UInt8 20 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut buf : Arr UInt8 64 := "wg: config line " ++ .replicate _ 0
+  let mut digits : Arr UInt8 20 := .replicate _ 0
   let first := decimal line (&mut digits)
   let mut pos : usize := 16
   for k in 0...<20 invariant pref _ => 16 ≤ pos' ∧ pos' ≤ 16 + pref.length do
     if first ≤ k then
       buf[pos] := digits[k]
       pos := pos + 1
-  let tail : Arr UInt8 16 := #v[' ', 'i', 's', ' ', 'm', 'a', 'l', 'f', 'o', 'r', 'm', 'e', 'd',
-    '\n', 0, 0]
+  let tail : Arr UInt8 16 := #b" is malformed\n\x00\x00"
   for i in 0...<14 do
     buf[pos + i] := tail[i]
   -- the first byte, `w`, stated again for the monitor
-  buf[0] := 119
-  let _ := sysWrite 2 (&buf[0...<pos + 14])
+  buf[0] := 'w'
+  let _ := fdWrite 2 (&buf[0...<pos + 14])
   let _ := sysExit 2
 
 -- Read the configuration file that argument 2 of the command line names into `text`, and parse it
@@ -70,26 +67,22 @@ mp def failLine (line : UInt64) ensures Trace.Always Quiet events : Unit := do
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_of_reads in
-mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf : &mut Conf)
+mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (conf : &mut Conf)
     ensures Trace.Always Quiet events : Bool := do
-  let fd := openArg (&mut line) 2 0xFFFFFFFFFFFFFFFF
-  if fd ≥ 0x8000000000000000 then
-    let what : Arr UInt8 31 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 't',
-      'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
+  let fd := openArg (&mut line) 2 (-1)
+  if fd < 0 then
+    let what : Arr UInt8 31 := "cannot open the configuration  "
     fail (&what[0...<29]) 2
     return false
-  let n := sysRead fd (&mut text[0...<4096])
-  let _ := sysClose fd
-  if n ≥ 4096 then
-    let what : Arr UInt8 31 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', ' ', 't',
-      'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
+  let n := fdRead fd.toUInt64 (&mut text[0...<textSize])
+  let _ := fdClose fd.toUInt64
+  if n < 0 || n ≥ textSize then
+    let what : Arr UInt8 31 := "cannot read the configuration  "
     fail (&what[0...<29]) 2
     return false
-  let bad := parseConf (&text) n (&mut conf)
+  let bad := parseConf (&text) n.toUsize (&mut conf)
   if bad == 0xFFFFFFFFFFFFFFFF then
-    let what : Arr UInt8 49 := #v['c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'a', 'c', 'k', 's', ' ',
-      'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'P', 'u', 'b', 'l', 'i', 'c',
-      'K', 'e', 'y', ' ', 'o', 'r', ' ', 'E', 'n', 'd', 'p', 'o', 'i', 'n', 't', ' ', ' ', ' ']
+    let what : Arr UInt8 49 := "config lacks PrivateKey, a peer or a PublicKey   "
     fail (&what[0...<46]) 2
     return false
   if bad != 0 then
@@ -97,74 +90,68 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf 
     return false
   return true
 
--- Take the configuration `conf` into the interface and the peer's configuration, and compute the
--- interface's public key.
-mp def applyConf (conf : &Conf) (iface : &mut Iface) (pc : &mut PeerConf) : Unit := do
+-- Take the interface's part of the configuration `conf`, and compute its public key.
+mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do
   iface.priv := conf.priv
   iface.limits := conf.limits
-  pc.statics.peer := conf.peer
-  pc.psk := conf.psk
-  pc.endpoint := conf.endpoint
-  pc.allowed := conf.allowed
-  pc.keepalive := conf.opts.persistentKeepalive
-  publicKey (&iface.priv) (&mut pc.statics.pub)
+  iface.routes := conf.routes
+  iface.peers := conf.opts.peers
+  publicKey (&iface.priv) (&mut iface.pub)
 
--- Open `/dev/urandom` into `rand`: its descriptor, or a number of at least `2^63` on an error.
+-- Open `/dev/urandom` into `rand`: its descriptor, or a negated error number.
 attribute [local grind =] Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_open in
-mp def openRandom (rand : &mut UInt64) ensures Trace.Always Quiet events : Unit := do
-  let random : Arr UInt8 12 := #v['/', 'd', 'e', 'v', '/', 'u', 'r', 'a', 'n', 'd', 'o', 'm']
-  rand := openPath (&random[0...<12]) 0 0
+mp def openRandom (rand : &mut Int64) ensures Trace.Always Quiet events : Unit := do
+  let random : Arr UInt8 12 := "/dev/urandom"
+  rand := openAt (&random[0...<12]) 0 0
 
 -- A non-blocking UDP socket, bound to the port `port` of every address when it is not 0: its
--- descriptor, or a number of at least `2^63` on an error.
+-- descriptor, or a negative number on an error.
 attribute [local grind =] Quiet in
-mp def openSocket (port : UInt64) ensures Trace.Always Quiet events : UInt64 := do
+mp def openSocket (port : UInt64) ensures Trace.Always Quiet events : Int64 := do
   if port > 65535 then
-    return 0xFFFFFFFFFFFFFFFF
-  let fd := sysSocket 2 0x802 0
-  if fd ≥ 0x8000000000000000 || port == 0 then
+    return -1
+  let fd := socketOpen 2 0x802 0
+  if fd < 0 || port == 0 then
     return fd
   let addr : Arr UInt8 16 := #v[2, 0, lowByte (port >>> 8), lowByte port, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0]
-  let bound := sysBind fd (&addr[0...<16])
+  let bound := socketBind fd.toUInt64 (&addr[0...<16])
   if bound != 0 then
-    return 0xFFFFFFFFFFFFFFFF
+    return -1
   return fd
 
 -- The TUN interface whose name is argument 1 of the command line in `line`, non-blocking and
--- without the header of packet information: its descriptor, or a number of at least `2^63` on an
--- error.
+-- without the header of packet information: its descriptor, or a negative number on an error.
 attribute [local grind =] Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_of_reads quiet_open quiet_ioctl in
-mp def openTun (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : UInt64 := do
+mp def openTun (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : Int64 := do
   let len := readCmdline (&mut line)
   let start := argStart (&line) len 1
   let stop := argEnd (&line) len start
   if stop - start == 0 || stop - start > 15 then
-    return 0xFFFFFFFFFFFFFFFF
-  let path : Arr UInt8 12 := #v['/', 'd', 'e', 'v', '/', 'n', 'e', 't', '/', 't', 'u', 'n']
-  let fd := openPath (&path[0...<12]) 0x802 0
-  if fd ≥ 0x8000000000000000 then
+    return -1
+  let path : Arr UInt8 12 := "/dev/net/tun"
+  let fd := openAt (&path[0...<12]) 0x802 0
+  if fd < 0 then
     return fd
-  let mut ifreq : Arr UInt8 40 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x10, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ifreq : Arr UInt8 40 := .replicate 16 0 ++ #v[0x01, 0x10] ++ .replicate _ 0
   for i in 0...<15 do
     if start + i < stop then
       ifreq[i] := line[start + i]
-  let set := ioctl fd 0x400454ca (&mut ifreq[0...<40])
+  let set := fdIoctl fd.toUInt64 0x400454ca (&mut ifreq[0...<40])
   if set != 0 then
-    return 0xFFFFFFFFFFFFFFFF
+    return -1
   return fd
 
 -- The device: the descriptor `fd` that the configuration names, or else the TUN interface that
 -- argument 1 of the command line in `line` names.
 mp def openDevice (fd : UInt64) (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events :
-    UInt64 := do
+    Int64 := do
   if fd != 0xFFFFFFFFFFFFFFFF then
-    return fd
+    return bitsToInt64 fd
   return openTun (&mut line)
 
 -- Read the configuration, open `/dev/urandom`, the socket and the device, and read the clock:
@@ -172,23 +159,23 @@ mp def openDevice (fd : UInt64) (line : &mut Arr UInt8 4096) ensures Trace.Alway
 attribute [local grind =] Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_nonblock in
-mp def setup (iface : &mut Iface) (pc : &mut PeerConf) (input : &mut Input)
+mp def setup (iface : &mut Iface) (input : &mut Input)
     ensures Trace.Always Quiet events : Bool := do
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false
-  applyConf (&input.conf) (&mut iface) (&mut pc)
-  let what : Arr UInt8 32 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 'a',
-    ' ', 'd', 'e', 's', 'c', 'r', 'i', 'p', 't', 'o', 'r', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ']
-  openRandom (&mut iface.rand)
+  applyConf (&input.conf) (&mut iface)
+  let what : Arr UInt8 32 := "cannot open a descriptor        "
+  let mut rand : Int64 := 0
+  openRandom (&mut rand)
   let udp := openSocket input.conf.opts.listenPort
-  iface.udp := udp
   let dev := openDevice input.conf.opts.deviceFd (&mut input.line)
-  iface.dev := dev
-  if iface.rand ≥ 0x8000000000000000 || udp ≥ 0x8000000000000000 ||
-      dev ≥ 0x8000000000000000 then
+  if rand < 0 || udp < 0 || dev < 0 then
     fail (&what[0...<24]) 1
     return false
-  let blocking := setNonblock dev
+  iface.rand := rand.toUInt64
+  iface.udp := udp.toUInt64
+  iface.dev := dev.toUInt64
+  let blocking := fdNonblock iface.dev
   if blocking != 0 then
     fail (&what[0...<24]) 1
     return false

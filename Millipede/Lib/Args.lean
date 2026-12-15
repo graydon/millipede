@@ -80,16 +80,17 @@ mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
   return stop
 
 /- Open for reading the path that argument `index` of the command line names, with `buf` to hold
-the command line: the descriptor, or `absent` when there is no such argument. -/
+the command line: the descriptor or a negated error number, or `absent` when there is no such
+argument. -/
 attribute [local grind =] ReadsFile in
-mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : UInt64)
-    ensures Trace.Always ReadsFile events : UInt64 := do
+mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : Int64)
+    ensures Trace.Always ReadsFile events : Int64 := do
   let len := readCmdline (&mut buf)
   let start := argStart (&buf) len index
   if start ≥ len then
     return absent
   let stop := argEnd (&buf) len start
-  return bitsToUInt64 (openAt (&buf[start...<stop]) 0 0)
+  return openAt (&buf[start...<stop]) 0 0
 
 end Millipede.Lib.Args
 

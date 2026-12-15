@@ -27,8 +27,17 @@ source's. `scripts/test-a64.sh` and `scripts/test-rv64.sh` run the same programs
 `scripts/test-pe.sh` runs the Windows executables under wine. `scripts/test-macho.sh` checks the
 macOS files with the LLVM tools, since no macOS machine runs here. `scripts/test-abi.sh` runs
 compiled code against C compiled by gcc or clang in both directions on the three Linux targets,
-62 cases on AArch64 and RISC-V 64, including results through a hidden pointer, which AArch64
-passes in `x8` as AAPCS64 does.
+69 cases on x86-64 and 71 on AArch64 and RISC-V 64, including `Int64` and `UInt32` arguments and
+results, and results through a hidden pointer, which AArch64 passes in `x8` as AAPCS64 does.
+
+Besides `UInt64`, `UInt8`, `Bool` and sizes, a program may use the signed `Int64` and the unsigned
+`UInt32`. Core holds each as a number in a word, an `Int64` as its two's-complement bit pattern,
+and lowering gives an operation on an `Int64` a signed division, remainder, right shift or
+comparison, which every target selects and every proof of the compiler covers. The system calls of
+`Lib/Sys.lean` have forms that answer an `Int64`, so an error reads as a negative number, and
+`Lib/Io.lean`, `Lib/Args.lean` and some examples use them. A byte string may be written as a
+literal, `"text"`, `#b"…"` or `#x"…"`, which the elaborator expands to the array literal of its
+bytes before anything else sees it, so no proof depends on literals.
 
 `scripts/test-examples.sh` and `scripts/test-multimodule.sh` compile the example programs, link
 them with `mp build`, which writes a ledger beside each executable and refuses a program with an
@@ -54,12 +63,16 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
   and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
-- `wg`, the initiator of WireGuard sessions with one peer, a tunnel endpoint on a TUN interface
-  or an inherited descriptor that reads a `wg setconf` file, rekeys, resends initiations and sends
-  keepalives on timers, written in constant-time mode from the primitives above, whose steps are
-  proved to conform to a monitor in which a session starts only after an initiation and a
-  response and the counters of each session strictly increase below the protocol's limit, and
-  whose window of counters received is proved to accept each at most once;
+- `wg`, a WireGuard endpoint for up to 16 peers, as initiator and as responder, a tunnel endpoint on
+  a TUN interface or an inherited descriptor that reads a `wg setconf` file, listens on its
+  `ListenPort`, routes IPv4 and IPv6 packets by `AllowedIPs`, follows a roaming peer, rekeys,
+  resends initiations and sends keepalives on timers, and exits when its device is closed, written
+  in constant-time mode from the primitives above, whose steps are proved to conform to a monitor in
+  which a session starts only after the handshake message it answers or that answers it, a
+  responder's only after its first transport message arrives, and the counters of each session
+  strictly increase below the protocol's limit, whose routing lookup is proved against a pure
+  specification of the longest prefix, and whose window of counters received is proved to refuse
+  a counter once it has been marked;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
@@ -72,26 +85,46 @@ make `gunzip` fail. The AEAD matches OpenSSL's libcrypto on generated inputs and
 RFC 8439, X25519 matches OpenSSL and BLAKE2s Python's `hashlib`, and the CRC-32 of `crcRecords`
 and of the LZ4 frame matches zlib's. `wg` carries thousands of packets each way through its
 device with boringtun 0.6 in a Rust harness, across rekeys, with packets out of order, duplicated,
-older than its window, forged or from outside `AllowedIPs`, which it must refuse, and with a lost
-initiation and keepalives; `scripts/examples/wg/tun-test.sh` pings through a real TUN interface
-where the capability to make one is granted, which it is not here. The other reactors are compared with the Python reference
+older than its window, forged or from outside `AllowedIPs`, which it must refuse, with a lost
+initiation and keepalives, as responder to boringtun's initiation on its `ListenPort`, following
+boringtun to a new port, and with two boringtun peers of nested IPv4 and IPv6 networks, to which it
+must route by the longest prefix, and against boringtun under load, which answers its initiations
+with cookie replies until one carries the cookie's MAC, and it must exit with 0 when the other end
+of its device closes; `scripts/examples/wg/tun-test.sh` pings through a real TUN
+interface where the capability to make one is granted, which it is not here. The other reactors
+are compared with the Python reference
 `scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`
 and `kvClient` run against each other over pipes.
 
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
-budget of 100,000 lines with its proofs, holds 79,045, of which `Compile` has 27,234, `Meta`
-10,491, `Target` 10,608, `Backend` 8,385, `Link` 6,991, `Object` 6,270, `Core` 4,613, `Translate`
-2,295 and `Lib` 2,024. The examples, 9,929 lines, and the tests, 8,701, are counted apart.
+budget of 100,000 lines with its proofs, holds 81,201, of which `Compile` has 27,428, `Target`
+11,230, `Meta` 10,906, `Backend` 8,656, `Link` 6,999, `Object` 6,270, `Core` 4,850, `Translate`
+2,551 and `Lib` 2,172. The examples, 13,241 lines, and the tests, 8,938, are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
-clean build exceeds the budget of five minutes for a build cycle. The slowest modules are the
-examples, of which `Lz4Encode` takes about 110 seconds to elaborate, and `WireA`, `Aead`,
-`Deflate` and `Field25519` 90 to 180 seconds each, and the
-slowest modules of the library, such as `Translate.Sound` and `Lib.Links`, take about 45
-seconds.
+clean build exceeds the budget of five minutes for a build cycle. The compiler is linked into two
+shared objects. A module of a program waits for `MillipedeElab`, the modules that the elaborator
+runs or cites, and not for the rest of the compiler, so programs start about 135 seconds into a
+clean build while the proofs about the compiler build beside them. The longest chain of programs'
+modules runs through `Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard modules, and
+`scripts/build-profile.sh` prints the times of a build and its critical path.
+
+## Speed
+
+`scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
+`gcc -O1`, and times both on the same arguments. In one run on the shared development machine,
+Millipede's code took 1.01 times gcc's time for the FNV hash, 1.41 for the CRC-32 and 1.35 for
+ChaCha20's double round. The five functions of `Examples/Basic.lean` took 1.3 to 4.4 times gcc's
+time, and four of them miss the goal of twice gcc's time. The double round is 407 instructions
+against gcc's 305.
+
+`aeadSeal` of ChaCha20-Poly1305 seals 16 KiB at 43 MB/s on x86-64, against 380 MB/s for OpenSSL
+without SIMD and 1200 MB/s with it, and under callgrind half of the instructions it executes are
+the double rounds'. With packets of 1400 bytes, `wg` uses about 47 µs of CPU for each packet,
+system calls included, and 85% of the instructions it executes are the AEAD's.
 
 ## Gaps
 
