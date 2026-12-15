@@ -136,6 +136,12 @@ implementations each is tested against.
   bound of 255 ran the kernel out of depth.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
+- The crypto modules name their sizes, masks, rotations, initialisation vectors and clamps as
+  documented `abbrev`s. A named constant in a body is replaced by its value in the normal form, so
+  the proofs and the code are as they were. One in a contract or an invariant stays a name, which
+  `omega` does not unfold, so each proof that bounds by it lists it for `simp`: `round` needed
+  `roundCount`. The contracts that other modules cite, such as `aeadSeal`'s `pt.len + 16`, keep
+  their numerals.
 
 ## WireGuard against boringtun (W1, W2, W3)
 
