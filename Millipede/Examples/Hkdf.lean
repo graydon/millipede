@@ -40,16 +40,16 @@ mp def hmacInto (key : &Arr (Labeled ℓ UInt8) hashLen) (msg : &Arr (Labeled �
     (msgLen : usize) (tail : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) hashLen)
     requires msgLen ≤ blockLen ∧ tail.len ≤ maxLen : Unit := do
   -- the inner hash: the padded key's block, then the message
-  let mut head : Arr (Labeled ℓ UInt8) headCap := zeroHead.make ()
+  let mut head : Arr (Labeled ℓ UInt8) headCap := .replicate _ 0
   for i in 0...<hashLen do
     head[i] := key[i] ^^^ ipad
   for i in hashLen...<blockLen do
     head[i] := ipad
   for i in 0...<min msgLen blockLen do
     head[blockLen + i] := msg[i]
-  let mut st : Arr (Labeled ℓ UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  let mut st : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
   hashInto hashParam (&head) (blockLen + msgLen) tail (&mut st)
-  let mut inner : Arr (Labeled ℓ UInt8) hashLen := zeroHash.make ()
+  let mut inner : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   putHash (&st) (&mut inner)
   -- the outer hash: the padded key's block, then the inner hash
   for i in 0...<hashLen do
@@ -64,7 +64,7 @@ mp def hmacInto (key : &Arr (Labeled ℓ UInt8) hashLen) (msg : &Arr (Labeled �
 -- HMAC-BLAKE2s of `data` under `key`, 32 bytes into `out`.
 mp def hmac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     (out : &mut Arr (Labeled ℓ UInt8) hashLen) requires data.len ≤ maxLen : Unit := do
-  let msg : Arr (Labeled ℓ UInt8) blockLen := zeroBlock.make ()
+  let msg : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   hmacInto (&key) (&msg) 0 data (&mut out)
 
 -- The output after `prev` in the key derivation from `t0`: HMAC under `t0` of the first `prevLen`
@@ -72,7 +72,7 @@ mp def hmac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8
 mp def kdfNext (t0 : &Arr (Labeled ℓ UInt8) hashLen) (prev : &Arr (Labeled ℓ UInt8) hashLen)
     (prevLen : usize) (i : UInt8) (out : &mut Arr (Labeled ℓ UInt8) hashLen)
     requires prevLen ≤ hashLen : Unit := do
-  let mut msg : Arr (Labeled ℓ UInt8) blockLen := zeroBlock.make ()
+  let mut msg : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   for k in 0...<min prevLen hashLen do
     msg[k] := prev[k]
   msg[prevLen] := i
@@ -83,7 +83,7 @@ mp def kdfNext (t0 : &Arr (Labeled ℓ UInt8) hashLen) (prev : &Arr (Labeled ℓ
 mp def kdfKey (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t0 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
-  let mut msg : Arr (Labeled ℓ UInt8) blockLen := zeroBlock.make ()
+  let mut msg : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   for k in 0...<min inLen hashLen do
     msg[k] := input[k]
   let none : Arr UInt8 1 := #v[0]
@@ -94,7 +94,7 @@ mp def kdfKey (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled �
 mp def kdf1 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
-  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := zeroHash.make ()
+  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   kdfKey (&key) (&input) inLen (&mut t0)
   kdfNext (&t0) (&t0) 0 1 (&mut t1)
 
@@ -102,7 +102,7 @@ mp def kdf1 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ 
 mp def kdf2 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 t2 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
-  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := zeroHash.make ()
+  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   kdfKey (&key) (&input) inLen (&mut t0)
   kdfNext (&t0) (&t0) 0 1 (&mut t1)
   kdfNext (&t0) (&t1) hashLen 2 (&mut t2)
@@ -111,7 +111,7 @@ mp def kdf2 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ 
 mp def kdf3 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 t2 t3 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
-  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := zeroHash.make ()
+  let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   kdfKey (&key) (&input) inLen (&mut t0)
   kdfNext (&t0) (&t0) 0 1 (&mut t1)
   kdfNext (&t0) (&t1) hashLen 2 (&mut t2)

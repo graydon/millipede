@@ -106,7 +106,7 @@ mp def keyBlock (kw : &Arr (Secret UInt64) 8) (counter : UInt64) (nw : &Arr UInt
     (ks : &mut Arr (Secret UInt64) 16)
     ensures Words (nats kw) → Words (nats nw) →
       nats ks' = blockOf (stateOf (nats kw) counter (nats nw)) : Unit := do
-  let mut st : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut st : Arr (Secret UInt64) 16 := .replicate _ 0
   chachaState (&kw) counter (&nw) (&mut st)
   chachaBlock (&st) (&mut ks)
 
@@ -218,7 +218,7 @@ mp def encryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[S
     ensures Words (nats kw) → Words (nats nw) →
       ct'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
     Unit := do
-  let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ks : Arr (Secret UInt64) 16 := .replicate _ 0
   let blocks := src.len / chachaBlockLen
   -- the blocks before `b` are added
   for b in 0...<min blocks maxChachaBlocks invariant pref _ => Words (nats kw) → Words (nats nw) →
@@ -386,7 +386,7 @@ mp def decryptInto (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (src : &[U
     ensures Words (nats kw) → Words (nats nw) →
       pt'.toList.map UInt8.toNat = encryptWords (nats kw) 1 (nats nw) (src.toList.map UInt8.toNat) :
     Unit := do
-  let mut ks : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ks : Arr (Secret UInt64) 16 := .replicate _ 0
   let blocks := src.len / chachaBlockLen
   -- the blocks before `b` are added
   for b in 0...<min blocks maxChachaBlocks invariant pref _ => Words (nats kw) → Words (nats nw) →
@@ -469,9 +469,9 @@ mp def macTag (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt64 3) (aad ct : &[UIn
     ensures Words (nats kw) → Words (nats nw) → Words (nats tag') ∧
       serialize (nats tag') = Rfc8439.mac ((serialize (blockOf (stateOf (nats kw) 0 (nats nw)))).take 32)
         (Rfc8439.macData (aad.toList.map UInt8.toNat) (ct.toList.map UInt8.toNat)) : Unit := do
-  let mut otk : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut otk : Arr (Secret UInt64) 16 := .replicate _ 0
   keyBlock (&kw) 0 (&nw) (&mut otk)
-  let mut st : Poly := ⟨#v[0, 0, 0, 0, 0], #v[0, 0, 0, 0, 0], #v[0, 0, 0, 0]⟩
+  let mut st : Poly := ⟨.replicate _ 0, .replicate _ 0, .replicate _ 0⟩
   polyInit (&otk) (&mut st)
   polyPadded (&mut st) aad
   polyPadded (&mut st) ct
@@ -617,12 +617,12 @@ mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8]
   if maxLen < aad.len || maxLen < n then return err ()
   if out.len < tagLen then return err ()
   if out.len - tagLen < n then return err ()
-  let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  let mut kw : Arr (Secret UInt64) 8 := .replicate _ 0
   keyWords (&key) (&mut kw)
-  let mut nw : Arr UInt64 3 := #v[0, 0, 0]
+  let mut nw : Arr UInt64 3 := .replicate _ 0
   nonceWords (&nonce) (&mut nw)
   encryptInto (&kw) (&nw) pt (&mut out[0...<n])
-  let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
+  let mut tag : Arr (Secret UInt64) 4 := .replicate _ 0
   macTag (&kw) (&nw) aad (&out[0...<n]) (&mut tag)
   storeTag (&mut out[n...<n + tagLen]) (&tag)
   return ok (n + tagLen)
@@ -699,11 +699,11 @@ mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &
     Result Unit usize := do
   if maxLen < aad.len || maxLen < ct.len then return err ()
   if out.len < ct.len || received.len != tagLen then return err ()
-  let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  let mut kw : Arr (Secret UInt64) 8 := .replicate _ 0
   keyWords (&key) (&mut kw)
-  let mut nw : Arr UInt64 3 := #v[0, 0, 0]
+  let mut nw : Arr UInt64 3 := .replicate _ 0
   nonceWords (&nonce) (&mut nw)
-  let mut tag : Arr (Secret UInt64) 4 := #v[0, 0, 0, 0]
+  let mut tag : Arr (Secret UInt64) 4 := .replicate _ 0
   macTag (&kw) (&nw) aad ct (&mut tag)
   let mut diff := 0
   -- the difference is zero while each word of the tag is the word of the bytes received

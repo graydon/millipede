@@ -476,7 +476,7 @@ mp prove polyBlock by
 set_option mp.autoProve false in
 mp def wordPad (data : &[UInt8]) (i : usize) requires i ≤ 65536
     ensures result = padWord (data.toList.map UInt8.toNat) i : UInt64 := do
-  let mut b : Arr UInt8 4 := #v[0, 0, 0, 0]
+  let mut b : Arr UInt8 4 := .replicate _ 0
   -- the bytes before `k` are read, and the others are zero
   for k in 0...<4 invariant pref _ => ∀ j, j < 4 → (b'.toList.map UInt8.toNat).getD j 0 =
       if j < pref.length then (data.toList.map UInt8.toNat).getD (i + j) 0 else 0 do

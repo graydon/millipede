@@ -573,7 +573,7 @@ mp def feCswap (a b : &mut Fe) (swap : Secret UInt64) : Unit := do
 
 -- `h` squared `n` times.
 mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100 : Unit := do
-  let mut t : Fe := #v[0, 0, 0, 0, 0]
+  let mut t : Fe := .replicate _ 0
   for _ in 0...<min n 100 do
     feMul (&mut t) (&h) (&h)
     h := t
@@ -581,11 +581,11 @@ mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100 : Unit := do
 -- The inverse of `z`, `z^(p-2)` by the chain of squarings and products that computes the
 -- exponent `2^255 - 21` from `z^11` and `z^(2^5 - 1)`.
 mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
-  let mut t0 : Fe := #v[0, 0, 0, 0, 0]
-  let mut t1 : Fe := #v[0, 0, 0, 0, 0]
-  let mut t2 : Fe := #v[0, 0, 0, 0, 0]
-  let mut t3 : Fe := #v[0, 0, 0, 0, 0]
-  let mut t4 : Fe := #v[0, 0, 0, 0, 0]
+  let mut t0 : Fe := .replicate _ 0
+  let mut t1 : Fe := .replicate _ 0
+  let mut t2 : Fe := .replicate _ 0
+  let mut t3 : Fe := .replicate _ 0
+  let mut t4 : Fe := .replicate _ 0
   feMul (&mut t0) (&z) (&z)
   feMul (&mut t1) (&t0) (&t0)
   feSqN (&mut t1) 1
