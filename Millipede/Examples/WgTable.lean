@@ -152,7 +152,7 @@ mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer) (bu
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if !sendData (&iface) slot (&mut peer) (&mut bufs) len then
-    holdPacket slot (peer.conf.endpoint[0] == 2) (&mut bufs) len
+    holdPacket (&mut bufs) slot len
 
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `k` of the table.
 attribute [local grind =] AllInv slot_toNat in

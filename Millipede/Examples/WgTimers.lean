@@ -47,42 +47,13 @@ mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &
   peer.hs.startedAt := iface.now
   initiate (&iface) slot (&mut peer) (&mut bufs)
 
--- Write `wg: peer PP has no session; holding a packet for a handshake` to standard error, where
--- `PP` is the slot `slot` in two digits, or `has no session or endpoint` when the peer has no
--- endpoint, `reach`, to start a handshake with: a note for the reader of the log, which the
--- monitor ignores.
-attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
-mp def logHeld (slot : UInt64) (reach : Bool) ensures Trace.Always Quiet events : Unit := do
-  let mut buf : Arr UInt8 64 :=
-    "wg: peer 00 has no session; holding a packet for a handshake\n" ++ .replicate _ 0
-  let mut len : usize := 61
-  if !reach then
-    buf := "wg: peer 00 has no session or endpoint; holding a packet\n" ++ .replicate _ 0
-    len := 57
-  buf[9] := lowByte (48 + slot / 10 % 10)
-  buf[10] := lowByte (48 + slot % 10)
-  -- the first byte, `w`, stated again for the monitor
-  buf[0] := 119
-  let _ := sysWrite 2 (&buf[0...<len])
-
--- Copy the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot` to `bufs.held`.
-mp def keepPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
+-- Keep the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot`, which no session of
+-- the peer can carry, in `bufs.held` in place of any kept before, to send once a session can, as
+-- the kernel's WireGuard keeps its staged packets.
+mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
   bufs.held := bufs.pkt
   bufs.heldLen := len.toUInt64
   bufs.heldFor := slot
-
--- Keep the packet of `len` bytes in `bufs.pkt`, which no session of the peer in slot `slot` can
--- carry, in `bufs.held` in place of any kept before, to send once a session can, as the kernel's
--- WireGuard keeps its staged packets. The first packet kept writes a note to standard error,
--- saying whether the peer has an endpoint, `reach`, to start a handshake with.
-attribute [local grind =] Trace.always_append in
-attribute [local grind .] Trace.always_nil in
-mp def holdPacket (slot : UInt64) (reach : Bool) (bufs : &mut Bufs) (len : usize)
-    ensures Trace.Always Quiet events : Unit := do
-  if bufs.heldLen == 0 then
-    logHeld slot reach
-  keepPacket (&mut bufs) slot len
 
 -- Send the packet kept in `bufs.held` for the peer in slot `slot` once its current session can
 -- carry it.
