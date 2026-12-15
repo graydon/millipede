@@ -923,6 +923,20 @@ fn v6(low: u64) -> [u8; 16] {
     a
 }
 
+/// A pair of connected Unix sockets of type `SOCK_SEQPACKET`, which keep the boundaries of the
+/// packets as a datagram pair does, and which `poll` reports hung up when the other end closes.
+fn seqpacket_pair() -> (UnixDatagram, UnixDatagram) {
+    use std::os::fd::FromRawFd;
+    let mut fds = [0i32; 2];
+    // closed on exec, or `wg` would hold the harness's end open itself
+    let kind = libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC;
+    // SAFETY: `socketpair` writes two descriptors into the array of two
+    let made = unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()) };
+    assert_eq!(made, 0, "socketpair");
+    // SAFETY: each descriptor is new and owned by nothing else
+    unsafe { (UnixDatagram::from_raw_fd(fds[0]), UnixDatagram::from_raw_fd(fds[1])) }
+}
+
 /// One of the boringtun peers of the run with several peers.
 struct Side {
     tunn: Tunn,
@@ -987,7 +1001,8 @@ impl Side {
 
 /// The run with two peers: `wg` starts a session with each, sends each packet from its device to
 /// the peer whose `AllowedIPs` hold its destination with the longest prefix, for IPv4 and IPv6,
-/// and writes to its device the packets each peer sends from its own networks only.
+/// writes to its device the packets each peer sends from its own networks only, and exits with 0
+/// when the other end of its device closes.
 fn peers_run(wg: &Path, keys: &Keys) -> Vec<String> {
     let mut failures = Vec::new();
     let mut fail = |what: String| {
@@ -1013,7 +1028,7 @@ fn peers_run(wg: &Path, keys: &Keys) -> Vec<String> {
         base64(&keys.psk),
     );
     std::fs::write(&path, text).unwrap();
-    let (dev, theirs) = UnixDatagram::pair().unwrap();
+    let (dev, theirs) = seqpacket_pair();
     dev.set_nonblocking(true).unwrap();
     let theirs_fd = theirs.as_raw_fd();
     let stdout = std::fs::File::create(dir.join("stdout")).unwrap();
@@ -1089,6 +1104,20 @@ fn peers_run(wg: &Path, keys: &Keys) -> Vec<String> {
                  IPv6, and each peer's packets from the other's networks refused"
             );
         }
+    }
+    // closing the device's other end must end wg with status 0
+    drop(dev);
+    let closed = Instant::now();
+    let mut status = None;
+    while status.is_none() && closed.elapsed() < Duration::from_secs(3) {
+        status = child.try_wait().ok().flatten();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    match status {
+        Some(s) if s.code() == Some(0) => {
+            println!("harness: peers: wg exited with 0 when its device was closed");
+        }
+        other => fail(format!("wg did not exit with 0 when its device was closed: {other:?}")),
     }
     let _ = child.kill();
     let _ = child.wait();
