@@ -198,6 +198,13 @@ public structure Bufs where
   rnd : Arr UInt8 64
   /-- the initiation being answered -/
   init : Init
+  /-- the latest packet read from the device that no session could carry, kept to send once one
+  can -/
+  held : Arr UInt8 2048
+  /-- the length of the packet in `held`, or 0 when none is kept -/
+  heldLen : UInt64
+  /-- the slot of the peer the packet in `held` is for -/
+  heldFor : UInt64
   deriving Data
 
 /-- What the program reads as it starts. This is data. -/

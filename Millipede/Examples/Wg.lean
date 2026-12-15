@@ -24,7 +24,7 @@ The sessions follow the limits of the WireGuard paper. A session that has sent
 are used no more once it has sent `rejectAfterMessages` messages or is 180 seconds old. An
 initiation is sent again, with new keys, after `rekeyTimeout` and a random delay of up to 255
 milliseconds, until `rekeyAttemptTime` has passed, and a packet that no session can carry starts
-a new attempt. An empty message answers a received one after `keepaliveTimeout` with nothing sent,
+a new attempt and is kept, the latest one only, until a session can carry it. An empty message answers a received one after `keepaliveTimeout` with nothing sent,
 and `PersistentKeepalive` sends one at its interval. The previous session's messages are still
 received after a new session starts. A session that `wg` answered an initiation for becomes
 current only when its first transport message arrives, so `wg` sends nothing in it before. When

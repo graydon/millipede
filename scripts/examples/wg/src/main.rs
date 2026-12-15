@@ -27,6 +27,8 @@
 //!   initiates, and `wg` must answer, send nothing in the session until boringtun's first transport
 //!   message arrives, and then carry packets both ways, and follow boringtun when it moves to
 //!   another port;
+//! - the unconfirmed run: boringtun initiates and then sends nothing, and a packet is written to
+//!   `wg`'s device, which `wg` must keep, start a handshake for, and send in its own session;
 //! - the run with two peers, whose networks nest: `wg` must start a session with each, send each
 //!   packet from its device to the peer whose `AllowedIPs` hold its destination with the longest
 //!   prefix, for IPv4 and IPv6, and write to its device each peer's packets from its own networks
@@ -872,13 +874,12 @@ fn give_up_run(wg: &Path, keys: &Keys) -> Vec<String> {
     r.finish().2
 }
 
-/// The responder's run: `wg` has no endpoint and listens on `ListenPort`, boringtun initiates,
-/// and `wg` must answer, send nothing in the session until boringtun's first transport message
-/// arrives, and then carry packets both ways.
-fn responder_run(wg: &Path, keys: &Keys) -> Vec<String> {
+/// Start `wg` with no endpoint, listening on a free port, and have boringtun initiate to that port
+/// until `wg` answers or 3 seconds pass: the run, the port and when the run started.
+fn answered_run(name: &'static str, wg: &Path, keys: &Keys) -> (Run, u16, Instant) {
     let listen = UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map(|a| a.port());
     let listen = listen.unwrap_or(51999);
-    let mut r = Run::start("responder", wg, keys, |port| {
+    let mut r = Run::start(name, wg, keys, |port| {
         keys.config(port, &format!("MillipedeDeviceFd = 3\nListenPort = {listen}"), "")
             .replace(&format!("Endpoint = 127.0.0.1:{port}\n"), "")
     });
@@ -898,6 +899,16 @@ fn responder_run(wg: &Path, keys: &Keys) -> Vec<String> {
     }
     if r.responses == 0 {
         r.fail("wg answered no initiation on its ListenPort".into());
+    }
+    (r, listen, start)
+}
+
+/// The responder's run: `wg` has no endpoint and listens on `ListenPort`, boringtun initiates,
+/// and `wg` must answer, send nothing in the session until boringtun's first transport message
+/// arrives, and then carry packets both ways.
+fn responder_run(wg: &Path, keys: &Keys) -> Vec<String> {
+    let (mut r, listen, start) = answered_run("responder", wg, keys);
+    if r.responses == 0 {
         return r.finish().2;
     }
     r.wait(300, |_| false);
@@ -938,6 +949,43 @@ fn responder_run(wg: &Path, keys: &Keys) -> Vec<String> {
     println!("harness: responder: wg followed boringtun to a new port");
     let (lines, _, mut failures) = r.finish();
     check_sessions(&lines, 'r', 1, &mut failures);
+    failures
+}
+
+/// boringtun initiates to `wg`'s ListenPort and then sends nothing, so the session `wg` answered for
+/// never becomes current, and a packet is written to `wg`'s device. As the kernel's WireGuard does,
+/// `wg` must keep the packet, start a handshake of its own, and send the packet in that session once
+/// it holds, within 6 seconds.
+fn unconfirmed_run(wg: &Path, keys: &Keys) -> Vec<String> {
+    let (mut r, _, _) = answered_run("unconfirmed", wg, keys);
+    if r.responses == 0 {
+        return r.finish().2;
+    }
+    // boringtun's first transport message, which would make the session current, is never sent
+    r.first.clear();
+    let p = packet([10, 66, 0, 1], 50_000, 100);
+    let _ = r.dev.send(&p);
+    let start = Instant::now();
+    if !r.wait(6000, |r| r.from_wg.contains_key(&50_000)) {
+        let what = format!(
+            "a packet written while the only session was unconfirmed did not come out of \
+             boringtun within 6 s; wg sent {} initiations and {} transport messages",
+            r.inits.len(),
+            r.transports
+        );
+        r.fail(what);
+        return r.finish().2;
+    }
+    if r.from_wg.get(&50_000) != Some(&p) {
+        r.fail("the packet held for a session changed on the way".into());
+        return r.finish().2;
+    }
+    println!(
+        "harness: unconfirmed: wg started a handshake for a packet and sent it after {} ms",
+        start.elapsed().as_millis()
+    );
+    let (lines, _, mut failures) = r.finish();
+    check_sessions(&lines, 'i', 1, &mut failures);
     failures
 }
 
@@ -1287,7 +1335,7 @@ fn main() {
         2 => ("", &args[1]),
         3 => (args[1].as_str(), &args[2]),
         _ => {
-            eprintln!("usage: wg-harness [--main | --long | --peers | --cookie | --bench] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
+            eprintln!("usage: wg-harness [--main | --long | --peers | --cookie | --bench | --unconfirmed] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
             std::process::exit(2);
         }
     };
@@ -1300,6 +1348,7 @@ fn main() {
         "--peers" => failures.extend(peers_run(wg, &keys)),
         "--cookie" => failures.extend(cookie_run(wg, &keys)),
         "--bench" => failures.extend(bench_run(wg, &keys, 500)),
+        "--unconfirmed" => failures.extend(unconfirmed_run(wg, &keys)),
         "" => {
             failures.extend(config_cases(wg, &keys));
             failures.extend(main_run(wg, &keys, 200));
@@ -1307,6 +1356,7 @@ fn main() {
             failures.extend(persistent_run(wg, &keys));
             failures.extend(give_up_run(wg, &keys));
             failures.extend(responder_run(wg, &keys));
+            failures.extend(unconfirmed_run(wg, &keys));
             failures.extend(peers_run(wg, &keys));
             failures.extend(cookie_run(wg, &keys));
         }
