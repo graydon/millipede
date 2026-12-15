@@ -116,10 +116,18 @@ public structure Mon where
   next : UInt64
   deriving Data
 
-/-- What the responder remembers of a peer's initiations. This is data. -/
+/-- What `wg` remembers of a peer's handshake messages: the latest initiation's timestamp as
+responder, and as initiator the first MAC of its latest initiation and the latest cookie the peer
+sent. This is data. -/
 public structure Marks where
   /-- the TAI64N timestamp of the latest initiation taken, which a later one must exceed -/
   stamp : Arr UInt8 12
+  /-- the first MAC of the latest initiation sent, which a cookie reply is sealed to -/
+  mac1 : Arr UInt8 16
+  /-- the latest cookie received -/
+  cookie : Arr UInt8 16
+  /-- when the cookie was received, or 0 when none was -/
+  cookieAt : UInt64
   deriving Data
 
 /-- A peer. This is data. -/
@@ -222,7 +230,8 @@ public structure WgRoot where
 
 /-- What the monitor knows of the datagrams received, from the interface's count and the first
 byte of the latest datagram. -/
-@[expose] public def ctxOf (iface : Iface) (rx : Rx) : Ctx := ⟨iface.recvs.toNat, rx.datagram[0].toNat⟩
+@[expose] public def ctxOf (iface : Iface) (rx : Rx) : Ctx :=
+  ⟨iface.recvs.toNat, rx.datagram[0].toNat⟩
 
 /-- The session `s` is used only after the monitor `m` has seen it start, with a counter the
 monitor allows. -/

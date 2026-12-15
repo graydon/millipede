@@ -80,12 +80,15 @@ mp def hasIndex (s : &Session) (idx : UInt64) : Bool := do
 
 -- Take the datagram of `n` bytes in `rx` for the peer in slot `slot`, by its type; an initiation
 -- is already checked, and kept in `bufs.init`.
+attribute [local grind =] Peer.Inv in
 mp def onDatagram (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
     (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if rx.datagram[0] == 1 then
     onInit (&iface) slot (&mut peer) (&rx) (&mut bufs) n
+  else if rx.datagram[0] == 3 then
+    onCookie iface.now (&peer.conf) (&mut peer.marks) (&rx.datagram) n
   else if rx.datagram[0] == 2 then
     onResponse (&iface) slot (&mut peer) (&rx) (&mut bufs) n
   else
@@ -102,9 +105,10 @@ mp def takeFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize
   onDatagram (&iface) (&rx) k.toUInt64 (&mut p) (&mut bufs) n
   peers[k] := p
 
--- Take the datagram of `n` bytes in `rx` for the peer it is for, by the receiver index it carries
--- or, for an initiation whose first MAC holds, by the static key it opens to, which it keeps with
--- the rest of the initiation in `bufs.init`. The peer is found here, not by a function that returns
+-- Take the datagram of `n` bytes in `rx` for the peer it is for: by the receiver index it carries,
+-- that of a session or, for a response or a cookie reply, that of the initiation in progress, or,
+-- for an initiation whose first MAC holds, by the static key it opens to, which it keeps with the
+-- rest of the initiation in `bufs.init`. The peer is found here, not by a function that returns
 -- its slot, because the check of a call that passes the table asks that each of its 160 `Bool`s
 -- be 0 or 1, which `grind` does not finish.
 mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
@@ -119,8 +123,10 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
       if hasIndex (&peers[j].cur) idx || hasIndex (&peers[j].prev) idx ||
           hasIndex (&peers[j].next) idx then
         found := j
-  else if kind == 2 && n == 92 then
-    let idx := le32At (&rx.datagram) 8
+  else if (kind == 2 && n == 92) || (kind == 3 && n == 64) then
+    let mut idx := le32At (&rx.datagram) 8
+    if kind == 3 then
+      idx := le32At (&rx.datagram) 4
     for j in 0...<16 do
       let hs := peers[j].hs
       if hs.active && hs.sender == idx then

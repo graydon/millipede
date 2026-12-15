@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.WgTransport
+public import Millipede.Examples.WgCookie
 public import Millipede.Examples.WgIo
 
 /-!
@@ -41,7 +42,8 @@ theorem getLastD_append_17 (l : List UInt8) (v : Vector UInt8 17) :
   simp [h]
 
 /-- A byte whose number is `x` modulo 256, for `x` below 256, is `x`. -/
-theorem toNat_of_mod {r : UInt8} {x : Nat} (h : r.toNat = x % 256) (lt : x < 256) : r.toNat = x := by
+theorem toNat_of_mod {r : UInt8} {x : Nat} (h : r.toNat = x % 256) (lt : x < 256) :
+    r.toNat = x := by
   omega
 
 -- The 16 bytes of `addr` followed by the slot `slot`.
@@ -224,16 +226,30 @@ theorem run_init {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event} (name : e.call.
     (peerMon i c).run p [e] = some { p with pending := true, sentAt := c.recvs } := by
   simp [peerMon, name, kind, tag, sendStep]
 
--- Send a new initiation to the peer of `pc` in slot `slot`, made in `bufs.hs`, and note it in `hs`
--- and in the monitor's state `mon`, with the number of datagrams received so far.
+-- Keep the first MAC of the initiation in `msg` in `marks`, and give it the second MAC under the
+-- cookie in `marks` when one arrived less than 120 seconds before `now`.
+mp def stampMacs (now : UInt64) (marks : &mut Marks) (msg : &mut Arr UInt8 256) : Unit := do
+  for i in 0...<16 do
+    marks.mac1[i] := msg[116 + i]
+  if marks.cookieAt == 0 || now -% marks.cookieAt ≥ 120000 then
+    return
+  let mut mac2 : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  mac2Of (&marks.cookie) (&msg[0...<132]) (&mut mac2)
+  for i in 0...<16 do
+    msg[132 + i] := mac2[i]
+
+-- Send a new initiation to the peer of `pc` in slot `slot`, made in `bufs.hs` with the MACs of
+-- `marks`, and note it in `hs` and in the monitor's state `mon`, with the number of datagrams
+-- received so far.
 attribute [local grind =] Mon.phase run_init in
 mp def sendInitiation (iface : &Iface) (slot : UInt64) (pc : &PeerConf) (hs : &mut Handshake)
-    (mon : &mut Mon) (bufs : &mut Bufs) requires slot < 16
+    (mon : &mut Mon) (marks : &mut Marks) (bufs : &mut Bufs) requires slot < 16
     ensures mon'.live = mon.live ∧ mon'.next = mon.next ∧ mon'.responded = mon.responded ∧
       ∀ c, c.recvs = iface.recvs.toNat →
         (peerMon slot c).run mon.phase events = some mon'.phase : Unit := do
   if !prepare (&iface) (&pc) (&mut hs) (&mut bufs.rnd) (&mut bufs.hs) then
     return
+  stampMacs iface.now (&mut marks) (&mut bufs.hs)
   sendKind iface.udp (&mut bufs.hs) 148 (&pc.endpoint) slot 1
   mon.pending := true
   mon.sentAt := iface.recvs
@@ -249,7 +265,8 @@ mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
   if peer.conf.endpoint[0] != 2 then
     return
-  sendInitiation (&iface) slot (&peer.conf) (&mut peer.hs) (&mut peer.mon) (&mut bufs)
+  sendInitiation (&iface) slot (&peer.conf) (&mut peer.hs) (&mut peer.mon) (&mut peer.marks)
+    (&mut bufs)
   peer.timers.jitter := bufs.rnd[36].toUInt64
 
 end Millipede.Examples.Wg

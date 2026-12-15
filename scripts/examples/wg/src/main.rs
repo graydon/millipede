@@ -45,7 +45,7 @@ use boringtun::noise::rate_limiter::RateLimiter;
 use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use std::collections::HashMap;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::CommandExt;
@@ -99,8 +99,13 @@ impl Keys {
 
     /// A boringtun responder for `wg`, whose limit on handshakes per second is out of reach.
     fn tunn(&self) -> Tunn {
+        self.tunn_limited(1_000_000)
+    }
+
+    /// A boringtun responder for `wg` that is under load past `limit` handshakes a second.
+    fn tunn_limited(&self, limit: u64) -> Tunn {
         let public = PublicKey::from(&self.responder);
-        let limiter = Arc::new(RateLimiter::new(&public, 1_000_000));
+        let limiter = Arc::new(RateLimiter::new(&public, limit));
         Tunn::new(
             self.responder.clone(),
             PublicKey::from(&self.initiator),
@@ -193,6 +198,10 @@ struct Run {
     first: Vec<Vec<u8>>,
     /// the number of transport messages received from `wg`
     transports: usize,
+    /// the address boringtun is told the handshake messages come from, which a cookie is made of
+    src: Option<IpAddr>,
+    /// the number of cookie replies sent
+    cookies: usize,
 }
 
 impl Run {
@@ -246,6 +255,8 @@ impl Run {
             responses: 0,
             first: Vec::new(),
             transports: 0,
+            src: None,
+            cookies: 0,
         }
     }
 
@@ -306,7 +317,13 @@ impl Run {
             }
         }
         let mut out = vec![0u8; 256];
-        let resp = match self.tunn.decapsulate(None, init, &mut out) {
+        let resp = match self.tunn.decapsulate(self.src, init, &mut out) {
+            TunnResult::WriteToNetwork(reply) if reply.len() == 64 && reply[0] == 3 => {
+                let reply = reply.to_vec();
+                self.cookies += 1;
+                self.send(&reply);
+                return;
+            }
             TunnResult::WriteToNetwork(resp) if resp.len() == 92 && resp[0] == 2 => resp.to_vec(),
             other => {
                 let what = format!("boringtun refused initiation {sender:#x}: {other:?}");
@@ -687,6 +704,37 @@ fn main_run(wg: &Path, keys: &Keys, rounds: u32) -> Vec<String> {
     if responses < rounds as usize * 16 / 1100 {
         r.fail(format!("only {responses} sessions for {} messages", rounds * 16));
     }
+    let (lines, _, mut failures) = r.finish();
+    check_sessions(&lines, 'i', responses, &mut failures);
+    failures
+}
+
+/// The run under load: boringtun, whose limit on handshakes is 0, answers each initiation without
+/// the second MAC of its cookie with a cookie reply, and the next initiation of `wg`, with that MAC,
+/// must start a session.
+fn cookie_run(wg: &Path, keys: &Keys) -> Vec<String> {
+    let mut r = Run::start("cookie", wg, keys, |port| {
+        keys.config(port, "MillipedeDeviceFd = 3\nMillipedeRekeyTimeout = 300", "")
+    });
+    r.tunn = keys.tunn_limited(0);
+    r.src = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let start = Instant::now();
+    if !r.wait(5000, |r| !r.keepalives.is_empty()) {
+        let cookies = r.cookies;
+        r.fail(format!("no session started, after {cookies} cookie replies"));
+        return r.finish().2;
+    }
+    if r.cookies == 0 {
+        r.fail("boringtun sent no cookie reply".into());
+    } else {
+        println!(
+            "harness: cookie: boringtun under load sent {} cookie replies, and the initiation \
+             with the cookie's MAC started a session in {} ms",
+            r.cookies,
+            start.elapsed().as_millis()
+        );
+    }
+    let responses = r.responses;
     let (lines, _, mut failures) = r.finish();
     check_sessions(&lines, 'i', responses, &mut failures);
     failures
@@ -1239,7 +1287,7 @@ fn main() {
         2 => ("", &args[1]),
         3 => (args[1].as_str(), &args[2]),
         _ => {
-            eprintln!("usage: wg-harness [--main | --long | --peers | --bench] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
+            eprintln!("usage: wg-harness [--main | --long | --peers | --cookie | --bench] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
             std::process::exit(2);
         }
     };
@@ -1250,6 +1298,7 @@ fn main() {
         "--main" => failures.extend(main_run(wg, &keys, 100)),
         "--long" => failures.extend(main_run(wg, &keys, 4000)),
         "--peers" => failures.extend(peers_run(wg, &keys)),
+        "--cookie" => failures.extend(cookie_run(wg, &keys)),
         "--bench" => failures.extend(bench_run(wg, &keys, 500)),
         "" => {
             failures.extend(config_cases(wg, &keys));
@@ -1259,6 +1308,7 @@ fn main() {
             failures.extend(give_up_run(wg, &keys));
             failures.extend(responder_run(wg, &keys));
             failures.extend(peers_run(wg, &keys));
+            failures.extend(cookie_run(wg, &keys));
         }
         _ => {
             eprintln!("wg-harness: unknown flag {flag}");

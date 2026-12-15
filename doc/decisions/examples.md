@@ -124,13 +124,15 @@ implementations each is tested against.
 - `wg IFNAME CONFIG` of `Examples/Wg.lean` is a WireGuard endpoint for up to 16 peers, a tunnel
   endpoint that runs until it is killed or its device is closed. `CONFIG` is in the format of
   `wg setconf`, and a `wg-quick` file loads too, its extra keys ignored. The device is the TUN
-  interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that
-  the key `MillipedeDeviceFd` names; past opening it the code is the same. It reads one IPv4 or
-  IPv6 packet per `read` and writes one per `write`, in buffers of 2048 bytes. The datagrams travel
-  over IPv4 only: an IPv6 `Endpoint` is refused as a malformed line. Cookies are built and tested as
-  functions (`WgCookie`) but `wg` neither sends nor takes a cookie reply, so it has no defence
-  under load; the UAPI socket, reloading the configuration, dropping privileges, `recvmmsg` and
-  `sendmmsg`, and other targets than x86-64 are not built.
+  interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the
+  key `MillipedeDeviceFd` names; past opening it the code is the same. It reads one IPv4 or IPv6
+  packet per `read` and writes one per `write`, in buffers of 2048 bytes. The datagrams travel over
+  IPv4 only: an IPv6 `Endpoint` is refused as a malformed line. As initiator `wg` takes a cookie
+  reply to its latest initiation and gives the initiations of the next 120 seconds the second MAC
+  under its cookie, which boringtun under load demands; as responder it neither checks the second
+  MAC nor sends a cookie reply, so it has no defence of its own under load; the UAPI socket,
+  reloading the configuration, dropping privileges, `recvmmsg` and `sendmmsg`, and other targets
+  than x86-64 are not built.
 - `wg` initiates to every peer with an `Endpoint` as it starts, and answers initiations from any
   configured peer, found by the static key the initiation opens to, after its first MAC holds and
   when its timestamp is later than that peer's last. The address an initiation comes from becomes
@@ -221,16 +223,16 @@ implementations each is tested against.
   clears the peer in its own body, and `forNext` takes the three sessions, not the peer. A call
   whose argument was a peer record rebuilt from a field update (`{ peer with next := s }`) did not
   get its callee's postcondition from `grind` in a function of four branches; `receiveTransport`
-  makes the waiting session current after `takeTransport` returns, on a peer that is a variable.
-  A contract that quantifies over the datagrams received, `∀ c, …`, is not instantiated by `grind`
+  makes the waiting session current after `takeTransport` returns, on a peer that is a variable. A
+  contract that quantifies over the datagrams received, `∀ c, …`, is not instantiated by `grind`
   unless a term of the instance is already in the goal, so `sendOn`, `initiateOn` and `peerTimers`
   restate their callees' runs at `ctxOf iface rx` before `view_lift` lifts them. A pure function
-  given the table of peers, 160 `Bool`s, fails the same way, and a lemma that each `Bool`'s code
-  is at most 1 could not be given to `grind`, whose patterns refuse an `if`; so the table's
-  peers are found, woken and set up in the bodies of `takeDatagram`, `wake` and `start`, which
-  are not pure, and only functions with effects are given the table. A condition that indexes an
-  array after a call, joined by `&&`, gave `grind` a term it did not finish; the same test as an
-  early return joined by `||` (`receiveTransport`) took seconds.
+  given the table of peers, 160 `Bool`s, fails the same way, and a lemma that each `Bool`'s code is
+  at most 1 could not be given to `grind`, whose patterns refuse an `if`; so the table's peers are
+  found, woken and set up in the bodies of `takeDatagram`, `wake` and `start`, which are not pure,
+  and only functions with effects are given the table. A condition that indexes an array after a
+  call, joined by `&&`, gave `grind` a term it did not finish; the same test as an early return
+  joined by `||` (`receiveTransport`) took seconds.
 - A variable has one label, so a structure with one secret field is secret throughout. The root
   therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
   derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,

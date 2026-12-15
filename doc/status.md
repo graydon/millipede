@@ -79,7 +79,9 @@ device with boringtun 0.6 in a Rust harness, across rekeys, with packets out of 
 older than its window, forged or from outside `AllowedIPs`, which it must refuse, with a lost
 initiation and keepalives, as responder to boringtun's initiation on its `ListenPort`, following
 boringtun to a new port, and with two boringtun peers of nested IPv4 and IPv6 networks, to which it
-must route by the longest prefix; `scripts/examples/wg/tun-test.sh` pings through a real TUN
+must route by the longest prefix, and against boringtun under load, which answers its initiations
+with cookie replies until one carries the cookie's MAC, and it must exit with 0 when the other end
+of its device closes; `scripts/examples/wg/tun-test.sh` pings through a real TUN
 interface where the capability to make one is granted, which it is not here. The other reactors
 are compared with the Python reference
 `scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`

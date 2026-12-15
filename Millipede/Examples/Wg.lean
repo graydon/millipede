@@ -38,7 +38,8 @@ system call fails, and with 0 when the device is closed.
 `wgStep` waits with `poll` until the socket or the device is readable or the next timer of a peer
 is due, reads the clock, takes up to 32 datagrams from the socket and 32 packets from the device,
 each with one system call on a non-blocking descriptor, and runs every peer's timers, with the
-functions of `Examples/WgTable.lean` on the table of peers. Cookies are not sent or taken.
+functions of `Examples/WgTable.lean` on the table of peers. A cookie reply to an initiation is
+taken, and gives the next initiations their second MAC, but `wg` sends none itself.
 
 The contracts of `wgInit` and `wgStep` say that the monitor `protocol` of `Examples/WgProto.lean`
 runs over the events of each call from the state that `phaseOf` reads from the root before it to
@@ -276,6 +277,7 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
     p.timers := ⟨false, false, 0, 0, 0, 0⟩
     p.mon := ⟨false, 0, false, false, 0⟩
     p.marks.stamp := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    p.marks.cookieAt := 0
     peers[k] := p
   iface.recvs := 0
   rx.datagram[0] := 0

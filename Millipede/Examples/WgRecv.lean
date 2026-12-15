@@ -206,6 +206,20 @@ mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bu
     return
   answerInit (&iface) slot (&mut peer) (&rx) (&mut bufs)
 
+/-! ## Cookie replies -/
+
+-- Take the datagram of `n` bytes in `d` as a cookie reply from the peer of `pc` to the initiation
+-- whose first MAC `marks` keeps, and keep the cookie it carries in `marks` with the time `now`.
+mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d : &Arr UInt8 2048)
+    (n : usize) : Unit := do
+  if n != 64 then
+    return
+  let mut key : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  cookieKey (&pc.statics.peer) (&mut key)
+  if openCookie (&key) (&d[0...<64]) (&marks.mac1) (&mut marks.cookie) then
+    marks.cookieAt := now
+
 /-! ## Transport messages -/
 
 -- Open the transport message of `n` bytes in `d` with the counter `c` under `key` into `pkt`.
