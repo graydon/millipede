@@ -141,9 +141,9 @@ def freeStackSlot {R : Type} [DecidableEq R] (taken : List (Loc R)) : Nat → Na
   | 0, n => n
   | fuel + 1, n => if taken.contains (.stack n) then freeStackSlot taken fuel (n + 1) else n
 
-/-- Colour the slots in the order `order`, the slots of `spilled` on the stack. -/
+/-- Colour the slots in the order `order`, the slots `spilled` marks on the stack. -/
 def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Array (List R))
-    (order spilled : List Nat) : List (Loc R) :=
+    (order : List Nat) (spilled : Array Bool) : List (Loc R) :=
   let isReg : Loc R → Bool := fun
     | .reg r => conv.allocatable.contains r
     | .stack _ => false
@@ -160,7 +160,7 @@ def colour (conv : RegConv R) (fn : Fn Nat) (graph : Interference) (fixed : Arra
       paramHint ++ (coloured (graph.moveHints.getD slot [])).filter isReg ++
         ((fixed.getD slot []).map Loc.reg).filter isReg ++
         (coloured (graph.opHints.getD slot [])).filter isReg ++ conv.allocatable.map Loc.reg
-    let loc : Loc R := match (if spilled.contains slot then none else candidates.find? allowed) with
+    let loc : Loc R := match (if spilled.getD slot false then none else candidates.find? allowed) with
       | some loc => loc
       | none => .stack (freeStackSlot taken (taken.length + 1) 0)
     locs.set! slot (some loc)) (Array.replicate graph.slots none)
@@ -178,17 +178,16 @@ def chooseLocs (conv : RegConv R) (fn : Fn Nat) (live : List (List Nat)) : List 
   let graph : Interference := interference fn live
   let fixed : Array (List R) := fixedHints conv fn graph.slots
   let inOrder : List Nat := List.range graph.slots
-  let first : List (Loc R) := colour conv fn graph fixed inOrder []
+  let noSpills : Array Bool := Array.replicate graph.slots false
+  let first : List (Loc R) := colour conv fn graph fixed inOrder noSpills
   if first.all (fun | .reg _ => true | .stack _ => false) then first
   else
     let weights : Array Nat := useWeights fn.code graph.slots
     let byPriority : List (Loc R) :=
-      colour conv fn graph fixed (priorityOrder weights live graph.slots) []
-    let spilled : List Nat := inOrder.filter fun x => match byPriority[x]? with
-      | some (.stack _) => true
-      | _ => false
-    let second : List (Loc R) :=
-      colour conv fn graph fixed (inOrder.filter (!spilled.contains ·) ++ spilled) spilled
+      colour conv fn graph fixed (priorityOrder weights live graph.slots) noSpills
+    let spilled : Array Bool := byPriority.toArray.map fun | .stack _ => true | .reg _ => false
+    let second : List (Loc R) := colour conv fn graph fixed
+      (inOrder.filter (!spilled.getD · false) ++ inOrder.filter (spilled.getD · false)) spilled
     if spillWeight weights second < spillWeight weights first then second else first
 
 /-- The number of stack slots a list of locations uses. -/

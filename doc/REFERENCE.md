@@ -1598,7 +1598,8 @@ and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path
 builds an executable that no theorem covers.
 
 The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
-named constant `keyLen` equal to 32 is computed as 31 when the module compiles.
+named constant `keyLen` equal to 32 is computed as 31 when the module compiles. It also reads a
+copied value from its source, so a `let` that only renames a value costs no move.
 `set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
 on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
 many register allocation leaves, and how many machine instructions selection gives.

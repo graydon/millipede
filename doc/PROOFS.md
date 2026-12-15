@@ -898,6 +898,24 @@ such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the p
 because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
 each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
 
+The third pass, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, propagates copies. After
+`mov d s`, until either slot is written or a call runs, an instruction that reads `d` reads `s`
+instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
+instruction, meeting at a label those of its predecessors when they all come earlier, and
+`checkCopies` checks that the copies before each instruction hold after each instruction that may
+run before it. The pass rewrites only when the check accepts. `propagateCopies_keeps` proves that
+the new function returns whatever the old one returns, because from a state where the copies hold
+the new code steps exactly as the old one, `step_copies`, and each step keeps the copies of the
+instruction it reaches, `hold_next`. The pass changes only operands, so the code keeps its length,
+labels and ticks, and allocation drops the moves it leaves dead.
+
+The allocator itself is unproved, since `checkAlloc` validates its output. It prefers the location
+of a move's other side, the register a call or a return passes a slot in, and the location of an
+operand an operation reads into its destination, which spares a two-address machine its copy. When
+colouring the slots in order spills, it also colours them by uses per instruction live across,
+weighted by the loops they sit in, keeps that colouring's choice of the slots to spill, and proposes
+whichever of the two spills the uses of less weight.
+
 `Backend.runFn_sound` in `Backend/Pipeline.lean` joins the branch pass, the optimiser and the
 allocation, for every target, under any two settings that agree but for junk words and the
 registers a call destroys.
@@ -1413,6 +1431,7 @@ under `Millipede/` that holds each.
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
+| `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |

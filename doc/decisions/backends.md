@@ -45,6 +45,33 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   system's loader fills. The machine model treats a call that reaches a thunk as a call of the
   function it names, so the thunks' code and the system's loader are trusted.
 
+## Copies and register allocation
+
+- Copy propagation, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, is a proved pass of the
+  optimiser. Its analysis is unproved and a proved check, `checkCopies`, accepts its copies before
+  the pass uses them, so the proof is a lockstep simulation, `propagateCopies_keeps`. The analysis
+  is one forward pass that assumes nothing at a label a later jump reaches, so a copy reaches a
+  join of an `if` and not a loop's head. It keeps at most 32 copies before an instruction, so its
+  time is linear in the code. The pass leaves the moves in place and allocation drops the dead ones.
+- Measured on 2026-12-15, before the change and after it with OF's constant folding merged:
+  ChaCha20's double round stays at 407 instructions. Its 32 Lin moves were already coalesced by
+  the allocator before this work, and its excess over gcc's 305 is elsewhere: 32 rotations of four
+  instructions where gcc has one `rol`, 64 32-bit masks `mov %eXX,%eXX`, and the results of the
+  first four quarter rounds stored to the frame and loaded back, 48 stores, 48 loads and 40 `lea`.
+- Most of the register-to-register moves that remain are the copies a two-address instruction
+  needs when its first operand stays live, the moves into argument registers at a call, and the
+  traffic through `r11` of a spilled slot. The allocator now prefers the register a call or a
+  return passes a slot in, and the location of an operand an operation reads into its destination.
+  When colouring in slot order spills, it also tries the spills that a colouring by weighted uses
+  per live instruction picks, and keeps whichever spills less weight. On x86-64, instructions per
+  function: Poly1305's `polyBlock` 263 to 192, `polyFinish` 176 to 164, BLAKE2s's `mix` 139 to 102,
+  `hashInto` 204 to 172, `loadBlock` 120 to 109; the Poly1305 module 798 to 684 and BLAKE2s 2882 to
+  2787. Copy propagation alone gave 5 and 10 of these. The LZ4 decoder's functions lose one to
+  three each.
+- Choosing the spills by priority for every function made functions with no spill longer, because
+  slot order follows the code and puts a slot's hints before it. Hence the two colourings and the
+  choice by weight.
+
 ## The targets
 
 - On x86-64 the high word of a product is `mul r11` with the left operand in `rax`, and the pattern
