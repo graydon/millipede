@@ -40,6 +40,25 @@ constant time".
   parameter is refused over Core, which the elaborator does not foresee for a local array lent
   whole. Making every slice's length public needs Core's label proof to rely on the type check's
   invariant, that a cell holds a value of its type, which is the way to close this.
+- The way chosen is to assume the type check in the label theorem, not to keep lengths in the
+  label state. Untyped Core cannot keep them: a whole write under a secret condition, or a callee's
+  final value, may shorten an array that a live slice views, and a slice passed after it carries
+  fewer elements in one run than in the other. `TypeSound.fn_typed` proves the typing facts this
+  needs at every visit of a run, `Typed.within`, that each slice lies within its array, and
+  `Typed.passed`, that a call passes what fits its parameters. What remains:
+  - `LabelSound.Statement` assumes `Check.fn` and `Borrow.fn` of the function, with words of 64
+    bits as the type check's proof has them; `Noninterferes` takes the parameter types and assumes
+    the arguments fit them; and the callees' noninterference and `MeaningFits` are assumed at each
+    call site's signature, as `TypeSound.FnPremises` assumes them, in place of
+    `EnvLabelled.noninterferes`.
+  - `Rel` gains that every cell holding a slice holds one of the same length in both runs, which a
+    slice cut at public bounds keeps, and `Keeps` keeps every cell that holds a reference, which no
+    write reaches.
+  - `LockOk` assumes that each run's visits lie within their arrays, which each part's lemma passes
+    on from the visits of the whole, and the lemma for a call uses it so that a slice passes as
+    many elements as its length in each run.
+  - The check then gives every slice variable's length the public label and lets any slice pass
+    to a slice parameter, and `Cell.fixed`, `namesWhole` and `SliceOk` go.
 - An extern answers as many bytes for each exclusive parameter as its type's size or slice's length,
   both public, so each final value lies at the same offset in two answers, `ExclAgree`, and an
   extern's result is not joined into its final values.

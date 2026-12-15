@@ -669,6 +669,12 @@ hold none, and a value it finishes with or returns, at a visit of `return` that 
 has the shape of its result type, which holds none. Both take only the function's own checks and
 facts of its callees.
 
+`TypeSound.fn_typed` of `Compile/TypeSoundVisits.lean` proves that every visit of such a run is
+typed: its term is checked in a scope whose types the store holds. At a typed visit every slice
+lies within its array, `TypeSound.Typed.within`, and a call passes what fits the parameters it
+calls at, `TypeSound.Typed.passed`. These are the facts the label check's proof needs to treat
+every slice's length as public, which is not done yet; `doc/decisions/labels.md` says how.
+
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
 it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
 of runs of random accepted functions.
@@ -1375,6 +1381,7 @@ under `Millipede/` that holds each.
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
+| `TypeSound.fn_typed`, `Typed.within` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, and its slices lie within their arrays |
 | `TypeSound.fn_refFree` | `Compile/TypeSoundRefFree.lean` | checked functions give back no reference |
 | `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
