@@ -1214,7 +1214,8 @@ partial def elemLoop (ctx : CheckCtx) (x : Name) (src : Term) (body : List Synta
 
 /-- Check a `match` statement, in `do` notation (`isDo`) or as a term whose arms are expressions.
 A `match` on an enum or a `Result` has an arm for each constructor or a last arm `_` for the
-constructors left; a `match` on a scalar compares it with numerals and has a last arm `_`. -/
+constructors left; a `match` on a scalar compares it with numerals and has a last arm `_`, and it
+is a chain of `if`s whose tests compare the value, read once, with each arm's numerals. -/
 partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isDo : Bool) :
     CheckM St := do
   let valueTy := value?.getD .unit
@@ -1292,17 +1293,31 @@ partial def matchStmt (ctx : CheckCtx) (stx : Syntax) (value? : Option MTy) (isD
       return MatchArm.mk ctorName id binder payloadTy (← armBlock ctx' rhs)
     return .matchEnum scrut arms
   | none =>
+    -- a chain of `if`s, one for each arm, which tests the value against the arm's numerals
     let s ← expectScalar stx scrut.ty "the value a `match` takes apart"
-    let some (lastPats, lastRhs) := alts.getLast? | throwErrorAt stx "a `match` needs an arm"
-    unless isWild (pattern lastPats) do
-      throwErrorAt lastPats "a `match` on a scalar ends with an arm `_`"
-    let cases ← (alts.dropLast).mapM fun (pats, rhs) => do
+    let arms := stx[5 + shift][0].getArgs.toList.map fun alt => (alt[1].getSepArgs.toList, alt[3])
+    let some (lastPats, lastRhs) := arms.getLast? | throwErrorAt stx "a `match` needs an arm"
+    unless lastPats.length == 1 && lastPats.all (isWild ∘ pattern) do
+      throwErrorAt stx[5 + shift][0].getArgs.back! "a `match` on a scalar ends with an arm `_`"
+    if arms.length == 1 then
+      throwErrorAt stx "a `match` on a scalar needs an arm besides `_`"
+    -- a value that is not a variable or a numeral is read once, into a temporary
+    let scrut ← if scrut matches .var .. || scrut matches .lit .. then pure scrut else do
+      let id ← freshId
+      modifyEnv (requireExt.modifyState · (.letDecl id `__mp_scrut scrut.ty false scrut :: ·))
+      pure (Ex.var id `__mp_scrut scrut.ty)
+    let test (pats : Syntax) : CheckM Ex := do
       let p := pattern pats
-      let v ← match (← checkExpr ctx ⟨p⟩ (some (.scalar s))) with
-        | .lit _ v => pure v
+      match (← checkExpr ctx ⟨p⟩ (some (.scalar s))) with
+        | .lit _ v => pure (.bin .eq s scrut (.lit s v))
         | _ => throwErrorAt p "an arm of a `match` on a scalar is a numeral or a character"
-      return (v, ← armBlock ctx rhs)
-    return .switch scrut cases (← armBlock ctx lastRhs)
+    let tests ← arms.dropLast.mapM fun (pats, rhs) => do
+      let first :: rest := pats | throwErrorAt stx "an arm of a `match` needs a pattern"
+      let cond ← rest.foldlM (fun c p => return .or c (← test p)) (← test first)
+      return (cond, ← armBlock ctx rhs)
+    let dflt ← armBlock ctx lastRhs
+    let some (cond, first) := tests.head? | throwErrorAt stx "a `match` needs an arm"
+    return .ite cond first (tests.tail.foldr (fun (c, b) e => [.ite c b e]) dflt)
 
 /-- Whether a block contains a `return`. -/
 partial def hasReturn (b : List St) : Bool :=

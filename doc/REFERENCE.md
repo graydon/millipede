@@ -368,6 +368,10 @@ mp def sw (c : UInt64) : UInt64 := do
   | _ => return 3
 ```
 
+A `match` on a scalar reads the value once and tests the arms in order, as a chain of `if`s would,
+and it may give the block's value, assign variables or leave a loop from its arms as an `if` may.
+A `match` on a scalar with no arm but `_` is refused.
+
 A `match` takes apart one value, and a pattern of several values or `match h : e` is refused.
 
 ### Loops over ranges
