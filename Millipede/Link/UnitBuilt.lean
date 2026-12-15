@@ -147,7 +147,8 @@ theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Ba
   repeat' split at allocatedOk
   all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
   cases allocatedOk
-  exact ⟨rfl, rfl⟩
+  exact ⟨congrArg Lin.Fn.name (Backend.Opt.optimise_header _ _),
+    congrArg Lin.Fn.dataBytes (Backend.Opt.optimise_header _ _)⟩
 
 /-! ## The checks of the module -/
 

@@ -157,7 +157,8 @@ theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
   repeat' split at allocatedOk
   all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
   cases allocatedOk
-  exact ⟨rfl, rfl⟩
+  exact ⟨congrArg Lin.Fn.hiddenResult (Backend.Opt.optimise_header _ _),
+    congrArg Lin.Fn.hiddenCalls (Backend.Opt.optimise_header _ _)⟩
 
 /-- The code of a compiled function takes its words as a function of its signature does: through a
 hidden result pointer exactly when the signature's result goes through one. -/

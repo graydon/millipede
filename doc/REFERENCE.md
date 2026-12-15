@@ -1591,6 +1591,10 @@ A module whose theorems are not all proved compiles with a warning that names th
 and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path" unproved`, which
 builds an executable that no theorem covers.
 
+`set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
+on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
+many register allocation leaves, and how many machine instructions selection gives.
+
 The ledger has one entry per line, so two ledgers compare with `diff`. It lists the C functions the
 program can call with their declared cost and stack, the stack bound, the bound on the instructions
 of one step, the trusted models with the tests that back them, the assumptions about the loader,

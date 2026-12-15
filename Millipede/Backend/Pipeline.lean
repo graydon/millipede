@@ -2,6 +2,7 @@ module
 
 public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.DeadStore
+public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -9,11 +10,13 @@ public import Millipede.Backend.RegAlloc
 
 `Backend.run` takes a Lin module over frame slots to one over the locations of a target, against
 the target's `RegConv`. For each function it runs the branch pass and checks it with
-`checkBranch`, drops dead stores, proposes an allocation with `allocate` and checks it with `checkAlloc`, and checks
-that every location is one the selector accepts. A refusal names the function.
+`checkBranch`, runs the optimiser's `passes` with `Opt.optimise`, proposes an allocation with
+`allocate` and checks it with `checkAlloc`, and checks that every location is one the selector
+accepts. A refusal names the function. Every target has 64-bit words, which the passes compute
+with.
 
 `Backend.runFn_sound` says that what a function returns over slots, its result through the
-backend returns over locations. It joins `BranchCheck.runs_iff`, `dropDeadStoresFn_runs` and
+backend returns over locations. It joins `BranchCheck.runs_iff`, `Opt.optimise_keeps` and
 `AllocCheck.sound`.
 -/
 
@@ -36,15 +39,25 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The backend's passes over one Lin function: branches, dead stores, allocation for `conv`, and
+/-- The optimiser's passes over Lin, in the order they run, on 64-bit words. Each is proved or
+validated, and `Opt.optimise_keeps` covers the list. -/
+def passes : List (Opt.Pass 64) :=
+  [{ name := "dead stores", run := fun fn => dropDeadStores fn.code,
+     trust := .proved fun fn => dropDeadStoresFn_runs fn }]
+
+/-- The backend's passes over one Lin function: branches, the optimiser, allocation for `conv`, and
 checks. -/
 def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let pruned : Fn Nat := dropDeadStoresFn branched
-  let allocated ← checkAlloc conv.callClobbers pruned (allocate conv pruned)
+  let optimised : Fn Nat := Opt.optimise passes branched
+  let allocated ← checkAlloc conv.callClobbers optimised (allocate conv optimised)
   checkAssignable conv allocated
   return allocated
+
+/-- What each of the optimiser's passes did to a function after the branch pass, one line per
+pass. -/
+def optReport (fn : Fn Nat) : List String := Opt.report passes (branchFn fn)
 
 /-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
 def runFns (conv : RegConv R) : List (Fn Nat) → Except String (List (Fn (Loc R)))
@@ -99,14 +112,15 @@ structure BackendAccepted (conv : RegConv R) where
 
 /-- When the backend accepts a function, whatever it returns on a call under the setting `src`
 over slots, the function it gives returns under the setting `dst` over registers, when the
-settings agree but for junk words and the registers a call destroys. The branch pass keeps every
-run, by `BranchCheck.runs_iff`, and dropping dead stores and the allocation every return, by
-`dropDeadStoresFn_runs` and `AllocCheck.sound`. -/
-theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
+settings agree but for junk words and the registers a call destroys, on the 64-bit words of every
+target. The branch pass keeps every run, by `BranchCheck.runs_iff`, and the optimiser and the
+allocation every return, by `Opt.optimise_keeps` and `AllocCheck.sound`. -/
+theorem runFn_sound {conv : RegConv R} {width : Nat} (w64 : width = 64)
     (accepted : BackendAccepted conv)
     (settings : AgreeingSettings conv.callClobbers width) (call : CallInputs width) :
     ∀ out : Returned width, accepted.fn.Runs settings.src call.args call.mem call.world out →
       accepted.result.Runs settings.dst call.args call.mem call.world out := by
+  subst w64
   intro out runs
   obtain ⟨fn, fn', ok⟩ := accepted
   dsimp only at runs ⊢
@@ -114,7 +128,8 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (dropDeadStoresFn_runs _ _ call out
-    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs))
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps passes _ _ call out
+    ((BranchCheck.runs_iff (by decide) ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr
+      runs))
 
 end Millipede.Backend

@@ -56,6 +56,13 @@ register_option mp.targets : String := {
   descr := "the targets `mp unit` compiles the module for, separated by spaces"
 }
 
+/-- `set_option mp.optReport true` makes `mp unit` report, for the first target, what each of the
+backend's optimiser passes did to each function, as counts of instructions. -/
+register_option mp.optReport : Bool := {
+  defValue := false
+  descr := "report what the optimiser's passes did to each function at `mp unit`"
+}
+
 /-- The names of the targets that `mp.targets` lists, or the name that no target has. -/
 def requestedTargetNames (opts : Options) : Except String (List String) :=
   (mp.targets.get opts |>.splitOn " " |>.filter (· != "")).mapM fun name =>
@@ -191,6 +198,16 @@ def currentUnit (ref : Syntax) (toolchain : Toolchain) : CommandElabM CompiledUn
     return { interface, object, generics, genericCalls, instances, cImports, imports }
   | _ => compileCurrentUnitFor ref toolchain
 
+/-- Log what the optimiser did to each of the current module's functions for a target. -/
+def logOptReport (ref : Syntax) (toolchain : Toolchain) : CommandElabM Unit := do
+  let coreModule ← liftCoreM currentModule
+  let env ← getEnv
+  let report : Except String (List String) := do
+    Driver.optReport toolchain (← importDecls env toolchain.name coreModule) coreModule
+  match report with
+  | .ok lines => logInfoAt ref m!"the optimiser ({toolchain.name}):\n{"\n".intercalate lines}"
+  | .error msg => logWarningAt ref m!"the optimiser's report failed: {msg}"
+
 /-- `mp unit` compiles the current module and publishes its unit. -/
 syntax (name := mpUnit) "mp " &"unit" : command
 
@@ -207,6 +224,9 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
   let units ← compileCurrentUnits stx
   let some (_, first) := units.head?
     | throwErrorAt stx "`mp.targets` lists no target"
+  if mp.optReport.get (← getOptions) then
+    if let some toolchain := (← requestedTargets stx).head?.bind toolchainNamed? then
+      logOptReport stx toolchain
   -- the interface's constant first, so that the unit is published only once it is made
   liftTermElabM do
     addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr first.interface)
