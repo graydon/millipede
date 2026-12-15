@@ -558,6 +558,7 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
   · obtain ⟨-, -, -, -, -, h₂, keep₂⟩ := write first.rel.holds₂ free₂ s k
     exact ⟨h₂, keep₂ (secret ae)⟩
 
+set_option maxHeartbeats 400000 in
 /-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
 a `let` binds the same value. -/
 theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
