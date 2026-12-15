@@ -45,6 +45,37 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   system's loader fills. The machine model treats a call that reaches a thunk as a call of the
   function it names, so the thunks' code and the system's loader are trusted.
 
+## The optimiser
+
+- The optimiser's passes run over Lin between the branch pass and allocation, one function at a
+  time, as `Backend.passes` lists them. A pass is an `Opt.Pass`: its rewriting of the code and its
+  trust, a theorem or a checker with a theorem, so adding a pass is one entry of the list, and
+  `Opt.optimise_keeps` covers the list. A pass whose output its checker refuses, or that drops a
+  tick or grows the code without leave, is skipped for that function and never fails the compile.
+- `Backend.runFn_sound` holds at every width of a word, so the passes give the same code at every
+  width, `Backend.optimise_passes`. Constant folding therefore folds only what has one value at
+  every width: additions, products, bitwise operations and subtractions that do not wrap, and
+  jumps on a known zero or on equal constants. A comparison of different constants, a wrapping
+  subtraction, a shift or a signed operation stays, since its word depends on the width. Folding
+  those needs the backend to take the target's width, which would change `runFn`'s signature.
+- Constant folding is proved rather than validated: its rewriting is a function of facts
+  computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
+  labels are checked by `ConstFold.hintsOk`. The module is 751 lines with its proofs. It keeps facts across a label only when every
+  jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
+  none.
+- A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
+  RISC-V encode in the instruction, so a large constant stays in its register and is not
+  materialised at each use. Allocation already drops a `mov` or `bin` whose slot is dead, so the
+  pass leaves dead definitions to it.
+- Measured with `set_option mp.optReport true` and `scripts/bench.sh`: ChaCha20's double round is
+  still 407 instructions against 305 from `gcc -O1`, as before the pass. In X25519,
+  `k[keyLen - 1]` now computes its index 31 when the module compiles, and the address is still an
+  `add` of the base and 31, which addressing by base and offset would remove. A bounds check of
+  such an index against a constant length stays, because the order of two constants depends on the
+  width.
+- Costs: `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s. `mp unit` of
+  CtA, with the report, takes 32 s in all.
+
 ## Copies and register allocation
 
 - Copy propagation, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, is a proved pass of the

@@ -7,11 +7,12 @@ public import Millipede.Backend.Pipeline.Opt
 # Constant folding
 
 `foldCode` folds constants in a Lin function. Walking the code in order, it keeps the slots known
-to hold a constant, `Facts`, and forgets them all at a call. A `bin` whose operands are both known
-becomes a `mov` of the word it computes, by `BinOp.eval` at the word width, so wrapping and the
-signed operations are those of the semantics. A known slot that an operand reads is replaced by its
-constant when the constant is below `substLimit`, and a conditional jump on known operands becomes
-`jmp` or `tick 0`. Every instruction keeps its index, so the labels stay where they were and every
+to hold a constant, `Facts`, and forgets them all at a call. The pass gives the same code at every
+width of a word, so it folds only what has one value at every width. A `bin` whose operands are
+known becomes a `mov` of its value when `foldBin` finds one: an addition, a product, a bitwise
+operation, or a subtraction that does not wrap. A conditional jump on a known zero, or a comparison
+of two equal constants, becomes `jmp` or `tick 0`. A known slot that an operand reads is replaced by
+its constant when the constant is below `substLimit`. Every instruction keeps its index, so the labels stay where they were and every
 `tick` stays, and allocation then drops a `mov` whose slot is no longer read.
 
 At a label the walk starts from the facts that `guess` finds on every jump to the label and on the
@@ -87,12 +88,28 @@ def subst (facts : Facts) : Operand Nat → Operand Nat
 
 section Pass
 
--- the width of a word in bits
-variable (width : Nat)
+/-- The largest number, plus one, that folding gives, so that a folded constant fits a word of
+every target. -/
+def foldLimit : Nat := 2 ^ 64
 
-/-- The number of the word that `op` gives on the words of two numbers. -/
-def foldBin (op : BinOp) (lhs rhs : Nat) : Nat :=
-  (op.eval (BitVec.ofNat width lhs) (BitVec.ofNat width rhs)).toNat
+/-- The number whose word `op` gives on the words of two numbers at every width, for the
+operations whose result does not depend on the width: addition, multiplication, the bitwise
+operations, and subtraction that does not wrap. Wrapping, shifts, division and comparisons give
+different words at different widths, so they are not folded. -/
+def foldBin (op : BinOp) (lhs rhs : Nat) : Option Nat :=
+  (match op with
+   | .add => some (lhs + rhs)
+   | .mul => some (lhs * rhs)
+   | .band => some (lhs &&& rhs)
+   | .bor => some (lhs ||| rhs)
+   | .bxor => some (lhs ^^^ rhs)
+   | .sub => if rhs ≤ lhs then some (lhs - rhs) else none
+   | _ => none).filter (· < foldLimit)
+
+/-- Whether a comparison holds of two equal words, which it does at every width. -/
+def onEqual : Cmp → Bool
+  | .eq | .ule | .uge => true
+  | .ne | .ult | .ugt => false
 
 /-- The facts before an instruction, given the facts at each label, `hints`, and those flowing
 from the instruction before it. -/
@@ -107,9 +124,9 @@ def transfer (facts : Facts) : Instr Nat → Facts
     | some value => ((dst, value) :: facts.erase dst).take factLimit
     | none => facts.erase dst
   | .bin dst op lhs rhs =>
-    match known facts lhs, known facts rhs with
-    | some a, some b => ((dst, foldBin width op a b) :: facts.erase dst).take factLimit
-    | _, _ => facts.erase dst
+    match (known facts lhs).bind fun a => (known facts rhs).bind (foldBin op a) with
+    | some value => ((dst, value) :: facts.erase dst).take factLimit
+    | none => facts.erase dst
   | .frameAddr dst _ => facts.erase dst
   | .load dst _ _ _ => facts.erase dst
   | .call _ _ _ => []
@@ -120,21 +137,19 @@ def transfer (facts : Facts) : Instr Nat → Facts
 def rewrite (facts : Facts) : Instr Nat → Instr Nat
   | .mov dst src => .mov dst (subst facts src)
   | .bin dst op lhs rhs =>
-    match known facts lhs, known facts rhs with
-    | some a, some b => .mov dst (.imm (foldBin width op a b))
-    | _, _ => .bin dst op (subst facts lhs) (subst facts rhs)
+    match (known facts lhs).bind fun a => (known facts rhs).bind (foldBin op a) with
+    | some value => .mov dst (.imm value)
+    | none => .bin dst op (subst facts lhs) (subst facts rhs)
   | .load dst w addr offset => .load dst w (subst facts addr) offset
   | .store w addr offset src => .store w (subst facts addr) offset (subst facts src)
   | .call sym args dsts => .call sym (args.map (subst facts)) dsts
   | .syscall args dst => .syscall (args.map (subst facts)) dst
   | .jnz cond l =>
-    match known facts cond with
-    | some value => if BitVec.ofNat width value ≠ 0 then .jmp l else .tick 0
-    | none => .jnz (subst facts cond) l
+    if known facts cond = some 0 then .tick 0 else .jnz (subst facts cond) l
   | .jcmp cmp lhs rhs l =>
     match known facts lhs, known facts rhs with
     | some a, some b =>
-      if cmp.eval (BitVec.ofNat width a) (BitVec.ofNat width b) then .jmp l else .tick 0
+      if a = b then (if onEqual cmp then .jmp l else .tick 0) else .jcmp cmp lhs rhs l
     | _, _ => .jcmp cmp (subst facts lhs) (subst facts rhs) l
   | .ret vals => .ret (vals.map (subst facts))
   | instr => instr
@@ -146,14 +161,14 @@ variable (hints : Nat → Facts)
 def foldFrom (facts : Facts) : List (Instr Nat) → List (Instr Nat)
   | [] => []
   | instr :: rest =>
-    rewrite width (entry hints facts instr) instr ::
-      foldFrom (transfer width (entry hints facts instr) instr) rest
+    rewrite (entry hints facts instr) instr ::
+      foldFrom (transfer (entry hints facts instr) instr) rest
 
 /-- The facts before the instruction at an index, given those that flow into the code. -/
 def factsAt (facts : Facts) : List (Instr Nat) → Nat → Facts
   | [], _ => facts
   | instr :: _, 0 => entry hints facts instr
-  | instr :: rest, pc + 1 => factsAt (transfer width (entry hints facts instr) instr) rest pc
+  | instr :: rest, pc + 1 => factsAt (transfer (entry hints facts instr) instr) rest pc
 
 /-- Check the facts at each label from one instruction on, given the facts that flow into it:
 those at a label hold on each jump to it and on the instruction that falls into it. -/
@@ -161,7 +176,7 @@ def hintsOkFrom (facts : Facts) : List (Instr Nat) → Bool
   | [] => true
   | instr :: rest =>
     let here : Facts := entry hints facts instr
-    let after : Facts := transfer width here instr
+    let after : Facts := transfer here instr
     (match jumpTarget instr with
      | some l => (hints l).within here
      | none => true) &&
@@ -174,7 +189,7 @@ def hintsOkFrom (facts : Facts) : List (Instr Nat) → Bool
 def hintsOk (code : List (Instr Nat)) : Bool :=
   (match code with
    | .label l :: _ => (hints l).isEmpty
-   | _ => true) && hintsOkFrom width hints [] code
+   | _ => true) && hintsOkFrom hints [] code
 
 end Pass
 
@@ -204,7 +219,7 @@ def findEntry {α : Type} : List (Nat × α) → Nat → Option α
 
 /-- The facts at each label: the meet of those on the jumps to it and on the instruction falling
 into it, or none when a jump to it comes after it. -/
-def guessFrom (width : Nat) (back : List Nat) (guess : Guess) (facts : Facts) (falls : Bool) :
+def guessFrom (back : List Nat) (guess : Guess) (facts : Facts) (falls : Bool) :
     List (Instr Nat) → List (Nat × Facts)
   | [] => guess.labels
   | instr :: rest =>
@@ -226,21 +241,21 @@ def guessFrom (width : Nat) (back : List Nat) (guess : Guess) (facts : Facts) (f
                       | some jumped => jumped.meet here
                       | none => here) :: guess.jumps
       | none => guess.jumps
-    guessFrom width back { labels, jumps } (transfer width here instr) (fallsThrough instr) rest
+    guessFrom back { labels, jumps } (transfer here instr) (fallsThrough instr) rest
 
 /-- The facts the pass assumes at each label, before `hintsOk` checks them. -/
-def guess (width : Nat) (code : List (Instr Nat)) : Nat → Facts :=
-  let labels := guessFrom width (backTargets [] code) { labels := [], jumps := [] } [] true code
+def guess (code : List (Instr Nat)) : Nat → Facts :=
+  let labels := guessFrom (backTargets [] code) { labels := [], jumps := [] } [] true code
   fun l => (findEntry labels l).getD []
 
 /-- A function's code with its constants folded, at the guessed facts when `hintsOk` accepts them
 and at no facts at labels otherwise. -/
-def foldCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat) :=
-  let hints := guess width code
-  foldFrom width (if hintsOk width hints code then hints else fun _ => []) [] code
+def foldCode (code : List (Instr Nat)) : List (Instr Nat) :=
+  let hints := guess code
+  foldFrom (if hintsOk hints code then hints else fun _ => []) [] code
 
 /-- The pass, proved by `foldFn_keeps`. -/
-def foldFn (width : Nat) (fn : Fn Nat) : List (Instr Nat) := foldCode width fn.code
+def foldFn (fn : Fn Nat) : List (Instr Nat) := foldCode fn.code
 
 /-! ## Facts about the code -/
 
@@ -250,46 +265,46 @@ variable {width : Nat} {hints : Nat → Facts}
 
 /-- The folded instruction at an index is the old one rewritten under the facts there. -/
 theorem foldFrom_get (facts : Facts) (code : List (Instr Nat)) (pc : Nat) :
-    (foldFrom width hints facts code)[pc]? =
-      code[pc]?.map (rewrite width (factsAt width hints facts code pc)) := by
+    (foldFrom hints facts code)[pc]? =
+      code[pc]?.map (rewrite (factsAt hints facts code pc)) := by
   induction code generalizing facts pc with
   | nil => simp [foldFrom]
   | cons instr rest ih => cases pc <;> simp [foldFrom, factsAt, ih]
 
 /-- A label is rewritten to itself, and nothing else is rewritten to a label. -/
 theorem labelOf_rewrite (facts : Facts) (instr : Instr Nat) :
-    labelOf (rewrite width facts instr) = labelOf instr := by
-  cases instr <;> simp only [rewrite] <;> (try split) <;> (try split) <;> rfl
+    labelOf (rewrite facts instr) = labelOf instr := by
+  cases instr <;> simp only [rewrite] <;> (try split) <;> (try split) <;> (try split) <;> rfl
 
 /-- Folding keeps every label where it was. -/
 theorem foldFrom_labels (facts : Facts) (code : List (Instr Nat)) :
-    code.map labelOf = (foldFrom width hints facts code).map labelOf := by
+    code.map labelOf = (foldFrom hints facts code).map labelOf := by
   induction code generalizing facts with
   | nil => rfl
   | cons instr rest ih => simp [foldFrom, labelOf_rewrite, ← ih]
 
 /-- The facts at a label are those the hints give it. -/
 theorem factsAt_label {facts : Facts} {code : List (Instr Nat)} {pc l : Nat}
-    (h : code[pc]? = some (.label l)) : factsAt width hints facts code pc = hints l := by
+    (h : code[pc]? = some (.label l)) : factsAt hints facts code pc = hints l := by
   induction code generalizing facts pc with
   | nil => simp at h
   | cons instr rest ih => cases pc <;> simp_all [factsAt, entry]
 
 /-- What `hintsOkFrom` checks at one index: the facts at a label it jumps to hold where it jumps,
 and those at a label it falls into hold after it. -/
-structure CheckedAt (width : Nat) (hints : Nat → Facts) (facts : Facts) (code : List (Instr Nat))
+structure CheckedAt (hints : Nat → Facts) (facts : Facts) (code : List (Instr Nat))
     (pc : Nat) (instr : Instr Nat) : Prop where
   /-- the facts at the label it jumps to are among the facts before it -/
   jumps : ∀ l, jumpTarget instr = some l →
-    (hints l).within (factsAt width hints facts code pc) = true
+    (hints l).within (factsAt hints facts code pc) = true
   /-- the facts at the label it falls into are among the facts after it -/
   falls : ∀ l, fallsThrough instr = true → code[pc + 1]? = some (.label l) →
-    (hints l).within (transfer width (factsAt width hints facts code pc) instr) = true
+    (hints l).within (transfer (factsAt hints facts code pc) instr) = true
 
 /-- What `hintsOkFrom` checks holds at every index. -/
 theorem hintsOkFrom_at {facts : Facts} {code : List (Instr Nat)}
-    (ok : hintsOkFrom width hints facts code = true) {pc : Nat} {instr : Instr Nat}
-    (h : code[pc]? = some instr) : CheckedAt width hints facts code pc instr := by
+    (ok : hintsOkFrom hints facts code = true) {pc : Nat} {instr : Instr Nat}
+    (h : code[pc]? = some instr) : CheckedAt hints facts code pc instr := by
   induction code generalizing facts pc with
   | nil => simp at h
   | cons first rest ih =>
@@ -393,6 +408,35 @@ theorem known_eval {facts : Facts} {vals : Nat → Word width} (holds : Holds fa
   | loc slot => exact holds slot value h
   | imm _ => cases h; rfl
 
+/-- A folded operation gives, at every width, the word of the number `foldBin` gives. -/
+theorem foldBin_eval {op : BinOp} {lhs rhs value : Nat} (h : foldBin op lhs rhs = some value) :
+    op.eval (BitVec.ofNat width lhs) (BitVec.ofNat width rhs) = BitVec.ofNat width value := by
+  unfold foldBin at h
+  cases op <;> simp only [Option.filter_eq_some_iff, Option.some.injEq, reduceCtorEq,
+    false_and] at h <;> obtain ⟨h, -⟩ := h
+  all_goals try (subst h; simp [BinOp.eval, BitVec.ofNat_add, BitVec.ofNat_mul])
+  -- subtraction that does not wrap
+  split at h
+  · rename_i le
+    cases h
+    have sum : BitVec.ofNat width lhs = BitVec.ofNat width (lhs - rhs) + BitVec.ofNat width rhs := by
+      rw [← BitVec.ofNat_add, Nat.sub_add_cancel le]
+    simp [BinOp.eval, sum, BitVec.add_sub_cancel]
+  · cases h
+
+/-- A `bin` whose operands are known and fold gives the word of the folded number. -/
+theorem bin_eval {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
+    {op : BinOp} {lhs rhs : Operand Nat} {value : Nat}
+    (h : ((known facts lhs).bind fun a => (known facts rhs).bind (foldBin op a)) = some value) :
+    op.eval (Operand.eval vals lhs) (Operand.eval vals rhs) = BitVec.ofNat width value := by
+  obtain ⟨a, knownA, h⟩ := Option.bind_eq_some_iff.mp h
+  obtain ⟨b, knownB, h⟩ := Option.bind_eq_some_iff.mp h
+  rw [known_eval holds knownA, known_eval holds knownB, foldBin_eval h]
+
+/-- A comparison of a word with itself holds as `onEqual` says. -/
+theorem cmp_eval_self (cmp : Cmp) (word : Word width) : cmp.eval word word = onEqual cmp := by
+  cases cmp <;> simp [Cmp.eval, onEqual]
+
 /-- Replacing known slots by their constants keeps the word of an operand. -/
 theorem subst_eval {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
     (op : Operand Nat) : Operand.eval vals (subst facts op) = Operand.eval vals op := by
@@ -416,8 +460,8 @@ theorem subst_evalList {facts : Facts} {vals : Nat → Word width} (holds : Hold
 from it. -/
 theorem factsAt_next {facts : Facts} {code : List (Instr Nat)} {pc : Nat} {instr : Instr Nat}
     (h : code[pc]? = some instr) (notLabel : ∀ l, code[pc + 1]? ≠ some (.label l)) :
-    factsAt width hints facts code (pc + 1) =
-      transfer width (factsAt width hints facts code pc) instr := by
+    factsAt hints facts code (pc + 1) =
+      transfer (factsAt hints facts code pc) instr := by
   induction code generalizing facts pc with
   | nil => simp at h
   | cons first rest ih =>
@@ -432,10 +476,10 @@ theorem factsAt_next {facts : Facts} {code : List (Instr Nat)} {pc : Nat} {instr
 /-- **The facts after an instruction that falls through hold at the next index**, where they are
 those that flow from it or, at a label, those `hintsOk` checked are among them. -/
 theorem factsAt_succ {facts : Facts} {code : List (Instr Nat)}
-    (ok : hintsOkFrom width hints facts code = true) {pc : Nat} {instr : Instr Nat}
+    (ok : hintsOkFrom hints facts code = true) {pc : Nat} {instr : Instr Nat}
     (h : code[pc]? = some instr) (falls : fallsThrough instr = true) {vals : Nat → Word width}
-    (holds : Holds (transfer width (factsAt width hints facts code pc) instr) vals) :
-    Holds (factsAt width hints facts code (pc + 1)) vals := by
+    (holds : Holds (transfer (factsAt hints facts code pc) instr) vals) :
+    Holds (factsAt hints facts code (pc + 1)) vals := by
   by_cases label : ∃ l, code[pc + 1]? = some (.label l)
   · obtain ⟨l, hl⟩ := label
     rw [factsAt_label hl]
@@ -445,20 +489,20 @@ theorem factsAt_succ {facts : Facts} {code : List (Instr Nat)}
 
 /-- **The facts at the label a jump reaches hold**, because `hintsOk` checked they are among the
 facts at the jump. -/
-theorem holds_jump {code : List (Instr Nat)} (ok : hintsOkFrom width hints [] code = true)
+theorem holds_jump {code : List (Instr Nat)} (ok : hintsOkFrom hints [] code = true)
     {pc l target : Nat} {instr : Instr Nat} (h : code[pc]? = some instr)
     (jumps : jumpTarget instr = some l) (found : findLabel code l = some target)
-    {vals : Nat → Word width} (holds : Holds (factsAt width hints [] code pc) vals) :
-    Holds (factsAt width hints [] code target) vals := by
+    {vals : Nat → Word width} (holds : Holds (factsAt hints [] code pc) vals) :
+    Holds (factsAt hints [] code target) vals := by
   rw [factsAt_label (findLabel_get found)]
   exact holds_within ((hintsOkFrom_at ok h).jumps l jumps) holds
 
 /-- A step from a state where the facts hold reaches a state where they hold. -/
 theorem holds_step (setting : Setting Nat width) (code : List (Instr Nat))
-    (ok : hintsOkFrom width hints [] code = true) {state state' : State Nat width}
-    (holds : Holds (factsAt width hints [] code state.pc) state.vals)
+    (ok : hintsOkFrom hints [] code = true) {state state' : State Nat width}
+    (holds : Holds (factsAt hints [] code state.pc) state.vals)
     (h : step setting code state = some (.running state')) :
-    Holds (factsAt width hints [] code state'.pc) state'.vals := by
+    Holds (factsAt hints [] code state'.pc) state'.vals := by
   cases hi : code[state.pc]? with
   | none => rw [step_none setting hi] at h; cases h
   | some instr =>
@@ -480,10 +524,9 @@ theorem holds_step (setting : Setting Nat width) (code : List (Instr Nat))
     refine factsAt_succ ok hi rfl ?_
     simp only [transfer]
     split
-    · rename_i a b knownA knownB
-      rw [known_eval holds knownA, known_eval holds knownB]
-      have := holds_set holds dst (foldBin width op a b)
-      simpa [foldBin] using this
+    · rename_i value folded
+      rw [bin_eval holds folded]
+      exact holds_set holds dst value
     · exact holds_erase holds dst _
   case frameAddr dst offset =>
     rw [step_frameAddr setting hi] at h
@@ -553,21 +596,21 @@ variable {width : Nat} {hints : Nat → Facts}
 /-- **Where the facts hold, one step of the folded code is one step of the old code**, because
 each rewritten instruction computes, under facts that hold, what the old one computes. -/
 theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)) {state : State Nat width}
-    (holds : Holds (factsAt width hints [] code state.pc) state.vals) :
-    step setting (foldFrom width hints [] code) state = step setting code state := by
-  have labels : ∀ l, findLabel (foldFrom width hints [] code) l = findLabel code l :=
+    (holds : Holds (factsAt hints [] code state.pc) state.vals) :
+    step setting (foldFrom hints [] code) state = step setting code state := by
+  have labels : ∀ l, findLabel (foldFrom hints [] code) l = findLabel code l :=
     fun l => (findLabel_congr (foldFrom_labels [] code) l).symm
-  have get := foldFrom_get (width := width) (hints := hints) [] code state.pc
+  have get := foldFrom_get (hints := hints) [] code state.pc
   cases hi : code[state.pc]? with
   | none =>
     rw [hi] at get
     rw [step_none setting get, step_none setting hi]
   | some instr =>
   rw [hi, Option.map_some] at get
-  generalize factsAt width hints [] code state.pc = facts at holds get
+  generalize factsAt hints [] code state.pc = facts at holds get
   -- an instruction the pass keeps steps alike
-  have same : rewrite width facts instr = instr →
-      step setting (foldFrom width hints [] code) state = step setting code state :=
+  have same : rewrite facts instr = instr →
+      step setting (foldFrom hints [] code) state = step setting code state :=
     fun keep => step_congr setting (by rw [get, hi, keep]) labels
   cases instr
   case mov dst src =>
@@ -576,10 +619,9 @@ theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)) {state
   case bin dst op lhs rhs =>
     simp only [rewrite] at get
     split at get
-    · rename_i a b knownA knownB
-      rw [step_mov setting get, step_bin setting hi, known_eval holds knownA,
-        known_eval holds knownB]
-      simp [Operand.eval, foldBin]
+    · rename_i value folded
+      rw [step_mov setting get, step_bin setting hi, bin_eval holds folded]
+      rfl
     · rw [step_bin setting get, step_bin setting hi, subst_eval holds, subst_eval holds]
   case load dst w addr offset =>
     simp only [rewrite] at get
@@ -597,31 +639,30 @@ theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)) {state
     simp only [rewrite] at get
     rw [step_jnz setting hi]
     split at get
-    · rename_i value known
-      rw [known_eval holds known]
-      split at get
-      · rename_i nonzero
-        rw [step_jmp setting get, ite_eq_left nonzero]
-        simp [State.jump, labels]
-      · rename_i zero
-        rw [step_tick setting get, ite_eq_right zero]
-        simp [State.next]
+    · rename_i zero
+      rw [step_tick setting get, known_eval holds zero]
+      simp [State.next]
     · rw [step_jnz setting get, subst_eval holds]
       simp [State.jump, labels]
   case jcmp cmp lhs rhs l =>
     simp only [rewrite] at get
-    rw [step_jcmp setting hi]
     split at get
     · rename_i a b knownA knownB
-      rw [known_eval holds knownA, known_eval holds knownB]
       split at get
-      · rename_i holdsCmp
-        rw [step_jmp setting get, ite_eq_left holdsCmp]
+      · rename_i same
+        subst same
+        rw [step_jcmp setting hi, known_eval holds knownA, known_eval holds knownB,
+          cmp_eval_self]
+        split at get
+        · rename_i onEqual
+          rw [step_jmp setting get]
+          simp [onEqual, State.jump, labels]
+        · rename_i onEqual
+          rw [step_tick setting get]
+          simp [onEqual, State.next]
+      · rw [step_jcmp setting get, step_jcmp setting hi]
         simp [State.jump, labels]
-      · rename_i fails
-        rw [step_tick setting get, ite_eq_right fails]
-        simp [State.next]
-    · rw [step_jcmp setting get, subst_eval holds, subst_eval holds]
+    · rw [step_jcmp setting get, step_jcmp setting hi, subst_eval holds, subst_eval holds]
       simp [State.jump, labels]
   case ret vals =>
     simp only [rewrite] at get
@@ -629,8 +670,8 @@ theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)) {state
   all_goals exact same rfl
 
 /-- No facts hold at the entry, which `hintsOk` checks for a label there. -/
-theorem holds_zero {code : List (Instr Nat)} (ok : hintsOk width hints code = true)
-    (vals : Nat → Word width) : Holds (factsAt width hints [] code 0) vals := by
+theorem holds_zero {code : List (Instr Nat)} (ok : hintsOk hints code = true)
+    (vals : Nat → Word width) : Holds (factsAt hints [] code 0) vals := by
   cases code with
   | nil => exact holds_nil vals
   | cons instr _ =>
@@ -642,9 +683,9 @@ theorem holds_zero {code : List (Instr Nat)} (ok : hintsOk width hints code = tr
 
 /-- Where the facts hold, every run of the folded code is the run of the old code. -/
 theorem runSteps_fold (setting : Setting Nat width) (code : List (Instr Nat))
-    (ok : hintsOkFrom width hints [] code = true) (steps : Nat) :
-    ∀ state : State Nat width, Holds (factsAt width hints [] code state.pc) state.vals →
-      runSteps setting (foldFrom width hints [] code) steps (.running state) =
+    (ok : hintsOkFrom hints [] code = true) (steps : Nat) :
+    ∀ state : State Nat width, Holds (factsAt hints [] code state.pc) state.vals →
+      runSteps setting (foldFrom hints [] code) steps (.running state) =
         runSteps setting code steps (.running state) := by
   induction steps with
   | zero => intro _ _; rfl
@@ -659,9 +700,9 @@ theorem runSteps_fold (setting : Setting Nat width) (code : List (Instr Nat))
       | returned _ => simp
 
 /-- Folding at checked hints keeps every run from a function's entry. -/
-theorem run_fold (fn : Fn Nat) (ok : hintsOk width hints fn.code = true)
+theorem run_fold (fn : Fn Nat) (ok : hintsOk hints fn.code = true)
     (setting : Setting Nat width) (call : CallInputs width) (steps : Nat) :
-    (Opt.withCode fn (foldFrom width hints [] fn.code)).run setting call.args call.mem call.world
+    (Opt.withCode fn (foldFrom hints [] fn.code)).run setting call.args call.mem call.world
       steps = fn.run setting call.args call.mem call.world steps := by
   simp only [Fn.run, Fn.entry]
   cases enterFrame call.mem setting.dataAddr fn.dataBytes with
@@ -671,13 +712,13 @@ theorem run_fold (fn : Fn Nat) (ok : hintsOk width hints fn.code = true)
     | none => rfl
     | some vals =>
       simp only [Option.map_some, Option.bind_some]
-      have okFrom : hintsOkFrom width hints [] fn.code = true := by
+      have okFrom : hintsOkFrom hints [] fn.code = true := by
         simp only [hintsOk, Bool.and_eq_true] at ok; exact ok.2
       rw [runSteps_fold setting fn.code okFrom steps _ (holds_zero ok _)]
 
 /-- No hints at labels always pass the check. -/
-theorem hintsOk_none (code : List (Instr Nat)) : hintsOk width (fun _ => []) code = true := by
-  have from_ : ∀ facts, hintsOkFrom width (fun _ => []) facts code = true := by
+theorem hintsOk_none (code : List (Instr Nat)) : hintsOk (fun _ => []) code = true := by
+  have from_ : ∀ facts, hintsOkFrom (fun _ => []) facts code = true := by
     induction code with
     | nil => intro; rfl
     | cons instr rest ih =>
@@ -689,7 +730,7 @@ theorem hintsOk_none (code : List (Instr Nat)) : hintsOk width (fun _ => []) cod
 
 /-- **The folded function returns what the function returns**: at hints `hintsOk` accepts, or at
 none, every run of the folded code from the entry is the run of the old code. -/
-theorem foldFn_keeps (fn : Fn Nat) : Opt.Keeps width fn (Opt.withCode fn (foldFn width fn)) := by
+theorem foldFn_keeps (fn : Fn Nat) : Opt.Keeps width fn (Opt.withCode fn (foldFn fn)) := by
   intro setting call out runs
   obtain ⟨⟨steps, ran⟩, results⟩ := runs
   refine ⟨⟨steps, ?_⟩, results⟩
@@ -702,7 +743,7 @@ theorem foldFn_keeps (fn : Fn Nat) : Opt.Keeps width fn (Opt.withCode fn (foldFn
 /-- Constant folding as a pass of the optimiser, on words of `width` bits. -/
 def pass (width : Nat) : Opt.Pass width where
   name := "constants"
-  run := foldFn width
+  run := foldFn
   trust := .proved foldFn_keeps
 
 end Simulation
