@@ -43,6 +43,13 @@
 # catches the seeded bug of `mentionedFn` not looking through the constructors of an inductive
 # type, which accepts that proof.
 #
+# A private function stays in its module: MultiPrivB can neither call nor name MultiPrivA's
+# private functions, the program it links runs, the object file of MultiPrivA holds their symbols
+# as local ones, which a C object cannot link to, and an edit of a private contract leaves
+# MultiPrivA's public olean as it was, so that Lake rebuilds no importer. The checks catch the
+# seeded bug of writing the object with every symbol global, and an edit of a public contract,
+# the control, must change the public olean and rebuild MultiPrivB.
+#
 # Last, a module whose meta code publishes records of another module's function, a unit that
 # declares it inline, a declaration that makes it an extern and a contract theorem, must not
 # change how an importer calls it. The check catches the seeded bug of `registerOwnedExtension`
@@ -55,6 +62,8 @@ source_a=Millipede/Examples/MultiA.lean
 cp "$source_a" "$work/MultiA.lean.orig"
 source_generic=Millipede/Examples/GenericA.lean
 cp "$source_generic" "$work/GenericA.lean.orig"
+source_priv=Millipede/Examples/MultiPrivA.lean
+cp "$source_priv" "$work/MultiPrivA.lean.orig"
 restore() {
   if ! cmp -s "$work/MultiA.lean.orig" "$source_a"; then
     cp "$work/MultiA.lean.orig" "$source_a"
@@ -63,6 +72,10 @@ restore() {
   if ! cmp -s "$work/GenericA.lean.orig" "$source_generic"; then
     cp "$work/GenericA.lean.orig" "$source_generic"
     lake build Millipede.Examples.GenericC >/dev/null 2>&1
+  fi
+  if ! cmp -s "$work/MultiPrivA.lean.orig" "$source_priv"; then
+    cp "$work/MultiPrivA.lean.orig" "$source_priv"
+    lake build Millipede.Examples.MultiPrivB >/dev/null 2>&1
   fi
   rm -rf "$work"
 }
@@ -1318,5 +1331,102 @@ EOF
 if ! lean_outside "$work/bodies" Bodies | grep -q 'bodies of g: 4'; then
   echo "test-multimodule: the constants of an imported function's bodies were not found"; status=1
 fi
+
+# A private function stays in its module. MultiPrivA keeps `digitVal` and `isSep` private and
+# exports `twice` and `countDigits`, and MultiPrivB, whose `#guard_msgs` check that it can neither
+# call nor name the private ones, links the program `privDigits`, which exits with
+# `twice (countDigits 0x3735)`, 24, computed through `digitVal`. Both linkers must give it.
+lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+priv_prefix=_private.Millipede.Examples.MultiPrivA.0.Millipede.Examples.MultiPriv
+mkdir -p "$work/priv"
+cat >"$work/priv/emit.lean" <<EOF
+import Millipede.Examples.MultiPrivB
+mp emit Millipede.Examples.MultiPrivA "$work/priv/a.o"
+mp emit Millipede.Examples.MultiPrivB "$work/priv/b.o"
+mp build Millipede.Examples.MultiPrivB.privDigits "$work/priv/p.run" c ["$work/sys.o"]
+EOF
+if lake env lean "$work/priv/emit.lean" \
+    && gcc -nostdlib -static -o "$work/priv/p.gcc" "$work/sys.o" "$work/priv/a.o" \
+      "$work/priv/b.o" "$work/priv/p.run.entry.o"; then
+  for linker in run gcc; do
+    timeout 10 "$work/priv/p.$linker" </dev/null
+    got=$?
+    if [ "$got" != 24 ]; then
+      echo "test-multimodule: privDigits linked by $linker exited with $got, not 24"; status=1
+    fi
+  done
+else
+  echo "test-multimodule: privDigits does not emit or link"; status=1
+fi
+
+# Print the binding of each symbol of the object $1 whose name ends with one of the rest, as
+# NAME=BINDING.
+bindings() {
+  local obj=$1; shift
+  for name in "$@"; do
+    echo "$name=$(readelf -sW "$obj" | awk -v n="$name" '$8 ~ ("\\." n "$") { print $5 }')"
+  done
+}
+# The object file holds the private functions' symbols as local ones, which no other object links
+# to, and the public ones as global.
+expected='digitVal=LOCAL isSep=LOCAL twice=GLOBAL countDigits=GLOBAL'
+got=$(bindings "$work/priv/a.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
+if [ "$got" != "$expected" ]; then
+  echo "test-multimodule: the symbols of MultiPrivA are bound as $got, not $expected"; status=1
+fi
+# A C object that calls a private function by its symbol does not link.
+cat >"$work/priv/peek.c" <<EOF
+extern unsigned long digit_val(unsigned long) __asm__("$priv_prefix.digitVal");
+unsigned long peek(unsigned long c) { return digit_val(c); }
+EOF
+gcc -O1 -ffreestanding -fno-stack-protector -c -o "$work/priv/peek.o" "$work/priv/peek.c"
+if gcc -nostdlib -static -o "$work/priv/peek" "$work/sys.o" "$work/priv/a.o" "$work/priv/b.o" \
+    "$work/priv/p.run.entry.o" "$work/priv/peek.o" 2>/dev/null; then
+  echo "test-multimodule: a C object linked to the private digitVal"; status=1
+fi
+# The seeded bug of writing the unit's object as the link reads it, with every symbol global,
+# makes the check fail.
+cat >"$work/priv/seeded.lean" <<EOF
+import Millipede.Examples.MultiPrivB
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let some { object := some o, .. } := findUnit? (← getEnv) \`Millipede.Examples.MultiPrivA
+    | throwError "no object of MultiPrivA"
+  Millipede.Emit.writeObjectFile "$work/priv/seeded.o" o
+EOF
+lake env lean "$work/priv/seeded.lean"
+got=$(bindings "$work/priv/seeded.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
+if [ "$got" = "$expected" ]; then
+  echo "test-multimodule: the check of local symbols missed the seeded global digitVal"; status=1
+fi
+
+# An edit of a private function's contract leaves the public part of its module byte for byte as
+# it was, so Lake rebuilds no importer, while the same kind of edit of a public function's contract
+# changes it and rebuilds MultiPrivB, the control that keeps the check from passing vacuously.
+# Replace OLD by NEW on the line of MultiPrivA marked MARK, rebuild MultiPrivB, and print `same` or
+# `changed` for MultiPrivA's public olean, then `rebuilt` when Lake rebuilt MultiPrivB.
+edit_priv() {
+  local mark=$1 old=$2 new=$3 o=$olean
+  grep -qF -- "$old -- $mark" "$source_priv" || { echo "no line marked $mark"; return; }
+  cp "$o/MultiPrivA.olean" "$o/MultiPrivB.olean" "$o/MultiPrivB.trace" "$work/priv/"
+  sed -i "s/$old -- $mark/$new -- $mark/" "$source_priv"
+  lake build Millipede.Examples.MultiPrivB >"$work/priv/build.log" 2>&1 || { echo "fails"; return; }
+  cmp -s "$work/priv/MultiPrivA.olean" "$o/MultiPrivA.olean" && echo same || echo changed
+  if grep -q 'Built Millipede\.Examples\.MultiPrivB\b' "$work/priv/build.log" \
+      || ! cmp -s "$work/priv/MultiPrivB.trace" "$o/MultiPrivB.trace"; then
+    echo rebuilt
+  fi
+  cp "$work/MultiPrivA.lean.orig" "$source_priv"
+}
+private_edit=$(edit_priv PRIV-A-CONTRACT 'ensures result ≤ 9 : UInt64 :=' 'ensures result < 10 : UInt64 :=' | tr '\n' ' ')
+if [ "$private_edit" != "same " ]; then
+  echo "test-multimodule: an edit of a private contract gave: $private_edit, not same"; status=1
+fi
+public_edit=$(edit_priv PRIV-A-PUBLIC 'requires x < 1000' 'requires x < 999' | tr '\n' ' ')
+if [ "$public_edit" != "changed rebuilt " ]; then
+  echo "test-multimodule: an edit of a public contract gave: $public_edit, not changed rebuilt"; status=1
+fi
+lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi
