@@ -204,7 +204,8 @@ public structure Quarter where
   deriving Data
 
 /-- The numbers of the four words of a quarter round, as the specification's `Quad`. -/
-@[expose] public def Quarter.quad (q : Quarter) : Quad := ⟨q.a.toNat, q.b.toNat, q.c.toNat, q.d.toNat⟩
+@[expose] public def Quarter.quad (q : Quarter) : Quad :=
+  ⟨q.a.toNat, q.b.toNat, q.c.toNat, q.d.toNat⟩
 
 /-- The four words of a quarter round are words. -/
 @[expose] public def Quarter.Words (q : Quarter) : Prop :=
@@ -351,7 +352,9 @@ public structure State where
 
 /-- The numbers of the words of a state, in order. -/
 @[expose] public def State.words (s : State) : List Nat :=
-  [s.x0.toNat, s.x1.toNat, s.x2.toNat, s.x3.toNat, s.x4.toNat, s.x5.toNat, s.x6.toNat, s.x7.toNat, s.x8.toNat, s.x9.toNat, s.x10.toNat, s.x11.toNat, s.x12.toNat, s.x13.toNat, s.x14.toNat, s.x15.toNat]
+  [s.x0.toNat, s.x1.toNat, s.x2.toNat, s.x3.toNat, s.x4.toNat, s.x5.toNat, s.x6.toNat, s.x7.toNat,
+    s.x8.toNat, s.x9.toNat, s.x10.toNat, s.x11.toNat, s.x12.toNat, s.x13.toNat, s.x14.toNat,
+    s.x15.toNat]
 
 set_option mp.autoProve false in
 -- A double round of ChaCha20 on the state `s`: four quarter rounds on the columns, then four on
@@ -414,7 +417,8 @@ set_option mp.autoProve false in
 mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
     ensures Words (nats s) → Words (nats s') ∧ nats s' = Nat.repeat doubleRound 10 (nats s) :
     Unit := do
-  let mut st : State := ⟨s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11], s[12], s[13], s[14], s[15]⟩
+  let mut st : State := ⟨s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11],
+    s[12], s[13], s[14], s[15]⟩
   for _ in 0...<10 invariant pref _ => Words (nats s) →
       Words st'.words ∧ st'.words = Nat.repeat doubleRound pref.length (nats s) do
     doubleRoundStep (&mut st)
