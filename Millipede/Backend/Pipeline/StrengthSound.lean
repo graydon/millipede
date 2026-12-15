@@ -5,11 +5,16 @@ public import Millipede.Backend.Pipeline.StrengthCheck
 /-!
 # The soundness of the checker of strength reduction
 
-The meaning of a `Fact` and the lemmas the soundness of `Strength.check` rests on: a fact's word
-depends only on the slots it reads (`Fact.value_congr`), a step changes only what it writes
-(`step_other`), and the arithmetic of a step of a fact's slot or index. The soundness theorem
-itself, which joins `padded_keeps` with a lockstep simulation under the analysis's states, is not
-yet proved, so the pass is not among `Backend.passes`.
+`check_sound` says that whatever `Strength.check` accepts returns what the function returns. It
+joins `padded_keeps`, for the old code padded with `tick 0`, with `lockstep_keeps`, for the new
+code against the padded one.
+
+`lockstep_keeps` runs the two codes step for step (`runSteps_lockstep`) under `Sim`: the runs
+differ only in their slots' words, and the analysis's state at the index relates those words
+(`Abs.Relates`). `verify_ok` turns the checker's verdict into `Verified`, and `post_sound` takes
+one step at an allowed pair of instructions. A fact holds after an instruction as `transfer` moves
+it, by `after_holds` and `gen_holds`, which rest on a step changing only what it writes
+(`step_other`) and on the arithmetic of a step of a fact's slot or index.
 -/
 
 @[expose] public section
@@ -429,6 +434,184 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
         split at hx <;> simp_all
       simp [setVal, hd, rel.agree x notDiv]
   · simp at hpost
+
+/-! ## The whole run -/
+
+/-- What `verifyFrom` establishes: the codes have the same length, and the check holds at every
+index. -/
+theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
+    ∀ {j : Nat} {code code' : List (Instr Nat)}, verifyFrom check j code code' = true →
+      code.length = code'.length ∧ ∀ i instr instr', code[i]? = some instr →
+        code'[i]? = some instr' → check (j + i) instr instr' = true
+  | _, [], [], _ => ⟨rfl, by simp⟩
+  | _, [], _ :: _, h => by simp [verifyFrom] at h
+  | _, _ :: _, [], h => by simp [verifyFrom] at h
+  | j, instr :: rest, instr' :: rest', h => by
+    simp only [verifyFrom, Bool.and_eq_true] at h
+    obtain ⟨len, at_⟩ := verifyFrom_ok h.2
+    refine ⟨by simp [len], fun i o n ho hn => ?_⟩
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at ho hn
+      subst ho hn
+      simpa using h.1
+    | succ i =>
+      simpa [Nat.add_assoc, Nat.add_comm 1] using at_ i o n (by simpa using ho) (by simpa using hn)
+
+/-- What `verify` establishes. This is proof-only evidence. -/
+structure Verified (track : Nat → Bool) (code code' : List (Instr Nat))
+    (states : Array (Option Abs)) : Prop where
+  /-- the codes have the same length -/
+  length : code.length = code'.length
+  /-- the codes find every label at the same index -/
+  labels : ∀ l, findLabel code' l = findLabel code l
+  /-- the entry knows no facts -/
+  entry : ∀ instr, code[0]? = some instr →
+    ∃ abs, states[0]? = some (some abs) ∧ abs.old = [] ∧ abs.new = []
+  /-- every index with a state allows its pair, and the state after it is below the state at
+  every index it may continue at -/
+  at_ : ∀ j instr instr' abs, code[j]? = some instr → code'[j]? = some instr' →
+    states[j]? = some (some abs) → ∃ after, post track abs instr instr' = some after ∧
+      ∀ q ∈ instr.succs code j, q < code.length →
+        ∃ next, states[q]? = some (some next) ∧ after.le next = true
+
+/-- **What `verify` accepts is `Verified`.** -/
+theorem verify_ok {track : Nat → Bool} {code code' : List (Instr Nat)}
+    {states : Array (Option Abs)} (ok : verify track code code' states = true) :
+    Verified track code code' states := by
+  simp only [verify, Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff] at ok
+  obtain ⟨entry, all⟩ := ok
+  obtain ⟨length, at_⟩ := verifyFrom_ok all
+  -- every index defines the same label in both codes
+  have sameLabel : ∀ (i : Nat) (instr instr' : Instr Nat), code[i]? = some instr → code'[i]? = some instr' →
+      labelOf instr' = labelOf instr := by
+    intro i instr instr' h h'
+    have := at_ i instr instr' h h'
+    simp only [verifyAt, Bool.and_eq_true, beq_iff_eq, Nat.zero_add] at this
+    exact this.1
+  refine ⟨length, fun l => findLabel_congr ?_ l, ?_, ?_⟩
+  · apply List.ext_getElem?
+    intro i
+    simp only [List.getElem?_map]
+    cases h : code[i]? with
+    | none =>
+      have : code'[i]? = none := by
+        simp only [List.getElem?_eq_none_iff] at h ⊢; omega
+      simp [this]
+    | some instr =>
+      obtain ⟨instr', h'⟩ : ∃ instr', code'[i]? = some instr' := by
+        have := (List.getElem?_eq_some_iff.mp h).1
+        exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
+      simp [h', sameLabel i instr instr' h h']
+  · intro instr h
+    rcases entry with empty | known
+    · simp [empty] at h
+    · split at known
+      · rename_i abs hs
+        simp only [Bool.and_eq_true, List.isEmpty_iff] at known
+        exact ⟨abs, hs, known.1, known.2⟩
+      · simp at known
+  · intro j instr instr' abs h h' hs
+    have := at_ j instr instr' h h'
+    simp only [verifyAt, Bool.and_eq_true, Nat.zero_add, hs] at this
+    obtain ⟨-, check⟩ := this
+    split at check
+    · rename_i after hpost
+      refine ⟨after, hpost, fun q mem lt => ?_⟩
+      have := List.all_eq_true.mp check q mem
+      simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, Nat.not_lt] at this
+      rcases this with ge | found
+      · omega
+      · split at found
+        · rename_i next hn
+          exact ⟨next, hn, found⟩
+        · simp at found
+    · simp at check
+
+/-- The old run and the new run where the states of a verified analysis relate them. This is
+proof-only evidence. -/
+structure Sim (code : List (Instr Nat)) (states : Array (Option Abs))
+    (state state' : State Nat width) : Prop where
+  /-- the runs differ only in their slots' words -/
+  rest : state' = { state with vals := state'.vals }
+  /-- at an instruction, the state there relates the runs -/
+  rel : ∀ instr, code[state.pc]? = some instr →
+    ∃ abs, states[state.pc]? = some (some abs) ∧ abs.Relates state.vals state'.vals
+
+/-- **A run of the old code that returns is a run of the new code that returns the same**, step
+for step, under a verified analysis. -/
+theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
+    {code code' : List (Instr Nat)} {states : Array (Option Abs)}
+    (verified : Verified track code code' states) {out : Returned width} :
+    ∀ (steps : Nat) (state state' : State Nat width), Sim code states state state' →
+      runSteps setting code steps (.running state) = some (.returned out) →
+      runSteps setting code' steps (.running state') = some (.returned out)
+  | 0, _, _, _, h => by simp [runSteps] at h
+  | steps + 1, state, state', sim, h => by
+    simp only [runSteps] at h ⊢
+    cases hstep : step setting code state with
+    | none => simp [hstep] at h
+    | some config =>
+      rw [hstep] at h
+      obtain ⟨instr, hc, -, -⟩ : ∃ instr, code[state.pc]? = some instr ∧ True ∧ True := by
+        cases hc : code[state.pc]? with
+        | none => simp [step_none setting hc] at hstep
+        | some instr => exact ⟨instr, rfl, trivial, trivial⟩
+      obtain ⟨instr', hc'⟩ : ∃ instr', code'[state.pc]? = some instr' := by
+        have := (List.getElem?_eq_some_iff.mp hc).1
+        exact ⟨_, List.getElem?_eq_getElem (by rw [← verified.length]; exact this)⟩
+      obtain ⟨abs, hs, rel⟩ := sim.rel instr hc
+      obtain ⟨after, hpost, succs⟩ := verified.at_ state.pc instr instr' abs hc hc' hs
+      obtain ⟨config', hstep', matched⟩ := post_sound setting
+        ⟨hc, hc', hpost, sim.rest, rel, verified.labels⟩ hstep
+      rw [hstep']
+      cases config with
+      | returned out₀ =>
+        cases config' with
+        | running _ => simp [Matched] at matched
+        | returned out₁ =>
+          simp only [Matched] at matched
+          subst matched
+          simpa using h
+      | running next =>
+        cases config' with
+        | returned _ => simp [Matched] at matched
+        | running next' =>
+          obtain ⟨rest, related⟩ := matched
+          refine runSteps_lockstep setting verified steps next next' ⟨rest, fun instr₁ h₁ => ?_⟩ h
+          -- the next index is one the pair may continue at, so its state is above `after`
+          obtain ⟨instr₀, h₀, mem, -⟩ := step_running hstep
+          rw [hc] at h₀
+          cases h₀
+          obtain ⟨known, hk, le⟩ := succs next.pc mem (List.getElem?_eq_some_iff.mp h₁).1
+          exact ⟨known, hk, related.mono le⟩
+
+/-- **Code that the analysis verifies keeps what the function returns.** -/
+theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr Nat)}
+    {states : Array (Option Abs)} (verified : Verified track fn.code code' states) :
+    Opt.Keeps width fn (Opt.withCode fn code') :=
+  keeps_of_runSteps fun setting state steps _ pc h => by
+    refine ⟨steps, runSteps_lockstep setting verified steps state state ⟨rfl, ?_⟩ h⟩
+    intro instr hi
+    rw [pc] at hi ⊢
+    obtain ⟨abs, hs, old, new⟩ := verified.entry instr hi
+    exact ⟨abs, hs, fun _ _ => rfl, by simp [old], by simp [new]⟩
+
+/-- **Whatever `check` accepts keeps what the function returns**: the padded code keeps it by
+`padded_keeps`, and the new code keeps what the padded code returns by `lockstep_keeps`. -/
+theorem check_sound (fn : Fn Nat) (code' : List (Instr Nat)) (ok : check fn code' = .ok ()) :
+    Opt.Keeps width fn (Opt.withCode fn code') := by
+  unfold check at ok
+  split at ok
+  · simp at ok
+  · rename_i padded hpad
+    dsimp only at ok
+    split at ok
+    · rename_i verified
+      obtain ⟨pad, -⟩ := unpad_padded hpad
+      exact (padded_keeps fn pad).trans
+        (lockstep_keeps (Opt.withCode fn padded) (verify_ok verified))
+    · simp at ok
 
 end Sound
 
