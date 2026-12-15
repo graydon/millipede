@@ -22,7 +22,15 @@
 //!   `MillipedeKeepaliveTimeout`, and none while nothing is received;
 //! - the persistent keepalive's run, in which a keepalive must follow each second of quiet;
 //! - the run that gives up: no initiation is answered, so `wg` must stop after
-//!   `MillipedeRekeyAttemptTime` and start again when a packet arrives on its device.
+//!   `MillipedeRekeyAttemptTime` and start again when a packet arrives on its device;
+//! - the responder's run: `wg` has no endpoint and listens on its `ListenPort`, boringtun
+//!   initiates, and `wg` must answer, send nothing in the session until boringtun's first transport
+//!   message arrives, and then carry packets both ways, and follow boringtun when it moves to
+//!   another port;
+//! - the run with two peers, whose networks nest: `wg` must start a session with each, send each
+//!   packet from its device to the peer whose `AllowedIPs` hold its destination with the longest
+//!   prefix, for IPv4 and IPv6, and write to its device each peer's packets from its own networks
+//!   only.
 //!
 //! With `--main` only the main run is made, which the seeded links of scripts/test-examples.sh use.
 //! With `--long` the main run sends 20 times as many packets. The harness prints what it checked and
@@ -179,8 +187,12 @@ struct Run {
     held: Vec<(u32, Vec<u8>)>,
     /// the packets sent through the tunnel to the device, by number
     sent_in: HashMap<u32, Vec<u8>>,
-    /// the number of responses sent
+    /// the number of responses sent, or received when boringtun initiates
     responses: usize,
+    /// the first transport messages of boringtun's sessions as initiator, held back
+    first: Vec<Vec<u8>>,
+    /// the number of transport messages received from `wg`
+    transports: usize,
 }
 
 impl Run {
@@ -232,6 +244,8 @@ impl Run {
             held: Vec::new(),
             sent_in: HashMap::new(),
             responses: 0,
+            first: Vec::new(),
+            transports: 0,
         }
     }
 
@@ -318,11 +332,28 @@ impl Run {
         while let TunnResult::WriteToNetwork(_) = self.tunn.decapsulate(None, &[], &mut again) {}
     }
 
+    /// Take the response `resp` to an initiation of boringtun's, and hold the first transport
+    /// message boringtun answers it with.
+    fn on_response(&mut self, resp: &[u8]) {
+        let mut out = vec![0u8; 2048];
+        match self.tunn.decapsulate(None, resp, &mut out) {
+            TunnResult::WriteToNetwork(m) if m[0] == 4 => self.first.push(m.to_vec()),
+            other => {
+                let what = format!("boringtun refused a response: {other:?}");
+                self.fail(what);
+                return;
+            }
+        }
+        self.responses += 1;
+    }
+
     /// Take a datagram from `wg`.
     fn on_datagram(&mut self, d: &[u8]) {
         match d.first() {
             Some(1) if d.len() == 148 => self.on_init(d),
+            Some(2) if d.len() == 92 => self.on_response(d),
             Some(4) if d.len() >= 32 => {
+                self.transports += 1;
                 let receiver = u32::from_le_bytes(d[4..8].try_into().unwrap());
                 let counter = u64::from_le_bytes(d[8..16].try_into().unwrap());
                 let mut out = vec![0u8; 2048];
@@ -479,9 +510,9 @@ fn mac1(public: &[u8; 32], msg: &[u8]) -> [u8; 16] {
     mac.finalize().into_bytes().into()
 }
 
-/// Check that the `session N` lines count the sessions from 1 to `n`.
-fn check_sessions(lines: &[String], n: usize, failures: &mut Vec<String>) {
-    let expected: Vec<String> = (1..=n).map(|k| format!("session {k}")).collect();
+/// Check that the `session 00 ROLE N` lines count the sessions from 1 to `n`, all in `role`.
+fn check_sessions(lines: &[String], role: char, n: usize, failures: &mut Vec<String>) {
+    let expected: Vec<String> = (1..=n).map(|k| format!("session 00 {role} {k}")).collect();
     if lines != expected {
         failures.push(format!("wg wrote {lines:?}, not the {n} sessions {expected:?}"));
         println!("harness: FAIL wg wrote {lines:?}, not the sessions 1 to {n}");
@@ -498,7 +529,7 @@ fn config_cases(wg: &Path, keys: &Keys) -> Vec<String> {
         ("an endpoint without a port", good.replacen(":51820", "", 1), "line 12 is malformed"),
         ("a network of 33 bits", good.replacen("0/24", "0/33", 1), "line 13 is malformed"),
         ("an unknown section", format!("{good}[Peers]\n"), "line 15 is malformed"),
-        ("a second peer", format!("{good}[Peer]\n"), "line 15 is malformed"),
+        ("a peer without a key", format!("{good}[Peer]\n"), "lacks PrivateKey"),
         ("a short key", good.replacen("=\nAddress", "\nAddress", 1), "line 3 is malformed"),
         ("no public key", good.replacen("PublicKey", "PublicKeys", 1), "lacks PrivateKey"),
     ];
@@ -657,7 +688,7 @@ fn main_run(wg: &Path, keys: &Keys, rounds: u32) -> Vec<String> {
         r.fail(format!("only {responses} sessions for {} messages", rounds * 16));
     }
     let (lines, _, mut failures) = r.finish();
-    check_sessions(&lines, responses, &mut failures);
+    check_sessions(&lines, 'i', responses, &mut failures);
     failures
 }
 
@@ -754,6 +785,284 @@ fn give_up_run(wg: &Path, keys: &Keys) -> Vec<String> {
         );
     }
     r.finish().2
+}
+
+/// The responder's run: `wg` has no endpoint and listens on `ListenPort`, boringtun initiates,
+/// and `wg` must answer, send nothing in the session until boringtun's first transport message
+/// arrives, and then carry packets both ways.
+fn responder_run(wg: &Path, keys: &Keys) -> Vec<String> {
+    let listen = UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map(|a| a.port());
+    let listen = listen.unwrap_or(51999);
+    let mut r = Run::start("responder", wg, keys, |port| {
+        keys.config(port, &format!("MillipedeDeviceFd = 3\nListenPort = {listen}"), "")
+            .replace(&format!("Endpoint = 127.0.0.1:{port}\n"), "")
+    });
+    r.wg = Some(SocketAddr::from(([127, 0, 0, 1], listen)));
+    let mut out = vec![0u8; 256];
+    let start = Instant::now();
+    let mut sent = None;
+    while r.responses == 0 && start.elapsed() < Duration::from_secs(3) {
+        if sent.map_or(true, |t: Instant| t.elapsed() > Duration::from_millis(500)) {
+            if let TunnResult::WriteToNetwork(m) = r.tunn.format_handshake_initiation(&mut out, true) {
+                let m = m.to_vec();
+                r.send(&m);
+            }
+            sent = Some(Instant::now());
+        }
+        r.wait(50, |r| r.responses > 0);
+    }
+    if r.responses == 0 {
+        r.fail("wg answered no initiation on its ListenPort".into());
+        return r.finish().2;
+    }
+    r.wait(300, |_| false);
+    if r.transports != 0 {
+        r.fail(format!("wg sent {} transport messages before receiving one", r.transports));
+    }
+    println!(
+        "harness: responder: wg answered on ListenPort {listen} in {} ms and sent nothing in the \
+         session for 300 ms",
+        start.elapsed().as_millis()
+    );
+    for m in std::mem::take(&mut r.first) {
+        r.send(&m);
+    }
+    let ins: Vec<u32> = (0..32).collect();
+    for id in &ins {
+        r.send_in(packet(ALLOWED, 10_000 + id, 40 + *id as usize * 40));
+    }
+    let ins: Vec<u32> = ins.iter().map(|id| 10_000 + id).collect();
+    let out: Vec<Vec<u8>> = (0..32).map(|k| packet([10, 66, 0, 1], 20_000 + k, 60 + k as usize * 40)).collect();
+    if !r.expect_in(&ins, "to the responder") || !r.expect_out(&out, "from the responder") {
+        return r.finish().2;
+    }
+    println!("harness: responder: 32 packets each way through the session boringtun started");
+    // boringtun roams to another port, from which wg must take its endpoint
+    let moved = UdpSocket::bind("127.0.0.1:0").expect("bind");
+    moved.set_nonblocking(true).unwrap();
+    let old = std::mem::replace(&mut r.socket, moved);
+    let ins: Vec<u32> = (0..8).map(|k| 30_000 + k).collect();
+    for id in &ins {
+        r.send_in(packet(ALLOWED, *id, 100));
+    }
+    let out: Vec<Vec<u8>> = (0..8).map(|k| packet([10, 66, 0, 1], 40_000 + k, 100)).collect();
+    if !r.expect_in(&ins, "after roaming") || !r.expect_out(&out, "to the new port") {
+        return r.finish().2;
+    }
+    drop(old);
+    println!("harness: responder: wg followed boringtun to a new port");
+    let (lines, _, mut failures) = r.finish();
+    check_sessions(&lines, 'r', 1, &mut failures);
+    failures
+}
+
+/// An IPv4 or IPv6 packet of `len` bytes from `src` to `dst` numbered `id`, at bytes 40 to 44.
+fn packet_between(src: &[u8], dst: &[u8], id: u32, len: usize) -> Vec<u8> {
+    let mut p = vec![0u8; len];
+    if src.len() == 4 {
+        p[0] = 0x45;
+        p[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        p[8] = 64;
+        p[9] = 17;
+        p[12..16].copy_from_slice(src);
+        p[16..20].copy_from_slice(dst);
+    } else {
+        p[0] = 0x60;
+        p[4..6].copy_from_slice(&((len - 40) as u16).to_be_bytes());
+        p[6] = 17;
+        p[7] = 64;
+        p[8..24].copy_from_slice(src);
+        p[24..40].copy_from_slice(dst);
+    }
+    p[40..44].copy_from_slice(&id.to_le_bytes());
+    p
+}
+
+/// The IPv6 address `fd00::` with the 64-bit interface part `low`.
+fn v6(low: u64) -> [u8; 16] {
+    let mut a = [0u8; 16];
+    a[0] = 0xfd;
+    a[8..16].copy_from_slice(&low.to_be_bytes());
+    a
+}
+
+/// One of the boringtun peers of the run with several peers.
+struct Side {
+    tunn: Tunn,
+    socket: UdpSocket,
+    wg: Option<SocketAddr>,
+    /// whether a session is in use
+    live: bool,
+    /// the numbers of the packets that came out of boringtun
+    got: Vec<u32>,
+}
+
+impl Side {
+    fn new(keys: &Keys, seed: u8, index: u32) -> Side {
+        let secret = StaticSecret::from(test_key(seed));
+        let limiter = Arc::new(RateLimiter::new(&PublicKey::from(&secret), 1_000_000));
+        let tunn = Tunn::new(
+            secret,
+            PublicKey::from(&keys.initiator),
+            Some(keys.psk),
+            None,
+            index,
+            Some(limiter),
+        )
+        .unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").expect("bind");
+        socket.set_nonblocking(true).unwrap();
+        Side { tunn, socket, wg: None, live: false, got: Vec::new() }
+    }
+
+    /// Take every datagram waiting from `wg`.
+    fn pump(&mut self) {
+        let mut buf = vec![0u8; 4096];
+        let mut out = vec![0u8; 4096];
+        while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
+            self.wg = Some(from);
+            match self.tunn.decapsulate(None, &buf[..n], &mut out) {
+                TunnResult::WriteToNetwork(m) => {
+                    let _ = self.socket.send_to(m, from);
+                    let mut again = vec![0u8; 4096];
+                    while let TunnResult::WriteToNetwork(m) = self.tunn.decapsulate(None, &[], &mut again) {
+                        let _ = self.socket.send_to(m, from);
+                    }
+                }
+                TunnResult::Done => self.live = true,
+                TunnResult::WriteToTunnelV4(p, _) | TunnResult::WriteToTunnelV6(p, _) => {
+                    self.live = true;
+                    self.got.push(u32::from_le_bytes(p[40..44].try_into().unwrap()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Seal `p` and send it to `wg`.
+    fn send_in(&mut self, p: &[u8]) {
+        let mut out = vec![0u8; 4096];
+        if let (TunnResult::WriteToNetwork(m), Some(wg)) = (self.tunn.encapsulate(p, &mut out), self.wg) {
+            let _ = self.socket.send_to(m, wg);
+        }
+    }
+}
+
+/// The run with two peers: `wg` starts a session with each, sends each packet from its device to
+/// the peer whose `AllowedIPs` hold its destination with the longest prefix, for IPv4 and IPv6,
+/// and writes to its device the packets each peer sends from its own networks only.
+fn peers_run(wg: &Path, keys: &Keys) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut fail = |what: String| {
+        println!("harness: peers: FAIL {what}");
+        failures.push(what);
+    };
+    let mut a = Side::new(keys, 0x50, 1);
+    let mut b = Side::new(keys, 0x60, 2);
+    let pa = a.socket.local_addr().unwrap().port();
+    let pb = b.socket.local_addr().unwrap().port();
+    let dir = std::env::temp_dir().join(format!("wg-harness-{}-peers", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wg.conf");
+    let text = format!(
+        "[Interface]\nPrivateKey = {}\nMillipedeDeviceFd = 3\n\n[Peer]\nPublicKey = {}\n\
+         PresharedKey = {}\nEndpoint = 127.0.0.1:{pa}\nAllowedIPs = 10.66.0.0/24, fd00::/64\n\n\
+         [Peer]\nPublicKey = {}\nPresharedKey = {}\nEndpoint = 127.0.0.1:{pb}\n\
+         AllowedIPs = 10.66.0.128/25, fd00::8000:0:0:0/65\n",
+        base64(&keys.initiator.to_bytes()),
+        base64(PublicKey::from(&StaticSecret::from(test_key(0x50))).as_bytes()),
+        base64(&keys.psk),
+        base64(PublicKey::from(&StaticSecret::from(test_key(0x60))).as_bytes()),
+        base64(&keys.psk),
+    );
+    std::fs::write(&path, text).unwrap();
+    let (dev, theirs) = UnixDatagram::pair().unwrap();
+    dev.set_nonblocking(true).unwrap();
+    let theirs_fd = theirs.as_raw_fd();
+    let stdout = std::fs::File::create(dir.join("stdout")).unwrap();
+    let mut command = Command::new(wg);
+    command.arg("wgtest").arg(&path).stdout(stdout).stderr(Stdio::null());
+    // SAFETY: the closure runs in the child between fork and exec and calls only `dup2`
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(theirs_fd, 3) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("start wg");
+    drop(theirs);
+    let pump_for = |ms: u64, a: &mut Side, b: &mut Side, from_dev: &mut Vec<u32>| {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        let mut buf = vec![0u8; 4096];
+        while Instant::now() < deadline {
+            a.pump();
+            b.pump();
+            while let Ok(n) = dev.recv(&mut buf) {
+                if n >= 44 {
+                    from_dev.push(u32::from_le_bytes(buf[40..44].try_into().unwrap()));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut from_dev = Vec::new();
+    let start = Instant::now();
+    while !(a.live && b.live) && start.elapsed() < Duration::from_secs(5) {
+        pump_for(50, &mut a, &mut b, &mut from_dev);
+    }
+    if !(a.live && b.live) {
+        fail(format!("sessions with the two peers: {} and {}", a.live, b.live));
+    } else {
+        // out of the device, to the peer with the longest prefix
+        let me4 = [10, 66, 0, 1];
+        let me6 = v6(1);
+        let out = [
+            (packet_between(&me4, &[10, 66, 0, 5], 1, 100), 'a'),
+            (packet_between(&me4, &[10, 66, 0, 200], 2, 100), 'b'),
+            (packet_between(&me6, &v6(5), 3, 120), 'a'),
+            (packet_between(&me6, &v6(0x8000_0000_0000_0005), 4, 120), 'b'),
+            (packet_between(&me4, &[10, 99, 0, 1], 5, 100), '-'),
+        ];
+        for (p, _) in &out {
+            let _ = dev.send(p);
+        }
+        pump_for(500, &mut a, &mut b, &mut from_dev);
+        for (p, to) in &out {
+            let id = u32::from_le_bytes(p[40..44].try_into().unwrap());
+            let at = if a.got.contains(&id) { 'a' } else if b.got.contains(&id) { 'b' } else { '-' };
+            if at != *to {
+                fail(format!("packet {id} went to {at}, not to {to}"));
+            }
+        }
+        // into the device, from each peer's own networks only
+        a.send_in(&packet_between(&[10, 66, 0, 2], &me4, 11, 100));
+        b.send_in(&packet_between(&[10, 66, 0, 130], &me4, 12, 100));
+        b.send_in(&packet_between(&v6(0x8000_0000_0000_0009), &me6, 13, 120));
+        b.send_in(&packet_between(&[10, 66, 0, 2], &me4, 14, 100));
+        a.send_in(&packet_between(&[10, 66, 0, 130], &me4, 15, 100));
+        pump_for(500, &mut a, &mut b, &mut from_dev);
+        from_dev.sort();
+        if from_dev != vec![11, 12, 13] {
+            fail(format!("the device got the packets {from_dev:?}, not [11, 12, 13]"));
+        } else {
+            println!(
+                "harness: peers: two sessions, packets routed by the longest prefix for IPv4 and \
+                 IPv6, and each peer's packets from the other's networks refused"
+            );
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let out = std::fs::read_to_string(dir.join("stdout")).unwrap_or_default();
+    let mut lines: Vec<&str> = out.lines().collect();
+    lines.sort();
+    if lines != ["session 00 i 1", "session 01 i 1"] {
+        fail(format!("wg wrote {lines:?}, not one session with each peer"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    failures
 }
 
 /// Answer ICMP echo requests that arrive through the tunnel for `seconds` seconds. With
@@ -880,6 +1189,7 @@ fn main() {
             failures.extend(timers_run(wg, &keys));
             failures.extend(persistent_run(wg, &keys));
             failures.extend(give_up_run(wg, &keys));
+            failures.extend(responder_run(wg, &keys));
         }
         _ => {
             eprintln!("wg-harness: unknown flag {flag}");

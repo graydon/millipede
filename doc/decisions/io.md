@@ -50,3 +50,8 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
   descriptor from a write to another. `wg`'s monitor tells them apart by their first byte, which
   each writer states again just before the write. A triple that gave the descriptor would remove
   that convention.
+- For the same reason `wg` sends its datagrams through `mp_send` of `scripts/examples/sys.c`, a C
+  function that calls `sendto` with the first 16 bytes of its last slice as the `sockaddr_in` and
+  leaves the slice's 17th byte, the slot of the peer the datagram is for, to the monitor, which
+  reads it as the last byte the event sends. `sendto` itself is a system call whose address the
+  monitor could read, but not which peer the address belongs to, since a peer's endpoint moves.

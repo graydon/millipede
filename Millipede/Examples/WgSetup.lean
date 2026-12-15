@@ -10,7 +10,7 @@ public import Millipede.Examples.WgIo
 opens the device. The device is the TUN interface `IFNAME`, which `/dev/net/tun` and the request
 `TUNSETIFF` of `ioctl` make, or, when the configuration names `MillipedeDeviceFd`, that inherited
 descriptor, which a test passes in. Past this point the peer treats both alike: it reads one IPv4
-packet per `read` and writes one per `write`.
+or IPv6 packet per `read` and writes one per `write`.
 
 A configuration that cannot be read or parsed ends the program with status 2 and a line on
 standard error naming the line of the file at fault, and a system call that fails ends it with
@@ -70,7 +70,7 @@ mp def failLine (line : UInt64) ensures Trace.Always Quiet events : Unit := do
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_of_reads in
-mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf : &mut Conf)
+mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (conf : &mut Conf)
     ensures Trace.Always Quiet events : Bool := do
   let fd := openArg (&mut line) 2 0xFFFFFFFFFFFFFFFF
   if fd ≥ 0x8000000000000000 then
@@ -78,9 +78,9 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf 
       'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
     fail (&what[0...<29]) 2
     return false
-  let n := sysRead fd (&mut text[0...<4096])
+  let n := sysRead fd (&mut text[0...<textSize])
   let _ := sysClose fd
-  if n ≥ 4096 then
+  if n ≥ textSize then
     let what : Arr UInt8 31 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', ' ', 't',
       'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
     fail (&what[0...<29]) 2
@@ -88,8 +88,8 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf 
   let bad := parseConf (&text) n (&mut conf)
   if bad == 0xFFFFFFFFFFFFFFFF then
     let what : Arr UInt8 49 := #v['c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'a', 'c', 'k', 's', ' ',
-      'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'P', 'u', 'b', 'l', 'i', 'c',
-      'K', 'e', 'y', ' ', 'o', 'r', ' ', 'E', 'n', 'd', 'p', 'o', 'i', 'n', 't', ' ', ' ', ' ']
+      'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'a', ' ', 'p', 'e', 'e', 'r',
+      ' ', 'o', 'r', ' ', 'a', ' ', 'P', 'u', 'b', 'l', 'i', 'c', 'K', 'e', 'y', ' ', ' ', ' ']
     fail (&what[0...<46]) 2
     return false
   if bad != 0 then
@@ -97,16 +97,13 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 4096) (conf 
     return false
   return true
 
--- Take the configuration `conf` into the interface and the peer's configuration, and compute the
--- interface's public key.
+-- Take the configuration `conf` into the interface and the first peer's configuration, and
+-- compute the interface's public key.
 mp def applyConf (conf : &Conf) (iface : &mut Iface) (pc : &mut PeerConf) : Unit := do
   iface.priv := conf.priv
   iface.limits := conf.limits
-  pc.statics.peer := conf.peer
-  pc.psk := conf.psk
-  pc.endpoint := conf.endpoint
-  pc.allowed := conf.allowed
-  pc.keepalive := conf.opts.persistentKeepalive
+  iface.routes := conf.routes
+  pc := conf.peers[0]
   publicKey (&iface.priv) (&mut pc.statics.pub)
 
 -- Open `/dev/urandom` into `rand`: its descriptor, or a number of at least `2^63` on an error.

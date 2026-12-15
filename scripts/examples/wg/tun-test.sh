@@ -12,7 +12,7 @@
 # - initiator: the harness plays a boringtun peer, `wg-harness --icmp-peer`, which writes the
 #   configuration and answers each ICMP echo request to 10.66.0.2 that arrives through the tunnel;
 #   `wg mpwg0` makes the interface and starts the handshake, and pings of 56 bytes and of the whole
-#   MTU of 1420 must all be answered;
+#   MTU of 1420 must all be answered, and `wg` must exit with 0 when the interface is deleted;
 # - responder: the same with `--initiate PORT`, where the harness starts the handshake to `wg`'s
 #   ListenPort and `wg mpwg1` only answers, on 10.66.1.0/24;
 # - against another implementation, when the tools exist: `wg` in one network namespace and the
@@ -116,7 +116,9 @@ as_user gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tab
 as_user sh -c 'printf "import Millipede.Examples.Wg\nmp build Millipede.Examples.Wg.wg \"%s\" c [\"%s\"]\n" "$1/mpwg" "$1/sys.o" >"$1/build.lean"' sh "$work"
 as_user lake env lean "$work/build.lean" >"$work/link.log" 2>&1 \
   || { keep=1; echo "tun-test: the link failed: $(cat "$work/link.log")"; exit 1; }
-target=${XDG_CACHE_HOME:-$user_home/.cache}/millipede/wg-harness
+# one build directory per checkout, as scripts/test-examples.sh keeps, so a worktree never runs
+# another worktree's harness
+target=${XDG_CACHE_HOME:-$user_home/.cache}/millipede/wg-harness-$(pwd -P | cksum | cut -d' ' -f1)
 as_user env CARGO_TARGET_DIR="$target" cargo build -q --release --locked \
   --manifest-path scripts/examples/wg/Cargo.toml >"$work/cargo.log" 2>&1 \
   || { keep=1; echo "tun-test: cargo failed: $(tail -5 "$work/cargo.log")"; exit 1; }
@@ -167,11 +169,24 @@ icmp_case() {
   total=10
   [ "$soak" -gt 0 ] && total=$((soak * 5))
   kill -0 "$wg_pid" 2>/dev/null || { record "$name" "FAIL, wg exited (logs in $dir)"; return; }
-  if [ "${small:-0}" = "$total" ] && [ "${big:-0}" = "$total" ]; then
-    record "$name" "PASS, $small of $total small pings and $big of $total pings of 1420 bytes answered"
-  else
+  if [ "${small:-0}" != "$total" ] || [ "${big:-0}" != "$total" ]; then
     record "$name" "FAIL, ${small:-0} of $total small and ${big:-0} of $total MTU-sized pings answered (logs in $dir)"
+    return
   fi
+  # deleting the interface closes the device, on which wg must exit with 0
+  ip link del "$iface" 2>/dev/null
+  for _ in $(seq 30); do kill -0 "$wg_pid" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$wg_pid" 2>/dev/null; then
+    record "$name" "FAIL, wg still ran 3 seconds after $iface was deleted (logs in $dir)"
+    return
+  fi
+  wait "$wg_pid"
+  local status=$?
+  if [ "$status" != 0 ]; then
+    record "$name" "FAIL, wg exited with $status when $iface was deleted (logs in $dir)"
+    return
+  fi
+  record "$name" "PASS, $small of $total small pings and $big of $total pings of 1420 bytes answered, and wg exited with 0 when $iface was deleted"
 }
 
 icmp_case initiator "" mpwg0 10.66.0.1 10.66.0.2 initiator

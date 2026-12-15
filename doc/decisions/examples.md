@@ -119,44 +119,82 @@ implementations each is tested against.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
 
-## WireGuard against boringtun (W1, W2)
+## WireGuard against boringtun (W1, W2, W3)
 
-- `wg IFNAME CONFIG` of `Examples/Wg.lean` is the initiator of WireGuard sessions with one peer, a
-  tunnel endpoint that runs until it is killed. `CONFIG` is in the format of `wg setconf`, and a
-  `wg-quick` file loads too, its extra keys ignored. The device is the TUN interface `IFNAME`, made
-  with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the key `MillipedeDeviceFd`
-  names; past opening it the code is the same. It reads one IPv4 packet per `read` and writes one
-  per `write`, in buffers of 2048 bytes. Cookies, the responder's role, more than one peer, roaming
-  and cryptokey routing beyond the one peer's `AllowedIPs` are not built.
-- The modules are `WgProto` (the monitor, pure), `WgConfig` (the parser of the file), `WgReplay`
-  (the window of counters received), `WgNoise`, `WgHandshake`, `WgTransport`, `WgIo` (the root's
-  records, the clock, randomness and errors), `WgPeer` (one datagram, one packet, the timers),
-  `WgSetup` (the command line, the file, the descriptors) and `Wg` (the reactor). All but
-  `WgProto` are checked in constant-time mode, and they are x86-64 only, because the primitives
-  they call are.
-- The root is an interface record (descriptors, private key, limits, the clock) and a peer record
-  (configuration, handshake, current and previous session each with its keys, indices, counter,
-  age and window, timers, and the monitor's mirror `mon`), so that more peers are an array of the
-  second. No record has more than eight fields, since a record of fourteen took minutes to
-  elaborate before.
+- `wg IFNAME CONFIG` of `Examples/Wg.lean` is a WireGuard endpoint with one peer, a tunnel
+  endpoint that runs until it is killed or its device is closed. `CONFIG` is in the format of
+  `wg setconf`, and a `wg-quick` file loads too, its extra keys ignored. The device is the TUN
+  interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that
+  the key `MillipedeDeviceFd` names; past opening it the code is the same. It reads one IPv4 or
+  IPv6 packet per `read` and writes one per `write`, in buffers of 2048 bytes. The datagrams travel
+  over IPv4 only: an IPv6 `Endpoint` is refused as a malformed line. Cookies are built and tested as
+  functions (`WgCookie`) but `wg` neither sends nor takes a cookie reply, so it has no defence
+  under load; the UAPI socket, reloading the configuration, dropping privileges, `recvmmsg` and
+  `sendmmsg`, and other targets than x86-64 are not built.
+- `wg` initiates to its peer as it starts when the peer has an `Endpoint`, and answers the peer's
+  initiations, after the first MAC holds, the initiation opens to the peer's static key, and its
+  timestamp is later than the peer's last. The address an initiation comes from becomes
+  the peer's endpoint, and so does the address of any transport message that holds (roaming). A
+  session `wg` answered for waits in the peer's slot `next` and becomes current only when its first
+  transport message arrives, so the responder sends nothing in it before. When the two sides'
+  initiations cross, `wg` answers the peer's and stops resending its own but still takes its
+  response, as boringtun does. An incoming transport message is found by the receiver index of a
+  current, previous or waiting session, and the packet it carries is written to the device only
+  when the routing table gives its source to the peer. The configuration parser of `WgConfig` and
+  `WgText` reads up to 16 peers and their `AllowedIPs` into one routing table, but the reactor
+  serves the first peer only: a table of peers is not built, so a packet routed to another peer is
+  dropped.
+- The routing table of `WgRoute.lean` is the `AllowedIPs` of every peer, IPv4 and IPv6, 64 entries
+  of masked 128-bit keys. `lookup` is proved against a pure specification: it gives the peer of the
+  first entry that holds the key with the longest prefix, or `noPeer` when none does. Masks and
+  addresses are tested against boringtun through the harness, not proved.
+- The modules are `WgProto` (the monitor, pure), `WgText` and `WgConfig` (the parser of the file),
+  `WgRoute` (the routing table), `WgReplay` (the window of counters received), `WgNoise`,
+  `WgHandshake`, `WgResponder`, `WgCookie`, `WgTransport`, `WgIo` (the root's records, the clock,
+  randomness and errors), `WgSend` (what one peer sends), `WgRecv` (what one peer does with a
+  datagram), `WgTimers` (one peer's timers), `WgSetup` (the command line, the file, the
+  descriptors) and `Wg` (the reactor). All but `WgProto` are checked in constant-time mode, and they are x86-64 only, because
+  the primitives they call are.
+- The root is an interface record (descriptors, private key, limits, the clock, the count of
+  datagrams received, the routing table), a peer record (configuration, handshake, current,
+  previous and waiting session, timers, the monitor's mirror `mon`, and the last initiation's
+  timestamp), the latest datagram and its source, the buffers and the input. Every function of a
+  peer takes its slot, and the monitor keeps a state per slot, so more peers are an array of peer
+  records; since a reference to an element of an array is passed only as a call's sole reference,
+  a function on one peer of such a table would take a copy and write it back.
 - The limits are the WireGuard paper's: a new handshake after `2^60` messages or 120 seconds, no
   message after `2^64 - 2^13 - 1` or 180 seconds, an initiation resent after 5 seconds and up to
   255 random milliseconds with a new ephemeral key and index, given up after 90 seconds, and a
   keepalive 10 seconds after a packet received with nothing sent. The configuration's
   `Millipede*` keys lower them for tests.
-- Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer,
-  reads the clock, and drains up to 32 datagrams and 32 packets from the non-blocking descriptors,
-  one system call each, so a busy tunnel makes one `poll` per 32 packets. The contracts do not
-  depend on the count: each `netOnce` and `devOnce` moves the monitor from `mon` to `mon`, and the
-  loops carry that. `recvmmsg` and `sendmmsg` are not used.
-- The monitor `protocol` of `WgProto.lean` reads the start of a session from the line
-  `session N` that `install` writes to standard output, because the triple of an extern does not
-  give the descriptor written to, so a monitor tells its events apart by their bytes alone: the
-  device's writes are IPv4 packets, below 80, the errors begin with `w`, the line with `s`. A
-  session starts only after an initiation and a datagram of a response's type after it, and once
-  for each initiation; the counters of one session's transport messages strictly increase from 0
-  and stay below `rejectAfterMessages`. 180 seconds are checked in the code, not in the monitor,
-  which sees no clock.
+- Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer
+  of any peer, exits with 0 when `poll` reports the device closed (`POLLERR`, `POLLHUP` or
+  `POLLNVAL`), reads the clock, and drains up to 32 datagrams and 32 packets from the
+  non-blocking descriptors, one system call each. `recvmmsg` and `sendmmsg` are not used.
+- The monitor `protocol` of `WgProto.lean` keeps a state per peer slot and the count and first byte
+  of the datagrams received. A datagram goes out through the C function `mp_send`, whose last
+  slice is the `sockaddr_in` followed by the peer's slot, so the monitor knows which peer it is for;
+  a session starts at the line `session PP R N` written to standard output, `PP` the slot and `R`
+  `i` or `r`. A session as initiator starts only after an initiation sent to that peer and a
+  datagram of a response's type received after it, once for each initiation; a session as
+  responder only after a response sent to that peer, which follows an initiation received, and a
+  datagram of a transport message's type received after it, once for each response; the counters
+  of one session's transport messages strictly increase from 0 and stay below
+  `rejectAfterMessages`. Each peer's functions are proved against `peerMon`, the monitor of that
+  peer alone with the datagrams received fixed, and `run_lift` lifts such a run to `protocol`,
+  which `view_lift` of `Wg.lean` uses for the root's one peer.
+  180 seconds are checked in the code, not in the monitor, which sees no clock. That the responder
+  sends nothing in a session before its first transport message is a consequence of the session
+  being current only then, which the monitor states as "a responder's session starts only after a
+  transport message's type is received".
+- The monitor reads "a response" as "a datagram whose first byte is 2", not as a response whose
+  checks hold, because the trace cannot see whether `consume` held, and likewise for
+  initiations and transport messages. Each writer of a message whose first byte the monitor reads
+  writes that byte again just before the write (`sendKind`, `logSession`, `writeDev`), because the
+  function that made the message has no contract on its output.
+- The cookie and handshake crypto (`WgCookie`, `WgResponder`, `WgHandshake`, `WgNoise`) is tested
+  against boringtun and against reference.py, not proved.
+
 - The window of `WgReplay.lean` keeps one byte per counter for the last 2048 counters, not one bit
   as RFC 6479 does, which the automation proves without bit arithmetic. `fresh` is true exactly
   when the counter is not `Blocked`, and `mark` blocks the counter and keeps every counter blocked
@@ -164,8 +202,9 @@ implementations each is tested against.
 - Each session's key is not expanded once and kept, because ChaCha20 has no key schedule to keep:
   the per-packet cost of the key is reading 32 bytes into 8 words, and a secret array cannot live
   in the root, which is public, so the words are read again for each packet.
-- Elaboration time decided the shapes of `WgPeer.lean`, which builds in about two and a half
-  minutes. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
+- Elaboration time decided the shapes of the peer's functions, which were one module, `WgPeer.lean`,
+  of about two and a half minutes, before the responder split them into `WgSend`, `WgRecv` and
+  `WgTimers`. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
   take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000` takes a
   second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a call
   of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole peer,
@@ -177,16 +216,22 @@ implementations each is tested against.
   writes one field of a structure parameter loses the other fields unless its invariant states
   them, so `takeEph` copies the key through an array parameter, and the monitor's bookkeeping of a
   send is stated over the session and `mon` alone (`sendCounted`, `sendInitiation`).
+- The safety check of a call to a pure function asks that each `Bool` of its arguments be 0 or 1,
+  and `grind` splits on each; with the interface's routing table, 64 `Bool`s, and a peer's ten, it
+  ran out of splits, so `wakeIn` takes the clock and one limit rather than the interface, `start`
+  clears the peer in its own body, and `forNext` takes the three sessions, not the peer. A call
+  whose argument was a peer record rebuilt from a field update (`{ peer with next := s }`) did not
+  get its callee's postcondition from `grind` in a function of four branches; `receiveTransport`
+  makes the waiting session current after `takeTransport` returns, on a peer that is a variable.
+  A contract that quantifies over the datagrams received, `∀ c, …`, is not instantiated by `grind`
+  unless a term of the instance is already in the goal, so `sendOn`, `initiateOn` and `peerTimers`
+  restate their callees' runs at `ctxOf iface rx` before `view_lift` lifts them.
 - A variable has one label, so a structure with one secret field is secret throughout. The root
   therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
   derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,
   `openEmpty` (the response's empty AEAD, whose AAD is a hash of the secret chain), X25519's
   `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases the packet it opens. Releasing
   functions are trusted, not checked, which is the weak point of the design.
-- The monitor reads "a response" as "a datagram whose first byte is 2", not as a response whose
-  checks hold, because the trace cannot see whether `consume` held. Each writer of a message whose
-  first byte the monitor reads writes that byte again just before the write, because the function
-  that made the message has no contract on its output.
 - A slice is taken only of an array variable or a reference's array, so the functions lend root
   fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openPacket`, `consumeResp`).
 - Elaboration was dominated by loops over bytes and by `.toUInt8` truncations; `lowByte`, a proved

@@ -54,12 +54,16 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
   and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
-- `wg`, the initiator of WireGuard sessions with one peer, a tunnel endpoint on a TUN interface
-  or an inherited descriptor that reads a `wg setconf` file, rekeys, resends initiations and sends
-  keepalives on timers, written in constant-time mode from the primitives above, whose steps are
-  proved to conform to a monitor in which a session starts only after an initiation and a
-  response and the counters of each session strictly increase below the protocol's limit, and
-  whose window of counters received is proved to accept each at most once;
+- `wg`, a WireGuard endpoint with one peer, as initiator and as responder, a tunnel endpoint on a
+  TUN interface or an inherited descriptor that reads a `wg setconf` file, listens on its
+  `ListenPort`, routes IPv4 and IPv6 packets by `AllowedIPs`, follows a roaming peer, rekeys,
+  resends initiations and sends keepalives on timers, and exits when its device is closed, written
+  in constant-time mode from the primitives above, whose steps are proved to conform to a monitor
+  in which a session starts only after the handshake message it answers or that answers it, a
+  responder's only after its first transport message arrives, and the counters of each session
+  strictly increase below the protocol's limit, whose routing lookup is proved against a pure
+  specification of the longest prefix, and whose window of counters received is proved to accept
+  each at most once;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
@@ -72,8 +76,9 @@ make `gunzip` fail. The AEAD matches OpenSSL's libcrypto on generated inputs and
 RFC 8439, X25519 matches OpenSSL and BLAKE2s Python's `hashlib`, and the CRC-32 of `crcRecords`
 and of the LZ4 frame matches zlib's. `wg` carries thousands of packets each way through its
 device with boringtun 0.6 in a Rust harness, across rekeys, with packets out of order, duplicated,
-older than its window, forged or from outside `AllowedIPs`, which it must refuse, and with a lost
-initiation and keepalives; `scripts/examples/wg/tun-test.sh` pings through a real TUN interface
+older than its window, forged or from outside `AllowedIPs`, which it must refuse, with a lost
+initiation and keepalives, and as responder to boringtun's initiation on its `ListenPort`, following
+boringtun to a new port; `scripts/examples/wg/tun-test.sh` pings through a real TUN interface
 where the capability to make one is granted, which it is not here. The other reactors are compared with the Python reference
 `scripts/examples/reference.py`, the corpus of `kv` holds malformed and split requests, and `kv`
 and `kvClient` run against each other over pipes.
