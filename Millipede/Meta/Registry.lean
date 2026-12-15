@@ -14,7 +14,8 @@ the function and never reaches an importer.
 
 A module therefore sees the functions of the modules it imports only through their declaration
 records and the statements of their contracts, and `moduleFns` lists the current module's own
-functions alone.
+functions alone. The records of a private function, whose name is private to its module, are not
+published to an importer at all, only to a file that sees the module's private part.
 
 The meta code of any module can add a record of any kind, so a record of a function counts only
 when it comes from the module that defines the function, the one that defines the constant

@@ -13,7 +13,8 @@ declaration, contract and theorems are private to this module, so an importer ca
 call it, and an object file holds its symbol as a local one. `countDigits` cites `digitVal`'s
 contract as it would an import's. `scripts/test-multimodule.sh` edits the contract of `digitVal` on
 the line marked PRIV-A-CONTRACT and checks that the public part of this module stays as it was, so
-that Lake rebuilds no importer, and links `MultiPrivB`'s program, which calls `countDigits`.
+that Lake rebuilds no importer, and edits the contract of `twice` on the line marked PRIV-A-PUBLIC,
+which must change it. It also links `MultiPrivB`'s program, which calls `countDigits`.
 -/
 
 set_option experimental.vcgen true
@@ -27,7 +28,9 @@ private mp def digitVal (c : UInt64)
 
 mp def inline isSep (c : UInt64) : Bool := c == 32
 
-public mp def twice (x : UInt64) requires x < 1000 ensures result = 2 * x : UInt64 := x +% x
+public mp def twice (x : UInt64)
+    requires x < 1000 -- PRIV-A-PUBLIC
+    ensures result = 2 * x : UInt64 := x +% x
 
 public section
 -- public, as a declaration in a `public section` is, and its neighbour private by its mark

@@ -24,6 +24,9 @@ module's unit. A program is linked by such a file, which only links: it runs `mp
 `mp build`, while `mp def`, `mp prove`, `mp unit` and `mp program` refuse to run there, because
 it sees the bodies of the functions it imports.
 
+The published interface leaves out the declarations of the module's private functions, whose
+symbols an object file that `mp emit` writes holds as local ones.
+
 The compile reads nothing of another module but the interface its unit publishes. A function
 called from another module must therefore come from a module that ends with `mp unit`, and its
 declaration there gives the signature, the declared cost and stack, and, for a function marked

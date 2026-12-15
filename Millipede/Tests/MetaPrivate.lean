@@ -26,6 +26,17 @@ private mp def half (x : UInt64) ensures result ≤ x : UInt64 := x >>> 1
 -- a caller in the same module, whose proof cites `half`'s contract
 public mp def quarter (x : UInt64) ensures result ≤ x : UInt64 := half (half x)
 
+-- a private function proved by `mp prove`, which finds it by the name the module sees
+set_option mp.autoProve false in
+private mp def same (x : UInt64) requires x ≤ 7 ensures result ≤ 7 : UInt64 := x
+
+mp prove same by
+  intro x
+  vcgen [same, same.Pre, same.Post]
+  all_goals simp_all [same.Pre, same.Post]
+
+#check (same.spec : ∀ _, _)
+
 /--
 error: `halfInline` is public and marked `inline`, so importers substitute its body, but the body calls `MetaPrivate.half`, which is private to this module; make `halfInline` private, or `MetaPrivate.half` public
 -/

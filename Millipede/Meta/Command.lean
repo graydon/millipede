@@ -48,6 +48,12 @@ proof cites `f.spec` and never unfolds `f`. The normal form is noncomputable, so
 it, and the Core term is private, so no importer names it. A function marked `inline` publishes
 its body in its module's interface, which the compile of a caller reads.
 
+A function is public or private as Lean decides for a declaration (`isPublicDecl`). A private
+function's name is private to its module, and so is every name `mp def` derives from it, so an
+importer sees none of them; its records and its declaration in the unit's interface are kept from
+the module's public part too. A public function's contract and type therefore name no private
+function, and a public `inline` function calls none, which `mp def` refuses.
+
 Within its own module too, a function is seen through its declaration alone once `mp def` has
 made its proofs. The body of `f` is held by a private definition with a hidden name, of which `f`
 and `f.core` are aliases, and `mp def` ends by making all four irreducible, so `unfold f`,
