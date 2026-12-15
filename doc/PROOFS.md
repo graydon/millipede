@@ -878,7 +878,16 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
-`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the three, for every target, under any two
+For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndex` of
+`Backend/Pipeline/IndexAddr.lean` then replaces a load or store through a location `t` by
+`loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just before it
+compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those instructions,
+so the code keeps its indices and labels, and the allocator drops them when `t` and `u` are dead.
+`fuseIndexFn_runs` proves that the function runs exactly as before, by an invariant, `Inv`: at an
+index with no label the word the instruction before wrote is still there, and so is a product two
+instructions back, because a run reaches such an index only from the one before it.
+
+`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the four, for every target, under any two
 settings that agree but for junk words and the registers a call destroys.
 
 ## Selection
@@ -1390,6 +1399,8 @@ under `Millipede/` that holds each.
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
+| `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |

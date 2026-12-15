@@ -2,6 +2,7 @@ module
 
 public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.DeadStore
+public import Millipede.Backend.Pipeline.IndexAddr
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -36,12 +37,25 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
+/-- The function with its element accesses indexed, for a target whose selector takes them. -/
+def indexFor (conv : RegConv R) (fn : Fn Nat) : Fn Nat :=
+  { fn with code := if conv.indexed then fuseIndex fn.code else fn.code }
+
+/-- Indexing for a target keeps every return, by `fuseIndexFn_runs`. -/
+theorem indexFor_runs (conv : RegConv R) {width : Nat} (setting : Setting Nat width) (fn : Fn Nat)
+    (call : CallInputs width) (out : Returned width)
+    (runs : fn.Runs setting call.args call.mem call.world out) :
+    (indexFor conv fn).Runs setting call.args call.mem call.world out := by
+  unfold indexFor; split
+  · exact (fuseIndexFn_runs setting fn call out).mpr runs
+  · exact runs
+
 /-- The backend's passes over one Lin function: branches, dead stores, allocation for `conv`, and
 checks. -/
 def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let pruned : Fn Nat := dropDeadStoresFn branched
+  let pruned : Fn Nat := indexFor conv (dropDeadStoresFn branched)
   let allocated ← checkAlloc conv.callClobbers pruned (allocate conv pruned)
   checkAssignable conv allocated
   return allocated
@@ -114,7 +128,8 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (dropDeadStoresFn_runs _ _ call out
-    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs))
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (indexFor_runs conv _ _ call out
+    (dropDeadStoresFn_runs _ _ call out
+      ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs)))
 
 end Millipede.Backend
