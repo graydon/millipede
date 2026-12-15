@@ -298,7 +298,8 @@ inductive St where
   /-- `match` on a value of an enum type; each arm is a constructor, the unique id and name of
   its payload variable, and its block, in the order of the constructors -/
   | matchEnum (scrut : Ex) (arms : List MatchArm)
-  /-- `match` on a scalar against numerals, with a last arm `_` -/
+  /-- a `switch` on a scalar against numerals, with a last arm `_`, which `Check` does not build: a
+  `match` on a scalar is a chain of `if`s, which the typed terms of `Translate` cover -/
   | switch (scrut : Ex) (cases : List (Nat × List St)) (dflt : List St)
   /-- the obligation that the Lean predicate `pre` holds of the values of `args`, which runs no
   code; an accessor's precondition at a use of the accessor -/

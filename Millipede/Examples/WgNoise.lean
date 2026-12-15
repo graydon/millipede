@@ -104,12 +104,9 @@ mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (ct 
 -- and the hash of that, the protocol's identifier and the responder's public key `peer`.
 mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) :
     Unit := do
-  let construction : Arr UInt8 37 := #v[78, 111, 105, 115, 101, 95, 73, 75, 112, 115, 107, 50,
-    95, 50, 53, 53, 49, 57, 95, 67, 104, 97, 67, 104, 97, 80, 111, 108, 121, 95, 66, 76, 65, 75,
-    69, 50, 115]
+  let construction : Arr UInt8 37 := "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
   Blake2s.hash (&construction[0...<37]) (&mut ck)
-  let ident : Arr UInt8 34 := #v[87, 105, 114, 101, 71, 117, 97, 114, 100, 32, 118, 49, 32, 122,
-    120, 50, 99, 52, 32, 74, 97, 115, 111, 110, 64, 122, 120, 50, 99, 52, 46, 99, 111, 109]
+  let ident : Arr UInt8 34 := "WireGuard v1 zx2c4 Jason@zx2c4.com"
   for i in 0...<32 do
     h[i] := ck[i]
   Blake2s.mixHash (&mut h) (&ident[0...<34])
@@ -118,8 +115,7 @@ mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr 
 -- The key of the first MAC of a handshake message to the peer whose public key is `pub`: the
 -- hash of the label `mac1----` and the key.
 mp def mac1Key (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
-  let mut buf : Arr UInt8 40 := #v[109, 97, 99, 49, 45, 45, 45, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut buf : Arr UInt8 40 := "mac1----" ++ .replicate _ 0
   for i in 0...<32 do
     buf[8 + i] := pub[i]
   Blake2s.hash (&buf[0...<40]) (&mut out)
@@ -127,8 +123,7 @@ mp def mac1Key (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
 -- The first MAC of the handshake message `msg` to the peer whose public key is `pub`.
 mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 16)
     requires msg.len ≤ Blake2s.maxLen : Unit := do
-  let mut key : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut key : Arr UInt8 32 := .replicate _ 0
   mac1Key (&pub) (&mut key)
   mac (&key) msg (&mut out)
 
@@ -136,14 +131,22 @@ mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 16)
 -- next AEAD in `k`: false, with `ck` and `k` as they were, when the shared secret is zero.
 mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
     (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) : Bool := do
-  let mut dh : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
   x25519 (&mut dh) (&priv) (&pub)
   if isZero (&dh) then
     return false
   let prev : Arr (Secret UInt8) 32 := ck
   kdf2 (&prev) (&dh) 32 (&mut ck) (&mut k)
   return true
+
+/-! ## The lengths of the messages -/
+
+/-- The length of a handshake initiation, the first message, in bytes. -/
+public abbrev initiationLen : Nat := 148
+/-- The length of a handshake response, the second message, in bytes. -/
+public abbrev responseLen : Nat := 92
+/-- The length of a cookie reply, which a responder under load sends instead, in bytes. -/
+public abbrev cookieReplyLen : Nat := 64
 
 end Millipede.Examples.Wg
 

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Examples.GzipTool
+public import Millipede.Examples.GzipSpec
 
 /-!
 # Tests of DEFLATE and gzip
@@ -11,6 +12,11 @@ say nothing of the bytes. The tables the decoder and the compressor read are com
 lists of RFC 1951 when their modules are elaborated, and the tests below check entries of them
 against values the RFC gives, so a wrong entry in a list is caught here as well as by
 `scripts/test-examples.sh`.
+
+The specification of `Examples/DeflateSpec.lean` and `Examples/GzipSpec.lean` is checked against
+streams that zlib and Python's `gzip` module wrote: a block of fixed codes, a stored block, a
+block of dynamic codes and a gzip member, each of which it decodes to the bytes compressed, and the
+member with a wrong CRC, which it rejects.
 -/
 
 namespace Millipede.Tests.Programs.Deflate
@@ -46,5 +52,39 @@ example : distSlots[0] = 0 ∧ distSlots[4] = 4 ∧ distSlots[255] = 15 ∧ dist
 example : fixedLitCodes[97] = 0x89 + 8 * 65536 ∧ fixedLitCodes[256] = 7 * 65536 := by decide
 -- a dynamic header gives the code-length code's lengths in this order
 example : lengthOrder[0] = 16 ∧ lengthOrder[3] = 0 ∧ lengthOrder[18] = 15 := by decide
+
+/-! ## The specification against zlib -/
+
+open Millipede.Examples.Deflate.Spec in
+-- "hello hello hello" and a newline, in one block of fixed codes with two copies
+example : (inflate (bitsOf [203, 72, 205, 201, 201, 87, 200, 64, 144, 92, 0])).map (·.out) =
+    some [104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 10] := by
+  decide +kernel
+
+open Millipede.Examples.Deflate.Spec in
+-- "stored!" in a stored block
+example : (inflate (bitsOf [1, 7, 0, 248, 255, 115, 116, 111, 114, 101, 100, 33])).map (·.out) =
+    some [115, 116, 111, 114, 101, 100, 33] := by
+  decide +kernel
+
+open Millipede.Examples.Deflate.Spec in
+-- "bacca…" of 17 bytes in a block of dynamic codes
+example : (inflate (bitsOf [5, 193, 1, 1, 0, 0, 0, 64, 160, 173, 248, 255, 65, 73, 17, 166, 146,
+    49])).map (·.out) = some [98, 97, 99, 99, 97, 99, 97, 98, 99, 98, 98, 98, 97, 99, 98, 99, 97] := by
+  decide +kernel
+
+/-- A gzip member of "hello hello hello" and a newline, as Python's `gzip.compress` writes it. -/
+def sampleMember : List UInt8 := [31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 87,
+  200, 64, 144, 92, 0, 59, 124, 138, 223, 18, 0, 0, 0]
+
+open Millipede.Examples.Deflate.Spec in
+example : gunzip sampleMember =
+    some [104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 32, 104, 101, 108, 108, 111, 10] := by
+  decide +kernel
+
+open Millipede.Examples.Deflate.Spec in
+-- a wrong byte of the CRC in the trailer is rejected
+example : gunzip (sampleMember.set 21 60) = none := by
+  decide +kernel
 
 end Millipede.Tests.Programs.Deflate

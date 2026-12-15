@@ -14,7 +14,8 @@
 #   `wg mpwg0` makes the interface and starts the handshake, and pings of 56 bytes and of the whole
 #   MTU of 1420 must all be answered, and `wg` must exit with 0 when the interface is deleted;
 # - responder: the same with `--initiate PORT`, where the harness starts the handshake to `wg`'s
-#   ListenPort and `wg mpwg1` only answers, on 10.66.1.0/24;
+#   ListenPort and `wg mpwg1` only answers, on 10.66.1.0/24, and the pings start once `wg` has
+#   written that its session started;
 # - against another implementation, when the tools exist: `wg` in one network namespace and the
 #   kernel's `wireguard` module or `wireguard-go` in another, joined by a pair of veth interfaces,
 #   configured with the `wg` tool of wireguard-tools, with pings across 10.66.2.0/24.
@@ -163,6 +164,12 @@ icmp_case() {
   ip link show "$iface" >/dev/null 2>&1 || { record "$name" "FAIL, wg made no interface $iface (logs in $dir)"; return; }
   ip addr add "$address/24" dev "$iface" && ip link set "$iface" mtu 1420 up \
     || { record "$name" "FAIL, ip could not set $iface up"; return; }
+  # A responder has no endpoint until the harness's initiation arrives, which it resends every 2
+  # seconds, so a ping before then has nowhere to go: `wg` keeps only the latest packet, where the
+  # kernel keeps 128. The pings start once the session has, or after 5 seconds.
+  if [ -n "$2" ]; then
+    for _ in $(seq 50); do grep -q '^session' "$dir/wg.log" 2>/dev/null && break; sleep 0.1; done
+  fi
   local small big total
   small=$(pings "" "$dest" 56 "")
   big=$(pings "" "$dest" 1392 "-M do")

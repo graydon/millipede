@@ -327,6 +327,42 @@ by any script, and whether to delete them is the owner's call.
   interoperates with boringtun in each of these cases. The TUN path has still never run here. Its
   text parser was written as index arithmetic over ASCII codes, which the owner judged to read as
   assembly, so WI is rewriting it with cursors, `Result` and named constants.
+- WR, the responder on a real TUN device (after the round): keep. The owner's run of
+  `tun-test.sh` passed as initiator and against the kernel's WireGuard, and failed as responder,
+  because the harness's first initiation was lost and wg dropped the pings sent before a session.
+  wg now holds the latest packet no session can carry and sends it when one can.
+  The owner's second run passed every case: initiator, responder, and the kernel's WireGuard, at 56
+  bytes and at the MTU of 1420.
+- G1, gzip against RFC 1951 and 1952 (after the round): keep, unfinished. Both formats are
+  specifications checked against zlib's streams, a stream of fixed and stored blocks is proved to
+  decode to its tokens, and the bit writer, `putSymbol` and `putCopy` are proved to append exactly
+  the specification's bits. The stored and fixed block loops, `packBlock` and a theorem over the
+  reactor's output remain, and the decoder side is not started.
+- The idiom cleanup (after the round): keep. Four agents rewrote the WireGuard configuration parser,
+  the crypto primitives, LZ4 and the servers in the language's own forms, which STYLE item 13 now
+  asks for. In the parser, which went from index pairs to cursors and `Result`, the inequalities in
+  contracts and invariants fell from 69 to 2. Elsewhere they did not move, because they are writer
+  room, values or offsets, not index bookkeeping. Bare numerals fell by about half in each group.
+  The rewrites found these gaps in the language, which decide what it needs next:
+  - `match` on a scalar was refused everywhere, though REFERENCE documented it, because the typed
+    terms had no switch. MS now elaborates it to a chain of `if`s, which the existing proofs cover,
+    so `St.switch` is dead code.
+  - A named constant in a contract was an atom to `omega`, so each proof that read one had to
+    unfold it. NC's `mp def` now stores contracts with each numeric `abbrev` replaced by its value,
+    and `mp_vcgen` does the same in goals, so names cost nothing in proofs. A `def` keeps its name.
+  - An enum field in a record that is lent onward breaks the generated `safe` proofs, and the
+    agreement of callees runs `cases` on it once per callee, which took one LZ4 function from a few
+    seconds to 33. Both agents fell back to numbered constants.
+  - `for x in s` over a slice is costed at the largest size a slice can have, so parsers loop to
+    their buffer's size instead.
+  - `atomic` fails when a function lends one field of its parameter to an atomic callee, and takes
+    no cursor parameter.
+  - A checked operation on a same-module constant in a body, such as `flushEvery - 1`, is refused,
+    a `Nat` constant cannot be converted with `.toUInt64`, and a character literal outside a body
+    is a `Char`, so `abbrev tag : UInt64 := '#'` fails.
+  - The elaborator does not fold arithmetic on constants, so `keyLen - 1` is computed at run time.
+  - A slice of a secret array has a secret length, which the label check refuses for a slice
+    parameter, so the crypto helpers keep (array, count) pairs.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

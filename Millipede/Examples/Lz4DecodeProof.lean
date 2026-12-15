@@ -150,12 +150,33 @@ theorem withLits_some {cap count nibble : Nat} {out bytes o : List UInt8}
 
 /-! ## The machine -/
 
+/-! The parts of a sequence, which the decoder's variable `state` numbers. An enum would say this
+better, but a `match` on an enum field of `Vars` makes the generated bridges of `stepByte` case on
+the field once for each of its six callees, which took 28 of its 33 seconds. The proofs read the
+names as their numbers. -/
+
+namespace Part
+/-- the token -/
+abbrev token : UInt64 := 0
+/-- an extension byte of the literal length -/
+abbrev litLength : UInt64 := 1
+/-- a literal -/
+abbrev literal : UInt64 := 2
+/-- the offset's low byte, or the end of the block, which may come only here -/
+abbrev offsetLow : UInt64 := 3
+/-- the offset's high byte -/
+abbrev offsetHigh : UInt64 := 4
+/-- an extension byte of the match length -/
+abbrev matchExt : UInt64 := 5
+end Part
+
+attribute [simp] Part.token Part.litLength Part.literal Part.offsetLow Part.offsetHigh
+  Part.matchExt
+
 /-- The decoder's variables between two bytes of a block. This is data the decoder computes with,
 and the decoder's functions take it by reference. -/
 structure Vars where
-  /-- the part of a sequence the next byte belongs to: 0 the token, 1 an extension byte of the
-  literal length, 2 a literal, 3 and 4 the offset's low and high bytes, 5 an extension byte of the
-  match length -/
+  /-- the part of a sequence the next byte belongs to, one of `Part` -/
   state : UInt64
   /-- the literal length read so far, or the literals left to copy -/
   lit : UInt64
@@ -188,13 +209,14 @@ def init : DState := ⟨⟨0, 0, 0, 0, 0, 0⟩, []⟩
 nibble is the match length less four. -/
 def token (v : Vars) (b : UInt8) : Vars :=
   { v with lit := b.toUInt64 >>> 4, nibble := b &&& 15,
-           state := if b.toUInt64 >>> 4 = 15 then 1 else if b.toUInt64 >>> 4 = 0 then 3 else 2 }
+           state := if b.toUInt64 >>> 4 = 15 then Part.litLength
+             else if b.toUInt64 >>> 4 = 0 then Part.offsetLow else Part.literal }
 
 /-- An extension byte of the literal length, with `rest` bytes after it: more literals than bytes
 left is malformed, and a byte other than 255 ends the extension. -/
 def litLength (rest : Nat) (v : Vars) (b : UInt8) : Option Vars :=
   if rest.toUInt64 < v.lit then none
-  else some { v with lit := v.lit + b.toUInt64, state := if b = 255 then v.state else 2 }
+  else some { v with lit := v.lit + b.toUInt64, state := if b = 255 then v.state else Part.literal }
 
 /-- A literal, written when the output has room for it; the last ends the literals. -/
 def literal (cap : Nat) (s : DState) (b : UInt8) : Option DState :=
@@ -202,11 +224,11 @@ def literal (cap : Nat) (s : DState) (b : UInt8) : Option DState :=
   else
     let vars : Vars := { s.vars with
       pos := s.vars.pos + 1, lit := s.vars.lit - 1,
-      state := if s.vars.lit - 1 = 0 then 3 else s.vars.state }
+      state := if s.vars.lit - 1 = 0 then Part.offsetLow else s.vars.state }
     some ⟨vars, s.out ++ [b]⟩
 
 /-- The offset's low byte. -/
-def offsetLow (v : Vars) (b : UInt8) : Vars := { v with offLo := b, state := 4 }
+def offsetLow (v : Vars) (b : UInt8) : Vars := { v with offLo := b, state := Part.offsetHigh }
 
 /-- `count` bytes of a match at `off` after `out`, when they fit in `cap`. -/
 def copyIn (cap off : Nat) (out : List UInt8) (count : Nat) : Option (List UInt8) :=
@@ -220,7 +242,7 @@ def offsetHigh (cap : Nat) (s : DState) (b : UInt8) : Option DState :=
   else (copyIn cap (offsetOf s.vars.offLo b) s.out (s.vars.nibble.toNat + 4)).map fun out =>
     let vars : Vars := { s.vars with
       off := offsetOf s.vars.offLo b, pos := s.vars.pos + (s.vars.nibble.toNat + 4),
-      state := if s.vars.nibble = 15 then 5 else 0 }
+      state := if s.vars.nibble = 15 then Part.matchExt else Part.token }
     ⟨vars, out⟩
 
 /-- An extension byte of the match length, which copies that many more bytes of the match; a byte
@@ -229,17 +251,17 @@ def matchExt (cap : Nat) (s : DState) (b : UInt8) : Option DState :=
   if s.vars.off = 0 ∨ s.out.length < s.vars.off then none
   else (copyIn cap s.vars.off s.out b.toNat).map fun out =>
     let vars : Vars := { s.vars with
-      pos := s.vars.pos + b.toNat, state := if b = 255 then s.vars.state else 0 }
+      pos := s.vars.pos + b.toNat, state := if b = 255 then s.vars.state else Part.token }
     ⟨vars, out⟩
 
 /-- The effect of the byte `b` with `rest` bytes after it and room for `cap` bytes of output, or
 `none` where the decoder returns an error. -/
 def step (cap rest : Nat) (s : DState) (b : UInt8) : Option DState :=
-  if s.vars.state = 0 then some { s with vars := token s.vars b }
-  else if s.vars.state = 1 then (litLength rest s.vars b).map fun v => { s with vars := v }
-  else if s.vars.state = 2 then literal cap s b
-  else if s.vars.state = 3 then some { s with vars := offsetLow s.vars b }
-  else if s.vars.state = 4 then offsetHigh cap s b
+  if s.vars.state = Part.token then some { s with vars := token s.vars b }
+  else if s.vars.state = Part.litLength then (litLength rest s.vars b).map fun v => { s with vars := v }
+  else if s.vars.state = Part.literal then literal cap s b
+  else if s.vars.state = Part.offsetLow then some { s with vars := offsetLow s.vars b }
+  else if s.vars.state = Part.offsetHigh then offsetHigh cap s b
   else matchExt cap s b
 
 /-- The state after the first `i` bytes of `input`, or `none` where the decoder has returned an
@@ -252,7 +274,7 @@ def upto (cap : Nat) (input : List UInt8) : Nat → Option DState
     | none => none
 
 /-- What the decoder gives at the end of its input. -/
-def finish (s : DState) : Option (List UInt8) := if s.vars.state = 3 then some s.out else none
+def finish (s : DState) : Option (List UInt8) := if s.vars.state = Part.offsetLow then some s.out else none
 
 /-- The facts that every state the decoder reaches keeps. This is proof-only evidence. -/
 structure Good (cap : Nat) (s : DState) : Prop where
@@ -263,24 +285,24 @@ structure Good (cap : Nat) (s : DState) : Prop where
   /-- the state is one of six -/
   state : s.vars.state.toNat ≤ 5
   /-- an extended literal length is at least 15 -/
-  lit1 : s.vars.state = 1 → 15 ≤ s.vars.lit.toNat
+  lit1 : s.vars.state = Part.litLength → 15 ≤ s.vars.lit.toNat
   /-- some literals are left -/
-  lit2 : s.vars.state = 2 → 0 < s.vars.lit.toNat
+  lit2 : s.vars.state = Part.literal → 0 < s.vars.lit.toNat
   /-- the offset of the last match reaches at most to the start of the output -/
   offFits : s.vars.off ≤ s.out.length
   /-- the offset of a match being extended is not zero -/
-  off : s.vars.state = 5 → 0 < s.vars.off
+  off : s.vars.state = Part.matchExt → 0 < s.vars.off
 
 /-- What the rest of a block gives from the state `s`: the parse of the bytes left, taken up where
 the state stands. -/
 def rest (cap : Nat) (s : DState) (bytes : List UInt8) : Option (List UInt8) :=
-  if s.vars.state = 0 then blockFrom cap s.out bytes
-  else if s.vars.state = 1 then
+  if s.vars.state = Part.token then blockFrom cap s.out bytes
+  else if s.vars.state = Part.litLength then
     (extend s.vars.lit.toNat bytes).bind fun t =>
       withLits cap s.out t.value s.vars.nibble.toNat t.rest
-  else if s.vars.state = 2 then withLits cap s.out s.vars.lit.toNat s.vars.nibble.toNat bytes
-  else if s.vars.state = 3 then afterLits cap s.out s.vars.nibble.toNat bytes
-  else if s.vars.state = 4 then
+  else if s.vars.state = Part.literal then withLits cap s.out s.vars.lit.toNat s.vars.nibble.toNat bytes
+  else if s.vars.state = Part.offsetLow then afterLits cap s.out s.vars.nibble.toNat bytes
+  else if s.vars.state = Part.offsetHigh then
     match bytes with
     | hi :: bytes => afterOffset cap s.out s.vars.nibble.toNat (offsetOf s.vars.offLo hi) bytes
     | [] => none
@@ -293,12 +315,12 @@ state, so that the proof of the code's step cites one lemma and one contract for
 -/
 
 theorem step_token_view {m rest : Nat} {v v' : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    (h : v.state = 0) (part : v' = token v b) :
+    (h : v.state = Part.token) (part : v' = token v b) :
     step m rest (v.view dst) b = if true then some (v'.view dst) else none := by
   subst part; simp [step, h, Vars.view, token]
 
 theorem step_litLength_view {m rest : Nat} {v v' : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    {ok : Bool} (h : v.state = 1) (part : litLength rest v b = if ok then some v' else none) :
+    {ok : Bool} (h : v.state = Part.litLength) (part : litLength rest v b = if ok then some v' else none) :
     step m rest (v.view dst) b = if ok then some (v'.view dst) else none := by
   -- the extension leaves the position where it was
   have hpos : ok = true → v'.pos = v.pos := by
@@ -310,20 +332,20 @@ theorem step_litLength_view {m rest : Nat} {v v' : Vars} {dst : Vector UInt8 m} 
   cases ok <;> simp [hpos]
 
 theorem step_literal_view {m rest : Nat} {v : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    (h : v.state = 2) : step m rest (v.view dst) b = literal m (v.view dst) b := by
+    (h : v.state = Part.literal) : step m rest (v.view dst) b = literal m (v.view dst) b := by
   simp [step, h, Vars.view]
 
 theorem step_offsetLow_view {m rest : Nat} {v v' : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    (h : v.state = 3) (part : v' = offsetLow v b) :
+    (h : v.state = Part.offsetLow) (part : v' = offsetLow v b) :
     step m rest (v.view dst) b = if true then some (v'.view dst) else none := by
   subst part; simp [step, h, Vars.view, offsetLow]
 
 theorem step_offsetHigh_view {m rest : Nat} {v : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    (h : v.state = 4) : step m rest (v.view dst) b = offsetHigh m (v.view dst) b := by
+    (h : v.state = Part.offsetHigh) : step m rest (v.view dst) b = offsetHigh m (v.view dst) b := by
   simp [step, h, Vars.view]
 
 theorem step_matchExt_view {m rest : Nat} {v : Vars} {dst : Vector UInt8 m} {b : UInt8}
-    (h : ¬ v.state = 0 ∧ ¬ v.state = 1 ∧ ¬ v.state = 2 ∧ ¬ v.state = 3 ∧ ¬ v.state = 4) :
+    (h : ¬ v.state = Part.token ∧ ¬ v.state = Part.litLength ∧ ¬ v.state = Part.literal ∧ ¬ v.state = Part.offsetLow ∧ ¬ v.state = Part.offsetHigh) :
     step m rest (v.view dst) b = matchExt m (v.view dst) b := by
   simp [step, h, Vars.view]
 
@@ -338,12 +360,13 @@ theorem toNat_loNibble (b : UInt8) : (b &&& 15).toNat = b.toNat % 16 := by
   simp only [UInt8.toNat_and]; exact land_15 _
 
 theorem state_cases {x : UInt64} (h : x.toNat ≤ 5) :
-    x = 0 ∨ x = 1 ∨ x = 2 ∨ x = 3 ∨ x = 4 ∨ x = 5 := by
+    x = Part.token ∨ x = Part.litLength ∨ x = Part.literal ∨ x = Part.offsetLow ∨
+      x = Part.offsetHigh ∨ x = Part.matchExt := by
   simp only [← UInt64.toNat_inj, UInt64.toNat_ofNat]; omega
 
 /-! ## One byte, part by part -/
 
-theorem rest_token {cap : Nat} {s : DState} (h : s.vars.state = 0) (b : UInt8) (bs : List UInt8) :
+theorem rest_token {cap : Nat} {s : DState} (h : s.vars.state = Part.token) (b : UInt8) (bs : List UInt8) :
     rest cap s (b :: bs) = rest cap { s with vars := token s.vars b } bs := by
   -- the token's high nibble is the literal length, which 15 extends and 0 skips
   simp only [rest, token, h, ↓reduceIte, blockFrom_cons]
@@ -360,7 +383,7 @@ theorem rest_token {cap : Nat} {s : DState} (h : s.vars.state = 0) (b : UInt8) (
     · have e0 : b.toUInt64 >>> 4 ≠ 0 := fun e => h0 (by rw [← h16, e]; rfl)
       simp [e, e0, h15, h16, lengthOf]
 
-theorem rest_litLength {cap : Nat} {s : DState} (h : s.vars.state = 1)
+theorem rest_litLength {cap : Nat} {s : DState} (h : s.vars.state = Part.litLength)
     (g1 : 15 ≤ s.vars.lit.toNat) (b : UInt8) (bs : List UInt8) (hlen : bs.length < 2 ^ 32) :
     rest cap s (b :: bs) =
       (litLength bs.length s.vars b).bind fun v => rest cap { s with vars := v } bs := by
@@ -388,7 +411,7 @@ theorem rest_litLength {cap : Nat} {s : DState} (h : s.vars.state = 1)
       rw [Nat.mod_eq_of_lt (by omega)]
     · simp [h255, hsum]
 
-theorem rest_literal {cap : Nat} {s : DState} (h : s.vars.state = 2) (g2 : 0 < s.vars.lit.toNat)
+theorem rest_literal {cap : Nat} {s : DState} (h : s.vars.state = Part.literal) (g2 : 0 < s.vars.lit.toNat)
     (b : UInt8) (bs : List UInt8) :
     rest cap s (b :: bs) = (literal cap s b).bind (rest cap · bs) := by
   -- a literal with the output full fails both ways, and the last literal ends the literals
@@ -410,7 +433,7 @@ theorem rest_literal {cap : Nat} {s : DState} (h : s.vars.state = 2) (g2 : 0 < s
       obtain ⟨k, hk⟩ : ∃ k, s.vars.lit.toNat = k + 1 := ⟨s.vars.lit.toNat - 1, by omega⟩
       simp [e, withLits, hsub, hk]
 
-theorem rest_offsetLow {cap : Nat} {s : DState} (h : s.vars.state = 3) (b : UInt8)
+theorem rest_offsetLow {cap : Nat} {s : DState} (h : s.vars.state = Part.offsetLow) (b : UInt8)
     (bs : List UInt8) : rest cap s (b :: bs) = rest cap { s with vars := offsetLow s.vars b } bs := by
   -- the low byte waits for the high one, and a block may not end between them
   simp only [rest, offsetLow, h]
@@ -418,7 +441,7 @@ theorem rest_offsetLow {cap : Nat} {s : DState} (h : s.vars.state = 3) (b : UInt
   | nil => simp [afterLits]
   | cons hi r => simp [afterLits]
 
-theorem rest_offsetHigh {cap : Nat} {s : DState} (h : s.vars.state = 4) (b : UInt8)
+theorem rest_offsetHigh {cap : Nat} {s : DState} (h : s.vars.state = Part.offsetHigh) (b : UInt8)
     (bs : List UInt8) : rest cap s (b :: bs) = (offsetHigh cap s b).bind (rest cap · bs) := by
   -- a bad offset fails both ways; otherwise the first bytes of the match are copied when they
   -- fit, and the rest of the match length follows when the nibble is 15
@@ -444,7 +467,7 @@ theorem rest_offsetHigh {cap : Nat} {s : DState} (h : s.vars.state = 4) (b : UIn
         · have := blockFrom_some hb; have := lengthOf_some hl
           simp only [length_copyMatch] at *; omega
 
-theorem rest_matchExt {cap : Nat} {s : DState} (h : s.vars.state = 5)
+theorem rest_matchExt {cap : Nat} {s : DState} (h : s.vars.state = Part.matchExt)
     (go : 0 < s.vars.off ∧ s.vars.off ≤ s.out.length) (b : UInt8) (bs : List UInt8) :
     rest cap s (b :: bs) = (matchExt cap s b).bind (rest cap · bs) := by
   -- the byte's bytes of the match are copied when they fit, and 255 says that more follow
@@ -640,7 +663,7 @@ theorem post_err {cap read : Nat} {input out : List UInt8} {s : DState} {r : Res
 /-- The end of a block in the state that ends one meets the decoder's postcondition. -/
 theorem post_end {cap : Nat} {input : List UInt8} {v : Vars} {dst : Vector UInt8 cap}
     (h : Tracks cap input input.length none (v.view dst)) (hlen : input.length < 2 ^ 32)
-    (h3 : v.state = 3) :
+    (h3 : v.state = Part.offsetLow) :
     (∀ k, (ok v.pos : Result Unit Nat) = ok k → k ≤ cap) ∧ ∀ o, decompress input cap = some o ↔
       (ok v.pos : Result Unit Nat) = ok o.length ∧ dst.toList.take o.length = o := by
   have hpos := (h.fits (Nat.le_refl _) hlen).1
@@ -657,7 +680,7 @@ theorem post_end {cap : Nat} {input : List UInt8} {v : Vars} {dst : Vector UInt8
 /-- The end of a block in any other state meets the decoder's postcondition with an error. -/
 theorem post_end_err {cap : Nat} {input out : List UInt8} {s : DState}
     (h : Tracks cap input input.length none s) (hlen : input.length < 2 ^ 32)
-    (h3 : s.vars.state ≠ 3) :
+    (h3 : s.vars.state ≠ Part.offsetLow) :
     (∀ k, (err () : Result Unit Nat) = ok k → k ≤ cap) ∧ ∀ o, decompress input cap = some o ↔
       (err () : Result Unit Nat) = ok o.length ∧ out.take o.length = o := by
   rw [← finish_upto cap input hlen]

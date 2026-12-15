@@ -123,7 +123,7 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
       if hasIndex (&peers[j].cur) idx || hasIndex (&peers[j].prev) idx ||
           hasIndex (&peers[j].next) idx then
         found := j
-  else if (kind == 2 && n == 92) || (kind == 3 && n == 64) then
+  else if (kind == 2 && n == responseLen) || (kind == 3 && n == cookieReplyLen) then
     let mut idx := le32At (&rx.datagram) 8
     if kind == 3 then
       idx := le32At (&rx.datagram) 4
@@ -131,7 +131,7 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
       let hs := peers[j].hs
       if hs.active && hs.sender == idx then
         found := j
-  else if kind == 1 && n == 148 then
+  else if kind == 1 && n == initiationLen then
     if !initMacOk (&iface.pub) (&rx.datagram) then
       return
     if !takeInit (&iface.priv) (&iface.pub) (&rx.datagram) (&mut bufs.init) then
@@ -144,12 +144,15 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
     return
   takeFor (&iface) (&rx) (&mut peers) found (&mut bufs) n
 
--- Send the first `len` bytes of `bufs.pkt` to the peer in slot `slot`.
+-- Send the first `len` bytes of `bufs.pkt` to the peer in slot `slot`, or keep them in
+-- `bufs.held` until a session can carry them, when none can, for the handshake `sendData` asks
+-- for.
 mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     (len : usize) requires slot < 16 ∧ len ≤ 2000 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
-  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) len
+  if !sendData (&iface) slot (&mut peer) (&mut bufs) len then
+    holdPacket (&mut bufs) slot len
 
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `k` of the table.
 attribute [local grind =] AllInv slot_toNat in
@@ -170,6 +173,7 @@ mp def peerTimers (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
       some peer'.mon.phase : Unit := do
   resend (&iface) slot (&mut peer) (&mut bufs)
   startWanted (&iface) slot (&mut peer) (&mut bufs)
+  sendHeld (&iface) slot (&mut peer) (&mut bufs)
   passiveKeepalive (&iface) slot (&mut peer) (&mut bufs)
   persistentKeepalive (&iface) slot (&mut peer) (&mut bufs)
 

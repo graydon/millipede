@@ -190,14 +190,12 @@ for a character, which is encoded in UTF-8, so `"\xff"` is the two bytes of `ÿ`
 the escape `\xff` is the byte 255.
 
 Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
-With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The following function
-writes a fixed response one byte at a time:
+With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond`
+of `Examples/Http.lean` writes a fixed status line by lending a string literal to `writeText`, which
+writes the bytes of a slice one at a time:
 
 ```lean
-mp def writeOk (unused : UInt64) : Unit := do
-  let text : Arr UInt8 19 := "HTTP/1.0 200 OK\r\n\r\n"
-  for i in 0...<19 do
-    let _ := writeByte 1 text[i].toUInt64
+    writeText (&"HTTP/1.0 200 OK\r\n\r\n")
 ```
 
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
@@ -369,6 +367,10 @@ mp def sw (c : UInt64) : UInt64 := do
   | 200 => return 2
   | _ => return 3
 ```
+
+A `match` on a scalar reads the value once and tests the arms in order, as a chain of `if`s would,
+and it may give the block's value, assign variables or leave a loop from its arms as an `if` may.
+A `match` on a scalar with no arm but `_` is refused.
 
 A `match` takes apart one value, and a pattern of several values or `match h : e` is refused.
 
@@ -704,6 +706,16 @@ mp prove alloc by
   all_goals grind
 ```
 
+A size, limit or protocol constant is a named `abbrev`, such as
+`public abbrev roundCount : Nat := 10`, and a contract or invariant may name it where it would
+write the number. A named constant is an `abbrev` of `Nat`, `Int` or a fixed-width integer type
+whose value is a numeral or arithmetic on numerals and other named constants; a `def` keeps its
+name. `mp def` states
+`f.Pre` and `f.Post` with each named constant replaced by its value, and `mp_vcgen` does the same
+in every goal and hypothesis, so `omega`, which reads a name as an unknown,
+reads the number, and no proof names the constant. The tactic `mp_unfold_consts` does it
+in a goal that a proof makes by other means.
+
 The command `#mp_open` lists the unproved theorems of the current module's functions, as in
 `f: [f.spec, f.contract]`, and `#mp_module` shows the module's functions as core terms.
 
@@ -955,10 +967,10 @@ of `Examples/Udp.lean` does, whose proof cites `crcTab.get` and never reasons ab
 mp table crcTab : Arr UInt64 256 := Arr.ofFn crcStep
 
 mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
-    requires tab = crcTab ∧ s.len ≤ 65536
+    requires tab = crcTab ∧ s.len ≤ crcMax
     ensures result = (crcFold init.toUInt64 s.toList).toNat : UInt64 := do
   let mut c := init
-  for i in 0...<min s.len 65536 do
+  for i in 0...<min s.len crcMax do
     let low := (c &&& 255).toUInt8
     c := tab[low ^^^ s[i]] ^^^ (c >>> 8)
   c
@@ -1111,12 +1123,12 @@ and an exclusive slice afterwards holds the answer's bytes from its front and it
 them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
 argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
 descriptor is whatever the system answers, so a program compares a count with the slice's length
-before using it. `Millipede/Lib/Sys.lean` declares these externs in two forms, one that answers an
-`Int64`, such as `fdRead`, and one that answers a word or a size, such as `sysRead`, in which an
-error reads as a number of at least `2^63`. It also declares C functions of `scripts/examples/sys.c`
-for the system calls whose arguments a slice does not give, which are `openAt` and `openPath` for
-`openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockTime` for `clock_gettime`, `poll`
-and `ioctl` for themselves, and `setNonblock` for `fcntl`.
+before using it. `Millipede/Lib/Sys.lean` declares these externs answering an `Int64`, such as
+`fdRead`, and keeps `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom` and `sysExit`, which answer a
+word or a size, in which an error reads as a number of at least `2^63`. It also declares C functions
+of `scripts/examples/sys.c` for the system calls whose arguments a slice does not give, which are
+`openAt` for `openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockGet` for
+`clock_gettime`, `fdPoll` and `fdIoctl` for `poll` and `ioctl`, and `fdNonblock` for `fcntl`.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 
@@ -1255,15 +1267,15 @@ token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩
 
 ```lean
 mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
-  let _ := capWrite 1 b
+  let _ := capWrite stdoutFd b
 
 mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
     Unit := do
-  let c := capRead 0
-  if c > 255 then
-    let _ := capExit (r.lines % 256)
+  let c := capRead stdinFd
+  if c ≥ endOfInput then
+    let _ := capExit (r.lines % statusRange)
   else
-    if c == 10 then r.lines := r.lines +% 1
+    if c == '\n' then r.lines := r.lines +% 1
     let out : Cap "stdio.out" := Cap.narrow io
     put (&out) (capUpperOf c)
     let ⟨_⟩ := out

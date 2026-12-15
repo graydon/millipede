@@ -27,6 +27,18 @@ namespace Millipede.Examples.Sums
 
 open Millipede.Lib.Sys Millipede.Lib.Io Millipede.Lib.Args
 
+/-- The bytes `sums` reads at a time, and the size of its output buffer. -/
+public abbrev blockLen : Nat := 4096
+
+/-- The CRC-32 starts from all ones in its low 32 bits, and its result is complemented by them. -/
+public abbrev crcOnes : UInt64 := 0xFFFFFFFF
+
+/-- The hexadecimal digits of a 32-bit checksum. -/
+public abbrev digits32 : UInt64 := 8
+
+/-- The hexadecimal digits of a 64-bit checksum. -/
+public abbrev digits64 : UInt64 := 16
+
 /-- The checksums of the input read so far. This is data. -/
 public structure Sums where
   /-- the descriptor of the input -/
@@ -48,62 +60,64 @@ public structure SumsRoot where
   /-- standard output -/
   out : Output
   /-- the block read -/
-  block : Arr UInt8 4096
+  block : Arr UInt8 blockLen
   /-- the buffer of standard output -/
-  outBuf : Arr UInt8 4096
+  outBuf : Arr UInt8 blockLen
   deriving Data
 
 /- Start the checksums of `fd`. -/
 mp def sumsStart (st : &mut Sums) (fd : UInt64) : Unit := do
   st.fd := fd
-  st.crc := 0xFFFFFFFF
+  st.crc := crcOnes
   adlerStart (&mut st.adler)
-  st.fnv := 0xcbf29ce484222325
+  st.fnv := fnvBasis
   st.count := 0
 
-/- Read one block into `block` and add it to the checksums: the number of bytes read, 0 at the
-end of the input, or more than 4096 on an error. -/
-mp def absorb (st : &mut Sums) (block : &mut Arr UInt8 4096) : usize := do
-  let r := fdRead st.fd (&mut block[0...<4096])
+/- Read one block into `block` and add it to the checksums: `ok` of the number of bytes read, 0
+at the end of the input, or `err` when the read fails. -/
+mp def absorb (st : &mut Sums) (block : &mut Arr UInt8 blockLen) : Result Unit usize := do
+  let r := fdRead st.fd (&mut block[0...<blockLen])
   if r == 0 then
-    return 0
+    return ok 0
+  -- `r` is an `Int64`, which the size `blockLen` is not, so the bound is written as a numeral
   if r < 0 || r > 4096 then
-    return 4097
+    return err ()
   let n := r.toUsize
   let tab := Udp.crcTab.make ()
   st.crc := Udp.crc32 (&tab) (&block[0...<n]) st.crc
   adlerUpdate (&mut st.adler) (&block[0...<n])
   st.fnv := fnvUpdate st.fnv (&block[0...<n])
   st.count := st.count +% n.toUInt64
-  return n
+  return ok n
 
 /- Write the line of the checksums to `out` and flush it: whether it was written. -/
-mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
-  putHex (&mut out) (&mut buf) (st.crc ^^^ 0xFFFFFFFF) 8
-  putByte (&mut out) (&mut buf) 32
-  putHex (&mut out) (&mut buf) (adlerValue (&st.adler)) 8
-  putByte (&mut out) (&mut buf) 32
-  putHex (&mut out) (&mut buf) st.fnv 16
-  putByte (&mut out) (&mut buf) 32
-  putHex (&mut out) (&mut buf) st.count 16
-  putByte (&mut out) (&mut buf) 10
+mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 blockLen) : Bool := do
+  putHex (&mut out) (&mut buf) (st.crc ^^^ crcOnes) digits32
+  putByte (&mut out) (&mut buf) ' '
+  putHex (&mut out) (&mut buf) (adlerValue (&st.adler)) digits32
+  putByte (&mut out) (&mut buf) ' '
+  putHex (&mut out) (&mut buf) st.fnv digits64
+  putByte (&mut out) (&mut buf) ' '
+  putHex (&mut out) (&mut buf) st.count digits64
+  putByte (&mut out) (&mut buf) '\n'
   return flush (&mut out) (&mut buf)
 
 mp def sumsInit (r : &mut SumsRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
-  if fd ≥ 0x8000000000000000 then
+  if fd < 0 then
     let _ := sysExit 1
   else
-    sumsStart (&mut r.sums) fd
+    sumsStart (&mut r.sums) fd.toUInt64
     Output.start (&mut r.out) 1
 
 mp def sumsStep (r : &mut SumsRoot) : Unit := do
-  let n := absorb (&mut r.sums) (&mut r.block)
-  if n > 4096 then
+  match absorb (&mut r.sums) (&mut r.block) with
+  | ok n =>
+    if n == 0 then
+      let written := report (&r.sums) (&mut r.out) (&mut r.outBuf)
+      let _ := sysExit (if written then 0 else 1)
+  | err _ =>
     let _ := sysExit 1
-  else if n == 0 then
-    let ok := report (&r.sums) (&mut r.out) (&mut r.outBuf)
-    let _ := sysExit (if ok then 0 else 1)
 
 mp program sums units [Millipede.Lib.Bytes, Millipede.Examples.Ipv4, Millipede.Examples.Udp,
     Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Examples.SumAdler,

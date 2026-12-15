@@ -3,9 +3,11 @@ module
 public import Millipede.Meta.Keeps
 public import Millipede.Meta.Atomic
 public import Millipede.Meta.Events
+public import Millipede.Meta.VcNames
 public meta import Millipede.Meta.Keeps
 public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
+public meta import Millipede.Meta.VcNames
 public meta import Millipede.Compile.InlineShape
 -- The theorems that the proofs `Meta.Translate` writes cite, imported here rather than there so
 -- that they build beside the elaborator.
@@ -416,14 +418,16 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
     addMpDef (hiddenName (← getEnv) core) (mkConst ``Core.Fn) (toExpr info.body) (compile := false)
     addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)
     addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
-    let pre ← generalizeVars (← elabContract info.params requires?)
+    -- a named constant of the contract is stated as its number, so that a proof that unfolds the
+    -- contract, by `vcgen` or by hand, reads the number with `omega` and `grind`
+    let pre ← VcNames.unfoldConsts (← generalizeVars (← elabContract info.params requires?))
     if view.isPublic then refusePrivateMention id "precondition" pre
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
     -- an effectful function's postcondition may name `trace`, `events` and `width` too
     let extra ← if info.effectful && info.hasNormalForm then traceNames else pure []
-    let post ← generalizeVars (← Atomic.withClause info.toFnDecl
-      (← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures? extra))
+    let post ← VcNames.unfoldConsts (← generalizeVars (← Atomic.withClause info.toFnDecl
+      (← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures? extra)))
     if view.isPublic then refusePrivateMention id "postcondition" post
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)

@@ -32,7 +32,7 @@ table='
 Wg: Wg*
 Crypto: Rfc8439 CtA CtB AeadFacts Poly1305 Aead AeadProof Record Rfc7693 Blake2s Hkdf Rfc7748 Field25519 X25519
 Lz4: Lz4*
-Gzip: Huffman Inflate Deflate Gzip GzipTool
+Gzip: Huffman Inflate Deflate* Gzip*
 Kv: Kv*
 Lru: Lru*
 Net: Ipv4 Udp UdpEcho CrcRecords

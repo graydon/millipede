@@ -2,6 +2,7 @@ module
 
 public import Millipede.Examples.Inflate
 public import Millipede.Examples.Lz4Encode
+public import Millipede.Examples.DeflateWriteProof
 
 /-!
 # Deflate
@@ -28,12 +29,6 @@ namespace Millipede.Examples.Deflate
 open Millipede Millipede.Lib
 
 /-! ## The fixed codes -/
-
-/-- The low `n` bits of `c` in the reverse order. A Huffman code is sent from its most significant
-bit, and the bit writer sends the lowest bit first. -/
-@[expose] public def reverseBits : Nat → Nat → Nat
-  | _, 0 => 0
-  | c, n + 1 => (c % 2) * 2 ^ n + reverseBits (c / 2) n
 
 /-- The fixed code of the literal or length symbol `i`, RFC 1951 section 3.2.6. -/
 @[expose] public def fixedCode (i : Nat) : Nat :=
@@ -83,18 +78,187 @@ mp def tables (t : &mut Tables) : Unit := do
   t.lens := lengthCodes.make ()
   t.dists := distCodes.make ()
 
+/-- The tables the compressor reads hold what `tables` puts in them, which the bits it writes
+rely on. This is proof-only evidence, and each field is one table. -/
+public structure TablesOk (t : Tables) : Prop where
+  /-- the fixed literal and length codes -/
+  lit : t.lit = fixedLitCodes
+  /-- the fixed distance codes -/
+  dist : t.dist = fixedDistCodes
+  /-- the length symbols -/
+  lenSlot : t.lenSlot = lengthSlots
+  /-- the distance symbols -/
+  distSlot : t.distSlot = distSlots
+  /-- the bases and extra bits of the length symbols -/
+  lens : t.lens = lengthCodes
+  /-- the bases and extra bits of the distance symbols -/
+  dists : t.dists = distCodes
+
+public theorem lengthSlots_entry {len : Nat} (h1 : 3 ≤ len) (h2 : len ≤ 258) :
+    lengthSlots[len].toNat % 29 = Spec.slotOf Spec.lengthBase len := by
+  have := (Spec.slotOk_length h1 h2).lt
+  rw [lengthSlots.get len (by omega)]
+  show (Spec.slotOf Spec.lengthBase len).toUInt8.toNat % 29 = _
+  simp only [Nat.toUInt8, UInt8.toNat_ofNat']
+  omega
+
+public theorem distSlots_low {d : Nat} (h : d < 256) :
+    distSlots[d].toNat % 30 = Spec.slotOf Spec.distBase (d + 1) := by
+  have := (Spec.slotOk_dist (d := d + 1) (by omega) (by omega)).lt
+  rw [distSlots.get d (by omega)]
+  show (Spec.slotOf Spec.distBase (if d < 256 then d + 1 else (d - 256) * 128 + 1)).toUInt8.toNat %
+    30 = _
+  simp only [h, ↓reduceIte, Nat.toUInt8, UInt8.toNat_ofNat']
+  omega
+
+public theorem distSlots_high {d : Nat} (h1 : 256 ≤ d) (h2 : d < 32768) :
+    distSlots[256 + d / 128].toNat % 30 = Spec.slotOf Spec.distBase (d + 1) := by
+  have := (Spec.slotOk_dist (d := d + 1) (by omega) (by omega)).lt
+  rw [distSlots.get (256 + d / 128) (by omega)]
+  show (Spec.slotOf Spec.distBase (if 256 + d / 128 < 256 then 256 + d / 128 + 1
+    else (256 + d / 128 - 256) * 128 + 1)).toUInt8.toNat % 30 = _
+  simp only [show ¬256 + d / 128 < 256 by omega, ↓reduceIte, Nat.add_sub_cancel_left,
+    slotOf_distBase_high h1, Nat.toUInt8, UInt8.toNat_ofNat']
+  omega
+
+public theorem lengthCodes_entry {i : Nat} (h : i < 29) :
+    (lengthCodes[i] % 65536).toNat = Spec.lengthBase.getD i 0 ∧
+      (lengthCodes[i] / 65536 % 32).toNat = Spec.lengthExtra.getD i 0 := by
+  have hb : ∀ i < 29, lengthBase.getD i 0 ≤ 258 ∧ lengthExtra.getD i 0 ≤ 5 := by decide
+  have := hb i h
+  rw [lengthCodes.get i h]
+  exact entry_parts (by omega) (by omega)
+
+public theorem distCodes_entry {i : Nat} (h : i < 30) :
+    (distCodes[i] % 65536).toNat = Spec.distBase.getD i 0 ∧
+      (distCodes[i] / 65536 % 32).toNat = Spec.distExtra.getD i 0 := by
+  have hb : ∀ i < 30, distBase.getD i 0 ≤ 24577 ∧ distExtra.getD i 0 ≤ 13 := by decide
+  have := hb i h
+  rw [distCodes.get i h]
+  exact entry_parts (by omega) (by omega)
+
+public theorem numBits_fixedDistCodes {j : Nat} (h : j < 30) :
+    Spec.numBits fixedDistCodes[j].toNat 5 = Spec.symbolBits Spec.fixedDist j := by
+  have := reverseBits_lt j 5
+  rw [fixedDistCodes.get j h]
+  show Spec.numBits (UInt64.ofNat (reverseBits j 5)).toNat 5 = _
+  rw [toNat_ofNat_small (by omega), numBits_reverseBits, Spec.symbolBits, Spec.codeOf_fixedDist
+    (by omega), Spec.getD_fixedDist (by omega)]
+
 /-! ## Codes -/
 
+/-- The fixed code of each literal and length symbol, as `fixedLitCodes` holds it: the code
+reversed in its low bits and its length above bit 16. -/
+public theorem fixedLitCodes_entry {sym : Nat} (h : sym < 288) :
+    (fixedLitCodes[sym] % 65536).toNat = reverseBits (Spec.fixedLitCode sym) (Spec.fixedLitLength sym) ∧
+      (fixedLitCodes[sym] / 65536 % 32).toNat = Spec.fixedLitLength sym := by
+  have hlen : fixedLength sym = Spec.fixedLitLength sym := by
+    unfold fixedLength Spec.fixedLitLength
+    repeat' split
+    all_goals omega
+  have hcode : fixedCode sym = Spec.fixedLitCode sym := rfl
+  have hl : Spec.fixedLitLength sym ≤ 9 := by
+    unfold Spec.fixedLitLength
+    repeat' split
+    all_goals omega
+  have hr := reverseBits_lt (Spec.fixedLitCode sym) (Spec.fixedLitLength sym)
+  have hr' : 2 ^ Spec.fixedLitLength sym ≤ 2 ^ 9 := Nat.pow_le_pow_right (by decide) hl
+  rw [fixedLitCodes.get sym h]
+  simp only [hlen, hcode]
+  exact entry_parts (by omega) (by omega)
+
+/-- The bits of the fixed code of a literal or length symbol, as `putSymbol` sends them. -/
+public theorem numBits_fixedLitCodes {sym : Nat} (h : sym < 288) :
+    Spec.numBits (fixedLitCodes[sym] % 65536).toNat (fixedLitCodes[sym] / 65536 % 32).toNat =
+      Spec.symbolBits Spec.fixedLit sym := by
+  rw [(fixedLitCodes_entry h).1, (fixedLitCodes_entry h).2, numBits_reverseBits, Spec.symbolBits,
+    Spec.codeOf_fixedLit h, Spec.getD_fixedLit h]
+
+set_option mp.autoProve false in
 -- The fixed code of the literal or length symbol `sym`.
 mp def putSymbol (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (sym : usize)
-    requires sym < 288 : Unit := do
+    requires sym < 288
+    ensures w'.end = w.end ∧ (t.lit = fixedLitCodes →
+      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
+        (Spec.symbolBits Spec.fixedLit sym) ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) :
+    Unit := do
   let e := t.lit[sym]
   BitOut.put (&mut w) (&mut o) (e % 65536) (e / 65536 % 32)
 
+mp prove putSymbol by
+  mp_vcgen
+  all_goals try simp only [putSymbol.Pre, BitOut.put.Pre, Nat.zero_add, Nat.add_zero, Nat.sub_zero,
+    and_self, ↓reduceIte, Window.start_lo, Window.start_hi,
+    Slice.toList_toVector, Slice.toList_ofVector] at *
+  -- the precondition of the write and the bounds of the windows hold on every path
+  all_goals try (mp_split_hyps; subst_vars; (first | omega | (simp_all; done) | grind [sizeMax]); done)
+  -- the write appends the fixed code that the table holds
+  case post =>
+    have key := BitAppends.ofPut h_put
+    have hend := h_put.2.2.2
+    clear h_put
+    simp only [putSymbol.Post]
+    mp_split_hyps
+    simp only [Window.pos, Window.end] at hend key ⊢
+    refine ⟨by omega, fun hlit => ?_⟩
+    rw [hlit, numBits_fixedLitCodes ‹sym < 288›] at key
+    -- the writer's slice and windows before and after the call are the caller's
+    refine key.congr ?_ (by omega) ?_ <;>
+      simp only [*]
+
+/-- A word subtracted from a number below `2 ^ 64` that it does not exceed. -/
+public theorem toNat_ofNat_sub {x : Nat} {e : UInt64} (hx : x < 2 ^ 64) (h : e.toNat ≤ x) :
+    (UInt64.ofNat x - e).toNat = x - e.toNat := by
+  have hle : e ≤ UInt64.ofNat x := UInt64.le_iff_toNat_le.mpr (by rw [toNat_ofNat_small hx]; exact h)
+  rw [UInt64.toNat_sub_of_le _ _ hle, toNat_ofNat_small hx]
+
+/-- The extra bits of a length, as `putCopy` sends them from `lengthCodes`. -/
+public theorem lengthExtra_bits {len i : Nat} (h1 : 3 ≤ len) (h2 : len ≤ 258) (hi : i < 29)
+    (hs : i = Spec.slotOf Spec.lengthBase len) :
+    Spec.numBits (UInt64.ofNat len - lengthCodes[i] % 65536).toNat (lengthCodes[i] / 65536 % 32).toNat =
+      Spec.numBits (len - Spec.lengthBase.getD (Spec.slotOf Spec.lengthBase len) 0)
+        (Spec.lengthExtra.getD (Spec.slotOf Spec.lengthBase len) 0) := by
+  have hb := (Spec.slotOk_length h1 h2).baseLe
+  rw [← hs] at hb ⊢
+  have he := lengthCodes_entry hi
+  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
+
+/-- The extra bits of a distance, as `putCopy` sends them from `distCodes`. -/
+public theorem distExtra_bits {dist j : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (hj : j < 30)
+    (hs : j = Spec.slotOf Spec.distBase dist) :
+    Spec.numBits (UInt64.ofNat dist - distCodes[j] % 65536).toNat (distCodes[j] / 65536 % 32).toNat =
+      Spec.numBits (dist - Spec.distBase.getD (Spec.slotOf Spec.distBase dist) 0)
+        (Spec.distExtra.getD (Spec.slotOf Spec.distBase dist) 0) := by
+  have hb := (Spec.slotOk_dist h1 h2).baseLe
+  rw [← hs] at hb ⊢
+  have he := distCodes_entry hj
+  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
+
+/-- The code of a distance symbol, as `putCopy` sends it from `fixedDistCodes`. -/
+public theorem distSymbol_bits {dist j : Nat} (hj : j < 30) (hs : j = Spec.slotOf Spec.distBase dist) :
+    Spec.numBits fixedDistCodes[j].toNat 5 = Spec.symbolBits Spec.fixedDist (Spec.slotOf Spec.distBase dist) := by
+  subst hs
+  exact numBits_fixedDistCodes hj
+
+public theorem distSlot_near {dist : Nat} (h1 : 1 ≤ dist) (h : dist - 1 < 256) :
+    distSlots[dist - 1].toNat % 30 = Spec.slotOf Spec.distBase dist := by
+  have := distSlots_low h
+  rwa [Nat.sub_add_cancel h1] at this
+
+public theorem distSlot_far {dist : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (h : ¬dist - 1 < 256) :
+    distSlots[256 + (dist - 1) / 128].toNat % 30 = Spec.slotOf Spec.distBase dist := by
+  have := distSlots_high (d := dist - 1) (by omega) (by omega)
+  rwa [Nat.sub_add_cancel h1] at this
+
+set_option mp.autoProve false in
 -- A copy of `len` bytes from `dist` bytes back: its length code and extra bits, then its
 -- distance code and extra bits.
 mp def putCopy (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (len : usize) (dist : usize)
-    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768 : Unit := do
+    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768
+    ensures w'.end = w.end ∧ (TablesOk t →
+      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
+        (Spec.tokenBits Spec.fixedLit Spec.fixedDist (.copy len dist))
+        ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : Unit := do
   let i := t.lenSlot[len].toUsize % 29
   putSymbol (&mut w) (&mut o) (&t) (257 + i)
   let lc := t.lens[i]
@@ -104,6 +268,67 @@ mp def putCopy (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (len : us
   BitOut.put (&mut w) (&mut o) t.dist[j] 5
   let dc := t.dists[j]
   BitOut.put (&mut w) (&mut o) (dist.toUInt64 -% dc % 65536) (dc / 65536 % 32)
+
+mp prove putCopy by
+  mp_vcgen
+  all_goals try simp only [putCopy.Pre, putSymbol.Pre, BitOut.put.Pre, Nat.zero_add, Nat.add_zero,
+    Nat.sub_zero, and_self, ↓reduceIte, Window.start_lo, Window.start_hi,
+    Slice.toList_toVector, Slice.toList_ofVector] at *
+  all_goals try (mp_split_hyps; subst_vars; (first | omega | (simp_all; done) | grind [sizeMax]); done)
+  case post.then =>
+    have hd := of_decide_eq_true h_then
+    have k1 := h_putSymbol
+    have k2 := BitAppends.ofPut h_put
+    have e2 := h_put.2.2.2
+    have k3 := BitAppends.ofPut h_put_2
+    have e3 := h_put_2.2.2.2
+    have k4 := BitAppends.ofPut h_put_3
+    have e4 := h_put_3.2.2.2
+    clear h_put h_put_2 h_put_3 h_putSymbol
+    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
+    obtain ⟨e1, k1⟩ := k1
+    mp_split_hyps
+    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
+    refine ⟨by omega, fun ht => ?_⟩
+    have k1 := k1 ht.lit
+    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
+    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
+    have hs3 := distSlot_near (dist := dist) (by omega) hd
+    rw [hs1] at k1
+    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
+    simp only [UInt64.reduceToNat] at k3
+    rw [distSymbol_bits (by omega) hs3] at k3
+    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
+    simp only [Spec.tokenBits]
+    simp only [*] at k1 k2 k3 k4 ⊢
+    exact ((k1.trans k2).trans k3).trans k4
+  case post.else =>
+    have hd := fun h => h_else (decide_eq_true h)
+    have k1 := h_putSymbol
+    have k2 := BitAppends.ofPut h_put
+    have e2 := h_put.2.2.2
+    have k3 := BitAppends.ofPut h_put_2
+    have e3 := h_put_2.2.2.2
+    have k4 := BitAppends.ofPut h_put_3
+    have e4 := h_put_3.2.2.2
+    clear h_put h_put_2 h_put_3 h_putSymbol
+    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
+    obtain ⟨e1, k1⟩ := k1
+    mp_split_hyps
+    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
+    refine ⟨by omega, fun ht => ?_⟩
+    have k1 := k1 ht.lit
+    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
+    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
+    have hs3 := distSlot_far (dist := dist) (by omega) (by omega) hd
+    rw [hs1] at k1
+    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
+    simp only [UInt64.reduceToNat] at k3
+    rw [distSymbol_bits (by omega) hs3] at k3
+    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
+    simp only [Spec.tokenBits]
+    simp only [*] at k1 k2 k3 k4 ⊢
+    exact ((k1.trans k2).trans k3).trans k4
 
 /-! ## Blocks -/
 

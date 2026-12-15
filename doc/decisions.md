@@ -221,6 +221,10 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
 
 ### Residual risks
 
+- `mp def` and `mp_vcgen` replace a numeric `abbrev` named in a contract by its value, and the
+  constant may come from an imported module. Only an `abbrev` whose value is arithmetic on
+  numerals and other such constants qualifies, so what crosses is a constant of the interface, not
+  a body. A module could still encode a value it computed by hand as such a constant.
 - The elaborator trusts constants of modules named under `Init`, `Std` and `Lean`, which only
   shadowing the toolchain's own packages could exploit.
 - `Millipede/Meta/`, where the sealing rules live, is covered by the seeded tests of

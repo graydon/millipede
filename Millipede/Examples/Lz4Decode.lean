@@ -37,17 +37,21 @@ variable {n : Nat}
 -- the capacity of the array a block decompresses into
 variable {m : Nat}
 
+/-- The most bytes one call of `copyBack` copies: the `nibbleMax + minMatch` bytes after an offset
+or the `extMore` bytes of an extension byte, with room to spare. -/
+abbrev copyMax : Nat := 259
+
 /-! ## The parts of a sequence -/
 
 -- A token.
 set_option mp.autoProve false in
 mp def takeToken (v : &mut Vars) (b : UInt8) requires v.pos ≤ sizeMax ∧ v.off ≤ sizeMax
     ensures v' = Decoder.token v b.toUInt8 : Unit := do
-  v.lit := b.toUInt64 >>> 4
-  v.nibble := b &&& 15
-  if v.lit == 15 then v.state := 1
-  else if v.lit == 0 then v.state := 3
-  else v.state := 2
+  v.lit := b.toUInt64 >>> nibbleBits
+  v.nibble := b &&& nibbleMax
+  if v.lit == nibbleMax then v.state := Part.litLength
+  else if v.lit == 0 then v.state := Part.offsetLow
+  else v.state := Part.literal
 
 mp prove takeToken by
   mp_vcgen
@@ -62,7 +66,7 @@ mp def takeLitLength (v : &mut Vars) (b : UInt8) (rest : usize)
   -- more literals than bytes left is malformed, and the test keeps the sum below `2^33`
   if v.lit > rest.toUInt64 then return false
   v.lit := v.lit + b.toUInt64
-  if b != 255 then v.state := 2
+  if b != extMore then v.state := Part.literal
   return true
 
 mp prove takeLitLength by
@@ -82,7 +86,7 @@ mp def takeLiteral (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8)
   dst[v.pos] := b
   v.pos := v.pos + 1
   v.lit := v.lit -% 1
-  if v.lit == 0 then v.state := 3
+  if v.lit == 0 then v.state := Part.offsetLow
   return true
 
 mp prove takeLiteral by
@@ -95,7 +99,7 @@ set_option mp.autoProve false in
 mp def takeOffsetLow (v : &mut Vars) (b : UInt8) requires v.pos ≤ sizeMax ∧ v.off ≤ sizeMax
     ensures v' = Decoder.offsetLow v b.toUInt8 : Unit := do
   v.offLo := b
-  v.state := 4
+  v.state := Part.offsetHigh
 
 mp prove takeOffsetLow by
   mp_vcgen
@@ -105,10 +109,10 @@ mp prove takeOffsetLow by
 -- match that overlaps the bytes it writes repeats them.
 set_option mp.autoProve false in
 mp def copyBack (dst : &mut (Arr UInt8 m)) (pos : usize) (off : usize) (count : usize)
-    requires 0 < off ∧ off ≤ pos ∧ pos + count ≤ m ∧ count ≤ 259 ∧ m ≤ sizeMax
+    requires 0 < off ∧ off ≤ pos ∧ pos + count ≤ m ∧ count ≤ copyMax ∧ m ≤ sizeMax
     ensures dst'.toList.take (pos + count) = Spec.copyMatch off (dst.toList.take pos) count :
     Unit := do
-  for j in 0...<min count 259 invariant pref _ =>
+  for j in 0...<min count copyMax invariant pref _ =>
       dst'.toList.take (pos + min pref.length count) =
         Spec.copyMatch off (dst.toList.take pos) (min pref.length count) do
     dst[pos + j] := dst[pos + j - off]
@@ -119,13 +123,13 @@ mp prove copyBack by
   case loop_step.j.then =>
     -- the loop has copied all `count` bytes
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_then
+    simp only [copyBack.Pre, copyMax, decide_eq_true_eq] at h_pre h_then
     rw [length_range_usize, show min 259 count = min pref.length count by omega]
     exact hinv
   case loop_step.j.else =>
     -- one more byte of the match
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_else
+    simp only [copyBack.Pre, copyMax, decide_eq_true_eq] at h_pre h_else
     have prev : dst'.toList.take (pos + j) = Spec.copyMatch off (dst.toList.take pos) j := by
       rwa [show min pref.length count = j by omega] at hinv
     rw [List.length_append, List.length_singleton, show min (pref.length + 1) count = j + 1 by omega,
@@ -133,12 +137,13 @@ mp prove copyBack by
     exact take_copy_succ prev _ ⟨by omega, by omega⟩ (by simp; omega)
   mp_case obligation =>
     have := (Range.split_usize hsplit).1
-    simp_all [copyBack.Pre, sizeMax] <;> omega
+    simp_all [copyBack.Pre, copyMax, sizeMax] <;> omega
   mp_case loop_exit =>
-    simp only [copyBack.Pre, copyBack.Post, length_range_usize] at *
+    simp only [copyBack.Pre, copyMax, copyBack.Post, length_range_usize] at *
     rwa [show min 259 count = count by omega] at hinv
 
--- The offset's high byte, after which the first `nibble + 4` bytes of the match are copied.
+-- The offset's high byte, after which the first `nibble + minMatch` bytes of the match are
+-- copied.
 set_option mp.autoProve false in
 mp def takeOffsetHigh (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8)
     requires v.pos ≤ m ∧ v.off ≤ m ∧ m ≤ sizeMax
@@ -146,12 +151,12 @@ mp def takeOffsetHigh (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8)
     Bool := do
   let off := v.offLo.toUsize + 256 * b.toUsize
   if off == 0 || off > v.pos then return false
-  let count := v.nibble.toUsize + 4
+  let count := v.nibble.toUsize + minMatch
   if count > m - v.pos then return false
   copyBack (&mut dst) v.pos off count
   v.off := off
   v.pos := v.pos + count
-  if v.nibble == 15 then v.state := 5 else v.state := 0
+  if v.nibble == nibbleMax then v.state := Part.matchExt else v.state := Part.token
   return true
 
 mp prove takeOffsetHigh by
@@ -161,7 +166,7 @@ mp prove takeOffsetHigh by
     have := b.toNat_lt
     have := v.offLo.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeOffsetHigh.Pre, copyBack.Pre, sizeMax] <;> omega
+    simp_all [takeOffsetHigh.Pre, copyBack.Pre, copyMax, sizeMax] <;> omega
 
 -- An extension byte of the match length, which copies that many more bytes of the match.
 set_option mp.autoProve false in
@@ -174,7 +179,7 @@ mp def takeMatchExt (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8)
   if count > m - v.pos then return false
   copyBack (&mut dst) v.pos v.off count
   v.pos := v.pos + count
-  if b != 255 then v.state := 0
+  if b != extMore then v.state := Part.token
   return true
 
 mp prove takeMatchExt by
@@ -183,7 +188,7 @@ mp prove takeMatchExt by
   mp_case obligation pre =>
     have := b.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeMatchExt.Pre, copyBack.Pre, sizeMax] <;> omega
+    simp_all [takeMatchExt.Pre, copyBack.Pre, copyMax, sizeMax] <;> omega
 
 /-! ## The decoder -/
 
@@ -194,15 +199,15 @@ mp def stepByte (v : &mut Vars) (dst : &mut (Arr UInt8 m)) (b : UInt8) (rest : u
     requires v.pos ≤ m ∧ v.off ≤ m ∧ m ≤ sizeMax
     ensures Decoder.step m rest (v.view dst) b.toUInt8 = if result then some (v'.view dst') else none :
     Bool := do
-  if v.state == 0 then
+  if v.state == Part.token then
     takeToken (&mut v) b
     return true
-  else if v.state == 1 then return takeLitLength (&mut v) b rest
-  else if v.state == 2 then return takeLiteral (&mut v) (&mut dst) b
-  else if v.state == 3 then
+  else if v.state == Part.litLength then return takeLitLength (&mut v) b rest
+  else if v.state == Part.literal then return takeLiteral (&mut v) (&mut dst) b
+  else if v.state == Part.offsetLow then
     takeOffsetLow (&mut v) b
     return true
-  else if v.state == 4 then return takeOffsetHigh (&mut v) (&mut dst) b
+  else if v.state == Part.offsetHigh then return takeOffsetHigh (&mut v) (&mut dst) b
   else return takeMatchExt (&mut v) (&mut dst) b
 
 mp prove stepByte by
@@ -222,18 +227,19 @@ mp prove stepByte by
 
 -- The block is the first `srcLen` bytes of `src`. The loop's invariant says that the decoder's
 -- variables are the machine's state after the bytes read, or that it has returned an error
--- where the machine fails, and the block may end only after a sequence's literals, in state 3.
+-- where the machine fails, and the block may end only after a sequence's literals, where the
+-- offset would come next.
 set_option mp.autoProve false in
 mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt8 m))
     requires srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax
     ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
       Spec.decompress (src.toList.take srcLen) m = some out ↔
         result = ok out.length ∧ dst'.toList.take out.length = out : Result Unit usize := do
-  let mut v : Vars := ⟨0, 0, 0, 0, 0, 0⟩
+  let mut v : Vars := ⟨Part.token, 0, 0, 0, 0, 0⟩
   for i in 0...<min srcLen n invariant pref _ =>
       Decoder.Tracks m (src.toList.take srcLen) (min pref.length srcLen) result (v'.view dst') do
     if !stepByte (&mut v) (&mut dst) src[i] (srcLen - i - 1) then return err ()
-  if v.state == 3 then return ok v.pos
+  if v.state == Part.offsetLow then return ok v.pos
   return err ()
 
 -- The proof is a simulation: each iteration is one step of the machine, by `stepByte`'s contract

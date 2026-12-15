@@ -57,6 +57,12 @@ public structure Store where
   vals : Arr (Arr UInt8 32) 16
   deriving Data
 
+/-- The offset basis of 64-bit FNV-1a, the hash of no bytes. -/
+public abbrev hashBasis : UInt64 := 14695981039346656037
+
+/-- The prime of 64-bit FNV-1a, which each step multiplies the hash by. -/
+public abbrev hashPrime : UInt64 := 1099511628211
+
 /-- The length that marks a deleted slot's value. -/
 public abbrev tombstone : UInt64 := 255
 
@@ -91,11 +97,11 @@ public theorem getElem_of_bytesOf_eq {m n j : Nat} {a b : Arr UInt8 m}
 set_option mp.autoProve false in
 mp def hashKey (key : &Arr UInt8 16) (klen : usize) requires klen ≤ 16
     ensures result = Spec.fnv (bytesOf key klen) : UInt64 := do
-  let mut h : UInt64 := 14695981039346656037
+  let mut h : UInt64 := hashBasis
   -- the hash of the bytes of the key before the current one
   for j in 0...<16 invariant pref _ => h'.toNat = Spec.fnv (bytesOf key (min pref.length klen)) do
     if j < klen then
-      h := (h ^^^ key[j].toUInt64) *% 1099511628211
+      h := (h ^^^ key[j].toUInt64) *% hashPrime
   h
 
 mp prove hashKey by
@@ -590,23 +596,23 @@ mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : U
         (⟨s.view, served⟩ : Spec.Model).answer q.spec =
           ⟨⟨s'.view, served⟩, Reply.response result rep' q.id.toNat⟩) : Result UInt8 Unit := do
   let op := q.op
-  if op == 4 || op == 5 then
+  if op == opStats || op == opQuit then
     if q.klen != 0 || q.vlen != 0 then return err statusBad
     rep.status := statusOk
     rep.vlen := 0
-    if op == 4 then
+    if op == opStats then
       putBE8 (&mut rep.val) 0 served
       putBE8 (&mut rep.val) 8 s.cache.used.toUInt64
       rep.vlen := 16
     return ok ()
-  if op == 0 || op > 3 then return err statusBad
+  if op == 0 || op > opDel then return err statusBad
   if q.klen == 0 || q.klen.toUInt64 > cfg.maxKey then return err statusBad
-  if op != 2 && q.vlen != 0 then return err statusBad
+  if op != opPut && q.vlen != 0 then return err statusBad
   if q.vlen.toUInt64 > cfg.maxVal then return err statusBad
   let h := hashKey (&q.key) q.klen
-  if op == 1 then
+  if op == opGet then
     Store.get (&mut s) h (&q.key) q.klen (&mut rep)
-  else if op == 2 then
+  else if op == opPut then
     Store.put (&mut s) h (&q.key) q.klen (&q.val) q.vlen
     rep.status := statusOk
     rep.vlen := 0
@@ -618,12 +624,12 @@ mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : U
 
 /-- The key of a request is empty exactly when its length is 0. -/
 theorem key_eq_nil {q : Request} : bytesOf q.key q.klen = [] ↔ q.klen = 0 := by
-  have := q.klenOk
+  have : q.klen ≤ 16 := q.klenOk
   simp [bytesOf]
 
 /-- The value of a request is empty exactly when its length is 0. -/
 theorem val_eq_nil {q : Request} : bytesOf q.val q.vlen = [] ↔ q.vlen = 0 := by
-  have := q.vlenOk
+  have : q.vlen ≤ 32 := q.vlenOk
   simp [bytesOf]
 
 /-- `encodeBE w` gives `w` bytes. -/
@@ -652,8 +658,8 @@ mp prove handle by
   all_goals try (refine ⟨by simp_all, fun hk hv => ?_⟩)
   all_goals try simp only [← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat] at *
   all_goals try (
-    have hk16 := q.klenOk
-    have hv32 := q.vlenOk
+    have hk16 : q.klen ≤ 16 := q.klenOk
+    have hv32 : q.vlen ≤ 32 := q.vlenOk
     rw [spec_eq]
     simp_all [Spec.Model.answer, Reply.response, key_eq_nil, val_eq_nil, UInt64.lt_iff_toNat_lt,
       Nat.mod_eq_of_lt (show q.klen < 2 ^ 64 by omega),
@@ -669,8 +675,8 @@ mp prove handle by
     rw [List.take_left' (by simp)])
   -- the remaining goals are the bounds of the callees' arguments, and paths that cannot be taken
   all_goals
-    have := q.klenOk
-    have := q.vlenOk
+    have : q.klen ≤ 16 := q.klenOk
+    have : q.vlen ≤ 32 := q.vlenOk
     have := s.cache.fits
     try unfold sizeMax at *
     first

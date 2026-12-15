@@ -123,3 +123,7 @@ entry states the decision and its reason.
 42. A callee's contract states what a caller can rely on and check: the caller proves the
     callee's precondition at each call, including that its pointer arguments are valid, and the
     callee touches only memory it was passed.
+43. A slice's length is public, whatever the label of its elements. Cutting a slice requires public
+    bounds, so a length computed from a secret needs an explicit release. Sizes are public in
+    practice, as a packet's length is on the wire, and the one place a secret length leaks, as in
+    the timing of a MAC over secretly padded data, is then the place the program must say so.

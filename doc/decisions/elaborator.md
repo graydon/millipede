@@ -138,6 +138,31 @@ describes the proofs of the compiler.
   no precondition bounds leaves every caller's `safe` and contract unproved, with the goal `decide
   (y + 1 ≤ 2 ^ width.bits) = false`.
 
+## Named constants in proofs
+
+- A size or limit is a named `abbrev` (STYLE 13), which a body reads as its value but a contract
+  keeps as a name, and `omega` and `simp` read a name as an unknown, though `grind` unfolds an
+  `abbrev`. `mp def` therefore states `f.Pre` and `f.Post` with each named constant replaced by its
+  value, and `mp_vcgen` runs `mp_unfold_consts` on every goal, which does the same to the goal and
+  its hypotheses, so that a loop invariant's constants are numbers too. The automation of `mp def`
+  leaves its goals as they are, since `grind` unfolds an `abbrev` itself. A proof that unfolds a
+  contract, its own or a callee's, by `vcgen`, `simp` or `unfold`, reads numbers, and no proof
+  names a constant to unfold it.
+- A named constant is an `abbrev` without universe parameters, of `Nat`, `Int` or a fixed-width
+  integer type, whose value is a numeral or `+`, `-`, `*`, `/`, `%`, `^`, a bitwise operation, a
+  shift or a negation of numerals and other named constants (`VcNames.constValue?`). Constants of
+  Lean's modules and of `Millipede.Meta` and `Millipede.Core` keep their names, because lemmas such
+  as those about `sizeMax` and `UInt8.size` are stated of the names. So does a `def`, such as the
+  prime of Poly1305: lemmas about it are stated of the name, and `rw` matches a `def` only as
+  written, where it sees through an `abbrev`. Unfolding every `def` of a number broke the proof of
+  `polyBlock`, whose `rw` with a lemma about `prime` found the number in its place.
+- The replacement is up to unfolding definitions, so the kernel checks the theorems unchanged. The
+  cost is that `f.Pre` and `f.Post`, as the generated statements show them, hold the numbers, and
+  the source alone holds the names. Two alternatives were rejected: a goal-only unfolding leaves the
+  names in a contract that a proof unfolds later, as a callee's precondition at a call or the
+  function's own postcondition after a loop, and custom equation lemmas for `f.Pre` would add
+  theorems of their own to every function.
+
 ## Invariants and names in proofs by hand
 
 `doc/REFERENCE.md` describes the `invariant` clause, the goal and hypothesis names of `mp_vcgen` and
