@@ -206,11 +206,9 @@ mp def expect (exp : &mut Arr UInt8 bufLen) (val : &mut Arr UInt8 valMax) (k : U
     return n
   if k == getStats then
     -- two big-endian words of eight bytes: ten requests served and four keys held
-    for j in 0...<16 do
-      val[j] := 0
-    val[7] := 10
-    val[15] := 4
-    let n := respond (&mut exp) statusOk id (&val) 16
+    let stats : Arr UInt8 valMax := .replicate 7 0 ++ #v[10] ++ .replicate 7 0 ++ #v[4] ++
+      .replicate _ 0
+    let n := respond (&mut exp) statusOk id (&stats) 16
     return n
   let n := respond (&mut exp) statusOk id (&val) 0
   return n

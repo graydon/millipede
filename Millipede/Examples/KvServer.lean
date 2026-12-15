@@ -112,6 +112,9 @@ public structure Server where
 
 mp guard Server frozen [cfg]
 
+/-- The count at which the server stops counting requests, the model's `Spec.countMax`. -/
+public abbrev servedMax : UInt64 := 1000000000
+
 /-- The actions, each one byte of I/O, that a step of the server performs. -/
 public abbrev actsPerStep : Nat := 4
 
@@ -221,7 +224,7 @@ mp def feed (io : &mut Io) (c : UInt8) requires io.hdr = 2 → 1 ≤ io.left
     io.hdr := 2
     return false
   -- a byte past the room of `rx` is read and dropped; the branches end alike, rather than joining
-  if io.got < 64 then
+  if io.got < bufLen then
     io.rx[io.got] := c
     io.got := io.got + 1
     io.left := io.left - 1
@@ -316,7 +319,7 @@ mp def serve (e : &mut Engine) (cfg : &Config) (served : UInt64)
         e'.io.owed = ((⟨e.store.view, served⟩ : Spec.Model).answerFrame e.io.flen
           (bytesOf e.io.rx e.io.got)).response.encode) : Bool := do
   e.io.txPos := 0
-  if e.io.flen > 64 then
+  if e.io.flen > bufLen then
     let n := respond (&mut e.io.tx) statusTooLarge 0 (&e.rep.val) 0
     e.io.txLen := n
     return false
@@ -384,7 +387,7 @@ mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [s
     return
   let last := feed (&mut r.eng.io) c.toUInt8
   if !last then return
-  if r.served.val < 1000000000 then
+  if r.served.val < servedMax then
     Mono.incr (&mut r.served)
     r.quit := serve (&mut r.eng) (&r.cfg) r.served.val
     return

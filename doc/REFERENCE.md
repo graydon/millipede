@@ -190,14 +190,12 @@ for a character, which is encoded in UTF-8, so `"\xff"` is the two bytes of `ÿ`
 the escape `\xff` is the byte 255.
 
 Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
-With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The following function
-writes a fixed response one byte at a time:
+With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond`
+of `Examples/Http.lean` writes a fixed status line by lending a string literal to `writeText`, which
+writes the bytes of a slice one at a time:
 
 ```lean
-mp def writeOk (unused : UInt64) : Unit := do
-  let text : Arr UInt8 19 := "HTTP/1.0 200 OK\r\n\r\n"
-  for i in 0...<19 do
-    let _ := writeByte 1 text[i].toUInt64
+    writeText (&"HTTP/1.0 200 OK\r\n\r\n")
 ```
 
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
@@ -1255,15 +1253,15 @@ token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩
 
 ```lean
 mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
-  let _ := capWrite 1 b
+  let _ := capWrite stdoutFd b
 
 mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
     Unit := do
-  let c := capRead 0
-  if c > 255 then
-    let _ := capExit (r.lines % 256)
+  let c := capRead stdinFd
+  if c ≥ endOfInput then
+    let _ := capExit (r.lines % statusRange)
   else
-    if c == 10 then r.lines := r.lines +% 1
+    if c == '\n' then r.lines := r.lines +% 1
     let out : Cap "stdio.out" := Cap.narrow io
     put (&out) (capUpperOf c)
     let ⟨_⟩ := out

@@ -22,10 +22,22 @@ namespace Millipede.Examples.SessionServer
 
 open Millipede.Examples
 
+/-- What a request does to a session. This is data. -/
+public inductive Op where
+  /-- open a session of a new key -/
+  | create
+  /-- change the value of a session -/
+  | update
+  /-- close a session -/
+  | close
+  /-- move a session to a new key -/
+  | move
+  deriving Data
+
 /-- A request: its operation, the session's key, the new key of a move and a value. This is data. -/
 public structure Request where
-  /-- 0 opens a session, 1 updates it, 2 closes it and 3 moves it to `key2` -/
-  op : UInt64
+  /-- what the request does -/
+  op : Op
   /-- the key of the session -/
   key : UInt64
   /-- the session's new key, for a move -/
@@ -38,19 +50,20 @@ public structure Request where
 -- session, opens the new one and only then frees the old key, by `evict`, which cannot fail
 mp def atomic handle (t : &mut Sessions.Table) (req : &Request)
     ensures ∀ v, result = ok v → t.Inv → t'.Inv : Result Unit UInt64 := do
-  if req.op == 0 then
+  match req.op with
+  | .create =>
     match Sessions.insert (&mut t) req.key req.val with
     | err e => return err e
     | ok _ => return ok 0
-  if req.op == 1 then
+  | .update =>
     match Sessions.update (&mut t) req.key req.val with
     | err e => return err e
     | ok _ => return ok 0
-  if req.op == 2 then
+  | .close =>
     match Sessions.remove (&mut t) req.key with
     | err e => return err e
     | ok _ => return ok 0
-  if req.op == 3 then
+  | .move =>
     match Sessions.lookup &t req.key with
     | err e => return err e
     | ok v =>
@@ -59,7 +72,6 @@ mp def atomic handle (t : &mut Sessions.Table) (req : &Request)
       | ok _ =>
         Sessions.evict (&mut t) req.key
         return ok v
-  return err ()
 
 /-- A request that `handle` serves keeps the table's invariant, whether it succeeds or fails. The
 proof reads `handle`'s postcondition: its `ensures` clause covers the requests that succeed, and

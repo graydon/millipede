@@ -22,30 +22,40 @@ namespace Millipede.Examples.Cat
 
 open Millipede.Lib.Sys Millipede.Lib.Io Millipede.Lib.Args
 
+/-- The bytes `cat` copies at a time. -/
+public abbrev blockLen : Nat := 4096
+
+/-- The bit of a word that `openArg` sets in a result that is not a descriptor. -/
+public abbrev failBit : UInt64 := 0x8000000000000000
+
+/-- The descriptor of standard output. -/
+public abbrev stdoutFd : UInt64 := 1
+
 /-- The root of `cat`. This is data. -/
 public structure CatRoot where
   /-- the descriptor of the input -/
   fd : UInt64
   /-- the block read and then written -/
-  block : Arr UInt8 4096
+  block : Arr UInt8 blockLen
   deriving Data
 
 mp def catInit (r : &mut CatRoot) : Unit := do
   r.fd := openArg (&mut r.block) 1 0
-  if r.fd ≥ 0x8000000000000000 then
+  if r.fd ≥ failBit then
     let _ := sysExit 1
 
 /- Copy one block of `fd` to standard output through `block`, and exit at the end of the input or
 on an error. -/
-mp def copyBlock (fd : UInt64) (block : &mut Arr UInt8 4096) : Unit := do
-  let n := fdRead fd (&mut block[0...<4096])
+mp def copyBlock (fd : UInt64) (block : &mut Arr UInt8 blockLen) : Unit := do
+  let n := fdRead fd (&mut block[0...<blockLen])
+  -- `n` is an `Int64`, which the size `blockLen` is not, so the bound is written as a numeral
   if n == 0 then
     let _ := sysExit 0
   else if n < 0 || n > 4096 then
     let _ := sysExit 1
   else
-    let ok := writeAll 1 (&block[0...<n.toUsize])
-    if !ok then
+    let written := writeAll stdoutFd (&block[0...<n.toUsize])
+    if !written then
       let _ := sysExit 1
 
 mp def catStep (r : &mut CatRoot) : Unit := do
