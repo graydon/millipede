@@ -68,9 +68,11 @@
 # the Rust harness of scripts/examples/wg, which cargo builds outside the repository. The harness
 # checks that `wg` refuses malformed configurations, carries thousands of packets each way through
 # its device across rekeys, refuses forgeries, replays and packets outside its window, resends a
-# lost initiation and sends keepalives, and must report that every check passed. Three seeded
-# links must fail its main run: one whose `mac1` writes zeros, one whose `tagHolds` accepts every
-# tag, and one whose window `fresh` accepts every counter, from scripts/examples/wg/seeded.c.
+# lost initiation and sends keepalives, keeps a packet that only an unconfirmed session as
+# responder could carry and sends it within 6 seconds in a handshake of its own, and must report
+# that every check passed. Three seeded links must fail its main run: one whose `mac1` writes
+# zeros, one whose `tagHolds` accepts every tag, and one whose window `fresh` accepts every
+# counter, from scripts/examples/wg/seeded.c.
 # Without cargo the test is skipped with a message.
 #
 # The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
