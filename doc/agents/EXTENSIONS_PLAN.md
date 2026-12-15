@@ -331,6 +331,8 @@ by any script, and whether to delete them is the owner's call.
   `tun-test.sh` passed as initiator and against the kernel's WireGuard, and failed as responder,
   because the harness's first initiation was lost and wg dropped the pings sent before a session.
   wg now holds the latest packet no session can carry and sends it when one can.
+  The owner's second run passed every case: initiator, responder, and the kernel's WireGuard, at 56
+  bytes and at the MTU of 1420.
 - G1, gzip against RFC 1951 and 1952 (after the round): keep, unfinished. Both formats are
   specifications checked against zlib's streams, a stream of fixed and stored blocks is proved to
   decode to its tokens, and the bit writer, `putSymbol` and `putCopy` are proved to append exactly
