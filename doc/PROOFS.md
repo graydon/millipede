@@ -898,6 +898,19 @@ such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the p
 because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
 each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
 
+The third pass, `Strength.reduceCode` of `Backend/Pipeline/Strength.lean`, reduces the address of
+an array element in a loop, `t := base + i * size`, to a slot computed before the loop and stepped
+by `c * size` before each step `i := i + c`; the multiply and add in the loop become `tick 0`. It
+runs only on a target whose `RegConv.indexedAddressing` is false, RISC-V, since x86-64 and AArch64
+read such an address within the load. The pass is unproved and `Strength.check` validates it.
+`unpad` lines the new code up with the old and pads the old with `tick 0` where the pass inserted
+an instruction, and `padded_keeps` in `Backend/Pipeline/Pad.lean` proves that padding keeps what a
+function returns, over `step_same`, one instruction run from two states that agree on its reads.
+The padded and the new code are then compared index by index under a dataflow of the slots whose
+words may differ and of facts `dst = base + (idx + add) * scale` of each run, and
+`Strength.check_sound` proves that whatever the checker accepts returns what the function returns,
+by `lockstep_keeps` over `post_sound`, with the facts kept by `transfer_holds`.
+
 `Backend.runFn_sound` in `Backend/Pipeline.lean` joins the branch pass, the optimiser and the
 allocation, for every target, under any two settings that agree but for junk words and the
 registers a call destroys.
@@ -1413,6 +1426,8 @@ under `Millipede/` that holds each.
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
+| `Backend.padded_keeps` | `Backend/Pipeline/Pad.lean` | padding code with `tick 0` keeps returns |
+| `Backend.Strength.check_sound` | `Backend/Pipeline/StrengthSound.lean` | what the strength checker accepts keeps returns |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |

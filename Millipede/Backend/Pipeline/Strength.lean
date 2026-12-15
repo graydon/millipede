@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Backend.Pipeline.StrengthCheck
+public import Millipede.Backend.Pipeline.StrengthSound
 
 /-!
 # Strength reduction of a loop's addresses
@@ -184,5 +184,13 @@ def reduceCode (code : List (Instr Nat)) : List (Instr Nat) :=
           .bin red.dst .add (.loc red.dst) (.imm (amount * red.scale))
       else none
     inits ++ steps ++ [if dropped.contains j then .tick 0 else instr])
+
+/-- Strength reduction as an optimiser pass, validated by `check` with `check_sound`. It inserts
+instructions before loops, so it may make code longer. -/
+def pass (width : Nat) : Opt.Pass width where
+  name := "strength"
+  run := fun fn => reduceCode fn.code
+  trust := .validated check fun fn code ok => check_sound fn code ok
+  grows := true
 
 end Millipede.Backend.Strength

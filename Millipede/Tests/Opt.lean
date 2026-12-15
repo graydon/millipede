@@ -103,4 +103,36 @@ def unwrapped (code : List (Instr Nat)) : List (Instr Nat) :=
 #guard runSrc { minusOneFn with code := folded minusOneFn } [] == runSrc minusOneFn []
 #guard runSrc { minusOneFn with code := unwrapped minusOneFn.code } [] != runSrc minusOneFn []
 
+/-! ## Strength reduction -/
+
+/-- `addrs(base, n)` sums the addresses `base + i * 8` for `i` below `n`, computed in the loop
+as an index into an array of words is. -/
+def addrsFn : Fn Nat := mkFn "addrs" [0, 1] 1
+  [.mov 2 (im 0), .mov 3 (im 0), .label 1, .jcmp .uge (s 3) (s 1) 0, .tick 1,
+   .bin 4 .mul (s 3) (im 8), .bin 5 .add (s 0) (s 4), .bin 2 .add (s 2) (s 5),
+   .bin 3 .add (s 3) (im 1), .jmp 1, .label 0, .ret [s 2]]
+
+/-- The address is computed before the loop and stepped by 8 before each step of the index, and
+the multiply and the add in the loop are gone. -/
+def addrsReduced : List (Instr Nat) :=
+  [.mov 2 (im 0), .mov 3 (im 0), .bin 5 .mul (s 3) (im 8), .bin 5 .add (s 0) (s 5), .label 1,
+   .jcmp .uge (s 3) (s 1) 0, .tick 1, .tick 0, .tick 0, .bin 2 .add (s 2) (s 5),
+   .bin 5 .add (s 5) (im 8), .bin 3 .add (s 3) (im 1), .jmp 1, .label 0, .ret [s 2]]
+
+#guard Strength.reduceCode addrsFn.code == addrsReduced
+#guard isOk (Strength.check addrsFn addrsReduced)
+#guard [[1000, 0], [1000, 5], [2 ^ 64 - 8, 3]].all fun args =>
+  (runSrc addrsFn args).isSome && runSrc { addrsFn with code := addrsReduced } args == runSrc addrsFn args
+-- Not on x86-64, whose selection reads the indexed address, and on RISC-V, which does not.
+#guard (Opt.optimise (passes true) addrsFn).code.contains (.bin 4 .mul (s 3) (im 8))
+#guard !(Opt.optimise (passes false) addrsFn).code.contains (.bin 4 .mul (s 3) (im 8))
+
+-- Seeded bugs: a step by the wrong amount, and a loop without the address computed before it,
+-- are refused by the checker, and each computes a wrong sum.
+def addrsWrongStep : List (Instr Nat) := addrsReduced.set 10 (.bin 5 .add (s 5) (im 4))
+def addrsNoInit : List (Instr Nat) := (addrsReduced.eraseIdx 2).eraseIdx 2
+#guard !isOk (Strength.check addrsFn addrsWrongStep)
+#guard !isOk (Strength.check addrsFn addrsNoInit)
+#guard runSrc { addrsFn with code := addrsWrongStep } [1000, 5] != runSrc addrsFn [1000, 5]
+
 end Millipede.Tests.Opt

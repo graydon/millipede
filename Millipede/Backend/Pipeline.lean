@@ -4,6 +4,7 @@ public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Opt
+public import Millipede.Backend.Pipeline.Strength
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -40,26 +41,31 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The optimiser's passes over Lin, in the order they run, on 64-bit words. Each is proved or
-validated, and `Opt.optimise_keeps` covers the list. -/
-def passes : List (Opt.Pass 64) :=
+/-- The optimiser's passes over Lin, in the order they run, on 64-bit words, for a target whose
+selection reads `base + index * size` within a load or a store when `indexed` holds. Each is
+proved or validated, and `Opt.optimise_keeps` covers the list. Strength reduction of loop
+addresses runs only where selection does not read such an address, since it would replace one
+indexed load by a load and an add. -/
+def passes (indexed : Bool) : List (Opt.Pass 64) :=
   [ConstFold.pass 64,
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
-     trust := .proved fun fn => dropDeadStoresFn_runs fn }]
+     trust := .proved fun fn => dropDeadStoresFn_runs fn }] ++
+  (if indexed then [] else [Strength.pass 64])
 
 /-- The backend's passes over one Lin function: branches, the optimiser, allocation for `conv`, and
 checks. -/
 def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let optimised : Fn Nat := Opt.optimise passes branched
+  let optimised : Fn Nat := Opt.optimise (passes conv.indexedAddressing) branched
   let allocated ← checkAlloc conv.callClobbers optimised (allocate conv optimised)
   checkAssignable conv allocated
   return allocated
 
 /-- What each of the optimiser's passes did to a function after the branch pass, one line per
-pass. -/
-def optReport (fn : Fn Nat) : List String := Opt.report passes (branchFn fn)
+pass, for a target whose selection reads indexed addresses when `indexed` holds. -/
+def optReport (indexed : Bool) (fn : Fn Nat) : List String :=
+  Opt.report (passes indexed) (branchFn fn)
 
 /-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
 def runFns (conv : RegConv R) : List (Fn Nat) → Except String (List (Fn (Loc R)))
@@ -130,7 +136,7 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (w64 : width = 64)
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps passes _ _ call out
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps (passes conv.indexedAddressing) _ _ call out
     ((BranchCheck.runs_iff (by decide) ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr
       runs))
 

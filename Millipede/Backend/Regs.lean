@@ -36,6 +36,9 @@ structure RegConv (R : Type) where
   scratch : List R
   /-- the stack pointer and the frame pointer, which no value is assigned to -/
   reserved : List R
+  /-- whether selection reads an address `base + index * size` within a load or a store, which
+  the optimiser's strength reduction would undo -/
+  indexedAddressing : Bool := false
 
 variable {R : Type} [DecidableEq R]
 

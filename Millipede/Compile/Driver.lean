@@ -596,7 +596,7 @@ def optReport (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.
   let allocated ← toolchain.allocate linModule
   (linModule.fns.zip allocated.fns).mapM fun (fn, allocatedFn) => do
     let length ← toolchain.codeLength allocatedFn
-    let passes : String := ", ".intercalate (Backend.optReport fn)
+    let passes : String := ", ".intercalate (Backend.optReport toolchain.indexedAddressing fn)
     return s!"{fn.name}: {passes}, allocation {allocatedFn.code.length}, machine {length}"
 
 /-- The compiled form of the function `published` among `parts`, whose code fits its cost model. -/

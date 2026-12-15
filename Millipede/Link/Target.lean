@@ -80,6 +80,7 @@ abbrev toolchain : Toolchain where
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := L.Reg
   allocate := run L.kit.conv
+  indexedAddressing := L.kit.conv.indexedAddressing
   emit := emitModule L.textLayout fun fn => do L.assemble (← L.kit.select fn)
   frameBytes fn := (L.frameOf fn).stackBytes
   objectFormat := .elf L.textLayout.machine
