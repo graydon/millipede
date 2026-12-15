@@ -73,6 +73,16 @@ memory model, the link, and the premises of the headline theorems. `doc/PROOFS.m
 - `mulHi` applies to `UInt64` only. A byte's product would need its own pattern for a high byte,
   and a size's high word would depend on the width of a word.
 
+- Flat has the signed operations `sdiv`, `srem`, `sar`, `slt` and `sle`, and `lower` picks them
+  for an `Int64`, so signedness goes no further than the choice of operation. Like the unsigned
+  division, `sdiv` and `srem` give 0 for a zero divisor, and they wrap where the quotient overflows,
+  as `BitVec.sdiv` does; Core's obligation rules both out, and each backend only has to not fault.
+- The branch pass does not fuse a signed comparison into a branch, since Lin's comparisons are
+  unsigned; the comparison is materialised and the branch tests the result.
+- The soundness of the translation for `Int64` is `binK_some_i64` in
+  `Millipede/Translate/SoundScalar.lean`, and for the conversions `unK_conv` and `unK_convW`; the
+  generic case analysis of `binK_some` over an `Int64` ran for minutes, so it has its own lemma.
+
 ## Selection on x86-64
 
 - A multiplication, a division or a remainder by an immediate power of two `2^k` is selected as a

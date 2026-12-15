@@ -36,8 +36,8 @@ def sampleOffsets : List Int := [0, 2, -126, 129, 130, -127, 0x1000, -0x1000, 0x
 /-- The sample instructions. -/
 def samples : List MachInstr :=
   let aluOps : List AluOp := [.add, .sub, .and, .or, .xor, .cmp]
-  let conds : List Cond := [.e, .ne, .b, .be, .a, .ae]
-  let shifts : List ShiftOp := [.shl, .shr]
+  let conds : List Cond := [.e, .ne, .b, .be, .a, .ae, .l, .le]
+  let shifts : List ShiftOp := [.shl, .shr, .sar]
   let mems : List Mem := allRegs.flatMap fun base => sampleDisps.map fun disp => { base, disp }
   let memOps : List (Reg → Mem → Instr) :=
     [.load64, .load32, .load16, .load8, .lea, fun r m => .store64 m r, fun r m => .store32 m r,
@@ -46,7 +46,7 @@ def samples : List MachInstr :=
     (allRegs.flatMap fun a => allRegs.flatMap fun b =>
       [.movRR a b, .movRR32 a b, .imulRR a b, .testRR a b] ++ aluOps.map fun op => .aluRR op a b) ++
     (allRegs.flatMap fun r =>
-      [.div r, .mulR r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
+      [.div r, .idiv r, .mulR r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
       (aluOps.flatMap fun op => sampleInts.map (.aluRI op r)) ++
       (shifts.flatMap fun op => [.shiftCL op r, .shiftI op r 1, .shiftI op r 0, .shiftI op r 63]) ++
       conds.map fun c => .setcc c r) ++
@@ -92,6 +92,7 @@ def intelImm64 (value : Int) : String := intelHex (value % (2 ^ 64 : Int)).toNat
 /-- The suffix of a condition in `jcc` and `setcc`. -/
 def Cond.suffix : Cond → String
   | .e => "e" | .ne => "ne" | .b => "b" | .be => "be" | .a => "a" | .ae => "ae"
+  | .l => "l" | .le => "le"
 
 /-- The mnemonic of an operation. -/
 def AluOp.mnemonic : AluOp → String
@@ -99,7 +100,7 @@ def AluOp.mnemonic : AluOp → String
 
 /-- The mnemonic of a shift. -/
 def ShiftOp.mnemonic : ShiftOp → String
-  | .shl => "shl" | .shr => "shr"
+  | .shl => "shl" | .shr => "shr" | .sar => "sar"
 
 /-- The lines `objdump` prints for a plain instruction, one for each machine instruction. -/
 def Instr.intel : Instr → List String
@@ -122,6 +123,7 @@ def Instr.intel : Instr → List String
   | .aluRI op dst imm => [s!"{op.mnemonic} {Reg.name 64 dst},{intelImm64 imm}"]
   | .imulRR dst src => [s!"imul {Reg.name 64 dst},{Reg.name 64 src}"]
   | .div src => ["xor edx,edx", s!"div {Reg.name 64 src}"]
+  | .idiv src => ["cqo", s!"idiv {Reg.name 64 src}"]
   | .mulR src => [s!"mul {Reg.name 64 src}"]
   | .shiftCL op dst => [s!"{op.mnemonic} {Reg.name 64 dst},cl"]
   | .shiftI op dst amount =>

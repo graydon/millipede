@@ -26,7 +26,8 @@ namespace Flat
 
 /-- The value of a binary operation on two words. `mulhu` is the high word of the unsigned
 product, division by zero gives zero, a shift takes its count modulo the width as x86-64 does, and
-an unsigned comparison gives 0 or 1. -/
+a comparison gives 0 or 1. Signed division keeps the quotient of the smallest integer by -1 as
+the smallest integer, which it is modulo the width. -/
 def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word width
   | .add, lhs, rhs => lhs + rhs
   | .sub, lhs, rhs => lhs - rhs
@@ -43,6 +44,11 @@ def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word widt
   | .ne, lhs, rhs => if lhs = rhs then 0 else 1
   | .ult, lhs, rhs => if lhs.toNat < rhs.toNat then 1 else 0
   | .ule, lhs, rhs => if lhs.toNat ≤ rhs.toNat then 1 else 0
+  | .sdiv, lhs, rhs => if rhs = 0 then 0 else lhs.sdiv rhs
+  | .srem, lhs, rhs => if rhs = 0 then 0 else lhs.srem rhs
+  | .sar, lhs, rhs => lhs.sshiftRight (rhs.toNat % width)
+  | .slt, lhs, rhs => if lhs.slt rhs then 1 else 0
+  | .sle, lhs, rhs => if lhs.sle rhs then 1 else 0
 
 end Flat
 

@@ -172,12 +172,16 @@ def contractView (ty : MTy) (v : Expr) : Expr :=
   match ty with
   | .scalar .u64 | .ref _ (.scalar .u64) => mkApp (mkConst ``UInt64.toNat) v
   | .scalar .u8 | .ref _ (.scalar .u8) => mkApp (mkConst ``UInt8.toNat) v
+  | .scalar .u32 | .ref _ (.scalar .u32) => mkApp (mkConst ``UInt32.toNat) v
+  | .scalar .i64 | .ref _ (.scalar .i64) => mkApp (mkConst ``Int64.toInt) v
   | _ => v
 
 /-- The Lean type that a contract reads a value of type `ty` as. -/
 def contractViewTy (ty : MTy) : TermElabM Expr := do
   match ty with
   | .scalar .u64 | .scalar .u8 | .ref _ (.scalar .u64) | .ref _ (.scalar .u8) => pure (mkConst ``Nat)
+  | .scalar .u32 | .ref _ (.scalar .u32) => pure (mkConst ``Nat)
+  | .scalar .i64 | .ref _ (.scalar .i64) => pure (mkConst ``Int)
   | _ => elabType (← ty.lean)
 
 /-- Elaborate a contract over the values `vars` as a function of them into `Prop`. Inside the

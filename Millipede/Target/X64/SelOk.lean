@@ -71,6 +71,8 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
   case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
+  case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
+  case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
   -- a multiplication, division or remainder by a power of two runs as a shift or a mask
   case mul | udiv | urem =>
     simp only [selectBin]
@@ -78,8 +80,8 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
     | none =>
       first
         | exact bin_mul body ok operands
-        | exact bin_div false body ok operands ⟨kept, saves rfl⟩
-        | exact bin_div true body ok operands ⟨kept, saves rfl⟩
+        | exact bin_div false false body ok operands ⟨kept, saves rfl⟩
+        | exact bin_div false true body ok operands ⟨kept, saves rfl⟩
     | some k =>
       obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       obtain ⟨mul, udiv, urem⟩ := eval_powerOfTwo (x := x) hy hk64
@@ -87,12 +89,13 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
         | rw [mul]; exact bin_shift (sop := .shl) (rhs := .imm k) body ok
             ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inl ⟨rfl, rfl⟩)
         | rw [udiv]; exact bin_shift (sop := .shr) (rhs := .imm k) body ok
-            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inr ⟨rfl, rfl⟩)
+            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inr (.inl ⟨rfl, rfl⟩))
         | rw [urem]; exact bin_alu (op := .band) (rhs := .imm (2 ^ k - 1)) body ok
             ⟨lhsOk, trivial, lhsHeld, rfl⟩ rfl
   case shl => exact bin_shift (sop := .shl) body ok operands kept (.inl ⟨rfl, rfl⟩)
-  case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr ⟨rfl, rfl⟩)
-  case eq | ne | ult | ule => exact bin_setcc body ok operands rfl
+  case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr (.inl ⟨rfl, rfl⟩))
+  case sar => exact bin_shift (sop := .sar) body ok operands kept (.inr (.inr ⟨rfl, rfl⟩))
+  case eq | ne | ult | ule | slt | sle => exact bin_setcc body ok operands rfl
 
 /-- An immediate that `isLow32Mask` accepts holds the word `2^32 - 1`. -/
 theorem low32Mask_held {state : MachState} {src : Src} {y : BitVec 64}
@@ -232,7 +235,8 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
   have key : (selectBin ctx pc dst op lhs rhs).all
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
     cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
-      simp only [selectAlu, selectMul, selectSetcc, selectDiv, selectMulHi, wideStart, wideRestore, Sel.finish, List.all_append,
+      simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
+        wideRestore, Sel.finish, List.all_append,
         List.all_cons, List.all_nil, List.all_map, Function.comp_def,
         all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
         all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>

@@ -5,10 +5,12 @@ public import Millipede.Target.X64.SelOkBin
 /-!
 # x86-64's division and the high word of a product
 
-`bin_div` proves the pattern of an unsigned division or remainder and `bin_mulhu` that of the high
-word of a product. Both keep the live ones of `rax` and `rdx` in their save slots, by `wide_start`
-and `wide_restore`, which `run_saves` and `run_restores` feed, and the division jumps over a
-divisor of zero.
+`bin_div` proves the pattern of a division or remainder, unsigned or signed, and `bin_mulhu` that
+of the high word of a product. Both keep the live ones of `rax` and `rdx` in their save slots, by
+`wide_start` and `wide_restore`, which `run_saves` and `run_restores` feed, and the division jumps
+over a divisor of zero. A signed division first multiplies both operands by `signFactor`, -1 when
+the divisor is -1 and 1 otherwise, so that `idiv` never divides by -1 and never faults: Lin's
+quotient by -1 is the negation, which wraps for the smallest integer as Lin's does.
 -/
 
 @[expose] public section
@@ -132,12 +134,12 @@ def wideWords (ctx : SelCtx) (base : BitVec 64) (pc : Nat) (dst : Spot) : List N
   (wideKept ctx pc dst).map fun r => base.toNat + saveOffset ctx r
 
 /-- What the start of a pattern on `rax` and `rdx` leaves: the right operand's word in `r11`, the
-left's in `rax`, and each kept register's word in its save slot, with only those written. This is
-proof-only evidence. -/
+left's in `rax`, and each kept register's word in its save slot, with only those and `rdx`
+written. This is proof-only evidence. -/
 structure WideStarted (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Spot) (x y : BitVec 64)
     (state m : MachState) : Prop where
-  /-- only `r11`, `rax` and the save slots of the kept registers are written -/
-  writes : target.Writes ([.r11, .rax] : List Reg) (wideWords ctx base pc dst) state m
+  /-- only `r11`, `rax`, `rdx` and the save slots of the kept registers are written -/
+  writes : target.Writes ([.r11, .rax, .rdx] : List Reg) (wideWords ctx base pc dst) state m
   /-- the right operand's word is in `r11` -/
   r11 : m.regs .r11 = some y
   /-- the left operand's word is in `rax` -/
@@ -225,25 +227,42 @@ theorem wide_restore {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state t : Mac
       rw [kept.2]; rcases (mem_wideKept hr).1 with rfl | rfl <;> decide),
     (writes_kept writes (fun h => (wideKept_ne h).1 rfl)).trans resultT⟩
 
-/-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
-theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
-    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (remainder : Bool)
+/-- A division instruction `divI` that leaves the quotient `q` and remainder `r` of the words `x`
+and `y` in `rax` and `rdx` when `y` is not zero, writing nothing else. This is proof-only
+evidence. -/
+structure Divides (divI : Instr) (x y q r : BitVec 64) : Prop where
+  /-- the instruction leaves `rsp` alone -/
+  keeps : keepsRsp divI = true
+  /-- the instruction divides -/
+  runs : ∀ m : MachState, m.regs .rax = some x → m.regs .r11 = some y → y ≠ 0 →
+    execPlain m m.rip divI = some { (m.setReg .rax q).setReg .rdx r with
+      flags := Flags.undefined, rip := m.rip }
+
+/-- **A division pattern** puts its value in the destination, giving back `rax` and `rdx`: the code
+`pre` puts the dividend `x` in `rax` and the divisor `y` in `r11`, a divisor of zero jumps over the
+division `divI` with `r11` as the result, and otherwise `divI` divides. -/
+theorem div_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m3 : MachState}
+    {dst : Loc Reg} {x y q r : BitVec 64} {pre : List Instr} {divI : Instr} (remainder : Bool)
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
-    (operands : Operands ctx lhs rhs x y state)
-    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
+    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length)
+    (preRsp : pre.all keepsRsp = true) (run3 : run pre state = some m3)
+    (start : WideStarted ctx pc base (ctx.spot dst) x y state m3) (divides : Divides divI x y q r) :
     BinDone ctx pc base (ctx.spot dst)
-      (selectDiv ctx pc remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
-      ((if remainder then BinOp.urem else BinOp.udiv).eval x y) state := by
-  let value := (if remainder then BinOp.urem else BinOp.udiv).eval x y
+      (pre ++ [.testRR .r11 .r11, .jcc .e (ctx.freshBase + pc), divI,
+        .movRR .r11 (if remainder then .rdx else .rax), .label (ctx.freshBase + pc)] ++
+        wideRestore ctx pc (ctx.spot dst) ++ finish (ctx.spot dst))
+      (if y = 0 then 0 else if remainder then r else q) state := by
+  let value := if y = 0 then 0 else if remainder then r else q
   let words := wideWords ctx base pc (ctx.spot dst)
   let res : Reg := if remainder then .rdx else .rax
   let label := ctx.freshBase + pc
-  let pre := wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)
   let tail := wideRestore ctx pc (ctx.spot dst) ++ moveTo (ctx.spot dst) (.loc (.reg .r11))
-  let code := (pre ++ [.testRR .r11 .r11]) ++ ([.jcc .e label] ++ ([.div .r11, .movRR .r11 res] ++
+  let code := (pre ++ [.testRR .r11 .r11]) ++ ([.jcc .e label] ++ ([divI, .movRR .r11 res] ++
     ([.label label] ++ tail)))
-  rw [show selectDiv ctx pc remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs) = code by
-    simp [selectDiv, finish, code, pre, tail, res, label]]
+  rw [show pre ++ [.testRR .r11 .r11, .jcc .e (ctx.freshBase + pc), divI,
+        .movRR .r11 (if remainder then .rdx else .rax), .label (ctx.freshBase + pc)] ++
+        wideRestore ctx pc (ctx.spot dst) ++ finish (ctx.spot dst) = code by
+    simp [finish, code, tail, res, label]]
   -- where the pieces of the code sit
   obtain ⟨atA, rest1⟩ := PieceAt.append (I := Instr) (pieceAt_self code)
   obtain ⟨atJ, rest2⟩ := PieceAt.append (I := Instr) rest1
@@ -255,9 +274,8 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
   have getL := atL 0 (by simp)
   simp only [Nat.add_zero, List.getElem_cons_zero] at getJ getL
   -- the operands in place and the kept registers in their slots, then `test`
-  obtain ⟨m3, run3, start⟩ := wide_start body operands kept
   let m4 : MachState := { m3 with flags := resultFlags (y &&& y) false false, rip := m3.rip }
-  have writes4 : target.Writes ([.r11, .rax] : List Reg) words state m4 :=
+  have writes4 : target.Writes ([.r11, .rax, .rdx] : List Reg) words state m4 :=
     writes_ripFlags start.writes _ _
   have sp4 : m4.regs .rsp = some base := (writes_kept writes4 (r := .rsp) (by simp)).trans body.sp
   have saved4 : ∀ r ∈ wideKept ctx pc (ctx.spot dst),
@@ -267,8 +285,8 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
   have steps1 : target.CodeStepsIn code base.toNat base.toNat
       (pre ++ [Instr.testRR .r11 .r11]).length 0 state (pre.length + 1) m4 := by
     have := (straight_of_run (code := pre ++ [Instr.testRR .r11 .r11]) (final := m4)
-      (by simp [pre, wideStart, keepsRsp, moveTo_keepsRsp]) (by
-        simp only [pre, run_append, run3, Option.bind_some]
+      (by simp [preRsp, keepsRsp]) (by
+        simp only [run_append, run3, Option.bind_some]
         simp [execPlain, start.r11, m4])).codeSteps atA (spIn_base body.sp)
     exact (show 0 + (pre ++ [Instr.testRR .r11 .r11]).length = pre.length + 1 by simp) ▸ this
   -- from the label on, in either branch: the kept registers back, then the move to the destination
@@ -296,46 +314,190 @@ theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
   · -- the jump over the division leaves the divisor, zero, which is Lin's value
     have labelAt : target.labelIndex code label = some (pre.length + 1 + 1 + 2) := by
       refine (labelIndex_eq code label).trans ?_
-      rw [show code = (pre ++ [.testRR .r11 .r11, .jcc .e label, .div .r11, .movRR .r11 res]) ++
+      rw [show code = (pre ++ [.testRR .r11 .r11, .jcc .e label, divI, .movRR .r11 res]) ++
         ([.label label] ++ tail) by simp [code], List.findIdx?_append,
         List.findIdx?_eq_none_iff.mpr fun i hi => ?_]
       · simp [List.findIdx?_cons, ctlOf]
       · rcases List.mem_append.mp hi with hi | hi
-        · simp [ctl_of_keepsRsp (List.all_eq_true.mp
-            (by simp [pre, wideStart, keepsRsp, moveTo_keepsRsp]) i hi)]
-        · simp at hi; rcases hi with rfl | rfl | rfl | rfl <;> simp [ctlOf]
-    obtain ⟨count, next, countLe, steps, sp, value, done⟩ := rest m4 [.r11, .rax] writes4 (by simp)
-      (by simp only [value, zero, BinOp.eval]; cases remainder <;> simpa [zero] using start.r11)
-      saved4
+        · simp [ctl_of_keepsRsp (List.all_eq_true.mp preRsp i hi)]
+        · simp at hi
+          rcases hi with rfl | rfl | rfl | rfl
+          · simp [ctlOf]
+          · simp [ctlOf]
+          · simp [ctl_of_keepsRsp divides.keeps]
+          · simp [ctlOf]
+    obtain ⟨count, next, countLe, steps, sp, value, done⟩ := rest m4 [.r11, .rax, .rdx] writes4
+      (by simp) (by simpa [value, zero] using start.r11) saved4
     refine ⟨_, next, by omega, steps1.trans (.step _ _ _ ⟨pre.length + 1 + 1 + 2, m4⟩ _ _ (spIn_base sp4) ?_ steps),
       sp, value, done⟩
     rw [(stepCode_label_jcc m4).2 getJ]
     simp [Cond.eval, m4, resultFlags, zero, labelAt]
-  · -- the division computes Lin's quotient or remainder
+  · -- the division computes the quotient or remainder
     have zero' : ¬ (y = 0#64) := zero
-    let m5 : MachState := { (m4.setReg .rax (x / y)).setReg .rdx (x % y) with
+    let m5 : MachState := { (m4.setReg .rax q).setReg .rdx r with
       flags := Flags.undefined, rip := m4.rip }
-    let m6 : MachState := { m5.setReg .r11 (if remainder then x % y else x / y) with rip := m5.rip }
+    let m6 : MachState := { m5.setReg .r11 (if remainder then r else q) with rip := m5.rip }
     have writes56 : target.Writes ([.rax, .rdx, .r11] : List Reg) [] m4 m6 :=
       writes_mono (writes_trans (writes_ripFlags (writes_trans (writes_setReg m4 .rax _)
         (writes_setReg _ .rdx _)) _ _) (writes_rip (writes_setReg m5 .r11 _) _)) (by simp) (by simp)
     have sp6 : m6.regs .rsp = some base := (writes_kept writes56 (r := .rsp) (by simp)).trans sp4
-    have stepsD := (straight_of_run (code := [Instr.div .r11, .movRR .r11 res]) (state := m4)
-      (final := m6) (by simp [keepsRsp, res]) (by
+    have stepsD := (straight_of_run (code := [divI, .movRR .r11 res]) (state := m4)
+      (final := m6) (by simp only [List.all_cons, List.all_nil, divides.keeps]; simp [keepsRsp])
+      (by
         have r11' : m4.regs .r11 = some y := start.r11
         have x4 : m4.regs .rax = some x := start.rax
-        cases remainder <;> simp [execPlain, r11', x4, zero', m5, m6, res, MachState.setReg]))
+        have divided := divides.runs m4 x4 r11' zero
+        simp only [run_cons, divided, Option.bind_some]
+        cases remainder <;> simp [execPlain, m5, m6, res, MachState.setReg]))
       |>.codeSteps atD (spIn_base sp4)
     obtain ⟨count, next, countLe, steps, sp, value, done⟩ := rest m6 _
       (writes_mono (writes_trans writes4 writes56) (fun r h => h) (by simp)) (by simp)
-      (by simp only [value, BinOp.eval]; cases remainder <;> simp [m6, MachState.setReg, zero'])
+      (by cases remainder <;> simp [value, m6, MachState.setReg, zero'])
       (fun r h => (Writes.slot_apart writes56 sp6 sp4 (writes4.defined body.defined)
         (by simp)).trans (saved4 r h))
-    refine ⟨_, next, by have : [Instr.div .r11, .movRR .r11 res].length = 2 := rfl; omega,
+    refine ⟨_, next, by have : [divI, .movRR .r11 res].length = 2 := rfl; omega,
       steps1.trans (.step _ _ _ ⟨pre.length + 1 + 1, m4⟩ _ _ (spIn_base sp4) ?_
       (stepsD.trans steps)), sp, value, done⟩
     rw [(stepCode_label_jcc m4).2 getJ]
     simp [Cond.eval, m4, resultFlags, zero']
+
+/-! ## Signed division -/
+
+/-- 1 when a divisor is -1 and 0 otherwise, which `setcc e` leaves after `cmp r11, -1`. -/
+def minusOne (y : BitVec 64) : BitVec 64 := if y = BitVec.allOnes 64 then 1 else 0
+
+/-- The factor `signFix` multiplies both operands by: -1 for a divisor of -1 and 1 otherwise. -/
+def signFactor (y : BitVec 64) : BitVec 64 := ~~~(minusOne y + minusOne y) + BitVec.ofInt 64 2
+
+/-- -1 negated is 1. -/
+theorem neg_allOnes : -BitVec.allOnes 64 = 1#64 := by decide
+
+/-- A signed division by -1 negates. -/
+theorem sdiv_allOnes (x : BitVec 64) : x.sdiv (BitVec.allOnes 64) = -x := by
+  rw [BitVec.sdiv_eq, BitVec.msb_allOnes (by decide), neg_allOnes]
+  cases x.msb <;> simp [BitVec.udiv_one]
+
+/-- A signed remainder by -1 is zero. -/
+theorem srem_allOnes (x : BitVec 64) : x.srem (BitVec.allOnes 64) = 0 := by
+  rw [BitVec.srem_eq, BitVec.msb_allOnes (by decide), neg_allOnes]
+  cases x.msb <;> simp [BitVec.umod_one]
+
+/-- **After `signFix`, the zero test and `idiv` give Lin's signed quotient or remainder.** -/
+theorem signFix_value (x y : BitVec 64) (remainder : Bool) :
+    (if y * signFactor y = 0 then 0
+      else if remainder then (x * signFactor y).srem (y * signFactor y)
+      else (x * signFactor y).sdiv (y * signFactor y)) =
+      (if remainder then BinOp.srem else BinOp.sdiv).eval x y := by
+  by_cases minus : y = BitVec.allOnes 64
+  · -- a division by -1 becomes a division of the negated dividend by 1
+    have factor : signFactor y = BitVec.allOnes 64 := by
+      simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
+    have neg : ∀ z : BitVec 64, z * BitVec.allOnes 64 = -z := fun z => by
+      rw [← BitVec.neg_one_eq_allOnes, BitVec.mul_neg, BitVec.mul_one]
+    have nz : BitVec.allOnes 64 ≠ 0 := by decide
+    have one : (1#64 : BitVec 64) ≠ 0 := by decide
+    subst minus
+    rw [factor, neg, neg, neg_allOnes]
+    cases remainder <;> simp only [BinOp.eval, nz, one, ↓reduceIte, BitVec.sdiv_one,
+      BitVec.srem_one, sdiv_allOnes, srem_allOnes, Bool.false_eq_true] <;> rfl
+  · have factor : signFactor y = 1 := by simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
+    cases remainder <;> simp [factor, BinOp.eval]
+
+/-- `cmp r11, -1` sets the zero flag exactly when the divisor is -1, in `simp`'s normal form. -/
+theorem cmp_allOnes_zf (y : BitVec 64) :
+    y - 18446744073709551615#64 = 0#64 ↔ y = BitVec.allOnes 64 := by
+  simp [BitVec.toNat_eq, BitVec.toNat_sub]; omega
+
+/-- **`signFix` runs**: from a started pattern on `x` and `y`, it leaves one on both multiplied by
+`signFactor y`, writing only `rdx`, `rax` and `r11`. -/
+theorem sign_fix {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state m : MachState} {dst : Spot}
+    {x y : BitVec 64} (body : target.InBody base ctx.frame.stackBytes state)
+    (start : WideStarted ctx pc base dst x y state m) :
+    ∃ m', run signFix m = some m' ∧
+      WideStarted ctx pc base dst (x * signFactor y) (y * signFactor y) state m' := by
+  -- each step sets `rdx`, `rax` or `r11`, and the flags
+  let fix := minusOne y
+  let factor := signFactor y
+  let overflow : BitVec 64 → Bool := fun v => (v * factor).toInt != v.toInt * factor.toInt
+  let m1 : MachState :=
+    { m with flags := (AluOp.eval .cmp y (BitVec.ofInt 64 (-1))).flags, rip := m.rip }
+  let m2 : MachState := { m1.setReg .rdx fix with rip := m1.rip }
+  let m3 : MachState :=
+    { m2.setReg .rdx (fix + fix) with flags := (AluOp.eval .add fix fix).flags, rip := m2.rip }
+  let m4 : MachState := { m3.setReg .rdx (~~~(fix + fix)) with rip := m3.rip }
+  let m5 : MachState := { m4.setReg .rdx factor with
+    flags := (AluOp.eval .add (~~~(fix + fix)) (BitVec.ofInt 64 2)).flags, rip := m4.rip }
+  let m6 : MachState := { m5.setReg .rax (x * factor) with
+    flags := { zf := none, sf := none, cf := some (overflow x), of := some (overflow x) },
+    rip := m5.rip }
+  let m7 : MachState := { m6.setReg .r11 (y * factor) with
+    flags := { zf := none, sf := none, cf := some (overflow y), of := some (overflow y) },
+    rip := m6.rip }
+  have writes : target.Writes ([.rdx, .rdx, .rdx, .rdx, .rax, .r11] : List Reg) [] m m7 :=
+    writes_mono (writes_trans (writes_trans (writes_trans (writes_trans (writes_trans
+      (writes_trans (writes_ripFlags (writes_mono (regs' := ([] : List Reg)) (words' := [])
+        (Writes.refl m) (fun _ h => nomatch h) (by simp)) m.rip _)
+        (writes_rip (writes_setReg m1 .rdx fix) _))
+        (writes_ripFlags (writes_setReg m2 .rdx _) _ _)) (writes_rip (writes_setReg m3 .rdx _) _))
+        (writes_ripFlags (writes_setReg m4 .rdx _) _ _))
+        (writes_ripFlags (writes_setReg m5 .rax _) _ _))
+      (writes_ripFlags (writes_setReg m6 .r11 _) _ _))
+      (by simp) (by simp)
+  have sp : m.regs .rsp = some base :=
+    (writes_kept start.writes (r := .rsp) (by simp)).trans body.sp
+  refine ⟨m7, ?_, writes_mono (writes_trans start.writes writes) (by simp) (by simp),
+    by simp [m7, MachState.setReg, factor], by simp [m7, m6, MachState.setReg, factor],
+    fun r h => ?_⟩
+  · simp [signFix, run, execPlain, start.r11, start.rax, AluOp.eval, Cond.eval, resultFlags,
+      MachState.setReg, m1, m2, m3, m4, m5, m6, m7, fix, factor, signFactor, minusOne, overflow,
+      cmp_allOnes_zf]
+  · rw [Writes.slot_apart writes ((writes_kept writes (r := .rsp) (by simp)).trans sp) sp
+      (start.writes.defined body.defined) (by simp)]
+    exact start.saved r h
+
+/-- `div` divides, unsigned. -/
+theorem div_divides (x y : BitVec 64) : Divides (.div .r11) x y (x / y) (x % y) :=
+  ⟨rfl, fun m hx hy nz => by have nz : ¬y = 0#64 := nz; simp [execPlain, hx, hy, nz]⟩
+
+/-- `cqo; idiv` divides, signed, when the divisor is not -1. -/
+theorem idiv_divides {x y : BitVec 64} (notMinus : y ≠ BitVec.allOnes 64) :
+    Divides (.idiv .r11) x y (x.sdiv y) (x.srem y) :=
+  ⟨rfl, fun m hx hy nz => by
+    have nz : ¬y = 0#64 := nz
+    have notMinus : ¬y = 18446744073709551615#64 := by simpa using notMinus
+    simp [execPlain, MachState.idiv, hx, hy, nz, notMinus]⟩
+
+/-- **The division pattern** puts Lin's value in the destination, giving back `rax` and `rdx`. -/
+theorem bin_div {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64} (signed remainder : Bool)
+    (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
+    (operands : Operands ctx lhs rhs x y state)
+    (kept : target.KeptHeld ctx pc (ctx.spot dst) state ∧ ctx.frame.saveSlots = saveOrder.length) :
+    BinDone ctx pc base (ctx.spot dst)
+      (selectDiv ctx pc signed remainder (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
+      ((if signed then (if remainder then BinOp.srem else BinOp.sdiv)
+        else (if remainder then BinOp.urem else BinOp.udiv)).eval x y) state := by
+  obtain ⟨m3, run3, start⟩ := wide_start body operands kept
+  have startRsp : (wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs)).all keepsRsp =
+      true := by
+    simp [wideStart, keepsRsp, moveTo_keepsRsp]
+  cases signed
+  · -- unsigned: `div` right after the start
+    have := div_runs remainder body ok kept startRsp run3 start (div_divides x y)
+    cases remainder <;> simpa [selectDiv, BinOp.eval] using this
+  · -- signed: `signFix` first, so that the divisor is not -1
+    obtain ⟨m4, run4, fixed⟩ := sign_fix body start
+    have notMinus : y * signFactor y ≠ BitVec.allOnes 64 := by
+      by_cases minus : y = BitVec.allOnes 64
+      · subst minus; decide
+      · have factor : signFactor y = 1 := by
+          simp only [signFactor, minusOne, minus, ↓reduceIte]; decide
+        rw [factor]; simpa using minus
+    have := div_runs (pre := wideStart ctx pc (ctx.spot dst) (ctx.src lhs) (ctx.src rhs) ++ signFix)
+      remainder body ok kept (by simp [startRsp, signFix, keepsRsp])
+      (by rw [run_append, run3, Option.bind_some, run4]) fixed (idiv_divides notMinus)
+    rw [signFix_value] at this
+    simpa [selectDiv] using this
 
 /-- **The pattern of the high word of a product** puts Lin's value in the destination, giving back
 `rax` and `rdx`. -/

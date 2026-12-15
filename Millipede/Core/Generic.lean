@@ -223,6 +223,8 @@ def Scalar.key : Scalar → String
   | .u8 => "b"
   | .bool => "o"
   | .usize => "z"
+  | .i64 => "l"
+  | .u32 => "u"
 
 /-- The number of types in a list. -/
 def TyList.length : TyList → Nat

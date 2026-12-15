@@ -93,6 +93,7 @@ def calleeLemmas : Array Name :=
     ``Millipede.Core.Ty.isExclusive, ``Millipede.Core.Ty.admits_scalar_iff,
     ``Millipede.Core.Ty.admits_unit_iff, ``Millipede.Data.toVal_u64,
     ``Millipede.Effect.exists_eq_toNat_u64_and, ``Millipede.Effect.exists_eq_toNat_u64,
+    ``Millipede.Data.toVal_i64, ``Millipede.Effect.exists_eq_toNat_i64,
     ``List.cons.injEq, ``Millipede.Core.Val.scalar.injEq,
     ``List.isEmpty_iff, ``Bool.and_eq_true, ``decide_eq_true_eq, ``beq_iff_eq,
     ``Millipede.toNat_lt_u64, ``Nat.mod_lt, ``Millipede.Effect.spec, ``Prod.exists]
@@ -115,6 +116,8 @@ def effectLemmas : Array Name :=
     ``Nat.reduceDiv, ``Nat.reduceLT, ``Nat.reduceLeDiff, ``List.length_cons, ``List.length_nil,
     ``Millipede.Trace.Calls, ``Millipede.Effect.exists_toNat_u64,
     ``Millipede.Effect.exists_toNat_u8, ``Nat.mod_lt, ``Nat.reducePow, ``UInt64.toNat_inj,
+    ``Millipede.Data.toVal_i64, ``Millipede.Effect.exists_toNat_i64,
+    ``Millipede.Effect.exists_eq_toNat_i64,
     ``Millipede.Core.Val.scalar.injEq]
 
 /-- The lemmas that read a goal about the world after a call, once its appends are regrouped to
@@ -173,10 +176,12 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
   let some result ← (match g.result with
     | .scalar .u64 => some <$> `(($res).toNat = ($e).answer.result % 2 ^ 64)
     | .scalar .u8 => some <$> `(($res).toNat = ($e).answer.result % 2 ^ 8)
+    | .scalar .i64 => some <$> `(($res).toBitVec.toNat = ($e).answer.result % 2 ^ 64)
     | .scalar .usize => some <$> `($res = ($e).answer.result % 2 ^ ($ctx).width.bits)
     | .unit => some <$> `(True)
     | _ => pure none : TermElabM (Option Term))
-    | throwError "an extern that passes a byte slice returns a word, a byte, a size or `Unit`"
+    | throwError "an extern that passes a byte slice returns a word, an Int64, a byte, a size or \
+      `Unit`"
   -- the bytes the call reads, in parameter order
   let read := paramYs.filterMap fun ((_, ty), y) =>
     if ty matches .slice false _ || (readsAll && ty matches .slice true _) then some y else none
@@ -201,6 +206,7 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
     (c ++ `sig) ++ #[``Millipede.toNat_lt_u8, ``Millipede.toNat_le_255_u8,
       ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one, ``Millipede.Data.toVal_slice,
       ``Millipede.Effect.exists_toNat_u64, ``Millipede.Effect.exists_toNat_u8,
+      ``Millipede.Effect.exists_toNat_i64,
       ``Millipede.Effect.exists_slice_toList, ``Millipede.Slice.bounded,
       ``Millipede.Effect.map_toVal_u8])
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
@@ -262,6 +268,7 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let result? : Option Term ← match g.result with
     | .scalar .u64 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 64)))
     | .scalar .u8 => pure (some (← `(($v).1.toNat = ($e).answer.result % 2 ^ 8)))
+    | .scalar .i64 => pure (some (← `(($v).1.toBitVec.toNat = ($e).answer.result % 2 ^ 64)))
     | .unit => pure (some (← `(True)))
     | _ => pure none
   let some result := result? | return some (none, generic)

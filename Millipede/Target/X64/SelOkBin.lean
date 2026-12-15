@@ -6,7 +6,8 @@ public import Millipede.Target.X64.SelOkPieces
 # x86-64's binary operations
 
 Every pattern of a binary operation but division runs straight: its code before the last move
-`Computes` the value, which `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` show.
+`Computes` the value, which `bin_alu`, `bin_mul`, `bin_setcc` and `bin_shift` show. The signed
+comparisons read `cmp`'s flags by `cmp_flags_signed`.
 -/
 
 @[expose] public section
@@ -195,6 +196,23 @@ theorem bin_mul {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState}
   rw [run_append, run_append, run1, Option.bind_some, run2, Option.bind_some]
   simp [execPlain, held1', held2, overflow]
 
+/-- `cmp` sets the signed conditions `l` and `le` as the signed comparisons of its operands. -/
+theorem cmp_flags_signed (lhs rhs : BitVec 64) :
+    Cond.l.eval (AluOp.eval .cmp lhs rhs).flags = some (lhs.slt rhs) ∧
+      Cond.le.eval (AluOp.eval .cmp lhs rhs).flags = some (lhs.sle rhs) := by
+  -- `slt` is the sign of the difference unless it overflowed, as `SF ≠ OF` reads it
+  have less : ((lhs - rhs).msb != (lhs.msb != rhs.msb && (lhs - rhs).msb != lhs.msb)) =
+      lhs.slt rhs := by
+    rw [BitVec.slt_eq_ult, BitVec.ult]
+    simp only [BitVec.msb_eq_decide, BitVec.toNat_sub]
+    by_cases a : 2 ^ 63 ≤ lhs.toNat <;> by_cases b : 2 ^ 63 ≤ rhs.toNat <;>
+      by_cases c : 2 ^ 63 ≤ (2 ^ 64 - rhs.toNat + lhs.toNat) % 2 ^ 64 <;>
+      by_cases d : lhs.toNat < rhs.toNat <;> simp [a, b, c, d] <;> omega
+  have zero : (lhs - rhs == 0#64) = (lhs == rhs) := by
+    rw [Bool.eq_iff_iff]; simp [BitVec.toNat_eq, BitVec.toNat_sub]; omega
+  simp [Cond.eval, AluOp.eval, resultFlags, BitVec.sle_eq_slt_or_eq, ← less, Bool.or_comm]
+  rw [zero]
+
 /-- **The comparison pattern** sets the destination's register or `r11` from the flags of `cmp`, as
 `cmp_flags` reads them. -/
 theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
@@ -213,6 +231,8 @@ theorem bin_setcc {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
     · exact ⟨_, cmp_flags .ne x y, by simp [BinOp.eval, Lin.Cmp.eval]⟩
     · exact ⟨_, cmp_flags .ult x y, by simp [BinOp.eval, Lin.Cmp.eval]⟩
     · exact ⟨_, cmp_flags .ule x y, by simp [BinOp.eval, Lin.Cmp.eval]⟩
+    · exact ⟨_, (cmp_flags_signed x y).1, by simp [BinOp.eval]⟩
+    · exact ⟨_, (cmp_flags_signed x y).2, by simp [BinOp.eval]⟩
   obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
   refine binDone_of body (dstOk_spot ok) ⟨?_, ?_, resOk⟩
   · have := toReg_keepsRsp (ctx.src lhs) (by decide : Reg.r11 ≠ .rsp)
@@ -239,14 +259,14 @@ theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
     (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
     (operands : Operands ctx lhs rhs x y state)
     (kept : target.KeptHeld ctx pc (ctx.spot dst) state)
-    (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr)) :
+    (hop : (op = .shl ∧ sop = .shl) ∨ (op = .shr ∧ sop = .shr) ∨ (op = .sar ∧ sop = .sar)) :
     BinDone ctx pc base (ctx.spot dst)
       (selectShift (ctx.keeps pc (ctx.spot dst) .rcx) sop (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
       (op.eval x y) state := by
   have notRsp : ctx.spot dst ≠ .reg .rsp := fun e => dstOk_ne_rsp (dstOk_spot ok) _ e rfl
   have shiftValue : ∀ (value rhs : BitVec 64) (flags : Flags),
       (sop.eval value (rhs.toNat % 64) flags).value = op.eval value rhs := fun value rhs flags => by
-    rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [ShiftOp.eval, BinOp.eval] <;>
+    rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [ShiftOp.eval, BinOp.eval] <;>
       split <;> simp_all
   obtain ⟨m1, run1, held1, writes1⟩ := run_moveTo_reg .r11 (ctx.src lhs) operands.lhsHeld
   have hy1 := (srcValue_kept writes1 body.defined (fun r e => by

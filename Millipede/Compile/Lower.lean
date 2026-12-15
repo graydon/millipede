@@ -452,13 +452,15 @@ def toDest (width : Width) (ty : Ty) (dest : Dest) (make : Nat → Flat.Stmt) : 
 type, if one is needed. -/
 def binOpOf (width : Width) (op : BinOp) (ty : Scalar) : Flat.BinOp × Option Nat :=
   let mask : Option Nat := if ty.bytes width < 8 then some (2 ^ (8 * ty.bytes width) - 1) else none
+  let signed := ty.signed
   match op with
   | .add => (.add, none) | .sub => (.sub, none) | .mul => (.mul, none)
-  | .div => (.udiv, none) | .mod => (.urem, none)
+  | .div => (if signed then .sdiv else .udiv, none) | .mod => (if signed then .srem else .urem, none)
   | .addW => (.add, mask) | .subW => (.sub, mask) | .mulW => (.mul, mask) | .mulHi => (.mulhu, none)
   | .band => (.band, none) | .bor => (.bor, none) | .bxor => (.bxor, none)
-  | .shl => (.shl, mask) | .shr => (.shr, none)
-  | .eq => (.eq, none) | .ne => (.ne, none) | .lt => (.ult, none) | .le => (.ule, none)
+  | .shl => (.shl, mask) | .shr => (if signed then .sar else .shr, none)
+  | .eq => (.eq, none) | .ne => (.ne, none)
+  | .lt => (if signed then .slt else .ult, none) | .le => (if signed then .sle else .ule, none)
 
 /-- The code that puts into slot `t` the value of a Core binary operation on two operands: the
 Flat operation, then the mask that wraps its result to the type, if one is needed. -/
@@ -680,10 +682,14 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
     let (c, a) ← atomOperand scope arg
     let resTy : Ty := match op with
       | .not => .scalar ty | .toU64 => .u64 | .toU8 | .toU8W => .u8 | .toUsize => .usize
+      | .conv target | .convW target => .scalar target
     let make : Nat → Flat.Stmt := fun t => match op, ty with
       | .not, .bool => .bin t .bxor a (.imm 1)
       | .not, s => .bin t .bxor a (.imm (s.size scope.width - 1))
       | .toU8W, _ => .bin t .band a (.imm 255)
+      | .convW target, _ =>
+        if target.bytes scope.width < 8 then .bin t .band a (.imm (target.size scope.width - 1))
+        else .mov t a
       | _, _ => .mov t a
     return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
   | .read p, dest => do

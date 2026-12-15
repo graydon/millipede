@@ -345,8 +345,8 @@ theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
   rcases arith with ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, _, rfl⟩ | ⟨op, _, _, rfl⟩ <;>
     simp only [Exp.eval] at ev <;> split at ev <;> (try cases ev) <;>
     obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev <;> refine Ran.value holds ?_
-  · cases op <;> simp only [BinOp.apply, Scalar.result] at hv <;> (try split at hv) <;> cases hv <;>
-      rfl
+  · cases op <;> simp only [BinOp.apply, BinOp.applyNat, BinOp.applySigned, Scalar.result] at hv <;>
+      (repeat' split at hv) <;> cases hv <;> rfl
   · simp only [CheckedOp.apply] at hv
     split at hv <;> cases op <;> simp only [Option.some.injEq, reduceCtorEq] at hv <;> subst hv <;>
       split <;> rfl

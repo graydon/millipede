@@ -31,10 +31,10 @@ when nothing was written. -/
 mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize) ensures result ≤ data.len : usize := do
   if off ≥ data.len then
     return data.len
-  let n := sysWrite fd (&data[off...<data.len])
-  if n == 0 || n > data.len - off then
+  let r := fdWrite fd (&data[off...<data.len])
+  if r ≤ 0 || r > (data.len - off).toInt64 then
     return off
-  return off + n
+  return off + r.toUsize
 
 /- Whether every byte of `data` is written to `fd`. A write that writes nothing ends the loop. -/
 mp def writeAll (fd : UInt64) (data : &[UInt8]) : Bool := do
@@ -51,10 +51,10 @@ mp def writeAll (fd : UInt64) (data : &[UInt8]) : Bool := do
 /- One read of at most 4096 bytes from `fd` into the front of `buf`: the number of bytes read, 0 at
 the end of the input or on an error. -/
 mp def readBlock (fd : UInt64) (buf : &mut Arr UInt8 4096) ensures result ≤ 4096 : usize := do
-  let n := sysRead fd (&mut buf[0...<4096])
-  if n > 4096 then
+  let r := fdRead fd (&mut buf[0...<4096])
+  if r < 0 || r > 4096 then
     return 0
-  return n
+  return r.toUsize
 
 /-- A descriptor read through a buffer of 4096 bytes, of which `len` are read and `pos` given out.
 This is data. -/
@@ -97,15 +97,15 @@ mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096) ensures result ≤
     return b.toUInt64
   if inp.ended then
     return 256
-  let n := sysRead inp.fd (&mut buf[0...<4096])
-  if n == 0 || n > 4096 then
+  let r := fdRead inp.fd (&mut buf[0...<4096])
+  if r ≤ 0 || r > 4096 then
     inp.ended := true
-    inp.failed := n > 4096
+    inp.failed := r != 0
     inp.pos := 0
     inp.len := 0
     return 256
   inp.pos := 1
-  inp.len := n.toUInt64
+  inp.len := r.toUInt64
   return buf[0].toUInt64
 
 /- An `Output` of `fd` with nothing waiting. -/

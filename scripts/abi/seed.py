@@ -16,13 +16,16 @@ The bugs are the following.
   clobber-rbx      restore rbx with `pop %rcx` instead of `pop %rbx`, so rbx is not preserved
   misalign         grow every `sub`/`add` of an immediate to rsp by 8, so rsp is off by 8 at a call
   hidden-result    return rsi in rax instead of the hidden result pointer rdi
+  unsigned-compare read every signed comparison as unsigned: `setl` as `setb`, `jge` as `jae`
 
 On aarch64 and riscv64 the bugs are swap-args, which exchanges the first two argument registers,
 clobber-saved, which restores the first callee-saved register the function uses into a scratch
 register, and misalign, which grows the inner frame of the function by 8 bytes, so sp is off by 8
 at a call, and hidden-pointer, which moves the hidden result pointer of the first call of C that
 returns through one into another register than the one the callee reads it from: `x9` for `x8`
-on aarch64 and `t0` for `a0` on riscv64.
+on aarch64 and `t0` for `a0` on riscv64. On both, unsigned-compare reads every signed comparison
+as unsigned: the conditions lt, le, gt and ge as lo, ls, hi and hs on aarch64, and `slt` as `sltu`
+on riscv64.
 """
 import os
 import re
@@ -50,7 +53,23 @@ def hidden_result(text):
     return re.sub(r"^mov\s+%rdi,%rax$", "mov %rsi,%rax", text)
 
 
-BUGS = {"swap-args": swap_args, "clobber-rbx": clobber_rbx, "misalign": misalign,
+def unsigned_x64(text):
+    unsigned = {"l": "b", "le": "be", "g": "a", "ge": "ae"}
+    return re.sub(r"^(set|j|cmov)(l|le|g|ge)\b",
+                  lambda m: m.group(1) + unsigned[m.group(2)], text)
+
+
+def unsigned_a64(text):
+    unsigned = {"lt": "lo", "le": "ls", "gt": "hi", "ge": "hs"}
+    return re.sub(r"\b(lt|le|gt|ge)$", lambda m: unsigned[m.group(1)], text) \
+        if re.match(r"^(cset|csel|csinc|b\.)", text) else text
+
+
+def unsigned_rv(text):
+    return re.sub(r"^slt\b", "sltu", text)
+
+
+BUGS = {"unsigned-compare": unsigned_x64, "swap-args": swap_args, "clobber-rbx": clobber_rbx, "misalign": misalign,
         "hidden-result": hidden_result}
 
 
@@ -118,11 +137,13 @@ ARCHES = {
     "aarch64": ("aarch64-linux-gnu-", [], r"\s+//.*$", b"",
                 lambda: {"swap-args": swap_a64, "clobber-saved": clobber_a64,
                          "misalign": misalign_a64(),
-                         "hidden-pointer": first_only(r"^(\w+) x8,", r"\1 x9,")}),
+                         "hidden-pointer": first_only(r"^(\w+) x8,", r"\1 x9,"),
+                         "unsigned-compare": unsigned_a64}),
     "riscv64": ("riscv64-linux-gnu-", ["-march=rv64im"], r"\s+#.*$", b"",
                 lambda: {"swap-args": swap_rv, "clobber-saved": clobber_rv,
                          "misalign": misalign_rv(),
-                         "hidden-pointer": first_only(r"^mv a0,(s\d+)$", r"mv t0,\1")}),
+                         "hidden-pointer": first_only(r"^mv a0,(s\d+)$", r"mv t0,\1"),
+                         "unsigned-compare": unsigned_rv}),
 }
 
 

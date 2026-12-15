@@ -47,7 +47,8 @@ abbrev Frame := Backend.Frame Reg
 /-- Whether a Lin instruction needs save slots: a division, the high word of a product or a system
 call. -/
 def needsSaveSlots : Lin.Instr (Loc Reg) → Bool
-  | .bin _ .udiv _ _ | .bin _ .urem _ _ | .bin _ .mulhu _ _ | .syscall _ _ => true
+  | .bin _ .udiv _ _ | .bin _ .urem _ _ | .bin _ .sdiv _ _ | .bin _ .srem _ _
+  | .bin _ .mulhu _ _ | .syscall _ _ => true
   | _ => false
 
 /-- What the frame layout needs to know of the convention: a division, the high word of a product

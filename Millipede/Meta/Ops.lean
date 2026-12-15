@@ -56,6 +56,19 @@ class Scalar (α : Type) where
 instance : Scalar UInt64 := ⟨UInt64.toNat, 2 ^ 64⟩
 instance : Scalar UInt8 := ⟨UInt8.toNat, 2 ^ 8⟩
 instance : Scalar usize := ⟨id, sizeMax + 1⟩
+instance : Scalar UInt32 := ⟨UInt32.toNat, 2 ^ 32⟩
+
+/-- A signed scalar type of Millipede, with its values read as integers between `min` and
+`max`. -/
+class Signed (α : Type) where
+  /-- the integer a value stands for -/
+  toInt : α → Int
+  /-- the smallest integer of the type -/
+  min : Int
+  /-- the largest integer of the type -/
+  max : Int
+
+instance : Signed Int64 := ⟨Int64.toInt, -9223372036854775808, 9223372036854775807⟩
 
 /-! Each checked operation is tagged `@[spec]`, so `vcgen` unfolds it to a test whose failing
 branch makes the operation's obligation a goal. -/
@@ -90,6 +103,60 @@ namespace Op
 @[spec] def shr {α : Type} [Scalar α] [HShiftRight α α α] (width : Nat) (a b : α) : Option α :=
   if Scalar.toNat b < width then pure (a >>> b) else throw ()
 
+/-- `a + b` on a signed type, defined when the sum lies in the type. -/
+@[spec] def sadd {α : Type} [Signed α] [Add α] (a b : α) : Option α :=
+  if Signed.min α ≤ Signed.toInt a + Signed.toInt b ∧ Signed.toInt a + Signed.toInt b ≤ Signed.max α
+  then pure (a + b) else throw ()
+
+/-- `a - b` on a signed type, defined when the difference lies in the type. -/
+@[spec] def ssub {α : Type} [Signed α] [Sub α] (a b : α) : Option α :=
+  if Signed.min α ≤ Signed.toInt a - Signed.toInt b ∧ Signed.toInt a - Signed.toInt b ≤ Signed.max α
+  then pure (a - b) else throw ()
+
+/-- `a * b` on a signed type, defined when the product lies in the type. -/
+@[spec] def smul {α : Type} [Signed α] [Mul α] (a b : α) : Option α :=
+  if Signed.min α ≤ Signed.toInt a * Signed.toInt b ∧ Signed.toInt a * Signed.toInt b ≤ Signed.max α
+  then pure (a * b) else throw ()
+
+/-- `a / b` on a signed type, truncating toward zero, defined when `b` is not zero and the quotient
+is not the one that overflows, the smallest integer divided by -1. -/
+@[spec] def sdiv {α : Type} [Signed α] [Div α] (a b : α) : Option α :=
+  if Signed.toInt b ≠ 0 ∧ ¬(Signed.toInt a = Signed.min α ∧ Signed.toInt b = -1) then pure (a / b)
+  else throw ()
+
+/-- `a % b` on a signed type, whose sign is the dividend's, defined when `b` is not zero. -/
+@[spec] def smod {α : Type} [Signed α] [Mod α] (a b : α) : Option α :=
+  if Signed.toInt b ≠ 0 then pure (a % b) else throw ()
+
+/-- `a <<< b` on a signed type, defined when the shift is not negative and below the width. -/
+@[spec] def sshl {α : Type} [Signed α] [HShiftLeft α α α] (width : Nat) (a b : α) : Option α :=
+  if 0 ≤ Signed.toInt b ∧ Signed.toInt b < width then pure (a <<< b) else throw ()
+
+/-- `a >>> b` on a signed type, which shifts in copies of the sign bit, defined when the shift is
+not negative and below the width. -/
+@[spec] def sshr {α : Type} [Signed α] [HShiftRight α α α] (width : Nat) (a b : α) : Option α :=
+  if 0 ≤ Signed.toInt b ∧ Signed.toInt b < width then pure (a >>> b) else throw ()
+
+/-- `x.toInt64` of a word, defined when the word is below `2^63`. -/
+@[spec] def wordToI64 (x : UInt64) : Option Int64 :=
+  if x.toNat < 2 ^ 63 then pure x.toInt64 else throw ()
+
+/-- `x.toUInt64` of an `Int64`, defined when it is not negative. -/
+@[spec] def i64ToWord (x : Int64) : Option UInt64 :=
+  if 0 ≤ x.toInt then pure x.toUInt64 else throw ()
+
+/-- `x.toUsize` of an `Int64`, defined when it is not negative and at most `sizeMax`. -/
+@[spec] def i64ToUsize (x : Int64) : Option usize :=
+  if 0 ≤ x.toInt ∧ x.toInt ≤ sizeMax then pure x.toInt.toNat else throw ()
+
+/-- `x.toInt64` of a size, defined when it is at most `sizeMax`, as every size of a run is. -/
+@[spec] def usizeToI64 (x : usize) : Option Int64 :=
+  if x ≤ sizeMax then pure (Int64.ofNat x) else throw ()
+
+/-- `x.toUInt32` of a word, defined when the word is below `2^32`. -/
+@[spec] def wordToU32 (x : UInt64) : Option UInt32 :=
+  if x.toNat < 2 ^ 32 then pure x.toUInt32 else throw ()
+
 /-- `x.toUsize` of a word, defined when the word is at most `sizeMax`. -/
 @[spec] def wordToUsize (x : UInt64) : Option usize :=
   if x.toNat ≤ sizeMax then pure x.toNat else throw ()
@@ -120,6 +187,14 @@ end Op
 /-- `mulHi a b`, the high word of the unsigned product of two words, which is defined everywhere.
 With `a * b`, which wraps to the low word, it gives the whole product of 128 bits. -/
 def mulHi (a b : UInt64) : UInt64 := UInt64.ofNat (a.toNat * b.toNat / 2 ^ 64)
+
+/-- `bitsToInt64 x`, the `Int64` whose two's-complement bits are the word's: a word of `2^63` or
+more is read as a negative integer. -/
+def bitsToInt64 (x : UInt64) : Int64 := x.toInt64
+
+/-- `bitsToUInt64 x`, the word whose bits are the `Int64`'s two's-complement bits: a negative
+integer `i` is read as `i + 2^64`. -/
+def bitsToUInt64 (x : Int64) : UInt64 := x.toUInt64
 
 /-- The number of `mulHi a b` is the product's divided by `2^64`. -/
 @[simp] theorem toNat_mulHi (a b : UInt64) : (mulHi a b).toNat = a.toNat * b.toNat / 2 ^ 64 :=
@@ -158,12 +233,47 @@ instance : Counter usize where
   ofNat := id
   toNat_ofNat _ _ _ := rfl
 
+instance : Counter UInt32 where
+  ofNat := UInt32.ofNat
+  toNat_ofNat _ x h := UInt32.toNat_ofNat_of_lt' (Nat.lt_trans h x.toNat_lt)
+
+/-- An `Int64` counts by its two's-complement pattern, which is how Core reads its number. -/
+instance : Scalar Int64 := ⟨fun x => x.toBitVec.toNat, 2 ^ 64⟩
+
+instance : Counter Int64 where
+  ofNat := Int64.ofNat
+  toNat_ofNat n x h := by
+    have := x.toBitVec.isLt
+    simp only [Scalar.toNat] at h ⊢
+    rw [Int64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+
 @[simp, grind =] theorem Scalar.toNat_u64 (x : UInt64) : Scalar.toNat x = x.toNat := (rfl)
 @[simp, grind =] theorem Scalar.toNat_u8 (x : UInt8) : Scalar.toNat x = x.toNat := (rfl)
 @[simp, grind =] theorem Scalar.toNat_usize (x : usize) : Scalar.toNat x = x := (rfl)
 @[simp, grind =] theorem Scalar.bound_u64 : Scalar.bound UInt64 = 2 ^ 64 := (rfl)
 @[simp, grind =] theorem Scalar.bound_u8 : Scalar.bound UInt8 = 2 ^ 8 := (rfl)
 @[simp, grind =] theorem Scalar.bound_usize : Scalar.bound usize = sizeMax + 1 := (rfl)
+@[simp, grind =] theorem Scalar.toNat_u32 (x : UInt32) : Scalar.toNat x = x.toNat := (rfl)
+@[simp, grind =] theorem Scalar.bound_u32 : Scalar.bound UInt32 = 2 ^ 32 := (rfl)
+@[simp, grind =] theorem Signed.toInt_i64 (x : Int64) : Signed.toInt x = x.toInt := (rfl)
+@[simp, grind =] theorem Signed.min_i64 : Signed.min Int64 = -9223372036854775808 := (rfl)
+@[simp, grind =] theorem Signed.max_i64 : Signed.max Int64 = 9223372036854775807 := (rfl)
+
+/-- An `Int64`'s order is its integer's, which `grind` reads where a body compares `Int64`s. -/
+@[grind =] theorem Signed.le_i64 (a b : Int64) : (a ≤ b) = (a.toInt ≤ b.toInt) :=
+  propext Int64.le_iff_toInt_le
+
+/-- An `Int64`'s strict order is its integer's. -/
+@[grind =] theorem Signed.lt_i64 (a b : Int64) : (a < b) = (a.toInt < b.toInt) :=
+  propext Int64.lt_iff_toInt_lt
+
+/-- A size or a numeral is its own integer as an `Int64`. -/
+@[grind =] theorem Signed.toInt_ofNat_i64 {n : Nat} (h : n ≤ sizeMax) :
+    (Int64.ofNat n).toInt = n := by
+  have hs : sizeMax = 4294967295 := rfl
+  rw [← Int64.toInt_toBitVec, BitVec.toInt_eq_toNat_cond, Int64.toBitVec_ofNat',
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+  split <;> omega
 
 /-- The counter values of a range, in order. -/
 def Range.toList {α : Type} [Counter α] (r : Range α) : List α :=
