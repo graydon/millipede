@@ -208,14 +208,18 @@ mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Un
     return ok ()
   | err _ => return err ()
 
--- The decimal number in `s` when it is at most `max`, which is at most `numberMax`.
+-- The decimal number in `s` when it is at most `max`, which is at most `numberMax`. This loop and
+-- those of `parseIp` and `readGroups` index the slice up to `textSize` rather than run over its
+-- elements, because a loop over a slice's elements is costed at `sizeMax` iterations, which made
+-- the cost bound of `parseConf` 2^26 times larger.
 mp def parseNum (s : &[UInt8]) (max : UInt64) requires max < 2 ^ 60
     ensures ∀ v, result = ok v → v.toNat ≤ max : Result Unit UInt64 := do
-  if s.len == 0 then
+  if s.len == 0 || s.len > textSize then
     return err ()
   let mut v : UInt64 := 0
   let mut digits := true
-  for x in s do
+  for i in 0...<min s.len textSize do
+    let x := s[i]
     if x < '0' || x > '9' || v > max then
       digits := false
     else
@@ -233,7 +237,8 @@ mp def parseIp (s : &[UInt8]) : Result Unit UInt64 := do
   let mut digits : UInt64 := 0
   let mut dots : UInt64 := 0
   let mut good := true
-  for x in s do
+  for i in 0...<min s.len textSize do
+    let x := s[i]
     if x == '.' then
       if digits == 0 || dots ≥ ip4Dots || octet > octetMax then
         good := false
@@ -324,8 +329,8 @@ mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut GroupRea
     c.advance 2
     s.run := 2
     s.gap := 0
-  let body := c.rest
-  for x in body do
+  for i in 0...<min c.len textSize do
+    let x := c[i]
     if x == ':' then
       takeColon (&mut s) (&mut groups)
     else

@@ -180,8 +180,11 @@ implementations each is tested against.
   automation does not prove `atomic` of a function that lends a field of its parameter to an
   atomic callee, so `setPeerValue` copies the peer and is atomic in its place. `parseNets` adds
   each network as it reads it, since a malformed line ends the parse. `isBlank` compares with `||`
-  because a `match` on a scalar has no typed term, and `parseConf` gives `err (.badLine n)` or
-  `err .missingKey`.
+  because a `match` on a scalar has no typed term, and `Opts.part` is a word rather than an enum
+  because the automation does not prove `safe` of a function that lends a record holding an enum
+  field. The loops of `parseNum`, `parseIp` and `readGroups` index the slice up to `textSize`,
+  because a loop over a slice's elements is costed at `sizeMax` iterations. `parseConf` gives
+  `err (.badLine n)` or `err .missingKey`.
 - The root is an interface record (descriptors, private and public key, the number of peers, limits,
   the clock, the count of datagrams received, the routing table), a table of 16 peer records
   (configuration, handshake, current, previous and waiting session, timers, the monitor's mirror
