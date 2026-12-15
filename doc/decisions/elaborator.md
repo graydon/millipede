@@ -253,6 +253,36 @@ describes the proofs of the compiler.
   not have. At most one fill takes its count `_` from the expected array type.
   `Tests/MetaLiterals` compares each form with its twin written out.
 
+## Private functions
+
+- `mp def` reads the visibility as Lean's `Visibility.isInferredPublic` does, and names a private
+  function as Lean names a private declaration, `mkPrivateName` of its full name. Every name it
+  derives, `f.Pre`, `f.spec` and the rest, is then private too, with no other change to how the
+  declarations are made, and Lean keeps all of them from the module's public part. The Core term's
+  name strips the prefix first, so a function never gets two.
+- The records of a private function and of its contract theorems are exported only at the private
+  level of the olean, which a file that only links imports, and the unit's interface at the
+  exported level leaves its declaration out. `M.interface` is that public interface. The full
+  interface stays beside the object, because the link's proofs index the unit's exports.
+- The unit's object keeps a private function's symbol global, since `FnPlaced.global` and the
+  link's proof of resolution take every symbol of a unit to be global. Its name, `_private.M.0.f`,
+  is unique to its module, and no other module's compile can call it, since it sees no
+  declaration. `mp emit` writes the symbol as a local one, where a system linker could otherwise
+  link C to it, and `mp build` refuses a unit that imports another unit's private symbol. Making
+  the symbol local in the unit's object itself needs the link's proofs to resolve a relocation to
+  a local symbol of the same object, which is left for later.
+- Lean does not refuse a public declaration that `addDecl` adds under `withExporting` and that
+  names a private constant: a public `f.Post` naming a private `g.Post` failed only in its equation
+  lemmas, with a message about `rfl`, and the examples' public contracts name private constants of
+  their own, such as Lean's auxiliary proofs, without complaint. So `mp def` checks the public
+  contract and the normal form's type itself for private Millipede functions and the names made
+  for them, and names the function. A public `inline` function's body is
+  Core data in the interface, which Lean does not check, so `mp def` refuses one that calls a
+  private function, rather than leaving the importer's compile to fail.
+- `mp.privateByDefault` is false while the examples, most of which declare their functions outside
+  a `public section`, are moved to declare their exports with `public`. The move sets it, then
+  removes the option.
+
 ## Known limits
 
 - A numeral on the left of a wrapping operation is slow to elaborate and to check: `180000 -% a -%

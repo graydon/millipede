@@ -24,6 +24,9 @@ module's unit. A program is linked by such a file, which only links: it runs `mp
 `mp build`, while `mp def`, `mp prove`, `mp unit` and `mp program` refuse to run there, because
 it sees the bodies of the functions it imports.
 
+The published interface leaves out the declarations of the module's private functions, whose
+symbols an object file that `mp emit` writes holds as local ones.
+
 The compile reads nothing of another module but the interface its unit publishes. A function
 called from another module must therefore come from a module that ends with `mp unit`, and its
 declaration there gives the signature, the declared cost and stack, and, for a function marked
@@ -85,7 +88,28 @@ structure PublishedUnit where
   cImports : List String := []
   /-- the declarations the module was compiled against, present where the object is -/
   imports : List Core.Decl := []
+  /-- the symbols of the module's private functions, present where the object is: the interface
+  of the public part leaves their declarations out, and an object file holds them as local
+  symbols -/
+  privateSyms : List String := []
   deriving Inhabited
+
+/-- The interface `interface` without the declarations of the symbols `hidden`, the module's
+private functions, as an importer sees it. -/
+def publicInterface (interface : Core.Interface) (hidden : List String) : Core.Interface :=
+  { interface with exports := interface.exports.filter (!hidden.contains ·.name) }
+
+/-- The object `obj` with the symbols `hidden`, the module's private functions, made local, as an
+object file holds them, so that no other object links to them. The verified link reads the unit's
+object, where they are global under their private names, which no other module's compile calls,
+because no importer sees their declarations. -/
+def localizeSymbols (obj : Obj.Object) (hidden : List String) : Obj.Object :=
+  { obj with symbols := obj.symbols.map fun sym =>
+      if sym.def?.isSome && hidden.contains sym.name then { sym with global := false } else sym }
+
+/-- The symbols of the current module's private functions. -/
+def privateSymbols (env : Environment) : List String :=
+  (moduleFns env).filter (isPrivateName ·.name) |>.map (·.sym)
 
 /-- The key of the unit of a module for a target: the module's name for the default target, so
 that a module compiled for it alone is keyed as before, and the name under the target otherwise. -/
@@ -103,9 +127,9 @@ initialize unitExt : SimplePersistentEnvExtension PublishedUnit (NameMap Publish
     exportEntriesFnEx? := some fun _ _ entries =>
       let interfaces : Array PublishedUnit :=
         entries.toArray.map fun unit =>
-          { unit with object := none, generics := [], genericCalls := [], instances := [],
-                      cImports := [],
-                      imports := [] }
+          { unit with interface := publicInterface unit.interface unit.privateSyms,
+                      object := none, generics := [], genericCalls := [], instances := [],
+                      cImports := [], imports := [], privateSyms := [] }
       { exported := interfaces, server := interfaces, «private» := entries.toArray }
   } fun _ m unit => unit.moduleName == m
 
@@ -209,14 +233,15 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
     | throwErrorAt stx "`mp.targets` lists no target"
   -- the interface's constant first, so that the unit is published only once it is made
   liftTermElabM do
-    addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface) (toExpr first.interface)
-      (expose := true)
+    addMpDef (env.mainModule ++ `interface) (mkConst ``Core.Interface)
+      (toExpr (publicInterface first.interface (privateSymbols env))) (expose := true)
   for (target, unit) in units do
     modifyEnv fun env => unitExt.addEntry env
       { moduleName := env.mainModule, target := target, interface := unit.interface,
         unproved := unprovedFns env, object := some unit.object, generics := unit.generics,
         genericCalls := unit.genericCalls,
-        instances := unit.instances, cImports := unit.cImports, imports := unit.imports }
+        instances := unit.instances, cImports := unit.cImports, imports := unit.imports,
+        privateSyms := privateSymbols env }
 
 @[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => do
   let `(mp emit $[$module?:ident]? $pathLit:str) := stx | throwUnsupportedSyntax
@@ -225,10 +250,12 @@ syntax (name := mpEmit) "mp " "emit " (ident)? str : command
   | none =>
     let some toolchain := (← requestedTargets stx).head?.bind toolchainNamed?
       | throwErrorAt stx "`mp.targets` lists no target"
-    Emit.writeObjectFile path (← currentUnit stx toolchain).object
+    Emit.writeObjectFile path
+      (localizeSymbols (← currentUnit stx toolchain).object (privateSymbols (← getEnv)))
   | some moduleId =>
     match findUnit? (← getEnv) moduleId.getId with
-    | some { object := some object, .. } => Emit.writeObjectFile path object
+    | some { object := some object, privateSyms, .. } =>
+      Emit.writeObjectFile path (localizeSymbols object privateSyms)
     | some _ => throwErrorAt moduleId "the object of `{moduleId.getId}` is not visible; it is \
         read by a file that only links, which is not a module"
     | none => throwErrorAt moduleId "`{moduleId.getId}` publishes no unit"
