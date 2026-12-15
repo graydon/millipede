@@ -254,6 +254,12 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
     if divisor = 0 then none
     else return { ((state.setReg .rax (dividend / divisor)).setReg .rdx (dividend % divisor)) with
       flags := Flags.undefined, rip := next }
+  | .mulR src => do
+    let product := (← state.regs .rax).toNat * (← state.regs src).toNat
+    let high := product / 2 ^ 64
+    return { ((state.setReg .rax (BitVec.ofNat 64 product)).setReg .rdx (BitVec.ofNat 64 high)) with
+      flags := { zf := none, sf := none, cf := some (high != 0), of := some (high != 0) },
+      rip := next }
   | .shiftCL op dst => do
     let count := (← state.regs .rcx).toNat % 256 % 64
     let shifted := op.eval (← state.regs dst) count state.flags

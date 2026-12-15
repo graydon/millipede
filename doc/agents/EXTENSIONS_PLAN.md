@@ -284,6 +284,21 @@ by any script, and whether to delete them is the owner's call.
   rekeying, timers, a replay window, many peers and the responder role are not built. A
   production daemon would need labels per field and timers in the reactor's state first. It is
   about ten times slower than boringtun, mostly in X25519 and process start.
+- L2, the LZ4 codec reshaped (after the round): keep. A function per part of a sequence, each with
+  a step of a pure machine as its contract, took the decoder from about 230 to 33 seconds, and the
+  codec's longest chain from 235 to 113. The encoder is now proved to succeed within liblz4's
+  bound and to write only blocks the format allows, checked by `parse_format` against a serialiser
+  that reads as the format's document. The lessons are in STYLE's item 12.
+- O1, a wide multiply (after the round): keep, at 128 library lines. `mulHi` is proved through
+  every layer and target, and X25519 in five 51-bit limbs runs 5.2 times slower than OpenSSL,
+  where it ran 10.2. The AEAD is about 44 times slower than OpenSSL without SIMD, in ChaCha20 and
+  a per-byte writer rather than in Poly1305.
+- W2, wg as a long-lived endpoint (after the round): keep. `wg IFNAME CONFIG` reads a `wg
+  setconf` file, polls a socket and a device with WireGuard's timers, keeps a replay window per
+  session, rekeys, and forwards 64,000 packets each way through boringtun across 64 sessions. The
+  monitor says counters strictly increase within each session, and a seeded window that accepts
+  everything fails the run. It makes about 2.2 system calls a packet and spends 20 to 50 times
+  boringtun's CPU. The TUN path has never run here, since there is no `/dev/net/tun`.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,

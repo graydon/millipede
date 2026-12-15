@@ -13,15 +13,36 @@ implementations each is tested against.
 - The decoder tests before each write that the writer has room and that the offset reaches back no
   further than what it has written, so an overlapping match copies the byte just written, and
   `decodeBlock.safe` covers every input.
-- `Lz4Spec.lean` states the block format over lists, and `decodeBlock.spec` says the decoder
-  computes exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4Proof.lean` that
-  the loop invariant `Decoder.Tracks` ties to the variables. The theorem is proved in
-  `Lz4Block.lean` with `mp prove`, since the body is private, with `mp.proofHeartbeats` at 600000.
+- `Lz4Spec.lean` states the block format over lists, and `Lz4SpecFacts.lean` holds the facts of
+  it that both directions read. `decodeBlock.spec` in `Lz4Decode.lean` says the decoder computes
+  exactly `Spec.decompress`, through a byte machine `Decoder.step` of `Lz4DecodeProof.lean` that
+  the loop invariant `Decoder.Tracks` ties to the variables. Each part of a sequence, from the
+  token to the extension of a match length, is its own `mp def` whose contract is that part of
+  `Decoder.step`, and `stepByte` dispatches a byte to them, so the loop's proof sees one call and
+  `Decoder.Tracks.next` carries the invariant over it. The decoder elaborates in about 35 seconds and its
+  facts in 20, where `Lz4Block`, which held both directions, took about 230.
+- A function that a non-generic caller passes a structure with `usize` fields needs a precondition
+  bounding those fields by `sizeMax`, or the call is not admitted; the parts of the decoder require
+  `v.pos ≤ sizeMax ∧ v.off ≤ sizeMax` for that reason, and the invariant's `Good.offFits` supplies
+  it.
 - The encoder is not generic: its input is at most 65536 bytes and its table 4096 entries, and its
   nested loops would make a generic cost quadratic. It writes through a sticky writer and tests
-  once. `encodeBlock` promises that its output decompresses to its input at every capacity of at
-  least the input's length; its loop invariant `Enc.Prefix` is stated on the parse fused with its
-  expansion, so no lemma about the parse of a concatenation is needed.
+  once. `encodeBlock.spec` in `Lz4Encode.lean` says two things: an output of at least
+  `Spec.compressBound` of the input, liblz4's `n + n / 255 + 16`, always gets a block, and a block
+  it writes satisfies `Spec.Encodes`: it parses to sequences that keep `Spec.WellFormed`, the
+  format document's rules for the end of a block, and that decode to the input. The greedy encoder
+  needs only `n + n / 255 + 2` bytes; the bound is liblz4's so that callers can size buffers as
+  liblz4 documents.
+- Each part of the encoder appends what `Spec.format` writes for it, as `Enc.Appends` of
+  `Lz4EncodeProof.lean` states, and also says that a writer with room for the bytes keeps its
+  flag. `Lib.Writer.stickyPut` says the same of one byte and that the end stays, which the
+  encoder's proof of completeness needed. The loop invariant `Enc.Progress` is a structure read by
+  field, and `Progress.extend` and `Progress.close` carry it over a sequence and over the last
+  literals.
+- `Spec.WellFormed` states the rule of the last five bytes against the output's length, `min 5`,
+  so an output of under five bytes is all literals, which the document leaves implicit.
+  `Spec.parse (Spec.format seqs) = some seqs` holds for every well-formed run,
+  `Spec.parse_format`.
 - `Lz4RoundTrip.lean` proves `encode_decode` from the two postconditions alone. The frame format and
   the reactors are tested, not proved.
 - `x &&& 0xFFFFFFFF` is written `x % 4294967296`, because the interval analysis bounds a remainder
@@ -87,47 +108,87 @@ implementations each is tested against.
   cannot be passed as a slice.
 - `compress` is proved to compute RFC 7693's compression function; the block loop, padding and byte
   loading are tested against `hashlib` and the RFC's vector.
-- An X25519 field element is ten limbs of 26 and 25 bits, because Millipede has no 128-bit product.
-  A product of limbs below `3 * 2^26`, times 38, sums below `2^64` per column, so sums and
-  differences of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`,
-  `feAdd` and `feSub` are proved modulo the prime; inversion, encoding and the ladder are tested
-  against OpenSSL and RFC 7748, not proved. `ladder` takes its bit count as a parameter, because a
-  constant bound of 255 ran the kernel out of depth.
+- An X25519 field element is five limbs of 51 bits. `feMul` takes each product of two limbs in two
+  words, `mulHi` for its bits from 53 up and the low word for the rest, with the second limb
+  shifted left by 11 bits for both, so that a column sums five of each in a word and its high sum
+  moves to the next column times 4. Limbs below `2^53` multiply this way, so sums and differences
+  of reduced elements multiply without a carry first. `feCarry`, `feMul`, `feMulA24`, `feAdd` and
+  `feSub` are proved modulo the prime; inversion, encoding and the ladder are tested against
+  OpenSSL and RFC 7748, not proved. `ladder` takes its bit count as a parameter, because a constant
+  bound of 255 ran the kernel out of depth.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
 
-## WireGuard against boringtun (W1)
+## WireGuard against boringtun (W1, W2)
 
-- `wg` of `Examples/Wg.lean` is the initiator of one WireGuard session on 127.0.0.1. It sends the
-  initiation with mac1 and a zero mac2, consumes the response, and exchanges 20 transport messages
-  with boringtun 0.6 `noise::Tunn` as responder, in the Rust harness `scripts/examples/wg/`. The
-  harness injects a response with a flipped ciphertext byte and a recomputed mac1, one with a broken
-  mac1, a replay of every echo, and two forged echoes; `wg` refuses all 23. Cookies, rekeying,
-  timers, resending the initiation and the responder's role are not built.
-- The modules are `WgNoise` (Noise's helpers), `WgHandshake` (initiation and response),
-  `WgTransport` (type 4), `WgProto` (the monitor, pure), `WgIo` (root, configuration, randomness,
-  report) and `Wg` (the reactor). All but `WgProto` are checked in constant-time mode. They are
-  x86-64 only, because the primitives they call are.
+- `wg IFNAME CONFIG` of `Examples/Wg.lean` is the initiator of WireGuard sessions with one peer, a
+  tunnel endpoint that runs until it is killed. `CONFIG` is in the format of `wg setconf`, and a
+  `wg-quick` file loads too, its extra keys ignored. The device is the TUN interface `IFNAME`, made
+  with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the key `MillipedeDeviceFd`
+  names; past opening it the code is the same. It reads one IPv4 packet per `read` and writes one
+  per `write`, in buffers of 2048 bytes. Cookies, the responder's role, more than one peer, roaming
+  and cryptokey routing beyond the one peer's `AllowedIPs` are not built.
+- The modules are `WgProto` (the monitor, pure), `WgConfig` (the parser of the file), `WgReplay`
+  (the window of counters received), `WgNoise`, `WgHandshake`, `WgTransport`, `WgIo` (the root's
+  records, the clock, randomness and errors), `WgPeer` (one datagram, one packet, the timers),
+  `WgSetup` (the command line, the file, the descriptors) and `Wg` (the reactor). All but
+  `WgProto` are checked in constant-time mode, and they are x86-64 only, because the primitives
+  they call are.
+- The root is an interface record (descriptors, private key, limits, the clock) and a peer record
+  (configuration, handshake, current and previous session each with its keys, indices, counter,
+  age and window, timers, and the monitor's mirror `mon`), so that more peers are an array of the
+  second. No record has more than eight fields, since a record of fourteen took minutes to
+  elaborate before.
+- The limits are the WireGuard paper's: a new handshake after `2^60` messages or 120 seconds, no
+  message after `2^64 - 2^13 - 1` or 180 seconds, an initiation resent after 5 seconds and up to
+  255 random milliseconds with a new ephemeral key and index, given up after 90 seconds, and a
+  keepalive 10 seconds after a packet received with nothing sent. The configuration's
+  `Millipede*` keys lower them for tests.
+- Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer,
+  reads the clock, and drains up to 32 datagrams and 32 packets from the non-blocking descriptors,
+  one system call each, so a busy tunnel makes one `poll` per 32 packets. The contracts do not
+  depend on the count: each `netOnce` and `devOnce` moves the monitor from `mon` to `mon`, and the
+  loops carry that. `recvmmsg` and `sendmmsg` are not used.
+- The monitor `protocol` of `WgProto.lean` reads the start of a session from the line
+  `session N` that `install` writes to standard output, because the triple of an extern does not
+  give the descriptor written to, so a monitor tells its events apart by their bytes alone: the
+  device's writes are IPv4 packets, below 80, the errors begin with `w`, the line with `s`. A
+  session starts only after an initiation and a datagram of a response's type after it, and once
+  for each initiation; the counters of one session's transport messages strictly increase from 0
+  and stay below `rejectAfterMessages`. 180 seconds are checked in the code, not in the monitor,
+  which sees no clock.
+- The window of `WgReplay.lean` keeps one byte per counter for the last 2048 counters, not one bit
+  as RFC 6479 does, which the automation proves without bit arithmetic. `fresh` is true exactly
+  when the counter is not `Blocked`, and `mark` blocks the counter and keeps every counter blocked
+  that was, so a counter is accepted at most once in a session.
+- Each session's key is not expanded once and kept, because ChaCha20 has no key schedule to keep:
+  the per-packet cost of the key is reading 32 bytes into 8 words, and a secret array cannot live
+  in the root, which is public, so the words are read again for each packet.
+- Elaboration time decided the shapes of `WgPeer.lean`, which builds in about two and a half
+  minutes. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
+  take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000` takes a
+  second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a call
+  of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole peer,
+  ran in the automation's `simp` for more than three minutes before it was stopped, and the same
+  code split so that each function joins at most two (`onDatagram`, `resend`, `startWanted`)
+  takes seconds each. A pure callee given the whole peer, eight `Bool` fields, left `safe`
+  unproved, because `grind` split on each field's encoding and reached its limit on splits;
+  `wakeIn` takes the handshake and the timers instead. A loop that
+  writes one field of a structure parameter loses the other fields unless its invariant states
+  them, so `takeEph` copies the key through an array parameter, and the monitor's bookkeeping of a
+  send is stated over the session and `mon` alone (`sendCounted`, `sendInitiation`).
 - A variable has one label, so a structure with one secret field is secret throughout. The root
   therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
   derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,
   `openEmpty` (the response's empty AEAD, whose AAD is a hash of the secret chain), X25519's
-  `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases whether an echo equals the
-  packet sent. Releasing functions are trusted, not checked, which is the weak point of the design.
-- The monitor `protocol` of `WgProto.lean` reads the first 16 bytes of each `sendto`: the initiation
-  first and once, a transport message only after a datagram of type 2 arrived after it, and the
-  counters strictly increasing, so no nonce repeats under the sending key. Each reactor function
-  states the monitor's run over its events, and `wg_traceObligations` gives conformance over the
-  program's trace whatever the network sends. The automation proves them with `grind` lemmas on
-  the header's bytes; `sendOut` and `receive` exist to carry the facts about the first 16 bytes.
-  The step and `init` are split into small functions (`takeDatagram`, `answer`, `setup`), because
-  `grind` over the whole step ran for more than ten minutes, and over each piece takes seconds.
+  `publicKey`/`isZero`/`releaseKey`, and `openData`, which releases the packet it opens. Releasing
+  functions are trusted, not checked, which is the weak point of the design.
 - The monitor reads "a response" as "a datagram whose first byte is 2", not as a response whose
-  checks hold: the root's `ready` is set only after `consume` holds, but the trace cannot see that.
-- `wgInit` writes the initiation's type byte again before sending, because `initiation` has no
-  contract on its output.
-- A slice is taken only of an array variable or a reference's array, so the reactor lends root
-  fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openEcho`, `consumeResp`).
+  checks hold, because the trace cannot see whether `consume` held. Each writer of a message whose
+  first byte the monitor reads writes that byte again just before the write, because the function
+  that made the message has no contract on its output.
+- A slice is taken only of an array variable or a reference's array, so the functions lend root
+  fields through small wrappers (`sendOut`, `receive`, `sealPacket`, `openPacket`, `consumeResp`).
 - Elaboration was dominated by loops over bytes and by `.toUInt8` truncations; `lowByte`, a proved
   `x % 256`, and straight-line code fixed both.
 

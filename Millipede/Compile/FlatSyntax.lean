@@ -35,9 +35,10 @@ def Width.bytes : Width → Nat
   | .w1 => 1 | .w2 => 2 | .w4 => 4 | .w8 => 8
 
 /-- The binary operations on words, all of which are total. Division by zero gives zero, and
-`lower` emits a division only where Core proved the divisor nonzero. Comparisons give 0 or 1. -/
+`lower` emits a division only where Core proved the divisor nonzero. `mulhu` gives the high word
+of the unsigned product. Comparisons give 0 or 1. -/
 inductive BinOp where
-  | add | sub | mul | udiv | urem | band | bor | bxor | shl | shr
+  | add | sub | mul | mulhu | udiv | urem | band | bor | bxor | shl | shr
   | eq | ne | ult | ule
   deriving DecidableEq, Repr, Inhabited
 

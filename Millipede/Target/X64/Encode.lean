@@ -159,6 +159,7 @@ def encodeInstr : Instr → Option (List UInt8)
   | .aluRI op dst imm => encodeAluImm op dst imm
   | .imulRR dst src => some (regForm { w := 1, r := dst.hi } [0x0F, 0xAF] dst.lo src)
   | .div src => some ([0x31, 0xD2] ++ regForm { w := 1 } [0xF7] 6 src)
+  | .mulR src => some (regForm { w := 1 } [0xF7] 4 src)
   | .shiftCL op dst => some (regForm { w := 1 } [0xD3] op.ext dst)
   | .shiftI op dst amount =>
       if amount = 1 then some (regForm { w := 1 } [0xD1] op.ext dst)

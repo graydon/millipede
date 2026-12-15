@@ -24,12 +24,14 @@ abbrev Word (width : Nat) := BitVec width
 
 namespace Flat
 
-/-- The value of a binary operation on two words. Division by zero gives zero, a shift takes its
-count modulo the width as x86-64 does, and an unsigned comparison gives 0 or 1. -/
+/-- The value of a binary operation on two words. `mulhu` is the high word of the unsigned
+product, division by zero gives zero, a shift takes its count modulo the width as x86-64 does, and
+an unsigned comparison gives 0 or 1. -/
 def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word width
   | .add, lhs, rhs => lhs + rhs
   | .sub, lhs, rhs => lhs - rhs
   | .mul, lhs, rhs => lhs * rhs
+  | .mulhu, lhs, rhs => BitVec.ofNat width (lhs.toNat * rhs.toNat / 2 ^ width)
   | .udiv, lhs, rhs => if rhs = 0 then 0 else lhs / rhs
   | .urem, lhs, rhs => if rhs = 0 then 0 else lhs % rhs
   | .band, lhs, rhs => lhs &&& rhs

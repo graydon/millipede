@@ -1107,10 +1107,13 @@ transcript the global protocol accepts.
 
 The contracts of the AEAD's `aeadSeal` and `aeadOpen` in `Examples/Aead.lean` state that they
 compute RFC 8439's sealing and opening, `Examples/Rfc8439.lean`, and `Aead.aeadSeal_opens` of
-`Examples/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contracts of
-LZ4's `decodeBlock` and `encodeBlock` in `Examples/Lz4Block.lean` state them over a list-level
-specification of the block format, `Examples/Lz4Spec.lean`, and `Lz4.encode_decode` of
-`Examples/Lz4RoundTrip.lean` that decoding what the encoder writes gives back its input. BLAKE2s's
+`Examples/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contract of
+LZ4's `decodeBlock` in `Examples/Lz4Decode.lean` says that it computes exactly the decompression
+of a list-level specification of the block format, `Examples/Lz4Spec.lean`, and that of
+`encodeBlock` in `Examples/Lz4Encode.lean` that it writes a block whenever its output has the room
+of liblz4's `compressBound`, and that the block parses to sequences that keep the format's rules
+for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_decode` of
+`Examples/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input. BLAKE2s's
 compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operations of
 `Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
 ladder are tested against Python and OpenSSL and not proved.

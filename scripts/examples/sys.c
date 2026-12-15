@@ -2,8 +2,8 @@
    written with raw Linux system calls so that they link without the C library. `mp_readbyte`
    reads one byte from a file descriptor and returns it, or 256 at the end of the input or on an
    error, and `mp_writebyte` writes one byte and returns what `write` returns. `mp_open` and
-   `mp_recvfrom` and `mp_clock_gettime` are the C functions of Millipede/Lib/Sys.lean, whose
-   system calls take arguments that are not slices. */
+   `mp_recvfrom`, `mp_clock_gettime`, `mp_poll`, `mp_ioctl` and `mp_nonblock` are the C functions
+   of Millipede/Lib/Sys.lean, whose system calls take arguments that are not slices. */
 #include <stdint.h>
 
 static long syscall3(long number, long a, long b, long c) {
@@ -49,6 +49,25 @@ uint64_t mp_recvfrom(uint64_t fd, unsigned char *buf, uint64_t len, unsigned cha
 uint64_t mp_clock_gettime(uint64_t clock, unsigned char *ts, uint64_t len) {
   if (len < 16) return (uint64_t)-22;
   return (uint64_t)syscall3(228, (long)clock, (long)ts, 0);
+}
+
+/* `poll(fds, len / 8, timeout)` over the `struct pollfd` records of 8 bytes at `fds`. */
+uint64_t mp_poll(unsigned char *fds, uint64_t len, uint64_t timeout) {
+  return (uint64_t)syscall3(7, (long)fds, (long)(len / 8), (long)(int)timeout);
+}
+
+/* `ioctl(fd, request, arg)`, or -EINVAL when the `len` bytes at `arg` are fewer than the 40 of an
+   x86-64 `struct ifreq`. */
+uint64_t mp_ioctl(uint64_t fd, uint64_t request, unsigned char *arg, uint64_t len) {
+  if (len < 40) return (uint64_t)-22;
+  return (uint64_t)syscall3(16, (long)fd, (long)request, (long)arg);
+}
+
+/* `fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)`. */
+uint64_t mp_nonblock(uint64_t fd) {
+  long flags = syscall3(72, (long)fd, 3, 0);
+  if (flags < 0) return (uint64_t)flags;
+  return (uint64_t)syscall3(72, (long)fd, 4, flags | 04000);
 }
 
 uint64_t mp_readbyte(uint64_t fd) {

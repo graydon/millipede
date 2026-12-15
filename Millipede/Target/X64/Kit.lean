@@ -10,9 +10,9 @@ public import Millipede.Backend.SelectKit
 The pieces x86-64 gives `Backend.SelKit`. A word of the frame is the memory operand
 `[rsp + offset]`. A pattern computes in its destination's register when it can, and otherwise in
 the scratch register `r11`, with `r10` holding a second operand not in a register. A division
-needs `rax` and `rdx` and a shift by a register needs `rcx`, so their patterns save those
-registers when they are live after the instruction, and a division by zero jumps over the
-`div` to a label of its own.
+and the high word of a product need `rax` and `rdx` and a shift by a register needs `rcx`, so
+their patterns save those registers when they are live after the instruction, and a division by
+zero jumps over the `div` to a label of its own.
 -/
 
 @[expose] public section
@@ -150,19 +150,38 @@ def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : L
 /-- The offset of the save slot of a register of `saveOrder`. -/
 def saveOffset (ctx : SelCtx) (r : Reg) : Nat := ctx.frame.saveOffset (saveOrder.idxOf r)
 
+/-- The ones of `rax` and `rdx` that are live after the instruction at `pc`, which a pattern that
+uses them as `div` and `mul` do keeps in their save slots meanwhile. -/
+def wideKept (ctx : SelCtx) (pc : Nat) (dst : Spot) : List Reg :=
+  [Reg.rax, .rdx].filter (ctx.keeps pc dst)
+
+/-- The start of a pattern on `rax` and `rdx`: `rhs` into `r11`, the kept registers to their save
+slots, then `lhs` into `rax`. -/
+def wideStart (ctx : SelCtx) (pc : Nat) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  moveTo (.reg .r11) rhs ++
+    (wideKept ctx pc dst).map (fun r => .store64 (slotMem (saveOffset ctx r)) r) ++
+    moveTo (.reg .rax) lhs
+
+/-- The kept registers of a pattern on `rax` and `rdx` loaded back from their save slots. -/
+def wideRestore (ctx : SelCtx) (pc : Nat) (dst : Spot) : List Instr :=
+  (wideKept ctx pc dst).map (fun r => .load64 r (slotMem (saveOffset ctx r)))
+
 /-- `dst := lhs / rhs` or `lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does.
-The divisor goes to `r11` and the dividend to `rax`, and each of `rax` and `rdx` that is live
-after the instruction is kept in its save slot meanwhile. When the divisor is 0 the division is
-jumped over, and `r11` already holds the result. -/
+The divisor goes to `r11` and the dividend to `rax`. When the divisor is 0 the division is jumped
+over, and `r11` already holds the result. -/
 def selectDiv (ctx : SelCtx) (pc : Nat) (remainder : Bool) (dst : Spot) (lhs rhs : Src) :
     List Instr :=
-  let kept : List Reg := [Reg.rax, .rdx].filter (ctx.keeps pc dst)
   let label : Nat := ctx.freshBase + pc
-  moveTo (.reg .r11) rhs ++ kept.map (fun r => .store64 (slotMem (saveOffset ctx r)) r) ++
-    moveTo (.reg .rax) lhs ++
+  wideStart ctx pc dst lhs rhs ++
     [.testRR .r11 .r11, .jcc .e label, .div .r11,
       .movRR .r11 (if remainder then .rdx else .rax), .label label] ++
-    kept.map (fun r => .load64 r (slotMem (saveOffset ctx r))) ++ finish dst
+    wideRestore ctx pc dst ++ finish dst
+
+/-- `dst :=` the high word of the unsigned product `lhs * rhs`. The multiplier goes to `r11` and
+the multiplicand to `rax`, and `mul` leaves the product in `rdx:rax`. -/
+def selectMulHi (ctx : SelCtx) (pc : Nat) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  wideStart ctx pc dst lhs rhs ++ [.mulR .r11, .movRR .r11 .rdx] ++ wideRestore ctx pc dst ++
+    finish dst
 
 /-- The exponent `k` when `src` is an immediate whose word is `2^k`. -/
 def powerOfTwo : Src → Option Nat
@@ -180,6 +199,7 @@ def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src
   | .mul => match powerOfTwo rhs with
     | some k => selectShift false .shl dst lhs (.imm k)
     | none => selectMul dst lhs rhs
+  | .mulhu => selectMulHi ctx pc dst lhs rhs
   | .udiv => match powerOfTwo rhs with
     | some k => selectShift false .shr dst lhs (.imm k)
     | none => selectDiv ctx pc false dst lhs rhs

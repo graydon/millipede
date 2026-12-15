@@ -41,6 +41,7 @@ def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   | .srl => lhs >>> (rhs.toNat % 64)
   | .sltu => if lhs.toNat < rhs.toNat then 1 else 0
   | .mul => lhs * rhs
+  | .mulhu => BitVec.ofNat 64 (lhs.toNat * rhs.toNat / 2 ^ 64)
   | .divu => if rhs = 0 then BitVec.allOnes 64 else lhs / rhs
   | .remu => if rhs = 0 then lhs else lhs % rhs
 

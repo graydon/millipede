@@ -87,7 +87,8 @@ mp def compressStep (r : &mut Lz4Root) : Unit := do
   if status < 256 then finish status
 
 mp program lz4c units [Millipede.Lib.Bytes, Millipede.Lib.Writer,
-  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Block, Millipede.Examples.Lz4Frame]
+  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Decode, Millipede.Examples.Lz4Encode,
+  Millipede.Examples.Lz4Frame]
   (root : Lz4Root) init compressInit step compressStep invariant fun _ => True
 
 /-! ## The decompressor -/
@@ -134,7 +135,8 @@ mp def decompressStep (r : &mut Lz4Root) : Unit := do
   if status < 256 then finish status
 
 mp program lz4d units [Millipede.Lib.Bytes, Millipede.Lib.Writer,
-  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Block, Millipede.Examples.Lz4Frame]
+  Millipede.Examples.Ipv4, Millipede.Examples.Udp, Millipede.Examples.Lz4Decode, Millipede.Examples.Lz4Encode,
+  Millipede.Examples.Lz4Frame]
   (root : Lz4Root) init decompressInit step decompressStep invariant fun _ => True
 
 end Millipede.Examples.Lz4

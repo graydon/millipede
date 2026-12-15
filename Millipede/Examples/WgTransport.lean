@@ -9,8 +9,9 @@ public import Millipede.Examples.WgProto
 This module seals and opens the transport messages of WireGuard, in constant-time mode. A
 transport message is its type 4, three zero bytes, the receiver's index of four bytes, a counter
 of eight bytes, both little-endian, and the packet sealed under the key of its direction with the
-counter as its nonce and no additional data. `sealData` writes one, and `openData` opens one and
-compares its packet with the one the peer expects back, releasing only the outcome.
+counter as its nonce and no additional data. A packet is at most `maxPacket` bytes, so a message
+fits a buffer of 2048 bytes. `sealData` writes one, and `openData` opens one and releases its
+packet, which a peer writes to its device.
 -/
 
 set_option experimental.vcgen true
@@ -35,10 +36,13 @@ theorem header_bytes (receiver c : UInt64) :
   simp [header, encodeLE, encodeBE, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow,
     Nat.div_div_eq_div_mul]
 
+/-- The longest packet a transport message carries, padding included. -/
+public abbrev maxPacket : Nat := 2016
+
 -- The header of the transport message `c` to the receiver `receiver` in the first 16 bytes of
 -- `out`.
 set_option mp.autoProve false in
-mp def putHeader (out : &mut Arr UInt8 256) (receiver : UInt64) (c : UInt64)
+mp def putHeader (out : &mut Arr UInt8 2048) (receiver : UInt64) (c : UInt64)
     ensures out'.toList.take 16 = header receiver c : Unit := do
   out[0] := 4
   out[1] := 0
@@ -72,12 +76,12 @@ mp prove putHeader by
     | (exfalso; simp_all)
 
 -- Seal the packet `pkt` as the transport message `c` to the receiver `receiver` under `key` into
--- the front of `out`: the message's length, or 0 when the packet is longer than 208 bytes.
+-- the front of `out`: the message's length, or 0 when the packet is longer than `maxPacket`.
 mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) (pkt : &[UInt8])
-    (out : &mut Arr UInt8 256)
-    ensures result = 0 ∨ (32 ≤ result ∧ result ≤ 240 ∧ out'.toList.take 16 = header receiver c) :
+    (out : &mut Arr UInt8 2048)
+    ensures result = 0 ∨ (32 ≤ result ∧ result ≤ 2048 ∧ out'.toList.take 16 = header receiver c) :
     usize := do
-  if pkt.len > 208 then
+  if pkt.len > 2016 then
     return 0
   let none : Arr UInt8 1 := #v[0]
   if !sealMsg (&key) c (&none[0...<0]) pkt (&mut out[16...<32 + pkt.len]) then
@@ -85,25 +89,23 @@ mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) 
   putHeader (&mut out) receiver c
   return 32 + pkt.len
 
--- Open the transport message `msg` with the counter `c` under `key` and compare its packet with
--- `expected`: 0 when the message is not authentic, 1 when it is and its packet is `expected`, and 2
--- when it is authentic and its packet is another. The packet is opened into a local array, which
--- only a function that releases may lend, and only the outcome of the comparison is released.
-mp def openData (key : &Arr (Secret UInt8) 32) (c : UInt64) (msg : &[UInt8]) (expected : &[UInt8]) :
-    UInt64 := do
-  if msg.len < 32 || msg.len - 32 > 64 then
-    return 0
+-- Open the transport message `msg` with the counter `c` under `key` into the front of `out`: the
+-- packet's length, or 4096 when the message is not authentic. The packet is opened into a local
+-- array, since it is secret until it is released, byte by byte, into `out`, which the peer writes
+-- to its device.
+mp def openData (key : &Arr (Secret UInt8) 32) (c : UInt64) (msg : &[UInt8])
+    (out : &mut Arr UInt8 2048) ensures result ≤ 2016 ∨ result = 4096 : usize := do
+  if msg.len < 32 || msg.len - 32 > 2016 then
+    return 4096
   let n := msg.len - 32
   let none : Arr UInt8 1 := #v[0]
-  let mut plain : Arr (Secret UInt8) 64 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut plain : Arr (Secret UInt8) 2048 := out
   if !openMsg (&key) c (&none[0...<0]) (&msg[16...<16 + n]) (&msg[16 + n...<msg.len])
       (&mut plain[0...<n]) then
-    return 0
-  if declassify (ctEqBytes (&plain[0...<n]) expected) != 0 then
-    return 1
-  return 2
+    return 4096
+  for i in 0...<min n 2048 do
+    out[i] := declassify plain[i]
+  return n
 
 end Millipede.Examples.Wg
 

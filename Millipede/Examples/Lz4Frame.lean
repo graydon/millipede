@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Examples.Lz4Block
+public import Millipede.Examples.Lz4Decode
+public import Millipede.Examples.Lz4Encode
 public import Millipede.Examples.Udp
 
 /-!

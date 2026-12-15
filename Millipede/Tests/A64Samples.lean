@@ -32,7 +32,7 @@ def condGnu : Cond → String
 /-- The assembler's mnemonic of a register operation. -/
 def opGnu : RegOp → String
   | .add => "add" | .sub => "sub" | .and => "and" | .orr => "orr" | .eor => "eor" | .mul => "mul"
-  | .udiv => "udiv" | .lslv => "lslv" | .lsrv => "lsrv"
+  | .umulh => "umulh" | .udiv => "udiv" | .lslv => "lslv" | .lsrv => "lsrv"
 
 /-- The suffix and register name of a load or store of a width. -/
 def widthGnu (width : Flat.Width) (reg : Reg) : String × String :=
@@ -74,7 +74,7 @@ def gpRegs : List Reg :=
    .x17, .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
 
 /-- The register operations. -/
-def regOps : List RegOp := [.add, .sub, .and, .orr, .eor, .mul, .udiv, .lslv, .lsrv]
+def regOps : List RegOp := [.add, .sub, .and, .orr, .eor, .mul, .umulh, .udiv, .lslv, .lsrv]
 
 /-- The conditions. -/
 def conds : List Cond := [.eq, .ne, .hs, .lo, .hi, .ls]

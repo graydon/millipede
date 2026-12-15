@@ -15,7 +15,7 @@ The notes on each feature, what holds now, its limits and what turned out false,
 | `effects.md` | effectful normal forms, extern contracts, effect sets, capabilities, event budgets, monitors, two-party protocols, guarded places and failure atomicity |
 | `labels.md` | labels, label variables, lengths of slices, the label check over Core and its proof, and constant-time mode |
 | `costs.md` | how declared costs are computed, how callees are charged, and costs in the sizes of the arguments |
-| `compiler.md` | the checks of the compile and the link, the inliner, `lower` and its memory model, and the premises of the headline |
+| `compiler.md` | the checks of the compile and the link, the inliner, the scalar operations, `lower` and its memory model, and the premises of the headline |
 | `backends.md` | the shared backend layer, each target, object formats, operating systems and results through a hidden pointer |
 | `io.md` | byte slices through externs and system calls, files, sockets and buffered I/O |
 | `examples.md` | the larger example programs: what each proves and what is only tested |

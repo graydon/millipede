@@ -528,6 +528,8 @@ partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option 
     throwErrorAt a "a size has no bitwise operations"
   if s == .u8 && (op == .shl || op == .shr) then
     throwErrorAt a "a byte is not shifted; widen it with `toUInt64` first"
+  if s != .u64 && op == .mulHi then
+    throwErrorAt a "`mulHi` applies to words; widen the operands with `toUInt64` first"
   return .bin op s a' b'
 
 /-- Check a checked arithmetic operation `+?`, `-?` or `*?`, whose value is a `Result`. -/
@@ -679,6 +681,8 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     let s ← expectScalar args[0]! a.ty "the operand of min"
     let n ← evalStaticNat args[1]!
     return .minLit a s n
+  if callee? == some ``Millipede.mulHi && args.size == 2 then
+    return ← arith ctx .mulHi args[0]! args[1]! expected
   if callee? == some ``Millipede.replace then
     throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
   if callee? == some ``Millipede.Q.conv && args.size == 1 then

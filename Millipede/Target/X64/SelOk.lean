@@ -70,6 +70,7 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   have operands : Operands ctx lhs rhs x y state := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
+  case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
   -- a multiplication, division or remainder by a power of two runs as a shift or a mask
   case mul | udiv | urem =>
     simp only [selectBin]
@@ -146,7 +147,7 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
   have key : (selectBin ctx pc dst op lhs rhs).all
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
     cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
-      simp only [selectAlu, selectMul, selectSetcc, selectDiv, Sel.finish, List.all_append,
+      simp only [selectAlu, selectMul, selectSetcc, selectDiv, selectMulHi, wideStart, wideRestore, Sel.finish, List.all_append,
         List.all_cons, List.all_nil, List.all_map, Function.comp_def,
         all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
         all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>
