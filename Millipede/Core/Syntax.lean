@@ -58,15 +58,16 @@ inductive BinOp where
   | bxor
   /-- shift left, defined when the shift is below the width -/
   | shl
-  /-- logical shift right, defined when the shift is below the width -/
+  /-- shift right, logical on an unsigned type and arithmetic on a signed one, defined when the
+  shift is below the width -/
   | shr
   /-- `==` -/
   | eq
   /-- `!=` -/
   | ne
-  /-- unsigned `<` -/
+  /-- `<`, signed on a signed type -/
   | lt
-  /-- unsigned `≤` -/
+  /-- `≤`, signed on a signed type -/
   | le
   deriving DecidableEq, Repr, Inhabited
 
@@ -92,6 +93,13 @@ inductive UnOp where
   | toU8W
   /-- `toUsize`, defined when the value is at most `Word.max` -/
   | toUsize
+  /-- a conversion to `target` that keeps the integer a value stands for, defined when the target
+  holds it; Core's checks admit it only where the operand or the target is a signed or 32-bit
+  type -/
+  | conv (target : Scalar)
+  /-- a conversion to `target` that keeps the integer modulo the target's size, which reinterprets
+  the bits between types of one width and keeps the low bits when narrowing -/
+  | convW (target : Scalar)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The signature of a function, which is all that a caller sees of it besides its contract and

@@ -50,13 +50,41 @@ def Scalar.size (width : Width) : Scalar → Nat
   | .u8 => 256
   | .bool => 2
   | .usize => 2 ^ width.bits
+  | .i64 => 2 ^ 64
+  | .u32 => 2 ^ 32
 
 /-- The number of bits a scalar type is shifted within: 64 for a `UInt64`, 8 for a byte. A
 `Bool` and a `usize` take no shifts, so their shift width is 0. -/
 def Scalar.shiftBits : Scalar → Nat
-  | .u64 => 64
+  | .u64 | .i64 => 64
+  | .u32 => 32
   | .u8 => 8
   | .bool | .usize => 0
+
+/-- Whether a scalar type is signed, so that its number is the two's-complement pattern of an
+integer that may be negative. -/
+def Scalar.signed : Scalar → Bool
+  | .i64 => true
+  | _ => false
+
+/-- The integer that the number `n` of a scalar of type `ty` stands for: the number itself for an
+unsigned type, and for a signed type the number less the type's size when its top bit is set. -/
+def Scalar.toInt (width : Width) (ty : Scalar) (n : Nat) : Int :=
+  if ty.signed && decide (ty.size width ≤ 2 * n) then (n : Int) - ty.size width else n
+
+/-- The smallest integer of a scalar type: 0, or minus half the size for a signed type. -/
+def Scalar.minInt (width : Width) (ty : Scalar) : Int :=
+  if ty.signed then -((ty.size width / 2 : Nat) : Int) else 0
+
+/-- The largest integer of a scalar type: one less than the size, or than half the size for a
+signed type. -/
+def Scalar.maxInt (width : Width) (ty : Scalar) : Int :=
+  if ty.signed then ((ty.size width / 2 : Nat) : Int) - 1 else (ty.size width : Int) - 1
+
+/-- The number that holds an integer in a scalar type: the integer modulo the type's size, which
+for a signed type is its two's-complement pattern. -/
+def Scalar.ofInt (width : Width) (ty : Scalar) (i : Int) : Nat :=
+  (i % (ty.size width : Int)).toNat
 
 /-- A path into a store: the absolute level of a cell, counted from the oldest cell, and the
 fields and elements selected inside the cell's value. A reference holds a path, and because a
@@ -136,6 +164,8 @@ abbrev u64 (n : Nat) : Val := .scalar .u64 n
 abbrev u8 (n : Nat) : Val := .scalar .u8 n
 /-- A `usize` value. -/
 abbrev usize (n : Nat) : Val := .scalar .usize n
+/-- An `Int64` value, given by its two's-complement pattern. -/
+abbrev i64 (n : Nat) : Val := .scalar .i64 n
 /-- A `Bool` value, which is 1 for `true` and 0 for `false`. -/
 abbrev bool (b : Bool) : Val := .scalar .bool (if b then 1 else 0)
 /-- The `Result` value `ok v`, constructor 0 of `Ty.result`. -/

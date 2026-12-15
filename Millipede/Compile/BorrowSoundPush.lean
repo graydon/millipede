@@ -302,7 +302,8 @@ theorem refFree_of_apply {v : Val} :
       (∀ w op ty a b, CheckedOp.apply w op ty a b = some v → refFree v = true) ∧
       (∀ w op ty a, UnOp.apply w op ty a = some v → refFree v = true) := by
   refine ⟨fun w op ty a b h => ?_, fun w op ty a b h => ?_, fun w op ty a h => ?_⟩ <;>
-    cases op <;> simp only [BinOp.apply, CheckedOp.apply, UnOp.apply, Scalar.result] at h <;>
+    cases op <;> simp only [BinOp.apply, BinOp.applyNat, BinOp.applySigned, CheckedOp.apply,
+      UnOp.apply, Scalar.result] at h <;>
     (repeat' split at h) <;> simp_all <;> subst h <;> rfl
 
 theorem pure_eq_ok {α : Type} {a b : α} (h : (pure a : Except String α) = .ok b) : b = a :=
@@ -336,7 +337,7 @@ theorem keeps_un (ctx : Ctx) (op : UnOp) (ty : Scalar) (a : Atom) : Keeps ctx (.
     obtain ⟨v, hv, rfl⟩ := h; exact ⟨rfl, v, rfl, refFree_of_apply.2.2 _ _ _ _ hv⟩
   · simp only [borrowExp, bind, Except.bind] at h; (repeat' split at h) <;> cases h; rfl
   · simp only [Check.typeOf, Check.unTy, bind, Except.bind] at h; (repeat' split at h) <;> cases h
-    exact ⟨_, rfl, by split at * <;> cases ‹_ = Except.ok _› <;> rfl⟩
+    exact ⟨_, rfl, by (repeat' split at *) <;> cases ‹_ = Except.ok _› <;> rfl⟩
 
 theorem keeps_len (ctx : Ctx) (p : Place) : Keeps ctx (.len p) := by
   refine keeps_of_refFree_value (fun _ _ => by simp [cvisits]) (fun _ _ _ _ h => ?_)

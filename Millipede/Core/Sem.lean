@@ -152,10 +152,16 @@ def Scalar.hasArith : Scalar → Bool
   | .bool => false
   | _ => true
 
+/-- Whether a scalar type has the checked arithmetic, whose `Result` reports an overflow: the
+unsigned words, bytes and sizes. -/
+def Scalar.hasChecked : Scalar → Bool
+  | .u64 | .u8 | .usize => true
+  | _ => false
+
 /-- Whether a scalar type has the wrapping arithmetic and the shifts: the words and bytes, whose
 width does not depend on the target. -/
 def Scalar.hasWrap : Scalar → Bool
-  | .u64 | .u8 => true
+  | .u64 | .u8 | .i64 | .u32 => true
   | .bool | .usize => false
 
 /-- Whether a scalar type has the bitwise operations: every type but `usize`. -/
@@ -167,9 +173,50 @@ def Scalar.hasBits : Scalar → Bool
 def Scalar.result (ty : Scalar) (ok : Bool) (value : Nat) : Option Val :=
   if ok then some (.scalar ty value) else none
 
-/-- A binary operation on the numbers of two scalars of type `ty`, or `none` when its obligation
-fails or the type does not have it. -/
-def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+/-- Whether the meaning of an operation depends on the signedness of its type: the plain
+arithmetic, the right shift and the ordering comparisons. -/
+def BinOp.isSigned : BinOp → Bool
+  | .add | .sub | .mul | .div | .mod | .shr | .lt | .le => true
+  | _ => false
+
+/-- Whether an integer lies in the range of a scalar type. -/
+def Scalar.fits (width : Width) (ty : Scalar) (i : Int) : Bool :=
+  decide (ty.minInt width ≤ i ∧ i ≤ ty.maxInt width)
+
+/-- The smallest `Int64` is `-2^63`. -/
+theorem Scalar.minInt_i64 (width : Width) : Scalar.minInt width .i64 = -9223372036854775808 := by
+  simp only [Scalar.minInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
+
+/-- The largest `Int64` is `2^63 - 1`. -/
+theorem Scalar.maxInt_i64 (width : Width) : Scalar.maxInt width .i64 = 9223372036854775807 := by
+  simp only [Scalar.maxInt, Scalar.signed, Scalar.size, ↓reduceIte]; rfl
+
+/-- An integer fits an `Int64` when it lies between `-2^63` and `2^63 - 1`. -/
+theorem Scalar.fits_i64 (width : Width) (i : Int) :
+    Scalar.fits width .i64 i = decide (-9223372036854775808 ≤ i ∧ i ≤ 9223372036854775807) := by
+  rw [Scalar.fits, Scalar.minInt_i64, Scalar.maxInt_i64]
+
+/-- A binary operation on the numbers of two scalars of a signed type `ty`, read as the integers
+they stand for, or `none` when its obligation fails. Division truncates toward zero, and the
+right shift is arithmetic. Division is defined when the divisor is not zero and the quotient is not
+the one that overflows, the smallest integer divided by -1. -/
+def BinOp.applySigned (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+  let x := ty.toInt width a
+  let y := ty.toInt width b
+  match op with
+  | .add => ty.result (ty.fits width (x + y)) (ty.ofInt width (x + y))
+  | .sub => ty.result (ty.fits width (x - y)) (ty.ofInt width (x - y))
+  | .mul => ty.result (ty.fits width (x * y)) (ty.ofInt width (x * y))
+  | .div => ty.result (y != 0 && !(x == ty.minInt width && y == -1)) (ty.ofInt width (x.tdiv y))
+  | .mod => ty.result (y != 0) (ty.ofInt width (x.tmod y))
+  | .shr => ty.result (decide (b < ty.shiftBits)) (ty.ofInt width (x >>> b))
+  | .lt => some (.bool (decide (x < y)))
+  | .le => some (.bool (decide (x ≤ y)))
+  | _ => none
+
+/-- A binary operation on the numbers of two scalars of type `ty` read as natural numbers, or
+`none` when its obligation fails or the type does not have it. -/
+def BinOp.applyNat (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
   let size := ty.size width
   match op with
   | .add => ty.result (ty.hasArith && decide (a + b < size)) (a + b)
@@ -191,16 +238,34 @@ def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option 
   | .lt => some (.bool (decide (a < b)))
   | .le => some (.bool (decide (a ≤ b)))
 
+/-- A binary operation on the numbers of two scalars of type `ty`, or `none` when its obligation
+fails or the type does not have it. A signed type's arithmetic, right shift and comparisons are
+`BinOp.applySigned`'s, and every other operation reads the numbers as natural numbers. -/
+def BinOp.apply (width : Width) (op : BinOp) (ty : Scalar) (a b : Nat) : Option Val :=
+  if ty.signed && op.isSigned then BinOp.applySigned width op ty a b
+  else BinOp.applyNat width op ty a b
+
+/-- An operation whose meaning does not depend on signedness, or one on an unsigned type, reads
+the numbers as natural numbers. -/
+theorem BinOp.apply_of_nat {width : Width} {op : BinOp} {ty : Scalar} {a b : Nat}
+    (h : (ty.signed && op.isSigned) = false) : op.apply width ty a b = op.applyNat width ty a b :=
+  by simp [BinOp.apply, h]
+
 /-- A checked operation, whose value is `ok r` when the result `r` fits and `err ()` when it
-does not. -/
+does not. A signed type has no checked operations. -/
 def CheckedOp.apply (width : Width) (op : CheckedOp) (ty : Scalar) (a b : Nat) : Option Val :=
   let size := ty.size width
-  if ty.hasArith then
+  if ty.hasChecked then
     match op with
     | .add => some (if a + b < size then .ok (.scalar ty (a + b)) else .err .unit)
     | .sub => some (if b ≤ a then .ok (.scalar ty (a - b)) else .err .unit)
     | .mul => some (if a * b < size then .ok (.scalar ty (a * b)) else .err .unit)
   else none
+
+/-- A checked operation that gives a value is on a type that has the checked arithmetic. -/
+theorem CheckedOp.hasChecked_of_apply {width : Width} {op : CheckedOp} {ty : Scalar} {a b : Nat}
+    {v : Val} (h : CheckedOp.apply width op ty a b = some v) : ty.hasChecked = true := by
+  simp only [CheckedOp.apply] at h; split at h <;> simp_all
 
 /-- A unary operation on the number of a scalar of type `ty`, or `none` when its obligation fails
 or the type does not have it. -/
@@ -208,13 +273,82 @@ def UnOp.apply (width : Width) (op : UnOp) (ty : Scalar) (a : Nat) : Option Val 
   match op with
   | .not =>
     match ty with
-    | .u64 | .u8 => some (.scalar ty (ty.size width - 1 - a))
+    | .u64 | .u8 | .i64 | .u32 => some (.scalar ty (ty.size width - 1 - a))
     | .bool => some (.scalar .bool (1 - a))
     | .usize => none
   | .toU64 => some (.u64 a)
   | .toU8 => if a < 256 then some (.u8 a) else none
   | .toU8W => some (.u8 (a % 256))
   | .toUsize => if a ≤ width.max then some (.usize a) else none
+  | .conv target =>
+    let x := ty.toInt width a
+    if ty != .bool && target != .bool && target.fits width x then
+      some (.scalar target (target.ofInt width x))
+    else none
+  | .convW target =>
+    if ty.hasWrap && target.hasWrap then
+      some (.scalar target (target.ofInt width (ty.toInt width a)))
+    else none
+
+/-- The only signed type is `Int64`. -/
+theorem Scalar.eq_i64 {s : Scalar} (h : s.signed = true) : s = .i64 := by
+  cases s <;> simp_all [Scalar.signed]
+
+/-- Every scalar's size divides `2^64`. -/
+theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 := by
+  cases s <;> simp only [Scalar.size]
+  case usize => rcases width.valid with h | h <;> simp [h] <;> decide
+  all_goals decide
+
+/-- The number that holds the integer a number stands for, in a type of any size, is the number
+modulo that size: the integer and the number differ by a multiple of `2^64`. -/
+theorem Scalar.ofInt_toInt {width : Width} {s t : Scalar} {x : Nat} :
+    t.ofInt width (s.toInt width x) = x % t.size width := by
+  obtain ⟨k, hk⟩ := Scalar.size_dvd width t
+  simp only [Scalar.ofInt, Scalar.toInt]
+  split
+  · rename_i hsg
+    simp only [Bool.and_eq_true] at hsg
+    obtain rfl := Scalar.eq_i64 hsg.1
+    have : ((x : Int) - ((Scalar.size width .i64 : Nat) : Int)) =
+        (x : Int) + ((t.size width : Nat) : Int) * (-(k : Int)) := by
+      rw [show Scalar.size width .i64 = 2 ^ 64 from rfl, hk]; push_cast
+      rw [Int.mul_neg, Int.sub_eq_add_neg]
+    rw [this, Int.add_mul_emod_self_left]
+    omega
+  · omega
+
+/-- A conversion that keeps the integer keeps the number, which the target holds: the number is
+the canonical word of both types. -/
+theorem UnOp.conv_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
+    (h : (UnOp.conv t).apply width s x = some v) (hx : x < s.size width) :
+    v = .scalar t x ∧ x < t.size width := by
+  simp only [UnOp.apply] at h
+  split at h <;> simp only [reduceCtorEq, Option.some.injEq] at h
+  subst h
+  rename_i hc
+  simp only [Bool.and_eq_true] at hc
+  obtain ⟨-, fit⟩ := hc
+  rw [Scalar.ofInt_toInt]
+  suffices lt : x < t.size width from ⟨by rw [Nat.mod_eq_of_lt lt], lt⟩
+  simp only [Scalar.fits, Scalar.minInt, Scalar.maxInt, Scalar.toInt] at fit
+  replace fit := of_decide_eq_true fit
+  cases hs : s.signed
+  · simp only [hs, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at fit
+    split at fit <;> omega
+  · obtain rfl := Scalar.eq_i64 hs
+    cases ht : t.signed
+    · simp only [ht, Bool.false_eq_true, ↓reduceIte, hs, Bool.true_and] at fit
+      split at fit <;> omega
+    · obtain rfl := Scalar.eq_i64 ht
+      exact hx
+
+/-- A conversion that wraps keeps the number modulo the target's size. -/
+theorem UnOp.convW_number {width : Width} {t s : Scalar} {x : Nat} {v : Val}
+    (h : (UnOp.convW t).apply width s x = some v) : v = .scalar t (x % t.size width) := by
+  simp only [UnOp.apply] at h
+  split at h <;> simp only [reduceCtorEq, Option.some.injEq] at h
+  rw [← h, Scalar.ofInt_toInt]
 
 /-! ## Atoms and places -/
 

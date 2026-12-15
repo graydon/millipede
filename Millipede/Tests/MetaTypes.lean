@@ -112,4 +112,29 @@ mp def fn (x : Nat → Nat) : Unit := ()
 #guard_msgs in
 mp def unknown (x : &mut Foo UInt8) : Unit := ()
 
+/-! The signed and 32-bit integers. An `Int64` is held as its two's-complement bits, so a negative
+numeral is a literal of its bits, and a contract reads an `Int64` as its integer. A conversion
+between `Int64` and a word either keeps the integer, with the obligation that the target holds it,
+or reinterprets the bits. -/
+
+mp def negate (x : Int64) requires -100 ≤ x ∧ x ≤ 100 : Int64 := x * -1
+mp def half (x : Int64) : Int64 := x >>> 1
+mp def quot (x : Int64) (y : Int64) requires y ≠ 0 ∧ y ≠ -1 : Int64 := x / y
+mp def below (x : Int64) : Bool := x < -1
+mp def wide (x : UInt32) : UInt64 := x.toUInt64
+mp def narrow (x : UInt64) requires x < 2 ^ 32 : UInt32 := x.toUInt32
+mp def signedOf (x : UInt64) : Int64 := bitsToInt64 x
+mp def wordOf (x : Int64) : UInt64 := bitsToUInt64 x
+mp def toSize (x : Int64) requires 0 ≤ x ∧ x ≤ 4294967295 : usize := x.toUsize
+
+/-- error: a negative numeral is an Int64, but UInt64 is expected -/
+#guard_msgs in
+mp def negWord (x : UInt64) : UInt64 := x + -1
+
+/--
+error: checked arithmetic applies to unsigned types; an Int64's arithmetic has the obligation that its result fits
+-/
+#guard_msgs in
+mp def checkedSigned (x : Int64) : Result Unit Int64 := x +? 1
+
 end MetaTypes

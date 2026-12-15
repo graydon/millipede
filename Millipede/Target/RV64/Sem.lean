@@ -29,7 +29,9 @@ entry, because the psABI passes the result's address in `a0` and does not return
 namespace Millipede.RV64
 
 /-- The value of a register operation. A division by zero gives all ones and a remainder by zero
-gives the dividend, and a shift takes its count modulo 64, as the processor does. -/
+gives the dividend, and a shift takes its count modulo 64, as the processor does. A signed
+division of the smallest word by -1 gives the smallest word and its remainder 0, which `sdiv` and
+`srem` give. -/
 def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   match op with
   | .add => lhs + rhs
@@ -44,6 +46,10 @@ def RegOp.eval (op : RegOp) (lhs rhs : BitVec 64) : BitVec 64 :=
   | .mulhu => BitVec.ofNat 64 (lhs.toNat * rhs.toNat / 2 ^ 64)
   | .divu => if rhs = 0 then BitVec.allOnes 64 else lhs / rhs
   | .remu => if rhs = 0 then lhs else lhs % rhs
+  | .sra => lhs.sshiftRight (rhs.toNat % 64)
+  | .slt => if lhs.slt rhs then 1 else 0
+  | .div => if rhs = 0 then BitVec.allOnes 64 else lhs.sdiv rhs
+  | .rem => if rhs = 0 then lhs else lhs.srem rhs
 
 /-- The value of an immediate operation on a register and the sign-extended immediate. -/
 def ImmOp.eval (op : ImmOp) (src : BitVec 64) (imm : Int) : BitVec 64 :=

@@ -823,9 +823,9 @@ linearized code returns the same result words, memory, events and cost. The proo
 simulation in which a Flat state corresponds to the Lin state with the same slots, memory and world,
 and every jump finds its label because the labels are distinct.
 
-## The branch pass and register allocation
+## The branch pass, dead stores and register allocation
 
-Both passes are proved by translation validation. An unproved pass proposes its output, a checker
+The branch pass and register allocation are proved by translation validation. An unproved pass proposes its output, a checker
 proved sound compares it with the input, and the compile fails when the checker refuses.
 
 The branch pass turns a test of a slot that holds a comparison into a compare and conditional jump.
@@ -842,7 +842,15 @@ where calls keep it. `AllocCheck.sound` proves that the new function returns wha
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
-`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the two, for every target, under any two
+Between the two, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean` replaces a store by `tick 0`
+when a later store of the same width through the same address operand and offset writes the same
+bytes, with only stores, ticks and instructions that set other locations between them. An inline
+callee that returns a structure zeroes its slot before storing every field, and these are the stores
+it drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
+`dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
+simulation in which the memories differ only in bytes that a store still ahead overwrites.
+
+`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the three, for every target, under any two
 settings that agree but for junk words and the registers a call destroys.
 
 ## Selection
