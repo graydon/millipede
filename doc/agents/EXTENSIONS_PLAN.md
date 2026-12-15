@@ -299,6 +299,18 @@ by any script, and whether to delete them is the owner's call.
   monitor says counters strictly increase within each session, and a seeded window that accepts
   everything fails the run. It makes about 2.2 system calls a packet and spends 20 to 50 times
   boringtun's CPU. The TUN path has never run here, since there is no `/dev/net/tun`.
+- O2, the AEAD's speed (after the round): keep. It went from 9 to 43 MB/s, 8.8 times slower than
+  scalar OpenSSL. Multiplying or dividing by a power of two on x86-64 became a shift or a mask
+  (1.4 times), ChaCha20's state became sixteen fields instead of an array (2.9 times on the
+  block), and encryption writes a key-stream word's four bytes in place instead of calling a
+  writer per byte. The contracts and the equality with RFC 8439 are unchanged. What remains is
+  code generation: 417 of `doubleRoundStep`'s 705 instructions are moves.
+- LIT, byte-string literals (after the round): keep, at 62 library lines. `"text"`, `#b"…"`,
+  `#x"…"` and `&"…"` expand to the `#v[…]` of their bytes, and the swept modules' stored
+  statements did not change.
+- B1, build time (after the round): keep. Programs load a library of only the elaborator's modules,
+  linked once, so examples start about 100 s earlier. The clean build is still over five
+  minutes, and its longest chain now runs through the WireGuard modules.
 - P3, an LZ4 codec with a CRC-32 frame: the decoder is proved safe on every input, automatically,
   with a declared cost linear in its input, and the encoder and both reactors are proved. They
   interoperate with liblz4 in both directions, and the round trip is tested, not proved. Cursors,
