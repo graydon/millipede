@@ -60,7 +60,7 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   those needs the backend to take the target's width, which would change `runFn`'s signature.
 - Constant folding is proved rather than validated: its rewriting is a function of facts
   computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
-  labels are checked by `ConstFold.hintsOk`. The module is 746 lines with its proofs. It keeps facts across a label only when every
+  labels are checked by `ConstFold.hintsOk`. The module is 751 lines with its proofs. It keeps facts across a label only when every
   jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
   none.
 - A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
