@@ -195,13 +195,14 @@ describes the proofs of the compiler.
   theorem fails, so their calls prove the fit at the call.
 - The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
   failed attempt at `putBytes` of `Examples/WireA` ran to 7 MB and took 85 s to print.
-- Every module of `MillipedeLib` and of the examples loads the library's shared object as a plugin,
-  so none starts until the whole library is compiled and linked, about 245 s into a clean build.
-  After that the longest chain ran through `Examples/Lz4Block`, `Lz4Frame` and `Lz4` to the LZ4
-  program's test, and `Lz4Block` took four fifths of it, most of that in the written proof of
-  `decodeBlock`. Split into `Lz4Decode` and `Lz4Encode`, with a function per part of a sequence,
-  the codec takes about 35 and 110 seconds where `Lz4Block` took about 230. The next chain runs
-  through `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
+- Every module of a program loads the shared object of `MillipedeElab`, the modules the elaborator
+  runs or cites, so none starts until those are compiled and linked, about 135 s into a clean
+  build, while the proofs about the compiler build beside the programs. `scripts/build-profile.sh`
+  prints the times and the critical path. The longest chain after the shared object runs through
+  `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgPeer` takes about
+  150 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
+  `GzipTool`. The LZ4 codec has a function for each part of a sequence, and its modules
+  `Lz4Decode` and `Lz4Encode` take about 35 and 120 s.
 
 ## Known limits
 

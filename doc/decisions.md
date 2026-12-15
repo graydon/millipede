@@ -48,6 +48,13 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
 - Programs written in Millipede, the library and the examples, are not precompiled, because Lake
   rebuilds every importer of a precompiled module when one of its bodies changes, and their normal
   forms cannot run anyway. The compiler library stays precompiled, as the owner asked.
+- The compiler is compiled into two shared objects rather than one for each module, so the C
+  compiler runs beside the elaborator instead of between a module and its importers.
+  `MillipedeElab` holds the modules the elaborator runs or cites and every module they import, and
+  each module of a program loads its shared object, so a program waits only for those modules.
+  `Millipede` holds the rest of the compiler and its proofs, which the tests load. `lakefile.toml`
+  lists the modules of `MillipedeElab`, and a module one of them imports is added to the list,
+  because otherwise the two shared objects need each other and Lake reports a cycle.
 - `mp` commands run only in modules without `import all`. Linking reads objects in a separate
   link-only file that is not a module.
 - The theorem of one function assumes of the program only that the symbols the function calls
@@ -296,12 +303,10 @@ change that adds to it adds a line.
 
 ## Tests that import programs
 
-A precompiled module that imports a module of `Millipede/Lib/` or `Millipede/Examples/` fails with
-"invalid environment extension, 'Millipede.Meta.declExt' has already been used". Lake loads, for a
-precompiled module, the shared library of each precompiled module it imports, and for a module that
-is not precompiled the whole `libmillipede_Millipede.so`, so such a test loads two copies of the
-elaborator's native code, and the second registers every persistent extension again. So a test that
-imports a program goes in its own module under `Millipede/Tests/Programs/`, imported by
+A test that imports a module of `Millipede/Lib/` or `Millipede/Examples/` is not precompiled.
+Lake loads, for a precompiled module, the shared object of every library it imports from, so it
+would compile every module of the programs' libraries into C and link them for one such test. So a
+test that imports a program goes in its own module under `Millipede/Tests/Programs/`, imported by
 `Millipede/Tests/Programs.lean`. Its library, `MillipedeTestsPrograms`, is not precompiled and is
 declared last in `lakefile.toml`, `Millipede.Tests` does not import it, and the gate builds it as
 "build program tests". Its tests run in the interpreter.
