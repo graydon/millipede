@@ -71,10 +71,8 @@ branches all change `Backend.passes`, so they conflict there.
 
 ## How a merge is done
 
-From the main checkout, `git merge --no-ff --no-commit <branch>`, then the gate: build the targets
-Millipede, Millipede.Tests, MillipedeLib, Millipede.Examples, Millipede.Tests.Programs and
-MillipedeMulti; then `scripts/audit.sh`, `test-meta-audit.sh`, `test-generated.sh --update` with
-nothing else building and its removals read, `test-multimodule.sh`, `test-examples.sh`,
-`quick.sh`, `test-elab-lib.sh`, `test-modularity.sh` and `loc.sh`. Commit with `--no-gpg-sign`
-only when every step is green. When several branches merge at once, merge each into a temporary
-branch by its own command, gate the result, and fast-forward main.
+From the main checkout, `git merge --no-ff --no-commit <branch>`, then the gate: `scripts/gate.sh`
+and `lake build MillipedeLib MillipedeMulti`, and `scripts/test-generated.sh --update` with nothing
+else building, its removals read. Commit with `--no-gpg-sign` only when every step is green. When
+several branches merge at once, merge each into a temporary branch by its own command, gate the
+result, and fast-forward main.
