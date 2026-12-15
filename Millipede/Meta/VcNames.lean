@@ -194,6 +194,79 @@ def closeContradiction (goal : MVarId) : MetaM Bool := goal.withContext do
       goal.assign (← mkAbsurd (← goal.getType) decls[i]!.toExpr d.toExpr); return true
   return false
 
+/-- The types of the named constants that the automation reads as their values. -/
+def numericTypes : List Name :=
+  [``Nat, ``Int, ``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize, ``Int8, ``Int16, ``Int32, ``Int64]
+
+/-- The operations on two numbers that a named constant's value may apply. -/
+def numericOps : List Name :=
+  [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HDiv.hDiv, ``HMod.hMod, ``HPow.hPow, ``HAnd.hAnd,
+   ``HOr.hOr, ``HXor.hXor, ``HShiftLeft.hShiftLeft, ``HShiftRight.hShiftRight]
+
+/-- The modules whose constants a proof names as they are: Lean's and the elaborator's, whose
+lemmas are stated of the names, as `Scalar.toNat_lt` is of `sizeMax`. -/
+def keepsNames (env : Environment) (c : Name) : Bool :=
+  match env.getModuleIdxFor? c with
+  | none => false
+  | some i =>
+    let m := env.header.moduleNames[i.toNat]!
+    [`Init, `Std, `Lean, `Millipede.Meta, `Millipede.Core].any (·.isPrefixOf m)
+
+/-- The value of `c` when it is a named constant: an `abbrev` of a program's module, of a type of
+`numericTypes`, whose value is a numeral or arithmetic of `numericOps` on numerals and other named
+constants. A `def`, such as the prime of Poly1305, keeps its name, since lemmas are stated of it
+and `rw` matches it only as written, where it sees through an `abbrev`. -/
+partial def constValue? (env : Environment) (c : Name) : Option Expr := do
+  let some (.defnInfo info) := env.find? c | none
+  guard (info.hints matches .abbrev && info.levelParams.isEmpty && !keepsNames env c)
+  let .const ty [] := info.type | none
+  guard (numericTypes.contains ty)
+  guard (isNumeric info.value)
+  return info.value
+where
+  /-- Whether `e` is a numeral or arithmetic on numerals and named constants. -/
+  isNumeric (e : Expr) : Bool :=
+    match e with
+    | .lit (.natVal _) => true
+    | .mdata _ e => isNumeric e
+    | .const c [] => (constValue? env c).isSome
+    | _ =>
+      let args := e.getAppArgs
+      match e.getAppFn with
+      | .const f _ =>
+        if f == ``OfNat.ofNat && args.size == 3 then args[1]!.isRawNatLit
+        else if numericOps.contains f && args.size == 6 then isNumeric args[4]! && isNumeric args[5]!
+        else if f == ``Neg.neg && args.size == 3 then isNumeric args[2]!
+        else false
+      | _ => false
+
+/-- `e` with each named constant replaced by its value, and the constants of the values in turn,
+which is `e` up to unfolding definitions. -/
+partial def unfoldConsts (e : Expr) : MetaM Expr := do
+  let env ← getEnv
+  let values := e.getUsedConstants.filterMap fun c => (constValue? env c).map (c, ·)
+  if values.isEmpty then return e
+  unfoldConsts <| e.replace fun
+    | .const c [] => values.find? (·.1 == c) |>.map (·.2)
+    | _ => none
+
+/-- `mp_unfold_consts` reads each named constant of the goal and of its hypotheses as its value,
+so that `omega`, which reads a name as an unknown, sees the number. A named constant is an
+`abbrev` of a program's module, such as `public abbrev roundCount : Nat := 10`, of a type of
+`numericTypes`, whose value is a numeral or arithmetic on numerals and other such constants. The
+goal changes only up to unfolding definitions, and the tactic never fails. -/
+elab "mp_unfold_consts" : tactic => liftMetaTactic fun goal => goal.withContext do
+  let mut goal := goal
+  let target ← instantiateMVars (← goal.getType)
+  let target' ← unfoldConsts target
+  if target' != target then goal ← goal.replaceTargetDefEq target'
+  for d in ← getLCtx do
+    if d.isImplementationDetail || d.isLet || !(← isProp d.type) then continue
+    let ty ← instantiateMVars d.type
+    let ty' ← unfoldConsts ty
+    if ty' != ty then goal ← goal.replaceLocalDeclDefEq d.fvarId ty'
+  return [goal]
+
 /-- `mp_name_vcs` names each goal by where it comes from, after `vcgen`. -/
 elab "mp_name_vcs" : tactic => do
   let goals ← getUnsolvedGoals
@@ -212,8 +285,9 @@ elab "mp_name_vcs" : tactic => do
 /-- `mp_vcgen [lemmas]` proves the specification of the function that `mp prove` proves by
 `vcgen`, with its body, precondition and postcondition unfolded and the extra `lemmas`, and names
 each goal left by where it comes from and its hypotheses by the source. The parameters are
-introduced under their names. A loop's static bound, which is a fact about numbers, is discharged,
-and so is a goal whose hypotheses contradict each other. -/
+introduced under their names. Each goal reads its named constants as numbers, as
+`mp_unfold_consts` does. A loop's static bound, which is a fact about numbers, is discharged, and
+so is a goal whose hypotheses contradict each other. -/
 syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
 
 @[tactic mpVcgen] def evalMpVcgen : Tactic := fun stx => do
@@ -237,10 +311,12 @@ syntax (name := mpVcgen) "mp_vcgen" (" [" term,* "]")? : tactic
   let args := args.push ⟨erase.raw⟩
   evalTactic (← `(tactic| vcgen [$args,*]))
   evalTactic (← `(tactic| mp_name_vcs))
-  -- a loop's bound is a fact about numbers that the range's bounds give
+  -- a named constant is read as its number, and a loop's bound is a fact about numbers that the
+  -- range's bounds give
   let mut out := #[]
   for g in ← getUnsolvedGoals do
     setGoals [g]
+    evalTactic (← `(tactic| mp_unfold_consts))
     if (`loop_limit).isPrefixOf (← g.getTag) then
       evalTactic (← `(tactic| try (simp only [Millipede.Scalar.toNat_usize,
         Millipede.Scalar.toNat_u64, Millipede.Scalar.toNat_u8] <;> omega)))

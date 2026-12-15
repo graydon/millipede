@@ -25,6 +25,9 @@ variable {ℓ : Secrecy}
 /-- The longest message the hash takes from a slice, the largest datagram of UDP. -/
 public abbrev maxLen : Nat := 65536
 
+/-- The rounds of the compression function, one per row of the message schedule. -/
+public abbrev roundCount : Nat := 10
+
 /-- A byte masked to its low four bits is below 16, the obligation of an index into a block. -/
 @[grind .] public theorem toNat_and_15_lt (x : UInt8) : (x &&& 15).toNat < 16 :=
   Nat.lt_of_le_of_lt (UInt8.toNat_and x 15 ▸ Nat.and_le_right) (by decide)
@@ -100,7 +103,7 @@ set_option mp.autoProve false in
 -- Round `r` of the compression of the block `m` into the working vector `v`, which reads the
 -- message words in the order of row `r` of the schedule `sig`.
 mp def round (v : &mut Arr (Labeled ℓ UInt64) 16) (m : &Arr (Labeled ℓ UInt64) 16)
-    (sig : &Arr UInt8 160) (r : usize) requires r < 10
+    (sig : &Arr UInt8 160) (r : usize) requires r < roundCount
     ensures sig = sigmaTab → Words (nats v) →
       Words (nats v') ∧ nats v' = Rfc7693.round (nats m) r (nats v) : Unit := do
   let s := r * 16
@@ -230,7 +233,7 @@ mp def compress (h : &mut Arr (Labeled ℓ UInt64) 8) (m : &Arr (Labeled ℓ UIn
     0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F ^^^ (t &&& 0xffffffff),
     0x9B05688C ^^^ (t >>> 32), if last then 0x1F83D9AB ^^^ 0xffffffff else 0x1F83D9AB,
     0x5BE0CD19]
-  for r in 0...<10 invariant pref _ => sig = sigmaTab → Words (nats v) →
+  for r in 0...<roundCount invariant pref _ => sig = sigmaTab → Words (nats v) →
       Words (nats v') ∧ nats v' = Rfc7693.rounds (nats m) pref.length (nats v) do
     round (&mut v) (&m) (&sig) r
   for i in 0...<8 invariant pref _ =>

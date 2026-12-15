@@ -704,6 +704,16 @@ mp prove alloc by
   all_goals grind
 ```
 
+A size, limit or protocol constant is a named `abbrev`, such as
+`public abbrev roundCount : Nat := 10`, and a contract or invariant may name it where it would
+write the number. A named constant is an `abbrev` of `Nat`, `Int` or a fixed-width integer type
+whose value is a numeral or arithmetic on numerals and other named constants; a `def` keeps its
+name. `mp def` states
+`f.Pre` and `f.Post` with each named constant replaced by its value, and `mp_vcgen` does the same
+in every goal and hypothesis, so `omega`, which reads a name as an unknown,
+reads the number, and no proof names the constant. The tactic `mp_unfold_consts` does it
+in a goal that a proof makes by other means.
+
 The command `#mp_open` lists the unproved theorems of the current module's functions, as in
 `f: [f.spec, f.contract]`, and `#mp_module` shows the module's functions as core terms.
 
