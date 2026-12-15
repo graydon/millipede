@@ -692,6 +692,43 @@ fn main_run(wg: &Path, keys: &Keys, rounds: u32) -> Vec<String> {
     failures
 }
 
+/// The measurement of `--bench`: 1400-byte packets each way through one session, with the CPU
+/// time `wg` takes for each and that of boringtun's encapsulate and decapsulate for each.
+fn bench_run(wg: &Path, keys: &Keys, rounds: u32) -> Vec<String> {
+    let mut r =
+        Run::start("bench", wg, keys, |port| keys.config(port, "MillipedeDeviceFd = 3", ""));
+    if !r.wait(3000, |r| !r.keepalives.is_empty()) {
+        r.fail("no session started".into());
+        return r.finish().2;
+    }
+    let traffic = Instant::now();
+    let cpu = cpu_of(r.child.id());
+    let crypto = r.crypto;
+    for round in 0..rounds {
+        let out: Vec<Vec<u8>> =
+            (0..16).map(|k| packet([10, 66, 0, 1], 100_000 + round * 16 + k, 1400)).collect();
+        let ins: Vec<u32> = (0..16).map(|k| 500_000 + round * 16 + k).collect();
+        for id in &ins {
+            r.send_in(packet(ALLOWED, *id, 1400));
+        }
+        if !r.expect_out(&out, "traffic out") || !r.expect_in(&ins, "traffic in") {
+            return r.finish().2;
+        }
+    }
+    let packets = rounds as u128 * 32;
+    let wg_cpu = cpu_of(r.child.id()).saturating_sub(cpu);
+    let bt_cpu = r.crypto - crypto;
+    println!(
+        "harness: bench: {} packets of 1400 bytes each way in {} ms; wg used {:.1} us of CPU a \
+         packet, boringtun's encapsulate and decapsulate {:.1} us",
+        rounds * 16,
+        traffic.elapsed().as_millis(),
+        wg_cpu.as_micros() as f64 / packets as f64,
+        bt_cpu.as_micros() as f64 / packets as f64
+    );
+    r.finish().2
+}
+
 /// The timers' run: a dropped initiation is sent again with a new index, a keepalive follows a
 /// packet received after `MillipedeKeepaliveTimeout`, and none follows while nothing is received.
 fn timers_run(wg: &Path, keys: &Keys) -> Vec<String> {
@@ -1173,7 +1210,7 @@ fn main() {
         2 => ("", &args[1]),
         3 => (args[1].as_str(), &args[2]),
         _ => {
-            eprintln!("usage: wg-harness [--main | --long] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
+            eprintln!("usage: wg-harness [--main | --long | --peers | --bench] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
             std::process::exit(2);
         }
     };
@@ -1183,6 +1220,8 @@ fn main() {
     match flag {
         "--main" => failures.extend(main_run(wg, &keys, 100)),
         "--long" => failures.extend(main_run(wg, &keys, 4000)),
+        "--peers" => failures.extend(peers_run(wg, &keys)),
+        "--bench" => failures.extend(bench_run(wg, &keys, 500)),
         "" => {
             failures.extend(config_cases(wg, &keys));
             failures.extend(main_run(wg, &keys, 200));
@@ -1190,6 +1229,7 @@ fn main() {
             failures.extend(persistent_run(wg, &keys));
             failures.extend(give_up_run(wg, &keys));
             failures.extend(responder_run(wg, &keys));
+            failures.extend(peers_run(wg, &keys));
         }
         _ => {
             eprintln!("wg-harness: unknown flag {flag}");

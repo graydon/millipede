@@ -97,14 +97,13 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (c
     return false
   return true
 
--- Take the configuration `conf` into the interface and the first peer's configuration, and
--- compute the interface's public key.
-mp def applyConf (conf : &Conf) (iface : &mut Iface) (pc : &mut PeerConf) : Unit := do
+-- Take the interface's part of the configuration `conf`, and compute its public key.
+mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do
   iface.priv := conf.priv
   iface.limits := conf.limits
   iface.routes := conf.routes
-  pc := conf.peers[0]
-  publicKey (&iface.priv) (&mut pc.statics.pub)
+  iface.peers := conf.opts.peers
+  publicKey (&iface.priv) (&mut iface.pub)
 
 -- Open `/dev/urandom` into `rand`: its descriptor, or a number of at least `2^63` on an error.
 attribute [local grind =] Trace.always_cons in
@@ -169,11 +168,11 @@ mp def openDevice (fd : UInt64) (line : &mut Arr UInt8 4096) ensures Trace.Alway
 attribute [local grind =] Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_nonblock in
-mp def setup (iface : &mut Iface) (pc : &mut PeerConf) (input : &mut Input)
+mp def setup (iface : &mut Iface) (input : &mut Input)
     ensures Trace.Always Quiet events : Bool := do
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false
-  applyConf (&input.conf) (&mut iface) (&mut pc)
+  applyConf (&input.conf) (&mut iface)
   let what : Arr UInt8 32 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 'a',
     ' ', 'd', 'e', 's', 'c', 'r', 'i', 'p', 't', 'o', 'r', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ']
   openRandom (&mut iface.rand)

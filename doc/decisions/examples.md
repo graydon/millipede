@@ -121,7 +121,7 @@ implementations each is tested against.
 
 ## WireGuard against boringtun (W1, W2, W3)
 
-- `wg IFNAME CONFIG` of `Examples/Wg.lean` is a WireGuard endpoint with one peer, a tunnel
+- `wg IFNAME CONFIG` of `Examples/Wg.lean` is a WireGuard endpoint for up to 16 peers, a tunnel
   endpoint that runs until it is killed or its device is closed. `CONFIG` is in the format of
   `wg setconf`, and a `wg-quick` file loads too, its extra keys ignored. The device is the TUN
   interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that
@@ -131,19 +131,16 @@ implementations each is tested against.
   functions (`WgCookie`) but `wg` neither sends nor takes a cookie reply, so it has no defence
   under load; the UAPI socket, reloading the configuration, dropping privileges, `recvmmsg` and
   `sendmmsg`, and other targets than x86-64 are not built.
-- `wg` initiates to its peer as it starts when the peer has an `Endpoint`, and answers the peer's
-  initiations, after the first MAC holds, the initiation opens to the peer's static key, and its
-  timestamp is later than the peer's last. The address an initiation comes from becomes
+- `wg` initiates to every peer with an `Endpoint` as it starts, and answers initiations from any
+  configured peer, found by the static key the initiation opens to, after its first MAC holds and
+  when its timestamp is later than that peer's last. The address an initiation comes from becomes
   the peer's endpoint, and so does the address of any transport message that holds (roaming). A
   session `wg` answered for waits in the peer's slot `next` and becomes current only when its first
   transport message arrives, so the responder sends nothing in it before. When the two sides'
   initiations cross, `wg` answers the peer's and stops resending its own but still takes its
   response, as boringtun does. An incoming transport message is found by the receiver index of a
-  current, previous or waiting session, and the packet it carries is written to the device only
-  when the routing table gives its source to the peer. The configuration parser of `WgConfig` and
-  `WgText` reads up to 16 peers and their `AllowedIPs` into one routing table, but the reactor
-  serves the first peer only: a table of peers is not built, so a packet routed to another peer is
-  dropped.
+  current, previous or waiting session of some peer, and the packet it carries is written to the
+  device only when the routing table gives its source to that peer.
 - The routing table of `WgRoute.lean` is the `AllowedIPs` of every peer, IPv4 and IPv6, 64 entries
   of masked 128-bit keys. `lookup` is proved against a pure specification: it gives the peer of the
   first entry that holds the key with the longest prefix, or `noPeer` when none does. Masks and
@@ -152,16 +149,19 @@ implementations each is tested against.
   `WgRoute` (the routing table), `WgReplay` (the window of counters received), `WgNoise`,
   `WgHandshake`, `WgResponder`, `WgCookie`, `WgTransport`, `WgIo` (the root's records, the clock,
   randomness and errors), `WgSend` (what one peer sends), `WgRecv` (what one peer does with a
-  datagram), `WgTimers` (one peer's timers), `WgSetup` (the command line, the file, the
-  descriptors) and `Wg` (the reactor). All but `WgProto` are checked in constant-time mode, and they are x86-64 only, because
+  datagram), `WgTimers` (one peer's timers), `WgTable` (finding the peer and running one peer's
+  function on the table), `WgSetup` (the command line, the file, the descriptors) and `Wg` (the
+  reactor). All but `WgProto` are checked in constant-time mode, and they are x86-64 only, because
   the primitives they call are.
-- The root is an interface record (descriptors, private key, limits, the clock, the count of
-  datagrams received, the routing table), a peer record (configuration, handshake, current,
-  previous and waiting session, timers, the monitor's mirror `mon`, and the last initiation's
-  timestamp), the latest datagram and its source, the buffers and the input. Every function of a
-  peer takes its slot, and the monitor keeps a state per slot, so more peers are an array of peer
-  records; since a reference to an element of an array is passed only as a call's sole reference,
-  a function on one peer of such a table would take a copy and write it back.
+- The root is an interface record (descriptors, private and public key, the number of peers, limits,
+  the clock, the count of datagrams received, the routing table), a table of 16 peer records
+  (configuration, handshake, current, previous and waiting session, timers, the monitor's mirror
+  `mon`, and the last initiation's timestamp), the latest datagram and its source, the buffers and
+  the input. A function that works on one peer takes a copy of it and the table function writes the
+  copy back, because a reference to an element of an array is passed only as a call's sole
+  reference. A peer record is about 6.8 KB, most of it the windows of its three sessions, so the
+  copy in and out moves about 14 KB for each datagram or packet; the proof of each table function
+  took seconds, where the cost of proof had been the worry.
 - The limits are the WireGuard paper's: a new handshake after `2^60` messages or 120 seconds, no
   message after `2^64 - 2^13 - 1` or 180 seconds, an initiation resent after 5 seconds and up to
   255 random milliseconds with a new ephemeral key and index, given up after 90 seconds, and a
@@ -181,8 +181,8 @@ implementations each is tested against.
   datagram of a transport message's type received after it, once for each response; the counters
   of one session's transport messages strictly increase from 0 and stay below
   `rejectAfterMessages`. Each peer's functions are proved against `peerMon`, the monitor of that
-  peer alone with the datagrams received fixed, and `run_lift` lifts such a run to `protocol`,
-  which `view_lift` of `Wg.lean` uses for the root's one peer.
+  peer alone with the datagrams received fixed, and `run_lift` lifts such a run to `protocol`, which
+  `view_lift` of `WgTable.lean` states for one slot of the table.
   180 seconds are checked in the code, not in the monitor, which sees no clock. That the responder
   sends nothing in a session before its first transport message is a consequence of the session
   being current only then, which the monitor states as "a responder's session starts only after a
@@ -194,7 +194,6 @@ implementations each is tested against.
   function that made the message has no contract on its output.
 - The cookie and handshake crypto (`WgCookie`, `WgResponder`, `WgHandshake`, `WgNoise`) is tested
   against boringtun and against reference.py, not proved.
-
 - The window of `WgReplay.lean` keeps one byte per counter for the last 2048 counters, not one bit
   as RFC 6479 does, which the automation proves without bit arithmetic. `fresh` is true exactly
   when the counter is not `Blocked`, and `mark` blocks the counter and keeps every counter blocked
@@ -204,18 +203,18 @@ implementations each is tested against.
   in the root, which is public, so the words are read again for each packet.
 - Elaboration time decided the shapes of the peer's functions, which were one module, `WgPeer.lean`,
   of about two and a half minutes, before the responder split them into `WgSend`, `WgRecv` and
-  `WgTimers`. A literal on the left of a wrapping operation, as `180000 -% a`, made one small function
-  take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000` takes a
-  second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a call
-  of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole peer,
-  ran in the automation's `simp` for more than three minutes before it was stopped, and the same
-  code split so that each function joins at most two (`onDatagram`, `resend`, `startWanted`)
-  takes seconds each. A pure callee given the whole peer, eight `Bool` fields, left `safe`
-  unproved, because `grind` split on each field's encoding and reached its limit on splits;
-  `wakeIn` takes the handshake and the timers instead. A loop that
-  writes one field of a structure parameter loses the other fields unless its invariant states
-  them, so `takeEph` copies the key through an array parameter, and the monitor's bookkeeping of a
-  send is stated over the session and `mon` alone (`sendCounted`, `sendInitiation`).
+  `WgTimers`. A literal on the left of a wrapping operation, as `180000 -% a`, made one small
+  function take two minutes of elaboration and kernel checking, where `(now -% b) +% a ≥ 180000`
+  takes a second. A loop over the 2048 slots of a window inside a structure took 80 seconds, where a
+  call of `clearFrom` takes one. `netOnce`, which joined three calls with contracts over the whole
+  peer, ran in the automation's `simp` for more than three minutes before it was stopped, and the
+  same code split so that each function joins at most two (`onDatagram`, `resend`, `startWanted`)
+  takes seconds each. A pure callee given the whole peer, eight `Bool` fields, left `safe` unproved,
+  because `grind` split on each field's encoding and reached its limit on splits; `wakeIn` takes the
+  handshake and the timers instead. A loop that writes one field of a structure parameter loses the
+  other fields unless its invariant states them, so `takeEph` copies the key through an array
+  parameter, and the monitor's bookkeeping of a send is stated over the session and `mon` alone
+  (`sendCounted`, `sendInitiation`).
 - The safety check of a call to a pure function asks that each `Bool` of its arguments be 0 or 1,
   and `grind` splits on each; with the interface's routing table, 64 `Bool`s, and a peer's ten, it
   ran out of splits, so `wakeIn` takes the clock and one limit rather than the interface, `start`
@@ -225,7 +224,13 @@ implementations each is tested against.
   makes the waiting session current after `takeTransport` returns, on a peer that is a variable.
   A contract that quantifies over the datagrams received, `∀ c, …`, is not instantiated by `grind`
   unless a term of the instance is already in the goal, so `sendOn`, `initiateOn` and `peerTimers`
-  restate their callees' runs at `ctxOf iface rx` before `view_lift` lifts them.
+  restate their callees' runs at `ctxOf iface rx` before `view_lift` lifts them. A pure function
+  given the table of peers, 160 `Bool`s, fails the same way, and a lemma that each `Bool`'s code
+  is at most 1 could not be given to `grind`, whose patterns refuse an `if`; so the table's
+  peers are found, woken and set up in the bodies of `takeDatagram`, `wake` and `start`, which
+  are not pure, and only functions with effects are given the table. A condition that indexes an
+  array after a call, joined by `&&`, gave `grind` a term it did not finish; the same test as an
+  early return joined by `||` (`receiveTransport`) took seconds.
 - A variable has one label, so a structure with one secret field is secret throughout. The root
   therefore keeps the keys as bytes; the handshake's functions take them as `Secret` arguments, and
   derived keys reach the root through `storeKey`, a release. The releases are `storeKey`,

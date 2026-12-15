@@ -220,6 +220,7 @@ mp emit Millipede.Examples.WgIo "$clean/wg/wgio.o"
 mp emit Millipede.Examples.WgSend "$clean/wg/wgsend.o"
 mp emit Millipede.Examples.WgRecv "$clean/wg/wgrecv.o"
 mp emit Millipede.Examples.WgTimers "$clean/wg/wgtimers.o"
+mp emit Millipede.Examples.WgTable "$clean/wg/wgtable.o"
 mp emit Millipede.Examples.WgSetup "$clean/wg/wgsetup.o"
 mp emit Millipede.Examples.Wg "$clean/wg/wg.o"
 mp build Millipede.Examples.Wg.wg "$clean/wg/wg.run" c ["$work/sys.o"]

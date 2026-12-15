@@ -194,17 +194,13 @@ mp def answerInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
     (&peer.conf.endpoint) index
   peer.hs.retry := false
 
--- Take the datagram of `n` bytes in `rx` as an initiation: when its first MAC holds and it comes
--- from the peer in slot `slot`, answer it.
+-- Answer the initiation of `n` bytes in `rx`, checked and kept in `bufs.init`, when it is from the
+-- peer in slot `slot`.
 mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &mut Bufs)
     (n : usize) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
   if rx.datagram[0] != 1 || n != 148 then
-    return
-  if !initMacOk (&peer.conf.statics.pub) (&rx.datagram) then
-    return
-  if !takeInit (&iface.priv) (&peer.conf.statics.pub) (&rx.datagram) (&mut bufs.init) then
     return
   if !sameKey (&bufs.init.peer) (&peer.conf.statics.peer) then
     return

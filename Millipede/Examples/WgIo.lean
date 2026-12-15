@@ -152,6 +152,10 @@ public structure Iface where
   rand : UInt64
   /-- the static private key -/
   priv : Arr UInt8 32
+  /-- the static public key -/
+  pub : Arr UInt8 32
+  /-- the number of peers of the configuration, the first slots of the table -/
+  peers : UInt64
   /-- the limits of a session -/
   limits : Limits
   /-- the time, in milliseconds, read at the start of the step -/
@@ -202,8 +206,8 @@ public structure Input where
 public structure WgRoot where
   /-- the interface -/
   iface : Iface
-  /-- the peer -/
-  peer : Peer
+  /-- the peers, by slot -/
+  peers : Arr Peer 16
   /-- the datagram received -/
   rx : Rx
   /-- the buffers -/
