@@ -39,6 +39,11 @@ def renameInstr (loc : Nat → M) : Instr Nat → Instr M
   | .frameAddr dst offset => .frameAddr (loc dst) offset
   | .load dst w addr offset => .load (loc dst) w (renameOperand loc addr) offset
   | .store w addr offset src => .store w (renameOperand loc addr) offset (renameOperand loc src)
+  | .loadIdx dst w base index scale offset =>
+    .loadIdx (loc dst) w (renameOperand loc base) (renameOperand loc index) scale offset
+  | .storeIdx w base index scale offset src =>
+    .storeIdx w (renameOperand loc base) (renameOperand loc index) scale offset
+      (renameOperand loc src)
   | .call sym args dsts => .call sym (args.map (renameOperand loc)) (dsts.map loc)
   | .syscall args dst => .syscall (args.map (renameOperand loc)) (loc dst)
   | .label l => .label l
@@ -100,7 +105,7 @@ share the location of its source. -/
 def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst src => out.all fun x => x == dst || src == .loc x || loc x != loc dst
-  | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .syscall _ dst =>
+  | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ | .syscall _ dst =>
     out.all fun x => x == dst || loc x != loc dst
   | .call _ _ dsts =>
     decide (dsts.map loc).Nodup &&
@@ -111,7 +116,8 @@ def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : 
 def droppable (loc : Nat → M) (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst (.loc src) => loc dst == loc src || !out.contains dst
-  | .mov dst (.imm _) | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ => !out.contains dst
+  | .mov dst (.imm _) | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _
+  | .loadIdx dst _ _ _ _ _ => !out.contains dst
   | _ => false
 
 /-- What the checker holds fixed while it checks the entries of one function. This is data, built
@@ -538,6 +544,10 @@ theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     rw [step_load src hi, Option.map_eq_some_iff] at h
     obtain ⟨value, -, rfl⟩ := h
     exact dead d _ rfl (by simpa [droppable] using drop)
+  | loadIdx d =>
+    rw [step_loadIdx src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, -, rfl⟩ := h
+    exact dead d _ rfl (by simpa [droppable] using drop)
   | _ => simp [droppable] at drop
 
 /-- A step of the old function over a kept instruction is one step of the new function. -/
@@ -622,6 +632,20 @@ theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     rw [step_store src hi, Option.map_eq_some_iff] at h
     obtain ⟨mem', hstore, rfl⟩ := h
     rw [step_store dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hstore]
+    exact toNext ⟨rfl, rfl, rfl, m.world, m.cost, m.calls,
+      fun x hx => keepAll rfl x (next (by simp [successors]) x hx)⟩
+  | loadIdx d w base index scale offset =>
+    rw [step_loadIdx src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, hload, rfl⟩ := h
+    rw [step_loadIdx dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hload]
+    exact define d _ rfl (by simp [successors]) fun _ h => by cases h
+  | storeIdx w base index scale offset source =>
+    rw [step_storeIdx src hi, Option.map_eq_some_iff] at h
+    obtain ⟨mem', hstore, rfl⟩ := h
+    rw [step_storeIdx dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]),
       eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hstore]
     exact toNext ⟨rfl, rfl, rfl, m.world, m.cost, m.calls,
       fun x hx => keepAll rfl x (next (by simp [successors]) x hx)⟩

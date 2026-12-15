@@ -41,6 +41,11 @@ def instrIndex (index : Loc R → Nat) : Lin.Instr (Loc R) → Lin.Instr Nat
   | .load dst width addr offset => .load (index dst) width (operandIndex index addr) offset
   | .store width addr offset src =>
     .store width (operandIndex index addr) offset (operandIndex index src)
+  | .loadIdx dst width base idx scale offset =>
+    .loadIdx (index dst) width (operandIndex index base) (operandIndex index idx) scale offset
+  | .storeIdx width base idx scale offset src =>
+    .storeIdx width (operandIndex index base) (operandIndex index idx) scale offset
+      (operandIndex index src)
   | .call sym args dsts => .call sym (args.map (operandIndex index)) (dsts.map index)
   | .syscall args dst => .syscall (args.map (operandIndex index)) (index dst)
   | .label l => .label l

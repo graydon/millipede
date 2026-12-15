@@ -33,6 +33,8 @@ def usesOf : Instr L → List L
   | .frameAddr _ _ => []
   | .load _ _ addr _ => operandLocs addr
   | .store _ addr _ src => operandLocs addr ++ operandLocs src
+  | .loadIdx _ _ base index _ _ => operandLocs base ++ operandLocs index
+  | .storeIdx _ base index _ _ src => operandLocs base ++ operandLocs index ++ operandLocs src
   | .call _ args _ => args.flatMap operandLocs
   | .syscall args _ => args.flatMap operandLocs
   | .label _ => []
@@ -49,6 +51,8 @@ def defsOf : Instr L → List L
   | .frameAddr dst _ => [dst]
   | .load dst _ _ _ => [dst]
   | .store _ _ _ _ => []
+  | .loadIdx dst _ _ _ _ _ => [dst]
+  | .storeIdx _ _ _ _ _ _ => []
   | .call _ _ dsts => dsts
   | .syscall _ dst => [dst]
   | .label _ => []

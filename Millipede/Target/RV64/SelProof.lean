@@ -27,6 +27,10 @@ theorem patterns : target.Patterns where
   frameAddr_runs := frameAddr_runs
   load_runs := load_runs
   store_runs := store_runs
+  -- the target has no indexed addressing, so selection refuses indexed accesses
+  loadIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
+  storeIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
+  idx_noLabels _ := ⟨fun _ _ _ _ _ _ _ h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h)⟩
   jnz_runs := jnz_runs
   jcmp_runs := jcmp_runs
   pieces_noLabels := pieces_noLabels
