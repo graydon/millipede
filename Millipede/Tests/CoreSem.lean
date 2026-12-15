@@ -200,4 +200,21 @@ theorem kindOf_safe (width : Width) (specs : Specs) :
   Fn.safe_of_check rfl (by decide)
 example : (kindOfWith 4).body.check [.range .u64 0 (2 ^ 64 - 1)] false = none := by decide
 
+/-! A signed operation on numbers that stand for themselves, below half the type's size, is
+analysed as the unsigned one, and so is a conversion between types that hold them. A negative
+number, such as the literal -1, is left to the other tactics. -/
+
+example : (Exp.bin .add .i32 (.var 0) (.lit .i32 7)).check [.range .i32 0 1000] false =
+    some (.range .i32 7 1007) := by decide
+example : (Exp.bin .mul .i64 (.var 0) (.var 0)).check [.range .i64 2 1000] false =
+    some (.range .i64 4 1000000) := by decide
+example : (Exp.bin .shr .i64 (.var 0) (.lit .i64 3)).check [.range .i64 0 1000] false =
+    some (.range .i64 0 1000) := by decide
+example : (Exp.un (.conv .i64) .i32 (.var 0)).check [.range .i32 5 1000] false =
+    some (.range .i64 5 1000) := by decide
+example : (Exp.bin .add .i32 (.var 0) (.lit .i32 4294967295)).check [.range .i32 0 1000] false =
+    none := by decide
+example : (Exp.bin .add .i32 (.var 0) (.var 0)).check [.range .i32 0 2147483647] false =
+    none := by decide
+
 end Millipede.Core.Tests

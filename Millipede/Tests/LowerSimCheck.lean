@@ -570,12 +570,25 @@ def wide : Fn where
   sig := ⟨[.u64], triple⟩
   body := .letIn triple (.mk triple [.var 0, .var 0, .lit .u64 9]) (.ret (.var 0))
 
+/-- `signed32 (x : Int32) : Int32`, which multiplies by -3, complements, widens to an `Int64`
+and compares, so its slots hold sign-extended words. -/
+def signed32 : Fn where
+  name := "signed32"
+  sig := ⟨[.i32], .i32⟩
+  body :=
+    .letIn .i32 (.bin .mul .i32 (.var 0) (.lit .i32 4294967293)) <|
+    .letIn .i32 (.un .not .i32 (.var 0)) <|
+    .letIn .i64 (.un (.conv .i64) .i32 (.var 0)) <|
+    .letIn .bool (.bin .lt .i32 (.var 1) (.var 3)) <|
+    .ite (.var 0) (.ret (.var 2)) (.ret (.var 4))
+
 /-- The calls of the tests. -/
 def calls : List (Option Call) :=
   [40, 91, 123, 7].map (fun c => callOf kindOf [.u64 c] [c] mem0) ++
     [callOf bump [.u64 41] [16384] memRef, callOf twice [.u64 40] [40] mem0,
       callOf same8 [.u8 255] [0x1ff] mem0, callOf pair [.u64 41] [41] mem0,
-      callOf wide [.u64 41] [16384, 41] mem0]
+      callOf wide [.u64 41] [16384, 41] mem0,
+      callOf signed32 [.scalar .i32 4294967280] [0x1fffffff0] mem0]
 
 -- every call is set up and passes every check at every point
 #guard calls.all fun call => match call with

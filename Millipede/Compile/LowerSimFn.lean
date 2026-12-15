@@ -79,20 +79,41 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     exact ⟨[], fst, 0, Nat.zero_le _, rfl, Ends.ret fst [], by simp [Returns, resultRepresents, this, unitTy, Ty.encode],
       inv⟩
   | word op =>
-    obtain ⟨admits, n, hw, opWord⟩ := holds
-    obtain ⟨s, sTy, rfl, fits⟩ : ∃ s, scope.resultTy = .scalar s ∧ v = .scalar s n ∧
-        n < s.size width := by
+    obtain ⟨admits, w, hw, opWord⟩ := holds
+    obtain ⟨s, n, sTy, rfl, fits, rfl⟩ : ∃ s n, scope.resultTy = .scalar s ∧ v = .scalar s n ∧
+        n < s.size width ∧ w = s.word n := by
       generalize scope.resultTy = ty at noRef admits hw
       cases ty <;> cases v <;> simp_all [wordOf, Ty.holdsRef, Ty.admits]
+      obtain ⟨rfl, lt⟩ := admits; exact lt
     obtain ⟨-, sPos, sBytes⟩ := Scalar.bytes_le bits s
     have size : scope.resultTy.size width = s.bytes width := by rw [sTy]; rfl
     have one : scope.result = .words 1 (s.bytes width) := by
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [size] at * <;> first
         | exact h | omega
-    obtain ⟨rfl, -⟩ := by simpa only [emitReturn, one, M.pure_ok, Prod.mk.injEq] using lowered
+    by_cases i32 : s = .i32
+    · -- an `Int32` is masked to its number
+      subst i32
+      simp only [emitReturn, one, sTy, ↓reduceIte, M.bind_ok, freshSlot_ok, M.pure_ok,
+      ] at lowered
+      obtain ⟨t, a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := lowered
+      refine ⟨_, { fst with frame := fst.frame.set mid.nextSlot _ }, 0, Nat.zero_le _, rfl,
+        Ends.seq_normal (Reaches.bin _ _ _ _ _) (Ends.ret _ _), ?_, (OnlyFresh.set below _).inv inv⟩
+      have nLt : n < 4294967296 := by simpa [Scalar.size] using fits
+      simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
+        List.map_cons, List.map_nil, Operand.eval_slot, Operand.eval_imm, Frame.set_slots,
+        Flat.BinOp.eval, opWord,
+        resultWords_scalar (width := width) sBytes fits, beq_iff_eq, List.cons.injEq]
+      rw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, bits,
+        show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
+        Nat.mod_eq_of_lt (a := 2 ^ 32 - 1) (by decide), Nat.and_two_pow_sub_one_eq_mod,
+        Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)]
+      simp only [Scalar.word, Nat.reducePow]; split <;> omega
+    simp only [emitReturn, one, sTy, Ty.scalar.injEq, i32, ↓reduceIte, M.pure_ok] at lowered
+    obtain ⟨rfl, -⟩ := lowered
     refine ⟨_, fst, 0, Nat.zero_le _, rfl, Ends.ret fst [op], ?_, inv⟩
     simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
-      List.map_cons, List.map_nil, opWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (bits ▸
+      List.map_cons, List.map_nil, opWord, Scalar.word_of_ne i32, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (bits ▸
       Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s) : n < 2 ^ width.bits),
       resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
   | mem t o =>

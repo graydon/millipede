@@ -636,10 +636,11 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
         (by simpa [Ty.size, Ty.shape] using sBytes) rfl rfl nofun alloc write (fitsRest restOk)
       exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
         nextAt⟩
-    · -- an unborrowed scalar stays in its slot, cut to its bytes when it is narrower than a word
+    · -- an unborrowed scalar stays in its slot, made canonical from its bytes: cut to them, or
+      -- sign-extended from them
       have bound : ∀ {fst₁ : Flat.State width.bits},
           Inv e.run scope { a with nextSlot := slot } st fst₁ →
-          fst₁.frame.slots slot = BitVec.ofNat width.bits n →
+          fst₁.frame.slots slot = BitVec.ofNat width.bits (s.word n) →
           (∀ m, slot + 1 ≤ m → fst₁.frame.slots m = fst.frame.slots m) →
           ParamsAt e tys classes vals ((w :: ws).drop 1) (slot + 1) (next + ([] : List Cell).length)
             a (scope.push ⟨.scalar s, .slot slot, false⟩) (st.push (.scalar s n)) fst₁ :=
@@ -647,19 +648,13 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
           .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
           by simpa [varCell, Holds, Ty.admits, wordOf, nLt] using value, rfl,
           fun m lo _ => kept m lo⟩ wcLe (Nat.le_refl _) (targetCells_plain rfl)
-      have wn : w < 2 ^ 64 := bits ▸ wSmall
-      split at lowered <;> simp only [M.bind_ok, M.pure_ok] at lowered <;>
-        obtain ⟨_, _, ⟨rfl, rfl⟩, rest, _, restOk, rfl, rfl⟩ := lowered <;>
-        refine ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, ?_⟩
-      · refine ⟨_, .scalar s n, [], later, Reaches.bin fst _ _ _ _, laterOk, rfl,
-          bound ((OnlyFresh.set (by simp) _).inv inv) ?_ fun m lo => by simp; omega⟩
-        simp only [Frame.set_slots, ↓reduceIte, Operand.eval_slot, Operand.eval_imm, slotWord,
-          Flat.BinOp.eval]
-        rw [bits, mask_ofNat w _ (by omega), rep]
-      · have eight : s.bytes width = 8 := by omega
-        rw [eight, Nat.mod_eq_of_lt wn] at rep
-        exact ⟨fst, .scalar s n, [], later, Reaches.skip fst, laterOk, rfl,
-          bound inv (by rw [slotWord, rep]) fun _ _ => rfl⟩
+      have wn : w < 2 ^ width.bits := wSmall
+      simp only [M.bind_ok, M.pure_ok] at lowered
+      obtain ⟨_, _, ⟨rfl, rfl⟩, rest, _, restOk, rfl, rfl⟩ := lowered
+      refine ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, ?_⟩
+      refine ⟨_, .scalar s n, [], later, ⟨2, exec_canonOf_word _ 0 s slot n fst ?_⟩, laterOk, rfl,
+        bound ((OnlyFresh.set (by simp) _).inv inv) (by simp) fun m lo => by simp; omega⟩
+      rw [slotWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wn, rep]
   | ref ex target | slice ex target =>
     simp only [ParamClass.ofTy] at hc; split at hc; · cases hc
     cases hc

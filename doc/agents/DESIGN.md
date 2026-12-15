@@ -52,15 +52,16 @@ gives it a meaning as an ordinary Lean function.
 
 ### Types
 
-The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Bool` and
-`usize`. A `usize` is a size, a length, an index or an offset, which is
+The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Int32`, `Bool`
+and `usize`. A `usize` is a size, a length, an index or an offset, which is
 held in a machine word like a `UInt64`. `Int64` is a signed word: it is
 a different type from `UInt64` to the checker, but it shares the word's
 representation, its two's-complement bits, so signedness is erased below
 Core into the choice of operation, a signed comparison, division or
 right shift, as C compilers and LLVM do. A narrow type is held in a word
-in a canonical form, zero-extended for an unsigned type. `Int32`, whose
-canonical form would be sign-extended, is not yet built. `Unit`, pairs
+in a canonical form, zero-extended for an unsigned type and sign-extended
+for `Int32`, and a word passed to or returned from a function holds the
+value's number, its bits zero-extended. `Unit`, pairs
 and fixed-size arrays `Arr T n`
 complete the built-in types. A Lean structure or enum becomes usable
 when it is declared with `deriving Data`, which fixes its layout in
@@ -235,6 +236,14 @@ and the compiler compiles one module at a time. Each module compiles
 to one relocatable object, which refers to the functions of other
 modules by symbol.
 
+A module hides what it does not export. A function is private to its
+module unless it is declared `public`, which is the default of Lean's
+module system, and a private function has no declaration an importer
+can see and no symbol the linker exports. Only the declarations of
+public functions form the module's interface, so a module's author
+chooses its interface, and an edit of a private function, its contract
+included, never rebuilds an importer.
+
 A declaration describes one exported function to its callers. It holds
 the function's name, its parameter and result types, the calling
 convention those types give, its contract, and its declared or
@@ -254,8 +263,10 @@ as a call to an import. Each function is compiled as its own part,
 which calls the other functions of its module by symbol, so the parts
 of one module compose by the same rule as the modules of a
 program. Inlining works the same way within and across modules. The
-body an `inline` function publishes is the exporter's own, and the
-build checks the body's cost against the declared bound.
+body a public `inline` function publishes is the exporter's own, and the
+build checks the body's cost against the declared bound. A private
+`inline` function publishes nothing, so its body is substituted only
+within its own module.
 
 Each module's object lists the instances of generic functions that it
 calls. The driver collects those lists, removes duplicates, and
@@ -264,10 +275,13 @@ function, under a name made of the function's name and a key for each
 argument.
 
 Lean's module system keeps the Core term, the normal form and every
-proof of a function private, and makes public its declaration and the
-statements of its theorems. The body of an `inline` function is public
-because its declaration holds it. An importer is rebuilt only when
-that public part changes.
+proof of a function private, and makes public the declaration of a
+public function and the statements of its theorems. The body of a
+public `inline` function is public because its declaration holds it.
+An importer is rebuilt only when that public part changes, and Lean
+imports whole modules, so an importer depends on every public
+declaration of a module it imports, not only on those it calls. A
+small interface is therefore what keeps rebuilds small.
 
 ## The compiler
 
