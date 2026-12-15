@@ -23,6 +23,40 @@ that decode to `data`, and `compressBound` is the room an encoder may need.
 
 @[expose] public section
 
+namespace Millipede.Examples.Lz4
+
+/-! ## The format's constants
+
+The format document names these numbers, and the codec's code uses the names. The definitions of
+`Spec` below write them as numerals, which the proofs' arithmetic reads directly.
+-/
+
+/-- The width in bits of each of a token's two nibbles. -/
+abbrev nibbleBits : Nat := 4
+
+/-- The largest nibble of a token, which says that extension bytes follow it; also the mask of a
+token's low nibble. The document's `RUN_MASK` and `ML_MASK`. -/
+abbrev nibbleMax : Nat := 15
+
+/-- An extension byte of this value is followed by another. -/
+abbrev extMore : Nat := 255
+
+/-- The fewest bytes a match copies, which the token's low nibble counts from. The document's
+`MINMATCH`. -/
+abbrev minMatch : Nat := 4
+
+/-- The bytes at the end of a block's output that are literals. The document's `LASTLITERALS`. -/
+abbrev lastLiterals : Nat := 5
+
+/-- The bytes before the end of a block's output within which no match starts. The document's
+`MFLIMIT`. -/
+abbrev matchLimit : Nat := 12
+
+/-- The bytes of an offset: a match starts at most `offsetLimit - 1` bytes back. -/
+abbrev offsetLimit : Nat := 65536
+
+end Millipede.Examples.Lz4
+
 namespace Millipede.Examples.Lz4.Spec
 
 /-- One sequence of a block. This is data. -/
