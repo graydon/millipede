@@ -71,8 +71,8 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   which a session starts only after the handshake message it answers or that answers it, a
   responder's only after its first transport message arrives, and the counters of each session
   strictly increase below the protocol's limit, whose routing lookup is proved against a pure
-  specification of the longest prefix, and whose window of counters received is proved to accept
-  each at most once;
+  specification of the longest prefix, and whose window of counters received is proved to refuse
+  a counter once it has been marked;
 - `generic`, `stack` and `codec`, programs of generic functions, of which `generic` is linked for
   every target without the check of its theorems, and its runs under qemu are compared with its
   run on x86-64.
@@ -106,10 +106,10 @@ budget of 100,000 lines with its proofs, holds 81,201, of which `Compile` has 27
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
 clean build exceeds the budget of five minutes for a build cycle. The compiler is linked into two
-shared objects, and a module of a program waits only for `MillipedeElab`, the modules that the
-elaborator runs or cites, which is ready about 135 seconds into a clean build while the proofs
-about the compiler build beside the programs. The longest chain after it runs through
-`Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard modules, and
+shared objects. A module of a program waits for `MillipedeElab`, the modules that the elaborator
+runs or cites, and not for the rest of the compiler, so programs start about 135 seconds into a
+clean build while the proofs about the compiler build beside them. The longest chain of programs'
+modules runs through `Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard modules, and
 `scripts/build-profile.sh` prints the times of a build and its critical path.
 
 ## Speed
@@ -117,9 +117,9 @@ about the compiler build beside the programs. The longest chain after it runs th
 `scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
 `gcc -O1`, and times both on the same arguments. In one run on the shared development machine,
 Millipede's code took 1.01 times gcc's time for the FNV hash, 1.41 for the CRC-32 and 1.35 for
-ChaCha20's double round, and three functions of `Examples/Basic.lean` took 3.1 to 4.4 times as
-long, which misses the goal of twice gcc's time. The double round is 407 instructions against
-gcc's 305.
+ChaCha20's double round. The five functions of `Examples/Basic.lean` took 1.3 to 4.4 times gcc's
+time, and four of them miss the goal of twice gcc's time. The double round is 407 instructions
+against gcc's 305.
 
 `aeadSeal` of ChaCha20-Poly1305 seals 16 KiB at 43 MB/s on x86-64, against 380 MB/s for OpenSSL
 without SIMD and 1200 MB/s with it, and under callgrind half of the instructions it executes are

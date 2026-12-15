@@ -1099,12 +1099,12 @@ and an exclusive slice afterwards holds the answer's bytes from its front and it
 them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as the address
 argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`. A count or a
 descriptor is whatever the system answers, so a program compares a count with the slice's length
-before using it. `Millipede/Lib/Sys.lean` declares these externs, answering an `Int64`, with
-`openAt` and `socketRecvFrom`, and the older forms that answer a word or a size, such as `sysRead`,
-in which an error reads as a number of at least `2^63`, with `openPath`, `recvFrom`, `clockTime`,
-`poll`, `ioctl` and `setNonblock`, C functions of `scripts/examples/sys.c` for `openat`,
-`recvfrom`, `clock_gettime`, `poll`, `ioctl` and `fcntl`, system calls that take arguments a slice
-does not give.
+before using it. `Millipede/Lib/Sys.lean` declares these externs in two forms, one that answers an
+`Int64`, such as `fdRead`, and one that answers a word or a size, such as `sysRead`, in which an
+error reads as a number of at least `2^63`. It also declares C functions of `scripts/examples/sys.c`
+for the system calls whose arguments a slice does not give, which are `openAt` and `openPath` for
+`openat`, `socketRecvFrom` and `recvFrom` for `recvfrom`, `clockTime` for `clock_gettime`, `poll`
+and `ioctl` for themselves, and `setNonblock` for `fcntl`.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 
