@@ -49,6 +49,7 @@ public import Millipede.Tests.MetaPlace
 public import Millipede.Tests.MetaSlice
 public import Millipede.Tests.MetaWriter
 public import Millipede.Tests.MetaJoin
+public import Millipede.Tests.MetaSwitch
 public import Millipede.Tests.MetaInvariant
 public import Millipede.Tests.MetaBranch
 public import Millipede.Tests.MetaNames
