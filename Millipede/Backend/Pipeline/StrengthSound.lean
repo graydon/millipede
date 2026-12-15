@@ -269,6 +269,167 @@ theorem transfer_holds (setting : Setting Nat width) {code : List (Instr Nat)}
   · exact after_holds setting hc h (holds fact₀ mem₀) after
   · exact gen_holds setting hc h holds track fact mem
 
+/-! ## One index of the two codes -/
+
+/-- The words of the old run's and the new run's slots, as an analysis state allows them: equal
+outside the slots that may differ, and each run's facts hold. This is proof-only evidence. -/
+structure Abs.Relates (abs : Abs) (vals vals' : Nat → Word width) : Prop where
+  /-- the slots that may not differ agree -/
+  agree : ∀ x, x ∉ abs.diverged → vals' x = vals x
+  /-- the facts of the old run hold -/
+  old : ∀ fact ∈ abs.old, fact.Holds vals
+  /-- the facts of the new run hold -/
+  new : ∀ fact ∈ abs.new, fact.Holds vals'
+
+/-- A state that knows less relates whatever a state that knows more relates. -/
+theorem Abs.Relates.mono {a b : Abs} {vals vals' : Nat → Word width} (le : a.le b = true)
+    (rel : a.Relates vals vals') : b.Relates vals vals' := by
+  simp only [Abs.le, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at le
+  obtain ⟨⟨diverged, old⟩, new⟩ := le
+  exact ⟨fun x hx => rel.agree x fun mem => hx (diverged x mem),
+    fun fact mem => rel.old fact (old fact mem), fun fact mem => rel.new fact (new fact mem)⟩
+
+/-- A `mov`, `bin` or `frameAddr` sets its destination and goes on. -/
+theorem step_pure (setting : Setting Nat width) {code : List (Instr Nat)}
+    {state : State Nat width} {instr : Instr Nat} {dst : Nat} (hc : code[state.pc]? = some instr)
+    (pure : pureDst instr = some dst) :
+    ∃ value, step setting code state = some (state.next (setVal state.vals dst value)) := by
+  cases instr <;> simp only [pureDst, Option.some.injEq, reduceCtorEq] at pure <;> subst pure
+  · exact ⟨_, step_mov setting hc⟩
+  · exact ⟨_, step_bin setting hc⟩
+  · exact ⟨_, step_frameAddr setting hc⟩
+
+/-- What a step of the old code and a step of the new code leave, under the state `after`: the
+same return, or running states at the same index that the state relates. This is a `Prop`. -/
+def Matched (after : Abs) : Config Nat width → Config Nat width → Prop
+  | .returned out, .returned out' => out' = out
+  | .running next, .running next' =>
+    next' = { next with vals := next'.vals } ∧ after.Relates next.vals next'.vals
+  | _, _ => False
+
+/-- The old run and the new run at the same index, where the checker allows the pair of
+instructions there and the state `abs` relates the runs. This is proof-only evidence. -/
+structure PairAt (track : Nat → Bool) (code code' : List (Instr Nat))
+    (state state' : State Nat width) (abs after : Abs) (instr instr' : Instr Nat) : Prop where
+  /-- the old instruction -/
+  old : code[state.pc]? = some instr
+  /-- the new instruction -/
+  new : code'[state.pc]? = some instr'
+  /-- the checker allows the pair and gives the state after it -/
+  post : post track abs instr instr' = some after
+  /-- the runs differ only in their slots' words -/
+  rest : state' = { state with vals := state'.vals }
+  /-- the state relates the runs -/
+  rel : abs.Relates state.vals state'.vals
+  /-- the codes find every label at the same index -/
+  labels : ∀ l, findLabel code' l = findLabel code l
+
+/-- **One step of the old code is one step of the new code at an allowed pair**, and the state
+after the pair relates what they leave. -/
+theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
+    {code code' : List (Instr Nat)} {state state' : State Nat width} {abs after : Abs}
+    {instr instr' : Instr Nat} (pair : PairAt track code code' state state' abs after instr instr')
+    {config : Config Nat width} (h : step setting code state = some config) :
+    ∃ config', step setting code' state' = some config' ∧ Matched after config config' := by
+  have pc : state'.pc = state.pc := by rw [pair.rest]
+  have new := pair.new
+  rw [← pc] at new
+  have hpost := pair.post
+  unfold post at hpost
+  split at hpost
+  · -- the same instruction, which reads no slot that may differ
+    rename_i same
+    rw [same] at new
+    split at hpost
+    · simp at hpost
+    rename_i free
+    simp only [Option.some.injEq] at hpost
+    subst hpost
+    have sameInstr : SameInstr code code' state state' instr :=
+      ⟨pair.old, new, by rw [pair.rest], fun x mem => pair.rel.agree x fun d =>
+        free (List.any_eq_true.mpr ⟨x, mem, by simpa using d⟩),
+        fun l p hp => ⟨p, by rw [pair.labels, hp]⟩⟩
+    obtain ⟨config', h', alike⟩ := step_same setting sameInstr h
+    refine ⟨config', h', ?_⟩
+    cases config with
+    | returned out => cases config' <;> simp_all [StepsAlike, Matched]
+    | running next =>
+      cases config' with
+      | returned _ => simp [StepsAlike] at alike
+      | running next' =>
+        obtain ⟨hrest, agree, moved⟩ := alike
+        have samePc : next'.pc = next.pc := by
+          rcases moved with ⟨fall, fall'⟩ | ⟨l, found, found'⟩
+          · rw [fall, fall', pc]
+          · rw [pair.labels, found] at found'; exact (Option.some.inj found').symm
+        refine ⟨by rw [hrest, samePc], fun x hx => agree x ?_,
+          transfer_holds setting pair.old h pair.rel.old track,
+          transfer_holds setting new h' pair.rel.new track⟩
+        simp only [List.mem_filter, not_and, decide_eq_true_eq] at hx
+        by_cases d : x ∈ abs.diverged
+        · exact Or.inr (by simpa using hx d)
+        · exact Or.inl (pair.rel.agree x d)
+  -- the runs' other fields agree, which a step of each keeps
+  obtain ⟨pc₀, vals₀, mem₀, world₀, cost₀, calls₀⟩ := state
+  obtain ⟨pc₁, vals₁, mem₁, world₁, cost₁, calls₁⟩ := state'
+  have rest := pair.rest
+  simp only [State.mk.injEq, true_and] at rest pc
+  obtain ⟨-, rfl, rfl, rfl, rfl⟩ := rest
+  subst pc
+  have rel := pair.rel
+  dsimp only at rel h new
+  split at hpost
+  · -- an inserted instruction against a `tick 0`
+    rename_i isTick
+    obtain ⟨dst, hdst, rfl⟩ := Option.map_eq_some_iff.mp hpost
+    rw [step_tick setting (isTick ▸ pair.old)] at h
+    cases h
+    obtain ⟨value, h'⟩ := step_pure setting
+      (state := ⟨pc₁, vals₁, mem₁, world₁, cost₁, calls₁⟩) new hdst
+    refine ⟨_, h', ?_⟩
+    simp only [State.next, Matched]
+    refine ⟨by simp, fun x hx => ?_, by simpa using rel.old,
+      transfer_holds setting new h' rel.new track⟩
+    simp only [List.mem_cons, not_or] at hx
+    simp [setVal, hx.1, rel.agree x hx.2]
+  split at hpost
+  · -- a dropped instruction against a `tick 0`
+    rename_i isTick
+    obtain ⟨dst, hdst, rfl⟩ := Option.map_eq_some_iff.mp hpost
+    obtain ⟨value, hstep⟩ := step_pure setting pair.old hdst
+    rw [hstep] at h
+    cases h
+    refine ⟨_, step_tick setting
+      (state := ⟨pc₁, vals₁, mem₁, world₁, cost₁, calls₁⟩) (isTick ▸ new), ?_⟩
+    simp only [State.next, Matched]
+    refine ⟨by simp, ?_⟩
+    have old' := transfer_holds setting pair.old hstep rel.old track
+    refine ⟨fun x hx => ?_, old', by simpa using rel.new⟩
+    simp only at old' ⊢
+    dsimp only at hx
+    by_cases hd : x = dst
+    · -- the slot agrees when a fact of the new run gives it the old run's word
+      subst hd
+      split at hx
+      · rename_i agrees
+        obtain ⟨fact, mem, ok⟩ := List.any_eq_true.mp agrees
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+          ne_eq] at ok
+        obtain ⟨⟨hdst', inNew⟩, reads⟩ := ok
+        have holdsOld := old' fact mem
+        have holdsNew := rel.new fact inNew
+        unfold Fact.Holds at holdsOld holdsNew
+        subst hdst'
+        rw [holdsNew, holdsOld]
+        exact (Fact.value_congr fun y hy => by
+          obtain ⟨ne, notDiv⟩ := reads y hy
+          simp [setVal, ne, rel.agree y (by simpa using notDiv)]).symm
+      · simp at hx
+    · have notDiv : x ∉ abs.diverged := by
+        split at hx <;> simp_all
+      simp [setVal, hd, rel.agree x notDiv]
+  · simp at hpost
+
 end Sound
 
 end Millipede.Backend.Strength
