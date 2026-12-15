@@ -19,12 +19,19 @@ lists. The plan they follow is `doc/agents/OPT_PLAN.md`.
   code with the new index by index under a dataflow: the slots whose words may differ, and facts
   `dst = base + (idx + add) * scale` of each run. A dropped instruction's slot agrees again when a
   fact of the new run gives it the word the old run computes.
-- Status on 2026-12-15: the pass, the checker and `padded_keeps` are in place, with the step lemmas
-  of the facts in `StrengthSound.lean`. The lockstep simulation that makes `check` sound is not
-  yet proved, so the pass is not in `Backend.passes` and changes no output.
-- On `checksum`, a loop over 16 words, the checker accepts the pass's output on x86-64. The loop
-  body loses the multiply and the add and gains one add; the function's machine code goes from 26
-  instructions to 27, because the two instructions before the loop count once statically.
-- With BX's indexed addressing on x86-64 and AArch64, `load [base + i * 8]` is one instruction,
-  and the pass would replace it by a load and an add in the loop. The pass should then run only
-  on RISC-V, which has no indexed mode, through a flag of the target; this is not measured yet.
+- Trust: `Strength.check_sound` proves that whatever the checker accepts returns what the function
+  returns, so the pass runs, on targets whose `RegConv.indexedAddressing` is false. That is RISC-V:
+  x86-64 and AArch64 read `base + index * size` within the load, where the pass would replace
+  one indexed load by a load and an add in the loop. `Backend.passes` takes the flag.
+- Measured on 2026-12-15, Lin instructions of the pass, which are the same for every target:
+  BLAKE2s `compress` 153 to 155 (two addresses), `blake2s` 410 to 412, `mac` 263 to 265,
+  `putHash` and `mixHash` one more each; AEAD `keyWords` and `nonceWords` 78 to 80,
+  `cipherBlock`, `cipherTail`, `plainBlock` and `plainTail` one more each; the LZ4 decoder none,
+  since its loops step a cursor rather than an index. Each reduced address costs one or two
+  instructions once before its loop and saves one instruction on every iteration, two when the
+  size is not a power of two; the checker refused none. `round` of BLAKE2s indexes by its
+  permutation table and is not reduced.
+- Cost: the four modules elaborate in 7.4 s together (Pad 2.0 s, StrengthCheck 1.0 s,
+  StrengthSound 3.4 s, Strength 1.1 s). `bench.sh` times x86-64, where the pass does not run.
+- Not done: reducing a derived `u := i * k` that is not an address, which would be worth running
+  on x86-64 and AArch64 too; the checker already allows it, as a fact without a base.
