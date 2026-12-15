@@ -44,7 +44,7 @@ mp def hchacha20 (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
   let mut kf : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
   aeadKey (&key) (&mut kf)
-  let mut kw : Arr (Secret UInt64) 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  let mut kw : Arr (Secret UInt64) 8 := .replicate _ 0
   keyWords (&kf) (&mut kw)
   let nf : Arr LE4 3 := #v[⟨#v[nonce[4], nonce[5], nonce[6], nonce[7]]⟩,
     ⟨#v[nonce[8], nonce[9], nonce[10], nonce[11]]⟩, ⟨#v[nonce[12], nonce[13], nonce[14], nonce[15]]⟩]
@@ -52,7 +52,7 @@ mp def hchacha20 (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
   nonceWords (&nf) (&mut nw)
   let counter := nonce[0].toUInt64 ||| (nonce[1].toUInt64 <<< 8) ||| (nonce[2].toUInt64 <<< 16) |||
     (nonce[3].toUInt64 <<< 24)
-  let mut s : Arr (Secret UInt64) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut s : Arr (Secret UInt64) 16 := .replicate _ 0
   chachaState (&kw) counter (&nw) (&mut s)
   doubleRounds (&mut s)
   let words : Arr (Secret UInt64) 8 := #v[s[0], s[1], s[2], s[3], s[12], s[13], s[14], s[15]]
@@ -62,8 +62,7 @@ mp def hchacha20 (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
 -- the subkey of HChaCha20, and four zero bytes followed by the last 8 bytes of `nonce`.
 mp def xParams (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
     (kf : &mut Arr (Secret LE4) 8) (nf : &mut Arr LE4 3) : Unit := do
-  let mut sub : Arr (Secret UInt8) 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut sub : Arr (Secret UInt8) 32 := .replicate _ 0
   hchacha20 (&key) (&nonce) (&mut sub)
   aeadKey (&sub) (&mut kf)
   nf := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[nonce[16], nonce[17], nonce[18], nonce[19]]⟩,
@@ -100,8 +99,7 @@ mp def xaeadOpen (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &
 -- The key that seals the cookies of the peer whose public key is `pub`: the hash of the label
 -- `cookie--` and the key.
 mp def cookieKey (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
-  let mut buf : Arr UInt8 40 := #v['c', 'o', 'o', 'k', 'i', 'e', '-', '-', 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut buf : Arr UInt8 40 := "cookie--" ++ .replicate _ 0
   for i in 0...<32 do
     buf[8 + i] := pub[i]
   Blake2s.hash (&buf[0...<40]) (&mut out)
@@ -126,13 +124,12 @@ mp def sealCookie (key : &Arr UInt8 32) (nonce : &Arr UInt8 24) (cookie : &Arr U
 -- function that releases may lend.
 mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16)
     (cookie : &mut Arr UInt8 16) : Bool := do
-  if reply.len != 64 then
+  if reply.len != cookieReplyLen then
     return false
-  let mut nonce : Arr UInt8 24 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0]
+  let mut nonce : Arr UInt8 24 := .replicate _ 0
   for i in 0...<24 do
     nonce[i] := reply[8 + i]
-  let mut plain : Arr (Secret UInt8) 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut plain : Arr (Secret UInt8) 16 := .replicate _ 0
   if !xaeadOpen (&key) (&nonce) (&mac1[0...<16]) (&reply[32...<48]) (&reply[48...<64])
       (&mut plain[0...<16]) then
     return false
@@ -145,7 +142,7 @@ mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16
 -- The second MAC of the message `msg` under the cookie `cookie`: BLAKE2s of `msg` with the cookie
 -- of 16 bytes as its key and 16 bytes of output, or zeros when `msg` is too long.
 mp def mac2Of (cookie : &Arr UInt8 16) (msg : &[UInt8]) (out : &mut Arr UInt8 16) : Unit := do
-  out := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  out := .replicate 16 0
   match Blake2s.blake2s (&cookie[0...<16]) msg (&mut out[0...<16]) with
   | err _ => return
   | ok _ => return
@@ -164,7 +161,7 @@ mp def sameAt (m : &Arr UInt8 16) (msg : &[UInt8]) (pos : usize) requires pos + 
 mp def mac1Ok (pub : &Arr UInt8 32) (msg : &[UInt8]) : Bool := do
   if msg.len < 32 || msg.len > 256 then
     return false
-  let mut m : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut m : Arr UInt8 16 := .replicate _ 0
   mac1 (&pub) (&msg[0...<msg.len - 32]) (&mut m)
   return sameAt (&m) msg (msg.len - 32)
 
@@ -173,7 +170,7 @@ mp def mac1Ok (pub : &Arr UInt8 32) (msg : &[UInt8]) : Bool := do
 mp def mac2Ok (cookie : &Arr UInt8 16) (msg : &[UInt8]) : Bool := do
   if msg.len < 32 || msg.len > 256 then
     return false
-  let mut m : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut m : Arr UInt8 16 := .replicate _ 0
   mac2Of (&cookie) (&msg[0...<msg.len - 16]) (&mut m)
   return sameAt (&m) msg (msg.len - 16)
 
