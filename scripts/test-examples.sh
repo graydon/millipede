@@ -396,7 +396,10 @@ build_wg_harness() {
     echo "test-examples: cargo is not on the PATH, so wg is not run against boringtun" >&2
     return 0
   fi
-  local target=${XDG_CACHE_HOME:-$HOME/.cache}/millipede/wg-harness
+  # one build directory per checkout, so a worktree never runs another worktree's harness
+  local checkout
+  checkout=$(pwd -P | cksum | cut -d' ' -f1)
+  local target=${XDG_CACHE_HOME:-$HOME/.cache}/millipede/wg-harness-$checkout
   CARGO_TARGET_DIR=$target cargo build -q --release --locked \
     --manifest-path "$corpus/wg/Cargo.toml" >"$work/cargo.log" 2>&1 \
     || { cat "$work/cargo.log" >&2; return 1; }

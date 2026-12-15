@@ -191,40 +191,70 @@ mp prove rotl32 by
     | (exfalso; omega)
     | exact ⟨Nat.lt_of_le_of_lt Nat.and_le_right (by decide), fun hx => rotl_eq _ _ hx (by omega)⟩
 
+/-- Four words of ChaCha20, the result of a quarter round. This is data. -/
+public structure Quarter where
+  /-- the first word -/
+  a : UInt64
+  /-- the second word -/
+  b : UInt64
+  /-- the third word -/
+  c : UInt64
+  /-- the fourth word -/
+  d : UInt64
+  deriving Data
+
+/-- The numbers of the four words of a quarter round, as the specification's `Quad`. -/
+@[expose] public def Quarter.quad (q : Quarter) : Quad :=
+  ⟨q.a.toNat, q.b.toNat, q.c.toNat, q.d.toNat⟩
+
+/-- The four words of a quarter round are words. -/
+@[expose] public def Quarter.Words (q : Quarter) : Prop :=
+  q.a.toNat < 2 ^ 32 ∧ q.b.toNat < 2 ^ 32 ∧ q.c.toNat < 2 ^ 32 ∧ q.d.toNat < 2 ^ 32
+
+/-- A rotation is a word. -/
+public theorem rotl_lt {x n : Nat} (hx : x < 2 ^ 32) (hn : n < 32) : rotl x n < 2 ^ 32 := by
+  rw [← rotl_eq x n hx hn]; exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
+
+/-- Two shifts of a word by `n` and `32 - n`, or-ed and masked, are its rotation by `n`. -/
+public theorem toNat_rotl {t n m : UInt64} (ht : t.toNat < 2 ^ 32) (hn : n.toNat < 32)
+    (hm : m.toNat = 32 - n.toNat) :
+    ((t <<< n ||| t >>> m) &&& 4294967295).toNat = rotl t.toNat n.toNat := by
+  rw [← rotl_eq _ _ ht hn, UInt64.toNat_and, UInt64.toNat_or, UInt64.toNat_shiftLeft,
+    UInt64.toNat_shiftRight, hm, Nat.mod_eq_of_lt (show n.toNat < 64 by omega),
+    Nat.mod_eq_of_lt (show 32 - n.toNat < 64 by omega)]
+  rfl
+
 set_option mp.autoProve false in
--- The ChaCha20 quarter round on the words `a`, `b`, `c` and `d` of the state `s`, which reads the
--- four words, computes, and writes them back in that order.
-mp def quarterRound (s : &mut Arr (Secret UInt64) 16) (a b c d : usize)
-    requires a < 16 ∧ b < 16 ∧ c < 16 ∧ d < 16
-    ensures Words (nats s) → Words (nats s') ∧ nats s' = quarter (nats s) a b c d : Unit := do
-  let mut va := s[a]
-  let mut vb := s[b]
-  let mut vc := s[c]
-  let mut vd := s[d]
-  va := (va +% vb) &&& 0xffffffff
-  vd := rotl32 (vd ^^^ va) 16
-  vc := (vc +% vd) &&& 0xffffffff
-  vb := rotl32 (vb ^^^ vc) 12
-  va := (va +% vb) &&& 0xffffffff
-  vd := rotl32 (vd ^^^ va) 8
-  vc := (vc +% vd) &&& 0xffffffff
-  vb := rotl32 (vb ^^^ vc) 7
-  s[a] := va
-  s[b] := vb
-  s[c] := vc
-  s[d] := vd
+-- The ChaCha20 quarter round on the words `a`, `b`, `c` and `d`. Each rotation is two shifts by
+-- constants, and the function is inline, so a caller keeps the four words in registers.
+mp def inline quarterRound (a b c d : Secret UInt64)
+    ensures a < 2 ^ 32 → b < 2 ^ 32 → c < 2 ^ 32 → d < 2 ^ 32 →
+      result.Words ∧ result.quad = qr a b c d : Secret Quarter :=
+  let a1 := (a +% b) &&& 0xffffffff
+  let t1 := d ^^^ a1
+  let d1 := ((t1 <<< 16) ||| (t1 >>> 16)) &&& 0xffffffff
+  let c1 := (c +% d1) &&& 0xffffffff
+  let t2 := b ^^^ c1
+  let b1 := ((t2 <<< 12) ||| (t2 >>> 20)) &&& 0xffffffff
+  let a2 := (a1 +% b1) &&& 0xffffffff
+  let t3 := d1 ^^^ a2
+  let d2 := ((t3 <<< 8) ||| (t3 >>> 24)) &&& 0xffffffff
+  let c2 := (c1 +% d2) &&& 0xffffffff
+  let t4 := b1 ^^^ c2
+  let b2 := ((t4 <<< 7) ||| (t4 >>> 25)) &&& 0xffffffff
+  ⟨a2, b2, c2, d2⟩
 
 mp prove quarterRound by
-  intro s a b c d
+  intro a b c d
   vcgen [quarterRound]
-  -- each word read as a number of the list, each masked sum as `add`, and each rotation through
-  -- the contract of `rotl32`, whose premise holds because every word stays below `2^32`
-  all_goals try simp only [quarterRound.Pre, quarterRound.Post, rotl32.Pre, rotl32.Post,
-    toNat_add_mask, UInt64.toNat_xor, toNat_getElem, nats_set] at *
-  all_goals try decide
-  all_goals first
-    | (simp_all; done)
-    | (intro hw; have := word_lt hw; grind [quarter, qr, add_lt, xor_lt, Words.set])
+  case vc1 =>
+    -- each masked sum is `add` and each rotation `rotl`, whose premise that the word rotated is
+    -- below `2^32` simp discharges from the bounds of the sums and of the words xor-ed
+    simp only [quarterRound.Post, Quarter.Words, Quarter.quad, qr]
+    intro _ hb _ hd
+    simp (maxDischargeDepth := 8) only [toNat_add_mask, UInt64.toNat_xor, toNat_rotl, xor_lt,
+      add_lt, rotl_lt, hb, hd, UInt64.reduceToNat, Nat.reduceSub, Nat.reduceLT, and_self]
+  all_goals (exfalso; simp_all [Scalar.toNat])
 
 set_option mp.autoProve false in
 -- The ChaCha20 state of RFC 8439 for a key of eight words, a block counter and a nonce of three
@@ -277,33 +307,156 @@ mp prove chachaState by
 public theorem repeat_succ {α : Type} (f : α → α) (n : Nat) (a : α) :
     Nat.repeat f (n + 1) a = f (Nat.repeat f n a) := rfl
 
+/-- The numbers of an array of sixteen words, one by one. -/
+public theorem nats_sixteen (s : Vector UInt64 16) : nats s = [s[0].toNat, s[1].toNat, s[2].toNat,
+    s[3].toNat, s[4].toNat, s[5].toNat, s[6].toNat, s[7].toNat, s[8].toNat, s[9].toNat, s[10].toNat,
+    s[11].toNat, s[12].toNat, s[13].toNat, s[14].toNat, s[15].toNat] := by
+  rw [nats, toList_sixteen s]; rfl
+
+/-- The sixteen words of a ChaCha20 state held in fields, so that each is read and written at a
+fixed offset. This is data. -/
+public structure State where
+  /-- word 0 -/
+  x0 : UInt64
+  /-- word 1 -/
+  x1 : UInt64
+  /-- word 2 -/
+  x2 : UInt64
+  /-- word 3 -/
+  x3 : UInt64
+  /-- word 4 -/
+  x4 : UInt64
+  /-- word 5 -/
+  x5 : UInt64
+  /-- word 6 -/
+  x6 : UInt64
+  /-- word 7 -/
+  x7 : UInt64
+  /-- word 8 -/
+  x8 : UInt64
+  /-- word 9 -/
+  x9 : UInt64
+  /-- word 10 -/
+  x10 : UInt64
+  /-- word 11 -/
+  x11 : UInt64
+  /-- word 12 -/
+  x12 : UInt64
+  /-- word 13 -/
+  x13 : UInt64
+  /-- word 14 -/
+  x14 : UInt64
+  /-- word 15 -/
+  x15 : UInt64
+  deriving Data
+
+/-- The numbers of the words of a state, in order. -/
+@[expose] public def State.words (s : State) : List Nat :=
+  [s.x0.toNat, s.x1.toNat, s.x2.toNat, s.x3.toNat, s.x4.toNat, s.x5.toNat, s.x6.toNat, s.x7.toNat,
+    s.x8.toNat, s.x9.toNat, s.x10.toNat, s.x11.toNat, s.x12.toNat, s.x13.toNat, s.x14.toNat,
+    s.x15.toNat]
+
 set_option mp.autoProve false in
--- Ten double rounds of ChaCha20 on `s`, each four quarter rounds on the columns and four on the
--- diagonals.
+-- A double round of ChaCha20 on the state `s`: four quarter rounds on the columns, then four on
+-- the diagonals, each reading the words that the column rounds gave.
+mp def doubleRoundStep (s : &mut Secret State)
+    ensures Words s.words → Words s'.words ∧ s'.words = doubleRound s.words : Unit := do
+  let c0 := quarterRound s.x0 s.x4 s.x8 s.x12
+  let c1 := quarterRound s.x1 s.x5 s.x9 s.x13
+  let c2 := quarterRound s.x2 s.x6 s.x10 s.x14
+  let c3 := quarterRound s.x3 s.x7 s.x11 s.x15
+  let d0 := quarterRound c0.a c1.b c2.c c3.d
+  let d1 := quarterRound c1.a c2.b c3.c c0.d
+  let d2 := quarterRound c2.a c3.b c0.c c1.d
+  let d3 := quarterRound c3.a c0.b c1.c c2.d
+  s.x0 := d0.a
+  s.x1 := d1.a
+  s.x2 := d2.a
+  s.x3 := d3.a
+  s.x4 := d3.b
+  s.x5 := d0.b
+  s.x6 := d1.b
+  s.x7 := d2.b
+  s.x8 := d2.c
+  s.x9 := d3.c
+  s.x10 := d0.c
+  s.x11 := d1.c
+  s.x12 := d1.d
+  s.x13 := d2.d
+  s.x14 := d3.d
+  s.x15 := d0.d
+
+mp prove doubleRoundStep by
+  mp_vcgen
+  mp_case post =>
+    simp only [doubleRoundStep.Post, State.words]
+    intro hW
+    simp only [Words, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hW
+    obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15⟩ := hW
+    simp only [quarterRound.Post] at *
+    obtain ⟨w0, e0⟩ := h_quarterRound b0 b4 b8 b12
+    obtain ⟨w1, e1⟩ := h_quarterRound_2 b1 b5 b9 b13
+    obtain ⟨w2, e2⟩ := h_quarterRound_3 b2 b6 b10 b14
+    obtain ⟨w3, e3⟩ := h_quarterRound_4 b3 b7 b11 b15
+    obtain ⟨w4, e4⟩ := h_quarterRound_5 w0.1 w1.2.1 w2.2.2.1 w3.2.2.2
+    obtain ⟨w5, e5⟩ := h_quarterRound_6 w1.1 w2.2.1 w3.2.2.1 w0.2.2.2
+    obtain ⟨w6, e6⟩ := h_quarterRound_7 w2.1 w3.2.1 w0.2.2.1 w1.2.2.2
+    obtain ⟨w7, e7⟩ := h_quarterRound_8 w3.1 w0.2.1 w1.2.2.1 w2.2.2.2
+    simp only [Quarter.Words] at w4 w5 w6 w7
+    refine ⟨?_, ?_⟩
+    · simp only [Words, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+      exact ⟨w4.1, w5.1, w6.1, w7.1, w7.2.1, w4.2.1, w5.2.1, w6.2.1, w6.2.2.1, w7.2.2.1, w4.2.2.1,
+        w5.2.2.1, w5.2.2.2, w6.2.2.2, w7.2.2.2, w4.2.2.2⟩
+    · simp only [doubleRound, quarter, word, List.getD_cons_succ, List.getD_cons_zero,
+        List.set_cons_succ, List.set_cons_zero, ← e0, ← e1, ← e2, ← e3, ← e4, ← e5, ← e6, ← e7,
+        Quarter.quad]
+  all_goals simp_all [quarterRound.Pre]
+
+set_option mp.autoProve false in
+-- Ten double rounds of ChaCha20 on `s`, held in a `State` meanwhile.
 mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
     ensures Words (nats s) → Words (nats s') ∧ nats s' = Nat.repeat doubleRound 10 (nats s) :
     Unit := do
-  for _ in 0...<10 do
-    quarterRound (&mut s) 0 4 8 12
-    quarterRound (&mut s) 1 5 9 13
-    quarterRound (&mut s) 2 6 10 14
-    quarterRound (&mut s) 3 7 11 15
-    quarterRound (&mut s) 0 5 10 15
-    quarterRound (&mut s) 1 6 11 12
-    quarterRound (&mut s) 2 7 8 13
-    quarterRound (&mut s) 3 4 9 14
+  let mut st : State := ⟨s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11],
+    s[12], s[13], s[14], s[15]⟩
+  for _ in 0...<10 invariant pref _ => Words (nats s) →
+      Words st'.words ∧ st'.words = Nat.repeat doubleRound pref.length (nats s) do
+    doubleRoundStep (&mut st)
+  s[0] := st.x0
+  s[1] := st.x1
+  s[2] := st.x2
+  s[3] := st.x3
+  s[4] := st.x4
+  s[5] := st.x5
+  s[6] := st.x6
+  s[7] := st.x7
+  s[8] := st.x8
+  s[9] := st.x9
+  s[10] := st.x10
+  s[11] := st.x11
+  s[12] := st.x12
+  s[13] := st.x13
+  s[14] := st.x14
+  s[15] := st.x15
 
 mp prove doubleRounds by
-  intro s
-  vcgen [doubleRounds] invariants
-    · fun pref _ (st : Option Empty × Arr UInt64 16) =>
-        Words (nats s) → Words (nats st.2) ∧ nats st.2 = Nat.repeat doubleRound pref.length (nats s)
-  -- each pass of the loop is one double round, the eight quarter rounds read by their contracts
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals simp_all [doubleRounds.Post, quarterRound.Pre, quarterRound.Post, Range.toList]
-  all_goals first
-    | rfl
-    | (intro hw; grind [repeat_succ, doubleRound])
+  mp_vcgen
+  -- the state starts as the words of `s`, each pass is a double round, and every word is written
+  -- back
+  mp_case loop_entry =>
+    simp only [State.words, ← nats_sixteen]; exact ⟨‹_›, rfl⟩
+  mp_case loop_step =>
+    intro hw
+    obtain ⟨hW, hR⟩ := hinv hw
+    obtain ⟨hW', hR'⟩ := h_doubleRoundStep hW
+    rw [List.length_append, List.length_singleton, repeat_succ, ← hR]
+    exact ⟨hW', hR'⟩
+  mp_case loop_exit =>
+    simp only [doubleRounds.Post, nats_set, length_range_usize, State.words] at *
+    rw [nats_sixteen s] at *
+    simp only [List.set_cons_succ, List.set_cons_zero]
+    exact hinv
+  all_goals simp_all [doubleRoundStep.Pre]
 
 /-- An array whose every word is the masked sum of the words of `s` and `t` at its index holds the
 sums modulo `2^32` of their numbers. -/

@@ -7,8 +7,95 @@ autoImplicit = false
 relaxedAutoImplicit = false
 experimental.module = true
 
+# The compiler library. Lake places each module in the last library declared below that names it
+# or a prefix of it, so this library holds every module of Millipede/ that no later one claims.
+# Its shared object is linked from all its modules and loaded by the tests. Its modules do not load
+# each other's native code while they are built, so the C compiler is never on the critical path.
+# Its shared object is named apart from the root module, so Lake loads it after the libraries it
+# needs and before those that need it, as it loads the others.
 [[lean_lib]]
 name = "Millipede"
+libName = "millipede_Compiler"
+precompileLibrary = true
+
+# The modules the elaborator runs or cites while it builds a program: `Millipede.Meta`,
+# `Millipede.Link.Traces`, `Millipede.Link.Headline` and everything they import. Every module of a
+# program loads this library's shared object, so a program's build waits only for these modules,
+# not for the proofs about the compiler. A module that one of these imports belongs here too, or
+# the two shared objects need each other and Lake reports a cycle.
+[[lean_lib]]
+name = "MillipedeElab"
+precompileLibrary = true
+roots = [
+  "Millipede.Backend.AllocCheck", "Millipede.Backend.Asm", "Millipede.Backend.Branch",
+  "Millipede.Backend.BranchCheck", "Millipede.Backend.Emit", "Millipede.Backend.Encoding",
+  "Millipede.Backend.FixedAsmRuns", "Millipede.Backend.FixedCCall", "Millipede.Backend.Frame",
+  "Millipede.Backend.LinStep", "Millipede.Backend.LinuxSyscall", "Millipede.Backend.Liveness",
+  "Millipede.Backend.Machine", "Millipede.Backend.Os", "Millipede.Backend.ParallelMove",
+  "Millipede.Backend.Pipeline", "Millipede.Backend.Realise", "Millipede.Backend.RegAlloc",
+  "Millipede.Backend.Regs", "Millipede.Backend.SelCall", "Millipede.Backend.SelCompose",
+  "Millipede.Backend.SelCount", "Millipede.Backend.SelEntry", "Millipede.Backend.SelFixed",
+  "Millipede.Backend.SelLive", "Millipede.Backend.SelMem", "Millipede.Backend.SelMoves",
+  "Millipede.Backend.SelPattern", "Millipede.Backend.SelReturn", "Millipede.Backend.SelRuns",
+  "Millipede.Backend.SelSim", "Millipede.Backend.SelStep", "Millipede.Backend.SelSyscall",
+  "Millipede.Backend.SelTarget", "Millipede.Backend.SelectKit", "Millipede.Backend.Toolchain",
+  "Millipede.Compile.Abi", "Millipede.Compile.Borrow", "Millipede.Compile.BorrowSound",
+  "Millipede.Compile.BorrowSoundCall", "Millipede.Compile.BorrowSoundCompound",
+  "Millipede.Compile.BorrowSoundCopy", "Millipede.Compile.BorrowSoundGood",
+  "Millipede.Compile.BorrowSoundInv", "Millipede.Compile.BorrowSoundPlace",
+  "Millipede.Compile.BorrowSoundPush", "Millipede.Compile.BorrowSoundSteps",
+  "Millipede.Compile.CCall", "Millipede.Compile.Check", "Millipede.Compile.Driver",
+  "Millipede.Compile.Events", "Millipede.Compile.FlatSem", "Millipede.Compile.FlatSyntax",
+  "Millipede.Compile.Inline", "Millipede.Compile.InlineShape", "Millipede.Compile.InstanceProofs",
+  "Millipede.Compile.LabelCheck", "Millipede.Compile.LinCalls", "Millipede.Compile.LinSem",
+  "Millipede.Compile.LinSyntax", "Millipede.Compile.LinTicks", "Millipede.Compile.Linearize",
+  "Millipede.Compile.Lower", "Millipede.Compile.LowerCorrect", "Millipede.Compile.Syscall",
+  "Millipede.Compile.Unit",
+  "Millipede.Core.Contract", "Millipede.Core.Cost", "Millipede.Core.CostCalls",
+  "Millipede.Core.CostSized", "Millipede.Core.CostSizedProofs", "Millipede.Core.Decl",
+  "Millipede.Core.Events", "Millipede.Core.ExternBytes", "Millipede.Core.Generic",
+  "Millipede.Core.Interval", "Millipede.Core.Layout", "Millipede.Core.LayoutProofs",
+  "Millipede.Core.Memory", "Millipede.Core.Sem", "Millipede.Core.SemProofs",
+  "Millipede.Core.Syntax", "Millipede.Core.Ty", "Millipede.Core.Value", "Millipede.Core.World",
+  "Millipede.Link.Headline", "Millipede.Link.Program", "Millipede.Link.Simulation",
+  "Millipede.Link.Target", "Millipede.Link.Traces",
+  "Millipede.Meta", "Millipede.Meta.ProofTactics",
+  "Millipede.Object.Bytes", "Millipede.Object.Coff", "Millipede.Object.CoffRead",
+  "Millipede.Object.Elf", "Millipede.Object.ElfLoad", "Millipede.Object.ElfRead",
+  "Millipede.Object.Emit", "Millipede.Object.Format", "Millipede.Object.Image",
+  "Millipede.Object.Ledger", "Millipede.Object.Link", "Millipede.Object.LinkProofs",
+  "Millipede.Object.Loader", "Millipede.Object.MachO", "Millipede.Object.MachOLoad",
+  "Millipede.Object.MachORead", "Millipede.Object.Obj", "Millipede.Object.Pe",
+  "Millipede.Object.PeLoad",
+  "Millipede.Target.Target",
+  "Millipede.Target.A64.Asm", "Millipede.Target.A64.Decode", "Millipede.Target.A64.Encode",
+  "Millipede.Target.A64.Frame", "Millipede.Target.A64.Instr", "Millipede.Target.A64.Macos",
+  "Millipede.Target.A64.RoundTrip", "Millipede.Target.A64.RoundTripReloc",
+  "Millipede.Target.A64.SelLaws", "Millipede.Target.A64.SelPatterns",
+  "Millipede.Target.A64.SelPatternsFrame", "Millipede.Target.A64.SelPatternsOps",
+  "Millipede.Target.A64.SelProof", "Millipede.Target.A64.Select",
+  "Millipede.Target.A64.SelectCorrect", "Millipede.Target.A64.Sem",
+  "Millipede.Target.A64.Toolchain",
+  "Millipede.Target.RV64.Asm", "Millipede.Target.RV64.Decode", "Millipede.Target.RV64.Encode",
+  "Millipede.Target.RV64.Frame", "Millipede.Target.RV64.Instr", "Millipede.Target.RV64.LinkFacts",
+  "Millipede.Target.RV64.RoundTrip", "Millipede.Target.RV64.RoundTripReloc",
+  "Millipede.Target.RV64.SelLaws", "Millipede.Target.RV64.SelPatterns",
+  "Millipede.Target.RV64.SelPatternsBody", "Millipede.Target.RV64.SelPatternsEnter",
+  "Millipede.Target.RV64.SelPatternsFrame", "Millipede.Target.RV64.SelProof",
+  "Millipede.Target.RV64.Select", "Millipede.Target.RV64.Sem", "Millipede.Target.RV64.Target",
+  "Millipede.Target.RV64.Toolchain",
+  "Millipede.Target.X64.Asm", "Millipede.Target.X64.Decode", "Millipede.Target.X64.Emit",
+  "Millipede.Target.X64.Encode", "Millipede.Target.X64.Frame", "Millipede.Target.X64.Instr",
+  "Millipede.Target.X64.Kit", "Millipede.Target.X64.RegConv", "Millipede.Target.X64.SelRun",
+  "Millipede.Target.X64.SelectCorrect", "Millipede.Target.X64.Sem", "Millipede.Target.X64.Syscall",
+  "Millipede.Target.X64.Target", "Millipede.Target.X64.Toolchain", "Millipede.Target.X64.Windows",
+  "Millipede.Translate.Sound", "Millipede.Translate.Term"
+]
+
+# The tests are precompiled, so their own definitions run as native code.
+[[lean_lib]]
+name = "MillipedeTests"
+roots = ["Millipede.Tests"]
 precompileModules = true
 
 [[lean_exe]]
@@ -45,9 +132,8 @@ roots = ["Millipede.Examples.MultiA", "Millipede.Examples.MultiB", "Millipede.Ex
   "Millipede.Examples.MultiIdxA", "Millipede.Examples.MultiIdxB", "Millipede.Examples.MultiIdxC"]
 
 # The tests that import modules of `MillipedeLib` or `MillipedeExamples`, which are not
-# precompiled either: a precompiled importer loads both the per-module libraries of `Millipede`
-# and, through `MillipedeLib`'s, `Millipede`'s whole shared library, whose second copy of the
-# elaborator registers its environment extensions again. Declared last, like `MillipedeMulti`.
+# precompiled either: a precompiled importer loads the shared object of every library it imports
+# from, so Lake would compile every program into C for it. Declared last, like `MillipedeMulti`.
 [[lean_lib]]
 name = "MillipedeTestsPrograms"
 roots = ["Millipede.Tests.Programs"]
