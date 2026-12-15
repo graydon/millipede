@@ -50,9 +50,6 @@ public abbrev exitBadCrc : UInt64 := 2
 /-- The exit status of `lz4c` when a block does not fit its buffer. -/
 public abbrev exitNoRoom : UInt64 := 3
 
-/-- The bytes of a header, as `decompressInit` reads it: the magic number and the largest block. -/
-public abbrev headerSize : Nat := 8
-
 /-- The root of the compressor and of the decompressor. This is data. -/
 public structure Lz4Root where
   /-- the bytes of one block before compression or after decompression -/

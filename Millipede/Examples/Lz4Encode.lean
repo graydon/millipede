@@ -41,7 +41,7 @@ public abbrev hashPrime : UInt64 := 2654435761
 public abbrev hashShift : UInt64 := 20
 
 set_option mp.autoProve false in
-mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ 65536
+mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ blockMax
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ (Spec.extBytes rest).map UInt8.toNat) ∧
       (w.ok → w.pos + (rest / 255 + 1) ≤ w.end → w'.ok ∧ w'.pos = w.pos + (rest / 255 + 1)) ∧
       w'.end = w.end : Unit := do
@@ -61,7 +61,7 @@ mp prove putExt by
     Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector, and_self, ↓reduceIte,
     Nat.le_refl, Enc.map_extBytes, List.length_append, List.length_cons, List.length_nil,
     decide_eq_true_eq, Nat.not_le, Window.start_lo, Window.start_hi, Window.pos, Window.end,
-    UInt8.toNat_ofNat] at *
+    UInt8.toNat_ofNat, blockMax] at *
   all_goals try (mp_split_hyps; subst_vars)
   all_goals try grind [Enc.replicate_min_succ, List.append_assoc, written, Nat.min_def,
     Lib.Writer.stickyPut.Pre, sizeMax]
@@ -93,7 +93,7 @@ mp prove putMatch by
   mp_vcgen
   all_goals simp only [putMatch.Pre, putMatch.Post, putExt.Pre, putExt.Post,
     Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Spec.matchBytes, Spec.lengthExt,
-    Window.pos, Window.end, decide_eq_true_eq] at *
+    Window.pos, Window.end, decide_eq_true_eq, blockMax] at *
   all_goals try grind [List.append_assoc, Enc.map_extBytes, sizeMax]
   -- the extension of the match length, written after the offset
   case post.then =>
@@ -148,7 +148,7 @@ mp prove matchLength by
 -- of the literal length.
 set_option mp.autoProve false in
 mp def putToken (w : &mut Sticky UInt8) (litLen : usize) (mTok : UInt8)
-    requires litLen ≤ 65536 ∧ mTok < 16
+    requires litLen ≤ blockMax ∧ mTok < 16
     ensures (w'.ok → w.ok ∧
         w'.written = w.written ++ (Enc.tokenBytes litLen mTok).map UInt8.toNat) ∧
       (w.ok → w.pos + (Enc.tokenBytes litLen mTok).length ≤ w.end →
@@ -162,7 +162,7 @@ mp prove putToken by
   mp_vcgen
   all_goals simp only [putToken.Pre, putToken.Post, putExt.Pre, putExt.Post,
     Lib.Writer.stickyPut.Pre, Lib.Writer.stickyPut.Post, Enc.tokenBytes, Spec.lengthExt,
-    Window.pos, Window.end, decide_eq_true_eq, UInt8.toNat_ofNat'] at *
+    Window.pos, Window.end, decide_eq_true_eq, UInt8.toNat_ofNat', blockMax] at *
   all_goals try grind [List.append_assoc, Enc.map_extBytes, sizeMax]
   -- the extension of the literal length, written after the token
   case post.else.then =>
@@ -172,7 +172,7 @@ mp prove putToken by
 
 -- The literals of a sequence.
 set_option mp.autoProve false in
-mp def putRun (w : &mut Sticky UInt8) (lits : &[UInt8]) requires lits.len ≤ 65536
+mp def putRun (w : &mut Sticky UInt8) (lits : &[UInt8]) requires lits.len ≤ blockMax
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ lits.toList.map UInt8.toNat) ∧
       (w.ok → w.pos + lits.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + lits.len) ∧ w'.end = w.end :
     Unit := do
@@ -191,7 +191,7 @@ mp prove putRun by
     putRun.Pre, Nat.zero_add, Nat.sub_zero, Millipede.length_range_usize, Slice.toList_ofVector,
     and_self, ↓reduceIte, Nat.le_refl, List.length_append, List.length_cons, List.length_nil,
     decide_eq_true_eq, Nat.not_le, Slice.toVector, Vector.getElem_mk, List.getElem_toArray,
-    Slice.len, Window.pos, Window.end, Window.start_lo, Window.start_hi] at *
+    Slice.len, Window.pos, Window.end, Window.start_lo, Window.start_hi, blockMax] at *
   all_goals try (mp_split_hyps; subst_vars)
   all_goals try grind [List.append_assoc, Enc.take_min_succ, List.take_length, Nat.min_def,
     written, sizeMax]
@@ -212,7 +212,7 @@ mp prove putLiterals by
   mp_vcgen
   all_goals simp only [putLiterals.Pre, putLiterals.Post, putToken.Pre, putToken.Post,
     putRun.Pre, putRun.Post, Enc.literalBytes_eq, List.map_append, List.length_append,
-    Window.pos, Window.end, Slice.toList_ofVector, Slice.len] at *
+    Window.pos, Window.end, Slice.toList_ofVector, Slice.len, blockMax] at *
   all_goals try (mp_split_hyps; simp only [Nat.zero_add, Nat.sub_zero, ↓reduceIte,
     and_self, Window.start_lo, Window.start_hi, Vector.toList, Slice.toVector] at *)
   all_goals grind [List.append_assoc, sizeMax]

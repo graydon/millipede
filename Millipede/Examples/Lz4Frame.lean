@@ -37,6 +37,10 @@ public abbrev fieldSize : Nat := 4
 /-- The numbers a field of `fieldSize` bytes holds are below this. -/
 public abbrev fieldRange : Nat := 0x1_0000_0000
 
+/-- The bytes of a header: the magic number and the largest block, a field each. The decompressor
+reads each block's length into an array of this size too. -/
+public abbrev headerSize : Nat := 8
+
 /-- The capacity of the array that holds a block as it is on the wire: its length field and its
 LZ4 data, which `Spec.compressBound` of `blockMax` bounds, with room to spare. -/
 public abbrev packedMax : Nat := 66064
@@ -108,7 +112,7 @@ mp def takeField (c : &mut Cursor UInt8) : Result Unit UInt64 := do
   c.advance fieldSize
   return ok (LE4.get x)
 
-mp def checkHeader (field : &(Arr UInt8 8)) : Bool := do
+mp def checkHeader (field : &(Arr UInt8 headerSize)) : Bool := do
   let mut c := field.cursor
   match takeField (&mut c) with
   | err _ => return false
@@ -117,7 +121,7 @@ mp def checkHeader (field : &(Arr UInt8 8)) : Bool := do
     | err _ => return false
     | ok largest => return magic == frameMagic && largest == blockMax
 
-mp def blockLength (field : &(Arr UInt8 8)) : Result Unit UInt64 := do
+mp def blockLength (field : &(Arr UInt8 headerSize)) : Result Unit UInt64 := do
   let mut c := field.cursor
   return takeField (&mut c)
 
