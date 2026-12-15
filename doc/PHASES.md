@@ -160,7 +160,7 @@ runs it.
 │    lake build Millipede             │  the kernel checks the compiler's proofs,
 │                                     │  Lean's compiler turns it into native code
 └──────────────────┬──────────────────┘
-                   │  libmillipede_Millipede.so: the elaborator and the compiler as native code
+                   │  libmillipede_MillipedeElab.so: the elaborator and the compiler as native code
                    ▼
 ┌─────────────────────────────────────┐
 │ 2. build each module of the program │  Lean parses the module, Millipede's elaborator

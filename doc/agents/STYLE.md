@@ -99,6 +99,8 @@ says plainly when something failed, when a statement turned out false, or when a
      instruction, not by enumerating cases.
    - Do not `cases` or `subst` an equation with a large concrete term on one side. Prove an
      inversion lemma and rewrite with it.
+   - Bounds left as side goals are closed by `omega` and a targeted `simp only` before
+     `simp_all`, which halved the proof time of the AEAD's functions.
    - A linear equality between sums is proved as a lemma over fresh `Nat` variables whose context
      holds nothing else. `omega` reads every hypothesis, and with many equations of large
      coefficients in the context it stalled for minutes on one column of a field product that
@@ -134,6 +136,14 @@ says plainly when something failed, when a statement turned out false, or when a
       `netOnce`, with three such calls, ran over three minutes; split in two, it takes 4 s each.
     - A callee is passed the sub-records it needs, not a record with many `Bool` fields, on which
       `grind` splits every combination until it reaches its limit.
+    - State that a hot loop updates in place is a flat structure of scalars, not an `Arr`, until
+      the compiler folds constant indices: each use of an array element computes its address
+      with a multiply and an add, even at a constant index, where a field is a fixed offset.
+      ChaCha20 ran at 24 MB/s over an array and 70 MB/s over sixteen fields. Such a structure is not nested, since nesting ran the kernel out of
+      depth.
+    - A loop that writes its output byte by byte states its invariant as one predicate over the
+      whole output, such as "bytes below `i` are the input combined with the key stream", with a
+      lemma for one step, so each step's proof is one `refine`.
     - Facts about the machine are lemmas over the pure model, with few parameters. One bridge
       lemma relates the code's view, such as arrays, cursors and positions, to the model. A lemma
       that takes both the code's arrays and the machine's fields is fusing the two layers, and its
