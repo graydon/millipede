@@ -173,6 +173,15 @@ implementations each is tested against.
   function on the table), `WgSetup` (the command line, the file, the descriptors) and `Wg` (the
   reactor). All but `WgProto` are checked in constant-time mode, and they are x86-64 only, because
   the primitives they call are.
+- The parser of `WgText` and `WgConfig` reads the file as a slice, and each line, key and value
+  through a cursor over it, so its contracts name no positions. A value parser returns `Result`,
+  and one that writes its caller's place on success, such as `parseKey`, `parseEndpoint`,
+  `setSection` and the setters of `[Interface]`, is atomic. `setPeer` is not, because the
+  automation does not prove `atomic` of a function that lends a field of its parameter to an
+  atomic callee, so `setPeerValue` copies the peer and is atomic in its place. `parseNets` adds
+  each network as it reads it, since a malformed line ends the parse. `isBlank` compares with `||`
+  because a `match` on a scalar has no typed term, and `parseConf` gives `err (.badLine n)` or
+  `err .missingKey`.
 - The root is an interface record (descriptors, private and public key, the number of peers, limits,
   the clock, the count of datagrams received, the routing table), a table of 16 peer records
   (configuration, handshake, current, previous and waiting session, timers, the monitor's mirror

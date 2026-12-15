@@ -85,17 +85,19 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (c
       'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
     fail (&what[0...<29]) 2
     return false
-  let bad := parseConf (&text) n (&mut conf)
-  if bad == 0xFFFFFFFFFFFFFFFF then
-    let what : Arr UInt8 49 := #v['c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'a', 'c', 'k', 's', ' ',
-      'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'a', ' ', 'p', 'e', 'e', 'r',
-      ' ', 'o', 'r', ' ', 'a', ' ', 'P', 'u', 'b', 'l', 'i', 'c', 'K', 'e', 'y', ' ', ' ', ' ']
-    fail (&what[0...<46]) 2
-    return false
-  if bad != 0 then
-    failLine bad
-    return false
-  return true
+  match parseConf (&text[0...<n]) (&mut conf) with
+  | ok _ => return true
+  | err e =>
+    match e with
+    | .badLine line =>
+      failLine line
+      return false
+    | .missingKey =>
+      let what : Arr UInt8 49 := #v['c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'a', 'c', 'k', 's', ' ',
+        'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'a', ' ', 'p', 'e', 'e', 'r',
+        ' ', 'o', 'r', ' ', 'a', ' ', 'P', 'u', 'b', 'l', 'i', 'c', 'K', 'e', 'y', ' ', ' ', ' ']
+      fail (&what[0...<46]) 2
+      return false
 
 -- Take the interface's part of the configuration `conf`, and compute its public key.
 mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do
