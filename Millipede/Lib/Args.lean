@@ -35,8 +35,7 @@ attribute [local grind =] ReadsFile Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 mp def readCmdline (buf : &mut Arr UInt8 4096)
     ensures result ≤ 4096 ∧ Trace.Always ReadsFile events : usize := do
-  let path : Arr UInt8 18 :=
-    #v[47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 99, 109, 100, 108, 105, 110, 101]
+  let path : Arr UInt8 18 := "/proc/self/cmdline"
   let fd := openPath (&path[0...<18]) 0 0
   if fd ≥ 0x8000000000000000 then
     return 0

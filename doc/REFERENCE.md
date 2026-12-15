@@ -89,11 +89,9 @@ one operation. Every size is at most `sizeMax`, which is `2^32 - 1` on every tar
 `usize` is another name for `Nat`, so a goal shows `Nat` where the source says `usize`. The type
 `Unit` has the single value `()`.
 
-A numeral takes the type its context expects, or `UInt64` when there is none, or `usize` in the
-bounds of a loop, and it must fit its type. A character literal such as `'a'` or `'\n'` stands for
-its ASCII code. A Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` without parameters may
-be used as its value, so a program and its specification can share one definition, and a `Nat`
-constant is a size unless its context expects another scalar.
+A Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` without parameters may be used as its
+value, so a program and its specification can share one definition. A `Nat` constant is a size
+unless its context expects another scalar.
 
 ### Arithmetic
 
@@ -146,6 +144,41 @@ components.
 
 `Result ε α` is either `ok a` or `err e`. It is linear, which means that each of its values must be
 used exactly once, so an error cannot be ignored.
+
+### Literals
+
+A numeral is written in decimal, in hex after `0x`, in binary after `0b` or in octal after `0o`,
+and `_` may separate its digits, as in `0xffff_ffff` or `1_000_000`. A numeral takes the type its
+context expects, or `UInt64` when the context expects none, and it must fit its type. A character
+literal such as `'a'` or `'\n'` is a numeral whose value is the character's code, so `'a'` is 97.
+
+A string literal is an array of bytes, `Arr UInt8 n` where `n` is the number of its bytes, because
+Millipede has no type of strings. A string literal stands for the array literal `#v[…]` of its
+bytes, and it has three forms:
+
+- `"text"` is the UTF-8 encoding of its text, so `"héllo"` has 6 bytes;
+- `#b"bytes"` holds ASCII characters, each of which is its own byte, and writes any other byte with
+  the escape `\xNN`;
+- `#x"hex"` holds pairs of hex digits, each pair one byte, with whitespace ignored.
+
+The escapes are Lean's: `\n`, `\t`, `\r`, `\\`, `\"`, `\'`, `\xNN` and `\uNNNN`, and a `\` at
+the end of a line skips the line break and the indentation after it. In `"text"` an escape stands
+for a character, which is encoded in UTF-8, so `"\xff"` is the two bytes of `ÿ`, while in `#b"…"`
+the escape `\xff` is the byte 255.
+
+Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
+With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The following function
+writes a fixed response one byte at a time:
+
+```lean
+mp def writeOk (unused : UInt64) : Unit := do
+  let text : Arr UInt8 19 := "HTTP/1.0 200 OK\r\n\r\n"
+  for i in 0...<19 do
+    let _ := writeByte 1 text[i].toUInt64
+```
+
+Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
+`String`.
 
 ### Structures and enums
 
@@ -402,7 +435,9 @@ mp def setMiddle (a : &mut Arr UInt64 4) : Unit := setFirst (&mut a[2...<4]) 7
 A call passes a slice as a pointer and a length. Where a slice parameter is expected, a call may
 also pass `&a` or `&mut a` for an array `a`, which lends all of it, and an exclusive slice may be
 passed where a shared one is expected. A shared slice may be bound with `let s := &a[lo...<hi]`,
-while an exclusive slice is only passed to a call, and `let` of one is refused. A slice is never
+while an exclusive slice is only passed to a call, and `let` of one is refused. A call may pass
+`&"…"` for a shared slice of bytes, which binds the string literal to a temporary before the
+statement, so `f (&"abc")` passes a slice of three bytes. A slice is never
 assigned, stored or returned, and while a slice of an array is live the borrow checker refuses a
 write of the array. A slice of an array field, such as `&mut p.data[0...<2]`, is refused with "a
 typed term slices only an array variable or a reference's array", so a function that needs one

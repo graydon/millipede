@@ -41,16 +41,12 @@ public structure HttpRoot where
   deriving Data
 
 mp def writeOk (unused : UInt64) : Unit := do
-  let text : Arr UInt8 19 :=
-    #v['H', 'T', 'T', 'P', '/', '1', '.', '0', ' ', '2', '0', '0', ' ', 'O', 'K', '\r', '\n',
-      '\r', '\n']
+  let text : Arr UInt8 19 := "HTTP/1.0 200 OK\r\n\r\n"
   for i in 0...<19 do
     let _ := writeByte 1 text[i].toUInt64
 
 mp def writeBad (unused : UInt64) : Unit := do
-  let text : Arr UInt8 28 :=
-    #v['H', 'T', 'T', 'P', '/', '1', '.', '0', ' ', '4', '0', '0', ' ', 'B', 'a', 'd', ' ', 'R',
-      'e', 'q', 'u', 'e', 's', 't', '\r', '\n', '\r', '\n']
+  let text : Arr UInt8 28 := "HTTP/1.0 400 Bad Request\r\n\r\n"
   for i in 0...<28 do
     let _ := writeByte 1 text[i].toUInt64
 

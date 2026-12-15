@@ -307,6 +307,11 @@ syntax:70 term:70 " *? " term:71 : term
 syntax:max "&mut " term:max : term
 /-- `&p`, a shared reference to a place, and `&T`, the type of one. -/
 syntax:max "&" term:max : term
+/-- `#b"…"`, the bytes of a byte-string literal: each character is ASCII and stands for its own
+byte, and the escape `\xNN` stands for the byte `NN`. -/
+syntax:max (name := byteStr) "#b" noWs str : term
+/-- `#x"…"`, the bytes that pairs of hex digits spell, with whitespace between them ignored. -/
+syntax:max (name := hexStr) "#x" noWs str : term
 
 macro_rules
   | `($a +% $b) => `($a + $b)
