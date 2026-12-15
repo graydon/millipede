@@ -44,7 +44,7 @@ def gen_case(rng):
         d, s = rng.choice(DSTS), rng.choice(REGS)
         kind = rng.randrange(18)
         if kind == 0:
-            instrs.append(f".movRR .{d} .{s}")
+            instrs.append(f".{rng.choice(['movRR', 'movRR32'])} .{d} .{s}")
         elif kind == 1:
             instrs.append(f".movRI .{d} {value(rng)}")
         elif kind == 2:

@@ -44,7 +44,7 @@ def samples : List MachInstr :=
      fun r m => .store16 m r, fun r m => .store8 m r]
   let plain : List Instr :=
     (allRegs.flatMap fun a => allRegs.flatMap fun b =>
-      [.movRR a b, .imulRR a b, .testRR a b] ++ aluOps.map fun op => .aluRR op a b) ++
+      [.movRR a b, .movRR32 a b, .imulRR a b, .testRR a b] ++ aluOps.map fun op => .aluRR op a b) ++
     (allRegs.flatMap fun r =>
       [.div r, .mulR r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
       (aluOps.flatMap fun op => sampleInts.map (.aluRI op r)) ++
@@ -104,6 +104,7 @@ def ShiftOp.mnemonic : ShiftOp → String
 /-- The lines `objdump` prints for a plain instruction, one for each machine instruction. -/
 def Instr.intel : Instr → List String
   | .movRR dst src => [s!"mov {Reg.name 64 dst},{Reg.name 64 src}"]
+  | .movRR32 dst src => [s!"mov {Reg.name 32 dst},{Reg.name 32 src}"]
   | .movRI dst imm =>
     if imm < 2 ^ 32 then [s!"mov {Reg.name 32 dst},{intelHex imm}"]
     else if 2 ^ 64 - 2 ^ 31 ≤ imm then [s!"mov {Reg.name 64 dst},{intelHex imm}"]

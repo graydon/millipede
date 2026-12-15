@@ -64,6 +64,8 @@ symbol, which the encoder turns into a relocation. -/
 inductive Instr where
   /-- `mov dst, src` between registers -/
   | movRR (dst src : Reg)
+  /-- `mov dst32, src32`, which zero-extends the low 32 bits of `src` into `dst` -/
+  | movRR32 (dst src : Reg)
   /-- `mov dst, imm`, with the shortest encoding of the immediate -/
   | movRI (dst : Reg) (imm : Nat)
   /-- `mov dst, qword [mem]` -/

@@ -79,43 +79,42 @@ memory model, the link, and the premises of the headline theorems. `doc/PROOFS.m
   shift left, a shift right or a mask of `k` bits, as a C compiler selects it, because `div` takes
   tens of cycles and the pattern of a division saves and restores `rax` and `rdx`. `powerOfTwo`
   in `Target/X64/Kit.lean` recognises the immediate, and `eval_powerOfTwo` in `SelOk.lean` proves
-  the three equal to Lin's operations. Only the right operand is looked at, so `4 * j` is still an
-  `imul`. On the AEAD this alone took 9.0 MB/s to 13 MB/s; AArch64 and RISC-V are unchanged.
+  the three equal to Lin's operations.
+- A pattern computes in the destination's register when it can, `inPlace`, rather than in `r11`
+  followed by a move. An ALU operation, a multiplication, a shift by an immediate, a comparison's
+  `setcc` and a mask all do. `selectQuick` swaps the operands of a commutative operation whose right
+  operand is the destination's register, so that a rotate written as two shifts and an or is five
+  instructions.
+- A mask of `0xffffffff` is the 32-bit move `movRR32`, which zero-extends, because the immediate
+  does not fit an ALU instruction's sign-extended 32 bits. A multiplication by `2^k` on the left is
+  a shift of the right operand. `quick_runs` proves each of `selectQuick`'s patterns.
+- An inline callee that returns a structure zeroes the structure's slot and then stores every
+  field. `Backend.dropDeadStores` drops the zeroing stores before register allocation, as
+  `doc/PROOFS.md` describes.
 
-### Proposed: what the AEAD still pays the backend
+With these, `Ct.doubleRoundStep` is 407 instructions, of which 193 are `mov`, and the same C
+compiled by `gcc -O1`, 64-bit words masked as the source masks them, is 302.
 
-The AEAD's source is now word-wise (`examples.md`), and what remains is the backend's. The
-quarter rounds of `Ct.doubleRoundStep` take 705 instructions for eight quarter rounds, which need
-about 250 at 64 bits and about 100 with 32-bit rotates; 417 of the 705 are `mov`. In order of gain
-per line of proof:
+### Proposed: what the backend still costs
 
-1. Two-address selection. A binary operation computes in `r11` and moves the result to its
-   destination, so a rotate written as two shifts and an or is eleven instructions where five do.
-   Computing in place when the destination is a register and not the right operand removes about
-   six instructions per rotate, about 190 of the 705. The change is local to `selectAlu` and
-   `selectShift` and their lemmas in `SelOk`.
-2. A mask of `0xffffffff` is `mov $0xffffffff, %r10d` and an `and`, because the immediate does
-   not fit sign-extended in 32 bits; `mov %e, %e` zero-extends in one instruction, which saves
-   64 of the 705. Local to `selectAlu`. With `UInt32`, which INT is adding, the mask disappears from ChaCha20's source.
-3. An immediate on the left of `*`: commuting it lets `powerOfTwo` apply to `4 * j`, which costs
-   an `imul` per word in `cipherBlock`. Local to `selectBin`.
-4. Addressing modes. A slice access computes `base + index` into a register before the load or
-   the store, and an index used by both, `i + 1` in `cipherBlock`, is computed twice. Selecting
-   `(base, index)` operands for loads and stores is local to selection; reusing the index needs a
-   value numbering in Lin, with a simulation proof of its own.
-5. An inline callee that returns a structure, such as `quarterRound`, zero-initialises a frame slot
-   and then stores every field, four dead stores per quarter round, and its caller loads the fields
-   back. A pass that drops a store overwritten before any read, in Lin, would be a small
-   simulation proof; scalar replacement of such a local, so its fields live in registers, is the
-   start of register allocation.
-6. Register allocation. The 16 fields of `State` live in memory, and each quarter round loads and
-   stores four of them. Keeping a structure's fields in registers across a loop body needs liveness
-   and an allocator with spills, and a proof that the allocation preserves Lin's meaning, the
-   largest of these and the one that would bring the block function near a C compiler's. It is not
-   started.
+Of the 407 instructions of `Ct.doubleRoundStep`, 136 move the quarter rounds' results through
+frame slots: each inline call's structure is stored, then read back through a register that `lea`
+computed. A C compiler keeps them in registers. In order of gain per line of proof:
 
-Items 1 to 3 are each tens of lines in `Kit.lean` and `SelOk.lean`, on files that INT is changing,
-so they wait for INT to land.
+1. Frame and indexed addressing. A load or store through an address that `frameAddr` or an
+   addition computed takes two or three instructions where one does, `[rsp + k]` or
+   `[base + index * scale]`, which is 40 `lea` of the 407 and three instructions per byte of a
+   CRC loop. Lin's load and store take one address operand, so this needs Lin forms with a base
+   and an index, a new case in every target's selection and its lemmas, and a pass that forms them.
+2. Register allocation of structures. Keeping an inline callee's structure in registers, scalar
+   replacement in Lin, removes the remaining 96 loads and stores and brings the block function
+   to about 300 instructions, near `gcc -O1`. It needs a pass over Lin with a simulation proof,
+   and the allocator must then hold more values across a function, which spills.
+3. Loops. A loop's test is a compare and a conditional jump over an unconditional jump, and a
+   test whose result the branch pass cannot fuse is a `setcc` and a `test`.
+
+AArch64 and RISC-V already compute in the destination's register; a mask of the low half and a
+shift by an immediate there need new instructions in each model and encoder.
 
 ## `lower` and the memory model
 
