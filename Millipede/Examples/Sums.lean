@@ -91,10 +91,10 @@ mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 4096) : Boo
 
 mp def sumsInit (r : &mut SumsRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
-  if fd ≥ 0x8000000000000000 then
+  if fd < 0 then
     let _ := sysExit 1
   else
-    sumsStart (&mut r.sums) fd
+    sumsStart (&mut r.sums) fd.toUInt64
     Output.start (&mut r.out) 1
 
 mp def sumsStep (r : &mut SumsRoot) : Unit := do

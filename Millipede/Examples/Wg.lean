@@ -87,14 +87,14 @@ theorem headD_layBytes {l out : List UInt8} (zero : l.headD 0 = 0) (full : l ≠
   | cons a l => cases out <;> simp_all [Core.layBytes]
 
 -- Receive a datagram on `fd` into `d` and its sender's address into `src`: its length, or a
--- number above 2048 on an error, such as when none is waiting. The first byte of `d` is the
+-- negated error number, such as when none is waiting. The first byte of `d` is the
 -- datagram's, or 0 when it is empty.
 attribute [local grind =] getElem_zero_eq_2048 headD_layBytes in
 mp def receive (fd : UInt64) (d : &mut Arr UInt8 2048) (src : &mut Arr UInt8 16)
     ensures ∃ e, events = [e] ∧ e.call.name = recvName ∧
-      d'[0] = e.answer.bytesOut.headD 0 : usize := do
+      d'[0] = e.answer.bytesOut.headD 0 : Int64 := do
   d[0] := 0
-  return recvFrom fd (&mut d[0...<2048]) (&mut src[0...<16])
+  return socketRecvFrom fd (&mut d[0...<2048]) (&mut src[0...<16])
 
 /-- The protocol counts a datagram received and keeps its first byte. -/
 theorem protocol_run_recv {g : Phase} {e : Event} (name : e.call.name = recvName) :
@@ -121,16 +121,16 @@ mp def pollBoth (iface : &Iface) (fds : &mut Arr UInt8 16) (wait : UInt64)
   fds := #v[lowByte iface.udp, lowByte (iface.udp >>> 8), lowByte (iface.udp >>> 16),
     lowByte (iface.udp >>> 24), 1, 0, 0, 0, lowByte iface.dev, lowByte (iface.dev >>> 8),
     lowByte (iface.dev >>> 16), lowByte (iface.dev >>> 24), 1, 0, 0, 0]
-  let _ := poll (&mut fds[0...<16]) wait
+  let _ := fdPoll (&mut fds[0...<16]) wait
 
--- Receive the next datagram into `rx` and count it: its length, or a number above 2048 when none
+-- Receive the next datagram into `rx` and count it: its length, or a negative number when none
 -- was waiting or every count is used.
 attribute [local grind =] protocol_run_recv toNat_succ view ctxOf lastOf in
 mp def receiveNext (iface : &mut Iface) (rx : &mut Rx)
     ensures ∀ peers, protocol.run (view iface rx peers) events = some (view iface' rx' peers) :
-    usize := do
+    Int64 := do
   if iface.recvs == 0xFFFFFFFFFFFFFFFF then
-    return 4096
+    return -1
   let n := receive iface.udp (&mut rx.datagram) (&mut rx.src)
   iface.recvs := iface.recvs + 1
   return n
@@ -141,9 +141,9 @@ mp def netOnce (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (b
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface' rx' peers') : Bool := do
   let n := receiveNext (&mut iface) (&mut rx)
-  if n > 2048 then
+  if n < 0 || n > 2048 then
     return false
-  takeDatagram (&iface) (&rx) (&mut peers) (&mut bufs) n
+  takeDatagram (&iface) (&rx) (&mut peers) (&mut bufs) n.toUsize
   return true
 
 -- Read one packet from the device and send it to the peer the routing table gives its destination
@@ -153,9 +153,10 @@ mp def devOnce (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &m
     requires AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Bool := do
-  let n := readDev iface.dev (&mut bufs.pkt)
-  if n > 2048 then
+  let r := readDev iface.dev (&mut bufs.pkt)
+  if r < 0 || r > 2048 then
     return false
+  let n := r.toUsize
   if n == 0 || n > 2000 then
     return true
   let mut k : Key := ⟨false, 0, 0⟩
@@ -203,8 +204,7 @@ mp def runTimers (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : 
 attribute [local grind =] Trace.always_append in
 mp def exitIfClosed (fds : &Arr UInt8 16) ensures Trace.Always Quiet events : Unit := do
   if (fds[14] &&& 0x38) != 0 then
-    let what : Arr UInt8 15 := #v['d', 'e', 'v', 'i', 'c', 'e', ' ', 'c', 'l', 'o', 's', 'e', 'd',
-      ' ', ' ']
+    let what : Arr UInt8 15 := "device closed  "
     fail (&what[0...<13]) 0
 
 -- Wait for the socket, the device or the next timer of a peer of the configuration, at most 10
@@ -276,7 +276,7 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
     p.next.valid := false
     p.timers := ⟨false, false, 0, 0, 0, 0⟩
     p.mon := ⟨false, 0, false, false, 0⟩
-    p.marks.stamp := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    p.marks.stamp := .replicate 12 0
     p.marks.cookieAt := 0
     peers[k] := p
   iface.recvs := 0
