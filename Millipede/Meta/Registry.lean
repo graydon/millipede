@@ -14,7 +14,8 @@ the function and never reaches an importer.
 
 A module therefore sees the functions of the modules it imports only through their declaration
 records and the statements of their contracts, and `moduleFns` lists the current module's own
-functions alone.
+functions alone. The records of a private function, whose name is private to its module, are not
+published to an importer at all, only to a file that sees the module's private part.
 
 The meta code of any module can add a record of any kind, so a record of a function counts only
 when it comes from the module that defines the function, the one that defines the constant
@@ -191,9 +192,12 @@ def definedIn (env : Environment) (m n : Name) : Bool :=
 
 /-- Register an extension as `registerSimplePersistentEnvExtension` does, whose state keeps an
 imported entry only when `owns env m entry` holds of the module `m` that the entry comes from.
-`descr.addImportedFn` gives the initial state only. -/
+`descr.addImportedFn` gives the initial state only. An entry of which `hidden` holds, the record
+of a private function, is exported only to a file that sees the module's private part, so it is
+no part of the module's public part, which an importer reads and Lake hashes. -/
 def registerOwnedExtension {α σ : Type} [Inhabited σ]
-    (descr : SimplePersistentEnvExtensionDescr α σ) (owns : Environment → Name → α → Bool) :
+    (descr : SimplePersistentEnvExtensionDescr α σ) (owns : Environment → Name → α → Bool)
+    (hidden : α → Bool := fun _ => false) :
     IO (SimplePersistentEnvExtension α σ) :=
   registerPersistentEnvExtension {
     name := descr.name
@@ -207,7 +211,10 @@ def registerOwnedExtension {α σ : Type} [Inhabited σ]
     addEntryFn := fun (entries, s) e => (e :: entries, descr.addEntryFn s e)
     exportEntriesFnEx := fun env s => match descr.exportEntriesFnEx? with
       | some fn => fn env s.2 s.1.reverse
-      | none => .uniform s.1.reverse.toArray
+      | none =>
+        let all := s.1.reverse.toArray
+        let shown := all.filter (!hidden ·)
+        { exported := shown, server := shown, «private» := all }
     asyncMode := descr.asyncMode
   }
 
@@ -217,8 +224,9 @@ initialize declExt : SimplePersistentEnvExtension FnDecl (NameMap FnDecl) ←
   registerOwnedExtension {
     addEntryFn := fun m info => m.insert info.name info
     addImportedFn := fun _ => {}
-  } fun env m info =>
-    definedIn env m (info.name ++ `sig) && (info.extern?.isSome || info.sym == toString info.name)
+  } (fun env m info =>
+    definedIn env m (info.name ++ `sig) && (info.extern?.isSome || info.sym == toString info.name))
+    (isPrivateName ·.name)
 
 /-- The extension of local records, of the current module's functions only. It exports nothing,
 so no importer sees a body through it. -/
@@ -238,7 +246,8 @@ initialize contractExt : SimplePersistentEnvExtension (Name × Name) (NameMap Na
   registerOwnedExtension {
     addEntryFn := fun m (thm, fn) => m.insert thm fn
     addImportedFn := fun _ => {}
-  } fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig)
+  } (fun env m (thm, fn) => definedIn env m thm && definedIn env m (fn ++ `sig))
+    (isPrivateName ·.1)
 
 /-- Record the theorem `thm` as a contract theorem of the function `fn`. -/
 def recordContract (env : Environment) (thm fn : Name) : Environment :=
@@ -292,7 +301,8 @@ def moduleFns (env : Environment) : List LocalFn :=
 
 /-- The name of the Core term `f.core` of the function `f` defined in the module `m`, which is
 private to that module, so that no importer can name it or evaluate it. -/
-def coreNameIn (m : Name) (name : Name) : Name := mkPrivateNameCore m (name ++ `core)
+def coreNameIn (m : Name) (name : Name) : Name :=
+  mkPrivateNameCore m (privateToUserName name ++ `core)
 
 /-- The name of the Core term `f.core` of the current module's function `f`. -/
 def coreName (env : Environment) (name : Name) : Name := coreNameIn env.mainModule name
