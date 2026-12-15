@@ -201,8 +201,7 @@ mp def decodeKey (s : &[UInt8]) (key : &mut Arr UInt8 32) : Result Unit Unit := 
 
 -- Decode the key of 44 base64 characters, the last `=`, in `s` into `out`.
 mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Unit := do
-  let mut key : Arr UInt8 32 :=
-    #x"00000000000000000000000000000000 00000000000000000000000000000000"
+  let mut key : Arr UInt8 32 := .replicate _ 0
   match decodeKey s (&mut key) with
   | ok _ =>
     out := key
@@ -338,7 +337,7 @@ mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut GroupRea
 
 -- Read the IPv6 address in `t` into `k`, its first 64 bits in `hi` and the rest in `lo`.
 mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
-  let mut groups : Arr UInt64 8 := #v[0, 0, 0, 0, 0, 0, 0, 0]
+  let mut groups : Arr UInt64 8 := .replicate _ 0
   let mut s : GroupRead := ⟨0, 0, 0, 0, ip6Groups, false⟩
   readGroups t (&mut groups) (&mut s)
   if !s.ok || s.n > ip6Groups || s.gap > ip6Groups then

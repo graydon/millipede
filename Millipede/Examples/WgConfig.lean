@@ -406,8 +406,8 @@ mp def notePeerEnd (opts : &mut Opts) : Unit := do
 
 -- Start the peer `pc` with no pre-shared key, no endpoint and no persistent keepalive.
 mp def resetPeer (pc : &mut PeerConf) : Unit := do
-  pc.psk := #x"00000000000000000000000000000000 00000000000000000000000000000000"
-  pc.endpoint := #x"00000000000000000000000000000000"
+  pc.psk := .replicate _ 0
+  pc.endpoint := .replicate _ 0
   pc.keepalive := 0
 
 -- Take the section header `name`, `[Interface]` or `[Peer]`, which opens a peer up to `maxPeers`.
