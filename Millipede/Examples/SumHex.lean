@@ -19,8 +19,8 @@ open Millipede.Lib.Io
 /- The character of the hexadecimal digit `d`, below 16. -/
 mp def hexDigit (d : UInt64) requires d < 16 : UInt8 := do
   if d < 10 then
-    return (48 + d).toUInt8
-  return (87 + d).toUInt8
+    return ('0' + d).toUInt8
+  return ('a' + d - 10).toUInt8
 
 /- Write the low `digits` hexadecimal digits of `v`, at most 16, to `out`. -/
 mp def putHex (out : &mut Output) (buf : &mut Arr UInt8 4096) (v : UInt64) (digits : UInt64) :

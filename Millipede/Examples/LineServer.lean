@@ -47,9 +47,9 @@ mp def lineInit (r : &mut LineRoot)
     Unit := do
   r.closed := false
   r.count := 0
-  let _ := writeByte 1 104
-  let _ := writeByte 1 105
-  let _ := writeByte 1 10
+  let _ := writeByte stdoutFd 'h'
+  let _ := writeByte stdoutFd 'i'
+  let _ := writeByte stdoutFd '\n'
 
 mp def lineStep (r : &mut LineRoot)
     ensures Trace.Always readByte.Assumption events →
@@ -66,14 +66,14 @@ mp def lineStep (r : &mut LineRoot)
   if r.closed then
     let _ := exit 0
   else
-    let c := readByte 0
-    if c > 255 then
-      let _ := writeByte 1 98
-      let _ := writeByte 1 121
-      let _ := writeByte 1 101
-      let _ := writeByte 1 10
+    let c := readByte stdinFd
+    if c ≥ endOfInput then
+      let _ := writeByte stdoutFd 'b'
+      let _ := writeByte stdoutFd 'y'
+      let _ := writeByte stdoutFd 'e'
+      let _ := writeByte stdoutFd '\n'
       r.closed := true
-    else if c == 10 then
+    else if c == '\n' then
       writeCount r.count
       r.count := 0
     else

@@ -15,7 +15,10 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Sums
 
-/-- The two sums of Adler-32, each below 65521. This is data. -/
+/-- The modulus of Adler-32's sums, the largest prime below `2^16`. -/
+public abbrev adlerMod : UInt64 := 65521
+
+/-- The two sums of Adler-32, each below `adlerMod`. This is data. -/
 public structure Adler where
   /-- one plus the sum of the bytes -/
   a : UInt64
@@ -30,17 +33,17 @@ mp def adlerStart (st : &mut Adler) : Unit := do
 
 /- The sums after the bytes of `s`. -/
 mp def adlerUpdate (st : &mut Adler) (s : &[UInt8]) : Unit := do
-  let mut a := st.a % 65521
-  let mut b := st.b % 65521
-  for x in s invariant _ _ => a' < 65521 ∧ b' < 65521 do
-    a := (a + x.toUInt64) % 65521
-    b := (b + a) % 65521
+  let mut a := st.a % adlerMod
+  let mut b := st.b % adlerMod
+  for x in s invariant _ _ => a' < adlerMod ∧ b' < adlerMod do
+    a := (a + x.toUInt64) % adlerMod
+    b := (b + a) % adlerMod
   st.a := a
   st.b := b
 
 /- The checksum: `b` in the high 16 bits and `a` in the low. -/
 mp def adlerValue (st : &Adler) : UInt64 := do
-  return ((st.b % 65521) <<< 16) ||| (st.a % 65521)
+  return ((st.b % adlerMod) <<< 16) ||| (st.a % adlerMod)
 
 end Millipede.Examples.Sums
 

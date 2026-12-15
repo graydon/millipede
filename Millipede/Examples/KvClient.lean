@@ -62,23 +62,23 @@ public structure Conn where
   /-- the bytes of the response read -/
   inp : Frame
   /-- the request being written -/
-  tx : Arr UInt8 64
+  tx : Arr UInt8 bufLen
   /-- the bytes of `tx` written -/
   txPos : usize
   /-- the response expected -/
-  exp : Arr UInt8 64
+  exp : Arr UInt8 bufLen
   /-- the length of the response expected -/
   expLen : usize
   /-- the bytes of the response read -/
   rxPos : usize
   /-- the value of the response expected -/
-  val : Arr UInt8 32
+  val : Arr UInt8 valMax
   /-- the position in `tx` is in it -/
-  txPosOk : txPos ≤ 64
+  txPosOk : txPos ≤ bufLen
   /-- the position in `exp` is in it -/
-  rxPosOk : rxPos ≤ 64
+  rxPosOk : rxPos ≤ bufLen
   /-- the response expected fits `exp` -/
-  expLenOk : expLen ≤ 64
+  expLenOk : expLen ≤ bufLen
   deriving Data
 
 /-- The root of the client. This is data. -/
@@ -144,9 +144,21 @@ mp def track (f : &mut Frame) (c : UInt8) requires f.Wf
     return true
   return false
 
+/-- The requests before this index are puts, of the keys `A`, `B`, `C` and `D`. -/
+public abbrev puts : UInt8 := 4
+
+/-- The index of the get of a key never put, after a get of each key put. -/
+public abbrev getMissing : UInt8 := 8
+
+/-- The index of the request for statistics, which the request to quit follows. -/
+public abbrev getStats : UInt8 := 9
+
 -- write request `k` into `tx`: four puts of a key of one byte and a value of two, a get of each, a
--- get of a key never put, a request for statistics and a request to quit
-mp def request (tx : &mut Arr UInt8 64) (k : UInt8) : Unit := do
+-- get of a key never put, a request for statistics and a request to quit. The bytes are the frame's
+-- length, the opcode, the identifier `k`, the lengths of the key and the value, the key and the
+-- value. A writer would state this as an encoding, but the automation did not prove the run of
+-- `putU16` calls that wrote the header, so the bytes are placed by index.
+mp def request (tx : &mut Arr UInt8 bufLen) (k : UInt8) : Unit := do
   tx[0] := 0
   tx[3] := 0
   tx[4] := 0
@@ -154,52 +166,51 @@ mp def request (tx : &mut Arr UInt8 64) (k : UInt8) : Unit := do
   tx[6] := k
   tx[7] := 0
   tx[9] := 0
-  if k < 4 then
+  if k < puts then
     tx[1] := 12
-    tx[2] := 2
+    tx[2] := opPut
     tx[8] := 1
     tx[10] := 2
-    tx[11] := 65 +% k
-    tx[12] := 48 +% k
-    tx[13] := 97 +% k
+    tx[11] := 'A' +% k
+    tx[12] := '0' +% k
+    tx[13] := 'a' +% k
     return
-  if k < 9 then
+  if k < getStats then
     tx[1] := 10
-    tx[2] := 1
+    tx[2] := opGet
     tx[8] := 1
     tx[10] := 0
-    tx[11] := if k < 8 then 65 +% (k -% 4) else 90
+    tx[11] := if k < getMissing then 'A' +% (k -% puts) else 'Z'
     return
   tx[1] := 9
-  tx[2] := if k == 9 then 4 else 5
+  tx[2] := if k == getStats then opStats else opQuit
   tx[8] := 0
   tx[10] := 0
 
 -- write the response expected to request `k` into `exp`, with `val` as scratch, and give its
 -- length: an empty success to a put, the value put to a get, a miss, the statistics of ten
 -- requests served and four keys held, and an empty success to the request to quit
-mp def expect (exp : &mut Arr UInt8 64) (val : &mut Arr UInt8 32) (k : UInt8)
-    ensures result ≤ 64 : usize := do
+mp def expect (exp : &mut Arr UInt8 bufLen) (val : &mut Arr UInt8 valMax) (k : UInt8)
+    ensures result ≤ bufLen : usize := do
   let id := k.toUInt64
-  if k < 4 then
-    let n := respond (&mut exp) 0 id (&val) 0
+  if k < puts then
+    let n := respond (&mut exp) statusOk id (&val) 0
     return n
-  if k < 8 then
-    val[0] := 48 +% (k -% 4)
-    val[1] := 97 +% (k -% 4)
-    let n := respond (&mut exp) 0 id (&val) 2
+  if k < getMissing then
+    val[0] := '0' +% (k -% puts)
+    val[1] := 'a' +% (k -% puts)
+    let n := respond (&mut exp) statusOk id (&val) 2
     return n
-  if k == 8 then
-    let n := respond (&mut exp) 1 id (&val) 0
+  if k == getMissing then
+    let n := respond (&mut exp) statusMissing id (&val) 0
     return n
-  if k == 9 then
-    for j in 0...<16 do
-      val[j] := 0
-    val[7] := 10
-    val[15] := 4
-    let n := respond (&mut exp) 0 id (&val) 16
+  if k == getStats then
+    -- two big-endian words of eight bytes: ten requests served and four keys held
+    let stats : Arr UInt8 valMax := .replicate 7 0 ++ #v[10] ++ .replicate 7 0 ++ #v[4] ++
+      .replicate _ 0
+    let n := respond (&mut exp) statusOk id (&stats) 16
     return n
-  let n := respond (&mut exp) 0 id (&val) 0
+  let n := respond (&mut exp) statusOk id (&val) 0
   return n
 
 -- read the byte `b` of a response: move the count, compare the byte with the one expected, and
@@ -208,9 +219,9 @@ attribute [local grind =] Conn.phase Frame.sendPhase Frame.recvPhase Phase.write
 mp def receive (c : &mut Conn) (b : UInt8) requires c.Wf ∧ c.sending = false
     ensures c'.Wf ∧ c.phase.write b = some c'.phase : Unit := do
   let last := track (&mut c.inp) b
-  let want := if c.rxPos < 64 then c.exp[c.rxPos] else 0
-  c.bad := c.bad || c.rxPos == 64 || b != want
-  c.rxPos := if c.rxPos < 64 then c.rxPos + 1 else 64
+  let want := if c.rxPos < bufLen then c.exp[c.rxPos] else 0
+  c.bad := c.bad || c.rxPos == bufLen || b != want
+  c.rxPos := if c.rxPos < bufLen then c.rxPos + 1 else bufLen
   if !last then return
   c.bad := c.bad || c.rxPos != c.expLen
   request (&mut c.tx) c.next
@@ -224,7 +235,7 @@ attribute [local grind =] Conn.phase Frame.sendPhase Frame.recvPhase Phase.read 
 mp def sent (c : &mut Conn) (b : UInt8) requires c.Wf ∧ c.sending = true
     ensures c'.Wf ∧ c.phase.read b = some c'.phase : Unit := do
   let last := track (&mut c.out) b
-  c.txPos := if c.txPos < 64 then c.txPos + 1 else 64
+  c.txPos := if c.txPos < bufLen then c.txPos + 1 else bufLen
   if !last then return
   c.expLen := expect (&mut c.exp) (&mut c.val) c.next
   c.next := c.next +% 1
@@ -248,12 +259,12 @@ mp def act (r : &mut Client) (io : &Cap "stdio") (proc : &Cap "proc") effects [s
       let _ := exit (if r.conn.bad then 1 else 0)
       r.closed := true
       return
-    let b := if r.conn.txPos < 64 then r.conn.tx[r.conn.txPos] else 0
+    let b := if r.conn.txPos < bufLen then r.conn.tx[r.conn.txPos] else 0
     let _ := putByte b
     sent (&mut r.conn) b
     return
-  let c := readByte 0
-  if c > 255 then
+  let c := readByte stdinFd
+  if c ≥ endOfInput then
     r.conn.bad := true
     r.closed := true
     return
@@ -262,10 +273,10 @@ mp def act (r : &mut Client) (io : &Cap "stdio") (proc : &Cap "proc") effects [s
 -- expect the greeting, a response of identifier 0 whose value is `kv1`, from its first byte
 mp def greet (c : &mut Conn) ensures c'.out = c.out ∧ c'.inp = c.inp ∧ c'.sending = c.sending :
     Unit := do
-  c.val[0] := 107
-  c.val[1] := 118
-  c.val[2] := 49
-  let _ := respond (&mut c.exp) 0 0 (&c.val) 3
+  c.val[0] := 'k'
+  c.val[1] := 'v'
+  c.val[2] := '1'
+  let _ := respond (&mut c.exp) statusOk 0 (&c.val) 3
   c.expLen := 12
   c.rxPos := 0
 
@@ -287,8 +298,8 @@ mp def clientInit (r : &mut Client) (io : &Cap "stdio") effects [stdio] events [
       clientProtocol.run .owed events = some (phaseOf r')) : Unit := do
   r.closed := false
   setup (&mut r.conn)
-  let c := readByte 0
-  if c > 255 then
+  let c := readByte stdinFd
+  if c ≥ endOfInput then
     r.conn.bad := true
     r.closed := true
     return
