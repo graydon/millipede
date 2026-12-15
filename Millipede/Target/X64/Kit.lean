@@ -183,16 +183,29 @@ def selectMulHi (ctx : SelCtx) (pc : Nat) (dst : Spot) (lhs rhs : Src) : List In
   wideStart ctx pc dst lhs rhs ++ [.mulR .r11, .movRR .r11 .rdx] ++ wideRestore ctx pc dst ++
     finish dst
 
-/-- The pattern of a binary operation at `pc`. -/
+/-- The exponent `k` when `src` is an immediate whose word is `2^k`. -/
+def powerOfTwo : Src → Option Nat
+  | .imm value => if wordOf value = 2 ^ (wordOf value).log2 then some (wordOf value).log2 else none
+  | .loc _ => none
+
+/-- The pattern of a binary operation at `pc`. A multiplication, division or remainder by an
+immediate power of two `2^k` is a shift by `k` or a mask of `k` bits, as a C compiler selects it,
+because a `div` takes tens of cycles. -/
 def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
     List Instr :=
   match op with
   | .add | .sub | .band | .bor | .bxor =>
     selectAlu ((aluOpOf op).getD .add) dst lhs rhs
-  | .mul => selectMul dst lhs rhs
+  | .mul => match powerOfTwo rhs with
+    | some k => selectShift false .shl dst lhs (.imm k)
+    | none => selectMul dst lhs rhs
   | .mulhu => selectMulHi ctx pc dst lhs rhs
-  | .udiv => selectDiv ctx pc false dst lhs rhs
-  | .urem => selectDiv ctx pc true dst lhs rhs
+  | .udiv => match powerOfTwo rhs with
+    | some k => selectShift false .shr dst lhs (.imm k)
+    | none => selectDiv ctx pc false dst lhs rhs
+  | .urem => match powerOfTwo rhs with
+    | some k => selectAlu .and dst lhs (.imm (2 ^ k - 1))
+    | none => selectDiv ctx pc true dst lhs rhs
   | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
   | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
   | .eq | .ne | .ult | .ule => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
