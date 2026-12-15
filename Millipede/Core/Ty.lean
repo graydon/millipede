@@ -28,6 +28,8 @@ inductive Scalar where
   | i64
   /-- the unsigned 32-bit integer `UInt32` -/
   | u32
+  /-- the signed 32-bit integer `Int32`, held as its two's-complement bit pattern -/
+  | i32
   deriving DecidableEq, Repr, Inhabited
 
 mutual
@@ -79,6 +81,8 @@ abbrev usize : Ty := .scalar .usize
 abbrev i64 : Ty := .scalar .i64
 /-- `UInt32` -/
 abbrev u32 : Ty := .scalar .u32
+/-- `Int32` -/
+abbrev i32 : Ty := .scalar .i32
 /-- A pair `A × B`, which is a structure of two fields. -/
 abbrev pair (a b : Ty) : Ty := .struct (.cons a (.cons b .nil)) false
 /-- `Result ε α`, the linear enum whose constructor 0 is `ok a` and constructor 1 is `err e`. -/

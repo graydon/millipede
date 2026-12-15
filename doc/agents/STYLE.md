@@ -81,9 +81,13 @@ says plainly when something failed, when a statement turned out false, or when a
 3. Declarations added by an elaborator need `enableRealizationsForConst`. `autoImplicit` is off.
 4. Proofs use kernel reduction (`rfl`, `decide`). Compiled evaluation (`#eval`) is for tests.
 5. Only the elaborator directory imports `Lean`. Every file is in Lean's module system: it starts
-   with `module`, imports with `public import`, and puts its declarations in
-   `@[expose] public section`. A file of elaborators uses `@[expose] public meta section`. A
-   theorem about a private body proved by `rfl` is written `:= (rfl)`.
+   with `module` and imports with `public import` only what its own public declarations need.
+   Declarations are private by default, and a declaration that importers use is marked `public`,
+   with `@[expose]` only when importers must unfold its body. A module of Millipede functions
+   exports only its interface, so no file puts its declarations in a blanket `public section`.
+   The compiler's own Lean modules and the elaborator may keep `@[expose] public section` while
+   they are migrated, and a file of elaborators uses `public meta section`. A theorem about a
+   private body proved by `rfl` is written `:= (rfl)`.
 6. Check every API name against the installed toolchain's source or with `#check`, because
    training data lags the toolchain. Deprecation warnings are work items.
 7. Each test suite is shown to catch a seeded bug. A test that compares two programs checks that

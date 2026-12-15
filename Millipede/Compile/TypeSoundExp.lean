@@ -523,7 +523,7 @@ theorem switch_ok {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList}
     (okArms : ArmsOk ctx arms) (okDflt : ExpOk ctx dflt) :
     ExpOk ctx (.switch scrut cases arms dflt) := by
   intro scope st ty out run typed eval
-  obtain ⟨s, armsT, dfltT, -, -, typedArms, typedDflt, joined⟩ := Lower.Sim.typed_switch typed
+  obtain ⟨s, armsT, dfltT, -, -, -, typedArms, typedDflt, joined⟩ := Lower.Sim.typed_switch typed
   have joined := Borrow.NoAlias.join_ok joined
   simp only [Exp.eval] at eval
   split at eval <;> try cases eval

@@ -51,20 +51,20 @@ def Scalar.size (width : Width) : Scalar → Nat
   | .bool => 2
   | .usize => 2 ^ width.bits
   | .i64 => 2 ^ 64
-  | .u32 => 2 ^ 32
+  | .u32 | .i32 => 2 ^ 32
 
 /-- The number of bits a scalar type is shifted within: 64 for a `UInt64`, 8 for a byte. A
 `Bool` and a `usize` take no shifts, so their shift width is 0. -/
 def Scalar.shiftBits : Scalar → Nat
   | .u64 | .i64 => 64
-  | .u32 => 32
+  | .u32 | .i32 => 32
   | .u8 => 8
   | .bool | .usize => 0
 
 /-- Whether a scalar type is signed, so that its number is the two's-complement pattern of an
 integer that may be negative. -/
 def Scalar.signed : Scalar → Bool
-  | .i64 => true
+  | .i64 | .i32 => true
   | _ => false
 
 /-- The integer that the number `n` of a scalar of type `ty` stands for: the number itself for an
@@ -85,6 +85,13 @@ def Scalar.maxInt (width : Width) (ty : Scalar) : Int :=
 for a signed type is its two's-complement pattern. -/
 def Scalar.ofInt (width : Width) (ty : Scalar) (i : Int) : Nat :=
   (i % (ty.size width : Int)).toNat
+
+/-- The canonical word that holds the number `n` of a scalar of type `ty` in a register: the
+number itself, except for an `Int32`, whose word is sign-extended, so a negative `Int32` has the
+bits above its 32 set, as C and the RISC-V convention keep an `int`. -/
+def Scalar.word : Scalar → Nat → Nat
+  | .i32, n => if n < 2147483648 then n else n + 18446744069414584320
+  | _, n => n
 
 /-- A path into a store: the absolute level of a cell, counted from the oldest cell, and the
 fields and elements selected inside the cell's value. A reference holds a path, and because a
