@@ -203,6 +203,23 @@ describes the proofs of the compiler.
   the codec takes about 35 and 110 seconds where `Lz4Block` took about 230. The next chain runs
   through `Examples/WireA`, `KvProto`, `KvStore` and `KvServer`.
 
+## String literals
+
+- A string literal, `"text"`, `#b"…"` or `#x"…"`, is expanded by the checker into the array literal
+  `#v[…]` of its bytes before the array literal is checked, so the typed body, the Core term and
+  every proof are those of the array written out. `Tests/MetaLiterals` checks that each form and its
+  twin written as `#v[…]` have the same Core body, and `scripts/test-generated.sh` showed no change
+  in the statements of the examples rewritten with literals.
+- An expected array type fixes the literal's length, and a mismatch names both lengths. With no
+  type expected the first byte is written `(b : UInt8)`, so the array's elements are bytes rather
+  than the words a bare numeral would give.
+- `&"…"` binds the literal to a temporary `let` that runs before the statement, through the same
+  list of statements that an accessor's `require` uses, and borrows the temporary. A literal has no
+  effect, so evaluating it before the statement keeps the statement's meaning.
+- Outside a body `#b"…"` and `#x"…"` are a macro for a `Vector UInt8 n`, so a contract can state test
+  vectors in hex. `"text"` stays Lean's `String` there, because Lean gives that syntax its own
+  meaning.
+
 ## Known limits
 
 - A numeral on the left of a wrapping operation is slow to elaborate and to check: `180000 -% a -%
