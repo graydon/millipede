@@ -60,7 +60,7 @@ mp def sendOut (fd : UInt64) (out : &Arr UInt8 2048) (len : usize) (addr : &Arr 
     (slot : UInt64) requires 16 ≤ len ∧ len ≤ 2048
     ensures ∃ e, events = [e] ∧ e.call.name = sendName ∧
       e.call.bytesIn.take 16 = out.toList.take 16 ∧ tagOf e = slot % 256 : usize := do
-  let mut dest : Arr UInt8 17 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut dest : Arr UInt8 17 := .replicate _ 0
   destOf (&addr) slot (&mut dest)
   return sendTo fd (&out[0...<len]) (&dest[0...<17])
 
@@ -71,7 +71,7 @@ mp def sendHs (fd : UInt64) (msg : &Arr UInt8 256) (len : usize) (addr : &Arr UI
     (slot : UInt64) requires 16 ≤ len ∧ len ≤ 256
     ensures ∃ e, events = [e] ∧ e.call.name = sendName ∧
       e.call.bytesIn.take 16 = msg.toList.take 16 ∧ tagOf e = slot % 256 : usize := do
-  let mut dest : Arr UInt8 17 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut dest : Arr UInt8 17 := .replicate _ 0
   destOf (&addr) slot (&mut dest)
   return sendTo fd (&msg[0...<len]) (&dest[0...<17])
 
@@ -86,18 +86,17 @@ attribute [local grind =] startsSession peerOfLine roleOf byteAt getD_take_lt in
 mp def logSession (slot : UInt64) (role : UInt8) (count : UInt64) requires slot < 100
     ensures ∃ e, events = [e] ∧ e.call.name = .syscall 1 ∧ startsSession e = true ∧
       peerOfLine e = slot ∧ roleOf e = role : Unit := do
-  let mut buf : Arr UInt8 40 := #v['s', 'e', 's', 's', 'i', 'o', 'n', ' ', 0, 0, ' ', 0, ' ', 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut digits : Arr UInt8 20 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut buf : Arr UInt8 40 := #b"session \x00\x00 \x00 " ++ .replicate _ 0
+  let mut digits : Arr UInt8 20 := .replicate _ 0
   let first := decimal count (&mut digits)
   let mut pos : usize := 13
   for k in 0...<20 invariant pref _ => 13 ≤ pos' ∧ pos' ≤ 13 + pref.length do
     if first ≤ k then
       buf[pos] := digits[k]
       pos := pos + 1
-  buf[pos] := 10
+  buf[pos] := '\n'
   -- the bytes the monitor reads, stated again just before the write
-  buf[0] := 115
+  buf[0] := 's'
   buf[8] := lowByte (48 + slot / 10)
   buf[9] := lowByte (48 + slot % 10)
   buf[11] := role
@@ -189,21 +188,20 @@ mp def prepare (iface : &Iface) (pc : &PeerConf) (hs : &mut Handshake) (rnd : &m
     (msg : &mut Arr UInt8 256) ensures hs'.active = hs.active ∧ Trace.Always Quiet events :
     Bool := do
   let gotRandom := readRandom iface.rand (&mut rnd) 37
-  let mut tsp : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut tsp : Arr UInt8 16 := .replicate _ 0
   let gotTime := readTimespec 0 (&mut tsp)
   if !gotRandom || !gotTime then
-    let what : Arr UInt8 27 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', ' ', 'r',
-      'a', 'n', 'd', 'o', 'm', ' ', 'o', 'r', ' ', 'c', 'l', 'o', 'c', 'k']
+    let what : Arr UInt8 27 := "cannot read random or clock"
     fail (&what[0...<27]) 1
     return false
-  let mut ts : Arr UInt8 12 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ts : Arr UInt8 12 := .replicate _ 0
   tai64n (&tsp) (&mut ts)
   takeEph (&mut hs.eph) (&rnd)
   let sender := rnd[32].toUInt64 ||| (rnd[33].toUInt64 <<< 8) ||| (rnd[34].toUInt64 <<< 16) |||
     (rnd[35].toUInt64 <<< 24)
   if !initiation (&pc.statics) (&iface.priv) (&hs.eph) sender (&ts) (&mut hs.ck) (&mut hs.h)
       (&mut msg) then
-    let what : Arr UInt8 12 := #v['b', 'a', 'd', ' ', 'p', 'e', 'e', 'r', ' ', 'k', 'e', 'y']
+    let what : Arr UInt8 12 := "bad peer key"
     fail (&what[0...<12]) 1
     return false
   hs.sender := sender
@@ -233,7 +231,7 @@ mp def stampMacs (now : UInt64) (marks : &mut Marks) (msg : &mut Arr UInt8 256) 
     marks.mac1[i] := msg[116 + i]
   if marks.cookieAt == 0 || now -% marks.cookieAt ≥ 120000 then
     return
-  let mut mac2 : Arr UInt8 16 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut mac2 : Arr UInt8 16 := .replicate _ 0
   mac2Of (&marks.cookie) (&msg[0...<132]) (&mut mac2)
   for i in 0...<16 do
     msg[132 + i] := mac2[i]

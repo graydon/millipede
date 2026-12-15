@@ -146,8 +146,7 @@ mp def takeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 204
 -- `index`, read from `bufs.rnd`, into `bufs.hs`, and its keys into `bufs.keys`: false when a
 -- shared secret is zero.
 mp def makeResponse (psk : &Arr UInt8 32) (bufs : &mut Bufs) (index : UInt64) : Bool := do
-  let mut eph : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut eph : Arr UInt8 32 := .replicate _ 0
   takeEph (&mut eph) (&bufs.rnd)
   return respond (&psk) (&eph) (&bufs.init) index (&mut bufs.hs) (&mut bufs.keys.send)
     (&mut bufs.keys.recv)
@@ -214,8 +213,7 @@ mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d : &Arr U
     (n : usize) : Unit := do
   if n != 64 then
     return
-  let mut key : Arr UInt8 32 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut key : Arr UInt8 32 := .replicate _ 0
   cookieKey (&pc.statics.peer) (&mut key)
   if openCookie (&key) (&d[0...<64]) (&marks.mac1) (&mut marks.cookie) then
     marks.cookieAt := now

@@ -46,22 +46,19 @@ theorem quiet_nonblock {e : Event} (h : e.call.name = .cfn "mp_nonblock") : Quie
 attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 mp def failLine (line : UInt64) ensures Trace.Always Quiet events : Unit := do
-  let mut buf : Arr UInt8 64 := #v['w', 'g', ':', ' ', 'c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'i',
-    'n', 'e', ' ', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-  let mut digits : Arr UInt8 20 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut buf : Arr UInt8 64 := "wg: config line " ++ .replicate _ 0
+  let mut digits : Arr UInt8 20 := .replicate _ 0
   let first := decimal line (&mut digits)
   let mut pos : usize := 16
   for k in 0...<20 invariant pref _ => 16 ≤ pos' ∧ pos' ≤ 16 + pref.length do
     if first ≤ k then
       buf[pos] := digits[k]
       pos := pos + 1
-  let tail : Arr UInt8 16 := #v[' ', 'i', 's', ' ', 'm', 'a', 'l', 'f', 'o', 'r', 'm', 'e', 'd',
-    '\n', 0, 0]
+  let tail : Arr UInt8 16 := #b" is malformed\n\x00\x00"
   for i in 0...<14 do
     buf[pos + i] := tail[i]
   -- the first byte, `w`, stated again for the monitor
-  buf[0] := 119
+  buf[0] := 'w'
   let _ := sysWrite 2 (&buf[0...<pos + 14])
   let _ := sysExit 2
 
@@ -74,22 +71,18 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (c
     ensures Trace.Always Quiet events : Bool := do
   let fd := openArg (&mut line) 2 0xFFFFFFFFFFFFFFFF
   if fd ≥ 0x8000000000000000 then
-    let what : Arr UInt8 31 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 't',
-      'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
+    let what : Arr UInt8 31 := "cannot open the configuration  "
     fail (&what[0...<29]) 2
     return false
   let n := sysRead fd (&mut text[0...<textSize])
   let _ := sysClose fd
   if n ≥ textSize then
-    let what : Arr UInt8 31 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'r', 'e', 'a', 'd', ' ', 't',
-      'h', 'e', ' ', 'c', 'o', 'n', 'f', 'i', 'g', 'u', 'r', 'a', 't', 'i', 'o', 'n', ' ', ' ']
+    let what : Arr UInt8 31 := "cannot read the configuration  "
     fail (&what[0...<29]) 2
     return false
   let bad := parseConf (&text) n (&mut conf)
   if bad == 0xFFFFFFFFFFFFFFFF then
-    let what : Arr UInt8 49 := #v['c', 'o', 'n', 'f', 'i', 'g', ' ', 'l', 'a', 'c', 'k', 's', ' ',
-      'P', 'r', 'i', 'v', 'a', 't', 'e', 'K', 'e', 'y', ',', ' ', 'a', ' ', 'p', 'e', 'e', 'r',
-      ' ', 'o', 'r', ' ', 'a', ' ', 'P', 'u', 'b', 'l', 'i', 'c', 'K', 'e', 'y', ' ', ' ', ' ']
+    let what : Arr UInt8 49 := "config lacks PrivateKey, a peer or a PublicKey   "
     fail (&what[0...<46]) 2
     return false
   if bad != 0 then
@@ -110,7 +103,7 @@ attribute [local grind =] Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_open in
 mp def openRandom (rand : &mut UInt64) ensures Trace.Always Quiet events : Unit := do
-  let random : Arr UInt8 12 := #v['/', 'd', 'e', 'v', '/', 'u', 'r', 'a', 'n', 'd', 'o', 'm']
+  let random : Arr UInt8 12 := "/dev/urandom"
   rand := openPath (&random[0...<12]) 0 0
 
 -- A non-blocking UDP socket, bound to the port `port` of every address when it is not 0: its
@@ -141,12 +134,11 @@ mp def openTun (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : 
   let stop := argEnd (&line) len start
   if stop - start == 0 || stop - start > 15 then
     return 0xFFFFFFFFFFFFFFFF
-  let path : Arr UInt8 12 := #v['/', 'd', 'e', 'v', '/', 'n', 'e', 't', '/', 't', 'u', 'n']
+  let path : Arr UInt8 12 := "/dev/net/tun"
   let fd := openPath (&path[0...<12]) 0x802 0
   if fd ≥ 0x8000000000000000 then
     return fd
-  let mut ifreq : Arr UInt8 40 := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x10, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  let mut ifreq : Arr UInt8 40 := .replicate 16 0 ++ #v[0x01, 0x10] ++ .replicate _ 0
   for i in 0...<15 do
     if start + i < stop then
       ifreq[i] := line[start + i]
@@ -173,8 +165,7 @@ mp def setup (iface : &mut Iface) (input : &mut Input)
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false
   applyConf (&input.conf) (&mut iface)
-  let what : Arr UInt8 32 := #v['c', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 'a',
-    ' ', 'd', 'e', 's', 'c', 'r', 'i', 'p', 't', 'o', 'r', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ']
+  let what : Arr UInt8 32 := "cannot open a descriptor        "
   openRandom (&mut iface.rand)
   let udp := openSocket input.conf.opts.listenPort
   iface.udp := udp

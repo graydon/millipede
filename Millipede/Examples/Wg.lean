@@ -203,8 +203,7 @@ mp def runTimers (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : 
 attribute [local grind =] Trace.always_append in
 mp def exitIfClosed (fds : &Arr UInt8 16) ensures Trace.Always Quiet events : Unit := do
   if (fds[14] &&& 0x38) != 0 then
-    let what : Arr UInt8 15 := #v['d', 'e', 'v', 'i', 'c', 'e', ' ', 'c', 'l', 'o', 's', 'e', 'd',
-      ' ', ' ']
+    let what : Arr UInt8 15 := "device closed  "
     fail (&what[0...<13]) 0
 
 -- Wait for the socket, the device or the next timer of a peer of the configuration, at most 10
@@ -276,7 +275,7 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
     p.next.valid := false
     p.timers := ⟨false, false, 0, 0, 0, 0⟩
     p.mon := ⟨false, 0, false, false, 0⟩
-    p.marks.stamp := #v[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    p.marks.stamp := .replicate 12 0
     p.marks.cookieAt := 0
     peers[k] := p
   iface.recvs := 0
