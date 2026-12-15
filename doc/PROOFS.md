@@ -1118,6 +1118,25 @@ compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operat
 `Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
 ladder are tested against Python and OpenSSL and not proved.
 
+DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/DeflateSpec.lean` decodes
+a stream of bits, least significant first, into stored, fixed and dynamic blocks over canonical
+Huffman codes, and `Examples/GzipSpec.lean` reads a member's header, its DEFLATE body and its
+trailer and checks the CRC-32 and length. `Tests/Programs/Deflate.lean` checks the specification by
+kernel evaluation on streams that zlib wrote, one of each kind of block and one gzip member. On the
+writing side `Deflate.Spec.inflate_stream` of `Examples/DeflateEncodeProof.lean` proves that a
+stream of fixed and stored blocks, as a compressor writes them, whose copies reach back only into
+what is already out, decodes by the specification to what its tokens expand to, with the bits after
+it left over. It rests on `decodeSymbol_symbolBits`, that the canonical code of a symbol decodes
+to that symbol when no shorter code starts it, on `decodeSymbol_fixedLit` and
+`decodeSymbol_fixedDist` for the fixed codes, and on `blocks_fixed` and `blocks_stored` for one
+block each. The contracts of `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.lean` say which
+bytes they append, as a number read least significant byte first, and `Deflate.BitAppends` of
+`Examples/DeflateWriteProof.lean` restates them as appending bits to the stream that the bytes
+written and the bits held make. The contract of `Deflate.putSymbol` states with it that the symbol
+written through the fixed table is the specification's code for it. The contracts of the blocks,
+of `packBlock` and of the decoder `inflate` against the specification remain open, as does the
+equality of `Huffman.decode` with canonical decoding.
+
 ## Open claims
 
 The library defines each statement it needs as a definition ending in `Statement` of type `Prop`,

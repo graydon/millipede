@@ -583,4 +583,98 @@ theorem blocks_stored (final : Bool) (pad : Nat) (data : List UInt8) (out : List
   simp only [storedBlockBits, List.append_assoc, List.cons_append, List.nil_append] at hstored ⊢
   cases final <;> simp [blocks, block, readBits, hstored]
 
+/-! ## Streams -/
+
+/-- A block a compressor writes: tokens in fixed codes, or bytes stored after `pad` bits of
+padding. This is data. -/
+inductive Written where
+  /-- a block of fixed codes holding the tokens -/
+  | fixed (tokens : List Token)
+  /-- a stored block holding the bytes after `pad` bits of padding -/
+  | stored (pad : Nat) (data : List UInt8)
+
+/-- The bits of a written block, the last one when `final` holds. -/
+def Written.bits (final : Bool) : Written → List Bool
+  | .fixed tokens => fixedBlockBits final tokens
+  | .stored pad data => storedBlockBits final pad data
+
+/-- The output after a written block that follows `out`. -/
+def Written.expand (out : List UInt8) : Written → List UInt8
+  | .fixed tokens => Spec.expand out tokens
+  | .stored _ data => out ++ data
+
+/-- The rules a written block keeps after the output `out`, when `after` bits follow it: its
+tokens are valid, or its bytes fit in a stored block, its padding is under a byte, and it ends on
+a byte boundary. This is proof-only evidence. -/
+def Written.Ok (out : List UInt8) (after : Nat) : Written → Prop
+  | .fixed tokens => Valid out tokens
+  | .stored pad data => pad < 8 ∧ data.length < 65536 ∧ after % 8 = 0
+
+/-- The bits of a stream of the blocks `body`, none of them the last, and then the last block
+`last`. -/
+def streamBits (body : List Written) (last : Written) : List Bool :=
+  body.flatMap (Written.bits false) ++ last.bits true
+
+/-- The output of the blocks `body` and then `last` after `out`. -/
+def streamExpand (out : List UInt8) (body : List Written) (last : Written) : List UInt8 :=
+  last.expand (body.foldl Written.expand out)
+
+/-- Every block of a stream keeps the rules after the output before it, when the bits `rest`
+follow the stream. This is proof-only evidence. -/
+def StreamOk (out : List UInt8) (rest : List Bool) : List Written → Written → Prop
+  | [], last => last.Ok out rest.length
+  | b :: body, last =>
+    b.Ok out (streamBits body last ++ rest).length ∧ StreamOk (b.expand out) rest body last
+
+theorem length_written_bits (final : Bool) (b : Written) : 3 ≤ (b.bits final).length := by
+  cases b <;> simp [Written.bits, fixedBlockBits, storedBlockBits]
+
+theorem blocks_written (final : Bool) (b : Written) (out : List UInt8) (rest : List Bool)
+    (fuel : Nat) (hok : b.Ok out rest.length) :
+    blocks (fuel + 1) (b.bits final ++ rest) out =
+      if final then some ⟨b.expand out, rest⟩ else blocks fuel rest (b.expand out) := by
+  cases b with
+  | fixed tokens => exact blocks_fixed final tokens out rest fuel hok
+  | stored pad data => exact blocks_stored final pad data out rest fuel hok.1 hok.2.1 hok.2.2
+
+/-- A stream of blocks a compressor writes is read, after `out`, as the output of its blocks, when
+the reader has a step for each block. -/
+theorem blocks_stream (rest : List Bool) :
+    ∀ (body : List Written) (last : Written) (out : List UInt8) (fuel : Nat),
+      StreamOk out rest body last → body.length < fuel →
+      blocks fuel (streamBits body last ++ rest) out = some ⟨streamExpand out body last, rest⟩ := by
+  intro body
+  induction body with
+  | nil =>
+    intro last out fuel hok hfuel
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    simpa [streamBits, streamExpand] using blocks_written true last out rest fuel hok
+  | cons b body ih =>
+    intro last out fuel hok hfuel
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    have h := blocks_written false b out (streamBits body last ++ rest) fuel hok.1
+    simp only [streamBits, List.flatMap_cons, List.append_assoc] at h ⊢
+    rw [h]
+    simpa [streamBits, streamExpand] using ih last (b.expand out) fuel hok.2 (by simp at hfuel; omega)
+
+theorem length_le_streamBits (body : List Written) (last : Written) :
+    body.length < (streamBits body last).length := by
+  induction body with
+  | nil => have := length_written_bits true last; simp [streamBits]; omega
+  | cons b body ih =>
+    have := length_written_bits false b
+    simp only [streamBits, List.flatMap_cons, List.length_append, List.length_cons] at ih ⊢
+    omega
+
+/-- **The compressor's round trip through the specification.** A stream of blocks a compressor
+writes, fixed codes holding valid tokens and stored blocks on byte boundaries, followed by any
+bits `rest`, decompresses by `inflate` to the output of its blocks, and leaves `rest`. -/
+theorem inflate_stream (body : List Written) (last : Written) (rest : List Bool)
+    (hok : StreamOk [] rest body last) :
+    inflate (streamBits body last ++ rest) = some ⟨streamExpand [] body last, rest⟩ := by
+  unfold inflate
+  apply blocks_stream rest body last [] _ hok
+  have := length_le_streamBits body last
+  simp only [List.length_append]; omega
+
 end Millipede.Examples.Deflate.Spec
