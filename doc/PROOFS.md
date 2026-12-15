@@ -888,6 +888,16 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
+The second pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
+walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
+`mov` of the word `BinOp.eval` gives at 64 bits, puts small constants in place of the slots
+operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
+keeps the facts that hold on every jump to it and on the instruction falling into it, when every
+such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the pass uses them.
+`ConstFold.foldFn_keeps` proves that the folded function returns whatever the old one returns,
+because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
+each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
+
 `Backend.runFn_sound` in `Backend/Pipeline.lean` joins the branch pass, the optimiser and the
 allocation, for every target, under any two settings that agree but for junk words and the
 registers a call destroys.
@@ -1402,6 +1412,7 @@ under `Millipede/` that holds each.
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
