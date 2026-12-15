@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.BranchCheck
+public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
@@ -42,7 +43,9 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
 /-- The optimiser's passes over Lin, in the order they run, on 64-bit words. Each is proved or
 validated, and `Opt.optimise_keeps` covers the list. -/
 def passes : List (Opt.Pass 64) :=
-  [{ name := "dead stores", run := fun fn => dropDeadStores fn.code,
+  [{ name := "copies", run := fun fn => propagateCopies fn.code,
+     trust := .proved fun fn => propagateCopies_keeps fn },
+   { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn }]
 
 /-- The backend's passes over one Lin function: branches, the optimiser, allocation for `conv`, and
@@ -125,10 +128,13 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (w64 : width = 64)
   obtain ⟨fn, fn', ok⟩ := accepted
   dsimp only at runs ⊢
   simp only [runFn, bind, Except.bind, pure, Except.pure] at ok
+  -- the optimiser's result is opaque here, so that no unification runs the passes
+  have keeps := Opt.optimise_keeps passes (branchFn fn)
+  generalize Opt.optimise passes (branchFn fn) = optimised at ok keeps
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps passes _ _ call out
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (keeps settings.src call out
     ((BranchCheck.runs_iff (by decide) ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr
       runs))
 

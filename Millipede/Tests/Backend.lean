@@ -15,9 +15,9 @@ call to call, so a value left in such a register across a call would show up as 
 
 The suite catches seeded bugs: an allocation that keeps a value across a call in a caller-saved
 register, one that puts two live slots in one register, a live annotation with a slot missing,
-and a branch pass that fuses with the wrong comparison are each refused by the checkers, and the
-first two are shown to compute wrong results when run, so a checker that accepted them would fail
-the result tests as well.
+a branch pass that fuses with the wrong comparison, and copies that outlive a write of their
+source are each refused by the checkers, and the first two and the last are shown to compute
+wrong results when run, so a checker that accepted them would fail the result tests as well.
 -/
 
 @[expose] public section
@@ -198,5 +198,40 @@ def umaxBadBranch : Fn Nat :=
       | instr => instr }
 #guard isOk (checkBranch umaxFn (branchFn umaxFn))
 #guard !isOk (checkBranch umaxFn umaxBadBranch)
+
+/-! ## Copy propagation -/
+
+/-- `copy(a) = (a + 1) + a`, through copies of `a`, one of a copy, and a join that both of its
+predecessors reach with the copies. -/
+def copyFn : Fn Nat := mkFn "copy" [0] 1
+  [.mov 1 (s 0), .mov 2 (s 1), .bin 3 .add (s 2) (im 1), .jnz (s 3) 0, .label 0,
+   .bin 4 .add (s 3) (s 1), .ret [s 4]]
+
+/-- `stale(a) = a`, through a copy whose source is written before the copy is read. -/
+def staleFn : Fn Nat := mkFn "stale" [0] 1
+  [.mov 1 (s 0), .bin 0 .add (s 0) (im 1), .ret [s 1]]
+
+#guard agrees copyFn [[0], [5], [2 ^ 64 - 1]]
+#guard agrees staleFn [[0], [5]]
+
+-- Every read of a copy reads its source, across the join too.
+#guard propagateCopies copyFn.code ==
+  [.mov 1 (s 0), .mov 2 (s 0), .bin 3 .add (s 0) (im 1), .jnz (s 3) 0, .label 0,
+   .bin 4 .add (s 3) (s 0), .ret [s 4]]
+
+-- The copies are then dead, and the allocation drops them.
+#guard !(backend copyFn).code.any (fun | .mov .. => true | _ => false)
+
+-- A copy whose source is written is not propagated, nor one into a loop's head.
+#guard propagateCopies staleFn.code == staleFn.code
+#guard propagateCopies sumFn.code == sumFn.code
+
+/-- Seeded bug: copies that say `stale`'s slot 1 still holds slot 0 after slot 0 is written. The
+check refuses them, and the code rewritten by them returns the wrong word. -/
+def staleBadCopies : List Copies := [[], [(1, 0)], [(1, 0)]]
+#guard checkCopies staleFn.code (analyseCopies staleFn.code)
+#guard !checkCopies staleFn.code staleBadCopies
+#guard runSrc { staleFn with code := rewriteCopies staleBadCopies staleFn.code } [5] !=
+  runSrc staleFn [5]
 
 end Millipede.Tests.Backend
