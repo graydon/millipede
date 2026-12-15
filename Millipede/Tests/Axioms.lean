@@ -114,6 +114,9 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Backend.BranchCheck.runs_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.BranchCheck.runs_iff
 
+/-- info: 'Millipede.Backend.dropDeadStoresFn_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.dropDeadStoresFn_runs
+
 /-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.run_ok
 

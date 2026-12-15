@@ -441,7 +441,8 @@ theorem found_index (inv : Inv run scope alloc st fst) {base : Core.Place} {i : 
     · -- a literal index is an offset past the array's address, as a field's is
       next ty v =>
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 rest
-      obtain rfl : v = iv := by simp only [Atom.evalScalar, Atom.eval] at hi; split at hi <;> simp_all
+      obtain rfl : v = iv := by
+        simp only [Atom.evalScalar, Atom.eval] at hi; split at hi <;> simp_all
       refine ⟨rfl, ⟨fst₁, fb.reach, fb.fresh, ⟨⟨home.addr + v * Ty.size width elem, elem,
         home.writable⟩, by simp [homeIn_snoc hh, sel], rfl,
         fun pos => ?_, ?_, refs⟩, fun m hm => ?_⟩, fun w => wb (by simpa [Check.placeWritable,

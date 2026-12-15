@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Backend.BranchCheck
-public import Millipede.Backend.DeadStore
+public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.RegAlloc
 
 /-!

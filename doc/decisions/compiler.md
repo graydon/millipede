@@ -91,26 +91,59 @@ memory model, the link, and the premises of the headline theorems. `doc/PROOFS.m
 - An inline callee that returns a structure zeroes the structure's slot and then stores every
   field. `Backend.dropDeadStores` drops the zeroing stores before register allocation, as
   `doc/PROOFS.md` describes.
+- A literal index into an array in memory is an offset past the array's address, as a field is,
+  in `Compile/Lower.lean`'s `resolvePlace`, and `found_index` in `LowerSimPlace.lean` proves the
+  case as `found_field` proves a field's. ChaCha20's double round over an `Arr UInt64 16` state
+  took 497 instructions, because each `s[k]` computed `k * 8` and an addition into a register of
+  its own, and now takes 401, where the flat structure of `Ct.State` takes 407: a state indexed by
+  constants no longer needs to be a structure.
 
 With these, `Ct.doubleRoundStep` is 407 instructions, of which 193 are `mov`, and the same C
-compiled by `gcc -O1`, 64-bit words masked as the source masks them, is 302.
+compiled by `gcc -O1`, 64-bit words masked as the source masks them, is 305; `scripts/bench.sh`
+prints both counts.
 
 ### Proposed: what the backend still costs
 
-Of the 407 instructions of `Ct.doubleRoundStep`, 136 move the quarter rounds' results through
-frame slots: each inline call's structure is stored, then read back through a register that `lea`
-computed. A C compiler keeps them in registers. In order of gain per line of proof:
+Of the 401 instructions of the double round over an array, 40 are `lea` and 96 load or store. The
+16 loads and 16 stores of the state are the caller's memory, which C also reads and writes once
+each. The other 64 move the eight quarter rounds' structures through the frame: each is stored
+field by field and read back field by field, through an address that a `lea` computed for that
+one use. A C compiler keeps them in registers. In order of gain per line of proof:
 
-1. Frame and indexed addressing. A load or store through an address that `frameAddr` or an
-   addition computed takes two or three instructions where one does, `[rsp + k]` or
-   `[base + index * scale]`, which is 40 `lea` of the 407 and three instructions per byte of a
-   CRC loop. Lin's load and store take one address operand, so this needs Lin forms with a base
-   and an index, a new case in every target's selection and its lemmas, and a pass that forms them.
-2. Register allocation of structures. Keeping an inline callee's structure in registers, scalar
-   replacement in Lin, removes the remaining 96 loads and stores and brings the block function
-   to about 300 instructions, near `gcc -O1`. It needs a pass over Lin with a simulation proof,
-   and the allocator must then hold more values across a function, which spills.
-3. Loops. A loop's test is a compare and a conditional jump over an unconditional jump, and a
+1. Frame-relative operands. A use of a variable that lives in the frame puts its address into a
+   fresh slot with `frameAddr` and then loads or stores through the slot, so each of the 40 `lea`
+   serves one access, where `[rsp + off]` does it in the access. This is not local to lowering
+   and selection. Flat's `Loc.mem` and Lin's `load` and `store` name the address by a slot, so
+   selection sees the `frameAddr` and the access as two instructions that allocation may have put
+   in different registers, and `target.Patterns` states one instruction at a time. It needs a
+   frame-relative load and store in Flat and Lin, which `resolvePlace` emits for a variable in the
+   frame, carried through `Linearize`, the branch pass, `dropDeadStores` and `checkAlloc`, and
+   selected on all three targets with their lemmas: about 300 lines, most of them in the targets'
+   selection proofs. The same forms with an index, `[base + index * scale]`, would save three
+   instructions per byte of a CRC loop.
+2. Scalar replacement of aggregates. A local structure or a small array whose every use is a field
+   or a literal index, and whose address is never taken, needs no frame bytes: each field can be
+   a slot of its own, which the allocator then places. For the double round this removes the 64
+   loads and stores of the quarter rounds and the 40 `lea` with them, to about 300 instructions,
+   `gcc -O1`'s count. The pass belongs in lowering, where the type says where each field is: a
+   variable's home becomes a run of slots, and the lowering simulation's cells, which now hold a
+   variable in one slot, in a pair or in memory, gain a structure held in slots, which
+   `found_field` and `found_index` resolve into, and which a copy, a borrow or a call refuses or
+   spills to memory first. Estimate: 600 to 1,000 lines, most of them in `LowerSimPlace`,
+   `LowerSimCopy` and `LowerSimInv` (12,800 lines across `LowerSim*` now), and a run of the swept
+   modules' stored statements. Doing it in Lin instead would need a proof that no other address
+   reaches the bytes, which lowering has from the borrow checker for free. More values in slots
+   raise the allocator's pressure: after the four column rounds all sixteen of their words are
+   live, against 12 allocatable registers, so about four spill, still far fewer accesses than 64.
+3. Register allocation of the state, O2's item 6. The allocator, `Backend/RegAlloc.lean` checked
+   by `checkAlloc`, already colours slots and spills, and the double round spills nothing: its
+   frame is the eight quarter rounds' structures. The state stays in memory because
+   `doubleRounds` holds it in a local `State` and passes it by reference to `doubleRoundStep`,
+   ten calls that each load and store all sixteen words. Keeping it in registers across the loop
+   needs the call inlined and then item 2 applied to the local, and sixteen live words exceed
+   x86-64's 12 allocatable registers, so some spill. The gain is at most the 32 loads and stores
+   of each double round, and no new allocator is needed.
+4. Loops. A loop's test is a compare and a conditional jump over an unconditional jump, and a
    test whose result the branch pass cannot fuse is a `setcc` and a `test`.
 
 AArch64 and RISC-V already compute in the destination's register; a mask of the low half and a

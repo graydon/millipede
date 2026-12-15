@@ -842,11 +842,11 @@ where calls keep it. `AllocCheck.sound` proves that the new function returns wha
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
-Between the two, `dropDeadStores` of `Backend/DeadStore.lean` replaces a store by `tick 0` when a
-later store of the same width through the same address operand and offset writes the same bytes,
-with only stores, ticks and instructions that set other locations between them. An inline callee
-that returns a structure zeroes its slot before storing every field, and these are the stores it
-drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
+Between the two, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean` replaces a store by `tick 0`
+when a later store of the same width through the same address operand and offset writes the same
+bytes, with only stores, ticks and instructions that set other locations between them. An inline
+callee that returns a structure zeroes its slot before storing every field, and these are the stores
+it drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
