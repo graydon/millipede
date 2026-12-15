@@ -810,6 +810,34 @@ body that simulates into a function that realises its Core meaning. It starts fr
 `Entry.Ok.paramsInv` builds at entry and returns the result through `emitReturn_ends`. The whole
 proof spreads over the files `Compile/LowerSim*.lean`.
 
+### Signed integers and literal indices
+
+Core holds an `Int64` as the number of its two's-complement bit pattern, below `2^64`, and
+`Scalar.toInt` of `Core/Value.lean` reads the integer that the number stands for. Core's
+`BinOp.apply` computes a signed type's arithmetic, division, remainder, right shift and ordering
+comparisons on these integers by `BinOp.applySigned`, and reads the numbers as natural numbers for
+every other operation. `binOpOf` of `Compile/Lower.lean` erases the type by its choice of Flat
+operation. For an `Int64` it picks `sdiv`, `srem`, `sar`, `slt` or `sle` where an unsigned type has
+`udiv`, `urem`, `shr`, `ult` or `ule`, and the word's addition, subtraction and multiplication serve
+both, so no Flat value or slot carries a sign.
+
+`Lower.binWord_signed` of `Compile/LowerScalar.lean` proves that on a 64-bit target the Flat code
+of each signed operation, run on the words of two `Int64`s, leaves the word of Core's result. The
+plain arithmetic wraps as the word does, and the division, remainder, shift and comparisons read
+the words as the integers that `toInt_ofNat_i64` gives them. `binWord_correct` covers every binary
+operation and rests on `binWord_signed` for the signed ones. A `UInt32` is unsigned and wraps by a
+mask of 32 bits as a byte wraps by one of 8, and `un_reaches` proves that a conversion that keeps
+the integer is a move and one that wraps masks the word to the target's size. In the translation
+from the normal form to Core, `Typed.binK_some_i64` of `Translate/SoundScalar.lean` proves that the
+normal form's binary operations on Lean's `Int64` agree with Core's on their numbers, and
+`unK_conv` and `unK_convW` prove the same of the conversions.
+
+`resolvePlace` resolves an element of an array in memory at a literal index to a fixed offset past
+the array's address, as it resolves a field, so the element needs no address computed at run time.
+`Lower.Sim.found_index` of `Compile/LowerSimPlace.lean` proves that the code of an indexed place
+leaves the address of the element's home, which for a literal index is the array's address plus
+the index times the element's size, and its sibling `found_field` proves the same of a field.
+
 ## Linearize and the Lin semantics
 
 `linearize` of `Millipede/Compile/Linearize.lean` translates Flat to Lin, a list of instructions
@@ -823,9 +851,9 @@ linearized code returns the same result words, memory, events and cost. The proo
 simulation in which a Flat state corresponds to the Lin state with the same slots, memory and world,
 and every jump finds its label because the labels are distinct.
 
-## The branch pass and register allocation
+## The branch pass, dead stores and register allocation
 
-Both passes are proved by translation validation. An unproved pass proposes its output, a checker
+The branch pass and register allocation are proved by translation validation. An unproved pass proposes its output, a checker
 proved sound compares it with the input, and the compile fails when the checker refuses.
 
 The branch pass turns a test of a slot that holds a comparison into a compare and conditional jump.
@@ -842,7 +870,15 @@ where calls keep it. `AllocCheck.sound` proves that the new function returns wha
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
-`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the two, for every target, under any two
+Between the two, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean` replaces a store by `tick 0`
+when a later store of the same width through the same address operand and offset writes the same
+bytes, with only stores, ticks and instructions that set other locations between them. An inline
+callee that returns a structure zeroes its slot before storing every field, and these are the stores
+it drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
+`dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
+simulation in which the memories differ only in bytes that a store still ahead overwrites.
+
+`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the three, for every target, under any two
 settings that agree but for junk words and the registers a call destroys.
 
 ## Selection
@@ -872,6 +908,26 @@ x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, an
 `X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
 the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
 selection achieves.
+
+The x86-64 patterns of an ALU operation and of a multiplication compute in the destination's
+register when the destination is a register that the right operand does not read, and in `r11`
+otherwise. A multiplication by an immediate power of two, or an unsigned division or remainder by
+one, is a shift or a mask, which `eval_powerOfTwo` proves equal to Lin's operation. `selectQuick`
+of `Target/X64/Kit.lean` gives a shorter pattern in three more cases. A mask of `0xffffffff` is the
+32-bit move, whose result is zero-extended. A product with a power of two on the left is a shift of
+the right operand. A commutative operation whose right operand is the destination's register swaps
+its operands. `X64.Sel.quick_runs` in `Target/X64/SelOk.lean` proves that each of these puts Lin's
+value in the destination, from `bin_low32`, `bin_shift` and `bin_alu`, and `binQuick_runs` proves
+it for every binary operation, whichever pattern is chosen.
+
+Each target has a pattern for each signed operation. On x86-64, `cmp_flags_signed` proves that
+`cmp`'s flags give the signed comparisons, and `bin_div` proves the pattern of `idiv`. That pattern
+first multiplies both operands by -1 when the divisor is -1, which `sign_fix` proves, so `idiv`
+never faults and the quotient of the smallest integer by -1 wraps as Lin's does. On AArch64,
+`A64.lt_ofCompare` and `le_ofCompare` prove that the `lt` and `le` conditions after a compare are
+the signed comparisons, and `sub_sdiv_mul` that a signed remainder follows from `sdiv`. RISC-V
+selects its own signed instructions. The branch pass fuses no signed comparison into a jump, so a
+signed comparison is computed into a slot and the jump tests the slot.
 
 ## The assembler and the encoders
 
@@ -1118,6 +1174,47 @@ compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operat
 `Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
 ladder are tested against Python and OpenSSL and not proved.
 
+`Examples.Wg.wg_conforms` of `Examples/Wg.lean` proves that every prefix of the trace of the
+compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/WgProto.lean`,
+whatever the network sends, under hypotheses of the same kind as `kv_conforms`. `wg` keeps up to
+16 peers, each in a numbered slot of a table. A session is the pair of keys that one handshake
+derives, and the program writes a line to standard output as it starts one. The monitor keeps a
+state for each slot, and it reads a datagram sent by its type, its counter and the slot of the
+peer it goes to, and a datagram received by its type alone. It accepts a session as initiator only
+after an initiation sent and then a datagram of a response's type received, and a session as
+responder only after a response sent and then a datagram of a transport message's type received,
+each at most once for each handshake message sent. It accepts a transport message only in a
+session, and the counters of one session must strictly increase from 0 and stay below
+`rejectAfterMessages`, the limit of the WireGuard paper, so no nonce repeats under a session's keys.
+
+The contracts of `wgInit` and `wgStep` state the monitor's run over the events of each call, from
+the state that `phaseOf` reads of the root before the call to the state it reads after, and
+`wg_traceObligations` proves the program's trace invariant from them. A function that serves one
+peer states the run of that peer's own monitor, `peerMon`, which `run_lift` and `view_lift` carry to
+a run of `protocol` that moves that peer alone. The contract of `sealData` in
+`Examples/WgTransport.lean` says that a transport message begins with the header that holds its
+counter, which is what the monitor reads.
+
+Two more functions of `wg` have contracts that state what they compute. `lookup` in
+`Examples/WgRoute.lean` finds the peer to which a packet's address is routed. Its contract,
+proved as `lookup.contract`, says that the result is the peer of the network of the table that
+holds the address with the longest prefix, the first in the table when several have that length,
+and `noPeer` when no network holds the address. The loop over the table keeps `Scanned`, the best
+entry among those scanned, which `scanned_take` and `scanned_skip` preserve, and `Longest.unique`
+proves that the longest match is unique. The window of `Examples/WgReplay.lean` records the
+counters of a session received. The contract of its `fresh` says that it accepts exactly the
+counters that the window does not block, and that of `mark` that the counter it records is blocked
+afterwards and that every counter blocked before stays blocked, so the window refuses a counter
+once it has been marked. `wg` checks a transport message's counter with `fresh` before it opens the
+message and marks it after, and no theorem states that it does.
+
+The rest of `wg` beyond the primitives above is tested and not proved. `wg` runs against
+boringtun, an implementation of WireGuard, which tests its handshake, its cookies, its sealing and
+opening of transport messages, the masks of the networks it reads from its configuration and the
+addresses it reads from packets. The
+cookies' HChaCha20 and XChaCha20-Poly1305 are also tested against the vectors of
+draft-irtf-cfrg-xchacha-03.
+
 ## Open claims
 
 The library defines each statement it needs as a definition ending in `Statement` of type `Prop`,
@@ -1265,12 +1362,18 @@ under `Millipede/` that holds each.
 | `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings and charges at most `Lower.tickBound` |
 | `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
+| `Lower.binWord_signed`, `binWord_correct` | `Compile/LowerScalar.lean` | the Flat code of a scalar operation, signed or not |
+| `Typed.binK_some_i64`, `unK_conv`, `unK_convW` | `Translate/SoundScalar.lean` | the normal form's `Int64` operations and the conversions |
+| `Lower.Sim.found_index` | `Compile/LowerSimPlace.lean` | an indexed place, with a literal index as an offset |
 | `Linearize.correct` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns |
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
+| `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
+| `X64.Sel.binQuick_runs`, `quick_runs` | `Target/X64/SelOk.lean` | x86-64's patterns of binary operations |
+| `X64.Sel.bin_div`, `sign_fix` | `Target/X64/SelOkDiv.lean` | x86-64's division, signed or not |
 | `A64.select_correct`, `RV64.select_correct` | `Target/A64/SelProof.lean`, `Target/RV64/SelProof.lean` | selection for AArch64 and RISC-V |
 | `X64.decode_encode` | `Target/X64/RoundTrip.lean` | the x86-64 decoder inverts the encoder |
 | `X64.assemble_holds`, `assembledRuns` | `Target/X64/Asm.lean`, `Target/X64/AsmRuns.lean` | assembled bytes run as their instructions |
@@ -1295,5 +1398,8 @@ under `Millipede/` that holds each.
 | `Trace.Monitor.project_coupled` | `Meta/TwoParty.lean` | two conforming parties agree on the bytes |
 | `Examples.Aead.aeadSeal_opens` | `Examples/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
 | `Examples.Lz4.encode_decode` | `Examples/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
+| `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg.lean` | the WireGuard endpoint conforms to its monitor |
+| `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/WgRoute.lean` | routing by the longest prefix |
+| `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/WgReplay.lean` | the window refuses a counter once marked |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

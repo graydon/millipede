@@ -62,7 +62,7 @@ info: 'Millipede.Link.Compose.a64_headline' depends on axioms: [propext,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRdm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRnm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packWide_reads._native.bv_decide.ax_1_24,
- _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_39]
+ _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_41]
 -/
 #guard_msgs in #print axioms Millipede.Link.Compose.a64_headline
 
@@ -80,7 +80,7 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRdm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packRnm_reads._native.bv_decide.ax_1_23,
  _private.Millipede.Target.A64.RoundTrip.0.Millipede.A64.packWide_reads._native.bv_decide.ax_1_24,
- _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_39]
+ _private.Millipede.Target.A64.RoundTripReloc.0.Millipede.A64.call26_field._native.bv_decide.ax_1_41]
 -/
 #guard_msgs in #print axioms Millipede.Link.Compose.a64_cheadline
 
@@ -113,6 +113,9 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 
 /-- info: 'Millipede.Backend.BranchCheck.runs_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.BranchCheck.runs_iff
+
+/-- info: 'Millipede.Backend.dropDeadStoresFn_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.dropDeadStoresFn_runs
 
 /-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.run_ok
@@ -177,7 +180,7 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Link.flat_realises' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.flat_realises
 
-/-- info: 'Millipede.Core.Exp.eval_steps_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Core.Exp.eval_steps_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Exp.eval_steps_le
 
 /-- info: 'Millipede.Core.Fn.steps_le_sized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -186,13 +189,13 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Link.FnBuild.coreWithinSized' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.FnBuild.coreWithinSized
 
-/-- info: 'Millipede.Core.Exp.check_sound' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Core.Exp.check_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Exp.check_sound
 
-/-- info: 'Millipede.Core.Fn.safe_of_check' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Core.Fn.safe_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Fn.safe_of_check
 
-/-- info: 'Millipede.Core.Fn.realizes_of' depends on axioms: [propext] -/
+/-- info: 'Millipede.Core.Fn.realizes_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Fn.realizes_of
 
 /-- info: 'Millipede.X64.assembledRuns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -249,8 +252,8 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.X64.select_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.X64.select_correct
 
-/-- info: 'Millipede.Core.Exp.eval_count_le' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Core.Exp.eval_count_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Core.Exp.eval_count_le
 
-/-- info: 'Millipede.Link.Headline.events_within' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Link.Headline.events_within' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Link.Headline.events_within

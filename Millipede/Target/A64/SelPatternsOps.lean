@@ -42,13 +42,45 @@ theorem condOfCmp_eval (cmp : Lin.Cmp) (x y : BitVec 64) :
   have := @BitVec.toNat_inj 64 x y
   cases cmp <;> simp [condOfCmp, Cond.eval, Flags.ofCompare, Lin.Cmp.eval] <;> grind
 
+/-- The difference of two words whose top bits agree is negative exactly when the first is below
+the second. -/
+theorem msb_sub_of_msb_eq (x y : BitVec 64) (h : x.msb = y.msb) : (x - y).msb = x.ult y := by
+  have := x.isLt; have := y.isLt
+  simp only [BitVec.msb_eq_decide, BitVec.toNat_sub, BitVec.ult, decide_eq_decide] at h ⊢
+  omega
+
+/-- After a compare, `lt`, which reads N ≠ V, holds exactly when the first word is below the
+second as signed integers. When the top bits agree no overflow happens and N is the unsigned
+borrow; when they differ the top bit of the first decides. -/
+theorem lt_ofCompare (x y : BitVec 64) : Cond.lt.eval (Flags.ofCompare x y) = some (x.slt y) := by
+  simp only [Cond.eval, Flags.ofCompare, BitVec.slt_eq_ult]
+  by_cases h : x.msb = y.msb
+  · simp [h, msb_sub_of_msb_eq x y h]
+  · rw [BitVec.ult_eq_msb_of_msb_neq h]
+    cases hx : x.msb <;> cases hy : y.msb <;> simp_all <;> cases (x - y).msb <;> rfl
+
+/-- After a compare, `le` holds exactly when the first word is at most the second as signed
+integers: `lt`, or a zero difference. -/
+theorem le_ofCompare (x y : BitVec 64) : Cond.le.eval (Flags.ofCompare x y) = some (x.sle y) := by
+  have lt := lt_ofCompare x y
+  simp only [Cond.eval, Flags.ofCompare, Option.pure_def, Option.bind_eq_bind, Option.bind_some,
+    Option.some.injEq] at lt ⊢
+  rw [BitVec.sle_eq_slt_or_eq, ← lt, Bool.or_comm]
+  congr 1
+  by_cases h : x = y
+  · simp [h]
+  · have : x - y ≠ 0#64 := fun e => h (by simpa [BitVec.sub_eq_iff_eq_add] using e)
+    rw [Bool.eq_iff_iff]; simp only [beq_iff_eq]; exact ⟨fun e => absurd e this, fun e => absurd e h⟩
+
 /-- A comparison operation's condition, set as 0 or 1, is the Lin operation's word. -/
 theorem condOfBinOp_eval {op : BinOp} {cond : Cond} (selected : condOfBinOp op = some cond)
     (x y : BitVec 64) : ∃ holds, cond.eval (Flags.ofCompare x y) = some holds ∧
       (if holds then 1 else 0 : BitVec 64) = op.eval x y := by
   have := @BitVec.toNat_inj 64 x y
-  cases op <;> simp [condOfBinOp] at selected <;> subst selected <;>
-    exact ⟨_, rfl, by simp [BinOp.eval] <;> grind⟩
+  cases op <;> simp [condOfBinOp] at selected <;> subst selected
+  case slt => exact ⟨_, lt_ofCompare x y, rfl⟩
+  case sle => exact ⟨_, le_ofCompare x y, rfl⟩
+  all_goals exact ⟨_, rfl, by simp [BinOp.eval] <;> grind⟩
 
 /-- The remainder is the dividend less the quotient times the divisor. -/
 theorem sub_udiv_mul (x y : BitVec 64) : x - x / y * y = x % y := by
@@ -58,6 +90,17 @@ theorem sub_udiv_mul (x y : BitVec 64) : x - x / y * y = x % y := by
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_sub_of_le (by simp [BitVec.le_def, mul, le]), mul, BitVec.toNat_umod,
     Nat.mod_def, Nat.mul_comm]
+
+/-- The signed remainder is the dividend less the signed quotient times the divisor, which follows
+from the unsigned case on the magnitudes. -/
+theorem sub_sdiv_mul (x y : BitVec 64) : x - x.sdiv y * y = x.srem y := by
+  have u := sub_udiv_mul
+  rw [BitVec.sdiv_eq, BitVec.srem_eq]
+  cases x.msb <;> cases y.msb <;> simp only
+  · exact u x y
+  · rw [← u x (-y)]; grind
+  · rw [← u (-x) y]; grind
+  · rw [← u (-x) (-y)]; grind
 
 /-! ## Operands -/
 
@@ -264,16 +307,17 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     have eval : cond.eval s2.flags = some holds := flags ▸ eval
     simpa [selectCset] using Runs.result body ok ⟨run1.append run2, by simp [scratch0]⟩
       ⟨rfl, by simp [execBasic, eval, ← value]; rfl⟩
-  · obtain rfl : op = .urem := by cases op <;> simp_all [regOpOf, condOfBinOp]
+  · have rem : op = .urem ∨ op = .srem := by cases op <;> simp_all [regOpOf, condOfBinOp]
     have lhsIn := Runs.moveToReg body (dst := scratch0) (by decide) xHeld
     have rhsIn := Runs.moveToReg (body.of_writes lhsIn.2 lhsIn.1.sp) (dst := scratch1) (by decide)
       ((srcValue_kept lhsIn.2 lhsIn.1.sp (operand_apart rhsOk (by simp [scratch0]))).trans yHeld)
-    have value : (x - RegOp.udiv.eval x y * y) * (if y = 0 then 0 else 1) = BinOp.urem.eval x y := by
-      by_cases zero : y = 0 <;> simp_all [RegOp.eval, BinOp.eval, sub_udiv_mul]
+    have value : (x - (divOfRem op).eval x y * y) * (if y = 0 then 0 else 1) = op.eval x y := by
+      rcases rem with rfl | rfl <;> by_cases zero : y = 0 <;>
+        simp_all [divOfRem, RegOp.eval, BinOp.eval, sub_udiv_mul, sub_sdiv_mul]
     simpa [selectRem] using Runs.result body ok
-      ⟨(((lhsIn.append rhsIn).append (Runs.setReg (instr := .reg .udiv .x30 scratch0 scratch1)
-          (value := RegOp.udiv.eval x y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide))).append
-        (Runs.setReg (instr := .msub scratch0 .x30 scratch1 scratch0) (value := x - RegOp.udiv.eval x y * y)
+      ⟨(((lhsIn.append rhsIn).append (Runs.setReg (instr := .reg (divOfRem op) .x30 scratch0 scratch1)
+          (value := (divOfRem op).eval x y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide))).append
+        (Runs.setReg (instr := .msub scratch0 .x30 scratch1 scratch0) (value := x - (divOfRem op).eval x y * y)
           rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide))).append
         ((Runs.flags (instr := .cmpImm scratch1 0) (flags := Flags.ofCompare y 0) rfl
           (by simp [execBasic, scratch1])).append

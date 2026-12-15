@@ -154,6 +154,8 @@ partial def MTy.pattern : MTy → Expr
   | .scalar .u8 => mkConst ``UInt8
   | .scalar .bool => mkConst ``Bool
   | .scalar .usize => mkConst ``Nat
+  | .scalar .i64 => mkConst ``Int64
+  | .scalar .u32 => mkConst ``UInt32
   | .arr elem len => mkApp2 (mkConst ``Millipede.Arr) elem.pattern (sizePattern len)
   | .struct head _ | .enum head _ => head.type
   | .result e o => mkApp2 (mkConst ``Millipede.Result) e.pattern o.pattern

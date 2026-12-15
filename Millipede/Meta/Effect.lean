@@ -125,6 +125,15 @@ theorem externResult_unit (width : Width) (answer : ExternAnswer) (rest : List U
 theorem exists_toNat_u64 {n : Nat} : (∃ x : UInt64, x.toNat = n) ↔ n < 2 ^ 64 :=
   ⟨fun ⟨x, h⟩ => h ▸ x.toNat_lt, fun h => ⟨UInt64.ofNat n, by simp [Nat.mod_eq_of_lt h]⟩⟩
 
+/-- A number is the number of an `Int64`, its bits, exactly when it is below `2^64`. -/
+theorem exists_toNat_i64 {n : Nat} : (∃ x : Int64, x.toBitVec.toNat = n) ↔ n < 2 ^ 64 :=
+  ⟨fun ⟨x, h⟩ => h ▸ x.toBitVec.isLt, fun h => ⟨Int64.ofNat n, by
+    rw [Int64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]⟩⟩
+
+/-- A number is the number of an `Int64` exactly when it is below `2^64`. -/
+theorem exists_eq_toNat_i64 {n : Nat} : (∃ x : Int64, n = x.toBitVec.toNat) ↔ n < 2 ^ 64 := by
+  rw [← exists_toNat_i64]; exact ⟨fun ⟨x, h⟩ => ⟨x, h.symm⟩, fun ⟨x, h⟩ => ⟨x, h.symm⟩⟩
+
 /-- A number is the number of a word exactly when it is below `2^64`, and that word is the
 number's. -/
 theorem exists_eq_toNat_u64_and {n : Nat} {P : UInt64 → Prop} :

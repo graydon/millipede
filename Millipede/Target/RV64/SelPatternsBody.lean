@@ -134,7 +134,7 @@ theorem finish_runs {ctx : SelCtx} (pc : Nat) {loc : Loc Reg} {base : BitVec 64}
 
 /-- **A binary operation on two registers** leaves its value in the target register, writing only
 it, `t5` and `t6`. A division multiplies the machine's quotient by whether the divisor is nonzero,
-which `sltu t6, zero, divisor` gives; an equality asks whether the exclusive or is below 1. -/
+which `sltu t6, zero, divisor` gives, signed or not; an equality asks whether the exclusive or is below 1. -/
 theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y : BitVec 64}
     (hx : state.get lhs = some x) (hy : state.get rhs = some y) (notZero : dst ≠ .zero)
     (notSp : dst ≠ .sp) (rhsNotT5 : rhs ≠ .t5) :
@@ -159,6 +159,8 @@ theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y
     cases op <;> simp only [regOpOf, reduceCtorEq] at hop <;> dsimp only
     case' udiv => refine ⟨_, (masked .divu).mono (by simp) (by simp), ?_⟩
     case' urem => refine ⟨_, (masked .remu).mono (by simp) (by simp), ?_⟩
+    case' sdiv => refine ⟨_, (masked .div).mono (by simp) (by simp), ?_⟩
+    case' srem => refine ⟨_, (masked .rem).mono (by simp) (by simp), ?_⟩
     case' eq => refine ⟨_, (xor.append (Runs.imm (op := .sltiu) (dst := dst) (src := .t5) (imm := 1)
         (x := RegOp.xor.eval x y) (by simp) notSp)).mono (by simp) (by simp), ?_⟩
     case' ne => refine ⟨_, (xor.append (Runs.reg (op := .sltu) (dst := dst) (rhs := .t5)
@@ -170,6 +172,13 @@ theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y
           (by simp [notZero]) notSp)).mono (by simp) (by simp), ?_⟩
       by_cases below : y.toNat < x.toNat <;>
         simp [notZero, RegOp.eval, ImmOp.eval, Flat.BinOp.eval, below] <;> omega
+    case sle => -- not the reverse signed comparison
+      refine ⟨_, ((Runs.reg (op := .slt) (dst := dst) hy hx notSp).append
+        (Runs.imm (op := .xori) (dst := dst) (src := dst) (imm := 1) (x := RegOp.slt.eval y x)
+          (by simp [notZero]) notSp)).mono (by simp) (by simp), ?_⟩
+      by_cases below : y.toInt < x.toInt <;>
+        simp [notZero, RegOp.eval, ImmOp.eval, Flat.BinOp.eval, BitVec.slt, BitVec.sle, below] <;>
+        omega
     all_goals by_cases zero : y = 0#64 <;> by_cases same : x = y <;> simp [notZero, RegOp.eval,
       ImmOp.eval, Flat.BinOp.eval, zero, same, Nat.pos_iff_ne_zero, toNat_zero, -BitVec.toNat_xor,
       BitVec.xor_eq_zero_iff]

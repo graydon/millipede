@@ -14,6 +14,13 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
   ledger lists, and the triple already says which bytes travel. That a count is at most the slice's
   length is a comparison the program makes at run time anyway, because Linux answers an error as its
   negated number. A count is a `usize`, which a contract's result may not be.
+- The system calls answer an `Int64`, `fdRead`, `fdWrite`, `fdClose`, `socketOpen` and the rest, so
+  an error reads `r < 0`, as in C. The forms that answer a word or a size, `sysRead` and the rest,
+  stay beside them for the WireGuard example, whose owner moves it; `Lib/Io.lean`, `Lib/Args.lean`,
+  `cat` and `sums` use the new ones. `openArg` still answers a word, `bitsToUInt64` of the
+  descriptor, because the WireGuard setup calls it.
+- The names are not `read` and `write`, which Lean's `MonadReader.read` and others shadow in a body
+  that opens the namespace.
 - `SyscallSpec.linux` models `read`, `write`, `close`, `socket`, `connect`, `sendto`, `bind`, `exit`
   and `exit_group`. `linuxBufferSlots` gives each its argument words, which argument is each
   buffer's address with the length next, and whether the call writes it. `SyscallSpec.linuxAgrees`

@@ -24,6 +24,10 @@ inductive Scalar where
   | bool
   /-- `usize`, a size, length, index or offset, held in a word of the target's width -/
   | usize
+  /-- the signed 64-bit word `Int64`, held as its two's-complement bit pattern -/
+  | i64
+  /-- the unsigned 32-bit integer `UInt32` -/
+  | u32
   deriving DecidableEq, Repr, Inhabited
 
 mutual
@@ -71,6 +75,10 @@ abbrev u8 : Ty := .scalar .u8
 abbrev bool : Ty := .scalar .bool
 /-- `usize` -/
 abbrev usize : Ty := .scalar .usize
+/-- `Int64` -/
+abbrev i64 : Ty := .scalar .i64
+/-- `UInt32` -/
+abbrev u32 : Ty := .scalar .u32
 /-- A pair `A × B`, which is a structure of two fields. -/
 abbrev pair (a b : Ty) : Ty := .struct (.cons a (.cons b .nil)) false
 /-- `Result ε α`, the linear enum whose constructor 0 is `ok a` and constructor 1 is `err e`. -/

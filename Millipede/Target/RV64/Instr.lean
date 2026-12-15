@@ -64,6 +64,14 @@ inductive RegOp where
   | divu
   /-- `remu`, unsigned remainder, which gives the dividend for a zero divisor -/
   | remu
+  /-- `sra`, an arithmetic right shift by the low six bits of the second operand -/
+  | sra
+  /-- `slt`: 1 when the first operand is below the second, signed, else 0 -/
+  | slt
+  /-- `div`, signed division truncating toward zero, which gives all ones for a zero divisor -/
+  | div
+  /-- `rem`, signed remainder, which gives the dividend for a zero divisor -/
+  | rem
   deriving DecidableEq, Repr, Inhabited
 
 /-- An operation on a register and a sign-extended 12-bit immediate into a register. -/

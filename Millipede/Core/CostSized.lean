@@ -230,10 +230,10 @@ def guardTerm (ty : Scalar) (snapshot : Nat) : Exp :=
   .letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0)) (.ite (.var 0) .brk (.atom .unit))
 
 /-- The snapshot a loop body's guard compares the counter with, when the body starts with
-`guardTerm`. -/
+`guardTerm` at an unsigned type. -/
 def guardSnapshot? : Exp → Option Nat
-  | .seq (.letIn (.scalar .bool) (.bin .le _ (.var (snapshot + 1)) (.var 0))
-      (.ite (.var 0) .brk (.atom .unit))) _ => some snapshot
+  | .seq (.letIn (.scalar .bool) (.bin .le ty (.var (snapshot + 1)) (.var 0))
+      (.ite (.var 0) .brk (.atom .unit))) _ => if ty.signed then none else some snapshot
   | _ => none
 
 /-- What bounds a loop's upper bound `hi`, when `hi` is a known variable. -/

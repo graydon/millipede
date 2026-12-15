@@ -89,7 +89,7 @@ roots = [
   "Millipede.Target.X64.Kit", "Millipede.Target.X64.RegConv", "Millipede.Target.X64.SelRun",
   "Millipede.Target.X64.SelectCorrect", "Millipede.Target.X64.Sem", "Millipede.Target.X64.Syscall",
   "Millipede.Target.X64.Target", "Millipede.Target.X64.Toolchain", "Millipede.Target.X64.Windows",
-  "Millipede.Translate.Sound", "Millipede.Translate.Term"
+  "Millipede.Translate.Sound", "Millipede.Translate.SoundScalar", "Millipede.Translate.Term"
 ]
 
 # The tests are precompiled, so their own definitions run as native code.

@@ -43,13 +43,16 @@ def Scalar.minSize : Scalar → Nat
   | .u8 => 256
   | .bool => 2
   | .usize => 2 ^ 32
+  | .i64 => 2 ^ 64
+  | .u32 => 2 ^ 32
 
 /-- The largest number of a scalar type on any target. -/
 def Scalar.maxAll : Scalar → Nat
   | .u64 => 2 ^ 64 - 1
   | .u8 => 255
   | .bool => 1
-  | .usize => 2 ^ 64 - 1
+  | .usize | .i64 => 2 ^ 64 - 1
+  | .u32 => 2 ^ 32 - 1
 
 /-- The size of a scalar type on every target is at most its size on any one. -/
 theorem Scalar.minSize_le (width : Width) (s : Scalar) : s.minSize ≤ s.size width := by
@@ -124,6 +127,8 @@ def Atom.checkRange (env : AEnv) (ty : Scalar) (a : Atom) : Option (Nat × Nat) 
 /-- The abstract value of a binary operation on ranges, when its obligation holds on them. -/
 def BinOp.check (op : BinOp) (ty : Scalar) (a b : Nat × Nat) : Option AVal :=
   let whole := AVal.range ty 0 ty.maxAll
+  -- the analysis leaves the signed arithmetic and right shift to the other tactics
+  if ty.signed && op.isSigned && op != .lt && op != .le then none else
   match op with
   | .add => if ty.hasArith ∧ a.2 + b.2 < ty.minSize then some (.range ty (a.1 + b.1) (a.2 + b.2))
     else none
@@ -147,6 +152,7 @@ def UnOp.check (op : UnOp) (ty : Scalar) (a : Nat × Nat) : Option AVal :=
   | .toU8 => if a.2 < 256 then some (.range .u8 a.1 a.2) else none
   | .toU8W => some (.range .u8 0 255)
   | .toUsize => if a.2 < 2 ^ 32 then some (.range .usize a.1 a.2) else none
+  | .conv _ | .convW _ => none
 
 /-- The variable a place is part of, when the place does not go through a reference. -/
 def Place.root? : Place → Option Nat
@@ -217,7 +223,7 @@ def Exp.check (env : AEnv) (inLoop : Bool) : Exp → Option AVal
     | _, _ => none
   | .checked _ ty lhs rhs =>
     match lhs.checkRange env ty, rhs.checkRange env ty with
-    | some _, some _ => if ty.hasArith then some .top else none
+    | some _, some _ => if ty.hasChecked then some .top else none
     | _, _ => none
   | .un op ty arg =>
     match arg.checkRange env ty with
@@ -380,17 +386,29 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
   have hpos : 0 < ty.size width := by cases ty <;> simp [Scalar.size] <;> exact Nat.two_pow_pos _
   have := Nat.mul_le_mul ha2 hb2; have := Nat.mul_le_mul ha1 hb1
   have := Nat.div_le_self a b; have := Nat.mod_le a b; have := Nat.shiftRight_le a b
-  cases op
+  -- a comparison gives a `Bool`, signed or not
+  by_cases cmp : op = .lt ∨ op = .le
+  · simp only [BinOp.check] at h
+    rcases cmp with rfl | rfl <;> simp at h <;> subst h <;>
+      simp only [BinOp.apply, BinOp.applySigned, BinOp.applyNat] <;> split <;>
+      exact ⟨_, rfl, by unfold Val.bool; split <;> exact ⟨_, rfl, by omega, by omega, by simp [Scalar.size]⟩⟩
+  -- any other operation the analysis accepts reads the numbers as natural numbers
+  simp only [BinOp.check] at h
+  split at h
+  · cases h
+  rename_i unsigned
+  rw [BinOp.apply_of_nat (by cases op <;> simp_all [BinOp.isSigned])]
+  clear unsigned
+  cases op <;> dsimp only at h
   -- the high word of a product is monotone in both factors, and below the size of a word
   case mulHi =>
-    simp only [BinOp.check] at h; split at h <;> cases h
+    split at h <;> cases h
     subst ty
     simp only [Scalar.size] at ha hb
     exact ⟨_, rfl, _, rfl, Nat.div_le_div_right ‹a1 * b1 ≤ a * b›,
       Nat.div_le_div_right ‹a * b ≤ a2 * b2›, (Nat.div_lt_iff_lt_mul (Nat.two_pow_pos 64)).2
         (Nat.mul_lt_mul_of_lt_of_lt ha hb)⟩
-  all_goals simp only [BinOp.check] at h <;> (try split at h) <;> (try cases h) <;>
-    simp only [BinOp.apply, Scalar.result]
+  all_goals (try split at h) <;> (try cases h) <;> simp only [BinOp.applyNat, Scalar.result]
   all_goals first
     | refine ⟨_, rfl, ?_⟩
     | (rename_i hc; refine ⟨_, ite_eq_left ?_, ?_⟩)
@@ -405,7 +423,7 @@ theorem BinOp.check_sound {width : Width} {ty : Scalar} (lhs rhs : Ranged width 
     | exact Nat.mod_lt _ hpos | omega
     | (obtain ⟨k, hk⟩ : ∃ k, ty.size width = 2 ^ k := by
          cases ty <;> simp [Scalar.hasBits] at hc <;>
-           first | exact ⟨64, rfl⟩ | exact ⟨8, rfl⟩ | exact ⟨1, rfl⟩
+           first | exact ⟨64, rfl⟩ | exact ⟨32, rfl⟩ | exact ⟨8, rfl⟩ | exact ⟨1, rfl⟩
        rw [hk] at ha hb ⊢
        solve_by_elim [Nat.and_lt_two_pow, Nat.or_lt_two_pow, Nat.xor_lt_two_pow])
 

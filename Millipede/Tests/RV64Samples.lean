@@ -32,7 +32,7 @@ def regName (reg : Reg) : String := regNames.getD reg.num "?"
 def opName : RegOp → String
   | .add => "add" | .sub => "sub" | .and => "and" | .or => "or" | .xor => "xor" | .sll => "sll"
   | .srl => "srl" | .sltu => "sltu" | .mul => "mul" | .mulhu => "mulhu" | .divu => "divu"
-  | .remu => "remu"
+  | .remu => "remu" | .sra => "sra" | .slt => "slt" | .div => "div" | .rem => "rem"
 
 /-- The assembler's mnemonic of an immediate operation. -/
 def immOpName : ImmOp → String
@@ -78,7 +78,8 @@ def regs : List Reg := (List.range 32).map Reg.ofNum
 
 /-- The register operations. -/
 def regOps : List RegOp :=
-  [.add, .sub, .and, .or, .xor, .sll, .srl, .sltu, .mul, .mulhu, .divu, .remu]
+  [.add, .sub, .and, .or, .xor, .sll, .srl, .sltu, .mul, .mulhu, .divu, .remu, .sra, .slt, .div,
+   .rem]
 
 /-- The immediate operations. -/
 def immOps : List ImmOp := [.addi, .xori, .sltiu]

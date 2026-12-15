@@ -73,49 +73,91 @@ memory model, the link, and the premises of the headline theorems. `doc/PROOFS.m
 - `mulHi` applies to `UInt64` only. A byte's product would need its own pattern for a high byte,
   and a size's high word would depend on the width of a word.
 
+- Flat has the signed operations `sdiv`, `srem`, `sar`, `slt` and `sle`, and `lower` picks them
+  for an `Int64`, so signedness goes no further than the choice of operation. Like the unsigned
+  division, `sdiv` and `srem` give 0 for a zero divisor, and they wrap where the quotient overflows,
+  as `BitVec.sdiv` does; Core's obligation rules both out, and each backend only has to not fault.
+- The branch pass does not fuse a signed comparison into a branch, since Lin's comparisons are
+  unsigned; the comparison is materialised and the branch tests the result.
+- The soundness of the translation for `Int64` is `binK_some_i64` in
+  `Millipede/Translate/SoundScalar.lean`, and for the conversions `unK_conv` and `unK_convW`; the
+  generic case analysis of `binK_some` over an `Int64` ran for minutes, so it has its own lemma.
+
 ## Selection on x86-64
 
 - A multiplication, a division or a remainder by an immediate power of two `2^k` is selected as a
   shift left, a shift right or a mask of `k` bits, as a C compiler selects it, because `div` takes
   tens of cycles and the pattern of a division saves and restores `rax` and `rdx`. `powerOfTwo`
   in `Target/X64/Kit.lean` recognises the immediate, and `eval_powerOfTwo` in `SelOk.lean` proves
-  the three equal to Lin's operations. Only the right operand is looked at, so `4 * j` is still an
-  `imul`. On the AEAD this alone took 9.0 MB/s to 13 MB/s; AArch64 and RISC-V are unchanged.
+  the three equal to Lin's operations.
+- A pattern computes in the destination's register when it can, `inPlace`, rather than in `r11`
+  followed by a move. An ALU operation, a multiplication, a shift by an immediate, a comparison's
+  `setcc` and a mask all do. `selectQuick` swaps the operands of a commutative operation whose right
+  operand is the destination's register, so that a rotate written as two shifts and an or is five
+  instructions.
+- A mask of `0xffffffff` is the 32-bit move `movRR32`, which zero-extends, because the immediate
+  does not fit an ALU instruction's sign-extended 32 bits. A multiplication by `2^k` on the left is
+  a shift of the right operand. `quick_runs` proves each of `selectQuick`'s patterns.
+- An inline callee that returns a structure zeroes the structure's slot and then stores every
+  field. `Backend.dropDeadStores` drops the zeroing stores before register allocation, as
+  `doc/PROOFS.md` describes.
+- A literal index into an array in memory is an offset past the array's address, as a field is,
+  in `Compile/Lower.lean`'s `resolvePlace`, and `found_index` in `LowerSimPlace.lean` proves the
+  case as `found_field` proves a field's. ChaCha20's double round over an `Arr UInt64 16` state
+  took 497 instructions, because each `s[k]` computed `k * 8` and an addition into a register of
+  its own, and now takes 401, where the flat structure of `Ct.State` takes 407: a state indexed by
+  constants no longer needs to be a structure.
 
-### Proposed: what the AEAD still pays the backend
+With these, `Ct.doubleRoundStep` is 407 instructions, of which 193 are `mov`, and the same C
+compiled by `gcc -O1`, 64-bit words masked as the source masks them, is 305; `scripts/bench.sh`
+prints both counts.
 
-The AEAD's source is now word-wise (`examples.md`), and what remains is the backend's. The
-quarter rounds of `Ct.doubleRoundStep` take 705 instructions for eight quarter rounds, which need
-about 250 at 64 bits and about 100 with 32-bit rotates; 417 of the 705 are `mov`. In order of gain
-per line of proof:
+### Proposed: what the backend still costs
 
-1. Two-address selection. A binary operation computes in `r11` and moves the result to its
-   destination, so a rotate written as two shifts and an or is eleven instructions where five do.
-   Computing in place when the destination is a register and not the right operand removes about
-   six instructions per rotate, about 190 of the 705. The change is local to `selectAlu` and
-   `selectShift` and their lemmas in `SelOk`.
-2. A mask of `0xffffffff` is `mov $0xffffffff, %r10d` and an `and`, because the immediate does
-   not fit sign-extended in 32 bits; `mov %e, %e` zero-extends in one instruction, which saves
-   64 of the 705. Local to `selectAlu`. With `UInt32`, which INT is adding, the mask disappears from ChaCha20's source.
-3. An immediate on the left of `*`: commuting it lets `powerOfTwo` apply to `4 * j`, which costs
-   an `imul` per word in `cipherBlock`. Local to `selectBin`.
-4. Addressing modes. A slice access computes `base + index` into a register before the load or
-   the store, and an index used by both, `i + 1` in `cipherBlock`, is computed twice. Selecting
-   `(base, index)` operands for loads and stores is local to selection; reusing the index needs a
-   value numbering in Lin, with a simulation proof of its own.
-5. An inline callee that returns a structure, such as `quarterRound`, zero-initialises a frame slot
-   and then stores every field, four dead stores per quarter round, and its caller loads the fields
-   back. A pass that drops a store overwritten before any read, in Lin, would be a small
-   simulation proof; scalar replacement of such a local, so its fields live in registers, is the
-   start of register allocation.
-6. Register allocation. The 16 fields of `State` live in memory, and each quarter round loads and
-   stores four of them. Keeping a structure's fields in registers across a loop body needs liveness
-   and an allocator with spills, and a proof that the allocation preserves Lin's meaning, the
-   largest of these and the one that would bring the block function near a C compiler's. It is not
-   started.
+Of the 401 instructions of the double round over an array, 40 are `lea` and 96 load or store. The
+16 loads and 16 stores of the state are the caller's memory, which C also reads and writes once
+each. The other 64 move the eight quarter rounds' structures through the frame: each is stored
+field by field and read back field by field, through an address that a `lea` computed for that
+one use. A C compiler keeps them in registers. In order of gain per line of proof:
 
-Items 1 to 3 are each tens of lines in `Kit.lean` and `SelOk.lean`, on files that INT is changing,
-so they wait for INT to land.
+1. Frame-relative operands. A use of a variable that lives in the frame puts its address into a
+   fresh slot with `frameAddr` and then loads or stores through the slot, so each of the 40 `lea`
+   serves one access, where `[rsp + off]` does it in the access. This is not local to lowering
+   and selection. Flat's `Loc.mem` and Lin's `load` and `store` name the address by a slot, so
+   selection sees the `frameAddr` and the access as two instructions that allocation may have put
+   in different registers, and `target.Patterns` states one instruction at a time. It needs a
+   frame-relative load and store in Flat and Lin, which `resolvePlace` emits for a variable in the
+   frame, carried through `Linearize`, the branch pass, `dropDeadStores` and `checkAlloc`, and
+   selected on all three targets with their lemmas: about 300 lines, most of them in the targets'
+   selection proofs. The same forms with an index, `[base + index * scale]`, would save three
+   instructions per byte of a CRC loop.
+2. Scalar replacement of aggregates. A local structure or a small array whose every use is a field
+   or a literal index, and whose address is never taken, needs no frame bytes: each field can be
+   a slot of its own, which the allocator then places. For the double round this removes the 64
+   loads and stores of the quarter rounds and the 40 `lea` with them, to about 300 instructions,
+   `gcc -O1`'s count. The pass belongs in lowering, where the type says where each field is: a
+   variable's home becomes a run of slots, and the lowering simulation's cells, which now hold a
+   variable in one slot, in a pair or in memory, gain a structure held in slots, which
+   `found_field` and `found_index` resolve into, and which a copy, a borrow or a call refuses or
+   spills to memory first. Estimate: 600 to 1,000 lines, most of them in `LowerSimPlace`,
+   `LowerSimCopy` and `LowerSimInv` (12,800 lines across `LowerSim*` now), and a run of the swept
+   modules' stored statements. Doing it in Lin instead would need a proof that no other address
+   reaches the bytes, which lowering has from the borrow checker for free. More values in slots
+   raise the allocator's pressure: after the four column rounds all sixteen of their words are
+   live, against 12 allocatable registers, so about four spill, still far fewer accesses than 64.
+3. Register allocation of the state, O2's item 6. The allocator, `Backend/RegAlloc.lean` checked
+   by `checkAlloc`, already colours slots and spills, and the double round spills nothing: its
+   frame is the eight quarter rounds' structures. The state stays in memory because
+   `doubleRounds` holds it in a local `State` and passes it by reference to `doubleRoundStep`,
+   ten calls that each load and store all sixteen words. Keeping it in registers across the loop
+   needs the call inlined and then item 2 applied to the local, and sixteen live words exceed
+   x86-64's 12 allocatable registers, so some spill. The gain is at most the 32 loads and stores
+   of each double round, and no new allocator is needed.
+4. Loops. A loop's test is a compare and a conditional jump over an unconditional jump, and a
+   test whose result the branch pass cannot fuse is a `setcc` and a `test`.
+
+AArch64 and RISC-V already compute in the destination's register; a mask of the low half and a
+shift by an immediate there need new instructions in each model and encoder.
 
 ## `lower` and the memory model
 
