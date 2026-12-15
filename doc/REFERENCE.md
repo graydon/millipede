@@ -943,10 +943,10 @@ of `Examples/Udp.lean` does, whose proof cites `crcTab.get` and never reasons ab
 mp table crcTab : Arr UInt64 256 := Arr.ofFn crcStep
 
 mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
-    requires tab = crcTab ∧ s.len ≤ 65536
+    requires tab = crcTab ∧ s.len ≤ crcMax
     ensures result = (crcFold init.toUInt64 s.toList).toNat : UInt64 := do
   let mut c := init
-  for i in 0...<min s.len 65536 do
+  for i in 0...<min s.len crcMax do
     let low := (c &&& 255).toUInt8
     c := tab[low ^^^ s[i]] ^^^ (c >>> 8)
   c

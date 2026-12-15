@@ -51,6 +51,15 @@ mp extern c "mp_readbyte" readByte (fd : UInt64) effects [stdio.in] stack 32 cos
 mp extern c "mp_putbyte" putByte (b : UInt8) effects [stdio.out] stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) effects [proc] : UInt64
 
+/-- The descriptor of standard input. -/
+public abbrev stdinFd : UInt64 := 0
+
+/-- What `readByte` gives at the end of input, one more than the largest byte. -/
+public abbrev endOfInput : UInt64 := 256
+
+/-- The bytes of the buffer a frame is read into or written from. -/
+public abbrev bufLen : Nat := 64
+
 /-- The name of the C function that reads a byte. -/
 public abbrev readName : ExternName := .cfn "mp_readbyte"
 
@@ -146,9 +155,29 @@ and exit at any point. -/
 
 /-! ## Requests -/
 
+/-- The bytes of a request's header: the opcode, the identifier and the two lengths. -/
+public abbrev headerLen : Nat := 9
+
+/-- The longest key a request holds, in bytes. -/
+public abbrev keyMax : Nat := 16
+
+/-- The longest value a request or a response holds, in bytes. -/
+public abbrev valMax : Nat := 32
+
+/-- The opcode of a request that reads a key. -/
+public abbrev opGet : UInt8 := 1
+/-- The opcode of a request that binds a key to a value. -/
+public abbrev opPut : UInt8 := 2
+/-- The opcode of a request that deletes a key. -/
+public abbrev opDel : UInt8 := 3
+/-- The opcode of a request for the server's statistics. -/
+public abbrev opStats : UInt8 := 4
+/-- The opcode of a request that ends the session. -/
+public abbrev opQuit : UInt8 := 5
+
 /-- The header of a request as it lies at the start of the body. This is data. -/
 public structure ReqHeader where
-  /-- what the request asks: 1 get, 2 put, 3 delete, 4 statistics, 5 quit -/
+  /-- what the request asks: `opGet`, `opPut`, `opDel`, `opStats` or `opQuit` -/
   op : UInt8
   /-- the request's identifier, which the response echoes -/
   id : BE4
@@ -170,13 +199,13 @@ public structure Request where
   /-- the length of the value -/
   vlen : usize
   /-- the key, in its first `klen` bytes -/
-  key : Arr UInt8 16
+  key : Arr UInt8 keyMax
   /-- the value, in its first `vlen` bytes -/
-  val : Arr UInt8 32
+  val : Arr UInt8 valMax
   /-- the key fits its buffer -/
-  klenOk : klen ≤ 16
+  klenOk : klen ≤ keyMax
   /-- the value fits its buffer -/
-  vlenOk : vlen ≤ 32
+  vlenOk : vlen ≤ valMax
   /-- the identifier fits four bytes -/
   idOk : id.toNat < 2 ^ 32
   deriving Data
@@ -224,28 +253,28 @@ mp def parse (f : &[UInt8]) (q : &mut Request)
       if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
   let mut c := f.cursor
   q.id := 0
-  if c.len < 9 then return statusBad
+  if c.len < headerLen then return statusBad
   let h : ReqHeader := ⟨c[0], ⟨#v[c[1], c[2], c[3], c[4]]⟩, ⟨#v[c[5], c[6]]⟩, ⟨#v[c[7], c[8]]⟩⟩
-  c.advance 9
-  let klen := BE2.get h.klen
-  let vlen := BE2.get h.vlen
+  c.advance headerLen
+  let k := (BE2.get h.klen).toUsize
+  let v := (BE2.get h.vlen).toUsize
   q.op := h.op
   q.id := BE4.get h.id
-  if klen > 16 || vlen > 32 then return statusBad
-  let k := klen.toUsize
-  let v := vlen.toUsize
+  if k > keyMax || v > valMax then return statusBad
   if c.len != k + v then return statusBad
   q.klen := k
   q.vlen := v
   -- the bytes of the key before `j` are copied
-  for j in 0...<16 invariant pref _ => q'.op = h.op ∧ q'.id.toNat = decodeBE h.id.bytes.toList ∧
-      q'.klen = k ∧ q'.vlen = v ∧
-      q'.key.toList.take (min pref.length k) = (f.toList.drop 9).take (min pref.length k) do
+  for j in 0...<keyMax invariant pref _ => q'.op = h.op ∧
+      q'.id.toNat = decodeBE h.id.bytes.toList ∧ q'.klen = k ∧ q'.vlen = v ∧
+      q'.key.toList.take (min pref.length k) = (f.toList.drop headerLen).take (min pref.length k) do
     if j < k then q.key[j] := c[j]
   -- the bytes of the value before `j` are copied
-  for j in 0...<32 invariant pref _ => q'.op = h.op ∧ q'.id.toNat = decodeBE h.id.bytes.toList ∧
-      q'.klen = k ∧ q'.vlen = v ∧ q'.key.toList.take k = (f.toList.drop 9).take k ∧
-      q'.val.toList.take (min pref.length v) = (f.toList.drop (9 + k)).take (min pref.length v) do
+  for j in 0...<valMax invariant pref _ => q'.op = h.op ∧
+      q'.id.toNat = decodeBE h.id.bytes.toList ∧ q'.klen = k ∧ q'.vlen = v ∧
+      q'.key.toList.take k = (f.toList.drop headerLen).take k ∧
+      q'.val.toList.take (min pref.length v) =
+        (f.toList.drop (headerLen + k)).take (min pref.length v) do
     if j < v then q.val[j] := c[k + j]
   return statusOk
 
@@ -290,8 +319,7 @@ mp prove parse by
   mp_vcgen
   all_goals try simp only [parse.Post, parse.Pre, BE2.get.Post, BE4.get.Post, BE2.get.Pre,
     BE4.get.Pre, Slice.getElem_toVector, decide_eq_true_eq, Nat.zero_add, Nat.add_zero,
-    Nat.sub_zero, Scalar.toNat, Scalar.bound, id, bne_iff_ne, ne_eq,
-    UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *
+    Nat.sub_zero, Scalar.toNat, Scalar.bound, id, bne_iff_ne, ne_eq, UInt64.reduceToNat] at *
   all_goals mp_split_hyps
   all_goals try dsimp only at *
   all_goals try subst_vars
@@ -302,7 +330,7 @@ mp prove parse by
   all_goals try simp only [Vector.toList_mk] at *
   all_goals try rw [decode_map (by omega)]
   all_goals try simp_all
-  all_goals try (have := q.klenOk; have := q.vlenOk; omega)
+  all_goals try (have := q.klenOk; have := q.vlenOk; simp only [keyMax, valMax] at *; omega)
   -- the bytes of the key and of the value are copied one at a time
   all_goals try (
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
@@ -341,15 +369,15 @@ public structure Reply where
   /-- the length of the value -/
   vlen : usize
   /-- the value, in its first `vlen` bytes -/
-  val : Arr UInt8 32
+  val : Arr UInt8 valMax
   /-- the value fits its buffer -/
-  vlenOk : vlen ≤ 32
+  vlenOk : vlen ≤ valMax
   deriving Data
 
 -- the proof of `putResp` reads the encoding of a response as the encodings of its fields
 attribute [local grind =] encodeResp in
 mp def putResp (w : &mut Writer UInt8) (status : UInt8) (id : UInt64) (val : &[UInt8])
-    requires id < 2 ^ 32 ∧ val.len ≤ 32 ∧ w.pos + 9 + val.len ≤ w.end
+    requires id < 2 ^ 32 ∧ val.len ≤ valMax ∧ w.pos + 9 + val.len ≤ w.end
     ensures w'.written = w.written ++ encodeResp status id (val.toList.map UInt8.toNat) :
     Unit := do
   putU16 (&mut w) (7 + val.len.toUInt64)
@@ -378,8 +406,8 @@ public theorem framed_of_written {tx : Arr UInt8 64} {n status id : Nat} {val : 
 -- write the response of status `status` and value the first `vlen` bytes of `val` to the request of
 -- identifier `id` at the start of `tx`, and give its length
 set_option mp.autoProve false in
-mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64) (val : &Arr UInt8 32)
-    (vlen : usize) requires id < 2 ^ 32 ∧ vlen ≤ 32
+mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64) (val : &Arr UInt8 valMax)
+    (vlen : usize) requires id < 2 ^ 32 ∧ vlen ≤ valMax
     ensures result = 9 + vlen ∧ written (tx'.toList.map UInt8.toNat) result =
       encodeResp status id ((val.toList.take vlen).map UInt8.toNat) ∧
       (tx'[0]'idx0).toNat * 256 + (tx'[1]'idx1).toNat + 2 = result : usize := do
