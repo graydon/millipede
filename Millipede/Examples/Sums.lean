@@ -33,9 +33,6 @@ public abbrev blockLen : Nat := 4096
 /-- The CRC-32 starts from all ones in its low 32 bits, and its result is complemented by them. -/
 public abbrev crcOnes : UInt64 := 0xFFFFFFFF
 
-/-- The bit of a word that `openArg` sets in a result that is not a descriptor. -/
-public abbrev failBit : UInt64 := 0x8000000000000000
-
 /-- The hexadecimal digits of a 32-bit checksum. -/
 public abbrev digits32 : UInt64 := 8
 
@@ -107,10 +104,10 @@ mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 blockLen) :
 
 mp def sumsInit (r : &mut SumsRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
-  if fd ≥ failBit then
+  if fd < 0 then
     let _ := sysExit 1
   else
-    sumsStart (&mut r.sums) fd
+    sumsStart (&mut r.sums) fd.toUInt64
     Output.start (&mut r.out) 1
 
 mp def sumsStep (r : &mut SumsRoot) : Unit := do

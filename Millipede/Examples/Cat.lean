@@ -25,9 +25,6 @@ open Millipede.Lib.Sys Millipede.Lib.Io Millipede.Lib.Args
 /-- The bytes `cat` copies at a time. -/
 public abbrev blockLen : Nat := 4096
 
-/-- The bit of a word that `openArg` sets in a result that is not a descriptor. -/
-public abbrev failBit : UInt64 := 0x8000000000000000
-
 /-- The descriptor of standard output. -/
 public abbrev stdoutFd : UInt64 := 1
 
@@ -40,9 +37,11 @@ public structure CatRoot where
   deriving Data
 
 mp def catInit (r : &mut CatRoot) : Unit := do
-  r.fd := openArg (&mut r.block) 1 0
-  if r.fd ≥ failBit then
+  let fd := openArg (&mut r.block) 1 0
+  if fd < 0 then
     let _ := sysExit 1
+  else
+    r.fd := fd.toUInt64
 
 /- Copy one block of `fd` to standard output through `block`, and exit at the end of the input or
 on an error. -/

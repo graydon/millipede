@@ -15,10 +15,9 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
   length is a comparison the program makes at run time anyway, because Linux answers an error as its
   negated number. A count is a `usize`, which a contract's result may not be.
 - The system calls answer an `Int64`, `fdRead`, `fdWrite`, `fdClose`, `socketOpen` and the rest, so
-  an error reads `r < 0`, as in C. The forms that answer a word or a size, `sysRead` and the rest,
-  stay beside them for the WireGuard example, whose owner moves it; `Lib/Io.lean`, `Lib/Args.lean`,
-  `cat` and `sums` use the new ones. `openArg` still answers a word, `bitsToUInt64` of the
-  descriptor, because the WireGuard setup calls it.
+  an error reads `r < 0`, as in C, and so does `openArg`. The forms that answer a word or a size,
+  `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom` and `sysExit`, remain for the UDP echo server,
+  `cat` and `sums`.
 - The names are not `read` and `write`, which Lean's `MonadReader.read` and others shadow in a body
   that opens the namespace.
 - `SyscallSpec.linux` models `read`, `write`, `close`, `socket`, `connect`, `sendto`, `bind`, `exit`
@@ -42,15 +41,15 @@ I/O library. `doc/REFERENCE.md` describes externs under "Effects".
 - The ledger of every program says `system calls: none`, because `Build.ledger` leaves the list
   empty and no caller fills it. Filling it needs each unit to record its system calls, as `cImports`
   records C functions.
-- `clockTime` reads a clock through the C function `mp_clock_gettime`, because `clock_gettime`
+- `clockGet` reads a clock through the C function `mp_clock_gettime`, because `clock_gettime`
   writes a `timespec` through a pointer with no length; the exclusive slice must hold 16 bytes, the
   seconds and nanoseconds as little-endian words. WireGuard's TAI64N timestamp is its first use.
 - `readCmdline` and `openArg` state that each of their events opens, reads or closes a file,
   `ReadsFile`, so that a program with a monitor of its sockets can let them pass.
-- `poll`, `ioctl` and `setNonblock` are C functions of `scripts/examples/sys.c` for the reason
-  `clockTime` is: `poll` takes a count of 8-byte records, and `ioctl` a pointer whose length only
+- `fdPoll`, `fdIoctl` and `fdNonblock` are C functions of `scripts/examples/sys.c` for the reason
+  `clockGet` is: `poll` takes a count of 8-byte records, and `ioctl` a pointer whose length only
   the request implies, so `mp_ioctl` refuses a buffer of fewer than the 40 bytes of `struct ifreq`,
-  which `TUNSETIFF` reads and writes. `setNonblock` is `fcntl` twice. A program that waits on more
+  which `TUNSETIFF` reads and writes. `fdNonblock` is `fcntl` twice. A program that waits on more
   than one descriptor polls them and then drains each, non-blocking, until a read answers
   `-EAGAIN` or a batch is done, as `wg` does with 32.
 - The triple of an extern says nothing of its arguments, so a monitor cannot tell a write to one
