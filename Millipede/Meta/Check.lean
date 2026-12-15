@@ -342,6 +342,34 @@ def expandByteString : Macro := fun stx => do
   | .ok none => Macro.throwUnsupported
   | .error (ref, msg) => Macro.throwErrorAt ref msg
 
+/-- A piece of an array literal written with sugar: elements written out, `bytes` when they are a
+string literal's, or the element that `.replicate _ x` copies as often as the type expected
+leaves room for. -/
+inductive Piece where
+  | elems (xs : Array Term) (bytes : Bool)
+  | fill (x : Term)
+
+/-- The pieces of an array literal written with sugar, or none when `stx` is not one. The sugar is
+a string literal, `.replicate n x` or `Vector.replicate n x` with `n` a numeral or `_` and `x` a
+numeral or a character, and `a ++ b`, which joins these and `#v[…]`. -/
+partial def pieces? (stx : Term) (inner : Bool := false) : CheckM (Option (List Piece)) := do
+  if let some bytes ← literalBytes stx then
+    return some [.elems (bytes.toArray.map fun b => Syntax.mkNumLit (toString b)) true]
+  let fill (n x : Term) : CheckM (Option (List Piece)) := do
+    unless isNumeral x do throwErrorAt x "`replicate` copies a numeral or a character"
+    if n.raw.isOfKind ``Lean.Parser.Term.hole then return some [.fill x]
+    let some k := n.raw.isNatLit? | throwErrorAt n "the count of `replicate` is a numeral or `_`"
+    return some [.elems (Array.replicate k x) false]
+  match stx with
+  | `(#v[$xs,*]) => return if inner then some [.elems xs.getElems false] else none
+  | `(.$f:ident $n $x) => if f.getId == `replicate then fill n x else return none
+  | `($f:ident $n $x) => if f.getId == `Vector.replicate then fill n x else return none
+  | `($a ++ $b) =>
+    let (some pa, some pb) := (← pieces? a true, ← pieces? b true) |
+      throwErrorAt stx "`++` joins string literals, `#v[…]` and `.replicate n x`"
+    return some (pa ++ pb)
+  | _ => return none
+
 /-- A numeral of scalar type `s`, checked to be below the type's bound. -/
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if s == .bool then throwErrorAt stx "a numeral is not a Bool"
@@ -480,7 +508,7 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
         throwErrorAt stx "a negative numeral is an Int64, but {(MTy.scalar s).display} is expected"
       unless v ≤ 2 ^ 63 do throwErrorAt stx "the numeral -{v} does not fit in Int64"
       return .lit .i64 ((2 ^ 64 - v) % 2 ^ 64)
-  if let some bytes ← literalBytes stx then return ← byteLiteral ctx stx bytes expected
+  if let some pieces ← pieces? stx then return ← sugarLiteral ctx stx pieces expected
   let e ← checkExprCore ctx stx expected
   match expected with
   | some ty => match coerceSlice ty e with
@@ -488,22 +516,33 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
     | none => expectTy stx ty e
   | none => pure e
 
-/-- Check a string literal of the bytes `bytes` as the array literal `#v[…]` of those bytes. With
-no array expected, its bytes are `UInt8`, so that `let s := "…"` has the type `Arr UInt8 n`. -/
-partial def byteLiteral (ctx : CheckCtx) (stx : Syntax) (bytes : List Nat) (expected : Option MTy) :
-    CheckM Ex := withRef stx do
-  if bytes.isEmpty then throwErrorAt stx "a string literal needs at least one byte"
-  let elems : Array Term := bytes.toArray.map fun b => Syntax.mkNumLit (toString b)
-  match expected with
-  | some ty@(.arr elem n) =>
+/-- Check an array literal written with sugar as the array literal `#v[…]` of its elements. A
+`.replicate _ x` fills what the expected array's length leaves. With no array expected, the bytes
+of a string literal are `UInt8`, so that `let s := "…"` has the type `Arr UInt8 n`. -/
+partial def sugarLiteral (ctx : CheckCtx) (stx : Syntax) (pieces : List Piece)
+    (expected : Option MTy) : CheckM Ex := withRef stx do
+  let known := pieces.foldl (fun k p => match p with | .elems xs _ => k + xs.size | .fill _ => k) 0
+  let count ← match pieces.countP (· matches .fill _), expected with
+    | 0, _ => pure 0
+    | 1, some (.arr _ n) => pure (n - known)
+    | 1, _ => throwErrorAt stx "`.replicate _ x` takes its count from the array type expected"
+    | _, _ => throwErrorAt stx "only one `.replicate _ x` may take its count from the type"
+  let elems := pieces.foldl (init := #[]) fun acc p => match p with
+    | .elems xs _ => acc ++ xs
+    | .fill x => acc ++ Array.replicate count x
+  let bytes := pieces.any (· matches .elems _ true)
+  if elems.isEmpty then
+    throwErrorAt stx (if bytes then "a string literal needs at least one byte"
+      else "an array literal needs at least one element")
+  match expected, bytes with
+  | some ty@(.arr elem n), true =>
     unless elem == .u8 do
       throwErrorAt stx "a string literal is an array of bytes, but {ty.display} is expected"
-    unless n == bytes.length do
-      throwErrorAt stx "this literal has {bytes.length} bytes, but {ty.display} has {n}"
+    unless n == elems.size do
+      throwErrorAt stx "this literal has {elems.size} bytes, but {ty.display} has {n}"
     checkExpr ctx (← `(#v[$elems,*])) expected
-  | _ =>
-    let first ← `(($(elems[0]!) : UInt8))
-    checkExpr ctx (← `(#v[$(elems.set! 0 first),*])) expected
+  | _, true => checkExpr ctx (← `(#v[$(elems.set! 0 (← `(($(elems[0]!) : UInt8)))),*])) expected
+  | _, false => checkExpr ctx (← `(#v[$elems,*])) expected
 
 /-- The part of the checker that the checks of slices and cursors call back. -/
 partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
@@ -568,8 +607,8 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
   | `(&mut $p) => do refuseReadOnly ctx p; return .borrow true (← checkPlace ctx p)
   | `(&$p) =>
     -- a borrowed string literal is bound to a temporary before the statement
-    if let some bytes ← literalBytes p then
-      let e ← byteLiteral ctx p bytes none
+    if let some pieces ← pieces? p then
+      let e ← sugarLiteral ctx p pieces none
       let id ← freshId
       modifyEnv (requireExt.modifyState · (.letDecl id `literal e.ty false e :: ·))
       return .borrow false (.var id `literal e.ty)

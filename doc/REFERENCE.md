@@ -203,6 +203,18 @@ mp def writeOk (unused : UInt64) : Unit := do
 Outside a body, as in a contract, `#b"…"` and `#x"…"` are `Vector UInt8 n` and `"text"` is a Lean
 `String`.
 
+A fill `.replicate n x`, also written `Vector.replicate n x`, is the array literal of `n` copies of
+`x`, which is a numeral or a character. Its count may be written `_` where an array type is
+expected, and the type's length gives it. The operator `++` joins string literals, fills and array
+literals into one array literal, so text followed by padding is written as one literal:
+
+```lean
+mp def padded (u : Unit) : Arr UInt8 8 := #b"ab\x00" ++ #v[7, 'c'] ++ .replicate _ 0xff
+```
+
+A fill and a join mean what Lean's `Vector.replicate` and `++` on vectors mean, so a contract may
+use them over `#b"…"`, `#x"…"` and `#v[…]`.
+
 ### Structures and enums
 
 A Lean structure or inductive type becomes usable in Millipede when it is declared with
