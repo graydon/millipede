@@ -1597,6 +1597,8 @@ A module whose theorems are not all proved compiles with a warning that names th
 and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path" unproved`, which
 builds an executable that no theorem covers.
 
+The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
+named constant `keyLen` equal to 32 is computed as 31 when the module compiles.
 `set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
 on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
 many register allocation leaves, and how many machine instructions selection gives.

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.BranchCheck
+public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
@@ -42,7 +43,8 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
 /-- The optimiser's passes over Lin, in the order they run, on 64-bit words. Each is proved or
 validated, and `Opt.optimise_keeps` covers the list. -/
 def passes : List (Opt.Pass 64) :=
-  [{ name := "dead stores", run := fun fn => dropDeadStores fn.code,
+  [ConstFold.pass 64,
+   { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn }]
 
 /-- The backend's passes over one Lin function: branches, the optimiser, allocation for `conv`, and
