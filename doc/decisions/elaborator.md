@@ -271,9 +271,12 @@ describes the proofs of the compiler.
   link C to it, and `mp build` refuses a unit that imports another unit's private symbol. Making
   the symbol local in the unit's object itself needs the link's proofs to resolve a relocation to
   a local symbol of the same object, which is left for later.
-- Lean refuses a public declaration that names a private one only when it makes the equation lemmas
-  of the public `f.Post`, with a message about `rfl`. `mp def` checks the public contract and the
-  normal form's type itself and names the private function. A public `inline` function's body is
+- Lean does not refuse a public declaration that `addDecl` adds under `withExporting` and that
+  names a private constant: a public `f.Post` naming a private `g.Post` failed only in its equation
+  lemmas, with a message about `rfl`, and the examples' public contracts name private constants of
+  their own, such as Lean's auxiliary proofs, without complaint. So `mp def` checks the public
+  contract and the normal form's type itself for private Millipede functions and the names made
+  for them, and names the function. A public `inline` function's body is
   Core data in the interface, which Lean does not check, so `mp def` refuses one that calls a
   private function, rather than leaving the importer's compile to fail.
 - `mp.privateByDefault` is false while the examples, most of which declare their functions outside

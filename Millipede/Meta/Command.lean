@@ -127,15 +127,20 @@ structure MpDefView where
   /-- the body -/
   body : Term
 
-/-- Refuse the public function `id` when `e`, its `part`, names a constant private to the module,
-because the module's public part holds `e`, where an importer could not resolve the constant. -/
+/-- Refuse the public function `id` when `e`, its `part`, names a private Millipede function or a
+name `mp def` made for one, such as `g.Post`, because the module's public part holds `e`, and the
+function is kept from it. Other private constants, such as the auxiliary proofs Lean makes, are
+left to Lean. -/
 def refusePrivateMention (id : Ident) (part : String) (e : Expr) : TermElabM Unit := do
-  if let some c := (← instantiateMVars e).getUsedConstants.find? isPrivateName then
-    -- a name that `mp def` generates, such as `g.Post`, is reported as its function `g`
-    let env ← getEnv
-    let c := if (findFn? env c).isNone && (findFn? env c.getPrefix).isSome then c.getPrefix else c
-    throwErrorAt id "`{id.getId}` is public, but its {part} names `{privateToUserName c}`, which \
-      is private to this module; make `{id.getId}` private, or `{privateToUserName c}` public"
+  let env ← getEnv
+  let privateFn? (c : Name) : Option Name :=
+    if !isPrivateName c then none
+    else if (findFn? env c).isSome then some c
+    else if (findFn? env c.getPrefix).isSome then some c.getPrefix
+    else none
+  if let some g := (← instantiateMVars e).getUsedConstants.findSome? privateFn? then
+    throwErrorAt id "`{id.getId}` is public, but its {part} names `{privateToUserName g}`, which \
+      is private to this module; make `{id.getId}` private, or `{privateToUserName g}` public"
 
 /-- `set_option mp.privateByDefault true` makes an `mp def` written without `public` or `private`
 private when it is outside a `public section`, as Lean's `Visibility.isInferredPublic` decides for
