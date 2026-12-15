@@ -217,6 +217,8 @@ def Cond.eval (cond : Cond) (flags : Flags) : Option Bool := do
 /-- The state after a plain instruction, never a label, jump or call, given the next address. -/
 def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachState
   | .movRR dst src => do return { (state.setReg dst (← state.regs src)) with rip := next }
+  | .movRR32 dst src => do
+    return { (state.setReg dst (((← state.regs src).setWidth 32).setWidth 64)) with rip := next }
   | .movRI dst imm => return { (state.setReg dst (BitVec.ofNat 64 imm)) with rip := next }
   | .load64 dst src => do return { (state.setReg dst (← state.load 8 src)) with rip := next }
   | .load32 dst src => do return { (state.setReg dst (← state.load 4 src)) with rip := next }

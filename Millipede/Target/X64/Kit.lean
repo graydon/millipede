@@ -114,34 +114,43 @@ def condOfBinOp : BinOp → Option Cond
 def condOfCmp : Lin.Cmp → Cond
   | .eq => .e | .ne => .ne | .ult => .b | .ule => .be | .ugt => .a | .uge => .ae
 
-/-- `dst := lhs op rhs` for an ALU operation. When `dst` is a register that `rhs` does not read,
-the result is computed in place, and otherwise in `r11`. -/
+/-- The register a two-operand pattern computes in: the destination's when it is a register that
+`rhs` does not read, and otherwise `r11`. -/
+def inPlace (dst : Spot) (rhs : Src) : Reg :=
+  match dst with
+  | .reg d => if rhs.reads (.reg d) then .r11 else d
+  | .slot _ => .r11
+
+/-- `dst := lhs op rhs` for an ALU operation, computed in `inPlace dst rhs`. -/
 def selectAlu (op : AluOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
-  let target : Reg := match dst with
-    | .reg d => if rhs.reads (.reg d) then .r11 else d
-    | .slot _ => .r11
+  let target := inPlace dst rhs
   let rhsIn := toAluSrc .r10 rhs
   moveTo (.reg target) lhs ++ rhsIn.code ++ [aluInstr op target rhsIn.operand] ++
     moveTo dst (.loc (.reg target))
 
-/-- `dst := lhs * rhs`, low 64 bits, computed in `r11`. -/
+/-- `dst := lhs * rhs`, low 64 bits, computed in `inPlace dst rhs`. -/
 def selectMul (dst : Spot) (lhs rhs : Src) : List Instr :=
+  let target := inPlace dst rhs
   let rhsIn := toReg .r10 rhs
-  moveTo (.reg .r11) lhs ++ rhsIn.code ++ [.imulRR .r11 rhsIn.reg] ++ finish dst
+  moveTo (.reg target) lhs ++ rhsIn.code ++ [.imulRR target rhsIn.reg] ++
+    moveTo dst (.loc (.reg target))
 
-/-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the low byte of `r11` from the flags. -/
+/-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the destination's register, or `r11` for a
+destination in memory, from the flags. -/
 def selectSetcc (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg .r11 lhs
   let rhsIn := toAluSrc .r10 rhs
-  lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand, .setcc cond .r11] ++
-    finish dst
+  lhsIn.code ++ rhsIn.code ++ [aluInstr .cmp lhsIn.reg rhsIn.operand, .setcc cond (resultReg dst)] ++
+    moveTo dst (.loc (.reg (resultReg dst)))
 
-/-- `dst := lhs shift rhs`. A shift by an immediate takes the count modulo 64. A shift by a
-register count needs the count in `cl`, so `rcx` is kept in `r10` meanwhile when `keepRcx` says
-it is needed afterwards. -/
+/-- `dst := lhs shift rhs`. A shift by an immediate takes the count modulo 64 and shifts in the
+destination's register. A shift by a register count needs the count in `cl`, so `rcx` is kept in
+`r10` meanwhile when `keepRcx` says it is needed afterwards. -/
 def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   match rhs with
-  | .imm count => moveTo (.reg .r11) lhs ++ [.shiftI op .r11 (count % 64)] ++ finish dst
+  | .imm count =>
+    moveTo (.reg (resultReg dst)) lhs ++ [.shiftI op (resultReg dst) (count % 64)] ++
+      moveTo dst (.loc (.reg (resultReg dst)))
   | _ =>
     moveTo (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
       moveTo (.reg .rcx) rhs ++ [.shiftCL op .r11] ++
@@ -209,6 +218,42 @@ def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src
   | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
   | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
   | .eq | .ne | .ult | .ule => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
+
+/-! ## Shorter patterns -/
+
+/-- Whether a source is the immediate `2^32 - 1`, the mask of a word's low half. -/
+def isLow32Mask : Src → Bool
+  | .imm value => wordOf value == 2 ^ 32 - 1
+  | .loc _ => false
+
+/-- `dst := src & 0xffffffff` as the 32-bit move, which zero-extends, in the destination's
+register or `r11`. -/
+def selectLow32 (dst : Spot) (src : Src) : List Instr :=
+  let srcIn := toReg (resultReg dst) src
+  srcIn.code ++ [.movRR32 (resultReg dst) srcIn.reg] ++ moveTo dst (.loc (.reg (resultReg dst)))
+
+/-- Whether a binary operation is a commutative ALU operation. -/
+def commutesAlu : BinOp → Bool
+  | .add | .band | .bor | .bxor => true
+  | _ => false
+
+/-- A pattern shorter than `selectBin`'s for some operations, as a C compiler selects them: a mask
+of the low half is the 32-bit move, a multiplication by a power of two on the left is a shift, and
+a commutative operation whose right operand is the destination's register swaps its operands, so
+that it computes in place. -/
+def selectQuick (dst : Spot) (op : BinOp) (lhs rhs : Src) : Option (List Instr) :=
+  if op = .band ∧ isLow32Mask rhs then some (selectLow32 dst lhs)
+  else if op = .band ∧ isLow32Mask lhs then some (selectLow32 dst rhs)
+  else if op = .mul then (powerOfTwo lhs).map fun k => selectShift false .shl dst rhs (.imm k)
+  else if commutesAlu op ∧ rhs.reads dst then
+    some (selectAlu ((aluOpOf op).getD .add) dst rhs lhs)
+  else none
+
+/-- The pattern of a binary operation at `pc`: `selectQuick`'s when it has one, and otherwise
+`selectBin`'s. -/
+def selectBinQuick (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src) :
+    List Instr :=
+  (selectQuick dst op lhs rhs).getD (selectBin ctx pc dst op lhs rhs)
 
 /-! ## Memory, jumps and system calls -/
 
@@ -296,7 +341,7 @@ def kit : SelKit Reg Instr where
   temp := .r10
   resultScratch := .r11
   saveOrder := saveOrder
-  bin := selectBin
+  bin := selectBinQuick
   frameAddr := selectFrameAddr
   load := selectLoad
   store := selectStore

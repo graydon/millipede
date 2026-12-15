@@ -266,14 +266,14 @@ an imported body that its declaration does not publish, such as handing the inli
 It also checks that the objects of the two `counter`s differ, so the comparison is not
 vacuous. -/
 
-/-- `counter_bump` written another way: `*p := 1 + *p`. -/
+/-- `counter_bump` written another way: `*p := *p -% (2^64 - 1)`, which wraps to `*p + 1`. -/
 def counterBump' : Core.Fn where
   name := "counter_bump"
   sig := bumpSig
   body :=
     .letIn .u64 (.read (.deref (.var 0))) <|
     -- the old value is 0, the reference 1
-    .assign (.deref (.var 1)) (.bin .add .u64 (.lit .u64 1) (.var 0))
+    .assign (.deref (.var 1)) (.bin .subW .u64 (.var 0) (.lit .u64 (2 ^ 64 - 1)))
 
 /-- The module `counter` with `counter_bump` written another way. -/
 def counterModule' : Core.Module :=

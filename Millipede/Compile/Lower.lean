@@ -338,7 +338,8 @@ def indexAddr (base : Flat.Operand) (index : Flat.Operand) (elemSize : Nat) :
     let u ← freshSlot
     return (seqs [.bin u .mul index (.imm elemSize), .bin t .add base (.slot u)], t)
 
-/-- Resolve a place. -/
+/-- Resolve a place. A literal index into an array in memory is an offset, as a field is, so the
+element needs no address of its own. -/
 def resolvePlace (scope : Scope) : Place → M Resolved
   | .var idx => do
     match scope.vars[idx]? with
@@ -364,8 +365,11 @@ def resolvePlace (scope : Scope) : Place → M Resolved
     let (icode, iop) ← atomOperand scope i
     match r.ty, r.loc with
     | .arr elem _, .mem a o =>
-      let (acode, t) ← indexAddr (.slot a) iop (elem.size scope.width)
-      return ⟨seqs [r.code, icode, acode], .mem t o, elem⟩
+      match i with
+      | .lit _ v => return ⟨r.code, .mem a (o + v * elem.size scope.width), elem⟩
+      | _ =>
+        let (acode, t) ← indexAddr (.slot a) iop (elem.size scope.width)
+        return ⟨seqs [r.code, icode, acode], .mem t o, elem⟩
     | .slice _ elem, .pair f =>
       let (acode, t) ← indexAddr (.slot f) iop (elem.size scope.width)
       return ⟨seqs [r.code, icode, acode], .mem t 0, elem⟩

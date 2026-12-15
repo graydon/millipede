@@ -162,7 +162,8 @@ def decodeRegForm (rex : Rex) (opcode : Opcode) (modrm : Parsed ModRM) (dst : Re
   let modrm := modrm.value
   if opcode.twoByte then
     if op = 0xAF && rex.w = 1 then plainAt (.imulRR (Reg.ofNum modrm.reg) dst) rest else none
-  else if rex.w != 1 then none
+  else if rex.w != 1 then
+    if op = 0x89 then plainAt (.movRR32 dst (Reg.ofNum modrm.reg)) rest else none
   else if op = 0x89 then plainAt (.movRR dst (Reg.ofNum modrm.reg)) rest
   else if op = 0x85 then plainAt (.testRR dst (Reg.ofNum modrm.reg)) rest
   else if op = 0xC7 then
