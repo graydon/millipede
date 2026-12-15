@@ -4,10 +4,11 @@ public import Millipede.Meta
 open Millipede
 
 /-!
-# Tests of string literals
+# Tests of literals
 
-A string literal in a body is the array of its bytes: `"text"` is UTF-8, `#b"…"` is raw bytes and
-`#x"…"` is hex. Each function below has a twin, named with `Plain`, that writes the same array as
+A numeral may be written in hex, binary or octal, with `_` between its digits. A string literal in
+a body is the array of its bytes: `"text"` is UTF-8, `#b"…"` is raw bytes and `#x"…"` is hex. Each
+function below has a twin, named with `Plain`, that writes the same numerals or the same array as
 `#v[…]`, and the examples after them check that each pair has the same Core body. `greeting` also
 states its bytes as its contract, which its proof must meet. Outside a body, as in that contract,
 `#b"…"` and `#x"…"` are vectors of bytes. The malformed literals are refused, with the error at
@@ -54,6 +55,11 @@ mp def sizeOfPlain (u : Unit) : usize := do
   let literal := #v[(97 : UInt8), 98, 99]
   size (&literal)
 
+-- numerals in hex, binary and octal, with `_` between digits
+mp def numerals (u : Unit) : UInt64 := 0xffff_ffff +% 0b1010 +% 0o17 +% 1_000_000
+mp def numeralsPlain (u : Unit) : UInt64 := 4294967295 +% 10 +% 15 +% 1000000
+
+example : numerals.core.body = numeralsPlain.core.body := by with_unfolding_all rfl
 example : greeting.core.body = greetingPlain.core.body := by with_unfolding_all rfl
 example : escapes.core.body = escapesPlain.core.body := by with_unfolding_all rfl
 example : raw.core.body = rawPlain.core.body := by with_unfolding_all rfl
