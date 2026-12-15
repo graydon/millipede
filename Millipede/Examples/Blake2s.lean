@@ -180,7 +180,7 @@ mp prove round by
   all_goals first
     | exact toNat_and_15_lt _
     | (rename_i h; exact absurd (toNat_and_15_lt _) h)
-    | (simp_all [mix.Pre, round.Pre, roundCount, Scalar.toNat, Scalar.bound, sizeMax]; try omega)
+    | (simp_all [mix.Pre, round.Pre, Scalar.toNat, Scalar.bound, sizeMax]; try omega)
 
 /-- An array whose every word is the exclusive or of the word of `h` and the two words of `v` at
 its index and eight above holds the numbers the compression function gives. -/
@@ -297,7 +297,7 @@ mp prove compress by
   mp_case loop_entry.i => simp
   -- a round's number is the loop's counter
   mp_case pre =>
-    simp only [round.Pre, roundCount]; have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
+    simp only [round.Pre]; have := Range.split_usize ‹_ = _ ++ _ :: _›; omega
   -- one round more
   mp_case loop_step.r =>
     intro hs hw
