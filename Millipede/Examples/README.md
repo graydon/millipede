@@ -227,10 +227,17 @@ these.
 | `Deflate.lean` | the compressor `packBlock`, one DEFLATE block at a time |
 | `Gzip.lean` | the gzip container: `readMember`, trailers and the window |
 | `GzipTool.lean` | the reactors `gunzip` and `gzip` |
+| `DeflateSpec.lean` | RFC 1951 as plain Lean: decoding a stream of bits, and writing blocks |
+| `GzipSpec.lean` | RFC 1952 as plain Lean: a member's header, body, CRC-32 and length |
+| `DeflateEncodeProof.lean` | fixed and stored blocks a compressor writes decode to their tokens |
+| `DeflateWriteProof.lean` | the bit writer's contracts as bits appended to the stream |
 
 The decoder and the reader are proved safe on every input. The precondition of `inflate` bounds
-only the room in the window and says nothing of the bytes, and `readMember` has none. Nothing here
-states what the bytes decompress to.
+only the room in the window and says nothing of the bytes, and `readMember` has none. On the
+writing side, `Spec.inflate_stream` proves that a stream of fixed and stored blocks whose tokens
+are valid decodes by the specification to what the tokens expand to, and the contract of
+`putSymbol` that it writes the specification's fixed code. No theorem yet joins `packBlock` or
+`inflate` to the specification.
 
 `scripts/test-examples.sh` sends each file that `scripts/examples/gzipcorpus.py` writes through the
 system's gzip and these programs in both directions, and checks that corrupted files make `gunzip`
@@ -398,6 +405,10 @@ rewrite of references unambiguous.
 | `Deflate.lean` | `Gzip/Deflate.lean` | `Millipede.Examples.Gzip.Deflate` |
 | `Gzip.lean` | `Gzip/Gzip.lean` | `Millipede.Examples.Gzip.Gzip` |
 | `GzipTool.lean` | `Gzip/GzipTool.lean` | `Millipede.Examples.Gzip.GzipTool` |
+| `DeflateSpec.lean` | `Gzip/DeflateSpec.lean` | `Millipede.Examples.Gzip.DeflateSpec` |
+| `GzipSpec.lean` | `Gzip/GzipSpec.lean` | `Millipede.Examples.Gzip.GzipSpec` |
+| `DeflateEncodeProof.lean` | `Gzip/DeflateEncodeProof.lean` | `Millipede.Examples.Gzip.DeflateEncodeProof` |
+| `DeflateWriteProof.lean` | `Gzip/DeflateWriteProof.lean` | `Millipede.Examples.Gzip.DeflateWriteProof` |
 | `KvModel.lean` | `Kv/KvModel.lean` | `Millipede.Examples.Kv.KvModel` |
 | `KvProto.lean` | `Kv/KvProto.lean` | `Millipede.Examples.Kv.KvProto` |
 | `KvStore.lean` | `Kv/KvStore.lean` | `Millipede.Examples.Kv.KvStore` |
