@@ -35,9 +35,15 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
 - Checked arithmetic, `+?`, `-?` and `*?`, applies to `UInt64`, `UInt8` and `usize` only, by
   `Scalar.hasChecked`. A checked operation's `Result` is stored by code proved for a payload of a
   word or a byte, and an `Int64`'s overflow test is a different comparison.
-- The interval analysis gives up on an `Int64`'s arithmetic and right shift and on every
-  conversion, so a loop bound or a cost that depends on them is not inferred. Its comparisons,
-  wrapping and bitwise operations are analysed as a word's.
+- The interval analysis keeps a range of numbers, which for a signed type are two's-complement
+  patterns, so a range that holds a negative integer is not an interval of integers. It analyses a
+  signed `+ - * / %` and `>>>` only on ranges below the type's `natBound`, half its size, where
+  every number stands for itself and the operation is the unsigned one, with the obligation that
+  the result stays below `natBound`; `BinOp.checkSigned_sound` proves it by one case per
+  operation. A conversion that keeps the integer is analysed on the same ranges, and a wrapping
+  conversion gives the target's whole range. A negative operand, a negative literal among them, is
+  left to the other tactics. Comparisons, wrapping and bitwise operations are analysed as a
+  word's.
 - In a contract an `Int64` reads as its `Int` and a `UInt32` as its `Nat`. The normal form uses
   Lean's `Int64` and `UInt32`, and the checked operations `Op.sadd`, `Op.ssub`, `Op.smul`,
   `Op.sdiv`, `Op.smod`, `Op.sshl` and `Op.sshr` state their obligations through the class `Signed`,
