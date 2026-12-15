@@ -73,6 +73,50 @@ memory model, the link, and the premises of the headline theorems. `doc/PROOFS.m
 - `mulHi` applies to `UInt64` only. A byte's product would need its own pattern for a high byte,
   and a size's high word would depend on the width of a word.
 
+## Selection on x86-64
+
+- A multiplication, a division or a remainder by an immediate power of two `2^k` is selected as a
+  shift left, a shift right or a mask of `k` bits, as a C compiler selects it, because `div` takes
+  tens of cycles and the pattern of a division saves and restores `rax` and `rdx`. `powerOfTwo`
+  in `Target/X64/Kit.lean` recognises the immediate, and `eval_powerOfTwo` in `SelOk.lean` proves
+  the three equal to Lin's operations. Only the right operand is looked at, so `4 * j` is still an
+  `imul`. On the AEAD this alone took 9.0 MB/s to 13 MB/s; AArch64 and RISC-V are unchanged.
+
+### Proposed: what the AEAD still pays the backend
+
+The AEAD's source is now word-wise (`examples.md`), and what remains is the backend's. The
+quarter rounds of `Ct.doubleRoundStep` take 705 instructions for eight quarter rounds, which need
+about 250 at 64 bits and about 100 with 32-bit rotates; 417 of the 705 are `mov`. In order of gain
+per line of proof:
+
+1. Two-address selection. A binary operation computes in `r11` and moves the result to its
+   destination, so a rotate written as two shifts and an or is eleven instructions where five do.
+   Computing in place when the destination is a register and not the right operand removes about
+   six instructions per rotate, about 190 of the 705. The change is local to `selectAlu` and
+   `selectShift` and their lemmas in `SelOk`.
+2. A mask of `0xffffffff` is `mov $0xffffffff, %r10d` and an `and`, because the immediate does
+   not fit sign-extended in 32 bits; `mov %e, %e` zero-extends in one instruction, which saves
+   64 of the 705. Local to `selectAlu`. With `UInt32`, which INT is adding, the mask disappears from ChaCha20's source.
+3. An immediate on the left of `*`: commuting it lets `powerOfTwo` apply to `4 * j`, which costs
+   an `imul` per word in `cipherBlock`. Local to `selectBin`.
+4. Addressing modes. A slice access computes `base + index` into a register before the load or
+   the store, and an index used by both, `i + 1` in `cipherBlock`, is computed twice. Selecting
+   `(base, index)` operands for loads and stores is local to selection; reusing the index needs a
+   value numbering in Lin, with a simulation proof of its own.
+5. An inline callee that returns a structure, such as `quarterRound`, zero-initialises a frame slot
+   and then stores every field, four dead stores per quarter round, and its caller loads the fields
+   back. A pass that drops a store overwritten before any read, in Lin, would be a small
+   simulation proof; scalar replacement of such a local, so its fields live in registers, is the
+   start of register allocation.
+6. Register allocation. The 16 fields of `State` live in memory, and each quarter round loads and
+   stores four of them. Keeping a structure's fields in registers across a loop body needs liveness
+   and an allocator with spills, and a proof that the allocation preserves Lin's meaning, the
+   largest of these and the one that would bring the block function near a C compiler's. It is not
+   started.
+
+Items 1 to 3 are each tens of lines in `Kit.lean` and `SelOk.lean`, on files that INT is changing,
+so they wait for INT to land.
+
 ## `lower` and the memory model
 
 - An extern call's event holds word arguments and slice lengths, never addresses. Buffers travel as
