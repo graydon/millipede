@@ -123,7 +123,7 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
       if hasIndex (&peers[j].cur) idx || hasIndex (&peers[j].prev) idx ||
           hasIndex (&peers[j].next) idx then
         found := j
-  else if (kind == 2 && n == 92) || (kind == 3 && n == 64) then
+  else if (kind == 2 && n == responseLen) || (kind == 3 && n == cookieReplyLen) then
     let mut idx := le32At (&rx.datagram) 8
     if kind == 3 then
       idx := le32At (&rx.datagram) 4
@@ -131,7 +131,7 @@ mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs
       let hs := peers[j].hs
       if hs.active && hs.sender == idx then
         found := j
-  else if kind == 1 && n == 148 then
+  else if kind == 1 && n == initiationLen then
     if !initMacOk (&iface.pub) (&rx.datagram) then
       return
     if !takeInit (&iface.priv) (&iface.pub) (&rx.datagram) (&mut bufs.init) then
