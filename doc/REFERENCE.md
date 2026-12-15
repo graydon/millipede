@@ -1101,10 +1101,10 @@ argument followed by the length: `read`, `write`, `connect`, `sendto` and `bind`
 descriptor is whatever the system answers, so a program compares a count with the slice's length
 before using it. `Millipede/Lib/Sys.lean` declares these externs, answering an `Int64`, with
 `openAt` and `socketRecvFrom`, and the older forms that answer a word or a size, such as `sysRead`,
-in which an error reads as a number of at least `2^63`, with `openPath`, `recvFrom` and
-`clockTime`, C functions of
-`scripts/examples/sys.c` for `openat`, `recvfrom` and `clock_gettime`, whose buffers are not an
-address followed by a length.
+in which an error reads as a number of at least `2^63`, with `openPath`, `recvFrom`, `clockTime`,
+`poll`, `ioctl` and `setNonblock`, C functions of `scripts/examples/sys.c` for `openat`,
+`recvfrom`, `clock_gettime`, `poll`, `ioctl` and `fcntl`, system calls that take arguments a slice
+does not give.
 `Millipede/Lib/Io.lean` writes a whole slice, reads a block, and buffers single bytes, and
 `Millipede/Lib/Args.lean` reads the command line from `/proc/self/cmdline`.
 

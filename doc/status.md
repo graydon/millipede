@@ -27,8 +27,17 @@ source's. `scripts/test-a64.sh` and `scripts/test-rv64.sh` run the same programs
 `scripts/test-pe.sh` runs the Windows executables under wine. `scripts/test-macho.sh` checks the
 macOS files with the LLVM tools, since no macOS machine runs here. `scripts/test-abi.sh` runs
 compiled code against C compiled by gcc or clang in both directions on the three Linux targets,
-62 cases on AArch64 and RISC-V 64, including results through a hidden pointer, which AArch64
-passes in `x8` as AAPCS64 does.
+69 cases on x86-64 and 71 on AArch64 and RISC-V 64, including `Int64` and `UInt32` arguments and
+results, and results through a hidden pointer, which AArch64 passes in `x8` as AAPCS64 does.
+
+Besides `UInt64`, `UInt8`, `Bool` and sizes, a program may use the signed `Int64` and the unsigned
+`UInt32`. Core holds each as a number in a word, an `Int64` as its two's-complement bit pattern,
+and lowering gives an operation on an `Int64` a signed division, remainder, right shift or
+comparison, which every target selects and every proof of the compiler covers. The system calls of
+`Lib/Sys.lean` have forms that answer an `Int64`, so an error reads as a negative number, and
+`Lib/Io.lean`, `Lib/Args.lean` and some examples use them. A byte string may be written as a
+literal, `"text"`, `#b"…"` or `#x"…"`, which the elaborator expands to the array literal of its
+bytes before anything else sees it, so no proof depends on literals.
 
 `scripts/test-examples.sh` and `scripts/test-multimodule.sh` compile the example programs, link
 them with `mp build`, which writes a ledger beside each executable and refuses a program with an
@@ -90,17 +99,32 @@ and `kvClient` run against each other over pipes.
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
-budget of 100,000 lines with its proofs, holds 79,045, of which `Compile` has 27,234, `Meta`
-10,491, `Target` 10,608, `Backend` 8,385, `Link` 6,991, `Object` 6,270, `Core` 4,613, `Translate`
-2,295 and `Lib` 2,024. The examples, 9,929 lines, and the tests, 8,701, are counted apart.
+budget of 100,000 lines with its proofs, holds 81,201, of which `Compile` has 27,428, `Target`
+11,230, `Meta` 10,906, `Backend` 8,656, `Link` 6,999, `Object` 6,270, `Core` 4,850, `Translate`
+2,551 and `Lib` 2,172. The examples, 13,241 lines, and the tests, 8,938, are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
-clean build exceeds the budget of five minutes for a build cycle. The slowest modules are the
-examples, of which `Lz4Encode` takes about 110 seconds to elaborate, and `WireA`, `Aead`,
-`Deflate` and `Field25519` 90 to 180 seconds each, and the
-slowest modules of the library, such as `Translate.Sound` and `Lib.Links`, take about 45
-seconds.
+clean build exceeds the budget of five minutes for a build cycle. The compiler is linked into two
+shared objects, and a module of a program waits only for `MillipedeElab`, the modules that the
+elaborator runs or cites, which is ready about 135 seconds into a clean build while the proofs
+about the compiler build beside the programs. The longest chain after it runs through
+`Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard modules, and
+`scripts/build-profile.sh` prints the times of a build and its critical path.
+
+## Speed
+
+`scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
+`gcc -O1`, and times both on the same arguments. In one run on the shared development machine,
+Millipede's code took 1.01 times gcc's time for the FNV hash, 1.41 for the CRC-32 and 1.35 for
+ChaCha20's double round, and three functions of `Examples/Basic.lean` took 3.1 to 4.4 times as
+long, which misses the goal of twice gcc's time. The double round is 407 instructions against
+gcc's 305.
+
+`aeadSeal` of ChaCha20-Poly1305 seals 16 KiB at 43 MB/s on x86-64, against 380 MB/s for OpenSSL
+without SIMD and 1200 MB/s with it, and under callgrind half of the instructions it executes are
+the double rounds'. With packets of 1400 bytes, `wg` uses about 47 µs of CPU for each packet,
+system calls included, and 85% of the instructions it executes are the AEAD's.
 
 ## Gaps
 
