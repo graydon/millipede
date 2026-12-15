@@ -293,7 +293,7 @@ theorem entry_rel {tys : List Ty} : ∀ {secret : List Bool} {vals₁ vals₂ : 
 
 /-- What cells hold, level by level from the oldest: a cell without references holds a value
 without one, and a reference or slice points into an older cell that holds no reference and has
-its label, as `CellOk` says, and a slice of all of a slice parameter's array lies within it. This
+its label, as `CellOk` says, and a slice of all of a fixed array lies within it. This
 is a `Prop`. -/
 def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
   ∀ (lvl : Nat) (c : Cell) (v : Val), cs[lvl]? = some c → vs[lvl]? = some v →

@@ -560,10 +560,10 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
 
 /-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
 a `let` binds the same value. -/
-theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
-    (pub : cell.seen = true) :
+    (pub : cell.seen = true) (view : ∀ x p lo hi, bound = .slice x p lo hi → fixedArray cells p = false) :
     (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) = (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
   match bound with
   | .borrow x p =>
@@ -580,21 +580,24 @@ theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell
     dsimp only at h
     split at h
     · cases h
+    rename_i bounds
+    split at h
+    · cases h
     rename_i fits
     cases h
+    have arr := view x p lo hi rfl
     -- the place resolves alike and holds the same there, and the bounds are public: a public
     -- place, or a fixed slice variable
     have alike : (p.resolve width st₁ = p.resolve width st₂ ∧
         ∀ path, p.resolve width st₁ = some path → st₁.get path = st₂.get path) ∧
         llo = false ∧ lhi = false := by
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at bounds
       cases root : l.root
-      · simp only [root, Bool.not_false, Bool.and_true, Bool.or_eq_true, not_or,
-          Bool.not_eq_true] at fits
-        exact ⟨rel.view_eq hl root fits.1, fits.2.1, fits.2.2⟩
-      · have fixed : (!(llo || lhi) && fixedSlice cells p) = true := by
-          simpa [Cell.seen, root] using pub
-        simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.or_eq_false_iff] at fixed
-        obtain ⟨⟨elo, ehi⟩, fixed⟩ := fixed
+      · simp only [root, Bool.not_false, Bool.and_true, Bool.not_eq_true] at fits
+        exact ⟨rel.view_eq hl root fits, bounds.1, bounds.2⟩
+      · have fixed : fixedSlice cells p = true := by
+          simpa [Cell.seen, root, arr] using pub
+        obtain ⟨elo, ehi⟩ := bounds
         obtain ⟨idx, c, rfl, hc, ref, fx⟩ := fixedSlice_var fixed
         obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc (by simp [Cell.seen, ref, fx])
         refine ⟨⟨by simp [Place.resolve, lt₁, lt₂, rel.length], fun path hp => ?_⟩, elo, ehi⟩
@@ -626,20 +629,73 @@ theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell
     simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true, Option.map_map, same]
     rfl
 
+/-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
+a `let` binds the same value, when both give one. A slice of a fixed array is cut at public bounds
+from the array's own cell, whatever the array holds. -/
+theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
+    {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env} {x₁ x₂ : Outcome}
+    (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
+    (pub : cell.seen = true) (ev₁ : bound.eval ⟨width, e₁, o₁⟩ st₁ = some x₁)
+    (ev₂ : bound.eval ⟨width, e₂, o₂⟩ st₂ = some x₂) : x₁.signal = x₂.signal := by
+  by_cases arr : ∃ x p lo hi, bound = .slice x p lo hi ∧ fixedArray cells p = true
+  · obtain ⟨x, p, lo, hi, rfl, arr⟩ := arr
+    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨llo, hlo, h⟩ := ok_of_bind h
+    obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
+    dsimp only at h
+    split at h
+    · cases h
+    rename_i bounds
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at bounds
+    obtain ⟨elo, ehi⟩ := bounds
+    obtain ⟨idx, c, rfl, hc, ref, -⟩ := fixedArray_var arr
+    have lt := (List.getElem?_eq_some_iff.mp hc).1
+    have l₁ := rel.holds₁.length
+    have l₂ := rel.holds₂.length
+    have free : ∀ {st : State} {v : Val}, Holds cells st → st.cells[idx]? = some v →
+        refFree v = true := fun h hv => (h.cell idx c _ hc hv).1 ref
+    have lt₁ : idx < st₁.cells.length := by omega
+    have lt₂ : idx < st₂.cells.length := by omega
+    simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true] at ev₁ ev₂
+    rw [rel.atom_scalar (elo ▸ hlo), rel.atom_scalar (ehi ▸ hhi)] at ev₁
+    rcases ea : lo.evalScalar width st₂.cells .usize with _ | a <;> rw [ea] at ev₁ ev₂
+    · cases ev₂
+    rcases eb : hi.evalScalar width st₂.cells .usize with _ | b <;> rw [eb] at ev₁ ev₂
+    · cases ev₂
+    simp only at ev₁ ev₂
+    rw [get_var lt₁] at ev₁
+    rw [get_var lt₂] at ev₂
+    rcases g₁ : st₁.cells[idx]? with _ | v₁ <;> rw [g₁] at ev₁
+    · cases ev₁
+    rcases g₂ : st₂.cells[idx]? with _ | v₂ <;> rw [g₂] at ev₂
+    · cases ev₂
+    have f₁ := free rel.holds₁ g₁
+    have f₂ := free rel.holds₂ g₂
+    cases v₁ <;> simp [pointsBelow] at ev₁ f₁
+    cases v₂ <;> simp [pointsBelow] at ev₂ f₂
+    obtain ⟨-, rfl⟩ := ev₁
+    obtain ⟨-, rfl⟩ := ev₂
+    simp [Outcome.value, l₁, l₂]
+  · have := rel.refBound_eq_view (width := width) (o₁ := o₁) (o₂ := o₂) (e₁ := e₁) (e₂ := e₂) h pub
+      fun x p lo hi e => by
+        cases a : fixedArray cells p
+        · rfl
+        · exact absurd ⟨x, p, lo, hi, e, a⟩ arr
+    rw [ev₁, ev₂] at this
+    simpa using this
+
 theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
     (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
   intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
-  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, raised, ho, rfl⟩
+  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, fx, o, hb, raised, ho, rfl⟩
   · -- a reference or slice, the same in both runs when it points into a public cell or is fixed
     obtain ⟨w₁, rfl, top₁, slice₁⟩ := refBound_run hl rel.holds₁.tick hx₁
     obtain ⟨w₂, rfl, top₂, slice₂⟩ := refBound_run hl rel.holds₂.tick hx₂
     have same : cell.seen = true → w₁ = w₂ := fun pub => by
-      have := rel.tick.refBound_eq (width := width) (o₁ := o₁) (o₂ := o₂) (e₁ := env o₁) (e₂ := env o₂)
-        hl pub
-      rw [hx₁, hx₂] at this
+      have := rel.tick.refBound_eq hl pub hx₁ hx₂
       simpa [Outcome.value] using this
     rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, -⟩
     · rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, -⟩
@@ -660,7 +716,7 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
         Holds cells r.state ∧ Keeps cells x.state r.state := fun be _ _ v _ h free sig k => by
       obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
       have ran := (run envOk (by simpa [be] using ho)
-        (h.push (c := ⟨secret, false, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
+        (h.push (c := ⟨secret, false, fx⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
           (.free (by simpa [sig, Signal.free] using free))) ev).pop
       exact ⟨ran.holds, ran.keeps rfl⟩
     refine lock_then (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
@@ -675,7 +731,7 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
         have := first.agree be; rw [s₁, s₂] at this
         exact this (by cases hv : b.value <;> simp_all)
       have top : ∀ {x : Outcome} {v : Val}, x.signal.free = true → x.signal = .normal v →
-          CellOk (⟨secret, false, false⟩ :: cells) 0 ⟨secret, false, false⟩ v := fun free sig =>
+          CellOk (⟨secret, false, fx⟩ :: cells) 0 ⟨secret, false, fx⟩ v := fun free sig =>
         ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
       have slice : ∀ {x : Outcome} {v : Val}, x.signal.free = true → x.signal = .normal v →
           SliceOk cells x.state v := fun free sig => .free (by simpa [sig, Signal.free] using free)

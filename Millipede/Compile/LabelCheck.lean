@@ -24,12 +24,14 @@ A cell that holds a reference or a slice has the label of the cell it points int
 reference only by dereferencing it or by indexing a slice, so every write lands in a cell that
 holds no reference.
 
-A slice's length is public whatever the label of its elements when the slice is fixed. The array
-of a slice parameter is fixed, because the body reaches it only through the parameter, so the
-array keeps its length. A slice parameter is a fixed slice, and so is a slice of a fixed slice at
-public bounds, so two runs hold the same fixed slices. Any other slice's length has its elements'
-label, and a slice parameter, whose length the callee sees as public, is passed a fixed slice or a
-slice of public elements.
+A slice is cut only at public bounds, and its length is public whatever the label of its elements
+when the slice is fixed. A fixed array keeps its length: the array of a slice parameter, which the
+body reaches only through the parameter, and an array bound by `let` that the body names only to
+index, cut or measure it, so it is never written or lent whole. A slice parameter is a fixed slice,
+and so is a slice of a fixed slice or of a fixed array, so two runs hold the same fixed slices. Any
+other slice, as one of an array behind a reference, has its elements' label as its length's, and a
+slice parameter, whose length the callee sees as public, is passed a fixed slice or a slice of
+public elements.
 
 The label of a term's value joins the labels of what it reads and the label of the control path,
 the program counter. A branch on a secret makes the program counter secret in its arms, where the
@@ -53,8 +55,8 @@ structure Cell where
   secret : Bool
   /-- whether the cell holds a reference or a slice -/
   ref : Bool
-  /-- for a cell that holds no reference, whether it is a slice parameter's array, which the body
-  names only through its slices; for one that holds a reference, whether it is a fixed slice -/
+  /-- for a cell that holds no reference, whether it is a fixed array, which the body names only
+  through its slices and elements; for one that holds a reference, whether it is a fixed slice -/
   fixed : Bool
   deriving DecidableEq, Repr, Inhabited
 
@@ -116,13 +118,13 @@ def viewLabel (cells : List Cell) (idx : Nat) : Result PlaceLabel :=
   | none => refuse "a variable is out of scope"
 
 /-- The labels of a place. A place starts from a variable that holds no reference and is not a
-slice parameter's array, or dereferences a reference variable, or indexes a slice variable. -/
+fixed array, or dereferences a reference variable, or indexes a slice variable. -/
 def placeLabel (cells : List Cell) : Place → Result PlaceLabel
   | .var idx =>
     match cells[idx]? with
     | some cell =>
       if cell.ref then refuse "a reference is used as a place" else
-      if cell.fixed then refuse "a slice parameter's array is named" else
+      if cell.fixed then refuse "a fixed array is named whole" else
       .ok ⟨cell.secret, false, some idx⟩
     | none => refuse "a variable is out of scope"
   | .field base _ => placeLabel cells base
@@ -151,6 +153,14 @@ def fixedSlice (cells : List Cell) : Place → Bool
     | none => false
   | _ => false
 
+/-- Whether a place is a fixed array variable. -/
+def fixedArray (cells : List Cell) : Place → Bool
+  | .var idx =>
+    match cells[idx]? with
+    | some cell => !cell.ref && cell.fixed
+    | none => false
+  | _ => false
+
 /-- The label of the length of a place seen as an array or a slice: public for a fixed slice, and
 otherwise its elements' label joined with the label of the indices that choose it. -/
 def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
@@ -159,8 +169,8 @@ def lenLabel (cells : List Cell) (p : Place) : Result Bool := do
 
 /-- The cell of a reference or slice that `bound` gives, when it is a borrow, a slice or a copy of
 a reference variable, or none for any other term: the label of the cell it points into, to which
-the indices and bounds that choose its target flow, whether it is a fixed slice, and the variable
-whose `let` may raise the label. -/
+the indices that choose its target flow, whether it is a fixed slice, and the variable whose `let`
+may raise the label. A slice is cut only at public bounds. -/
 def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
   | .borrow _ p => some do
     let l ← placeLabel cells p
@@ -169,9 +179,9 @@ def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
   | .slice _ p lo hi => some do
     let l ← viewPlace cells p
     let bounds := (← atomLabel cells lo) || (← atomLabel cells hi)
-    if (l.index || bounds) && !l.root then
-      refuse "a public array is sliced at a secret index or bound" else
-    return (⟨l.root, true, !bounds && fixedSlice cells p⟩, l.direct)
+    if bounds then refuse "a slice is cut at a secret bound" else
+    if l.index && !l.root then refuse "a public array is sliced at a secret index" else
+    return (⟨l.root, true, fixedSlice cells p || fixedArray cells p⟩, l.direct)
   | .atom (.var idx) =>
     match cells[idx]? with
     | some cell => if cell.ref then some (.ok (cell, some idx)) else none
@@ -181,6 +191,44 @@ def refBound (cells : List Cell) : Exp → Option (Result (Cell × Option Nat))
     | some cell => if cell.ref then some (.ok (cell, some idx)) else none
     | none => none
   | _ => none
+
+/-- Whether the place `p` names the variable `idx` whole: as itself, or as the base of a field.
+Indexing a variable names an element. -/
+def placeNames (idx : Nat) : Place → Bool
+  | .var j => j == idx
+  | .field base _ => placeNames idx base
+  | .index base _ =>
+    match base with
+    | .var _ => false
+    | _ => placeNames idx base
+  | .deref _ => false
+
+/-- Whether the place `p`, seen as an array or a slice, names the variable `idx` whole. -/
+def viewNames (idx : Nat) (p : Place) : Bool :=
+  match p with
+  | .var _ => false
+  | _ => placeNames idx p
+
+mutual
+/-- Whether a term names the variable `idx` whole in a place, so that the variable cannot be a
+fixed array. A term that binds a variable sees `idx` one further. -/
+def namesWhole (idx : Nat) : Exp → Bool
+  | .read p | .borrow _ p => placeNames idx p
+  | .borrow2 p q => placeNames idx p || placeNames idx q
+  | .slice _ p _ _ | .len p => viewNames idx p
+  | .assign p rhs => placeNames idx p || namesWhole idx rhs
+  | .matchEnum p arms => placeNames idx p || armsName (idx + 1) arms
+  | .letIn _ bound body => namesWhole idx bound || namesWhole (idx + 1) body
+  | .seq a b | .ite _ a b => namesWhole idx a || namesWhole idx b
+  | .switch _ _ arms dflt => armsName idx arms || namesWhole idx dflt
+  | .loop _ _ _ _ body => namesWhole (idx + 1) body
+  | .atom _ | .bin .. | .checked .. | .un .. | .mk .. | .ctor .. | .call .. | .brk | .cont
+  | .ret _ => false
+/-- Whether an arm of a list names the variable `idx` whole. -/
+def armsName (idx : Nat) : ExpList → Bool
+  | .nil => false
+  | .cons arm rest => namesWhole idx arm || armsName idx rest
+end
 
 /-! ## Calls -/
 
@@ -193,7 +241,8 @@ def argLabel (cells : List Cell) (ty : Ty) (a : Atom) : Result Bool :=
     | .var idx => do
       let l ← refLabel cells idx
       if l && Inline.isSlice ty && !fixedSlice cells (.var idx) then
-        refuse "a slice parameter is passed a slice whose length is secret" else .ok l
+        refuse "a slice parameter is passed a slice whose length is secret, a slice of an array \
+          behind a reference or of an array the function names whole" else .ok l
     | _ => refuse "a reference parameter is passed a literal"
   else atomLabel cells a
 
@@ -342,8 +391,10 @@ def check (scope : Scope) : List Cell → Bool → Exp → Result Out
     | none => do
       let b ← check scope cells pc bound
       let after := pc || b.exit
-      let o ← match check scope (⟨b.value, false, false⟩ :: cells) after body with
-        | .error (.raise 0) => unbind (check scope (⟨true, false, false⟩ :: cells) after body)
+      -- a variable the body never names whole is a fixed array, whose slices have public lengths
+      let fixed := !namesWhole 0 body
+      let o ← match check scope (⟨b.value, false, fixed⟩ :: cells) after body with
+        | .error (.raise 0) => unbind (check scope (⟨true, false, fixed⟩ :: cells) after body)
         | r => unbind r
       return .at pc o.value (b.exit || o.exit)
   | cells, pc, .assign p rhs => do
