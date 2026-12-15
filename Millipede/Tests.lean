@@ -55,6 +55,7 @@ public import Millipede.Tests.MetaInvariant
 public import Millipede.Tests.MetaConsts
 public import Millipede.Tests.MetaBranch
 public import Millipede.Tests.MetaNames
+public import Millipede.Tests.MetaPrivate
 public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaLiterals
 public import Millipede.Tests.MetaCExtern
