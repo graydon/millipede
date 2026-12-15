@@ -28,9 +28,10 @@
 //! With `--long` the main run sends 20 times as many packets. The harness prints what it checked and
 //! exits with 0 when every check passed and 1 otherwise.
 //!
-//! `wg-harness --icmp-peer DIR SECONDS` writes `DIR/wg0.conf` for a `wg` on a TUN interface and
-//! answers each ICMP echo request to 10.66.0.2 that arrives through the tunnel with an echo reply,
-//! for SECONDS seconds, printing `icmp-peer: ready` first and `icmp-peer: N replies` last.
+//! `wg-harness --icmp-peer DIR SECONDS [--initiate PORT]` writes `DIR/wg.conf` for a `wg` on a TUN
+//! interface and answers each ICMP echo request that arrives through the tunnel with an echo reply,
+//! for SECONDS seconds, printing `icmp-peer: ready` first and `icmp-peer: N replies` last. With
+//! `--initiate`, `wg` listens on PORT and the harness starts the handshake.
 
 use boringtun::noise::rate_limiter::RateLimiter;
 use boringtun::noise::{Tunn, TunnResult};
@@ -755,22 +756,44 @@ fn give_up_run(wg: &Path, keys: &Keys) -> Vec<String> {
     r.finish().2
 }
 
-/// Answer ICMP echo requests to 10.66.0.2 through the tunnel for `seconds` seconds.
-fn icmp_peer(dir: &Path, seconds: u64) -> i32 {
+/// Answer ICMP echo requests that arrive through the tunnel for `seconds` seconds. With
+/// `initiate`, `wg` listens on that port with no endpoint for its peer, and the harness starts the
+/// handshake, sending an initiation every two seconds until a response arrives.
+fn icmp_peer(dir: &Path, seconds: u64, initiate: Option<u16>) -> i32 {
     let keys = Keys::new();
     let socket = UdpSocket::bind("127.0.0.1:0").expect("bind");
     socket.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
     let port = socket.local_addr().unwrap().port();
-    let text = keys.config(port, "", "").replace("10.66.0.0/24, fd00::/64", "10.66.0.2/32");
-    std::fs::write(dir.join("wg0.conf"), text).unwrap();
+    let mut text = keys.config(port, "", "").replace("10.66.0.0/24, fd00::/64", "10.66.0.0/16");
+    if let Some(listen) = initiate {
+        text = text
+            .replace(&format!("Endpoint = 127.0.0.1:{port}\n"), "")
+            .replace("[Interface]\n", &format!("[Interface]\nListenPort = {listen}\n"));
+    }
+    std::fs::write(dir.join("wg.conf"), text).unwrap();
     println!("icmp-peer: ready on 127.0.0.1:{port}");
     let mut tunn = keys.tunn();
     let mut replies = 0;
     let mut buf = vec![0u8; 4096];
     let mut out = vec![0u8; 4096];
+    let mut to: Option<SocketAddr> = initiate.map(|p| SocketAddr::from(([127, 0, 0, 1], p)));
+    let mut answered = initiate.is_none();
+    let mut last_init: Option<Instant> = None;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while Instant::now() < deadline {
+        if !answered && last_init.map_or(true, |t| t.elapsed() > Duration::from_secs(2)) {
+            if let (TunnResult::WriteToNetwork(m), Some(dest)) =
+                (tunn.format_handshake_initiation(&mut out, true), to)
+            {
+                let _ = socket.send_to(m, dest);
+            }
+            last_init = Some(Instant::now());
+        }
         let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
+        to = Some(from);
+        if buf[0] == 2 {
+            answered = true;
+        }
         let reply = match tunn.decapsulate(None, &buf[..n], &mut out) {
             TunnResult::WriteToNetwork(m) => {
                 let _ = socket.send_to(m, from);
@@ -806,10 +829,10 @@ fn checksum(data: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-/// The echo reply to the ICMP echo request `p` to 10.66.0.2, or `None` when `p` is not one.
+/// The echo reply to the ICMP echo request `p`, or `None` when `p` is not one.
 fn echo_reply(p: &[u8]) -> Option<Vec<u8>> {
     let header = usize::from(p.first()? & 15) * 4;
-    if p.len() < header + 8 || p[9] != 1 || p[16..20] != ALLOWED || p[header] != 8 {
+    if p.len() < header + 8 || p[9] != 1 || p[header] != 8 {
         return None;
     }
     let mut r = p.to_vec();
@@ -829,15 +852,19 @@ fn echo_reply(p: &[u8]) -> Option<Vec<u8>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() == 4 && args[1] == "--icmp-peer" {
+    if (args.len() == 4 || args.len() == 6) && args[1] == "--icmp-peer" {
         let seconds = args[3].parse().unwrap_or(60);
-        std::process::exit(icmp_peer(Path::new(&args[2]), seconds));
+        let initiate = match args.get(4).map(String::as_str) {
+            Some("--initiate") => args[5].parse().ok(),
+            _ => None,
+        };
+        std::process::exit(icmp_peer(Path::new(&args[2]), seconds, initiate));
     }
     let (flag, wg) = match args.len() {
         2 => ("", &args[1]),
         3 => (args[1].as_str(), &args[2]),
         _ => {
-            eprintln!("usage: wg-harness [--main | --long] WG\n       wg-harness --icmp-peer DIR SECONDS");
+            eprintln!("usage: wg-harness [--main | --long] WG\n       wg-harness --icmp-peer DIR SECONDS [--initiate PORT]");
             std::process::exit(2);
         }
     };
