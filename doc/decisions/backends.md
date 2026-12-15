@@ -52,12 +52,15 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   trust, a theorem or a checker with a theorem, so adding a pass is one entry of the list, and
   `Opt.optimise_keeps` covers the list. A pass whose output its checker refuses, or that drops a
   tick or grows the code without leave, is skipped for that function and never fails the compile.
-- The passes compute on 64-bit words, the width of every target, so `Backend.runFn_sound` is stated
-  for that width. Constant folding has to evaluate wrapping and signed operations at the real
-  width, and a constant folded at one width is in general wrong at another.
+- `Backend.runFn_sound` holds at every width of a word, so the passes give the same code at every
+  width, `Backend.optimise_passes`. Constant folding therefore folds only what has one value at
+  every width: additions, products, bitwise operations and subtractions that do not wrap, and
+  jumps on a known zero or on equal constants. A comparison of different constants, a wrapping
+  subtraction, a shift or a signed operation stays, since its word depends on the width. Folding
+  those needs the backend to take the target's width, which would change `runFn`'s signature.
 - Constant folding is proved rather than validated: its rewriting is a function of facts
   computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
-  labels are checked by `ConstFold.hintsOk`. The module is 710 lines with its proofs. It keeps facts across a label only when every
+  labels are checked by `ConstFold.hintsOk`. The module is 746 lines with its proofs. It keeps facts across a label only when every
   jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
   none.
 - A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
@@ -67,7 +70,9 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 - Measured with `set_option mp.optReport true` and `scripts/bench.sh`: ChaCha20's double round is
   still 407 instructions against 305 from `gcc -O1`, as before the pass. In X25519,
   `k[keyLen - 1]` now computes its index 31 when the module compiles, and the address is still an
-  `add` of the base and 31, which addressing by base and offset would remove.
+  `add` of the base and 31, which addressing by base and offset would remove. A bounds check of
+  such an index against a constant length stays, because the order of two constants depends on the
+  width.
 - Costs: `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s. `mp unit` of
   CtA, with the report, takes 32 s in all.
 
