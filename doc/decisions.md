@@ -55,6 +55,7 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
   `Millipede` holds the rest of the compiler and its proofs, which the tests load. `lakefile.toml`
   lists the modules of `MillipedeElab`, and a module one of them imports is added to the list,
   because otherwise the two shared objects need each other and Lake reports a cycle.
+  `scripts/test-elab-lib.sh` names any import that breaks the list.
 - `mp` commands run only in modules without `import all`. Linking reads objects in a separate
   link-only file that is not a module.
 - The theorem of one function assumes of the program only that the symbols the function calls
