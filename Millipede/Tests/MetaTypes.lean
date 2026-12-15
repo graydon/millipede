@@ -136,6 +136,31 @@ mp def flip32 (x : Int32) : Int32 := ~~~x
 mp def wide32 (x : Int32) : Int64 := x.toInt64
 mp def narrow32 (x : Int64) requires -2147483648 ≤ x ∧ x ≤ 2147483647 : Int32 := x.toInt32
 
+/-! A `UInt32` shifts as a word does, at 32 bits. Every two integer types convert: with the
+obligation that the target holds the value where it may not, without one where the target is
+wider, and by `bitsToInt32` and `bitsToUInt32` between the bits of the 32-bit types. -/
+
+mp def shl32 (x : UInt32) (k : UInt32) requires k < 32 : UInt32 := x <<< k
+mp def shr32 (x : UInt32) : UInt32 := x >>> 3
+mp def byteTo32 (x : UInt8) : UInt32 := x.toUInt32
+mp def byteToInt32 (x : UInt8) : Int32 := x.toInt32
+mp def byteToInt64 (x : UInt8) : Int64 := x.toInt64
+mp def u32ToInt64 (x : UInt32) : Int64 := x.toInt64
+mp def u32ToSize (x : UInt32) : usize := x.toUsize
+mp def sizeTo32 (x : usize) requires x < 4294967296 : UInt32 := x.toUInt32
+mp def i64To32 (x : Int64) requires 0 ≤ x ∧ x < 4294967296 : UInt32 := x.toUInt32
+mp def i32ToU32 (x : Int32) requires 0 ≤ x : UInt32 := x.toUInt32
+mp def u32ToI32 (x : UInt32) requires x < 2147483648 : Int32 := x.toInt32
+mp def wordToI32 (x : UInt64) requires x < 2147483648 : Int32 := x.toInt32
+mp def sizeToI32 (x : usize) requires x < 2147483648 : Int32 := x.toInt32
+mp def i32ToWord (x : Int32) requires 0 ≤ x : UInt64 := x.toUInt64
+mp def i32ToSize (x : Int32) requires 0 ≤ x : usize := x.toUsize
+mp def u32ToByte (x : UInt32) requires x < 256 : UInt8 := x.toUInt8
+mp def i32ToByte (x : Int32) requires 0 ≤ x ∧ x < 256 : UInt8 := x.toUInt8
+mp def i64ToByte (x : Int64) requires 0 ≤ x ∧ x < 256 : UInt8 := x.toUInt8
+mp def bits32 (x : UInt32) : Int32 := bitsToInt32 x
+mp def unbits32 (x : Int32) : UInt32 := bitsToUInt32 x
+
 /-- error: a negative numeral is signed, but UInt64 is expected -/
 #guard_msgs in
 mp def negWord (x : UInt64) : UInt64 := x + -1

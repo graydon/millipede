@@ -32,6 +32,12 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   `ArgHolds` and `resultRepresents` did not change. The callee and the caller sign-extend it again
   with `canonOf`. A `match` on an `Int32` is refused, since its cases are numbers and its word is
   not, and a loop counter or checked arithmetic is never an `Int32`.
+- Every conversion between two of `UInt8`, `UInt32`, `UInt64`, `Int32`, `Int64` and `usize` is
+  `UnOp.conv`, which Core defines once for every pair, so the work of a pair is in the
+  elaborator: a row of the conversion table in `Meta/Check.lean`, a Lean function in the normal
+  form, an `Op` with the obligation when the target may not hold the value, and a case of
+  `unK_conv`. The older `toU64`, `toU8` and `toUsize` operations stay for the conversions of bytes,
+  words and sizes that predate it.
 - Checked arithmetic, `+?`, `-?` and `*?`, applies to `UInt64`, `UInt8` and `usize` only, by
   `Scalar.hasChecked`. A checked operation's `Result` is stored by code proved for a payload of a
   word or a byte, and an `Int64`'s overflow test is a different comparison.

@@ -64,7 +64,11 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   RISC-V convention keeps a 32-bit value sign-extended in its register, so a `UInt32` of `2^31` or
   more or a negative `Int32` passed to C or returned to it on RISC-V is not yet in the form C
   assumes. The tests use values below `2^31` there, and read the `int` results and arguments of
-  RISC-V as words masked to 32 bits. A 32-bit value from C is sign-extended or masked by the caller
+  RISC-V as words masked to 32 bits. Sign-extending them is left for later: Flat does not tell a
+  call of C from a call of a Millipede function, so the word of a 32-bit argument would change for
+  every call, and `ArgHolds` would have to state only its low bytes, while a system call's event
+  records each argument word whole; a result would change `resultRepresents`, which the linking
+  proofs read. A 32-bit value from C is sign-extended or masked by the caller
   from its low bits, so its upper bits do not matter on any target. The seed `missing-sext` turns
   the arithmetic shift of `canonOf` into a logical one, and the harness catches it in an argument
   and in a C result.

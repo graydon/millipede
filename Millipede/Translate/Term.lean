@@ -1002,6 +1002,22 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     | .u64, .u32, a, k => bind (Op.wordToU32 a) k
     | .i32, .i64, a, k => k (Int32.toInt64 a)
     | .i64, .i32, a, k => bind (Op.i64ToI32 a) k
+    | .u8, .u32, a, k => k (UInt8.toUInt32 a)
+    | .usize, .u32, a, k => bind (Op.usizeToU32 a) k
+    | .i64, .u32, a, k => bind (Op.i64ToU32 a) k
+    | .i32, .u32, a, k => bind (Op.i32ToU32 a) k
+    | .u8, .i32, a, k => k (UInt8.toUInt32 a).toInt32
+    | .u32, .i32, a, k => bind (Op.u32ToI32 a) k
+    | .u64, .i32, a, k => bind (Op.wordToI32 a) k
+    | .usize, .i32, a, k => bind (Op.usizeToI32 a) k
+    | .u8, .i64, a, k => k (UInt8.toUInt64 a).toInt64
+    | .u32, .i64, a, k => k (UInt32.toUInt64 a).toInt64
+    | .i32, .u64, a, k => bind (Op.i32ToWord a) k
+    | .u32, .usize, a, k => k (UInt32.toNat a)
+    | .i32, .usize, a, k => bind (Op.i32ToUsize a) k
+    | .u32, .u8, a, k => bind (Op.u32ToU8 a) k
+    | .i32, .u8, a, k => bind (Op.i32ToU8 a) k
+    | .i64, .u8, a, k => bind (Op.i64ToU8 a) k
     | _, _, _, _ => none
   | .convW t =>
     match s, t, a, k with
@@ -1009,6 +1025,8 @@ def unK {A : Type} (op : UnOp) (s : Core.Scalar) (a : s.code.lean)
     | .i64, .u64, a, k => k (Int64.toUInt64 a)
     | .u64, .u32, a, k => k (UInt64.toUInt32 a)
     | .i64, .i32, a, k => k (Int64.toInt32 a)
+    | .u32, .i32, a, k => k (UInt32.toInt32 a)
+    | .i32, .u32, a, k => k (Int32.toUInt32 a)
     | _, _, _, _ => none
 
 /-- The variables an `if` or a loop assigns, each with the name the program gives it, which a join

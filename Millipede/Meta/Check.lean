@@ -762,6 +762,22 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
   | `toUInt32, .scalar .u64 => return .un (.conv .u32) .u64 .u32 e
   | `toInt64, .scalar .i32 => return .un (.conv .i64) .i32 .i64 e
   | `toInt32, .scalar .i64 => return .un (.conv .i32) .i64 .i32 e
+  | `toUInt32, .scalar .u8 => return .un (.conv .u32) .u8 .u32 e
+  | `toUInt32, .scalar .usize => return .un (.conv .u32) .usize .u32 e
+  | `toUInt32, .scalar .i64 => return .un (.conv .u32) .i64 .u32 e
+  | `toUInt32, .scalar .i32 => return .un (.conv .u32) .i32 .u32 e
+  | `toInt32, .scalar .u8 => return .un (.conv .i32) .u8 .i32 e
+  | `toInt32, .scalar .u32 => return .un (.conv .i32) .u32 .i32 e
+  | `toInt32, .scalar .u64 => return .un (.conv .i32) .u64 .i32 e
+  | `toInt32, .scalar .usize => return .un (.conv .i32) .usize .i32 e
+  | `toInt64, .scalar .u8 => return .un (.conv .i64) .u8 .i64 e
+  | `toInt64, .scalar .u32 => return .un (.conv .i64) .u32 .i64 e
+  | `toUInt64, .scalar .i32 => return .un (.conv .u64) .i32 .u64 e
+  | `toUsize, .scalar .u32 => return .un (.conv .usize) .u32 .usize e
+  | `toUsize, .scalar .i32 => return .un (.conv .usize) .i32 .usize e
+  | `toUInt8, .scalar .u32 => return .un (.conv .u8) .u32 .u8 e
+  | `toUInt8, .scalar .i32 => return .un (.conv .u8) .i32 .u8 e
+  | `toUInt8, .scalar .i64 => return .un (.conv .u8) .i64 .u8 e
   | `len, .slice .. => return .len (← exToPlace stx e)
   | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
@@ -840,6 +856,10 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return .un (.convW .i64) .u64 .i64 (← checkExpr ctx args[0]! (some (.scalar .u64)))
   if callee? == some ``Millipede.bitsToUInt64 && args.size == 1 then
     return .un (.convW .u64) .i64 .u64 (← checkExpr ctx args[0]! (some (.scalar .i64)))
+  if callee? == some ``Millipede.bitsToInt32 && args.size == 1 then
+    return .un (.convW .i32) .u32 .i32 (← checkExpr ctx args[0]! (some (.scalar .u32)))
+  if callee? == some ``Millipede.bitsToUInt32 && args.size == 1 then
+    return .un (.convW .u32) .i32 .u32 (← checkExpr ctx args[0]! (some (.scalar .i32)))
   if callee? == some ``Millipede.replace then
     throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
   if callee? == some ``Millipede.Q.conv && args.size == 1 then

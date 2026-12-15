@@ -117,8 +117,8 @@ the sign bit; and `<` and `≤` compare integers. `a <<< b` shifts the bits, wit
 word's. An `Int32` has the same operators at 32 bits, with `-2^31` and `2^31 - 1` as its bounds and
 31 as its largest shift. The checked operators apply to unsigned types only.
 
-A `UInt32` has the plain, wrapping and bitwise operators of a word, at 32 bits, and is not
-shifted.
+A `UInt32` has the plain, wrapping and bitwise operators of a word, at 32 bits, and its shifts
+carry the obligation that the count is below 32.
 
 The wrapping operators `+%`, `-%` and `*%` compute modulo the width of the type and are defined
 everywhere. The checked operators `+?`, `-?` and `*?` test at run time whether the result fits and
@@ -146,15 +146,17 @@ or a word with the obligation that it is at most `sizeMax`. `x.toUInt64` convert
 to a word, and `x.toUInt8` converts a size or a word to a byte, with the obligation that it is
 below 256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`.
 
-The conversions of the signed and 32-bit types keep the integer and carry the obligation that the
-target holds it. `x.toInt64` converts a word, with the obligation that it is below `2^63`, a size,
-or an `Int32` with no obligation, and `x.toInt32` converts an `Int64` between `-2^31` and
-`2^31 - 1`. `x.toUInt64` converts an `Int64` that is not negative, or a `UInt32` with no obligation.
-`x.toUsize` converts an `Int64` between 0 and `sizeMax`, and `x.toUInt32` a word below `2^32`. Two
-functions reinterpret bits and are defined everywhere: `bitsToInt64 w` is the `Int64` whose bits
-are the word `w`'s, so a word of `2^63` or more is negative, and `bitsToUInt64 i` is the word whose
-bits are `i`'s. Every conversion compiles to a move, since an integer's word is the same in every
-type that holds it, except that an `Int32` is sign-extended in its word.
+The conversions among `UInt8`, `UInt32`, `UInt64`, `Int32`, `Int64` and `usize` are written
+`x.toUInt8`, `x.toUInt32`, `x.toUInt64`, `x.toInt32`, `x.toInt64` and `x.toUsize`. Each keeps the
+integer and carries the obligation that the target holds it, so `x.toInt32` of an `Int64` asks
+that it lie between `-2^31` and `2^31 - 1` and `x.toUInt32` of an `Int32` that it not be negative.
+A conversion to a type that holds every value of the source carries none: a byte converts to every
+other type, a `UInt32` to `UInt64`, `Int64` and `usize`, and an `Int32` to `Int64`. Four functions
+reinterpret bits between types of one width and are defined everywhere: `bitsToInt64 w` is the
+`Int64` whose bits are the word `w`'s, so a word of `2^63` or more is negative, `bitsToUInt64 i` is
+the word whose bits are `i`'s, and `bitsToInt32` and `bitsToUInt32` do the same between `UInt32`
+and `Int32`. Every conversion that keeps the integer compiles to a move, since an integer's word is
+the same in every type that holds it, and an `Int32`'s word is sign-extended.
 
 ### Arrays, pairs and results
 

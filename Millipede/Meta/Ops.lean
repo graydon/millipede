@@ -162,6 +162,50 @@ not negative and below the width. -/
 @[spec] def wordToU32 (x : UInt64) : Option UInt32 :=
   if x.toNat < 2 ^ 32 then pure x.toUInt32 else throw ()
 
+/-- `x.toInt32` of a word, defined when the word is below `2^31`. -/
+@[spec] def wordToI32 (x : UInt64) : Option Int32 :=
+  if x.toNat < 2147483648 then pure x.toUInt32.toInt32 else throw ()
+
+/-- `x.toUInt32` of an `Int64`, defined when it is not negative and below `2^32`. -/
+@[spec] def i64ToU32 (x : Int64) : Option UInt32 :=
+  if 0 ≤ x.toInt ∧ x.toInt < 4294967296 then pure x.toUInt64.toUInt32 else throw ()
+
+/-- `x.toUInt8` of an `Int64`, defined when it is not negative and below 256. -/
+@[spec] def i64ToU8 (x : Int64) : Option UInt8 :=
+  if 0 ≤ x.toInt ∧ x.toInt < 256 then pure x.toUInt64.toUInt8 else throw ()
+
+/-- `x.toUInt32` of an `Int32`, defined when it is not negative. -/
+@[spec] def i32ToU32 (x : Int32) : Option UInt32 :=
+  if 0 ≤ x.toInt then pure x.toUInt32 else throw ()
+
+/-- `x.toUInt64` of an `Int32`, defined when it is not negative. -/
+@[spec] def i32ToWord (x : Int32) : Option UInt64 :=
+  if 0 ≤ x.toInt then pure x.toUInt32.toUInt64 else throw ()
+
+/-- `x.toUsize` of an `Int32`, defined when it is not negative. -/
+@[spec] def i32ToUsize (x : Int32) : Option usize :=
+  if 0 ≤ x.toInt then pure x.toInt.toNat else throw ()
+
+/-- `x.toUInt8` of an `Int32`, defined when it is not negative and below 256. -/
+@[spec] def i32ToU8 (x : Int32) : Option UInt8 :=
+  if 0 ≤ x.toInt ∧ x.toInt < 256 then pure x.toUInt32.toUInt8 else throw ()
+
+/-- `x.toInt32` of a `UInt32`, defined when it is below `2^31`. -/
+@[spec] def u32ToI32 (x : UInt32) : Option Int32 :=
+  if x.toNat < 2147483648 then pure x.toInt32 else throw ()
+
+/-- `x.toUInt8` of a `UInt32`, defined when it is below 256. -/
+@[spec] def u32ToU8 (x : UInt32) : Option UInt8 :=
+  if x.toNat < 256 then pure x.toUInt8 else throw ()
+
+/-- `x.toUInt32` of a size, defined when the size is below `2^32`. -/
+@[spec] def usizeToU32 (x : usize) : Option UInt32 :=
+  if x < 4294967296 then pure (UInt32.ofNat x) else throw ()
+
+/-- `x.toInt32` of a size, defined when the size is below `2^31`. -/
+@[spec] def usizeToI32 (x : usize) : Option Int32 :=
+  if x < 2147483648 then pure (Int32.ofNat x) else throw ()
+
 /-- `x.toUsize` of a word, defined when the word is at most `sizeMax`. -/
 @[spec] def wordToUsize (x : UInt64) : Option usize :=
   if x.toNat ≤ sizeMax then pure x.toNat else throw ()
@@ -200,6 +244,12 @@ def bitsToInt64 (x : UInt64) : Int64 := x.toInt64
 /-- `bitsToUInt64 x`, the word whose bits are the `Int64`'s two's-complement bits: a negative
 integer `i` is read as `i + 2^64`. -/
 def bitsToUInt64 (x : Int64) : UInt64 := x.toUInt64
+
+/-- `bitsToInt32 x`, the `Int32` whose two's-complement bits are the `UInt32`'s. -/
+def bitsToInt32 (x : UInt32) : Int32 := x.toInt32
+
+/-- `bitsToUInt32 x`, the `UInt32` whose bits are the `Int32`'s two's-complement bits. -/
+def bitsToUInt32 (x : Int32) : UInt32 := x.toUInt32
 
 /-- The number of `mulHi a b` is the product's divided by `2^64`. -/
 @[simp] theorem toNat_mulHi (a b : UInt64) : (mulHi a b).toNat = a.toNat * b.toNat / 2 ^ 64 :=
