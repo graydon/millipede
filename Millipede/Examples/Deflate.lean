@@ -206,10 +206,59 @@ mp prove putSymbol by
     refine key.congr ?_ (by omega) ?_ <;>
       simp only [*]
 
+/-- A word subtracted from a number below `2 ^ 64` that it does not exceed. -/
+public theorem toNat_ofNat_sub {x : Nat} {e : UInt64} (hx : x < 2 ^ 64) (h : e.toNat ≤ x) :
+    (UInt64.ofNat x - e).toNat = x - e.toNat := by
+  have hle : e ≤ UInt64.ofNat x := UInt64.le_iff_toNat_le.mpr (by rw [toNat_ofNat_small hx]; exact h)
+  rw [UInt64.toNat_sub_of_le _ _ hle, toNat_ofNat_small hx]
+
+/-- The extra bits of a length, as `putCopy` sends them from `lengthCodes`. -/
+public theorem lengthExtra_bits {len i : Nat} (h1 : 3 ≤ len) (h2 : len ≤ 258) (hi : i < 29)
+    (hs : i = Spec.slotOf Spec.lengthBase len) :
+    Spec.numBits (UInt64.ofNat len - lengthCodes[i] % 65536).toNat (lengthCodes[i] / 65536 % 32).toNat =
+      Spec.numBits (len - Spec.lengthBase.getD (Spec.slotOf Spec.lengthBase len) 0)
+        (Spec.lengthExtra.getD (Spec.slotOf Spec.lengthBase len) 0) := by
+  have hb := (Spec.slotOk_length h1 h2).baseLe
+  rw [← hs] at hb ⊢
+  have he := lengthCodes_entry hi
+  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
+
+/-- The extra bits of a distance, as `putCopy` sends them from `distCodes`. -/
+public theorem distExtra_bits {dist j : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (hj : j < 30)
+    (hs : j = Spec.slotOf Spec.distBase dist) :
+    Spec.numBits (UInt64.ofNat dist - distCodes[j] % 65536).toNat (distCodes[j] / 65536 % 32).toNat =
+      Spec.numBits (dist - Spec.distBase.getD (Spec.slotOf Spec.distBase dist) 0)
+        (Spec.distExtra.getD (Spec.slotOf Spec.distBase dist) 0) := by
+  have hb := (Spec.slotOk_dist h1 h2).baseLe
+  rw [← hs] at hb ⊢
+  have he := distCodes_entry hj
+  rw [he.2, toNat_ofNat_sub (by omega) (by rw [he.1]; exact hb), he.1]
+
+/-- The code of a distance symbol, as `putCopy` sends it from `fixedDistCodes`. -/
+public theorem distSymbol_bits {dist j : Nat} (hj : j < 30) (hs : j = Spec.slotOf Spec.distBase dist) :
+    Spec.numBits fixedDistCodes[j].toNat 5 = Spec.symbolBits Spec.fixedDist (Spec.slotOf Spec.distBase dist) := by
+  subst hs
+  exact numBits_fixedDistCodes hj
+
+public theorem distSlot_near {dist : Nat} (h1 : 1 ≤ dist) (h : dist - 1 < 256) :
+    distSlots[dist - 1].toNat % 30 = Spec.slotOf Spec.distBase dist := by
+  have := distSlots_low h
+  rwa [Nat.sub_add_cancel h1] at this
+
+public theorem distSlot_far {dist : Nat} (h1 : 1 ≤ dist) (h2 : dist ≤ 32768) (h : ¬dist - 1 < 256) :
+    distSlots[256 + (dist - 1) / 128].toNat % 30 = Spec.slotOf Spec.distBase dist := by
+  have := distSlots_high (d := dist - 1) (by omega) (by omega)
+  rwa [Nat.sub_add_cancel h1] at this
+
+set_option mp.autoProve false in
 -- A copy of `len` bytes from `dist` bytes back: its length code and extra bits, then its
 -- distance code and extra bits.
 mp def putCopy (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (len : usize) (dist : usize)
-    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768 : Unit := do
+    requires 3 ≤ len ∧ len ≤ 258 ∧ 1 ≤ dist ∧ dist ≤ 32768
+    ensures w'.end = w.end ∧ (TablesOk t →
+      BitAppends ⟨w.ok, w.written, w.pos, o.bits.toNat, o.count.toNat⟩ w.end
+        (Spec.tokenBits Spec.fixedLit Spec.fixedDist (.copy len dist))
+        ⟨w'.ok, w'.written, w'.pos, o'.bits.toNat, o'.count.toNat⟩) : Unit := do
   let i := t.lenSlot[len].toUsize % 29
   putSymbol (&mut w) (&mut o) (&t) (257 + i)
   let lc := t.lens[i]
@@ -219,6 +268,67 @@ mp def putCopy (w : &mut Sticky UInt8) (o : &mut BitOut) (t : &Tables) (len : us
   BitOut.put (&mut w) (&mut o) t.dist[j] 5
   let dc := t.dists[j]
   BitOut.put (&mut w) (&mut o) (dist.toUInt64 -% dc % 65536) (dc / 65536 % 32)
+
+mp prove putCopy by
+  mp_vcgen
+  all_goals try simp only [putCopy.Pre, putSymbol.Pre, BitOut.put.Pre, Nat.zero_add, Nat.add_zero,
+    Nat.sub_zero, and_self, ↓reduceIte, Window.start_lo, Window.start_hi,
+    Slice.toList_toVector, Slice.toList_ofVector] at *
+  all_goals try (mp_split_hyps; subst_vars; (first | omega | (simp_all; done) | grind [sizeMax]); done)
+  case post.then =>
+    have hd := of_decide_eq_true h_then
+    have k1 := h_putSymbol
+    have k2 := BitAppends.ofPut h_put
+    have e2 := h_put.2.2.2
+    have k3 := BitAppends.ofPut h_put_2
+    have e3 := h_put_2.2.2.2
+    have k4 := BitAppends.ofPut h_put_3
+    have e4 := h_put_3.2.2.2
+    clear h_put h_put_2 h_put_3 h_putSymbol
+    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
+    obtain ⟨e1, k1⟩ := k1
+    mp_split_hyps
+    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
+    refine ⟨by omega, fun ht => ?_⟩
+    have k1 := k1 ht.lit
+    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
+    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
+    have hs3 := distSlot_near (dist := dist) (by omega) hd
+    rw [hs1] at k1
+    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
+    simp only [UInt64.reduceToNat] at k3
+    rw [distSymbol_bits (by omega) hs3] at k3
+    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
+    simp only [Spec.tokenBits]
+    simp only [*] at k1 k2 k3 k4 ⊢
+    exact ((k1.trans k2).trans k3).trans k4
+  case post.else =>
+    have hd := fun h => h_else (decide_eq_true h)
+    have k1 := h_putSymbol
+    have k2 := BitAppends.ofPut h_put
+    have e2 := h_put.2.2.2
+    have k3 := BitAppends.ofPut h_put_2
+    have e3 := h_put_2.2.2.2
+    have k4 := BitAppends.ofPut h_put_3
+    have e4 := h_put_3.2.2.2
+    clear h_put h_put_2 h_put_3 h_putSymbol
+    simp only [putSymbol.Post, putCopy.Post] at k1 ⊢
+    obtain ⟨e1, k1⟩ := k1
+    mp_split_hyps
+    simp only [Window.pos, Window.end] at e1 e2 e3 e4 k1 k2 k3 k4 ⊢
+    refine ⟨by omega, fun ht => ?_⟩
+    have k1 := k1 ht.lit
+    simp only [ht.lens, ht.lenSlot, ht.dist, ht.distSlot, ht.dists] at k1 k2 k3 k4
+    have hs1 := lengthSlots_entry (len := len) (by omega) (by omega)
+    have hs3 := distSlot_far (dist := dist) (by omega) (by omega) hd
+    rw [hs1] at k1
+    rw [lengthExtra_bits (by omega) (by omega) (by omega) hs1] at k2
+    simp only [UInt64.reduceToNat] at k3
+    rw [distSymbol_bits (by omega) hs3] at k3
+    rw [distExtra_bits (by omega) (by omega) (by omega) hs3] at k4
+    simp only [Spec.tokenBits]
+    simp only [*] at k1 k2 k3 k4 ⊢
+    exact ((k1.trans k2).trans k3).trans k4
 
 /-! ## Blocks -/
 

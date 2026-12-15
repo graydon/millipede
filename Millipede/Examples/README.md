@@ -235,8 +235,8 @@ these.
 The decoder and the reader are proved safe on every input. The precondition of `inflate` bounds
 only the room in the window and says nothing of the bytes, and `readMember` has none. On the
 writing side, `Spec.inflate_stream` proves that a stream of fixed and stored blocks whose tokens
-are valid decodes by the specification to what the tokens expand to, and the contract of
-`putSymbol` that it writes the specification's fixed code. No theorem yet joins `packBlock` or
+are valid decodes by the specification to what the tokens expand to, and the contracts of
+`putSymbol` and `putCopy` that they write the specification's bits of a literal and of a copy. No theorem yet joins `packBlock` or
 `inflate` to the specification.
 
 `scripts/test-examples.sh` sends each file that `scripts/examples/gzipcorpus.py` writes through the

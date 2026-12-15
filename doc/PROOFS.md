@@ -1189,8 +1189,10 @@ block each. The contracts of `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.l
 bytes they append, as a number read least significant byte first, and `Deflate.BitAppends` of
 `Examples/DeflateWriteProof.lean` restates them as appending bits to the stream that the bytes
 written and the bits held make. The contract of `Deflate.putSymbol` states with it that the symbol
-written through the fixed table is the specification's code for it. The contracts of the blocks,
-of `packBlock` and of the decoder `inflate` against the specification remain open, as does the
+written through the fixed table is the specification's code for it, and that of `Deflate.putCopy`
+that, with the tables that `tables` fills, `TablesOk`, a copy is written as the specification's
+`tokenBits` of it: its length symbol and extra bits, then its distance symbol and extra bits. The
+contracts of the blocks, of `packBlock` and of the decoder `inflate` against the specification remain open, as does the
 equality of `Huffman.decode` with canonical decoding.
 
 `Examples.Wg.wg_conforms` of `Examples/Wg.lean` proves that every prefix of the trace of the
