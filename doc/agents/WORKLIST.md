@@ -8,11 +8,9 @@ owner", and the briefs the agents were given are in `briefs/`.
 
 ## State of main
 
-Main is at `eb66d6d` plus, uncommitted in the main checkout while its gate ran, the merge of INT2
-(branch `worktree-agent-a2866f4c75efa5fac`, last commit `b69860f`). This snapshot branch,
-`plan-snapshot`, holds this file, the briefs, and the owner's private-by-default rules in
-`DESIGN.md`, `DECISIONS.md` (new item 23, items renumbered so the slice-length rule is 44) and
-`STYLE.md` rule 5. Merge it into main once INT2's merge is committed.
+Main holds INT2's merge (`f961b20`) and this file, the briefs, and the owner's private-by-default
+rules in `DESIGN.md`, `DECISIONS.md` (new item 23, items renumbered so the slice-length rule is 44)
+and `STYLE.md` rule 5.
 
 The owner's TUN test of `wg` passes every case on main: initiator, responder, and the kernel's
 WireGuard, at 56 bytes and at the MTU.
@@ -25,23 +23,22 @@ its last green commit, and a new agent can resume from it with the same brief.
 
 | agent | branch id | work | brief |
 |---|---|---|---|
-| INT2 | a2866f4c75efa5fac | done: `Int32`, signed intervals, all conversions, UdpEcho on `Int64` externs; merging | `briefs/int2-brief.md` |
 | OF | a9205308df644825a | the optimiser's framework over Lin, the dead-store pass moved into it, then constant folding and propagation | `OPT_PLAN.md`, `briefs/opt-common.md` |
 | BX | a92a587d99c394165 | addressing by base, index and scale: a Lin form fused by a pass, selected on x86-64 and AArch64, expanded on RISC-V | same |
 | SL | a9c55699a49653f25 | DECISIONS item 44: a slice's length is public; cutting with a secret bound needs a release; HKDF or BLAKE2s helpers onto slices | `briefs/common-rules.md` |
+| CP | add534f194bd05681 | copy propagation in Lin and move coalescing in the allocator, on OF's framework at `4bc6e1d` | `OPT_PLAN.md`, `briefs/opt-common.md` |
+| SR | a5108e0733e4016ae | strength reduction of loop index multiplies, on OF's framework at `4bc6e1d` | same |
 | PV | af2409dba8d3756c5 | step 1 of private by default: `mp def` honours Lean's visibility, private functions have no visible declaration and no exported symbol, tests that importers cannot see them and are not rebuilt | `briefs/common-rules.md` |
 
-The worktree of `worktree-agent-a874b3e33bba280c5` is not one of these and is to be checked and
-removed if its branch is merged.
+The worktree of `worktree-agent-a874b3e33bba280c5` is a helper of BX's, holding the x86-64
+machine model's indexed memory operands, and goes when BX merges. OF's framework is green on its
+branch at `4bc6e1d`: `Backend/Pipeline/Opt.lean`, where a pass is one line of `Backend.passes`,
+and `set_option mp.optReport true` logs the instruction counts after each pass.
 
 ## Queued, in order
 
-1. Merge INT2, then this snapshot, then OF, BX, SL and PV as each reports, one gate per merge.
-2. The optimiser's second wave, once OF's framework is on main, one agent each, with
-   `briefs/opt-common.md`:
-   - copy propagation and the coalescing of moves, the largest excess in ChaCha20's double round,
-     407 instructions against 305 from `gcc -O1`;
-   - strength reduction of a loop's index multiply into an add;
+1. Merge OF, BX, SL, PV, CP and SR as each reports, one gate per merge.
+2. The optimiser's later passes, one agent each, with `briefs/opt-common.md`, once OF is on main:
    - code motion of loop-invariant computations, if time allows;
    - unrolling of small loops with constant bounds, keeping every tick, if time allows.
 3. Private by default, step 2, as a quiet merge with no other agent running: remove the blanket
