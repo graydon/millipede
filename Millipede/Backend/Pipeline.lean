@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.BranchCheck
+public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Opt
@@ -43,7 +44,8 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
 /-- The optimiser's passes over Lin, in the order they run, on 64-bit words. Each is proved or
 validated, and `Opt.optimise_keeps` covers the list. -/
 def passes : List (Opt.Pass 64) :=
-  [{ name := "copies", run := fun fn => propagateCopies fn.code,
+  [ConstFold.pass 64,
+   { name := "copies", run := fun fn => propagateCopies fn.code,
      trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn }]
