@@ -68,10 +68,10 @@ mp def pseudoSum (ip : &Ipv4.Header) (u : &Header)
     ensures result = onesSum (pseudoWords ip u) : UInt64 := do
   let src := BE4.get ip.src
   let dst := BE4.get ip.dst
-  let mut acc := add16 0 (src >>> 16)
-  acc := add16 acc (src &&& 65535)
-  acc := add16 acc (dst >>> 16)
-  acc := add16 acc (dst &&& 65535)
+  let mut acc := add16 0 (src >>> wordBits)
+  acc := add16 acc (src &&& wordMask)
+  acc := add16 acc (dst >>> wordBits)
+  acc := add16 acc (dst &&& wordMask)
   acc := add16 acc ip.proto.toUInt64
   acc := add16 acc (BE2.get u.length)
   acc := add16 acc (BE2.get u.srcPort)
@@ -92,10 +92,16 @@ mp prove pseudoSum by
 
 /-! ## CRC-32 -/
 
+/-- The CRC-32 polynomial of IEEE 802.3, its bits reflected. -/
+public abbrev crcPoly : UInt64 := 0xEDB88320
+
+/-- The longest run of bytes `crc32` reads in one call. -/
+public abbrev crcMax : Nat := 65536
+
 /-- One round of the CRC: a shift by one bit, with the reflected polynomial added when the bit
 shifted out is set. -/
 @[expose] public def crcRound (c : UInt64) : UInt64 :=
-  if c &&& 1 != 0 then (c >>> 1) ^^^ 0xEDB88320 else c >>> 1
+  if c &&& 1 != 0 then (c >>> 1) ^^^ crcPoly else c >>> 1
 
 /-- The remainder of the byte `i`, eight rounds from `i`. -/
 @[expose] public def crcStep (i : Nat) : UInt64 := Nat.repeat crcRound 8 i.toUInt64
@@ -133,10 +139,10 @@ public theorem and_255 (n : Nat) : n &&& 255 = n % 256 := Nat.and_two_pow_sub_on
 
 set_option mp.autoProve false in
 mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
-    requires tab = crcTab ∧ s.len ≤ 65536
+    requires tab = crcTab ∧ s.len ≤ crcMax
     ensures result = (crcFold init.toUInt64 s.toList).toNat : UInt64 := do
   let mut c := init
-  for i in 0...<min s.len 65536 do
+  for i in 0...<min s.len crcMax do
     let low := (c &&& 255).toUInt8
     c := tab[low ^^^ s[i]] ^^^ (c >>> 8)
   c

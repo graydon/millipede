@@ -80,15 +80,17 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (c
     let what : Arr UInt8 31 := "cannot read the configuration  "
     fail (&what[0...<29]) 2
     return false
-  let bad := parseConf (&text) n.toUsize (&mut conf)
-  if bad == 0xFFFFFFFFFFFFFFFF then
-    let what : Arr UInt8 49 := "config lacks PrivateKey, a peer or a PublicKey   "
-    fail (&what[0...<46]) 2
-    return false
-  if bad != 0 then
-    failLine bad
-    return false
-  return true
+  match parseConf (&text[0...<n.toUsize]) (&mut conf) with
+  | ok _ => return true
+  | err e =>
+    match e with
+    | .badLine line =>
+      failLine line
+      return false
+    | .missingKey =>
+      let what : Arr UInt8 49 := "config lacks PrivateKey, a peer or a PublicKey   "
+      fail (&what[0...<46]) 2
+      return false
 
 -- Take the interface's part of the configuration `conf`, and compute its public key.
 mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do

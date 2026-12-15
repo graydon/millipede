@@ -31,6 +31,15 @@ mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 ensures result
 mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
+/-- The descriptor of standard input. -/
+public abbrev stdinFd : UInt64 := 0
+
+/-- The descriptor of standard output. -/
+public abbrev stdoutFd : UInt64 := 1
+
+/-- What `readByte` gives at the end of input, one more than the largest byte. -/
+public abbrev endOfInput : UInt64 := 256
+
 /-- The state of the protocol: writing the greeting, waiting for a line, writing a reply, writing
 the closing message, or closed. A writing state counts the bytes left to write. This is
 proof-only data. -/
@@ -115,10 +124,10 @@ public theorem protocol_run_writes (phase : Phase) :
 reply of the protocol. -/
 mp def writeCount (n : UInt64) ensures events.length = 4 ∧
     Trace.Always (Trace.Calls writeName) events : Unit := do
-  let _ := writeByte 1 (48 +% (n / 100) % 10)
-  let _ := writeByte 1 (48 +% (n / 10) % 10)
-  let _ := writeByte 1 (48 +% n % 10)
-  let _ := writeByte 1 10
+  let _ := writeByte stdoutFd ('0' +% (n / 100) % 10)
+  let _ := writeByte stdoutFd ('0' +% (n / 10) % 10)
+  let _ := writeByte stdoutFd ('0' +% n % 10)
+  let _ := writeByte stdoutFd '\n'
 
 end Millipede.Examples.Line
 

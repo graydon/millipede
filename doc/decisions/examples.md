@@ -10,6 +10,16 @@ implementations each is tested against.
   declared cost multiplies nested loop limits and only a flat loop gives a cost linear in the input.
   A match's copy is the one nested loop, of 19 or 255 bytes per input byte. It is generic in the
   input size `n` and output size `m`, and writes the whole array `&mut (Arr UInt8 m)`.
+- The decoder's state numbers the parts of a sequence with the `UInt64` constants of
+  `Decoder.Part`, not an enum. With an enum and a `match` in `stepByte`, the facts of
+  `Lz4DecodeProof.lean` took 7 seconds rather than 25, but `stepByte`'s generated `safe` and
+  `contract` bridges case on the enum field of `Vars` once for each of the six callees, about 14
+  seconds each, so `stepByte` took 33 seconds.
+- The format's numbers are named `abbrev`s at the top of `Lz4Spec.lean`, from the document:
+  `nibbleMax` (`RUN_MASK`), `minMatch` (`MINMATCH`), `lastLiterals`, `matchLimit` (`MFLIMIT`),
+  `extMore`, `offsetLimit` and `blockMax`. The definitions of `Spec` keep numerals, which the
+  proofs' arithmetic reads; a body's use of a name is replaced by its number, so a proof of code
+  that uses one is unchanged, and a contract that names one is proved with the name unfolded.
 - The decoder tests before each write that the writer has room and that the offset reaches back no
   further than what it has written, so an overlapping match copies the byte just written, and
   `decodeBlock.safe` covers every input.
@@ -136,6 +146,12 @@ implementations each is tested against.
   bound of 255 ran the kernel out of depth.
 - `releaseKey` and `isZero` are the only releases, each a small function, since a function that
   declassifies is trusted rather than checked.
+- The crypto modules name their sizes, masks, rotations, initialisation vectors and clamps as
+  documented `abbrev`s. A named constant in a body is replaced by its value in the normal form, so
+  the proofs and the code are as they were. One in a contract or an invariant stays a name, which
+  `omega` does not unfold, so each proof that bounds by it lists it for `simp`: `round` needed
+  `roundCount`. The contracts that other modules cite, such as `aeadSeal`'s `pt.len + 16`, keep
+  their numerals.
 
 ## WireGuard against boringtun (W1, W2, W3)
 
@@ -173,6 +189,18 @@ implementations each is tested against.
   function on the table), `WgSetup` (the command line, the file, the descriptors) and `Wg` (the
   reactor). All but `WgProto` are checked in constant-time mode, and they are x86-64 only, because
   the primitives they call are.
+- The parser of `WgText` and `WgConfig` reads the file as a slice, and each line, key and value
+  through a cursor over it, so its contracts name no positions. A value parser returns `Result`,
+  and one that writes its caller's place on success, such as `parseKey`, `parseEndpoint`,
+  `setSection` and the setters of `[Interface]`, is atomic. `setPeer` is not, because the
+  automation does not prove `atomic` of a function that lends a field of its parameter to an
+  atomic callee, so `setPeerValue` copies the peer and is atomic in its place. `parseNets` adds
+  each network as it reads it, since a malformed line ends the parse. `isBlank` compares with `||`
+  because a `match` on a scalar has no typed term, and `Opts.part` is a word rather than an enum
+  because the automation does not prove `safe` of a function that lends a record holding an enum
+  field. The loops of `parseNum`, `parseIp` and `readGroups` index the slice up to `textSize`,
+  because a loop over a slice's elements is costed at `sizeMax` iterations. `parseConf` gives
+  `err (.badLine n)` or `err .missingKey`.
 - The root is an interface record (descriptors, private and public key, the number of peers, limits,
   the clock, the count of datagrams received, the routing table), a table of 16 peer records
   (configuration, handshake, current, previous and waiting session, timers, the monitor's mirror

@@ -47,6 +47,28 @@ mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &
   peer.hs.startedAt := iface.now
   initiate (&iface) slot (&mut peer) (&mut bufs)
 
+-- Keep the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot`, which no session of
+-- the peer can carry, in `bufs.held` in place of any kept before, to send once a session can, as
+-- the kernel's WireGuard keeps its staged packets.
+mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
+  bufs.held := bufs.pkt
+  bufs.heldLen := len.toUInt64
+  bufs.heldFor := slot
+
+-- Send the packet kept in `bufs.held` for the peer in slot `slot` once its current session can
+-- carry it.
+attribute [local grind =] Peer.Inv in
+mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+    requires slot < 16 ∧ peer.Inv
+    ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
+    Unit := do
+  let len := bufs.heldLen
+  if len == 0 || len > 2000 || bufs.heldFor != slot || !canSend (&iface) (&peer.cur) then
+    return
+  bufs.heldLen := 0
+  bufs.pkt := bufs.held
+  let _ := sendData (&iface) slot (&mut peer) (&mut bufs) len.toUsize
+
 -- Send the keepalive owed for a packet received.
 attribute [local grind =] Peer.Inv in
 mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)

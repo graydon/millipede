@@ -25,19 +25,25 @@ namespace Millipede.Examples.Record
 
 open Millipede Millipede.Lib Millipede.Examples.Aead
 
+/-- The bytes of a record's header: its type and the big-endian length of its ciphertext. -/
+public abbrev headerLen : Nat := 3
+
+/-- The bytes of a record's tag, which follows its ciphertext. -/
+public abbrev tagLen : Nat := 16
+
 -- Open the record `rec` under `key` and `nonce` and append its plaintext to the `used` bytes that
 -- `buf` holds: give the plaintext's length and count it in `used`, or give `err` and leave both as
 -- they were.
 mp def atomic openRecord (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (rec : &[UInt8])
     (buf : &mut [Secret UInt8]) (used : &mut usize) requires used ≤ buf.len
     ensures used' ≤ buf.len : Result Unit usize := do
-  if rec.len < 19 then return err ()
+  if rec.len < headerLen + tagLen then return err ()
   let len := rec[1].toUsize * 256 + rec[2].toUsize
-  if rec.len - 19 != len then return err ()
+  if rec.len - (headerLen + tagLen) != len then return err ()
   if buf.len - used < len then return err ()
   let start := used
-  match aeadOpen (&key) (&nonce) (&rec[0...<3]) (&rec[3...<3 + len])
-      (&rec[3 + len...<rec.len]) (&mut buf[start...<start + len]) with
+  match aeadOpen (&key) (&nonce) (&rec[0...<headerLen]) (&rec[headerLen...<headerLen + len])
+      (&rec[headerLen + len...<rec.len]) (&mut buf[start...<start + len]) with
   | err e => return err e
   | ok n =>
     used := start + len

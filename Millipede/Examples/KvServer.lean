@@ -112,6 +112,12 @@ public structure Server where
 
 mp guard Server frozen [cfg]
 
+/-- The count at which the server stops counting requests, the model's `Spec.countMax`. -/
+public abbrev servedMax : UInt64 := 1000000000
+
+/-- The actions, each one byte of I/O, that a step of the server performs. -/
+public abbrev actsPerStep : Nat := 4
+
 /-- The configuration `init` sets. -/
 @[expose] public def cfg0 : Config := ⟨16, 32⟩
 
@@ -218,7 +224,7 @@ mp def feed (io : &mut Io) (c : UInt8) requires io.hdr = 2 → 1 ≤ io.left
     io.hdr := 2
     return false
   -- a byte past the room of `rx` is read and dropped; the branches end alike, rather than joining
-  if io.got < 64 then
+  if io.got < bufLen then
     io.rx[io.got] := c
     io.got := io.got + 1
     io.left := io.left - 1
@@ -313,7 +319,7 @@ mp def serve (e : &mut Engine) (cfg : &Config) (served : UInt64)
         e'.io.owed = ((⟨e.store.view, served⟩ : Spec.Model).answerFrame e.io.flen
           (bytesOf e.io.rx e.io.got)).response.encode) : Bool := do
   e.io.txPos := 0
-  if e.io.flen > 64 then
+  if e.io.flen > bufLen then
     let n := respond (&mut e.io.tx) statusTooLarge 0 (&e.rep.val) 0
     e.io.txLen := n
     return false
@@ -326,7 +332,7 @@ mp def serve (e : &mut Engine) (cfg : &Config) (served : UInt64)
   | ok _ =>
     let n := respond (&mut e.io.tx) e.rep.status e.req.id (&e.rep.val) e.rep.vlen
     e.io.txLen := n
-    return e.req.op == 5
+    return e.req.op == opQuit
   | err s =>
     let n := respond (&mut e.io.tx) s e.req.id (&e.rep.val) 0
     e.io.txLen := n
@@ -375,13 +381,13 @@ mp def act (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [s
     let _ := exit 0
     r.closed := true
     return
-  let c := readByte 0
-  if c > 255 then
+  let c := readByte stdinFd
+  if c ≥ endOfInput then
     r.closed := true
     return
   let last := feed (&mut r.eng.io) c.toUInt8
   if !last then return
-  if r.served.val < 1000000000 then
+  if r.served.val < servedMax then
     Mono.incr (&mut r.served)
     r.quit := serve (&mut r.eng) (&r.cfg) r.served.val
     return
@@ -400,14 +406,14 @@ theorem take_kv1 (v : Vector UInt8 32) (h0 : 0 < 32) (h1 : 1 < 32) (h2 : 2 < 32)
   rcases this with rfl | rfl | rfl <;> simp
 
 set_option mp.autoProve false in
-mp def greet (io : &mut Io) (val : &mut Arr UInt8 32)
+mp def greet (io : &mut Io) (val : &mut Arr UInt8 valMax)
     ensures io'.hdr = 0 ∧ io'.txPos = 0 ∧ io'.Framed ∧ io'.owed = Spec.greeting.encode :
     Unit := do
   io.hdr := 0
   io.txPos := 0
-  val[0] := 107
-  val[1] := 118
-  val[2] := 49
+  val[0] := 'k'
+  val[1] := 'v'
+  val[2] := '1'
   let n := respond (&mut io.tx) statusOk 0 (&val) 3
   io.txLen := n
 
@@ -444,7 +450,7 @@ mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects
       (r.cfg = cfg0 → Trace.Always readByte.Assumption events →
         (Spec.wire 0).run (connOf r) events = some (connOf r')) :
     Unit := do
-  for _ in 0...<4 invariant _ _ => r'.Wf ∧ r'.cfg = r.cfg ∧
+  for _ in 0...<actsPerStep invariant _ _ => r'.Wf ∧ r'.cfg = r.cfg ∧
       (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) ∧
       (r.cfg = cfg0 → Trace.Always readByte.Assumption events →
         (Spec.wire 0).run (connOf r) events = some (connOf r')) do

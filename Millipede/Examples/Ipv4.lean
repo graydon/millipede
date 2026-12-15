@@ -23,6 +23,21 @@ set_option experimental.vcgen true
 namespace Millipede.Examples.Ipv4
 open Millipede.Lib
 
+/-- The length in bytes of an IPv4 header without options. -/
+public abbrev headerLen : UInt64 := 20
+
+/-- The version field of an IPv4 header. -/
+public abbrev version4 : UInt64 := 4
+
+/-- The header length, in words of four bytes, of an IPv4 header without options. -/
+public abbrev plainIhl : UInt64 := 5
+
+/-- The bits of a word of the header, the unit of its checksum. -/
+public abbrev wordBits : UInt64 := 16
+
+/-- The mask of the low word of a number, `2^wordBits - 1`. -/
+public abbrev wordMask : UInt64 := 0xffff
+
 /-- The first byte of an IPv4 header: the version and the header's length in words of four
 bytes. -/
 mp bitfield Lead : UInt8 where
@@ -68,14 +83,14 @@ public structure Header where
 /-- The number a big-endian field of four bytes holds. -/
 @[expose] public def num4 (x : BE4) : Nat := decodeBE x.bytes.toList
 
-mp def read (s : &[UInt8]) requires 20 ≤ s.len : Header :=
+mp def read (s : &[UInt8]) requires headerLen.toNat ≤ s.len : Header :=
   ⟨⟨s[0]⟩, s[1], ⟨#v[s[2], s[3]]⟩, ⟨#v[s[4], s[5]]⟩, ⟨#v[s[6], s[7]]⟩, s[8], s[9],
     ⟨#v[s[10], s[11]]⟩, ⟨#v[s[12], s[13], s[14], s[15]]⟩, ⟨#v[s[16], s[17], s[18], s[19]]⟩⟩
 
 /-- A header the stack accepts: version 4 without options, a total length that holds the header,
 and a datagram that is not a fragment. -/
 @[expose] public def Plain (h : Header) : Prop :=
-  h.lead.version = 4 ∧ h.lead.ihl = 5 ∧ 20 ≤ num2 h.totalLen ∧
+  h.lead.version = version4.toNat ∧ h.lead.ihl = plainIhl.toNat ∧ headerLen.toNat ≤ num2 h.totalLen ∧
     (Frag.mk (num2 h.frag).toUInt64).moreFrags = 0 ∧ (Frag.mk (num2 h.frag).toUInt64).offset = 0
 
 set_option mp.autoProve false in
@@ -86,7 +101,7 @@ mp def plain (h : &Header) ensures (result = true ↔ Plain h) : Bool := do
   let len := BE2.get h.totalLen
   let more := Frag.getMoreFrags frag
   let offset := Frag.getOffset frag
-  version == 4 && ihl == 5 && 20 ≤ len && more == 0 && offset == 0
+  version == version4 && ihl == plainIhl && headerLen ≤ len && more == 0 && offset == 0
 
 mp prove plain by
   intro h
@@ -117,7 +132,7 @@ set_option mp.autoProve false in
 mp def add16 (a : UInt64) (b : UInt64) requires a < 65536 ∧ b < 65536
     ensures result = onesAdd a b ∧ result < 65536 : UInt64 := do
   let s := a + b
-  (s &&& 65535) + (s >>> 16)
+  (s &&& wordMask) + (s >>> wordBits)
 
 mp prove add16 by
   intro a b
@@ -137,10 +152,10 @@ mp def sum (h : &Header) ensures result = onesSum (words h) : UInt64 := do
   acc := add16 acc (BE2.get h.frag)
   acc := add16 acc (h.ttl.toUInt64 * 256 + h.proto.toUInt64)
   acc := add16 acc (BE2.get h.checksum)
-  acc := add16 acc (src >>> 16)
-  acc := add16 acc (src &&& 65535)
-  acc := add16 acc (dst >>> 16)
-  add16 acc (dst &&& 65535)
+  acc := add16 acc (src >>> wordBits)
+  acc := add16 acc (src &&& wordMask)
+  acc := add16 acc (dst >>> wordBits)
+  add16 acc (dst &&& wordMask)
 
 mp prove sum by
   intro h

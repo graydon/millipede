@@ -24,74 +24,87 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples
 
+/-- The part of the request line that `http` is reading. This is data. -/
+public inductive Part where
+  /-- the method, up to the first space -/
+  | method
+  /-- the path, up to the second space -/
+  | path
+  /-- the rest of the line, up to the newline -/
+  | rest
+  deriving Data
+
+/-- The longest method `http` holds, in bytes. -/
+public abbrev methodMax : Nat := 8
+
+/-- The longest path `http` holds, in bytes. -/
+public abbrev pathMax : Nat := 64
+
 /-- The root of `http`: the state of the parser of the request line. This is data. -/
 public structure HttpRoot where
-  /-- the part of the request line being read: 0 the method, 1 the path, 2 the rest -/
-  part : UInt64
+  /-- the part of the request line being read -/
+  part : Part
   /-- the bytes of the method read so far -/
-  method : Arr UInt8 8
+  method : Arr UInt8 methodMax
   /-- the number of bytes of the method read so far -/
   methodLen : usize
   /-- the bytes of the path read so far -/
-  path : Arr UInt8 64
+  path : Arr UInt8 pathMax
   /-- the number of bytes of the path read so far -/
   pathLen : usize
   /-- whether the method or the path was longer than its buffer -/
   tooLong : Bool
   deriving Data
 
-mp def writeOk (unused : UInt64) : Unit := do
-  let text : Arr UInt8 19 := "HTTP/1.0 200 OK\r\n\r\n"
-  for i in 0...<19 do
-    let _ := writeByte 1 text[i].toUInt64
-
-mp def writeBad (unused : UInt64) : Unit := do
-  let text : Arr UInt8 28 := "HTTP/1.0 400 Bad Request\r\n\r\n"
-  for i in 0...<28 do
-    let _ := writeByte 1 text[i].toUInt64
+-- write the bytes of `text` to standard output
+mp def writeText (text : &[UInt8]) : Unit := do
+  for b in text do
+    let _ := writeByte stdoutFd b.toUInt64
 
 mp def respond (r : &HttpRoot) : Unit := do
   let get := r.methodLen == 3 && r.method[0] == 'G' && r.method[1] == 'E' && r.method[2] == 'T'
   if !r.tooLong && get && r.pathLen > 0 && r.path[0] == '/' then
-    let _ := writeOk 0
-    for i in 0...<min r.pathLen 64 do
-      let _ := writeByte 1 r.path[i].toUInt64
-    let _ := writeByte 1 10
+    writeText (&"HTTP/1.0 200 OK\r\n\r\n")
+    for i in 0...<min r.pathLen pathMax do
+      let _ := writeByte stdoutFd r.path[i].toUInt64
+    let _ := writeByte stdoutFd '\n'
   else
-    let _ := writeBad 0
+    writeText (&"HTTP/1.0 400 Bad Request\r\n\r\n")
 
 mp def httpInit (r : &mut HttpRoot) : Unit := do
-  r.part := 0
+  r.part := .method
   r.methodLen := 0
   r.pathLen := 0
   r.tooLong := false
 
 mp def httpStep (r : &mut HttpRoot) : Unit := do
-  let c := readByte 0
-  if c > 255 then
-    let _ := writeBad 0
+  let c := readByte stdinFd
+  if c ≥ endOfInput then
+    writeText (&"HTTP/1.0 400 Bad Request\r\n\r\n")
     let _ := exit 1
   else
     let b := c.toUInt8
-    if r.part == 0 then
+    match r.part with
+    | .method =>
       if b == ' ' then
-        r.part := 1
-      else if r.methodLen < 8 then
+        r.part := .path
+      else if r.methodLen < methodMax then
         r.method[r.methodLen] := b
         r.methodLen := r.methodLen + 1
       else
         r.tooLong := true
-    else if r.part == 1 then
+    | .path =>
       if b == ' ' then
-        r.part := 2
-      else if r.pathLen < 64 then
+        r.part := .rest
+      else if r.pathLen < pathMax then
         r.path[r.pathLen] := b
         r.pathLen := r.pathLen + 1
       else
         r.tooLong := true
-    else if b == '\n' then
-      let _ := respond (&r)
-      let _ := exit 0
+    | .rest =>
+      if b == '\n' then
+        respond (&r)
+        let _ := exit 0
 
 mp program http (root : HttpRoot) init httpInit step httpStep invariant fun _ => True
 
