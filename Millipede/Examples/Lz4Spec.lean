@@ -55,6 +55,9 @@ abbrev matchLimit : Nat := 12
 /-- The bytes of an offset: a match starts at most `offsetLimit - 1` bytes back. -/
 abbrev offsetLimit : Nat := 65536
 
+/-- The most bytes a block decompresses to, which is the most the encoder takes at once. -/
+abbrev blockMax : Nat := 65536
+
 end Millipede.Examples.Lz4
 
 namespace Millipede.Examples.Lz4.Spec

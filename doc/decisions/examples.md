@@ -10,6 +10,16 @@ implementations each is tested against.
   declared cost multiplies nested loop limits and only a flat loop gives a cost linear in the input.
   A match's copy is the one nested loop, of 19 or 255 bytes per input byte. It is generic in the
   input size `n` and output size `m`, and writes the whole array `&mut (Arr UInt8 m)`.
+- The decoder's state numbers the parts of a sequence with the `UInt64` constants of
+  `Decoder.Part`, not an enum. With an enum and a `match` in `stepByte`, the facts of
+  `Lz4DecodeProof.lean` took 7 seconds rather than 25, but `stepByte`'s generated `safe` and
+  `contract` bridges case on the enum field of `Vars` once for each of the six callees, about 14
+  seconds each, so `stepByte` took 33 seconds.
+- The format's numbers are named `abbrev`s at the top of `Lz4Spec.lean`, from the document:
+  `nibbleMax` (`RUN_MASK`), `minMatch` (`MINMATCH`), `lastLiterals`, `matchLimit` (`MFLIMIT`),
+  `extMore`, `offsetLimit` and `blockMax`. The definitions of `Spec` keep numerals, which the
+  proofs' arithmetic reads; a body's use of a name is replaced by its number, so a proof of code
+  that uses one is unchanged, and a contract that names one is proved with the name unfolded.
 - The decoder tests before each write that the writer has room and that the offset reaches back no
   further than what it has written, so an overlapping match copies the byte just written, and
   `decodeBlock.safe` covers every input.

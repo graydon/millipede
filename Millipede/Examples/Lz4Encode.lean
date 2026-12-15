@@ -10,9 +10,9 @@ public import Millipede.Examples.Lz4EncodeProof
 last position with the same four-byte hash in `hashes`, and takes a match there when the bytes
 agree and the offset fits in two bytes. Any value in the table is safe, because a candidate is
 checked before it is used. It keeps the rules of the format's end of a block, which the reference
-decoder relies on: no match starts in the last twelve bytes, the last five bytes are literals,
-and an input of under 13 bytes is a single run of literals. `matchLength`, `putLiterals`,
-`putMatch` and `putExt` are its parts.
+decoder relies on: no match starts in the last `matchLimit` bytes, the last `lastLiterals` bytes
+are literals, and an input of at most `matchLimit` bytes is a single run of literals.
+`matchLength`, `putLiterals`, `putMatch` and `putExt` are its parts.
 
 The compressor writes through a sticky writer, so it tests for room once, at the end. Each part's
 contract says which bytes of `Spec.format` it appends while the writer's flag holds, and that a
@@ -30,6 +30,16 @@ namespace Millipede.Examples.Lz4
 
 open Millipede
 
+/-- The entries of the encoder's table of positions, one for each hash of four bytes. -/
+public abbrev hashCount : Nat := 4096
+
+/-- The multiplier of the hash of four bytes: Knuth's multiplicative constant, near `2^32` over the
+golden ratio, as liblz4 uses. -/
+public abbrev hashPrime : UInt64 := 2654435761
+
+/-- The shift that keeps the high bits of the product of the hash. -/
+public abbrev hashShift : UInt64 := 20
+
 set_option mp.autoProve false in
 mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ 65536
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ (Spec.extBytes rest).map UInt8.toNat) ∧
@@ -41,8 +51,8 @@ mp def putExt (w : &mut Sticky UInt8) (rest : usize) requires rest ≤ 65536
           List.replicate (min pref.length (rest / 255)) 255) ∧
       (w_ok → w.lo + (rest / 255 + 1) ≤ w.hi →
         w_ok' ∧ w'.lo = w.lo + min pref.length (rest / 255)) ∧ w'.hi = w.hi do
-    w.put 255
-  w.put (rest % 255).toUInt8
+    w.put extMore
+  w.put (rest % extMore).toUInt8
 
 mp prove putExt by
   mp_vcgen
@@ -77,7 +87,7 @@ mp def putMatch (w : &mut Sticky UInt8) (offset : usize) (mlen : usize)
     Unit := do
   w.put (offset % 256).toUInt8
   w.put (offset / 256 % 256).toUInt8
-  if mlen - 4 >= 15 then putExt (&mut w) (mlen - 4 - 15)
+  if mlen - minMatch >= nibbleMax then putExt (&mut w) (mlen - minMatch - nibbleMax)
 
 mp prove putMatch by
   mp_vcgen
@@ -112,8 +122,8 @@ mp def matchLength (src : &[UInt8]) (a : usize) (b : usize) (limit : usize)
     requires a < b ∧ b + limit ≤ src.len ∧ 4 ≤ limit ∧ limit ≤ 65536
     ensures 4 ≤ result ∧ result ≤ limit ∧
       ∀ j, 4 ≤ j → j < result → src.toList[a + j]? = src.toList[b + j]? : usize := do
-  let mut k : usize := 4
-  for _ in 0...<65536 invariant pref _ => 4 ≤ k' ∧ k' ≤ limit ∧
+  let mut k : usize := minMatch
+  for _ in 0...<blockMax invariant pref _ => 4 ≤ k' ∧ k' ≤ limit ∧
       ∀ j, 4 ≤ j → j < k' → src.toList[a + j]? = src.toList[b + j]? do
     if k >= limit then break
     if src[a + k] != src[b + k] then break
@@ -144,9 +154,9 @@ mp def putToken (w : &mut Sticky UInt8) (litLen : usize) (mTok : UInt8)
       (w.ok → w.pos + (Enc.tokenBytes litLen mTok).length ≤ w.end →
         w'.ok ∧ w'.pos = w.pos + (Enc.tokenBytes litLen mTok).length) ∧ w'.end = w.end :
     Unit := do
-  let litTok := if litLen < 15 then litLen else 15
+  let litTok := if litLen < nibbleMax then litLen else nibbleMax
   w.put (litTok * 16 + mTok.toUsize).toUInt8
-  if litLen >= 15 then putExt (&mut w) (litLen - 15)
+  if litLen >= nibbleMax then putExt (&mut w) (litLen - nibbleMax)
 
 mp prove putToken by
   mp_vcgen
@@ -166,7 +176,7 @@ mp def putRun (w : &mut Sticky UInt8) (lits : &[UInt8]) requires lits.len ≤ 65
     ensures (w'.ok → w.ok ∧ w'.written = w.written ++ lits.toList.map UInt8.toNat) ∧
       (w.ok → w.pos + lits.len ≤ w.end → w'.ok ∧ w'.pos = w.pos + lits.len) ∧ w'.end = w.end :
     Unit := do
-  for k in 0...<min lits.len 65536 invariant pref _ =>
+  for k in 0...<min lits.len blockMax invariant pref _ =>
       (w_ok' → w_ok ∧ written (w_data'.toList.map UInt8.toNat) w'.lo =
         written (w_data.toList.map UInt8.toNat) w.lo ++
           (lits.toList.take (min pref.length lits.toList.length)).map UInt8.toNat) ∧
@@ -209,7 +219,7 @@ mp prove putLiterals by
 
 -- The literals start at `anchor` and the search is at `pos`. The invariant is `Enc.Progress`.
 set_option mp.autoProve false in
-mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mut [UInt8])
+mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 hashCount)) (dst : &mut [UInt8])
     requires src.len ≤ 65536
     ensures (Spec.compressBound src.len ≤ dst.len → ∃ k, result = ok k) ∧
       ∀ k, result = ok k → k ≤ dst.len ∧ Spec.Encodes src.toList (dst'.toList.take k) :
@@ -218,18 +228,20 @@ mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 4096)) (dst : &mu
   let mut w := dst.sticky
   let mut anchor : usize := 0
   let mut pos : usize := 0
-  if len >= 13 then
-    for _ in 0...<65536 invariant pref _ => Enc.Progress src.toList dst.len anchor' pos' w_ok'
+  if len > matchLimit then
+    for _ in 0...<blockMax invariant pref _ => Enc.Progress src.toList dst.len anchor' pos' w_ok'
         (written (dst'.toList.map UInt8.toNat) w'.lo) w'.lo w'.hi do
-      if pos + 12 > len then break
+      if pos + matchLimit > len then break
       let v := read4 src pos
-      let h := ((v *% 2654435761) >>> 20) % 4096
+      let h := ((v *% hashPrime) >>> hashShift) % hashCount
       let cand := hashes[h.toUsize]
       hashes[h.toUsize] := pos.toUInt64
-      if cand < pos.toUInt64 && pos.toUInt64 - cand < 65536 && read4 src cand.toUsize == v then
+      if cand < pos.toUInt64 && pos.toUInt64 - cand < offsetLimit &&
+          read4 src cand.toUsize == v then
         let start := cand.toUsize
-        let mlen := matchLength src start pos (len - pos - 5)
-        putLiterals (&mut w) (&src[anchor...<pos]) (if mlen - 4 < 15 then (mlen - 4).toUInt8 else 15)
+        let mlen := matchLength src start pos (len - pos - lastLiterals)
+        putLiterals (&mut w) (&src[anchor...<pos])
+          (if mlen - minMatch < nibbleMax then (mlen - minMatch).toUInt8 else nibbleMax)
         putMatch (&mut w) (pos - start) mlen
         pos := pos + mlen
         anchor := pos
