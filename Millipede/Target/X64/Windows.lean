@@ -90,7 +90,7 @@ def windowsToolchain : Toolchain where
   syscalls := SyscallSpec.linux
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
-  allocate mod := do Backend.run regConv (← Backend.callServices Os.windows mod)
+  allocate mod := do Backend.run regConv 64 (← Backend.callServices Os.windows mod)
   emit := emitModule
   frameBytes := fun fn => (Frame.ofFn fn).stackBytes
   objectFormat := .pe runtimePrelude

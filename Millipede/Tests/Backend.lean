@@ -84,7 +84,7 @@ def isOk {α : Type} : Except String α → Bool
 
 /-- The function the backend gives, or a function with no code when it refuses. -/
 def backend (fn : Fn Nat) : Fn (Loc Reg) :=
-  match runFn X64.regConv fn with
+  match runFn X64.regConv 64 fn with
   | .ok fn' => fn'
   | .error _ => { name := "refused", params := [], results := 0, dataBytes := 0, stackSlots := 0,
                   code := [] }
@@ -92,7 +92,7 @@ def backend (fn : Fn Nat) : Fn (Loc Reg) :=
 /-- Whether the backend accepts a function and the result computes what the function computes
 on every list of arguments given. -/
 def agrees (fn : Fn Nat) (argss : List (List Nat)) : Bool :=
-  isOk (runFn X64.regConv fn) && argss.all fun args =>
+  isOk (runFn X64.regConv 64 fn) && argss.all fun args =>
     (runSrc fn args).isSome && runSrc fn args == runDst (backend fn) args
 
 /-- A function with its header filled in. -/
@@ -154,7 +154,7 @@ def uninitFn : Fn Nat := mkFn "uninit" [0] 1 [.bin 1 .add (s 0) (s 2), .ret [s 1
 #guard (backend addFn).params == [.reg .rdi, .reg .rsi]
 
 -- A slot read before it is written is refused.
-#guard !isOk (runFn X64.regConv uninitFn)
+#guard !isOk (runFn X64.regConv 64 uninitFn)
 
 /-! ## Seeded bugs -/
 

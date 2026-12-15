@@ -45,33 +45,29 @@ def refusing : Opt.Pass 64 where
 /-! ## Constant folding -/
 
 /-- The folded code of a function after the branch pass. -/
-def folded (fn : Fn Nat) : List (Instr Nat) := ConstFold.foldCode (branchFn fn).code
+def folded (fn : Fn Nat) : List (Instr Nat) := ConstFold.foldCode 64 (branchFn fn).code
 
 /-- `last(a)` reads byte `len - 1` of a buffer of the constant length 32 after checking the index,
-as `k[keyLen - 1]` does: the index folds and reaches the label the check jumps to. The check
-compares different numbers, whose order depends on the width, so it stays. -/
+as `k[keyLen - 1]` does: the index and the check fold, and the check's jump is gone. -/
 def lastFn : Fn Nat := mkFn "last" [0] 1
   [.mov 1 (im 32), .bin 2 .sub (s 1) (im 1), .bin 3 .ult (s 2) (s 1), .jnz (s 3) 1, .tick 5,
    .ret [im 0], .label 1, .bin 4 .add (s 0) (s 2), .ret [s 4]]
 
-#guard folded lastFn == [.mov 1 (im 32), .mov 2 (im 31), .bin 3 .ult (im 31) (im 32),
-  .jcmp .ult (s 2) (s 1) 1, .tick 5, .ret [im 0], .label 1, .bin 4 .add (s 0) (im 31), .ret [s 4]]
+#guard folded lastFn == [.mov 1 (im 32), .mov 2 (im 31), .mov 3 (im 1), .jmp 1, .tick 5,
+  .ret [im 0], .label 1, .bin 4 .add (s 0) (im 31), .ret [s 4]]
 #guard agrees lastFn [[0], [10]]
 
-/-- A subtraction that wraps gives a word that depends on the width, so it is not folded, nor is
-the signed division of its result; a product is. -/
+/-- Subtraction wraps, and a signed division reads its operands as negative. -/
 def wrapFn : Fn Nat := mkFn "wrap" [] 2
-  [.mov 1 (im 0), .bin 2 .sub (s 1) (im 7), .bin 3 .sdiv (s 2) (im 2), .bin 4 .mul (im 6) (im 7),
-   .ret [s 3, s 4]]
+  [.mov 1 (im 0), .bin 2 .sub (s 1) (im 7), .bin 3 .sdiv (s 2) (im 2), .ret [s 2, s 3]]
 
-#guard folded wrapFn == [.mov 1 (im 0), .bin 2 .sub (im 0) (im 7), .bin 3 .sdiv (s 2) (im 2),
-  .mov 4 (im 42), .ret [s 3, im 42]]
+#guard folded wrapFn == [.mov 1 (im 0), .mov 2 (im (2 ^ 64 - 7)), .mov 3 (im (2 ^ 64 - 3)),
+  .ret [s 2, s 3]]
 #guard agrees wrapFn [[]]
 
-/-- A jump on `3 < 3`, which is false at every width, becomes `tick 0`, and the ticks of both
-paths stay. -/
+/-- A jump on a known false comparison becomes `tick 0`, and the ticks of both paths stay. -/
 def neverFn : Fn Nat := mkFn "never" [0] 1
-  [.mov 1 (im 3), .jcmp .ult (s 1) (im 3) 1, .tick 1, .ret [s 0], .label 1, .tick 2, .ret [im 0]]
+  [.mov 1 (im 3), .jcmp .ugt (s 1) (im 4) 1, .tick 1, .ret [s 0], .label 1, .tick 2, .ret [im 0]]
 
 #guard folded neverFn == [.mov 1 (im 3), .tick 0, .tick 1, .ret [s 0], .label 1, .tick 2,
   .ret [im 0]]
@@ -92,8 +88,8 @@ def joinFn : Fn Nat := mkFn "join" [0] 1
 #guard agrees sumFn [[0], [1], [10]]
 
 -- Seeded bug: facts at a label that a jump to it does not have are refused by the check.
-#guard ConstFold.hintsOk (ConstFold.guess joinFn.code) joinFn.code
-#guard !ConstFold.hintsOk (fun l => if l = 2 then [(2, 5)] else []) joinFn.code
+#guard ConstFold.hintsOk 64 (ConstFold.guess 64 joinFn.code) joinFn.code
+#guard !ConstFold.hintsOk 64 (fun l => if l = 2 then [(2, 5)] else []) joinFn.code
 
 /-- `0 - 1`, which wraps to the largest word. -/
 def minusOneFn : Fn Nat := mkFn "minusOne" [] 1 [.bin 1 .sub (im 0) (im 1), .ret [s 1]]
