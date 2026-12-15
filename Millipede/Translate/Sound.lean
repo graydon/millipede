@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Translate.Term
+public import Millipede.Translate.SoundScalar
 
 /-!
 # The soundness of the typed denotation
@@ -25,13 +25,6 @@ namespace Millipede.Typed
 open Millipede.Core (Val State Outcome Signal Ctx Width BinOp UnOp)
 
 /-! ## Values and stores -/
-
-/-- The number a Core scalar value holds for a Lean value of a scalar type. -/
-def _root_.Millipede.Core.Scalar.nat : (s : Core.Scalar) → s.code.lean → Nat
-  | .u64, x => (x : UInt64).toNat
-  | .u8, x => (x : UInt8).toNat
-  | .bool, x => if (x : Bool) then 1 else 0
-  | .usize, x => (x : usize)
 
 theorem scalar_val (s : Core.Scalar) (x : s.code.lean) : s.code.val x = .scalar s (s.nat x) := by
   cases s <;> rfl
@@ -81,7 +74,8 @@ theorem ofNat_val (s : Core.Scalar) {n : Nat} (fits : n < s.size .w32) :
     | 0, _ => rfl
     | 1, _ => rfl
   all_goals simp only [ofNat, Code.val, Core.Scalar.code]
-  all_goals simp_all [Data.toVal, Core.Scalar.size, Width.w32, UInt64.toNat_ofNat, UInt8.toNat_ofNat]
+  all_goals simp_all [Data.toVal, Core.Scalar.size, Width.w32, UInt64.toNat_ofNat, UInt8.toNat_ofNat,
+    UInt32.toNat_ofNat]
   rfl
 
 theorem Atom.eval_erase (width : Width) {scope : List Code} {c : Code} (a : Atom scope c)
@@ -100,16 +94,16 @@ theorem Atom.evalScalar_erase (width : Width) {scope : List Code} {s : Core.Scal
 
 /-! ## Operations -/
 
-theorem pow32_le (width : Width) : 4294967296 ≤ 2 ^ width.bits := by
-  rcases width.valid with h | h <;> simp [h]
-
 theorem binK_some {A : Type} {op : BinOp} {s : Core.Scalar} {a b : s.code.lean}
     {k : (binResult op s).code.lean → Option A} {r : A} (width : Width)
     (h : binK op s a b k = some r) :
     ∃ x, op.apply width s (s.nat a) (s.nat b) = some ((binResult op s).code.val x) ∧
       k x = some r := by
-  -- each case is a Lean operation, one through `Op` with its obligation, or no operation
-  cases op <;> cases s <;> simp only [binK] at h
+  -- `Int64` has its own lemma; for the rest each case is a Lean operation, one through `Op` with
+  -- its obligation, or no operation
+  cases s
+  case i64 => exact binK_some_i64 width h
+  all_goals cases op <;> simp only [binK] at h
   all_goals first
     | (cases h; done)
     | (refine ⟨_, ?_, h⟩; clear h k)
@@ -120,15 +114,18 @@ theorem binK_some {A : Type} {op : BinOp} {s : Core.Scalar} {a b : s.code.lean}
        split at hx <;> simp only [reduceCtorEq, pure, throw, throwThe, MonadExceptOf.throw,
          Option.some.injEq] at hx
        subst hx)
-  all_goals simp_all [BinOp.apply, Core.Scalar.result, Core.Scalar.hasWrap, Core.Scalar.hasBits,
+  all_goals simp_all [BinOp.apply, BinOp.applyNat, BinOp.isSigned, Core.Scalar.signed,
+    Core.Scalar.result, Core.Scalar.hasWrap, Core.Scalar.hasBits,
     Core.Scalar.hasArith, Core.Scalar.size, Core.Scalar.nat, Code.val, Data.toVal,
     Core.Scalar.shiftBits, Scalar.toNat, Scalar.bound, sizeMax, UInt64.toNat_inj, UInt8.toNat_inj,
     UInt64.lt_iff_toNat_lt, UInt8.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, UInt8.le_iff_toNat_le,
-    UInt64.toNat_sub, UInt8.toNat_sub, Nat.mod_eq_of_lt, decide_eq_true_eq]
+    UInt64.toNat_sub, UInt8.toNat_sub, Nat.mod_eq_of_lt, decide_eq_true_eq, UInt32.toNat_inj,
+    UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, UInt32.toNat_sub]
   all_goals first
     | omega
     | (have : UInt64.toNat b < 18446744073709551616 := UInt64.toNat_lt_size b; omega)
     | (have : UInt8.toNat b < 256 := UInt8.toNat_lt_size b; omega)
+    | (have : UInt32.toNat b < 4294967296 := UInt32.toNat_lt_size b; omega)
     | (split <;> split <;> simp_all; done)
     | exact decide_eq_true (Nat.lt_of_lt_of_le ‹_› (pow32_le width))
     | (cases a <;> cases b <;> rfl)
@@ -137,7 +134,11 @@ theorem unK_some {A : Type} {op : UnOp} {s : Core.Scalar} {a : s.code.lean}
     {k : (unResult op s).code.lean → Option A} {r : A} (width : Width)
     (h : unK op s a k = some r) :
     ∃ x, op.apply width s (s.nat a) = some ((unResult op s).code.val x) ∧ k x = some r := by
-  cases op <;> cases s <;> simp only [unK] at h
+  -- the conversions of the signed and 32-bit types have their own lemmas
+  cases op
+  case conv t => exact unK_conv width h
+  case convW t => exact unK_convW width h
+  all_goals cases s <;> simp only [unK] at h
   all_goals first
     | (cases h; done)
     | (refine ⟨_, ?_, h⟩; clear h k)
@@ -150,7 +151,7 @@ theorem unK_some {A : Type} {op : UnOp} {s : Core.Scalar} {a : s.code.lean}
        subst hx)
   all_goals simp_all [UnOp.apply, Core.Scalar.size, Core.Scalar.nat, Code.val, Data.toVal,
     Width.max, sizeMax, UInt64.toNat_not, UInt8.toNat_not, UInt64.toNat_toUInt8,
-    UInt8.toNat_toUInt64, Nat.mod_eq_of_lt]
+    UInt8.toNat_toUInt64, Nat.mod_eq_of_lt, UInt32.toNat_not]
   case not.bool => cases a <;> rfl
   case toU64.usize.isTrue h => exact (Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h (by decide))).symm
   -- a size from a word is below `2^32`, which every target's word holds

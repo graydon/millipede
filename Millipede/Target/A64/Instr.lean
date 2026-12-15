@@ -46,20 +46,31 @@ inductive Cond where
   | hi
   /-- unsigned lower or same -/
   | ls
+  /-- signed greater or equal, N = V -/
+  | ge
+  /-- signed less, N ≠ V -/
+  | lt
+  /-- signed greater -/
+  | gt
+  /-- signed less or equal -/
+  | le
   deriving DecidableEq, Repr, Inhabited
 
 /-- The condition's number in the encoding. -/
 def Cond.code : Cond → Nat
-  | .eq => 0 | .ne => 1 | .hs => 2 | .lo => 3 | .hi => 8 | .ls => 9
+  | .eq => 0 | .ne => 1 | .hs => 2 | .lo => 3 | .hi => 8 | .ls => 9 | .ge => 10 | .lt => 11
+  | .gt => 12 | .le => 13
 
 /-- The condition with a number, among those of the subset. -/
 def Cond.ofCode : Nat → Option Cond
   | 0 => some .eq | 1 => some .ne | 2 => some .hs | 3 => some .lo | 8 => some .hi
-  | 9 => some .ls | _ => none
+  | 9 => some .ls | 10 => some .ge | 11 => some .lt | 12 => some .gt | 13 => some .le
+  | _ => none
 
 /-- The condition that holds exactly when this one does not, whose code differs in its low bit. -/
 def Cond.invert : Cond → Cond
   | .eq => .ne | .ne => .eq | .hs => .lo | .lo => .hs | .hi => .ls | .ls => .hi
+  | .ge => .lt | .lt => .ge | .gt => .le | .le => .gt
 
 /-- An operation on two registers into a third, which leaves the flags alone. -/
 inductive RegOp where
@@ -70,10 +81,14 @@ inductive RegOp where
   | umulh
   /-- `udiv`, unsigned division, which gives zero for a zero divisor -/
   | udiv
+  /-- `sdiv`, signed division truncating toward zero, which gives zero for a zero divisor -/
+  | sdiv
   /-- `lslv`, a left shift by the low six bits of the second operand -/
   | lslv
   /-- `lsrv`, a logical right shift by the low six bits of the second operand -/
   | lsrv
+  /-- `asrv`, an arithmetic right shift by the low six bits of the second operand -/
+  | asrv
   deriving DecidableEq, Repr, Inhabited
 
 /-- An AArch64 instruction. A branch names a label local to its function, and a call names a

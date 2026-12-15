@@ -194,7 +194,8 @@ theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a 
 
 /-- The code after a checked operation's computation writes the `Result`'s encoding. -/
 theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
-    {r bad addr off : Nat} {acc : Flat.Width} (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
+    {r bad addr off : Nat} {acc : Flat.Width} (checked : ty.hasChecked = true)
+    (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
     (result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size ⟨64, valid⟩ ∧ fst.frame.slots bad = 0 ∧ fst.frame.slots r = BitVec.ofNat 64 n) ∨ (res = .err .unit ∧ fst.frame.slots bad ≠ 0))
     (fits : (fst.frame.slots addr).toNat + off + 16 ≤ 2 ^ 64)
     (writable : fst.mem.writable ((fst.frame.slots addr).toNat + off) 16 = true) :
@@ -205,7 +206,7 @@ theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option Pat
           (seqs [.store .w8 (.slot addr) off (.imm 0), .store acc (.slot addr) (off + 8) (.slot r)])])
         fst { fst with mem := fst.mem.writeBytes ((fst.frame.slots addr).toNat + off) enc } := by
   have word : ty.bytes ⟨64, valid⟩ = 8 ∨ ty.bytes ⟨64, valid⟩ = 1 := by
-    cases ty <;> simp [Scalar.bytes, Width.bytes]
+    cases ty <;> simp_all [Scalar.bytes, Width.bytes, Scalar.hasChecked]
   generalize hbase : (fst.frame.slots addr).toNat = base at fits writable ⊢
   -- every store writes a word's bytes inside the sixteen
   have store : ∀ (st : Flat.State 64) (acc : Flat.Width) (k : Nat) (src : Flat.Operand),
@@ -304,7 +305,9 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
       ⟨operands.first, operands.second,
         fun j h => Nat.lt_of_lt_of_le (atomOperand_below start.inv (h ▸ h₁)) g₂.slots,
         fun j h => atomOperand_below (start.inv.realloc (start.inv.allocated.grow g₁)) (h ▸ h₂),
-        ltx, lty, by cases ty <;> simp [Scalar.size]⟩
+        ltx, lty, by
+          have := CheckedOp.hasChecked_of_apply applied
+          cases ty <;> simp_all [Scalar.size, Scalar.hasChecked]⟩
     cases op
     all_goals simp only [M.pure_ok, M.bind_ok, zeroBytes, show 16 ≤ unrollLimit by decide,
       ↓reduceIte, pieces16, copy, List.map] at rest
@@ -332,6 +335,7 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
       have addrSame := computed.slots addr addrBelow
       obtain ⟨memSame, worldSame, costSame⟩ := computed.rest
       obtain ⟨enc, encOk, tail⟩ := checked_tail (homeOf := homeIn run low.scope) (ctx := run.flat)
+        (CheckedOp.hasChecked_of_apply applied)
         accBytes computed.result (by rw [addrSame]; exact fits)
         (by rw [addrSame, memSame]; exact writable)
       have eff : effectiveAddr (fst₂.frame.slots addr) off = (fst₂.frame.slots addr).toNat + off :=

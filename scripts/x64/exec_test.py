@@ -17,7 +17,7 @@ REGS = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
         "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
 DSTS = [r for r in REGS if r not in ("rsp", "rbp")]
 ALU = ["add", "sub", "and", "or", "xor", "cmp"]
-CONDS = ["e", "ne", "b", "be", "a", "ae"]
+CONDS = ["e", "ne", "b", "be", "a", "ae", "l", "le"]
 INTERESTING = [0, 1, 2, 0x7f, 0x80, 0xff, 0x7fffffff, 0x80000000, 0xffffffff, 0x100000000,
                0x7fffffffffffffff, 0x8000000000000000, 0xffffffffffffffff, 0xfffffffffffffffe]
 
@@ -42,7 +42,7 @@ def gen_case(rng):
     depth = 0
     for _ in range(rng.randint(3, 14)):
         d, s = rng.choice(DSTS), rng.choice(REGS)
-        kind = rng.randrange(18)
+        kind = rng.randrange(19)
         if kind == 0:
             instrs.append(f".movRR .{d} .{s}")
         elif kind == 1:
@@ -58,9 +58,9 @@ def gen_case(rng):
             instrs.append(f".aluRI .or .{divisor} 1")
             instrs.append(f".div .{divisor}")
         elif kind == 6:
-            instrs.append(f".shiftCL .{rng.choice(['shl', 'shr'])} .{d}")
+            instrs.append(f".shiftCL .{rng.choice(['shl', 'shr', 'sar'])} .{d}")
         elif kind == 7:
-            instrs.append(f".shiftI .{rng.choice(['shl', 'shr'])} .{d} {rng.choice([0, 1, 2, 31, 32, 63, rng.randrange(64)])}")
+            instrs.append(f".shiftI .{rng.choice(['shl', 'shr', 'sar'])} .{d} {rng.choice([0, 1, 2, 31, 32, 63, rng.randrange(64)])}")
         elif kind == 8:
             instrs.append(f".notR .{d}")
         elif kind == 9:
@@ -85,6 +85,14 @@ def gen_case(rng):
             instrs.append(f".load64 .{d} {mem('rsp', rng.randint(-0x100, 0x80) & ~7)}")
         elif kind == 17:
             instrs.append(f".mulR .{s}")
+        elif kind == 18:
+            # a divisor neither 0 nor -1, of either sign, so that `idiv` does not fault
+            divisor = rng.choice([r for r in DSTS if r != "rdx"])
+            instrs.append(f".shiftI .shr .{divisor} 1")
+            instrs.append(f".aluRI .or .{divisor} 1")
+            if rng.random() < 0.5:
+                instrs.append(f".notR .{divisor}")
+            instrs.append(f".idiv .{divisor}")
     return regs, instrs
 
 

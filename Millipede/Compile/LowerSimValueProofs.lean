@@ -132,9 +132,20 @@ theorem BinOp.apply_fits {op : Core.BinOp} {ty : Scalar} {x y : Nat}
     (h : op.apply width ty x y = some v) (hx : x < ty.size width) (hy : y < ty.size width) :
     v = .scalar (binResult op ty) (valNumber v) ∧ valNumber v < (binResult op ty).size width := by
   obtain ⟨k, pow⟩ : ∃ k, ty.size width = 2 ^ k := by
-    cases ty <;> first | exact ⟨64, rfl⟩ | exact ⟨8, rfl⟩ | exact ⟨1, rfl⟩ | exact ⟨width.bits, rfl⟩
+    cases ty <;> first
+      | exact ⟨64, rfl⟩ | exact ⟨8, rfl⟩ | exact ⟨1, rfl⟩ | exact ⟨width.bits, rfl⟩
+      | exact ⟨32, rfl⟩
   have pos : 0 < ty.size width := by omega
-  cases op <;> simp only [Core.BinOp.apply, Scalar.result] at h <;> (try split at h) <;>
+  -- a signed operation gives an `Int64` modulo its size, or a comparison's `Bool`
+  by_cases signed : (ty.signed && op.isSigned) = true
+  · obtain rfl := Scalar.eq_i64 (Bool.and_eq_true _ _ ▸ signed).1
+    simp only [Core.BinOp.apply, signed, ↓reduceIte] at h
+    cases op <;> simp only [Core.BinOp.applySigned, Scalar.result] at h <;> (try split at h) <;>
+      (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
+      simp only [binResult, valNumber, true_and, Scalar.ofInt, Scalar.size] <;>
+      first | omega | (split <;> simp)
+  rw [Core.BinOp.apply_of_nat (by simpa using signed)] at h
+  cases op <;> simp only [Core.BinOp.applyNat, Scalar.result] at h <;> (try split at h) <;>
     (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
     simp only [binResult, valNumber, true_and]
   all_goals first
@@ -305,6 +316,7 @@ def unResult (op : Core.UnOp) (ty : Scalar) : Scalar :=
   | .toU64 => .u64
   | .toU8 | .toU8W => .u8
   | .toUsize => .usize
+  | .conv target | .convW target => target
 
 /-- The Flat code of a unary operation into slot `t`, as `lower` writes it. -/
 def unMake (width : Width) (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (t : Nat) :
@@ -313,6 +325,9 @@ def unMake (width : Width) (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (t 
   | .not, .bool => .bin t .bxor a (.imm 1)
   | .not, s => .bin t .bxor a (.imm (s.size width - 1))
   | .toU8W, _ => .bin t .band a (.imm 255)
+  | .convW target, _ =>
+    if target.bytes width < 8 then .bin t .band a (.imm (target.size width - 1))
+    else .mov t a
   | _, _ => .mov t a
 
 /-- Complementing the low `k` bits of a word below `2 ^ k` subtracts it from `2 ^ k - 1`. -/
@@ -348,7 +363,27 @@ theorem un_reaches (bits : width.bits = 64) {ctx : Flat.Ctx width.bits} {st : Fl
     rcases (show x = 0 ∨ x = 1 by omega) with rfl | rfl <;> decide
   have e₄ : BitVec.ofNat 64 x &&& BitVec.ofNat 64 255 = BitVec.ofNat 64 (x % 256) :=
     mask_ofNat x 8 (by omega)
-  cases op <;> cases ty <;> simp only [Core.UnOp.apply, reduceCtorEq] at h <;> (try split at h) <;>
+  cases op
+  -- a conversion that keeps the integer keeps the word
+  case conv target =>
+    obtain ⟨rfl, lt⟩ := Core.UnOp.conv_number h hx
+    exact ⟨rfl, lt, fun t => by simpa [ha, unMake, valNumber] using Reaches.mov (ctx := ctx) st t a⟩
+  -- one that wraps masks the word to the target's size, which is the whole word for 64 bits
+  case convW target =>
+    have ht : target.hasWrap = true := by
+      simp only [Core.UnOp.apply] at h; split at h <;> simp_all
+    obtain rfl := Core.UnOp.convW_number h
+    have lt : x < 2 ^ 64 := Nat.lt_of_lt_of_le hx (Scalar.size_le_64 rfl ty)
+    have e₅ : BitVec.ofNat 64 x &&& BitVec.ofNat 64 4294967295 = BitVec.ofNat 64 (x % 4294967296) :=
+      mask_ofNat x 32 (by omega)
+    cases target <;> simp only [Scalar.hasWrap, Bool.false_eq_true] at ht <;>
+      simp only [unResult, valNumber, unMake, Scalar.bytes, Scalar.size, true_and] <;>
+      refine ⟨Nat.mod_lt _ (by decide), fun t => ?_⟩
+    · simpa [ha, Nat.mod_eq_of_lt lt] using Reaches.mov (ctx := ctx) st t a
+    · exact Reaches.bin_to (by simp only [Operand.eval_imm, ha, Flat.BinOp.eval]; exact e₄)
+    · simpa [ha, Nat.mod_eq_of_lt lt] using Reaches.mov (ctx := ctx) st t a
+    · exact Reaches.bin_to (by simp only [Operand.eval_imm, ha, Flat.BinOp.eval]; exact e₅)
+  all_goals cases ty <;> simp only [Core.UnOp.apply, reduceCtorEq] at h <;> (try split at h) <;>
     (try simp only [reduceCtorEq] at h) <;> (try obtain rfl := Option.some.inj h) <;>
     simp only [unResult, valNumber, unMake, true_and] <;>
     simp only [Scalar.size] at hx ⊢
@@ -357,6 +392,7 @@ theorem un_reaches (bits : width.bits = 64) {ctx : Flat.Ctx width.bits} {st : Fl
     | simpa [ha] using Reaches.mov (ctx := ctx) st t a
     | exact Reaches.bin_to (by simp only [Operand.eval_imm, ha, Flat.BinOp.eval]; first
         | exact xor_mask (k := 64) (by omega) hx | exact xor_mask (k := 8) (by omega) hx
+        | exact xor_mask (k := 32) (by omega) hx
         | exact e₃ hx | exact e₄)
 
 /-- A unary operation simulates: its code computes the Core result, and `toDest` stores it. -/
@@ -372,7 +408,8 @@ theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
     obtain ⟨-, -, t, typed, eq⟩ := by
       simpa only [Check.typeOf, except_bind_ok, pure, Except.pure, Except.ok.injEq] using
         before.typed
-    cases op <;> cases ty <;> simp only [Check.unTy] at typed <;> simp_all [unResult]
+    cases op <;> cases ty <;> simp only [Check.unTy] at typed <;> (try split at typed) <;>
+      simp_all [unResult]
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   cases hx : arg.evalScalar width st.cells ty with
   | none => simp [hx] at eval

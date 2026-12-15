@@ -51,6 +51,18 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   moves it from `rdx` to `r11`. Like a division it keeps `rax` and `rdx` in their save slots when
   they are live, `wideStart` and `wideRestore`, but it has no branch. `mulx` would need BMI2, which
   the target does not assume.
+- A signed division on x86-64 is `cqo` and `idiv`. `idiv` faults on the quotient that overflows,
+  `-2^63 / -1`, which Flat defines, so `signFix` first multiplies the dividend and the divisor by
+  -1 when the divisor is -1, making it a division by 1. AArch64 has `sdiv`, with the remainder by
+  `msub`, and neither faults; RISC-V has `div` and `rem`, whose result for a zero divisor is fixed
+  up by the divisor's `sltu` with zero, as for the unsigned division. An arithmetic right shift is
+  `sar`, `asrv` and `sra`, and a signed comparison `setl`/`setle`, `cset` with `lt`/`le`, and
+  `slt`, with `sle` as the negation of the swapped `slt` on RISC-V.
+- The calling-convention test passes `Int64` as C's `long` and `UInt32` as `unsigned`, and the
+  trampolines leave garbage above a 32-bit result. A `UInt32` is zero-extended in its word on every
+  target, which is what x86-64 and AArch64 expect, but the RISC-V convention keeps a 32-bit value
+  sign-extended in its register, so a `UInt32` of `2^31` or more passed to C or returned to it on
+  RISC-V is not yet in the form C assumes. The tests use values below `2^31` there.
 - On x86-64 a system call's fourth argument goes in `r10`, which a parallel move may not name, so
   `syscallSetup` moves into `rax`, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and then copies `rcx`
   to `r10`.

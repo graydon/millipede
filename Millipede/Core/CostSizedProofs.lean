@@ -304,7 +304,8 @@ theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i 
 /-- A body that starts with `guardTerm` and goes on to the next iteration found its counter below
 the snapshot. -/
 theorem guard_continues {ctx : Ctx} {ty : Scalar} {snapshot : Nat} {rest : Exp} {st : State}
-    {o : Outcome} (ran : (Exp.seq (guardTerm ty snapshot) rest).eval ctx st = some o)
+    {o : Outcome} (unsigned : ty.signed = false)
+    (ran : (Exp.seq (guardTerm ty snapshot) rest).eval ctx st = some o)
     (going : o.signal = .cont ∨ ∃ v, o.signal = .normal v) :
     ∃ snap i, st.cells[snapshot + 1]? = some (.scalar ty snap) ∧
       st.cells[0]? = some (.scalar ty i) ∧ i < snap := by
@@ -315,16 +316,17 @@ theorem guard_continues {ctx : Ctx} {ty : Scalar} {snapshot : Nat} {rest : Exp} 
   rename_i a b
   refine ⟨a, b, Atom.evalScalar_var.mp snap, Atom.evalScalar_var.mp counter, ?_⟩
   refine Nat.lt_of_not_le fun le => ?_
-  simp [BinOp.apply, Val.bool, Atom.evalScalar, Atom.eval, le] at ran
+  simp [BinOp.apply, BinOp.applyNat, unsigned, Val.bool, Atom.evalScalar, Atom.eval, le] at ran
   obtain ⟨_, rfl⟩ := ran
   rcases going with h | ⟨_, h⟩ <;> cases h
 
 /-- A body that `guardSnapshot?` recognises starts with `guardTerm`. -/
 theorem guardSnapshot?_eq {body : Exp} {snapshot : Nat} (h : guardSnapshot? body = some snapshot) :
-    ∃ ty rest, body = .seq (guardTerm ty snapshot) rest := by
+    ∃ ty rest, ty.signed = false ∧ body = .seq (guardTerm ty snapshot) rest := by
   unfold guardSnapshot? at h
+  split at h <;> try cases h
   split at h <;> cases h
-  exact ⟨_, _, rfl⟩
+  exact ⟨_, _, by simp_all, rfl⟩
 
 /-- A fact read with a default of none is the fact at that index. -/
 theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin} (h : facts.getD j none = some k) :
@@ -454,7 +456,7 @@ theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Sc
     obtain ⟨snapshot, isGuard, guarded⟩ := guarded
     split at guarded <;> try contradiction
     rename_i keeps
-    obtain ⟨ty', rest, rfl⟩ := guardSnapshot?_eq isGuard
+    obtain ⟨ty', rest, unsigned, rfl⟩ := guardSnapshot?_eq isGuard
     -- an iteration that goes on has a counter below the snapshot, which argument `k` bounds
     have stopped := Exp.iterate_steps_le (P := P) (stop := k.eval sizes) (h - l) l
       (k.eval sizes + 1) st.tick out
@@ -462,7 +464,7 @@ theorem loop_steps_sized {ctx : Ctx} {sizes : List Nat} {facts : Facts} {ty : Sc
         obtain ⟨le, inv'⟩ := once i s o inv ranOnce
         refine ⟨le, fun going => ⟨inv', ?_⟩⟩
         obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranOnce
-        obtain ⟨snap, i', isSnap, isCounter, below⟩ := guard_continues ranBody going
+        obtain ⟨snap, i', isSnap, isCounter, below⟩ := guard_continues unsigned ranBody going
         simp only [State.push, List.getElem?_cons_zero, List.getElem?_cons_succ,
           Option.some.injEq, Val.scalar.injEq] at isSnap isCounter
         obtain ⟨-, rfl⟩ := isCounter

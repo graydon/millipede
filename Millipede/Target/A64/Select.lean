@@ -86,14 +86,15 @@ abbrev SelCtx := Backend.SelCtx Reg
 /-- The register operation of a Lin binary operation that has one. -/
 def regOpOf : BinOp → Option RegOp
   | .add => some .add | .sub => some .sub | .mul => some .mul | .mulhu => some .umulh
-  | .udiv => some .udiv
+  | .udiv => some .udiv | .sdiv => some .sdiv
   | .band => some .and | .bor => some .orr | .bxor => some .eor | .shl => some .lslv
-  | .shr => some .lsrv
+  | .shr => some .lsrv | .sar => some .asrv
   | _ => none
 
 /-- The condition of a Lin comparison operation that has one. -/
 def condOfBinOp : BinOp → Option Cond
   | .eq => some .eq | .ne => some .ne | .ult => some .lo | .ule => some .ls
+  | .slt => some .lt | .sle => some .le
   | _ => none
 
 /-- The condition of a Lin comparison. -/
@@ -121,12 +122,17 @@ def selectRegOp (op : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
     let rhsIn := toReg scratch1 rhs
     lhsIn.code ++ rhsIn.code ++ [.reg op target lhsIn.reg rhsIn.reg] ++ finish dst
 
-/-- `dst := lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does. The quotient goes to
-`x30`, which the frame record saves, the remainder is `lhs - quotient * rhs`, and a divisor of 0
-multiplies it by 0. -/
-def selectRem (dst : Spot) (lhs rhs : Src) : List Instr :=
+/-- The division whose quotient gives a remainder: `sdiv` for `srem`, else `udiv`. -/
+def divOfRem : BinOp → RegOp
+  | .srem => .sdiv
+  | _ => .udiv
+
+/-- `dst := lhs % rhs` by the division `div`, giving 0 when the divisor is 0 as Lin does. The
+quotient goes to `x30`, which the frame record saves, the remainder is `lhs - quotient * rhs`, and
+a divisor of 0 multiplies it by 0. -/
+def selectRem (div : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
   moveTo (.reg scratch0) lhs ++ moveTo (.reg scratch1) rhs ++
-    [.reg .udiv .x30 scratch0 scratch1, .msub scratch0 .x30 scratch1 scratch0,
+    [.reg div .x30 scratch0 scratch1, .msub scratch0 .x30 scratch1 scratch0,
      .cmpImm scratch1 0, .cset .x30 .ne, .reg .mul (resultReg dst) scratch0 .x30] ++ finish dst
 
 /-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the result from the flags. -/
@@ -139,7 +145,7 @@ def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   match regOpOf op, condOfBinOp op with
   | some regOp, _ => selectRegOp regOp dst lhs rhs
   | none, some cond => selectCset cond dst lhs rhs
-  | none, none => selectRem dst lhs rhs
+  | none, none => selectRem (divOfRem op) dst lhs rhs
 
 /-- An address `base + offset` as a base register and an offset a load or store can encode, with
 the code that computes the base. This is data. -/

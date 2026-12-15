@@ -65,6 +65,7 @@ set_option hygiene false in
 macro_rules | `(tactic| core_eval [$extra,*]) => `(tactic| simp [$extra,*,
       Fn.meaning, entryCells, Exp.eval, Atom.eval, Atom.evalScalar, Place.resolve, State.get,
       State.set, State.tick, State.push, State.pop, State.cellAt, Outcome.pop, Outcome.value, BinOp.apply,
+      BinOp.applyNat, BinOp.isSigned, Scalar.signed,
       finalValues, Val.get, Val.set, Signal.result, Scalar.result, Scalar.size, Ty.isByRef,
       Ty.isExclusive, Ctx.call, State.passArgs, State.passArg, State.writeBack, State.writeArg,
       Scalar.hasArith, Ctx.callExtern, Sig.syscallForm, externFinals, World.callExtern])

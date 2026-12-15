@@ -36,10 +36,13 @@ def Width.bytes : Width → Nat
 
 /-- The binary operations on words, all of which are total. Division by zero gives zero, and
 `lower` emits a division only where Core proved the divisor nonzero. `mulhu` gives the high word
-of the unsigned product. Comparisons give 0 or 1. -/
+of the unsigned product. The `s` forms read the words as two's-complement integers: `sdiv` and
+`srem` truncate toward zero, `sar` shifts right arithmetically, and `slt` and `sle` compare.
+Comparisons give 0 or 1. -/
 inductive BinOp where
   | add | sub | mul | mulhu | udiv | urem | band | bor | bxor | shl | shr
   | eq | ne | ult | ule
+  | sdiv | srem | sar | slt | sle
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Flat statement. -/

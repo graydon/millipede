@@ -323,6 +323,13 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
   case div src =>
     cases enc
     simp [decodeParsed, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg, Prefix.rex]
+  case idiv src =>
+    -- `cqo` reads as REX.W and the opcode `0x99`, which the decoder takes for the start of `idiv`
+    cases enc
+    rw [show ([0x48, 0x99] ++ regForm { w := 1 } [0xF7] 7 src) ++ rest =
+      Prefix.bytes { w := 1 } ++ 0x99 :: (regForm { w := 1 } [0xF7] 7 src ++ rest) from rfl,
+      decodeParsed_prefix _ _ _ (by simp)]
+    simp [decodeOpcode, Prefix.rex, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg]
   case setcc c dst =>
     cases enc
     cases c <;>

@@ -4,6 +4,37 @@ These notes cover ghost data and refinements, type indices, linearity and units,
 slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describes the forms under
 "Types", "References and borrowing", "Cursors and writers" and "Types that carry facts".
 
+## Signed and 32-bit integers
+
+- `Int64` and `UInt32` are Core scalars beside `UInt64`, `UInt8`, `Bool` and `usize`. A Core value
+  of every scalar is a natural number below the type's size, and an `Int64`'s number is its
+  two's-complement pattern, so a value, its layout and its word are those of a `UInt64`, and
+  `Scalar.toInt` reads the integer back. Only the operations differ: `BinOp.apply` sends an
+  `Int64`'s `+`, `-`, `*`, `/`, `%`, `>>>`, `<` and `≤` to `BinOp.applySigned`, which reads the
+  integers, and every other operation, and every operation of an unsigned type, to
+  `BinOp.applyNat`, the unsigned semantics as it was. `BinOp.apply_of_nat` takes an unsigned case
+  back to the old proofs, which is why most proofs about operations changed by one rewrite.
+- The canonical word of every scalar is its number, so a `UInt32` is zero-extended and a value of
+  every type that holds an integer has one word. A conversion that keeps the integer, `UnOp.conv`,
+  therefore compiles to a move, and `UnOp.conv_number` states that its number is unchanged. A
+  conversion that reinterprets or wraps, `UnOp.convW`, keeps the number modulo the target's size,
+  `UnOp.convW_number`, which is a move for a 64-bit target and a mask for a narrower one, because
+  every size divides `2^64`.
+- `Int32` is not built. Its canonical word would be sign-extended, which is not its number, so the
+  relation between a Core value and its Flat word, `wordOf` in `LowerSimInv`, would need a case for
+  it, and its shifts and widening would need sign extension in every backend.
+- Checked arithmetic, `+?`, `-?` and `*?`, applies to `UInt64`, `UInt8` and `usize` only, by
+  `Scalar.hasChecked`. A checked operation's `Result` is stored by code proved for a payload of a
+  word or a byte, and an `Int64`'s overflow test is a different comparison.
+- The interval analysis gives up on an `Int64`'s arithmetic and right shift and on every
+  conversion, so a loop bound or a cost that depends on them is not inferred. Its comparisons,
+  wrapping and bitwise operations are analysed as a word's.
+- In a contract an `Int64` reads as its `Int` and a `UInt32` as its `Nat`. The normal form uses
+  Lean's `Int64` and `UInt32`, and the checked operations `Op.sadd`, `Op.ssub`, `Op.smul`,
+  `Op.sdiv`, `Op.smod`, `Op.sshl` and `Op.sshr` state their obligations through the class `Signed`,
+  whose bounds are literals: stating them as `2^63` made the kernel's reduction of the soundness
+  proofs overflow its stack.
+
 ## Ghost data and refinements
 
 - Ghost data, a field whose type is a proposition, is erased by the elaborator, so Core, `lower`,

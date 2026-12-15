@@ -12,7 +12,7 @@ The pieces x86-64 gives `Backend.SelKit`. A word of the frame is the memory oper
 the scratch register `r11`, with `r10` holding a second operand not in a register. A division
 and the high word of a product need `rax` and `rdx` and a shift by a register needs `rcx`, so
 their patterns save those registers when they are live after the instruction, and a division by
-zero jumps over the `div` to a label of its own.
+zero jumps over the `div` or `idiv` to a label of its own.
 -/
 
 @[expose] public section
@@ -107,7 +107,8 @@ def aluOpOf : BinOp → Option AluOp
 
 /-- The condition code of a Lin comparison operation that has one. -/
 def condOfBinOp : BinOp → Option Cond
-  | .eq => some .e | .ne => some .ne | .ult => some .b | .ule => some .be
+  | .eq => some .e | .ne => some .ne | .ult => some .b | .ule => some .be | .slt => some .l
+  | .sle => some .le
   | _ => none
 
 /-- The condition code of a Lin comparison. -/
@@ -166,14 +167,22 @@ def wideStart (ctx : SelCtx) (pc : Nat) (dst : Spot) (lhs rhs : Src) : List Inst
 def wideRestore (ctx : SelCtx) (pc : Nat) (dst : Spot) : List Instr :=
   (wideKept ctx pc dst).map (fun r => .load64 r (slotMem (saveOffset ctx r)))
 
-/-- `dst := lhs / rhs` or `lhs % rhs`, unsigned, giving 0 when the divisor is 0 as Lin does.
-The divisor goes to `r11` and the dividend to `rax`. When the divisor is 0 the division is jumped
-over, and `r11` already holds the result. -/
-def selectDiv (ctx : SelCtx) (pc : Nat) (remainder : Bool) (dst : Spot) (lhs rhs : Src) :
+/-- The code that turns a signed division by -1 into a division by 1 of the negated dividend, on
+which `idiv` cannot fault: it sets `rdx` to -1 when the divisor in `r11` is -1 and to 1 otherwise,
+and multiplies the dividend in `rax` and the divisor by it. -/
+def signFix : List Instr :=
+  [.aluRI .cmp .r11 (-1), .setcc .e .rdx, .aluRR .add .rdx .rdx, .notR .rdx, .aluRI .add .rdx 2,
+    .imulRR .rax .rdx, .imulRR .r11 .rdx]
+
+/-- `dst := lhs / rhs` or `lhs % rhs`, signed when `signed` holds, giving 0 when the divisor is 0
+as Lin does. The divisor goes to `r11` and the dividend to `rax`, and a signed division runs
+`signFix` first. When the divisor is 0 the division is jumped over, and `r11` already holds the
+result. -/
+def selectDiv (ctx : SelCtx) (pc : Nat) (signed remainder : Bool) (dst : Spot) (lhs rhs : Src) :
     List Instr :=
   let label : Nat := ctx.freshBase + pc
-  wideStart ctx pc dst lhs rhs ++
-    [.testRR .r11 .r11, .jcc .e label, .div .r11,
+  (wideStart ctx pc dst lhs rhs ++ if signed then signFix else []) ++
+    [.testRR .r11 .r11, .jcc .e label, if signed then .idiv .r11 else .div .r11,
       .movRR .r11 (if remainder then .rdx else .rax), .label label] ++
     wideRestore ctx pc dst ++ finish dst
 
@@ -191,11 +200,14 @@ def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src
     selectAlu ((aluOpOf op).getD .add) dst lhs rhs
   | .mul => selectMul dst lhs rhs
   | .mulhu => selectMulHi ctx pc dst lhs rhs
-  | .udiv => selectDiv ctx pc false dst lhs rhs
-  | .urem => selectDiv ctx pc true dst lhs rhs
+  | .udiv => selectDiv ctx pc false false dst lhs rhs
+  | .urem => selectDiv ctx pc false true dst lhs rhs
+  | .sdiv => selectDiv ctx pc true false dst lhs rhs
+  | .srem => selectDiv ctx pc true true dst lhs rhs
   | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
   | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
-  | .eq | .ne | .ult | .ule => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
+  | .sar => selectShift (ctx.keeps pc dst .rcx) .sar dst lhs rhs
+  | .eq | .ne | .ult | .ule | .slt | .sle => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
 
 /-! ## Memory, jumps and system calls -/
 

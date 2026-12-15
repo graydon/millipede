@@ -10,7 +10,7 @@
 # The suite then seeds bugs into the compiled objects with scripts/abi/seed.py, runs each on the
 # host, and fails unless the harness prints the expected FAIL line for each one: argument registers
 # swapped in a callee and in a caller, rbx not restored, rsp misaligned at a call into C, and the
-# wrong pointer returned for a hidden result.
+# wrong pointer returned for a hidden result, and a signed comparison read as unsigned.
 #
 # The AArch64 and RISC-V 64 targets run both directions with scripts/abi/harness-fixed.c under
 # qemu-aarch64 and qemu-riscv64. C calls the Millipede functions as on x86-64, and the C callees
@@ -69,6 +69,7 @@ seeds=(
   "clobber-rbx mp_x_call1 mp_x_call1 FAIL mp_x_call1: callee-saved rbx"
   "misalign mp_x_call1 mp_x_call1 FAIL c_take1: rsp % 16"
   "hidden-result mp_ret_triple mp_ret_triple FAIL mp_ret_triple: rax holds the hidden pointer"
+  "unsigned-compare mp_i64_lt mp_i64_lt FAIL mp_i64_lt: result of -1 < 1"
 )
 caught=0
 for seed in "${seeds[@]}"; do
@@ -97,6 +98,7 @@ fixed_seeds=(
   "aarch64,riscv64 misalign mp_x_call2 FAIL c_take2: sp % 16"
   "aarch64,riscv64 hidden-pointer mp_x_triple FAIL c_triple: hidden result pointer"
   "aarch64,riscv64 hidden-pointer mp_y_triple FAIL cimp_triple: hidden result pointer"
+  "aarch64,riscv64 unsigned-compare mp_i64_lt FAIL mp_i64_lt: result of -1 < 1"
 )
 fixed_summary=""
 

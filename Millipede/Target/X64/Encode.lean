@@ -112,11 +112,11 @@ def AluOp.ext : AluOp → Nat
 
 /-- The ModRM reg field that selects the shift in the shift group. -/
 def ShiftOp.ext : ShiftOp → Nat
-  | .shl => 4 | .shr => 5
+  | .shl => 4 | .shr => 5 | .sar => 7
 
 /-- The condition's number, the low four bits of `jcc` and `setcc`. -/
 def Cond.code : Cond → Nat
-  | .b => 2 | .ae => 3 | .e => 4 | .ne => 5 | .be => 6 | .a => 7
+  | .b => 2 | .ae => 3 | .e => 4 | .ne => 5 | .be => 6 | .a => 7 | .l => 12 | .le => 14
 
 /-- The bytes of `mov dst, imm`. An immediate below `2^32` uses the 32-bit move, which
 zero-extends; one whose 64-bit value is a sign-extended 32-bit number uses `mov r/m64, imm32`;
@@ -159,6 +159,7 @@ def encodeInstr : Instr → Option (List UInt8)
   | .aluRI op dst imm => encodeAluImm op dst imm
   | .imulRR dst src => some (regForm { w := 1, r := dst.hi } [0x0F, 0xAF] dst.lo src)
   | .div src => some ([0x31, 0xD2] ++ regForm { w := 1 } [0xF7] 6 src)
+  | .idiv src => some ([0x48, 0x99] ++ regForm { w := 1 } [0xF7] 7 src)
   | .mulR src => some (regForm { w := 1 } [0xF7] 4 src)
   | .shiftCL op dst => some (regForm { w := 1 } [0xD3] op.ext dst)
   | .shiftI op dst amount =>

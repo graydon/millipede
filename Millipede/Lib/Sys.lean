@@ -76,6 +76,37 @@ mp extern c "mp_ioctl" ioctl (fd : UInt64) (request : UInt64) (arg : &mut [UInt8
 negated error number. -/
 mp extern c "mp_nonblock" setNonblock (fd : UInt64) stack 16 cost 64 : UInt64
 
+/-! The same calls answering an `Int64`, so an error, a negated error number, reads `r < 0`. A
+program checks `r < 0` before converting a count with `r.toUsize` or a descriptor with
+`r.toUInt64`. The word-answering externs above are kept for the WireGuard example until it moves
+to these. -/
+
+/- `read(fd, buf, buf.len)`: the number of bytes read into the front of `buf`, 0 at the end of
+the input, or a negated error number. -/
+mp extern syscall 0 fdRead (fd : UInt64) (buf : &mut [UInt8]) : Int64
+/- `write(fd, data, data.len)`: the number of bytes of the front of `data` written, or a negated
+error number. -/
+mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
+/- `close(fd)`: 0, or a negated error number. -/
+mp extern syscall 3 fdClose (fd : UInt64) : Int64
+/- `socket(domain, kind, protocol)`: the new socket's descriptor, or a negated error number. -/
+mp extern syscall 41 socketOpen (domain : UInt64) (kind : UInt64) (protocol : UInt64) : Int64
+/- `connect(fd, addr, addr.len)`: 0, or a negated error number. -/
+mp extern syscall 42 socketConnect (fd : UInt64) (addr : &[UInt8]) : Int64
+/- `sendto(fd, data, data.len, fl, addr, addr.len)`: the number of bytes sent, or a negated error
+number. -/
+mp extern syscall 44 socketSendTo (fd : UInt64) (data : &[UInt8]) (fl : UInt64) (addr : &[UInt8])
+    : Int64
+/- `bind(fd, addr, addr.len)`: 0, or a negated error number. -/
+mp extern syscall 49 socketBind (fd : UInt64) (addr : &[UInt8]) : Int64
+/- `openat(AT_FDCWD, path, fl, mode)` as `openPath`: the new descriptor, or a negated error
+number. -/
+mp extern c "mp_open" openAt (path : &[UInt8]) (fl : UInt64) (mode : UInt64)
+  stack 320 cost 1536 : Int64
+/- `recvfrom` as `recvFrom`: the number of bytes received, or a negated error number. -/
+mp extern c "mp_recvfrom" socketRecvFrom (fd : UInt64) (buf : &mut [UInt8]) (peer : &mut [UInt8])
+  stack 64 cost 64 : Int64
+
 end Millipede.Lib.Sys
 
 mp unit

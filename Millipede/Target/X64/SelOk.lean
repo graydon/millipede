@@ -39,11 +39,14 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
   case mul => exact bin_mul body ok operands
   case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
-  case udiv => exact bin_div false body ok operands ⟨kept, saves rfl⟩
-  case urem => exact bin_div true body ok operands ⟨kept, saves rfl⟩
+  case udiv => exact bin_div false false body ok operands ⟨kept, saves rfl⟩
+  case urem => exact bin_div false true body ok operands ⟨kept, saves rfl⟩
+  case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
+  case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
   case shl => exact bin_shift (sop := .shl) body ok operands kept (.inl ⟨rfl, rfl⟩)
-  case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr ⟨rfl, rfl⟩)
-  case eq | ne | ult | ule => exact bin_setcc body ok operands rfl
+  case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr (.inl ⟨rfl, rfl⟩))
+  case sar => exact bin_shift (sop := .sar) body ok operands kept (.inr (.inr ⟨rfl, rfl⟩))
+  case eq | ne | ult | ule | slt | sle => exact bin_setcc body ok operands rfl
 
 /-! ## Labels -/
 
@@ -98,7 +101,8 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
   have key : (selectBin ctx pc dst op lhs rhs).all
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
     cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
-      simp only [selectAlu, selectMul, selectSetcc, selectDiv, selectMulHi, wideStart, wideRestore, Sel.finish, List.all_append,
+      simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
+        wideRestore, Sel.finish, List.all_append,
         List.all_cons, List.all_nil, List.all_map, Function.comp_def,
         all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
         all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>
