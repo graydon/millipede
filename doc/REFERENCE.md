@@ -82,10 +82,11 @@ copied.
 
 ### Scalars and sizes
 
-The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Bool` and `usize`. A `UInt64` is an
+The scalar types are `UInt64`, `UInt32`, `UInt8`, `Int64`, `Int32`, `Bool` and `usize`. A `UInt64` is an
 unsigned word of 64 bits, a `UInt32` an unsigned integer of 32 bits, a `UInt8` a byte and a `Bool`
 either `true` or `false`. An `Int64` is a signed word, an integer from `-2^63` to `2^63 - 1`, held
-as its two's-complement bits, so it is laid out as a C `long` on a 64-bit target. A `usize` is a size, a length or an
+as its two's-complement bits, so it is laid out as a C `long` on a 64-bit target, and an `Int32` is
+an integer from `-2^31` to `2^31 - 1`, laid out as a C `int`. A `usize` is a size, a length or an
 index, held in a machine word but a different type from `UInt64`, so a size and a word never mix in
 one operation. Every size is at most `sizeMax`, which is `2^32 - 1` on every target. In Lean
 `usize` is another name for `Nat`, so a goal shows `Nat` where the source says `usize`. The type
@@ -113,7 +114,8 @@ zero and `a % b` has the sign of `a`, as in C, with the obligation that `b` is n
 `/`, that the quotient is not the one that overflows, `-2^63 / -1`; `a >>> b` shifts in copies of
 the sign bit; and `<` and `≤` compare integers. `a <<< b` shifts the bits, with the obligation that
 `b` is between 0 and 63. The wrapping and bitwise operators apply to an `Int64`'s bits, as to a
-word's. The checked operators apply to unsigned types only.
+word's. An `Int32` has the same operators at 32 bits, with `-2^31` and `2^31 - 1` as its bounds and
+31 as its largest shift. The checked operators apply to unsigned types only.
 
 A `UInt32` has the plain, wrapping and bitwise operators of a word, at 32 bits, and is not
 shifted.
@@ -145,13 +147,14 @@ to a word, and `x.toUInt8` converts a size or a word to a byte, with the obligat
 below 256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`.
 
 The conversions of the signed and 32-bit types keep the integer and carry the obligation that the
-target holds it. `x.toInt64` converts a word, with the obligation that it is below `2^63`, or a
-size. `x.toUInt64` converts an `Int64` that is not negative, or a `UInt32` with no obligation.
+target holds it. `x.toInt64` converts a word, with the obligation that it is below `2^63`, a size,
+or an `Int32` with no obligation, and `x.toInt32` converts an `Int64` between `-2^31` and
+`2^31 - 1`. `x.toUInt64` converts an `Int64` that is not negative, or a `UInt32` with no obligation.
 `x.toUsize` converts an `Int64` between 0 and `sizeMax`, and `x.toUInt32` a word below `2^32`. Two
 functions reinterpret bits and are defined everywhere: `bitsToInt64 w` is the `Int64` whose bits
 are the word `w`'s, so a word of `2^63` or more is negative, and `bitsToUInt64 i` is the word whose
 bits are `i`'s. Every conversion compiles to a move, since an integer's word is the same in every
-type that holds it.
+type that holds it, except that an `Int32` is sign-extended in its word.
 
 ### Arrays, pairs and results
 
@@ -343,7 +346,8 @@ mp def capped (n : UInt64) : UInt64 := do
 
 A `match` on an enum or a `Result` has one arm for each constructor, or a last arm `_` for the rest,
 and a pattern binds each field of its constructor by name or `_`. A `match` on a scalar compares it
-with numerals and characters, several of which may share one arm, and ends with an arm `_`:
+with numerals and characters, several of which may share one arm, and ends with an arm `_`. A
+`match` on an `Int32` is refused, since its word is not its number:
 
 ```lean
 mp def area (s : &Shape) : UInt64 := do

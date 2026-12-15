@@ -37,19 +37,43 @@ theorem natBytes_mod (x count : Nat) (small : count ≤ 8) :
     ⟨256 ^ (8 - count), by rw [← Nat.pow_add, Nat.add_sub_cancel' small]⟩
   rw [← Memory.natBytes_mod, Nat.mod_mod_of_dvd _ dvd, Memory.natBytes_mod]
 
+/-- A scalar's bytes are its word's: the word differs from the number only above them. -/
+theorem natBytes_word {width : Width} (s : Scalar) (n : Nat) :
+    Memory.natBytes (s.word n) (s.bytes width) = Memory.natBytes n (s.bytes width) := by
+  by_cases hs : s = .i32
+  · subst hs
+    rw [← Memory.natBytes_mod (Scalar.word .i32 n), ← Memory.natBytes_mod n]
+    congr 1
+    simp only [Scalar.bytes, Scalar.word, Nat.reducePow]
+    split <;> omega
+  · rw [Scalar.word_of_ne hs]
+
 /-- A word-held value's bytes in memory are the little-endian bytes of its word. -/
 theorem encodeIn_word {w : Nat} (admits : ty.admits width v = true)
     (word : wordOf homeOf ty v = some w) :
     Ty.encodeIn width homeOf ty v = some (Memory.natBytes w (ty.size width)) := by
   cases ty <;> cases v <;> simp_all [wordOf, Ty.admits, Ty.encodeIn, Ty.encode, Ty.size, Ty.shape]
+  obtain ⟨rfl, lt⟩ := admits
+  exact ⟨lt, by rw [← word, natBytes_word]⟩
 
-/-- A word-held value whose bytes are in memory holds the word of their number. -/
+/-- A word-held value whose bytes are in memory holds a word whose bytes they are: the number of
+the bytes, unless the value is a narrow signed scalar, whose word extends its sign. -/
 theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord ty = true)
     (enc : Ty.encodeIn width homeOf ty v = some bytes) :
     ty.admits width v = true ∧ ∃ w, wordOf homeOf ty v = some w ∧
-      bytes = Memory.natBytes w (ty.size width) ∧ (w < 256 ^ ty.size width ∨ ty.size width = width.bytes) := by
+      bytes = Memory.natBytes w (ty.size width) ∧
+      (w < 256 ^ ty.size width ∨ ty.size width = width.bytes ∨
+        ∃ n, ty = .scalar .i32 ∧ v = .scalar .i32 n ∧ n < 256 ^ ty.size width) := by
   cases ty <;> cases v <;> simp_all [Ty.isWord, Ty.encodeIn, Ty.encode, Ty.admits, wordOf, Ty.size,
-    Ty.shape] <;> grind [Layout.scalar_size_le]
+    Ty.shape]
+  case ref.ref => obtain ⟨a, h, rfl⟩ := enc; exact ⟨a, h, rfl⟩
+  case scalar.scalar s _ n =>
+    obtain ⟨⟨rfl, lt⟩, rfl⟩ := enc
+    have small := Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
+    refine ⟨lt, (natBytes_word s n).symm, ?_⟩
+    by_cases hs : s = .i32
+    · exact .inr (.inr ⟨hs, n, ⟨hs, rfl⟩, small⟩)
+    · exact .inl (by rw [Scalar.word_of_ne hs]; exact small)
 
 /-- The number of bytes `wordBytes` gives a word-held type is its size. -/
 theorem wordBytes_ok {k : Nat} {a a' : Alloc} (h : wordBytes width ty a = .ok (k, a')) :
@@ -167,18 +191,61 @@ theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     exact .inl ⟨_, Reaches.mov fst n op, op.eval fst.frame, OnlyFresh.refl _ _, admits, w, word,
       by simp [opWord]⟩
   case slot.mem n a o =>
+    simp only [copy, M.bind_ok] at lowered
+    obtain ⟨k, a₁, kOk, access, a₂, accessOk, lowered⟩ := lowered
+    obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
+    obtain ⟨wBytes, rfl⟩ := accessOf_ok accessOk
+    have pos : 0 < ty.size width := by rw [← wBytes]; exact Width.bytes_pos access
     obtain ⟨bytes, enc, fitsSrc, readable, read⟩ := holds
     obtain ⟨admits, w, word, rfl, small⟩ := encodeIn_word_inv fits enc
     have len := Ty.encodeIn_length width homeOf ty v _ enc
     rw [len] at fitsSrc readable read
-    refine .inl ⟨_, Reaches.load (ctx := ctx) (dst := n) (base := .slot a) (offset := o)
-      (effectiveAddr_of_fits pos (fitsSrc pos)) (by rw [wBytes]; exact readable), _,
-      OnlyFresh.refl _ _, admits, w, word, ?_⟩
-    simp only [Frame.set_slots, ↓reduceIte, wBytes, readNat_eq_bytesToNat, Flat.Operand.eval,
-      read, Layout.bytesToNat_natBytes]
-    rcases small with lt | eq
-    · rw [Nat.mod_eq_of_lt lt]
-    · exact BitVec.eq_of_toNat_eq (by simp [eq, Width.bytes, bits])
+    have load := Reaches.load (ctx := ctx) (dst := n) (base := .slot a) (offset := o)
+      (effectiveAddr_of_fits pos (fitsSrc pos)) (by rw [wBytes]; exact readable)
+    simp only [wBytes, readNat_eq_bytesToNat, Operand.eval_slot, read] at load
+    by_cases narrow : ∃ s, ty = .scalar s ∧ (s.signed && decide (s.bytes width < width.bytes)) = true
+    · -- a narrow signed scalar is sign-extended after the load
+      obtain ⟨s, rfl, sg⟩ := narrow
+      simp only [sg, ↓reduceIte, M.pure_ok] at lowered
+      obtain ⟨rfl, rfl⟩ := lowered
+      cases v <;> simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq,
+        reduceCtorEq] at admits
+      obtain ⟨rfl, lt⟩ := admits
+      simp only [wordOf, Option.some.injEq] at word; subst word
+      rename_i m
+      have mLt : m < 256 ^ s.bytes width := Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
+      have b8 : s.bytes width ≤ 8 := by cases s <;> simp [Scalar.bytes, Width.bytes, bits]
+      have pLe : 256 ^ s.bytes width ≤ 2 ^ width.bits :=
+        calc 256 ^ s.bytes width ≤ 256 ^ 8 := Nat.pow_le_pow_right (by decide) b8
+          _ = 2 ^ width.bits := by rw [bits]
+      have low : (BitVec.ofNat width.bits (Layout.bytesToNat (Memory.natBytes (s.word m)
+          (Ty.size width (.scalar s))))).toNat % 2 ^ (8 * s.bytes width) = m := by
+        rw [show Ty.size width (.scalar s) = s.bytes width from rfl, natBytes_word,
+          Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt mLt, BitVec.toNat_ofNat,
+          Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le mLt pLe), Nat.pow_mul]
+        exact Nat.mod_eq_of_lt mLt
+      refine .inl ⟨_, load.seq ⟨2, ?_⟩, BitVec.ofNat width.bits (s.word m), OnlyFresh.refl _ _,
+        by simp [Holds, Ty.admits, wordOf, lt]⟩
+      rw [exec_canonOf_word ctx 0 s n m _ (by simpa using low)]
+      simp
+    · -- any other word is loaded as it is
+      have : code = .load n access (.slot a) o ∧ a₂ = after := by
+        cases ty
+        case scalar s =>
+          have : ¬(s.signed = true ∧ s.bytes width < width.bytes) :=
+            fun h => narrow ⟨s, rfl, by simp [h]⟩
+          simp only [M.pure_ok, Bool.and_eq_true, decide_eq_true_eq, this,
+            ↓reduceIte] at lowered
+          exact ⟨lowered.1.symm, lowered.2⟩
+        all_goals simp only [M.pure_ok] at lowered; exact ⟨lowered.1.symm, lowered.2⟩
+      obtain ⟨rfl, rfl⟩ := this
+      refine .inl ⟨_, load, _, OnlyFresh.refl _ _, admits, w, word, ?_⟩
+      simp only [Frame.set_slots, ↓reduceIte, Layout.bytesToNat_natBytes]
+      rcases small with lt | eq | ⟨-, rfl, -⟩
+      · rw [Nat.mod_eq_of_lt lt]
+      · exact BitVec.eq_of_toNat_eq (by simp [eq, Width.bytes, bits])
+      · exact (narrow ⟨.i32, rfl, by simp [Scalar.signed, Scalar.bytes, Width.bytes, bits]⟩).elim
+
   case pair.pair g f =>
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 lowered
     have second := Reaches.mov (ctx := ctx)
@@ -232,6 +299,10 @@ theorem copy_work {alloc after : Alloc} (lowered : copy width ty src dest alloc 
   all_goals first
     | (obtain ⟨-, rfl⟩ := lowered; rfl)
     | (obtain ⟨_, _, h, _, _, h', -, rfl⟩ := lowered
+       rw [(accessOf_ok h').2, (wordBytes_ok h).2])
+    | (obtain ⟨_, _, h, _, _, h', load⟩ := lowered
+       obtain rfl : after = _ := by
+         cases ty <;> simp only [M.pure_ok] at load <;> exact load.2.symm
        rw [(accessOf_ok h').2, (wordBytes_ok h).2])
     | exact (flat _ _ _ _ rfl rfl).elim
 
@@ -292,7 +363,7 @@ theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st fst) {a 
     obtain ⟨⟨⟩, rfl⟩ := M.pure_ok.1 lowered
     simp only [Atom.eval] at value
     split at value <;> cases value
-    exact inPlace ⟨by simp [Ty.admits, *], n, rfl, rfl⟩ (by simp [srcSlots]) (by simp) (by simp)
+    exact inPlace ⟨by simp [Ty.admits, *], _, rfl, rfl⟩ (by simp [srcSlots]) (by simp) (by simp)
       rfl rfl
   | var idx =>
     simp only [Atom.eval] at value

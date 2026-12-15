@@ -20,9 +20,18 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   conversion that reinterprets or wraps, `UnOp.convW`, keeps the number modulo the target's size,
   `UnOp.convW_number`, which is a move for a 64-bit target and a mask for a narrower one, because
   every size divides `2^64`.
-- `Int32` is not built. Its canonical word would be sign-extended, which is not its number, so the
-  relation between a Core value and its Flat word, `wordOf` in `LowerSimInv`, would need a case for
-  it, and its shifts and widening would need sign extension in every backend.
+- An `Int32`'s Core number is its 32-bit pattern, but its word in a Flat slot is sign-extended,
+  `Scalar.word`, so `wordOf` in `LowerSimInv` gives `s.word n` and every other scalar's word stays
+  its number by `Scalar.word_of_ne`. `Lower.canonOf` makes a slot canonical from its low bits: a
+  mask for a narrow unsigned type, and a shift left by 32 and an arithmetic shift right by 32 for
+  `Int32`, used where a word comes from outside a slot, a parameter, a call's result and a load.
+  The operations then compute on canonical words, and `binWord_correct` and `un_reaches` in the
+  lowering proofs state the result as the canonical word of the Core result.
+- A word that crosses a call holds the value's number, as every other scalar's does: an `Int32`
+  argument is masked to 32 bits by `argWords`, and an `Int32` result by `emitReturn`, so
+  `ArgHolds` and `resultRepresents` did not change. The callee and the caller sign-extend it again
+  with `canonOf`. A `match` on an `Int32` is refused, since its cases are numbers and its word is
+  not, and a loop counter or checked arithmetic is never an `Int32`.
 - Checked arithmetic, `+?`, `-?` and `*?`, applies to `UInt64`, `UInt8` and `usize` only, by
   `Scalar.hasChecked`. A checked operation's `Result` is stored by code proved for a payload of a
   word or a byte, and an `Int64`'s overflow test is a different comparison.

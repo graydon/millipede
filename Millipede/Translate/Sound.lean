@@ -99,10 +99,11 @@ theorem binK_some {A : Type} {op : BinOp} {s : Core.Scalar} {a b : s.code.lean}
     (h : binK op s a b k = some r) :
     ∃ x, op.apply width s (s.nat a) (s.nat b) = some ((binResult op s).code.val x) ∧
       k x = some r := by
-  -- `Int64` has its own lemma; for the rest each case is a Lean operation, one through `Op` with
+  -- `Int64` and `Int32` have their own lemmas; for the rest each case is a Lean operation, one through `Op` with
   -- its obligation, or no operation
   cases s
   case i64 => exact binK_some_i64 width h
+  case i32 => exact binK_some_i32 width h
   all_goals cases op <;> simp only [binK] at h
   all_goals first
     | (cases h; done)

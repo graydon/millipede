@@ -127,12 +127,21 @@ mp def signedOf (x : UInt64) : Int64 := bitsToInt64 x
 mp def wordOf (x : Int64) : UInt64 := bitsToUInt64 x
 mp def toSize (x : Int64) requires 0 ≤ x ∧ x ≤ 4294967295 : usize := x.toUsize
 
-/-- error: a negative numeral is an Int64, but UInt64 is expected -/
+/-! An `Int32` is held as its 32-bit pattern, sign-extended in its word. -/
+
+mp def negate32 (x : Int32) requires -100 ≤ x ∧ x ≤ 100 : Int32 := x * -1
+mp def half32 (x : Int32) : Int32 := x >>> 1
+mp def below32 (x : Int32) : Bool := x < -1
+mp def flip32 (x : Int32) : Int32 := ~~~x
+mp def wide32 (x : Int32) : Int64 := x.toInt64
+mp def narrow32 (x : Int64) requires -2147483648 ≤ x ∧ x ≤ 2147483647 : Int32 := x.toInt32
+
+/-- error: a negative numeral is signed, but UInt64 is expected -/
 #guard_msgs in
 mp def negWord (x : UInt64) : UInt64 := x + -1
 
 /--
-error: checked arithmetic applies to unsigned types; an Int64's arithmetic has the obligation that its result fits
+error: checked arithmetic applies to unsigned types; a signed type's arithmetic has the obligation that its result fits
 -/
 #guard_msgs in
 mp def checkedSigned (x : Int64) : Result Unit Int64 := x +? 1

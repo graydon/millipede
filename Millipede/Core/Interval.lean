@@ -44,7 +44,7 @@ def Scalar.minSize : Scalar → Nat
   | .bool => 2
   | .usize => 2 ^ 32
   | .i64 => 2 ^ 64
-  | .u32 => 2 ^ 32
+  | .u32 | .i32 => 2 ^ 32
 
 /-- The largest number of a scalar type on any target. -/
 def Scalar.maxAll : Scalar → Nat
@@ -52,7 +52,7 @@ def Scalar.maxAll : Scalar → Nat
   | .u8 => 255
   | .bool => 1
   | .usize | .i64 => 2 ^ 64 - 1
-  | .u32 => 2 ^ 32 - 1
+  | .u32 | .i32 => 2 ^ 32 - 1
 
 /-- The size of a scalar type on every target is at most its size on any one. -/
 theorem Scalar.minSize_le (width : Width) (s : Scalar) : s.minSize ≤ s.size width := by

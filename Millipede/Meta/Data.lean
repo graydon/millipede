@@ -50,6 +50,8 @@ instance : Data usize := ⟨.usize, fun n => .usize n⟩
 /-- An `Int64` is held as its two's-complement pattern. -/
 instance : Data Int64 := ⟨.i64, fun x => .i64 x.toBitVec.toNat⟩
 instance : Data UInt32 := ⟨.u32, fun x => .scalar .u32 x.toNat⟩
+/-- An `Int32` is held as its two's-complement pattern. -/
+instance : Data Int32 := ⟨.i32, fun x => .scalar .i32 x.toBitVec.toNat⟩
 instance : Data Unit := ⟨.unit, fun _ => .unit⟩
 
 /-- `Empty` has no values; it is the type of what a loop without `return` returns. -/
@@ -73,6 +75,7 @@ instance {α β : Type} [Data α] [Data β] : Data (α × β) :=
 @[simp] theorem Data.toVal_usize (n : usize) : Data.toVal n = .usize n := (rfl)
 @[simp] theorem Data.toVal_i64 (x : Int64) : Data.toVal x = .i64 x.toBitVec.toNat := (rfl)
 @[simp] theorem Data.toVal_u32 (x : UInt32) : Data.toVal x = .scalar .u32 x.toNat := (rfl)
+@[simp] theorem Data.toVal_i32 (x : Int32) : Data.toVal x = .scalar .i32 x.toBitVec.toNat := (rfl)
 @[simp] theorem Data.toVal_unit (u : Unit) : Data.toVal u = .unit := (rfl)
 @[simp] theorem Data.toVal_ok {ε α : Type} [Data ε] [Data α] (a : α) :
     Data.toVal (Result.ok a : Result ε α) = Core.Val.ok (Data.toVal a) := (rfl)
@@ -103,6 +106,8 @@ instance : Data.Inj usize := ⟨fun _ _ h => (Core.Val.scalar.inj h).2⟩
 instance : Data.Inj Int64 :=
   ⟨fun _ _ h => Int64.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
 instance : Data.Inj UInt32 := ⟨fun _ _ h => UInt32.toNat_inj.mp (Core.Val.scalar.inj h).2⟩
+instance : Data.Inj Int32 :=
+  ⟨fun _ _ h => Int32.toBitVec_inj.mp (BitVec.eq_of_toNat_eq (Core.Val.scalar.inj h).2)⟩
 instance : Data.Inj Unit := ⟨fun _ _ _ => rfl⟩
 
 instance {α : Type} {n : Nat} [Data α] [Data.Inj α] : Data.Inj (Arr α n) :=
@@ -182,6 +187,9 @@ instance : Data.Fits Int64 :=
 instance : Data.Fits UInt32 :=
   ⟨fun _ a => by
     have := a.toNat_lt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
+instance : Data.Fits Int32 :=
+  ⟨fun _ a => by
+    have := a.toBitVec.isLt; simp [Data.ty, Core.Ty.admits, Core.Scalar.size]; exact decide_eq_true (by omega)⟩
 instance : Data.Fits Bool :=
   ⟨fun _ a => by cases a <;> simp [Data.ty, Core.Ty.admits, Core.Scalar.size]⟩
 instance : Data.Fits Unit := ⟨fun _ _ => rfl⟩

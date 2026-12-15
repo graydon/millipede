@@ -69,6 +69,7 @@ class Signed (α : Type) where
   max : Int
 
 instance : Signed Int64 := ⟨Int64.toInt, -9223372036854775808, 9223372036854775807⟩
+instance : Signed Int32 := ⟨Int32.toInt, -2147483648, 2147483647⟩
 
 /-! Each checked operation is tagged `@[spec]`, so `vcgen` unfolds it to a test whose failing
 branch makes the operation's obligation a goal. -/
@@ -152,6 +153,10 @@ not negative and below the width. -/
 /-- `x.toInt64` of a size, defined when it is at most `sizeMax`, as every size of a run is. -/
 @[spec] def usizeToI64 (x : usize) : Option Int64 :=
   if x ≤ sizeMax then pure (Int64.ofNat x) else throw ()
+
+/-- `x.toInt32` of an `Int64`, defined when it lies in `Int32`. -/
+@[spec] def i64ToI32 (x : Int64) : Option Int32 :=
+  if -2147483648 ≤ x.toInt ∧ x.toInt ≤ 2147483647 then pure x.toInt32 else throw ()
 
 /-- `x.toUInt32` of a word, defined when the word is below `2^32`. -/
 @[spec] def wordToU32 (x : UInt64) : Option UInt32 :=
@@ -247,6 +252,16 @@ instance : Counter Int64 where
     simp only [Scalar.toNat] at h ⊢
     rw [Int64.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
 
+/-- An `Int32` counts by its two's-complement pattern, which is how Core reads its number. -/
+instance : Scalar Int32 := ⟨fun x => x.toBitVec.toNat, 2 ^ 32⟩
+
+instance : Counter Int32 where
+  ofNat := Int32.ofNat
+  toNat_ofNat n x h := by
+    have := x.toBitVec.isLt
+    simp only [Scalar.toNat] at h ⊢
+    rw [Int32.toBitVec_ofNat', BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+
 @[simp, grind =] theorem Scalar.toNat_u64 (x : UInt64) : Scalar.toNat x = x.toNat := (rfl)
 @[simp, grind =] theorem Scalar.toNat_u8 (x : UInt8) : Scalar.toNat x = x.toNat := (rfl)
 @[simp, grind =] theorem Scalar.toNat_usize (x : usize) : Scalar.toNat x = x := (rfl)
@@ -258,6 +273,17 @@ instance : Counter Int64 where
 @[simp, grind =] theorem Signed.toInt_i64 (x : Int64) : Signed.toInt x = x.toInt := (rfl)
 @[simp, grind =] theorem Signed.min_i64 : Signed.min Int64 = -9223372036854775808 := (rfl)
 @[simp, grind =] theorem Signed.max_i64 : Signed.max Int64 = 9223372036854775807 := (rfl)
+@[simp, grind =] theorem Signed.toInt_i32 (x : Int32) : Signed.toInt x = x.toInt := (rfl)
+@[simp, grind =] theorem Signed.min_i32 : Signed.min Int32 = -2147483648 := (rfl)
+@[simp, grind =] theorem Signed.max_i32 : Signed.max Int32 = 2147483647 := (rfl)
+
+/-- An `Int32`'s order is its integer's. -/
+@[grind =] theorem Signed.le_i32 (a b : Int32) : (a ≤ b) = (a.toInt ≤ b.toInt) :=
+  propext Int32.le_iff_toInt_le
+
+/-- An `Int32`'s strict order is its integer's. -/
+@[grind =] theorem Signed.lt_i32 (a b : Int32) : (a < b) = (a.toInt < b.toInt) :=
+  propext Int32.lt_iff_toInt_lt
 
 /-- An `Int64`'s order is its integer's, which `grind` reads where a body compares `Int64`s. -/
 @[grind =] theorem Signed.le_i64 (a b : Int64) : (a ≤ b) = (a.toInt ≤ b.toInt) :=
