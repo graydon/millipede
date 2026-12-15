@@ -292,6 +292,184 @@ static void run_x25519(const uint64_t *nums, int count) {
   }
 }
 
+/* WireGuard's cookies of Millipede/Examples/WgCookie.lean and the responder's half of its handshake
+   of Millipede/Examples/WgResponder.lean, with the initiator's half of WgHandshake.lean. A Bool is
+   returned in a byte. */
+extern void wg_hchacha20(const uint8_t *key, const uint8_t *nonce, uint8_t *out)
+    __asm__("Millipede.Examples.Wg.hchacha20");
+extern uint8_t wg_xseal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
+                        uint64_t aad_len, const uint8_t *pt, uint64_t pt_len, uint8_t *out,
+                        uint64_t out_len) __asm__("Millipede.Examples.Wg.xaeadSeal");
+extern uint8_t wg_xopen(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
+                        uint64_t aad_len, const uint8_t *ct, uint64_t ct_len, const uint8_t *tag,
+                        uint64_t tag_len, uint8_t *out, uint64_t out_len)
+    __asm__("Millipede.Examples.Wg.xaeadOpen");
+extern void wg_cookie_key(const uint8_t *pub, uint8_t *out) __asm__("Millipede.Examples.Wg.cookieKey");
+extern void wg_make_cookie(const uint8_t *secret, const uint8_t *addr, uint8_t *out)
+    __asm__("Millipede.Examples.Wg.makeCookie");
+extern void wg_mac2_of(const uint8_t *cookie, const uint8_t *msg, uint64_t len, uint8_t *out)
+    __asm__("Millipede.Examples.Wg.mac2Of");
+extern uint8_t wg_seal_cookie(const uint8_t *key, const uint8_t *nonce, const uint8_t *cookie,
+                              const uint8_t *mac1, uint8_t *out)
+    __asm__("Millipede.Examples.Wg.sealCookie");
+extern uint8_t wg_open_cookie(const uint8_t *key, const uint8_t *reply, uint64_t len,
+                              const uint8_t *mac1, uint8_t *cookie)
+    __asm__("Millipede.Examples.Wg.openCookie");
+extern void wg_mac1(const uint8_t *pub, const uint8_t *msg, uint64_t len, uint8_t *out)
+    __asm__("Millipede.Examples.Wg.mac1");
+extern uint8_t wg_mac1_ok(const uint8_t *pub, const uint8_t *msg, uint64_t len)
+    __asm__("Millipede.Examples.Wg.mac1Ok");
+extern uint8_t wg_mac2_ok(const uint8_t *cookie, const uint8_t *msg, uint64_t len)
+    __asm__("Millipede.Examples.Wg.mac2Ok");
+
+/* The vectors of sections 2.2.1 and A.3.1 of draft-irtf-cfrg-xchacha-03, which the case of seed
+   0 runs: the key and nonce of HChaCha20, and the nonce of XChaCha20-Poly1305, whose key, additional
+   data and plaintext are those of RFC 8439 that the case `aead` runs. */
+static const uint8_t hchacha_nonce[16] = {0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0,
+                                          0x31, 0x41, 0x59, 0x27};
+
+/* Run a line that holds a seed, the length of a plaintext, up to 256, and one more than the
+   position of a byte to flip in the sealed message before it is opened, or 0. Print the subkey of
+   HChaCha20, the result of XChaCha20-Poly1305's seal and its bytes, the result of its open and the
+   plaintext, or whether the output kept its bytes, then the cookie key, a cookie, a second MAC,
+   a cookie reply sealed and opened, and the checks of both MACs of a message carrying them, right
+   and with a bit flipped. */
+static uint8_t ck_pt[300], ck_sealed[320], ck_out[300], ck_msg[148];
+static void run_cookie(const uint64_t *nums) {
+  uint64_t seed = nums[0], pt_len = nums[1] > 256 ? 256 : nums[1], tamper = nums[2];
+  uint8_t key[32], nonce[24], aad[16], out[32], hkey[32], hnonce[24], m[16];
+  uint64_t aad_len = 16;
+  for (uint64_t j = 0; j < 32; j++) key[j] = gen(seed, 0, j);
+  for (uint64_t j = 0; j < 24; j++) nonce[j] = gen(seed, 1, j);
+  for (uint64_t j = 0; j < 16; j++) aad[j] = gen(seed, 2, j);
+  for (uint64_t j = 0; j < pt_len; j++) ck_pt[j] = gen(seed, 3, j);
+  memcpy(hkey, key, 32);
+  memcpy(hnonce, nonce, 24);
+  if (seed == 0) {
+    static const uint8_t a[12] = {0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3,
+                                  0xc4, 0xc5, 0xc6, 0xc7};
+    for (int j = 0; j < 32; j++) key[j] = (uint8_t)(0x80 + j), hkey[j] = (uint8_t)j;
+    for (int j = 0; j < 24; j++) nonce[j] = (uint8_t)(0x40 + j);
+    memcpy(hnonce, hchacha_nonce, 16);
+    memcpy(aad, a, 12);
+    aad_len = 12;
+    memcpy(ck_pt, rfc_plaintext, sizeof rfc_plaintext - 1);
+    pt_len = sizeof rfc_plaintext - 1;
+  }
+  wg_hchacha20(hkey, hnonce, out);
+  print_bytes(out, 32);
+  memset(ck_sealed, 0, sizeof ck_sealed);
+  uint8_t ok = wg_xseal(key, nonce, aad, aad_len, ck_pt, pt_len, ck_sealed, pt_len + 16);
+  printf(" %u", ok);
+  print_bytes(ck_sealed, pt_len + 16);
+  if (tamper > 0 && tamper <= pt_len + 16) ck_sealed[tamper - 1] ^= 1;
+  memset(ck_out, 0xaa, sizeof ck_out);
+  ok = wg_xopen(key, nonce, aad, aad_len, ck_sealed, pt_len, ck_sealed + pt_len, 16, ck_out,
+                pt_len);
+  printf(" %u", ok);
+  if (ok) print_bytes(ck_out, pt_len);
+  else {
+    int kept = 1;
+    for (uint64_t i = 0; i < pt_len; i++) kept &= ck_out[i] == 0xaa;
+    printf(kept ? " kept" : " changed");
+  }
+  wg_cookie_key(key, out);
+  print_bytes(out, 32);
+  uint8_t cookie[16], reply[64], opened[16];
+  wg_make_cookie(key, nonce, cookie);
+  print_bytes(cookie, 16);
+  wg_mac2_of(cookie, ck_pt, pt_len, m);
+  print_bytes(m, 16);
+  memset(reply, 0, sizeof reply);
+  reply[0] = 3;
+  memcpy(reply + 8, nonce, 24);
+  ok = wg_seal_cookie(out, nonce, cookie, aad, reply + 32);
+  printf(" %u", ok);
+  print_bytes(reply + 32, 32);
+  if (tamper > 0 && tamper <= 64) reply[tamper - 1] ^= 1;
+  memset(opened, 0xaa, sizeof opened);
+  ok = wg_open_cookie(out, reply, 64, aad, opened);
+  printf(" %u", ok);
+  print_bytes(opened, 16);
+  for (uint64_t j = 0; j < 148; j++) ck_msg[j] = gen(seed, 4, j);
+  wg_mac1(key, ck_msg, 116, ck_msg + 116);
+  wg_mac2_of(cookie, ck_msg, 132, ck_msg + 132);
+  print_bytes(ck_msg + 116, 32);
+  printf(" %u %u", wg_mac1_ok(key, ck_msg, 148), wg_mac2_ok(cookie, ck_msg, 148));
+  ck_msg[seed % 148] ^= 1;
+  printf(" %u %u\n", wg_mac1_ok(key, ck_msg, 148), wg_mac2_ok(cookie, ck_msg, 148));
+}
+
+/* The handshake's messages. `initiation` and `consume` are the initiator's of WgHandshake.lean,
+   with the public keys of both peers in a `Statics`; `consumeInit` and `respond` the responder's,
+   with what it keeps of an initiation in an `Init`. */
+struct statics { uint8_t pub[32], peer[32]; };
+struct init { uint8_t peer[32], stamp[12], ck[32], h[32], epub[32]; uint64_t sender; };
+extern uint8_t wg_initiation(const struct statics *keys, const uint8_t *priv, const uint8_t *eph,
+                             uint64_t sender, const uint8_t *ts, uint8_t *ck, uint8_t *h,
+                             uint8_t *msg) __asm__("Millipede.Examples.Wg.initiation");
+extern uint8_t wg_consume(const struct statics *keys, const uint8_t *priv, const uint8_t *psk,
+                          const uint8_t *eph, const uint8_t *ck0, const uint8_t *h0,
+                          const uint8_t *resp, uint64_t len, uint8_t *send, uint8_t *recv)
+    __asm__("Millipede.Examples.Wg.consume");
+extern uint8_t wg_consume_init(const uint8_t *priv, const uint8_t *pub, const uint8_t *msg,
+                               uint64_t len, struct init *init)
+    __asm__("Millipede.Examples.Wg.consumeInit");
+extern uint8_t wg_respond(const uint8_t *psk, const uint8_t *eph, const struct init *init,
+                          uint64_t index, uint8_t *msg, uint8_t *send, uint8_t *recv)
+    __asm__("Millipede.Examples.Wg.respond");
+extern uint8_t wg_stamp_after(const uint8_t *a, const uint8_t *b)
+    __asm__("Millipede.Examples.Wg.stampAfter");
+
+/* Run a line that holds a seed and one more than the position of a byte of the initiation to flip
+   before the responder takes it, or 0. Print the initiation, what the responder takes from it,
+   the response with both transport keys of the responder, and the initiator's result with its
+   keys, then three comparisons of timestamps. */
+static void run_noise(const uint64_t *nums) {
+  uint64_t seed = nums[0], tamper = nums[1];
+  uint8_t spriv_i[32], spriv_r[32], psk[32], epriv_i[32], epriv_r[32], ts[12], ts2[12];
+  uint8_t ck[32], h[32], msg[256], resp[256], send_r[32], recv_r[32], send_i[32], recv_i[32];
+  struct statics keys;
+  struct init init;
+  for (int j = 0; j < 32; j++) {
+    spriv_i[j] = gen(seed, 0, j);
+    spriv_r[j] = gen(seed, 1, j);
+    psk[j] = gen(seed, 2, j);
+    epriv_i[j] = gen(seed, 3, j);
+    epriv_r[j] = gen(seed, 4, j);
+  }
+  for (int j = 0; j < 12; j++) ts[j] = gen(seed, 5, j);
+  uint64_t sender = (seed * 7919 + 1) & 0xffffffff, index = (seed * 104729 + 3) & 0xffffffff;
+  x_public_key(spriv_i, keys.pub);
+  x_public_key(spriv_r, keys.peer);
+  memset(msg, 0, sizeof msg);
+  uint8_t ok = wg_initiation(&keys, spriv_i, epriv_i, sender, ts, ck, h, msg);
+  printf("%u", ok);
+  print_bytes(msg, 148);
+  if (tamper > 0 && tamper <= 148) msg[tamper - 1] ^= 1;
+  memset(&init, 0, sizeof init);
+  ok = wg_consume_init(spriv_r, keys.peer, msg, 148, &init);
+  printf(" %u", ok);
+  if (ok) {
+    print_bytes(init.peer, 32);
+    print_bytes(init.stamp, 12);
+    printf(" %" PRIu64, init.sender);
+    memset(resp, 0, sizeof resp);
+    ok = wg_respond(psk, epriv_r, &init, index, resp, send_r, recv_r);
+    printf(" %u", ok);
+    print_bytes(resp, 92);
+    print_bytes(send_r, 32);
+    print_bytes(recv_r, 32);
+    ok = wg_consume(&keys, spriv_i, psk, epriv_i, ck, h, resp, 92, send_i, recv_i);
+    printf(" %u", ok);
+    print_bytes(send_i, 32);
+    print_bytes(recv_i, 32);
+  }
+  memcpy(ts2, ts, 12);
+  ts2[11 - seed % 12] ^= 1;
+  printf(" %u %u %u\n", wg_stamp_after(ts, ts), wg_stamp_after(ts2, ts), wg_stamp_after(ts, ts2));
+}
+
 /* Run a line of arena operations, pairs of an operation and its argument, from an empty arena:
    1 allocates, 2 reads, and 3 resets a bump arena or frees a key of a pool. */
 static void run_arena(int pool, const uint64_t *nums, int count) {
@@ -368,6 +546,14 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(name, "x25519")) {
       run_x25519(nums, count);
+      continue;
+    }
+    if (!strcmp(name, "cookie")) {
+      run_cookie(nums);
+      continue;
+    }
+    if (!strcmp(name, "noise")) {
+      run_noise(nums);
       continue;
     }
     if (!strcmp(name, "bump") || !strcmp(name, "pool")) {

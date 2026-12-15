@@ -3,6 +3,7 @@ module
 public import Millipede.Examples.WgConfig
 public import Millipede.Examples.WgProto
 public import Millipede.Examples.WgReplay
+public import Millipede.Examples.WgResponder
 public import Millipede.Lib.Args
 
 /-!
@@ -10,10 +11,13 @@ public import Millipede.Lib.Args
 
 The root of `wg` of `Examples/Wg.lean` and the functions that read its command line, its
 configuration, its random bytes and the clock, and open its socket and its device. The root is an
-interface record, `Iface`, a peer record, `Peer`, and the buffers. The peer record keeps what one
-peer needs: its configuration, the handshake in progress, the current and previous sessions, each
-with its keys, its counters and its window of counters received, the timers, and `mon`, the state
-of the monitor `protocol` of `Examples/WgProto.lean` that the trace so far has reached.
+interface record, `Iface`, a peer record, `Peer`, the datagram received, `Rx`, and the other
+buffers. The peer record keeps what one peer needs: its configuration, the handshake in progress,
+the current and previous sessions and the session that a response it was sent started, each with
+its keys, its counters and its window of counters received, the timers, the latest timestamp of its
+initiations, and `mon`, its state in the monitor `protocol` of `Examples/WgProto.lean` that the
+trace so far has reached. The interface keeps the number of datagrams received, `recvs`, and the
+datagram buffer keeps the first byte of the latest, which are the rest of the monitor's state.
 
 The root keeps the keys as bytes. A variable has one label, so a root holding a secret key would
 make the datagrams and counters secret too, and the step could not branch on them; the handshake's
@@ -65,6 +69,8 @@ public structure Session where
 public structure Handshake where
   /-- whether an initiation waits for its response -/
   active : Bool
+  /-- whether the initiation is sent again when its response is late -/
+  retry : Bool
   /-- the index of the initiation -/
   sender : UInt64
   /-- the ephemeral private key -/
@@ -77,8 +83,6 @@ public structure Handshake where
   sentAt : UInt64
   /-- when the first initiation of this attempt was sent -/
   startedAt : UInt64
-  /-- the random delay in milliseconds added to the wait for the response -/
-  jitter : UInt64
   deriving Data
 
 /-- The timers of a peer and its count of sessions. This is data. -/
@@ -93,33 +97,37 @@ public structure Timers where
   lastSent : UInt64
   /-- the number of sessions started -/
   sessions : UInt64
+  /-- the random delay in milliseconds added to the wait for a response -/
+  jitter : UInt64
   deriving Data
 
-/-- The state of the monitor `protocol` that the trace so far has reached. This is data, written
-only together with the events that move the monitor. -/
+/-- A peer's state in the monitor `protocol` that the trace so far has reached. This is data,
+written only together with the events that move the monitor. -/
 public structure Mon where
   /-- whether an initiation was sent from which no session has started -/
   pending : Bool
-  /-- whether a datagram of a response's type arrived after the latest initiation -/
-  answered : Bool
+  /-- the number of datagrams received before the latest initiation was sent -/
+  sentAt : UInt64
+  /-- whether a response was sent from which no session has started -/
+  responded : Bool
   /-- whether a session has started -/
   live : Bool
   /-- the least counter the next transport message may carry -/
   next : UInt64
   deriving Data
 
-/-- What the configuration says of a peer. This is data. -/
-public structure PeerConf where
-  /-- the two static public keys -/
-  statics : Statics
-  /-- the pre-shared key -/
-  psk : Arr UInt8 32
-  /-- the peer's address, a `sockaddr_in` -/
-  endpoint : Arr UInt8 16
-  /-- the networks the peer may send from -/
-  allowed : Allowed
-  /-- the interval of persistent keepalives, or 0 -/
-  keepalive : UInt64
+/-- What `wg` remembers of a peer's handshake messages: the latest initiation's timestamp as
+responder, and as initiator the first MAC of its latest initiation and the latest cookie the peer
+sent. This is data. -/
+public structure Marks where
+  /-- the TAI64N timestamp of the latest initiation taken, which a later one must exceed -/
+  stamp : Arr UInt8 12
+  /-- the first MAC of the latest initiation sent, which a cookie reply is sealed to -/
+  mac1 : Arr UInt8 16
+  /-- the latest cookie received -/
+  cookie : Arr UInt8 16
+  /-- when the cookie was received, or 0 when none was -/
+  cookieAt : UInt64
   deriving Data
 
 /-- A peer. This is data. -/
@@ -132,10 +140,14 @@ public structure Peer where
   cur : Session
   /-- the session before it, still received in -/
   prev : Session
+  /-- the session a response started, which becomes current when its first message arrives -/
+  next : Session
   /-- the timers -/
   timers : Timers
   /-- the monitor's state -/
   mon : Mon
+  /-- the latest initiation taken -/
+  marks : Marks
   deriving Data
 
 /-- The interface. This is data. -/
@@ -148,18 +160,30 @@ public structure Iface where
   rand : UInt64
   /-- the static private key -/
   priv : Arr UInt8 32
+  /-- the static public key -/
+  pub : Arr UInt8 32
+  /-- the number of peers of the configuration, the first slots of the table -/
+  peers : UInt64
   /-- the limits of a session -/
   limits : Limits
   /-- the time, in milliseconds, read at the start of the step -/
   now : UInt64
+  /-- the number of datagrams received -/
+  recvs : UInt64
+  /-- the networks of every peer -/
+  routes : Routes
+  deriving Data
+
+/-- The datagram received. This is data. -/
+public structure Rx where
+  /-- the latest datagram received, whose first byte the monitor reads -/
+  datagram : Arr UInt8 2048
+  /-- the address of its sender -/
+  src : Arr UInt8 16
   deriving Data
 
 /-- The buffers. This is data. -/
 public structure Bufs where
-  /-- the last datagram received -/
-  datagram : Arr UInt8 2048
-  /-- the address of its sender -/
-  src : Arr UInt8 16
   /-- the transport message being sent -/
   out : Arr UInt8 2048
   /-- the packet read from or written to the device -/
@@ -170,8 +194,10 @@ public structure Bufs where
   fds : Arr UInt8 16
   /-- the keys a response derived -/
   keys : KeyPair
-  /-- the random bytes of an initiation -/
+  /-- the random bytes of a handshake message -/
   rnd : Arr UInt8 64
+  /-- the initiation being answered -/
+  init : Init
   deriving Data
 
 /-- What the program reads as it starts. This is data. -/
@@ -179,7 +205,7 @@ public structure Input where
   /-- the command line -/
   line : Arr UInt8 4096
   /-- the configuration's text -/
-  text : Arr UInt8 4096
+  text : Arr UInt8 textSize
   /-- the configuration -/
   conf : Conf
   deriving Data
@@ -188,31 +214,33 @@ public structure Input where
 public structure WgRoot where
   /-- the interface -/
   iface : Iface
-  /-- the peer -/
-  peer : Peer
+  /-- the peers, by slot -/
+  peers : Arr Peer 16
+  /-- the datagram received -/
+  rx : Rx
   /-- the buffers -/
   bufs : Bufs
   /-- what the program reads as it starts -/
   input : Input
   deriving Data
 
-/-- The monitor's state that `m` holds. -/
-@[expose] public def Mon.phase (m : Mon) : Phase := ⟨m.pending, m.answered, m.live, m.next.toNat⟩
+/-- The peer's state in the monitor that `m` holds. -/
+@[expose] public def Mon.phase (m : Mon) : PeerPhase :=
+  ⟨m.pending, m.sentAt.toNat, m.responded, m.live, m.next.toNat⟩
+
+/-- What the monitor knows of the datagrams received, from the interface's count and the first
+byte of the latest datagram. -/
+@[expose] public def ctxOf (iface : Iface) (rx : Rx) : Ctx :=
+  ⟨iface.recvs.toNat, rx.datagram[0].toNat⟩
 
 /-- The session `s` is used only after the monitor `m` has seen it start, with a counter the
 monitor allows. -/
 @[expose] public def Session.Covers (s : Session) (m : Mon) : Prop :=
   s.valid = true → m.live = true ∧ m.next.toNat ≤ s.sendNext.toNat
 
-/-- The handshake `hs` waits for a response only when the monitor `m` knows an initiation is
-pending. -/
-@[expose] public def Handshake.Waits (hs : Handshake) (m : Mon) : Prop :=
-  hs.active = true → m.pending = true
-
 /-- The peer's progress is consistent with the monitor: the current session is used only after
-the monitor has seen it start, with a counter the monitor allows, and an initiation waits for a
-response only when the monitor knows it is pending. -/
-@[expose] public def Peer.Inv (p : Peer) : Prop := p.cur.Covers p.mon ∧ p.hs.Waits p.mon
+the monitor has seen it start, with a counter the monitor allows. -/
+@[expose] public def Peer.Inv (p : Peer) : Prop := p.cur.Covers p.mon
 
 /-! ## Reading bytes -/
 
@@ -246,8 +274,8 @@ mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
 /-- Reading a clock or a file, polling, or opening and setting up a descriptor neither sends nor
 receives a datagram nor starts a session. -/
 theorem quiet_cfn {e : Event} {name : String} (h : e.call.name = .cfn name)
-    (other : name ≠ "mp_recvfrom") : Quiet e :=
-  quiet_of_name (by simp [h]) (by simp [h, other]) (by simp [h])
+    (other : name ≠ "mp_recvfrom") (other' : name ≠ "mp_send") : Quiet e :=
+  quiet_of_name (by simp [h, other']) (by simp [h, other]) (by simp [h])
 
 -- Read the clock `clock` into the `timespec` `tsp`: false when it cannot be read.
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
