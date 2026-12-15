@@ -284,6 +284,9 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   have ltx := start.inv.atom_lt (Atom.evalScalar_eval hx)
   have lty := start.inv.atom_lt (Atom.evalScalar_eval hy)
   obtain ⟨fst₂, reach, reach₂, operands⟩ := operands_reach start.inv h₁ h₂ hx hy
+  -- checked arithmetic is on unsigned types, whose words are their numbers
+  have notI32 : ty ≠ .i32 := by
+    have := CheckedOp.hasChecked_of_apply applied; rintro rfl; simp [Scalar.hasChecked] at this
   have g₁ := grows_atomOperand _ _ _ _ _ h₁
   have g₂ := grows_atomOperand _ _ _ _ _ h₂
   have resNotUnit : Ty.result .unit (.scalar ty) = .unit → res = .unit := by simp
@@ -302,7 +305,8 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
     have addrBelow : addr < m₂.nextSlot := Nat.lt_of_lt_of_le
       ((hd ▸ start.dest).reads addr (by simp [destReads])) (g₁.trans g₂).slots
     have computeReady : ComputeReady ⟨64, valid⟩ fst₂ a b x y m₂.nextSlot ty :=
-      ⟨operands.first, operands.second,
+      ⟨by simpa [Scalar.word_of_ne notI32] using operands.first,
+        by simpa [Scalar.word_of_ne notI32] using operands.second,
         fun j h => Nat.lt_of_lt_of_le (atomOperand_below start.inv (h ▸ h₁)) g₂.slots,
         fun j h => atomOperand_below (start.inv.realloc (start.inv.allocated.grow g₁)) (h ▸ h₂),
         ltx, lty, by

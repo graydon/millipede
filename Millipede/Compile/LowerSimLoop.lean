@@ -506,7 +506,9 @@ theorem LoopRun.Head.enter (ok : r.Ok) (head : r.Head i st fst) (below : i < r.u
     have holds : Holds width (homeIn r.run r.low.scope) { fst with frame := fst.frame.set r.code.test 1 }
         (varCell r.run.dataAddr (r.code.counterVar r.ty)) (.scalar r.ty i) := by
       simp only [varCell, LoopCode.counterVar, homeEq]
-      exact ⟨by simp [Ty.admits, ok.counterSize, head.small], i, rfl, by simp [head.counter]⟩
+      have notI32 : r.ty ≠ .i32 := fun h => by have := ok.counterSize; simp [h, Scalar.size] at this
+      exact ⟨by simp [Ty.admits, ok.counterSize, head.small], _, rfl,
+        by simp [head.counter, Scalar.word_of_ne notI32]⟩
     exact ⟨_, storeEq ▸ Reaches.skip _, (invT.push ok.freshHome holds down).withLoop true, keepsT,
       by simp [head.counter], by simp [head.bound]⟩
 
@@ -698,6 +700,9 @@ theorem loop_sim (width : Width) {ty : Scalar} {lo hi : Atom} {limit : Nat} {bod
     obtain ⟨fuelHi, fst₂, execHi, freshHi, hiWord⟩ :=
       atomOperand_word ((freshLo.inv invT).realloc (before.inv.allocated.grow growsLo)) codeOk.hi
         hiVal
+    -- a counter is a size or a word, whose words are its numbers
+    have notI32 : ty ≠ .i32 := by rcases counterTy with rfl | rfl <;> decide
+    rw [Scalar.word_of_ne notI32] at loWord hiWord
     -- the bound's and the counter's slots get the bounds' numbers
     let fst₃ : Flat.State width.bits :=
       { fst₂ with frame := fst₂.frame.set c.bound (c.hiOp.eval fst₂.frame) }
