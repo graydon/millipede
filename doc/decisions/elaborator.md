@@ -199,8 +199,8 @@ describes the proofs of the compiler.
   runs or cites, so none starts until those are compiled and linked, about 135 s into a clean
   build, while the proofs about the compiler build beside the programs. `scripts/build-profile.sh`
   prints the times and the critical path. The longest chain after the shared object runs through
-  `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgPeer` takes about
-  150 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
+  `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgHandshake` and
+  `WgRecv` take about 105 and 90 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
   `GzipTool`. The LZ4 codec has a function for each part of a sequence, and its modules
   `Lz4Decode` and `Lz4Encode` take about 35 and 120 s.
 
@@ -220,6 +220,13 @@ describes the proofs of the compiler.
 - Outside a body `#b"…"` and `#x"…"` expand to the `Vector UInt8 n` of their bytes, so a contract
   can state test vectors in hex. `"text"` stays Lean's `String` there, because Lean gives that
   syntax its own meaning.
+- A fill, `.replicate n x` or `Vector.replicate n x`, and a join `a ++ b` of literals are expanded
+  by the same path into one array literal, so a fill adds nothing to Core either. The spelling is
+  Lean's own, which keeps a contract's meaning of it the same as a body's. A fill copies only a
+  numeral or a character, since copying an expression with effects would run them `n` times, and
+  `++` joins only literals, since a join of arrays held in variables would be a copy that Core does
+  not have. At most one fill takes its count `_` from the expected array type.
+  `Tests/MetaLiterals` compares each form with its twin written out.
 
 ## Known limits
 
