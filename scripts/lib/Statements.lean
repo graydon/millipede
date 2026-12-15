@@ -388,8 +388,10 @@ def line (env : Environment) (info : ConstantInfo) : IO String := do
     out := out ++ s!" := {← render env d.value} #{vh}"
   return out
 
-/-- Whether `c`, a constant of a module, is a part of the function `f` that `mp` generates. -/
+/-- Whether `c`, a constant of a module, is a part of the function `f` that `mp` generates, the
+names of a private function being private too. -/
 def isPart (f c : Name) : Bool :=
+  let f := privateToUserName f
   let user := (privateToUserName c).eraseMacroScopes
   user == f || parts.any (fun p => user == f.str p) ||
     user == f.getPrefix.str s!"{f.getString!}_body" || user == f.str "core_body"
