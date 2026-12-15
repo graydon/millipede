@@ -376,4 +376,19 @@ theorem Typed.within {ctx : Ctx} {x : Borrow.NoAlias.Visit} (typed : Typed ctx x
   obtain ⟨_, _, run, -⟩ := typed
   exact run.ok.store.within
 
+/-- At a typed visit of a call, what the call passes fits the parameters of the signature it calls
+at. -/
+theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+    (typed : Typed ctx ⟨.call callee sig args, st⟩) {vals passed : List Val}
+    (got : args.mapM (Atom.eval ctx.width st.cells) = some vals)
+    (passedIs : st.passArgs sig.params vals = some passed) : Each PassedFits sig.params passed := by
+  obtain ⟨scope, ty, run, typedCall⟩ := typed
+  obtain ⟨-, checked⟩ := Lower.Sim.typed_call typedCall
+  have params : ∀ ty ∈ sig.params, Borrow.NoAlias.paramTyOk ty = true := by
+    simp only [Check.typeOf] at typedCall
+    split at typedCall
+    · exact absurd typedCall (by simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind])
+    · exact (Borrow.NoAlias.ofSig_ok ‹_›).1
+  exact passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
+
 end Millipede.TypeSound
