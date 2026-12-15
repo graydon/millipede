@@ -20,8 +20,9 @@ read. `putHeader`, `packBlock` and `putTrailer` write the parts of a frame throu
 `checkHeader`, `blockLength`, `unpackBlock` and `checkTrailer` read them through read cursors,
 each field through `takeField` as a byte-order field `LE4`. The CRC is `crc32` of
 `Millipede.Examples.Udp`, over the table that `mp table` computes. Each tests the lengths it
-is given rather than requiring them, except that `packBlock` requires a block of at most 65536
-bytes, because a caller's proof needs a bound on every size it passes.
+is given rather than requiring them, except that `packBlock` requires a block of at most
+`blockMax` bytes, because a caller's proof needs a bound on every size it passes. `packBlock`,
+`blockLength` and `unpackBlock` return `err` where they fail.
 -/
 
 set_option experimental.vcgen true
@@ -30,11 +31,28 @@ namespace Millipede.Examples.Lz4
 
 open Millipede Millipede.Lib Millipede.Examples.Udp
 
+/-- The bytes of a field of a frame: a block's length, the header's two fields and the trailer. -/
+public abbrev fieldSize : Nat := 4
+
+/-- The numbers a field of `fieldSize` bytes holds are below this. -/
+public abbrev fieldRange : Nat := 0x1_0000_0000
+
+/-- The bytes of a header: the magic number and the largest block, a field each. The decompressor
+reads each block's length into an array of this size too. -/
+public abbrev headerSize : Nat := 8
+
+/-- The capacity of the array that holds a block as it is on the wire: its length field and its
+LZ4 data, which `Spec.compressBound` of `blockMax` bounds, with room to spare. -/
+public abbrev packedMax : Nat := 66064
+
+/-- The CRC-32's starting value and the mask of its final complement. -/
+public abbrev crcMask : UInt64 := 0xFFFFFFFF
+
 /-- The header of a frame: the magic number and the largest block. This is data. -/
 public structure FrameHeader where
   /-- `MLZ4` -/
   magic : LE4
-  /-- the most bytes a block decompresses to -/
+  /-- the most bytes a block decompresses to, `blockMax` -/
   blockMax : LE4
   deriving Data
 
@@ -45,84 +63,84 @@ public def frameMagic : UInt64 := 0x345A4C4D
 
 -- the proof reads a field's bytes as its four elements
 attribute [local grind =] toList_four in
-mp def putField (w : &mut Writer UInt8) (x : &LE4) requires w.pos + 4 ≤ w.end
+mp def putField (w : &mut Writer UInt8) (x : &LE4) requires w.pos + fieldSize ≤ w.end
     ensures w'.written = w.written ++ x.bytes.toList.map UInt8.toNat : Unit := do
   w.put x.bytes[0]
   w.put x.bytes[1]
   w.put x.bytes[2]
   w.put x.bytes[3]
 
-mp def putHeader (packed : &mut (Arr UInt8 66064)) : usize := do
-  let h : FrameHeader := ⟨LE4.of frameMagic, LE4.of 65536⟩
+mp def putHeader (packed : &mut (Arr UInt8 packedMax)) : usize := do
+  let h : FrameHeader := ⟨LE4.of frameMagic, LE4.of blockMax⟩
   let mut w := packed.writer
   putField (&mut w) (&h.magic)
   putField (&mut w) (&h.blockMax)
   w.pos
 
 mp def putLength (out : &mut [UInt8]) (k : usize) : Unit := do
-  if out.len < 4 then return
+  if out.len < fieldSize then return
   let size := LE4.of k.toUInt64
   let mut w := out.writer
   putField (&mut w) (&size)
 
-mp def putTrailer (packed : &mut (Arr UInt8 66064)) (crc : UInt64) : usize := do
+mp def putTrailer (packed : &mut (Arr UInt8 packedMax)) (crc : UInt64) : usize := do
   let ending := LE4.of 0
-  let check := LE4.of ((crc ^^^ 0xFFFFFFFF) % 4294967296)
+  let check := LE4.of ((crc ^^^ crcMask) % fieldRange)
   let mut w := packed.writer
   putField (&mut w) (&ending)
   putField (&mut w) (&check)
   w.pos
 
-mp def packBlock (raw : &(Arr UInt8 65536)) (len : usize) (hashes : &mut (Arr UInt64 4096))
-    (packed : &mut (Arr UInt8 66064)) (crc : &mut UInt64) requires len ≤ 65536 : usize := do
-  if len == 0 then return 0
+-- The block of the first `len` bytes of `raw`, with its length field, and the number of bytes it
+-- takes in `packed`; `err` where it does not fit, which the bound of the format rules out.
+mp def packBlock (raw : &(Arr UInt8 blockMax)) (len : usize) (hashes : &mut (Arr UInt64 hashCount))
+    (packed : &mut (Arr UInt8 packedMax)) (crc : &mut UInt64) requires len ≤ blockMax :
+    Result Unit usize := do
   let tab := crcTab.make ()
   crc := crc32 (&tab) (&raw[0...<len]) crc
-  match encodeBlock (&raw[0...<len]) (&mut hashes) (&mut packed[4...<66064]) with
+  match encodeBlock (&raw[0...<len]) (&mut hashes) (&mut packed[fieldSize...<packedMax]) with
   | ok k =>
     putLength (&mut packed) k
-    return k + 4
-  | err _ => return 0
+    return ok (k + fieldSize)
+  | err e => return err e
 
 /-! ## Reading a frame -/
 
 mp def takeField (c : &mut Cursor UInt8) : Result Unit UInt64 := do
-  if c.len < 4 then return err ()
+  if c.len < fieldSize then return err ()
   let x : LE4 := ⟨#v[c[0], c[1], c[2], c[3]]⟩
-  c.advance 4
+  c.advance fieldSize
   return ok (LE4.get x)
 
-mp def checkHeader (field : &(Arr UInt8 8)) : Bool := do
+mp def checkHeader (field : &(Arr UInt8 headerSize)) : Bool := do
   let mut c := field.cursor
   match takeField (&mut c) with
   | err _ => return false
   | ok magic =>
     match takeField (&mut c) with
     | err _ => return false
-    | ok blockMax => return magic == frameMagic && blockMax == 65536
+    | ok largest => return magic == frameMagic && largest == blockMax
 
-mp def blockLength (field : &(Arr UInt8 8)) : UInt64 := do
+mp def blockLength (field : &(Arr UInt8 headerSize)) : Result Unit UInt64 := do
   let mut c := field.cursor
-  match takeField (&mut c) with
-  | err _ => return 66065
-  | ok size => return size
+  return takeField (&mut c)
 
-mp def unpackBlock (packed : &(Arr UInt8 66064)) (size : UInt64) (raw : &mut (Arr UInt8 65536))
-    (crc : &mut UInt64) : Result Unit usize := do
-  if size > 66064 then return err ()
+mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
+    (raw : &mut (Arr UInt8 blockMax)) (crc : &mut UInt64) : Result Unit usize := do
+  if size > packedMax then return err ()
   match decodeBlock (&packed) size.toUsize (&mut raw) with
   | err e => return err e
   | ok k =>
-    if k > 65536 then return err ()
+    if k > blockMax then return err ()
     let tab := crcTab.make ()
     crc := crc32 (&tab) (&raw[0...<k]) crc
     return ok k
 
-mp def checkTrailer (packed : &(Arr UInt8 66064)) (crc : UInt64) : Bool := do
+mp def checkTrailer (packed : &(Arr UInt8 packedMax)) (crc : UInt64) : Bool := do
   let mut c := packed.cursor
   match takeField (&mut c) with
   | err _ => return false
-  | ok check => return check == (crc ^^^ 0xFFFFFFFF) % 4294967296
+  | ok check => return check == (crc ^^^ crcMask) % fieldRange
 
 end Millipede.Examples.Lz4
 
