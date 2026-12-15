@@ -289,6 +289,59 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) :=
     return some (.lit s v)
   return none
 
+/-- The value of the hex digit `c`, if it is one. -/
+def hexDigit? (c : Char) : Option Nat :=
+  if c.isDigit then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10)
+  else if 'A' ≤ c && c ≤ 'F' then some (c.toNat - 'A'.toNat + 10)
+  else none
+
+/-- The bytes that a string literal stands for, or none when `stx` is not one. The bytes of
+`"text"` are its UTF-8 encoding. Each character of `#b"…"` is ASCII and is its own byte, and an
+escape stands for its character, which must be below 256, so `\xNN` is the byte `NN`. `#x"…"` is
+pairs of hex digits, with whitespace ignored. A malformed literal is an error at its position. -/
+def literalBytes? (stx : Syntax) : Except (Syntax × String) (Option (List Nat)) := do
+  if let some text := stx.isStrLit? then return some (text.toUTF8.toList.map (·.toNat))
+  let lit := stx[1]
+  if stx.isOfKind ``Millipede.Syntax.byteStr then
+    let (some raw, some text) := (lit.isLit? strLitKind, lit.isStrLit?) | return none
+    if raw.toList.any (·.toNat ≥ 128) then
+      throw (lit, "a byte string holds only ASCII characters; write any other byte as `\\xNN`")
+    if text.toList.any (·.toNat ≥ 256) then
+      throw (lit, "a byte string holds no character above `\\xff`, which is not a byte")
+    return some (text.toList.map (·.toNat))
+  if stx.isOfKind ``Millipede.Syntax.hexStr then
+    let some text := lit.isStrLit? | return none
+    let digits := text.toList.filter (!·.isWhitespace)
+    let values ← digits.mapM fun c => match hexDigit? c with
+      | some v => pure v
+      | none => throw (lit, s!"`{c}` is not a hex digit")
+    if values.length % 2 != 0 then
+      throw (lit, s!"a hex string has an even number of digits, but this one has {values.length}")
+    let rec pairs : List Nat → List Nat
+      | hi :: lo :: rest => (16 * hi + lo) :: pairs rest
+      | _ => []
+    return some (pairs values)
+  return none
+
+/-- The bytes of the string literal `stx`, or none when it is not one, with a malformed literal
+refused at its position. -/
+def literalBytes (stx : Syntax) : CheckM (Option (List Nat)) :=
+  match literalBytes? stx with
+  | .ok bytes? => pure bytes?
+  | .error (ref, msg) => throwErrorAt ref msg
+
+/-- Outside a body, as in a contract, `#b"…"` and `#x"…"` are the `Vector UInt8 n` of their
+bytes. -/
+@[macro Millipede.Syntax.byteStr, macro Millipede.Syntax.hexStr]
+def expandByteString : Macro := fun stx => do
+  match literalBytes? stx with
+  | .ok (some bytes) =>
+    let elems : Array Term := bytes.toArray.map fun b => Syntax.mkNumLit (toString b)
+    `((#v[$elems,*] : Vector UInt8 $(Syntax.mkNumLit (toString bytes.length))))
+  | .ok none => Macro.throwUnsupported
+  | .error (ref, msg) => Macro.throwErrorAt ref msg
+
 /-- A numeral of scalar type `s`, checked to be below the type's bound. -/
 def scalarLit (stx : Syntax) (s : Core.Scalar) (v : Nat) : CheckM Ex := do
   if s == .bool then throwErrorAt stx "a numeral is not a Bool"
@@ -427,12 +480,30 @@ partial def checkExpr (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : Ch
         throwErrorAt stx "a negative numeral is an Int64, but {(MTy.scalar s).display} is expected"
       unless v ≤ 2 ^ 63 do throwErrorAt stx "the numeral -{v} does not fit in Int64"
       return .lit .i64 ((2 ^ 64 - v) % 2 ^ 64)
+  if let some bytes ← literalBytes stx then return ← byteLiteral ctx stx bytes expected
   let e ← checkExprCore ctx stx expected
   match expected with
   | some ty => match coerceSlice ty e with
     | some e => pure e
     | none => expectTy stx ty e
   | none => pure e
+
+/-- Check a string literal of the bytes `bytes` as the array literal `#v[…]` of those bytes. With
+no array expected, its bytes are `UInt8`, so that `let s := "…"` has the type `Arr UInt8 n`. -/
+partial def byteLiteral (ctx : CheckCtx) (stx : Syntax) (bytes : List Nat) (expected : Option MTy) :
+    CheckM Ex := withRef stx do
+  if bytes.isEmpty then throwErrorAt stx "a string literal needs at least one byte"
+  let elems : Array Term := bytes.toArray.map fun b => Syntax.mkNumLit (toString b)
+  match expected with
+  | some ty@(.arr elem n) =>
+    unless elem == .u8 do
+      throwErrorAt stx "a string literal is an array of bytes, but {ty.display} is expected"
+    unless n == bytes.length do
+      throwErrorAt stx "this literal has {bytes.length} bytes, but {ty.display} has {n}"
+    checkExpr ctx (← `(#v[$elems,*])) expected
+  | _ =>
+    let first ← `(($(elems[0]!) : UInt8))
+    checkExpr ctx (← `(#v[$(elems.set! 0 first),*])) expected
 
 /-- The part of the checker that the checks of slices and cursors call back. -/
 partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
@@ -495,7 +566,14 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
     let rest ← xs[1:].toArray.mapM fun x => checkExpr ctx x (some first.ty)
     return .mk (.arr first.ty xs.size) (first :: rest.toList)
   | `(&mut $p) => do refuseReadOnly ctx p; return .borrow true (← checkPlace ctx p)
-  | `(&$p) => return .borrow false (← checkPlace ctx p)
+  | `(&$p) =>
+    -- a borrowed string literal is bound to a temporary before the statement
+    if let some bytes ← literalBytes p then
+      let e ← byteLiteral ctx p bytes none
+      let id ← freshId
+      modifyEnv (requireExt.modifyState · (.letDecl id `literal e.ty false e :: ·))
+      return .borrow false (.var id `literal e.ty)
+    return .borrow false (← checkPlace ctx p)
   | `(⟨$args,*⟩) =>
     match expected with
     | some ty@(.struct _ fields) =>

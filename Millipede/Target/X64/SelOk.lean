@@ -23,6 +23,39 @@ open Millipede.Flat (BinOp)
 
 /-! ## Binary operations -/
 
+/-- An immediate that `powerOfTwo` accepts holds the word `2^k`, for `k` below 64. -/
+theorem powerOfTwo_held {state : MachState} {src : Src} {k : Nat} {y : BitVec 64}
+    (h : powerOfTwo src = some k) (held : target.srcValue state src = some y) :
+    y.toNat = 2 ^ k ∧ k < 64 := by
+  cases src with
+  | loc _ => simp [powerOfTwo] at h
+  | imm value =>
+    simp only [powerOfTwo] at h
+    split at h
+    · next hw =>
+      cases h
+      simp only [SelTarget.srcValue, Option.some.injEq] at held
+      subst held
+      have pos : wordOf value ≠ 0 := by rw [hw]; exact Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _)
+      exact ⟨by rw [BitVec.toNat_ofNat]; exact hw,
+        (Nat.log2_lt pos).mpr (Nat.mod_lt _ (Nat.two_pow_pos _))⟩
+    · cases h
+
+/-- A multiplication, division or remainder by the word `2^k` is a shift left, a shift right or a
+mask of `k` bits. -/
+theorem eval_powerOfTwo {x y : BitVec 64} {k : Nat} (hy : y.toNat = 2 ^ k) (hk : k < 64) :
+    BinOp.eval .mul x y = BinOp.eval .shl x (BitVec.ofNat 64 k) ∧
+    BinOp.eval .udiv x y = BinOp.eval .shr x (BitVec.ofNat 64 k) ∧
+    BinOp.eval .urem x y = BinOp.eval .band x (BitVec.ofNat 64 (2 ^ k - 1)) := by
+  have ne : y ≠ 0 := fun e => by simp [e] at hy; have := Nat.two_pow_pos k; omega
+  have small : k % 2 ^ 64 % 64 = k := by omega
+  refine ⟨?_, ?_, ?_⟩ <;> apply BitVec.eq_of_toNat_eq <;>
+    simp only [BinOp.eval, ne, ite_false, BitVec.toNat_mul, BitVec.toNat_shiftLeft,
+      BitVec.toNat_udiv, BitVec.toNat_ushiftRight, BitVec.toNat_umod, BitVec.toNat_and,
+      BitVec.toNat_ofNat, hy, small, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+  · rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.sub_lt (Nat.two_pow_pos _) Nat.one_pos)
+      (Nat.pow_le_pow_right (by decide) (by omega))), Nat.and_two_pow_sub_one_eq_mod]
+
 /-- **The pattern of every binary operation puts Lin's value in its destination.** -/
 theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState) (dst : Loc Reg)
     (op : BinOp) (lhs rhs : Lin.Operand (Loc Reg)) (x y : BitVec 64)
@@ -37,12 +70,28 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   have operands : Operands ctx lhs rhs x y state := ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
   cases op
   case add | sub | band | bor | bxor => exact bin_alu body ok operands rfl
-  case mul => exact bin_mul body ok operands
   case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
-  case udiv => exact bin_div false false body ok operands ⟨kept, saves rfl⟩
-  case urem => exact bin_div false true body ok operands ⟨kept, saves rfl⟩
   case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
   case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
+  -- a multiplication, division or remainder by a power of two runs as a shift or a mask
+  case mul | udiv | urem =>
+    simp only [selectBin]
+    cases hk : powerOfTwo (ctx.src rhs) with
+    | none =>
+      first
+        | exact bin_mul body ok operands
+        | exact bin_div false false body ok operands ⟨kept, saves rfl⟩
+        | exact bin_div false true body ok operands ⟨kept, saves rfl⟩
+    | some k =>
+      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      obtain ⟨mul, udiv, urem⟩ := eval_powerOfTwo (x := x) hy hk64
+      first
+        | rw [mul]; exact bin_shift (sop := .shl) (rhs := .imm k) body ok
+            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inl ⟨rfl, rfl⟩)
+        | rw [udiv]; exact bin_shift (sop := .shr) (rhs := .imm k) body ok
+            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inr (.inl ⟨rfl, rfl⟩))
+        | rw [urem]; exact bin_alu (op := .band) (rhs := .imm (2 ^ k - 1)) body ok
+            ⟨lhsOk, trivial, lhsHeld, rfl⟩ rfl
   case shl => exact bin_shift (sop := .shl) body ok operands kept (.inl ⟨rfl, rfl⟩)
   case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr (.inl ⟨rfl, rfl⟩))
   case sar => exact bin_shift (sop := .sar) body ok operands kept (.inr (.inr ⟨rfl, rfl⟩))

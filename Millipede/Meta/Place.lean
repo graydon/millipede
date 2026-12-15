@@ -44,12 +44,13 @@ def resolveFn? (f : Syntax) : CoreM (Option FnDecl) := do
 def resolveAccessor? (f : Syntax) : CoreM (Option FnDecl) :=
   return (← resolveFn? f).filter (·.accessor?.isSome)
 
-/-- The `require` statements of the accessors used by the statement being checked, newest
-first. The checker of a block collects them around each statement. -/
+/-- The statements that run before the statement being checked, newest first: the `require`
+statements of the accessors it uses and the `let`s of the string literals it borrows. The checker
+of a block collects them around each statement. -/
 initialize requireExt : EnvExtension (List St) ← registerEnvExtension (pure [])
 
-/-- Run `x`, the check of one statement, and give back the `require` statements of the accessors
-it uses, in order, with those of an enclosing statement kept aside meanwhile. -/
+/-- Run `x`, the check of one statement, and give back the statements that run before it, in
+order, with those of an enclosing statement kept aside meanwhile. -/
 def withRequires {α : Type} (x : StateRefT Nat Elab.TermElabM α) :
     StateRefT Nat Elab.TermElabM (α × List St) := do
   let outer := requireExt.getState (← getEnv)

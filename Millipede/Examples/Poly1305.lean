@@ -441,7 +441,7 @@ mp prove polyBlock by
 -- The little-endian word of the four bytes of `data` from `i`, a byte past the end of `data` read
 -- as zero, which pads the last block.
 set_option mp.autoProve false in
-mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
+mp def wordPad (data : &[UInt8]) (i : usize) requires i ≤ 65536
     ensures result = padWord (data.toList.map UInt8.toNat) i : UInt64 := do
   let mut b : Arr UInt8 4 := #v[0, 0, 0, 0]
   -- the bytes before `k` are read, and the others are zero
@@ -450,7 +450,7 @@ mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
     if i + k < data.len then b[k] := data[i + k]
   LE4.get ⟨b⟩
 
-mp prove wordAt by
+mp prove wordPad by
   mp_vcgen
   mp_case loop_entry =>
     rename_i j _
@@ -480,11 +480,31 @@ mp prove wordAt by
     have h3 := hinv 3 (by decide)
     simp only [length_range_usize, toList_four b', List.map_cons, List.map_nil,
       List.getD_cons_zero, List.getD_cons_succ] at h0 h1 h2 h3
-    simp only [wordAt.Post, hr, Rfc8439.decodeLE_eq_leNum, toList_four b', List.map_cons,
+    simp only [wordPad.Post, hr, Rfc8439.decodeLE_eq_leNum, toList_four b', List.map_cons,
       List.map_nil, Rfc8439.padWord, h0, h1, h2, h3]
     simp
   all_goals (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
-  all_goals simp_all [sizeMax, wordAt.Pre, LE4.get.Pre]
+  all_goals simp_all [sizeMax, wordPad.Pre, LE4.get.Pre]
+  all_goals omega
+
+-- The little-endian word of the four bytes of `data` from `i`, read at once when they are all in
+-- `data` and by `wordPad` otherwise.
+set_option mp.autoProve false in
+mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
+    ensures result = padWord (data.toList.map UInt8.toNat) i : UInt64 :=
+  if i + 4 ≤ data.len then LE4.get ⟨#v[data[i], data[i + 1], data[i + 2], data[i + 3]]⟩
+  else wordPad data i
+
+mp prove wordAt by
+  mp_vcgen
+  -- the four bytes read at once are the word's
+  case post.then =>
+    obtain ⟨hr, -⟩ := ‹LE4.get.Post _ _›
+    simp only [wordAt.Post, hr, Rfc8439.decodeLE_eq_leNum, Rfc8439.padWord]
+    simp [Slice.toVector, List.getD_eq_getElem?_getD, *]
+  all_goals (try simp only [decide_eq_true_eq, Nat.zero_add] at *)
+  all_goals (try omega)
+  all_goals simp_all [sizeMax, wordAt.Pre, wordAt.Post, wordPad.Pre, wordPad.Post, LE4.get.Pre]
   all_goals omega
 
 -- The blocks of `data`, the last one padded with zero bytes.
