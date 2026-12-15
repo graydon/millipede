@@ -5,8 +5,8 @@ public import Millipede.Target.X64.Encode
 /-!
 # Sample x86-64 instructions
 
-`samples` lists machine instructions over every register and over immediates, displacements and
-jump offsets at the edges of each encoding form. The round-trip tests in
+`samples` lists machine instructions over every register and over immediates, displacements,
+indexed memory operands and jump offsets at the edges of each encoding form. The round-trip tests in
 `Millipede.Tests.X64Encode` decode their bytes, and `scripts/test-x64-encode.sh` disassembles
 their bytes with `objdump` and compares each line with `MachInstr.toIntel`, the text `objdump`
 prints for the instruction in Intel syntax.
@@ -39,6 +39,11 @@ def samples : List MachInstr :=
   let conds : List Cond := [.e, .ne, .b, .be, .a, .ae, .l, .le]
   let shifts : List ShiftOp := [.shl, .shr, .sar]
   let mems : List Mem := allRegs.flatMap fun base => sampleDisps.map fun disp => { base, disp }
+  let indexed : List Mem :=
+    [Reg.rax, .rsp, .rbp, .r12, .r13, .r15].flatMap fun base =>
+      [Reg.rax, .rbp, .rdi, .r8, .r12, .r13, .r15].flatMap fun index =>
+        (List.range 4).flatMap fun scale => [0, 8, -129, 0x12345].map fun disp =>
+          { base, disp, index := some (index, scale) }
   let memOps : List (Reg → Mem → Instr) :=
     [.load64, .load32, .load16, .load8, .lea, fun r m => .store64 m r, fun r m => .store32 m r,
      fun r m => .store16 m r, fun r m => .store8 m r]
@@ -52,6 +57,7 @@ def samples : List MachInstr :=
       conds.map fun c => .setcc c r) ++
     (memOps.flatMap fun op => [Reg.rax, .rsi, .rdi, .r9, .r12, .r15].flatMap fun r =>
       mems.map (op r)) ++
+    (memOps.flatMap fun op => [Reg.rax, .r9].flatMap fun r => indexed.map (op r)) ++
     [.ret, .syscall]
   plain.map .plain ++
     sampleOffsets.flatMap fun offset =>
@@ -84,7 +90,10 @@ def Mem.intel (size : String) (mem : Mem) : String :=
   let disp : String :=
     if mem.disp = 0 && mem.base.lo != 5 then ""
     else if mem.disp < 0 then "-" ++ intelHex mem.disp.natAbs else "+" ++ intelHex mem.disp.toNat
-  size ++ "[" ++ Reg.name 64 mem.base ++ disp ++ "]"
+  let index : String := match mem.index with
+    | none => ""
+    | some (reg, scale) => "+" ++ Reg.name 64 reg ++ "*" ++ toString (2 ^ scale)
+  size ++ "[" ++ Reg.name 64 mem.base ++ index ++ disp ++ "]"
 
 /-- A signed immediate of a 64-bit operation, as `objdump` prints it sign-extended. -/
 def intelImm64 (value : Int) : String := intelHex (value % (2 ^ 64 : Int)).toNat

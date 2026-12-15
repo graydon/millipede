@@ -97,10 +97,22 @@ def markBytes (state : MachState) (addr count : Nat) (undefined : Bool) : MachSt
 def forgetRegs (state : MachState) (regs : List Reg) : MachState :=
   { state with regs := fun other => if regs.contains other then none else state.regs other }
 
-/-- The address `[base + disp]` names, wrapping at 64 bits as the processor does. -/
+/-- The address `[base + index * 2^scale + disp]` names, wrapping at 64 bits as the processor
+does. -/
 def addr (state : MachState) (mem : Mem) : Option Nat := do
   let base ← state.regs mem.base
-  return (base + BitVec.ofInt 64 mem.disp).toNat
+  match mem.index with
+  | none => return (base + BitVec.ofInt 64 mem.disp).toNat
+  | some (i, s) =>
+    let idx ← state.regs i
+    return (base + idx * BitVec.ofNat 64 (2 ^ s) + BitVec.ofInt 64 mem.disp).toNat
+
+/-- The address of an indexed operand, when its base and index registers are defined. -/
+theorem addr_index (state : MachState) {base index : Reg} {scale : Nat} {disp : Int}
+    {b x : BitVec 64} (hb : state.regs base = some b) (hx : state.regs index = some x) :
+    state.addr { base, disp, index := some (index, scale) } =
+      some (b + x * BitVec.ofNat 64 (2 ^ scale) + BitVec.ofInt 64 disp).toNat := by
+  simp [addr, hb, hx]
 
 /-- The zero-extended value of `count` bytes at `addr`: `none` when they are not readable,
 `some none` when one of them is undefined. -/

@@ -114,8 +114,27 @@ def readPrefixes : List UInt8 → Parsed Prefixes
       { value := { opsize := false, rex := rex.value }, rest := rex.rest }
   | [] => { value := { opsize := false, rex := readRex [] |>.value }, rest := [] }
 
-/-- Read a ModRM byte and the SIB byte and displacement that follow it. The subset uses no
-index register, so a SIB byte must be `0x24`, and RIP-relative addressing is refused. -/
+/-- The base, the index and the bytes after them that the rm field `rm` in mode `mode` names: the
+base alone, or a SIB byte's base and index when `rm` is 4. A SIB index of 4 without REX.X means
+no index. The forms without a base, and RIP-relative addressing, are refused. -/
+def readSib (rex : Rex) (mode rm : Nat) (rest : List UInt8) :
+    Option (Reg × Option (Reg × Nat) × List UInt8) :=
+  if rm = 4 then
+    match rest with
+    | sib :: tail =>
+      let sibBase := sib.toNat % 8
+      let sibIndex := sib.toNat / 8 % 8
+      if mode = 0 ∧ sibBase = 5 then none
+      else
+        some (Reg.ofNum (8 * rex.b + sibBase),
+          (if sibIndex = 4 ∧ rex.x = 0 then none
+           else some (Reg.ofNum (8 * rex.x + sibIndex), sib.toNat / 64)), tail)
+    | [] => none
+  else if mode = 0 ∧ rm = 5 then none
+  else some (Reg.ofNum (8 * rex.b + rm), none, rest)
+
+/-- Read a ModRM byte and the SIB byte and displacement that follow it. RIP-relative addressing
+is refused. -/
 def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
   | [] => none
   | byte :: rest =>
@@ -123,23 +142,15 @@ def readModRM (rex : Rex) : List UInt8 → Option (Parsed ModRM)
     let ext := byte.toNat / 8 % 8
     let rm := byte.toNat % 8
     let reg := 8 * rex.r + ext
-    let base : Reg := Reg.ofNum (8 * rex.b + rm)
     if mode = 3 then
-      some { value := { reg, ext, operand := .reg base }, rest }
+      some { value := { reg, ext, operand := .reg (Reg.ofNum (8 * rex.b + rm)) }, rest }
     else
-      let afterSib : Option (List UInt8) :=
-        if rm = 4 then
-          match rest with
-          | sib :: tail => if sib.toNat = 0x24 then some tail else none
-          | [] => none
-        else some rest
-      afterSib.bind fun tail =>
+      (readSib rex mode rm rest).bind fun (base, index, tail) =>
         if mode = 0 then
-          if rm = 5 then none
-          else some { value := { reg, ext, operand := .mem { base, disp := 0 } }, rest := tail }
+          some { value := { reg, ext, operand := .mem { base, disp := 0, index } }, rest := tail }
         else
           (readSigned (if mode = 1 then 1 else 4) tail).map fun disp =>
-            { value := { reg, ext, operand := .mem { base, disp := disp.value } },
+            { value := { reg, ext, operand := .mem { base, disp := disp.value, index } },
               rest := disp.rest }
 
 /-- A plain instruction followed by the bytes after it. -/
@@ -256,8 +267,8 @@ def decodeOpcode (pre : Prefixes) : List UInt8 → Option (Parsed MachInstr)
     let op := opByte.toNat
     let rex := pre.rex
     let regLow : Reg := Reg.ofNum (8 * rex.b + op % 8)
+    -- REX.X extends a SIB byte's index, and the processor ignores it on other instructions
     if pre.opsize && op != 0x89 then none
-    else if rex.x != 0 then none
     else if op / 8 = 0x50 / 8 then
       if rex.w = 0 && rex.r = 0 then plainAt (.push regLow) rest else none
     else if op / 8 = 0x58 / 8 then
