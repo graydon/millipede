@@ -199,8 +199,8 @@ describes the proofs of the compiler.
   runs or cites, so none starts until those are compiled and linked, about 135 s into a clean
   build, while the proofs about the compiler build beside the programs. `scripts/build-profile.sh`
   prints the times and the critical path. The longest chain after the shared object runs through
-  `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgPeer` takes about
-  150 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
+  `Lib/Bytes`, `CtA`, `Poly1305`, `Aead` and the WireGuard modules, where `WgHandshake` and
+  `WgRecv` take about 105 and 90 s, and the next through `Lib/Writer`, `BitCursor`, `Huffman`, `Inflate`, `Deflate` and
   `GzipTool`. The LZ4 codec has a function for each part of a sequence, and its modules
   `Lz4Decode` and `Lz4Encode` take about 35 and 120 s.
 
