@@ -558,7 +558,36 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
   · obtain ⟨-, -, -, -, -, h₂, keep₂⟩ := write first.rel.holds₂ free₂ s k
     exact ⟨h₂, keep₂ (secret ae)⟩
 
-set_option maxHeartbeats 400000 in
+/-- The signal of a slice from what it reads: the path of its place, its bounds, and the value at
+the path. This is data. -/
+def sliceSignal (path : Option Path) (lo hi : Option Nat) (get : Path → Option Val) : Option Signal :=
+  match path, lo, hi with
+  | some path, some l, some h =>
+    match get path with
+    | some (.agg elems) => if l ≤ h ∧ h ≤ elems.length then some (.normal (.slice path l (h - l)))
+      else none
+    | some (.slice array start len) =>
+      if l ≤ h ∧ h ≤ len then some (.normal (.slice array (start + l) (h - l))) else none
+    | _ => none
+  | _, _, _ => none
+
+/-- The signal of a slice is `sliceSignal` of what it reads. -/
+theorem slice_signal (ctx : Ctx) (st : State) (x : Bool) (p : Place) (lo hi : Atom) :
+    ((Exp.slice x p lo hi).eval ctx st).map (·.signal) =
+      sliceSignal (p.resolve ctx.width st) (lo.evalScalar ctx.width st.cells .usize)
+        (hi.evalScalar ctx.width st.cells .usize) st.get := by
+  simp only [Exp.eval, sliceSignal]
+  rcases p.resolve ctx.width st with _ | path <;>
+    rcases lo.evalScalar ctx.width st.cells .usize with _ | l <;>
+    rcases hi.evalScalar ctx.width st.cells .usize with _ | h <;> dsimp only <;> try rfl
+  rcases st.get path with _ | (_ | _ | _ | _ | _ | _) <;>
+    simp only [apply_ite (Option.map (fun o : Outcome => o.signal)), Option.map_some,
+      Option.map_none, Outcome.value]
+
+theorem sliceSignal_congr {path : Path} {lo hi : Option Nat} {g₁ g₂ : Path → Option Val}
+    (same : g₁ path = g₂ path) : sliceSignal (some path) lo hi g₁ = sliceSignal (some path) lo hi g₂ := by
+  cases lo <;> cases hi <;> simp only [sliceSignal, same]
+
 /-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
 a `let` binds the same value. -/
 theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
@@ -566,15 +595,15 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
     (pub : cell.seen = true) (view : ∀ x p lo hi, bound = .slice x p lo hi → fixedArray cells p = false) :
     (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) = (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
-  match bound with
-  | .borrow x p =>
+  cases bound
+  case borrow x p =>
     obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
     split at h <;> cases h
     rename_i fits
     have root : l.root = false := by simpa [Cell.seen] using pub
     simp only [Exp.eval, Option.map_map, rel.resolve_eq hl root (by simpa [root] using fits)]
     rfl
-  | .slice x p lo hi =>
+  case slice x p lo hi =>
     obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
     obtain ⟨llo, hlo, h⟩ := ok_of_bind h
     obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
@@ -605,23 +634,26 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
         simp only [Place.resolve, lt₁, ite_true, Option.some.injEq] at hp
         subst hp; rw [same, rel.length]
     obtain ⟨view, elo, ehi⟩ := alike
-    simp only [Exp.eval, view.1, rel.atom_scalar (elo ▸ hlo), rel.atom_scalar (ehi ▸ hhi)]
+    rw [slice_signal, slice_signal]
+    dsimp only
+    rw [view.1, rel.atom_scalar (elo ▸ hlo), rel.atom_scalar (ehi ▸ hhi)]
     cases hr : p.resolve width st₂ with
     | none => rfl
-    | some path =>
-      cases lo.evalScalar width st₂.cells .usize <;> cases hi.evalScalar width st₂.cells .usize <;>
-        try rfl
-      simp only [view.2 path (by rw [view.1]; exact hr)]
-      repeat' split
-      all_goals rfl
-  | .atom (.var idx) =>
+    | some path => exact sliceSignal_congr (view.2 path (by rw [view.1]; exact hr))
+  case atom a =>
+    cases a
+    case lit | unit => simp only [refBound, reduceCtorEq] at h
+    rename_i idx
     simp only [refBound] at h
     split at h <;> try cases h
     rename_i c hc
     split at h <;> cases h
     simp only [Exp.eval, Atom.eval, Option.map_map, rel.same idx _ hc pub]
     rfl
-  | .read (.var idx) =>
+  case read p =>
+    cases p
+    case field | index | deref => simp only [refBound, reduceCtorEq] at h
+    rename_i idx
     simp only [refBound] at h
     split at h <;> try cases h
     rename_i c hc
@@ -629,6 +661,7 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
     obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc pub
     simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true, Option.map_map, same]
     rfl
+  all_goals simp only [refBound, reduceCtorEq] at h
 
 /-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
 a `let` binds the same value, when both give one. A slice of a fixed array is cut at public bounds
