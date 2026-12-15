@@ -190,7 +190,17 @@ implementations each is tested against.
 - Each `wgStep` makes one `poll` over the socket and the device, with the time to the next timer
   of any peer, exits with 0 when `poll` reports the device closed (`POLLERR`, `POLLHUP` or
   `POLLNVAL`), reads the clock, and drains up to 32 datagrams and 32 packets from the
-  non-blocking descriptors, one system call each. `recvmmsg` and `sendmmsg` are not used.
+  non-blocking descriptors, one system call each. `recvmmsg` and `sendmmsg` are not used: the
+  monitor reads the count and first byte of one datagram from each event that receives, and the
+  slot of one peer from each that sends, so a batch needs a monitor that reads several.
+- With 1400-byte packets, 8000 each way in batches of 16 (`wg-harness --bench`), `wg` made 2.2
+  system calls a packet under `strace`: a `recvfrom` or `read` and a `sendto` or `write` for each,
+  and for each step a `poll`, a `clock_gettime`, and the `recvfrom` and `read` that end the drains
+  with `EAGAIN`. It used 47 us of CPU a packet, system calls included, where boringtun's
+  `encapsulate` and `decapsulate` alone take 3 to 4 us, with a load average of 25 on 72 cores.
+  Under callgrind 85% of the instructions are the AEAD's, half of them the ChaCha20 double rounds,
+  6% are `takeFor` and `sendFor` copying a peer record of about 6.8 KB in and out of the table,
+  and 4% `openData` releasing the packet a byte at a time.
 - The monitor `protocol` of `WgProto.lean` keeps a state per peer slot and the count and first byte
   of the datagrams received. A datagram goes out through the C function `mp_send`, whose last
   slice is the `sockaddr_in` followed by the peer's slot, so the monitor knows which peer it is for;
