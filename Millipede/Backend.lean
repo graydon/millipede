@@ -7,6 +7,7 @@ public import Millipede.Backend.Branch
 public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Strength
+public import Millipede.Backend.Pipeline.StrengthSound
 public import Millipede.Backend.AllocCheck
 public import Millipede.Backend.RegAlloc
 public import Millipede.Backend.Pipeline
