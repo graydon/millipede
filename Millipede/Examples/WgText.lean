@@ -12,6 +12,10 @@ blanks or up to a byte, and compare a slice with a name, and those that read a v
 a key of 44 characters of base64, a decimal number, an IPv4 address, an IPv6 address, and an
 endpoint, an IPv4 address and a port.
 
+The functions that `WgConfig` calls are public, and the helpers that only this module's functions
+call are private, so their declarations and contracts are no part of this module's interface, and an
+edit of one rebuilds no importer.
+
 Every function is safe on every input, because a slice and a cursor carry their own bounds. A
 function that reads a value gives `err ()` when the slice is not one, and one that writes the value
 into its caller's place is atomic, so it leaves that place as it was when it fails.
@@ -105,7 +109,7 @@ public abbrev afInet : UInt8 := 2
 -- Whether `c` is a space, a tab or a carriage return. It compares with `||` rather than a `match`
 -- on the byte, because the typed term that gives a function its normal form does not cover a
 -- `match` on a scalar, so `mp def` refuses one.
-mp def isBlank (c : UInt8) : Bool := c == ' ' || c == '\t' || c == '\r'
+private mp def isBlank (c : UInt8) : Bool := c == ' ' || c == '\t' || c == '\r'
 
 -- Consume the blanks at the front of `c`.
 mp def skipBlank (c : &mut Cursor UInt8) : Unit := do
@@ -137,7 +141,7 @@ mp def skipTo (c : &mut Cursor UInt8) (ch : UInt8) : Unit := do
       break
 
 -- The ASCII letter `c` in lower case, and any other byte as it is.
-mp def lower (c : UInt8) : UInt8 := if 'A' ≤ c && c ≤ 'Z' then c - 'A' + 'a' else c
+private mp def lower (c : UInt8) : UInt8 := if 'A' ≤ c && c ≤ 'Z' then c - 'A' + 'a' else c
 
 -- Whether `s` is `name`, which is in lower case, in any case.
 mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
@@ -152,7 +156,7 @@ mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
 /-! ## Keys and numbers -/
 
 -- The value of the base64 digit `c`.
-mp def b64Val (c : UInt8) : Result Unit UInt64 := do
+private mp def b64Val (c : UInt8) : Result Unit UInt64 := do
   if 'A' ≤ c && c ≤ 'Z' then return ok (c - 'A').toUInt64
   if 'a' ≤ c && c ≤ 'z' then return ok ((c - 'a').toUInt64 + b64Lower)
   if '0' ≤ c && c ≤ '9' then return ok ((c - '0').toUInt64 + b64Decimal)
@@ -161,7 +165,7 @@ mp def b64Val (c : UInt8) : Result Unit UInt64 := do
   return err ()
 
 -- The bits of the next `n` base64 digits of `c`, at most a group's, which it consumes.
-mp def b64Bits (c : &mut Cursor UInt8) (n : usize) : Result Unit UInt64 := do
+private mp def b64Bits (c : &mut Cursor UInt8) (n : usize) : Result Unit UInt64 := do
   let mut w : UInt64 := 0
   for _ in 0...<min n groupDigits64 do
     if c.len == 0 then
@@ -174,7 +178,7 @@ mp def b64Bits (c : &mut Cursor UInt8) (n : usize) : Result Unit UInt64 := do
 
 -- The last two bytes of a key, from its last three base64 digits, and the `=` after them, the
 -- rest of `c`.
-mp def b64Tail (c : &mut Cursor UInt8) : Result Unit UInt64 := do
+private mp def b64Tail (c : &mut Cursor UInt8) : Result Unit UInt64 := do
   match b64Bits (&mut c) keyTailDigits with
   | ok w =>
     if w % (1 <<< keyPadBits) != 0 || c.len != 1 || c.peek != '=' then
@@ -183,7 +187,7 @@ mp def b64Tail (c : &mut Cursor UInt8) : Result Unit UInt64 := do
   | err _ => return err ()
 
 -- Decode the key of 44 base64 characters, the last `=`, in `s` into `key`.
-mp def decodeKey (s : &[UInt8]) (key : &mut Arr UInt8 32) : Result Unit Unit := do
+private mp def decodeKey (s : &[UInt8]) (key : &mut Arr UInt8 32) : Result Unit Unit := do
   let mut c := s.cursor
   for g in 0...<keyGroups do
     match b64Bits (&mut c) groupDigits64 with
@@ -256,7 +260,7 @@ mp def parseIp (s : &[UInt8]) : Result Unit UInt64 := do
   return ok ((v <<< byteBits) +% octet)
 
 -- The value of the hexadecimal digit `c`, in either case.
-mp def hexVal (c : UInt8) : Result Unit UInt64 := do
+private mp def hexVal (c : UInt8) : Result Unit UInt64 := do
   if '0' ≤ c && c ≤ '9' then return ok (c - '0').toUInt64
   if 'a' ≤ c && c ≤ 'f' then return ok ((c - 'a').toUInt64 + hexLetter)
   if 'A' ≤ c && c ≤ 'F' then return ok ((c - 'A').toUInt64 + hexLetter)
@@ -280,7 +284,7 @@ public structure GroupRead where
   deriving Data
 
 -- Close the group being read into `groups`, or note that there is no room for it.
-mp def closeGroup (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
+private mp def closeGroup (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
   if s.n < ip6Groups then
     groups[s.n.toUsize] := s.cur
     s.n := s.n + 1
@@ -289,7 +293,7 @@ mp def closeGroup (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
 
 -- Read a colon: it closes the group before it, or makes the `::` with the colon before it, and a
 -- third colon in a row or a second `::` is not an address.
-mp def takeColon (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
+private mp def takeColon (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
   if s.run == 0 then
     closeGroup (&mut s) (&mut groups)
   else if s.run == 1 && s.gap == ip6Groups && s.n < ip6Groups then
@@ -302,7 +306,7 @@ mp def takeColon (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
 
 -- Read the character `c`, not a colon: a hexadecimal digit adds to the group, of at most four
 -- digits.
-mp def takeDigit (s : &mut GroupRead) (c : UInt8) : Unit := do
+private mp def takeDigit (s : &mut GroupRead) (c : UInt8) : Unit := do
   match hexVal c with
   | ok v =>
     if s.count ≥ groupDigits then
@@ -316,7 +320,7 @@ mp def takeDigit (s : &mut GroupRead) (c : UInt8) : Unit := do
 -- joined by colons, into `groups`, and the count of groups and the place of the `::` into `s`,
 -- whose `ok` says whether `t` is such a list. A leading `::` is taken before the loop, so inside it
 -- a colon always follows a group or another colon.
-mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut GroupRead) : Unit := do
+private mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut GroupRead) : Unit := do
   s := ⟨0, 0, 0, 0, ip6Groups, true⟩
   let mut c := t.cursor
   if c.len < 2 then
@@ -367,7 +371,7 @@ mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
   return ok ()
 
 -- The UDP port in `s`, a decimal number from 1 to `portMax`.
-mp def parsePort (s : &[UInt8]) : Result Unit UInt64 := do
+private mp def parsePort (s : &[UInt8]) : Result Unit UInt64 := do
   match parseNum s portMax with
   | ok p =>
     if p == 0 then
@@ -376,7 +380,7 @@ mp def parsePort (s : &[UInt8]) : Result Unit UInt64 := do
   | err _ => return err ()
 
 -- The `sockaddr_in` of the IPv4 address `ip` and the port `port` into `out`.
-mp def sockaddrIn (ip : UInt64) (port : UInt64) (out : &mut Arr UInt8 16) : Unit := do
+private mp def sockaddrIn (ip : UInt64) (port : UInt64) (out : &mut Arr UInt8 16) : Unit := do
   out := #v[afInet, 0, lowByte (port >>> byteBits), lowByte port, lowByte (ip >>> (3 * byteBits)),
     lowByte (ip >>> (2 * byteBits)), lowByte (ip >>> byteBits), lowByte ip, 0, 0, 0, 0, 0, 0, 0, 0]
 

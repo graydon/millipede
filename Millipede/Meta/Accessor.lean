@@ -82,7 +82,7 @@ to `elabMpDef`. -/
   failClosed do
   requireModule stx "mp def"
   let id := view.id
-  let name := (← getCurrNamespace) ++ id.getId
+  let name ← view.declName
   unless view.inline do
     throwErrorAt id "a function whose result is a reference is an accessor, whose place its \
       module's interface publishes; mark it `inline`"
@@ -94,6 +94,7 @@ to `elabMpDef`. -/
   let acc ← liftTermElabM do
     let acc ← checkAccessor name view.binders view.result view.body
     let pre ← elabContract acc.params requires?
+    if view.isPublic then refusePrivateMention id "precondition" pre
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     setReducibleAttribute (name ++ `Pre)
     -- the signature, which makes this module the owner of the declaration record

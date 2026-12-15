@@ -75,6 +75,40 @@ core term, its normal form and every proof private, and makes its declaration an
 its theorems public. Lake rebuilds an importer only when that public part changes, and a declared
 cost is rounded up to a power of two, so most edits of a body rebuild only their own module.
 
+### Public and private functions
+
+A module exports only its public functions. A function is public or private as Lean decides for
+any declaration of a module: `public mp def f` is public and `private mp def f` is private, and an
+`mp def` written without either is public inside a `public section` and private outside one. Until
+the examples declare their exports with `public`, the last rule holds only under `set_option
+mp.privateByDefault true`, and without it an `mp def` written without either is public.
+
+The declaration of a private function, its contract, its theorems, its cost and every other name
+`mp def` makes for it are private to its module:
+
+- an importer can neither name it nor call it, and a function of the same module calls it and
+  cites its contract exactly as it does a public one's;
+- the interface of the module's unit leaves it out, so an edit of its body or its contract leaves
+  the module's public part as it was, and Lake rebuilds no importer. An edit that changes its cost
+  or stack changes those of a public function that calls it, which may change the public part;
+- its symbol is its Lean name made private, `_private.M.0.f` for the function `f` of the module `M`,
+  and the object that `mp emit` writes holds it as a local symbol, so that no other object links to
+  it. The link of `mp build` refuses a unit that imports another unit's private symbol;
+- a private `inline` function is substituted within its module and publishes nothing.
+
+The public part of a module holds a public function's contract and types, and an importer
+substitutes the body of a public `inline` function, so `mp def` refuses a public function whose
+contract or types name a private function, and a public `inline` function that calls one:
+
+```lean
+private mp def half (x : UInt64) ensures result ≤ x : UInt64 := x >>> 1
+
+public mp def quarter (x : UInt64) ensures result ≤ x : UInt64 := half (half x)
+
+-- refused: the body of a public `inline` function calls the private `half`
+public mp def inline halfInline (x : UInt64) : UInt64 := half x
+```
+
 ## Types
 
 Every value has a type, which fixes how the value is laid out in memory and whether it may be
@@ -646,7 +680,8 @@ For a function `f`, `mp def` defines the following, and the features of later se
   cite.
 
 A function with a `requires` clause has a normal form that tests the precondition first, and
-`f.pre_of_isSome` says that the precondition held wherever `f` gives a result.
+`f.pre_of_isSome` says that the precondition held wherever `f` gives a result. For a private
+function each of these names is private to its module.
 
 ### Proving
 
@@ -1634,9 +1669,9 @@ every target, so a trace means the same everywhere.
 
 ### Calls between C and Millipede
 
-C calls a Millipede function through its symbol, which is the function's Lean name. Every function
-of a unit follows the target's C calling convention for its signature, so C declares it under that
-symbol, as `scripts/examples/harness.c` declares `kindOf` and a cursor parser:
+C calls a public Millipede function through its symbol, which is the function's Lean name. Every
+function of a unit follows the target's C calling convention for its signature, so C declares it
+under that symbol, as `scripts/examples/harness.c` declares `kindOf` and a cursor parser:
 
 ```c
 extern uint64_t kind_of(uint64_t c) __asm__("Millipede.Examples.kindOf");
