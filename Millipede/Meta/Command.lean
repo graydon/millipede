@@ -84,7 +84,8 @@ syntax mpAtomic := &"atomic "
 /-- `mp def f (params) effects [c] requires P ensures Q cost N : T := body` defines a Millipede
 function, `mp def inline f …` one whose body its module's interface publishes, and
 `mp def atomic f …` one that leaves its exclusive parameters as they were when it returns `err`. -/
-syntax (name := mpDef) "mp " "def " (mpInline)? (mpAtomic)? ident (ppSpace bracketedBinder)*
+syntax (name := mpDef) (Parser.Command.visibility)? "mp " "def " (mpInline)? (mpAtomic)? ident
+  (ppSpace bracketedBinder)*
   (mpEffects)? (mpEvents)? (mpRequires)? (mpEnsures)? (mpCost)? " : " term " := " term : command
 
 /-- `mp prove f by tac` proves the specification `f.spec` of a Millipede function. -/
@@ -92,6 +93,9 @@ syntax (name := mpProve) "mp " "prove " ident " by " tacticSeq : command
 
 /-- The parts of an `mp def` command, read from its syntax. This is data. -/
 structure MpDefView where
+  /-- whether the function is public, exported by its module, as Lean's
+  `Visibility.isInferredPublic` reads the command's visibility and the scope -/
+  isPublic : Bool
   /-- whether the function is marked `inline` -/
   inline : Bool
   /-- whether the function is marked `atomic` -/
@@ -115,12 +119,56 @@ structure MpDefView where
   /-- the body -/
   body : Term
 
+/-- Refuse the public function `id` when `e`, its `part`, names a constant private to the module,
+because the module's public part holds `e`, where an importer could not resolve the constant. -/
+def refusePrivateMention (id : Ident) (part : String) (e : Expr) : TermElabM Unit := do
+  if let some c := (← instantiateMVars e).getUsedConstants.find? isPrivateName then
+    -- a name that `mp def` generates, such as `g.Post`, is reported as its function `g`
+    let env ← getEnv
+    let c := if (findFn? env c).isNone && (findFn? env c.getPrefix).isSome then c.getPrefix else c
+    throwErrorAt id "`{id.getId}` is public, but its {part} names `{privateToUserName c}`, which \
+      is private to this module; make `{id.getId}` private, or `{privateToUserName c}` public"
+
+/-- `set_option mp.privateByDefault true` makes an `mp def` written without `public` or `private`
+private when it is outside a `public section`, as Lean's `Visibility.isInferredPublic` decides for
+any declaration of a module. It is false until the examples are moved to declare their exports
+with `public`, and such an `mp def` is public meanwhile. -/
+register_option mp.privateByDefault : Bool := {
+  defValue := false
+  descr := "whether an `mp def` without `public` or `private` outside a `public section` is private"
+}
+
+/-- Whether a declaration with the visibility `vis?` is public, exported by its module: `public`
+or `private` as written, and otherwise public inside a `public section` and private outside one,
+as Lean's `Visibility.isInferredPublic` decides, or public whenever `mp.privateByDefault` is
+false. -/
+def isPublicDecl (vis? : Option (TSyntax ``Parser.Command.visibility)) : CommandElabM Bool := do
+  match vis? with
+  | some v =>
+    match v with
+    | `(Parser.Command.visibility| private) => return false
+    | `(Parser.Command.visibility| public) => return true
+    | _ => throwErrorAt v "unexpected visibility modifier"
+  | none =>
+    if !mp.privateByDefault.get (← getOptions) then return true
+    return Visibility.regular.isInferredPublic ((← getEnv).setExporting (← getScope).isPublic)
+
+/-- The full name of the function `id` declared with `view`'s visibility: under the current
+namespace, and made private to the module, as Lean makes the name of a private declaration, when
+the function is not public. Every name `mp def` derives from it, `f.Pre`, `f.spec` and the rest,
+is then private too, so no importer names any of them. -/
+def MpDefView.declName (view : MpDefView) : CommandElabM Name := do
+  let name := (← getCurrNamespace) ++ view.id.getId
+  let env ← getEnv
+  return if view.isPublic then name else mkPrivateName env name
+
 /-- Read an `mp def` command. -/
 def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
-  let `(mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders* $[$eff:mpEffects]?
-      $[$events?:mpEvents]? $[$pre:mpRequires]? $[$post:mpEnsures]? $[$bound:mpCost]?
-      : $result := $body) := stx
+  let `($[$vis?:visibility]? mp def $[$inl:mpInline]? $[$atomic:mpAtomic]? $id:ident $binders*
+      $[$eff:mpEffects]? $[$events?:mpEvents]? $[$pre:mpRequires]? $[$post:mpEnsures]?
+      $[$bound:mpCost]? : $result := $body) := stx
     | throwUnsupportedSyntax
+  let isPublic ← isPublicDecl vis?
   let requires? ← pre.mapM fun
     | `(mpRequires| requires $p) => pure p
     | _ => throwUnsupportedSyntax
@@ -130,7 +178,7 @@ def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
   let cost? ← bound.mapM fun
     | `(mpCost| cost $n) => pure n
     | _ => throwUnsupportedSyntax
-  return { inline := inl.isSome, atomic := atomic.isSome, id, binders := binders.map (·.raw),
+  return { isPublic, inline := inl.isSome, atomic := atomic.isSome, id, binders := binders.map (·.raw),
            effects? := declaredEffects eff, events?, requires?, ensures?, cost?, result, body }
 
 /-- Refuse the command `cmd` in a file that is not a module or that imports a module with
@@ -268,6 +316,7 @@ that declaration for its own, or fail to make its own. `what` says whose names t
 def refuseTaken (names : List Name) (what : MessageData) : CommandElabM Unit := do
   let env ← getEnv
   for n in names.flatMap fun n => [n, n.str "eq_def", n.str "eq_unfold", n.str "eq_1"] do
+    let n := privateToUserName n
     if env.contains n || env.contains (mkPrivateName env n) then
       throwError "`{n}` is already declared; {what} are reserved for `mp`"
 
@@ -308,7 +357,7 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
   liftCoreM (refuseTacticBlocks stx "mp def")
   let view ← MpDefView.read stx
   let id := view.id
-  let name := (← getCurrNamespace) ++ id.getId
+  let name ← view.declName
   refuseTakenNames name
   -- a generic function is checked once, with its section variables as its parameters
   let generic ← genericVars (view.binders.push view.result)
@@ -326,6 +375,13 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
                                     instances := instanceCalls.map (·.request),
                                     body := { info.body with params := generic.map (·.2) },
                                     writesFrozen := scan.writesFrozen }
+  -- the body of a public `inline` function is part of its public declaration, which an importer
+  -- substitutes, so it calls no private function
+  if view.isPublic && view.inline then
+    if let some c := info.callees.find? isPrivateName then
+      throwErrorAt id m!"`{id.getId}` is public and marked `inline`, so importers substitute its \
+        body, but the body calls `{privateToUserName c}`, which is private to this module; make \
+        `{id.getId}` private, or `{privateToUserName c}` public"
   -- a function marked `inline` that the inliner never substitutes says why
   if view.inline then
     if let some reason := Inline.refusal info.body then
@@ -361,16 +417,20 @@ def withSizeBounds (params : List (Name × MTy)) (requires? : Option Term) : Mac
     addMpDef core (mkConst ``Core.Fn) (mkConst (hiddenName (← getEnv) core)) (compile := false)
     addMpDef (name ++ `sig) (mkConst ``Core.Sig) (toExpr info.sig) (expose := true)
     let pre ← generalizeVars (← elabContract info.params requires?)
+    if view.isPublic then refusePrivateMention id "precondition" pre
     addMpDef (name ++ `Pre) (← inferType pre) pre (expose := true)
     let primed := info.finals.map fun (x, t) => (x.appendAfter "'", t)
     -- an effectful function's postcondition may name `trace`, `events` and `width` too
     let extra ← if info.effectful && info.hasNormalForm then traceNames else pure []
     let post ← generalizeVars (← Atomic.withClause info.toFnDecl
       (← elabContract (info.params ++ [(`result, info.result)] ++ primed) ensures? extra))
+    if view.isPublic then refusePrivateMention id "postcondition" post
     addMpDef (name ++ `Post) (← inferType post) post (expose := true)
   let typed? ← if info.hasNormalForm then some <$> liftTermElabM (typedBody info ids body)
     else pure none
-  if let some (_, nf) := typed? then defineNormalForm info.toFnDecl nf
+  if let some (_, nf) := typed? then
+    if view.isPublic then liftTermElabM (refusePrivateMention id "type" nf.1)
+    defineNormalForm info.toFnDecl nf
   let cost? := view.cost?
   if !generic.isEmpty && cost?.isSome then
     throwErrorAt id "the cost of a generic function is a function of its parameters, which `mp def` infers"
