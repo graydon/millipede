@@ -157,13 +157,15 @@ theorem callServiceFn_code_getElem?_rev {table : List (Nat × String)} {fn fn' :
   rw [found] at found''; cases found''
   exact ⟨fn.code[pc], List.getElem?_eq_getElem lt, stepOk⟩
 
-/-- Any instruction accepted by `callService` is either a constant-number `syscall` turned into a
-`call` of the symbol in `table`, or a non-`syscall` instruction kept unchanged. -/
+/-- Any instruction accepted by `callService` is either a constant-number `syscall` of the
+expected arity turned into a `call` of the symbol in `table`, or a non-`syscall` instruction
+kept unchanged. -/
 theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
     (ok : callService table instr = .ok instr') :
     (∃ number symbol args dst,
       instr = .syscall (.imm number :: args) dst ∧
       table.lookup number = some symbol ∧
+      linuxSyscallArity number = some args.length ∧
       instr' = .call symbol args [dst]) ∨
     ((∀ args dst, instr ≠ .syscall args dst) ∧ instr' = instr) := by
   cases instr with
@@ -178,8 +180,11 @@ theorem callService_ok {table : List (Nat × String)} {instr instr' : Instr Nat}
         cases found : table.lookup number with
         | none => simp [found] at ok
         | some symbol =>
-          simp only [found, pure, Except.pure, Except.ok.injEq] at ok
-          exact Or.inl ⟨number, symbol, rest, dst, rfl, found, ok.symm⟩
+          simp only [found] at ok
+          split at ok
+          · simp only [pure, Except.pure, Except.ok.injEq] at ok
+            exact Or.inl ⟨number, symbol, rest, dst, rfl, found, by assumption, ok.symm⟩
+          · cases ok
   | mov | bin | frameAddr | load | store | loadIdx | storeIdx | call | label | jmp | jnz | jcmp
   | ret | tick =>
     simp only [callService, pure, Except.pure, Except.ok.injEq] at ok
@@ -194,7 +199,7 @@ theorem callServiceFn_labels {table : List (Nat × String)} {fn fn' : Lin.Fn Nat
   | none => simp [List.getElem?_eq_none (callServiceFn_code_length ok ▸ List.getElem?_eq_none_iff.mp found)]
   | some instr =>
     obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? ok found
-    rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [found', labelOf]
+    rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩ <;> simp [found', labelOf]
 
 /-- `callServiceFn` resolves every label at the same index. -/
 theorem callServiceFn_findLabel {table : List (Nat × String)} {fn fn' : Lin.Fn Nat}
@@ -212,9 +217,9 @@ theorem callServiceFn_ranked {table : List (Nat × String)} {fn fn' : Lin.Fn Nat
   falls pc instr' found' free target succ valid := by
     obtain ⟨instr, found, stepOk⟩ := callServiceFn_code_getElem?_rev ok found'
     have chargeEq : instr'.charge = instr.charge := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, rfl⟩ | ⟨_, rfl⟩ <;> rfl
+      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩ <;> rfl
     have succEq : instr'.succs fn'.code pc = instr.succs fn.code pc := by
-      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, rfl⟩ | ⟨_, rfl⟩
+      rcases callService_ok stepOk with ⟨_, _, _, _, rfl, _, _, rfl⟩ | ⟨_, rfl⟩
       · rfl
       · cases instr' <;> simp [Instr.succs, callServiceFn_findLabel ok]
     have validSrc : (fn.code[target]?).isSome := by
@@ -298,7 +303,7 @@ private theorem step_callService {table : List (Nat × String)}
   | none => rw [step_none src found] at hstep; cases hstep
   | some instr =>
     obtain ⟨instr', found', stepOk⟩ := callServiceFn_code_getElem? ok found
-    rcases callService_ok stepOk with ⟨number, symbol, args, dstLoc, rfl, looked, rfl⟩ |
+    rcases callService_ok stepOk with ⟨number, symbol, args, dstLoc, rfl, looked, _, rfl⟩ |
       ⟨notSyscall, rfl⟩
     · -- a system call lowered to a call of `symbol`
       rw [step_syscall src found] at hstep

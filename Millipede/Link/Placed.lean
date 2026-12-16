@@ -679,8 +679,8 @@ theorem symbolAddr_eq (link : RunLink L run steps) (sym : String) :
     link.program.symbolAddr sym = run.built.cAddress L.toolchain run.config sym := by
   have resolved := link.link.resolved
   rw [link.opts, link.objects, ← link.linux.objects] at resolved
-  simp only [program, LoadedLink.symbolAddr, LoadedLink.bias, Build.cAddress, symbolAddress,
-    symbolExports, exportAddress, link.image, link.config]
+  simp only [program, LoadedLink.symbolAddr, LoadedLink.bias, Build.cAddress, ObjectFormat.elf,
+    symbolAddress, symbolExports, exportAddress, link.image, link.config]
   rw [show Linker.imageLayout run.built.objects
       { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } =
     Linker.imageLayout run.built.objects

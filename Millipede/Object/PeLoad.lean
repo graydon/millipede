@@ -197,6 +197,9 @@ def ObjectFormat.pe (prelude : List Obj.Object) : ObjectFormat where
     if !Pe.imageFits image then
       throw "link: the image does not fit the fields of a PE executable"
     return image
+  resolveInputs objects opts :=
+    let opts' := Pe.linkOptions prelude opts
+    ((Linker.linkImportInputs objects opts').getD objects, opts')
   writeExecutable := Pe.executableBytes
   load := Pe.load
   stackResidue := 8

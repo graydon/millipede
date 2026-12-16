@@ -466,6 +466,13 @@ def importObject (machine : Machine) (thunk : Thunk) (imports : List DynImport) 
         kind := .pc32, addend := thunk.addend },
     machine }
 
+/-- The input objects linked by `linkImports` when `opts.machine` supports imports, in the exact
+order `linkImports` passes to `link`. -/
+def linkImportInputs (objects : List Object) (opts : LinkOptions) : Option (List Object) :=
+  if opts.imports.isEmpty then some (opts.prelude ++ objects)
+  else (thunkOf opts.machine).map fun thunk =>
+    importObject opts.machine thunk opts.imports :: opts.prelude ++ objects
+
 /-- Link objects in order into an image that imports `opts.imports` from shared libraries: the
 object of the thunks first, then the runtime's objects `opts.prelude`, then `objects`, so that a
 call of an imported function reaches its thunk. Without imports this is `link`. -/

@@ -49,7 +49,7 @@ def macosToolchain : Toolchain where
   costModel := Backend.costModel
   codeLength := codeLength
   exits := Backend.linuxExits
-  entryCode := "A64.reactorInstrs, run on the Linux model by Millipede.A64.reactorRun, on the macOS model by no theorem yet"
+  entryCode := "A64.reactorInstrs, run on the macOS model by Millipede.A64.macosReactorRun"
 
 /-- The registers a C function may change under AAPCS64 besides its result in `x0`: the argument
 and temporary registers, the platform register `x18`, which macOS reserves, and the link

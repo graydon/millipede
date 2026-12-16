@@ -299,18 +299,44 @@ address the link gives a C function a unit calls. -/
 theorem linkUnits_apart {toolchain : Toolchain} {units : List CompiledUnit}
     {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
     (links : linkUnits toolchain units entry cSymbols = .ok built) :
+    let resolved := toolchain.objectFormat.resolveInputs built.objects
+      { entry := toolchain.entrySymbol, cSymbols }
     built.cSymbols = cSymbols ∧ ∀ sym ∈ declaredSymbols units, ∀ unit ∈ units,
       ∀ c ∈ unit.cImports, ∀ addr,
-        symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols } sym = some addr →
-          symbolAddress built.objects { entry := toolchain.entrySymbol, cSymbols } c ≠ some addr := by
+        symbolAddress resolved.1 resolved.2 sym = some addr →
+          symbolAddress resolved.1 resolved.2 c ≠ some addr := by
   simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
     exists_false, and_false, false_or] at links
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
   obtain ⟨apart, built'⟩ := ended.resolve_right not_false
   simp only [pure, Except.pure, Except.ok.injEq] at built'
   subst built'
+  have cApartOk := ((Bool.and_eq_true _ _).mp apart).1
   refine ⟨rfl, fun sym declared unit member c imported addr placed same => ?_⟩
-  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp apart sym declared)
+  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp cApartOk sym declared)
+    unit member) c imported
+  simp [placed, same] at this
+
+/-- Every OS service symbol of `toolchain` lies apart from every C function a unit calls: under
+`resolveInputs`, no OS service symbol shares an address with any C import of `units`. -/
+theorem linkUnits_osApart {toolchain : Toolchain} {units : List CompiledUnit}
+    {entry : ProgramEntry} {cSymbols : List (String × Nat)} {built : Build}
+    (links : linkUnits toolchain units entry cSymbols = .ok built) :
+    let resolved := toolchain.objectFormat.resolveInputs built.objects
+      { entry := toolchain.entrySymbol, cSymbols }
+    built.cSymbols = cSymbols ∧ ∀ sym ∈ serviceSymbols toolchain, ∀ unit ∈ units,
+      ∀ c ∈ unit.cImports, ∀ addr,
+        symbolAddress resolved.1 resolved.2 sym = some addr →
+          symbolAddress resolved.1 resolved.2 c ≠ some addr := by
+  simp only [linkUnits, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at links
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ended⟩ := links
+  obtain ⟨apart, built'⟩ := ended.resolve_right not_false
+  simp only [pure, Except.pure, Except.ok.injEq] at built'
+  subst built'
+  have osApartOk := ((Bool.and_eq_true _ _).mp apart).2
+  refine ⟨rfl, fun sym isSvc unit member c imported addr placed same => ?_⟩
+  have := List.all_eq_true.mp (List.all_eq_true.mp (List.all_eq_true.mp osApartOk sym isSvc)
     unit member) c imported
   simp [placed, same] at this
 
