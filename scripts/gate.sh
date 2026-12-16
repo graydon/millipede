@@ -54,13 +54,16 @@ report_logged() {
   fi
 }
 
-run "build library" lake build Millipede Millipede.Lib Millipede.Examples \
-  Millipede.Examples.Small.Seeded MillipedeMulti millipede-e2e millipede-link
-run "build tests" lake build Millipede.Tests Millipede.Tests.AbiCases \
+# Build the library, executables, Lean tests, and program tests in one Lake invocation so
+# independent targets (`Millipede.Tests`, `Millipede.Tests.Programs`) overlap with the
+# example library's critical path instead of waiting sequentially behind it.
+run "build" lake build Millipede Millipede.Lib Millipede.Examples \
+  Millipede.Examples.Small.Seeded MillipedeMulti millipede-e2e millipede-link \
+  Millipede.Tests Millipede.Tests.AbiCases \
   Millipede.Tests.A64Samples Millipede.Tests.RV64Samples Millipede.Tests.ObjectSamples \
   Millipede.Tests.MachOSamples Millipede.Tests.PeSamples Millipede.Tests.SelectSamples \
-  Millipede.Tests.X64Samples Millipede.Tests.Axioms
-run "build program tests" lake build Millipede.Tests.Programs
+  Millipede.Tests.X64Samples Millipede.Tests.Axioms \
+  Millipede.Tests.Programs
 
 # Run test-elab-time alone so parallel gate work does not perturb its timing bound.
 if [ -e scripts/test-elab-time.sh ]; then
@@ -70,19 +73,31 @@ fi
 # Run independent read-only test scripts and the audit in parallel; test-multimodule temporarily
 # edits module sources and rebuilds, so it runs isolated afterwards.
 fast_tests=()
+slow_fast_tests=()
 parallel_names=()
+has_examples=0
+gen_pid=""
 for test in scripts/test-*.sh; do
   [ -e "$test" ] || continue
   name=$(basename "$test" .sh)
   case "$name" in
     test-elab-time|test-multimodule) continue ;;
-    test-examples|test-meta-audit)
+    test-examples)
+      has_examples=1
+      parallel_names+=("$name")
+      ;;
+    test-meta-audit)
       parallel_names+=("$name")
       run_logged "$name" bash "$test" &
       ;;
     test-generated)
       parallel_names+=("$name")
-      run_logged "$name" env MILLIPEDE_GENERATED_JOBS="${MILLIPEDE_GENERATED_JOBS:-10}" bash "$test" &
+      run_logged "$name" env MILLIPEDE_GENERATED_JOBS="${MILLIPEDE_GENERATED_JOBS:-16}" bash "$test" &
+      gen_pid=$!
+      ;;
+    test-abi|test-pe|test-a64-exec|test-x64-exec|test-scan-seeds)
+      parallel_names+=("$name")
+      slow_fast_tests+=("$test")
       ;;
     *)
       parallel_names+=("$name")
@@ -94,8 +109,12 @@ done
 run_logged "audit" bash scripts/audit.sh &
 
 (
-  fast_jobs=6
-  for test in "${fast_tests[@]}"; do
+  cpus=$(nproc 2>/dev/null || echo 12)
+  fast_jobs=$((cpus / 6))
+  [ "$fast_jobs" -lt 6 ] && fast_jobs=6
+  [ "$fast_jobs" -gt 12 ] && fast_jobs=12
+  fast_jobs=${MILLIPEDE_FAST_JOBS:-$fast_jobs}
+  for test in "${slow_fast_tests[@]}" "${fast_tests[@]}"; do
     while [ "$(jobs -pr | wc -l)" -ge "$fast_jobs" ]; do
       wait -n 2>/dev/null || true
     done
@@ -103,6 +122,13 @@ run_logged "audit" bash scripts/audit.sh &
   done
   wait
 ) &
+
+if [ "$has_examples" = 1 ]; then
+  # Wait for test-generated (~19s) before starting test-examples (~67s) so gunzip's 20s timeout
+  # on `large` is not starved by peak Lean startup contention while overlapping with test-meta-audit.
+  [ -n "$gen_pid" ] && wait "$gen_pid" || true
+  run_logged "test-examples" bash scripts/test-examples.sh &
+fi
 wait
 
 for name in "${parallel_names[@]}"; do

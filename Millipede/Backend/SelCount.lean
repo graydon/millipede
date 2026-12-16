@@ -44,11 +44,7 @@ theorem RunsToIn.within {t : SelTarget} {env : t.Env} {state final : t.State} {b
     (last : t.SpIn low high final) :
     ∃ steps ≤ bound, t.stepN env steps state = some final ∧ t.SpWithin env state steps low high :=
   let ⟨steps, le, ran, keeps⟩ := run
-  ⟨steps, le, ran, fun k reached hk hreach => by
-    by_cases before : k < steps
-    · exact first.of_sp (keeps k reached before hreach)
-    · obtain rfl : k = steps := by omega
-      exact (Option.some.inj (ran.symm.trans hreach)) ▸ last⟩
+  ⟨steps, le, ran, SpWithin.of_keeps ran keeps first last⟩
 
 /-- A plain instruction at its address takes at most one machine step, to the state `exec` gives at
 the address of the next instruction, as it does when each plain instruction of the target is one
@@ -92,11 +88,7 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
     refine ⟨first + count, by simp; omega, by
       rw [stepN_add, hfirst, Option.bind_some, List.length_cons,
         show start + (rest.length + 1) = start + 1 + rest.length by omega]; exact hrest,
-      SpWithin.append (fun k inner hk hreach => ?_) hfirst hwithin⟩
-    rcases Nat.lt_or_eq_of_le hk with hlt | rfl
-    · exact bound.of_sp ((hinner k inner hlt hreach).trans (by rw [laws.regs_withPc]))
-    · rw [hfirst, Option.some.injEq] at hreach
-      exact hreach ▸ hwithin 0 _ (Nat.zero_le _) rfl
+      SpWithin.append_keeps laws bound hfirst hinner hwithin⟩
 
 end SelTarget
 

@@ -23,21 +23,6 @@ open Millipede.Flat (BinOp Width)
 
 /-! ## The frame -/
 
-/-- The save slots lie below the spill slots, the spill slots apart and below the data block. -/
-theorem frame_words {R : Type} (frame : Frame R) :
-    (∀ i n, frame.saveOffset i + 8 ≤ frame.spillOffset n ∨ i ≥ frame.saveSlots) ∧
-    (∀ n n', n ≠ n' → frame.spillOffset n + 8 ≤ frame.spillOffset n' ∨
-      frame.spillOffset n' + 8 ≤ frame.spillOffset n) ∧
-    (∀ i, i < frame.saveSlots → frame.saveOffset i + 8 ≤ frame.dataOffset) ∧
-    frame.dataOffset ≤ frame.stackBytes := by
-  have := dataOffset_le frame
-  refine ⟨fun i n => ?_, fun n n' ne => ?_, fun i lt => ?_, by omega⟩ <;>
-    simp only [Frame.saveOffset, Frame.spillOffset, Frame.dataOffset, roundUp16] <;> omega
-
-/-- The frame of a function's selection context is its layout. -/
-theorem ctxOf_frame {t : SelTarget} (fn : Lin.Fn (Loc t.Reg)) :
-    (t.kit.ctxOf fn).frame = t.frameOf fn := rfl
-
 /-- A state that agrees with Lin is in the body of the frame. -/
 theorem Agrees.inBody {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.FrameAt}
     {lin : Lin.State (Loc t.Reg) 64} {mach : t.State} (agrees : t.Agrees ctx frameAt lin mach) :
@@ -61,36 +46,17 @@ theorem Agrees.withPc {t : SelTarget} (laws : t.Laws) {ctx : SelCtx t.Reg} {fram
       laws.undef_withPc]
   exact { agrees with
     live := fun loc h => (spot (ctx.spot loc)).trans (agrees.live loc h)
-    sp := by rw [laws.regs_withPc, agrees.sp], world := by rw [laws.world_withPc, agrees.world]
-    running := by rw [laws.exitStatus_withPc, agrees.running]
+    sp := (laws.regs_withPc mach addr).symm ▸ agrees.sp
+    world := (laws.world_withPc mach addr).symm ▸ agrees.world
+    running := (laws.exitStatus_withPc mach addr).symm ▸ agrees.running
     mem := (laws.mem_withPc mach addr).symm ▸ agrees.mem
     callerKept := (laws.mem_withPc mach addr).symm ▸ agrees.callerKept
     savedKept := (laws.mem_withPc mach addr).symm ▸ agrees.savedKept
     stackWritable := (laws.mem_withPc mach addr).symm ▸ agrees.stackWritable
-    regions := by rw [laws.mem_withPc]; exact agrees.regions
+    regions := (laws.mem_withPc mach addr).symm ▸ agrees.regions
     defined := fun a => by rw [laws.undef_withPc]; exact agrees.defined a
     keptDefined := fun r hr => by rw [laws.regs_withPc]; exact agrees.keptDefined r hr
     unsavedKept := fun r hr hn => by rw [laws.regs_withPc]; exact agrees.unsavedKept r hr hn }
-
-/-- A location selection accepts: an allocatable register, which is neither scratch nor
-reserved, or a spill slot inside the frame below the data block. -/
-theorem locOk_spot {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {loc : Loc t.Reg}
-    (ok : t.kit.locOk fn loc = true) :
-    t.DstOk (t.frameOf fn).stackBytes ((t.kit.ctxOf fn).spot loc) ∧
-      (∀ r, loc = .reg r → r ∉ t.kit.conv.scratch ∧ r ∉ t.kit.conv.reserved) ∧
-      (∀ n, loc = .stack n → n < (t.frameOf fn).spillSlots ∧
-        (t.frameOf fn).spillOffset n + 8 ≤ (t.frameOf fn).dataOffset) := by
-  have := (frame_words (t.frameOf fn)).2.2.2
-  cases loc with
-  | reg r =>
-    simp only [SelKit.locOk, List.contains_iff_mem] at ok
-    have := laws.allocatable_ok r ok
-    exact ⟨.inl ok, by simp_all, by simp⟩
-  | stack n =>
-    simp only [SelKit.locOk, decide_eq_true_eq] at ok
-    have := (t.frameOf fn).spill_below_data n ok
-    exact ⟨show (t.frameOf fn).spillOffset n + 8 ≤ _ by omega, by simp,
-      fun n' e => by cases e; exact ⟨ok, this⟩⟩
 
 /-- An allocatable register is neither the stack nor the frame pointer, nor scratch, nor reserved. -/
 theorem Laws.allocatable_ne {t : SelTarget} (laws : t.Laws) {r : t.Reg}
@@ -151,7 +117,7 @@ theorem StepAt.successors_next {R : Type} (index : Loc R → Nat) (code : List (
       | .jmp _ | .jnz _ _ | .jcmp _ _ _ _ | .ret _ => False
       | _ => True) :
     successors code pc (instrIndex index instr) = [pc + 1] := by
-  cases instr <;> simp_all [successors, instrIndex]
+  cases instr <;> first | exact False.elim falls | simp [successors, instrIndex]
 
 /-- A callee-saved register an instruction writes is one the prologue saves. -/
 theorem defs_saved {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
@@ -272,38 +238,27 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
   have fw := frame_words (t.frameOf fn)
   have frameTop := h.agrees.frameTop
   have succ : lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc
-      (instrIndex t.kit.locIndex instr) := by
-    rw [successors_of_defs _ _ _ defs]; simp
-  -- a callee-saved register written is the destination, which the prologue saves, or kept
-  have callee : ∀ r ∈ regs, r ∈ t.kit.conv.calleeSaved →
-      r ∈ (t.kit.ctxOf fn).frame.savedRegs ∨ t.regs next r = t.regs mach r := by
-    intro r hr isCallee
-    have alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
-    rcases regOk r hr with h' | h' | h' | h' | h'
-    · exact .inl (ctxOf_frame fn ▸
-        defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl)
-          isCallee)
-    · exact absurd h' alloc.2
-    · exact absurd h'.1 alloc.1
-    · exact absurd isCallee h'.2
-    · exact .inr h'
-  -- the words written are the destination's spill slot and the save slots, below the data block
+      (instrIndex t.kit.locIndex instr) := by rw [successors_of_defs _ _ _ defs]; simp
   have wordIn : ∀ w ∈ words, (∃ n, dst = .stack n ∧ w = frameAt.sp.toNat + (t.frameOf fn).spillOffset n) ∨
-      ∃ i, i < (t.frameOf fn).saveSlots ∧ w = frameAt.sp.toNat + (t.frameOf fn).saveOffset i := by
-    intro w hw
-    rcases wordOk w hw with hw | hw
-    · cases dst with
+      ∃ i, i < (t.frameOf fn).saveSlots ∧ w = frameAt.sp.toNat + (t.frameOf fn).saveOffset i := fun w hw =>
+    (wordOk w hw).imp_left fun hw => by
+      cases dst with
       | reg _ => simp [SelCtx.spot, spotWords] at hw
-      | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact .inl ⟨n, rfl, hw⟩
-    · exact .inr hw
-  refine ⟨next, steps, Nat.le_trans le h.at_.length_le, run, h.agrees.of_writes ⟨⟨regs, words, writes, callee, fun w hw => ?_⟩, sp⟩
+      | stack n => simp only [SelCtx.spot, spotWords, List.mem_singleton] at hw; exact ⟨n, rfl, hw⟩
+  refine ⟨next, steps, Nat.le_trans le h.at_.length_le, run, h.agrees.of_writes ⟨⟨regs, words, writes,
+    fun r hr isCallee =>
+      let alloc := laws.allocatable_ok r (laws.calleeSaved_ok r isCallee)
+      match regOk r hr with
+      | .inl h' => .inl (ctxOf_frame fn ▸
+          defs_saved laws h.get (mem_spotRegs_spot h' ▸ defs ▸ List.mem_singleton.mpr rfl) isCallee)
+      | .inr (.inl h') => absurd h' alloc.2
+      | .inr (.inr (.inl h')) => absurd h'.1 alloc.1
+      | .inr (.inr (.inr (.inl h'))) => absurd isCallee h'.2
+      | .inr (.inr (.inr (.inr h'))) => .inr h',
+    fun w hw => (wordIn w hw).elim
+      (fun ⟨n, hdst, _⟩ => let _ := ((locOk_spot laws dstOk).2.2 n hdst).2; ⟨by omega, by rw [ctxOf_frame]; omega⟩)
+      (fun ⟨i, lt, _⟩ => let _ := fw.2.2.1 i lt; ⟨by omega, by rw [ctxOf_frame]; omega⟩)⟩, sp⟩
     ⟨rfl, rfl⟩ fun loc live => ?_⟩
-  · rcases wordIn w hw with ⟨n, rfl, rfl⟩ | ⟨i, lt, rfl⟩
-    · have := ((locOk_spot laws dstOk).2.2 n rfl).2
-      exact ⟨by omega, by rw [ctxOf_frame]; omega⟩
-    · have := fw.2.2.1 i lt
-      exact ⟨by omega, by rw [ctxOf_frame]; omega⟩
-  -- a live location is the destination, or was live before and is untouched
   by_cases isDst : loc = dst
   · subst isDst; simpa [setNext, Lin.setVal] using holds
   have before := ((liveAt laws ok h.get).after _ succ loc live).resolve_left (by simp [defs, isDst])
@@ -320,13 +275,12 @@ theorem reachesDef (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach inst
     · exact notIn.1 h'
     · exact notIn.2 h'.1
     · have := liveAfterAt_of_succ h.get succ live
-      rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf fn).regNum r from rfl, h'.1] at this
-      cases this
+      rw [show t.kit.locIndex (.reg r) = (t.kit.ctxOf fn).regNum r from rfl, h'.1] at this; cases this
     · exact changed h'
   · subst e
     have spill := (locOk_spot laws locOk).2.2 n rfl
     rcases wordIn w hw with ⟨n', rfl, rfl⟩ | ⟨i, lt, rfl⟩
-    · have := fw.2.1 n n' (fun e => isDst (by rw [e])); omega
+    · have := fw.2.1 n n' fun e => isDst (e ▸ rfl); omega
     · have := (fw.1 i n).resolve_right (by omega); omega
 
 /-- A register live after the instruction holds a value, unless the instruction writes it. -/
@@ -464,28 +418,20 @@ theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach in
   refine ⟨next, pat.length, h.at_.length_le, h.straightRun run, cont next regs mem writes run.sp
     (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
     defined rfl fun loc live => ?_⟩
-  -- a live location was live before, and neither the pattern nor the store wrote its spot
-  have before := ((liveAt laws (select_ok h.sel) h.get).after _
-    (by simp [falls]) loc live).resolve_left
-    (by simp [defs])
+  have before := ((liveAt laws (select_ok h.sel) h.get).after _ (by simp [falls]) loc live).resolve_left (by simp [defs])
   have ok := live_locOk laws (select_ok h.sel) before
   rw [← h.agrees.live loc before]
   cases loc with
   | reg r => exact writes.regs r fun hr => ((locOk_spot laws ok).2.1 r rfl).1 (scratch r hr)
   | stack n =>
-    -- a spill slot is private, so hidden from Lin, and the store keeps it
     have spill := ((locOk_spot laws ok).2.2 n rfl).2
-    have := (frame_words (t.frameOf fn)).2.2.2
-    have frameTop := h.agrees.frameTop; have := h.agrees.noWrap
-    have priv : frameAt.Private (t.kit.ctxOf fn).frame
-        (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) := ⟨by omega, by rw [ctxOf_frame]; omega⟩
-    simp only [SelCtx.spot, ctxOf_frame, spotValue, run.sp.trans h.agrees.sp, h.agrees.sp,
-      Option.bind_some, wordAt, wordAt_addr frameAt.sp (show frameAt.sp.toNat +
-        (t.frameOf fn).spillOffset n < 2 ^ 64 by rw [ctxOf_frame] at frameTop; omega)]
+    have := (frame_words (t.frameOf fn)).2.2.2; have frameTop := h.agrees.frameTop; have := h.agrees.noWrap
+    have priv : frameAt.Private (t.kit.ctxOf fn).frame (frameAt.sp.toNat + (t.frameOf fn).spillOffset n) :=
+      ⟨by omega, by rw [ctxOf_frame]; omega⟩
+    simp only [SelCtx.spot, ctxOf_frame, spotValue, run.sp.trans h.agrees.sp, h.agrees.sp, Option.bind_some, wordAt,
+      wordAt_addr frameAt.sp (show frameAt.sp.toNat + (t.frameOf fn).spillOffset n < 2 ^ 64 by rw [ctxOf_frame] at frameTop; omega)]
     exact load8_congr (by rw [mem, storeWord_some.mp machStore |>.2]; rfl)
-      (fun i lt => by
-        rw [mem]; exact hiddenKept _ (FrameAt.private_byte priv (by omega) (by omega) frameTop
-          h.agrees.stackWritable.1).2.1)
+      (fun i lt => by rw [mem]; exact hiddenKept _ (FrameAt.private_byte priv (by omega) (by omega) frameTop h.agrees.stackWritable.1).2.1)
       (fun i _ => by simp [defined, h.agrees.defined])
 
 /-- **The pattern of a store simulates Lin's step.** -/
@@ -548,34 +494,29 @@ theorem cond (laws : t.Laws) (patterns : t.Patterns)
     (target : if taken then Lin.findLabel fn.code l = some q else q = lin.pc + 1) :
     t.Reaches fn instrs frameAt lin { lin with pc := q } mach := by
   obtain ⟨pre, branch, next, rfl, run, ctl, writes⟩ := ran
-  -- the instruction names `l`, writes nothing, and goes to the next one or to `l`
   have shape : l ∈ SelKit.instrLabels instr ∧ defsOf instr = [] ∧
       (Lin.findLabel (t.kit.ctxOf fn).live.code l).toList ⊆
         successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr) ∧
-      (¬ taken → lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc
-        (instrIndex t.kit.locIndex instr)) := by
-    rcases jumps with ⟨rfl, taken⟩ | ⟨c, rfl⟩ | ⟨cmp, lhs, rhs, rfl⟩ <;>
-      simp_all [SelKit.instrLabels, defsOf, successors, instrIndex]
+      (¬ taken → lin.pc + 1 ∈ successors (t.kit.ctxOf fn).live.code lin.pc (instrIndex t.kit.locIndex instr)) := by
+    rcases jumps with ⟨rfl, htaken⟩ | ⟨c, rfl⟩ | ⟨cmp, lhs, rhs, rfl⟩ <;>
+      simp [SelKit.instrLabels, defsOf, successors, instrIndex]
+    exact fun h => by cases htaken.symm.trans h
   have parts := PieceAt.append h.at_
-  have atBranch : instrs[t.patternStart fn lin.pc + pre.length]? = some branch := by
-    simpa using parts.2 0 (by simp)
+  have atBranch : instrs[t.patternStart fn lin.pc + pre.length]? = some branch := by simpa using parts.2 0 (by simp)
   have hnext := h.next; simp only [List.length_append, List.length_singleton] at hnext
   refine h.reachesFlow laws shape.2.1 ?_ ⟨rfl, rfl, rfl⟩ (steps := 0 + 1 + pre.length) (by simp; omega) ((run.codeSteps parts.1 h.agrees.spIn).trans
     (.step _ _ _ { pc := t.patternStart fn q, state := next } _ _ (h.agrees.spIn.of_sp run.sp) ?_
       (.refl _ _))) writes run.sp
   · cases taken
     · simp only [Bool.false_eq_true, ite_false] at target; exact target ▸ shape.2.2.2 (by simp)
-    · simp only [ite_true] at target
-      exact shape.2.2.1 (by simp [ctxOf_live_code, findLabel_instrIndex, target])
+    · simp only [ite_true] at target; exact shape.2.2.1 (by simp [ctxOf_live_code, findLabel_instrIndex, target])
   · cases taken
     · simp only [Bool.false_eq_true, ite_false] at target
       rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨-, ⟨⟩⟩
       simp [stepCode, atBranch, ctl, holdsEq, target, hnext, Nat.add_assoc]
     · simp only [ite_true] at target
       have found := labelIndex_lin laws patterns h.sel h.get shape.1 target
-      rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨ctl, -⟩
-      · simp [stepCode, atBranch, ctl, holdsEq, found]
-      · simp [stepCode, atBranch, ctl, found]
+      rcases ctl with ⟨holds, ctl, holdsEq⟩ | ⟨ctl, -⟩ <;> simp [stepCode, *]
 
 /-- **The pattern of a jump simulates Lin's step.** -/
 theorem step_jmp (laws : t.Laws) (patterns : t.Patterns) {l : Nat}
@@ -618,12 +559,10 @@ theorem step_jnz (laws : t.Laws) (patterns : t.Patterns) {cond : Lin.Operand (Lo
       (t.kit.ctxOf fn) frameAt.sp mach loc l _ h.agrees.inBody (h.dstOk (.inl used))
       (h.agrees.live loc ((liveAt laws (select_ok h.sel) h.get).reads loc used))
     exact h.cond laws patterns (.inr (.inl ⟨_, rfl⟩)) ⟨pre, branch, mid, selected.symm.trans shape,
-      run, .inl ⟨holds, ctl, holdsEq⟩, writes⟩ (by
-        simp only [Lin.Operand.eval] at target ⊢
-        by_cases z : lin.vals loc = 0 <;>
-          simp only [z, ne_eq, not_true_eq_false, not_false_eq_true, ite_false, ite_true,
-            bne_iff_ne, bne_self_eq_false, Bool.false_eq_true] at target ⊢ <;>
-          exact target)
+      run, .inl ⟨holds, ctl, holdsEq⟩, writes⟩
+      (by by_cases z : lin.vals loc = 0 <;>
+        simp only [Lin.Operand.eval, ne_eq, bne_iff_ne, z, not_true_eq_false, not_false_eq_true,
+          ite_false, ite_true] at target ⊢ <;> exact target)
 
 /-- **The pattern of `jcmp` simulates Lin's step.** -/
 theorem step_jcmp (laws : t.Laws) (patterns : t.Patterns) {cmp : Lin.Cmp}
@@ -676,42 +615,28 @@ theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (imag
       o.map (fun x => Lin.Config.running (f x)) = some (.running lin') →
       ∃ x, o = some x ∧ lin' = f x := fun e => by
     obtain ⟨x, hx, h⟩ := Option.map_eq_some_iff.mp e; cases h; exact ⟨x, hx, rfl⟩
+  have ofBranch : ∀ {P : Prop} [Decidable P] {l : Nat},
+      (if P then Lin.State.jump image.fn.code lin l else some (lin.next lin.vals)) =
+        some (.running lin') →
+      ∃ q, (if P then Lin.findLabel image.fn.code l = some q else q = lin.pc + 1) ∧
+        lin' = { lin with pc := q } := by
+    intro P _ l e; by_cases hP : P <;> simp only [hP, ↓reduceIte, Lin.State.jump] at e ⊢
+    · obtain ⟨q, hq, h⟩ := ofMap e; cases h; exact ⟨q, hq, rfl⟩
+    · exact ⟨lin.pc + 1, rfl, ofNext e⟩
   cases instr
   case call | syscall | ret => simp [instrStraight] at straight
   case mov => rw [Backend.step_mov _ hget] at step; rw [ofNext step]; exact h.step_mov laws patterns
   case bin => rw [Backend.step_bin _ hget] at step; rw [ofNext step]; exact h.step_bin laws patterns
-  case frameAddr =>
-    rw [Backend.step_frameAddr _ hget] at step; rw [ofNext step]
-    exact h.step_frameAddr laws patterns
+  case frameAddr => rw [Backend.step_frameAddr _ hget] at step; rw [ofNext step]; exact h.step_frameAddr laws patterns
   case label => rw [Backend.step_label _ hget] at step; rw [ofNext step]; exact h.step_label laws
-  case tick =>
-    rw [Backend.step_tick _ hget, Option.some.injEq, Lin.Config.running.injEq] at step
-    subst step; exact h.step_tick laws
-  case load =>
-    rw [Backend.step_load _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step
-    exact h.step_load laws patterns f
-  case store =>
-    rw [Backend.step_store _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step
-    exact h.step_store laws patterns f
-  case loadIdx =>
-    rw [Backend.step_loadIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step
-    exact h.step_loadIdx laws patterns f
-  case storeIdx =>
-    rw [Backend.step_storeIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step
-    exact h.step_storeIdx laws patterns f
-  case jmp =>
-    rw [Backend.step_jmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step
-    exact h.step_jmp laws patterns f
-  case jnz =>
-    rw [Backend.step_jnz _ hget] at step; split at step
-    · obtain ⟨_, found, e⟩ := Option.map_eq_some_iff.mp step
-      cases e; exact h.step_jnz laws patterns (by split; exact found; contradiction)
-    · rw [ofNext step]; exact h.step_jnz laws patterns (by split; contradiction; rfl)
-  case jcmp =>
-    rw [Backend.step_jcmp _ hget] at step; split at step
-    · obtain ⟨_, found, e⟩ := Option.map_eq_some_iff.mp step
-      cases e; exact h.step_jcmp laws patterns (by split; exact found; contradiction)
-    · rw [ofNext step]; exact h.step_jcmp laws patterns (by split; contradiction; rfl)
+  case tick => rw [Backend.step_tick _ hget, Option.some.injEq, Lin.Config.running.injEq] at step; subst step; exact h.step_tick laws
+  case load => rw [Backend.step_load _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_load laws patterns f
+  case store => rw [Backend.step_store _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_store laws patterns f
+  case loadIdx => rw [Backend.step_loadIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_loadIdx laws patterns f
+  case storeIdx => rw [Backend.step_storeIdx _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_storeIdx laws patterns f
+  case jmp => rw [Backend.step_jmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofMap step; exact h.step_jmp laws patterns f
+  case jnz => rw [Backend.step_jnz _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step; exact h.step_jnz laws patterns f
+  case jcmp => rw [Backend.step_jcmp _ hget] at step; obtain ⟨_, f, rfl⟩ := ofBranch step; exact h.step_jcmp laws patterns f
 
 end SelTarget
 

@@ -84,9 +84,7 @@ theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
     (regs : ∀ r, Spot.reg r ∈ place.spots → r ∉ t.kit.conv.scratch ∨ r = t.kit.temp)
     (slots : ∀ o, Spot.slot o ∈ place.spots → o % 8 = 0 ∧ o + 8 ≤ place.size) :
     t.SpotsApart place :=
-  ⟨regs, fun o o' ho ho' ne _ => by
-    have := slots o ho; have := slots o' ho'
-    rw [wordAt_addr _ (by omega)]; omega⟩
+  of_words noWrap regs fun o ho => ⟨(slots o ho).1, .inl (slots o ho).2⟩
 
 variable {t : SelTarget}
 
@@ -190,87 +188,21 @@ theorem SetupFacts.runs {argRegs : List t.Reg} {numReg : t.Reg} {numCode : Nat �
   rw [hfirst] at numberHeld; cases numberHeld
   obtain ⟨lengths, each⟩ := mapM_getElem restHeld
   simp only [List.length_map] at lengths arity
-  -- the parallel move, between the argument registers and the operands' spots
-  let known : List (Spot t.Reg) := rest.flatMap fun | .loc l => [ctx.spot l] | .imm _ => []
-  have knownLoc : ∀ s ∈ known, ∃ l, Lin.Operand.loc l ∈ rest ∧ s = ctx.spot l := fun s hs => by
-    obtain ⟨arg, harg, hs⟩ := List.mem_flatMap.mp hs
-    rcases arg with l | _ <;> simp at hs
-    exact ⟨l, harg, hs⟩
-  have argOk := fun i (h : i < argRegs.length) => facts.regsOk _ (List.getElem_mem h)
-  let store : Spot t.Reg → BitVec 64 := fun s => (t.spotValue state s).getD 0
-  obtain ⟨moved', run, done⟩ := parallelMove_runs facts.moveLaws
-    { base, size := ctx.frame.stackBytes, known
-      spots := .reg t.kit.temp :: (argRegs.map .reg ++ known) } (regMoves argRegs (rest.map ctx.src))
-    { tempIn := List.mem_cons_self ..
-      distinct := regMoves_nodup facts.nodup _
-      noTemp := fun m hm e => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
-        exact facts.alloc _ (argOk i h).1 (Spot.reg.inj e ▸ facts.moveLaws.temp_scratch)
-      srcsKnown := fun m hm s hs => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
-        simp only [List.getElem_map] at hs
-        have h' : i < rest.length := by simpa using h'
-        cases hv : rest[i] with
-        | loc l =>
-          simp only [hv, SelCtx.src, Lin.Operand.loc.injEq] at hs; subst hs
-          exact List.mem_flatMap.mpr ⟨_, hv ▸ List.getElem_mem h', List.mem_singleton_self _⟩
-        | imm _ => simp [hv, SelCtx.src] at hs }
-    (store := store)
-    { apart := SpotsApart.of_frame body.noWrap (fun r hr => by
-          rcases List.mem_cons.mp hr with e | hr
-          · exact .inr (Spot.reg.inj e)
-          rcases List.mem_append.mp hr with hr | hr
-          · obtain ⟨r', hr', e⟩ := List.mem_map.mp hr; cases e
-            exact .inl (facts.alloc _ (facts.regsOk _ hr').1)
-          · obtain ⟨l, hl, e⟩ := knownLoc _ hr
-            rcases l with r' | n <;> simp [SelCtx.spot] at e; subst e
-            exact .inl (facts.alloc _ (argsOk _ (List.mem_cons_of_mem _ hl))))
-        (fun o ho => by
-          simp only [List.mem_cons, List.mem_append, List.mem_map, reduceCtorEq, and_false,
-            exists_false, false_or] at ho
-          obtain ⟨l, hl, e⟩ := knownLoc _ ho
-          rcases l with r' | n <;> simp [SelCtx.spot] at e; subst e
-          have := ctx.frame.spill_below_data n (argsOk _ (List.mem_cons_of_mem _ hl))
-          have := dataOffset_le ctx.frame
-          simp only [Frame.spillOffset] at *; omega)
-      knownIn := fun s hs => List.mem_cons_of_mem _ (List.mem_append_right _ hs)
-      dstsIn := fun m hm => by
-        obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm
-        exact List.mem_cons_of_mem _ (List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem h)))
-      dstOk := fun m hm => by obtain ⟨i, h, h', rfl⟩ := mem_regMoves.mp hm; exact .inl (argOk i h).1
-      holds := fun s hs => by
-        obtain ⟨l, hl, rfl⟩ := knownLoc s hs
-        obtain ⟨i, h, e⟩ := List.getElem_of_mem hl
-        have := each i (by simpa using h) (by omega)
-        simp only [List.getElem_map, e, SelCtx.src, srcValue] at this
-        simp [store, this]
-      body }
+  obtain ⟨moved', run, regsHeld, regs, writes, which⟩ := regMoves_run facts.moveLaws facts.alloc
+    ctx body facts.nodup (fun r h => (facts.regsOk r h).1)
+    (fun arg h => argsOk arg (List.mem_cons_of_mem _ h)) lengths
+    (fun i hi hi' => by have := each i (by simpa using hi) hi'; simpa [List.getElem_map] using this)
     moved
-  -- then the number
   obtain ⟨next, runNum, numHeld⟩ := facts.number native moved'
-  obtain ⟨regs, writes, which⟩ := done.writes
   refine ⟨next, run.append runNum.straight, ⟨_, restVals, native, rfl,
     by simpa [Nat.mod_eq_of_lt small] using canonical, numHeld,
-    by simpa [Nat.mod_eq_of_lt small, ← lengths] using arity, fun i h h' => ?dst⟩,
-    regs ++ [numReg], (writes.trans runNum.writes).mono (fun r h => h) (fun w hw => ?words),
-    fun r hr => ?which⟩
-  case dst =>
-    rw [runNum.writes.regs _ (by simpa using (argOk i h').2.2)]
-    have := done.dsts _ (regMoves_mem argRegs (rest.map ctx.src) i h' (by simp; omega))
-    exact this.trans (congrArg some (eval_store (each i (by simp; omega) h)))
-  case words =>
-    simp [regMoves] at hw
-    obtain ⟨_, ⟨_, _, rfl⟩, hw⟩ := hw
-    simp [spotWords] at hw
-  case which =>
-    rcases List.mem_append.mp hr with hr | hr
-    · rcases which r hr with h | h
-      · simp only [List.flatMap_map, List.mem_flatMap] at h
-        obtain ⟨m, hm, hrm⟩ := h
-        obtain ⟨i, h, _, rfl⟩ := mem_regMoves.mp hm
-        simp only [spotRegs, List.mem_singleton] at hrm; subst hrm
-        exact .inl (argOk i h).2.1
-      · exact .inr h
+    by simpa [Nat.mod_eq_of_lt small, ← lengths] using arity, fun i h h' => ?_⟩,
+    regs ++ [numReg], (writes.trans runNum.writes).mono (fun r h => h) (by simp),
+    fun r hr => ?_⟩
+  · rw [runNum.writes.regs _ (by simpa using (facts.regsOk _ (List.getElem_mem h')).2.2)]
+    exact regsHeld i h' h
+  · rcases List.mem_append.mp hr with hr | hr
+    · exact (which r hr).imp_left fun h => (facts.regsOk r h).2.1
     · simp only [List.mem_singleton] at hr; subst hr; exact .inl facts.numSaved
 
 /-! ## The prologue and the epilogue -/
@@ -387,17 +319,16 @@ theorem saves (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (entry
         (store.writes.regs r' (facts.kept r' (ok r' (List.mem_cons_of_mem _ h)).1).2).trans
           (same r' (List.mem_cons_of_mem _ h))
     refine ⟨next, store.straight.append run, ⟨_, (store.writes.trans writes).mono (by simp)
-      (fun _ h => h), fun w hw => ?_⟩, fun j h => ?_⟩
-    · simp only [List.length_cons] at *; rcases List.mem_append.mp hw with hw | hw
+      (fun _ h => h), fun w hw => by
+      simp only [List.length_cons] at *; rcases List.mem_append.mp hw with hw | hw
       · simp at hw; omega
-      · have := within w hw; omega
+      · have := within w hw; omega⟩, fun j h => ?_⟩
     cases j with
     | zero =>
       rw [loadWord_kept writes fun w hw => by have := within w hw; omega]
       rw [spotValue_slot_at bodyStored.sp bodyStored.defined (by omega)] at at_
       simpa [holds] using at_
-    | succ j =>
-      rw [show k + (j + 1) = k + 1 + j by omega]; exact values j (by simpa using h)
+    | succ j => rw [show k + (j + 1) = k + 1 + j by omega]; exact values j (by simpa using h)
 
 /-- **The restores give each register the value its word holds**, from the word of index `k`. -/
 theorem restores (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (entry : t.State) :
@@ -443,6 +374,24 @@ structure Headed (code : t.FrameCode) (frame : Frame t.Reg) (top : Nat) (entry h
     ((BitVec.ofNat 64 (top - frame.stackBytes)).toNat + (frame.bodyBytes + 8 * (0 + j))) =
       t.regs entry frame.savedRegs[j]
 
+private theorem inBody_sub {s entry : t.State} {top k size : Nat}
+    (sp : t.regs s t.sp = some (BitVec.ofNat 64 (top - k))) (lt : top < 2 ^ 64)
+    (aligned : (top - k) % 16 = 0) (regions : (t.mem s).regions = (t.mem entry).regions)
+    (writable : (t.mem entry).writable (top - k) size = true) (fit : top - k + size ≤ top)
+    (defined : ∀ a, t.undef s a = false) :
+    t.InBody (BitVec.ofNat 64 (top - k)) size s :=
+  have h := ofNat_toNat_of_lt (n := top - k) (by omega)
+  ⟨sp, by rw [h]; exact aligned,
+    by rw [h, (access_of_regions regions _ _).2]; exact writable, by rw [h]; omega, defined⟩
+
+private theorem straight_runsIn {code : List t.Instr} {s next : t.State}
+    {low top k : Nat} (run : t.Straight code s next)
+    (sp : t.regs s t.sp = some (BitVec.ofNat 64 (top - k)))
+    (lt : top < 2 ^ 64) (lo : low ≤ top - k) (hi : top - k ≤ top) :
+    t.RunsIn low top code s next :=
+  have h := ofNat_toNat_of_lt (n := top - k) (by omega)
+  run.runsIn ⟨_, sp, by rw [h]; exact lo, by rw [h]; exact hi⟩
+
 /-- **The head of the prologue runs** within the frame and leaves what `Headed` says: `sp` moved
 down to the record, the frame pointer and `ra` saved there, the frame pointer set, `sp` moved down
 to the body, and the registers saved. -/
@@ -454,19 +403,17 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
   have := frame.stackBytes_aligned
   have := start.aligned
   obtain ⟨fits, noWrap⟩ := start.fits
-  have record : (BitVec.ofNat 64 (top - 16)).toNat = top - 16 := by simp; omega
-  have low : (BitVec.ofNat 64 (top - frame.stackBytes)).toNat = top - frame.stackBytes := by
-    simp; omega
+  have record := ofNat_toNat_of_lt (n := top - 16) (by omega)
+  have low := ofNat_toNat_of_lt (n := top - frame.stackBytes) (by omega)
   have keep := fun r h => facts.kept r (start.held r h).1
   obtain ⟨pushed, push, pushWrites, spPushed⟩ := facts.moveSp true (top - 16) 16 entry (by omega)
     (by simpa [show top - 16 + 16 = top by omega] using start.sp)
   simp only [↓reduceIte] at spPushed
   obtain ⟨recorded, saveRecord, ⟨recordWords, recordWrites, recordWithin⟩, recordValues⟩ :=
-    facts.saves (size := 16) (offset := 0) entry [t.fp, code.ra] 0 pushed ⟨spPushed,
-      by rw [record]; omega, by rw [record, (access_of_regions pushWrites.regions _ _).2]
-                                exact writable_sub start.writable (by omega) (by omega),
-      by rw [record]; omega, pushWrites.defined start.defined⟩ (by simp)
-      (fun r h => start.held r (List.subset_append_left _ _ h))
+    facts.saves (size := 16) (offset := 0) entry [t.fp, code.ra] 0 pushed
+      (inBody_sub spPushed noWrap (by omega) pushWrites.regions
+        (writable_sub start.writable (by omega) (by omega)) (by omega) (pushWrites.defined start.defined))
+      (by simp) (fun r h => start.held r (List.subset_append_left _ _ h))
       fun r h => pushWrites.regs r (by simp [keep r (List.subset_append_left _ _ h)])
   have spRecorded := saveRecord.sp.trans spPushed
   obtain ⟨set, setFp, fpSet⟩ := facts.setFp recorded _ spRecorded
@@ -479,32 +426,26 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
   have toMoved := ((pushWrites.trans recordWrites).trans setFp.writes).trans moveWrites
   obtain ⟨headed, saves, ⟨words, savesWrites, within⟩, values⟩ :=
     facts.saves (size := frame.stackBytes) (offset := frame.bodyBytes) entry frame.savedRegs 0 moved
-      ⟨spMoved, by rw [low]; omega, by
-        rw [low, (access_of_regions toMoved.regions _ _).2]; exact start.writable,
-        by rw [low]; omega, toMoved.defined start.defined⟩ (by omega)
-      (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
+      (inBody_sub spMoved noWrap (by omega) toMoved.regions start.writable (by omega)
+        (toMoved.defined start.defined))
+      (by omega) (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
         simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
   refine ⟨headed, ?_, ⟨_, (toMoved.trans savesWrites).mono (fun r hr => by
       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
       by_cases hsp : r = t.sp; · exact .inl hsp
       by_cases hfp : r = t.fp; · exact .inr (.inl hfp)
-      exact .inr (.inr (by simpa [hsp, hfp] using hr))) (fun w hw => hw),
-    fun w hw => ?_⟩, saves.sp.trans spMoved, savesWrites.defRegs _ (moveWrites.defRegs _ fpSet),
-    fun j h => ?_, values⟩
+      exact .inr (.inr (by simpa [hsp, hfp] using hr))) (fun _ h => h), fun w hw => ?_⟩,
+    saves.sp.trans spMoved, savesWrites.defRegs _ (moveWrites.defRegs _ fpSet), fun j h => ?_, values⟩
   · rw [facts.enter]
-    exact ((((push.widen (by omega) (by omega)).append
-      (saveRecord.runsIn ⟨_, spPushed, by rw [record]; omega, by rw [record]; omega⟩)).append
-      (setFp.straight.runsIn ⟨_, spRecorded, by rw [record]; omega, by rw [record]; omega⟩)).append
-      (move.widen (by omega) (by omega))).append
-      (saves.runsIn ⟨_, spMoved, by rw [low]; omega, by rw [low]; omega⟩)
-  · simp only [List.nil_append, List.append_nil, List.mem_append] at hw
-    rcases hw with hw | hw
+    exact ((((push.widen (by omega) (by omega)).append (straight_runsIn saveRecord spPushed noWrap (by omega) (by omega))).append
+      (straight_runsIn setFp.straight spRecorded noWrap (by omega) (by omega))).append
+      (move.widen (by omega) (by omega))).append (straight_runsIn saves spMoved noWrap (by omega) (by omega))
+  · rcases List.mem_append.mp (by simpa using hw) with hw | hw
     · have := recordWithin w hw; simp only [record, List.length_cons, List.length_nil] at this; omega
     · have := within w hw; rw [low] at this; omega
   · rw [← recordValues j h]
     exact loadWord_kept ((setFp.writes.trans moveWrites).trans savesWrites) fun w hw => by
-      simp only [List.nil_append, List.append_nil] at hw; have := within w hw; rw [low] at this
-      rw [record]; simp at h; omega
+      have := within w (by simpa using hw); rw [low] at this; rw [record]; simp at h; omega
 
 /-- The frame pointer, `ra` and the registers to save, from the hypotheses of `enter_runs`, are
 registers the frame code saves, and they hold values. -/
@@ -587,18 +528,14 @@ theorem leave_runs (facts : code.Facts) :
   obtain ⟨_, headWrites, -⟩ := head.writes
   have size : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
   have := frame.stackBytes_aligned
-  have low : (BitVec.ofNat 64 (top - frame.stackBytes)).toNat = top - frame.stackBytes := by
-    simp; omega
-  have record : (BitVec.ofNat 64 (top - 16)).toNat = top - 16 := by simp; omega
+  have low := ofNat_toNat_of_lt (n := top - frame.stackBytes) (by omega)
+  have record := ofNat_toNat_of_lt (n := top - 16) (by omega)
   -- each word of the saved area reads in `state` as at the end of the head of the prologue
   have word : ∀ a, top - frame.stackBytes + frame.bodyBytes ≤ a → a + 8 ≤ top →
       loadWord 64 (t.mem state) 8 a = loadWord 64 (t.mem headed) 8 a := fun a lo hi =>
     loadWord_congr (regions.trans headWrites.regions.symm) fun i lt => area _ (by
       simp [inRange]; omega)
-  have body : t.InBody (BitVec.ofNat 64 (top - frame.stackBytes)) frame.stackBytes state :=
-    ⟨spState, by rw [low]; omega, by
-      rw [low]; exact (access_of_regions regions _ _).2.trans writable, by rw [low]; omega,
-      stateDefined⟩
+  have body := inBody_sub spState noWrap (by omega) regions writable (by omega) stateDefined
   -- the saved registers, `sp` up to the record, the record, and `sp` past it
   obtain ⟨restored, restores, restoredHeld⟩ := facts.restores (offset := frame.bodyBytes) entry
     frame.savedRegs 0 state body (fun r h => held r (by simp [h])) fun j h => by
@@ -611,11 +548,8 @@ theorem leave_runs (facts : code.Facts) :
   simp only [Bool.false_eq_true, ↓reduceIte, show top - frame.stackBytes + (frame.bodyBytes +
     8 * frame.savedRegs.length) = top - 16 by omega] at spMoved move
   have toMoved := restores.writes.trans moveWrites
-  have bodyMoved : t.InBody (BitVec.ofNat 64 (top - 16)) 16 moved :=
-    ⟨spMoved, by rw [record]; omega, by
-      rw [record, toMoved.mem_eq]
-      exact (access_of_regions regions _ _).2.trans (writable_sub writable (by omega) (by omega)),
-      by rw [record]; omega, toMoved.defined stateDefined⟩
+  have bodyMoved := inBody_sub (size := 16) spMoved noWrap (by omega) (toMoved.regions.trans regions)
+    (writable_sub writable (by omega) (by omega)) (by omega) (toMoved.defined stateDefined)
   obtain ⟨popped, pop, poppedHeld⟩ := facts.restores (offset := 0) entry [t.fp, code.ra] 0 moved
     bodyMoved (fun r h => held r (List.subset_append_left _ _ h)) fun j h => by
       simp only [List.length_cons, List.length_nil] at h
@@ -626,33 +560,26 @@ theorem leave_runs (facts : code.Facts) :
     (by simpa using pop.straight.sp.trans spMoved)
   simp only [Bool.false_eq_true, ↓reduceIte, show top - 16 + 16 = top by omega] at spFinal up
   have writes := (toMoved.trans pop.writes).trans upWrites
-  have back : ∀ r ∈ t.fp :: code.ra :: frame.savedRegs, t.regs final r = t.regs entry r := by
-    intro r h
+  have back : ∀ r ∈ t.fp :: code.ra :: frame.savedRegs, t.regs final r = t.regs entry r := fun r h => by
     have keep := facts.kept r (held r h).1
     rw [upWrites.regs r (by simp [keep])]
     by_cases hs : r ∈ frame.savedRegs
     · have callee := facts.callee r (saved r hs)
-      rw [pop.writes.regs r (by simp [keep, callee]), moveWrites.regs r (by simp [keep]),
-        restoredHeld r hs]
+      rw [pop.writes.regs r (by simp [keep, callee]), moveWrites.regs r (by simp [keep]), restoredHeld r hs]
     · exact poppedHeld r (by simpa [hs] using h)
-  refine ⟨final, ?_, spFinal, facts.retAt_of _ _ _ retAt ((back _ (by simp)).trans
-    (facts.retAt _ _ retAt)), fun r hr => back r (by
-      simp only [List.mem_cons] at hr ⊢
-      rcases hr with rfl | hr
-      · exact .inl rfl
-      · exact .inr (.inr hr)),
-    fun r notSp notSaved notScratch notReserved => writes.regs r ?_, writes.mem_eq,
-    writes.defined stateDefined, writes.world, writes.exitStatus⟩
-  · rw [facts.leave]
-    exact ((restores.straight.runsIn ⟨_, spState, by rw [low]; omega, by rw [low]; omega⟩).append
-      (move.widen (by omega) (by omega))).append
-      ((pop.straight.runsIn ⟨_, spMoved, by rw [record]; omega, by rw [record]; omega⟩).append
-      (up.widen (by omega) (by omega)))
-  · have ns : r ∉ code.scratch := fun h => notScratch (facts.scratch r h)
-    simp only [List.mem_cons, not_or] at notSaved
-    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
-    exact ⟨⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
-      ⟨⟨notSaved.1, fun e => notReserved (e ▸ facts.raReserved)⟩, ns⟩⟩, ⟨notSp, ns⟩⟩
+  refine ⟨final, ?_, spFinal, facts.retAt_of _ _ _ retAt ((back _ (by simp)).trans (facts.retAt _ _ retAt)),
+    fun r hr => back r (by simp only [List.mem_cons] at hr ⊢; rcases hr with rfl | hr; exact .inl rfl; exact .inr (.inr hr)),
+    fun r notSp notSaved notScratch notReserved => writes.regs r (by
+      have ns : r ∉ code.scratch := fun h => notScratch (facts.scratch r h)
+      simp only [List.mem_cons, not_or] at notSaved
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
+      exact ⟨⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
+        ⟨⟨notSaved.1, fun e => notReserved (e ▸ facts.raReserved)⟩, ns⟩⟩, ⟨notSp, ns⟩⟩),
+    writes.mem_eq, writes.defined stateDefined, writes.world, writes.exitStatus⟩
+  rw [facts.leave]
+  exact ((straight_runsIn restores.straight spState noWrap (by omega) (by omega)).append
+    (move.widen (by omega) (by omega))).append
+    ((straight_runsIn pop.straight spMoved noWrap (by omega) (by omega)).append (up.widen (by omega) (by omega)))
 
 end FrameCode.Facts
 

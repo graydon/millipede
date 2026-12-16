@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Target.A64.SelPatternsOps
-public import Millipede.Backend.SelReturn
 
 /-!
 # The AArch64 prologue, epilogue and system-call setup
@@ -38,28 +37,21 @@ theorem RunsIn.spSteps (down : Bool) {low high : Nat} (bound : high < 2 ^ 64) (s
     (if down then low + steps.sum ≤ v ∧ v ≤ high else low ≤ v ∧ v + steps.sum ≤ high) →
     target.RunsIn low high (steps.map fun k => if down then .subImm .sp .sp k else .addImm .sp .sp k)
       state (state.setReg .sp (BitVec.ofNat 64 (if down then v - steps.sum else v + steps.sum))) := by
-  induction steps with
+  intro state v held within
+  induction steps generalizing state v with
   | nil =>
-    intro state v held within
     have : low ≤ v ∧ v ≤ high := by cases down <;> simp at within <;> omega
-    simpa [MachState.setReg_self held] using SelTarget.RunsIn.nil (t := target) (low := low)
-      (high := high) state ⟨_, held, by simp; omega, by simp; omega⟩
+    simpa [MachState.setReg_self held] using SelTarget.RunsIn.nil (t := target) state ⟨_, held, by simp; omega, by simp; omega⟩
   | cons k rest ih =>
-    intro state v held within
     have : low ≤ v ∧ v ≤ high := by cases down <;> simp at within <;> omega
-    -- one step, then the rest from where it leaves `sp`
     let moved := if down then v - k else v + k
-    have next := ih (state.setReg .sp (BitVec.ofNat 64 moved)) moved (by simp)
-      (by cases down <;> simp [moved] at within ⊢ <;> omega)
-    have sum : (if down then moved - rest.sum else moved + rest.sum) =
-        (if down then v - (k :: rest).sum else v + (k :: rest).sum) := by
-      cases down <;> simp [moved] <;> omega
-    rw [MachState.setReg_setReg, sum] at next
+    have next := ih (state.setReg .sp (BitVec.ofNat 64 moved)) moved (by simp) (by cases down <;> simp [moved] at within ⊢ <;> omega)
+    rw [MachState.setReg_setReg, show (if down then moved - rest.sum else moved + rest.sum) =
+        (if down then v - (k :: rest).sum else v + (k :: rest).sum) by cases down <;> simp [moved] <;> omega] at next
     refine .cons _ _ _ _ _ ⟨_, held, by simp; omega, by simp; omega⟩ (by cases down <;> rfl) ?_ next
-    cases down <;> simp at within
-    · simp [execBasic, held, moved, BitVec.ofNat_add]; rfl
-    · simp [execBasic, held, moved, ofNat_sub_ofNat (show k ≤ v by omega) (show v < 2 ^ 64 by omega)]
-      rfl
+    cases down <;> simp at within <;> first
+      | (simp [execBasic, held, moved, BitVec.ofNat_add]; rfl)
+      | (simp [execBasic, held, moved, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]; rfl)
 
 /-- The steps `moveSp` moves `sp` by: steps of 4080 bytes and the rest. -/
 def spStepsOf (bytes : Nat) : List Nat :=
@@ -69,10 +61,9 @@ def spStepsOf (bytes : Nat) : List Nat :=
 theorem moveSp_eq (down : Bool) (bytes : Nat) :
     moveSp down bytes =
       (spStepsOf bytes).map (fun k => if down then .subImm .sp .sp k else .addImm .sp .sp k) ∧
-    (spStepsOf bytes).sum = bytes := by
-  constructor
-  · cases down <;> by_cases h : bytes % 4080 = 0 <;> simp [moveSp, spStepsOf, List.map_replicate, h]
-  · simp only [spStepsOf]; split <;> simp <;> omega
+    (spStepsOf bytes).sum = bytes :=
+  ⟨by cases down <;> by_cases h : bytes % 4080 = 0 <;> simp [moveSp, spStepsOf, List.map_replicate, h],
+   by simp only [spStepsOf]; split <;> simp <;> omega⟩
 
 /-! ## The prologue and the epilogue -/
 
@@ -88,30 +79,18 @@ def frameCode : target.FrameCode where
 
 /-- **AArch64's frame code runs as the shared proofs of the prologue and the epilogue need.** -/
 theorem frameFacts : frameCode.Facts where
-  enter _ := rfl
-  leave _ := rfl
-  retBytes := rfl
-  retAt _ _ h := h
-  retAt_of _ _ _ _ h := h
-  scratch := by simp [frameCode]
-  raReserved := by decide
-  kept := by decide
-  callee := by decide
+  enter _ := rfl; leave _ := rfl; retBytes := rfl; retAt _ _ h := h; retAt_of _ _ _ _ h := h
+  scratch := (by simp [frameCode]); raReserved := (by decide); kept := (by decide); callee := (by decide)
   setFp state sp held :=
-    ⟨_, Runs.setReg (value := sp + BitVec.ofNat 64 0) rfl
-      (by simp [execBasic, show state.regs .sp = some sp from held]; rfl) (by decide),
-      by simp⟩
+    ⟨_, Runs.setReg (value := sp + BitVec.ofNat 64 0) rfl (by simp [execBasic, show state.regs .sp = some sp from held]; rfl) (by decide), by simp⟩
   moveSp down low bytes state noWrap held := by
     obtain ⟨code, sum⟩ := moveSp_eq down bytes
-    have run := RunsIn.spSteps down (low := low) (high := low + bytes) noWrap (spStepsOf bytes) state
-      _ held (by cases down <;> simp [sum])
+    have run := RunsIn.spSteps down (low := low) (high := low + bytes) noWrap (spStepsOf bytes) state _ held (by cases down <;> simp [sum])
     rw [← code, sum] at run
-    refine ⟨state.setReg .sp (BitVec.ofNat 64 (if down then low else low + bytes)), ?_,
-      (writes_setReg state .sp _).mono (by simp [frameCode]) (by simp), by simp⟩
-    cases down <;> simpa [frameCode] using run
+    refine ⟨state.setReg .sp (BitVec.ofNat 64 (if down then low else low + bytes)),
+      by cases down <;> simpa [frameCode] using run, (writes_setReg state .sp _).mono (by simp [frameCode]) (by simp), by simp⟩
   store _ _ _ _ _ _ body fits held _ := ⟨_, Runs.strSlot body held fits⟩
-  load _ _ _ r _ _ body held callee :=
-    ⟨_, Runs.ldrSlot body (by rintro rfl; revert callee; decide) held, by simp⟩
+  load _ _ _ _ _ _ body held callee := ⟨_, Runs.ldrSlot body (by rintro rfl; revert callee; decide) held, by simp⟩
 
 /-- **The head of the prologue moves `sp` to the body's**, writes only the saved area at the top
 of the frame, and changes no register but `sp`, `x29` and scratch registers. -/
@@ -170,20 +149,15 @@ theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
       genericNumber number = some native ∧ linuxSyscallArity number = some rest.length ∧
       kit.parallelMove kit.temp (regMoves syscallArgRegs rest) = .ok argCode ∧
       code = argCode ++ movImm .x8 native := by
-  rcases args with _ | ⟨(_ | _) | number, rest⟩ <;>
-    simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
-  split at selected <;> try (cases selected; done)
-  rename_i native arity hnative harity
-  split at selected <;> try (cases selected; done)
-  rename_i same
-  cases hmove : moves.parallelMove scratch0 (regMoves syscallArgRegs rest) <;>
-    simp [hmove, pure, Except.pure] at selected
+  rcases args with _ | ⟨(_ | _) | number, rest⟩ <;> simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
+  (split at selected <;> try (cases selected; done)); rename_i native arity hnative harity
+  (split at selected <;> try (cases selected; done)); rename_i same
+  cases hmove : moves.parallelMove scratch0 (regMoves syscallArgRegs rest) <;> simp [hmove, pure, Except.pure] at selected
   exact ⟨number, rest, native, _, rfl, hnative, same ▸ harity, hmove, selected.symm⟩
 
 /-- What a parallel move needs of AArch64. -/
 theorem moveLaws : target.MoveLaws :=
-  ⟨fun base size state dst src value body ok _ held => moveTo_runs base size state dst src value body ok held,
-    by decide, by decide, by decide⟩
+  ⟨fun b s st d src v body ok _ h => moveTo_runs b s st d src v body ok h, by decide, by decide, by decide⟩
 
 /-- **The setup of a system call puts its number and arguments where `svc` reads them**,
 changing only registers of the save order and scratch registers. -/
@@ -194,16 +168,15 @@ theorem setup_runs : ∀ (ctx : SelCtx) base state (args : List (Lin.Operand (Lo
     ∃ next, target.Straight code state next ∧ target.trapReady next vals ∧
       ∃ regs, target.Writes regs [] state next ∧
         ∀ r ∈ regs, r ∈ target.kit.saveOrder ∨ r ∈ target.kit.conv.scratch :=
-  SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := Reg.x8)
-    (numCode := movImm .x8)
+  SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := .x8) (numCode := movImm .x8)
     { moveLaws, accepts := syscallSetupWith_ok, regsOk := by decide, nodup := by decide,
-      numSaved := by decide, alloc := by decide
-      number := fun native state => ⟨_, Runs.movImm (by decide) state native, by simp⟩ }
+      numSaved := by decide, alloc := by decide, number := fun n st => ⟨_, Runs.movImm (by decide) st n, by simp⟩ }
 
 /-! ## Labels -/
 
 /-- A move has no label instruction. -/
-theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) : Instr.label l ∉ moveTo dst src :=
+@[simp] theorem label_not_mem_moveTo (dst : Spot) (src : Src) (l : Nat) :
+    Instr.label l ∉ moveTo dst src :=
   fun h => moveTo_plain dst src _ h l rfl
 
 /-- Code without a label instruction defines no label. -/
@@ -221,31 +194,18 @@ theorem pieces_noLabels : ∀ (ctx : SelCtx), (∀ dst total code,
     (∀ cmp lhs rhs l, target.NoLabels (target.kit.jcmp cmp lhs rhs l)) ∧
     (∀ args code, target.kit.syscallSetup ctx args = .ok code → target.NoLabels code) ∧
     target.NoLabels target.kit.trapPost ∧ (∀ frame, target.NoLabels (target.kit.enter frame)) ∧
-    (∀ frame, target.NoLabels (target.kit.leave frame)) := by
-  intro ctx
-  have notToReg := label_not_mem_toReg
-  have notMove := label_not_mem_moveTo
-  have notAddress : ∀ width base offset l, Instr.label l ∉ (addressFor width base offset).code := by
-    intro width base offset l; simp only [addressFor]; split <;> (try split) <;> simp [A64.movImm]
-  have notCompare : ∀ lhs rhs l, Instr.label l ∉ A64.compare lhs rhs := by
-    intro lhs rhs l; simp only [A64.compare]; split <;> (try split) <;> simp [A64.movImm, notToReg]
-  have notMoveSp : ∀ down bytes l, Instr.label l ∉ A64.moveSp down bytes := by
-    intro down bytes l; rw [(moveSp_eq down bytes).1]; cases down <;> simp
-  refine ⟨fun dst total code sel => ?_, fun dst width addr offset code sel => ?_,
-    fun width addr offset src code sel => ?_, fun src l => noLabels_of fun l' => ?_,
-    fun cmp lhs rhs l => noLabels_of fun l' => ?_, fun args code sel => ?_,
-    noLabels_of fun l => by simp [kit], fun frame => noLabels_of fun l => ?_,
-    fun frame => noLabels_of fun l => ?_⟩
-  · cases sel; exact noLabels_of fun l => by
-      simp only [selectFrameAddr, finish]; split <;> simp [A64.movImm, notMove]
-  · cases sel; exact noLabels_of fun l => by simp [selectLoad, finish, notToReg, notMove, notAddress]
-  · cases sel; exact noLabels_of fun l => by simp [selectStore, notToReg, notAddress]
-  · simp [kit, notToReg]
-  · simp [kit, notToReg, notCompare]
-  · obtain ⟨_, _, native, _, _, _, _, moved, rfl⟩ := syscallSetupWith_ok _ _ _ sel
-    obtain ⟨seq, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) moved
-    exact noLabels_of fun l => by simp [MoveKit.movesCode, notMove, A64.movImm]
-  · simp [kit, A64.enter, pushRecord, notMoveSp]
-  · simp [kit, A64.leave, notMoveSp]
+    (∀ frame, target.NoLabels (target.kit.leave frame)) := fun _ => by
+  have notMoveSp (down : Bool) (bytes l : Nat) : Instr.label l ∉ A64.moveSp down bytes := by
+    rw [(moveSp_eq down bytes).1]; cases down <;> simp
+  refine ⟨fun _ _ _ s => noLabels_of fun _ => by cases s; simp only [selectFrameAddr]; split <;> simp,
+    fun _ _ _ _ _ s => noLabels_of fun _ => by cases s; simp [selectLoad],
+    fun _ _ _ _ _ s => noLabels_of fun _ => by cases s; simp [selectStore],
+    fun _ _ => noLabels_of fun _ => by simp [kit], fun _ _ _ _ => noLabels_of fun _ => by simp [kit],
+    fun _ _ s => noLabels_of fun _ => by
+      obtain ⟨_, _, _, _, _, _, _, m, rfl⟩ := syscallSetupWith_ok _ _ _ s
+      obtain ⟨_, -, rfl⟩ := SelTarget.parallelMove_seq (t := target) m; simp [MoveKit.movesCode],
+    noLabels_of fun _ => by simp [kit],
+    fun _ => noLabels_of fun _ => by simp [kit, A64.enter, pushRecord, notMoveSp],
+    fun _ => noLabels_of fun _ => by simp [kit, A64.leave, notMoveSp]⟩
 
 end Millipede.A64
