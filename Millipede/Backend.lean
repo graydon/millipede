@@ -14,6 +14,7 @@ public import Millipede.Backend.Frame
 public import Millipede.Backend.Asm
 public import Millipede.Backend.Emit
 public import Millipede.Backend.Toolchain
+public import Millipede.Backend.OsProofs
 public import Millipede.Backend.ParallelMove
 public import Millipede.Backend.Realise
 public import Millipede.Backend.Encoding
