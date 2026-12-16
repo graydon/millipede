@@ -35,8 +35,8 @@ and structures" and "Containers".
 
 ## Declarations and instances
 
-- The declaration of a generic function holds its parameters, signature and bounds, not its body.
-  The unit holds the body beside its object, which only a file that links sees, and the link
+- The declaration of a generic function holds its parameters, signature and bounds without its
+  body. The unit holds the body beside its object, which only a file that links sees, and the link
   compiles each instance there. An edit of a generic body that keeps the declaration rebuilds no
   importer. Publishing the body in the declaration would be a second way for a caller's compile to
   read a body, which DECISIONS 16 allows only for `inline`. This is the one place where the link
@@ -124,9 +124,9 @@ and structures" and "Containers".
   because the invariant does not hold between the up to four writes of a link or unlink. A code is
   `0` for the sentinel and `j + 1` for slot `j`. The proofs never walk the list: `Links.Wf l L` says
   the arrays link `L` position by position, and `Wf.insert` and `Wf.erase` describe each write.
-- That every code is at most `n` is the ghost field `Links.codes`, not part of `Links.Inv`, because
-  a call's safety reads a `usize` argument's bound only from the callee's precondition or a ghost
-  field, and `Links.clear` must be callable on any root. The generated proofs do not instantiate a
+- That every code is at most `n` is the ghost field `Links.codes` instead of part of `Links.Inv`,
+  because a call's safety reads a `usize` argument's bound only from the callee's precondition or a
+  ghost field, and `Links.clear` must be callable on any root. The generated proofs do not instantiate a
   ghost field's `∀` over an array, so `Links.next_lt` and its siblings give the bounds through
   `grind_pattern`. A generic structure that holds sizes must bound them in a ghost field and publish
   the bounds as patterns, or no caller can pass it. `Lru.Cache`'s `fits` is the same.

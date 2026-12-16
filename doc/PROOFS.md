@@ -109,33 +109,32 @@ reactor, `BoundedSim`.
 
 ### What the composition needs of a target
 
-The composition of the link is stated once, over a `LinkTarget` (`Link/Target.lean`), for every
+The composition of the link is stated once, over a `LinkTarget` of `Link/Target.lean`, for every
 target of Linux. A `LinkTarget` extends the `Backend.SelTarget` that `Backend.select_correct` is
 proved for, so the machine, its step function, its registers and its `Realises` are the selector's,
 and it adds the link's data: the `TextLayout` of its objects, the reactor's instructions
-(`reactorInstrs`), the bytes of stack and the instructions of the reactor's own frame (`stubStack`,
-`stubSteps`), and how the loader starts the machine (`loadEnv`, `start`). The toolchain
-(`LinkTarget.toolchain`), the machine model (`LinkTarget.machineModel`) and the target of the
-headline (`LinkTarget.target`) are derived from it.
+`reactorInstrs`, the bytes of stack `stubStack` and instructions `stubSteps` of the reactor's own
+frame, and how the loader starts the machine, `loadEnv` and `start`. `LinkTarget.toolchain`,
+`LinkTarget.machineModel` and `LinkTarget.target` derive from it.
 
-`LinkTarget.Facts` is the proof a target gives: that selection is correct (`SelectCorrect`), that an
-ended process takes no step and a step adds at most one event, which ends the process exactly when
-Linux's `exit` does (`stepEvents`), what the loaded machine runs against (`loadEnv_*`), that a run
-keeps the code placed (`codeKept`), and what the assembler and the linker give (`offset_zero`,
-`relocs`, `patch_eq`), and that the alignment of functions is positive, divides the page size and is
-a multiple of the alignment the target's code needs (`fnAlign_pos`, `fnAlign_dvd_page`,
-`codeAlign_dvd`). The link then places code at aligned addresses for every target, because
-`placeFns` aligns each function's offset, `placeRun` aligns each section, and the loader refuses a
-bias that is not page aligned (`FnAt.aligned`, `Elf.load_bias_aligned`). Every theorem of `Link/`
-from `flat_realises` to `programBuilt` is stated for a `LinkTarget` and takes `Facts`. What stays
-per target is the run of the reactor's own instructions and the facts. x86-64 has
-`Target/X64/ReactorRun.lean`, which proves `X64.reactorRun : ReactorRun X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts : X64.link.Facts`.
-AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun : ReactorRun A64.link`,
-and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts : A64.link.Facts`. RISC-V 64 has
-`Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun : ReactorRun RV64.link`, and
-`Target/RV64/LinkFacts.lean`, which proves `RV64.link_facts : RV64.link.Facts`. Each target's
-`link` is defined in its `Toolchain.lean`, and its `linuxToolchain` and `linux` are its `toolchain`
-and `target`.
+`LinkTarget.Facts` is the proof a target gives: selection correctness `SelectCorrect`, that an
+ended process takes no step and a step adds at most one event that ends the process when Linux's
+`exit` does in `stepEvents`, the loaded machine bounds `loadEnv_*`, that a run keeps the code
+placed by `codeKept`, the assembler and linker facts `offset_zero`, `relocs` and `patch_eq`, and
+that function alignment is positive, divides the page size and is a multiple of the target's code
+alignment by `fnAlign_pos`, `fnAlign_dvd_page` and `codeAlign_dvd`. The link places code at
+aligned addresses for every target, because `placeFns` aligns each function's offset, `placeRun`
+aligns each section, and the loader refuses a bias that is not page aligned by `FnAt.aligned` and
+`Elf.load_bias_aligned`. Every theorem of `Link/` from `flat_realises` to `programBuilt` is stated
+for a `LinkTarget` and takes `Facts`. What stays per target is the run of the reactor's own
+instructions and the facts. x86-64 has `Target/X64/ReactorRun.lean`, which proves `X64.reactorRun :
+ReactorRun X64.link`, and `Target/X64/LinkFacts.lean`, which proves `X64.link_facts :
+X64.link.Facts`. AArch64 has `Target/A64/ReactorRun.lean`, which proves `A64.reactorRun :
+ReactorRun A64.link`, and `Target/A64/LinkFacts.lean`, which proves `A64.link_facts :
+A64.link.Facts`. RISC-V 64 has `Target/RV64/ReactorRun.lean`, which proves `RV64.reactorRun :
+ReactorRun RV64.link`, and `Target/RV64/LinkFacts.lean`, which proves `RV64.link_facts :
+RV64.link.Facts`. Each target's `link` is defined in its `Toolchain.lean`, and its `linuxToolchain`
+and `linux` are its `toolchain` and `target`.
 
 ### The theorems for the three Linux targets
 
@@ -232,8 +231,8 @@ the callee-saved registers, writes only the memory its signature passes and stay
 declared cost and stack, and `cCallMeaning` of `Compile/CCall.lean` is what such a
 call does. The assumption is stated once for every target as `ProgramCode.CFn` of
 `Link/Realise.lean`: the machine's environment marks the address of the function's symbol as the
-entry of a C function made from its signature (`LinkTarget.cMade`, `cCall`), its call realises
-Core's extern call of it up to the bytes above a narrow result (`Lower.RealisesC`), and its stack
+entry of a C function made from its signature by `LinkTarget.cMade` and `cCall`, its call realises
+Core's extern call of it up to the bytes above a narrow result as `Lower.RealisesC`, and its stack
 holds its return address. `Pending.CCall.Statement` is the claim that the model's call agrees with
 Core's. It is proved by `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean`, which
 follows the parameters one at a time over references, slices of any element, the hidden result
@@ -250,12 +249,12 @@ them. A C function is an external symbol, as the design has it: Millipede's link
 relocates a C compiler's objects, and the system linker, as in `scripts/test-abi.sh`, combines
 the objects, a step the ledger lists as trusted. The theorem sees C through a table of addresses
 supplied from outside and two hypotheses, that the machine holds `CEntry.ofSig` of each function
-there (`cEntries`, at the build's addresses `Build.cAddress`), and takes conformance to the C
+there as `cEntries` at the build's addresses `Build.cAddress`, and takes conformance to the C
 convention, `DECISIONS.md` 31, as the machine model's one step. That the addresses are apart from
 Millipede's code is a check of the link, `Build.cAddress_apart`. A C function is either an object
 the linker places or given with its address, `LinkOptions.cSymbols`, which the resolution starts
-from as an export. That route was chosen over linking C objects as opaque code regions,
-because it keeps the verified linker to Millipede's own objects, and C code is anyway trusted.
+from as an export. This keeps the verified linker to Millipede's own objects, and C code is
+trusted anyway.
 `Headline.CStatement` is the headline under them, proved for x86-64, AArch64 and RISC-V 64 by
 `Compose.x64_cheadline`, `Compose.a64_cheadline` and `Compose.rv64_cheadline`.
 `Steps.noC` shows that a program linked from Millipede units alone calls no C, and
@@ -288,8 +287,8 @@ registers, because the register convention gives the argument registers of each 
 `RegConv.argRegs`, from `hiddenArgs`: `x8` and then `x0` to `x7` on A64, `a0` to `a7` on RV64,
 and none on x86-64, where the kind changes no register. `SelTarget.ArgsAt`, `EntryOk`, `Realises`
 and `RealisesWithin` take the kind. A Lin function records its own kind in `hiddenResult` and lists,
-in `hiddenCalls`, the symbols it calls at such a signature, C or Millipede: `lower` computes both
-(`Lower.hiddenCalls`), and Linearize and the backend keep them. The entry pattern and the
+in `hiddenCalls`, the symbols it calls at such a signature, C or Millipede; `lower` computes both
+through `Lower.hiddenCalls`, and Linearize and the backend keep them. The entry pattern and the
 allocator's hints read the function's own kind. For a listed callee the selector emits
 `selectCallHidden`, which moves the words to those registers and the stack and calls, refusing a
 destination live after the call. `SelTarget.hcall_runs` and the hidden case of `call_pattern` prove
@@ -394,8 +393,8 @@ symbol its canonical meaning, by `calls_of_noC`.
 after `lower` and after register allocation, its address, its declaration, and the facts that tie
 them to the program's placement. `FnBuild.realises` proves that the function realises its
 declaration when every function its body calls realises its own, and each C function it calls,
-which its code may call too, is the program's (`FnFacts.externs`). It joins the passes of one function as the
-following picture shows:
+which its code may call too, is the program's by `FnFacts.externs`. It joins the passes of one
+function as the following picture shows:
 
 ```
 Core f ──Inline.statement──▶ Core f′ ──Lower.statement──▶ Flat ──Linearize.correct──▶ Lin
@@ -603,8 +602,7 @@ that may precede an `err` and gives `vcgen` an invariant for each loop. The kern
 `f.atomic`, so a wrong check would leave it unproved. An effectful function may be atomic too, and
 its clause speaks of memory alone, since an event already made stays made. An exclusive slice gives
 back an array of its length, and a caller may lend a cut slice `buf[a...<b]` to an atomic callee and
-see the buffer unchanged on failure. A cursor cannot be lent to an atomic function, and a
-structure's field cannot be cut.
+see the buffer unchanged on failure. A cursor cannot be lent to an atomic function.
 
 ### Relations across steps
 
@@ -745,13 +743,14 @@ cells and world, when the function, like its callees, gives back no reference wh
 
 The substitute's bindings lay out the callee's entry cells above the references and the caller's
 cells, so the callee's body runs there as it runs in the call, moved up the store.
-`Inline.eval_raise` in `Compile/InlineFrame.lean` says that a term whose calls pass values without
-references runs the same way when its cells sit higher in the store, with every reference and slice
-they hold moved up as many levels, `Inline.liftVal`. The values a call passes and gets back hold no
-reference, so they do not move, and every call sees what it saw before. `Borrow.NoAlias.callArgs`
-gives this fact for the callee's own run. In `Compile/InlineCall.lean`, `bindRefs_runs`,
-`bindCopies_runs` and `bindParams_runs` follow the bindings, and `writeBacks_runs` follows the
-assignments of the copies back through the references against `Core.State.writeBack`.
+`Inline.eval_embed` in `Compile/InlineFrame.lean` says that a term whose calls pass values without
+references runs the same way when its cells sit on the caller's cells, with every reference and
+slice they hold moved by `Embed.path` and any slice parameter mapped onto the caller's array. The
+values a call passes and gets back hold no reference, so they do not move, and every call sees what
+it saw before. `Borrow.NoAlias.callArgs` gives this fact for the callee's own run. In
+`Compile/InlineCall.lean`, `bindRefs_runs`, `bindCopies_runs` and `bindParams_runs` follow the
+bindings, and `writeBacks_runs` follows the assignments of the copies back through the references
+against `Core.State.writeBack`.
 
 ## Lowering
 
@@ -889,13 +888,14 @@ slot assigned to it.
 Between the two, the optimiser runs its passes over each function, `Backend.passes`, with
 `Opt.optimise` of `Backend/Pipeline/Opt.lean`. A pass is either proved, with a theorem that the
 rewritten function returns whatever the old one returns, or validated, with a checker of its output
-and a theorem that whatever the checker accepts returns the same. The optimiser keeps a pass's code when its checker accepts it, when it satisfies its tick and
-growth flags (`keepsTicks` enforces equal syntactic nonzero `tick` sequences, `grows` permits code
-lengthening, and `maxGrowth` caps added instructions), and otherwise keeps the function as it was,
-so a refusal costs speed and never fails the compile. `Opt.optimise_keeps` proves that the
-optimised function returns whatever the function returns, from the theorem of each pass, and
-`Opt.optimise_header` that only the code changes. The backend takes the target's `RegConv` and the
-width of its words, and the passes compute at that width for the flags `conv` sets.
+and a theorem that whatever the checker accepts returns the same. The optimiser keeps a pass's code
+when its checker accepts it and it satisfies its tick and growth flags, where `keepsTicks` enforces
+equal syntactic nonzero `tick` sequences, `grows` permits code lengthening, and `maxGrowth` caps
+added instructions; otherwise it leaves the function unchanged, so a refusal costs speed and never
+fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever the
+function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
+changes. The backend takes the target's `RegConv` and the width of its words, and the passes compute
+at that width for the flags `conv` sets.
 
 The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
 walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
@@ -908,13 +908,13 @@ because where the facts hold each rewritten instruction steps as the old one, `s
 each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
 
 Loop unrolling, `unrollCode` in `Backend/Pipeline/UnrollCore.lean`, runs next to expand small
-constant-bound loops (`count ≤ 16`, non-tick body size `≤ 64`, per-loop expansion `≤ 640`, total
-added instructions `≤ 1024`) before a second pass of `ConstFold` folds the per-iteration counter
-expressions. It rejects bodies containing `.call` instructions or inner backward jumps, renames
-internal body labels cleanly per iteration, and sets `keepsTicks := false` because repeating the
-loop body repeats its syntactic `tick` instructions. `checkUnroll` validates isolation, label
+constant-bound loops with `count ≤ 16`, non-tick body size at most 64, per-loop expansion at most
+640 and total added instructions at most 1024 before a second pass of `ConstFold` folds the
+per-iteration counter expressions. It rejects bodies containing `.call` instructions or inner backward
+jumps, renames internal body labels per iteration, and sets `keepsTicks := false` because repeating
+the loop body repeats its syntactic `tick` instructions. `checkUnroll` validates isolation, label
 freshness and iteration shape, and `Unroll.checkUnroll_sound` in `Backend/Pipeline/Unroll.lean`
-proves by a whole-loop simulation (`Rel`) that accepted code preserves every return and exact
+proves by a whole-loop simulation `Rel` that accepted code preserves every return and exact
 charged `tick` cost.
 
 After the second constant fold, `propagateCopies` of `Backend/Pipeline/CopyProp.lean` propagates
@@ -936,9 +936,9 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
-The fourth pass, `Licm.licmCode` of `Backend/Pipeline/Licm.lean`, hoists pure instructions `mov`,
-`bin` and `frameAddr` out of loops before their header labels. An unproved loop finder and fixpoint
-planner propose one loop slice at a time from innermost to outermost, and `LicmCheck.checkStep` of
+Next, `Licm.licmCode` of `Backend/Pipeline/Licm.lean` hoists pure instructions `mov`, `bin` and
+`frameAddr` out of loops before their header labels. An unproved loop finder and fixpoint planner
+propose one loop slice at a time from innermost to outermost, and `LicmCheck.checkStep` of
 `Backend/Pipeline/LicmCheck.lean` checks valid liveness, loop isolation, absence of calls, header
 deadness of hoisted destinations and invariance of operands, falling back to the input code on
 refusal. `LicmSound.checkStep_keeps` and `checkStep_ranked` of `Backend/Pipeline/LicmSound.lean`
@@ -946,7 +946,7 @@ prove by a forward simulation `SimState` and a scaled ranking function that each
 returns, `Ranked`, code length and nonzero ticks, giving `licmFn_keeps` and `licmFn_ranked`.
 
 For a target whose `RegConv` has `indexed`, which are x86-64 and AArch64, `fuseIndexPass` of
-`Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
+`Backend/Pipeline/IndexAddr.lean` runs last. Its `fuseIndex` replaces a load or store through a
 location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
 before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
 instructions, so the code keeps its indices and labels, and the allocator drops them when `t` and
@@ -954,7 +954,7 @@ instructions, so the code keeps its indices and labels, and the allocator drops 
 `Inv`: at an index with no label the word the instruction before wrote is still there, and so is a
 product two instructions back, because a run reaches such an index only from the one before it.
 
-For a target whose `RegConv` leaves `indexed` false, which is AArch64 and RISC-V, `Strength.pass`
+For a target whose `RegConv` leaves `indexed` false, which is RISC-V, `Strength.pass`
 of `Backend/Pipeline/Strength.lean` runs instead. Its `Strength.reduceCode` reduces the address
 of an array element in a loop, `t := base + i * size`, to a slot computed before the loop and
 stepped by `c * size` before each step `i := i + c`, and replaces the multiply and add in the loop
@@ -1100,22 +1100,21 @@ the callee's run, which `RealisesCore` of `init` or `step` gives, in `call_answe
 
 A `ReactorRun L` holds the address of the loop and the address `step` returns to, the number of
 instructions between that return and the loop, that the frame holds the root, and four proofs:
-`start`, that the loader starts the machine with the process running, no event and the stack
-pointer at the top (`StartOk`); `initEnters`, that the reactor's prologue and call enter `init`
-(`InitEnters`); `stepEnters`, that from the loop the reactor enters `step` (`StepEnters`); and
-`stepReturns`, that after `step` returns the reactor reaches the loop (`StepReturns`). They are
+`start` of `StartOk`, that the loader starts the machine with the process running, no event and the
+stack pointer at the top; `initEnters` of `InitEnters`, that the reactor's prologue and call enter
+`init`; `stepEnters` of `StepEnters`, that from the loop the reactor enters `step`; and
+`stepReturns` of `StepReturns`, that after `step` returns the reactor reaches the loop. They are
 stated for the generic `ReactorCode.InFrame` and `ReactorCode.Entered`. `X64.reactorRun` in
 `Target/X64/ReactorRun.lean` builds them from `X64.prologue_state`, counted by
 `SelTarget.RunsIn.machine_le` from `X64.Sel.oneStep`, and from `X64.reactor_enter`, which is the
 target's `call_step` read at the reactor's code by `ReactorCode.call_enters`.
 `RV64.reactorRun` in `Target/RV64/ReactorRun.lean` builds them from its own stub's runs: the
-prologue (`reactor_prologue`, which runs the instructions that zero the registers, push the frame
+prologue `reactor_prologue`, which runs the instructions that zero the registers, push the frame
 record, reserve the root and zero it, counted by `SelTarget.RunsIn.machine_le` from
-`RV64.oneStep`), the call of `init` or
-`step` (`reactor_enter`, which is the target's `call_step` read at the reactor's code by
-`ReactorCode.call_enters` of `Link/ReactorCall.lean`), and the jump back to the loop (`j_step` of
-`Target/RV64/SelLaws.lean`). A target of another machine proves its own stub's runs and states them
-so.
+`RV64.oneStep`, the call `reactor_enter` of `init` or `step`, which is the target's `call_step` read
+at the reactor's code by `ReactorCode.call_enters` of `Link/ReactorCall.lean`, and the jump back
+to the loop `j_step` of `Target/RV64/SelLaws.lean`. A target of another machine proves its own
+stub's runs and states them so.
 
 `Target/A64/ReactorRun.lean` does this for AArch64, whose stub is straight-line code: a `movz` of
 zero into every register but `sp`, the frame record and the reservation of the root, which are the
@@ -1185,7 +1184,7 @@ than an argument, so a loop over a slice parameter counts its length rather than
 of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at the
 call's arguments, and the driver declares `Core.Decl.sizeCost`, which
 `Link.FnBuild.coreWithinSized` proves the function's code keeps. The CRC-32 of
-`Examples/Udp.lean` declares 2^31 steps, and `32768 + 32768 * s.len` in the sizes.
+`Examples/Udp.lean` declares `2^30` steps, and `32768 + 16384 * s.len` in the sizes.
 
 A caller charges such a callee at the static bounds of what its calls pass, `Core.Fn.allowed`, which
 a literal, a variable whose bound is a constant or a slice that ends at one gives. The headline
@@ -1247,7 +1246,7 @@ the oracle meets the program's assumptions, `kv.Assumed`, which include the cont
 `readByte`. `Examples.Lru.lru_refines` of `Examples/LruServer.lean` proves
 that from `init`, the LRU cache server answers every sequence of requests as a list model of
 capacity 16 that evicts the least recently used key, `Examples/LruModel.lean`, with 0 for a miss.
-The server makes no extern call, so this theorem is about the normal form of its step and not
+The server makes no extern call, so this theorem is about the normal form of its step rather than
 about a trace.
 
 `Examples.Kv.kv_serves` of `Examples/KvServes.lean` goes further than `kv_conforms`: under the
@@ -1272,7 +1271,7 @@ for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_
 `Examples/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input. BLAKE2s's
 compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operations of
 `Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
-ladder are tested against Python and OpenSSL and not proved.
+ladder are tested against Python and OpenSSL rather than proved.
 
 DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/DeflateSpec.lean` decodes
 a stream of bits, least significant first, into stored, fixed and dynamic blocks over canonical
@@ -1329,7 +1328,7 @@ afterwards and that every counter blocked before stays blocked, so the window re
 once it has been marked. `wg` checks a transport message's counter with `fresh` before it opens the
 message and marks it after, and no theorem states that it does.
 
-The rest of `wg` beyond the primitives above is tested and not proved. `wg` runs against
+The rest of `wg` beyond the primitives above is tested rather than proved. `wg` runs against
 boringtun, an implementation of WireGuard, which tests its handshake, its cookies, its sealing and
 opening of transport messages, the masks of the networks it reads from its configuration and the
 addresses it reads from packets. The
@@ -1461,8 +1460,6 @@ under `Millipede/` that holds each.
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
 | `Tests.CCallTargets` | `Tests/CCallTargets.lean` | a selected call of C with stack words, run on the AArch64 and RISC-V 64 models |
-| `Link.UnitBuild.realises` | `Link/Realise.lean` | the theorem of one module |
-| `Link.FnBuild.realises` | `Link/Realise.lean` | the theorem of one function |
 | `Link.realise_parts` | `Link/Modules.lean` | parts compose in order |
 | `Link.core_realises` | `Link/CoreChain.lean` | Core to the machine for one function |
 | `Link.core_realises_within`, `FnBuild.coreWithin` | `Link/CostSteps.lean`, `Link/Realise.lean` | a function's code keeps its declared cost |
@@ -1481,7 +1478,7 @@ under `Millipede/` that holds each.
 | `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
 | `Inline.statement`, `call_statement` | `Compile/InlineCall.lean` | the inliner keeps meanings |
-| `Inline.eval_raise` | `Compile/InlineFrame.lean` | a run moved up the store runs the same way |
+| `Inline.eval_embed` | `Compile/InlineFrame.lean` | a run embedded in the caller's store runs the same way |
 | `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings and charges at most `Lower.tickBound` |
 | `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |

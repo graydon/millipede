@@ -153,20 +153,20 @@ describes the proofs of the compiler.
 
 ## Named constants in proofs
 
-- A size or limit is a named `abbrev` (STYLE 13), which a body reads as its value but a contract
-  keeps as a name, and `omega` and `simp` read a name as an unknown, though `grind` unfolds an
-  `abbrev`. `mp def` therefore states `f.Pre` and `f.Post` with each named constant replaced by its
-  value, and `mp_vcgen` runs `mp_unfold_consts` on every goal, which does the same to the goal and
-  its hypotheses, so that a loop invariant's constants are numbers too. The automation of `mp def`
+- A size or limit is a named `abbrev`, which a body reads as its value but a contract keeps as
+  a name, and `omega` and `simp` read a name as an unknown, though `grind` unfolds an `abbrev`.
+  `mp def` therefore states `f.Pre` and `f.Post` with each named constant replaced by its value,
+  and `mp_vcgen` runs `mp_unfold_consts` on every goal, which does the same to the goal and its
+  hypotheses, so that a loop invariant's constants are numbers too. The automation of `mp def`
   leaves its goals as they are, since `grind` unfolds an `abbrev` itself. A proof that unfolds a
   contract, its own or a callee's, by `vcgen`, `simp` or `unfold`, reads numbers, and no proof
   names a constant to unfold it.
-- A named constant is an `abbrev` without universe parameters, of `Nat`, `Int` or a fixed-width
-  integer type, whose value is a numeral, a character literal, a scalar coercion or `+`, `-`, `*`,
-  `/`, `%`, `^`, a bitwise operation, a shift or a negation of numerals, characters and other
-  named constants (`VcNames.constValue?`). Character coercions outside bodies allow definitions
-  such as `abbrev tag : UInt64 := '#'`, and `VcNames.constValue?` handles `Char.ofNat`, `Char.toNat`
-  and `Coe` nodes so specifications unfold them to their codes too. Constants of
+- `VcNames.constValue?` recognises a named constant as an `abbrev` without universe parameters, of
+  `Nat`, `Int` or a fixed-width integer type, whose value is a numeral, a character literal, a
+  scalar coercion or `+`, `-`, `*`, `/`, `%`, `^`, a bitwise operation, a shift or a negation of
+  numerals, characters and other named constants. Character coercions outside bodies allow
+  definitions such as `abbrev tag : UInt64 := '#'`, and `VcNames.constValue?` handles `Char.ofNat`,
+  `Char.toNat` and `Coe` nodes so specifications unfold them to their codes too. Constants of
   Lean's modules and of `Millipede.Meta` and `Millipede.Core` keep their names, because lemmas such
   as those about `sizeMax` and `UInt8.size` are stated of the names. So does a `def`, such as the
   prime of Poly1305: lemmas about it are stated of the name, and `rw` matches a `def` only as
@@ -181,10 +181,9 @@ describes the proofs of the compiler.
   literal of `UInt64` without failing 32-bit `usize` checks.
 - The replacement is up to unfolding definitions, so the kernel checks the theorems unchanged. The
   cost is that `f.Pre` and `f.Post`, as the generated statements show them, hold the numbers, and
-  the source alone holds the names. Two alternatives were rejected: a goal-only unfolding leaves the
-  names in a contract that a proof unfolds later, as a callee's precondition at a call or the
-  function's own postcondition after a loop, and custom equation lemmas for `f.Pre` would add
-  theorems of their own to every function.
+  the source alone holds the names. Goal-only unfolding leaves the names in a contract that a proof
+  unfolds later, as a callee's precondition at a call or the function's own postcondition after a
+  loop, and custom equation lemmas for `f.Pre` add theorems of their own to every function.
 
 ## Invariants and names in proofs by hand
 
@@ -205,8 +204,8 @@ describes the proofs of the compiler.
   a prefix and a path's end by a suffix. A name in the middle of a path is not matched, so
   `loop_step` does not also address `obligation.loop_step`. An arm of a `match` on a call's result
   carries the callee's name, because a function often matches several calls and `ok` alone would not
-  say which. A short form of an `if`'s condition was rejected as unstable under edits, and numbering
-  branches would not survive an edit either.
+  say which. Using branch kinds instead of numbering branches or quoting an `if`'s condition keeps
+  names stable under edits.
 - `Meta/Branch.lean` wraps each branch in `Branch.arm name x`, which is `x` by definition and a
   `@[spec]` rule, so plain `vcgen` sees the goals it saw before. `mp_vcgen` passes
   `Branch.arm_spec`, whose label `Branch.Taken` names the goal. A `match` with one arm or on several
@@ -219,8 +218,8 @@ describes the proofs of the compiler.
   arm binds and final values of `&mut` arguments stay anonymous, and a proof that bound anonymous
   hypotheses by position with `rename_i` breaks when some gain names.
 - `mp_vcgen` closes contradictory goals syntactically, because `contradiction` on every goal used up
-  the LZ4 encoder's heartbeats. Rewriting `decide p = true` to `p` was dropped because `grind` then
-  instantiates far more lemmas.
+  the LZ4 encoder's heartbeats, and leaves `decide p = true` unrewritten because rewriting it to
+  `p` makes `grind` instantiate far more lemmas.
 - In a proof by hand, an invariant given to plain `vcgen` is elaborated where a binder of the body
   may shadow its names, and `‹_›` of unknown type takes the first hypothesis.
 
@@ -326,15 +325,8 @@ describes the proofs of the compiler.
 - `Millipede/Tests/FrontInline.lean` and `Millipede/Tests/MetaAutoInline.lean` test small private
   auto-inlining, the 32-node limit, public non-`inline` non-inlining and interface invariance, and
   `scripts/test-multimodule.sh` verifies that `MultiPrivA.countDigits` links and runs with `digitVal`
-  kept local in the object while private contract edits rebuild no importer.
-- Measured with `scripts/bench.sh` before and after the change, ChaCha20's double round is 407
-  instructions against 305 from `gcc -O1`, with `doubleRound` 52.46 ns and ratio 1.41 before and
-  58.05 ns and ratio 1.37 after, `kindOf` 9.62 ns to 15.89 ns, `capped` 11.45 ns to 14.07 ns,
-  `checksum` 360.51 ns to 348.68 ns, `isqrt` 224.15 ns to 225.69 ns, `countAbove` 174.12 ns to
-  169.18 ns, `crc32` 205279.21 ns to 207482.49 ns, and `fnvUpdate` 98037.98 ns to 96753.80 ns, as
-  those benchmarks do not define non-`inline` private helpers; `MultiPrivA.countDigits` emits zero
-  call instructions by auto-inlining `digitVal`. Measured with `scripts/loc.sh`, `library` goes from
-  84504 to 84512 lines, `examples` stays at 14667 lines, and `tests` goes from 9427 to 9545 lines.
+  kept local in the object while private contract edits rebuild no importer. `MultiPrivA.countDigits`
+  emits zero call instructions on x86-64 by auto-inlining `digitVal`.
 
 ## Known limits
 
