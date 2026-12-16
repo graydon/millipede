@@ -18,7 +18,7 @@ atom of the result type at a visit of `return`, `ret_from`, whose cell has the s
 namespace Millipede.TypeSound
 
 open Millipede.Core
-open Millipede.Borrow.NoAlias (refFree cvisits cvisitArm CVisit Ghost visitIterate armAt)
+open Millipede.Borrow.NoAlias (refFree cvisits CVisit Ghost visitIterate armAt)
 open Millipede.Lower (callSites)
 
 /-- A run of a term that returns a value returns it at a visit of `return` an atom of that value,
@@ -59,105 +59,85 @@ theorem RetFrom.part {ctx : Ctx} {e : Exp} {g : Ghost} {st' : State} {v : Val} {
 
 theorem letIn_retFrom {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : RetFrom ctx bound)
     (okBody : RetFrom ctx body) : RetFrom ctx (.letIn ty bound body) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalB : bound.eval ctx st.tick with
   | none => simp [evalB] at returned
   | some outB =>
   rcases outB with ⟨signal, st''⟩
   cases signal <;> simp only [evalB, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq,
-    Signal.ret.injEq,
-    Option.map_eq_some_iff, false_and] at returned
-  · obtain ⟨⟨signal', st'''⟩, evalBody, same⟩ := returned
+    Signal.ret.injEq, Option.map_eq_some_iff, false_and] at returned
+  · obtain ⟨⟨_, _⟩, evalBody, same⟩ := returned
     simp only [Outcome.pop, Outcome.mk.injEq] at same; obtain ⟨rfl, -⟩ := same
     apply okBody.part evalBody
-    · intro cv member; simp only [cvisits, evalB]
-      exact List.mem_cons_of_mem _ (List.mem_append_right _ member)
+    · intro _ m; simp only [cvisits, evalB]; exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
     · rfl
   · obtain ⟨rfl, rfl⟩ := returned
     apply okBound.part evalB
-    · intro cv member; simp only [cvisits]
-      exact List.mem_cons_of_mem _ (List.mem_append_left _ member)
+    · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
     · rfl
 
 theorem assign_retFrom {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : RetFrom ctx rhs) :
     RetFrom ctx (.assign p rhs) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalR : rhs.eval ctx st.tick with
   | none => simp [evalR] at returned
   | some outR =>
   rcases outR with ⟨signal, st''⟩
   cases signal <;> simp only [evalR, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq,
-    Signal.ret.injEq,
-    false_and] at returned
+    Signal.ret.injEq, false_and] at returned
   · split at returned <;> simp [Outcome.value] at returned
   · obtain ⟨rfl, rfl⟩ := returned
     apply okRhs.part evalR
-    · intro cv member; simp only [cvisits]
-      exact List.mem_cons_of_mem _ member
+    · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ m
     · rfl
 
 theorem seq_retFrom {ctx : Ctx} {first second : Exp} (okFirst : RetFrom ctx first)
     (okSecond : RetFrom ctx second) : RetFrom ctx (.seq first second) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   cases evalF : first.eval ctx st.tick with
   | none => simp [evalF] at returned
   | some outF =>
   rcases outF with ⟨signal, st''⟩
   cases signal <;> simp only [evalF, Option.some.injEq, Outcome.mk.injEq, reduceCtorEq,
-    Signal.ret.injEq,
-    false_and] at returned
-  · apply okSecond.part returned _ _ rfl; intro cv member
-    simp only [cvisits, evalF]
-    exact List.mem_cons_of_mem _ (List.mem_append_right _ member)
+    Signal.ret.injEq, false_and] at returned
+  · exact okSecond.part returned _ (fun _ m => by simp [cvisits, evalF, m]) rfl
   · obtain ⟨rfl, rfl⟩ := returned
     apply okFirst.part evalF
-    · intro cv member; simp only [cvisits]
-      exact List.mem_cons_of_mem _ (List.mem_append_left _ member)
+    · intro _ m; simp only [cvisits]; exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
     · rfl
 
 theorem ite_retFrom {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
     (okThen : RetFrom ctx thenBranch) (okElse : RetFrom ctx elseBranch) :
     RetFrom ctx (.ite cond thenBranch elseBranch) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   split at returned
-  · rename_i isTrue
-    apply okThen.part returned _ _ rfl; intro cv member
-    simp only [cvisits, isTrue]; exact List.mem_cons_of_mem _ member
-  · rename_i isFalse
-    apply okElse.part returned _ _ rfl; intro cv member
-    simp only [cvisits, isFalse]; exact List.mem_cons_of_mem _ member
+  · rename_i isTrue; exact okThen.part returned _ (fun _ m => by simp [cvisits, isTrue, m]) rfl
+  · rename_i isFalse; exact okElse.part returned _ (fun _ m => by simp [cvisits, isFalse, m]) rfl
   · cases returned
 
 theorem matchEnum_retFrom {ctx : Ctx} {scrut : Place} {arms : ExpList}
     (okArms : ArmsRetFrom ctx arms) : RetFrom ctx (.matchEnum scrut arms) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   split at returned <;> try cases returned
   rename_i path resolved
   split at returned <;> try cases returned
   rename_i tag payload got
-  obtain ⟨out, evalArms, same⟩ := Option.map_eq_some_iff.mp returned
+  obtain ⟨⟨_, _⟩, evalArms, same⟩ := Option.map_eq_some_iff.mp returned
   rw [Borrow.NoAlias.evalArm_eq] at evalArms
   cases found : armAt arms tag with
   | none => simp [found] at evalArms
   | some arm =>
   simp only [found, Option.bind_some] at evalArms
-  rcases out with ⟨signal, st''⟩
   simp only [Outcome.pop, Outcome.mk.injEq] at same; obtain ⟨rfl, -⟩ := same
   apply (okArms.at found).part evalArms
-  · intro cv member; simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, found]
-    exact List.mem_cons_of_mem _ member
+  · intro _ m; simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, found]
+    exact List.mem_cons_of_mem _ m
   · rfl
 
 theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
     (okArms : ArmsRetFrom ctx arms) (okDflt : RetFrom ctx dflt) :
     RetFrom ctx (.switch scrut cases arms dflt) := by
-  intro g st v st' returned
-  simp only [Exp.eval] at returned
+  intro g st v st' returned; simp only [Exp.eval] at returned
   split at returned <;> try cases returned
   rename_i n gotN
   split at returned
@@ -168,12 +148,11 @@ theorem switch_retFrom {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : Exp
     | some arm =>
     simp only [found, Option.bind_some] at returned
     apply (okArms.at found).part returned
-    · intro cv member; simp only [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, found]
-      exact List.mem_cons_of_mem _ member
+    · intro _ m; simp only [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, found]
+      exact List.mem_cons_of_mem _ m
     · rfl
   · rename_i none
-    apply okDflt.part returned _ _ rfl; intro cv member
-    simp only [cvisits, gotN, none]; exact List.mem_cons_of_mem _ member
+    exact okDflt.part returned _ (fun _ m => by simp [cvisits, gotN, none, m]) rfl
 
 theorem loop_retFrom {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : RetFrom ctx body) : RetFrom ctx (.loop s lo hi limit body) := by
@@ -252,7 +231,11 @@ theorem entryCells_targets : ∀ {tys : List Ty} {vs : List Val} {next : Nat} {e
       obtain ⟨later, laterIs, rfl⟩ := made <;> have := entryCells_targets laterIs
     · simp [List.filter_cons, Ty.isByRef, this]
     · simp [List.filter_cons, Ty.isByRef, this]
-    · cases ty <;> simp_all [Ty.isByRef]
+    · rename_i hRef hSlice _
+      cases ty <;> first
+        | (simp only [List.filter_cons, Ty.isByRef, Bool.false_eq_true, ↓reduceIte]; exact this)
+        | exact absurd rfl (hRef _ _)
+        | exact absurd rfl (hSlice _ _)
   | [], _ :: _, _, _, made | _ :: _, [], _, _, made => by simp [entryCells] at made
 
 /-- The final values of target cells that hold no reference hold none. -/

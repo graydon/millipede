@@ -293,6 +293,17 @@ private theorem RefOk.select_eq {tys : List Ty} {bound : Nat} {t ty : Ty} {z : V
   · simp only [Ty.select, Option.some.injEq] at found; exact ⟨rfl, found⟩
   · simp [ok.select] at found
 
+private theorem ValOk.select_ref {tys : List Ty} {bound : Nat} {root ty : Ty} {v : Val}
+    {k : Nat} {rest : List Nat} (ok : ValOk tys bound root v)
+    (holds : Lower.Ty.holdsRef root = true) (found : root.select (k :: rest) = some ty) :
+    ∃ x, v.get (k :: rest) = some x ∧ RefOk tys bound ty x := by
+  rw [valOk_ref holds] at ok
+  rcases ok with ok | ⟨a, c, x, y, rfl, rfl, okA, okC⟩
+  · simp [ok.select] at found
+  · rcases k with _ | _ | k <;> simp [Ty.select, TyList.get?, Val.get] at found ⊢
+    · obtain ⟨rfl, rfl⟩ := okA.select_eq found; exact ⟨x, rfl, okA⟩
+    · obtain ⟨rfl, rfl⟩ := okC.select_eq found; exact ⟨y, rfl, okC⟩
+
 /-- The part of a value of its type that the type selects is of the part's type. -/
 theorem ValOk.get {tys : List Ty} {bound : Nat} {root ty : Ty} {v : Val} {sel : List Nat}
     (ok : ValOk tys bound root v) (found : root.select sel = some ty) :
@@ -302,12 +313,8 @@ theorem ValOk.get {tys : List Ty} {bound : Nat} {root ty : Ty} {v : Val} {sel : 
     exact ⟨w, got, .of_fits (select_noRef holds found) fits⟩
   rcases sel with _ | ⟨k, rest⟩
   · simp only [Ty.select, Option.some.injEq] at found; subst found; exact ⟨v, rfl, ok⟩
-  · rw [valOk_ref holds] at ok
-    rcases ok with ok | ⟨a, c, x, y, rfl, rfl, okA, okC⟩
-    · simp [ok.select] at found
-    rcases k with _ | _ | k <;> simp [Ty.select, TyList.get?, Val.get] at found ⊢
-    · obtain ⟨rfl, rfl⟩ := okA.select_eq found; exact ⟨x, rfl, .of_refOk okA⟩
-    · obtain ⟨rfl, rfl⟩ := okC.select_eq found; exact ⟨y, rfl, .of_refOk okC⟩
+  · obtain ⟨w, got, ref⟩ := ok.select_ref holds found
+    exact ⟨w, got, .of_refOk ref⟩
 
 /-- A place without references lies in a cell whose type holds none. -/
 theorem ValOk.root_noRef {tys : List Ty} {bound : Nat} {root ty : Ty} {v : Val}
@@ -317,12 +324,8 @@ theorem ValOk.root_noRef {tys : List Ty} {bound : Nat} {root ty : Ty} {v : Val}
   · rfl
   rcases sel with _ | ⟨k, rest⟩
   · simp only [Ty.select, Option.some.injEq] at found; subst found; simp_all
-  · rw [valOk_ref holds] at ok
-    rcases ok with ok | ⟨a, c, x, y, rfl, rfl, okA, okC⟩
-    · simp [ok.select] at found
-    rcases k with _ | _ | k <;> simp [Ty.select, TyList.get?] at found
-    · obtain ⟨rfl, rfl⟩ := okA.select_eq found; exact absurd okA.holdsRef (by simp [noRef])
-    · obtain ⟨rfl, rfl⟩ := okC.select_eq found; exact absurd okC.holdsRef (by simp [noRef])
+  · obtain ⟨_, -, ref⟩ := ok.select_ref holds found
+    exact absurd ref.holdsRef (by simp [noRef])
 
 /-! ## Stores -/
 
@@ -415,6 +418,22 @@ theorem ValOk.cases {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val}
   · exact .inl ⟨rfl, ok.fits holds⟩
   · exact .inr ((valOk_ref holds).mp ok)
 
+private theorem ValOk.asRefOk {tys : List Ty} {bound : Nat} {ty : Ty} {v : Val}
+    (ok : ValOk tys bound ty v) (holds : Lower.Ty.holdsRef ty = true)
+    (single : ∀ a b, ty ≠ .pair a b) : RefOk tys bound ty v := by
+  rcases ok.cases with ⟨noRef, -⟩ | ref | ⟨a, b, _, _, h, -⟩
+  · simp [holds] at noRef
+  · exact ref
+  · exact (single a b h).elim
+
+theorem ValOk.asRef {tys : List Ty} {bound : Nat} {ex : Bool} {target : Ty} {v : Val}
+    (ok : ValOk tys bound (.ref ex target) v) : RefOk tys bound (.ref ex target) v :=
+  ok.asRefOk rfl nofun
+
+theorem ValOk.asSlice {tys : List Ty} {bound : Nat} {ex : Bool} {elem : Ty} {v : Val}
+    (ok : ValOk tys bound (.slice ex elem) v) : RefOk tys bound (.slice ex elem) v :=
+  ok.asRefOk rfl nofun
+
 /-! ## Scopes -/
 
 /-- What a term is checked and run in: the checker's context and the types of the store's cells,
@@ -496,8 +515,7 @@ theorem Scope.Ok.scalar {scope : Scope} {st : State} (ok : scope.Ok st) {a : Ato
   simp only [Atom.evalScalar] at got
   split at got <;> try cases got
   rename_i s' n' evaluated
-  split at got <;> cases got
-  subst_vars
+  split at got <;> cases got; subst_vars
   obtain ⟨m, same, lt⟩ := fits_scalar.mp ((ok.atom typed evaluated).fits rfl)
   cases same; exact lt
 
@@ -510,8 +528,7 @@ theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     obtain ⟨var, found, typed⟩ := Borrow.NoAlias.bind_eq_ok typed
     cases Borrow.NoAlias.pure_eq_ok typed
     obtain ⟨lt, tyIs⟩ := ok.var found
-    simp only [Place.resolve, lt, ↓reduceIte, Option.some.injEq] at resolved
-    subst resolved
+    simp only [Place.resolve, lt, ↓reduceIte, Option.some.injEq] at resolved; subst resolved
     exact ⟨by simp only; rw [← ok.store.length]; omega, var.ty, tyIs, by simp [Ty.select]⟩
   | .field base k, ty, path, typed, resolved => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
@@ -528,8 +545,7 @@ theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
     obtain ⟨baseTy, baseTyped, typed⟩ :=
       Borrow.NoAlias.bind_eq_ok (Borrow.NoAlias.expectAtom_bind typed)
-    simp only [Place.resolve] at resolved
-    split at resolved <;> try cases resolved
+    simp only [Place.resolve] at resolved; split at resolved <;> try cases resolved
     rename_i basePath i baseResolved _
     have to := ok.place base baseTyped baseResolved
     obtain ⟨w, got, okW⟩ := ok.store.get to (Nat.le_refl _)
@@ -543,15 +559,12 @@ theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
         exact ⟨lt, root, found, by simp [select_append, selected, Ty.select, length ▸ ‹i < es.length›]⟩
       · simp [RefOk] at ref
       · cases isPair
-    · rcases okW.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
-      · simp [Lower.Ty.holdsRef] at noRef
-      · cases w <;> simp only [RefOk] at ref; simp only at resolved
-        rename_i array start len
-        obtain ⟨-, -, n, fits, arrLt, arrRoot, arrFound, arrSelected⟩ := ref
-        split at resolved <;> cases resolved
-        exact ⟨arrLt, arrRoot, arrFound, by
-          simp only [select_append, arrSelected, Option.bind_some, Ty.select, show start + i < n by omega, ↓reduceIte]⟩
-      · cases isPair
+    · have ref := okW.asSlice; cases w <;> simp only [RefOk] at ref; simp only at resolved
+      rename_i array start len
+      obtain ⟨-, -, n, fits, arrLt, arrRoot, arrFound, arrSelected⟩ := ref
+      split at resolved <;> cases resolved
+      exact ⟨arrLt, arrRoot, arrFound, by
+        simp only [select_append, arrSelected, Option.bind_some, Ty.select, show start + i < n by omega, ↓reduceIte]⟩
   | .deref base, ty, path, typed, resolved => by
     simp only [Check.placeTy, Check.placeWritable.placeTy] at typed
     obtain ⟨baseTy, baseTyped, typed⟩ := Borrow.NoAlias.bind_eq_ok typed
@@ -560,9 +573,7 @@ theorem Scope.Ok.place {scope : Scope} {st : State} (ok : scope.Ok st) :
     obtain ⟨w, got, okW⟩ := ok.store.get (ok.place base baseTyped baseResolved) (Nat.le_refl _)
     split at typed <;> try exact absurd typed Borrow.NoAlias.throw_ne_ok
     cases Borrow.NoAlias.pure_eq_ok typed; rw [got] at resolved
-    rcases okW.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
-    · simp [Lower.Ty.holdsRef] at noRef
-    · cases w <;> simp only [RefOk] at ref; simp only at resolved; cases resolved; exact ref.2
-    · cases isPair
+    have ref := okW.asRef; cases w <;> simp only [RefOk] at ref; simp only at resolved; cases resolved
+    exact ref.2
 
 end Millipede.TypeSound

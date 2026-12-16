@@ -111,7 +111,7 @@ theorem resolve_deref {width : Width} {st : State} {idx : Nat} {path : Path}
 /-! ## The arguments passed by reference -/
 
 theorem isByRef_of_exclusive {ty : Ty} (h : ty.isExclusive = true) : ty.isByRef = true := by
-  cases ty <;> simp_all [Ty.isExclusive, Ty.isByRef]
+  cases ty <;> first | rfl | exact False.elim (Bool.noConfusion h)
 
 /-- How a call passes the argument `r` of a parameter of type `ty` passed by reference as the
 target `t`: the value at the place a reference names, or the run of elements a slice names.
@@ -159,8 +159,10 @@ theorem refArgs_byRef {α : Type} : ∀ (tys : List Ty) (vs : List α),
     ∀ ty ∈ (refArgs tys vs).map (·.1), ty.isByRef = true
   | [], _ | _ :: _, [] => by simp [refArgs]
   | ty :: tys, v :: vs => by
-    simp only [refArgs]
-    split <;> simp_all [refArgs_byRef tys vs]
+    by_cases byRef : ty.isByRef <;> simp only [refArgs, byRef, Bool.false_eq_true, ↓reduceIte]
+    · simp only [List.map_cons, List.mem_cons, forall_eq_or_imp]
+      exact ⟨byRef, refArgs_byRef tys vs⟩
+    · exact refArgs_byRef tys vs
 
 /-- An argument passed by reference is the argument of a parameter. -/
 theorem refArgs_getElem {α : Type} : ∀ (tys : List Ty) (vs : List α) (k : Nat) (ty : Ty) (v : α),
@@ -209,6 +211,37 @@ theorem refArgs_passed {st : State} : ∀ (tys : List Ty) (vals passed : List Va
       exact ih
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
 
+theorem byRef_cases {ty : Ty} (h : ty.isByRef = true) :
+    (∃ ex target, ty = .ref ex target) ∨ ∃ ex target, ty = .slice ex target := by
+  cases ty with
+  | ref ex target => exact .inl ⟨ex, target, rfl⟩
+  | slice ex target => exact .inr ⟨ex, target, rfl⟩
+  | _ => exact False.elim (Bool.noConfusion h)
+
+theorem entryCells_value {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
+    (byValue : ty.isByRef = false) : entryCells (ty :: tys) (v :: vs) next =
+      (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩ := by
+  cases ty <;> first | exact False.elim (Bool.noConfusion byValue) | rfl
+
+private theorem entryCells_ref_inv {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val}
+    {next : Nat} {entry : EntryCells} (isRef : ty.isByRef = true)
+    (h : entryCells (ty :: tys) (v :: vs) next = some entry) :
+    ∃ p later, entryCells tys vs (next + 1) = some later ∧
+      entry = ⟨p :: later.params, v :: later.targets⟩ ∧
+      (∀ ex target, ty = .ref ex target → p = .ref ⟨next, []⟩) ∧
+      (∀ ex target, ty = .slice ex target → ∃ elems, v = .agg elems ∧
+        p = .slice ⟨next, []⟩ 0 elems.length) := by
+  rcases byRef_cases isRef with ⟨ex, target, rfl⟩ | ⟨ex, target, rfl⟩
+  · simp only [entryCells, Option.map_eq_some_iff] at h
+    obtain ⟨later, found, rfl⟩ := h
+    exact ⟨_, later, found, rfl, fun _ _ _ => rfl, (fun _ _ h => by cases h)⟩
+  · cases v with
+    | agg elems =>
+      simp only [entryCells, Option.map_eq_some_iff] at h
+      obtain ⟨later, found, rfl⟩ := h
+      exact ⟨_, later, found, rfl, (fun _ _ h => by cases h), fun _ _ _ => ⟨elems, rfl, rfl⟩⟩
+    | _ => simp [entryCells] at h
+
 /-- The entry cells' targets are the values passed by reference. -/
 theorem entryCells_targets : ∀ (tys : List Ty) (passed : List Val) (next : Nat)
     (entry : EntryCells), entryCells tys passed next = some entry →
@@ -217,26 +250,11 @@ theorem entryCells_targets : ∀ (tys : List Ty) (passed : List Val) (next : Nat
     simp only [entryCells, Option.some.injEq] at h; subst h; simp [refArgs]
   | ty :: tys, v :: vs, next, entry, h => by
     by_cases byRef : ty.isByRef
-    · cases ty with
-      | ref ex target =>
-        simp only [entryCells, Option.map_eq_some_iff] at h
-        obtain ⟨later, found, rfl⟩ := h
-        have ih := entryCells_targets tys vs _ later found
-        simp [refArgs, Ty.isByRef, ih.1, ih.2]
-      | slice ex target =>
-        cases v with
-        | agg elems =>
-          simp only [entryCells, Option.map_eq_some_iff] at h
-          obtain ⟨later, found, rfl⟩ := h
-          have ih := entryCells_targets tys vs _ later found
-          simp [refArgs, Ty.isByRef, ih.1, ih.2]
-        | _ => simp [entryCells] at h
-      | _ => simp [Ty.isByRef] at byRef
+    · obtain ⟨_, later, found, rfl, _⟩ := entryCells_ref_inv byRef h
+      have ih := entryCells_targets tys vs _ later found
+      simp [refArgs, byRef, ih.1, ih.2]
     · simp only [Bool.not_eq_true] at byRef
-      have value : entryCells (ty :: tys) (v :: vs) next =
-          (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩ := by
-        cases ty <;> simp_all [entryCells, Ty.isByRef]
-      rw [value, Option.map_eq_some_iff] at h
+      rw [entryCells_value byRef, Option.map_eq_some_iff] at h
       obtain ⟨later, found, rfl⟩ := h
       have ih := entryCells_targets tys vs _ later found
       simp [refArgs, byRef, ih.1, ih.2]
@@ -254,9 +272,6 @@ theorem refArgs_passes {width : Width} {st : State} {sig : Sig} {args : List Ato
   · intro ex target isRef; subst isRef; exact (passes vals found).1 i ex target r tyAt rAt
   · intro ex target isSlice'; subst isSlice'; exact (passes vals found).2.1 i ex target r tyAt rAt
 
-theorem byRef_cases {ty : Ty} (h : ty.isByRef = true) :
-    (∃ ex target, ty = .ref ex target) ∨ ∃ ex target, ty = .slice ex target := by
-  cases ty <;> simp_all [Ty.isByRef]
 
 private theorem paramsRefusal_byValue {refSeen : Bool} {ty : Ty} {tys : List Ty}
     (h : ty.isByRef = false) : paramsRefusal refSeen (ty :: tys) = paramsRefusal refSeen tys := by
@@ -276,10 +291,8 @@ theorem refusal_shape {α : Type} : ∀ (refSeen : Bool) (tys : List Ty) (xs : L
       · simp only [paramsRefusal] at h
         split at h; · cases h
         rcases refusal_shape true tys xs h with all | ⟨no, _⟩
-        · left
-          simp only [refArgs, Ty.isByRef, ↓reduceIte, List.map_cons, List.mem_cons,
-            forall_eq_or_imp]
-          exact ⟨⟨ex, target, rfl⟩, all⟩
+        · left; simp only [refArgs, Ty.isByRef, ↓reduceIte, List.map_cons, List.mem_cons,
+            forall_eq_or_imp]; exact ⟨⟨ex, target, rfl⟩, all⟩
         · cases no
       · cases ex <;> cases refSeen <;> simp only [paramsRefusal, Bool.not_false, Bool.not_true,
           ↓reduceIte, Bool.false_eq_true, reduceCtorEq] at h
@@ -298,9 +311,8 @@ theorem refusal_none {g : Fn} (h : (refusal g).isNone = true) :
   simp only [refusal] at h
   split at h; · cases h
   split at h; · cases h
-  rename_i none'
   split at h
-  · exact ⟨none', ‹_›⟩
+  · exact ⟨‹_›, ‹_›⟩
   · cases h
 
 /-- A call writes back only through its arguments passed by reference. -/
@@ -379,31 +391,25 @@ theorem bindCopies_runs {ctx : Ctx} {rest : Exp} {out : Core.Outcome} {count : N
       cells, runs => by
     simp only [List.length_cons, Nat.add_right_cancel_iff] at tysLen targetsLen
     have here := passes 0 ty r t rfl rfl rfl
-    have next := bindCopies_runs (ctx := ctx) (rest := rest) (out := out) (count := count)
-      (base := base) tys refs targets (copy ty t :: done) (r :: mid)
-      (st.push (copy ty t)) tysLen targetsLen
-      (fun k ty r t a b c => passes (k + 1) ty r t a b c) (by simp at counted ⊢; omega)
-      (by simp [State.push, cells]) (runs.congr (by simp [State.push, List.zipWith]) rfl)
-    simp only [bindCopies]
-    unfold Passes at here
+    have next := bindCopies_runs (count := count) (base := base) tys refs targets (copy ty t :: done)
+      (r :: mid) (st.push (copy ty t)) tysLen targetsLen (fun k => passes (k + 1))
+      (by simp at counted ⊢; omega) (by simp [State.push, cells])
+      (runs.congr (by simp [State.push, List.zipWith]) rfl)
+    simp only [bindCopies]; unfold Passes at here
     split at here
-    · -- a reference: its copy is the value it names
-      rename_i path
+    · rename_i path
       simp only [copy, isSlice, Bool.false_eq_true, ↓reduceIte] at next ⊢
       have ref : st.cells[count - 1]? = some (.ref path) := by
-        have idx : count - 1 = done.length + refs.reverse.length := by
-          simp at counted ⊢; omega
-        rw [cells, idx, List.reverse_cons]
+        rw [cells, show count - 1 = done.length + refs.reverse.length by simp at counted ⊢; omega,
+          List.reverse_cons]
         simp only [List.append_assoc, List.singleton_append]
         rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
-          List.getElem?_append_right (by omega), Nat.sub_self]
-        rfl
+          List.getElem?_append_right (by omega), Nat.sub_self]; rfl
       refine runs_letIn (runs_value ?_) next
       simp only [Exp.eval, resolve_deref ref]
       rw [get_above (s := st) (above := done ++ (Val.ref path :: refs).reverse ++ mid)
         (by simp [cells]) here]; rfl
-    · -- a slice: its copy is `()`
-      simp only [copy, isSlice, ↓reduceIte] at next ⊢
+    · simp only [copy, isSlice, ↓reduceIte] at next ⊢
       exact runs_letIn (runs_value (by simp [Exp.eval, Atom.eval])) next
     · exact here.elim
   | [], _ :: _, _, _, _, _, h, _, _, _, _, _ | _ :: _, [], _, _, _, _, h, _, _, _, _, _
@@ -452,7 +458,7 @@ theorem eachParam_of {Q : Ty → Atom → Val → Nat → Prop} {width : Width} 
       EachParam Q tys as passed j
   | [], [], vs, passed, _, found, passedFound, _, _, _ => by
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at found; subst found
-    cases passed <;> simp_all [State.passArgs, EachParam]
+    cases passed <;> simp [State.passArgs, EachParam] at passedFound ⊢
   | ty :: tys, a :: as, vs, passed, j, found, passedFound, free, byValue, byRef => by
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at found
@@ -484,11 +490,6 @@ theorem eachParam_of {Q : Ty → Atom → Val → Nat → Prop} {width : Width} 
       | (obtain ⟨_, _, _, _, rfl⟩ := found; simp [State.passArgs] at passedFound)
       | (subst found; simp [State.passArgs] at passedFound)
 
-theorem entryCells_value {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
-    (byValue : ty.isByRef = false) : entryCells (ty :: tys) (v :: vs) next =
-      (entryCells tys vs next).map fun later => ⟨v :: later.params, later.targets⟩ := by
-  cases ty <;> simp_all [entryCells, Ty.isByRef]
-
 /-- The parameters of the callee's frame name the window only through its elements. -/
 theorem params_fine {embed : Embed} :
     ∀ (tys : List Ty) (as : List Atom) (passed : List Val) (j : Nat) (entry : EntryCells),
@@ -499,21 +500,15 @@ theorem params_fine {embed : Embed} :
   | ty :: tys, a :: as, v :: vs, j, entry, ⟨ok, later⟩, found => by
     by_cases isRef : ty.isByRef
     · simp only [isRef, ↓reduceIte] at later
+      obtain ⟨p, entry', found', rfl, isR, isS⟩ := entryCells_ref_inv isRef found
+      simp only [List.mem_cons, forall_eq_or_imp]
+      refine ⟨?_, params_fine tys as vs (j + 1) entry' later found'⟩
       rcases byRef_cases isRef with ⟨ex, target, rfl⟩ | ⟨ex, target, rfl⟩
-      · simp only [entryCells, Option.map_eq_some_iff] at found
-        obtain ⟨entry', found', rfl⟩ := found
-        simp only [ParamOk, Ty.isByRef, isSlice, ↓reduceIte, Bool.false_eq_true] at ok
-        simp only [List.mem_cons, forall_eq_or_imp]
-        exact ⟨by simp [Embed.okVal, Embed.whole, ok],
-          params_fine tys as vs (j + 1) entry' later found'⟩
-      · cases v with
-        | agg elems =>
-          simp only [entryCells, Option.map_eq_some_iff] at found
-          obtain ⟨entry', found', rfl⟩ := found
-          simp only [ParamOk, Ty.isByRef, isSlice, ↓reduceIte] at ok
-          simp only [List.mem_cons, forall_eq_or_imp]
-          exact ⟨ok elems rfl, params_fine tys as vs (j + 1) entry' later found'⟩
-        | _ => simp [entryCells] at found
+      · simp only [ParamOk, Ty.isByRef, isSlice, ↓reduceIte, Bool.false_eq_true] at ok
+        simp [isR ex target rfl, Embed.okVal, Embed.whole, ok]
+      · obtain ⟨elems, rfl, rfl⟩ := isS ex target rfl
+        simp only [ParamOk, Ty.isByRef, isSlice, ↓reduceIte] at ok
+        exact ok elems rfl
     · simp only [Bool.not_eq_true] at isRef
       simp only [isRef, Bool.false_eq_true, ↓reduceIte] at later
       rw [entryCells_value isRef, Option.map_eq_some_iff] at found
@@ -551,54 +546,37 @@ theorem bindParams_runs {ctx : Ctx} {body : Exp} {out : Core.Outcome} {count : N
         List.drop_left' (by simp [refsLen])]
     by_cases isRef : ty.isByRef
     · simp only [isRef, ↓reduceIte] at args ⊢
-      rcases byRef_cases isRef with ⟨ex, target, rfl⟩ | ⟨ex, target, rfl⟩
-      · -- a reference parameter borrows its copy
-        simp only [entryCells, Option.map_eq_some_iff] at found
-        obtain ⟨later, found', rfl⟩ := found
-        simp only [List.length_cons] at counted
-        simp only [ArgAt, Ty.isByRef, isSlice, ↓reduceIte, Bool.false_eq_true] at arg
-        simp only [isSlice, Bool.false_eq_true, ↓reduceIte]
-        refine runs_letIn (v := embed.val (.ref ⟨j, []⟩)) (runs_value ?_)
-          (bindParams_runs tys as vs (i + 1) (j + 1) later (st.push _) args found'
-            (by omega) (low' _) refsLen
-            (by simp [State.push]; omega) ?_)
-        · simp only [Exp.eval, Place.resolve, ite_eq_left (by omega : count + i - j - 1 <
+      obtain ⟨p, later, found', rfl, isR, isS⟩ := entryCells_ref_inv isRef found
+      simp only [List.length_cons] at counted
+      have evalParam : (if isSlice ty then Exp.atom (.var (2 * count + i - j - 1))
+          else Exp.borrow ty.isExclusive (.var (count + i - j - 1))).eval ctx st =
+          some (.value (embed.val p) st.tick) := by
+        rcases byRef_cases isRef with ⟨ex, target, rfl⟩ | ⟨ex, target, rfl⟩
+        · simp only [isSlice, Bool.false_eq_true, ↓reduceIte, ArgAt, Ty.isByRef] at arg ⊢
+          rw [isR ex target rfl]
+          simp only [Exp.eval, Place.resolve, ite_eq_left (by omega : count + i - j - 1 <
             st.cells.length), Option.map_some, Embed.val, Embed.path, arg]
           congr 4; omega
-        · exact runs.congr (by simp [State.push]) rfl
-      · -- a slice parameter is its argument
-        cases v with
-        | agg elems =>
-          simp only [entryCells, Option.map_eq_some_iff] at found
-          obtain ⟨later, found', rfl⟩ := found
-          simp only [List.length_cons] at counted
-          simp only [ArgAt, Ty.isByRef, isSlice, ↓reduceIte] at arg
-          simp only [isSlice, ↓reduceIte]
-          refine runs_letIn (v := embed.val (.slice ⟨j, []⟩ 0 elems.length)) (runs_value ?_)
-            (bindParams_runs tys as vs (i + 1) (j + 1) later (st.push _) args found'
-              (by omega) (low' _) refsLen
-              (by simp [State.push]; omega) ?_)
-          · simp only [Exp.eval, Atom.eval]
-            rw [show 2 * count + i - j - 1 = (count + i) + (count - 1 - j) by omega,
-              ← List.getElem?_drop, low, List.getElem?_append_left (by simp [refsLen]; omega),
-              List.getElem?_reverse (by simp [refsLen]; omega), refsLen,
-              show count - 1 - (count - 1 - j) = j by omega, arg elems rfl]
-            rfl
-          · exact runs.congr (by simp [State.push]) rfl
-        | _ => simp [entryCells] at found
-    · -- any other parameter is bound to its argument, which does not move
-      simp only [Bool.not_eq_true] at isRef
+        · obtain ⟨elems, rfl, rfl⟩ := isS ex target rfl
+          simp only [isSlice, ↓reduceIte, ArgAt, Ty.isByRef] at arg ⊢
+          simp only [Exp.eval, Atom.eval]
+          rw [show 2 * count + i - j - 1 = (count + i) + (count - 1 - j) by omega,
+            ← List.getElem?_drop, low, List.getElem?_append_left (by simp [refsLen]; omega),
+            List.getElem?_reverse (by simp [refsLen]; omega), refsLen,
+            show count - 1 - (count - 1 - j) = j by omega, arg elems rfl]; rfl
+      exact runs_letIn (v := embed.val p) (runs_value evalParam)
+        (bindParams_runs tys as vs (i + 1) (j + 1) later (st.push _) args found'
+          (by omega) (low' _) refsLen (by simp [State.push]; omega)
+          (runs.congr (by simp [State.push]) rfl))
+    · simp only [Bool.not_eq_true] at isRef
       simp only [isRef, Bool.false_eq_true, ↓reduceIte] at args ⊢
       rw [entryCells_value isRef, Option.map_eq_some_iff] at found
       obtain ⟨later, found', rfl⟩ := found
       simp only [ArgAt, isRef, Bool.false_eq_true, ↓reduceIte] at arg
-      obtain ⟨value, free⟩ := arg
-      refine runs_letIn (runs_value ?_)
+      exact runs_letIn (runs_value (by simp [Exp.eval, shiftAtom_eval, below, arg.1]))
         (bindParams_runs tys as vs (i + 1) j later (st.push v) args found' counted
-          (low' v) refsLen
-          (by simp [State.push]; omega) ?_)
-      · simp only [Exp.eval, shiftAtom_eval, below, value, Option.map_some]
-      · exact runs.congr (by simp [State.push, Embed.val_free embed v free]) rfl
+          (low' v) refsLen (by simp [State.push]; omega)
+          (runs.congr (by simp [State.push, Embed.val_free embed v arg.2]) rfl))
   | [], _ :: _, _, _, _, _, _, args, _, _, _, _, _, _
   | [], [], _ :: _, _, _, _, _, args, _, _, _, _, _, _
   | _ :: _, [], _, _, _, _, _, args, _, _, _, _, _, _
@@ -851,7 +829,6 @@ theorem frame_append_free (embed : Embed) : ∀ (xs ys : List Val),
 theorem okVal_none {embed : Embed} (none' : embed.window = none) (v : Val) :
     embed.okVal v = true := by
   have free : ∀ level, embed.at? level = none := fun level => by simp [Embed.at?, none']
-  have := Embed.okVal_free embed
   induction v using Val.rec (motive_2 := fun vs => embed.okVals vs = true) with
   | unit | scalar => rfl
   | agg _ ih => simpa [Embed.okVal] using ih
@@ -920,7 +897,13 @@ theorem pair_of_maps {α β : Type} {l : List (α × β)} {k : Nat} {a : α} {b 
 
 theorem passes_ref {st : State} {ex : Bool} {target : Ty} {r t : Val}
     (h : Passes st (.ref ex target) r t) : ∃ path, r = .ref path := by
-  cases r <;> simp_all [Passes]
+  cases r <;> first | exact ⟨_, rfl⟩ | simp [Passes] at h
+
+private theorem passes_slice {st : State} {ex : Bool} {t : Ty} {r v : Val}
+    (h : Passes st (.slice ex t) r v) :
+    ∃ A s n arr, r = .slice A s n ∧ st.get A = some (.agg arr) ∧ v = .agg ((arr.drop s).take n) := by
+  cases r <;> simp [Passes] at h
+  obtain ⟨arr, getA, eq⟩ := h; exact ⟨_, _, _, arr, rfl, getA, eq⟩
 
 theorem zipWith_copy_refs : ∀ (tys : List Ty) (targets : List Val),
     (∀ ty ∈ tys, ∃ ex target, ty = .ref ex target) → tys.length = targets.length →
@@ -947,33 +930,24 @@ them back first, and the write-back assigns the other final values, which the co
 through the references as the call writes them back. -/
 theorem call_statement : Call.Statement := by
   intro ctx callable g checked means free args e sub st out passes ran
-  -- the substitute's parts
   simp only [substituteFn, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
     Option.some.injEq] at sub
   obtain ⟨_, fits, body', tail, rfl⟩ := sub
   have fits := guard_some fits
   simp only [Bool.and_eq_true, beq_iff_eq] at fits
   obtain ⟨shapeOk, scope⟩ := refusal_none fits.2
-  -- the call: the arguments, the values passed, the callee's run and the write-back
   simp only [Exp.eval] at ran
-  split at ran <;> try cases ran
-  rename_i vals found
-  split at ran <;> try cases ran
-  rename_i passed passedFound
-  split at ran <;> try cases ran
-  rename_i r called
+  split at ran <;> (try cases ran); rename_i vals found
+  split at ran <;> (try cases ran); rename_i passed passedFound
+  split at ran <;> (try cases ran); rename_i r called
   obtain ⟨st2, written, rfl⟩ := Option.map_eq_some_iff.mp ran
   have passedFree := (passes vals found).2.2 passed passedFound
   have back := free g.name (.head _) passed st.world r passedFree called
   simp only [Ctx.call, means, Fn.meaning] at called
-  split at called <;> try cases called
-  rename_i entry entryFound
-  split at called <;> try cases called
-  rename_i outB ranB
-  split at called <;> try cases called
-  rename_i result finals hasResult hasFinals
+  split at called <;> (try cases called); rename_i entry entryFound
+  split at called <;> (try cases called); rename_i outB ranB
+  split at called <;> (try cases called); rename_i result finals hasResult hasFinals
   simp only at written back ⊢
-  -- the arguments passed by reference, their targets and the lengths
   obtain ⟨argsR, sameTys⟩ := refArgs_eval g.sig.params args vals found
   obtain ⟨targetsAre, paramsLen⟩ := entryCells_targets _ _ _ _ entryFound
   have valsLen : vals.length = g.sig.params.length := passArgs_length passedFound
@@ -989,49 +963,21 @@ theorem call_statement : Call.Statement := by
   have targetsLen : entry.targets.length = count := by
     rw [targetsAre, List.length_map, ← tysLen, ← List.length_map (f := (·.1)), passedTys]
   have targetsFree : ∀ v ∈ entry.targets, refFree v = true := by
-    intro v member
-    rw [targetsAre, List.mem_map] at member
+    intro v member; rw [targetsAre, List.mem_map] at member
     obtain ⟨⟨ty, v'⟩, member, rfl⟩ := member
-    exact passedFree v' (by
-      obtain ⟨i, _, at'⟩ := refArgs_getElem _ _ _ ty v' (List.getElem?_of_mem member).choose_spec
-      exact List.mem_of_getElem? at')
+    exact passedFree v' (List.mem_of_getElem? (refArgs_getElem _ _ _ ty v'
+      (List.getElem?_of_mem member).choose_spec).choose_spec.2)
   have passesK : ∀ (k : Nat) (ty : Ty) (r t : Val), tys[k]? = some ty → refs[k]? = some r →
       entry.targets[k]? = some t → Passes st ty r t := by
     intro k ty r t tyAt rAt tAt
     rw [← tysIs] at tyAt; rw [← refsIs] at rAt
-    have val := pair_of_maps tyAt rAt
-    have pass : (refArgs g.sig.params passed)[k]? = some (ty, t) := by
-      rw [targetsAre] at tAt
-      refine pair_of_maps ?_ tAt
-      rw [← passedTys, ← tysIs]; exact tyAt
-    exact refArgs_passes found passes passedFound k ty r t val pass
-  have isTy : ∀ (k : Nat) (ty : Ty) (v : Val), (refArgs g.sig.params passed)[k]? = some (ty, v) →
-      tys[k]? = some ty := by
-    intro k ty v h; rw [passedTys, List.getElem?_map, h]; rfl
-  have isTarget : ∀ (k : Nat) (ty : Ty) (v : Val), (refArgs g.sig.params passed)[k]? = some (ty, v) →
-      entry.targets[k]? = some v := by
-    intro k ty v h; rw [targetsAre, List.getElem?_map, h]; rfl
-  have byValue : ∀ {Q : Ty → Atom → Val → Nat → Prop},
-      (∀ ty a v j, ty.isByRef = false → a.eval ctx.width st.cells = some v → refFree v = true →
-        Q ty a v j) → ∀ (refsOk : ∀ (k : Nat) (ty : Ty) (a : Atom) (v : Val),
-          (refArgs g.sig.params passed)[k]? = some (ty, v) → Q ty a v (0 + k)),
-          EachParam Q g.sig.params args passed 0 :=
-    fun valueOk refsOk => eachParam_of _ _ _ _ 0 found passedFound passedFree valueOk refsOk
-  have argValue : ∀ (embed : Embed) ty a v j, ty.isByRef = false →
-      a.eval ctx.width st.cells = some v → refFree v = true →
-      ArgAt ctx.width st.cells embed refs ty a v j := by
-    intro embed ty a v j isRef value free'
-    simp only [ArgAt, isRef, Bool.false_eq_true, ↓reduceIte]; exact ⟨value, free'⟩
-  have paramValue : ∀ (embed : Embed) ty a v j, ty.isByRef = false →
-      a.eval ctx.width st.cells = some v → refFree v = true → ParamOk embed ty a v j := by
-    intro embed ty a v j isRef value free'
-    simp only [ParamOk, isRef, Bool.false_eq_true, ↓reduceIte]; exact free'
-  -- the callee's body runs in the caller's store
+    refine refArgs_passes found passes passedFound k ty r t (pair_of_maps tyAt rAt) (pair_of_maps ?_ ?_)
+    · rw [← passedTys, ← tysIs]; exact tyAt
+    · rwa [targetsAre] at tAt
   let small : State := ⟨entry.params.reverse ++ entry.targets.reverse, st.world, 0⟩
   have movable : Movable ctx g.body.callees (Borrow.NoAlias.visits ctx g.body small) :=
     ⟨fun sym member => free sym (.tail _ member), fun visit member => fnVisits_pass
-      (world := st.world)
-      ⟨checked.1, checked.2, passedFree, fun sym member => free sym (.tail _ member)⟩
+      (world := st.world) ⟨checked.1, checked.2, passedFree, fun sym m => free sym (.tail _ m)⟩
       visit (by simp only [Borrow.NoAlias.fnVisits, entryFound]; exact member)⟩
   have outLen := Exp.eval_length ctx g.body _ _ ranB
   simp only [List.length_append, List.length_reverse, paramsLen, targetsLen] at outLen
@@ -1041,138 +987,104 @@ theorem call_statement : Call.Statement := by
     rw [← tysIs, ← refsIs, ← writeBack_refArgs _ _ _ _ (by rw [valsLen])]; exact written
   obtain ⟨embed, j0, st1, outB', laid⟩ : ∃ embed j0 st1 outB', Laid ctx st g args passed tys
       refs entry outB finals st2 embed j0 st1 outB' := by
-    rcases refusal_shape false g.sig.params vals shapeOk with allRef | ⟨_, t0, restTys, tysEq,
-        restRef⟩
-    · -- no slice: nothing is split off
-      rw [tysIs] at allRef
+    rcases refusal_shape false g.sig.params vals shapeOk with allRef | ⟨_, t0, restTys, tysEq, restRef⟩
+    · rw [tysIs] at allRef
       let embed : Embed := ⟨refs.reverse ++ st.cells, none⟩
-      have none' : ∀ level, embed.at? level = none := fun level => rfl
-      have fitsB : embed.Fits g.sig.params.length small
-          ⟨embed.frame small.cells ++ embed.below, st.world, 0⟩ :=
-        ⟨⟨⟨embed.below, rfl, rfl⟩, rfl, rfl⟩, fun v _ => okVal_none rfl v,
-          fun w hw => by cases hw⟩
-      obtain ⟨outB', runs, ran⟩ := eval_embed ctx embed g.body _ small _ outB movable scope fitsB
-        ranB
-      obtain ⟨low, cells, lowIs⟩ := ran.holds.cells
-      simp only [Embed.Low] at lowIs
+      have none' : ∀ level, embed.at? level = none := fun _ => rfl
+      have fitsB : embed.Fits g.sig.params.length small ⟨embed.frame small.cells ++ embed.below, st.world, 0⟩ :=
+        ⟨⟨⟨embed.below, rfl, rfl⟩, rfl, rfl⟩, fun v _ => okVal_none rfl v, fun w hw => by cases hw⟩
+      obtain ⟨outB', runs, ran⟩ := eval_embed ctx embed g.body _ small _ outB movable scope fitsB ranB
+      obtain ⟨low, cells, lowIs⟩ := ran.holds.cells; simp only [Embed.Low] at lowIs
       refine ⟨embed, 0, st, outB', ⟨rfl, ?_, runs, ran, ?_, by simp, fun level _ => none' level,
         by simpa using allRef, fun _ => by simp, by simpa using finalsAre,
         by simpa using writtenR, by rw [cells, lowIs]; simp [embed]⟩⟩
-      · have whole := frame_append_free embed (entry.params.reverse ++ entry.targets.reverse) []
-          (fun level _ _ => none' level)
+      · have whole := frame_append_free embed (entry.params.reverse ++ entry.targets.reverse) [] (fun _ _ _ => rfl)
         simp only [List.append_nil, Embed.frame] at whole
         rw [whole, zipWith_copy_refs _ _ allRef (by rw [tysLen, targetsLen]), List.map_append,
           List.map_reverse, List.map_reverse, Embed.vals_free' targetsFree]
-      · refine byValue (argValue embed) fun k ty a v h => ?_
-        obtain ⟨ex, target, rfl⟩ := allRef ty (List.mem_of_getElem? (isTy k ty v h))
-        exact none' _
-    · -- a slice comes first: its target cell is the window onto the caller's array
-      rw [tysIs] at tysEq
-      obtain ⟨sv, refsR, refsEq⟩ : ∃ sv refsR, refs = sv :: refsR := by
-        cases refs with
-        | nil => simp [← tysLen, tysEq] at refsLen
-        | cons sv refsR => exact ⟨sv, refsR, rfl⟩
-      obtain ⟨T0, targetsR, targetsEq⟩ : ∃ T0 targetsR, entry.targets = T0 :: targetsR := by
-        cases h : entry.targets with
-        | nil => simp [h, ← tysLen, tysEq] at targetsLen
-        | cons T0 targetsR => exact ⟨T0, targetsR, rfl⟩
-      have first := passesK 0 (.slice true t0) sv T0 (by simp [tysEq]) (by simp [refsEq])
-        (by simp [targetsEq])
-      obtain ⟨A, s, n, rfl⟩ : ∃ A s n, sv = .slice A s n := by
-        cases sv <;> simp [Passes] at first
-        exact ⟨_, _, _, rfl⟩
-      simp only [Passes] at first
-      obtain ⟨arr, getA, rfl⟩ := first
-      -- the window
+      · refine eachParam_of _ _ _ _ 0 found passedFound passedFree
+          (fun _ _ _ _ h v f => by simp [ArgAt, h, v, f]) fun k ty _ v h => ?_
+        have tyAt : tys[k]? = some ty := by rw [passedTys, List.getElem?_map, h]; rfl
+        obtain ⟨ex, target, rfl⟩ := allRef ty (List.mem_of_getElem? tyAt); exact none' _
+    · rw [tysIs] at tysEq
+      have ⟨sv, refsR, refsEq⟩ : ∃ sv refsR, refs = sv :: refsR := match refs with
+        | [] => by simp [← tysLen, tysEq] at refsLen | a :: b => ⟨a, b, rfl⟩
+      have ⟨T0, targetsR, targetsEq⟩ : ∃ T0 targetsR, entry.targets = T0 :: targetsR :=
+        match h : entry.targets with
+        | [] => by simp [h, ← tysLen, tysEq] at targetsLen | a :: b => ⟨a, b, rfl⟩
+      obtain ⟨A, s, n, arr, rfl, getA, rfl⟩ := passes_slice (passesK 0 (.slice true t0) sv T0
+        (by simp [tysEq]) (by simp [refsEq]) (by simp [targetsEq]))
       let E := (arr.drop s).take n
       let w : Window := ⟨0, A, s, E.length⟩
       let embed : Embed := ⟨refs.reverse ++ st.cells, some w⟩
       have atw : embed.at? 0 = some w := rfl
-      have free' : ∀ level, 1 ≤ level → embed.at? level = none := by
-        intro level le; simp [embed, Embed.at?, Option.filter, w]; omega
+      have free' : ∀ level, 1 ≤ level → embed.at? level = none := fun level le => by
+        simp [embed, Embed.at?, Option.filter, w]; omega
       have freeE : refFree (.agg E) = true := targetsFree _ (by rw [targetsEq]; exact .head _)
-      have valE : E.map embed.val = E := by
-        have := Embed.val_free embed _ freeE
-        simpa [Embed.val] using this
+      have valE : E.map embed.val = E := by simpa [Embed.val] using Embed.val_free embed _ freeE
       have getBelow : State.get ⟨embed.below, [], 0⟩ A = some (.agg arr) :=
         get_above (st := st) (above := refs.reverse) rfl getA
-      have refsAt : ∀ (k : Nat) (ty : Ty) (v : Val),
-          (refArgs g.sig.params passed)[k]? = some (ty, v) →
-          (k = 0 ∧ ty = .slice true t0 ∧ v = .agg E) ∨
-            (1 ≤ k ∧ ∃ ex target, ty = .ref ex target) := by
+      have refsAt : ∀ (k : Nat) (ty : Ty) (v : Val), (refArgs g.sig.params passed)[k]? = some (ty, v) →
+          (k = 0 ∧ ty = .slice true t0 ∧ v = .agg E) ∨ (1 ≤ k ∧ ∃ ex target, ty = .ref ex target) := by
         intro k ty v h
-        have tyAt := isTy k ty v h
-        have vAt := isTarget k ty v h
+        have tyAt : tys[k]? = some ty := by rw [passedTys, List.getElem?_map, h]; rfl
+        have vAt : entry.targets[k]? = some v := by rw [targetsAre, List.getElem?_map, h]; rfl
         cases k with
         | zero => simp [tysEq] at tyAt; simp [targetsEq] at vAt; exact .inl ⟨rfl, tyAt.symm, vAt.symm⟩
-        | succ k =>
-          simp [tysEq] at tyAt
-          exact .inr ⟨by omega, restRef ty (List.mem_of_getElem? tyAt)⟩
-      have fitsB : embed.Fits g.sig.params.length small
-          ⟨embed.frame small.cells ++ embed.below, st.world, 0⟩ := by
+        | succ k => simp [tysEq] at tyAt; exact .inr ⟨by omega, restRef ty (List.mem_of_getElem? tyAt)⟩
+      have fitsB : embed.Fits g.sig.params.length small ⟨embed.frame small.cells ++ embed.below, st.world, 0⟩ := by
         refine ⟨⟨⟨embed.below, rfl, ?_⟩, rfl, rfl⟩, ?_, ?_⟩
         · simp only [Embed.Low]
           refine ⟨E, arr, ?_, rfl, getBelow, ?_, ?_⟩
-          · simp only [small, targetsEq, List.reverse_cons, ← List.append_assoc]
-            exact cellAt_last
+          · simp only [small, targetsEq, List.reverse_cons, ← List.append_assoc]; exact cellAt_last
           · show E.length = 0 ∨ s + E.length ≤ arr.length
             simp only [E, List.length_take, List.length_drop]; omega
           · rw [valE, take_drop_self]; exact State.set_get_self getBelow
         · intro v member
           simp only [small, List.mem_append, List.mem_reverse] at member
           rcases member with member | member
-          · refine params_fine (embed := embed) g.sig.params args passed 0 entry ?_ entryFound v
-              member
-            refine byValue (paramValue embed) fun k ty a v h => ?_
+          · refine params_fine (embed := embed) g.sig.params args passed 0 entry ?_ entryFound v member
+            refine eachParam_of _ _ _ _ 0 found passedFound passedFree
+              (fun _ _ _ _ h _ f => by simp [ParamOk, h, f]) fun k ty _ v h => ?_
             rcases refsAt k ty v h with ⟨rfl, rfl, rfl⟩ | ⟨le, ex, target, rfl⟩
-            · intro elems same; cases same
-              simp [Embed.okVal, atw, w]
+            · intro elems same; cases same; simp [Embed.okVal, atw, w]
             · exact free' _ (by omega)
           · exact Embed.okVal_free embed v (targetsFree v member)
         · intro w' hw; cases hw
           simp only [small, List.length_append, List.length_reverse, paramsLen, targetsLen, w]
           have : 0 < count := by rw [← tysLen, tysEq]; simp
           omega
-      obtain ⟨outB', runs, ranE⟩ := eval_embed ctx embed g.body _ small _ outB movable scope
-        fitsB ranB
-      -- the window's final elements
+      obtain ⟨outB', runs, ranE⟩ := eval_embed ctx embed g.body _ small _ outB movable scope fitsB ranB
       obtain ⟨low, cells, lowIs⟩ := ranE.holds.cells
       simp only [Embed.Low] at lowIs
       obtain ⟨E', arr', cellE, lenE, getBelow', _, setLow⟩ := lowIs
       rw [getBelow, Option.some.injEq, Val.agg.injEq] at getBelow'; subst getBelow'
       rw [tysEq] at finalsAre writtenR
-      obtain ⟨finalsR, restFinals, rfl⟩ : ∃ finalsR, finalValues outB.state restTys 1 = some finalsR ∧
-          finals = .agg E' :: finalsR := by
-        have cellE0 : outB.state.cellAt 0 = some (.agg E') := cellE
-        simp only [finalValues, Ty.isByRef, Ty.isExclusive, ↓reduceIte, cellE0] at finalsAre
-        cases h : finalValues outB.state restTys 1 with
-        | none => simp [h] at finalsAre
-        | some l => simp only [h, Option.some.injEq] at finalsAre; exact ⟨l, rfl, finalsAre.symm⟩
+      have cellE0 : outB.state.cellAt 0 = some (.agg E') := cellE
+      simp only [finalValues, Ty.isByRef, Ty.isExclusive, ↓reduceIte, cellE0] at finalsAre
+      cases restFinals : finalValues outB.state restTys 1 with
+      | none => simp [restFinals] at finalsAre
+      | some finalsR =>
+      simp only [restFinals, Option.some.injEq] at finalsAre; subst finalsAre
       rw [refsEq] at writtenR
-      obtain ⟨st1, wroteSlice, writtenR⟩ : ∃ st1, st.writeArg (.slice A s n) (.agg E') = some st1 ∧
-          st1.writeBack restTys refsR finalsR = some st2 := by
-        simp only [State.writeBack, Ty.isExclusive, ↓reduceIte] at writtenR
-        cases h : st.writeArg (.slice A s n) (.agg E') with
-        | none => simp [h] at writtenR
-        | some st1 => simp only [h] at writtenR; exact ⟨st1, rfl, writtenR⟩
-      simp only [State.writeArg, getA] at wroteSlice
+      simp only [State.writeBack, Ty.isExclusive, ↓reduceIte] at writtenR
+      cases wrote : st.writeArg (.slice A s n) (.agg E') with
+      | none => simp [wrote] at writtenR
+      | some st1 =>
+      simp only [wrote] at writtenR
+      have wroteSlice := wrote; simp only [State.writeArg, getA] at wroteSlice
       have lenN : E'.length = n := by
-        cases Nat.decEq E'.length n with
-        | isTrue h => exact h
-        | isFalse ne => rw [ite_eq_right ne] at wroteSlice; cases wroteSlice
+        by_cases h : E'.length = n; · exact h
+        · rw [ite_eq_right h] at wroteSlice; cases wroteSlice
       rw [ite_eq_left lenN] at wroteSlice
-      have freeE' : refFree (.agg E') = true := back.2 _ (by simp)
       have valE' : E'.map embed.val = E' := by
-        have := Embed.val_free embed _ freeE'
-        simpa [Embed.val] using this
+        simpa [Embed.val] using Embed.val_free embed _ (back.2 (.agg E') (by simp))
       have lowIs : low = refs.reverse ++ st1.cells := by
         have above := set_above (s := ⟨embed.below, [], 0⟩) (above := refs.reverse) rfl wroteSlice
         have nIs : w.len = n := by omega
-        have setLow' : State.set ⟨embed.below, [], 0⟩ A
-            (.agg (arr.take s ++ E' ++ arr.drop (s + n))) = some ⟨low, [], 0⟩ := by
-          rw [← valE', ← nIs]; exact setLow
-        rw [setLow', Option.some.injEq] at above
-        exact congrArg State.cells above
+        have setLow' : State.set ⟨embed.below, [], 0⟩ A (.agg (arr.take s ++ E' ++ arr.drop (s + n))) =
+            some ⟨low, [], 0⟩ := by rw [← valE', ← nIs]; exact setLow
+        rw [setLow', Option.some.injEq] at above; exact congrArg State.cells above
       refine ⟨embed, 1, st1, outB', ⟨rfl, ?_, runs, ranE, ?_, by simp [tysEq], free',
         by simpa [tysEq] using restRef, fun _ => by simp [tysEq, writeBacks, writesBack],
         by simpa [tysEq] using restFinals, by simpa [tysEq, refsEq] using writtenR,
@@ -1183,20 +1095,18 @@ theorem call_statement : Call.Statement := by
           List.length_nil, atw, Option.isSome_some, List.map_append, List.map_reverse,
           List.append_assoc, List.append_cancel_left_eq]
         have lenR : restTys.length = targetsR.length := by
-          have a := tysLen; have b := targetsLen
-          rw [tysEq] at a; rw [targetsEq] at b; simp at a b; omega
+          have a := tysLen; have b := targetsLen; rw [tysEq] at a; rw [targetsEq] at b; simp at a b; omega
         rw [zipWith_copy_refs _ _ restRef lenR,
           Embed.vals_free' fun v member => targetsFree v (by simp [targetsEq, member])]
-      · refine byValue (argValue embed) fun k ty a v h => ?_
+      · refine eachParam_of _ _ _ _ 0 found passedFound passedFree
+          (fun _ _ _ _ h v f => by simp [ArgAt, h, v, f]) fun k ty _ v h => ?_
         rcases refsAt k ty v h with ⟨rfl, rfl, rfl⟩ | ⟨le, ex, target, rfl⟩
         · intro elems same; cases same
           have wl : w.len = E.length := rfl
-          have nIs : n = E.length := by omega
           simp only [refsEq, List.getElem?_cons_zero, Embed.val, Embed.path, Embed.offset, atw,
             Embed.shiftSel, List.append_nil, Nat.add_zero, Option.some.injEq, Val.slice.injEq]
-          exact ⟨rfl, rfl, nIs⟩
+          exact ⟨rfl, rfl, by omega⟩
         · exact free' _ (by omega)
-  -- the body with its tail `return`s made values, under the parameters
   have paramsRun := bindParams_runs (body := body') (count := count) (base := st.cells)
     (embed := embed) (refs := refs) g.sig.params args passed 0 0 entry
     { st with cells := (List.zipWith copy tys entry.targets).reverse ++ embed.below } laid.args
@@ -1204,62 +1114,46 @@ theorem call_statement : Call.Statement := by
     (by rw [laid.below, Nat.add_zero, List.drop_left' (by simp [tysLen, targetsLen])])
     refsLen (by simp [laid.below, tysLen, targetsLen, refsLen])
     ((body_runs tail laid.runs).congr (by simp [laid.frame]) rfl)
-  -- after the parameters' scopes, the copies hold the final values above the arguments
   have frameLen : (embed.frame outB.state.cells).length = g.sig.params.length + count := by
     simp [outLen]
   let mid : State :=
     { st with
       cells := (embed.frame outB.state.cells).drop g.sig.params.length ++ refs.reverse ++ st1.cells
       world := outB.state.world }
-  have midSame : (Outcome.value result mid).Same
-      (popN g.sig.params.length (unretOutcome outB')) := by
+  have midSame : (Outcome.value result mid).Same (popN g.sig.params.length (unretOutcome outB')) := by
     refine ⟨?_, ?_, by rw [popN_world]; exact laid.ran.holds.world.symm⟩
     · rw [popN_signal]
       have signal := laid.ran.signal
-      obtain ⟨signal', s'⟩ := outB'
-      obtain ⟨signal, s⟩ := outB
+      obtain ⟨signal', s'⟩ := outB'; obtain ⟨signal, s⟩ := outB
       simp only at signal hasResult ⊢; subst signal
       cases signal <;> simp only [Signal.result, reduceCtorEq, Option.some.injEq] at hasResult <;>
-        subst hasResult <;> simp [unretOutcome, Embed.signal, unretSignal,
-          Embed.val_free embed _ back.1, Outcome.value]
-    · rw [popN_cells]
-      simp only [unretOutcome, laid.low, List.append_assoc]
-      rw [List.drop_append_of_le_length (by simp [frameLen])]
-      simp [mid, Outcome.value]
-  -- the write-back writes the final values back through the references
+        subst hasResult <;> simp [unretOutcome, Embed.signal, unretSignal, Embed.val_free embed _ back.1, Outcome.value]
+    · rw [popN_cells]; simp only [unretOutcome, laid.low, List.append_assoc]
+      rw [List.drop_append_of_le_length (by simp [frameLen])]; simp [mid, Outcome.value]
   let top : List Val :=
     result :: (embed.frame outB.state.cells).drop g.sig.params.length ++ refs.reverse
   have topLen : top.length = 2 * count + 1 := by simp [top, frameLen, refsLen]; omega
-  have finalsAt : finalValues ⟨top.take (count + 1), [], 0⟩ (tys.drop j0) j0 =
-      some (finals.drop j0) := by
+  have finalsAt : finalValues ⟨top.take (count + 1), [], 0⟩ (tys.drop j0) j0 = some (finals.drop j0) := by
     have mapped := finalValues_map (a := outB.state) (b := ⟨top.take (count + 1), [], 0⟩)
       (f := embed.val) (tys.drop j0) j0 (finals.drop j0)
-      (fun ty member => by obtain ⟨ex, target, rfl⟩ := laid.isRef ty member; rfl)
-      (fun level low high => cellAt_top (by simp [outLen])
-        (by simp [tysLen] at high; omega) (laid.free level low))
+      (fun ty m => by obtain ⟨ex, target, rfl⟩ := laid.isRef ty m; rfl)
+      (fun level low high => cellAt_top (by simp [outLen]) (by simp [tysLen] at high; omega) (laid.free level low))
       laid.finalsAt
-    rwa [Embed.vals_free' fun v member => back.2 v (List.mem_of_mem_drop member)] at mapped
+    rwa [Embed.vals_free' fun v m => back.2 v (List.mem_of_mem_drop m)] at mapped
   have refsAt : ∀ (k : Nat) (r : Val), (refs.drop j0)[k]? = some r →
       (∃ path, r = .ref path) ∧ top[2 * count - (j0 + k)]? = some r := by
-    intro k r at'
-    rw [List.getElem?_drop] at at'
-    have lt : j0 + k < count := by
-      have := (List.getElem?_eq_some_iff.mp at').1; omega
+    intro k r at'; rw [List.getElem?_drop] at at'
+    have lt : j0 + k < count := by have := (List.getElem?_eq_some_iff.mp at').1; omega
     refine ⟨?_, by rw [getElem_top (by simp [frameLen]) refsLen lt, at']⟩
-    obtain ⟨ty, tyAt⟩ : ∃ ty, tys[j0 + k]? = some ty := ⟨_, List.getElem?_eq_getElem
-      (by omega)⟩
-    obtain ⟨t, tAt⟩ : ∃ t, entry.targets[j0 + k]? = some t := ⟨_, List.getElem?_eq_getElem
-      (by omega)⟩
-    obtain ⟨ex, target, rfl⟩ := laid.isRef ty (List.mem_of_getElem? (by
-      rw [List.getElem?_drop]; exact tyAt))
-    exact passes_ref (passesK _ _ _ _ tyAt at' tAt)
+    have tyAt := List.getElem?_eq_getElem (l := tys) (i := j0 + k) (by omega)
+    have tAt := List.getElem?_eq_getElem (l := entry.targets) (i := j0 + k) (by omega)
+    obtain ⟨ex, target, eq⟩ := laid.isRef _ (List.mem_of_getElem? (by rw [List.getElem?_drop]; exact tyAt))
+    exact passes_ref (passesK _ _ _ _ (eq ▸ tyAt) at' tAt)
   have writeRun := writeBacks_runs (ctx := ctx) (count := count) (top := top) (v := result) rfl
     (tys.drop j0) (refs.drop j0) (finals.drop j0) j0 st1 st2 (mid.push result)
     ⟨topLen, by have := laid.split; simp [tysLen] at this ⊢; omega, laid.isRef, refsAt⟩ finalsAt laid.written
     (by simp [mid, State.push, top])
-  -- the body's value is bound, and is the substitute's when nothing is written back
-  let after : Core.Outcome :=
-    (Outcome.value result { mid.push result with cells := top ++ st2.cells }).pop
+  let after : Core.Outcome := (Outcome.value result { mid.push result with cells := top ++ st2.cells }).pop
   have innerRun : Runs ctx (if tys.any writesBack then .letIn g.sig.result
       (bindParams body' count g.sig.params args 0 0) (writeBacks count tys 0)
       else bindParams body' count g.sig.params args 0 0)
@@ -1268,10 +1162,7 @@ theorem call_statement : Call.Statement := by
     rw [(laid.writeBacks count).1, (laid.writeBacks count).2]
     split
     · exact run
-    · rename_i shared
-      rw [writeBacks_shared _ _ (by simpa using shared)] at run
-      exact runs_of_letIn_var run
-  -- the copies and the arguments are bound before
+    · rename_i shared; rw [writeBacks_shared _ _ (by simpa using shared)] at run; exact runs_of_letIn_var run
   have copiesRun := bindCopies_runs (count := count) (base := st) tys refs entry.targets [] []
     { st with cells := refs.reverse ++ st.cells } (by rw [tysLen, refsLen])
     (by rw [targetsLen, refsLen]) passesK (by simp [refsLen]) (by simp)
@@ -1283,8 +1174,7 @@ theorem call_statement : Call.Statement := by
   refine ⟨by simp [popN_signal, after, Outcome.pop, Outcome.value], ?_,
     by simp [popN_world, after, Outcome.pop, Outcome.value, mid, State.push, State.pop]⟩
   have tailCells : (top ++ st2.cells).tail =
-      ((embed.frame outB.state.cells).drop g.sig.params.length ++ refs.reverse) ++ st2.cells := by
-    simp [top]
+      ((embed.frame outB.state.cells).drop g.sig.params.length ++ refs.reverse) ++ st2.cells := by simp [top]
   simp only [popN_cells, after, Outcome.pop, State.pop, Outcome.value, tailCells, List.drop_drop]
   rw [List.drop_left' (by simp [frameLen, refsLen])]
 
