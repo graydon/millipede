@@ -1,9 +1,8 @@
 # Work list
 
 This file is the coordinator's plan and to-do list, kept so that the work can resume after an
-interruption. The design of the optimiser is in `OPT_PLAN.md`, the verdicts of finished work are
-in `EXTENSIONS_PLAN.md` under "Results for the owner", and the briefs the agents were given are in
-`briefs/`.
+interruption. The design of the optimiser is in `OPT_PLAN.md` and the verdicts of finished work
+are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
