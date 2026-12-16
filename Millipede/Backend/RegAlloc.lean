@@ -67,7 +67,7 @@ def Interference.addInstr (graph : Interference) (instr : Instr Nat) (out : List
       | .mov _ (.loc src) => if x = src then g else g.addEdge d x
       | _ => g.addEdge d x) g) graph
   match instr with
-  | .call _ _ dsts =>
+  | .call _ _ dsts _ =>
     let pairs : Interference := dsts.foldl (fun g a => dsts.foldl (fun g b => g.addEdge a b) g)
       withDefs
     out.foldl (fun g x => if dsts.contains x then g
@@ -100,7 +100,7 @@ def fixedHints (conv : RegConv R) (fn : Fn Nat) (slots : Nat) : Array (List R) :
       | .loc x => hints.modify x (· ++ [r])
       | .imm _ => hints) hints
   fn.code.foldl (fun hints instr => match instr with
-    | .call sym args dsts =>
+    | .call sym args dsts _ =>
       hint (hint hints (conv.argRegs (fn.hiddenCalls.contains sym)) args) conv.results
         (dsts.map .loc)
     | .ret vals => if fn.hiddenResult then hints else hint hints conv.results vals

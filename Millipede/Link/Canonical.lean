@@ -93,8 +93,7 @@ def placeResult (width : Core.Width) (sig : Core.Sig) (conv : Convention) (words
   match conv.result, sig.result.encode width result, words.head? with
   | .none, _, _ => some ([], written)
   | .words count _, some bytes, _ =>
-    some ((List.range count).map (fun k =>
-      BitVec.ofNat 64 (Core.Layout.bytesToNat (Core.Layout.window bytes (8 * k) 8))), written)
+    some ((Lower.resultWordsFor sig.result bytes count).map (BitVec.ofNat 64), written)
   | .hidden _, some bytes, some addr => some ([BitVec.ofNat 64 addr], written.writeBytes addr bytes)
   | _, _, _ => none
 

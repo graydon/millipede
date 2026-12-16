@@ -53,7 +53,7 @@ def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
   | .store w addr offset src => .store w (copies.operand addr) offset (copies.operand src)
   | .storeIdx w base index scale offset src =>
     .storeIdx w (copies.operand base) (copies.operand index) scale offset (copies.operand src)
-  | .call sym args dsts => .call sym (args.map copies.operand) dsts
+  | .call sym args dsts cCall => .call sym (args.map copies.operand) dsts cCall
   | .syscall args dst => .syscall (args.map copies.operand) dst
   | .jnz cond l => .jnz (copies.operand cond) l
   | .jcmp cmp lhs rhs l => .jcmp cmp (copies.operand lhs) (copies.operand rhs) l
@@ -71,7 +71,7 @@ def maxCopies : Nat := 32
 /-- The copies that hold after `instr` runs, given those that hold before it. A call may destroy
 any slot, and a move adds a copy. -/
 def Copies.after (copies : Copies) : Instr Nat → Copies
-  | .call _ _ _ => []
+  | .call _ _ _ _ => []
   | .mov dst (.loc src) =>
     if dst = src then copies.kill [dst] else ((dst, src) :: copies.kill [dst]).take maxCopies
   | instr => copies.kill (defsOf instr)

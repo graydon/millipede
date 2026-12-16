@@ -613,19 +613,29 @@ theorem resultWrites_held {call : CallSite} {result : Core.Val} {results : List 
   | _ => simp [conv] at member
 
 /-- The machine words of the canonical result are the result words Lower states. -/
-theorem toNat_resultWords (bytes : List UInt8) (count : Nat) :
-    ((List.range count).map fun k =>
-        BitVec.ofNat 64 (Core.Layout.bytesToNat (Core.Layout.window bytes (8 * k) 8))).map
-      BitVec.toNat = resultWords bytes count := by
-  simp only [List.map_map, resultWords]
-  refine List.map_congr_left fun k _ => ?_
-  have small := bytesToNat_lt (Core.Layout.window bytes (8 * k) 8)
-  have short : (Core.Layout.window bytes (8 * k) 8).length ≤ 8 := by
-    simp only [Core.Layout.window, List.length_take, List.length_drop]; omega
-  have fits : 2 ^ (8 * (Core.Layout.window bytes (8 * k) 8).length) ≤ 2 ^ 64 :=
-    Nat.pow_le_pow_right (by omega) (by omega)
-  simp only [Function.comp_apply, BitVec.toNat_ofNat]
-  exact Nat.mod_eq_of_lt (by omega)
+theorem toNat_resultWords (ty : Core.Ty) (bytes : List UInt8) (count : Nat)
+    (len : bytes.length = ty.size .w64) :
+    ((resultWordsFor ty bytes count).map (BitVec.ofNat 64)).map BitVec.toNat =
+      resultWordsFor ty bytes count := by
+  unfold resultWordsFor
+  split
+  · next h =>
+    have sz4 : bytes.length = 4 := by
+      rcases h.2 with rfl | rfl <;> simpa [Core.Ty.size, Core.Ty.shape, Core.Scalar.bytes] using len
+    have lt32 : Core.Layout.bytesToNat bytes < 2 ^ 32 := by
+      simpa [sz4, show (256 : Nat) ^ 4 = 2 ^ 32 by decide] using bytesToNat_lt bytes
+    have lt64 : Core.Scalar.word .i32 (Core.Layout.bytesToNat bytes) < 2 ^ 64 := by
+      simp only [Core.Scalar.word]; split <;> omega
+    simp [Nat.mod_eq_of_lt lt64]
+  · simp only [List.map_map, resultWords]
+    refine List.map_congr_left fun k _ => ?_
+    have small := bytesToNat_lt (Core.Layout.window bytes (8 * k) 8)
+    have short : (Core.Layout.window bytes (8 * k) 8).length ≤ 8 := by
+      simp only [Core.Layout.window, List.length_take, List.length_drop]; omega
+    have fits : 2 ^ (8 * (Core.Layout.window bytes (8 * k) 8).length) ≤ 2 ^ 64 :=
+      Nat.pow_le_pow_right (by omega) (by omega)
+    simp only [Function.comp_apply, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (by omega)
 
 /-- **The canonical outcome represents the Core result.** For a well-formed call whose Core
 result is representable, the outcome `canonicalOutcome` builds has the result's world, its words
@@ -659,7 +669,8 @@ theorem canonical_represents {call : CallSite} (ok : call.Ok) {r : Core.CallResu
       obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
       simp only [encoded, Option.some.injEq, Prod.mk.injEq] at placed
       simp only [resultRepresents, conv, encoded, ← placed.1, beq_iff_eq]
-      exact toNat_resultWords bytes count
+      exact toNat_resultWords call.sig.result bytes count
+        (Core.Layout.roundTrip .w64 _ _ _ encoded).1
     | hidden size =>
       rw [conv] at result placed
       obtain ⟨bytes, encoded, -⟩ := result

@@ -777,20 +777,38 @@ theorem result_words {sig : Sig} {v : Val} {n count bytes : Nat} {words : List N
   obtain ⟨hsize, pos, hc⟩ := resultClass_words cls
   simp only [resultRepresents, enc, beq_iff_eq]
   rcases hc with ⟨rfl, small⟩ | ⟨rfl, big, le⟩
-  · rw [resultWords_one n bytes small]
-    simp only [cutResults, hsize, List.take_succ_cons, List.take_zero, List.mapIdx_cons,
-      List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
-      show (1 : Nat) ≠ 2 by omega, ↓reduceIte, List.cons.injEq, and_true]
-    rw [show min 8 bytes = bytes by omega]
-    have h1 : n % 2 ^ 64 % 2 ^ (8 * bytes) = n % 2 ^ (8 * bytes) :=
-      Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega))
-    have h2 : n % 2 ^ (8 * bytes) < 2 ^ 64 :=
-      Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.pow_pos (by omega)))
-        (Nat.pow_le_pow_right (by omega) (by omega))
-    rw [h1, Nat.mod_eq_of_lt h2, Nat.pow_mul]
+  · by_cases w32 : sig.result = .scalar .i32 ∨ sig.result = .scalar .u32
+    · have hsz : bytes = 4 := by
+        rcases w32 with h | h <;> rw [h] at hsize <;>
+          simpa [Ty.size, Ty.shape, Scalar.bytes] using hsize.symm
+      subst hsz
+      have lt32 : n % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+      have lt64 : Scalar.word .i32 (n % 2 ^ 32) < 2 ^ 64 := by
+        simp only [Scalar.word]; split <;> omega
+      simp only [resultWordsFor, w32, true_and, ↓reduceIte, Layout.bytesToNat_natBytes,
+        show (256 : Nat) ^ 4 = 2 ^ 32 by decide, cutResults, hsize,
+        show (1 : Nat) ≠ 2 by omega, List.take_succ_cons, List.take_zero, List.mapIdx_cons,
+        List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero,
+        Nat.sub_zero, show min 8 4 = 4 by decide,
+        Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64), Nat.mod_eq_of_lt lt64]
+    · simp only [resultWordsFor, w32, and_false, ↓reduceIte, resultWords_one n bytes small,
+        cutResults, hsize, List.take_succ_cons, List.take_zero, List.mapIdx_cons,
+        List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero,
+        Nat.sub_zero, show (1 : Nat) ≠ 2 by omega, ↓reduceIte, List.cons.injEq, and_true]
+      rw [show min 8 bytes = bytes by omega]
+      have h1 : n % 2 ^ 64 % 2 ^ (8 * bytes) = n % 2 ^ (8 * bytes) :=
+        Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega))
+      have h2 : n % 2 ^ (8 * bytes) < 2 ^ 64 :=
+        Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.pow_pos (by omega)))
+          (Nat.pow_le_pow_right (by omega) (by omega))
+      rw [h1, Nat.mod_eq_of_lt h2, Nat.pow_mul]
   · obtain ⟨s, rfl⟩ : ∃ s, bytes = 8 + s := ⟨bytes - 8, by omega⟩
+    have nw32 : ¬(sig.result = .scalar .i32 ∨ sig.result = .scalar .u32) := by
+      rintro (h | h) <;> rw [h] at hsize <;>
+        simp [Ty.size, Ty.shape, Scalar.bytes] at hsize <;> omega
+    simp only [resultWordsFor, show (2 : Nat) ≠ 1 by omega, false_and, ↓reduceIte]
     rw [resultWords_two n s (by omega)]
-    simp only [cutResults, hsize, ↓reduceIte, List.mapIdx_cons,
+    simp only [cutResults, hsize, nw32, and_false, ↓reduceIte, List.mapIdx_cons,
       List.mapIdx_nil, List.map_cons, List.map_nil, BitVec.toNat_ofNat, Nat.mul_zero, Nat.sub_zero,
       List.cons.injEq, and_true]
     have p8 : (256 : Nat) ^ 8 = 2 ^ 64 := by decide
@@ -1017,8 +1035,11 @@ theorem cCallMeaning_realises (oracle : Oracle) {addr : Nat} {sym : String} {sig
       simp only [resultRepresents, hr, enc, Bool.and_eq_true, beq_iff_eq, len]
       refine ⟨?_, ?_⟩
       · have lt : h0 < 2 ^ 64 := bounded' h0 (List.mem_cons_self ..)
+        have nw32 : ¬(sig.result = .scalar .i32 ∨ sig.result = .scalar .u32) := by
+          rintro (h | h) <;> rw [h] at hbig <;>
+            simp [Ty.size, Ty.shape, Scalar.bytes, Width.bytes] at hbig
         simp [cResults, noHidden, eWords, Convention.resultWords, ResultClass.wordCount, hr,
-          cutResults, Nat.mod_eq_of_lt lt]
+          cutResults, nw32, Nat.mod_eq_of_lt lt]
         rw [sz, show min 8 b = 8 by omega, show 8 * 8 = 64 from rfl, Nat.mod_eq_of_lt lt,
           Nat.mod_eq_of_lt lt]
       · simpa using lh

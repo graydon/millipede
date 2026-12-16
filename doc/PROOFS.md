@@ -299,10 +299,9 @@ premise `CalleesRealise.hiddenAt` asks that the listed callees at C entries be e
 entry returns through a hidden pointer, and `FnBuild.calleesWithin` proves it from
 `FnFacts.externs` and the fact `cHidden_made` of `LinkTarget.Facts`. In `Link/`, `CodeSite` carries
 the kind, which `ProgramCode.site` takes from the symbol's declared signature. What the models
-trust beyond `DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh`
-checks it in both directions against gcc on x86-64 and AArch64 and clang on RISC-V, and
-`Tests/CCallTargets.lean` runs a selected call on each model. The conformance of C that expects its 32-bit arguments sign-extended, as the RISC-V psABI has it, is
-not checked.
+trust beyond `DECISIONS.md` 31 is that compiled C keeps each convention. `scripts/test-abi.sh` checks it in both directions against gcc on x86-64 and AArch64 and clang on
+RISC-V, including 64-bit sign-extension checks for 32-bit scalars on RISC-V, and
+`Tests/CCallTargets.lean` runs a selected call on each model.
 
 `bv_decide` is allowed only for lemmas about instruction encodings, and only the AArch64 and RISC-V
 encoders use it, in their `RoundTrip.lean` and `RoundTripReloc.lean`. Their round trips therefore

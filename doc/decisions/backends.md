@@ -116,19 +116,17 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   `sar`, `asrv` and `sra`, and a signed comparison `setl`/`setle`, `cset` with `lt`/`le`, and
   `slt`, with `sle` as the negation of the swapped `slt` on RISC-V.
 - The calling-convention test passes `Int64` as C's `long`, `UInt32` as `unsigned` and `Int32` as
-  `int`, and the trampolines leave garbage above a 32-bit result. A 32-bit value is zero-extended
-  in a word that crosses a call on every target, which is what x86-64 and AArch64 expect, but the
-  RISC-V convention keeps a 32-bit value sign-extended in its register, so a `UInt32` of `2^31` or
-  more or a negative `Int32` passed to C or returned to it on RISC-V is not yet in the form C
-  assumes. The tests use values below `2^31` there, and read the `int` results and arguments of
-  RISC-V as words masked to 32 bits. Sign-extending them is left for later: Flat does not tell a
-  call of C from a call of a Millipede function, so the word of a 32-bit argument would change for
-  every call, and `ArgHolds` would have to state only its low bytes, while a system call's event
-  records each argument word whole; a result would change `resultRepresents`, which the linking
-  proofs read. A 32-bit value from C is sign-extended or masked by the caller
-  from its low bits, so its upper bits do not matter on any target. The seed `missing-sext` turns
-  the arithmetic shift of `canonOf` into a logical one, and the harness catches it in an argument
-  and in a C result.
+  `int`, and the trampolines leave garbage above a 32-bit result where the convention allows it.
+  `Lower` sign-extends 32-bit scalar arguments passed to C calls, matching the RISC-V LP64
+  convention for both `Int32` and `UInt32`, and sign-extends 32-bit scalar returns in `emitReturn`
+  across 64-bit targets, where x86-64 and AArch64 ignore the upper bits. `Flat.Stmt.call` and
+  `Lin.Instr.call` carry whether a call targets C, keeping Millipede calls and system-call
+  whole-word events unchanged while `ArgHolds` tracks the sign-extended form for C calls and
+  `resultWordsFor` tracks the sign-extended return word. A 32-bit value from C is sign-extended or
+  masked by the caller from its low bits, so its upper bits do not matter on any target. The test
+  suite verifies values of `2^31` or more and negative `Int32` values in both directions, including
+  stack arguments and full 64-bit register checks on RISC-V, and the seed `missing-sext` catches
+  missing sign extension in both directions.
 - On x86-64 a system call's fourth argument goes in `r10`, which a parallel move may not name, so
   `syscallSetup` moves into `rax`, `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9` and then copies `rcx`
   to `r10`.

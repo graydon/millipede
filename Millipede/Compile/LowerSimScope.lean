@@ -460,6 +460,34 @@ theorem resultRepresents_length {width : Width} {cls : ResultClass} {ty : Ty} {v
     (h : resultRepresents width cls ty v words results mem = true) :
     results.length = cls.wordCount := by
   unfold resultRepresents at h
-  split at h <;> (try split at h) <;> simp_all [ResultClass.wordCount, resultWords]
+  split at h <;> (try split at h) <;> simp_all [ResultClass.wordCount, resultWordsFor, resultWords]
+  split <;> simp_all
+
+/-- Running `sext32 t op` puts the sign-extended low 32 bits of `op` into slot `t`, touching no
+earlier slot. -/
+theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx width.bits}
+    {alloc : Alloc} {fst : Flat.State width.bits} {t : Nat} (ht : alloc.nextSlot ≤ t)
+    (op : Flat.Operand) :
+    ∃ fst', Reaches ctx (sext32 t op) fst fst' ∧ OnlyFresh alloc fst fst' ∧
+      (fst'.frame.slots t).toNat = Scalar.word .i32 ((op.eval fst.frame).toNat % 4294967296) := by
+  have wEq : width = .w64 := by cases width; cases bits; rfl
+  subst wEq
+  have sext64 : ∀ w : BitVec Width.w64.bits,
+      Flat.BinOp.sar.eval (Flat.BinOp.shl.eval w (BitVec.ofNat Width.w64.bits 32))
+        (BitVec.ofNat Width.w64.bits 32) =
+      BitVec.ofNat Width.w64.bits (Scalar.word .i32 (w.toNat % 4294967296)) := sext_eval
+  let shl := Flat.BinOp.shl.eval (op.eval fst.frame) (BitVec.ofNat Width.w64.bits 32)
+  let fst₁ : Flat.State Width.w64.bits := { fst with frame := fst.frame.set t shl }
+  refine ⟨{ fst₁ with frame := fst₁.frame.set t _ },
+    (Reaches.bin fst t .shl op (.imm 32)).seq (Reaches.bin fst₁ t .sar (.slot t) (.imm 32)),
+    (OnlyFresh.set ht _).trans (OnlyFresh.set ht _), ?_⟩
+  simp only [fst₁, Frame.set_slots, ↓reduceIte,
+    show Flat.Operand.eval (fst.frame.set t shl) (.slot t) = shl by
+      simp [Flat.Operand.eval, Frame.set_slots],
+    show Flat.Operand.eval (fst.frame.set t shl) (.imm 32) = BitVec.ofNat Width.w64.bits 32 from rfl,
+    shl, sext64, BitVec.toNat_ofNat]
+  have := Nat.mod_lt (op.eval fst.frame).toNat (by decide : 0 < 4294967296)
+  simp only [Scalar.word, show Width.w64.bits = 64 from rfl]
+  split <;> omega
 
 end Millipede.Lower.Sim

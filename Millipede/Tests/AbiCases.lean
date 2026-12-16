@@ -456,6 +456,30 @@ def xTakeIntFn : Fn where
       [.var 0, .lit .i32 4294967289]) <|
     .bin .addW .u64 (.var 0) (.var 2)
 
+/-- `mp_x_take_u32(x)` passes the low 32 bits of `x` and `0x80000001` to `c_take_u32` as C
+`unsigned`s and returns its result plus `x`. -/
+def xTakeU32Fn : Fn where
+  name := "mp_x_take_u32"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .u32 (.un (.convW .u32) .u64 (.var 0)) <|
+    .letIn .u64 (.call (.externC "c_take_u32") ⟨[.u32, .u32], .u64⟩
+      [.var 0, .lit .u32 0x80000001]) <|
+    .bin .addW .u64 (.var 0) (.var 2)
+
+/-- `mp_x_take_u32_stack(x)` passes seven `UInt64`s, `x` as `UInt32` in the eighth register, and
+`0x80000001` as `UInt32` and `-7` as `Int32` on the stack to `c_take_u32_stack`. -/
+def xTakeU32StackFn : Fn where
+  name := "mp_x_take_u32_stack"
+  sig := ⟨[.u64], .u64⟩
+  body :=
+    .letIn .u32 (.un (.convW .u32) .u64 (.var 0)) <|
+    .letIn .u64 (.call (.externC "c_take_u32_stack")
+      ⟨[.u64, .u64, .u64, .u64, .u64, .u64, .u64, .u32, .u32, .i32], .u64⟩
+      [.var 1, .var 1, .var 1, .var 1, .var 1, .var 1, .var 1, .var 0,
+        .lit .u32 0x80000001, .lit .i32 4294967289]) <|
+    .bin .addW .u64 (.var 0) (.var 2)
+
 /-- `mp_x_ret_bool(x)` returns 100 when `c_ret_bool(x)` holds and 200 otherwise. The harness
 leaves garbage above the byte in `rax`. -/
 def xRetBoolFn : Fn where
@@ -718,8 +742,8 @@ def cases : List AbiCase := List.map AbiCase.mk <|
     sliceSumFn, sliceFillFn, sliceFill2Fn, sliceLateFn, sliceStackFn].map (single ·) ++
   (List.range 11).map (fun n =>
     single (callWords s!"mp_x_call{n}" (.externC s!"c_take{n}") n)) ++
-  [xMixedFn, xRetU8Fn, xRetLongFn, xRetU32Fn, xRetIntFn, xTakeIntFn, xRetBoolFn, xBytesFn,
-    xVoidFn, xRefFn, xPairFn, xTripleFn, xHidden7Fn].map (single ·) ++
+  [xMixedFn, xRetU8Fn, xRetLongFn, xRetU32Fn, xRetIntFn, xTakeIntFn, xTakeU32Fn,
+    xTakeU32StackFn, xRetBoolFn, xBytesFn, xVoidFn, xRefFn, xPairFn, xTripleFn, xHidden7Fn].map (single ·) ++
   [single (callWords "mp_y_take8" (.fn "cimp_take8") 8)
       [("cimp_take8", ⟨List.replicate 8 .u64, .u64⟩)],
     single (callWords "mp_y_take7" (.fn "cimp_take7") 7)

@@ -31,7 +31,7 @@ variable {L : Type} [DecidableEq L] {width : Nat}
 /-- The machine steps an instruction may take besides its own: `callCost` of the callee of a call,
 and none for every other instruction. -/
 def Instr.callCharge (callCost : String → Nat) : Instr L → Nat
-  | .call sym _ _ => callCost sym
+  | .call sym _ _ _ => callCost sym
   | _ => 0
 
 /-- A potential of the instructions of `code` that bounds the costs of the callees a run calls:
@@ -95,7 +95,7 @@ def cyclePerTick (code : List (Instr L)) (callCost : String → Nat) : Nat :=
   let table := succTable code
   ((List.range code.length).zip code).foldl (fun sum (pc, instr) =>
     match instr with
-    | .call sym _ _ => if reaches table table[pc]! pc then sum + callCost sym else sum
+    | .call sym _ _ _ => if reaches table table[pc]! pc then sum + callCost sym else sum
     | _ => sum) 0
 
 /-- One pass of the potential the check tries, over the instructions from the last to the first:

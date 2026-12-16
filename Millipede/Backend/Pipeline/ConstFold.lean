@@ -112,7 +112,7 @@ def transfer (facts : Facts) : Instr Nat → Facts
     | _, _ => facts.erase dst
   | .frameAddr dst _ => facts.erase dst
   | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ => facts.erase dst
-  | .call _ _ _ => []
+  | .call _ _ _ _ => []
   | .syscall _ _ => []
   | _ => facts
 
@@ -129,7 +129,7 @@ def rewrite (facts : Facts) : Instr Nat → Instr Nat
     .loadIdx dst w (subst facts base) (subst facts index) scale offset
   | .storeIdx w base index scale offset src =>
     .storeIdx w (subst facts base) (subst facts index) scale offset (subst facts src)
-  | .call sym args dsts => .call sym (args.map (subst facts)) dsts
+  | .call sym args dsts cCall => .call sym (args.map (subst facts)) dsts cCall
   | .syscall args dst => .syscall (args.map (subst facts)) dst
   | .jnz cond l =>
     match known facts cond with

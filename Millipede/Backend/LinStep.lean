@@ -157,8 +157,8 @@ theorem step_storeIdx {w : Flat.Width} {base index src : Operand L} {scale offse
   simp [step, h]
 
 /-- A `call` runs the callee, destroys the clobbered locations and sets the results. -/
-theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
-    (h : code[state.pc]? = some (.call sym args dsts)) :
+theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L} {cCall : Bool}
+    (h : code[state.pc]? = some (.call sym args dsts cCall)) :
     step setting code state =
       (setting.calls sym state.world (Operand.evalList state.vals args) state.mem).bind
         fun outcome =>

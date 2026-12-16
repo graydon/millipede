@@ -45,8 +45,8 @@ inductive Instr (L : Type) where
   | loadIdx (dst : L) (width : Width) (base index : Operand L) (scale offset : Nat)
   /-- store the low `width` bytes of `src` at `base + index * 2^scale + offset` -/
   | storeIdx (width : Width) (base index : Operand L) (scale offset : Nat) (src : Operand L)
-  /-- call a function by symbol -/
-  | call (sym : String) (args : List (Operand L)) (dsts : List L)
+  /-- call a function by symbol; `cCall` holds for a call of C -/
+  | call (sym : String) (args : List (Operand L)) (dsts : List L) (cCall : Bool := false)
   /-- a system call -/
   | syscall (args : List (Operand L)) (dst : L)
   /-- a label, the target of jumps -/

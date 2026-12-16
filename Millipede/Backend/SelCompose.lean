@@ -71,7 +71,7 @@ theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64
     {code : List (Lin.Instr L)} {state state' : Lin.State L 64}
     (hstep : Lin.step setting code state = some (.running state')) :
     (code[state.pc]?).any instrStraight = true ∨
-      (∃ sym args dsts, code[state.pc]? = some (.call sym args dsts)) ∨
+      (∃ sym args dsts cCall, code[state.pc]? = some (.call sym args dsts cCall)) ∨
       ∃ args dst, code[state.pc]? = some (.syscall args dst) := by
   unfold Lin.step at hstep
   split at hstep
@@ -135,7 +135,7 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
       mach steps mach' := by
     have callAt : t.CallStepAt image _ lin lin' mach := ⟨placed, at_,
       by simp only [EntryRun.frameAt]; omega, by simp only [EntryRun.frameAt]; omega, run.junk, hstep⟩
-    rcases step_running_kind hstep with straight | ⟨_, _, _, hget⟩ | ⟨_, _, hget⟩
+    rcases step_running_kind hstep with straight | ⟨_, _, _, _, hget⟩ | ⟨_, _, hget⟩
     · obtain ⟨mach', steps, stepsLe, codeRun, agrees'⟩ := selectStep laws patterns image _ run.junk placed.selected
         at_.agrees straight hstep
       exact Reached.done laws placed ⟨rfl, SpWithin.zero at_.agrees.spIn, at_.pc,

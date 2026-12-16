@@ -48,7 +48,7 @@ def stmt : Stmt → (targets : List Nat) → (next : Nat) → Out
   | .load dst width addr offset, _, next => ⟨[.load dst width (operand addr) offset], next⟩
   | .store width addr offset src, _, next =>
     ⟨[.store width (operand addr) offset (operand src)], next⟩
-  | .call sym args dsts, _, next => ⟨[.call sym (args.map operand) dsts], next⟩
+  | .call sym args dsts cCall, _, next => ⟨[.call sym (args.map operand) dsts cCall], next⟩
   | .syscall args dst, _, next => ⟨[.syscall (args.map operand) dst], next⟩
   | .ret vals, _, next => ⟨[.ret (vals.map operand)], next⟩
   | .tick n, _, next => ⟨[.tick n], next⟩

@@ -256,6 +256,15 @@ def canonOf (width : Width) (s : Scalar) (r : Nat) : Flat.Stmt :=
     else .bin r .band (.slot r) (.imm (2 ^ (8 * s.bytes width) - 1))
   else .skip
 
+/-- Whether `ty` is a 32-bit scalar, whose word in C's RISC-V convention extends its sign to 64
+bits. -/
+def isWord32 (ty : Ty) : Bool :=
+  ty == .scalar .i32 || ty == .scalar .u32
+
+/-- Code that extends bit 31 of `op` into bits 32 through 63 of slot `t`. -/
+def sext32 (t : Nat) (op : Flat.Operand) : Flat.Stmt :=
+  .seq (.bin t .shl op (.imm 32)) (.bin t .sar (.slot t) (.imm 32))
+
 /-- Code that copies a value of type `ty` from `src` to `dest`. -/
 def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt := do
   match src, dest with
@@ -516,8 +525,9 @@ def tempFor (width : Width) (ty : Ty) : M (Flat.Stmt × Dest × Src) := do
     let t ← freshSlot
     return (.frameAddr t off, .mem t 0, .mem t 0)
 
-/-- The words of one argument of a call, with the code that computes them. -/
-def argWords (scope : Scope) (cls : ParamClass) (a : Atom) :
+/-- The words of one argument of a call, with the code that computes them. When `cCall` holds,
+32-bit scalar arguments are sign-extended to 64 bits to match C's RISC-V calling convention. -/
+def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
     M (Flat.Stmt × List Flat.Operand) := do
   match cls with
   | .none => return (.skip, [])
@@ -531,42 +541,52 @@ def argWords (scope : Scope) (cls : ParamClass) (a : Atom) :
     let (c, src, ty) ← atomSrc scope a
     match src with
     | .word op =>
-      -- an `Int32`'s word extends its sign, and an argument's word is its number
-      if ty = .scalar .i32 then
+      if cCall && isWord32 ty then
+        let t ← freshSlot
+        return (.seq c (sext32 t op), [.slot t])
+      else if ty = .scalar .i32 then
+        -- an `Int32`'s word extends its sign, and a Millipede or system call passes its number
         let t ← freshSlot
         return (.seq c (.bin t .band op (.imm 4294967295)), [.slot t])
       else return (c, [op])
     | .mem addr off =>
       let t ← freshSlot
-      return (.seq c (← bytesToWord bytes addr off t), [.slot t])
+      let read ← bytesToWord bytes addr off t
+      if cCall && isWord32 ty then
+        return (.seq c (.seq read (sext32 t (.slot t))), [.slot t])
+      else return (.seq c read, [.slot t])
     | _ => refuse "an argument that is not one word"
   | .wide => refuse "a scalar argument wider than a word, which only a 32-bit target has"
 
 /-- The words of all the arguments of a call. -/
-def argsWords (scope : Scope) : List ParamClass → List Atom → M (Flat.Stmt × List Flat.Operand)
+def argsWords (scope : Scope) (cCall : Bool) :
+    List ParamClass → List Atom → M (Flat.Stmt × List Flat.Operand)
   | [], [] => return (.skip, [])
   | c :: cs, a :: as => do
-    let (code, ws) ← argWords scope c a
-    let (codes, wss) ← argsWords scope cs as
+    let (code, ws) ← argWords scope cCall c a
+    let (codes, wss) ← argsWords scope cCall cs as
     return (.seq code codes, ws ++ wss)
   | _, _ => refuse "a call has the wrong number of arguments"
 
-/-- Code that returns from the function with the value at `src`. -/
+/-- Code that returns from the function with the value at `src`. 32-bit scalar results are
+sign-extended to 64 bits to match C's RISC-V calling convention. -/
 def emitReturn (scope : Scope) (src : Src) : M Flat.Stmt := do
   match scope.result with
   | .none => return .ret []
   | .words count bytes =>
     match src with
     | .word op =>
-      -- an `Int32` returns its number, as an argument passes it
-      if scope.resultTy = .scalar .i32 then
+      if isWord32 scope.resultTy then
         let t ← freshSlot
-        return .seq (.bin t .band op (.imm 4294967295)) (.ret [.slot t])
+        return .seq (sext32 t op) (.ret [.slot t])
       else return .ret [op]
     | .mem a o =>
       let r1 ← freshSlot
       let first ← bytesToWord (min bytes 8) a o r1
-      if count = 1 then return .seq first (.ret [.slot r1])
+      if count = 1 then
+        if isWord32 scope.resultTy then
+          return .seq first (.seq (sext32 r1 (.slot r1)) (.ret [.slot r1]))
+        else return .seq first (.ret [.slot r1])
       else
         let r2 ← freshSlot
         let second ← bytesToWord (bytes - 8) a (o + 8) r2
@@ -608,7 +628,8 @@ def hiddenOf (scope : Scope) (sig : Sig) (result : ResultClass) (dest : Dest) : 
 def callStmtOf (scope : Scope) (callee : Callee) (hiddenWords words : List Flat.Operand)
     (dsts : List Nat) : M Flat.Stmt := do
   match callee with
-  | .fn sym | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts)
+  | .fn sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts false)
+  | .externC sym => pure (Flat.Stmt.call sym (hiddenWords ++ words) dsts true)
   | .syscall number =>
     if 2 ^ scope.width.bits ≤ number then
       refuse s!"system call number {number} does not fit in a word"
@@ -650,7 +671,8 @@ def lowerCall (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom) (
   let conv ← match Convention.ofSig scope.width sig with
     | .ok c => pure c
     | .error e => refuse s!"call of {repr callee}: {e}"
-  let (argCode, words) ← argsWords scope conv.params args
+  let cCall := match callee with | .externC _ => true | _ => false
+  let (argCode, words) ← argsWords scope cCall conv.params args
   let hidden ← hiddenOf scope sig conv.result dest
   let dsts ← (List.range conv.resultWords).mapM fun _ => freshSlot
   let callStmt ← callStmtOf scope callee hidden.words words dsts
@@ -1022,7 +1044,7 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
 
 /-- The symbols a Flat statement calls. -/
 def stmtCallees : Flat.Stmt → List String
-  | .call sym _ _ => [sym]
+  | .call sym _ _ _ => [sym]
   | .seq a b | .ite _ a b => stmtCallees a ++ stmtCallees b
   | .block body | .loop body => stmtCallees body
   | _ => []

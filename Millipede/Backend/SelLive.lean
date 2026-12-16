@@ -46,7 +46,7 @@ def instrIndex (index : Loc R → Nat) : Lin.Instr (Loc R) → Lin.Instr Nat
   | .storeIdx width base idx scale offset src =>
     .storeIdx width (operandIndex index base) (operandIndex index idx) scale offset
       (operandIndex index src)
-  | .call sym args dsts => .call sym (args.map (operandIndex index)) (dsts.map index)
+  | .call sym args dsts cCall => .call sym (args.map (operandIndex index)) (dsts.map index) cCall
   | .syscall args dst => .syscall (args.map (operandIndex index)) (index dst)
   | .label l => .label l
   | .jmp l => .jmp l
@@ -96,7 +96,7 @@ def LiveInfo.faultAt (info : LiveInfo) (clobbered : List Nat) (pc : Nat) (instr 
   else if after.any (fun l => !(defsOf instr).contains l && !before.contains l) then
     some s!"liveness is not closed at instruction {pc}"
   else match instr with
-    | .call sym _ dsts =>
+    | .call sym _ dsts _ =>
       if after.any (fun l => clobbered.contains l && !dsts.contains l) then
         some s!"a register that the call of {sym} at instruction {pc} destroys is live after it"
       else none
