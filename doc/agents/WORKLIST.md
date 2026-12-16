@@ -8,36 +8,23 @@ owner", and the briefs the agents were given are in `briefs/`.
 
 ## State of main
 
-Main holds INT2's merge (`f961b20`) and this file, the briefs, and the owner's private-by-default
-rules in `DESIGN.md`, `DECISIONS.md` (new item 23, items renumbered so the slice-length rule is 44)
-and `STYLE.md` rule 5.
+The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), OF (optimiser framework over Lin, dead-store pass, width-aware constant folding), SL2 (public lengths for every slice via the type-check invariant; Hkdf/Blake2s/Wg* on slices), CP (copy propagation over Lin and register allocator move hints), and BX (indexed loads/stores, `fuseIndexPass` gated by `RegConv.indexed`, x86-64 SIB operands; library 84,504 lines), each merged with a green gate.
+The owner's TUN test of `wg` passes every case.
 
-The owner's TUN test of `wg` passes every case on main: initiator, responder, and the kernel's
-WireGuard, at 56 bytes and at the MTU.
+## Stopped work, by branch
 
-## Running
+Each branch below is `worktree-agent-<id>`, holds its agent's last commit, and is not merged.
+Resume each from its branch with its brief, then gate and merge.
 
-Each agent works in a worktree under `.claude/worktrees/agent-<id>`, on the branch
-`worktree-agent-<id>`, and commits green states as it goes. If an agent is lost, its branch holds
-its last green commit, and a new agent can resume from it with the same brief.
-
-| agent | branch id | work | brief |
-|---|---|---|---|
-| OF | a9205308df644825a | the optimiser's framework over Lin, the dead-store pass moved into it, then constant folding and propagation | `OPT_PLAN.md`, `briefs/opt-common.md` |
-| BX | a92a587d99c394165 | addressing by base, index and scale: a Lin form fused by a pass, selected on x86-64 and AArch64, expanded on RISC-V | same |
-| SL | a9c55699a49653f25 | DECISIONS item 44: a slice's length is public; cutting with a secret bound needs a release; HKDF or BLAKE2s helpers onto slices | `briefs/common-rules.md` |
-| CP | add534f194bd05681 | copy propagation in Lin and move coalescing in the allocator, on OF's framework at `4bc6e1d` | `OPT_PLAN.md`, `briefs/opt-common.md` |
-| SR | a5108e0733e4016ae | strength reduction of loop index multiplies, on OF's framework at `4bc6e1d` | same |
-| PV | af2409dba8d3756c5 | step 1 of private by default: `mp def` honours Lean's visibility, private functions have no visible declaration and no exported symbol, tests that importers cannot see them and are not rebuilt | `briefs/common-rules.md` |
-
-The worktree of `worktree-agent-a874b3e33bba280c5` is a helper of BX's, holding the x86-64
-machine model's indexed memory operands, and goes when BX merges. OF's framework is green on its
-branch at `4bc6e1d`: `Backend/Pipeline/Opt.lean`, where a pass is one line of `Backend.passes`,
-and `set_option mp.optReport true` logs the instruction counts after each pass.
+| id | work | state at its last commit |
+|---|---|---|
+| aa2b1b6375ecf3500 | BX2: AArch64 register-offset addressing, a one-instruction indexed store on x86-64 | started, ungated |
+| a5108e0733e4016ae | SR: loop strength reduction, `Pad.lean` proved, checker's soundness unfinished, pass not enabled; needs a per-target switch since it conflicts with BX on x86-64 | ungated after its last merge |
+| aa93c1c729f031a62 | PM: private by default everywhere, the lint, delete `mp.privateByDefault` | in progress, ungated |
 
 ## Queued, in order
 
-1. Merge OF, BX, SL, PV, CP and SR as each reports, one gate per merge.
+1. Finish and merge the stopped work above, one gate per merge.
 2. The optimiser's later passes, one agent each, with `briefs/opt-common.md`, once OF is on main:
    - code motion of loop-invariant computations, if time allows;
    - unrolling of small loops with constant bounds, keeping every tick, if time allows.
@@ -74,10 +61,8 @@ and `set_option mp.optReport true` logs the instruction counts after each pass.
 
 ## How a merge is done
 
-From the main checkout, `git merge --no-ff --no-commit <branch>`, then the gate: build the targets
-Millipede, Millipede.Tests, MillipedeLib, Millipede.Examples, Millipede.Tests.Programs and
-MillipedeMulti; then `scripts/audit.sh`, `test-meta-audit.sh`, `test-generated.sh --update` with
-nothing else building and its removals read, `test-multimodule.sh`, `test-examples.sh`,
-`quick.sh`, `test-elab-lib.sh`, `test-modularity.sh` and `loc.sh`. Commit with `--no-gpg-sign`
-only when every step is green. When several branches merge at once, merge each into a temporary
-branch by its own command, gate the result, and fast-forward main.
+From the main checkout, `git merge --no-ff --no-commit <branch>`, then the gate: `scripts/gate.sh`
+and `lake build MillipedeLib MillipedeMulti`, and `scripts/test-generated.sh --update` with nothing
+else building, its removals read. Commit with `--no-gpg-sign` only when every step is green. When
+several branches merge at once, merge each into a temporary branch by its own command, gate the
+result, and fast-forward main.

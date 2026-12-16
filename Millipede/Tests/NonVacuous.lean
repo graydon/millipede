@@ -63,7 +63,7 @@ theorem codeIn_of_check {env : X64.MachEnv} {mem : Memory} {code : List Backend.
 bytes are among the placement's code, as `Link.FlatCompiled` says. -/
 def flatCompiledCheck (flatFn : Flat.Fn) (placement : Backend.Placement) :
     Option (Lin.Fn (Lin.Loc X64.Reg)) :=
-  match Backend.runFn X64.regConv (Linearize.fn flatFn) with
+  match Backend.runFn X64.regConv 64 (Linearize.fn flatFn) with
   | .error _ => none
   | .ok allocated =>
     match X64.select allocated with

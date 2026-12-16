@@ -15,6 +15,7 @@ public import Millipede.Tests.E2EPrograms
 public import Millipede.Tests.FrontInline
 public import Millipede.Tests.SelectExample
 public import Millipede.Tests.Backend
+public import Millipede.Tests.Opt
 public import Millipede.Tests.FrontLowerCorrect
 public import Millipede.Tests.AbiCases
 public import Millipede.Tests.CoreExtern
@@ -63,6 +64,7 @@ public import Millipede.Tests.CExternLedger
 public import Millipede.Tests.MetaLayout
 public import Millipede.Tests.MetaLabels
 public import Millipede.Tests.LabelCheck
+public import Millipede.Tests.SliceLen
 public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaAtomicSlice
 public import Millipede.Tests.MetaTraceContract

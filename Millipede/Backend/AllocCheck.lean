@@ -208,8 +208,7 @@ theorem checkAt_ok {ctx : CheckCtx M} {pc : Nat} {instr : Instr Nat} {entry : Op
   split at ok; · simp at ok
   refine ⟨?_, by simp_all; grind, ?_⟩
   · rename_i notUses
-    simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_imp, not_imp,
-      Bool.not_eq_false] at notUses
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at notUses
     by_cases all : (usesOf instr).all (liveAt ctx.live pc).contains = true
     · exact .inl (by simpa using all)
     · cases entry <;> simp_all
