@@ -26,7 +26,7 @@
 # argument registers exchanged in a callee and in a caller, a callee-saved register not restored,
 # the stack pointer off by 8 at a call into C, the hidden result pointer passed in another
 # register, in a call through `extern c` and in a call of an imported function, a signed
-# comparison read as unsigned, and an `Int32` zero-extended where it is sign-extended.
+# comparison read as unsigned, and 32-bit values zero-extended where they are sign-extended.
 set -u
 cd "$(dirname "$0")/.."
 
@@ -105,6 +105,11 @@ fixed_seeds=(
   "aarch64,riscv64 unsigned-compare mp_i64_lt FAIL mp_i64_lt: result of -1 < 1"
   "aarch64,riscv64 missing-sext mp_i32_wide FAIL mp_i32_wide: result of -5"
   "aarch64,riscv64 missing-sext mp_x_ret_int FAIL mp_x_ret_int: result"
+  "riscv64 missing-sext mp_i32_ops FAIL mp_i32_ops: sign-extended"
+  "riscv64 missing-sext mp_u32_wrap FAIL mp_u32_wrap: sign-extended"
+  "riscv64 missing-sext mp_x_take_int FAIL c_take_int: argument"
+  "riscv64 missing-sext mp_x_take_u32 FAIL c_take_u32: argument"
+  "riscv64 missing-sext mp_x_take_u32_stack FAIL c_take_u32_stack: argument"
 )
 fixed_summary=""
 

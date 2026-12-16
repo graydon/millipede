@@ -278,7 +278,7 @@ def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except Strin
     kit.loadIdx ctx (ctx.spot dst) width (ctx.src base) (ctx.src index) scale offset
   | .storeIdx width base index scale offset src =>
     kit.storeIdx ctx width (ctx.src base) (ctx.src index) scale offset (ctx.src src)
-  | .call sym args dsts => kit.selectCallAt ctx pc sym (args.map ctx.src) dsts
+  | .call sym args dsts _ => kit.selectCallAt ctx pc sym (args.map ctx.src) dsts
   | .syscall args dst => kit.selectSyscall ctx pc (args.map ctx.src) (ctx.spot dst)
   | .label l => .ok [kit.label l]
   | .jmp l => .ok [kit.jmp l]

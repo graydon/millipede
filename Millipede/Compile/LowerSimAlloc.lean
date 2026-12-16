@@ -130,9 +130,10 @@ theorem grows_resolvePlace (scope : Scope) : (p : Core.Place) → Grows (resolve
   | .var idx => by simp only [resolvePlace]; grows
   | .field base _ | .index base _ | .deref base => by
     simp only [resolvePlace]; have := grows_resolvePlace scope base; grows
-theorem grows_argsWords (scope : Scope) :
-    (classes : List ParamClass) → (args : List Core.Atom) → Grows (argsWords scope classes args)
-  | c :: cs, a :: as => by simp only [argsWords]; have := grows_argsWords scope cs as; grows
+theorem grows_argsWords (scope : Scope) (cCall : Bool) :
+    (classes : List ParamClass) → (args : List Core.Atom) → Grows (argsWords scope cCall classes args)
+  | c :: cs, a :: as => by
+    simp only [argsWords]; have := grows_argsWords scope cCall cs as; grows
   | [], [] | [], _ :: _ | _ :: _, [] => by simp only [argsWords]; grows
 mutual
 /-- Lowering a term grows the allocation state. The proof follows `lowerExp`'s recursion and

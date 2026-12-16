@@ -153,7 +153,7 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
     | .storeIdx width' base index scale offset src =>
       (storeWord state.mem width'.bytes (indexedAddr (eval base) (eval index) scale offset)
         (eval src)).map fun mem => .running { state with pc := state.pc + 1, mem }
-    | .call sym args dsts =>
+    | .call sym args dsts _ =>
       match setting.calls sym state.world (Operand.evalList state.vals args) state.mem with
       | none => none
       | some outcome =>

@@ -177,18 +177,25 @@ number of the bytes from `8 * k`, so the bits above a narrow value are zero. -/
 def resultWords (bytes : List UInt8) (count : Nat) : List Nat :=
   (List.range count).map fun k => Layout.bytesToNat (Layout.window bytes (8 * k) 8)
 
+/-- The result words of a value of type `ty` whose encoding is `bytes` in `count` words:
+32-bit scalars are sign-extended across a 64-bit word to satisfy RISC-V's C convention. -/
+def resultWordsFor (ty : Ty) (bytes : List UInt8) (count : Nat) : List Nat :=
+  if count = 1 ∧ (ty = .scalar .i32 ∨ ty = .scalar .u32) then
+    [Scalar.word .i32 (Layout.bytesToNat bytes)]
+  else resultWords bytes count
+
 /-- Whether the result words `results` and memory `mem` represent the Core result `v` of type
 `ty` under the result class `cls`, where `words` are the call's argument words. The words are
-exactly `resultWords` of the encoding, zero above a narrow value, as a lowered function returns
-them. A result of class `none` takes no word and is a value of a type of no bytes, such as
-`()` or an empty structure. -/
+exactly `resultWordsFor` of the encoding, sign-extended for 32-bit scalars and zero above other
+narrow values, as a lowered function returns them. A result of class `none` takes no word and is a
+value of a type of no bytes, such as `()` or an empty structure. -/
 def resultRepresents (width : Width) (cls : ResultClass) (ty : Ty) (v : Val) (words : List Nat)
     (results : List Nat) (mem : Memory) : Bool :=
   match cls with
   | .none => results.isEmpty && ty.encode width v == some []
   | .words count _ =>
     match ty.encode width v with
-    | some bytes => results == resultWords bytes count
+    | some bytes => results == resultWordsFor ty bytes count
     | none => false
   | .hidden _ =>
     match ty.encode width v, words with
@@ -287,7 +294,11 @@ a narrow result unspecified. -/
 def cutResults {bits : Nat} (width : Width) (sig : Sig) (results : List (Word bits)) :
     List (Word bits) :=
   results.mapIdx fun k word =>
-    BitVec.ofNat bits (word.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k)))
+    let low := word.toNat % 2 ^ (8 * min 8 (sig.result.size width - 8 * k))
+    BitVec.ofNat bits
+      (if bits = 64 ∧ k = 0 ∧ (sig.result = .scalar .i32 ∨ sig.result = .scalar .u32) then
+        Scalar.word .i32 low
+      else low)
 
 /-- A C function's Flat meaning realises a Core meaning for a signature: it does as `Realises`
 says once its result words are cut to the bytes of the result, which is all a caller reads of

@@ -60,11 +60,12 @@ def withMachineBlock (linMem machMem : Memory) (addr bytes : Nat) : Memory :=
 
 /-- The symbols the `call` instructions of Lin code name, in order. -/
 def callSyms {L : Type} (code : List (Lin.Instr L)) : List String :=
-  code.filterMap fun | .call sym _ _ => some sym | _ => none
+  code.filterMap fun | .call sym _ _ _ => some sym | _ => none
 
 /-- The symbol of a `call` instruction of the code is among the code's `callSyms`. -/
 theorem mem_callSyms {L : Type} {code : List (Lin.Instr L)} {pc : Nat} {sym : String}
-    {args : List (Lin.Operand L)} {dsts : List L} (found : code[pc]? = some (.call sym args dsts)) :
+    {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
+    (found : code[pc]? = some (.call sym args dsts cCall)) :
     sym ∈ callSyms code :=
   List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? found, rfl⟩
 

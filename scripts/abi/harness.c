@@ -164,6 +164,7 @@ __asm__(
   "  TRAMP c_ret_u8, 3, ret_u8_impl\n  TRAMP c_ret_bool, 3, ret_bool_impl\n"
   "  TRAMP c_ret_long, 1, ret_long_impl\n  TRAMP c_ret_u32, 7, ret_u32_impl\n"
   "  TRAMP c_ret_int, 7, ret_int_impl\n  TRAMP c_take_int, 1, take_int_impl\n"
+  "  TRAMP c_take_u32, 1, take_u32_impl\n  TRAMP c_take_u32_stack, 1, take_u32_stack_impl\n"
   "  TRAMP c_bytes, 1, bytes_impl\n  TRAMP c_void, 0, void_impl\n"
   "  TRAMP c_ref, 0, ref_impl\n  TRAMP cimp_ref, 0, ref_impl\n"
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
@@ -225,6 +226,28 @@ uint64_t take_int_impl(int a, int b) {
   EQ(w, "argument 1 (int)", (unsigned)a, (unsigned)g_x);
   EQ(w, "argument 2 (int)", (unsigned)b, (unsigned)-7);
   return (unsigned)a ^ (unsigned)b;
+}
+
+uint64_t take_u32_impl(unsigned a, unsigned b) {
+  ENTER();
+  EQ(w, "argument 1 (unsigned)", a, (unsigned)g_x);
+  EQ(w, "argument 2 (unsigned)", b, 0x80000001u);
+  return a ^ b;
+}
+
+uint64_t take_u32_stack_impl(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+                             uint64_t a5, uint64_t a6, unsigned a7, unsigned s0, int s1) {
+  ENTER();
+  const uint64_t regs[7] = {a0, a1, a2, a3, a4, a5, a6};
+  for (int i = 0; i < 7; i++) {
+    char what[32];
+    snprintf(what, sizeof what, "argument %d", i + 1);
+    EQ(w, what, regs[i], g_x);
+  }
+  EQ(w, "argument 8 (unsigned)", a7, (unsigned)g_x);
+  EQ(w, "argument 9 (unsigned, stack)", s0, 0x80000001u);
+  EQ(w, "argument 10 (int, stack)", (unsigned)s1, (unsigned)-7);
+  return a7 ^ s0 ^ (unsigned)s1;
 }
 
 /* `c_bytes` gets a slice of the caller's array [1, 2, 3, 4, 5], folds it and writes byte 4. */
@@ -373,7 +396,7 @@ MP uint64_t mp_slice_stack(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uin
 typedef uint64_t word1(uint64_t);
 MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5, mp_x_call6,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
-  mp_x_ret_long, mp_x_ret_u32, mp_x_ret_int, mp_x_take_int,
+  mp_x_ret_long, mp_x_ret_u32, mp_x_ret_int, mp_x_take_int, mp_x_take_u32, mp_x_take_u32_stack,
   mp_x_bytes, mp_x_void, mp_x_ref,
   mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
   mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
@@ -475,6 +498,9 @@ static void test_c_calls_millipede(void) {
   CASE(mp_u32_wrap) {
     typedef uint64_t (*word2)(uint64_t, uint64_t);
     EQ("mp_u32_wrap", "result", (uint32_t)VIA(mp_u32_wrap)(0xFFFFFFF0u, 0x20u), 0x10);
+    saved_ok("mp_u32_wrap");
+    EQ("mp_u32_wrap", "result >= 2^31",
+       (uint32_t)VIA(mp_u32_wrap)(0x80000000u, 0x20u), 0x80000020u);
     saved_ok("mp_u32_wrap");
     EQ("mp_u32_wrap", "the bits above the result",
        VIA_AS(word2, mp_u32_wrap)(DIRTY | 0xFFFFFFF0u, DIRTY | 0x20u) & 0xFFFFFFFFull, 0x10);
@@ -657,6 +683,10 @@ static void test_millipede_calls_c(void) {
     {"mp_x_ret_u32", mp_x_ret_u32, x, (uint64_t)(uint32_t)(x * 3) + x},
     {"mp_x_ret_int", mp_x_ret_int, x, (uint64_t)(long)(int)(x * 3) + x},
     {"mp_x_take_int", mp_x_take_int, x, (uint64_t)((unsigned)x ^ (unsigned)-7) + x},
+    {"mp_x_take_u32", mp_x_take_u32, x, (uint64_t)((unsigned)x ^ 0x80000001u) + x},
+    {"mp_x_take_u32", mp_x_take_u32, s, (uint64_t)((unsigned)s ^ 0x80000001u) + s},
+    {"mp_x_take_u32_stack", mp_x_take_u32_stack, x,
+     (uint64_t)((unsigned)x ^ 0x80000001u ^ (unsigned)-7) + x},
     {"mp_x_bytes", mp_x_bytes, x, FOLD(1, 2, 3, 4, 5) + (uint8_t)(x + 7)},
     {"mp_x_void", mp_x_void, x, x + 1},
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},

@@ -90,32 +90,41 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     have one : scope.result = .words 1 (s.bytes width) := by
       rcases shape with ⟨-, zero⟩ | ⟨h, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [size] at * <;> first
         | exact h | omega
-    by_cases i32 : s = .i32
-    · -- an `Int32` is masked to its number
-      subst i32
-      simp only [emitReturn, one, sTy, ↓reduceIte, M.bind_ok, freshSlot_ok, M.pure_ok,
-      ] at lowered
+    by_cases w32 : s = .i32 ∨ s = .u32
+    · -- a 32-bit scalar returns sign-extended across a 64-bit word
+      have isW : isWord32 (.scalar s) = true := by rcases w32 with rfl | rfl <;> rfl
+      have sBytes4 : s.bytes width = 4 := by rcases w32 with rfl | rfl <;> simp [Scalar.bytes]
+      have nLt : n < 4294967296 := by
+        rcases w32 with rfl | rfl <;> simpa [Scalar.size] using fits
+      simp only [emitReturn, one, sTy, isW, ↓reduceIte, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
       obtain ⟨t, a₁, ⟨rfl, rfl⟩, rfl, rfl⟩ := lowered
-      refine ⟨_, { fst with frame := fst.frame.set mid.nextSlot _ }, 0, Nat.zero_le _, rfl,
-        Ends.seq_normal (Reaches.bin _ _ _ _ _) (Ends.ret _ _), ?_, (OnlyFresh.set below _).inv inv⟩
-      have nLt : n < 4294967296 := by simpa [Scalar.size] using fits
+      obtain ⟨fst₂, reach, fresh, slotEq⟩ :=
+        sext32_reaches (ctx := run.flat) bits (alloc := mid) (Nat.le_refl _) op
+      have opMod : (op.eval fst.frame).toNat % 4294967296 = n := by
+        rw [opWord, BitVec.toNat_ofNat, bits]
+        rcases w32 with rfl | rfl
+        · simp only [Scalar.word, Nat.reducePow]; split <;> omega
+        · rw [Scalar.word_of_ne (by decide)]
+          have : n < 2 ^ 64 := by omega
+          omega
+      refine ⟨_, fst₂, 0, Nat.zero_le _, fresh.cost, Ends.seq_normal reach (Ends.ret _ _), ?_,
+        (fresh.mono below).inv inv⟩
       simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
-        List.map_cons, List.map_nil, Operand.eval_slot, Operand.eval_imm, Frame.set_slots,
-        Flat.BinOp.eval, opWord,
-        resultWords_scalar (width := width) sBytes fits, beq_iff_eq, List.cons.injEq]
-      rw [BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat, bits,
-        show (4294967295 : Nat) = 2 ^ 32 - 1 from rfl,
-        Nat.mod_eq_of_lt (a := 2 ^ 32 - 1) (by decide), Nat.and_two_pow_sub_one_eq_mod,
-        Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)]
-      simp only [Scalar.word, Nat.reducePow]; split <;> omega
-    simp only [emitReturn, one, sTy, Ty.scalar.injEq, i32, ↓reduceIte, M.pure_ok] at lowered
-    obtain ⟨rfl, -⟩ := lowered
-    refine ⟨_, fst, 0, Nat.zero_le _, rfl, Ends.ret fst [op], ?_, inv⟩
-    simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
-      List.map_cons, List.map_nil, opWord, Scalar.word_of_ne i32, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt (bits ▸
-      Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s) : n < 2 ^ width.bits),
-      resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
+        List.map_cons, List.map_nil, show Flat.Operand.eval fst₂.frame (.slot mid.nextSlot) =
+          fst₂.frame.slots mid.nextSlot from rfl, slotEq, opMod, resultWordsFor, Ty.scalar.injEq,
+        w32, Layout.bytesToNat_natBytes, sBytes4,
+        show (256 : Nat) ^ 4 = 4294967296 by decide, Nat.mod_eq_of_lt nLt, beq_self_eq_true]
+    · have isWF : isWord32 (.scalar s) = false := by cases s <;> simp_all [isWord32]
+      have i32 : s ≠ .i32 := fun h => w32 (.inl h)
+      simp only [emitReturn, one, sTy, isWF, Bool.false_eq_true, ↓reduceIte, M.pure_ok] at lowered
+      obtain ⟨rfl, -⟩ := lowered
+      refine ⟨_, fst, 0, Nat.zero_le _, rfl, Ends.ret fst [op], ?_, inv⟩
+      simp only [Returns, resultRepresents, one, sTy, Ty.encode, fits, and_true, ↓reduceIte,
+        List.map_cons, List.map_nil, opWord, Scalar.word_of_ne i32, BitVec.toNat_ofNat,
+        Nat.mod_eq_of_lt (bits ▸
+          Nat.lt_of_lt_of_le fits (Scalar.size_le_64 bits s) : n < 2 ^ width.bits),
+        resultWordsFor, Ty.scalar.injEq, w32, and_false,
+        resultWords_scalar (width := width) sBytes fits, beq_self_eq_true]
   | mem t o =>
     obtain ⟨bytes, enc, fitsAddr, readable, read⟩ := holds
     have len := Ty.encodeIn_length width _ _ v bytes enc
@@ -170,13 +179,40 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
           readable := by
             simpa using readable_within readable (start := 0)
               (len := min (scope.resultTy.size width) 8) (by omega) }
-    · simp only [↓reduceIte, M.pure_ok] at lowered
-      obtain ⟨rfl, rfl⟩ := lowered
-      refine ⟨_, fst₂, 0, Nat.zero_le _, fresh₁.cost, Ends.seq_normal reach₁ (Ends.ret fst₂ _), ?_,
-        (fresh₁.mono below).inv inv⟩
-      simp only [Returns, resultRepresents, words, enc, (resultWords_read _ _ _).1,
-        List.map_cons, List.map_nil, Flat.Operand.eval, r1Word, BitVec.toNat_ofNat, bits,
-        Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)), beq_self_eq_true]
+    · by_cases w32 : scope.resultTy = .scalar .i32 ∨ scope.resultTy = .scalar .u32
+      · have isW : isWord32 scope.resultTy = true := by
+          rcases w32 with h | h <;> simp [h, isWord32]
+        have sz4 : scope.resultTy.size width = 4 := by
+          rcases w32 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
+        simp only [↓reduceIte, isW, M.pure_ok] at lowered
+        obtain ⟨rfl, rfl⟩ := lowered
+        obtain ⟨fst₃, reach₂, fresh₂, slotEq⟩ := sext32_reaches (ctx := run.flat) bits
+          (alloc := mid) (Nat.le_refl _) (.slot mid.nextSlot)
+        have lt32 : Layout.bytesToNat
+            (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4) < 4294967296 := by
+          simpa [readBytes_length, show (256 : Nat) ^ 4 = 4294967296 by decide] using
+            bytesToNat_lt (fst.mem.readBytes ((fst.frame.slots t).toNat + o) 4)
+        rw [sz4, show min 4 8 = 4 from rfl] at r1Word
+        refine ⟨_, fst₃, 0, Nat.zero_le _, fresh₂.cost.trans fresh₁.cost,
+          Ends.seq_normal reach₁ (Ends.seq_normal reach₂ (Ends.ret fst₃ _)), ?_,
+          ((fresh₁.trans fresh₂).mono below).inv inv⟩
+        simp only [Returns, resultRepresents, words, enc, resultWordsFor, w32, true_and, ↓reduceIte,
+          List.map_cons, List.map_nil, Flat.Operand.eval, slotEq, r1Word, BitVec.toNat_ofNat, bits,
+          Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (by decide : (4 : Nat) ≤ 8)),
+          Nat.mod_eq_of_lt lt32, sz4, beq_self_eq_true]
+      · have isWF : isWord32 scope.resultTy = false := by
+          cases hty : scope.resultTy with
+          | scalar s => cases s <;> simp_all [isWord32]
+          | _ => rfl
+        simp only [↓reduceIte, isWF, Bool.false_eq_true, M.pure_ok] at lowered
+        obtain ⟨rfl, rfl⟩ := lowered
+        refine ⟨_, fst₂, 0, Nat.zero_le _, fresh₁.cost, Ends.seq_normal reach₁ (Ends.ret fst₂ _),
+          ?_, (fresh₁.mono below).inv inv⟩
+        simp only [Returns, resultRepresents, words, enc, resultWordsFor, w32, and_false,
+          ↓reduceIte, (resultWords_read _ _ _).1, List.map_cons, List.map_nil, Flat.Operand.eval,
+          r1Word, BitVec.toNat_ofNat, bits,
+          Nat.mod_eq_of_lt (bytesToNat_readBytes_lt _ _ (Nat.min_le_right _ _)),
+          beq_self_eq_true]
     · -- the rest of a value of two words is read into a second slot
       simp only [show (2 : Nat) ≠ 1 by decide, ↓reduceIte, M.bind_ok, freshSlot_ok,
         M.pure_ok] at lowered
@@ -192,7 +228,8 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
       have r1Kept := fresh₂.slots mid.nextSlot (by omega)
       refine ⟨_, fst₃, 0, Nat.zero_le _, fresh₂.cost.trans fresh₁.cost, Ends.seqs_cons reach₁ (Ends.seqs_cons reach₂ (Ends.ret fst₃ _)), ?_,
         ((fresh₁.trans (fresh₂.mono (by omega))).mono below).inv inv⟩
-      simp only [Returns, resultRepresents, words, enc, fresh₁.mem, (resultWords_read _ _ _).2,
+      simp only [Returns, resultRepresents, words, enc, fresh₁.mem, resultWordsFor,
+        show (2 : Nat) ≠ 1 by omega, false_and, ↓reduceIte, (resultWords_read _ _ _).2,
         show min (scope.resultTy.size width) 8 = 8 by omega, List.map_cons, List.map_nil,
         show min (scope.resultTy.size width - 8) 8 = scope.resultTy.size width - 8 by omega,
         Flat.Operand.eval, r1Kept, r1Word, r2Word, tSame, Nat.add_assoc,

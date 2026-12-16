@@ -222,7 +222,7 @@ buffer is fresh storage of the data block, and the borrow checker's guarantee ho
 Proof-only evidence. -/
 structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : Alloc)
     (st : State) (fst : Flat.State width.bits) (sig : Sig) (conv : Convention) (vals : List Val)
-    (hw ws : List Nat) : Prop where
+    {cCall : Bool} (hw ws : List Nat) : Prop where
   /-- the states are related -/
   inv : Inv run scope alloc st fst
   /-- the data block holds what was allocated -/
@@ -230,7 +230,7 @@ structure CallStart {width : Width} (run : Run width) (scope : Scope) (alloc : A
   /-- the convention is the signature's -/
   convOk : Convention.ofSig width sig = .ok conv
   /-- the arguments' words -/
-  args : ArgsHold width (homeIn run scope) conv.params sig.params vals ws
+  args : ArgsHold width (homeIn run scope) cCall conv.params sig.params vals ws
   /-- the hidden result pointer's words -/
   hidden : HiddenWords run scope fst.mem conv.result hw
   /-- the hidden buffer lies in the data block above the term's storage -/
@@ -254,8 +254,10 @@ the slots it writes, no byte of the data block below its top outside the cells, 
 words that agree with words that represent the result, when the statement answers the call as
 `StmtAnswers` says. -/
 theorem call_step {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc} {st st' : State}
-    {fst : Flat.State width.bits} {sig : Sig} {conv : Convention} {vals : List Val} {hw ws : List Nat}
-    (start : CallStart run scope alloc st fst sig conv vals hw ws) {callee : Callee} {r : CallResult}
+    {fst : Flat.State width.bits} {sig : Sig} {conv : Convention} {vals : List Val}
+    {cCall : Bool} {hw ws : List Nat}
+    (start : CallStart run scope alloc st fst sig conv vals (cCall := cCall) hw ws)
+    {callee : Callee} {r : CallResult}
     (core : CoreCall run.core callee sig st vals r st') {stmt : Flat.Stmt} {dsts : List Nat}
     (dstsOk : dsts.Nodup ∧ ∀ d ∈ dsts, alloc.nextSlot ≤ d) (bounded : ∀ w ∈ hw ++ ws, w < 2 ^ width.bits)
     (answers : ∀ passed, CallInput run sig conv passed (hw ++ ws) fst.mem →
@@ -348,9 +350,29 @@ theorem resultSlots_of {width : Width} {sig : Sig} {fst : Flat.State width.bits}
   rw [wlen, show (256 : Nat) ^ min 8 (sig.result.size width - 8 * k) =
     2 ^ (8 * min 8 (sig.result.size width - 8 * k)) by rw [Nat.pow_mul]] at wlt
   have := congrArg (·[k]?) rep
-  simp only [List.getElem?_map, hy, resultWords, List.getElem?_range (show k < count by
-    have := congrArg List.length rep; simp [resultWords] at this; omega)] at this
-  simp_all [Nat.mod_eq_of_lt wlt]
+  by_cases h32 : count = 1 ∧ (sig.result = .scalar .i32 ∨ sig.result = .scalar .u32)
+  · obtain ⟨rfl, w32⟩ := h32
+    have sz4 : sig.result.size width = 4 := by
+      rcases w32 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
+    have ltOne : k < 1 := by
+      have := congrArg List.length rep; simp [resultWordsFor, w32] at this; omega
+    obtain rfl : k = 0 := by omega
+    rw [sz4] at wlt ⊢
+    simp only [List.getElem?_map, hy, resultWordsFor, w32, and_self, ↓reduceIte,
+      List.getElem?_cons_zero, Option.map_some, Option.some.injEq] at this
+    have lt32 : Layout.bytesToNat bytes < 4294967296 := by
+      simpa [blen, sz4, show (256 : Nat) ^ 4 = 4294967296 by decide] using bytesToNat_lt bytes
+    have modEq : Scalar.word .i32 (Layout.bytesToNat bytes) % 4294967296 =
+        Layout.bytesToNat bytes := by
+      simp only [Scalar.word]; split <;> omega
+    have winEq : Layout.window bytes 0 8 = bytes := by
+      simp only [Layout.window, List.drop_zero]
+      exact List.take_of_length_le (by rw [blen, sz4]; omega)
+    simp_all
+  · simp only [List.getElem?_map, hy, resultWordsFor, h32, ↓reduceIte, resultWords,
+      List.getElem?_range (show k < count by
+        have := congrArg List.length rep; simp [resultWordsFor, h32, resultWords] at this; omega)] at this
+    simp_all [Nat.mod_eq_of_lt wlt]
 
 /-! ## The whole call -/
 
@@ -401,7 +423,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
   have sound := (before.sound _ (visits_self run.core _ st)).1
   simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true, hvals] at sound
   -- the allocation grows from part to part, inside the data block
-  have growsArgs := grows_argsWords _ _ _ _ _ _ argsOk
+  have growsArgs := grows_argsWords _ _ _ _ _ _ _ argsOk
   have growsHid := (by grows : Grows (hiddenOf low.scope sig conv.result low.dest)) _ _ _ hidOk
   have growsStmt := (by grows : Grows (callStmtOf low.scope callee hidden.words words dsts))
     _ _ _ stmtOk
@@ -461,7 +483,7 @@ theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : List Atom
       simp only [List.map_append, opsBV] at env
       exact ⟨raw, out, ⟨1, by simp [Flat.exec, Flat.execSimple, Flat.finishCall, env, len]⟩, len,
         answers⟩
-  obtain ⟨fst₃, reach₃, inv₃, cost₃, slots₃, bytes₃, outs, resRep, cut⟩ := call_step
+  obtain ⟨fst₃, reach₃, inv₃, cost₃, slots₃, bytes₃, outs, resRep, cut⟩ := call_step (cCall := _)
     ⟨(show Inv run low.scope a₃ st.tick fst₂ from fresh₂.inv inv₁), by omega, convOk, by rw [fresh₂.operands below₁]; exact holds₁,
       hiddenW, fun S mem a h => by
         obtain ⟨bytes, addr, rest, hcls, hws, rfl⟩ := hiddenSpan_mem mem

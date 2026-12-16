@@ -44,7 +44,7 @@ def renameInstr (loc : Nat → M) : Instr Nat → Instr M
   | .storeIdx w base index scale offset src =>
     .storeIdx w (renameOperand loc base) (renameOperand loc index) scale offset
       (renameOperand loc src)
-  | .call sym args dsts => .call sym (args.map (renameOperand loc)) (dsts.map loc)
+  | .call sym args dsts cCall => .call sym (args.map (renameOperand loc)) (dsts.map loc) cCall
   | .syscall args dst => .syscall (args.map (renameOperand loc)) (loc dst)
   | .label l => .label l
   | .jmp l => .jmp l
@@ -107,7 +107,7 @@ def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : 
   | .mov dst src => out.all fun x => x == dst || src == .loc x || loc x != loc dst
   | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ | .syscall _ dst =>
     out.all fun x => x == dst || loc x != loc dst
-  | .call _ _ dsts =>
+  | .call _ _ dsts _ =>
     decide (dsts.map loc).Nodup &&
       out.all fun x => dsts.contains x || (!(dsts.map loc).contains (loc x) && !clobbers (loc x))
   | _ => true

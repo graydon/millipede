@@ -406,7 +406,8 @@ theorem around_done {t : SelTarget} (laws : t.Laws) {image : t.SelImage} {frameA
 words, and the memory and the events are the outcome's. -/
 theorem lin_step_call {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
     {code : List (Lin.Instr L)} {lin lin' : Lin.State L 64} {sym : String}
-    {args : List (Lin.Operand L)} {dsts : List L} (hget : code[lin.pc]? = some (.call sym args dsts))
+    {args : List (Lin.Operand L)} {dsts : List L} {cCall : Bool}
+    (hget : code[lin.pc]? = some (.call sym args dsts cCall))
     (h : Lin.step setting code lin = some (.running lin')) :
     ∃ outcome vals, setting.calls sym lin.world (Lin.Operand.evalList lin.vals args) lin.mem =
         some outcome ∧
@@ -423,13 +424,14 @@ theorem lin_step_call {L : Type} [DecidableEq L] {setting : Lin.Setting L 64}
 /-- Liveness that passes the check at a call has no location of `clobbered` live after it but
 its destinations. -/
 theorem faultAt_call {info : LiveInfo} {clobbered : List Nat} {pc : Nat} {sym : String}
-    {args : List (Lin.Operand Nat)} {dsts : List Nat}
-    (h : info.faultAt clobbered pc (.call sym args dsts) = none) :
-    (info.liveAfter pc (.call sym args dsts)).any
+    {args : List (Lin.Operand Nat)} {dsts : List Nat} {cCall : Bool}
+    (h : info.faultAt clobbered pc (.call sym args dsts cCall) = none) :
+    (info.liveAfter pc (.call sym args dsts cCall)).any
       (fun l => clobbered.contains l && !dsts.contains l) = false := by
   revert h
   simp only [LiveInfo.faultAt]
-  cases (info.liveAfter pc (.call sym args dsts)).any (fun l => clobbered.contains l && !dsts.contains l)
+  cases (info.liveAfter pc (.call sym args dsts cCall)).any
+      (fun l => clobbered.contains l && !dsts.contains l)
   · simp
   · intro h; split at h; · cases h
     split at h <;> simp at h
@@ -438,13 +440,13 @@ theorem faultAt_call {info : LiveInfo} {clobbered : List Nat} {pc : Nat} {sym : 
 was live before the call and is not a caller-saved register, which the liveness check refuses. -/
 theorem live_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)}
     {instrs : List t.Instr} (ok : t.SelectOk fn instrs) {pc : Nat} {sym : String}
-    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : fn.code[pc]? = some (.call sym args dsts)) {loc : Loc t.Reg}
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : fn.code[pc]? = some (.call sym args dsts cCall)) {loc : Loc t.Reg}
     (live : ((t.kit.ctxOf fn).live.liveBefore (pc + 1)).contains (t.kit.locIndex loc) = true) :
     loc ∈ dsts ∨ (((t.kit.ctxOf fn).live.liveBefore pc).contains (t.kit.locIndex loc) = true ∧
       ∀ r, loc = .reg r → r ∉ t.kit.conv.callerSaved) := by
   have succ : pc + 1 ∈ successors (t.kit.ctxOf fn).live.code pc
-      (instrIndex t.kit.locIndex (.call sym args dsts)) := by simp [instrIndex, successors]
+      (instrIndex t.kit.locIndex (.call sym args dsts cCall)) := by simp [instrIndex, successors]
   rcases (liveAt laws ok hget).after (pc + 1) succ loc live with hdef | hbefore
   · exact .inl (by simpa [defsOf] using hdef)
   by_cases hd : loc ∈ dsts
@@ -453,7 +455,7 @@ theorem live_after_call {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)
   subst hr
   -- the liveness check refuses a caller-saved register live after the call and not written by it
   have noKill := faultAt_call (faultAt_of_check ok.live (pc := pc)
-    (instr := instrIndex t.kit.locIndex (.call sym args dsts)) (by simp [ctxOf_live_code, hget]))
+    (instr := instrIndex t.kit.locIndex (.call sym args dsts cCall)) (by simp [ctxOf_live_code, hget]))
   simp only [List.any_eq_false, Bool.and_eq_true, Bool.not_eq_true', not_and,
     Bool.not_eq_false] at noKill
   have := noKill (t.kit.locIndex (.reg r))
@@ -579,8 +581,8 @@ theorem stores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {base
 
 /-- The outgoing words of a call fit in the frame's outgoing area. -/
 theorem outArgWords_le {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
-    {sym : String} {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : fn.code[pc]? = some (.call sym args dsts)) :
+    {sym : String} {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : fn.code[pc]? = some (.call sym args dsts cCall)) :
     args.length - t.kit.conv.args.length ≤ (t.frameOf fn).outArgWords ∧
       8 * (t.frameOf fn).outArgWords ≤ (t.frameOf fn).dataOffset := by
   refine ⟨?_, by simp only [Frame.dataOffset, roundUp16]; omega⟩
@@ -594,8 +596,8 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Instr} (ok : t.SelectOk fn instrs)
     {frameAt : t.FrameAt} {lin : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (agrees : t.Agrees (t.kit.ctxOf fn) frameAt lin mach) {sym : String}
-    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : fn.code[lin.pc]? = some (.call sym args dsts)) {argCode : List t.Instr}
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : fn.code[lin.pc]? = some (.call sym args dsts cCall)) {argCode : List t.Instr}
     {argRegs : List t.Reg} (nodup : argRegs.Nodup)
     (argOk : ∀ r ∈ argRegs, r ∈ t.kit.conv.allocatable ∧ r ∈ t.kit.conv.callerSaved)
     (long : t.kit.conv.args.length ≤ argRegs.length)
@@ -611,7 +613,7 @@ theorem call_args_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       t.PreWrites fn frameAt mach mid := by
   let ctx := t.kit.ctxOf fn
   let srcs := args.map ctx.src
-  let uses := usesOf (Lin.Instr.call sym args dsts)
+  let uses := usesOf (Lin.Instr.call sym args dsts cCall)
   let known := uses.map ctx.spot
   let stack := (srcs.drop argRegs.length).zipIdx
   have reads := (liveAt laws ok hget).reads
@@ -830,8 +832,9 @@ its meaning under the convention of its signature. -/
 theorem call_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
-    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts)) {index : Nat} {state : t.State}
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts cCall)) {index : Nat}
+    {state : t.State}
     (call : t.CallAt image frameAt lin index sym (Lin.Operand.evalList lin.vals args) state)
     (notHidden : t.kit.conv.hiddenArgs.isSome → image.fn.hiddenCalls.contains sym = true →
       ∀ addr, image.placement.symbolAddr sym = some addr → t.cCall image.env addr = none)
@@ -963,8 +966,8 @@ returns as `call_runs` says, with result words the caller does not read. -/
 theorem hcall_runs {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
-    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts))
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts cCall))
     (isSome : t.kit.conv.hiddenArgs.isSome) (isHidden : image.fn.hiddenCalls.contains sym = true)
     {index : Nat} {state : t.State}
     (call : t.CallAt image frameAt lin index sym (Lin.Operand.evalList lin.vals args) state)
@@ -1159,8 +1162,8 @@ callee-saved register, which the callee gives back, or a spill slot, which the c
 theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {image : t.SelImage}
     {frameAt : t.FrameAt} {lin lin' : Lin.State (Loc t.Reg) 64} {mach : t.State}
     (at_ : t.CallStepAt image frameAt lin lin' mach) {sym : String}
-    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)}
-    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts)) :
+    {args : List (Lin.Operand (Loc t.Reg))} {dsts : List (Loc t.Reg)} {cCall : Bool}
+    (hget : image.fn.code[lin.pc]? = some (.call sym args dsts cCall)) :
     ∃ steps mach', t.CallStepDone image frameAt lin.pc lin' mach steps mach' := by
   obtain ⟨junk, hstep⟩ := at_.step
   have ok := select_ok at_.placed.selected
@@ -1198,8 +1201,8 @@ theorem call_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {im
         fun h => h⟩, fun _ h => absurd h List.not_mem_nil⟩, rfl, dstOk,
         fun r hr callee => defs_saved laws hget (by simpa [defsOf] using hr) callee⟩
     have succ : lin.pc + 1 ∈ successors (t.kit.ctxOf image.fn).live.code lin.pc
-        (instrIndex t.kit.locIndex (.call sym args dsts)) := by
-      simp [StepAt.successors_next _ _ _ (Lin.Instr.call sym args dsts) trivial]
+        (instrIndex t.kit.locIndex (.call sym args dsts cCall)) := by
+      simp [StepAt.successors_next _ _ _ (Lin.Instr.call sym args dsts cCall) trivial]
     refine ⟨steps, final, fun c le => charge c ▸ stepsLe c le, run, within,
       .inl ⟨exit.pc, final, .nil _, around.agrees_after laws exit.world rfl regions fun loc live => ?_⟩⟩
     -- no destination is live after the call, and another live location is one the call keeps

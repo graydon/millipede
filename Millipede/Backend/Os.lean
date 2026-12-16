@@ -92,7 +92,7 @@ def callServices (os : Os) (mod : Lin.Module Nat) : Except String (Lin.Module Na
       pure { fn with code := ← fn.code.mapM (callService table) }
     let called : List String := (table.map Prod.snd).eraseDups.filter fun symbol =>
       !mod.externs.contains symbol &&
-        fns.any fun fn => fn.code.any fun | .call callee _ _ => callee == symbol | _ => false
+        fns.any fun fn => fn.code.any fun | .call callee _ _ _ => callee == symbol | _ => false
     pure { mod with fns, externs := mod.externs ++ called }
 
 end Backend

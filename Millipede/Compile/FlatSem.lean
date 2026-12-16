@@ -107,7 +107,7 @@ def execSimple {width : Nat} (ctx : Ctx width) (st : State width) : Stmt → Out
         (src.eval st.frame) with
     | none => .stuck
     | some mem' => .normal { st with mem := mem' }
-  | .call sym args dsts =>
+  | .call sym args dsts _ =>
     finishCall st dsts (ctx.env sym st.world (args.map (·.eval st.frame)) st.mem)
   | .syscall args dst =>
     finishCall st [dst]

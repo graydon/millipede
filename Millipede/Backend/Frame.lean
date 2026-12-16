@@ -99,7 +99,7 @@ def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
   | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _
   | .syscall _ dst =>
     locRegs dst
-  | .call _ _ dsts => dsts.flatMap locRegs
+  | .call _ _ dsts _ => dsts.flatMap locRegs
   | _ => []
 
 /-- The registers of `calleeSaved`, in order, that a Lin function writes, parameters included. -/
@@ -120,7 +120,7 @@ structure FrameConv (R : Type) where
 
 /-- The stack argument words of one Lin instruction, nonzero only for a call with many arguments. -/
 def stackArgWords {R : Type} (argRegCount : Nat) : Lin.Instr (Loc R) → Nat
-  | .call _ args _ => args.length - argRegCount
+  | .call _ args _ _ => args.length - argRegCount
   | _ => 0
 
 /-- The frame of an allocated Lin function. -/

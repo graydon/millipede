@@ -273,7 +273,7 @@ def frameOf (fn : Lin.Fn (Loc t.Reg)) : Frame t.Reg := Frame.layout t.kit.frameC
 own frame and the most that any call it makes uses below that. -/
 def stackNeed (placement : Placement) (fn : Lin.Fn (Loc t.Reg)) : Nat :=
   (t.frameOf fn).stackBytes +
-    (fn.code.map fun | .call sym _ _ => placement.symbolStack sym | _ => 0).foldr max 0
+    (fn.code.map fun | .call sym _ _ _ => placement.symbolStack sym | _ => 0).foldr max 0
 
 /-- The registers a call keeps: the frame pointer and the callee-saved registers. -/
 def keptRegs : List t.Reg := t.fp :: t.kit.conv.calleeSaved

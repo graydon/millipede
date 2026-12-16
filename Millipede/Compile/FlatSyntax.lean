@@ -59,8 +59,9 @@ inductive Stmt where
   | load (dst : Nat) (width : Width) (addr : Operand) (offset : Nat)
   /-- store the low `width` bytes of `src` at `addr + offset` -/
   | store (width : Width) (addr : Operand) (offset : Nat) (src : Operand)
-  /-- call a function by symbol with argument words, putting its result words in `dsts` -/
-  | call (sym : String) (args : List Operand) (dsts : List Nat)
+  /-- call a function by symbol with argument words, putting its result words in `dsts`; `cCall`
+  holds for a call of C -/
+  | call (sym : String) (args : List Operand) (dsts : List Nat) (cCall : Bool := false)
   /-- a system call with argument words, putting its result in `dst` -/
   | syscall (args : List Operand) (dst : Nat)
   /-- run two statements in order -/
