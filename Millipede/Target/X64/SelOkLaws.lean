@@ -161,7 +161,7 @@ theorem laws : target.Laws where
     obtain ⟨rfl, rfl⟩ := h
     rfl
   -- the machine keeps the code
-  exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2
+  exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2.1
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
   step_kept _ _ _ h := X64.MemKept.of_step h
   assembledRuns _ _ _ _ _ _ _ placed hrun hpc hstep := (codeStep placed hrun hpc hstep).runsTo (by omega)

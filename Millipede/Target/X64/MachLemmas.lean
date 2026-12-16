@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.X64.Sem
-public import Millipede.Backend.SelMem
+public import Millipede.Backend.SelFixed
 
 /-!
 # Loads and stores in the x86-64 machine model
@@ -78,14 +78,9 @@ theorem loadAt_congr {state state' : MachState} {count addr : Nat}
 theorem loadAt_stored_same8 (state : MachState) {addr : Nat} (value : BitVec 64)
     (writable : state.mem.writable addr 8 = true) :
     (state.stored 8 addr value).loadAt 8 addr = some (some value) := by
-  have read : (state.mem.writeNat addr 8 value.toNat).readNat addr 8 = value.toNat := by
-    have := value.isLt
-    simp [Memory.readNat, Memory.writeNat, Memory.writeBytes, Memory.natBytes, List.range_succ]
-    omega
-  have readable : (state.mem.writeNat addr 8 value.toNat).readable addr 8 = true :=
-    Memory.readable_of_writable writable
-  simp [loadAt, loadWord, stored, read, readable, anyUndef, markBytes]
-  omega
+  have undef : (state.stored 8 addr value).anyUndef addr 8 = false := by
+    simp [anyUndef, stored_undef]; omega
+  simp [loadAt, Backend.loadWord_writeNat writable value, undef]
 
 /-- The address of a word addressed from `rsp`, when it does not wrap. -/
 theorem addr_rsp {state : MachState} {rsp : BitVec 64} (held : state.regs .rsp = some rsp)

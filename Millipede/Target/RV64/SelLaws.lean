@@ -232,17 +232,18 @@ theorem assembledRuns (env : MachEnv) (placement : Placement) (instrs : List Ins
     obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact SelTarget.runs_one (plain_step placed hrun hpc hget rfl hafter)
 
-/-- A plain instruction keeps the exit status, the regions and every byte that may not be
-written. -/
+/-- A plain instruction keeps the world, the exit status, the regions and every byte that may not
+be written. -/
 theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Instr}
     (h : execBasic state next instr = some after) :
-    after.exitStatus = state.exitStatus ∧ SelTarget.MemKept state.mem after.mem := by
+    after.world = state.world ∧ after.exitStatus = state.exitStatus ∧
+      SelTarget.MemKept state.mem after.mem := by
   cases instr <;> simp [execBasic, MachState.store, MachState.load, Option.bind_eq_some_iff] at h
   case store =>
     obtain ⟨_, -, _, ⟨_, -, _, hstore, rfl⟩, rfl⟩ := h
-    exact ⟨rfl, SelTarget.MemKept.of_storeWord hstore⟩
+    exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hstore⟩
   all_goals repeat (obtain ⟨_, _, h⟩ := h)
-  all_goals exact ⟨by simp, ⟨rfl, fun _ _ => rfl⟩⟩
+  all_goals exact ⟨by simp, by simp, ⟨rfl, fun _ _ => rfl⟩⟩
 
 /-- The register numbers of liveness name the registers. -/
 theorem Reg.ofNum_num (r : Reg) : Reg.ofNum r.num = r := by cases r <;> rfl
@@ -279,8 +280,8 @@ theorem laws : target.Laws := by
     cases instr <;> simp [target] at h
     obtain ⟨rfl, -⟩ := h
     rfl
-  case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).1
-  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2
+  case exec_exitStatus => exact fun _ _ _ h => (execBasic_kept h).2.1
+  case exec_kept => exact fun _ _ _ h => (execBasic_kept h).2.2
   case step_kept =>
     intro env (state : MachState) (next : MachState) h
     change step env state = some next at h
@@ -299,7 +300,7 @@ theorem laws : target.Laws := by
           simp only [hperform] at hexec
           cases hexec
           exact SelTarget.MemKept.of_perform hperform
-      all_goals exact (execBasic_kept hexec).2
+      all_goals exact (execBasic_kept hexec).2.2
     | jalRel rd offset =>
       simp only [exec] at hexec
       split at hexec
@@ -462,7 +463,7 @@ theorem returned_results (state : MachState) (outcome : CallOutcome 64) (next : 
 /-- The argument words that `ArgsAt` places in registers `regs` and on the stack from `sp` up are
 those `callC` reads. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)} {regs : List Reg}
-    (hsp : state.get .sp = some sp) (aligned : sp.toNat % 16 = 0)
+    (hsp : state.get .sp = some sp)
     (regArgs : ∀ i (h : i < regs.length) (h' : i < args.length), state.get regs[i] = some args[i])
     (stackArgs : ∀ i (h : i < args.length), regs.length ≤ i →
       target.wordAt state sp (8 * (i - regs.length)) = some args[i]) :
@@ -479,7 +480,55 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
     have offset : (8 * (j : Int) % 18446744073709551616).toNat = 8 * j % 18446744073709551616 := by
       omega
     simpa [SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef, MachState.load, MachState.addr,
-      hsp, aligned, Flat.Width.bytes, target, offset, Nat.add_mod_mod] using this
+      hsp, Flat.Width.bytes, target, offset, Nat.add_mod_mod] using this
+
+private theorem ccall_step_aux {env placement instrs asm state i sym callee sp meaning args
+    linMem hidden outcome} (isHidden : Bool)
+    (placed : target.Placed env placement instrs asm (target.mem state))
+    (hget : instrs[i]? = some (target.kit.call sym))
+    (hpc : target.pc state = SelTarget.codeAddr placement asm i)
+    (hrun : target.exitStatus state = none) (hsym : placement.symbolAddr sym = some callee)
+    (hc : target.cCall env callee = some meaning) (hres : target.cHiddenAt env callee = isHidden)
+    (hsp : target.regs state target.sp = some sp) (aligned : sp.toNat % 16 = 0)
+    (argsAt : target.ArgsAt isHidden state sp args)
+    (view : MemView linMem (target.mem state)
+      (fun a => hidden a || inRange (sp.toNat - target.retBytes) target.retBytes a))
+    (hmeaning : meaning (target.world state) args linMem = some outcome) :
+    ∃ next, target.step env state = some next ∧
+      target.ExitOk state (sp - BitVec.ofNat 64 target.retBytes)
+        (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden
+        (if isHidden then { outcome with results := [] } else outcome) next := by
+  change state.pc = _ at hpc
+  have hrun' : (state : MachState).exitStatus = none := hrun
+  obtain ⟨entry, hentry, rfl⟩ : ∃ entry, env.cEntryAt callee = some entry ∧
+      cCallMeaning env.oracle entry = meaning := by simpa [target] using hc
+  have hiddenEq : entry.hiddenResult = isHidden := by simpa [target, hentry] using hres
+  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
+  obtain ⟨machOut, machine, -⟩ := SelTarget.cCallMeaning_view (hidden := fun a => hidden a ||
+    inRange (sp.toNat - target.retBytes) target.retBytes a) view hmeaning
+  have machine' : cCallMeaning env.oracle entry state.world args state.mem = some machOut := machine
+  have hsp' : (state : MachState).get .sp = some sp := hsp
+  have regArgsEq : target.kit.conv.argRegs isHidden = cArgRegs := by cases isHidden <;> rfl
+  have regArgs := argsAt.regArgs
+  have stackArgs := argsAt.stackArgs
+  rw [regArgsEq] at regArgs stackArgs
+  obtain ⟨regs, stack⟩ := callC_args (regs := cArgRegs) hsp' regArgs stackArgs
+  let resMach := if isHidden then { machOut with results := [] } else machOut
+  let pcNext := SelTarget.codeAddr placement asm (i + 1)
+  have called : callC env state entry pcNext = some (state.returned resMach pcNext) := by
+    rw [count] at regs stack
+    simp [callC, hsp', aligned, hiddenEq, resMach, regs, stack, List.take_append_drop, machine']
+  refine ⟨_, (call_stepped placed hget hpc hrun' hsym).trans (by rw [hentry]; exact called), ?_⟩
+  have exitOk := (returned_exitStatus state resMach pcNext).trans hrun'
+  have spOk := (returned_get state resMach pcNext (by decide : Reg.sp ∉ callerSavedRegs)).trans hsp'
+  have savedOk := fun r hr => returned_get state resMach pcNext
+    ((by decide : ∀ r ∈ Reg.s0 :: regConv.calleeSaved, r ∉ callerSavedRegs) r hr)
+  cases isHidden
+  · exact SelTarget.ExitOk.of_cCall target rfl view hmeaning machine rfl exitOk spOk savedOk
+      (fun j h h' => returned_results state machOut pcNext j h (by
+        have e : target.kit.conv.results.length = 2 := rfl; omega)) rfl rfl fun _ => rfl
+  · exact SelTarget.ExitOk.of_cCallHidden target rfl view hmeaning machine rfl exitOk spOk savedOk
+      rfl rfl fun _ => rfl
 
 /-- **A call of C makes the call in one step, returning as its meaning says.** The step is
 `callC`: it reads the argument words that `ArgsAt` places in `a0` to `a7` and on the stack, makes
@@ -501,37 +550,10 @@ theorem ccall_step : ∀ env placement instrs asm state i sym callee (sp : BitVe
     meaning (target.world state) args linMem = some outcome →
     ∃ next, target.step env state = some next ∧
       target.ExitOk state (sp - BitVec.ofNat 64 target.retBytes)
-        (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden outcome next := by
-  intro env placement instrs asm (state : MachState) i sym callee sp meaning args linMem hidden outcome
-    placed hget hpc (hrun : state.exitStatus = none) hsym hc hnot hsp aligned _ _ _ _ argsAt view
-    hmeaning
-  change state.pc = _ at hpc
-  obtain ⟨entry, hentry, rfl⟩ : ∃ entry, env.cEntryAt callee = some entry ∧
-      cCallMeaning env.oracle entry = meaning := by simpa [target] using hc
-  have notHidden : entry.hiddenResult = false := by
-    simpa [target, hentry] using hnot rfl
-  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
-  obtain ⟨machOut, machine, -⟩ := SelTarget.cCallMeaning_view (hidden := fun a => hidden a ||
-    inRange (sp.toNat - target.retBytes) target.retBytes a) view hmeaning
-  have hsp' : state.get .sp = some sp := hsp
-  obtain ⟨regs, stack⟩ := callC_args (regs := cArgRegs) hsp' aligned argsAt.regArgs
-    argsAt.stackArgs
-  have called : callC env state entry (SelTarget.codeAddr placement asm (i + 1)) =
-      some (state.returned machOut (SelTarget.codeAddr placement asm (i + 1))) := by
-    have machine' : cCallMeaning env.oracle entry state.world args state.mem = some machOut :=
-      machine
-    rw [count] at regs stack
-    simp [callC, hsp', aligned, notHidden, regs, stack, List.take_append_drop, machine']
-  refine ⟨_, (call_stepped placed hget hpc hrun hsym).trans (by rw [hentry]; exact called), ?_⟩
-  exact SelTarget.ExitOk.of_cCall target rfl view hmeaning machine rfl
-    ((returned_exitStatus state machOut (SelTarget.codeAddr placement asm (i + 1))).trans hrun)
-    ((returned_get state machOut (SelTarget.codeAddr placement asm (i + 1))
-      (by decide : Reg.sp ∉ callerSavedRegs)).trans hsp')
-    (fun r hr => returned_get state machOut (SelTarget.codeAddr placement asm (i + 1))
-      ((by decide : ∀ r ∈ Reg.s0 :: regConv.calleeSaved, r ∉ callerSavedRegs) r hr))
-    (fun j h h' => returned_results state machOut (SelTarget.codeAddr placement asm (i + 1)) j h (by
-      have e : target.kit.conv.results.length = 2 := rfl
-      omega)) rfl rfl fun _ => rfl
+        (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden outcome next :=
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ placed hget hpc hrun hsym hc hnot hsp aligned _ _ _ _ argsAt view
+      hmeaning =>
+    ccall_step_aux false placed hget hpc hrun hsym hc (hnot rfl) hsp aligned argsAt view hmeaning
 
 /-- **A call of C that returns through a hidden pointer makes the call in one step**: `callC`
 reads the pointer and the other argument words from `a0` to `a7` and then from the stack, and
@@ -554,33 +576,10 @@ theorem hccall_step : ∀ env placement instrs asm state i sym callee (sp : BitV
     ∃ next, target.step env state = some next ∧
       target.ExitOk state (sp - BitVec.ofNat 64 target.retBytes)
         (SelTarget.codeAddr placement asm (i + 1)) target.retBytes hidden
-        { outcome with results := [] } next := by
-  intro env placement instrs asm (state : MachState) i sym callee sp meaning args linMem hidden
-    outcome _ placed hget hpc (hrun : state.exitStatus = none) hsym hc isHidden hsp aligned
-    _ _ _ _ argsAt view hmeaning
-  change state.pc = _ at hpc
-  obtain ⟨entry, hentry, rfl⟩ : ∃ entry, env.cEntryAt callee = some entry ∧
-      cCallMeaning env.oracle entry = meaning := by simpa [target] using hc
-  have isHidden : entry.hiddenResult = true := by simpa [target, hentry] using isHidden
-  obtain ⟨count, -⟩ := cCallMeaning_arity hmeaning
-  obtain ⟨machOut, machine, -⟩ := SelTarget.cCallMeaning_view (hidden := fun a => hidden a ||
-    inRange (sp.toNat - target.retBytes) target.retBytes a) view hmeaning
-  have machine' : cCallMeaning env.oracle entry state.world args state.mem = some machOut := machine
-  have hsp' : state.get .sp = some sp := hsp
-  obtain ⟨regs, stack⟩ := callC_args (regs := cArgRegs) hsp' aligned argsAt.regArgs
-    argsAt.stackArgs
-  have called : callC env state entry (SelTarget.codeAddr placement asm (i + 1)) =
-      some (state.returned { machOut with results := [] }
-        (SelTarget.codeAddr placement asm (i + 1))) := by
-    rw [count] at regs stack
-    simp [callC, hsp', aligned, isHidden, regs, stack, List.take_append_drop, machine']
-  refine ⟨_, (call_stepped placed hget hpc hrun hsym).trans (by rw [hentry]; exact called), ?_⟩
-  exact SelTarget.ExitOk.of_cCallHidden target rfl view hmeaning machine rfl
-    ((returned_exitStatus state { machOut with results := [] } (SelTarget.codeAddr placement asm (i + 1))).trans hrun)
-    ((returned_get state { machOut with results := [] } (SelTarget.codeAddr placement asm (i + 1)) (by decide : Reg.sp ∉ callerSavedRegs)).trans hsp')
-    (fun r hr => returned_get state { machOut with results := [] } (SelTarget.codeAddr placement asm (i + 1))
-      ((by decide : ∀ r ∈ Reg.s0 :: regConv.calleeSaved, r ∉ callerSavedRegs) r hr)) rfl rfl
-    fun _ => rfl
+        { outcome with results := [] } next :=
+  fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ placed hget hpc hrun hsym hc isHidden hsp aligned _ _ _ _
+      argsAt view hmeaning =>
+    ccall_step_aux true placed hget hpc hrun hsym hc isHidden hsp aligned argsAt view hmeaning
 
 /-- **`ecall` makes the system call.** At `ecall` with the registers ready, the machine makes the
 call the shared model makes, which ends the process at an exit and otherwise leaves its result in

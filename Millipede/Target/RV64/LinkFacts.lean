@@ -22,38 +22,11 @@ theorem stepEvents_nil {next : MachState} (running : next.exitStatus = none) :
     Link.StepEvents [] next.exitStatus.isSome := by
   simp [Link.StepEvents, Link.Reactor.cutAtExit, running]
 
-/-- A plain instruction other than a system call keeps the world and the exit status. -/
-theorem execBasic_world {state next : MachState} {pc : BitVec 64} {instr : Instr}
-    (hexec : execBasic state pc instr = some next) :
-    next.world = state.world ∧ next.exitStatus = state.exitStatus := by
-  cases instr <;> simp [execBasic, MachState.store, MachState.load, Option.bind_eq_some_iff] at hexec
-  case store =>
-    obtain ⟨_, -, _, ⟨_, -, _, hstore, rfl⟩, rfl⟩ := hexec
-    exact ⟨rfl, rfl⟩
-  all_goals repeat (obtain ⟨_, _, hexec⟩ := hexec)
-  all_goals simp_all
-
 /-- A system call the model supports has a number below `2^64`. -/
 theorem arity_lt {number arity : Nat} (h : linuxSyscallArity number = some arity) :
     number < 2 ^ 64 := by
   unfold linuxSyscallArity at h
   split at h <;> first | omega | cases h
-
-/-- **A call of C adds one event, which does not end the process.** The call appends the event of
-its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
-theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {pcNext : BitVec 64}
-    (called : callC env state entry pcNext = some next) :
-    next.exitStatus = state.exitStatus ∧ ∃ event : Event,
-      next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
-  simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
-  obtain ⟨sp, -, rest⟩ := called
-  split at rest
-  · simp at rest
-  simp only [Option.bind_eq_some_iff, Option.some.injEq] at rest
-  obtain ⟨regArgs, -, stackArgs, -, outcome, meant, rfl⟩ := rest
-  obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
-  refine ⟨returned_exitStatus .., event, ?_, by simp [Backend.linuxExits, named]⟩
-  split <;> exact grown
 
 /-- **A step adds at most one event, which ends the process exactly when the step does.** A step
 from a running state either keeps the world and the exit status, or makes a system call, whose one
@@ -100,14 +73,17 @@ theorem step_events {env : MachEnv} {state next : MachState}
           execBasic state (state.pc + BitVec.ofNat 64 instrLength) instr := by
         cases instr <;> first | rfl | exact absurd rfl isEcall
       rw [plain] at executed
-      obtain ⟨world, exit⟩ := execBasic_world executed
+      obtain ⟨world, exit, -⟩ := execBasic_kept executed
       exact ⟨[], by rw [world, List.append_nil], stepEvents_nil (by rw [exit, running])⟩
   | jalRel rd offset =>
     simp only [exec] at executed
     split at executed
     · -- a call of a C entry adds the event of its extern call
-      obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
-      exact ⟨[event], grown, by simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
+      obtain ⟨_, outcome, meant, rfl⟩ := callC_outcome executed
+      obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+      refine ⟨[event], ?_, by simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits,
+        named, returned_exitStatus, running]⟩
+      split <;> exact grown
     · simp only [pure, Option.some.injEq] at executed
       subst executed
       exact ⟨[], by simp, stepEvents_nil (by simpa using running)⟩

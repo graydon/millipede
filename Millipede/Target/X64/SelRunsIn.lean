@@ -27,35 +27,36 @@ abbrev MemKept := SelTarget.MemKept
 /-- A store, defined or not, keeps the code and the exit status. -/
 theorem MemKept.of_storeAt {state next : MachState} {count addr : Nat} {value : Option (BitVec 64)}
     (hstore : state.storeAt count addr value = some next) :
-    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   unfold MachState.storeAt storeWord at hstore
   split at hstore <;> (try split at hstore) <;>
     simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq, reduceCtorEq] at hstore
   all_goals first
     | (obtain ⟨_, rfl, rfl⟩ := hstore
-       exact ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl⟩)
+       exact ⟨SelTarget.MemKept.of_writeBytes _ (by assumption) (by simp [Memory.natBytes]), rfl,
+         rfl⟩)
     | (obtain ⟨_, h, _⟩ := hstore; exact h.elim)
-    | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl⟩)
+    | (subst hstore; exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩)
 
-/-- A push keeps the code and the exit status. -/
+/-- A push keeps the code, the exit status and the world. -/
 theorem MemKept.of_pushOpt {state next : MachState} {value : Option (BitVec 64)}
     (hpush : state.pushOpt value = some next) :
-    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
   obtain ⟨_, -, hstored⟩ := hpush
   have kept := MemKept.of_storeAt hstored
   exact kept
 
-/-- A plain instruction keeps the code and the exit status. -/
+/-- A plain instruction keeps the code, the exit status and the world. -/
 theorem MemKept.of_execPlain {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
     (hexec : execPlain state nextRip instr = some next) :
-    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus := by
+    MemKept state.mem next.mem ∧ next.exitStatus = state.exitStatus ∧ next.world = state.world := by
   cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
     MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
   case div =>
     split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
       obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;>
-      exact ⟨SelTarget.MemKept.refl _, rfl⟩
+      exact ⟨SelTarget.MemKept.refl _, rfl, rfl⟩
   all_goals grind [SelTarget.MemKept.refl, MemKept.of_storeAt, MemKept.of_pushOpt]
 
 /-- A system call as the shared model makes it keeps the code. -/
@@ -168,11 +169,6 @@ theorem execPlain_withRip (state : MachState) (rip next : BitVec 64) (instr : In
 /-- A push keeps the exit status. -/
 theorem MachState.pushOpt_exitStatus {state next : MachState} {value : Option (BitVec 64)}
     (hpush : state.pushOpt value = some next) : next.exitStatus = state.exitStatus :=
-  (MemKept.of_pushOpt hpush).2
-
-/-- A plain instruction keeps the exit status. -/
-theorem execPlain_exitStatus {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
-    (hexec : execPlain state nextRip instr = some next) : next.exitStatus = state.exitStatus :=
-  (MemKept.of_execPlain hexec).2
+  (MemKept.of_pushOpt hpush).2.1
 
 end Millipede.X64

@@ -29,22 +29,6 @@ theorem linuxSyscallArity_lt {number arity : Nat} (modelled : linuxSyscallArity 
   split at modelled <;> first | cases modelled | skip
   all_goals simp [BitVec.toNat_ofNat, *]
 
-/-- **A call of C adds one event, which does not end the process.** The call appends the event of
-its extern call, of a C function, which no Linux exit is, and keeps the exit status. -/
-theorem callC_events {env : MachEnv} {state next : MachState} {entry : CEntry} {pcNext : BitVec 64}
-    (called : callC env state entry pcNext = some next) :
-    next.exitStatus = state.exitStatus ∧ ∃ event : Event,
-      next.world = state.world ++ [event] ∧ Backend.linuxExits event.call = false := by
-  simp only [callC, bind, Option.bind_eq_some_iff, pure] at called
-  obtain ⟨sp, -, rest⟩ := called
-  split at rest
-  · simp at rest
-  simp only [Option.bind_eq_some_iff, Option.some.injEq] at rest
-  obtain ⟨regArgs, -, stackArgs, -, outcome, meant, rfl⟩ := rest
-  obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
-  refine ⟨returned_exitStatus .., event, ?_, by simp [Backend.linuxExits, named]⟩
-  split <;> exact grown
-
 /-- **A step adds at most one event, which ends the process exactly when the step does.** A step
 either keeps the world and the exit status, or makes a system call, whose one event ends the
 process when the call is `exit` or `exit_group`, and the step then records the exit status, or
@@ -106,8 +90,11 @@ theorem step_events {env : MachEnv} {state next : MachState}
     simp only [exec] at executed
     split at executed
     · -- a call of a C entry adds the event of its extern call
-      obtain ⟨exit, event, grown, notExit⟩ := callC_events executed
-      exact ⟨[event], grown, by simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]⟩
+      obtain ⟨_, outcome, meant, rfl⟩ := callC_outcome executed
+      obtain ⟨event, grown, named⟩ := cCallMeaning_event meant
+      refine ⟨[event], ?_, by simp [Link.StepEvents, Link.Reactor.cutAtExit, Backend.linuxExits,
+        named, returned_exitStatus, running]⟩
+      split <;> exact grown
     · simp only [pure, Option.some.injEq] at executed
       subst executed
       exact ⟨[], by simp, stepEvents_nil running⟩

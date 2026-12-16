@@ -160,6 +160,25 @@ theorem reactorInstrs_labelIndex (stub : ReactorStub) :
   show some ((prologue stub.rootBytes ++ [.movRR .rdi .rsp, .call stub.init] : List Instr).length + 0) = _
   simp
 
+/-- Zeroing a list of registers other than `rsp` leaves them `0` and keeps every other register,
+the memory, the definedness, the world and the exit status. -/
+theorem zeroRegs_runs : ∀ (regs : List Reg) (state : MachState), .rsp ∉ regs →
+    ∃ next : MachState, target.Straight (regs.map (.movRI · 0)) state next ∧
+      (∀ r, next.regs r = if r ∈ regs then some 0 else state.regs r) ∧
+      next.mem = state.mem ∧ next.undef = state.undef ∧
+      next.world = state.world ∧ next.exitStatus = state.exitStatus
+  | [], state, _ => ⟨state, .nil _, by simp, rfl, rfl, rfl, rfl⟩
+  | r :: rest, state, notRsp => by
+    have notR : r ≠ .rsp := fun h => notRsp (h ▸ List.mem_cons_self)
+    have head : target.Straight [.movRI r 0] state { state.setReg r 0 with rip := state.rip } :=
+      .cons _ _ _ _ _ rfl rfl (by simp [target, MachState.setReg, notR.symm]) (.nil _)
+    obtain ⟨next, run, regs, mem, undef, world, exit⟩ :=
+      zeroRegs_runs rest { state.setReg r 0 with rip := state.rip }
+        (fun h => notRsp (List.mem_cons_of_mem _ h))
+    refine ⟨next, head.append run, fun r' => ?_, mem, undef, world, exit⟩
+    rw [regs r']
+    by_cases m : r' ∈ rest <;> by_cases e : r' = r <;> simp_all [MachState.setReg]
+
 /-- The reactor's frame holds the root. -/
 theorem frameHoldsRoot (rootBytes : Nat) : rootBytes ≤ reactorStack rootBytes := by
   simp only [reactorStack, rootReserve, roundUp16]; omega
@@ -191,72 +210,67 @@ theorem prologue_state {start : MachState} {top low rootBytes : Nat}
       simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]; omega, by
       simp only [BitVec.toNat_ofNat]; rw [Nat.mod_eq_of_lt (by omega)]; omega⟩
   -- the six moves of zero keep `rsp`
-  obtain ⟨s6, run6, regs6, mem6, undef6, world6, exit6⟩ : ∃ s6 : MachState, target.Straight
-      [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0]
-      start s6 ∧ (∀ r, s6.regs r = if r ∈ Reg.rbp :: calleeSaved then some 0 else start.regs r) ∧
-      s6.mem = start.mem ∧ s6.undef = start.undef ∧ s6.world = start.world ∧
-      s6.exitStatus = start.exitStatus := by
-    refine ⟨_, .cons _ _ _ _ _ rfl rfl rfl (.cons _ _ _ _ _ rfl rfl rfl (.cons _ _ _ _ _ rfl rfl rfl
-      (.cons _ _ _ _ _ rfl rfl rfl (.cons _ _ _ _ _ rfl rfl rfl (.cons _ _ _ _ _ rfl rfl rfl
-      (.nil _)))))), fun r => ?_, rfl, rfl, rfl, rfl⟩
-    cases r <;> simp [MachState.setReg, calleeSaved]
+  obtain ⟨s6, run6, regs6, mem6, undef6, world6, exit6⟩ :=
+    zeroRegs_runs (Reg.rbp :: calleeSaved) start (by decide)
   have rsp6 : s6.regs .rsp = some (BitVec.ofNat 64 top) := by
     rw [regs6]; simp [calleeSaved, rsp]
   -- the push of the zero `rbp`, the link of the frame, the reserve of the root and the zero `rax`
   have minus8 : BitVec.ofNat 64 top - 8 = BitVec.ofNat 64 (top - 8) :=
     ofNat_sub_ofNat (b := 8) (by omega) (by omega)
-  have minus8' : BitVec.ofNat 64 top - 8#64 = BitVec.ofNat 64 (top - 8) := minus8
   have pushWritable : s6.mem.writable (BitVec.ofNat 64 top - 8).toNat 8 = true := by
     rw [minus8, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), mem6]
     exact Backend.SelTarget.writable_sub stack (by omega) (by omega)
   have rootAt : BitVec.ofNat 64 (top - 8) - BitVec.ofNat 64 (rootReserve rootBytes) =
       BitVec.ofNat 64 (top - reactorStack rootBytes) := by
-    rw [ofNat_sub_ofNat (by omega) (by omega), reserve]
-    congr 1
-    omega
-  obtain ⟨s10, run10, regs10, rsp10, rax10, regions10, undef10, world10, exit10⟩ : ∃ s10 : MachState,
-      target.RunsIn (top - reactorStack rootBytes) top
-        [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
-          .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve rootBytes), .movRI .rax 0]
-        start s10 ∧
-      (∀ r, r ∈ Reg.rbp :: calleeSaved → (s10.regs r).isSome) ∧
-      s10.regs .rsp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) ∧
-      s10.regs .rax = some 0 ∧ s10.mem.regions = start.mem.regions ∧ (∀ a, s10.undef a = false) ∧
-      s10.world = start.world ∧ s10.exitStatus = start.exitStatus := by
-    have pushed := push_eq 0 rsp6 pushWritable
-    simp only [MachState.push] at pushed
-    have rbp6 : s6.regs .rbp = some 0 := by rw [regs6]; rfl
-    let s7 : MachState := { (s6.setReg .rsp (BitVec.ofNat 64 top - 8)).stored 8
-      (BitVec.ofNat 64 top - 8).toNat 0 with rip := s6.rip }
-    let s8 : MachState := { s7.setReg .rbp (BitVec.ofNat 64 (top - 8)) with rip := s7.rip }
-    let s9 : MachState := { s8.setReg .rsp (BitVec.ofNat 64 (top - 8) -
-        BitVec.ofInt 64 (rootReserve rootBytes)) with
-      flags := (AluOp.sub.eval (BitVec.ofNat 64 (top - 8))
-        (BitVec.ofInt 64 (rootReserve rootBytes))).flags, rip := s8.rip }
-    have rsp7 : s7.regs .rsp = some (BitVec.ofNat 64 (top - 8)) := by
-      simp [s7, MachState.setReg, minus8']
-    have rsp8 : s8.regs .rsp = some (BitVec.ofNat 64 (top - 8)) := by
-      simpa [s8, MachState.setReg] using rsp7
-    have rsp9 : s9.regs .rsp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) := by
-      simp [s9, MachState.setReg, rootAt]
-    refine ⟨_, (run6.runsIn (inBounds _ _ rsp (by omega) (Nat.le_refl _))).append
+    rw [ofNat_sub_ofNat (by omega) (by omega), reserve]; congr 1; omega
+  have pushed := push_eq 0 rsp6 pushWritable
+  simp only [MachState.push] at pushed
+  have rbp6 : s6.regs .rbp = some 0 := by rw [regs6]; rfl
+  let s7 : MachState := { (s6.setReg .rsp (BitVec.ofNat 64 top - 8)).stored 8
+    (BitVec.ofNat 64 top - 8).toNat 0 with rip := s6.rip }
+  let s8 : MachState := { s7.setReg .rbp (BitVec.ofNat 64 (top - 8)) with rip := s7.rip }
+  let s9 : MachState := { s8.setReg .rsp (BitVec.ofNat 64 (top - 8) -
+      BitVec.ofInt 64 (rootReserve rootBytes)) with
+    flags := (AluOp.sub.eval (BitVec.ofNat 64 (top - 8))
+      (BitVec.ofInt 64 (rootReserve rootBytes))).flags, rip := s8.rip }
+  let s10 : MachState := { s9.setReg .rax 0 with rip := s9.rip }
+  have rsp7 : s7.regs .rsp = some (BitVec.ofNat 64 (top - 8)) := by
+    simp [s7, MachState.setReg,
+      show BitVec.ofNat 64 top - 8#64 = BitVec.ofNat 64 (top - 8) from minus8]
+  have rsp8 : s8.regs .rsp = some (BitVec.ofNat 64 (top - 8)) := by
+    simpa [s8, MachState.setReg] using rsp7
+  have rsp9 : s9.regs .rsp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) := by
+    simp [s9, MachState.setReg, rootAt]
+  have rsp10 : s10.regs .rsp = some (BitVec.ofNat 64 (top - reactorStack rootBytes)) := by
+    simpa [s10, MachState.setReg] using rsp9
+  have rax10 : s10.regs .rax = some 0 := by simp [s10, MachState.setReg]
+  have regions10 : s10.mem.regions = start.mem.regions := by
+    simp [s10, s9, s8, s7, MachState.setReg, mem6]
+  have world10 : s10.world = start.world := by simp [s10, s9, s8, s7, MachState.setReg, world6]
+  have exit10 : s10.exitStatus = start.exitStatus := by
+    simp [s10, s9, s8, s7, MachState.setReg, exit6]
+  have regs10 : ∀ r ∈ Reg.rbp :: calleeSaved, (s10.regs r).isSome := by
+    intro r member
+    rcases List.mem_cons.mp member with rfl | member
+    · simp [s10, s9, s8, MachState.setReg]
+    · have hne : r ≠ .rax ∧ r ≠ .rsp ∧ r ≠ .rbp := by revert r; decide
+      simp [s10, s9, s8, s7, MachState.setReg, hne, regs6, member]
+  have undef10 : ∀ a, s10.undef a = false := fun a => by
+    simp only [s10, s9, s8, s7, MachState.stored_undef, MachState.setReg]
+    split <;> simp [undef6, defined]
+  have run10 : target.RunsIn (top - reactorStack rootBytes) top
+      [.movRI .rbp 0, .movRI .rbx 0, .movRI .r12 0, .movRI .r13 0, .movRI .r14 0, .movRI .r15 0,
+        .push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve rootBytes), .movRI .rax 0]
+      start s10 :=
+    (run6.runsIn (inBounds _ _ rsp (by omega) (Nat.le_refl _))).append
       (.cons _ _ _ s7 _ (inBounds _ _ rsp6 (by omega) (Nat.le_refl _)) rfl
         (by show execPlain s6 s6.rip (.push .rbp) = _; rw [execPlain, rbp6, pushed]; rfl)
       (.cons _ _ _ s8 _ (inBounds _ _ rsp7 (by omega) (by omega)) rfl
         (by simp [target, execPlain, rsp7, s8])
       (.cons _ _ _ s9 _ (inBounds _ _ rsp8 (by omega) (by omega)) rfl
         (by simp [target, execPlain, rsp8, s9, AluOp.eval])
-      (.cons _ _ _ _ _ (inBounds _ _ rsp9 (Nat.le_refl _) (by omega)) rfl rfl
-      (.nil _ (inBounds _ _ (by simpa [MachState.setReg] using rsp9) (Nat.le_refl _)
-        (by omega))))))), ?_, by simpa [MachState.setReg] using rsp9, by simp [MachState.setReg],
-      by simp [s9, s8, s7, MachState.setReg, mem6], fun a => ?_,
-      by simp [s9, s8, s7, MachState.setReg, world6], by simp [s9, s8, s7, MachState.setReg, exit6]⟩
-    · intro r member
-      have notRsp : r ≠ .rsp := by
-        simp [calleeSaved] at member; rcases member with rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-      cases r <;> simp_all [s9, s8, s7, MachState.setReg, calleeSaved]
-    · simp only [s9, s8, s7, MachState.stored_undef, MachState.setReg]
-      split <;> simp [undef6, defined]
+      (.cons _ _ _ s10 _ (inBounds _ _ rsp9 (Nat.le_refl _) (by omega)) rfl rfl
+      (.nil _ (inBounds _ _ rsp10 (Nat.le_refl _) (by omega)))))))
   -- the stores of zero, words and then bytes
   have rootFits : top - reactorStack rootBytes + rootBytes + 8 ≤ top := by omega
   have rspNat : (BitVec.ofNat 64 (top - reactorStack rootBytes)).toNat = top - reactorStack rootBytes := by
