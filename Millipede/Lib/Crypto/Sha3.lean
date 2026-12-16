@@ -1,0 +1,1604 @@
+module
+
+public import Millipede.Meta
+
+/-!
+# SHA-3 and SHAKE in constant-time mode
+
+This module implements FIPS 202 Keccak-f[1600], SHA3-256, SHA3-512, SHAKE128, and SHAKE256 in
+constant-time mode (`set_option mp.constantTime true`), generic over a secrecy label `ℓ`, and
+proves each operation against a pure Lean FIPS 202 specification.
+
+The pure specification defines `keccakF1600Spec`, `absorbSpec`, `squeezeBytes`, `sha3_256Spec`,
+`sha3_512Spec`, `shake128Spec`, and `shake256Spec` over `List UInt64` and `List UInt8`. The
+tables `rcList` and `rhoOffsets` are proved equal to the FIPS 202 Algorithm 5 LFSR (`rcGen`) and
+Algorithm 2 offset recurrence (`rhoGen`).
+
+The verified Millipede functions `keccakF1600`, `absorb`, `squeeze`, `sha3_256`, `sha3_512`,
+`shake128`, and `shake256` take slices and arrays tagged with `Labeled ℓ` and run without
+secret-dependent branches, loop bounds, or array indices.
+-/
+
+set_option experimental.vcgen true
+set_option mp.constantTime true
+
+namespace Millipede.Lib.Crypto.Sha3
+
+open Millipede
+
+-- The secrecy label shared by all generic Keccak and sponge routines.
+variable {ℓ : Secrecy}
+
+/-! ## FIPS 202 parameters -/
+
+/-- The lanes of a Keccak-f[1600] state, a 5 by 5 matrix of 64-bit words. -/
+public abbrev stateWords : Nat := 25
+
+/-- The rounds of Keccak-f[1600]. -/
+public abbrev roundCount : Nat := 24
+
+/-- The rate in bytes of SHA3-256 and SHAKE256, 1088 bits. -/
+public abbrev sha3_256Rate : Nat := 136
+
+/-- The rate in bytes of SHA3-512, 576 bits. -/
+public abbrev sha3_512Rate : Nat := 72
+
+/-- The rate in bytes of SHAKE128, 1344 bits. -/
+public abbrev shake128Rate : Nat := 168
+
+/-- The rate in bytes of SHAKE256, 1088 bits. -/
+public abbrev shake256Rate : Nat := 136
+
+/-- The digest length in bytes of SHA3-256. -/
+public abbrev sha3_256Len : Nat := 32
+
+/-- The digest length in bytes of SHA3-512. -/
+public abbrev sha3_512Len : Nat := 64
+
+/-- The domain suffix byte of SHA-3 (`01` followed by the `1` of `pad10*1`). -/
+public abbrev sha3Domain : UInt8 := 0x06
+
+/-- The domain suffix byte of SHAKE (`1111` followed by the `1` of `pad10*1`). -/
+public abbrev shakeDomain : UInt8 := 0x1f
+
+/-- The final bit of `pad10*1` in the last byte of a padded block. -/
+public abbrev padFinalBit : UInt8 := 0x80
+
+/-- The largest rate in bytes among the FIPS 202 instances, SHAKE128's 168 bytes. -/
+public abbrev maxRate : Nat := 168
+
+/-- The largest number of lanes in a rate block among the FIPS 202 instances. -/
+public abbrev maxRateLanes : Nat := 21
+
+/-- The longest message accepted in one call, 65536 bytes. -/
+public abbrev maxMsgLen : Nat := 65536
+
+/-- The most full message blocks absorbed before the padded tail, `65536 / 72`. -/
+public abbrev maxMsgBlocks : Nat := 911
+
+/-- The longest output accepted by `squeeze`, `shake128`, and `shake256`, 65536 bytes. -/
+public abbrev maxOutLen : Nat := 65536
+
+/-- The most output blocks squeezed in one call, `(65536 + 71) / 72`. -/
+public abbrev maxOutBlocks : Nat := 911
+
+/-! ## FIPS 202 specification -/
+
+/-- The 24 round constants of Keccak-f[1600] from FIPS 202 Section 3.2.5. -/
+@[expose] public def rcList : List UInt64 :=
+  [0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
+   0x000000000000808b, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+   0x000000000000008a, 0x0000000000000088, 0x0000000080008009, 0x000000008000000a,
+   0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
+   0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
+   0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008]
+
+/-- One step of the 8-bit LFSR of FIPS 202 Algorithm 5 (`rc`). -/
+@[expose] public def rcLfsrStep (s : Nat) : Nat :=
+  let s1 := s * 2
+  if s1 &&& 0x100 != 0 then s1 ^^^ 0x171 else s1
+
+/-- Round constant `r` generated from FIPS 202 Algorithm 5. -/
+@[expose] public def rcGen (r : Nat) : UInt64 :=
+  let s0 := Nat.repeat rcLfsrStep (r * 7) 1
+  ((List.range 7).foldl
+    (fun (p : UInt64 × Nat) j =>
+      let acc := if p.2 &&& 1 == 1 then p.1 ||| ((1 : UInt64) <<< UInt64.ofNat (2 ^ j - 1)) else p.1
+      (acc, rcLfsrStep p.2))
+    (0, s0)).1
+
+/-- `rcList` agrees with the FIPS 202 Algorithm 5 generator for all 24 rounds. -/
+public theorem rcList_eq : rcList = (List.range 24).map rcGen := by decide
+
+/-- The 25 lane rotation offsets of Keccak-f[1600] (`rho`) in row-major `(x + 5 * y)` order. -/
+@[expose] public def rhoOffsets : List Nat :=
+  [ 0,  1, 62, 28, 27,
+   36, 44,  6, 55, 20,
+    3, 10, 43, 25, 39,
+   41, 45, 15, 21,  8,
+   18,  2, 61, 56, 14]
+
+/-- The FIPS 202 Algorithm 2 recurrence for `rho` offsets. -/
+@[expose] public def rhoGen : List Nat :=
+  let rec go : Nat → Nat → Nat → Nat → List Nat → List Nat
+    | 0, _, _, _, tbl => tbl
+    | k + 1, t, x, y, tbl =>
+      go k (t + 1) y ((2 * x + 3 * y) % 5) (tbl.set (x + 5 * y) (((t + 1) * (t + 2) / 2) % 64))
+  go 24 0 1 0 (List.replicate 25 0)
+
+/-- `rhoOffsets` agrees with the FIPS 202 Algorithm 2 recurrence. -/
+public theorem rhoOffsets_eq : rhoOffsets = rhoGen := by decide
+
+/-- Source lane index for combined `rho` and `pi` at destination lane `i`. -/
+@[expose] public def piSrcList : List Nat :=
+  (List.range 25).map fun i => ((i % 5 + 3 * (i / 5)) % 5) + 5 * (i % 5)
+
+/-- Rotation offset for combined `rho` and `pi` at destination lane `i`. -/
+@[expose] public def piRotList : List Nat :=
+  piSrcList.map fun s => rhoOffsets.getD s 0
+
+/-- Lane `i` of state `st`, defaulting to 0 past the end. -/
+@[expose] public def lane (st : List UInt64) (i : Nat) : UInt64 := st.getD i 0
+
+/-- Rotate 64-bit word `x` left by `r % 64` bits. -/
+@[expose] public def rotl64Spec (x : UInt64) (r : Nat) : UInt64 :=
+  let s := r % 64
+  if s = 0 then x else (x <<< UInt64.ofNat s) ||| (x >>> UInt64.ofNat (64 - s))
+
+/-- Column parity `C[x]` in FIPS 202 `theta`. -/
+@[expose] public def thetaCol (st : List UInt64) (x : Nat) : UInt64 :=
+  lane st x ^^^ lane st (x + 5) ^^^ lane st (x + 10) ^^^ lane st (x + 15) ^^^ lane st (x + 20)
+
+/-- Theta adjustment `D[x]` from the five column parities `c`. -/
+@[expose] public def thetaD (c : List UInt64) (x : Nat) : UInt64 :=
+  lane c ((x + 4) % 5) ^^^ rotl64Spec (lane c ((x + 1) % 5)) 1
+
+/-- FIPS 202 `theta` step on a 25-lane state. -/
+@[expose] public def thetaSpec (st : List UInt64) : List UInt64 :=
+  let c := (List.range 5).map (thetaCol st)
+  let d := (List.range 5).map (thetaD c)
+  (List.range 25).map fun i => lane st i ^^^ lane d (i % 5)
+
+/-- Combined FIPS 202 `rho` and `pi` steps on a 25-lane state. -/
+@[expose] public def rhoPiSpec (st : List UInt64) : List UInt64 :=
+  (List.range 25).map fun i => rotl64Spec (lane st (piSrcList.getD i 0)) (piRotList.getD i 0)
+
+/-- One lane of FIPS 202 `chi` at index `i`. -/
+@[expose] public def chiLane (b : List UInt64) (i : Nat) : UInt64 :=
+  let row := (i / 5) * 5
+  let x := i % 5
+  lane b (row + x) ^^^ (~~~lane b (row + (x + 1) % 5) &&& lane b (row + (x + 2) % 5))
+
+/-- Combined FIPS 202 `chi` and `iota` steps on a 25-lane state. -/
+@[expose] public def chiIotaSpec (rc : UInt64) (b : List UInt64) : List UInt64 :=
+  let c := (List.range 25).map (chiLane b)
+  c.set 0 (lane c 0 ^^^ rc)
+
+/-- One Keccak-f[1600] round with round constant `rc`. -/
+@[expose] public def keccakRoundSpec (st : List UInt64) (rc : UInt64) : List UInt64 :=
+  chiIotaSpec rc (rhoPiSpec (thetaSpec st))
+
+/-- First `n` rounds of Keccak-f[1600] starting from `st`. -/
+@[expose] public def keccakRoundsSpec : Nat → List UInt64 → List UInt64
+  | 0, st => st
+  | n + 1, st => keccakRoundSpec (keccakRoundsSpec n st) (rcList.getD n 0)
+
+/-- Full 24-round Keccak-f[1600] permutation. -/
+@[expose] public def keccakF1600Spec (st : List UInt64) : List UInt64 :=
+  keccakRoundsSpec roundCount st
+
+/-! ## Keccak tables and proofs -/
+
+/-- Round constants table evaluated at elaboration. -/
+mp table rcTab : Arr UInt64 24 := Arr.ofFn fun r => rcList.getD r 0
+
+/-- Source index table for `rho`/`pi` evaluated at elaboration. -/
+mp table piSrcTab : Arr UInt8 25 := Arr.ofFn fun i => (piSrcList.getD i 0).toUInt8
+
+/-- Rotation offset table for `rho`/`pi` evaluated at elaboration. -/
+mp table piRotTab : Arr UInt8 25 := Arr.ofFn fun i => (piRotList.getD i 0).toUInt8
+
+theorem piSrc_lt : ∀ i < 25, (piSrcList.getD i 0).toUInt8.toNat < 25 := by decide
+theorem piRot_lt : ∀ i < 25, (piRotList.getD i 0).toUInt8.toNat < 64 := by decide
+theorem piSrc_val : ∀ i < 25, (piSrcList.getD i 0).toUInt8.toNat = piSrcList.getD i 0 := by decide
+theorem piRot_val : ∀ i < 25, (piRotList.getD i 0).toUInt8.toNat = piRotList.getD i 0 := by decide
+
+theorem piSrcTab_lt (i : Nat) (hi : i < 25) : piSrcTab[i].toNat < 25 := by
+  rw [piSrcTab.get i hi]; exact piSrc_lt i hi
+theorem piRotTab_lt (i : Nat) (hi : i < 25) : piRotTab[i].toNat < 64 := by
+  rw [piRotTab.get i hi]; exact piRot_lt i hi
+
+theorem toNat_and_63_lt (x : UInt64) : (x &&& 63).toNat < 64 :=
+  Nat.lt_of_le_of_lt (UInt64.toNat_and x 63 ▸ Nat.and_le_right) (by decide)
+
+theorem toNat_rotl64 (x r : UInt64) (hr : r.toNat < 64) :
+    ((x <<< r) ||| (x >>> ((64 - r) &&& 63))).toNat = (rotl64Spec x r.toNat).toNat := by
+  by_cases h0 : r.toNat = 0
+  · have hr0 : r = 0 := UInt64.toNat_inj.mp h0
+    subst hr0
+    simp only [rotl64Spec, UInt64.toNat_zero, Nat.zero_mod, ↓reduceIte, UInt64.sub_zero]
+    have h64 : ((64 : UInt64) &&& 63) = 0 := by decide
+    have hshl : x <<< (0 : UInt64) = x := UInt64.toNat_inj.mp (by simp)
+    have hshr : x >>> (0 : UInt64) = x := UInt64.toNat_inj.mp (by simp)
+    rw [h64, hshl, hshr, UInt64.toNat_or, Nat.or_self]
+  · have hs : r.toNat % 64 = r.toNat := Nat.mod_eq_of_lt hr
+    have hsub : ((64 - r) &&& 63) = UInt64.ofNat (64 - r.toNat) := by
+      apply UInt64.toNat_inj.mp
+      rw [UInt64.toNat_and, UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le]; simp; omega)]
+      simp only [UInt64.reduceToNat, show UInt64.toNat 63 = 2 ^ 6 - 1 from rfl,
+        Nat.and_two_pow_sub_one_eq_mod, UInt64.toNat_ofNat']
+      omega
+    have hr' : UInt64.ofNat r.toNat = r := UInt64.ofNat_toNat
+    simp only [rotl64Spec, hs, h0, ↓reduceIte, hr', hsub]
+
+set_option mp.autoProve false in
+-- Branchless 64-bit left rotation by public count `r < 64`.
+public mp def inline rotl64 (x : Labeled ℓ UInt64) (r : UInt64) requires r < 64
+    ensures result = (rotl64Spec (UInt64.ofNat x) r).toNat : Labeled ℓ UInt64 :=
+  (x <<< r) ||| (x >>> ((64 -% r) &&& 63))
+
+mp prove rotl64 by
+  mp_vcgen
+  mp_case post =>
+    simp only [rotl64.Pre, rotl64.Post, Scalar.toNat_u64] at *
+    simpa [UInt64.ofNat_toNat] using toNat_rotl64 x r (by omega)
+  · exfalso
+    have h := toNat_and_63_lt (64 - r)
+    simp only [Scalar.toNat_u64] at *
+    contradiction
+  · simp only [rotl64.Pre, Scalar.toNat_u64] at *
+    omega
+
+theorem eq_of_rotl64_post {x r y : UInt64} (h : rotl64.Post x r y) :
+    y = rotl64Spec x r.toNat := by
+  simp only [rotl64.Post, UInt64.ofNat_toNat] at h
+  exact UInt64.toNat_inj.mp h
+
+theorem lane_toList {n : Nat} (v : Vector UInt64 n) (i : Nat) (h : i < n) :
+    lane v.toList i = v[i] := by
+  simp [lane, List.getD_eq_getElem?_getD, h]
+
+theorem thetaCol_eq (st : Vector UInt64 25) (x : Nat) (hx : x < 5) :
+    st[x] ^^^ st[x + 5] ^^^ st[x + 10] ^^^ st[x + 15] ^^^ st[x + 20] = thetaCol st.toList x := by
+  rw [thetaCol, lane_toList st x (by omega), lane_toList st (x + 5) (by omega),
+    lane_toList st (x + 10) (by omega), lane_toList st (x + 15) (by omega),
+    lane_toList st (x + 20) (by omega)]
+
+theorem thetaD_eq (c : Vector UInt64 5) (x : Nat) :
+    c[(x + 4) % 5] ^^^ rotl64Spec c[(x + 1) % 5] 1 = thetaD c.toList x := by
+  rw [thetaD, lane_toList c ((x + 4) % 5) (Nat.mod_lt _ (by decide)),
+    lane_toList c ((x + 1) % 5) (Nat.mod_lt _ (by decide))]
+
+theorem vector_set5 {n : Nat} (v : Vector UInt64 n) (k0 k1 k2 k3 k4 : Nat)
+    (hk0 : k0 < n) (hk1 : k1 < n) (hk2 : k2 < n) (hk3 : k3 < n) (hk4 : k4 < n)
+    (h01 : k0 ≠ k1) (h02 : k0 ≠ k2) (h03 : k0 ≠ k3) (h04 : k0 ≠ k4)
+    (h12 : k1 ≠ k2) (h13 : k1 ≠ k3) (h14 : k1 ≠ k4)
+    (h23 : k2 ≠ k3) (h24 : k2 ≠ k4) (h34 : k3 ≠ k4)
+    (a0 a1 a2 a3 a4 : UInt64) (i : Nat) (hi : i < n) :
+    (((((v.set k0 a0 hk0).set k1 a1 hk1).set k2 a2 hk2).set
+        k3 a3 hk3).set k4 a4 hk4)[i] =
+      if i = k0 then a0 else if i = k1 then a1 else if i = k2 then a2
+      else if i = k3 then a3 else if i = k4 then a4 else v[i] := by
+  simp only [Vector.getElem_set]
+  by_cases h4 : k4 = i
+  · simp [h4, show i ≠ k0 by omega, show i ≠ k1 by omega,
+      show i ≠ k2 by omega, show i ≠ k3 by omega]
+  by_cases h3 : k3 = i
+  · simp [h4, h3, show i ≠ k0 by omega, show i ≠ k1 by omega, show i ≠ k2 by omega]
+  by_cases h2 : k2 = i
+  · simp [h4, h3, h2, show i ≠ k0 by omega, show i ≠ k1 by omega]
+  by_cases h1 : k1 = i
+  · simp [h4, h3, h2, h1, show i ≠ k0 by omega]
+  by_cases h0 : k0 = i
+  · simp [h4, h3, h2, h1, h0]
+  simp [h4, h3, h2, h1, h0, show i ≠ k0 by omega, show i ≠ k1 by omega,
+    show i ≠ k2 by omega, show i ≠ k3 by omega, show i ≠ k4 by omega]
+
+set_option mp.autoProve false in
+-- FIPS 202 `theta` step on `st`.
+mp def keccakTheta (st : &mut Arr (Labeled ℓ UInt64) 25)
+    ensures st'.toList = thetaSpec st.toList : Unit := do
+  let mut c : Arr (Labeled ℓ UInt64) 5 := .replicate _ 0
+  for k in 0...<5 invariant pref _ =>
+      ∀ j, j < 5 → lane c'.toList j = if j < pref.length then thetaCol st.toList j else 0 do
+    c[k] := st[k] ^^^ st[k + 5] ^^^ st[k + 10] ^^^ st[k + 15] ^^^ st[k + 20]
+  for x in 0...<5 invariant pref _ =>
+      ∀ y j, y < 5 → j < 5 → lane st'.toList (j + 5 * y) =
+        if j < pref.length then lane st.toList (j + 5 * y) ^^^ thetaD c.toList j
+        else lane st.toList (j + 5 * y) do
+    let d := c[(x + 4) % 5] ^^^ rotl64 c[(x + 1) % 5] 1
+    st[x] := st[x] ^^^ d
+    st[x + 5] := st[x + 5] ^^^ d
+    st[x + 10] := st[x + 10] ^^^ d
+    st[x + 15] := st[x + 15] ^^^ d
+    st[x + 20] := st[x + 20] ^^^ d
+
+mp prove keccakTheta by
+  mp_vcgen
+  mp_case obligation =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp_all [Scalar.toNat_usize, Scalar.bound_usize, sizeMax]
+    try omega
+  mp_case pre =>
+    have := Range.split_usize hsplit
+    simp_all [rotl64.Pre, Scalar.toNat_usize]
+    try omega
+  mp_case loop_entry.k =>
+    have h : ∀ (j : Nat), j < 5 → lane ([0, 0, 0, 0, 0] : List UInt64) j = 0 := by decide
+    exact h _ ‹_›
+  mp_case loop_step.k =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    intro j hj
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ j hj, Vector.getElem_set]
+    by_cases hjp : j = pref.length
+    · subst hjp
+      rw [if_pos rfl, if_pos (Nat.lt_succ_self _), thetaCol_eq st _ hj]
+    · rw [if_neg (Ne.symm hjp)]
+      have hp := ‹∀ j, j < 5 → _› j hj
+      rw [lane_toList _ j hj] at hp
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+  mp_case loop_entry.x => simp
+  mp_case loop_step.x =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    have hd : ∀ (c : Vector UInt64 5) r, rotl64.Post (c[(pref.length + 1) % 5]) 1 r →
+        c[(pref.length + 4) % 5] ^^^ r = thetaD c.toList pref.length := by
+      intro c r hr
+      have h := eq_of_rotl64_post hr
+      simp only [UInt64.reduceToNat] at h
+      rw [h, thetaD_eq]
+    intro y j hy hj
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ (j + 5 * y) (by omega), vector_set5 _ _ _ _ _ _ _ _ _ _ _
+      (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
+      (by omega) (by omega) (by omega) (by omega)]
+    by_cases hjp : j = pref.length
+    · have hrhs : j < pref.length + 1 := by omega
+      rw [if_pos hrhs]
+      subst hjp
+      have hprev := ‹∀ y j, y < 5 → j < 5 → _› y pref.length hy hj
+      rw [if_neg (Nat.lt_irrefl _), lane_toList _ _ (by omega)] at hprev
+      have hdd := hd _ _ ‹rotl64.Post _ 1 _›
+      rcases (show y = 0 ∨ y = 1 ∨ y = 2 ∨ y = 3 ∨ y = 4 by omega) with rfl | rfl | rfl | rfl | rfl
+      · rw [if_pos (by omega)]; simp only [Nat.mul_zero, Nat.add_zero] at hprev ⊢; rw [hprev, hdd]
+      · rw [if_neg (by omega), if_pos (by omega)]; simp [hprev, hdd]
+      · rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]; simp [hprev, hdd]
+      · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]; simp [hprev, hdd]
+      · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+        simp only [show pref.length + 5 * 4 = pref.length + 20 by omega] at hprev ⊢
+        simp [hprev, hdd]
+    · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+      have hprev := ‹∀ y j, y < 5 → j < 5 → _› y j hy hj
+      rw [lane_toList _ _ (by omega)] at hprev
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hprev
+  mp_case loop_exit.x =>
+    have hc : ∀ j, j < 5 → lane c'.toList j = if j < 5 then thetaCol st.toList j else 0 := by
+      simpa [length_range_usize] using ‹∀ j, j < 5 → _›
+    have hcx : c'.toList = (List.range 5).map (thetaCol st.toList) := by
+      apply List.ext_getElem (by simp)
+      intro j hj _
+      simp only [Vector.length_toList] at hj
+      simpa [lane, List.getD_eq_getElem?_getD, hj] using hc j hj
+    apply List.ext_getElem (by simp [thetaSpec])
+    intro i hi _
+    simp only [Vector.length_toList] at hi
+    have hstep := ‹∀ y j, y < 5 → j < 5 → _› (i / 5) (i % 5) (by omega) (by omega)
+    simp only [length_range_usize, show i % 5 < 5 by omega, ↓reduceIte,
+      show i % 5 + 5 * (i / 5) = i by omega] at hstep
+    rw [lane_toList _ i hi] at hstep
+    simp [thetaSpec, ← hcx, hstep, lane, List.getD_eq_getElem?_getD, show i % 5 < 5 by omega]
+
+set_option mp.autoProve false in
+-- Combined FIPS 202 `rho` and `pi` steps on `st`.
+mp def keccakRhoPi (st : &mut Arr (Labeled ℓ UInt64) 25)
+    ensures st'.toList = rhoPiSpec st.toList : Unit := do
+  let piSrc := piSrcTab.make ()
+  let piRot := piRotTab.make ()
+  let mut b : Arr (Labeled ℓ UInt64) 25 := .replicate _ 0
+  for i in 0...<25 invariant pref _ =>
+      ∀ j, j < 25 → lane b'.toList j =
+        if j < pref.length then rotl64Spec (lane st.toList (piSrcList.getD j 0)) (piRotList.getD j 0)
+        else 0 do
+    let s := piSrc[i].toUsize
+    let r := piRot[i].toUInt64
+    b[i] := rotl64 st[s] r
+  for k in 0...<25 invariant pref _ =>
+      ∀ j, j < 25 → lane st'.toList j =
+        if j < pref.length then lane b.toList j else lane st.toList j do
+    st[k] := b[k]
+
+mp prove keccakRhoPi by
+  mp_vcgen
+  all_goals (try simp only [piSrcTab.make.Post, piRotTab.make.Post] at *)
+  all_goals (try subst_vars)
+  mp_case obligation =>
+    exfalso
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp only [rotl64.Pre, Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize, sizeMax,
+      UInt8.toNat_toUInt64] at *
+    first
+      | exact absurd (piSrcTab_lt _ (by omega)) ‹¬ _›
+      | exact absurd (piRotTab_lt _ (by omega)) ‹¬ _›
+      | omega
+  mp_case pre =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    first
+      | (simp only [piSrcTab.make.Pre]; try trivial)
+      | (simp only [piRotTab.make.Pre]; try trivial)
+      | (simp only [rotl64.Pre, UInt8.toNat_toUInt64] at *; exact piRotTab_lt _ (by omega))
+  mp_case loop_entry.i =>
+    have h : ∀ (j : Nat), j < 25 →
+        lane ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] :
+          List UInt64) j = 0 := by decide
+    exact h _ ‹_›
+  mp_case loop_step.i =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    have hs : piSrcTab[pref.length].toNat = piSrcList.getD pref.length 0 := by
+      rw [piSrcTab.get _ (by omega)]; exact piSrc_val _ (by omega)
+    have hr : piRotTab[pref.length].toUInt64.toNat = piRotList.getD pref.length 0 := by
+      rw [UInt8.toNat_toUInt64, piRotTab.get _ (by omega)]; exact piRot_val _ (by omega)
+    intro j hj
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ j hj, Vector.getElem_set]
+    by_cases hjp : j = pref.length
+    · subst hjp
+      rw [if_pos rfl, if_pos (Nat.lt_succ_self _), eq_of_rotl64_post h_rotl64, hr,
+        ← lane_toList st _ (by assumption), hs]
+    · rw [if_neg (Ne.symm hjp)]
+      have hp := ‹∀ j, j < 25 → _› j hj
+      rw [lane_toList _ j hj] at hp
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+  mp_case loop_entry.k => simp
+  mp_case loop_step.k =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    intro j hj
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ j hj, Vector.getElem_set]
+    by_cases hjp : j = pref.length
+    · subst hjp; rw [if_pos rfl, if_pos (Nat.lt_succ_self _), lane_toList _ _ hj]
+    · rw [if_neg (Ne.symm hjp)]
+      have hp := ‹∀ j, j < 25 → lane _ j = if j < pref.length then _ else _› j hj
+      rw [lane_toList _ j hj] at hp
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+  mp_case loop_exit.k =>
+    apply List.ext_getElem (by simp [rhoPiSpec])
+    intro i hi _
+    simp only [Vector.length_toList] at hi
+    have h1 := ‹∀ j, j < 25 → lane _ j = if j < ({ lo := 0, hi := 25 } : Range usize).toList.length then lane b'.toList j else lane st.toList j› i hi
+    have h2 := ‹∀ j, j < 25 → lane b'.toList j = _› i hi
+    simp only [length_range_usize, hi, ↓reduceIte] at h1 h2
+    rw [lane_toList _ i hi, lane_toList b' i hi] at h1
+    rw [lane_toList _ i hi] at h2
+    rw [Vector.getElem_toList, h1, h2]
+    simp [rhoPiSpec]
+
+theorem chiLane_row (b : List UInt64) (y k : Nat) (hk : k < 5) :
+    chiLane b (y * 5 + k) =
+      lane b (y * 5 + k) ^^^
+        (~~~lane b (y * 5 + (k + 1) % 5) &&& lane b (y * 5 + (k + 2) % 5)) := by
+  simp [chiLane, show (y * 5 + k) / 5 = y by omega, show (y * 5 + k) % 5 = k by omega]
+
+set_option mp.autoProve false in
+-- Combined FIPS 202 `chi` and `iota` steps on `st` for round constant `rc`.
+mp def keccakChiIota (st : &mut Arr (Labeled ℓ UInt64) 25) (rc : UInt64)
+    ensures st'.toList = chiIotaSpec (UInt64.ofNat rc) st.toList : Unit := do
+  for y in 0...<5 invariant pref _ =>
+      ∀ i, i < 25 → lane st'.toList i =
+        if i / 5 < pref.length then chiLane st.toList i else lane st.toList i do
+    let row := y * 5
+    let b0 := st[row]
+    let b1 := st[row + 1]
+    let b2 := st[row + 2]
+    let b3 := st[row + 3]
+    let b4 := st[row + 4]
+    st[row] := b0 ^^^ (~~~b1 &&& b2)
+    st[row + 1] := b1 ^^^ (~~~b2 &&& b3)
+    st[row + 2] := b2 ^^^ (~~~b3 &&& b4)
+    st[row + 3] := b3 ^^^ (~~~b4 &&& b0)
+    st[row + 4] := b4 ^^^ (~~~b0 &&& b1)
+  st[0] := st[0] ^^^ rc
+
+mp prove keccakChiIota by
+  mp_vcgen
+  mp_case obligation =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp_all [Scalar.toNat_usize, Scalar.bound_usize, sizeMax]
+    try omega
+  mp_case loop_entry.y => simp
+  mp_case loop_step.y =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    intro i hi
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ i hi, vector_set5 _ _ _ _ _ _ _ _ _ _ _
+      (by omega) (by omega) (by omega) (by omega) (by omega) (by omega)
+      (by omega) (by omega) (by omega) (by omega)]
+    by_cases hrow : i / 5 = pref.length
+    · have hk : i % 5 < 5 := Nat.mod_lt _ (by decide)
+      have hb : ∀ k (hk' : k < 5), st'[pref.length * 5 + k] = lane st.toList (pref.length * 5 + k) := by
+        intro k hk'
+        have hp := hinv (pref.length * 5 + k) (by omega)
+        simp only [show (pref.length * 5 + k) / 5 = pref.length by omega, Nat.lt_irrefl,
+          ↓reduceIte] at hp
+        rwa [lane_toList _ _ (by omega)] at hp
+      have h0 := hb 0 (by decide); simp only [Nat.add_zero] at h0
+      have h1 := hb 1 (by decide)
+      have h2 := hb 2 (by decide)
+      have h3 := hb 3 (by decide)
+      have h4 := hb 4 (by decide)
+      have hchi := chiLane_row st.toList pref.length (i % 5) hk
+      rw [show pref.length * 5 + i % 5 = i by omega] at hchi
+      have hrhs : i / 5 < pref.length + 1 := by omega
+      rw [if_pos hrhs, hchi]
+      have hieq : i = pref.length * 5 + i % 5 := by omega
+      rcases (show i % 5 = 0 ∨ i % 5 = 1 ∨ i % 5 = 2 ∨ i % 5 = 3 ∨ i % 5 = 4 by omega) with
+          h | h | h | h | h
+      · simp only [h, Nat.add_zero] at hieq; rw [if_pos (by omega)]; simp [hieq, h0, h1, h2]
+      · simp only [h] at hieq; rw [if_neg (by omega), if_pos (by omega)]; simp [hieq, h1, h2, h3]
+      · simp only [h] at hieq; rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+        simp [hieq, h2, h3, h4]
+      · simp only [h] at hieq
+        rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+        simp [hieq, h3, h4, h0]
+      · simp only [h] at hieq
+        rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+        simp [hieq, h4, h0, h1]
+    · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+        if_neg (by omega)]
+      have hp := hinv i hi
+      rw [lane_toList _ i hi] at hp
+      simpa [show i / 5 < pref.length + 1 ↔ i / 5 < pref.length by omega] using hp
+  mp_case loop_exit.y =>
+    simp only [keccakChiIota.Post, UInt64.ofNat_toNat]
+    apply List.ext_getElem (by simp [chiIotaSpec])
+    intro i hi _
+    simp only [Vector.toList_set, List.length_set, Vector.length_toList] at hi
+    simp only [Vector.toList_set, List.getElem_set]
+    by_cases hi0 : 0 = i
+    · subst hi0
+      have h0 := hinv 0 (by decide)
+      simp only [length_range_usize, Nat.zero_div, show (0 : Nat) < 5 by decide, ↓reduceIte] at h0
+      rw [lane_toList _ 0 (by decide)] at h0
+      simp [chiIotaSpec, lane, List.getD_eq_getElem?_getD, h0]
+    · have hi' := hinv i hi
+      simp only [length_range_usize, show i / 5 < 5 by omega, ↓reduceIte] at hi'
+      rw [lane_toList _ i hi] at hi'
+      simp [chiIotaSpec, hi0, hi']
+
+set_option mp.autoProve false in
+-- One round of Keccak-f[1600] on `st` with round constant `rc`.
+mp def keccakRound (st : &mut Arr (Labeled ℓ UInt64) 25) (rc : UInt64)
+    ensures st'.toList = keccakRoundSpec st.toList (UInt64.ofNat rc) : Unit := do
+  keccakTheta (&mut st)
+  keccakRhoPi (&mut st)
+  keccakChiIota (&mut st) rc
+
+mp prove keccakRound by
+  mp_vcgen
+  all_goals (try simp only [keccakTheta.Pre, keccakRhoPi.Pre, keccakChiIota.Pre] at *)
+  mp_case post =>
+    simp only [keccakRound.Post, keccakTheta.Post, keccakRhoPi.Post, keccakChiIota.Post,
+      UInt64.ofNat_toNat] at *
+    simp_all [keccakRoundSpec]
+
+set_option mp.autoProve false in
+-- Full 24-round Keccak-f[1600] permutation on `st`.
+public mp def keccakF1600 (st : &mut Arr (Labeled ℓ UInt64) 25)
+    ensures st'.toList = keccakF1600Spec st.toList : Unit := do
+  let rcs := rcTab.make ()
+  for r in 0...<24 invariant pref _ =>
+      st'.toList = keccakRoundsSpec pref.length st.toList do
+    keccakRound (&mut st) rcs[r]
+
+mp prove keccakF1600 by
+  mp_vcgen
+  all_goals (try simp only [rcTab.make.Post] at *)
+  all_goals (try subst_vars)
+  mp_case obligation =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp_all
+    try omega
+  mp_case pre =>
+    simp_all [rcTab.make.Pre, keccakRound.Pre]
+  mp_case loop_entry.r => rfl
+  mp_case loop_step.r =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [keccakRound.Post, UInt64.ofNat_toNat] at *
+    rw [rcTab.get _ (by omega)] at ‹_ = keccakRoundSpec _ _›
+    simp [keccakRoundsSpec, ‹_ = keccakRoundSpec _ _›, hinv]
+  mp_case loop_exit.r =>
+    simp only [keccakF1600.Post, length_range_usize] at *
+    exact hinv
+
+/-! ## Sponge specification and proof helpers -/
+
+/-- Read 8 bytes in little-endian order from `bs` at offset `off`, zero-padded past the end. -/
+@[expose] public def le64OfBytes (bs : List UInt8) (off : Nat) : UInt64 :=
+  let b (k : Nat) := (bs.getD (off + k) 0).toUInt64
+  b 0 ||| (b 1 <<< 8) ||| (b 2 <<< 16) ||| (b 3 <<< 24) |||
+    (b 4 <<< 32) ||| (b 5 <<< 40) ||| (b 6 <<< 48) ||| (b 7 <<< 56)
+
+/-- XOR the first `lanes` 64-bit little-endian words starting at `off` in `bs` into `st`. -/
+@[expose] public def xorBlockSpec (st : List UInt64) (bs : List UInt8) (off lanes : Nat) :
+    List UInt64 :=
+  (List.range stateWords).map fun i =>
+    if i < lanes then lane st i ^^^ le64OfBytes bs (off + i * 8) else lane st i
+
+/-- Absorb `n` full blocks of size `rate` bytes from `msg` starting from state `st`. -/
+@[expose] public def absorbFullSpec (rate : Nat) (msg : List UInt8) :
+    Nat → List UInt64 → List UInt64
+  | 0, st => st
+  | n + 1, st =>
+    keccakF1600Spec (xorBlockSpec (absorbFullSpec rate msg n st) msg (n * rate) (rate / 8))
+
+/-- Append `dom` and `pad10*1` padding to a partial final block `tail` of length below `rate`. -/
+@[expose] public def padTail (tail : List UInt8) (rate : Nat) (dom : UInt8) : List UInt8 :=
+  let base := tail ++ List.replicate (rate - tail.length) 0
+  let withDom := base.set tail.length dom
+  withDom.set (rate - 1) (withDom.getD (rate - 1) 0 ^^^ padFinalBit)
+
+/-- Run the complete FIPS 202 absorb phase on `msg` with rate `rate` and domain byte `dom`. -/
+@[expose] public def absorbSpec (rate : Nat) (dom : UInt8) (msg : List UInt8) : List UInt64 :=
+  let blocks := msg.length / rate
+  let st := absorbFullSpec rate msg blocks (List.replicate stateWords 0)
+  let tail := padTail (msg.drop (blocks * rate)) rate dom
+  keccakF1600Spec (xorBlockSpec st tail 0 (rate / 8))
+
+/-- Extract byte `i` in little-endian lane order from state `st`. -/
+@[expose] public def stateByte (st : List UInt64) (i : Nat) : UInt8 :=
+  ((lane st (i / 8) >>> UInt64.ofNat ((i % 8) * 8)) &&& 255).toUInt8
+
+/-- Extract `n` bytes from state `st` starting at byte 0. -/
+@[expose] public def stateBytes (st : List UInt64) (n : Nat) : List UInt8 :=
+  (List.range n).map (stateByte st)
+
+/-- Squeeze `n` full `rate`-byte blocks from state `st`. -/
+@[expose] public def squeezeStream (rate : Nat) : Nat → List UInt64 → List UInt8
+  | 0, _ => []
+  | n + 1, st => stateBytes st rate ++ squeezeStream rate n (keccakF1600Spec st)
+
+/-- Squeeze `outLen` bytes from post-absorb state `st` at rate `rate`. -/
+@[expose] public def squeezeBytes (rate outLen : Nat) (st : List UInt64) : List UInt8 :=
+  (squeezeStream rate ((outLen + rate - 1) / rate) st).take outLen
+
+/-- Pure FIPS 202 sponge specification. -/
+@[expose] public def spongeSpec (rate outLen : Nat) (dom : UInt8) (msg : List UInt8) : List UInt8 :=
+  squeezeBytes rate outLen (absorbSpec rate dom msg)
+
+/-- Pure FIPS 202 SHA3-256 specification. -/
+@[expose] public def sha3_256Spec (msg : List UInt8) : List UInt8 :=
+  spongeSpec sha3_256Rate sha3_256Len sha3Domain msg
+
+/-- Pure FIPS 202 SHA3-512 specification. -/
+@[expose] public def sha3_512Spec (msg : List UInt8) : List UInt8 :=
+  spongeSpec sha3_512Rate sha3_512Len sha3Domain msg
+
+/-- Pure FIPS 202 SHAKE128 specification. -/
+@[expose] public def shake128Spec (msg : List UInt8) (outLen : Nat) : List UInt8 :=
+  spongeSpec shake128Rate outLen shakeDomain msg
+
+/-- Pure FIPS 202 SHAKE256 specification. -/
+@[expose] public def shake256Spec (msg : List UInt8) (outLen : Nat) : List UInt8 :=
+  spongeSpec shake256Rate outLen shakeDomain msg
+
+theorem length_stateBytes (st : List UInt64) (n : Nat) : (stateBytes st n).length = n := by
+  simp [stateBytes]
+
+theorem length_squeezeStream (rate n : Nat) (st : List UInt64) :
+    (squeezeStream rate n st).length = n * rate := by
+  induction n generalizing st with
+  | zero => simp [squeezeStream]
+  | succ n ih => simp [squeezeStream, length_stateBytes, ih, Nat.succ_mul, Nat.add_comm]
+
+theorem repeat_succ_apply {α : Type} (f : α → α) (n : Nat) (x : α) :
+    Nat.repeat f n (f x) = Nat.repeat f (n + 1) x := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [Nat.repeat, ih]
+
+theorem apply_repeat_succ {α : Type} (f : α → α) (n : Nat) (x : α) :
+    f (Nat.repeat f n x) = Nat.repeat f (n + 1) x := by
+  induction n generalizing x with
+  | zero => rfl
+  | succ n ih =>
+    rw [← repeat_succ_apply]
+    exact Eq.trans (ih (f x)) (repeat_succ_apply f (n + 1) x)
+
+theorem squeezeStream_succ (rate n : Nat) (st : List UInt64) :
+    squeezeStream rate (n + 1) st =
+      squeezeStream rate n st ++ stateBytes (Nat.repeat keccakF1600Spec n st) rate := by
+  induction n generalizing st with
+  | zero => simp [squeezeStream, Nat.repeat]
+  | succ n ih =>
+    rw [squeezeStream, ih (keccakF1600Spec st), repeat_succ_apply, ← List.append_assoc]
+    rfl
+
+theorem stateBytes_take (st : List UInt64) {n m : Nat} (h : m ≤ n) :
+    (stateBytes st n).take m = stateBytes st m := by
+  apply List.ext_getElem (by simp [stateBytes]; omega)
+  intro i hi _
+  simp only [stateBytes, List.length_take, List.length_map, List.length_range, Nat.min_eq_left h] at hi
+  simp [stateBytes]
+
+theorem squeezeBytes_of_blocks_rem {rate outLen blocks rem : Nat} (hr : 0 < rate)
+    (hrem : rem < rate) (heq : outLen = blocks * rate + rem) (st : List UInt64) :
+    squeezeBytes rate outLen st =
+      squeezeStream rate blocks st ++
+        (if 0 < rem then stateBytes (Nat.repeat keccakF1600Spec blocks st) rem else []) := by
+  subst heq
+  by_cases h0 : rem = 0
+  · subst h0
+    have hq : (blocks * rate + rate - 1) / rate = blocks := by
+      rw [show blocks * rate + rate - 1 = blocks * rate + (rate - 1) by omega,
+        Nat.add_comm (blocks * rate), Nat.add_mul_div_right _ _ hr, Nat.div_eq_of_lt (by omega)]
+      simp
+    simp [squeezeBytes, hq, List.take_of_length_le (Nat.le_of_eq (length_squeezeStream rate blocks st))]
+  · have hpos : 0 < rem := Nat.pos_of_ne_zero h0
+    have hq : (blocks * rate + rem + rate - 1) / rate = blocks + 1 := by
+      rw [show blocks * rate + rem + rate - 1 = blocks * rate + (rate + rem - 1) by omega,
+        Nat.add_comm (blocks * rate), Nat.add_mul_div_right _ _ hr]
+      have h1 : 1 ≤ (rate + rem - 1) / rate := Nat.div_pos (by omega) hr
+      have h2 : (rate + rem - 1) / rate < 2 := Nat.div_lt_of_lt_mul (by omega)
+      omega
+    simp only [squeezeBytes, hq, hpos, ↓reduceIte, squeezeStream_succ]
+    rw [List.take_append, List.take_of_length_le (by rw [length_squeezeStream]; omega),
+      length_squeezeStream, show blocks * rate + rem - blocks * rate = rem by omega,
+      stateBytes_take _ (Nat.le_of_lt hrem)]
+
+theorem set_take_mid_drop {α : Type} (l mid : List α) (a : Nat) (b : α)
+    (h : a + mid.length < l.length) :
+    (l.take a ++ mid ++ l.drop (a + mid.length)).set (a + mid.length) b =
+      l.take a ++ (mid ++ [b]) ++ l.drop (a + (mid.length + 1)) := by
+  have ha : (l.take a).length = a := by simp; omega
+  have hlen : (l.take a ++ mid).length = a + mid.length := by simp [ha]
+  rw [List.set_append_right _ _ (by omega), hlen, Nat.sub_self, List.drop_eq_getElem_cons h,
+    List.set_cons_zero]
+  simp [Nat.add_assoc, List.append_assoc]
+
+theorem stateBytes_succ (st : List UInt64) (n : Nat) :
+    stateBytes st (n + 1) = stateBytes st n ++ [stateByte st n] := by
+  simp [stateBytes, List.range_succ]
+
+theorem le64OfBytes_eq (bs : List UInt8) (off : Nat) (h : off + 8 ≤ bs.length) :
+    bs[off].toUInt64 ||| (bs[off + 1].toUInt64 <<< 8) |||
+        (bs[off + 2].toUInt64 <<< 16) ||| (bs[off + 3].toUInt64 <<< 24) |||
+        (bs[off + 4].toUInt64 <<< 32) ||| (bs[off + 5].toUInt64 <<< 40) |||
+        (bs[off + 6].toUInt64 <<< 48) ||| (bs[off + 7].toUInt64 <<< 56) =
+      le64OfBytes bs off := by
+  simp only [le64OfBytes, List.getD_eq_getElem?_getD]
+  simp [show off < bs.length by omega, show off + 1 < bs.length by omega,
+    show off + 2 < bs.length by omega, show off + 3 < bs.length by omega,
+    show off + 4 < bs.length by omega, show off + 5 < bs.length by omega,
+    show off + 6 < bs.length by omega, show off + 7 < bs.length by omega]
+
+theorem mul_eight_word_le (off w lanes len : Nat) (hw : w < lanes)
+    (hle : off + lanes * 8 ≤ len) : off + w * 8 + 8 ≤ len := by
+  have h := Nat.mul_le_mul_right 8 hw
+  rw [Nat.succ_mul] at h
+  omega
+
+theorem block_end_le (b len rate : Nat) (_hr : 0 < rate) (hb : b < len / rate) :
+    b * rate + rate ≤ len := by
+  have h1 := Nat.mul_le_mul_right rate hb
+  have h2 := Nat.div_mul_le_self len rate
+  rw [Nat.succ_mul] at h1
+  omega
+
+theorem blocks_le_max {len rate : Nat} (hr : sha3_512Rate ≤ rate) (hlen : len ≤ 65536) :
+    len / rate ≤ maxMsgBlocks :=
+  Nat.le_trans (Nat.div_le_div_left hr (by decide))
+    (Nat.le_trans (Nat.div_le_div_right hlen) (by decide))
+
+theorem getD_toList {α : Type} [Inhabited α] {n : Nat} (v : Vector α n) (i : Nat) (h : i < n)
+    (d : α) : v.toList.getD i d = v[i] := by
+  simp [List.getD_eq_getElem?_getD, h]
+
+theorem div_mul_le_and_rem_lt (len rate : Nat) (hr : 0 < rate) :
+    (len / rate) * rate ≤ len ∧ len - (len / rate) * rate < rate := by
+  have h1 := Nat.div_mul_le_self len rate
+  have h2 : len = rate * (len / rate) + len % rate := (Nat.div_add_mod len rate).symm
+  have h3 := Nat.mod_lt len hr
+  rw [Nat.mul_comm] at h2
+  omega
+
+private theorem u8_xor_shift64 (a b : UInt8) (s : UInt64) :
+    ((a ^^^ b).toUInt64 <<< s) = (a.toUInt64 <<< s) ^^^ (b.toUInt64 <<< s) := by
+  apply UInt64.toBitVec_inj.mp
+  ext i hi
+  simp only [UInt64.toBitVec_shiftLeft, UInt64.toBitVec_xor, UInt8.toUInt64_xor]
+  by_cases h : i < s.toNat % 64 <;> simp [h]
+
+private theorem u8_zero_shift64 (s : UInt64) : ((0 : UInt8).toUInt64 <<< s) = 0 := by
+  apply UInt64.toNat_inj.mp
+  simp
+
+private theorem le64_or_eq_xor (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
+    (b0.toUInt64 ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24) |||
+      (b4.toUInt64 <<< 32) ||| (b5.toUInt64 <<< 40) ||| (b6.toUInt64 <<< 48) |||
+      (b7.toUInt64 <<< 56)) =
+    (b0.toUInt64 ^^^ (b1.toUInt64 <<< 8) ^^^ (b2.toUInt64 <<< 16) ^^^ (b3.toUInt64 <<< 24) ^^^
+      (b4.toUInt64 <<< 32) ^^^ (b5.toUInt64 <<< 40) ^^^ (b6.toUInt64 <<< 48) ^^^
+      (b7.toUInt64 <<< 56)) := by
+  apply UInt64.toBitVec_inj.mp
+  ext i hi
+  simp only [UInt64.toBitVec_or, UInt64.toBitVec_xor]
+  have hd_t : ∀ {p : Prop} [Decidable p], p → decide p = true := @decide_eq_true
+  have hd_f : ∀ {p : Prop} [Decidable p], ¬p → decide p = false := @decide_eq_false
+  have hcases : i < 8 ∨ (8 ≤ i ∧ i < 16) ∨ (16 ≤ i ∧ i < 24) ∨ (24 ≤ i ∧ i < 32) ∨
+      (32 ≤ i ∧ i < 40) ∨ (40 ≤ i ∧ i < 48) ∨ (48 ≤ i ∧ i < 56) ∨ 56 ≤ i := by omega
+  rcases hcases with h | h | h | h | h | h | h | h
+  · simp (discharger := omega) [hd_t]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_t, hd_f]
+  · simp (discharger := omega) [hd_f]
+
+private theorem getD_eq_getElem {α : Type} (l : List α) (i : Nat) (d : α) (h : i < l.length) :
+    l.getD i d = l[i]'h := by
+  simp [List.getD_eq_getElem?_getD, h]
+
+def xorLaneByte (st : List UInt64) (idx : Nat) (b : UInt8) : List UInt64 :=
+  st.set (idx / 8) (st.getD (idx / 8) 0 ^^^ (b.toUInt64 <<< UInt64.ofNat ((idx % 8) * 8)))
+
+def absorbTailBytes (st : List UInt64) (bytes : List UInt8) (start n : Nat) : List UInt64 :=
+  match n with
+  | 0 => st
+  | k + 1 => xorLaneByte (absorbTailBytes st bytes start k) k (bytes.getD (start + k) 0)
+
+def xorBytesPrefix (w : UInt64) (f : Nat → UInt8) (base : Nat) : Nat → UInt64
+  | 0 => w
+  | k + 1 => xorBytesPrefix w f base k ^^^ ((f (base + k)).toUInt64 <<< UInt64.ofNat (k * 8))
+
+theorem length_xorLaneByte (st : List UInt64) (idx : Nat) (b : UInt8) :
+    (xorLaneByte st idx b).length = st.length := by
+  simp [xorLaneByte]
+
+theorem length_absorbTailBytes (st : List UInt64) (bytes : List UInt8) (start n : Nat) :
+    (absorbTailBytes st bytes start n).length = st.length := by
+  induction n with
+  | zero => rfl
+  | succ k ih => simp [absorbTailBytes, length_xorLaneByte, ih]
+
+private theorem xorBytesPrefix_zero_pad (w : UInt64) (f : Nat → UInt8) (base m n : Nat)
+    (hmn : m ≤ n) (hz : ∀ k, m ≤ k → k < n → f (base + k) = 0) :
+    xorBytesPrefix w f base n = xorBytesPrefix w f base m := by
+  induction n with
+  | zero => simp [Nat.le_zero.mp hmn]
+  | succ k ih =>
+    by_cases hmk : m ≤ k
+    · have hzk : f (base + k) = 0 := hz k hmk (Nat.lt_succ_self k)
+      have hsub : ∀ j, m ≤ j → j < k → f (base + j) = 0 := fun j h1 h2 => hz j h1 (by omega)
+      simp [xorBytesPrefix, hzk, UInt64.xor_zero, ih hmk hsub]
+    · have heq : m = k + 1 := by omega
+      subst heq; rfl
+
+private theorem xorBytesPrefix_congr (w : UInt64) (f g : Nat → UInt8) (base n : Nat)
+    (h : ∀ k, k < n → f (base + k) = g (base + k)) :
+    xorBytesPrefix w f base n = xorBytesPrefix w g base n := by
+  induction n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [xorBytesPrefix, ih (fun j hj => h j (by omega)), h k (Nat.lt_succ_self k)]
+
+private theorem xorBytesPrefix_xor_slot (w : UInt64) (f : Nat → UInt8) (base n r : Nat)
+    (v : UInt8) (hr : r < n) :
+    xorBytesPrefix w f base n ^^^ (v.toUInt64 <<< UInt64.ofNat (r * 8)) =
+      xorBytesPrefix w (fun i => if i = base + r then f i ^^^ v else f i) base n := by
+  induction n with
+  | zero => omega
+  | succ k ih =>
+    simp only [xorBytesPrefix]
+    by_cases hrk : r = k
+    · subst hrk
+      have hsub := xorBytesPrefix_congr w
+        (fun i => if i = base + r then f i ^^^ v else f i) f base r
+        (fun j hj => ite_eq_right_iff.mpr (fun h => False.elim (by omega)))
+      rw [hsub, ite_eq_left_iff.mpr (fun h => False.elim (h rfl)),
+        UInt64.xor_assoc, ← u8_xor_shift64]
+    · have hlt : r < k := by omega
+      rw [UInt64.xor_assoc, UInt64.xor_comm ((f (base + k)).toUInt64 <<< _), ← UInt64.xor_assoc,
+        ih hlt, ite_eq_right_iff.mpr (fun h => False.elim (by omega))]
+
+private theorem absorbTailBytes_get (st : List UInt64) (bytes : List UInt8) (start n j : Nat)
+    (hst : st.length = stateWords) (hj : j < stateWords) :
+    (absorbTailBytes st bytes start n)[j]'(by simp [length_absorbTailBytes, hst, hj]) =
+      xorBytesPrefix (st[j]'(hst ▸ hj))
+        (fun idx => if idx < n then bytes.getD (start + idx) 0 else 0) (j * 8) 8 := by
+  induction n with
+  | zero =>
+    rw [xorBytesPrefix_zero_pad _ _ _ 0 8 (by omega) (fun k _ _ => by simp)]
+    rfl
+  | succ m ih =>
+    simp only [absorbTailBytes, xorLaneByte, List.getElem_set]
+    by_cases hm : m / 8 = j
+    · have hlen : (absorbTailBytes st bytes start m).length = stateWords := by
+        simp [length_absorbTailBytes, hst]
+      rw [ite_eq_left_iff.mpr (fun h => False.elim (h hm)), hm,
+        getD_eq_getElem _ _ _ (by omega), ih,
+        xorBytesPrefix_xor_slot _ _ _ _ (m % 8) _ (Nat.mod_lt m (by omega))]
+      apply xorBytesPrefix_congr
+      intro k hk
+      have hm_eq : j * 8 + m % 8 = m := by omega
+      by_cases hkmod : k = m % 8
+      · simp [hkmod, hm_eq]
+      · have hne : j * 8 + k ≠ m := by omega
+        simp [hkmod, show j * 8 + k < m + 1 ↔ j * 8 + k < m by omega]
+    · rw [ite_eq_right_iff.mpr (fun h => False.elim (hm h)), ih]
+      apply xorBytesPrefix_congr
+      intro k hk
+      simp [show j * 8 + k < m + 1 ↔ j * 8 + k < m by omega]
+
+private theorem xorLaneByte_get (st : List UInt64) (idx : Nat) (v : UInt8)
+    (w : UInt64) (f : Nat → UInt8) (j : Nat)
+    (hst : st.length = stateWords) (hj : j < stateWords)
+    (hcur : st[j]'(hst ▸ hj) = xorBytesPrefix w f (j * 8) 8) :
+    (xorLaneByte st idx v)[j]'(by simp [length_xorLaneByte, hst, hj]) =
+      xorBytesPrefix w (fun i => if i = idx then f i ^^^ v else f i) (j * 8) 8 := by
+  simp only [xorLaneByte, List.getElem_set]
+  by_cases hdiv : idx / 8 = j
+  · rw [ite_eq_left_iff.mpr (fun h => False.elim (h hdiv)), hdiv,
+      getD_eq_getElem _ _ _ (by omega), hcur]
+    have hslot := xorBytesPrefix_xor_slot w f (j * 8) 8 (idx % 8) v (Nat.mod_lt idx (by omega))
+    simpa [show j * 8 + idx % 8 = idx by omega] using hslot
+  · rw [ite_eq_right_iff.mpr (fun h => False.elim (hdiv h)), hcur]
+    exact xorBytesPrefix_congr w f _ (j * 8) 8
+      (fun k hk => (ite_eq_right_iff.mpr (fun h => False.elim (by omega))).symm)
+
+private theorem u64_mod8_mul8 (x : Nat) :
+    UInt64.ofNat (x % 8) * 8 = UInt64.ofNat ((x % 8) * 8) := by
+  have h : x % 8 = 0 ∨ x % 8 = 1 ∨ x % 8 = 2 ∨ x % 8 = 3 ∨
+      x % 8 = 4 ∨ x % 8 = 5 ∨ x % 8 = 6 ∨ x % 8 = 7 := by omega
+  rcases h with h | h | h | h | h | h | h | h <;> rw [h] <;> rfl
+
+private theorem xorBytesPrefix_8 (w : UInt64) (f : Nat → UInt8) (base : Nat) :
+    xorBytesPrefix w f base 8 =
+      w ^^^ ((f base).toUInt64 ||| ((f (base + 1)).toUInt64 <<< 8) |||
+        ((f (base + 2)).toUInt64 <<< 16) ||| ((f (base + 3)).toUInt64 <<< 24) |||
+        ((f (base + 4)).toUInt64 <<< 32) ||| ((f (base + 5)).toUInt64 <<< 40) |||
+        ((f (base + 6)).toUInt64 <<< 48) ||| ((f (base + 7)).toUInt64 <<< 56)) := by
+  rw [le64_or_eq_xor]
+  simp only [xorBytesPrefix, Nat.add_zero, show UInt64.ofNat (0 * 8) = 0 from rfl,
+    UInt64.shiftLeft_zero, UInt64.xor_assoc]
+  rfl
+
+theorem absorbTail_eq_xorBlock (st : List UInt64) (msg : List UInt8)
+    (off rate : Nat) (dom : UInt8) (hst : st.length = stateWords)
+    (hr1 : 8 ≤ rate) (_hr2 : rate ≤ maxRate) (hr8 : rate % 8 = 0)
+    (hoff : off ≤ msg.length) (hrem : msg.length - off < rate) :
+    xorLaneByte (xorLaneByte (absorbTailBytes st msg off (msg.length - off)) (msg.length - off) dom)
+      (rate - 1) padFinalBit =
+      xorBlockSpec st (padTail (msg.drop off) rate dom) 0 (rate / 8) := by
+  apply List.ext_getElem (by simp [length_xorLaneByte, length_absorbTailBytes, xorBlockSpec, hst])
+  intro j hj _
+  simp only [length_xorLaneByte, length_absorbTailBytes, hst] at hj
+  let rem := msg.length - off
+  let g : Nat → UInt8 := fun idx => if idx < rem then msg.getD (off + idx) 0 else 0
+  let g1 : Nat → UInt8 := fun idx => if idx = rem then g idx ^^^ dom else g idx
+  let g2 : Nat → UInt8 := fun idx => if idx = rate - 1 then g1 idx ^^^ padFinalBit else g1 idx
+  have h0 := absorbTailBytes_get st msg off rem j hst hj
+  have h1 := xorLaneByte_get _ rem dom _ g j (by simp [length_absorbTailBytes, hst]) hj h0
+  have h2 := xorLaneByte_get _ (rate - 1) padFinalBit _ g1 j
+    (by simp [length_xorLaneByte, length_absorbTailBytes, hst]) hj h1
+  rw [h2]
+  simp only [xorBlockSpec, List.getElem_map, List.getElem_range, lane]
+  rw [getD_eq_getElem st j 0 (by omega)]
+  by_cases hjr : j < rate / 8
+  · rw [ite_eq_left_iff.mpr (fun h => False.elim (h hjr))]
+    simp only [Nat.zero_add]
+    have hpb_len : (padTail (msg.drop off) rate dom).length = rate := by
+      simp only [padTail, List.length_set, List.length_append, List.length_drop,
+        List.length_replicate]
+      omega
+    have hbyte : ∀ (k : Nat) (hk : k < 8),
+        g2 (j * 8 + k) = (padTail (msg.drop off) rate dom).getD (j * 8 + k) 0 := by
+      intro k hk
+      have hidx : j * 8 + k < rate := by omega
+      have hbase_get : ∀ (i : Nat) (hi : i < rate),
+          (msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0)[i]'(by
+            simp only [List.length_append, List.length_drop, List.length_replicate]; omega) =
+            g i := by
+        intro i hi
+        dsimp only [g]
+        by_cases hir : i < rem
+        · rw [List.getElem_append_left (by simp only [List.length_drop]; omega), List.getElem_drop,
+            getD_eq_getElem msg (off + i) 0 (by omega),
+            ite_eq_left_iff.mpr (fun h => False.elim (h hir))]
+        · rw [List.getElem_append_right (by simp only [List.length_drop]; omega),
+            List.getElem_replicate, ite_eq_right_iff.mpr (fun h => False.elim (hir h))]
+      have hset1_get : ∀ (i : Nat) (hi : i < rate),
+          ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set
+            (msg.drop off).length dom)[i]'(by
+            simp only [List.length_set, List.length_append, List.length_drop,
+              List.length_replicate]; omega) = g1 i := by
+        intro i hi
+        rw [List.getElem_set]
+        dsimp only [g1]
+        by_cases hirem : (msg.drop off).length = i
+        · have hirem' : i = rem := by simp only [List.length_drop] at hirem; omega
+          dsimp only [g]
+          simp [hirem, hirem']
+        · have hne' : i ≠ rem := by simp only [List.length_drop] at hirem; omega
+          rw [ite_eq_right_iff.mpr (fun h => False.elim (hirem h)), hbase_get i hi,
+            ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
+      dsimp only [padTail]
+      rw [getD_eq_getElem _ (j * 8 + k) 0 (by
+        simp only [List.length_set, List.length_append, List.length_drop,
+          List.length_replicate]; omega), List.getElem_set]
+      by_cases hlast : rate - 1 = j * 8 + k
+      · have hg1 : ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set
+            (msg.drop off).length dom).getD (rate - 1) 0 = g1 (rate - 1) := by
+          rw [getD_eq_getElem _ (rate - 1) 0 (by
+            simp only [List.length_set, List.length_append, List.length_drop,
+              List.length_replicate]; omega), hset1_get (rate - 1) (by omega)]
+        dsimp only [g2]
+        rw [ite_eq_left_iff.mpr (fun h => False.elim (h hlast)),
+          ite_eq_left_iff.mpr (fun h => False.elim (h hlast.symm)), hg1, hlast]
+      · have hne' : j * 8 + k ≠ rate - 1 := by omega
+        dsimp only [g2]
+        rw [ite_eq_right_iff.mpr (fun h => False.elim (hlast h)), hset1_get (j * 8 + k) hidx,
+          ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
+    have hpb_getD : ∀ (i : Nat) (hi : i < rate),
+        (padTail (msg.drop off) rate dom)[i]'(by rw [hpb_len]; omega) =
+          (padTail (msg.drop off) rate dom).getD i 0 :=
+      fun i hi => (getD_eq_getElem _ i 0 (by rw [hpb_len]; omega)).symm
+    have hle := le64OfBytes_eq (padTail (msg.drop off) rate dom) (j * 8) (by rw [hpb_len]; omega)
+    rw [hpb_getD (j * 8) (by omega), hpb_getD (j * 8 + 1) (by omega),
+      hpb_getD (j * 8 + 2) (by omega), hpb_getD (j * 8 + 3) (by omega),
+      hpb_getD (j * 8 + 4) (by omega), hpb_getD (j * 8 + 5) (by omega),
+      hpb_getD (j * 8 + 6) (by omega), hpb_getD (j * 8 + 7) (by omega)] at hle
+    have hb : ∀ (k : Nat) (hk : k < 8),
+        (if j * 8 + k = rate - 1 then g1 (j * 8 + k) ^^^ padFinalBit else g1 (j * 8 + k)) =
+          (padTail (msg.drop off) rate dom).getD (j * 8 + k) 0 := hbyte
+    have hb0 := hb 0 (by omega)
+    simp only [Nat.add_zero] at hb0
+    rw [xorBytesPrefix_8, hb0, hb 1 (by omega), hb 2 (by omega), hb 3 (by omega),
+      hb 4 (by omega), hb 5 (by omega), hb 6 (by omega), hb 7 (by omega), Nat.add_zero, hle]
+  · rw [ite_eq_right_iff.mpr (fun h => False.elim (hjr h))]
+    have hz : ∀ k, 0 ≤ k → k < 8 → g2 (j * 8 + k) = 0 := by
+      intro k _ hk
+      have hge : rate ≤ j * 8 + k := by omega
+      simp [g2, g1, g, show j * 8 + k ≠ rate - 1 by omega, show j * 8 + k ≠ rem by omega,
+        show ¬(j * 8 + k < rem) by omega]
+    rw [xorBytesPrefix_zero_pad _ _ _ 0 8 (by omega) hz]
+    rfl
+
+theorem splice_written {α : Type} (written orig blk : List α) (off count : Nat)
+    (hw : written.length = off) :
+    (written ++ orig.drop off).take off ++ blk ++ (written ++ orig.drop off).drop (off + count) =
+      (written ++ blk) ++ orig.drop (off + count) := by
+  rw [List.take_left' hw, List.drop_append, List.drop_eq_nil_of_le (by omega), hw,
+    show off + count - off = count by omega, List.nil_append, List.drop_drop, List.append_assoc]
+
+/-! ## Constant-time sponge, SHA-3, and SHAKE -/
+
+set_option mp.autoProve false in
+-- XOR `lanes` little-endian 64-bit words from `blk` at byte offset `off` into `st`.
+mp def xorBlock (st : &mut Arr (Labeled ℓ UInt64) stateWords)
+    (blk : &[Labeled ℓ UInt8]) (off lanes : usize)
+    requires lanes ≤ stateWords ∧ off + lanes * 8 ≤ blk.len
+    ensures st'.toList = xorBlockSpec st.toList blk.toList off lanes : Unit := do
+  for w in 0...<min lanes stateWords invariant pref _ =>
+      ∀ j, j < stateWords → lane st'.toList j =
+        if j < min pref.length lanes then lane st.toList j ^^^ le64OfBytes blk.toList (off + j * 8)
+        else lane st.toList j do
+    let b := off + w * 8
+    let word := blk[b].toUInt64 ||| (blk[b + 1].toUInt64 <<< 8) |||
+      (blk[b + 2].toUInt64 <<< 16) ||| (blk[b + 3].toUInt64 <<< 24) |||
+      (blk[b + 4].toUInt64 <<< 32) ||| (blk[b + 5].toUInt64 <<< 40) |||
+      (blk[b + 6].toUInt64 <<< 48) ||| (blk[b + 7].toUInt64 <<< 56)
+    st[w] := st[w] ^^^ word
+
+mp prove xorBlock by
+  mp_vcgen
+  mp_case obligation =>
+    have := Slice.bounded blk
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp_all [xorBlock.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
+      sizeMax]
+    try have := mul_eight_word_le off pref.length lanes blk.toList.length (by omega) (by omega)
+    try omega
+  mp_case loop_entry.w => simp
+  mp_case loop_step.w.then =>
+    have hlen := congrArg List.length hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [List.length_append, List.length_cons] at hlen
+    try simp only [decide_eq_true_eq] at h_then
+    intro j hj
+    rw [show min _ lanes = min pref.length lanes by rw [hlen]; omega]
+    exact hinv j hj
+  mp_case loop_step.w.else =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    try simp only [decide_eq_true_eq] at h_else
+    intro j hj
+    have hlt : pref.length < lanes := by omega
+    have hpre := ‹xorBlock.Pre st blk off lanes›
+    simp only [xorBlock.Pre, Slice.len] at hpre
+    have hlen := mul_eight_word_le off pref.length lanes blk.toList.length hlt hpre.2.1
+    simp only [List.length_append, List.length_singleton,
+      show min (pref.length + 1) lanes = pref.length + 1 by omega]
+    rw [lane_toList _ j (by simpa [stateWords] using hj), Vector.getElem_set]
+    by_cases hjp : j = pref.length
+    · subst hjp
+      have hp := hinv pref.length hj
+      rw [show min pref.length lanes = pref.length by omega, if_neg (Nat.lt_irrefl _),
+        lane_toList _ _ (by simpa [stateWords] using hj)] at hp
+      rw [if_pos rfl, if_pos (Nat.lt_succ_self _), hp]
+      congr 1
+      have hle := le64OfBytes_eq blk.toList (off + pref.length * 8) hlen
+      simpa [Slice.toVector, Nat.zero_add] using hle
+    · rw [if_neg (Ne.symm hjp)]
+      have hp := hinv j hj
+      rw [lane_toList _ j (by simpa [stateWords] using hj),
+        show min pref.length lanes = pref.length by omega] at hp
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+  mp_case loop_exit.w =>
+    apply List.ext_getElem (by simp [xorBlockSpec])
+    intro i hi _
+    simp only [Vector.length_toList] at hi
+    have hp := hinv i hi
+    rw [Vector.getElem_toList, ← lane_toList _ i hi, hp, length_range_usize,
+      Nat.min_eq_right (by simp_all [xorBlock.Pre])]
+    simp [xorBlockSpec, hi, lane]
+
+set_option mp.autoProve false in
+-- Absorb remaining bytes from `off`, apply FIPS 202 domain/final padding, and permute.
+mp def absorbTail (st : &mut Arr (Labeled ℓ UInt64) stateWords)
+    (msg : &[Labeled ℓ UInt8]) (off rate : usize) (dom : UInt8)
+    requires sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0 ∧
+      off ≤ msg.len ∧ msg.len - off < rate
+    ensures st'.toList = keccakF1600Spec (xorBlockSpec st.toList
+      (padTail (msg.toList.drop off) rate (UInt8.ofNat dom)) 0 (rate / 8)) : Unit := do
+  let rem := msg.len - off
+  for i in 0...<min rem maxRate invariant pref _ =>
+      st'.toList = absorbTailBytes st.toList msg.toList off (min pref.length rem) do
+    let wIdx := i / 8
+    let sh := (i % 8).toUInt64 * 8
+    st[wIdx] := st[wIdx] ^^^ (msg[off + i].toUInt64 <<< sh)
+  let rIdx := rem / 8
+  let rSh := (rem % 8).toUInt64 * 8
+  st[rIdx] := st[rIdx] ^^^ (dom.toUInt64 <<< rSh)
+  let lastIdx := (rate - 1) / 8
+  st[lastIdx] := st[lastIdx] ^^^ (padFinalBit.toUInt64 <<< 56)
+  keccakF1600 (&mut st)
+
+mp prove absorbTail by
+  mp_vcgen
+  mp_case obligation =>
+    have := Slice.bounded msg
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [absorbTail.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64,
+      Scalar.bound_usize, sizeMax]
+    try omega
+  mp_case pre =>
+    try simp_all [keccakF1600.Pre]
+  mp_case loop_entry.i =>
+    simp only [List.length_nil, Nat.zero_min, absorbTailBytes]
+  mp_case loop_step.i.then =>
+    have hlen := congrArg List.length hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [List.length_append, List.length_cons] at hlen
+    try simp only [decide_eq_true_eq] at h_then
+    rw [show min _ (msg.len - off) = min pref.length (msg.len - off) by
+      simp only [Slice.len]; rw [hlen]; omega]
+    exact hinv
+  mp_case loop_step.i.else =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    try simp only [decide_eq_true_eq] at h_else
+    simp only [List.length_append, List.length_singleton] at hinv ⊢
+    have hpre := ‹absorbTail.Pre _ _ _ _ _›
+    simp only [absorbTail.Pre, Slice.len] at hpre
+    have hlt : pref.length < msg.toList.length - off := by omega
+    rw [show min (pref.length + 1) (msg.toList.length - off) = pref.length + 1 by omega]
+    rw [show min pref.length (msg.toList.length - off) = pref.length by omega] at hinv
+    have hget : msg.toList.getD (off + pref.length) 0 =
+        msg.toList[off + pref.length]'(by omega) :=
+      getD_eq_getElem msg.toList (off + pref.length) 0 (by omega)
+    simp only [absorbTailBytes, xorLaneByte, hget]
+    rw [← hinv, Vector.toList_set, getD_toList _ _ (by omega), u64_mod8_mul8 pref.length]
+    simp [Nat.zero_add, Slice.toVector]
+  mp_case loop_exit.i =>
+    simp only [absorbTail.Post, keccakF1600.Post, length_range_usize] at *
+    have hpre := ‹absorbTail.Pre _ _ _ _ _›
+    simp only [absorbTail.Pre, Slice.len] at hpre
+    have hm : min 168 (msg.toList.length - off) = msg.toList.length - off := by omega
+    rw [hm] at hinv
+    have hsh := u64_mod8_mul8 (msg.toList.length - off)
+    have hmod : (rate - 1) % 8 = 7 := by omega
+    have h56 : (56 : UInt64) = UInt64.ofNat (((rate - 1) % 8) * 8) := by
+      rw [hmod]; rfl
+    have hpad : (9223372036854775808 : UInt64) =
+        padFinalBit.toUInt64 <<< UInt64.ofNat (((rate - 1) % 8) * 8) := by
+      rw [← h56]; simp only [padFinalBit]; rfl
+    have hv : ∀ (v : Vector UInt64 stateWords) (k : Nat) (hk : k < stateWords),
+        v[k]'(by simp only [stateWords] at hk; exact hk) = v.toList.getD k 0 := by
+      intro v k hk
+      rw [← Vector.getElem_toList, getD_eq_getElem _ _ _ (by simp only [Vector.length_toList, stateWords] at hk ⊢; exact hk)]
+    refine Eq.trans ‹_ = keccakF1600Spec _› ?_
+    congr 1
+    rw [Vector.toList_set, hv _ ((rate - 1) / 8) (by omega), Vector.toList_set,
+      hv _ ((msg.toList.length - off) / 8) (by omega), hinv, hsh, hpad, UInt8.ofNat_toNat]
+    exact absorbTail_eq_xorBlock st.toList msg.toList off rate dom (by simp)
+      (by omega) hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hpre.2.2.2.2.1
+
+set_option mp.autoProve false in
+-- Absorb `msg` into `st` with `rate` bytes per block and domain suffix byte `dom`.
+mp def absorb (st : &mut Arr (Labeled ℓ UInt64) stateWords)
+    (msg : &[Labeled ℓ UInt8]) (rate : usize) (dom : UInt8)
+    requires sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0 ∧ msg.len ≤ maxMsgLen
+    ensures st'.toList = absorbSpec rate (UInt8.ofNat dom) msg.toList : Unit := do
+  for i in 0...<stateWords invariant pref _ =>
+      ∀ j, j < stateWords → lane st'.toList j = if j < pref.length then 0 else lane st.toList j do
+    st[i] := 0
+  let blocks := msg.len / rate
+  for b in 0...<min blocks maxMsgBlocks invariant pref _ =>
+      st'.toList = absorbFullSpec rate msg.toList (min pref.length blocks)
+        (List.replicate stateWords 0) do
+    xorBlock (&mut st) msg (b * rate) (rate / 8)
+    keccakF1600 (&mut st)
+  absorbTail (&mut st) msg (blocks * rate) rate dom
+
+mp prove absorb by
+  mp_vcgen
+  mp_case obligation =>
+    have := Slice.bounded msg
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [absorb.Pre, Slice.len, Scalar.toNat_usize, Scalar.bound_usize, sizeMax]
+    try have := block_end_le _ msg.toList.length rate (by omega) (by omega)
+    try have := div_mul_le_and_rem_lt msg.toList.length rate (by omega)
+    try omega
+  mp_case pre =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [absorb.Pre, xorBlock.Pre, keccakF1600.Pre, absorbTail.Pre, Slice.len]
+    try have := block_end_le _ msg.toList.length rate (by omega) (by omega)
+    try have := div_mul_le_and_rem_lt msg.toList.length rate (by omega)
+    try omega
+  mp_case loop_entry.i => simp
+  mp_case loop_step.i =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    intro j hj
+    simp only [List.length_append, List.length_singleton]
+    rw [lane_toList _ j hj, Vector.getElem_set]
+    by_cases hjp : j = pref.length
+    · subst hjp; simp
+    · rw [if_neg (Ne.symm hjp)]
+      have hp := hinv j hj
+      rw [lane_toList _ j hj] at hp
+      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+  mp_case loop_entry.b =>
+    apply List.ext_getElem (by
+      simp only [Vector.length_toList, absorbFullSpec, List.length_nil, Nat.zero_min,
+        List.length_replicate])
+    intro j hj _
+    simp only [Vector.length_toList] at hj
+    have hp := hinv j hj
+    rw [length_range_usize, if_pos hj, lane_toList _ j hj] at hp
+    rw [Vector.getElem_toList, hp]
+    simp only [absorbFullSpec, List.length_nil, Nat.zero_min, List.getElem_replicate]
+  mp_case loop_step.b.then =>
+    have hlen := congrArg List.length hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [List.length_append, List.length_cons] at hlen
+    try simp only [decide_eq_true_eq] at h_then
+    rw [show min _ (msg.toList.length / rate) = min pref.length (msg.toList.length / rate) by
+      try simp only [Slice.len]
+      rw [hlen]; omega]
+    exact hinv
+  mp_case loop_step.b.else =>
+    first
+      | (have := Slice.bounded msg; omega)
+      | (obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+         try simp only [decide_eq_true_eq] at h_else
+         try simp only [true_and, ↓reduceIte] at *
+         have hx : x.toList = msg.toList := by
+           rw [‹x.toList = Vector.toList msg.toVector›]; rfl
+         simp only [xorBlock.Post, keccakF1600.Post, List.length_append, List.length_singleton] at *
+         rw [show min (pref.length + 1) (msg.toList.length / rate) = pref.length + 1 by omega]
+         rw [show min pref.length (msg.toList.length / rate) = pref.length by omega] at hinv
+         rw [absorbFullSpec, ← hinv, ← hx, h_keccakF1600, h_xorBlock])
+  mp_case loop_exit.b =>
+    first
+      | (have := Slice.bounded msg; omega)
+      | (have hpre := ‹absorb.Pre _ _ _ _›
+         simp only [absorb.Pre, Slice.len] at hpre
+         try simp only [true_and, ↓reduceIte] at *
+         have hx : x.toList = msg.toList := by
+           rw [‹x.toList = Vector.toList msg.toVector›]; rfl
+         simp only [absorb.Post, absorbTail.Post, length_range_usize] at *
+         have hm : min maxMsgBlocks (msg.toList.length / rate) = msg.toList.length / rate :=
+           Nat.min_eq_right (blocks_le_max hpre.1 hpre.2.2.2.1)
+         rw [hm] at hinv
+         rw [h_absorbTail, hinv, hx, absorbSpec])
+
+set_option mp.autoProve false in
+-- Write `count` bytes from Keccak state `st` into `out` starting at offset `off`.
+mp def extractBlock (st : &Arr (Labeled ℓ UInt64) stateWords)
+    (out : &mut [Labeled ℓ UInt8]) (off count : usize)
+    requires count ≤ maxRate ∧ off + count ≤ out.len
+    ensures out'.toList =
+      out.toList.take off ++ stateBytes st.toList count ++ out.toList.drop (off + count) : Unit := do
+  for i in 0...<min count maxRate invariant pref _ =>
+      out'.toList = out.toList.take off ++ stateBytes st.toList (min pref.length count) ++
+        out.toList.drop (off + min pref.length count) do
+    let w := st[i / 8]
+    let sh := (i % 8).toUInt64 * 8
+    out[off + i] := ((w >>> sh) &&& 255).toUInt8
+
+mp prove extractBlock by
+  mp_vcgen
+  mp_case obligation =>
+    have := Slice.bounded out
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [extractBlock.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64,
+      Scalar.bound_usize, sizeMax]
+    try
+      exfalso
+      exact absurd (Nat.lt_of_le_of_lt Nat.and_le_right (by decide))
+        (Nat.not_lt_of_ge ‹256 ≤ _ &&& 255›)
+    try omega
+  mp_case loop_entry.i => simp [stateBytes]
+  mp_case loop_step.i.then =>
+    have hlen := congrArg List.length hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [List.length_append, List.length_cons] at hlen
+    try simp only [decide_eq_true_eq] at h_then
+    rw [show min _ count = min pref.length count by rw [hlen]; omega]
+    exact hinv
+  mp_case loop_step.i.else =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    try simp only [decide_eq_true_eq] at h_else
+    simp only [List.length_append, List.length_singleton, Vector.toList_set]
+    rw [show min (pref.length + 1) count = pref.length + 1 by omega]
+    rw [show min pref.length count = pref.length by omega] at hinv
+    rw [hinv]
+    have hpre := ‹extractBlock.Pre st out off count›
+    simp only [extractBlock.Pre, Slice.len] at hpre
+    have hlen : off + (stateBytes st.toList pref.length).length < out.toList.length := by
+      simp only [length_stateBytes]; omega
+    have hset := set_take_mid_drop out.toList (stateBytes st.toList pref.length) off
+      (st[pref.length / 8] >>> (UInt64.ofNat (pref.length % 8) * 8) &&& 255).toUInt8 hlen
+    simp only [length_stateBytes] at hset
+    have hb : (st[pref.length / 8] >>> (UInt64.ofNat (pref.length % 8) * 8) &&& 255).toUInt8 =
+        stateByte st.toList pref.length := by
+      rw [stateByte, lane_toList st (pref.length / 8) (by omega), u64_mod8_mul8 pref.length]
+    rw [Nat.zero_add, hset, stateBytes_succ, hb]
+  mp_case loop_exit.i =>
+    simp only [extractBlock.Post, length_range_usize] at *
+    have hpre := ‹extractBlock.Pre st out off count›
+    simp only [extractBlock.Pre] at hpre
+    try simp only [maxRate] at hpre
+    have hm : min 168 count = count := Nat.min_eq_right hpre.1
+    rw [hm] at hinv
+    exact hinv
+
+set_option mp.autoProve false in
+-- Squeeze `out.len` bytes from post-absorb state `st` into `out` at rate `rate`.
+mp def squeeze (st : &mut Arr (Labeled ℓ UInt64) stateWords)
+    (out : &mut [Labeled ℓ UInt8]) (rate : usize)
+    requires sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ out.len ≤ maxOutLen
+    ensures out'.toList = squeezeBytes rate out.len st.toList : Unit := do
+  let blocks := out.len / rate
+  let rem := out.len - blocks * rate
+  for b in 0...<min blocks maxOutBlocks invariant pref _ =>
+      st'.toList = (if min pref.length blocks = 0 then st.toList
+        else Nat.repeat keccakF1600Spec (min pref.length blocks - 1) st.toList) ∧
+      out'.toList = squeezeStream rate (min pref.length blocks) st.toList ++
+        out.toList.drop (min pref.length blocks * rate) do
+    if 0 < b then keccakF1600 (&mut st)
+    extractBlock (&st) out (b * rate) rate
+  if 0 < rem then
+    if 0 < blocks then keccakF1600 (&mut st)
+    extractBlock (&st) out (blocks * rate) rem
+
+mp prove squeeze by
+  mp_vcgen
+  mp_case obligation =>
+    have := Slice.bounded out
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [squeeze.Pre, Slice.len, Scalar.toNat_usize, Scalar.bound_usize, sizeMax]
+    try have := block_end_le _ out.toList.length rate (by omega) (by omega)
+    try have := div_mul_le_and_rem_lt out.toList.length rate (by omega)
+    try omega
+  mp_case pre =>
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp_all [squeeze.Pre, keccakF1600.Pre, extractBlock.Pre, Slice.len,
+      length_squeezeStream, length_range_usize]
+    try have := block_end_le _ out.toList.length rate (by omega) (by omega)
+    try have := div_mul_le_and_rem_lt out.toList.length rate (by omega)
+    try have _hm : min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate :=
+      Nat.min_eq_right (blocks_le_max (by omega) (by omega))
+    try simp only [_hm] at *
+    try rw [Nat.min_eq_left (by omega)] at *
+    try omega
+  mp_case loop_entry.b => simp [squeezeStream]
+  mp_case loop_step.b.then =>
+    have hlen := congrArg List.length hsplit
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    obtain ⟨hst, hout⟩ := hinv
+    simp only [List.length_append, List.length_cons] at hlen
+    try simp only [decide_eq_true_eq] at h_then
+    rw [show min _ (out.toList.length / rate) = min pref.length (out.toList.length / rate) by
+      try simp only [Slice.len]
+      rw [hlen]; omega]
+    exact ⟨hst, hout⟩
+  mp_case loop_step.b.else =>
+    first
+      | (have := Slice.bounded out; omega)
+      | (simp only [Nat.sub_zero, true_and, ↓reduceIte] at *
+         have hx : x.toList = out'.toList := ‹x.toList = out'.toList›
+         exact ⟨by omega, by simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]⟩)
+      | (obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+         obtain ⟨hst, hout⟩ := hinv
+         simp only [decide_eq_true_eq, Nat.sub_zero, true_and, ↓reduceIte, List.length_append,
+           List.length_singleton, extractBlock.Post, keccakF1600.Post, Slice.toList_ofVector,
+           Slice.len] at *
+         have hmin1 : min (pref.length + 1) (out.toList.length / rate) = pref.length + 1 := by omega
+         have hmin0 : min pref.length (out.toList.length / rate) = pref.length := by omega
+         rw [hmin0] at hst hout
+         rw [hmin1]
+         simp only [Nat.add_sub_cancel, Nat.succ_ne_zero, ↓reduceIte]
+         by_cases h0 : pref.length = 0
+         · first
+             | (have _hlt : 0 < pref.length := ‹0 < pref.length›; exfalso; omega)
+             | (simp only [h0, ↓reduceIte] at hst
+                have hs : st'.toList = Nat.repeat keccakF1600Spec pref.length st.toList := by
+                  rw [hst, h0]; rfl
+                refine ⟨hs, ?_⟩
+                rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hs,
+                  splice_written _ _ _ (pref.length * rate) rate (length_squeezeStream _ _ _),
+                  ← squeezeStream_succ, Nat.succ_mul])
+         · first
+             | (have hnl : ¬0 < pref.length := ‹¬0 < pref.length›
+                exact absurd (Nat.pos_of_ne_zero h0) hnl)
+             | (simp only [h0, ↓reduceIte] at hst
+                have hk : _ = keccakF1600Spec st'.toList := ‹_ = keccakF1600Spec st'.toList›
+                have hs : keccakF1600Spec st'.toList =
+                    Nat.repeat keccakF1600Spec pref.length st.toList := by
+                  rw [hst, apply_repeat_succ keccakF1600Spec, Nat.sub_add_cancel (by omega)]
+                refine ⟨by rw [hk, hs], ?_⟩
+                rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hk, hs,
+                  splice_written _ _ _ (pref.length * rate) rate (length_squeezeStream _ _ _),
+                  ← squeezeStream_succ, Nat.succ_mul]))
+  mp_case loop_exit.b =>
+    first
+      | (have := Slice.bounded out; omega)
+      | (simp only [Nat.sub_zero, true_and, ↓reduceIte] at *
+         have hx : x.toList = out'.toList := ‹x.toList = out'.toList›
+         exact ⟨by omega, by simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]⟩)
+      | (obtain ⟨hst, hout⟩ := hinv
+         have hpre := ‹squeeze.Pre _ _ _›
+         simp only [squeeze.Pre, Slice.len] at hpre
+         have hm : min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate :=
+           Nat.min_eq_right (blocks_le_max hpre.1 hpre.2.2.1)
+         simp only [length_range_usize, hm] at hst hout
+         simp only [decide_eq_true_eq, Nat.sub_zero, true_and, ↓reduceIte, squeeze.Post, Slice.len,
+           extractBlock.Post, keccakF1600.Post, Slice.toList_ofVector] at *
+         have hd := div_mul_le_and_rem_lt out.toList.length rate (by omega)
+         have hsq := squeezeBytes_of_blocks_rem (by omega) hd.2
+           (show out.toList.length = (out.toList.length / rate) * rate +
+             (out.toList.length - (out.toList.length / rate) * rate) by omega) st.toList
+         rw [hsq]
+         by_cases hrem : 0 < out.toList.length - (out.toList.length / rate) * rate
+         · first
+             | (have hnr : ¬0 < out.toList.length - out.toList.length / rate * rate :=
+                  ‹¬0 < out.toList.length - out.toList.length / rate * rate›
+                exact absurd hrem hnr)
+             | (rw [if_pos hrem]
+                by_cases hb0 : out.toList.length / rate = 0
+                · first
+                    | (have _hlt : 0 < out.toList.length / rate := ‹0 < out.toList.length / rate›
+                       exfalso; omega)
+                    | (simp only [hb0, ↓reduceIte] at hst
+                       have hs : st'.toList =
+                           Nat.repeat keccakF1600Spec (out.toList.length / rate) st.toList := by
+                         rw [hst, hb0]; rfl
+                       rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hs,
+                         splice_written _ _ _ ((out.toList.length / rate) * rate) _
+                           (length_squeezeStream _ _ _),
+                         show (out.toList.length / rate) * rate +
+                           (out.toList.length - (out.toList.length / rate) * rate) =
+                           out.toList.length by omega,
+                         List.drop_length, List.append_nil])
+                · first
+                    | (have hnl : ¬0 < out.toList.length / rate := ‹¬0 < out.toList.length / rate›
+                       exact absurd (Nat.pos_of_ne_zero hb0) hnl)
+                    | (simp only [hb0, ↓reduceIte] at hst
+                       have hk : _ = keccakF1600Spec st'.toList := ‹_ = keccakF1600Spec st'.toList›
+                       have hs : keccakF1600Spec st'.toList =
+                           Nat.repeat keccakF1600Spec (out.toList.length / rate) st.toList := by
+                         rw [hst, apply_repeat_succ keccakF1600Spec, Nat.sub_add_cancel (by omega)]
+                       rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hk, hs,
+                         splice_written _ _ _ ((out.toList.length / rate) * rate) _
+                           (length_squeezeStream _ _ _),
+                         show (out.toList.length / rate) * rate +
+                           (out.toList.length - (out.toList.length / rate) * rate) =
+                           out.toList.length by omega,
+                         List.drop_length, List.append_nil]))
+         · first
+             | (have hrp : 0 < out.toList.length - out.toList.length / rate * rate :=
+                  ‹0 < out.toList.length - out.toList.length / rate * rate›
+                exact absurd hrp hrem)
+             | (have heq : (out.toList.length / rate) * rate = out.toList.length := by omega
+                rw [if_neg hrem, List.append_nil, hout, heq, List.drop_length, List.append_nil]))
+
+set_option mp.autoProve false in
+-- Compute the FIPS 202 sponge output of `msg` into `out`.
+mp def sponge (rate : usize) (dom : UInt8) (msg : &[Labeled ℓ UInt8])
+    (out : &mut [Labeled ℓ UInt8])
+    requires sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0 ∧
+      msg.len ≤ maxMsgLen ∧ out.len ≤ maxOutLen
+    ensures out'.toList = spongeSpec rate out.len (UInt8.ofNat dom) msg.toList : Unit := do
+  let mut st : Arr (Labeled ℓ UInt64) stateWords := .replicate _ 0
+  absorb (&mut st) msg rate dom
+  squeeze (&mut st) out rate
+
+mp prove sponge by
+  mp_vcgen
+  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals try simp_all [sponge.Pre, sponge.Post, absorb.Pre, absorb.Post, squeeze.Pre, squeeze.Post,
+    spongeSpec, UInt8.ofNat_toNat, Slice.len, Slice.toList_ofVector]
+  all_goals try (rw [← h_squeeze, Vector.length_toList, ‹x.toList = out.toList›])
+  all_goals try (constructor <;> first | omega | simp_all)
+
+set_option mp.autoProve false in
+-- Compute the SHA3-256 digest of `msg` into `out`.
+public mp def sha3_256 (msg : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) sha3_256Len)
+    requires msg.len ≤ maxMsgLen
+    ensures out'.toList = sha3_256Spec msg.toList : Unit := do
+  sponge sha3_256Rate sha3Domain msg (&mut out[0...<sha3_256Len])
+
+mp prove sha3_256 by
+  mp_vcgen
+  all_goals try (have := Slice.bounded msg; omega)
+  all_goals try simp_all [sha3_256.Pre, sha3_256.Post, sponge.Pre, sponge.Post, sha3_256Spec,
+    Slice.len, sizeMax, sha3_256Rate, sha3_256Len, Vector.length_toList, Slice.toList_ofVector]
+  all_goals try (constructor <;> first | omega | simp_all)
+
+set_option mp.autoProve false in
+-- Compute the SHA3-512 digest of `msg` into `out`.
+public mp def sha3_512 (msg : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) sha3_512Len)
+    requires msg.len ≤ maxMsgLen
+    ensures out'.toList = sha3_512Spec msg.toList : Unit := do
+  sponge sha3_512Rate sha3Domain msg (&mut out[0...<sha3_512Len])
+
+mp prove sha3_512 by
+  mp_vcgen
+  all_goals try (have := Slice.bounded msg; omega)
+  all_goals try simp_all [sha3_512.Pre, sha3_512.Post, sponge.Pre, sponge.Post, sha3_512Spec,
+    Slice.len, sizeMax, sha3_512Rate, sha3_512Len, Vector.length_toList, Slice.toList_ofVector]
+  all_goals try (constructor <;> first | omega | simp_all)
+
+set_option mp.autoProve false in
+-- Compute `out.len` bytes of SHAKE128 from `msg` into `out`.
+public mp def shake128 (msg : &[Labeled ℓ UInt8]) (out : &mut [Labeled ℓ UInt8])
+    requires msg.len ≤ maxMsgLen ∧ out.len ≤ maxOutLen
+    ensures out'.toList = shake128Spec msg.toList out.len : Unit := do
+  sponge shake128Rate shakeDomain msg out
+
+mp prove shake128 by
+  mp_vcgen
+  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals try simp_all [shake128.Pre, shake128.Post, sponge.Pre, sponge.Post, shake128Spec,
+    shake128Rate, Slice.len, Slice.toList_ofVector]
+  all_goals try (rw [← h_sponge, Vector.length_toList, ‹x.toList = out.toList›])
+  all_goals try (constructor <;> first | omega | simp_all)
+
+set_option mp.autoProve false in
+-- Compute `out.len` bytes of SHAKE256 from `msg` into `out`.
+public mp def shake256 (msg : &[Labeled ℓ UInt8]) (out : &mut [Labeled ℓ UInt8])
+    requires msg.len ≤ maxMsgLen ∧ out.len ≤ maxOutLen
+    ensures out'.toList = shake256Spec msg.toList out.len : Unit := do
+  sponge shake256Rate shakeDomain msg out
+
+mp prove shake256 by
+  mp_vcgen
+  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals try simp_all [shake256.Pre, shake256.Post, sponge.Pre, sponge.Post, shake256Spec,
+    shake256Rate, Slice.len, Slice.toList_ofVector]
+  all_goals try (rw [← h_sponge, Vector.length_toList, ‹x.toList = out.toList›])
+  all_goals try (constructor <;> first | omega | simp_all)
+
+end Millipede.Lib.Crypto.Sha3
+
+mp unit
