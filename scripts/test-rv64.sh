@@ -95,9 +95,9 @@ if $seed; then
   # modules the encoder imports.
   mkdir -p "$work/olean/Millipede/Target/RV64" "$work/olean/Millipede/Compile" \
     "$work/olean/Millipede/Backend" "$work/olean/Millipede/Tests" "$work/src/Millipede/Target/RV64"
-  sed 's/| .sub => 0x40000033/| .sub => 0x40004033/' Millipede/Target/RV64/Encode.lean \
+  sed 's/| .reg .sub => 0x40000033/| .reg .sub => 0x40004033/' Millipede/Target/RV64/Encode.lean \
     >"$work/src/Millipede/Target/RV64/Encode.lean"
-  grep -q '| .sub => 0x40004033' "$work/src/Millipede/Target/RV64/Encode.lean"
+  grep -q '| .reg .sub => 0x40004033' "$work/src/Millipede/Target/RV64/Encode.lean"
   cp .lake/build/lib/lean/Millipede/Target/RV64/Instr.* "$work/olean/Millipede/Target/RV64/"
   cp .lake/build/lib/lean/Millipede/Compile/FlatSyntax.* "$work/olean/Millipede/Compile/"
   cp .lake/build/lib/lean/Millipede/Backend/Encoding.* "$work/olean/Millipede/Backend/"
