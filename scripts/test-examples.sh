@@ -59,7 +59,7 @@
 # The reactor `cat` of Millipede/Examples/Small/Cat.lean must copy a file of 3 MiB unchanged, from
 # standard input, from a pipe and from the path its first argument names, as must its link with
 # gcc, and must exit with 1 on a path that does not exist. The reactor `sums` of
-# Millipede/Examples/Sums/Sums.lean, linked from ten modules, runs on the inputs of scripts/examples/sums
+# Millipede/Examples/Sums/Sums.lean, linked from seven modules, runs on the inputs of scripts/examples/sums
 # and on the file of 3 MiB, by its path. The UDP echo server `udpEcho` of
 # Millipede/Examples/Net/UdpEcho.lean is driven by scripts/examples/udpecho.py over the loopback
 # interface.
@@ -247,9 +247,6 @@ mp emit Millipede.Examples.Net.Ipv4 "$clean/sums/ipv4.o"
 mp emit Millipede.Examples.Net.Udp "$clean/sums/udp.o"
 mp emit Millipede.Lib.Io "$clean/sums/io.o"
 mp emit Millipede.Lib.Args "$clean/sums/args.o"
-mp emit Millipede.Examples.Sums.SumAdler "$clean/sums/sumadler.o"
-mp emit Millipede.Examples.Sums.SumFnv "$clean/sums/sumfnv.o"
-mp emit Millipede.Examples.Sums.SumHex "$clean/sums/sumhex.o"
 mp emit Millipede.Examples.Sums.Sums "$clean/sums/sums.o"
 mp build Millipede.Examples.Sums.sums "$clean/sums/sums.run" c ["$work/sys.o"]
 EOF

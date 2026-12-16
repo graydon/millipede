@@ -154,6 +154,10 @@ theorem Window.recastK_eq_some {lo hi lo₀ hi₀ : Nat} {A : Type} {w : Window 
 @[simp, grind =] theorem Window.start_lo {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.lo = w.lo := rfl
 @[simp, grind =] theorem Window.start_hi {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : w.start.hi = w.hi := rfl
 
+@[ext, grind ext] theorem Window.ext {lo₀ hi₀ : Nat} {a b : Window lo₀ hi₀}
+    (hlo : a.lo = b.lo) (hhi : a.hi = b.hi) : a = b := by
+  cases a; cases b; cases hlo; cases hhi; rfl
+
 /-- The elements of `d` that a window over it views. -/
 abbrev Window.rest {α : Type} {lo₀ hi₀ : Nat} (d : Slice α) (w : Window lo₀ hi₀) : List α :=
   (d.toList.drop w.lo).take (w.hi - w.lo)
@@ -173,6 +177,9 @@ abbrev Window.pos {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.lo
 
 /-- The end of a writer's window, past which it writes nothing. -/
 abbrev Window.end {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.hi
+
+/-- The number of elements remaining in a cursor's or writer's window. -/
+abbrev Window.len {lo₀ hi₀ : Nat} (w : Window lo₀ hi₀) : usize := w.hi - w.lo
 
 /-- The elements a writer over `d` has written when its position is `pos`, which are those of `d`
 before `pos`. A contract names them `w.written`, each byte or word read as its natural number. -/

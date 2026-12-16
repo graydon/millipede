@@ -47,7 +47,7 @@ uint64_t c_crc32(const uint64_t *tab, const uint8_t *s, uint64_t len, uint64_t i
   return c;
 }
 
-/* fnvUpdate of Millipede/Examples/Sums/SumFnv.lean. */
+/* fnvUpdate of Millipede/Examples/Sums/Sums.lean. */
 uint64_t c_fnv(uint64_t h, const uint8_t *s, uint64_t len) {
   for (uint64_t i = 0; i < len; i++) h = (h ^ s[i]) * 0x100000001b3ull;
   return h;

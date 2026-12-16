@@ -113,6 +113,8 @@ structure LoopHint where
   world : Bool := false
   /-- the exclusive slice parameters, whose values the body writes as the arrays `toVector` gives -/
   slices : List Name := []
+  /-- the cursor/writer window parameters, whose initial value `Window.start` gives -/
+  windows : List Name := []
 
 /-- What the check reads of the function. This is data. -/
 structure Ctx where
@@ -130,6 +132,8 @@ structure Ctx where
   effectful : Bool := false
   /-- the exclusive slice parameters, whose values the body writes as arrays -/
   slices : List Name := []
+  /-- the cursor/writer window parameters, whose initial value `Window.start` gives -/
+  windows : List Name := []
 
 /-- The check, which collects the hints of the loops it meets. -/
 abbrev M := StateT (Array LoopHint) MetaM
@@ -298,7 +302,7 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
     let world ← if c.effectful then (blockCallees body).anyM (isEffectful ·) else pure false
     let hint : LoopHint :=
       { clean := head.clean, carried := carried.length, params, returns := hasReturn body, world,
-        slices := c.slices }
+        slices := c.slices, windows := c.windows }
     modify (·.push hint)
     let f ← block inner head false body
     return { next? := some (f.brks.foldl Dirt.join head) }
@@ -331,18 +335,17 @@ have the unique ids `ids`. Returns the hints of its loops in the order `vcgen` m
 def check (info : LocalFn) (ids : List Nat) (body : List St) : MetaM (Array LoopHint) := do
   unless info.result matches .result .. do
     throwError "`{info.name}` is marked `atomic`, so it returns a `Result`"
-  if info.params.any (·.2 matches .ref _ (.window _)) then
-    throwError "`{info.name}` is marked `atomic`, so it takes no cursor, whose final window is not \
-      of its parameter's type"
   let params := (ids.zip info.params).filterMap fun (id, x, ty) =>
     if ty matches .ref true _ | .slice true _ then some (id, x) else none
   let slices := info.params.filterMap fun (x, ty) => if ty matches .slice true _ then some x else none
+  let windows := info.params.filterMap fun (x, ty) =>
+    if ty matches .ref _ (.window _) then some x else none
   if params.isEmpty then
     throwError "`{info.name}` is marked `atomic`, but it has no exclusive parameter to keep"
   let env ← getEnv
   let c : Ctx :=
     { env, params, tracked := params.map (·.1), scope := ids, fn := info.name,
-      effectful := info.effectful, slices }
+      effectful := info.effectful, slices, windows }
   let (_, hints) ← (block c {} true body).run #[]
   return hints
 
@@ -386,6 +389,7 @@ def invariant (hint : LoopHint) : TermElabM Term := do
     return t
   let eqs ← hint.params.mapM fun (i, x) => do
     let first ← if hint.slices.contains x then `(Millipede.Slice.toVector $(mkIdent x))
+      else if hint.windows.contains x then `(Millipede.Window.start $(mkIdent x))
       else pure (mkIdent x)
     `($(← proj (i + shift)) = $first)
   let kept ← eqs.foldlM (init := ← `(True)) fun acc t => `($acc ∧ $t)

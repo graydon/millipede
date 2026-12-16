@@ -681,7 +681,9 @@ partial def collectStructDecls (env : Environment) (ty : MTy)
       match payload? with
       | some pty => collectStructDecls env pty a
       | none => a
-  | .unit | .scalar _ | .param _ _ | .window _ | .final _ _ => acc
+  | .window _ | .final _ (.ref _ (.window _)) =>
+    if acc.contains ``Millipede.Window then acc else acc.push ``Millipede.Window
+  | .unit | .scalar _ | .param _ _ | .final _ _ => acc
 
 /-- The `grind` parameters for structure extensionality on the exclusive parameters of an
 `atomic` function. -/

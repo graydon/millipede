@@ -1377,18 +1377,19 @@ program that has them is outside the theorem.
 A function marked `atomic`, as in `mp def atomic f …`, leaves each of its exclusive parameters as
 it was when it returns `err`. The mark adds to `f.Post` the clause `∀ e, result = err e → p' = p`
 for each exclusive parameter `p`, which `mp def` proves as `f.atomic`, so the `ensures` clause
-speaks of the `ok` path alone. `insert` of `Examples/Servers/Sessions.lean` tests the table before
-it writes:
+needs no frame condition on `err`. `Map.remove` of `Lib/Map.lean` tests the table before it writes:
 
 ```lean
-mp def atomic insert (t : &mut Table) (k v : UInt64)
-    ensures result = ok () → t.Inv → t'.Inv : Result Unit Unit := do
-  let i := slot k
-  if t.used[i] then return err ()
-  t.used[i] := true
-  t.keys[i] := k
-  t.vals[i] := v
-  return ok ()
+mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
+    ensures (result = ok () → (∀ x, m'.get x = if x = k then none else m.get x) ∧
+        m'.size + 1 = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
+  let i := Map.probe (&m) k
+  let c : usize := n
+  if i < c then
+    if m.tags[i] == 1 then
+      m.tags[i] := 2
+      return ok ()
+  return err ()
 ```
 
 A check refuses a body in which a write of an exclusive parameter may be followed by a return of
