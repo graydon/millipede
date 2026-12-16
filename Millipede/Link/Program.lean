@@ -5,6 +5,10 @@ public import Millipede.Core.Layout
 public import Millipede.Compile.Driver
 public import Millipede.Compile.InstanceProofs
 public import Millipede.Link.Simulation
+public import Std.Data.HashMap.Basic
+public import Std.Data.HashSet.Basic
+import Std.Data.HashMap.Lemmas
+import Std.Data.HashSet.Lemmas
 
 /-!
 # Programs and the reactor
@@ -223,6 +227,138 @@ def cApart (units : List CompiledUnit) (addr : String → Option Nat) : Bool :=
   (declaredSymbols units).all fun sym => units.all fun unit => unit.cImports.all fun c =>
     addr sym == none || addr sym != addr c
 
+/-- Insert an export into `map` only when its name is absent, so the first export wins. -/
+def insertFirstExport (map : Std.HashMap String Nat) (ex : Linker.Export) :
+    Std.HashMap String Nat :=
+  if map.contains ex.name then map else map.insert ex.name ex.addr
+
+/-- Map each exported symbol name to the address of its first export. -/
+def buildExportMap (exports : List Linker.Export) : Std.HashMap String Nat :=
+  exports.foldl insertFirstExport {}
+
+private theorem foldl_insertFirstExport_getElem? (exports : List Linker.Export)
+    (map : Std.HashMap String Nat) (sym : String) :
+    (exports.foldl insertFirstExport map)[sym]? =
+      match map[sym]? with
+      | some addr => some addr
+      | none => (exports.find? fun ex => ex.name == sym).map (·.addr) := by
+  induction exports generalizing map with
+  | nil => simp; cases map[sym]? <;> rfl
+  | cons ex rest ih =>
+    rw [List.foldl_cons, ih, List.find?_cons]
+    simp only [insertFirstExport]
+    by_cases had : map.contains ex.name
+    · simp only [had, ↓reduceIte]
+      cases hname : (ex.name == sym)
+      · rfl
+      · have heq : ex.name = sym := eq_of_beq hname
+        subst heq
+        rw [Std.HashMap.contains_eq_isSome_getElem?] at had
+        cases hget : map[ex.name]? <;> simp_all
+    · simp only [had, Bool.false_eq_true, ↓reduceIte, Std.HashMap.getElem?_insert]
+      cases hname : (ex.name == sym)
+      · simp
+      · have heq : ex.name = sym := eq_of_beq hname
+        subst heq
+        rw [Std.HashMap.contains_eq_isSome_getElem?] at had
+        cases hget : map[ex.name]? <;> simp_all
+
+/-- Collect the addresses of all C functions that `unit` imports, as found in `addrMap`. -/
+def collectUnitCAddrs (addrMap : Std.HashMap String Nat) (set : Std.HashSet Nat)
+    (unit : CompiledUnit) : Std.HashSet Nat :=
+  unit.cImports.foldl (fun s name =>
+    match addrMap[name]? with
+    | some addr => s.insert addr
+    | none => s) set
+
+private theorem foldl_collectUnitCAddrs_contains (addrMap : Std.HashMap String Nat)
+    (unit : CompiledUnit) (set : Std.HashSet Nat) (addr : Nat) :
+    (collectUnitCAddrs addrMap set unit).contains addr =
+      (set.contains addr || unit.cImports.any fun c => addrMap[c]? == some addr) := by
+  unfold collectUnitCAddrs
+  induction unit.cImports generalizing set with
+  | nil => simp
+  | cons c rest ih =>
+    rw [List.foldl_cons, ih, List.any_cons]
+    cases h : addrMap[c]? with
+    | none => simp
+    | some a =>
+      rw [Std.HashSet.contains_insert]
+      simp [Bool.or_left_comm, Bool.or_assoc]
+
+private theorem foldl_units_cAddrs_contains (addrMap : Std.HashMap String Nat)
+    (units : List CompiledUnit) (set : Std.HashSet Nat) (addr : Nat) :
+    (units.foldl (collectUnitCAddrs addrMap) set).contains addr =
+      (set.contains addr ||
+        units.any fun unit => unit.cImports.any fun c => addrMap[c]? == some addr) := by
+  induction units generalizing set with
+  | nil => simp
+  | cons unit rest ih =>
+    rw [List.foldl_cons, ih, List.any_cons, foldl_collectUnitCAddrs_contains]
+    simp [Bool.or_assoc]
+
+/-- Check that no symbol declared by `units` shares an address with a C function imported by
+`units`, computing symbol exports at most once and looking up addresses in a hash map. -/
+def cApartFast (units : List CompiledUnit) (objects : List Obj.Object)
+    (opts : Linker.LinkOptions) : Bool :=
+  if units.all (·.cImports.isEmpty) then true
+  else
+    match symbolExports objects opts with
+    | none => true
+    | some exports =>
+      let addrMap : Std.HashMap String Nat := buildExportMap exports
+      let cAddrs : Std.HashSet Nat := units.foldl (collectUnitCAddrs addrMap) {}
+      units.all fun unit =>
+        unit.interface.exports.all fun decl =>
+          match addrMap[decl.name]? with
+          | none => true
+          | some addr => !cAddrs.contains addr
+
+/-- `cApartFast` agrees with `cApart` on the linker's symbol addresses. -/
+theorem cApartFast_eq (units : List CompiledUnit) (objects : List Obj.Object)
+    (opts : Linker.LinkOptions) :
+    cApartFast units objects opts = cApart units (symbolAddress objects opts) := by
+  unfold cApartFast cApart declaredSymbols CompiledUnit.exports
+  rw [List.all_map, List.all_flatMap]
+  split
+  · rename_i noC
+    symm
+    rw [List.all_eq_true]
+    intro u _
+    rw [List.all_eq_true]
+    intro decl _
+    simp only [Function.comp_apply]
+    rw [List.all_eq_true]
+    intro unit unitMem
+    have emptyC : unit.cImports = [] := List.isEmpty_iff.mp (List.all_eq_true.mp noC unit unitMem)
+    simp [emptyC]
+  · cases hExp : symbolExports objects opts with
+    | none =>
+      have hNone : ∀ s, symbolAddress objects opts s = none := fun s => by
+        simp [symbolAddress, exportAddress, hExp]
+      symm
+      simp [hNone]
+    | some exports =>
+      have hAddr : ∀ s, symbolAddress objects opts s = (buildExportMap exports)[s]? := fun s => by
+        simp [symbolAddress, exportAddress, hExp, buildExportMap,
+          foldl_insertFirstExport_getElem?]
+      simp only [hAddr]
+      congr 1; funext u
+      congr 1; funext decl
+      cases hSym : (buildExportMap exports)[decl.name]? with
+      | none => simp [hSym]
+      | some addr =>
+        simp only [foldl_units_cAddrs_contains, Std.HashSet.contains_empty, Bool.false_or]
+        rw [Bool.eq_iff_iff]
+        simp only [Function.comp_apply, hSym, Bool.not_eq_true', List.all_eq_true,
+          List.any_eq_false, List.any_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq,
+          reduceCtorEq, false_or]
+        constructor
+        · intro h unit unitMem c cMem hEq
+          exact h unit unitMem ⟨c, cMem, hEq.symm⟩
+        · intro h unit unitMem ⟨c, cMem, hEq⟩
+          exact h unit unitMem c cMem hEq.symm
+
 /-- Link compiled units into a program for a toolchain, or refuse with a message. The linker reads
 the units' objects, interfaces and C imports and nothing else: no symbol may be declared twice,
 each C function a unit calls must be defined by an object or given an address in `cSymbols`, and
@@ -265,6 +401,48 @@ def linkUnits (toolchain : Toolchain) (units : List CompiledUnit) (entry : Progr
              some (Driver.powerOfTwoAbove
                (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
              else none }
+
+/-- Runtime version of `linkUnits` using `cApartFast` so symbol exports are computed once. -/
+def linkUnitsFast (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry)
+    (cSymbols : List (String × Nat) := []) : Except String Build := do
+  checkRoot toolchain.width entry
+  checkSymbols units cSymbols
+  let decls : List Core.Decl := CompiledUnit.exports units
+  let declOf (sym : String) : Except String Core.Decl :=
+    match Core.Decl.find? decls sym with
+    | none => .error s!"link: no unit declares {sym}"
+    | some decl =>
+      if decl.sig = entry.reactorSig ∧ decl.generic = none then .ok decl
+      else .error s!"link: {sym} is generic or does not have the signature (&mut root) → Unit"
+  let init ← declOf entry.init
+  let step ← declOf entry.step
+  if toolchain.os.serviceCalls.isNone && units.all (·.cImports.isEmpty) &&
+      !(init.bounded && step.bounded) then
+    throw s!"link: the stack of {entry.init} or {entry.step} is not bounded, though no unit calls C"
+  let rootBytes : Nat := entry.root.size toolchain.width
+  let stub ← toolchain.entryStub { init := entry.init, step := entry.step, rootBytes }
+  let objects : List Obj.Object := units.map (·.object) ++ [stub]
+  let opts : Linker.LinkOptions := { entry := toolchain.entrySymbol, cSymbols }
+  let image ← toolchain.objectFormat.link objects opts
+  unless cApartFast units objects opts do
+    throw "link: a symbol a unit declares is at the address of a C function"
+  let bounded : Bool := init.bounded && step.bounded
+  let constant : Bool := init.cost.terms.isEmpty && step.cost.terms.isEmpty
+  let stubSteps : Nat × Nat := toolchain.stubSteps rootBytes
+  let codeStack : Nat := toolchain.stubStack rootBytes + max init.stack step.stack
+  return { objects, image, executable := toolchain.objectFormat.writeExecutable image, cSymbols,
+           codeStack,
+           stackBound := if bounded then some codeStack else none,
+           stepBound := if bounded && constant then
+             some (Driver.powerOfTwoAbove
+               (max (stubSteps.1 + init.cost.const) (stubSteps.2 + step.cost.const)))
+             else none }
+
+/-- `linkUnitsFast` equals `linkUnits`. -/
+theorem linkUnitsFast_eq (toolchain : Toolchain) (units : List CompiledUnit) (entry : ProgramEntry)
+    (cSymbols : List (String × Nat) := []) :
+    linkUnitsFast toolchain units entry cSymbols = linkUnits toolchain units entry cSymbols := by
+  simp only [linkUnitsFast, linkUnits, cApartFast_eq]
 
 /-- The ledger of the executable `linkUnits` built for `entry` from `units`, named after the
 program. It names no theorem, because none covers the executable's bytes yet, and no system calls
