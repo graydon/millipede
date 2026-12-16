@@ -30,21 +30,17 @@ theorem SpWithin.append {t : SelTarget} {env : t.Env} {state middle : t.State}
     {first second low high : Nat} (hfirst : t.SpWithin env state first low high)
     (hmiddle : t.stepN env first state = some middle)
     (hsecond : t.SpWithin env middle second low high) :
-    t.SpWithin env state (first + second) low high := by
-  intro k reached hk hstep
+    t.SpWithin env state (first + second) low high := fun k reached hk hstep => by
   by_cases hle : k ≤ first
   · exact hfirst k reached hle hstep
   · obtain ⟨rest, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_le hle)
-    rw [stepN_add, hmiddle, Option.bind_some] at hstep
-    exact hsecond rest reached (by omega) hstep
+    rw [stepN_add, hmiddle, Option.bind_some] at hstep; exact hsecond rest reached (by omega) hstep
 
 /-- A run of no steps keeps the stack pointer in bounds when its state does. -/
 theorem SpWithin.zero {t : SelTarget} {env : t.Env} {state : t.State} {low high : Nat}
-    (hin : t.SpIn low high state) : t.SpWithin env state 0 low high := by
-  intro k reached hk hstep
+    (hin : t.SpIn low high state) : t.SpWithin env state 0 low high := fun k _ hk hstep => by
   obtain rfl : k = 0 := by omega
-  simp only [stepN, Option.some.injEq] at hstep
-  exact hstep ▸ hin
+  simp only [stepN, Option.some.injEq] at hstep; exact hstep ▸ hin
 
 /-- Whether the stack pointer is in bounds depends only on its value. -/
 theorem SpIn.of_sp {t : SelTarget} {low high : Nat} {state state' : t.State}
@@ -76,19 +72,18 @@ theorem MemKept.of_stepN {t : SelTarget} (laws : t.Laws) {env : t.Env} :
       MemKept (t.mem state) (t.mem next)
   | 0, _, _, hrun => by simp only [stepN, Option.some.injEq] at hrun; subst hrun; exact .refl _
   | steps + 1, state, next, hrun => by
-    simp only [stepN, Option.bind_eq_some_iff] at hrun
-    obtain ⟨middle, hstep, hrest⟩ := hrun
+    simp only [stepN, Option.bind_eq_some_iff] at hrun; obtain ⟨middle, hstep, hrest⟩ := hrun
     exact (laws.step_kept env state middle hstep).trans (MemKept.of_stepN laws steps hrest)
 
 /-- Code stays placed when the memory keeps it. -/
 theorem CodeIn.of_kept {t : SelTarget} {env : t.Env} {code : List CodePiece} {mem mem' : Memory}
-    (codeIn : t.CodeIn env mem code) (hkept : MemKept mem mem') : t.CodeIn env mem' code := by
-  intro piece hpiece
-  have hplaced := codeIn piece hpiece
-  refine ⟨Eq.trans (List.map_congr_left fun i hi => ?_) hplaced.bytesAt, hplaced.fetchable,
-    fun i hi => ?_, hplaced.noWrap⟩
-  · exact hkept.bytes _ (hplaced.readOnly i (by simpa using hi))
-  · rw [(access_of_regions hkept.regions _ _).2]; exact hplaced.readOnly i hi
+    (codeIn : t.CodeIn env mem code) (hkept : MemKept mem mem') : t.CodeIn env mem' code :=
+  fun piece hpiece =>
+    have hp := codeIn piece hpiece
+    ⟨Eq.trans (List.map_congr_left fun i hi => hkept.bytes _ (hp.readOnly i (by simpa using hi)))
+      hp.bytesAt, hp.fetchable,
+      fun i hi => by rw [(access_of_regions hkept.regions _ _).2]; exact hp.readOnly i hi,
+      hp.noWrap⟩
 
 /-- An assembled function stays placed when the memory keeps the code. -/
 theorem Placed.of_kept {t : SelTarget} {env : t.Env} {placement : Placement}
@@ -105,35 +100,28 @@ theorem stepCode_withPc {t : SelTarget} (laws : t.Laws) (code : List t.Instr) (p
     t.stepCode code pc (t.withPc state addr) =
       (t.stepCode code pc state).map fun next => { next with state := t.withPc next.state addr } := by
   unfold stepCode
-  cases code[pc]? with
-  | none => rfl
-  | some instr =>
+  cases code[pc]? with | none => rfl | some instr =>
     simp only
     cases hctl : t.ctl instr with
     | plain => simp [laws.exec_withPc _ _ _ hctl, Option.map_map]; rfl
-    | label l => rfl
+    | label l | stop => rfl
     | jump l => simp [Option.map_map]; rfl
     | branch holds l =>
-      dsimp only
-      rw [laws.branch_withPc instr holds l state addr hctl]
-      cases holds state with
-      | none => rfl
-      | some taken => cases taken <;> simp [Option.map_map] <;> rfl
-    | stop => rfl
+      dsimp only; rw [laws.branch_withPc instr holds l state addr hctl]
+      cases holds state with | none => rfl | some t => cases t <;> simp [Option.map_map] <;> rfl
 
 /-- `stepCode` keeps the exit status. -/
 theorem stepCode_exitStatus {t : SelTarget} (laws : t.Laws) {code : List t.Instr} {pc : Nat}
     {state : t.State} {next : t.CodeStep} (hstep : t.stepCode code pc state = some next) :
     t.exitStatus next.state = t.exitStatus state := by
   unfold stepCode at hstep
+  split at hstep; · cases hstep
   split at hstep
-  · cases hstep
-  split at hstep
-  · obtain ⟨after, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
+  · obtain ⟨_, hafter, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact laws.exec_exitStatus _ _ _ hafter
   · cases hstep; rfl
   · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
-  · obtain ⟨taken, -, hstep⟩ := Option.bind_eq_some_iff.mp hstep
+  · obtain ⟨_, -, hstep⟩ := Option.bind_eq_some_iff.mp hstep
     split at hstep
     · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp hstep; rfl
     · cases hstep; rfl
@@ -158,7 +146,8 @@ theorem CodeStepsIn.widen {t : SelTarget} {code : List t.Instr} {low high low' h
     t.CodeStepsIn code low' high' steps pc state pc' state' := by
   induction run with
   | refl => exact .refl _ _
-  | step _ _ _ _ _ _ bound stepped _ ih => exact .step _ _ _ _ _ _ (bound.widen hlow hhigh) stepped ih
+  | step _ _ _ _ _ _ bound stepped _ ih =>
+    exact .step _ _ _ _ _ _ (bound.widen hlow hhigh) stepped ih
 
 /-- A piece sits in a list of instructions from `start`. -/
 def PieceAt {I : Type} (code piece : List I) (start : Nat) : Prop :=
@@ -167,19 +156,18 @@ def PieceAt {I : Type} (code piece : List I) (start : Nat) : Prop :=
 /-- A piece that sits in a list is no longer than the list. -/
 theorem PieceAt.length_le {I : Type} {code piece : List I} {start : Nat}
     (at_ : PieceAt code piece start) : piece.length ≤ code.length := by
-  by_cases empty : piece.length = 0
-  · omega
-  · have := (List.getElem?_eq_some_iff.mp (at_ (piece.length - 1) (by omega))).1
-    omega
+  by_cases empty : piece.length = 0; · omega
+  exact (Nat.le_of_lt_succ (by
+    have := (List.getElem?_eq_some_iff.mp (at_ (piece.length - 1) (by omega))).1; omega))
 
 /-- The parts of a piece that sits in a list sit there too. -/
 theorem PieceAt.append {I : Type} {code first second : List I} {start : Nat}
     (at_ : PieceAt code (first ++ second) start) :
-    PieceAt code first start ∧ PieceAt code second (start + first.length) := by
-  refine ⟨fun i h => ?_, fun i h => ?_⟩
-  · rw [at_ i (by simp; omega), List.getElem_append_left h]
-  · rw [Nat.add_assoc, at_ (first.length + i) (by simp; omega), List.getElem_append_right (by omega)]
-    simp
+    PieceAt code first start ∧ PieceAt code second (start + first.length) :=
+  ⟨fun i h => by rw [at_ i (by simp; omega), List.getElem_append_left h], fun i h => by
+    rw [Nat.add_assoc, at_ (first.length + i) (by simp; omega),
+      List.getElem_append_right (by omega)]
+    simp⟩
 
 /-- The instruction at `pc` of a run of plain instructions steps as `exec` gives it. -/
 theorem stepCode_plain {t : SelTarget} {code : List t.Instr} {pc : Nat} {instr : t.Instr}

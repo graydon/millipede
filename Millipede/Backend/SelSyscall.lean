@@ -186,7 +186,7 @@ theorem restores_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) {ba
       simpa [spotValue] using value
     · rcases List.mem_append.mp hr' with h | h
       · rcases which r' h with h | ⟨-, _, e⟩ | h
-        · exact .inl (by simp_all [spotRegs])
+        · cases List.mem_singleton.mp h; exact .inl (List.mem_cons_self ..)
         · cases e
         · exact .inr h
       · exact (whichRest r' h).imp_left (List.mem_cons_of_mem _)
@@ -324,7 +324,7 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     (fun _ e _ => by cases e; exact laws.resultScratch_kept) resultKept
   have postF : ∀ r ∈ writtenF, Loc.reg r = dst ∨ r ∈ t.kit.conv.scratch := fun r h => by
     rcases whichF r h with h | ⟨rfl, -⟩ | h
-    · cases dst <;> simp_all [SelCtx.spot, spotRegs]
+    · exact .inl (mem_spotRegs_spot h)
     · exact .inr laws.moveScratch_scratch
     · exact .inr h.1
   refine ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inl ⟨pcNext, after,

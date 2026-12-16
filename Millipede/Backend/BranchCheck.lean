@@ -115,7 +115,7 @@ theorem cmpOfBinOp_eval {width : Nat} (pos : 0 < width) {op : BinOp} {cmp : Cmp}
     intro h1
     have := congrArg BitVec.toNat h1
     simp [Nat.mod_eq_of_lt (Nat.one_lt_two_pow (Nat.pos_iff_ne_zero.mp pos))] at this
-  cases op <;> simp [cmpOfBinOp] at h <;> subst h <;>
+  cases op <;> simp only [cmpOfBinOp, Option.some.injEq, reduceCtorEq] at h <;> subst h <;>
     by_cases c : lhs = rhs <;> simp [BinOp.eval, Cmp.eval, c] <;> omega
 
 /-! ## The simulation -/
@@ -128,7 +128,8 @@ variable {width : Nat}
 def FuseHolds (prev : Instr Nat) (vals : Nat → Word width) : Prop :=
   match prev with
   | .bin d op lhs rhs => vals d = op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)
-  | _ => True
+  | .mov .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx .. | .call ..
+  | .syscall .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => True
 
 /-- The invariant of a run of the old code: when the next instruction is one the pass fused with
 the instruction before it, the fused comparison holds. -/
@@ -140,7 +141,11 @@ def FusedHold (code : List (Instr Nat)) (state : State Nat width) : Prop :=
 theorem eval_setVal_ne {d : Nat} {op : Operand Nat} (ne : op ≠ .loc d)
     (vals : Nat → Word width) (value : Word width) :
     Operand.eval (setVal vals d value) op = Operand.eval vals op := by
-  cases op <;> simp_all [Operand.eval, setVal]
+  cases op with
+  | imm _ => rfl
+  | loc _ =>
+    simp only [Operand.eval, setVal]
+    split <;> first | rfl | exact absurd (congrArg Operand.loc ‹_›) ne
 
 /-- Every step of the old code establishes the invariant: a fused `jnz` is not a label, so a step
 reaches it only from the comparison before it, which sets the slot the `jnz` tests. -/
@@ -150,15 +155,10 @@ theorem fusedHold_step (setting : Setting Nat width) (code : List (Instr Nat))
   intro prev instr fused hprev hinstr hfuse
   obtain ⟨d, op, lhs, rhs, l, cmp, rfl, rfl, -, hl, hr, -⟩ := fuseBranch_some hfuse
   rcases step_pc setting h with next | ⟨l', found⟩
-  · -- the step ran the comparison before the `jnz`
-    rw [next] at hprev
-    rw [step_bin setting hprev] at h
-    simp only [State.next, Option.some.injEq, Config.running.injEq] at h
-    subst h
+  · rw [next] at hprev; rw [step_bin setting hprev] at h
+    simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h
     simp [FuseHolds, eval_setVal_ne hl, eval_setVal_ne hr, setVal]
-  · -- a jump lands on a label, which is not the fused `jnz`
-    rw [findLabel_get found] at hinstr
-    cases hinstr
+  · rw [findLabel_get found] at hinstr; cases hinstr
 
 /-- Under the invariant, one step of the new code is one step of the old code. -/
 theorem step_branch_eq (pos : 0 < width) (setting : Setting Nat width)
@@ -169,22 +169,17 @@ theorem step_branch_eq (pos : 0 < width) (setting : Setting Nat width)
     fun l => (findLabel_congr codes.labels l).symm
   cases hj : code'[state.pc]? with
   | none =>
-    -- both codes end at the same index
     have hi : code[state.pc]? = none := by
       have := congrArg List.length codes.labels
-      simp only [List.length_map] at this
-      simp only [List.getElem?_eq_none_iff] at hj ⊢; omega
+      simp only [List.length_map] at this; simp only [List.getElem?_eq_none_iff] at hj ⊢; omega
     rw [step_none setting hj, step_none setting hi]
   | some instr' =>
     obtain ⟨instr, hi, same | fused⟩ := codes.at_ state.pc instr' hj
-    · subst same
-      exact step_congr setting (by rw [hj, hi]) sameLabels
-    · -- a fused jump decides as the `jnz` it replaces
-      obtain ⟨prev, hprev, hfuse⟩ := Option.bind_eq_some_iff.mp fused
+    · subst same; exact step_congr setting (by rw [hj, hi]) sameLabels
+    · obtain ⟨prev, hprev, hfuse⟩ := Option.bind_eq_some_iff.mp fused
       have holds := inv prev instr instr' hprev hi hfuse
       obtain ⟨d, op, lhs, rhs, l, cmp, rfl, rfl, hcmp, -, -, rfl⟩ := fuseBranch_some hfuse
-      simp only [FuseHolds] at holds
-      rw [step_jcmp setting hj, step_jnz setting hi]
+      simp only [FuseHolds] at holds; rw [step_jcmp setting hj, step_jnz setting hi]
       simp only [Operand.eval, holds, cmpOfBinOp_eval pos hcmp, State.jump, sameLabels]
 
 /-- Under the invariant, every run of the new code is the run of the old code. -/
@@ -193,14 +188,13 @@ theorem runSteps_branch_eq (pos : 0 < width) (setting : Setting Nat width)
     ∀ state : State Nat width, FusedHold code state →
       runSteps setting code' steps (.running state) = runSteps setting code steps (.running state) := by
   induction steps with
-  | zero => intro _ _; rfl
+  | zero => exact fun _ _ => rfl
   | succ steps ih =>
     intro state inv
     simp only [runSteps, step_branch_eq pos setting codes inv]
     cases h : step setting code state with
     | none => rfl
-    | some config =>
-      cases config with
+    | some config => cases config with
       | running state' => exact ih state' (fusedHold_step setting code h)
       | returned _ => simp
 
@@ -226,16 +220,12 @@ theorem BranchCheck.sound (pos : 0 < width) (pass : BranchAccepted) (setting : S
   split at ok
   · rename_i header
     simp only [Fn.run, Fn.entry, header.2.1, header.2.2.2.1]
-    cases enterFrame call.mem setting.dataAddr fn.dataBytes with
-    | none => rfl
-    | some entryMem =>
-      cases setVals (setting.junk 0) fn.params call.args with
-      | none => rfl
-      | some vals =>
-        simp only [Option.map_some, Option.bind_some]
-        rw [runSteps_branch_eq pos setting (checkBranchFrom_ok ok) steps _
-          (fun _ _ _ h => by simp [prevAt] at h)]
-  · simp at ok
+    cases enterFrame call.mem setting.dataAddr fn.dataBytes <;> try rfl
+    cases setVals (setting.junk 0) fn.params call.args <;> try rfl
+    simp only [Option.map_some, Option.bind_some]
+    rw [runSteps_branch_eq pos setting (checkBranchFrom_ok ok) steps _
+      (fun _ _ _ h => by simp [prevAt] at h)]
+  · cases ok
 
 /-- When `checkBranch` accepts, the new function returns exactly what the old one returns. -/
 theorem BranchCheck.runs_iff (pos : 0 < width) (pass : BranchAccepted) (setting : Setting Nat width)

@@ -327,7 +327,8 @@ def locOk (fn : Lin.Fn (Loc R)) : Loc R → Bool
 /-- The labels a Lin instruction defines or jumps to. -/
 def instrLabels : Lin.Instr (Loc R) → List Nat
   | .label l | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
-  | _ => []
+  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx ..
+  | .call .. | .syscall .. | .ret _ | .tick _ => []
 
 /-- The number liveness gives a location. -/
 def locIndex : Loc R → Nat := Backend.locIndex kit.regNum kit.regCount

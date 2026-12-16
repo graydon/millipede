@@ -20,7 +20,8 @@ open Millipede.Lin
 /-- The label an instruction defines, if it is a label. -/
 def labelOf {L : Type} : Instr L → Option Nat
   | .label l => some l
-  | _ => none
+  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx ..
+  | .call .. | .syscall .. | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => none
 
 /-- `findLabel` looks at one instruction at a time, and only at the label it defines. -/
 theorem findLabel_cons {L : Type} (instr : Instr L) (code : List (Instr L)) (l : Nat) :
@@ -33,11 +34,11 @@ theorem findLabel_congr {L M : Type} {code : List (Instr L)} {code' : List (Inst
     (agree : code.map labelOf = code'.map labelOf) (l : Nat) :
     findLabel code l = findLabel code' l := by
   induction code generalizing code' with
-  | nil => cases code' <;> simp_all [findLabel]
-  | cons instr rest ih =>
+  | nil => cases code' with | nil => rfl | cons => simp at agree
+  | cons _ _ ih =>
     cases code' with
     | nil => simp at agree
-    | cons instr' rest' =>
+    | cons _ _ =>
       simp only [List.map_cons, List.cons.injEq] at agree
       simp [findLabel_cons, agree.1, ih agree.2]
 
@@ -47,12 +48,12 @@ theorem findLabel_get {L : Type} {code : List (Instr L)} {l pc : Nat}
   induction code generalizing pc with
   | nil => simp [findLabel] at found
   | cons instr code ih =>
-    rw [findLabel_cons] at found
-    split at found
-    · cases instr <;> simp_all [labelOf]
-      subst found; rfl
-    · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp found
-      simpa using ih hq
+    rw [findLabel_cons] at found; split at found
+    · rename_i hl
+      obtain rfl : instr = .label l := by
+        cases instr <;> simp only [labelOf, Option.some.injEq, reduceCtorEq] at hl; subst hl; rfl
+      cases found; rfl
+    · obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp found; simpa using ih hq
 
 /-! ## Valuations -/
 
@@ -68,8 +69,11 @@ theorem setVals_isSome (vals : L → Word width) (dsts : List L) (values : List 
 /-- `setVals` leaves a location that is not a destination as it was. -/
 theorem setVals_other {vals vals' : L → Word width} {dsts : List L} {values : List (Word width)}
     (h : setVals vals dsts values = some vals') {l : L} (notDst : l ∉ dsts) : vals' l = vals l := by
-  induction dsts generalizing vals values <;> cases values <;> simp_all [setVals] <;>
-    grind [setVal]
+  induction dsts generalizing vals values with
+  | nil => cases values <;> first | (cases h; rfl) | cases h
+  | cons _ _ ih =>
+    cases values with | nil => cases h | cons _ _ =>
+      simp only [List.mem_cons, not_or] at notDst; rw [ih h notDst.2]; simp [setVal, notDst.1]
 
 /-- Setting distinct destinations' images under a renaming gives each its destination's word. -/
 theorem setVals_map {M : Type} [DecidableEq M] (rename : L → M) {vals : L → Word width}
@@ -235,14 +239,28 @@ theorem step_congr {code' : List (Instr L)} (same : code[state.pc]? = code'[stat
 /-- A step that keeps running goes to the next instruction or to a label. -/
 theorem step_pc {state' : State L width} (h : step setting code state = some (.running state')) :
     state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc := by
-  unfold step at h
-  split at h
-  · simp at h
-  · repeat' split at h
-    all_goals simp only [State.next, State.jump, Option.map_eq_some_iff, Option.some.injEq,
-      Config.running.injEq, reduceCtorEq] at h
-    all_goals (try split at h) <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq,
-      Config.running.injEq] at h) <;> grind
+  cases hget : code[state.pc]? with
+  | none => rw [step_none setting hget] at h; cases h
+  | some instr =>
+    have ofJump : ∀ {l}, state.jump code l = some (.running state') →
+        state'.pc = state.pc + 1 ∨ ∃ l, findLabel code l = some state'.pc := fun {l} hj => by
+      simp only [State.jump, Option.map_eq_some_iff, Config.running.injEq] at hj
+      obtain ⟨_, hq, rfl⟩ := hj; exact .inr ⟨l, hq⟩
+    cases instr <;> simp only [step, hget] at h
+    case mov | bin | frameAddr | label | tick =>
+      simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; exact .inl rfl
+    case load | store | loadIdx | storeIdx =>
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      simp only [State.next, Config.running.injEq] at h; rw [← h]; exact .inl rfl
+    case call | syscall =>
+      split at h; · cases h
+      obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
+      simp only [Config.running.injEq] at h; rw [← h]; exact .inl rfl
+    case jmp => exact ofJump h
+    case jnz | jcmp =>
+      split at h; · exact ofJump h
+      simp only [State.next, Option.some.injEq, Config.running.injEq] at h; subst h; exact .inl rfl
+    case ret => cases h
 
 end Step
 

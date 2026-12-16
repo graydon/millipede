@@ -376,8 +376,7 @@ theorem patchFold {asm : FixedAsm I M} (sound : asm.Sound) (placement : Placemen
         have hat' := hat k hk'
         simp only [PatchedAt, offsets, List.getD_cons_succ, List.getElem_cons_succ] at hat' ⊢
         split at hat' <;> rename_i hr' <;> simp only [hr']
-        · intro p h1 h2
-          rw [hat' p h1 h2, hout p (.inr ?_)]
+        · intro p h1 h2; rw [hat' p h1 h2, hout p (.inr ?_)]
           rw [offsets_getD asm _ _ _ (by omega)] at h1; omega
         · exact hat'
 
@@ -394,7 +393,7 @@ theorem patched_of_ok [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs 
   obtain ⟨hlen, hemits, hrelocs⟩ := laid sound
   rw [patchedBytes, hrelocs] at hpatch
   obtain ⟨hplen, -, hat⟩ := patchFold sound placement instrs 0 out.bytes bytes hpatch (by omega)
-  exact ⟨hplen, fun k hk => ⟨hemits k hk, by rw [hoffsets]; exact hat k hk⟩⟩
+  exact ⟨hplen, fun k hk => ⟨hemits k hk, hoffsets ▸ hat k hk⟩⟩
 
 /-! ## Fetching placed bytes -/
 
@@ -429,14 +428,15 @@ theorem BytesPlaced.fetch {env : MachEnv} {mem : Memory} {base : Nat} {bytes : L
   have inside := hword.length_le
   have ⟨bytesAt, fetchable, noWrap, haligned⟩ := placed
   simp only [List.length_drop] at inside
-  have hexec : env.executable (base + at_) 4 = true := by
-    simp only [MachEnv.executable, List.all_eq_true, List.mem_range] at fetchable ⊢
-    exact fun i hi => by simpa [Nat.add_assoc] using fetchable (at_ + i) (by omega)
+  have hexec : env.executable (base + at_) 4 = true :=
+    (List.all_eq_true.mpr fun i hi => by
+      have := List.all_eq_true.mp fetchable (at_ + i) (List.mem_range.mpr (by
+        have := (List.mem_range.mp hi); omega))
+      simpa [Nat.add_assoc] using this)
   simp only [MachEnv.fetchBytes, BitVec.toNat_ofNat, hexec, show (base + at_) % 4 = 0 by omega,
     Nat.mod_eq_of_lt (by omega : base + at_ < 2 ^ 64)]
   rw [List.prefix_iff_eq_take.mp hword, hlen, ← bytesAt]
-  simp [List.ext_getElem_iff, Memory.readBytes, Nat.add_assoc]
-  omega
+  simp [List.ext_getElem_iff, Memory.readBytes, Nat.add_assoc]; omega
 
 /-- **The machine fetches what an instruction without a relocation stands for.** At the address of
 instruction `i` of a placed function plus `4 * j`, the machine fetches the encoding of the `j`th
@@ -459,9 +459,9 @@ theorem Placed.fetch_plain [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
   obtain ⟨word, henc, hword⟩ := hwords j hj
   have hfour := sound.encode_length _ _ henc
   refine ⟨word, henc, hplaced.fetch (by have := offset_mod sound placed.assembled i; omega)
-    (List.prefix_iff_getElem?.mpr fun q hq => ?_) hfour⟩
-  rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
-  simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq
+    (List.prefix_iff_getElem?.mpr fun q hq => by
+      rw [List.getElem?_drop, hkeep _ (by omega) (by omega)]
+      simpa [Nat.add_assoc] using List.prefix_iff_getElem?.mp hword q hq) hfour⟩
 
 /-- A symbol an accepted function's instruction relocates against has an address in every
 placement whose patch succeeds, since patching looks every relocation's symbol up. -/
@@ -473,9 +473,7 @@ theorem reloc_symbol [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {instrs :
     ∃ addr, placement.symbolAddr reloc.symbol = some addr := by
   obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
   have hat := ((patched_of_ok sound h hpatch).2 i hi).2
-  simp only [PatchedAt, hreloc] at hat
-  obtain ⟨_, ⟨addr, haddr, -⟩, -⟩ := hat
-  exact ⟨addr, haddr⟩
+  simp only [PatchedAt, hreloc] at hat; obtain ⟨_, ⟨addr, haddr, -⟩, -⟩ := hat; exact ⟨addr, haddr⟩
 
 /-- **The machine fetches a relocation's field.** At the address of instruction `i` of a placed
 function that asks for a relocation, the machine fetches the field the linker writes for the
@@ -492,8 +490,7 @@ theorem Placed.fetch_reloc [Repr I] {asm : FixedAsm I M} (sound : asm.Sound) {en
   obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hget
   have hat := ((patched_of_ok sound placed.assembled hpatch).2 i hi).2
   simp only [PatchedAt, hreloc] at hat
-  obtain ⟨field, hpatched, hfield⟩ := hat
-  obtain ⟨hoffset, hwidth, -⟩ := sound.reloc _ _ _ hreloc
+  obtain ⟨field, hpatched, hfield⟩ := hat; obtain ⟨hoffset, hwidth, -⟩ := sound.reloc _ _ _ hreloc
   obtain ⟨_, -, hok⟩ := id hpatched
   exact ⟨field, hpatched, hoffset, hplaced.fetch (offset_mod sound placed.assembled i) hfield
     ((Linker.relocField_length hok).trans hwidth)⟩
@@ -610,9 +607,9 @@ theorem mapM_regs {R : Type} (regs : R → Option (BitVec 64)) :
       names.mapM regs = some words
   | [], [], _, _ => rfl
   | name :: names, word :: words, hlen, h => by
-    have hrest := mapM_regs regs names words (by simpa using hlen) fun i hi hi' =>
-      h (i + 1) (by simpa using hi) (by simpa using hi')
-    simp [List.mapM_cons, hrest, show regs name = some word from h 0 (by simp) (by simp)]
+    simp [List.mapM_cons, mapM_regs regs names words (by simpa using hlen) fun i hi hi' =>
+      h (i + 1) (by simpa using hi) (by simpa using hi'),
+      show regs name = some word from h 0 (by simp) (by simp)]
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 /-- A system call that `SyscallSpec.perform` makes gives one result word. -/
@@ -620,8 +617,7 @@ theorem perform_results {spec : SyscallSpec} {oracle : Oracle} {world : World} {
     {vals : List (BitVec 64)} {outcome : CallOutcome 64}
     (h : spec.perform oracle world mem vals = some outcome) :
     outcome.results = [outcome.results.headD 0] := by
-  unfold SyscallSpec.perform at h
-  split at h; · cases h
+  unfold SyscallSpec.perform at h; split at h; · cases h
   simp only at h; split at h <;> cases h <;> rfl
 
 /-- **A trap makes the system call the registers name.** From registers ready for a system call
@@ -639,11 +635,10 @@ theorem SyscallAbi.perform_ready {R : Type} {abi : SyscallAbi R} {spec : Syscall
   have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
     mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
       simpa using ready.args i hi' (by simp at hi; omega)
-  simp only [SyscallAbi.perform, performService, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hcanon,
-    ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
+  simp only [SyscallAbi.perform, performService, hreg, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt,
+    hcanon, ready.arity, hargs, BitVec.ofNat_toNat, BitVec.setWidth_eq, h, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def]
-  rw [perform_results h]
-  rfl
+  rw [perform_results h]; rfl
 
 /-- Registers ready for `svc` or `ecall`, under the kernel's generic numbering with six argument
 registers, are ready for the kernel. -/

@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Backend.SelSyscall
-public import Millipede.Backend.FixedAsmRuns
 public import Millipede.Compile.CCall
 
 /-!
@@ -49,28 +48,19 @@ theorem cCallMeaning_view {oracle : Oracle} {entry : CEntry} {world : World}
     obtain ⟨machAccess, inputs⟩ := view_buffers view access
     simp only [count, machAccess, inputs, and_self, ↓reduceIte]
     generalize World.callExtern oracle world _ = extern
-    generalize args.map (·.toNat) = words at *
-    generalize entry.buffers words = buffers at *
-    refine ⟨_, rfl, rfl, rfl, (writeBuffers_bytes words 0 buffers.writes machMem linMem
-      extern.answer.bytesOut).1, fun a notHidden => ?_, fun a isHidden => ?_, fun a h => ?_,
-      fun a h => ?_⟩
-    · exact (writeBuffers_bytes words a buffers.writes machMem linMem _).2.2 (view.agree a notHidden)
-    · refine (writeBuffers_bytes words a buffers.writes machMem linMem _).2.1 fun buf hbuf inside => ?_
-      have := MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hbuf)
-        inside.1 inside.2
-      simp [isHidden] at this
-    · have linRegions := (writeBuffers_bytes words 0 buffers.writes linMem linMem
-        extern.answer.bytesOut).1
-      have regions := (writeBuffers_bytes words 0 buffers.writes machMem linMem
-        extern.answer.bytesOut).1
-      rw [Memory.readable, linRegions] at h
-      obtain ⟨readable, visible⟩ := view.readable a h
-      exact ⟨by simpa [Memory.readable, regions] using readable, visible⟩
-    · have linRegions := (writeBuffers_bytes words 0 buffers.writes linMem linMem
-        extern.answer.bytesOut).1
-      have regions := (writeBuffers_bytes words 0 buffers.writes machMem linMem
-        extern.answer.bytesOut).1
-      rw [Memory.writable, linRegions] at h
+    generalize args.map (·.toNat) = words at *; generalize entry.buffers words = buffers at *
+    have linRegions := (writeBuffers_bytes words 0 buffers.writes linMem linMem
+      extern.answer.bytesOut).1
+    have regions := (writeBuffers_bytes words 0 buffers.writes machMem linMem
+      extern.answer.bytesOut).1
+    refine ⟨_, rfl, rfl, rfl, regions, fun a nh => ?_, fun a ih => ?_, fun a h => ?_, fun a h => ?_⟩
+    · exact (writeBuffers_bytes words a buffers.writes machMem linMem _).2.2 (view.agree a nh)
+    · refine (writeBuffers_bytes words a buffers.writes machMem linMem _).2.1 fun buf hb ins => ?_
+      have := MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hb)
+        ins.1 ins.2; simp [ih] at this
+    · rw [Memory.readable, linRegions] at h; obtain ⟨r, v⟩ := view.readable a h
+      exact ⟨by simpa [Memory.readable, regions] using r, v⟩
+    · rw [Memory.writable, linRegions] at h
       simpa [Memory.writable, regions] using view.writable a h
   · cases called
 
@@ -80,20 +70,48 @@ theorem MemKept.of_cCallMeaning {oracle : Oracle} {entry : CEntry} {world : Worl
     {args : List (BitVec 64)} {mem : Memory} {outcome : CallOutcome 64}
     (called : cCallMeaning oracle entry world args mem = some outcome) :
     MemKept mem outcome.mem := by
-  unfold cCallMeaning at called
-  simp only at called
+  unfold cCallMeaning at called; simp only at called
   split at called
-  · rename_i ok
-    simp only [Option.some.injEq] at called
-    subst called
-    refine ⟨(writeBuffers_bytes _ 0 _ mem mem _).1, fun a notWritable => ?_⟩
-    refine (writeBuffers_bytes _ a _ mem mem _).2.1 fun buf hbuf inside => ?_
-    have := writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
-      (a - buf.addr (args.map (·.toNat))) (by omega)
-    rw [show buf.addr (args.map (·.toNat)) + (a - buf.addr (args.map (·.toNat))) = a by omega]
-      at this
-    simp [this] at notWritable
+  · rename_i ok; simp only [Option.some.injEq] at called; subst called
+    refine ⟨(writeBuffers_bytes _ 0 _ mem mem _).1, fun a notWritable =>
+      (writeBuffers_bytes _ a _ mem mem _).2.1 fun buf hbuf inside => by
+        have := writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
+          (a - buf.addr (args.map (·.toNat))) (by omega)
+        rw [show buf.addr (args.map (·.toNat)) + (a - buf.addr (args.map (·.toNat))) = a by
+          omega] at this
+        simp [this] at notWritable⟩
   · cases called
+
+/-- Shared `ExitOk` proof for `ExitOk.of_cCall` and `ExitOk.of_cCallHidden`. -/
+private theorem ExitOk.of_cCall_core (t : SelTarget) (noRet : t.retBytes = 0)
+    {oracle entry state final sp retAddr args linMem hidden} {outcome machOut : CallOutcome 64}
+    (res : List (BitVec 64))
+    (view : MemView linMem (t.mem state)
+      (fun a => hidden a || inRange (sp.toNat - t.retBytes) t.retBytes a))
+    (called : cCallMeaning oracle entry (t.world state) args linMem = some outcome)
+    (machine : cCallMeaning oracle entry (t.world state) args (t.mem state) = some machOut)
+    (pc : t.pc final = retAddr) (running : t.exitStatus final = none)
+    (spKept : t.regs final t.sp = some sp)
+    (kept : ∀ r ∈ t.keptRegs, t.regs final r = t.regs state r)
+    (resOk : machOut.results = outcome.results →
+      ∀ i (h : i < res.length) (h' : i < t.kit.conv.results.length),
+        t.regs final t.kit.conv.results[i] = some res[i])
+    (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
+    (defined : ∀ a, t.undef final a = false) :
+    t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) retAddr t.retBytes hidden
+      { outcome with results := res } final := by
+  have noStack : ∀ low a, inRange low t.retBytes a = false := by simp [inRange, noRet]
+  simp only [noStack, Bool.or_false] at view
+  obtain ⟨machOut', machine', same, sameWorld, regions, visible, hiddenBytes, readable,
+    writable⟩ := cCallMeaning_view view called
+  obtain rfl : machOut' = machOut := Option.some.inj (machine'.symm.trans machine)
+  refine { pc, running, spKept := by rw [spKept]; simp [noRet], kept, results := resOk same,
+           world := world.trans sameWorld, regions := by rw [mem, regions], defined,
+           mem := fun a _ => by rw [mem]; cases h : hidden a <;>
+             first | simpa using visible a h | simpa using hiddenBytes a h,
+           readable := fun a h =>
+             let ⟨mr, nh⟩ := readable a h; ⟨by simpa [Memory.readable, mem] using mr, nh⟩,
+           writable := fun a h => by simpa [Memory.writable, mem] using writable a h }
 
 /-- **The state a call of C returns in.** On a target whose call takes no bytes of stack for its
 return address, a final state whose registers, events and memory are what the machine's call of the
@@ -115,25 +133,10 @@ theorem ExitOk.of_cCall (t : SelTarget) (noRet : t.retBytes = 0) {oracle : Oracl
       t.regs final t.kit.conv.results[i] = some machOut.results[i])
     (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
     (defined : ∀ a, t.undef final a = false) :
-    t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) retAddr t.retBytes hidden outcome final := by
-  have noStack : ∀ low a, inRange low t.retBytes a = false := by simp [inRange, noRet]
-  simp only [noStack, Bool.or_false] at view
-  obtain ⟨machOut', machine', same, sameWorld, regions, visible, hiddenBytes, readable, writable⟩ :=
-    cCallMeaning_view view called
-  obtain rfl : machOut' = machOut := Option.some.inj (machine'.symm.trans machine)
-  refine { pc, running, spKept := ?_, kept, results := fun i h h' => ?_,
-           world := world.trans sameWorld, mem := fun a _ => ?_, regions := ?_, defined,
-           readable := fun a h => ?_, writable := fun a h => ?_ }
-  · rw [spKept]; simp [noRet]
-  · exact (results i (by rw [same]; exact h) h').trans (by simp [same])
-  · rw [mem]
-    cases isHidden : hidden a
-    · simpa using visible a isHidden
-    · simpa using hiddenBytes a isHidden
-  · rw [mem, regions]
-  · obtain ⟨machReadable, notHidden⟩ := readable a h
-    exact ⟨by simpa [Memory.readable, mem] using machReadable, notHidden⟩
-  · simpa [Memory.writable, mem] using writable a h
+    t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) retAddr t.retBytes hidden outcome final :=
+  ExitOk.of_cCall_core t noRet outcome.results view called machine pc running spKept kept
+    (fun same i h h' => (results i (by rw [same]; exact h) h').trans (by simp [same]))
+    world mem defined
 
 /-- **The state a call of C returns in, without the result words**, as `ExitOk.of_cCall` says, for a
 function that returns through a hidden pointer on a target whose convention does not give it
@@ -152,24 +155,9 @@ theorem ExitOk.of_cCallHidden (t : SelTarget) (noRet : t.retBytes = 0) {oracle :
     (world : t.world final = machOut.world) (mem : t.mem final = machOut.mem)
     (defined : ∀ a, t.undef final a = false) :
     t.ExitOk state (sp - BitVec.ofNat 64 t.retBytes) retAddr t.retBytes hidden
-      { outcome with results := [] } final := by
-  have noStack : ∀ low a, inRange low t.retBytes a = false := by simp [inRange, noRet]
-  simp only [noStack, Bool.or_false] at view
-  obtain ⟨machOut', machine', -, sameWorld, regions, visible, hiddenBytes, readable, writable⟩ :=
-    cCallMeaning_view view called
-  obtain rfl : machOut' = machOut := Option.some.inj (machine'.symm.trans machine)
-  refine { pc, running, spKept := ?_, kept, results := fun _ h => absurd h (Nat.not_lt_zero _),
-           world := world.trans sameWorld, mem := fun a _ => ?_, regions := ?_, defined,
-           readable := fun a h => ?_, writable := fun a h => ?_ }
-  · rw [spKept]; simp [noRet]
-  · rw [mem]
-    cases isHidden : hidden a
-    · simpa using visible a isHidden
-    · simpa using hiddenBytes a isHidden
-  · rw [mem, regions]
-  · obtain ⟨machReadable, notHidden⟩ := readable a h
-    exact ⟨by simpa [Memory.readable, mem] using machReadable, notHidden⟩
-  · simpa [Memory.writable, mem] using writable a h
+      { outcome with results := [] } final :=
+  ExitOk.of_cCall_core t noRet [] view called machine pc running spKept kept
+    (fun _ _ h => absurd h (Nat.not_lt_zero _)) world mem defined
 
 end SelTarget
 

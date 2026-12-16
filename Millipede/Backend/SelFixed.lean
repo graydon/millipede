@@ -77,20 +77,6 @@ namespace SelTarget
 
 open Millipede.Lin (Loc)
 
-/-- The destinations of moves to distinct registers are distinct. -/
-theorem regMoves_nodup {R : Type} {regs : List R} (nodup : regs.Nodup) (srcs : List (Src (Spot R))) :
-    ((regMoves regs srcs).map (·.dst)).Nodup := by
-  have : (regMoves regs srcs).map (·.dst) = ((regs.zip srcs).map Prod.fst).map Spot.reg := by
-    simp [regMoves]
-  rw [this]
-  exact List.Pairwise.map Spot.reg (fun _ _ h e => h (Spot.reg.inj e)) (nodup_zip_fst nodup srcs)
-
-/-- The move of the source of an index to the register of that index is among the moves. -/
-theorem regMoves_mem {R : Type} (regs : List R) (srcs : List (Src (Spot R))) (i : Nat)
-    (h : i < regs.length) (h' : i < srcs.length) :
-    { dst := .reg regs[i], src := srcs[i] } ∈ regMoves regs srcs :=
-  mem_regMoves.mpr ⟨i, h, h', rfl⟩
-
 /-- The spots of a set of moves are apart when their registers are not scratch registers but the
 temporary and their frame words are multiples of eight within the frame. -/
 theorem SpotsApart.of_frame {t : SelTarget} {place : t.MoveSpots}
@@ -149,14 +135,6 @@ theorem RunsIn.det {low high low' high' : Nat} {code : List t.Instr} {state one 
   | cons _ _ _ _ _ _ _ exec _ ih =>
     cases second with
     | cons _ _ _ _ _ _ _ exec' rest => rw [exec] at exec'; cases exec'; exact ih rest
-
-/-- A source that holds a word evaluates to it in the store of the state's words. -/
-theorem eval_store {state : t.State} {src : Src (Spot t.Reg)} {value : BitVec 64}
-    (h : t.srcValue state src = some value) :
-    src.eval (fun s => (t.spotValue state s).getD 0) = value := by
-  rcases src with s | v
-  · exact congrArg (·.getD 0) h
-  · exact Option.some.inj h
 
 /-! ## The setup of a system call -/
 
@@ -441,8 +419,9 @@ theorem restores (facts : code.Facts) {base : BitVec 64} {size offset : Nat} (en
         rw [load.writes.slot_apart (load.straight.sp.trans body.sp) body.sp body.defined (by simp),
           show k + 1 + j = k + (j + 1) by omega]
         exact holds (j + 1) (by simp; omega)
-    refine ⟨next, (load.append run).mono (fun x hx => by simp at hx ⊢; grind) (by simp),
-      fun r' hr' => ?_⟩
+    refine ⟨next, (load.append run).mono (fun x hx => by
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
+      rcases hx with (hx | hx) | (hx | hx) <;> simp [hx]) (by simp), fun r' hr' => ?_⟩
     by_cases inRest : r' ∈ rest
     · exact values r' inRest
     · obtain rfl : r' = r := by simpa [inRest] using hr'
@@ -505,7 +484,11 @@ theorem enter_core (facts : code.Facts) {frame : Frame t.Reg} {top : Nat} {entry
         by rw [low]; omega, toMoved.defined start.defined⟩ (by omega)
       (fun r h => start.held r (by simp [h])) fun r h => toMoved.regs r (by
         simp [keep r (by simp [h]), (facts.callee r (start.saved r h)).1])
-  refine ⟨headed, ?_, ⟨_, (toMoved.trans savesWrites).mono (by simp; grind) (fun w hw => hw),
+  refine ⟨headed, ?_, ⟨_, (toMoved.trans savesWrites).mono (fun r hr => by
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr ⊢
+      by_cases hsp : r = t.sp; · exact .inl hsp
+      by_cases hfp : r = t.fp; · exact .inr (.inl hfp)
+      exact .inr (.inr (by simpa [hsp, hfp] using hr))) (fun w hw => hw),
     fun w hw => ?_⟩, saves.sp.trans spMoved, savesWrites.defRegs _ (moveWrites.defRegs _ fpSet),
     fun j h => ?_, values⟩
   · rw [facts.enter]
@@ -653,7 +636,11 @@ theorem leave_runs (facts : code.Facts) :
         restoredHeld r hs]
     · exact poppedHeld r (by simpa [hs] using h)
   refine ⟨final, ?_, spFinal, facts.retAt_of _ _ _ retAt ((back _ (by simp)).trans
-    (facts.retAt _ _ retAt)), fun r hr => back r (by simp at hr ⊢; grind),
+    (facts.retAt _ _ retAt)), fun r hr => back r (by
+      simp only [List.mem_cons] at hr ⊢
+      rcases hr with rfl | hr
+      · exact .inl rfl
+      · exact .inr (.inr hr)),
     fun r notSp notSaved notScratch notReserved => writes.regs r ?_, writes.mem_eq,
     writes.defined stateDefined, writes.world, writes.exitStatus⟩
   · rw [facts.leave]
@@ -661,11 +648,11 @@ theorem leave_runs (facts : code.Facts) :
       (move.widen (by omega) (by omega))).append
       ((pop.straight.runsIn ⟨_, spMoved, by rw [record]; omega, by rw [record]; omega⟩).append
       (up.widen (by omega) (by omega)))
-  · have := facts.scratch r
-    have := facts.raReserved
+  · have ns : r ∉ code.scratch := fun h => notScratch (facts.scratch r h)
     simp only [List.mem_cons, not_or] at notSaved
-    simp only [List.mem_append, List.mem_cons, not_or]
-    grind
+    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, not_or]
+    exact ⟨⟨⟨⟨notSaved.2, ns⟩, ⟨notSp, ns⟩⟩,
+      ⟨⟨notSaved.1, fun e => notReserved (e ▸ facts.raReserved)⟩, ns⟩⟩, ⟨notSp, ns⟩⟩
 
 end FrameCode.Facts
 

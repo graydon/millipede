@@ -35,9 +35,7 @@ theorem PlacedFrom.le : ∀ {pos : Nat} {placed : List PlacedFn}, PlacedFrom pos
   | _, first :: rest, inOrder, fn, member => by
     rcases List.mem_cons.mp member with rfl | inRest
     · exact inOrder.1
-    · have := PlacedFrom.le inOrder.2 fn inRest
-      have := inOrder.1
-      omega
+    · have := PlacedFrom.le inOrder.2 fn inRest; have := inOrder.1; omega
 
 /-- `placeFns` places functions in order from `start`, when the alignment is positive. -/
 theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
@@ -48,9 +46,7 @@ theorem placeFns_from {fnAlign : Nat} (positive : 0 < fnAlign) :
     refine ⟨?_, placeFns_from positive _ rest⟩
     have := Nat.div_add_mod (start + fnAlign - 1) fnAlign
     have := Nat.mod_lt (start + fnAlign - 1) positive
-    show start ≤ (start + fnAlign - 1) / fnAlign * fnAlign
-    rw [Nat.mul_comm]
-    omega
+    show start ≤ (start + fnAlign - 1) / fnAlign * fnAlign; rw [Nat.mul_comm]; omega
 
 /-- `placeFns` places each function at a multiple of the alignment. -/
 theorem placeFns_aligned (fnAlign : Nat) :
@@ -86,29 +82,22 @@ theorem foldl_textStep (padByte : UInt8) :
   | [], _, _ => ⟨List.prefix_refl _, fun _ member => by cases member⟩
   | fn :: rest, bytes, inOrder => by
     have length : (textStep padByte bytes fn).length = fn.offset + fn.asm.bytes.length := by
-      simp only [textStep, List.length_append, List.length_replicate]
-      have := inOrder.1
-      omega
+      simp only [textStep, List.length_append, List.length_replicate]; have := inOrder.1; omega
     obtain ⟨⟨tail, grown⟩, later⟩ :=
       foldl_textStep padByte rest (textStep padByte bytes fn) (length ▸ inOrder.2)
     simp only [List.foldl_cons]
     refine ⟨(by simp [textStep, List.append_assoc] : bytes <+: textStep padByte bytes fn).trans
       ⟨tail, grown⟩, fun other member => ?_⟩
     rcases List.mem_cons.mp member with rfl | inRest
-    · -- the function's bytes end the bytes after its step, which the later steps keep
-      have padded : (bytes ++ List.replicate (other.offset - bytes.length) padByte).length =
+    · have padded : (bytes ++ List.replicate (other.offset - bytes.length) padByte).length =
           other.offset := by
-        simp only [List.length_append, List.length_replicate]
-        have := inOrder.1
-        omega
+        simp only [List.length_append, List.length_replicate]; have := inOrder.1; omega
       have shape : textStep padByte bytes other ++ tail =
           (bytes ++ List.replicate (other.offset - bytes.length) padByte) ++
-            (other.asm.bytes ++ tail) := by
-        simp [textStep]
+            (other.asm.bytes ++ tail) := by simp [textStep]
       rw [← grown, shape]
       refine ⟨?_, by rw [List.drop_left' padded, List.take_left]⟩
-      simp only [List.length_append, List.length_replicate] at padded ⊢
-      omega
+      simp only [List.length_append, List.length_replicate] at padded ⊢; omega
     · exact later other inRest
 
 /-- In functions placed in order, those before one end at or before its offset, and those after
@@ -121,11 +110,8 @@ theorem PlacedFrom.apart {pos : Nat} {before after : List PlacedFn} {fn : Placed
   | nil => exact ⟨by simp, PlacedFrom.le (placed := after) inOrder.2⟩
   | cons first rest ih =>
     obtain ⟨early, late⟩ := ih inOrder.2
-    refine ⟨fun other member => ?_, late⟩
-    rcases List.mem_cons.mp member with rfl | inRest
-    · have := inOrder.2.le fn (by simp)
-      omega
-    · exact early other inRest
+    exact ⟨fun other m => (List.mem_cons.mp m).elim (fun e => by
+      have := inOrder.2.le fn (by simp); subst e; omega) (early other), late⟩
 
 /-- A `flatMapM` of an append that succeeds is the append of the two `flatMapM`s. -/
 theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List β)} :
@@ -145,10 +131,9 @@ theorem flatMapM_append_ok {α β ε : Type} {f : α → Except ε (List β)} :
 theorem flatMapM_ok_mem {α β ε : Type} {f : α → Except ε (List β)} :
     ∀ {items : List α} {out : List β}, items.flatMapM f = .ok out →
       ∀ b ∈ out, ∃ item ∈ items, ∃ part, f item = .ok part ∧ b ∈ part
-  | [], out, ok, b, member => by
-    simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at ok
-    subst ok; cases member
-  | item :: rest, out, ok, b, member => by
+  | [], _, ok, b, member => by
+    simp only [List.flatMapM_nil, pure, Except.pure, Except.ok.injEq] at ok; subst ok; cases member
+  | item :: rest, _, ok, b, member => by
     simp only [List.flatMapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
     obtain ⟨mine, mineOk, later, laterOk, rfl⟩ := ok
     rcases List.mem_append.mp member with own | inLater
@@ -166,8 +151,7 @@ theorem fnRelocs_mem {symbols : List Obj.Symbol} {fn : PlacedFn} {relocs : List 
   obtain ⟨own, ownMem, ownOk⟩ := mapM_ok_result ok reloc member
   refine ⟨own, ownMem, ?_⟩
   split at ownOk
-  · cases ownOk
-    exact ⟨rfl, rfl, rfl⟩
+  · cases ownOk; exact ⟨rfl, rfl, rfl⟩
   · cases ownOk
 
 /-- Where the object of placed functions holds one of them: its one section `.text` holds the
@@ -214,7 +198,6 @@ theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut
   obtain ⟨fn, fnMem, same⟩ := List.mem_map.mp (items ▸ member)
   simp only [Prod.mk.injEq] at same
   refine ⟨fn, same.1, same.2, ?_⟩
-  -- the relocations of a placed function patch its own bytes
   have fnFits : ∀ other ∈ placed, ∀ reloc ∈ other.asm.relocs,
       reloc.offset + fieldWidth reloc.kind ≤ other.asm.bytes.length :=
     fun other otherMem => fits _ (items ▸ List.mem_map_of_mem otherMem)
@@ -223,34 +206,25 @@ theorem placeObject_fn {layout : TextLayout} {assembled : List (String × AsmOut
   obtain ⟨front, back, frontOk, backOk, rfl⟩ := flatMapM_append_ok relocsOk
   simp only [List.flatMapM_cons, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at backOk
   obtain ⟨own, ownOk, after', afterOk, rfl⟩ := backOk
-  -- a relocation of another function lies in that function's bytes, outside this one's
   have outside : ∀ reloc ∈ front ++ after', reloc.offset + fieldWidth reloc.kind ≤ fn.offset ∨
-      fn.offset + fn.asm.bytes.length ≤ reloc.offset := by
-    intro reloc relocMem
+      fn.offset + fn.asm.bytes.length ≤ reloc.offset := fun reloc relocMem => by
     rcases List.mem_append.mp relocMem with inFront | inAfter
     · obtain ⟨other, otherMem, part, partOk, inPart⟩ := flatMapM_ok_mem frontOk reloc inFront
       obtain ⟨source, sourceMem, -, offset, kind⟩ := fnRelocs_mem partOk reloc inPart
       have := fnFits other (by simp [otherMem]) source sourceMem
-      have := early other otherMem
-      left; rw [offset, kind]; omega
+      have := early other otherMem; left; rw [offset, kind]; omega
     · obtain ⟨other, otherMem, part, partOk, inPart⟩ := flatMapM_ok_mem afterOk reloc inAfter
-      have := late other otherMem
-      obtain ⟨source, -, -, offset, -⟩ := fnRelocs_mem partOk reloc inPart
+      have := late other otherMem; obtain ⟨_, -, -, offset, -⟩ := fnRelocs_mem partOk reloc inPart
       right; omega
-  have inText : ∀ reloc ∈ front ++ (own ++ after'), reloc.sectionIdx = 0 := by
-    intro reloc relocMem
-    obtain ⟨other, -, part, partOk, inPart⟩ := flatMapM_ok_mem relocsOk reloc relocMem
-    obtain ⟨_, _, inSection, _⟩ := fnRelocs_mem partOk reloc inPart
-    exact inSection
+  have inText : ∀ reloc ∈ front ++ (own ++ after'), reloc.sectionIdx = 0 := fun reloc m => by
+    obtain ⟨_, -, part, partOk, inPart⟩ := flatMapM_ok_mem relocsOk reloc m
+    obtain ⟨_, _, inSection, -⟩ := fnRelocs_mem partOk reloc inPart; exact inSection
   obtain ⟨-, slices⟩ := foldl_textStep layout.padByte (before ++ fn :: after) [] inOrder
-  exact { text := ⟨_, rfl, slices fn (by simp)⟩,
-          aligned := aligned fn fnMem
-          symbol := List.mem_append_left _ (List.mem_map_of_mem (by simp))
-          global := by
-            intro sym member
-            simp only [moduleSymbols, List.mem_append, List.mem_map] at member
-            rcases member with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
-          relocs := ⟨front, own, after', by simp, ownOk, outside⟩
-          inText }
+  exact { text := ⟨_, rfl, slices fn (by simp)⟩, aligned := aligned fn fnMem,
+          symbol := List.mem_append_left _ (List.mem_map_of_mem (by simp)),
+          global := fun _ m => by
+            simp only [moduleSymbols, List.mem_append, List.mem_map] at m
+            rcases m with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl,
+          relocs := ⟨front, own, after', by simp, ownOk, outside⟩, inText }
 
 end Millipede.Backend

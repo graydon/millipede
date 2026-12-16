@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Backend.SelStep
-public import Millipede.Backend.LinStep
 
 /-!
 # The prologue
@@ -162,7 +161,10 @@ theorem params_run {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     intro r hr
     rcases List.mem_append.mp hr with hr | hr
     · obtain ⟨loc, locOk, e⟩ := dstOk _ hr
-      exact ((locOk_spot laws locOk).2.1 r (by cases loc <;> simp_all [SelCtx.spot])).1
+      exact ((locOk_spot laws locOk).2.1 r (by
+        cases loc with
+        | reg _ => simp only [SelCtx.spot, Spot.reg.injEq] at e; exact congrArg Loc.reg e.symm
+        | stack _ => cases e)).1
     · obtain ⟨i, -, e⟩ := List.mem_map.mp hr
       simp only [srcSpot] at e
       split at e
@@ -476,13 +478,10 @@ theorem selectEntry {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (ima
         rcases whichRegs r hr with h | h
         · obtain ⟨s, hs, hr⟩ := List.mem_flatMap.mp h
           obtain ⟨loc, hloc, rfl⟩ := List.mem_map.mp hs
-          cases loc with
-          | stack _ => simp [SelCtx.spot, spotRegs] at hr
-          | reg r' =>
-          simp only [SelCtx.spot, spotRegs, List.mem_singleton] at hr; subst hr
+          cases mem_spotRegs_spot hr
           refine notSaved ?_
-          simp only [ctxOf_frame, frameOf, Frame.layout, savedRegsOf, List.mem_filter, List.contains_iff_mem,
-            List.mem_append, List.mem_flatMap]
+          simp only [ctxOf_frame, frameOf, Frame.layout, savedRegsOf, List.mem_filter,
+            List.contains_iff_mem, List.mem_append, List.mem_flatMap]
           exact ⟨laws.frameConv_calleeSaved ▸ callee, .inl ⟨.reg r, hloc, by simp [locRegs]⟩⟩
         · exact alloc.2.2.1 h
       leaveView := leaveView
