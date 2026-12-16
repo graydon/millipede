@@ -211,14 +211,6 @@ theorem before_mem {L : List Nat} {k b : Nat} (h : before L k = some b) : b ∈ 
   unfold before at h; split at h; · simp at h
   exact List.mem_of_getElem? h
 
-/-- In a list of distinct slots, the slot before a position is not the one at it. -/
-theorem before_ne_at {L : List Nat} {k b c : Nat} (hnd : L.Nodup) (hb : before L k = some b)
-    (hc : L[k]? = some c) : b ≠ c := by
-  rintro rfl
-  have hkL : k < L.length := (List.getElem?_eq_some_iff.mp hc).1
-  have := (some_eq_before hnd hkL (Nat.le_of_lt hkL)).mp (by rw [← List.getElem?_eq_getElem, hc, hb])
-  omega
-
 /-- A neighbour's code names a slot of the row, or the sentinel. -/
 theorem Wf.enc_lt {l : Links n} {L : List Nat} {o : Option Nat} {i : Nat} (hw : l.Wf L)
     (hi : i < L.length) (ho : ∀ b, o = some b → b ∈ L) : enc o - 1 < n := by
@@ -234,17 +226,66 @@ theorem before_length (L : List Nat) : before L L.length = L.getLast? := by
 /-- The slot before the position after `a` is `a`. -/
 theorem before_succ (L : List Nat) (k : Nat) : before L (k + 1) = L[k]? := rfl
 
+/-- A prefix has no slot before position `i` exactly at `0`. -/
+theorem before_is_none {L : List Nat} {i : Nat} (hi : i ≤ L.length) :
+    enc (before L i) = 0 ↔ i = 0 := by
+  cases hb : before L i with
+  | none => simp [(before_eq_none hi).mp hb]
+  | some b =>
+    have hi0 : i ≠ 0 := fun h => by rw [h] at hb; simp [before] at hb
+    simp [hi0]
+
+/-- A list has no slot at position `i` at or past its end. -/
+theorem at_is_none {L : List Nat} {i : Nat} (hi : i ≤ L.length) :
+    enc L[i]? = 0 ↔ i = L.length := by
+  cases hc : L[i]? with
+  | none => have := List.getElem?_eq_none_iff.mp hc; simp; omega
+  | some c => have := (List.getElem?_eq_some_iff.mp hc).1; simp; omega
+
+/-- Redirecting `j` and a neighbour `o` on `arr` gives `Wf.insert`'s array view. -/
+theorem splice_arr {arr : Arr usize n} {j v : Nat} {hj : j < n} {o : Option Nat}
+    (ho : ∀ b, o = some b → b ≠ j) (y : Nat) :
+    (if enc o = 0 then (arr.set j v hj)[y]?
+      else if y = enc o - 1 then some (j + 1) else (arr.set j v hj)[y]?) =
+    if y = j then some v else if some y = o then some (j + 1) else arr[y]? := by
+  rw [Vector.getElem?_set]
+  cases o with
+  | none => simp [@eq_comm _ j y]
+  | some b =>
+    have := ho b rfl
+    by_cases hyb : y = b <;> by_cases hyj : y = j <;> simp_all [Ne.symm]
+
+/-- Redirecting a neighbour `o` on `arr` gives `Wf.erase`'s array view. -/
+theorem unlink_arr {arr : Arr usize n} {o : Option Nat} {v : Nat} (y : Nat) :
+    (if enc o = 0 then arr[y]? else if y = enc o - 1 then some v else arr[y]?) =
+    if some y = o then some v else arr[y]? := by
+  cases o with
+  | none => simp
+  | some b => by_cases hyb : y = b <;> simp [hyb]
+
 /-- Linking slot `j` at position `k` of a linked list `L`: `j` takes the neighbours at `k`, which
 take `j`, and the head or the tail when `j` is first or last. -/
 theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj : j < n)
     (hnot : j ∉ L) (hk : k ≤ L.length)
     (hnext : ∀ y, l'.next[y]? =
-      if y = j then some (enc L[k]?) else if some y = before L k then some (j + 1) else l.next[y]?)
+      if enc (before L k) = 0 then (l.next.set j (enc L[k]?) hj)[y]?
+      else if y = enc (before L k) - 1 then some (j + 1)
+      else (l.next.set j (enc L[k]?) hj)[y]?)
     (hprev : ∀ y, l'.prev[y]? =
-      if y = j then some (enc (before L k)) else if some y = L[k]? then some (j + 1) else l.prev[y]?)
-    (hhead : l'.head = if k = 0 then j + 1 else l.head)
-    (htail : l'.tail = if k = L.length then j + 1 else l.tail) :
+      if enc L[k]? = 0 then (l.prev.set j (enc (before L k)) hj)[y]?
+      else if y = enc L[k]? - 1 then some (j + 1)
+      else (l.prev.set j (enc (before L k)) hj)[y]?)
+    (hhead : l'.head = if enc (before L k) = 0 then j + 1 else l.head)
+    (htail : l'.tail = if enc L[k]? = 0 then j + 1 else l.tail) :
     l'.Wf (L.insertIdx k j) := by
+  have hnext' : ∀ y, l'.next[y]? =
+      if y = j then some (enc L[k]?) else if some y = before L k then some (j + 1) else l.next[y]? :=
+    fun y => (hnext y).trans (splice_arr (fun _ h h' => by subst h'; exact hnot (before_mem h)) y)
+  have hprev' : ∀ y, l'.prev[y]? =
+      if y = j then some (enc (before L k)) else if some y = L[k]? then some (j + 1) else l.prev[y]? :=
+    fun y => (hprev y).trans (splice_arr (fun _ h h' => by subst h'; exact hnot (List.mem_of_getElem? h)) y)
+  simp only [before_is_none hk] at hhead
+  simp only [at_is_none hk] at htail
   have hnd := hw.nodup
   have hnotj : ∀ a (ha : a < L.length), L[a] ≠ j := fun a ha h => hnot (h ▸ List.getElem_mem ha)
   have hbefore : ∀ a (ha : a < L.length), (some L[a] = before L k ↔ a + 1 = k) :=
@@ -253,13 +294,17 @@ theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj 
   refine ⟨(List.perm_insertIdx j L hk).nodup_iff.mpr (List.nodup_cons.mpr ⟨hnot, hnd⟩),
     fun x hx => ?_, ?_, ?_, fun i hi => ?_, fun i hi => ?_⟩
   · rw [List.mem_insertIdx hk] at hx; rcases hx with rfl | hx; exact hj; exact hw.lt x hx
-  · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?, List.getElem?_insertIdx]
-    grind [enc]
-  · rw [htail, hw.tail, List.getLast?_eq_getElem?, List.getLast?_eq_getElem?, List.getElem?_insertIdx,
+  · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?]
+    by_cases hk0 : k = 0
+    · subst hk0; simp
+    · simp [hk0, List.getElem?_insertIdx_of_lt (by omega : 0 < k)]
+  · rw [htail, hw.tail, List.getLast?_eq_getElem?, List.getLast?_eq_getElem?,
       List.length_insertIdx_of_le_length hk]
-    grind [enc]
+    by_cases hkl : k = L.length
+    · subst hkl; simp
+    · simp [hkl, List.getElem?_insertIdx_of_gt (by omega : k < L.length)]
   · -- the slot at `i` is one of `L` before `j`, `j`, or one of `L` after it
-    rw [hnext]
+    rw [hnext']
     rcases Nat.lt_trichotomy i k with hik | rfl | hik
     · have hiL : i < L.length := by omega
       rw [List.getElem_insertIdx_of_lt hik]
@@ -275,7 +320,7 @@ theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj 
       simp only [hnotj _ hiL, ↓reduceIte, hbefore _ hiL, hne, hw.next _ hiL]
       rw [show i - 1 + 1 = i + 1 - 1 by omega]
   · -- the slot before position `i` of the new list is the one before it in `L`, or `j`
-    rw [hprev]
+    rw [hprev']
     rcases Nat.lt_trichotomy i k with hik | rfl | hik
     · have hiL : i < L.length := by omega
       rw [List.getElem_insertIdx_of_lt hik]
@@ -296,18 +341,28 @@ theorem Wf.insert {l l' : Links n} {L : List Nat} {j k : Nat} (hw : l.Wf L) (hj 
         rw [List.getElem?_insertIdx_self]; simp [hk]
       · simp only [hik', ↓reduceIte, hw.prev _ hiL, before, show i ≠ 0 by omega,
           show i - 1 ≠ 0 by omega]
-        rw [List.getElem?_insertIdx_of_gt (by omega), show i - 1 - 1 = i - 1 - 1 by rfl]
+        rw [List.getElem?_insertIdx_of_gt (by omega)]
 
 /-- Unlinking the slot at position `p` of a linked list `L`: its neighbours take each other, and
 the head or the tail when it was first or last. -/
 theorem Wf.erase {l l' : Links n} {L : List Nat} {p : Nat} (hw : l.Wf L) (hp : p < L.length)
     (hnext : ∀ y, l'.next[y]? =
-      if some y = before L p then some (enc L[p + 1]?) else l.next[y]?)
+      if enc (before L p) = 0 then l.next[y]?
+      else if y = enc (before L p) - 1 then some (enc L[p + 1]?) else l.next[y]?)
     (hprev : ∀ y, l'.prev[y]? =
-      if some y = L[p + 1]? then some (enc (before L p)) else l.prev[y]?)
-    (hhead : l'.head = if p = 0 then enc L[p + 1]? else l.head)
-    (htail : l'.tail = if p + 1 = L.length then enc (before L p) else l.tail) :
+      if enc L[p + 1]? = 0 then l.prev[y]?
+      else if y = enc L[p + 1]? - 1 then some (enc (before L p)) else l.prev[y]?)
+    (hhead : l'.head = if enc (before L p) = 0 then enc L[p + 1]? else l.head)
+    (htail : l'.tail = if enc L[p + 1]? = 0 then enc (before L p) else l.tail) :
     l'.Wf (L.eraseIdx p) := by
+  have hnext' : ∀ y, l'.next[y]? =
+      if some y = before L p then some (enc L[p + 1]?) else l.next[y]? :=
+    fun y => (hnext y).trans (unlink_arr y)
+  have hprev' : ∀ y, l'.prev[y]? =
+      if some y = L[p + 1]? then some (enc (before L p)) else l.prev[y]? :=
+    fun y => (hprev y).trans (unlink_arr y)
+  simp only [before_is_none (Nat.le_of_lt hp)] at hhead
+  simp only [at_is_none (by omega : p + 1 ≤ L.length)] at htail
   have hnd := hw.nodup
   have hbefore : ∀ a (ha : a < L.length), (some L[a] = before L p ↔ a + 1 = p) :=
     fun a ha => some_eq_before hnd ha (by omega)
@@ -316,13 +371,21 @@ theorem Wf.erase {l l' : Links n} {L : List Nat} {p : Nat} (hw : l.Wf L) (hp : p
   have hlen : (L.eraseIdx p).length = L.length - 1 := List.length_eraseIdx_of_lt hp
   refine ⟨hnd.eraseIdx p, fun x hx => hw.lt x (List.mem_of_mem_eraseIdx hx), ?_, ?_,
     fun i hi => ?_, fun i hi => ?_⟩
-  · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?, List.getElem?_eraseIdx]
-    split <;> grind
-  · rw [htail, hw.tail, List.getLast?_eq_getElem?, List.getLast?_eq_getElem?,
-      List.getElem?_eraseIdx, hlen, before]
-    split <;> grind [before]
+  · rw [hhead, hw.head, List.head?_eq_getElem?, List.head?_eq_getElem?]
+    by_cases hp0 : p = 0
+    · subst hp0; simp
+    · simp [hp0, List.getElem?_eraseIdx_of_lt (by omega : 0 < p)]
+  · rw [htail, hw.tail, List.getLast?_eq_getElem?, List.getLast?_eq_getElem?, hlen, before]
+    by_cases hp1 : p + 1 = L.length
+    · simp only [hp1, ↓reduceIte]
+      cases p with
+      | zero => simp [show L.length - 1 = 0 by omega]
+      | succ p => simp [show L.length - 1 = p + 1 by omega,
+          List.getElem?_eraseIdx_of_lt (by omega : p < p + 1)]
+    · simp only [hp1, ↓reduceIte]
+      rw [List.getElem?_eraseIdx_of_ge (by omega), show L.length - 1 - 1 + 1 = L.length - 1 by omega]
   · -- the slot at `i` is one of `L` before `p` or one after it
-    rw [hnext, List.getElem?_eraseIdx, List.getElem_eraseIdx]
+    rw [hnext', List.getElem?_eraseIdx, List.getElem_eraseIdx]
     by_cases hip : i < p
     · have hiL : i < L.length := by omega
       simp only [hip, ↓reduceDIte, hbefore i hiL]
@@ -334,7 +397,7 @@ theorem Wf.erase {l l' : Links n} {L : List Nat} {p : Nat} (hw : l.Wf L) (hp : p
         show ¬ i + 1 < p by omega, hw.next _ hiL]
   · -- the slot before position `i` of the new list is the one before it in `L`, or the one
     -- before `p`
-    rw [hprev, List.getElem_eraseIdx]
+    rw [hprev', List.getElem_eraseIdx]
     by_cases hip : i < p
     · have hiL : i < L.length := by omega
       simp only [hip, ↓reduceDIte, hat i hiL, show i ≠ p + 1 by omega, ↓reduceIte, hw.prev i hiL,
@@ -378,28 +441,34 @@ mp def Links.splice (l : &mut (Links n)) (j : usize) (p : usize) (q : usize)
 
 mp prove Links.splice by
   mp_vcgen
-  all_goals try simp only [Links.splice.Pre, beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
-  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn⟩ := h_pre
+  all_goals obtain ⟨hinv, hjn, hnot, hpn, hqn, -⟩ := h_pre
   all_goals have := l.codes.1
-  all_goals try omega
-  all_goals try (unfold sizeMax at *; omega)
-  -- each write keeps every code at most `n`
-  all_goals try
-    have := l.codes; exfalso; apply ‹¬Codes _ _ _ _›
-    grind [Codes.set_next, Codes.set_prev, Codes.set_head, Codes.set_tail]
-  all_goals try simp only [Links.splice.Post]
-  all_goals intro k hk hp hq
-  all_goals refine (fun hw' => ⟨Inv.of_wf hw', toList_eq hw'⟩) (hinv.insert ‹j < n› hnot hk ?_ ?_ ?_ ?_)
-  -- the codes are those of two neighbours, distinct slots of the list that are not `j`
+  -- bounds, `Codes` checks, and the four postcondition branches via `Inv.splice`
+  mp_case obligation =>
+    simp only [Links.splice.Pre, beq_iff_eq, Scalar.toNat_usize, Scalar.bound_usize] at *
+    have c1 := Codes.set_next (hi := hjn) l.codes hqn
+    have c2 := Codes.set_prev (hi := hjn) c1 hpn
+    have hjp : j + 1 ≤ n := by omega
+    first
+    | exact absurd c1 ‹¬Codes _ _ _ _›
+    | exact absurd c2 ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_head c2 hjp) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_next c2 hjp) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_tail (Codes.set_head c2 hjp) hjp) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_prev (Codes.set_head c2 hjp) hjp) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_tail (Codes.set_next c2 hjp) hjp) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_prev (Codes.set_next c2 hjp) hjp) ‹¬Codes _ _ _ _›
+    | (unfold sizeMax at *; omega)
   all_goals
-    have := hinv.nodup
-    rcases hb : before l.toList k with _ | b <;> rcases hc : l.toList[k]? with _ | c <;>
-      simp only [hb, hc, enc_none, enc_some] at hp hq <;> subst hp hq
-  all_goals try omega
-  all_goals first
-    | (intro y; simp only [Vector.getElem?_set, enc_none, enc_some, Nat.add_sub_cancel]
-       grind [before_mem, before_ne_at, List.mem_of_getElem?])
-    | grind [before_eq_none, List.getElem?_eq_none_iff, enc]
+    simp only [Links.splice.Post, beq_iff_eq] at *
+    intro k hk hp hq
+    subst hp hq
+    refine (fun hw => ⟨Inv.of_wf hw, toList_eq hw⟩) (hinv.insert hjn hnot hk (fun y => ?_) (fun y => ?_) ?_ ?_)
+    all_goals
+      dsimp only
+      try rw [if_pos ‹_›]
+      try rw [if_neg ‹_›]
+      try (rw [Vector.getElem?_set]; simp only [@eq_comm _ y])
 
 -- unlink slot `x` from the list
 set_option mp.autoProve false in
@@ -418,40 +487,36 @@ public mp def Links.unlink (l : &mut (Links n)) (x : usize) requires l.Inv ∧ x
 
 mp prove Links.unlink by
   mp_vcgen
-  all_goals try simp only [Links.unlink.Pre, Links.unlink.Post, beq_iff_eq, Scalar.toNat_usize] at *
-  -- the slot is at some position `i`, and its codes are those of its neighbours
   all_goals obtain ⟨hinv, hx, -⟩ := h_pre
   all_goals obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
   all_goals
-    have hnd := hinv.nodup
-    have hlt := hinv.lt
-    have hpv : ∀ h : l.toList[i] < n, l.prev[l.toList[i]]'h = enc (before l.toList i) := fun h => by
-      have := hinv.prev i hi; simp_all
-    have hqv : ∀ h : l.toList[i] < n, l.next[l.toList[i]]'h = enc l.toList[i + 1]? := fun h => by
-      have := hinv.next i hi; simp_all
-    simp only [hpv, hqv] at *
-  -- a neighbour's code is that of a slot of the list, and each write keeps every code at most `n`
-  mp_case obligation => first
-    | have := hinv.enc_lt (o := before l.toList i) hi fun _ h => before_mem h
-      have := hinv.enc_lt (o := l.toList[i + 1]?) hi fun _ h => List.mem_of_getElem? h
-      have := hlt _ hx
-      omega
-    | have := l.codes
-      have := hinv.enc_le (o := before l.toList i) fun _ h => before_mem h
-      have := hinv.enc_le (o := l.toList[i + 1]?) fun _ h => List.mem_of_getElem? h
-      exfalso; apply ‹¬Codes _ _ _ _›
-      grind [Codes.set_next, Codes.set_prev, Codes.set_head, Codes.set_tail]
-  -- the neighbours take each other
-  all_goals refine (fun hw' => ⟨Inv.of_wf hw', by
-    rw [toList_eq hw', List.erase_eq_eraseIdx_of_idxOf (hnd.idxOf_getElem _ _)]⟩) (hinv.erase hi ?_ ?_ ?_ ?_)
-  all_goals try intro y
-  all_goals try simp only [Vector.getElem?_set]
+    have hlt := hinv.lt _ hx
+    have hpv : l.prev[l.toList[i]] = enc (before l.toList i) := by
+      have := hinv.prev i hi; rwa [Vector.getElem?_eq_getElem hlt, Option.some.injEq] at this
+    have hqv : l.next[l.toList[i]] = enc l.toList[i + 1]? := by
+      have := hinv.next i hi; rwa [Vector.getElem?_eq_getElem hlt, Option.some.injEq] at this
+  mp_case obligation =>
+    simp only [Links.unlink.Pre, beq_iff_eq, Scalar.toNat_usize, hpv, hqv] at *
+    have hle_p := hinv.enc_le (o := before l.toList i) fun _ h => before_mem h
+    have hle_q := hinv.enc_le (o := l.toList[i + 1]?) fun _ h => List.mem_of_getElem? h
+    have hlt_p := hinv.enc_lt (o := before l.toList i) hi fun _ h => before_mem h
+    have hlt_q := hinv.enc_lt (o := l.toList[i + 1]?) hi fun _ h => List.mem_of_getElem? h
+    first
+    | exact absurd (Codes.set_head l.codes hle_q) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_next l.codes hle_q) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_tail (Codes.set_head l.codes hle_q) hle_p) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_prev (Codes.set_head l.codes hle_q) hle_p) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_tail (Codes.set_next l.codes hle_q) hle_p) ‹¬Codes _ _ _ _›
+    | exact absurd (Codes.set_prev (Codes.set_next l.codes hle_q) hle_p) ‹¬Codes _ _ _ _›
+    | omega
   all_goals
-    generalize hb : before l.toList i = ob at *
-    generalize hc : l.toList[i + 1]? = oc at *
-    rcases ob with _ | b <;> rcases oc with _ | c <;>
-      simp only [enc_none, enc_some, Nat.add_sub_cancel, Nat.zero_sub] at *
-  all_goals try grind [before_eq_none, List.getElem?_eq_none_iff, before_mem, List.mem_of_getElem?]
+    simp only [Links.unlink.Post, beq_iff_eq, hpv, hqv] at *
+    refine (fun hw => ⟨Inv.of_wf hw, by rw [toList_eq hw, List.erase_eq_eraseIdx_of_idxOf (hinv.nodup.idxOf_getElem _ _)]⟩) (hinv.erase hi (fun y => ?_) (fun y => ?_) ?_ ?_)
+    all_goals
+      dsimp only
+      try rw [if_pos ‹_›]
+      try rw [if_neg ‹_›]
+      try (rw [Vector.getElem?_set]; simp only [@eq_comm _ y])
 
 -- link slot `j` at the end of the list
 set_option mp.autoProve false in

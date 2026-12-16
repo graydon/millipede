@@ -39,12 +39,9 @@ public structure BitBuf where
   ok : Bool
   deriving Data
 
-namespace BitBuf
-
-/-- The low `n` bits of a word, as `peek` and `take` mask them, are below `2 ^ n`. -/
-public theorem mask_lt (x n : UInt64) (h : n.toNat ≤ 32) :
-    (x &&& ((1 <<< n) - 1)).toNat < 2 ^ n.toNat := by
-  -- the mask is `2 ^ n - 1`, and a number masked so is its remainder by `2 ^ n`
+/-- Masking a word to its low `n` bits takes its remainder by `2 ^ n`. -/
+theorem toNat_and_mask (x n : UInt64) (h : n.toNat ≤ 32) :
+    (x &&& ((1 <<< n) - 1)).toNat = x.toNat % 2 ^ n.toNat := by
   have h1 : ((1 : UInt64) <<< n).toNat = 2 ^ n.toNat := by
     rw [UInt64.toNat_shiftLeft]
     simp only [UInt64.toNat_ofNat]
@@ -54,6 +51,13 @@ public theorem mask_lt (x n : UInt64) (h : n.toNat ≤ 32) :
     rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, h1]; exact Nat.one_le_two_pow), h1]
     rfl
   rw [UInt64.toNat_and, h2, Nat.and_two_pow_sub_one_eq_mod]
+
+namespace BitBuf
+
+/-- The low `n` bits of a word, as `peek` and `take` mask them, are below `2 ^ n`. -/
+public theorem mask_lt (x n : UInt64) (h : n.toNat ≤ 32) :
+    (x &&& ((1 <<< n) - 1)).toNat < 2 ^ n.toNat := by
+  rw [toNat_and_mask x n h]
   exact Nat.mod_lt _ (Nat.two_pow_pos _)
 
 attribute [local grind .] mask_lt
@@ -133,16 +137,7 @@ public theorem toNat_putBits (b c v n : UInt64) (hb : b.toNat < 2 ^ c.toNat) (hc
     (hn : n.toNat ≤ 32) :
     (b ||| (v &&& (1 <<< n) - 1) <<< c).toNat = b.toNat + 2 ^ c.toNat * (v.toNat % 2 ^ n.toNat) := by
   -- the mask keeps the low `n` bits, the shift does not overflow, and the two parts do not overlap
-  have h1 : ((1 : UInt64) <<< n).toNat = 2 ^ n.toNat := by
-    rw [UInt64.toNat_shiftLeft]
-    simp only [UInt64.toNat_ofNat]
-    rw [Nat.mod_eq_of_lt (by omega : n.toNat < 64), Nat.shiftLeft_eq, Nat.one_mul]
-    exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))
-  have h2 : ((1 : UInt64) <<< n - 1).toNat = 2 ^ n.toNat - 1 := by
-    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, h1]; exact Nat.one_le_two_pow), h1]
-    rfl
-  have hmask : (v &&& (1 <<< n) - 1).toNat = v.toNat % 2 ^ n.toNat := by
-    rw [UInt64.toNat_and, h2, Nat.and_two_pow_sub_one_eq_mod]
+  have hmask := toNat_and_mask v n hn
   have hlt : v.toNat % 2 ^ n.toNat < 2 ^ 32 :=
     Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _)) (Nat.pow_le_pow_right (by decide) hn)
   have hshift : ((v &&& (1 <<< n) - 1) <<< c).toNat = (v.toNat % 2 ^ n.toNat) * 2 ^ c.toNat := by

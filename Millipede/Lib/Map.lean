@@ -134,10 +134,6 @@ variable {keys : Arr UInt64 n} {tags : Arr UInt8 n} {i j : Nat} {k : Nat} {t : U
     keyOf (keys.set i x hi) j = if i = j then x.toNat else keyOf keys j := by
   unfold keyOf; rw [Vector.getElem?_set]; split <;> simp
 
-/-- A full slot is not vacant. -/
-theorem not_vacant_of_full (h : Full tags i) : ¬ Vacant tags i := by
-  unfold Full Vacant at *; simp [h]
-
 /-- A slot that is not full may take any key. -/
 theorem MapWf.setKey {x : UInt64} (hw : MapWf keys tags) (hi : i < n) (hnot : ¬ Full tags i) :
     MapWf (keys.set i x hi) tags := by
@@ -190,13 +186,10 @@ theorem MapWf.fill (hw : MapWf keys tags) (hi : i < n) (hkey : keyOf keys i = k)
 
 /-- A slot of a row with no full slot may be marked vacant. -/
 theorem MapWf.vacate (hw : MapWf keys tags) (hi : i < n) (hnone : ∀ j, j < n → ¬ Full tags j) :
-    MapWf keys (tags.set i 0 hi) :=
-  ⟨hw.1, fun a _ _ _ h => by simp at h; grind [Full], fun a ha hfa => by simp at hfa; grind [Full]⟩
-
-/-- A row with no full slot meets the invariant. -/
-theorem MapWf.of_none_full (hsize : 0 < n ∧ n ≤ sizeMax) (hnone : ∀ j, j < n → ¬ Full tags j) :
-    MapWf keys tags :=
-  ⟨hsize, fun a ha _ _ h => absurd h.1 (hnone a ha), fun a ha hfa => absurd hfa (hnone a ha)⟩
+    MapWf keys (tags.set i 0 hi) := by
+  have hnf : ∀ a < n, ¬ Full (tags.set i 0 hi) a := fun a ha hfa => by
+    rw [full_set] at hfa; split at hfa <;> simp_all [Full]
+  exact ⟨hw.1, fun a ha _ _ h => absurd h.1 (hnf a ha), fun a ha hfa => absurd hfa (hnf a ha)⟩
 
 end Slots
 
@@ -358,11 +351,6 @@ theorem size_of_none_full {m : Map V n} (h : ∀ j, j < n → ¬ Full m.tags j) 
   refine List.count_eq_zero.mpr fun hmem => ?_
   obtain ⟨j, hj, hget⟩ := List.getElem_of_mem hmem
   exact h j (by simpa using hj) (by simp_all [Full])
-
-/-- A map has at most one entry per slot. -/
-theorem size_le (m : Map V n) : m.size ≤ n := by
-  have := List.count_le_length (a := (1 : UInt8)) (l := m.tags.toList)
-  simpa [size] using this
 
 /-- A map whose every slot is full has `n` entries. -/
 theorem size_eq_of_full {m : Map V n} (h : ∀ i, i < n → Full m.tags i) : m.size = n := by
@@ -645,6 +633,8 @@ mp def Map.probe (m : &(Map V n)) (k : UInt64) ensures Probed m k result : usize
 
 mp prove Map.probe by
   intro n _ m k
+  have := m.pos
+  have := m.le_sizeMax
   vcgen [Map.probe, Map.probe.Pre, Map.probe.Post] invariants
     · fun pref suff (s : Option Nat × Nat × Nat) =>
         (suff ≠ [] → s.1 = none) ∧ (s.1 = none → ProbeInv m k.toNat pref.length s.2.1 s.2.2) ∧
@@ -654,12 +644,12 @@ mp prove Map.probe by
     implies_true, forall_eq', List.cons_ne_nil, Scalar.toNat_usize,
     Scalar.bound_usize, length_range_usize] at *
   all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-  -- each step and each return keeps the invariant or meets the postcondition by a lemma above
-  all_goals try grind [ProbeInv.start, ProbeInv.pass, ProbeInv.skip, ProbeInv.vacant,
-    ProbeInv.done, ProbeInv.found, Map.home.Pre, Map.probe.Post, Map.home.Post, m.le_sizeMax]
+  all_goals try (unfold sizeMax at *; omega)
   -- the slot read is in the row, since fewer than `n` slots were passed
-  obtain ⟨hnone, hinv, -⟩ := ‹_ = none ∧ _›
-  exact absurd ((hinv hnone).lt (by omega)) ‹_›
+  all_goals try (obtain ⟨hnone, hinv, -⟩ := ‹_ = none ∧ _›; exact absurd ((hinv hnone).lt (by omega)) ‹_›; done)
+  -- each step and each return keeps the invariant or meets the postcondition by a lemma above
+  all_goals grind [ProbeInv.start, ProbeInv.pass, ProbeInv.skip, ProbeInv.vacant,
+    ProbeInv.done, ProbeInv.found, Map.home.Pre, Map.probe.Post, Map.home.Post]
 
 -- whether the map has an entry for `k`
 set_option mp.autoProve false in
@@ -802,6 +792,7 @@ public mp def Map.clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) �
 
 mp prove Map.clear by
   intro n V m
+  have := m.le_sizeMax
   vcgen [Map.clear, Map.clear.Pre, Map.clear.Post] invariants
     · fun pref _ (s : Option Empty × Map V n) => ∀ j, j < pref.length → s.2.tags[j]? = some 2
     · fun pref _ (s : Option Empty × Map V n) =>
@@ -809,6 +800,7 @@ mp prove Map.clear by
   all_goals simp only [length_range_usize, List.length_append, List.length_singleton,
     List.length_nil, Scalar.toNat_usize, Nat.sub_zero] at *
   all_goals try obtain ⟨rfl, hlen⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try (unfold sizeMax at *; omega)
   -- the first loop marks a slot removed per step, the second marks one vacant, and a map without
   -- a full slot has no entries
   all_goals grind [Map.clear.Post, Full, Map.get_of_none_full, Map.size_of_none_full, MapWf.remove,
