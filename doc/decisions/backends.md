@@ -283,8 +283,8 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   and slots live at the header stay inside to preserve zero-iteration runs.
 - `LicmSound.checkStep_keeps` and `LicmSound.checkStep_ranked` in `Backend/Pipeline/LicmSound.lean`
   prove that every accepted hoist preserves function returns, `Lin.Ranked`, code length and nonzero
-  ticks. Together the three modules add 2,115 source lines under `Backend` in `scripts/loc.sh` and
-  elaborate in 3.91 s, 18.77 s and 1.01 s.
+  ticks. Together the three modules add 1,716 source lines under `Backend` in `scripts/loc.sh` and
+  elaborate in 2.38 s, 5.31 s and 0.90 s.
 - Measured on x86-64 on 2026-12-16 before and after the pass with `scripts/bench.sh`, ChaCha20's
   double round stays at 407 instructions against 305 from `gcc -O1` and the microbenchmarks stay
   within run noise, with `kindOf` hoisting its array `frameAddr` at 4.05 times `gcc -O1` against
@@ -312,8 +312,8 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   `Opt.Pass` carries `keepsTicks : Bool := true` and `maxGrowth : Option Nat := none`, so unrolling
   sets `keepsTicks := false` to permit duplicating or dropping syntactic `tick` instructions and
   enforces `maxGrowth := some 1024` in `Pass.result`.
-- Modules stay concise and fast to elaborate: `UnrollCore.lean` (438 lines, 4.89 s),
-  `UnrollStep.lean` (708 lines, 1.94 s) and `Unroll.lean` (632 lines, 1.73 s).
+- Modules stay concise and fast to elaborate: `UnrollCore.lean` (430 lines, 3.84 s),
+  `UnrollStep.lean` (594 lines, 1.80 s) and `Unroll.lean` (508 lines, 1.72 s).
 - Measured on x86-64 with `scripts/bench.sh`: `kindOf` drops from 11.52 ns to 5.77 ns (ratio 4.34
   to 2.13), `capped` from 13.86 ns to 7.64 ns (ratio 2.23 to 1.22) and `checksum` from 341.09 ns to
   302.25 ns (ratio 4.25 to 3.55); `isqrt` runs 225.04 ns against 209.44 ns, `countAbove` 163.56 ns
@@ -327,4 +327,3 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   rolled). `mp emit` on the larger examples takes 1.50 s to 1.76 s (against 1.55 s to 1.67 s
   before). Library size from `scripts/loc.sh` increases from 84,504 to 86,092 lines (`Backend`
   10,031 to 11,619; tests 9,427 to 9,519).
->>>>>>> worktree-agent-unroll
