@@ -2,6 +2,7 @@ module
 
 public import Millipede.Object.PeLoad
 public import Millipede.Object.CoffReadProofs
+import Millipede.Object.MachOProofs
 
 /-!
 # Proofs about the PE loader model
