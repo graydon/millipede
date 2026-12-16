@@ -87,10 +87,8 @@ status=0
 # Build the three modules, one Lake target each, append Lake's output to $work/build.log, and
 # print the errors of a failed build.
 build_modules() {
-  for module in MultiA MultiB MultiMain; do
-    lake build "Millipede.Examples.$module" >>"$work/build.log" 2>&1 \
-      || { grep -E 'error' "$work/build.log" | head; return 1; }
-  done
+  lake build Millipede.Examples.MultiA Millipede.Examples.MultiB Millipede.Examples.MultiMain \
+    >>"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; return 1; }
 }
 
 # The files of a built module that an importer reads or that change when Lake rebuilds it.
@@ -122,17 +120,28 @@ EOF
 # exit status differs from the reference's.
 run_corpus() {
   local dir=$1
+  local pids=() names=() input name
   for input in "$corpus"/*.txt; do
     name=$(basename "$input" .txt)
-    python3 -I "$corpus/reference.py" <"$input" >"$dir/$name.expect"
-    expected=$?
-    for linker in run gcc; do
-      timeout 10 "$dir/multi.$linker" <"$input" >"$dir/$name.$linker.out"
-      got=$?
-      if [ "$got" != "$expected" ] || ! cmp -s "$dir/$name.expect" "$dir/$name.$linker.out"; then
-        echo "$linker/$name"
-      fi
-    done
+    names+=("$name")
+    (
+      python3 -I "$corpus/reference.py" <"$input" >"$dir/$name.expect"
+      local expected=$?
+      local linker
+      for linker in run gcc; do
+        timeout 10 "$dir/multi.$linker" <"$input" >"$dir/$name.$linker.out"
+        local got=$?
+        if [ "$got" != "$expected" ] || ! cmp -s "$dir/$name.expect" "$dir/$name.$linker.out"; then
+          echo "$linker/$name" >>"$dir/$name.res"
+        fi
+      done
+    ) &
+    pids+=($!)
+  done
+  local i
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}"
+    if [ -s "$dir/${names[$i]}.res" ]; then cat "$dir/${names[$i]}.res"; fi
   done
 }
 
@@ -196,666 +205,15 @@ edit_body MULTI-A-MATCH '| ok a => a +% 1' '| ok b => b <<< 1'
 cp "$work/MultiA.lean.orig" "$source_a"
 build_modules || { echo "test-multimodule: the restored modules do not build"; exit 1; }
 
-# A call at a signature other than the callee's declaration is refused.
-cat >"$work/mismatch.lean" <<'EOF'
-import Millipede.Examples.MultiMain
-open Millipede in
-/-- A module whose one function calls `digitOf` with two arguments, which takes one. -/
-def mismatched : Core.Module :=
-  let wrongSig : Core.Sig := { params := [.scalar .u64, .scalar .u64], result := .scalar .u64 }
-  let callee : Core.Callee := .fn "Millipede.Examples.Multi.digitOf"
-  let caller : Core.Fn :=
-    { name := "caller", sig := { params := [], result := .scalar .u64 },
-      body := .call callee wrongSig [] }
-  { name := "Mismatch", fns := [caller],
-    imports := [("Millipede.Examples.Multi.digitOf", wrongSig)] }
-open Millipede in
-#eval match Driver.compileUnit X64.linuxToolchain Millipede.Examples.MultiA.interface.exports
-    mismatched with
-  | .ok _ => "accepted"
-  | .error msg => s!"refused: {msg}"
-EOF
-mismatch=$(lake env lean "$work/mismatch.lean" 2>&1)
-if ! echo "$mismatch" | grep -q '"refused: imports:'; then
-  echo "test-multimodule: a call at a mismatched signature was not refused: $mismatch"; status=1
-fi
-
-# The commands that define, prove or compile functions are refused where bodies are visible.
-cat >"$work/nonmodule.lean" <<'EOF'
-import Millipede.Examples.MultiA
-mp def seen (c : UInt64) : UInt64 := c
-mp prove Millipede.Examples.Multi.digitOf by rfl
-mp extern c "seen" seenC (c : UInt64) : UInt64
-mp program seenP (root : UInt64) init seen step seen invariant fun _ => True
-mp unit
-EOF
-printf 'module\nimport all Millipede.Examples.MultiA\nmp def seen (c : UInt64) : UInt64 := c\n' \
-  >"$work/importall.lean"
-refused=$(lake env lean "$work/nonmodule.lean" 2>&1 | grep -c 'is refused in a file that is not')
-if [ "$refused" != 5 ]; then
-  echo "test-multimodule: a file that is not a module ran $((5 - refused)) commands"; status=1
-fi
-if ! lake env lean "$work/importall.lean" 2>&1 \
-    | grep -q 'imports `Millipede.Examples.MultiA` with'; then
-  echo "test-multimodule: a module with \`import all\` defined a function"; status=1
-fi
-
-# A proof cites another module's function only through its contract theorems, so MultiCiteB's
-# refusals hold. A fact about `g` that a module importing `g`'s module with `import all` proves is
-# refused too, though the module that cites it imports that module plainly. That module is built
-# outside Lake, since no committed module may say `import all`.
-lake build Millipede.Examples.MultiCiteB >>"$work/build.log" 2>&1 \
-  || { echo "test-multimodule: MultiCiteB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
-mkdir -p "$work/cite"
-printf 'module\npublic import Millipede.Examples.MultiCiteA\nimport all Millipede.Examples.MultiCiteA\nopen Millipede.Examples.MultiCite\npublic theorem CiteH.g_two : g 2 = pure 7 := by with_unfolding_all decide\n' \
-  >"$work/cite/CiteH.lean"
-printf 'module\npublic import Millipede.Meta\npublic import Millipede.Examples.MultiCiteA\nimport CiteH\nset_option experimental.vcgen true\nopen Millipede.Examples.MultiCite\nmp def seven ensures result = 7 : UInt64 := g 2\nmp prove seven by\n  simp only [seven, seven.Pre, seven.Post, CiteH.g_two]\n  vcgen\n  all_goals simp\n' \
-  >"$work/cite/CiteC.lean"
-cited=$(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"
-  lean --root="$1" -o "$1/CiteH.olean" "$1/CiteH.lean" && lean --root="$1" "$1/CiteC.lean"' \
-  _ "$work/cite" 2>&1)
-if ! echo "$cited" | grep -q 'the proof uses `CiteH.g_two`, a statement about'; then
-  echo "test-multimodule: a fact proved under \`import all\` was cited: $cited"; status=1
-fi
-
-# Compile the modules named after DIR, the files DIR/M.lean, outside Lake and in order, and print
-# Lean's messages. The status is Lean's for the first module that fails.
-lean_outside() {
-  lake env bash -c 'dir=$1; shift; export LEAN_PATH="$dir:$LEAN_PATH"
-    for m in "$@"; do lean --root="$dir" -o "$dir/$m.olean" "$dir/$m.lean" || exit 1; done' \
-    _ "$@" 2>&1
-}
-
-# A structure whose field states a fact about `g` states that fact too, so a proof may neither
-# cite the structure's theorem nor project the field out of it, here by a primitive projection,
-# which names no constant and which a term elaborator builds. BoxC checks the refusal with
-# `#guard_msgs`. `mp` admits a term elaborator only from Lean and the elaborator
-# (Millipede/Meta/Foreign.lean), so the elaborator is declared in BoxElab, named under `Lake` as a
-# module `mp` admits is; declared in the module of `g` itself, as BoxOwn has it, it refuses that
-# module's `mp` commands, which is checked first.
-mkdir -p "$work/box/Lake" "$work/boxown"
-cat >"$work/boxown/BoxOwn.lean" <<'EOF'
-module
-public import Millipede.Meta
-public meta import Lean.Elab.Term
-namespace BoxOwn
-open Lean Elab Term
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-public structure Box : Prop where
-  fact : g 2 = pure 7
-public theorem box : Box := ⟨by with_unfolding_all decide⟩
-syntax (name := boxFact) "box_fact" : term
-@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
-  return .proj ``Box 0 (mkConst ``box)
-end BoxOwn
-mp unit
-EOF
-own=$(lean_outside "$work/boxown" BoxOwn)
-if ! printf '%s\n' "$own" | grep -qF '`mp unit` is refused: a syntax extension `mp` does not admit is in force'; then
-  echo "test-multimodule: a term elaborator of the module was in force at \`mp unit\`: $own"; status=1
-fi
-cat >"$work/box/BoxA.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace BoxA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-public structure Box : Prop where
-  fact : g 2 = pure 7
-public theorem box : Box := ⟨by with_unfolding_all decide⟩
-end BoxA
-mp unit
-EOF
-cat >"$work/box/Lake/BoxElab.lean" <<'EOF'
-module
-public import BoxA
-public meta import Lean.Elab.Term
-namespace BoxA
-open Lean Elab Term
-syntax (name := boxFact) "box_fact" : term
-@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
-  return .proj ``Box 0 (mkConst ``box)
-end BoxA
-EOF
-cat >"$work/box/BoxC.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import BoxA
-public import Lake.BoxElab
-set_option experimental.vcgen true
-namespace BoxC
-open BoxA
-#guard_msgs (drop warning) in
-mp def seven ensures result = 7 : UInt64 := g 2
-/--
-error: `BoxC.seven.spec` is refused: the proof uses `BoxA.Box`, a statement about `BoxA.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
--/
-#guard_msgs in
-mp prove seven by
-  simp only [seven, seven.Pre, seven.Post]
-  rw [(box_fact : g 2 = pure 7)]
-  vcgen
-  all_goals simp
-end BoxC
-EOF
-boxed=$(lean_outside "$work/box" BoxA Lake/BoxElab BoxC) && [ -z "$boxed" ] \
-  || { echo "test-multimodule: a field of a structure about \`g\` was cited: $boxed"; status=1; }
-
-# The same within one module, after earlier proofs of the module have passed the check: a fact
-# that a structure's field states of `g`, proved by unfolding `g`'s body, reaches a later proof
-# only through a primitive projection, and must still be refused. BoxS checks the refusal with
-# `#guard_msgs`, with a term elaborator of BoxProj, named under `Lake` as BoxElab is, which builds
-# the projection from names. The check catches the seeded bug of `usedConstants` not naming the
-# structure of a projection.
-cat >"$work/box/Lake/BoxProj.lean" <<'EOF'
-module
-public meta import Lean.Elab.Term
-open Lean Elab Term
-syntax (name := projOf) "proj_of " ident num ident : term
-@[term_elab projOf] public meta def elabProjOf : TermElab := fun stx _ => do
-  let s ← realizeGlobalConstNoOverload stx[1]
-  let c ← realizeGlobalConstNoOverload stx[3]
-  return .proj s stx[2].isNatLit?.get! (mkConst c)
-EOF
-cat >"$work/box/BoxS.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import Lake.BoxProj
-set_option experimental.vcgen true
-namespace BoxS
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-mp def six ensures result ≥ 1 : UInt64 := g 1
-public structure Box : Prop where
-  fact : g 2 = pure 7
-public theorem box : Box := ⟨by with_unfolding_all decide⟩
-#guard_msgs (drop warning) in
-mp def seven ensures result = 7 : UInt64 := g 2
-/--
-error: `BoxS.seven.spec` is refused: the proof uses `BoxS.Box`, a statement about `BoxS.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
--/
-#guard_msgs in
-mp prove seven by
-  simp only [seven, seven.Pre, seven.Post]
-  rw [(proj_of BoxS.Box 0 BoxS.box : g 2 = pure 7)]
-  vcgen
-  all_goals simp
-end BoxS
-/--
-warning: the theorems of [BoxS.seven] are not all proved, so no theorem covers this module's object
--/
-#guard_msgs in
-mp unit
-EOF
-boxed=$(lean_outside "$work/box" Lake/BoxProj BoxS) && [ -z "$boxed" ] \
-  || { echo "test-multimodule: a field of a structure about \`g\` in its own module was cited: $boxed"; status=1; }
-
-# An importer keeps a record of a function, a unit, or a contract theorem only from the module
-# that defines it. ForgeH's meta code publishes a unit under another module's name and one under
-# its own, each declaring MultiA's `digitOf` inline with its body, a record of `digitOf` as an
-# extern, and a record of a theorem of its own as a contract theorem of `digitOf`. ForgeC must
-# still call `digitOf` by its symbol. The check catches the seeded bug of `registerOwnedExtension`
-# keeping every imported entry, which makes ForgeC call the extern.
-mkdir -p "$work/forge"
-printf 'module\nimport all Millipede.Examples.MultiA\n' >"$work/forge/ForgeH.lean"
-cat >>"$work/forge/ForgeH.lean" <<'EOF'
-public import Millipede.Meta
-public meta import Millipede.Meta
-public import Millipede.Examples.MultiA
-open Lean Elab Command Millipede.Meta Millipede
-public theorem ForgeH.fact : True := trivial
-meta unsafe def forge : CommandElabM Unit := do
-  let env ← getEnv
-  let g := `Millipede.Examples.Multi.digitOf
-  let some u := findUnit? env `Millipede.Examples.MultiA | throwError "no unit"
-  let some decl := u.interface.exports.find? (·.name == toString g) | throwError "no decl"
-  let some core := env.constants.toList.map (·.1) |>.find? (privateToUserName · == g ++ `core)
-    | throwError "no core"
-  let mut v := mkConst core
-  for _ in [0:5] do
-    if let .const n _ := v then
-      if let some (.defnInfo d) := env.find? n then v := d.value
-  let fn ← liftTermElabM <| Lean.Meta.evalExpr Core.Fn (mkConst ``Core.Fn) v
-  let forged : Core.Decl := { decl with inlineBody := some { fn with inline := true } }
-  for m in [`Forged.Unit, env.mainModule] do
-    let interface := { name := toString m, exports := [forged] }
-    modifyEnv (unitExt.addEntry · { moduleName := m, interface, unproved := [], object := none })
-  let some info := findFn? env g | throwError "no record"
-  let asExtern := { info with extern? := some (.externC "forged"), effects := [`forged] }
-  modifyEnv (declExt.addEntry · asExtern)
-  modifyEnv (contractExt.addEntry · (`ForgeH.fact, g))
-#eval forge
-EOF
-cat >"$work/forge/ForgeC.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import ForgeH
-open Millipede.Examples.Multi
-mp def ForgeC.callsG (x : UInt64) : UInt64 := digitOf x
-mp unit
-EOF
-cat >"$work/forge/ForgeQ.lean" <<'EOF'
-import ForgeC
-open Lean Elab Command Millipede.Meta
-run_cmd do
-  let env ← getEnv
-  let g := `Millipede.Examples.Multi.digitOf
-  let some { object := some o, .. } := findUnit? env `ForgeC | throwError "no object of ForgeC"
-  logInfo m!"forged unit {(findUnit? env `Forged.Unit).isSome}, \
-    inline {(findPublishedDecl? env (toString g)).any (·.inlineBody.isSome)}, \
-    extern {(findFn? env g).any (·.extern?.isSome)}, \
-    contract {(contractFn? env `ForgeH.fact).isSome}, \
-    calls {o.symbols.any (·.name == toString g)}"
-EOF
-forged=$(lean_outside "$work/forge" ForgeH ForgeC ForgeQ)
-kept='forged unit false, inline false, extern false, contract false, calls true'
-if ! echo "$forged" | grep -q "$kept"; then
-  echo "test-multimodule: a record from a module other than its function's was kept: $forged"
-  status=1
-fi
-
-# A definition's visible value is judged as its type is: ValA exposes a definition whose type names
-# no function but whose value holds a fact about `g` and its proof, and ValB's proof that cites it
-# must be refused. The check catches the seeded bug of judging imported definitions by type alone.
-mkdir -p "$work/val"
-cat >"$work/val/ValA.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace ValA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-@[expose] public def gFact : {p : Prop // p} := ⟨g 2 = pure 7, by with_unfolding_all decide⟩
-end ValA
-mp unit
-EOF
-cat >"$work/val/ValB.lean" <<'EOF'
-module
-public import ValA
-set_option experimental.vcgen true
-namespace ValB
-open ValA
-mp def seven ensures result = 7 : UInt64 := g 2
-mp prove seven by
-  have h : g 2 = pure 7 := gFact.2
-  simp only [seven, seven.Pre, seven.Post]; rw [h]; vcgen; all_goals simp
-end ValB
-EOF
-valued=$(lean_outside "$work/val" ValA ValB)
-if ! echo "$valued" | grep -q "whose value is a statement about"; then
-  echo "test-multimodule: a definition whose value holds a fact about \`g\` was cited: $valued"
-  status=1
-fi
-
-# A callee's cost comes from its own declaration, never from an extern that declares the same
-# symbol: ExtB declares such an extern before calling `g`, and its caller's cost must equal the cost
-# ExtB0 declares without it. The check catches the seeded bug of looking a callee up by symbol
-# among all records, externs included.
-mkdir -p "$work/ext"
-cat >"$work/ext/ExtA.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace ExtA
-mp def g (x : UInt64) : UInt64 := do
-  let mut s : UInt64 := x
-  for i in 0...<64 do
-    s := s +% 1
-  s
-end ExtA
-mp unit
-EOF
-for variant in ExtB ExtB0; do
-  {
-    printf 'module\npublic import ExtA\nnamespace %s\n' "$variant"
-    # many externs, so that a lookup among all records by symbol meets one before `g`'s own
-    if [ "$variant" = ExtB ]; then
-      for n in $(seq 0 19); do printf 'mp extern c "ExtA.g" fake%s (x : UInt64) : UInt64\n' "$n"; done
-    fi
-    printf 'mp def f (x : UInt64) : UInt64 := ExtA.g x\n#eval f.cost\nend %s\n' "$variant"
-  } >"$work/ext/$variant.lean"
-done
-cost_with=$(lean_outside "$work/ext" ExtA ExtB | grep -E '^[0-9]+$' | tail -1)
-cost_without=$(lean_outside "$work/ext" ExtA ExtB0 | grep -E '^[0-9]+$' | tail -1)
-if [ -z "$cost_without" ] || [ "$cost_with" != "$cost_without" ]; then
-  echo "test-multimodule: an extern of the same symbol changed a caller's cost ($cost_with, not $cost_without)"
-  status=1
-fi
-
-# A call to an import is proved exactly as a call within the module (DECISIONS 17): a caller's
-# `denote_eq` takes its callee's `Agrees`, which the callee's own module made, so the automatic
-# proof must go through for an imported callee as it does for one of the same module. AgSame and
-# AgCross are the same caller, with the callee in the same module and imported. The check catches
-# the seeded bug of judging the imported `g.Agrees` by its value, which refuses AgCross's proof.
-mkdir -p "$work/agrees"
-cat >"$work/agrees/AgA.lean" <<'EOF'
-module
-public import Millipede.Meta
-set_option experimental.vcgen true
-namespace AgA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-end AgA
-mp unit
-EOF
-cat >"$work/agrees/AgSame.lean" <<'EOF'
-module
-public import Millipede.Meta
-set_option experimental.vcgen true
-namespace AgSame
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
-#mp_open
-end AgSame
-mp unit
-EOF
-cat >"$work/agrees/AgCross.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import AgA
-set_option experimental.vcgen true
-namespace AgCross
-open AgA
-mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
-#mp_open
-end AgCross
-mp unit
-EOF
-# The exemption covers only the `Agrees` that `mp def` made and recorded. An extern has none, so a
-# hand-written definition under the name `e.Agrees`, carrying a fact about `h`'s body, is judged by
-# its value like any other, and AgForgedB's proof that cites it must be refused. The check catches
-# the seeded bug of exempting any `Agrees` by its name.
-cat >"$work/agrees/AgForged.lean" <<'EOF'
-module
-public import Millipede.Meta
-set_option experimental.vcgen true
-namespace AgForged
-mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-@[expose] public def e.Agrees : {p : Prop // p} := ⟨h 2 = pure 7, by with_unfolding_all decide⟩
-end AgForged
-mp unit
-EOF
-cat >"$work/agrees/AgForgedB.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import AgForged
-set_option experimental.vcgen true
-namespace AgForgedB
-open AgForged
-mp def seven ensures result = 7 : UInt64 := h 2
-mp prove seven by
-  have hh : h 2 = pure 7 := e.Agrees.2
-  simp only [seven, seven.Pre, seven.Post]
-  rw [hh]; vcgen; all_goals simp
-end AgForgedB
-EOF
-forged_agrees=$(lean_outside "$work/agrees" AgForged AgForgedB)
-if ! echo "$forged_agrees" | grep -q "whose value is a statement about"; then
-  echo "test-multimodule: a hand-written \`Agrees\` carrying a fact about a body was cited: $forged_agrees"
-  status=1
-fi
-# The same with a hand-written `Agrees` of exactly the exempt type `FnMeaning → Prop`, whose value
-# speaks of `h`: only whether `mp` recorded it tells it apart, so the check catches the seeded bug
-# of dropping the recorded condition and keeping only the type.
-cat >"$work/agrees/AgShaped.lean" <<'EOF'
-module
-public import Millipede.Meta
-set_option experimental.vcgen true
-namespace AgShaped
-mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-@[expose] public def e.Agrees (m : Millipede.Core.FnMeaning) : Prop := h 2 = pure 7 ∧ m = m
-end AgShaped
-mp unit
-EOF
-# The automatic proofs of `mp def` finish before any proof could cite it, so the check that refuses
-# it, `checkSealed`, is called directly on a proof term that uses it. The recorded `AgA.g.Agrees`
-# passes the same call, as the control.
-cat >"$work/agrees/AgShapedB.lean" <<'EOF'
-module
-public import Millipede.Meta
-public meta import Millipede.Meta
-public import AgShaped
-public import AgA
-open Lean Elab Command Term Millipede.Meta
-run_cmd liftTermElabM do
-  for (label, stmt) in [("forged", ``AgShaped.e.Agrees), ("recorded", ``AgA.g.Agrees)] do
-    let ty ← elabType (← `(($(mkCIdent stmt) (fun _ _ => none)) → True))
-    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
-    synthesizeSyntheticMVarsNoPostponing
-    let ty ← instantiateMVars ty
-    let v ← instantiateMVars v
-    match ← checkSealed `AgShapedB.probe ty v with
-    | some msg => logInfo m!"{label}: refused: {msg}"
-    | none => logInfo m!"{label}: accepted"
-EOF
-shaped_agrees=$(lean_outside "$work/agrees" AgShaped AgA AgShapedB)
-if ! echo "$shaped_agrees" | grep -q "forged: refused: .*whose value is a statement about" \
-   || ! echo "$shaped_agrees" | grep -q "recorded: accepted"; then
-  echo "test-multimodule: a hand-written \`Agrees\` of the exempt type was cited, or the recorded one refused: $shaped_agrees"
-  status=1
-fi
-# `mp def g` refuses a `g.Agrees` declared before it, so the contract registry records only the
-# `Agrees` that `mp` itself made; AgPre must report the refusal. The check catches the seeded bug of
-# recording a declaration that was already there.
-cat >"$work/agrees/AgPre.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace AgPre
-@[expose] public def g.Agrees (m : Millipede.Core.FnMeaning) : Prop := m = m
-mp def g (x : UInt64) : UInt64 := x +% 5
-end AgPre
-EOF
-pre_agrees=$(lean_outside "$work/agrees" AgPre)
-if ! echo "$pre_agrees" | grep -q "is already declared; the names of"; then
-  echo "test-multimodule: a declaration under a function's \`Agrees\` name was taken as mp's: $pre_agrees"
-  status=1
-fi
-# The same for every name `mp def` makes, here `SafeGoal`, `specs` and a private `Contract`, each
-# declared before `mp def g` with its refusal swallowed by `#guard_msgs (drop error)`: `g` must not
-# then be a Millipede function, so a later `mp def` calling it is refused.
-for reserved in "public def g.SafeGoal : Prop := True" \
-    "public def g.specs : Millipede.Core.Specs := fun _ => none" \
-    "private def g.Contract : Prop := True"; do
-  cat >"$work/agrees/AgTaken.lean" <<EOF
-module
-public import Millipede.Meta
-namespace AgTaken
-$reserved
-#guard_msgs (drop error) in
-mp def g (x : UInt64) : UInt64 := x +% 5
-mp def h (x : UInt64) : UInt64 := g x
-end AgTaken
-EOF
-  taken=$(lean_outside "$work/agrees" AgTaken)
-  if ! echo "$taken" | grep -q "is not a Millipede function"; then
-    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
-    status=1
-  fi
-done
-same=$(lean_outside "$work/agrees" AgSame)
-cross=$(lean_outside "$work/agrees" AgA AgCross)
-if echo "$same" | grep -q 'callsG.denote_eq'; then
-  echo "test-multimodule: the same-module control left callsG.denote_eq open: $same"
-  status=1
-fi
-if echo "$cross" | grep -qE 'callsG.denote_eq|denote_eq` is refused'; then
-  echo "test-multimodule: a call to an import was not proved as a call within the module: $cross"
-  status=1
-fi
-# The same two sides for `g.coreSpec`, the other definition `checkSealed` exempts. A hand-written
-# `coreSpec` of exactly the exempt type `Core.Spec`, whose precondition speaks of `h`'s body, is
-# refused, both under an extern's name and under a plain Lean function's, while the recorded
-# `AgA.g.coreSpec` is accepted; `checkSealed` is called directly as in AgShapedB. The check catches
-# the seeded bug of exempting every `coreSpec` of that type whatever the registry says, which
-# accepts both forged ones.
-cat >"$work/agrees/CsShaped.lean" <<'EOF'
-module
-public import Millipede.Meta
-set_option experimental.vcgen true
-namespace CsShaped
-mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
-@[expose] public def e.coreSpec : Millipede.Core.Spec :=
-  { sig := ⟨[.u64], .u64⟩
-    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
-public def q (x : UInt64) : UInt64 := x
-@[expose] public def q.coreSpec : Millipede.Core.Spec :=
-  { sig := ⟨[.u64], .u64⟩
-    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
-end CsShaped
-mp unit
-EOF
-cat >"$work/agrees/CsShapedB.lean" <<'EOF'
-module
-public import Millipede.Meta
-public meta import Millipede.Meta
-public import CsShaped
-public import AgA
-open Lean Elab Command Term Millipede.Meta
-run_cmd liftTermElabM do
-  for (label, stmt) in [("forged extern", ``CsShaped.e.coreSpec),
-      ("forged plain", ``CsShaped.q.coreSpec), ("recorded", ``AgA.g.coreSpec)] do
-    let ty ← elabType (← `(($(mkCIdent stmt)).contract.requires .w64 [] → True))
-    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
-    synthesizeSyntheticMVarsNoPostponing
-    let ty ← instantiateMVars ty
-    let v ← instantiateMVars v
-    match ← checkSealed `CsShapedB.probe ty v with
-    | some msg => logInfo m!"{label}: refused: {msg}"
-    | none => logInfo m!"{label}: accepted"
-EOF
-shaped_spec=$(lean_outside "$work/agrees" AgA CsShaped CsShapedB)
-if ! echo "$shaped_spec" | grep -q "forged extern: refused: .*whose value is a statement about" \
-   || ! echo "$shaped_spec" | grep -q "forged plain: refused: .*whose value is a statement about" \
-   || ! echo "$shaped_spec" | grep -q "recorded: accepted"; then
-  echo "test-multimodule: a hand-written \`coreSpec\` of the exempt type was cited, or the recorded one refused: $shaped_spec"
-  status=1
-fi
-# A caller in another module reads its callee's recorded `coreSpec`, so its `safe` and `contract`
-# must be proved as they are for a callee in its own module; `#check` of each fails when `mp def`
-# left it open. The check catches the seeded bug of judging the imported `g.coreSpec` by its value,
-# which refuses both proofs.
-cat >"$work/agrees/CsCross.lean" <<'EOF'
-module
-public import Millipede.Meta
-public import AgA
-set_option experimental.vcgen true
-namespace CsCross
-open AgA
-mp def callsG (x : UInt64) requires x < 50 ensures result ≥ x : UInt64 := g x
-#check (callsG.safe : callsG.SafeGoal)
-#check (callsG.contract : callsG.Contract)
-end CsCross
-mp unit
-EOF
-cross_spec=$(lean_outside "$work/agrees" AgA CsCross)
-if echo "$cross_spec" | grep -q 'error' \
-   || ! echo "$cross_spec" | grep -q 'callsG.safe : callsG.SafeGoal' \
-   || ! echo "$cross_spec" | grep -q 'callsG.contract : callsG.Contract'; then
-  echo "test-multimodule: a caller of an import was not proved safe and correct through the callee's coreSpec: $cross_spec"
-  status=1
-fi
-
-# A value that must be known before the program runs, a constant used as a literal, a written cost
-# bound, the length of an array in a signature and the bound of `min`, is evaluated with every
-# definition unfolded, so it must not reach the body of a function: the declaration that holds it
-# would then depend on that body. Each of the five is refused, here through a plain definition that
-# applies `g` and, for the cost, through the function's own normal form, while the control, whose
-# values come from plain definitions, is accepted. The check catches the seeded bug of evaluating
-# such a value without `reduceStatic`'s refusal, which accepts all five.
-mkdir -p "$work/static"
-cat >"$work/static/StaticBody.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace StaticBody
-mp def g (x : UInt64) : UInt64 := x +% 5
-noncomputable def k : UInt64 := (g 3).getD 0
-noncomputable def n : Nat := ((g 100).getD 0).toNat
-def plain : Nat := 4
-def plainWord : UInt64 := 4
-mp def viaConst ensures result = 8 : UInt64 := k
-mp def viaCost cost n : UInt64 := 1
-mp def viaArr (a : Millipede.Arr UInt64 n) : UInt64 := 0
-mp def viaMin (x : Millipede.usize) : Millipede.usize := min x n
-mp def viaOwn (x : UInt64) cost ((viaOwn 0).getD 0).toNat : UInt64 := x
-mp def control (a : Millipede.Arr UInt64 plain) cost plain * 64 : UInt64 := plainWord
-end StaticBody
-EOF
-static=$(lean_outside "$work/static" StaticBody)
-if [ "$(echo "$static" | grep -c 'error')" != 5 ] \
-   || [ "$(echo "$static" | grep -c 'it depends on the body of')" != 5 ]; then
-  echo "test-multimodule: a value known before the program runs was computed from a body, or the control was refused: $static"
-  status=1
-fi
-# Lean reserves the names of a definition's equation lemmas, so a theorem declared before `mp def g`
-# under one of them, such as `g.Agrees.eq_def`, makes a definition that `mp def` generates fail.
-# `g` must then not be a Millipede function. The check catches the seeded bug of `mp def` going on
-# after a generated declaration failed, which records `g` with `g.Agrees` missing.
-for reserved in "public theorem g.Agrees.eq_def : True := trivial" \
-    "public theorem g.coreSpec.eq_def : True := trivial" \
-    "private theorem g.Contract.eq_1 : True := trivial" \
-    "public theorem g.DenoteEq.eq_unfold : True := trivial" \
-    "public theorem g.Agrees.eq_unfold : True := trivial" \
-    "public theorem g.coreSpec.eq_1 : True := trivial"; do
-  cat >"$work/agrees/EqTaken.lean" <<EOF
-module
-public import Millipede.Meta
-namespace EqTaken
-$reserved
-#guard_msgs (drop error) in
-mp def g (x : UInt64) : UInt64 := x +% 5
-mp def h (x : UInt64) : UInt64 := g x
-end EqTaken
-EOF
-  taken=$(lean_outside "$work/agrees" EqTaken)
-  if ! echo "$taken" | grep -q "is not a Millipede function"; then
-    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
-    status=1
-  fi
-done
-# `mp program` and `mp unit` record nothing when a declaration they make fails: an invariant that
-# does not elaborate, a name reserved for the equation lemmas of the invariant, and one reserved for
-# those of the module's interface. Neither program nor the interface may then be declared. The
-# check catches the seeded bug of `mp program` recording the program before its invariant is made,
-# and of `mp unit` publishing the unit with a taken equation-lemma name.
-cat >"$work/agrees/PgFail.lean" <<'EOF'
-module
-public import Millipede.Meta
-namespace PgFail
-public structure R where
-  x : UInt64
-  deriving Millipede.Data
-mp def pInit (r : &mut R) : Unit := do
-  r.x := 0
-mp def pStep (r : &mut R) : Unit := do
-  r.x := r.x +% 1
-#guard_msgs (drop error) in
-mp program p (root : R) init pInit step pStep invariant fun r => r.nonsense
-public theorem q.Invariant.eq_def : True := trivial
-#guard_msgs (drop error) in
-mp program q (root : R) init pInit step pStep invariant fun _ => True
-end PgFail
-public theorem PgFail.interface.eq_def : True := trivial
-#guard_msgs (drop error) in
-mp unit
-#check PgFail.p
-#check PgFail.q
-#check PgFail.interface
-EOF
-pgfail=$(lean_outside "$work/agrees" PgFail)
-for c in PgFail.p PgFail.q PgFail.interface; do
-  if ! echo "$pgfail" | grep -q "Unknown identifier \`$c\`"; then
-    echo "test-multimodule: a failed mp program or mp unit left \`$c\` declared: $pgfail"
-    status=1
-  fi
-done
-
+# Phase 1: remaining source-mutating and Lake-building checks run sequentially before parallel read-only work.
 # Generic functions. GenericA defines `fill`, generic over a type and a length, and `total`,
 # generic over a length. GenericB calls `fill` at UInt64 and 4, and GenericC calls it at UInt8 and
 # 16 and again at UInt64 and 4, and calls `total` at 4. `mp build` compiles each of the three
 # instances once, in GenericA, from the bodies that GenericA's unit holds, and writes each
 # instance's object beside the executable. Both executables must exit with 31.
 gen_build() {
-  for module in GenericA GenericB GenericC; do
-    lake build "Millipede.Examples.$module" >>"$work/build.log" 2>&1 \
-      || { grep -E 'error' "$work/build.log" | head; return 1; }
-  done
+  lake build Millipede.Examples.GenericA Millipede.Examples.GenericB Millipede.Examples.GenericC \
+    >>"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; return 1; }
 }
 # Link the program `generic` into DIR, with Millipede's linker as DIR/generic.run and with gcc as
 # DIR/generic.gcc, and print the two exit statuses.
@@ -935,13 +293,800 @@ if ! cmp -s "$work/gen/c.o" "$work/gen-edited/c.o" || ! cmp -s "$work/gen/b.o" "
 fi
 cp "$work/GenericA.lean.orig" "$source_generic"
 gen_build || { echo "test-multimodule: the restored generic modules do not build"; exit 1; }
-# A module that imports GenericA sees the declarations of its generic functions but not their
-# bodies, which its unit publishes only to a file that sees its private part, so an importer's
-# compile, and an instance compiled anywhere but at the link, cannot reach them. The file that
-# links sees them. The check catches the seeded bug of the unit's exported entries keeping the
-# bodies of generic functions.
-mkdir -p "$work/genprobe"
-cat >"$work/genprobe/GenProbe.lean" <<'EOF'
+
+# An edit of a private function's contract leaves the public part of its module byte for byte as
+# it was, so Lake rebuilds no importer, while the same kind of edit of a public function's contract
+# changes it and rebuilds MultiPrivB, the control that keeps the check from passing vacuously.
+lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+mkdir -p "$work/priv_edit"
+edit_priv() {
+  local mark=$1 old=$2 new=$3 o=$olean
+  grep -qF -- "$old -- $mark" "$source_priv" || { echo "no line marked $mark"; return; }
+  cp "$o/MultiPrivA.olean" "$o/MultiPrivB.olean" "$o/MultiPrivB.trace" "$work/priv_edit/"
+  sed -i "s/$old -- $mark/$new -- $mark/" "$source_priv"
+  lake build Millipede.Examples.MultiPrivB >"$work/priv_edit/build.log" 2>&1 || { echo "fails"; return; }
+  cmp -s "$work/priv_edit/MultiPrivA.olean" "$o/MultiPrivA.olean" && echo same || echo changed
+  if grep -q 'Built Millipede\.Examples\.MultiPrivB\b' "$work/priv_edit/build.log" \
+      || ! cmp -s "$work/priv_edit/MultiPrivB.trace" "$o/MultiPrivB.trace"; then
+    echo rebuilt
+  fi
+  cp "$work/MultiPrivA.lean.orig" "$source_priv"
+}
+private_edit=$(edit_priv PRIV-A-CONTRACT 'ensures result ≤ 9 : UInt64 :=' 'ensures result < 10 : UInt64 :=' | tr '\n' ' ')
+if [ "$private_edit" != "same " ]; then
+  echo "test-multimodule: an edit of a private contract gave: $private_edit, not same"; status=1
+fi
+public_edit=$(edit_priv PRIV-A-PUBLIC 'requires x < 1000' 'requires x < 999' | tr '\n' ' ')
+if [ "$public_edit" != "changed rebuilt " ]; then
+  echo "test-multimodule: an edit of a public contract gave: $public_edit, not changed rebuilt"; status=1
+fi
+lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: restored MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+
+# Build the remaining modules under Lake and check their build logs before launching parallel jobs.
+lake build Millipede.Examples.MultiCiteB >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: MultiCiteB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+lake build Millipede.Examples.StackA Millipede.Examples.StackB Millipede.Examples.StackC \
+  >>"$work/stack.log" 2>&1 \
+  || { echo "test-multimodule: the stack modules do not build"; grep -E 'error' "$work/stack.log" | head; exit 1; }
+if grep -qE 'is not proved|are not stated|are not all proved' "$work/stack.log"; then
+  echo "test-multimodule: a theorem of the stack program is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/stack.log" | head -3; status=1
+fi
+lake build Millipede.Examples.CodecA Millipede.Examples.CodecB >>"$work/codec.log" 2>&1 \
+  || { echo "test-multimodule: the codec modules do not build"; grep -E 'error' "$work/codec.log" | head; exit 1; }
+if grep -qE 'are not stated|are not all proved' "$work/codec.log"; then
+  echo "test-multimodule: a theorem of the codec program is not proved:"
+  grep -E 'are not stated|are not all proved' "$work/codec.log" | head -3; status=1
+fi
+lake build Millipede.Examples.LruCache Millipede.Examples.LruDemo Millipede.Examples.LruServer \
+  >>"$work/lru.log" 2>&1 \
+  || { echo "test-multimodule: the LRU modules do not build"; grep -E 'error' "$work/lru.log" | head; exit 1; }
+if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; then
+  echo "test-multimodule: a theorem of the LRU modules is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/lru.log" | head -3; status=1
+fi
+lake build Millipede.Tests.Programs.GenericHeadline >>"$work/headline.log" 2>&1 \
+  || { echo "test-multimodule: the headline test of the generic programs does not build"; status=1; }
+lake build Millipede.Examples.TimerB >"$work/timer.log" 2>&1 \
+  || { echo "test-multimodule: the timer modules do not build"; grep -E 'error' "$work/timer.log" | head; exit 1; }
+if grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | grep -qE 'Timer|Lib/(Vec|Ring|SortedVec)'; then
+  echo "test-multimodule: a theorem of the timer program is not proved:"
+  grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | head -3; status=1
+fi
+lake build Millipede.Examples.MultiIdxC >>"$work/build.log" 2>&1 \
+  || { echo "test-multimodule: the modules of indices, units and linearity do not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
+
+# Phase 2: all remaining checks are read-only against the built library and run in isolated dirs.
+jobs=$work/jobs
+mkdir -p "$jobs"
+
+# Compile the modules named after DIR, the files DIR/M.lean, outside Lake and in order, with
+# optional extra directories on LEAN_PATH, and print Lean's messages.
+lean_outside() {
+  local dir=$1 extra=$2; shift 2
+  lake env bash -c 'dir=$1 extra=$2; shift 2
+    export LEAN_PATH="$dir${extra:+:$extra}:$LEAN_PATH"
+    for m in "$@"; do lean --root="$dir" -o "$dir/$m.olean" "$dir/$m.lean" || exit 1; done' \
+    _ "$dir" "$extra" "$@" 2>&1
+}
+
+# Print the binding of each symbol of the object $1 whose name ends with one of the rest, as
+# NAME=BINDING.
+bindings() {
+  local obj=$1; shift
+  local name
+  for name in "$@"; do
+    echo "$name=$(readelf -sW "$obj" | awk -v n="$name" '$8 ~ ("\\." n "$") { print $5 }')"
+  done
+}
+
+max_jobs=$(awk '/MemAvailable:/ { gb=int($2/1048576); j=int(gb/2); if (j<8) j=8; if (j>24) j=24; print j }' /proc/meminfo 2>/dev/null)
+[ -n "$max_jobs" ] || max_jobs=16
+job_names=()
+
+run_job() {
+  local name=$1; shift
+  while [ "$(jobs -pr | wc -l)" -ge "$max_jobs" ]; do
+    wait -n 2>/dev/null || true
+  done
+  (
+    if ! "$@"; then
+      : >"$jobs/$name.fail"
+    fi
+  ) >"$jobs/$name.msg" 2>&1 &
+  job_names+=("$name")
+}
+
+collect_wave() {
+  wait
+  local name
+  for name in "${job_names[@]}"; do
+    [ -s "$jobs/$name.msg" ] && cat "$jobs/$name.msg"
+    if [ -f "$jobs/$name.fail" ]; then
+      status=1
+    fi
+  done
+  job_names=()
+}
+
+# A call at a signature other than the callee's declaration is refused.
+job_mismatch() {
+  cat >"$work/mismatch.lean" <<'EOF'
+import Millipede.Examples.MultiMain
+open Millipede in
+/-- A module whose one function calls `digitOf` with two arguments, which takes one. -/
+def mismatched : Core.Module :=
+  let wrongSig : Core.Sig := { params := [.scalar .u64, .scalar .u64], result := .scalar .u64 }
+  let callee : Core.Callee := .fn "Millipede.Examples.Multi.digitOf"
+  let caller : Core.Fn :=
+    { name := "caller", sig := { params := [], result := .scalar .u64 },
+      body := .call callee wrongSig [] }
+  { name := "Mismatch", fns := [caller],
+    imports := [("Millipede.Examples.Multi.digitOf", wrongSig)] }
+open Millipede in
+#eval match Driver.compileUnit X64.linuxToolchain Millipede.Examples.MultiA.interface.exports
+    mismatched with
+  | .ok _ => "accepted"
+  | .error msg => s!"refused: {msg}"
+EOF
+  local mismatch
+  mismatch=$(lake env lean "$work/mismatch.lean" 2>&1)
+  if ! echo "$mismatch" | grep -q '"refused: imports:'; then
+    echo "test-multimodule: a call at a mismatched signature was not refused: $mismatch"; return 1
+  fi
+}
+
+# The commands that define, prove or compile functions are refused where bodies are visible.
+job_nonmodule() {
+  cat >"$work/nonmodule.lean" <<'EOF'
+import Millipede.Examples.MultiA
+mp def seen (c : UInt64) : UInt64 := c
+mp prove Millipede.Examples.Multi.digitOf by rfl
+mp extern c "seen" seenC (c : UInt64) : UInt64
+mp program seenP (root : UInt64) init seen step seen invariant fun _ => True
+mp unit
+EOF
+  local refused
+  refused=$(lake env lean "$work/nonmodule.lean" 2>&1 | grep -c 'is refused in a file that is not')
+  if [ "$refused" != 5 ]; then
+    echo "test-multimodule: a file that is not a module ran $((5 - refused)) commands"; return 1
+  fi
+}
+
+job_importall() {
+  printf 'module\nimport all Millipede.Examples.MultiA\nmp def seen (c : UInt64) : UInt64 := c\n' \
+    >"$work/importall.lean"
+  if ! lake env lean "$work/importall.lean" 2>&1 \
+      | grep -q 'imports `Millipede.Examples.MultiA` with'; then
+    echo "test-multimodule: a module with \`import all\` defined a function"; return 1
+  fi
+}
+
+# A proof cites another module's function only through its contract theorems; a fact proved in a
+# module importing MultiCiteA with `import all` is built outside Lake and must be refused too.
+job_cite() {
+  mkdir -p "$work/cite"
+  printf 'module\npublic import Millipede.Examples.MultiCiteA\nimport all Millipede.Examples.MultiCiteA\nopen Millipede.Examples.MultiCite\npublic theorem CiteH.g_two : g 2 = pure 7 := by with_unfolding_all decide\n' \
+    >"$work/cite/CiteH.lean"
+  printf 'module\npublic import Millipede.Meta\npublic import Millipede.Examples.MultiCiteA\nimport CiteH\nset_option experimental.vcgen true\nopen Millipede.Examples.MultiCite\nmp def seven ensures result = 7 : UInt64 := g 2\nmp prove seven by\n  simp only [seven, seven.Pre, seven.Post, CiteH.g_two]\n  vcgen\n  all_goals simp\n' \
+    >"$work/cite/CiteC.lean"
+  local cited
+  cited=$(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"
+    lean --root="$1" -o "$1/CiteH.olean" "$1/CiteH.lean" && lean --root="$1" "$1/CiteC.lean"' \
+    _ "$work/cite" 2>&1)
+  if ! echo "$cited" | grep -q 'the proof uses `CiteH.g_two`, a statement about'; then
+    echo "test-multimodule: a fact proved under \`import all\` was cited: $cited"; return 1
+  fi
+}
+
+# A term elaborator in the module of `g` itself refuses that module's `mp` commands.
+job_boxown() {
+  mkdir -p "$work/boxown"
+  cat >"$work/boxown/BoxOwn.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Lean.Elab.Term
+namespace BoxOwn
+open Lean Elab Term
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public structure Box : Prop where
+  fact : g 2 = pure 7
+public theorem box : Box := ⟨by with_unfolding_all decide⟩
+syntax (name := boxFact) "box_fact" : term
+@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
+  return .proj ``Box 0 (mkConst ``box)
+end BoxOwn
+mp unit
+EOF
+  local own
+  own=$(lean_outside "$work/boxown" "" BoxOwn)
+  if ! printf '%s\n' "$own" | grep -qF '`mp unit` is refused: a syntax extension `mp` does not admit is in force'; then
+    echo "test-multimodule: a term elaborator of the module was in force at \`mp unit\`: $own"; return 1
+  fi
+}
+
+# A structure field about `g` projected by a term elaborator in an importer is refused.
+job_boxa() {
+  mkdir -p "$work/boxa"
+  cat >"$work/boxa/BoxA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace BoxA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public structure Box : Prop where
+  fact : g 2 = pure 7
+public theorem box : Box := ⟨by with_unfolding_all decide⟩
+end BoxA
+mp unit
+EOF
+  local out
+  out=$(lean_outside "$work/boxa" "" BoxA) || { echo "test-multimodule: BoxA failed: $out"; return 1; }
+}
+
+job_boxc() {
+  mkdir -p "$work/boxc/Lake"
+  cat >"$work/boxc/Lake/BoxElab.lean" <<'EOF'
+module
+public import BoxA
+public meta import Lean.Elab.Term
+namespace BoxA
+open Lean Elab Term
+syntax (name := boxFact) "box_fact" : term
+@[term_elab boxFact] public meta def elabBoxFact : TermElab := fun _ _ =>
+  return .proj ``Box 0 (mkConst ``box)
+end BoxA
+EOF
+  cat >"$work/boxc/BoxC.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import BoxA
+public import Lake.BoxElab
+set_option experimental.vcgen true
+namespace BoxC
+open BoxA
+#guard_msgs (drop warning) in
+mp def seven ensures result = 7 : UInt64 := g 2
+/--
+error: `BoxC.seven.spec` is refused: the proof uses `BoxA.Box`, a statement about `BoxA.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
+-/
+#guard_msgs in
+mp prove seven by
+  simp only [seven, seven.Pre, seven.Post]
+  rw [(box_fact : g 2 = pure 7)]
+  vcgen
+  all_goals simp
+end BoxC
+EOF
+  local boxed
+  boxed=$(lean_outside "$work/boxc" "$work/boxa" Lake/BoxElab BoxC) && [ -z "$boxed" ] \
+    || { echo "test-multimodule: a field of a structure about \`g\` was cited: $boxed"; return 1; }
+}
+
+# The same within one module, after earlier proofs of the module have passed the check.
+job_boxs() {
+  mkdir -p "$work/boxs/Lake"
+  cat >"$work/boxs/Lake/BoxProj.lean" <<'EOF'
+module
+public meta import Lean.Elab.Term
+open Lean Elab Term
+syntax (name := projOf) "proj_of " ident num ident : term
+@[term_elab projOf] public meta def elabProjOf : TermElab := fun stx _ => do
+  let s ← realizeGlobalConstNoOverload stx[1]
+  let c ← realizeGlobalConstNoOverload stx[3]
+  return .proj s stx[2].isNatLit?.get! (mkConst c)
+EOF
+  cat >"$work/boxs/BoxS.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import Lake.BoxProj
+set_option experimental.vcgen true
+namespace BoxS
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+mp def six ensures result ≥ 1 : UInt64 := g 1
+public structure Box : Prop where
+  fact : g 2 = pure 7
+public theorem box : Box := ⟨by with_unfolding_all decide⟩
+#guard_msgs (drop warning) in
+mp def seven ensures result = 7 : UInt64 := g 2
+/--
+error: `BoxS.seven.spec` is refused: the proof uses `BoxS.Box`, a statement about `BoxS.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
+-/
+#guard_msgs in
+mp prove seven by
+  simp only [seven, seven.Pre, seven.Post]
+  rw [(proj_of BoxS.Box 0 BoxS.box : g 2 = pure 7)]
+  vcgen
+  all_goals simp
+end BoxS
+/--
+warning: the theorems of [BoxS.seven] are not all proved, so no theorem covers this module's object
+-/
+#guard_msgs in
+mp unit
+EOF
+  local boxed
+  boxed=$(lean_outside "$work/boxs" "" Lake/BoxProj BoxS) && [ -z "$boxed" ] \
+    || { echo "test-multimodule: a field of a structure about \`g\` in its own module was cited: $boxed"; return 1; }
+}
+
+# An importer keeps a record of a function, a unit, or a contract theorem only from the module
+# that defines it.
+job_forge() {
+  mkdir -p "$work/forge"
+  printf 'module\nimport all Millipede.Examples.MultiA\n' >"$work/forge/ForgeH.lean"
+  cat >>"$work/forge/ForgeH.lean" <<'EOF'
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import Millipede.Examples.MultiA
+open Lean Elab Command Millipede.Meta Millipede
+public theorem ForgeH.fact : True := trivial
+meta unsafe def forge : CommandElabM Unit := do
+  let env ← getEnv
+  let g := `Millipede.Examples.Multi.digitOf
+  let some u := findUnit? env `Millipede.Examples.MultiA | throwError "no unit"
+  let some decl := u.interface.exports.find? (·.name == toString g) | throwError "no decl"
+  let some core := env.constants.toList.map (·.1) |>.find? (privateToUserName · == g ++ `core)
+    | throwError "no core"
+  let mut v := mkConst core
+  for _ in [0:5] do
+    if let .const n _ := v then
+      if let some (.defnInfo d) := env.find? n then v := d.value
+  let fn ← liftTermElabM <| Lean.Meta.evalExpr Core.Fn (mkConst ``Core.Fn) v
+  let forged : Core.Decl := { decl with inlineBody := some { fn with inline := true } }
+  for m in [`Forged.Unit, env.mainModule] do
+    let interface := { name := toString m, exports := [forged] }
+    modifyEnv (unitExt.addEntry · { moduleName := m, interface, unproved := [], object := none })
+  let some info := findFn? env g | throwError "no record"
+  let asExtern := { info with extern? := some (.externC "forged"), effects := [`forged] }
+  modifyEnv (declExt.addEntry · asExtern)
+  modifyEnv (contractExt.addEntry · (`ForgeH.fact, g))
+#eval forge
+EOF
+  cat >"$work/forge/ForgeC.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import ForgeH
+open Millipede.Examples.Multi
+mp def ForgeC.callsG (x : UInt64) : UInt64 := digitOf x
+mp unit
+EOF
+  cat >"$work/forge/ForgeQ.lean" <<'EOF'
+import ForgeC
+open Lean Elab Command Millipede.Meta
+run_cmd do
+  let env ← getEnv
+  let g := `Millipede.Examples.Multi.digitOf
+  let some { object := some o, .. } := findUnit? env `ForgeC | throwError "no object of ForgeC"
+  logInfo m!"forged unit {(findUnit? env `Forged.Unit).isSome}, \
+    inline {(findPublishedDecl? env (toString g)).any (·.inlineBody.isSome)}, \
+    extern {(findFn? env g).any (·.extern?.isSome)}, \
+    contract {(contractFn? env `ForgeH.fact).isSome}, \
+    calls {o.symbols.any (·.name == toString g)}"
+EOF
+  local forged kept
+  forged=$(lean_outside "$work/forge" "" ForgeH ForgeC ForgeQ)
+  kept='forged unit false, inline false, extern false, contract false, calls true'
+  if ! echo "$forged" | grep -q "$kept"; then
+    echo "test-multimodule: a record from a module other than its function's was kept: $forged"
+    return 1
+  fi
+}
+
+# A definition's visible value is judged as its type is.
+job_val() {
+  mkdir -p "$work/val"
+  cat >"$work/val/ValA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace ValA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def gFact : {p : Prop // p} := ⟨g 2 = pure 7, by with_unfolding_all decide⟩
+end ValA
+mp unit
+EOF
+  cat >"$work/val/ValB.lean" <<'EOF'
+module
+public import ValA
+set_option experimental.vcgen true
+namespace ValB
+open ValA
+mp def seven ensures result = 7 : UInt64 := g 2
+mp prove seven by
+  have h : g 2 = pure 7 := gFact.2
+  simp only [seven, seven.Pre, seven.Post]; rw [h]; vcgen; all_goals simp
+end ValB
+EOF
+  local valued
+  valued=$(lean_outside "$work/val" "" ValA ValB)
+  if ! echo "$valued" | grep -q "whose value is a statement about"; then
+    echo "test-multimodule: a definition whose value holds a fact about \`g\` was cited: $valued"
+    return 1
+  fi
+}
+
+# A callee's cost comes from its own declaration, never from an extern that declares the same symbol.
+job_exta() {
+  mkdir -p "$work/ext_a"
+  cat >"$work/ext_a/ExtA.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace ExtA
+mp def g (x : UInt64) : UInt64 := do
+  let mut s : UInt64 := x
+  for i in 0...<64 do
+    s := s +% 1
+  s
+end ExtA
+mp unit
+EOF
+  local out
+  out=$(lean_outside "$work/ext_a" "" ExtA) || { echo "test-multimodule: ExtA failed: $out"; return 1; }
+}
+
+job_ext_variant() {
+  local variant=$1 dir=$work/ext_$1
+  mkdir -p "$dir"
+  {
+    printf 'module\npublic import ExtA\nnamespace %s\n' "$variant"
+    # many externs, so that a lookup among all records by symbol meets one before `g`'s own
+    if [ "$variant" = ExtB ]; then
+      for n in $(seq 0 19); do printf 'mp extern c "ExtA.g" fake%s (x : UInt64) : UInt64\n' "$n"; done
+    fi
+    printf 'mp def f (x : UInt64) : UInt64 := ExtA.g x\n#eval f.cost\nend %s\n' "$variant"
+  } >"$dir/$variant.lean"
+  lean_outside "$dir" "$work/ext_a" "$variant" | grep -E '^[0-9]+$' | tail -1 >"$dir/cost"
+}
+
+# A call to an import is proved through its recorded `Agrees` and `coreSpec`, while forged ones are refused.
+job_aga() {
+  mkdir -p "$work/agrees/aga"
+  cat >"$work/agrees/aga/AgA.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgA
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+end AgA
+mp unit
+EOF
+  local out
+  out=$(lean_outside "$work/agrees/aga" "" AgA) || { echo "test-multimodule: AgA failed: $out"; return 1; }
+}
+
+job_agsame() {
+  mkdir -p "$work/agrees/same"
+  cat >"$work/agrees/same/AgSame.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgSame
+mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
+#mp_open
+end AgSame
+mp unit
+EOF
+  local same
+  same=$(lean_outside "$work/agrees/same" "" AgSame)
+  if echo "$same" | grep -q 'callsG.denote_eq'; then
+    echo "test-multimodule: the same-module control left callsG.denote_eq open: $same"
+    return 1
+  fi
+}
+
+job_agcross() {
+  mkdir -p "$work/agrees/cross"
+  cat >"$work/agrees/cross/AgCross.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgA
+set_option experimental.vcgen true
+namespace AgCross
+open AgA
+mp def callsG (x : UInt64) requires x < 50 : UInt64 := g x
+#mp_open
+end AgCross
+mp unit
+EOF
+  local cross
+  cross=$(lean_outside "$work/agrees/cross" "$work/agrees/aga" AgCross)
+  if echo "$cross" | grep -qE 'callsG.denote_eq|denote_eq` is refused'; then
+    echo "test-multimodule: a call to an import was not proved as a call within the module: $cross"
+    return 1
+  fi
+}
+
+job_agforged() {
+  mkdir -p "$work/agrees/forged"
+  cat >"$work/agrees/forged/AgForged.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgForged
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.Agrees : {p : Prop // p} := ⟨h 2 = pure 7, by with_unfolding_all decide⟩
+end AgForged
+mp unit
+EOF
+  cat >"$work/agrees/forged/AgForgedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgForged
+set_option experimental.vcgen true
+namespace AgForgedB
+open AgForged
+mp def seven ensures result = 7 : UInt64 := h 2
+mp prove seven by
+  have hh : h 2 = pure 7 := e.Agrees.2
+  simp only [seven, seven.Pre, seven.Post]
+  rw [hh]; vcgen; all_goals simp
+end AgForgedB
+EOF
+  local forged_agrees
+  forged_agrees=$(lean_outside "$work/agrees/forged" "" AgForged AgForgedB)
+  if ! echo "$forged_agrees" | grep -q "whose value is a statement about"; then
+    echo "test-multimodule: a hand-written \`Agrees\` carrying a fact about a body was cited: $forged_agrees"
+    return 1
+  fi
+}
+
+job_agshaped_a() {
+  mkdir -p "$work/agrees/shaped"
+  cat >"$work/agrees/shaped/AgShaped.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace AgShaped
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.Agrees (m : Millipede.Core.FnMeaning) : Prop := h 2 = pure 7 ∧ m = m
+end AgShaped
+mp unit
+EOF
+  local out
+  out=$(lean_outside "$work/agrees/shaped" "" AgShaped) || { echo "test-multimodule: AgShaped failed: $out"; return 1; }
+}
+
+job_agshaped_b() {
+  mkdir -p "$work/agrees/shapedb"
+  cat >"$work/agrees/shapedb/AgShapedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import AgShaped
+public import AgA
+open Lean Elab Command Term Millipede.Meta
+run_cmd liftTermElabM do
+  for (label, stmt) in [("forged", ``AgShaped.e.Agrees), ("recorded", ``AgA.g.Agrees)] do
+    let ty ← elabType (← `(($(mkCIdent stmt) (fun _ _ => none)) → True))
+    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
+    synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let v ← instantiateMVars v
+    match ← checkSealed `AgShapedB.probe ty v with
+    | some msg => logInfo m!"{label}: refused: {msg}"
+    | none => logInfo m!"{label}: accepted"
+EOF
+  local shaped_agrees
+  shaped_agrees=$(lean_outside "$work/agrees/shapedb" "$work/agrees/aga:$work/agrees/shaped" AgShapedB)
+  if ! echo "$shaped_agrees" | grep -q "forged: refused: .*whose value is a statement about" \
+     || ! echo "$shaped_agrees" | grep -q "recorded: accepted"; then
+    echo "test-multimodule: a hand-written \`Agrees\` of the exempt type was cited, or the recorded one refused: $shaped_agrees"
+    return 1
+  fi
+}
+
+job_agpre() {
+  mkdir -p "$work/agrees/pre"
+  cat >"$work/agrees/pre/AgPre.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace AgPre
+@[expose] public def g.Agrees (m : Millipede.Core.FnMeaning) : Prop := m = m
+mp def g (x : UInt64) : UInt64 := x +% 5
+end AgPre
+EOF
+  local pre_agrees
+  pre_agrees=$(lean_outside "$work/agrees/pre" "" AgPre)
+  if ! echo "$pre_agrees" | grep -q "is already declared; the names of"; then
+    echo "test-multimodule: a declaration under a function's \`Agrees\` name was taken as mp's: $pre_agrees"
+    return 1
+  fi
+}
+
+job_agtaken() {
+  local idx=$1 reserved=$2 dir=$work/agrees/taken_$1
+  mkdir -p "$dir"
+  cat >"$dir/AgTaken.lean" <<EOF
+module
+public import Millipede.Meta
+namespace AgTaken
+$reserved
+#guard_msgs (drop error) in
+mp def g (x : UInt64) : UInt64 := x +% 5
+mp def h (x : UInt64) : UInt64 := g x
+end AgTaken
+EOF
+  local taken
+  taken=$(lean_outside "$dir" "" AgTaken)
+  if ! echo "$taken" | grep -q "is not a Millipede function"; then
+    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
+    return 1
+  fi
+}
+
+job_csshaped_a() {
+  mkdir -p "$work/agrees/csshaped"
+  cat >"$work/agrees/csshaped/CsShaped.lean" <<'EOF'
+module
+public import Millipede.Meta
+set_option experimental.vcgen true
+namespace CsShaped
+mp extern c "ext" e (x : UInt64) : UInt64
+mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+@[expose] public def e.coreSpec : Millipede.Core.Spec :=
+  { sig := ⟨[.u64], .u64⟩
+    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
+public def q (x : UInt64) : UInt64 := x
+@[expose] public def q.coreSpec : Millipede.Core.Spec :=
+  { sig := ⟨[.u64], .u64⟩
+    contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
+end CsShaped
+mp unit
+EOF
+  local out
+  out=$(lean_outside "$work/agrees/csshaped" "" CsShaped) || { echo "test-multimodule: CsShaped failed: $out"; return 1; }
+}
+
+job_csshaped_b() {
+  mkdir -p "$work/agrees/csshapedb"
+  cat >"$work/agrees/csshapedb/CsShapedB.lean" <<'EOF'
+module
+public import Millipede.Meta
+public meta import Millipede.Meta
+public import CsShaped
+public import AgA
+open Lean Elab Command Term Millipede.Meta
+run_cmd liftTermElabM do
+  for (label, stmt) in [("forged extern", ``CsShaped.e.coreSpec),
+      ("forged plain", ``CsShaped.q.coreSpec), ("recorded", ``AgA.g.coreSpec)] do
+    let ty ← elabType (← `(($(mkCIdent stmt)).contract.requires .w64 [] → True))
+    let v ← elabTermEnsuringType (← `(fun _ => True.intro)) ty
+    synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let v ← instantiateMVars v
+    match ← checkSealed `CsShapedB.probe ty v with
+    | some msg => logInfo m!"{label}: refused: {msg}"
+    | none => logInfo m!"{label}: accepted"
+EOF
+  local shaped_spec
+  shaped_spec=$(lean_outside "$work/agrees/csshapedb" "$work/agrees/aga:$work/agrees/csshaped" CsShapedB)
+  if ! echo "$shaped_spec" | grep -q "forged extern: refused: .*whose value is a statement about" \
+     || ! echo "$shaped_spec" | grep -q "forged plain: refused: .*whose value is a statement about" \
+     || ! echo "$shaped_spec" | grep -q "recorded: accepted"; then
+    echo "test-multimodule: a hand-written \`coreSpec\` of the exempt type was cited, or the recorded one refused: $shaped_spec"
+    return 1
+  fi
+}
+
+job_cscross() {
+  mkdir -p "$work/agrees/cscross"
+  cat >"$work/agrees/cscross/CsCross.lean" <<'EOF'
+module
+public import Millipede.Meta
+public import AgA
+set_option experimental.vcgen true
+namespace CsCross
+open AgA
+mp def callsG (x : UInt64) requires x < 50 ensures result ≥ x : UInt64 := g x
+#check (callsG.safe : callsG.SafeGoal)
+#check (callsG.contract : callsG.Contract)
+end CsCross
+mp unit
+EOF
+  local cross_spec
+  cross_spec=$(lean_outside "$work/agrees/cscross" "$work/agrees/aga" CsCross)
+  if echo "$cross_spec" | grep -q 'error' \
+     || ! echo "$cross_spec" | grep -q 'callsG.safe : callsG.SafeGoal' \
+     || ! echo "$cross_spec" | grep -q 'callsG.contract : callsG.Contract'; then
+    echo "test-multimodule: a caller of an import was not proved safe and correct through the callee's coreSpec: $cross_spec"
+    return 1
+  fi
+}
+
+# A value that must be known before the program runs must not depend on the body of a function.
+job_static() {
+  mkdir -p "$work/static"
+  cat >"$work/static/StaticBody.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace StaticBody
+mp def g (x : UInt64) : UInt64 := x +% 5
+noncomputable def k : UInt64 := (g 3).getD 0
+noncomputable def n : Nat := ((g 100).getD 0).toNat
+def plain : Nat := 4
+def plainWord : UInt64 := 4
+mp def viaConst ensures result = 8 : UInt64 := k
+mp def viaCost cost n : UInt64 := 1
+mp def viaArr (a : Millipede.Arr UInt64 n) : UInt64 := 0
+mp def viaMin (x : Millipede.usize) : Millipede.usize := min x n
+mp def viaOwn (x : UInt64) cost ((viaOwn 0).getD 0).toNat : UInt64 := x
+mp def control (a : Millipede.Arr UInt64 plain) cost plain * 64 : UInt64 := plainWord
+end StaticBody
+EOF
+  local static
+  static=$(lean_outside "$work/static" "" StaticBody)
+  if [ "$(echo "$static" | grep -c 'error')" != 5 ] \
+     || [ "$(echo "$static" | grep -c 'it depends on the body of')" != 5 ]; then
+    echo "test-multimodule: a value known before the program runs was computed from a body, or the control was refused: $static"
+    return 1
+  fi
+}
+
+job_eqtaken() {
+  local idx=$1 reserved=$2 dir=$work/agrees/eq_$1
+  mkdir -p "$dir"
+  cat >"$dir/EqTaken.lean" <<EOF
+module
+public import Millipede.Meta
+namespace EqTaken
+$reserved
+#guard_msgs (drop error) in
+mp def g (x : UInt64) : UInt64 := x +% 5
+mp def h (x : UInt64) : UInt64 := g x
+end EqTaken
+EOF
+  local taken
+  taken=$(lean_outside "$dir" "" EqTaken)
+  if ! echo "$taken" | grep -q "is not a Millipede function"; then
+    echo "test-multimodule: '$reserved' before mp def g left g a Millipede function: $taken"
+    return 1
+  fi
+}
+
+job_pgfail() {
+  mkdir -p "$work/agrees/pgfail"
+  cat >"$work/agrees/pgfail/PgFail.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace PgFail
+public structure R where
+  x : UInt64
+  deriving Millipede.Data
+mp def pInit (r : &mut R) : Unit := do
+  r.x := 0
+mp def pStep (r : &mut R) : Unit := do
+  r.x := r.x +% 1
+#guard_msgs (drop error) in
+mp program p (root : R) init pInit step pStep invariant fun r => r.nonsense
+public theorem q.Invariant.eq_def : True := trivial
+#guard_msgs (drop error) in
+mp program q (root : R) init pInit step pStep invariant fun _ => True
+end PgFail
+public theorem PgFail.interface.eq_def : True := trivial
+#guard_msgs (drop error) in
+mp unit
+#check PgFail.p
+#check PgFail.q
+#check PgFail.interface
+EOF
+  local pgfail c
+  pgfail=$(lean_outside "$work/agrees/pgfail" "" PgFail)
+  for c in PgFail.p PgFail.q PgFail.interface; do
+    if ! echo "$pgfail" | grep -q "Unknown identifier \`$c\`"; then
+      echo "test-multimodule: a failed mp program or mp unit left \`$c\` declared: $pgfail"
+      return 1
+    fi
+  done
+}
+
+# A module that imports GenericA sees declarations of generic functions without their bodies.
+job_genprobe() {
+  mkdir -p "$work/genprobe"
+  cat >"$work/genprobe/GenProbe.lean" <<'EOF'
 module
 public import Millipede.Meta
 public meta import Millipede.Meta
@@ -951,116 +1096,86 @@ run_cmd do
   let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
   logInfo m!"importer: bodies {u.generics.length}, declarations {u.interface.exports.length}"
 EOF
-cat >"$work/genprobe/linker.lean" <<'EOF'
+  cat >"$work/genprobe/linker.lean" <<'EOF'
 import Millipede.Examples.GenericA
 open Lean Elab Command Millipede.Meta
 run_cmd do
   let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
   logInfo m!"linker: bodies {u.generics.length}"
 EOF
-probed=$(lean_outside "$work/genprobe" GenProbe; lake env lean "$work/genprobe/linker.lean" 2>&1)
-if ! echo "$probed" | grep -q 'importer: bodies 0, declarations 2' \
-   || ! echo "$probed" | grep -q 'linker: bodies 2'; then
-  echo "test-multimodule: an importer of GenericA saw a generic body, or the link did not: $probed"
-  status=1
-fi
+  local probed
+  probed=$(lean_outside "$work/genprobe" "" GenProbe; lake env lean "$work/genprobe/linker.lean" 2>&1)
+  if ! echo "$probed" | grep -q 'importer: bodies 0, declarations 2' \
+     || ! echo "$probed" | grep -q 'linker: bodies 2'; then
+    echo "test-multimodule: an importer of GenericA saw a generic body, or the link did not: $probed"
+    return 1
+  fi
+}
 
-# Generic structures and generic functions that call generic functions. StackA defines `put`,
-# generic over a type and a length; StackB defines `Stack T n` and the generic `push`, `pop`,
-# `peek`, `size` and `tryPush`, where `push` calls `put` and `tryPush` calls `size` and `push`, each
-# at its own type and length; StackC evaluates a postfix expression on a `Stack UInt64 32` and
-# calls only StackB's functions. The driver finds the instances of `push` and `put` at the link,
-# from the lists StackB's and StackA's units record, and compiles each in the unit of its generic
-# function. Both executables must exit with 37, and every theorem of the three modules is proved.
-for module in StackA StackB StackC; do
-  lake build "Millipede.Examples.$module" >>"$work/stack.log" 2>&1 \
-    || { echo "test-multimodule: the stack modules do not build"; grep -E 'error' "$work/stack.log" | head; exit 1; }
-done
-if grep -qE 'is not proved|are not stated|are not all proved' "$work/stack.log"; then
-  echo "test-multimodule: a theorem of the stack program is not proved:"
-  grep -E 'is not proved|are not stated|are not all proved' "$work/stack.log" | head -3; status=1
-fi
-mkdir -p "$work/stack"
-cat >"$work/stack/emit.lean" <<EOF
+# Generic structures and generic functions that call generic functions (Stack).
+job_stack() {
+  mkdir -p "$work/stack"
+  cat >"$work/stack/emit.lean" <<EOF
 import Millipede.Examples.StackC
 mp emit Millipede.Examples.StackA "$work/stack/a.o"
 mp emit Millipede.Examples.StackB "$work/stack/b.o"
 mp emit Millipede.Examples.StackC "$work/stack/c.o"
 mp build Millipede.Examples.Stack.stack "$work/stack/stack.run"
 EOF
-if lake env lean "$work/stack/emit.lean" >"$work/stack/emit.log" 2>&1 \
-   && gcc -nostdlib -static -o "$work/stack/stack.gcc" "$work/stack/a.o" \
-     "$work"/stack/stack.run.inst*.o "$work/stack/b.o" "$work/stack/c.o" \
-     "$work/stack/stack.run.entry.o"; then
-  ran="$(timeout 10 "$work/stack/stack.run"; echo -n "$? ")$(timeout 10 "$work/stack/stack.gcc"; echo "$?")"
-  if [ "$ran" != "37 37" ]; then
-    echo "test-multimodule: the stack program exited with $ran, not 37 37"; status=1
+  if lake env lean "$work/stack/emit.lean" >"$work/stack/emit.log" 2>&1 \
+     && gcc -nostdlib -static -o "$work/stack/stack.gcc" "$work/stack/a.o" \
+       "$work"/stack/stack.run.inst*.o "$work/stack/b.o" "$work/stack/c.o" \
+       "$work/stack/stack.run.entry.o"; then
+    local ran instances expected_instances
+    ran="$(timeout 10 "$work/stack/stack.run"; echo -n "$? ")$(timeout 10 "$work/stack/stack.gcc"; echo "$?")"
+    if [ "$ran" != "37 37" ]; then
+      echo "test-multimodule: the stack program exited with $ran, not 37 37"; return 1
+    fi
+    instances=$(for o in "$work"/stack/stack.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
+      | sort | tr '\n' ' ')
+    expected_instances='Millipede.Examples.Stack.peek$w$32 Millipede.Examples.Stack.pop$w$32 Millipede.Examples.Stack.push$w$32 Millipede.Examples.Stack.put$w$32 Millipede.Examples.Stack.size$w$32 Millipede.Examples.Stack.tryPush$w$32 '
+    if [ "$instances" != "$expected_instances" ]; then
+      echo "test-multimodule: the stack instances compiled are '$instances', not '$expected_instances'"
+      return 1
+    fi
+  else
+    echo "test-multimodule: the stack program does not link:"; head "$work/stack/emit.log"; return 1
   fi
-  instances=$(for o in "$work"/stack/stack.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
-    | sort | tr '\n' ' ')
-  expected_instances='Millipede.Examples.Stack.peek$w$32 Millipede.Examples.Stack.pop$w$32 Millipede.Examples.Stack.push$w$32 Millipede.Examples.Stack.put$w$32 Millipede.Examples.Stack.size$w$32 Millipede.Examples.Stack.tryPush$w$32 '
-  if [ "$instances" != "$expected_instances" ]; then
-    echo "test-multimodule: the stack instances compiled are '$instances', not '$expected_instances'"
-    status=1
-  fi
-else
-  echo "test-multimodule: the stack program does not link:"; head "$work/stack/emit.log"; status=1
-fi
+}
 
-# Views lent to instances. CodecA defines `putAll`, `putArr`, `getAll` and `getArr`, generic over
-# the element type, which take writers, cursors and slices; `putArr` and `getArr` lend a slice of
-# their array to the other two. CodecB's program `codec` packs four samples of two words twice
-# through a writer, and a tag of three bytes, reads the second batch back through a cursor, and
-# exits with the sum of the values and the bytes, 88. Both executables must exit with 88, the
-# driver must compile the five instances at a sample and at bytes, and every theorem of the two
-# modules is proved.
-for module in CodecA CodecB; do
-  lake build "Millipede.Examples.$module" >>"$work/codec.log" 2>&1 \
-    || { echo "test-multimodule: the codec modules do not build"; grep -E 'error' "$work/codec.log" | head; exit 1; }
-done
-if grep -qE 'are not stated|are not all proved' "$work/codec.log"; then
-  echo "test-multimodule: a theorem of the codec program is not proved:"
-  grep -E 'are not stated|are not all proved' "$work/codec.log" | head -3; status=1
-fi
-mkdir -p "$work/codec"
-cat >"$work/codec/emit.lean" <<EOF
+# Views lent to instances (Codec).
+job_codec() {
+  mkdir -p "$work/codec"
+  cat >"$work/codec/emit.lean" <<EOF
 import Millipede.Examples.CodecB
 mp emit Millipede.Examples.CodecA "$work/codec/a.o"
 mp emit Millipede.Examples.CodecB "$work/codec/b.o"
 mp build Millipede.Examples.Codec.codec "$work/codec/codec.run"
 EOF
-if lake env lean "$work/codec/emit.lean" >"$work/codec/emit.log" 2>&1 \
-   && gcc -nostdlib -static -o "$work/codec/codec.gcc" "$work/codec/a.o" \
-     "$work"/codec/codec.run.inst*.o "$work/codec/b.o" "$work/codec/codec.run.entry.o"; then
-  ran="$(timeout 10 "$work/codec/codec.run"; echo -n "$? ")$(timeout 10 "$work/codec/codec.gcc"; echo "$?")"
-  if [ "$ran" != "88 88" ]; then
-    echo "test-multimodule: the codec program exited with $ran, not 88 88"; status=1
+  if lake env lean "$work/codec/emit.lean" >"$work/codec/emit.log" 2>&1 \
+     && gcc -nostdlib -static -o "$work/codec/codec.gcc" "$work/codec/a.o" \
+       "$work"/codec/codec.run.inst*.o "$work/codec/b.o" "$work/codec/codec.run.entry.o"; then
+    local ran instances expected_instances
+    ran="$(timeout 10 "$work/codec/codec.run"; echo -n "$? ")$(timeout 10 "$work/codec/codec.gcc"; echo "$?")"
+    if [ "$ran" != "88 88" ]; then
+      echo "test-multimodule: the codec program exited with $ran, not 88 88"; return 1
+    fi
+    instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
+      | sort | tr '\n' ' ')
+    expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 '
+    if [ "$instances" != "$expected_instances" ]; then
+      echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
+      return 1
+    fi
+  else
+    echo "test-multimodule: the codec program does not link:"; head "$work/codec/emit.log"; return 1
   fi
-  instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
-    | sort | tr '\n' ' ')
-  expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 '
-  if [ "$instances" != "$expected_instances" ]; then
-    echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
-    status=1
-  fi
-else
-  echo "test-multimodule: the codec program does not link:"; head "$work/codec/emit.log"; status=1
-fi
+}
 
-# The containers of Millipede/Lib in a program: LruCache joins a `Map UInt64 16` and a `Links 16`
-# in an LRU cache, and LruDemo runs it on a fixed sequence of puts and gets that evicts keys and
-# exits with 120, the sum of four values its model gives. The program links the instances of the
-# two containers' functions at 16, and every theorem of the modules is proved.
-for module in LruCache LruDemo LruServer; do
-  lake build "Millipede.Examples.$module" >>"$work/lru.log" 2>&1 \
-    || { echo "test-multimodule: the LRU modules do not build"; grep -E 'error' "$work/lru.log" | head; exit 1; }
-done
-if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; then
-  echo "test-multimodule: a theorem of the LRU modules is not proved:"
-  grep -E 'is not proved|are not stated|are not all proved' "$work/lru.log" | head -3; status=1
-fi
-mkdir -p "$work/lru"
-cat >"$work/lru/emit.lean" <<EOF
+# The containers of Millipede/Lib in LruDemo.
+job_lru() {
+  mkdir -p "$work/lru"
+  cat >"$work/lru/emit.lean" <<EOF
 import Millipede.Examples.LruDemo
 mp emit Millipede.Lib.Map "$work/lru/map.o"
 mp emit Millipede.Lib.Links "$work/lru/links.o"
@@ -1068,23 +1183,21 @@ mp emit Millipede.Examples.LruCache "$work/lru/cache.o"
 mp emit Millipede.Examples.LruDemo "$work/lru/demo.o"
 mp build Millipede.Examples.Lru.lruDemo "$work/lru/demo.run"
 EOF
-if lake env lean "$work/lru/emit.lean" >"$work/lru/emit.log" 2>&1; then
-  ran="$(timeout 10 "$work/lru/demo.run"; echo "$?")"
-  if [ "$ran" != "120" ]; then
-    echo "test-multimodule: the LRU program exited with $ran, not 120"; status=1
+  if lake env lean "$work/lru/emit.lean" >"$work/lru/emit.log" 2>&1; then
+    local ran
+    ran="$(timeout 10 "$work/lru/demo.run"; echo "$?")"
+    if [ "$ran" != "120" ]; then
+      echo "test-multimodule: the LRU program exited with $ran, not 120"; return 1
+    fi
+  else
+    echo "test-multimodule: the LRU program does not link:"; head "$work/lru/emit.log"; return 1
   fi
-else
-  echo "test-multimodule: the LRU program does not link:"; head "$work/lru/emit.log"; status=1
-fi
+}
 
-# The premises of the headline for the programs `generic`, `stack` and `codec` that a computation decides:
-# their units are separate compiles of modules and of instances, in link order, and they link and
-# load, as `Tests/Programs/GenericHeadline.lean` pins.
-# The link reads the units only in a file that is not a module, so the check runs from one.
-lake build Millipede.Tests.Programs.GenericHeadline >>"$work/headline.log" 2>&1 \
-  || { echo "test-multimodule: the headline test of the generic programs does not build"; status=1; }
-mkdir -p "$work/headline"
-cat >"$work/headline/check.lean" <<'EOF'
+# The premises of the headline for `generic`, `stack` and `codec`.
+job_headline() {
+  mkdir -p "$work/headline"
+  cat >"$work/headline/check.lean" <<'EOF'
 import Millipede.Tests.Programs.GenericHeadline
 open Lean Elab Command Millipede Millipede.Meta Millipede.Tests.Programs.GenericHeadline
 run_cmd do
@@ -1096,55 +1209,36 @@ run_cmd do
     let got := report toolchain units declared.entry
     unless got == lines do throwError "the report of {name} is {got}, not {lines}"
 EOF
-if ! lake env lean "$work/headline/check.lean" >"$work/headline/check.log" 2>&1; then
-  echo "test-multimodule: the premises of the headline for the generic programs do not hold:"
-  head "$work/headline/check.log"; status=1
-fi
+  if ! lake env lean "$work/headline/check.lean" >"$work/headline/check.log" 2>&1; then
+    echo "test-multimodule: the premises of the headline for the generic programs do not hold:"
+    head "$work/headline/check.log"; return 1
+  fi
+}
 
-# The containers of Millipede/Lib across modules. TimerA keeps a `Ring` of ready work and a
-# `SortedVec` of timers, and TimerB's reactor arms four timers, two of them at the same deadline,
-# and runs the work due at each step. The program `timerRun` folds each piece of work into a
-# checksum in the order it ran and exits with the checksum's low byte, 224, once the clock reaches
-# 100, so a ring that gave its work back out of order, or a sorted insert that put an equal key
-# first, would change it. Every theorem of the two modules is proved.
-lake build Millipede.Examples.TimerB >"$work/timer.log" 2>&1 \
-  || { echo "test-multimodule: the timer modules do not build"; grep -E 'error' "$work/timer.log" | head; exit 1; }
-if grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | grep -qE 'Timer|Lib/(Vec|Ring|SortedVec)'; then
-  echo "test-multimodule: a theorem of the timer program is not proved:"
-  grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | head -3; status=1
-fi
-mkdir -p "$work/timer"
-cat >"$work/timer/emit.lean" <<EOF
+# The containers of Millipede/Lib across modules (Timer).
+job_timer() {
+  mkdir -p "$work/timer"
+  cat >"$work/timer/emit.lean" <<EOF
 import Millipede.Examples.TimerB
 mp build Millipede.Examples.Timer.timerRun "$work/timer/timer.run"
 EOF
-if lake env lean "$work/timer/emit.lean" >"$work/timer/emit.log" 2>&1; then
-  ran=$(timeout 10 "$work/timer/timer.run"; echo "$?")
-  if [ "$ran" != "224" ]; then
-    echo "test-multimodule: the timer program exited with $ran, not 224"; status=1
+  if lake env lean "$work/timer/emit.lean" >"$work/timer/emit.log" 2>&1; then
+    local ran
+    ran=$(timeout 10 "$work/timer/timer.run"; echo "$?")
+    if [ "$ran" != "224" ]; then
+      echo "test-multimodule: the timer program exited with $ran, not 224"; return 1
+    fi
+  else
+    echo "test-multimodule: the timer program does not link:"; head "$work/timer/emit.log"; return 1
   fi
-else
-  echo "test-multimodule: the timer program does not link:"; head "$work/timer/emit.log"; status=1
-fi
+}
 
-# Indices, units and linearity across modules. MultiIdxA defines a door whose state is a type
-# index, units of time and a linear token; MultiIdxB and MultiIdxC call its functions at those
-# types, and their `#guard_msgs` hold the refusals of a door in the wrong state, a time in the
-# wrong unit, a dropped token and a token used twice, each a type of MultiIdxA used in another
-# module. The check catches the seeded bug of reading linearity only from the current module's
-# types, which accepts the dropped and the doubly used token.
-lake build Millipede.Examples.MultiIdxC >>"$work/build.log" 2>&1 \
-  || { echo "test-multimodule: the modules of indices, units and linearity do not build"; grep -E 'error' "$work/build.log" | head; status=1; }
 
-# A tactic block run while a declaration is elaborated could unfold the body of an earlier function
-# and leave only a numeral, so that a parameter's type, an array's length, a written cost or a
-# contract would be chosen by that body and the term left would name no function. Each tactic
-# block, `‹t›` and `show … by` in an `mp def`, `mp extern` or `mp program` is refused, here in a
-# type index, an array length, a cost, a `requires` and an extern's and a program's root type. The
-# check catches the seeded bug of elaborating the declaration's terms as Lean terms without the
-# refusal, under which `g`'s index, `k`'s length and `c`'s cost are chosen by the body of `f`.
-mkdir -p "$work/decltac"
-cat >"$work/decltac/DeclTac.lean" <<'EOF'
+
+# Tactic blocks in declarations are refused.
+job_decltac() {
+  mkdir -p "$work/decltac"
+  cat >"$work/decltac/DeclTac.lean" <<'EOF'
 module
 public import Millipede.Meta
 open Millipede
@@ -1172,22 +1266,17 @@ mp extern c "seed_ext" e (x : UInt64) : Door (by exact two)
 mp program p (root : Door (by exact 2)) init f step f invariant fun _ => True
 end DeclTac
 EOF
-decltac=$(lean_outside "$work/decltac" DeclTac)
-if [ "$(echo "$decltac" | grep -c 'a tactic block is not part of')" != 8 ]; then
-  echo "test-multimodule: a tactic block in a declaration was not refused: $decltac"; status=1
-fi
+  local decltac
+  decltac=$(lean_outside "$work/decltac" "" DeclTac)
+  if [ "$(echo "$decltac" | grep -c 'a tactic block is not part of')" != 8 ]; then
+    echo "test-multimodule: a tactic block in a declaration was not refused: $decltac"; return 1
+  fi
+}
 
-# Linearity and the layout of a type are its own module's: a type is linear when the module that
-# defines it declares `T.instLinear`, and the `Data` instance of a type must be that module's. LinA
-# defines a linear token and a plain structure. LinB declares the plain one linear by an orphan
-# instance, one of them under the owner's name, and LinC, which imports both, must still pass a
-# plain value on and drop one. LinE erases the token's instance and must still be refused when it
-# drops a token. LinY derives `Linear` and `Data` for LinA's `W`, and LinD gives `Plain` a `Data`
-# instance of its own; both are refused. The check catches the seeded bug of deciding linearity and
-# the layout by instance search in the importer, which accepts LinE, LinY and LinD and refuses
-# LinC.
-mkdir -p "$work/lin"
-cat >"$work/lin/LinA.lean" <<'EOF'
+# Linearity and layout of a type belong to its defining module.
+job_lina() {
+  mkdir -p "$work/lin_a"
+  cat >"$work/lin_a/LinA.lean" <<'EOF'
 module
 public import Millipede.Meta
 open Millipede
@@ -1207,7 +1296,13 @@ mp def usePlain (p : Plain) : UInt64 := p.v
 end LinA
 mp unit
 EOF
-cat >"$work/lin/LinB.lean" <<'EOF'
+  local out
+  out=$(lean_outside "$work/lin_a" "" LinA) || { echo "test-multimodule: LinA failed: $out"; return 1; }
+}
+
+job_linc() {
+  mkdir -p "$work/lin_c"
+  cat >"$work/lin_c/LinB.lean" <<'EOF'
 module
 public import LinA
 namespace LinB
@@ -1215,7 +1310,7 @@ public instance : Millipede.Linear LinA.Plain := ⟨⟩
 end LinB
 public instance LinA.Plain.instLinear : Millipede.Linear LinA.Plain := ⟨⟩
 EOF
-cat >"$work/lin/LinC.lean" <<'EOF'
+  cat >"$work/lin_c/LinC.lean" <<'EOF'
 module
 public import LinA
 import LinB
@@ -1229,7 +1324,14 @@ mp def dropPlain (p : Plain) : UInt64 := 7
 end LinC
 mp unit
 EOF
-cat >"$work/lin/LinE.lean" <<'EOF'
+  local linpos
+  linpos=$(lean_outside "$work/lin_c" "$work/lin_a" LinB LinC) \
+    || { echo "test-multimodule: a type's linearity was changed by a module that does not define it: $linpos"; return 1; }
+}
+
+job_line() {
+  mkdir -p "$work/lin_e"
+  cat >"$work/lin_e/LinE.lean" <<'EOF'
 module
 public import LinA
 open Millipede
@@ -1238,13 +1340,27 @@ attribute [-instance] LinA.Tok.instLinear
 mp def drop (t : Tok) : UInt64 := 7
 end LinA
 EOF
-cat >"$work/lin/LinY.lean" <<'EOF'
+  if ! lean_outside "$work/lin_e" "$work/lin_a" LinE | grep -q 'the linear value of `t`, of type LinA.Tok, is never used'; then
+    echo "test-multimodule: erasing a token's instance made it ordinary"; return 1
+  fi
+}
+
+job_liny() {
+  mkdir -p "$work/lin_y"
+  cat >"$work/lin_y/LinY.lean" <<'EOF'
 module
 public import LinA
 open Millipede
 deriving instance Millipede.Linear, Millipede.Data for LinA.W
 EOF
-cat >"$work/lin/LinD.lean" <<'EOF'
+  if ! lean_outside "$work/lin_y" "$work/lin_a" LinY | grep -q 'is derived in the module that defines'; then
+    echo "test-multimodule: a module derived an instance for a type it does not define"; return 1
+  fi
+}
+
+job_lind() {
+  mkdir -p "$work/lin_d"
+  cat >"$work/lin_d/LinD.lean" <<'EOF'
 module
 public import LinA
 open Millipede
@@ -1254,26 +1370,15 @@ public instance (priority := high) orphanData : Millipede.Data LinA.Plain :=
 mp def k (p : LinA.Plain) : UInt64 := p.v
 end LinD
 EOF
-linpos=$(lean_outside "$work/lin" LinA LinB LinC) \
-  || { echo "test-multimodule: a type's linearity was changed by a module that does not define it: $linpos"; status=1; }
-if ! lean_outside "$work/lin" LinE | grep -q 'the linear value of `t`, of type LinA.Tok, is never used'; then
-  echo "test-multimodule: erasing a token's instance made it ordinary"; status=1
-fi
-if ! lean_outside "$work/lin" LinY | grep -q 'is derived in the module that defines'; then
-  echo "test-multimodule: a module derived an instance for a type it does not define"; status=1
-fi
-if ! lean_outside "$work/lin" LinD | grep -q 'is not the one of the module that defines'; then
-  echo "test-multimodule: a module's own Data instance changed another module's type"; status=1
-fi
+  if ! lean_outside "$work/lin_d" "$work/lin_a" LinD | grep -q 'is not the one of the module that defines'; then
+    echo "test-multimodule: a module's own Data instance changed another module's type"; return 1
+  fi
+}
 
-# A type's indices are reduced as every module sees them, in the public view, so that its owner
-# and an importer compute the same: UnA's `ms` is not exposed, so `wait`'s index stays `ms`, and
-# UnB's call of `wait` at `Q ms` is accepted; the scale of `ms` is then unknown to UnA too, so UnO's
-# conversion from `ms` in the module that defines it is refused, as it is in an importer. The check
-# catches the seeded bug of reducing indices with the owner's private view, which publishes `ms`'s
-# value, refuses UnB's call and accepts UnO's conversion.
-mkdir -p "$work/units"
-cat >"$work/units/UnA.lean" <<'EOF'
+# A type's indices are reduced as every module sees them, in the public view.
+job_una() {
+  mkdir -p "$work/units_a"
+  cat >"$work/units_a/UnA.lean" <<'EOF'
 module
 public import Millipede.Meta
 open Millipede
@@ -1286,7 +1391,13 @@ mp def wait (t : Q ms) : Q ms := t
 end UnA
 mp unit
 EOF
-cat >"$work/units/UnB.lean" <<'EOF'
+  local out
+  out=$(lean_outside "$work/units_a" "" UnA) || { echo "test-multimodule: UnA failed: $out"; return 1; }
+}
+
+job_unb() {
+  mkdir -p "$work/units_b"
+  cat >"$work/units_b/UnB.lean" <<'EOF'
 module
 public import UnA
 open Millipede
@@ -1296,7 +1407,14 @@ mp def callWait (t : Q ms) : Q ms := wait t
 end UnB
 mp unit
 EOF
-cat >"$work/units/UnO.lean" <<'EOF'
+  local unpos
+  unpos=$(lean_outside "$work/units_b" "$work/units_a" UnB) \
+    || { echo "test-multimodule: an owner and an importer reduced an index differently: $unpos"; return 1; }
+}
+
+job_uno() {
+  mkdir -p "$work/units_o"
+  cat >"$work/units_o/UnO.lean" <<'EOF'
 module
 public import Millipede.Meta
 open Millipede
@@ -1308,86 +1426,70 @@ public abbrev ns : Measure Dim := ⟨.time, 1⟩
 mp def toNs (t : Q ms) requires t.val.toNat ≤ 18446744073709 : Q ns := Q.conv t
 end UnO
 EOF
-unpos=$(lean_outside "$work/units" UnA UnB) \
-  || { echo "test-multimodule: an owner and an importer reduced an index differently: $unpos"; status=1; }
-if ! lean_outside "$work/units" UnO | grep -q 'the unit of Q ms does not reduce to a `Measure` as every module sees it'; then
-  echo "test-multimodule: the owner of a unit converted with a scale that importers cannot see"; status=1
-fi
+  if ! lean_outside "$work/units_o" "" UnO | grep -q 'the unit of Q ms does not reduce to a `Measure` as every module sees it'; then
+    echo "test-multimodule: the owner of a unit converted with a scale that importers cannot see"; return 1
+  fi
+}
 
-# The constants that hold a function's bodies are named after the module that defines it. A file
-# that imports MultiCiteA with `import all`, which sees the private part, must find all four for
-# `g`. The check catches the seeded bug of naming them after the current module, which finds `g`
-# alone.
-mkdir -p "$work/bodies"
-printf 'module\npublic import Millipede.Meta\npublic meta import Millipede.Meta\nimport all Millipede.Examples.MultiCiteA\n' \
-  >"$work/bodies/Bodies.lean"
-cat >>"$work/bodies/Bodies.lean" <<'EOF'
+# The constants that hold a function's bodies are named after the module that defines it.
+job_bodies() {
+  mkdir -p "$work/bodies"
+  printf 'module\npublic import Millipede.Meta\npublic meta import Millipede.Meta\nimport all Millipede.Examples.MultiCiteA\n' \
+    >"$work/bodies/Bodies.lean"
+  cat >>"$work/bodies/Bodies.lean" <<'EOF'
 open Lean Elab Command Millipede.Meta
 run_cmd do
   let env ← getEnv
   let some g := findFn? env `Millipede.Examples.MultiCite.g | throwError "no g"
   logInfo m!"bodies of g: {(bodyConsts env g).length}"
 EOF
-if ! lean_outside "$work/bodies" Bodies | grep -q 'bodies of g: 4'; then
-  echo "test-multimodule: the constants of an imported function's bodies were not found"; status=1
-fi
+  if ! lean_outside "$work/bodies" "" Bodies | grep -q 'bodies of g: 4'; then
+    echo "test-multimodule: the constants of an imported function's bodies were not found"; return 1
+  fi
+}
 
-# A private function stays in its module. MultiPrivA keeps `digitVal` and `isSep` private and
-# exports `twice` and `countDigits`, and MultiPrivB, whose `#guard_msgs` check that it can neither
-# call nor name the private ones, links the program `privDigits`, which exits with
-# `twice (countDigits 0x3735)`, 24, computed through `digitVal`. Both linkers must give it.
-lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
-  || { echo "test-multimodule: MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
-priv_prefix=_private.Millipede.Examples.MultiPrivA.0.Millipede.Examples.MultiPriv
-mkdir -p "$work/priv"
-cat >"$work/priv/emit.lean" <<EOF
+# A private function stays in its module (MultiPrivA and MultiPrivB).
+job_priv() {
+  local priv_prefix expected got linker
+  priv_prefix=_private.Millipede.Examples.MultiPrivA.0.Millipede.Examples.MultiPriv
+  mkdir -p "$work/priv"
+  cat >"$work/priv/emit.lean" <<EOF
 import Millipede.Examples.MultiPrivB
 mp emit Millipede.Examples.MultiPrivA "$work/priv/a.o"
 mp emit Millipede.Examples.MultiPrivB "$work/priv/b.o"
 mp build Millipede.Examples.MultiPrivB.privDigits "$work/priv/p.run" c ["$work/sys.o"]
 EOF
-if lake env lean "$work/priv/emit.lean" \
-    && gcc -nostdlib -static -o "$work/priv/p.gcc" "$work/sys.o" "$work/priv/a.o" \
-      "$work/priv/b.o" "$work/priv/p.run.entry.o"; then
-  for linker in run gcc; do
-    timeout 10 "$work/priv/p.$linker" </dev/null
-    got=$?
-    if [ "$got" != 24 ]; then
-      echo "test-multimodule: privDigits linked by $linker exited with $got, not 24"; status=1
-    fi
-  done
-else
-  echo "test-multimodule: privDigits does not emit or link"; status=1
-fi
+  if lake env lean "$work/priv/emit.lean" \
+      && gcc -nostdlib -static -o "$work/priv/p.gcc" "$work/sys.o" "$work/priv/a.o" \
+        "$work/priv/b.o" "$work/priv/p.run.entry.o"; then
+    for linker in run gcc; do
+      timeout 10 "$work/priv/p.$linker" </dev/null
+      got=$?
+      if [ "$got" != 24 ]; then
+        echo "test-multimodule: privDigits linked by $linker exited with $got, not 24"; return 1
+      fi
+    done
+  else
+    echo "test-multimodule: privDigits does not emit or link"; return 1
+  fi
 
-# Print the binding of each symbol of the object $1 whose name ends with one of the rest, as
-# NAME=BINDING.
-bindings() {
-  local obj=$1; shift
-  for name in "$@"; do
-    echo "$name=$(readelf -sW "$obj" | awk -v n="$name" '$8 ~ ("\\." n "$") { print $5 }')"
-  done
-}
-# The object file holds the private functions' symbols as local ones, which no other object links
-# to, and the public ones as global.
-expected='digitVal=LOCAL isSep=LOCAL twice=GLOBAL countDigits=GLOBAL'
-got=$(bindings "$work/priv/a.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
-if [ "$got" != "$expected" ]; then
-  echo "test-multimodule: the symbols of MultiPrivA are bound as $got, not $expected"; status=1
-fi
-# A C object that calls a private function by its symbol does not link.
-cat >"$work/priv/peek.c" <<EOF
+  expected='digitVal=LOCAL isSep=LOCAL twice=GLOBAL countDigits=GLOBAL'
+  got=$(bindings "$work/priv/a.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
+  if [ "$got" != "$expected" ]; then
+    echo "test-multimodule: the symbols of MultiPrivA are bound as $got, not $expected"; return 1
+  fi
+
+  cat >"$work/priv/peek.c" <<EOF
 extern unsigned long digit_val(unsigned long) __asm__("$priv_prefix.digitVal");
 unsigned long peek(unsigned long c) { return digit_val(c); }
 EOF
-gcc -O1 -ffreestanding -fno-stack-protector -c -o "$work/priv/peek.o" "$work/priv/peek.c"
-if gcc -nostdlib -static -o "$work/priv/peek" "$work/sys.o" "$work/priv/a.o" "$work/priv/b.o" \
-    "$work/priv/p.run.entry.o" "$work/priv/peek.o" 2>/dev/null; then
-  echo "test-multimodule: a C object linked to the private digitVal"; status=1
-fi
-# The seeded bug of writing the unit's object as the link reads it, with every symbol global,
-# makes the check fail.
-cat >"$work/priv/seeded.lean" <<EOF
+  gcc -O1 -ffreestanding -fno-stack-protector -c -o "$work/priv/peek.o" "$work/priv/peek.c"
+  if gcc -nostdlib -static -o "$work/priv/peek" "$work/sys.o" "$work/priv/a.o" "$work/priv/b.o" \
+      "$work/priv/p.run.entry.o" "$work/priv/peek.o" 2>/dev/null; then
+    echo "test-multimodule: a C object linked to the private digitVal"; return 1
+  fi
+
+  cat >"$work/priv/seeded.lean" <<EOF
 import Millipede.Examples.MultiPrivB
 open Lean Elab Command Millipede.Meta
 run_cmd do
@@ -1395,38 +1497,83 @@ run_cmd do
     | throwError "no object of MultiPrivA"
   Millipede.Emit.writeObjectFile "$work/priv/seeded.o" o
 EOF
-lake env lean "$work/priv/seeded.lean"
-got=$(bindings "$work/priv/seeded.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
-if [ "$got" = "$expected" ]; then
-  echo "test-multimodule: the check of local symbols missed the seeded global digitVal"; status=1
-fi
-
-# An edit of a private function's contract leaves the public part of its module byte for byte as
-# it was, so Lake rebuilds no importer, while the same kind of edit of a public function's contract
-# changes it and rebuilds MultiPrivB, the control that keeps the check from passing vacuously.
-# Replace OLD by NEW on the line of MultiPrivA marked MARK, rebuild MultiPrivB, and print `same` or
-# `changed` for MultiPrivA's public olean, then `rebuilt` when Lake rebuilt MultiPrivB.
-edit_priv() {
-  local mark=$1 old=$2 new=$3 o=$olean
-  grep -qF -- "$old -- $mark" "$source_priv" || { echo "no line marked $mark"; return; }
-  cp "$o/MultiPrivA.olean" "$o/MultiPrivB.olean" "$o/MultiPrivB.trace" "$work/priv/"
-  sed -i "s/$old -- $mark/$new -- $mark/" "$source_priv"
-  lake build Millipede.Examples.MultiPrivB >"$work/priv/build.log" 2>&1 || { echo "fails"; return; }
-  cmp -s "$work/priv/MultiPrivA.olean" "$o/MultiPrivA.olean" && echo same || echo changed
-  if grep -q 'Built Millipede\.Examples\.MultiPrivB\b' "$work/priv/build.log" \
-      || ! cmp -s "$work/priv/MultiPrivB.trace" "$o/MultiPrivB.trace"; then
-    echo rebuilt
+  lake env lean "$work/priv/seeded.lean"
+  got=$(bindings "$work/priv/seeded.o" digitVal isSep twice countDigits | tr '\n' ' ' | sed 's/ $//')
+  if [ "$got" = "$expected" ]; then
+    echo "test-multimodule: the check of local symbols missed the seeded global digitVal"; return 1
   fi
-  cp "$work/MultiPrivA.lean.orig" "$source_priv"
 }
-private_edit=$(edit_priv PRIV-A-CONTRACT 'ensures result ≤ 9 : UInt64 :=' 'ensures result < 10 : UInt64 :=' | tr '\n' ' ')
-if [ "$private_edit" != "same " ]; then
-  echo "test-multimodule: an edit of a private contract gave: $private_edit, not same"; status=1
+
+# Wave 1: independent read-only checks and base module compilations.
+run_job mismatch job_mismatch
+run_job nonmodule job_nonmodule
+run_job importall job_importall
+run_job cite job_cite
+run_job boxown job_boxown
+run_job boxa job_boxa
+run_job boxs job_boxs
+run_job forge job_forge
+run_job val job_val
+run_job exta job_exta
+run_job aga job_aga
+run_job agsame job_agsame
+run_job agforged job_agforged
+run_job agshaped_a job_agshaped_a
+run_job csshaped_a job_csshaped_a
+run_job agpre job_agpre
+idx=0
+for reserved in "public def g.SafeGoal : Prop := True" \
+    "public def g.specs : Millipede.Core.Specs := fun _ => none" \
+    "private def g.Contract : Prop := True"; do
+  idx=$((idx + 1))
+  run_job "agtaken_$idx" job_agtaken "$idx" "$reserved"
+done
+idx=0
+for reserved in "public theorem g.Agrees.eq_def : True := trivial" \
+    "public theorem g.coreSpec.eq_def : True := trivial" \
+    "private theorem g.Contract.eq_1 : True := trivial" \
+    "public theorem g.DenoteEq.eq_unfold : True := trivial" \
+    "public theorem g.Agrees.eq_unfold : True := trivial" \
+    "public theorem g.coreSpec.eq_1 : True := trivial"; do
+  idx=$((idx + 1))
+  run_job "eqtaken_$idx" job_eqtaken "$idx" "$reserved"
+done
+run_job pgfail job_pgfail
+run_job static job_static
+run_job genprobe job_genprobe
+run_job stack job_stack
+run_job codec job_codec
+run_job lru job_lru
+run_job headline job_headline
+run_job timer job_timer
+run_job decltac job_decltac
+run_job lina job_lina
+run_job una job_una
+run_job uno job_uno
+run_job bodies job_bodies
+run_job priv job_priv
+collect_wave
+
+# Wave 2: checks importing modules built in Wave 1.
+run_job boxc job_boxc
+run_job ext_b job_ext_variant ExtB
+run_job ext_b0 job_ext_variant ExtB0
+run_job agcross job_agcross
+run_job agshaped_b job_agshaped_b
+run_job csshaped_b job_csshaped_b
+run_job cscross job_cscross
+run_job linc job_linc
+run_job line job_line
+run_job liny job_liny
+run_job lind job_lind
+run_job unb job_unb
+collect_wave
+
+cost_with=$(cat "$work/ext_ExtB/cost" 2>/dev/null)
+cost_without=$(cat "$work/ext_ExtB0/cost" 2>/dev/null)
+if [ -z "$cost_without" ] || [ "$cost_with" != "$cost_without" ]; then
+  echo "test-multimodule: an extern of the same symbol changed a caller's cost ($cost_with, not $cost_without)"
+  status=1
 fi
-public_edit=$(edit_priv PRIV-A-PUBLIC 'requires x < 1000' 'requires x < 999' | tr '\n' ' ')
-if [ "$public_edit" != "changed rebuilt " ]; then
-  echo "test-multimodule: an edit of a public contract gave: $public_edit, not changed rebuilt"; status=1
-fi
-lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1
 
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi
