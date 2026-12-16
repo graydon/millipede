@@ -20,6 +20,22 @@ open Millipede.Obj Millipede.Bytes
 
 /-! ## Load commands -/
 
+/-- Skipping a prefix of length `k ≤ off` shifts the `readLe` offset. -/
+theorem readLe_skip {pre rest : List UInt8} {k off n : Nat} (len : pre.length = k)
+    (past : k ≤ off) : readLe (pre ++ rest) off n = readLe rest (off - k) n := by
+  rw [readLe_eq, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, len, readLe_eq]
+
+/-- Skipping a little-endian `le c v` field past its end shifts the read offset. -/
+theorem readLe_skip_le {c v : Nat} {rest : List UInt8} {off n : Nat} (past : c ≤ off) :
+    readLe (le c v ++ rest) off n = readLe rest (off - c) n :=
+  readLe_skip (length_le c v) past
+
+/-- Reading a little-endian `le c v` field at offset 0 reads back `v` when `v < 256 ^ c`. -/
+theorem readLe_here_le {c v : Nat} {rest : List UInt8} (fits : v < 256 ^ c) :
+    readLe (le c v ++ rest) 0 c = v := by
+  rw [readLe_eq, List.drop_zero, take_le_append]
+  exact (leValue_le c v).trans (Nat.mod_eq_of_lt fits)
+
 /-- Each command of a list as the bytes from its start to the end of the file, `rest` after the
 last. -/
 def suffixes : List (List UInt8) → List UInt8 → List (List UInt8)
@@ -109,10 +125,11 @@ theorem readSectionHeader_bytes {header : SectionHeader} (fits : header.Fits) (r
       field16_of_length segname]
     exact ⟨List.take_left' sectname, by rw [List.drop_left' sectname, List.take_left' segname]⟩
   simp only [readSectionHeader, List.drop_zero, Nat.zero_add, names]
-  simp only [Nat.reducePow] at addr size offset align reloff nreloc flags r1 r2
-  simp [readLe_eq, SectionHeader.bytes, List.drop_append, field16_length,
-    List.drop_eq_nil_of_le, length_le, leValue_le, Nat.mod_eq_of_lt, addr, size,
-    offset, align, reloff, nreloc, flags, r1, r2]
+  simp only [SectionHeader.bytes, List.append_assoc, readLe_skip (field16_length _),
+    readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+  rw [readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
+    readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
+    readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega)]
 
 /-- A section header reads the same from the bytes after its offset. -/
 theorem readSectionHeader_drop (cmd : List UInt8) (offset : Nat) :
@@ -174,7 +191,7 @@ theorem SegmentCommand.read_fields {seg : SegmentCommand} {rest tail : List UInt
     (body : (seg.bytes ++ rest).drop 8 = seg.fields tail) {offset : Nat} (count : Nat)
     (above : 8 ≤ offset) :
     readLe (seg.bytes ++ rest) offset count = readLe (seg.fields tail) (offset - 8) count := by
-  rw [← body, readLe_drop]; congr 1; omega
+  rw [← body, readLe_drop, Nat.add_sub_cancel' above]
 
 /-- The type, name and number of sections of a segment command read back, whatever its other
 numbers, when it has fewer than `2^24` sections. -/
@@ -184,15 +201,15 @@ theorem SegmentCommand.read_shape {seg : SegmentCommand} (count : seg.sections.l
       ((seg.bytes ++ rest).drop 8).take 16 = field16 seg.segname ∧
       readLe (seg.bytes ++ rest) 64 4 = seg.sections.length := by
   obtain ⟨tail, body⟩ := seg.drop_fields rest
-  have count' : seg.sections.length < 4294967296 := by simp only [Nat.reducePow] at count; omega
   refine ⟨?_, ?_, ?_⟩
   · simp only [SegmentCommand.bytes, List.append_assoc]
     rw [read_command _ _ _ (by decide)]
   · rw [body, SegmentCommand.fields]
     exact List.take_left' (field16_length _)
   · rw [SegmentCommand.read_fields body _ (by decide)]
-    simp [SegmentCommand.fields, readLe_eq, List.drop_append, field16_length,
-      List.drop_eq_nil_of_le, length_le, leValue_le, Nat.mod_eq_of_lt, count']
+    simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
+      Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+    exact readLe_here_le (by omega)
 
 /-- Every field of a segment command the loader reads and its section headers read back,
 whatever bytes follow it, when its numbers fit. Each section header is found with
@@ -202,12 +219,11 @@ theorem SegmentCommand.readsBack {seg : SegmentCommand} (fits : seg.Fits) (rest 
   obtain ⟨⟨vmaddr, fileoff, filesize⟩, prot, count, sections⟩ := fits
   obtain ⟨isSegment, segname, nsects⟩ := SegmentCommand.read_shape count rest
   obtain ⟨tail, body⟩ := seg.drop_fields rest
-  simp only [Nat.reducePow] at vmaddr fileoff filesize prot
   refine ⟨isSegment, segname, ?_, ?_, ?_, ?_, nsects, ?_⟩
   all_goals try (rw [SegmentCommand.read_fields body _ (by decide)]
-                 simp [SegmentCommand.fields, readLe_eq, List.drop_append, field16_length,
-                   List.drop_eq_nil_of_le, length_le, leValue_le, Nat.mod_eq_of_lt, vmaddr,
-                   fileoff, filesize, prot])
+                 simp only [SegmentCommand.fields, readLe_skip (field16_length _), readLe_skip_le,
+                   Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+                 exact readLe_here_le (by omega))
   -- the `k`-th section header follows `k` others after the command's first 72 bytes
   rw [sectionHeaders, nsects]
   conv => rhs; rw [← map_range_getD seg.sections]
@@ -269,9 +285,11 @@ theorem headerBytes_readsBack {fileType ncmds sizeofcmds flags : Nat}
     (fits : fileType < 2 ^ 32 ∧ ncmds < 2 ^ 32 ∧ flags < 2 ^ 32) (rest : List UInt8) :
     HeaderReadsBack (headerBytes fileType ncmds sizeofcmds flags ++ rest) fileType ncmds flags := by
   obtain ⟨fileType, ncmds, flags⟩ := fits
-  simp only [Nat.reducePow] at fileType ncmds flags
+  have magic : magic64 < 2 ^ 32 := by decide
+  have cpu : cpuArm64 < 2 ^ 32 := by decide
   constructor <;>
-    simp [headerBytes, readLe_eq, drop_le_append, take_le_append, leValue_le, Nat.mod_eq_of_lt,
-      fileType, ncmds, flags, magic64, cpuArm64]
+    simp only [headerBytes, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff, Nat.reduceSub,
+      Nat.le_refl, Nat.sub_self] <;>
+    exact readLe_here_le (by omega)
 
 end Millipede.MachO

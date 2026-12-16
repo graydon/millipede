@@ -1,8 +1,6 @@
 module
 
 public import Millipede.Object.ElfLoad
-public import Millipede.Object.Link
-public import Millipede.Object.Ledger
 
 /-!
 # Writing objects and executables
