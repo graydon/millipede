@@ -10,7 +10,7 @@ meta import Millipede.Examples.MultiPrivA
 Small private functions of a module are auto-inlined into callers of the same module without an
 `inline` mark, while large private functions and public functions without an `inline` mark keep
 their calls and publish no body in the module's interface. `useAll` calls `tinyAdd`,
-`defaultSmall`, `bigPrivate`, `pubHelper`, and `inSection` from `MultiPrivA`: `#mp_inlined`
+`defaultSmall`, `bigPrivate`, `pubHelper`, and `twice` from `MultiPrivA`: `#mp_inlined`
 checks that only `tinyAdd` and `defaultSmall` disappear after inlining, and the interface checks
 after `mp unit` confirm that no private function or unannotated public body is exposed.
 
@@ -49,12 +49,12 @@ mp def bigPrivate (x : UInt64) : UInt64 := do
 
 public mp def pubHelper (x : UInt64) : UInt64 := x +% 3
 
-public mp def useAll (x : UInt64) : UInt64 := do
+public mp def useAll (x : UInt64) requires x < 1000 : UInt64 := do
   let a := tinyAdd x
   let b := defaultSmall x
   let c := bigPrivate x
   let d := pubHelper x
-  let e := Millipede.Examples.MultiPriv.inSection x
+  let e := Millipede.Examples.MultiPriv.twice x
   a +% b +% c +% d +% e
 
 /--
@@ -66,9 +66,9 @@ MetaAutoInline.useAll: [_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline
  _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall,
  _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate,
  MetaAutoInline.pubHelper,
- Millipede.Examples.MultiPriv.inSection] before inlining, [_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate,
+ Millipede.Examples.MultiPriv.twice] before inlining, [_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate,
  MetaAutoInline.pubHelper,
- Millipede.Examples.MultiPriv.inSection] after
+ Millipede.Examples.MultiPriv.twice] after
 -/
 #guard_msgs in
 #mp_inlined
@@ -81,6 +81,5 @@ mp unit
   ["MetaAutoInline.pubHelper", "MetaAutoInline.useAll"]
 #guard Millipede.Tests.MetaAutoInline.interface.exports.all (·.inlineBody.isNone)
 #guard (Millipede.Examples.MultiPrivA.interface.exports.map (·.name)) ==
-  ["Millipede.Examples.MultiPriv.twice", "Millipede.Examples.MultiPriv.inSection",
-    "Millipede.Examples.MultiPriv.countDigits"]
+  ["Millipede.Examples.MultiPriv.twice", "Millipede.Examples.MultiPriv.countDigits"]
 #guard Millipede.Examples.MultiPrivA.interface.exports.all (·.inlineBody.isNone)
