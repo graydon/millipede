@@ -324,4 +324,149 @@ theorem bin_shift {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachStat
             | exact .inr (.inr (.inr (.inr (by simp [MachState.setReg]; exact rcxHeld.symm)))))
         (by simp [m4, MachState.setReg]) (.inl rfl)
 
+private theorem low32_of_toNat (x : BitVec 64) :
+    (x.setWidth 32).setWidth 64 = BitVec.ofNat 64 (x.toNat % 2 ^ 32) := by
+  rw [setWidth_low32]
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
+  rw [Nat.mod_eq_of_lt (by decide : 2 ^ 32 - 1 < 2 ^ 64), Nat.and_two_pow_sub_one_eq_mod,
+    Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))]
+
+private theorem rol32_zero_eq (x y : BitVec 64) (hz : y.toNat % 32 = 0) :
+    (x.setWidth 32).setWidth 64 = BinOp.eval .rol32 x y := by
+  rw [low32_of_toNat]
+  apply BitVec.eq_of_toNat_eq
+  have hdiv : (x.toNat % 2 ^ 32) >>> 32 = 0 := by
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.div_eq_of_lt (Nat.mod_lt _ (by decide))
+  simp only [BinOp.eval, hz, hdiv, Nat.sub_zero, Nat.shiftLeft_zero, Nat.or_zero,
+    BitVec.toNat_ofNat]
+  rw [Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide)),
+    Nat.mod_eq_of_lt (Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))]
+
+private theorem rol32_low32_eq (x y : BitVec 64) :
+    ((BitVec.ofNat 64 (((x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32) |||
+      ((x.toNat % 2 ^ 32) >>> (32 - y.toNat % 32)))).setWidth 32).setWidth 64 =
+      BinOp.eval .rol32 x y := by
+  rw [low32_of_toNat]
+  apply BitVec.eq_of_toNat_eq
+  have h1 : (x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32 < 2 ^ 32 := Nat.mod_lt _ (by decide)
+  have h2 : (x.toNat % 2 ^ 32) >>> (32 - y.toNat % 32) < 2 ^ 32 := by
+    rw [Nat.shiftRight_eq_div_pow]
+    exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (Nat.mod_lt _ (by decide))
+  have hor : (((x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32) |||
+      ((x.toNat % 2 ^ 32) >>> (32 - y.toNat % 32))) < 2 ^ 32 := Nat.or_lt_two_pow h1 h2
+  have hor64 : (((x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32) |||
+      ((x.toNat % 2 ^ 32) >>> (32 - y.toNat % 32))) < 2 ^ 64 := Nat.lt_trans hor (by decide)
+  simp only [BinOp.eval, BitVec.toNat_ofNat]
+  rw [Nat.mod_eq_of_lt hor64, Nat.mod_eq_of_lt hor, Nat.mod_eq_of_lt hor64]
+
+/-- **The 32-bit rotate pattern**, by an immediate (`rol r32, imm` or `mov r32, r32` when count
+modulo 32 is 0) or by `cl` followed by `mov r32, r32`, keeping a live `rcx` in `r10`. -/
+theorem bin_rol32 {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachState} {dst : Loc Reg}
+    {lhs rhs : Lin.Operand (Loc Reg)} {x y : BitVec 64}
+    (body : target.InBody base ctx.frame.stackBytes state) (ok : target.LocOk ctx.frame dst)
+    (operands : Operands ctx lhs rhs x y state)
+    (kept : target.KeptHeld ctx pc (ctx.spot dst) state) :
+    BinDone ctx pc base (ctx.spot dst)
+      (selectRotl32 (ctx.keeps pc (ctx.spot dst) .rcx) (ctx.spot dst) (ctx.src lhs) (ctx.src rhs))
+      (BinOp.eval .rol32 x y) state := by
+  cases hrhs : ctx.src rhs with
+  | imm count =>
+    obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
+    let res := resultReg (ctx.spot dst)
+    obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg res resNotRsp (ctx.src lhs) operands.lhsHeld
+    obtain rfl : y = BitVec.ofNat 64 count := by
+      simpa [hrhs, SelTarget.srcValue] using operands.rhsHeld.symm
+    have hlt32 : count % 32 < 32 := Nat.mod_lt count (by omega)
+    by_cases hz : count % 32 = 0
+    · have k2 := KRun.setReg (.movRR32 res res) m1 res (BinOp.eval .rol32 x (BitVec.ofNat 64 count))
+        m1.flags (by simp [keepsRsp, res, resNotRsp])
+        (by simp [execPlain, held1, rol32_zero_eq x (BitVec.ofNat 64 count) (by
+          simp only [BitVec.toNat_ofNat]; omega)]; rfl)
+      simpa [selectRotl32, hz, finish, List.append_assoc, res] using kRun_binDone (pc := pc) body ok
+        (k1.append k2) (by simp [res, resNotRsp.symm]) (fun r hr => by
+          obtain rfl : r = res := by simpa using hr
+          exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
+        (by simp [MachState.setReg, res]) resOk
+    · have k2 := KRun.setReg (.rotl32I res (count % 32)) m1 res
+        (BinOp.eval .rol32 x (BitVec.ofNat 64 count)) Flags.undefined
+        (by simp [keepsRsp, res, resNotRsp])
+        (by simp [execPlain, held1, hz, Nat.mod_eq_of_lt hlt32, BinOp.eval])
+      simpa [selectRotl32, hz, finish, List.append_assoc, res] using kRun_binDone (pc := pc) body ok
+        (k1.append k2) (by simp [res, resNotRsp.symm]) (fun r hr => by
+          obtain rfl : r = res := by simpa using hr
+          exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr ∘ .inl))
+        (by simp [MachState.setReg, res]) resOk
+  | loc spot =>
+    obtain ⟨m1, k1, held1⟩ := KRun.ofMoveToReg .r11 (by decide) (ctx.src lhs) operands.lhsHeld
+    have hy1 := (srcValue_kept k1.writes body.defined
+      (fun r e => by simpa using (src_reg_ok operands.rhsOk r e).2.2) (by decide)).trans
+      operands.rhsHeld
+    rw [hrhs] at hy1
+    have rotPair : ∀ m : MachState, m.regs .r11 = some x → m.regs .rcx = some y →
+        KRun [.rotl32CL .r11, .movRR32 .r11 .r11] [.r11, .r11] [] m
+          { m.setReg .r11 (BinOp.eval .rol32 x y) with flags := Flags.undefined, rip := m.rip } := by
+      intro m hx hy
+      have setReg_r11 : ∀ v1 v2,
+          { (({ m.setReg .r11 v1 with flags := Flags.undefined, rip := m.rip }).setReg .r11 v2) with
+              flags := Flags.undefined, rip := m.rip } =
+            { m.setReg .r11 v2 with flags := Flags.undefined, rip := m.rip } := by
+        intro v1 v2; cases m
+        simp only [MachState.setReg, MachState.mk.injEq, and_true]
+        funext r; by_cases hr : r = .r11 <;> simp [hr]
+      by_cases hz : y.toNat % 32 = 0
+      · have s1 := KRun.setReg (.rotl32CL .r11) m .r11 x Flags.undefined (by simp [keepsRsp])
+          (by simp [execPlain, hx, hy, hz])
+        have s2 := KRun.setReg (.movRR32 .r11 .r11)
+          { m.setReg .r11 x with flags := Flags.undefined, rip := m.rip }
+          .r11 (BinOp.eval .rol32 x y) Flags.undefined (by simp [keepsRsp])
+          (by simp [execPlain, MachState.setReg, rol32_zero_eq x y hz])
+        simpa [setReg_r11] using s1.append s2
+      · let rotv := BitVec.ofNat 64 (((x.toNat % 2 ^ 32) <<< (y.toNat % 32) % 2 ^ 32) |||
+          ((x.toNat % 2 ^ 32) >>> (32 - y.toNat % 32)))
+        have s1 := KRun.setReg (.rotl32CL .r11) m .r11 rotv Flags.undefined (by simp [keepsRsp])
+          (by simp [execPlain, hx, hy, hz, rotv])
+        have s2 := KRun.setReg (.movRR32 .r11 .r11)
+          { m.setReg .r11 rotv with flags := Flags.undefined, rip := m.rip }
+          .r11 (BinOp.eval .rol32 x y) Flags.undefined (by simp [keepsRsp])
+          (by simp only [execPlain, MachState.setReg, ↓reduceIte, Option.bind_eq_bind,
+                Option.bind_some, Option.pure_def, rotv]
+              rw [rol32_low32_eq x y])
+        simpa [setReg_r11] using s1.append s2
+    cases hkeep : ctx.keeps pc (ctx.spot dst) .rcx
+    · obtain ⟨m2, k2, held2⟩ := KRun.ofMoveToReg .rcx (by decide) (.loc spot) hy1
+      have k := (k1.append k2).append
+        (rotPair m2 ((writes_kept k2.writes (by decide)).trans held1) held2)
+      simpa [selectRotl32, finish, hkeep, List.append_assoc] using kRun_binDone body ok k (by simp)
+        (fun r hr => by
+          simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, or_self] at hr
+          rcases hr with (rfl | rfl) | rfl <;> first | exact .inr (.inl rfl) |
+            exact .inr (.inr (.inr (.inl ⟨hkeep, by decide⟩))))
+        (by simp [MachState.setReg]) (.inl rfl)
+    · obtain ⟨c, rcxHeld⟩ := Option.isSome_iff_exists.mp (kept .rcx hkeep)
+      have k2 := KRun.setReg (.movRR .r10 .rcx) m1 .r10 c m1.flags (by decide)
+        (by simp [execPlain, (writes_kept k1.writes (by decide)).trans rcxHeld]; rfl)
+      let m2 := { m1.setReg .r10 c with rip := m1.rip }
+      obtain ⟨m3, k3, held3⟩ := KRun.ofMoveToReg .rcx (by decide) (.loc spot)
+        ((srcValue_kept k2.writes (k1.writes.defined body.defined) (fun r e => by
+          simpa using (src_reg_ok operands.rhsOk r (by rw [hrhs, e])).2.1) (by decide)).trans hy1)
+      have held1' : m3.regs .r11 = some x := by
+        rw [writes_kept k3.writes (by decide)]; simpa [m2, MachState.setReg] using held1
+      let m4 := { m3.setReg .r11 (BinOp.eval .rol32 x y) with flags := Flags.undefined, rip := m3.rip }
+      have saved : m4.regs .r10 = some c := by
+        simp only [m4, MachState.setReg]
+        rw [ite_eq_right (by decide), writes_kept k3.writes (by decide)]; simp [MachState.setReg]
+      have k := k1.append (k2.append (k3.append ((rotPair m3 held1' held3).append
+        (KRun.setReg (.movRR .rcx .r10) m4 .rcx c m4.flags (by decide)
+          (by simp [execPlain, saved]; rfl)))))
+      simpa [selectRotl32, finish, hkeep, List.append_assoc] using kRun_binDone body ok k (by simp)
+        (fun r hr => by
+          simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, or_self] at hr
+          rcases hr with rfl | rfl | rfl | rfl | rfl <;> first
+            | exact .inl rfl
+            | exact .inr (.inl rfl)
+            | exact .inr (.inr (.inr (.inr (by simp [MachState.setReg]; exact rcxHeld.symm)))))
+        (by simp [m4, MachState.setReg]) (.inl rfl)
+
 end Millipede.X64.Sel

@@ -308,14 +308,87 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     have lhsIn := Runs.moveToReg body (dst := scratch0) (by decide) xHeld
     have rhsIn := Runs.moveToReg (body.of_writes lhsIn.2 lhsIn.1.sp) (dst := scratch1) (by decide)
       ((srcValue_kept lhsIn.2 lhsIn.1.sp (operand_apart rhsOk (by simp [scratch0]))).trans yHeld)
-    have value : (x - (divOfRem op).eval x y * y) * (if y = 0 then 0 else 1) = op.eval x y := by
-      rcases (by cases op <;> first | exact .inl rfl | exact .inr rfl | contradiction : op = .urem ∨ op = .srem) with rfl | rfl <;>
-        by_cases zero : y = 0 <;> simp_all [divOfRem, RegOp.eval, BinOp.eval, sub_udiv_mul, sub_sdiv_mul]
-    have r := Runs.then_setReg (lhsIn.append rhsIn) (instr := .reg (divOfRem op) .x30 scratch0 scratch1) (r := .x30) (value := (divOfRem op).eval x y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide)
-      |>.then_setReg (instr := .msub scratch0 .x30 scratch1 scratch0) (r := scratch0) (value := x - (divOfRem op).eval x y * y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide)
-      |>.then_flags (instr := .cmpImm scratch1 0) (flags := Flags.ofCompare y 0) rfl (by simp [execBasic, scratch0, scratch1])
-      |>.then_setReg (instr := .cset .x30 .ne) (r := .x30) (value := if y = 0 then 0 else 1) rfl (by by_cases zero : y = 0 <;> simp [execBasic, Cond.eval, Flags.ofCompare, zero] <;> rfl) (by decide)
-    simpa [selectRem, List.append_assoc] using Runs.result body ok ⟨r, by simp [scratch0, scratch1]⟩ ⟨rfl, by simp [execBasic, scratch0, ← value]; rfl⟩
+    by_cases hrol : op = .rol32
+    · subst hrol
+      let m32 : BitVec 64 := BitVec.ofNat 64 (2 ^ 32 - 1)
+      let x32 : BitVec 64 := x &&& m32
+      let k : BitVec 64 := y &&& BitVec.ofNat 64 31
+      let nk : BitVec 64 := BitVec.ofNat 64 32 - k
+      have hk : k.toNat = y.toNat % 32 := by
+        simp only [k, BitVec.toNat_and, BitVec.toNat_ofNat]
+        rw [Nat.mod_eq_of_lt (by decide), show (31 : Nat) = 2 ^ 5 - 1 from rfl,
+          Nat.and_two_pow_sub_one_eq_mod]
+      have hnk : nk.toNat = 32 - y.toNat % 32 := by
+        have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
+        simp only [nk, BitVec.toNat_sub, BitVec.toNat_ofNat]
+        omega
+      have value : (((x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) &&& m32) =
+          BinOp.eval .rol32 x y := by
+        have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
+        have hk64 : k.toNat % 64 = y.toNat % 32 := by omega
+        have hnk64 : nk.toNat % 64 = 32 - y.toNat % 32 := by omega
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_ushiftRight, BitVec.getLsbD_ofNat, hk64, hnk64, x32, m32,
+          BinOp.eval, Nat.testBit_or, Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft,
+          Nat.testBit_shiftRight, hi, Nat.testBit_two_pow_sub_one]
+        dsimp only [BitVec.getLsbD]
+        by_cases hi32 : i < 32
+        · by_cases hik : y.toNat % 32 ≤ i
+          · simp [hi32, hik, show ¬ (i < y.toNat % 32) by omega,
+              show ¬ (32 - y.toNat % 32 + i < 32) by omega,
+              show i - y.toNat % 32 < 32 by omega, show i - y.toNat % 32 < 64 by omega]
+          · simp [hi32, hik, show i < y.toNat % 32 by omega,
+              show i + (32 - y.toNat % 32) < 32 by omega,
+              show i + (32 - y.toNat % 32) < 64 by omega,
+              Nat.add_comm (32 - y.toNat % 32) i]
+        · simp [hi32, show ¬ (32 - y.toNat % 32 + i < 32) by omega]
+      have hmask : (BitVec.ofNat 64 0xffff &&& ~~~wideMask 1) |||
+          BitVec.ofNat 64 (0xffff * 2 ^ 16) = m32 := by decide
+      have r := Runs.then_setReg (Runs.then_setReg (Runs.then_setReg (Runs.then_setReg
+        (Runs.then_setReg (Runs.then_setReg (Runs.then_setReg (Runs.then_setReg
+        (Runs.then_setReg (Runs.then_setReg (Runs.then_setReg (Runs.then_setReg
+        (lhsIn.append rhsIn)
+        (instr := .movz .x30 0xffff 0) (r := .x30) (value := BitVec.ofNat 64 0xffff) rfl
+          (by simp [execBasic]; rfl) (by decide))
+        (instr := .movk .x30 0xffff 1) (r := .x30) (value := m32) rfl
+          (by simp [execBasic, hmask]; rfl) (by decide))
+        (instr := .reg .and scratch0 scratch0 .x30) (r := scratch0) (value := x32) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .movz .x30 31 0) (r := .x30) (value := BitVec.ofNat 64 31) rfl
+          (by simp [execBasic]; rfl) (by decide))
+        (instr := .reg .and scratch1 scratch1 .x30) (r := scratch1) (value := k) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .movz .x30 32 0) (r := .x30) (value := BitVec.ofNat 64 32) rfl
+          (by simp [execBasic]; rfl) (by decide))
+        (instr := .reg .sub .x30 .x30 scratch1) (r := .x30) (value := nk) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .reg .lsrv .x30 scratch0 .x30) (r := .x30)
+          (value := x32 >>> (nk.toNat % 64)) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .reg .lslv scratch0 scratch0 scratch1) (r := scratch0)
+          (value := x32 <<< (k.toNat % 64)) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .reg .orr scratch0 scratch0 .x30) (r := scratch0)
+          (value := (x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) rfl
+          (by simp [execBasic, scratch0, scratch1, RegOp.eval]; rfl) (by decide))
+        (instr := .movz .x30 0xffff 0) (r := .x30) (value := BitVec.ofNat 64 0xffff) rfl
+          (by simp [execBasic]; rfl) (by decide))
+        (instr := .movk .x30 0xffff 1) (r := .x30) (value := m32) rfl
+          (by simp [execBasic, hmask]; rfl) (by decide)
+      simpa [selectRol32, List.append_assoc] using Runs.result body ok
+        ⟨r, by simp [scratch0, scratch1]⟩
+        ⟨rfl, by simp [execBasic, scratch0, RegOp.eval, ← value]; rfl⟩
+    · have value : (x - (divOfRem op).eval x y * y) * (if y = 0 then 0 else 1) = op.eval x y := by
+        simp only [regOpOf, condOfBinOp] at hreg hcond
+        rcases (by cases op <;> first | exact .inl rfl | exact .inr rfl | simp_all : op = .urem ∨ op = .srem) with rfl | rfl <;>
+          by_cases zero : y = 0 <;> simp_all [divOfRem, RegOp.eval, BinOp.eval, sub_udiv_mul, sub_sdiv_mul]
+      have r := Runs.then_setReg (lhsIn.append rhsIn) (instr := .reg (divOfRem op) .x30 scratch0 scratch1) (r := .x30) (value := (divOfRem op).eval x y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide)
+        |>.then_setReg (instr := .msub scratch0 .x30 scratch1 scratch0) (r := scratch0) (value := x - (divOfRem op).eval x y * y) rfl (by simp [execBasic, scratch0, scratch1]; rfl) (by decide)
+        |>.then_flags (instr := .cmpImm scratch1 0) (flags := Flags.ofCompare y 0) rfl (by simp [execBasic, scratch0, scratch1])
+        |>.then_setReg (instr := .cset .x30 .ne) (r := .x30) (value := if y = 0 then 0 else 1) rfl (by by_cases zero : y = 0 <;> simp [execBasic, Cond.eval, Flags.ofCompare, zero] <;> rfl) (by decide)
+      simpa [selectRem, hrol, List.append_assoc] using Runs.result body ok ⟨r, by simp [scratch0, scratch1]⟩ ⟨rfl, by simp [execBasic, scratch0, ← value]; rfl⟩
 
 /-! ## Label-free pieces and remaining body patterns -/
 
@@ -342,7 +415,7 @@ theorem bin_labels : ∀ (ctx : SelCtx) pc dst op lhs rhs,
   rw [target_ctl_label] at isLabel; subst isLabel
   have hmove : ∀ d s, Instr.label l ∉ moveTo d s := fun d s h => moveTo_plain d s _ h l rfl
   simp only [kit, selectBin] at mem
-  split at mem <;> simp only [selectRegOp, selectCset, selectRem] at mem <;>
+  split at mem <;> simp only [selectRegOp, selectCset, selectRem, selectRol32] at mem <;>
     (repeat' split at mem) <;> simp [hmove] at mem
 
 /-- **The address of a frame word goes to the destination.** -/

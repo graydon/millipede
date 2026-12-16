@@ -331,7 +331,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     -- `store8` of `spl` to `dil` forces a REX prefix, which the decoder asks for
     try (intro hneeds hnot; simp [hneeds] at hnot)
   case movRR dst src | movRR32 dst src | aluRR op dst src | imulRR dst src | testRR dst src | notR dst
-      | mulR dst | shiftCL op dst =>
+      | mulR dst | shiftCL op dst | rotl32CL dst =>
     cases enc
     try cases op
     all_goals simp [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
@@ -381,6 +381,19 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     all_goals cases enc
     all_goals simp_all [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
       Prefix.rex, readLE, Nat.mod_eq_of_lt (show amount < 256 by omega)]
+  case rotl32I dst amount =>
+    simp only [encodeInstr] at enc
+    split at enc
+    · cases enc
+      simp_all [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
+        Prefix.rex]
+    · split at enc
+      · cases enc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at *
+        have hlt : amount < 256 := by omega
+        simp_all [regForm, decodeParsed_prefix, decodeOpcode, readModRM_reg, decodeRegForm,
+          Prefix.rex, readLE, Nat.mod_eq_of_lt hlt]
+      · cases enc
   case div src =>
     cases enc
     simp [decodeParsed, regForm, decodeDivTail, readPrefixes_bytes, readModRM_reg, Prefix.rex]

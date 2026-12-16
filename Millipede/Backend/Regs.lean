@@ -38,6 +38,8 @@ structure RegConv (R : Type) where
   reserved : List R
   /-- whether the selector takes Lin's indexed loads and stores, so the backend makes them -/
   indexed : Bool := false
+  /-- whether the selector takes 32-bit rotates (`Flat.BinOp.rol32`), so the optimiser fuses them -/
+  hasRot : Bool := false
 
 variable {R : Type} [DecidableEq R]
 

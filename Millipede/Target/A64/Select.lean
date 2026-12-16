@@ -135,6 +135,19 @@ def selectRem (div : RegOp) (dst : Spot) (lhs rhs : Src) : List Instr :=
     [.reg div .x30 scratch0 scratch1, .msub scratch0 .x30 scratch1 scratch0,
      .cmpImm scratch1 0, .cset .x30 .ne, .reg .mul (resultReg dst) scratch0 .x30] ++ finish dst
 
+/-- `dst := rotl32 lhs rhs`, reducing the count modulo 32 and truncating to 32 bits. -/
+def selectRol32 (dst : Spot) (lhs rhs : Src) : List Instr :=
+  moveTo (.reg scratch0) lhs ++ moveTo (.reg scratch1) rhs ++
+    [.movz .x30 0xffff 0, .movk .x30 0xffff 1,
+     .reg .and scratch0 scratch0 .x30,
+     .movz .x30 31 0, .reg .and scratch1 scratch1 .x30,
+     .movz .x30 32 0, .reg .sub .x30 .x30 scratch1,
+     .reg .lsrv .x30 scratch0 .x30,
+     .reg .lslv scratch0 scratch0 scratch1,
+     .reg .orr scratch0 scratch0 .x30,
+     .movz .x30 0xffff 0, .movk .x30 0xffff 1,
+     .reg .and (resultReg dst) scratch0 .x30] ++ finish dst
+
 /-- `dst := lhs cmp rhs` as 0 or 1: compare, then set the result from the flags. -/
 def selectCset (cond : Cond) (dst : Spot) (lhs rhs : Src) : List Instr :=
   let lhsIn := toReg scratch0 lhs
@@ -145,7 +158,8 @@ def selectBin (dst : Spot) (op : BinOp) (lhs rhs : Src) : List Instr :=
   match regOpOf op, condOfBinOp op with
   | some regOp, _ => selectRegOp regOp dst lhs rhs
   | none, some cond => selectCset cond dst lhs rhs
-  | none, none => selectRem (divOfRem op) dst lhs rhs
+  | none, none =>
+    if op = .rol32 then selectRol32 dst lhs rhs else selectRem (divOfRem op) dst lhs rhs
 
 /-- An address `base + offset` as a base register and an offset a load or store can encode, with
 the code that computes the base. This is data. -/

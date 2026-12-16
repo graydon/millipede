@@ -49,6 +49,10 @@ def BinOp.eval {width : Nat} : BinOp → Word width → Word width → Word widt
   | .sar, lhs, rhs => lhs.sshiftRight (rhs.toNat % width)
   | .slt, lhs, rhs => if lhs.slt rhs then 1 else 0
   | .sle, lhs, rhs => if lhs.sle rhs then 1 else 0
+  | .rol32, lhs, rhs =>
+    let x := lhs.toNat % 2 ^ 32
+    let k := rhs.toNat % 32
+    BitVec.ofNat width (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
 
 end Flat
 

@@ -123,9 +123,9 @@ def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
   | .loadIdx .. => true | _ => false)
 #guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
 #guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
-#guard (optReport X64.regConv 64 idxLoadFn).length == 7
-#guard (optReport A64.regConv 64 idxLoadFn).length == 7
-#guard (optReport RV64.regConv 64 idxLoadFn).length == 7
+#guard (optReport X64.regConv 64 idxLoadFn).length == 10
+#guard (optReport A64.regConv 64 idxLoadFn).length == 9
+#guard (optReport RV64.regConv 64 idxLoadFn).length == 9
 
 /-- A function that computes `base + index * 8` and stores through it. -/
 def idxStoreFn : Fn Nat := mkFn "idxStore" [0, 1, 2] 0
@@ -466,5 +466,45 @@ def unrollMutateCounterFn : Fn Nat := mkFn "mutateCtr" [0] 1 <|
 #guard Unroll.unrollCode 64 unrollMutateCounterFn.code == unrollMutateCounterFn.code
 #guard !isOk (Unroll.checkUnroll 64 unrollMutateCounterFn
   (unrollMutateCounterFn.code.drop 1))
+
+/-! ## Local 32-bit rotate fusion -/
+
+/-- A function computing `(x32 <<< 16) ||| (x32 >>> 16) & 0xffffffff` on a 32-bit-masked input. -/
+def rotFuseFn : Fn Nat := mkFn "rotFuse" [0] 1
+  [.bin 1 .band (s 0) (im (2 ^ 32 - 1)),
+   .bin 2 .shl (s 1) (im 16),
+   .bin 3 .shr (s 1) (im 16),
+   .bin 4 .bor (s 2) (s 3),
+   .bin 5 .band (s 4) (im (2 ^ 32 - 1)),
+   .ret [s 5]]
+
+/-- A function computing `(x32 >>> 20) ||| (x32 <<< 12) & 0xffffffff` with swapped `bor` operands. -/
+def rotSwappedFn : Fn Nat := mkFn "rotSwapped" [0] 1
+  [.bin 1 .band (s 0) (im (2 ^ 32 - 1)),
+   .bin 2 .shr (s 1) (im 20),
+   .bin 3 .shl (s 1) (im 12),
+   .bin 4 .bor (s 2) (s 3),
+   .bin 5 .band (s 4) (im (2 ^ 32 - 1)),
+   .ret [s 5]]
+
+/-- Without proving the shifted value fits in 32 bits, `Rotate` must not rewrite to `rol32`. -/
+def rotUnsafeFn : Fn Nat := mkFn "rotUnsafe" [0] 1
+  [.bin 2 .shl (s 0) (im 16),
+   .bin 3 .shr (s 0) (im 16),
+   .bin 4 .bor (s 2) (s 3),
+   .bin 5 .band (s 4) (im (2 ^ 32 - 1)),
+   .ret [s 5]]
+
+#guard ((Opt.optimise (passes X64.regConv 64) rotFuseFn).code.any fun
+  | .bin _ .rol32 _ (.imm 16) => true | _ => false)
+#guard ((Opt.optimise (passes X64.regConv 64) rotSwappedFn).code.any fun
+  | .bin _ .rol32 _ (.imm 12) => true | _ => false)
+#guard ((backend rotFuseFn).code.any fun | .bin _ .rol32 _ (.imm 16) => true | _ => false)
+#guard !((backend rotFuseFn).code.any fun | .bin _ .shl .. | .bin _ .shr .. | .bin _ .bor .. => true | _ => false)
+#guard runSrc { rotFuseFn with code := Rotate.rewriteCode 64 rotFuseFn.code } [0xdeadbeefcafebabe] ==
+  runSrc rotFuseFn [0xdeadbeefcafebabe]
+#guard runSrc { rotSwappedFn with code := Rotate.rewriteCode 64 rotSwappedFn.code } [0x123456789abcdef0] ==
+  runSrc rotSwappedFn [0x123456789abcdef0]
+#guard Rotate.rewriteCode 64 rotUnsafeFn.code == rotUnsafeFn.code
 
 end Millipede.Tests.Opt

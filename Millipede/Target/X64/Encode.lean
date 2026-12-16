@@ -195,6 +195,12 @@ def encodeInstr : Instr → Option (List UInt8)
       if amount = 1 then some (regForm { w := 1 } [0xD1] op.ext dst)
       else if amount < 64 then some (regForm { w := 1 } [0xC1] op.ext dst ++ [UInt8.ofNat amount])
       else none
+  | .rotl32CL dst => some (regForm {} [0xD3] 0 dst)
+  | .rotl32I dst amount =>
+      if amount = 1 then some (regForm {} [0xD1] 0 dst)
+      else if 0 < amount && amount < 32 then
+        some (regForm {} [0xC1] 0 dst ++ [UInt8.ofNat amount])
+      else none
   | .notR dst => some (regForm { w := 1 } [0xF7] 2 dst)
   | .setcc c dst =>
       some (regForm { force := dst.byteNeedsRex } [0x0F, UInt8.ofNat (0x90 + c.code)] 0 dst ++
