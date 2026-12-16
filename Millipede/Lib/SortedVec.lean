@@ -151,32 +151,31 @@ theorem bisect_mid {l : List (Keyed T)} {k lo hi t : Nat} (h : Bisect l k lo hi 
     lo + (hi - lo) / 2 < l.length := by
   have := h.2.1; omega
 
+/-- Halving a range preserves the bound on its length across one round. -/
+theorem bisect_halve {a b c d t : Nat} (h : (b - a) * 2 ≤ c) (hc : c * 2 ^ t ≤ d) :
+    (b - a) * 2 ^ (t + 1) ≤ d := by
+  rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm]
+  exact Nat.le_trans (Nat.mul_le_mul_right (2 ^ t) h) hc
+
 /-- A middle entry whose key is at most `k` moves the range's start past it. -/
 theorem bisect_lo {l : List (Keyed T)} (hs : Sorted l) {k lo hi t : Nat} {e : Keyed T}
     (h : Bisect l k lo hi t) (hlt : lo < hi) (hget : l[lo + (hi - lo) / 2]? = some e)
     (hle : e.key.toNat ≤ k) : Bisect l k (lo + (hi - lo) / 2 + 1) hi (t + 1) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  refine ⟨by omega, h2, fun j a hj ha => ?_, h4, ?_⟩
-  · -- an entry before the middle has a key at most the middle's
-    have := hs.key_le (show j ≤ lo + (hi - lo) / 2 by omega) ha hget
-    omega
-  · -- the range left is at most half of the range before
-    have : (hi - (lo + (hi - lo) / 2 + 1)) * 2 ≤ hi - lo := by omega
-    rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm]
-    exact Nat.le_trans (Nat.mul_le_mul_right (2 ^ t) this) h5
+  refine ⟨by omega, h2, fun j a hj ha => ?_, h4, bisect_halve (by omega) h5⟩
+  -- an entry before the middle has a key at most the middle's
+  have := hs.key_le (show j ≤ lo + (hi - lo) / 2 by omega) ha hget
+  omega
 
 /-- A middle entry whose key is above `k` moves the range's end to it. -/
 theorem bisect_hi {l : List (Keyed T)} (hs : Sorted l) {k lo hi t : Nat} {e : Keyed T}
     (h : Bisect l k lo hi t) (hlt : lo < hi) (hget : l[lo + (hi - lo) / 2]? = some e)
     (hgt : k < e.key.toNat) : Bisect l k lo (lo + (hi - lo) / 2) (t + 1) := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
-  refine ⟨by omega, by omega, h3, fun j a hj ha => ?_, ?_⟩
-  · -- an entry from the middle on has a key at least the middle's
-    have := hs.key_le hj hget ha
-    omega
-  · have : (lo + (hi - lo) / 2 - lo) * 2 ≤ hi - lo := by omega
-    rw [Nat.pow_succ, ← Nat.mul_assoc, Nat.mul_right_comm]
-    exact Nat.le_trans (Nat.mul_le_mul_right (2 ^ t) this) h5
+  refine ⟨by omega, by omega, h3, fun j a hj ha => ?_, bisect_halve (by omega) h5⟩
+  -- an entry from the middle on has a key at least the middle's
+  have := hs.key_le hj hget ha
+  omega
 
 /-- A round on an empty range leaves it as it is. -/
 theorem bisect_done {l : List (Keyed T)} {k lo hi t : Nat} (h : Bisect l k lo hi t)
@@ -373,7 +372,7 @@ mp prove find by
   all_goals first
     | trivial
     | omega
-    | exact ⟨by omega, by grind [sizeMax]⟩
+    | exact ⟨by omega, by have := s.length_toList_le; have := s.items.fits.2; unfold sizeMax at *; omega⟩
     | refine ⟨fun i hi => ?_, fun h => nomatch h⟩
       cases hi
       refine ⟨?_, hb.1⟩
