@@ -428,7 +428,8 @@ structure DestOk {width : Width} (run : Run width) (scope : Scope) (alloc : Allo
       run.dataAddr ≤ s.addr ∧ s.addr + s.len ≤ run.dataAddr + alloc.dataTop ∧
       ∀ c ∈ cellsOf run scope, ∀ t, c.span width = some t → s.disjoint t)
   /-- the address of bytes in memory is the slot's number plus the offset, with no wrap -/
-  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width → (fst.frame.slots a).toNat + o < 2 ^ width.bits
+  noWrap : ∀ a o, dest = .mem a o → 0 < ty.size width →
+    (fst.frame.slots a).toNat + o < 2 ^ width.bits
 
 /-! ## Finishing a term -/
 

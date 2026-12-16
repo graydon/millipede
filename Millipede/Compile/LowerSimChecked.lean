@@ -16,7 +16,8 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-variable {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand} {x y r bad : Nat}
+variable {width : Width} {ctx : Flat.Ctx 64} {fst : Flat.State 64} {a b : Flat.Operand}
+  {x y r bad : Nat}
   {ty : Scalar} {res : Val}
 
 /-- A write inside bytes just written replaces part of them. -/
@@ -24,13 +25,29 @@ theorem writeBytes_inside (mem : Memory) (addr k : Nat) (outer inner : List UInt
     (inside : k + inner.length ≤ outer.length) :
     (mem.writeBytes addr outer).writeBytes (addr + k) inner =
       mem.writeBytes addr (outer.take k ++ inner ++ outer.drop (k + inner.length)) := by
-  simp only [Memory.writeBytes, Memory.mk.injEq, and_true]
-  funext a
-  simp only [List.length_append, List.length_take, List.length_drop, List.getD_eq_getElem?_getD]
-  split <;> split <;> grind
+  simp only [Memory.writeBytes, Memory.mk.injEq, and_true]; funext a
+  have hl : (outer.take k).length = k := by simp only [List.length_take]; omega
+  rw [show (outer.take k ++ inner ++ outer.drop (k + inner.length)).length = outer.length by
+    simp only [List.length_append, hl, List.length_drop]; omega]
+  by_cases hi : addr + k ≤ a ∧ a < addr + k + inner.length
+  · simp only [hi, show addr ≤ a ∧ a < addr + outer.length by omega, and_self, ↓reduceIte,
+      List.getD_eq_getElem?_getD]
+    rw [List.getElem?_append_left (by simp only [List.length_append, hl]; omega),
+      List.getElem?_append_right (by simp only [hl]; omega), hl,
+      show a - addr - k = a - (addr + k) by omega]
+  · simp only [hi, ↓reduceIte]; split
+    · simp only [List.getD_eq_getElem?_getD]
+      by_cases lt : a - addr < k
+      · rw [List.getElem?_append_left (by simp only [List.length_append, hl]; omega),
+          List.getElem?_append_left (by omega), List.getElem?_take_of_lt lt]
+      · rw [List.getElem?_append_right (by simp only [List.length_append, hl]; omega),
+          List.length_append, hl, List.getElem?_drop,
+          show k + inner.length + (a - addr - (k + inner.length)) = a - addr by omega]
+    · rfl
 
 /-- What a checked operation's computation leaves in `r` and `bad`. Proof-only evidence. -/
-structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res : Val) (ty : Scalar) :
+structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res : Val)
+    (ty : Scalar) :
     Prop where
   /-- the slots below `r` are kept -/
   slots : ∀ j, j < r → fst'.frame.slots j = fst.frame.slots j
@@ -41,7 +58,6 @@ structure Computed (width : Width) (r bad : Nat) (fst fst' : Flat.State 64) (res
   /-- the result and the test -/
   result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size width ∧ fst'.frame.slots bad = 0 ∧
       fst'.frame.slots r = BitVec.ofNat 64 n) ∨ (res = .err .unit ∧ fst'.frame.slots bad ≠ 0)
-
 
 /-- An operand whose slot is below `r` keeps its word when a slot from `r` on is set. -/
 theorem Operand.eval_set_above {a : Flat.Operand} {r k : Nat} (below : ∀ j, a = .slot j → j < r)
@@ -60,12 +76,16 @@ theorem checked_apply {op : CheckedOp} {x y : Nat} (h : op.apply width ty x y = 
   simp only [CheckedOp.apply] at h
   split at h
   · cases op <;> simp only [Option.some.injEq] at h <;> subst h
-    · exact ⟨x + y, by split <;> simp_all <;> omega, fun _ => rfl, nofun, nofun⟩
+    · exact ⟨x + y,
+        by split <;> first | exact .inl ⟨‹_›, rfl⟩ | exact .inr ⟨Nat.le_of_not_lt ‹_›, rfl⟩,
+        fun _ => rfl, nofun, nofun⟩
     · by_cases le : y ≤ x
       · exact ⟨x - y, .inl ⟨by omega, by simp [le]⟩, nofun, nofun, fun _ => .inl ⟨le, rfl⟩⟩
       · refine ⟨ty.size width, .inr ⟨Nat.le_refl _, by simp [le]⟩, nofun, nofun,
           fun _ => .inr ⟨by omega, by simp [le]⟩⟩
-    · exact ⟨x * y, by split <;> simp_all <;> omega, nofun, fun _ => rfl, nofun⟩
+    · exact ⟨x * y,
+        by split <;> first | exact .inl ⟨‹_›, rfl⟩ | exact .inr ⟨Nat.le_of_not_lt ‹_›, rfl⟩,
+        nofun, fun _ => rfl, nofun⟩
   · cases h
 
 /-- What a checked operation's code needs of its operands and slots. Proof-only evidence. -/
@@ -94,8 +114,7 @@ theorem compute_add (ready : ComputeReady width fst a b x y r ty)
         else .bin (r + 1) .ult (.imm (ty.size width - 1)) (.slot r)]) fst fst' ∧
       Computed width r (r + 1) fst fst' res ty := by
   obtain ⟨ha, hb, aBelow, -, hx, hy, size⟩ := ready
-  have hx64 : x < 2 ^ 64 := by omega
-  have hy64 : y < 2 ^ 64 := by omega
+  have ⟨hx64, hy64⟩ : x < 2 ^ 64 ∧ y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, sum, -, -⟩ := checked_apply h hx
   obtain rfl := sum rfl
   split <;> refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
@@ -112,8 +131,7 @@ theorem compute_sub (ready : ComputeReady width fst a b x y r ty)
     ∃ fst', Reaches ctx (seqs [.bin r .sub a b, .bin (r + 1) .ult a b]) fst fst' ∧
       Computed width r (r + 1) fst fst' res ty := by
   obtain ⟨ha, hb, aBelow, bBelow, hx, hy, size⟩ := ready
-  have hx64 : x < 2 ^ 64 := by omega
-  have hy64 : y < 2 ^ 64 := by omega
+  have ⟨hx64, hy64⟩ : x < 2 ^ 64 ∧ y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, -, -, diff⟩ := checked_apply h hx
   refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
     ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
@@ -135,8 +153,7 @@ theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
         fst fst' ∧
       Computed width r (r + 1) fst fst' res ty := by
   obtain ⟨ha, hb, aBelow, bBelow, hx, hy, size⟩ := ready
-  have hx64 : x < 2 ^ 64 := by omega
-  have hy64 : y < 2 ^ 64 := by omega
+  have ⟨hx64, hy64⟩ : x < 2 ^ 64 ∧ y < 2 ^ 64 := by omega
   obtain ⟨exact, cases, -, prod, -⟩ := checked_apply h hx
   obtain rfl := prod rfl
   split
@@ -147,10 +164,14 @@ theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
     simp (disch := omega) [Operand.eval_set_above aBelow, Operand.eval_set_above bBelow, ha, hb,
       Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
     by_cases zero : x = 0
-    · subst zero; rcases cases with ⟨lt, rfl⟩ | ⟨ge, -⟩ <;> simp_all
+    · subst zero; simp only [Nat.zero_mul] at *
+      rcases cases with ⟨lt, rfl⟩ | ⟨ge, -⟩
+      · exact .inl ⟨0, rfl, lt, by simp, rfl⟩
+      · omega
     have small : x * y % 2 ^ 64 / x < 2 ^ 64 :=
       Nat.lt_of_le_of_lt (Nat.div_le_self _ x) (Nat.mod_lt _ (by decide))
-    have q : BitVec.ofNat 64 (x * y) / BitVec.ofNat 64 x = BitVec.ofNat 64 (x * y % 2 ^ 64 / x) := by
+    have q : BitVec.ofNat 64 (x * y) / BitVec.ofNat 64 x =
+        BitVec.ofNat 64 (x * y % 2 ^ 64 / x) := by
       apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt hx64, Nat.mod_eq_of_lt small]
     simp only [mt (ofNat_eq_iff x 0 hx64 (by decide)).1 zero, ↓reduceIte, q,
       ofNat_eq_iff _ _ small hy64]
@@ -158,11 +179,11 @@ theorem compute_mul (ready : ComputeReady width fst a b x y r ty)
     · rw [Nat.mod_eq_of_lt (by omega), Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero zero)]
       exact .inl ⟨x * y, rfl, lt, by simp, rfl⟩
     · have le := Nat.div_mul_le_self (x * y % 2 ^ 64) x
-      have lt := Nat.mod_lt (x * y) (show 0 < 2 ^ 64 by decide)
-      have ne : x * y % 2 ^ 64 / x ≠ y := fun eq => by rw [eq, Nat.mul_comm y x] at le; omega
+      have ne : x * y % 2 ^ 64 / x ≠ y := fun eq => by
+        have := Nat.mod_lt (x * y) (show 0 < 2 ^ 64 by decide)
+        rw [eq, Nat.mul_comm y x] at le; omega
       exact .inr ⟨rfl, by simp [ne]⟩
-  · have xy : x * y < 2 ^ 16 := by
-      have := Nat.mul_le_mul (show x ≤ 255 by omega) (show y ≤ 255 by omega); omega
+  · have := Nat.mul_le_mul (show x ≤ 255 by omega) (show y ≤ 255 by omega)
     refine ⟨_, Reaches.seqs_cons (Reaches.bin _ _ _ _ _) (Reaches.bin _ _ _ _ _),
       ⟨fun j lt => by simp (disch := omega) [ite_eq_right], rfl, ⟨rfl, rfl, rfl⟩, ?_⟩⟩
     simp (disch := omega) [ha, hb, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat,
@@ -196,17 +217,23 @@ theorem Reaches.ite_false {w : Nat} {ctx : Flat.Ctx w} {cond : Flat.Operand} {a 
 theorem checked_tail {valid : 64 = 32 ∨ 64 = 64} {homeOf : Path → Option PathHome}
     {r bad addr off : Nat} {acc : Flat.Width} (checked : ty.hasChecked = true)
     (accBytes : acc.bytes = ty.bytes ⟨64, valid⟩)
-    (result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size ⟨64, valid⟩ ∧ fst.frame.slots bad = 0 ∧ fst.frame.slots r = BitVec.ofNat 64 n) ∨ (res = .err .unit ∧ fst.frame.slots bad ≠ 0))
+    (result : (∃ n, res = .ok (.scalar ty n) ∧ n < ty.size ⟨64, valid⟩ ∧
+        fst.frame.slots bad = 0 ∧ fst.frame.slots r = BitVec.ofNat 64 n) ∨
+      (res = .err .unit ∧ fst.frame.slots bad ≠ 0))
     (fits : (fst.frame.slots addr).toNat + off + 16 ≤ 2 ^ 64)
     (writable : fst.mem.writable ((fst.frame.slots addr).toNat + off) 16 = true) :
     ∃ enc, Ty.encodeIn ⟨64, valid⟩ homeOf (.result .unit (.scalar ty)) res = some enc ∧
       Reaches ctx (seqs [seqs [.store .w8 (.slot addr) (off + 0) (.imm 0),
           .store .w8 (.slot addr) (off + 8) (.imm 0)],
         .ite (.slot bad) (.store .w8 (.slot addr) off (.imm 1))
-          (seqs [.store .w8 (.slot addr) off (.imm 0), .store acc (.slot addr) (off + 8) (.slot r)])])
+          (seqs [.store .w8 (.slot addr) off (.imm 0),
+            .store acc (.slot addr) (off + 8) (.slot r)])])
         fst { fst with mem := fst.mem.writeBytes ((fst.frame.slots addr).toNat + off) enc } := by
   have word : ty.bytes ⟨64, valid⟩ = 8 ∨ ty.bytes ⟨64, valid⟩ = 1 := by
-    cases ty <;> simp_all [Scalar.bytes, Width.bytes, Scalar.hasChecked]
+    cases ty <;> simp only [Scalar.hasChecked, Bool.false_eq_true] at checked
+    · exact .inl rfl
+    · exact .inr rfl
+    · exact .inl (by simp [Scalar.bytes, Width.bytes])
   generalize hbase : (fst.frame.slots addr).toNat = base at fits writable ⊢
   -- every store writes a word's bytes inside the sixteen
   have store : ∀ (st : Flat.State 64) (acc : Flat.Width) (k : Nat) (src : Flat.Operand),
@@ -270,13 +297,15 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   intro run low chk st fst out before eval
   obtain rfl : wb = 64 := before.inv.runOk.bits
   have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok] at lowered
+  simp only [lowerExp_checked, lowerChecked, M.bind_ok] at lowered
   obtain ⟨⟨c₁, a⟩, m₁, h₁, ⟨c₂, b⟩, m₂, h₂, rest⟩ := lowered
   have chkTy : chk.ty = some (.result .unit (.scalar ty)) := by
-    have h := before.typed
-    simp only [Check.typeOf, except_bind_ok] at h
-    split at h <;> simp_all [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
-      Except.bind]
+    have h := before.typed; simp only [Check.typeOf, except_bind_ok] at h
+    obtain ⟨_, -, _, -, eq⟩ := h
+    split at eq <;> simp only [pure, Except.pure, throw, throwThe, MonadExceptOf.throw,
+      Except.ok.injEq] at eq
+    · exact eq.symm
+    · cases eq
   simp only [Exp.eval, before.inv.runOk.coreWidth] at eval
   obtain ⟨x, y, hx, hy, eval⟩ := evalScalar_both eval
   obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 eval
@@ -284,17 +313,14 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
   have ltx := start.inv.atom_lt (Atom.evalScalar_eval hx)
   have lty := start.inv.atom_lt (Atom.evalScalar_eval hy)
   obtain ⟨fst₂, reach, reach₂, operands⟩ := operands_reach start.inv h₁ h₂ hx hy
-  -- checked arithmetic is on unsigned types, whose words are their numbers
   have notI32 : ty ≠ .i32 := by
     have := CheckedOp.hasChecked_of_apply applied; rintro rfl; simp [Scalar.hasChecked] at this
-  have g₁ := grows_atomOperand _ _ _ _ _ h₁
-  have g₂ := grows_atomOperand _ _ _ _ _ h₂
-  have resNotUnit : Ty.result .unit (.scalar ty) = .unit → res = .unit := by simp
+  have g₁ := grows_atomOperand _ _ _ _ _ h₁; have g₂ := grows_atomOperand _ _ _ _ _ h₂
   cases hd : low.dest with
   | none =>
     obtain ⟨code, after⟩ := M.pure_ok.1 (hd ▸ rest)
     rw [← code, ← hd]
-    exact before.stores chkTy operands.fresh ⟨g₁.trans g₂, after ▸ .refl _⟩ resNotUnit
+    exact before.stores chkTy operands.fresh ⟨g₁.trans g₂, after ▸ .refl _⟩ (by simp)
       fun _ => ⟨fst₂, reach₂, hd ▸ OnlyFresh.refl m₂ fst₂⟩
   | slot n | pair n => simp [hd, memDest, M.bind_ok] at rest
   | mem addr off =>
@@ -310,10 +336,12 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
         fun j h => Nat.lt_of_lt_of_le (atomOperand_below start.inv (h ▸ h₁)) g₂.slots,
         fun j h => atomOperand_below (start.inv.realloc (start.inv.allocated.grow g₁)) (h ▸ h₂),
         ltx, lty, by
-          have := CheckedOp.hasChecked_of_apply applied
-          cases ty <;> simp_all [Scalar.size, Scalar.hasChecked]⟩
-    cases op
-    all_goals simp only [M.pure_ok, M.bind_ok, zeroBytes, show 16 ≤ unrollLimit by decide,
+          have hc := CheckedOp.hasChecked_of_apply applied
+          cases ty <;> simp only [Scalar.hasChecked, Bool.false_eq_true] at hc
+          · exact .inl rfl
+          · exact .inr (by simp [Scalar.size])
+          · exact .inl rfl⟩
+    cases op <;> simp only [M.pure_ok, M.bind_ok, zeroBytes, show 16 ≤ unrollLimit by decide,
       ↓reduceIte, pieces16, copy, List.map] at rest
     case' mul => split at rest
     all_goals
@@ -322,28 +350,27 @@ theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs rhs : At
       obtain ⟨tagW, a₇, tagOk, cp, a₈, ⟨k, a₉, kOk, acc, a₁₀, accOk, rfl, rfl⟩, code, after⟩ := rest
       obtain ⟨tagBytes, rfl⟩ := accessOf_ok tagOk; obtain ⟨rfl, rfl⟩ := wordBytes_ok kOk
       obtain ⟨accBytes, rfl⟩ := accessOf_ok accOk
-      obtain rfl : tagW = .w8 := by cases tagW <;> simp_all [Flat.Width.bytes, Width.bytes]
       obtain ⟨fst₃, compReach, computed⟩ : ∃ fst₃, Reaches run.flat _ fst₂ fst₃ ∧
           Computed ⟨64, valid⟩ m₂.nextSlot (m₂.nextSlot + 1) fst₂ fst₃ res ty := by
         first
-          | exact compute_add computeReady applied
-          | exact compute_sub computeReady applied
-          | simpa [*] using compute_mul (ctx := run.flat) computeReady applied
+          | exact compute_add computeReady applied | exact compute_sub computeReady applied
+          | (rename_i h64; simpa only [h64, ↓reduceIte] using compute_mul computeReady applied)
+      obtain rfl : tagW = .w8 := by
+        cases tagW <;> simp only [Flat.Width.bytes, Width.bytes] at tagBytes <;> first | rfl | omega
       rw [← code, ← hd]
-      refine before.stores chkTy operands.fresh ⟨g₁.trans g₂,
-        after ▸ ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩⟩ resNotUnit
-        fun ready => ?_
+      have gAfter : Alloc.Grows m₂ low.after := after ▸
+        ⟨by simp; omega, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
+      refine before.stores chkTy operands.fresh ⟨g₁.trans g₂, gAfter⟩ (by simp) fun ready => ?_
       rw [hd] at ready ⊢
       obtain ⟨fits, writable⟩ := DestOk.room ready (by rw [result_size]; decide)
       rw [result_size] at fits writable
       have addrSame := computed.slots addr addrBelow
       obtain ⟨memSame, worldSame, costSame⟩ := computed.rest
       obtain ⟨enc, encOk, tail⟩ := checked_tail (homeOf := homeIn run low.scope) (ctx := run.flat)
-        (CheckedOp.hasChecked_of_apply applied)
-        accBytes computed.result (by rw [addrSame]; exact fits)
-        (by rw [addrSame, memSame]; exact writable)
-      have eff : effectiveAddr (fst₂.frame.slots addr) off = (fst₂.frame.slots addr).toNat + off :=
-        effectiveAddr_ofNat (by omega) rfl
+        (CheckedOp.hasChecked_of_apply applied) accBytes computed.result
+        (by rw [addrSame]; exact fits) (by rw [addrSame, memSame]; exact writable)
+      have eff : effectiveAddr (fst₂.frame.slots addr) off =
+          (fst₂.frame.slots addr).toNat + off := effectiveAddr_ofNat (by omega) rfl
       exact ⟨_, reach _ _ (compReach.seq tail), enc, encOk, fun j lt => computed.slots j lt,
         computed.dataAddr, by simp only [eff, addrSame, memSame], worldSame, costSame⟩
 

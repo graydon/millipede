@@ -41,7 +41,8 @@ theorem Alloc.Grows.refl (a : Alloc) : Alloc.Grows a a :=
   ⟨Nat.le_refl _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
 
 /-- Taking `k` more slots grows the allocation state. -/
-theorem Alloc.Grows.bump (a : Alloc) (k : Nat) : Alloc.Grows a { a with nextSlot := a.nextSlot + k } :=
+theorem Alloc.Grows.bump (a : Alloc) (k : Nat) :
+    Alloc.Grows a { a with nextSlot := a.nextSlot + k } :=
   ⟨Nat.le_add_right _ _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
 
 theorem Alloc.Grows.trans {a b c : Alloc} (h : Alloc.Grows a b) (h' : Alloc.Grows b c) :
@@ -114,59 +115,120 @@ theorem grows_mapM {α β : Type} {f : α → M β} (hf : ∀ x, Grows (f x)) :
 
 -- `grows`, which takes a goal `Grows m` apart with the lemmas above and below, is defined with
 -- the other tactics of the proofs in Millipede/Meta/ProofTactics.lean
-theorem grows_copy (width : Core.Width) (ty : Core.Ty) (src : Src) (dest : Dest) :
-    Grows (copy width ty src dest) := by unfold copy; grows
-theorem grows_atomSrc (scope : Scope) (a : Core.Atom) : Grows (atomSrc scope a) := by
-  unfold atomSrc; grows
-theorem grows_homeFor (width : Core.Width) (ty : Core.Ty) (borrowed : Bool) :
-    Grows (homeFor width ty borrowed) := by unfold homeFor; grows
-theorem grows_homeDest (ty : Core.Ty) (home : Home) : Grows (homeDest ty home) := by
-  unfold homeDest; grows
-theorem grows_atomOperand (scope : Scope) (a : Core.Atom) : Grows (atomOperand scope a) := by
-  unfold atomOperand; grows
-theorem grows_toDest (width : Core.Width) (ty : Core.Ty) (dest : Dest) (make : Nat → Flat.Stmt) :
-    Grows (toDest width ty dest make) := by unfold toDest; grows
-theorem grows_resolvePlace (scope : Scope) : (p : Core.Place) → Grows (resolvePlace scope p)
-  | .var idx => by simp only [resolvePlace]; grows
-  | .field base _ | .index base _ | .deref base => by
-    simp only [resolvePlace]; have := grows_resolvePlace scope base; grows
-theorem grows_argsWords (scope : Scope) (cCall : Bool) :
-    (classes : List ParamClass) → (args : List Core.Atom) → Grows (argsWords scope cCall classes args)
-  | c :: cs, a :: as => by
-    simp only [argsWords]; have := grows_argsWords scope cCall cs as; grows
+theorem grows_copy (w : Core.Width) (ty : Core.Ty) (s : Src) (d : Dest) :
+    Grows (copy w ty s d) := by unfold copy; grows
+theorem grows_atomSrc (sc : Scope) (a : Core.Atom) :
+    Grows (atomSrc sc a) := by unfold atomSrc; grows
+theorem grows_homeFor (w : Core.Width) (ty : Core.Ty) (b : Bool) :
+    Grows (homeFor w ty b) := by unfold homeFor; grows
+theorem grows_homeDest (ty : Core.Ty) (h : Home) :
+    Grows (homeDest ty h) := by unfold homeDest; grows
+theorem grows_atomOperand (sc : Scope) (a : Core.Atom) :
+    Grows (atomOperand sc a) := by unfold atomOperand; grows
+theorem grows_toDest (w : Core.Width) (ty : Core.Ty) (d : Dest) (mk : Nat → Flat.Stmt) :
+    Grows (toDest w ty d mk) := by unfold toDest; grows
+theorem grows_resolvePlace (sc : Scope) : (p : Core.Place) → Grows (resolvePlace sc p)
+  | .var _ => by simp only [resolvePlace]; grows
+  | .field b _ | .index b _ | .deref b => by
+    simp only [resolvePlace]; have := grows_resolvePlace sc b; grows
+theorem grows_argWords (sc : Scope) (c : Bool) (cls : ParamClass) (a : Core.Atom) :
+    Grows (argWords sc c cls a) := by unfold argWords; grows
+theorem grows_argsWords (sc : Scope) (c : Bool) :
+    (cs : List ParamClass) → (as : List Core.Atom) → Grows (argsWords sc c cs as)
+  | x :: cs, a :: as => by have := grows_argsWords sc c cs as; simp only [argsWords]; grows
   | [], [] | [], _ :: _ | _ :: _, [] => by simp only [argsWords]; grows
+theorem grows_tempFor (w : Core.Width) (ty : Core.Ty) :
+    Grows (tempFor w ty) := by unfold tempFor; grows
+theorem grows_emitReturn (sc : Scope) (s : Src) :
+    Grows (emitReturn sc s) := by unfold emitReturn; grows
+theorem grows_zeroBytes (sz dst off : Nat) :
+    Grows (zeroBytes sz dst off) := by unfold zeroBytes; grows
+theorem grows_wordToBytes (sz : Nat) (word : Flat.Operand) (dst off : Nat) :
+    Grows (wordToBytes sz word dst off) := by unfold wordToBytes; grows
+theorem grows_indexAddr (base idx : Flat.Operand) (esz : Nat) :
+    Grows (indexAddr base idx esz) := by unfold indexAddr; grows
+theorem grows_hiddenOf (sc : Scope) (sig : Core.Sig) (res : ResultClass) (d : Dest) :
+    Grows (hiddenOf sc sig res d) := by unfold hiddenOf; grows
+theorem grows_callStmtOf (sc : Scope) (ce : Core.Callee) (hw ws : List Flat.Operand)
+    (ds : List Nat) : Grows (callStmtOf sc ce hw ws ds) := by unfold callStmtOf; grows
+theorem grows_resultCodeOf (w : Core.Width) (ty : Core.Ty) (res : ResultClass) (ds : List Nat)
+    (d : Dest) : Grows (resultCodeOf w ty res ds d) := by unfold resultCodeOf; grows
+private theorem grows_lowerCall (sc : Scope) (ce : Core.Callee) (sig : Core.Sig)
+    (as : List Core.Atom) (d : Dest) : Grows (lowerCall sc ce sig as d) := by
+  unfold lowerCall; grows
+private theorem grows_lowerChecked (sc : Scope) (op : Core.CheckedOp) (ty : Core.Scalar)
+    (l r : Core.Atom) (d : Dest) : Grows (lowerChecked sc op ty l r d) := by
+  unfold lowerChecked; grows
+private theorem grows_lowerUn (sc : Scope) (op : Core.UnOp) (ty : Core.Scalar) (a : Core.Atom)
+    (d : Dest) : Grows (lowerUn sc op ty a d) := by unfold lowerUn; grows
+private theorem grows_lowerBorrow2 (sc : Scope) (p q : Core.Place) (d : Dest) :
+    Grows (lowerBorrow2 sc p q d) := by unfold lowerBorrow2; grows
+private theorem grows_lowerSlice (sc : Scope) (p : Core.Place) (lo hi : Core.Atom) (d : Dest) :
+    Grows (lowerSlice sc p lo hi d) := by unfold lowerSlice; grows
+private theorem grows_lowerLen (sc : Scope) (p : Core.Place) (d : Dest) :
+    Grows (lowerLen sc p d) := by unfold lowerLen; grows
+private theorem grows_lowerMk (sc : Scope) (ty : Core.Ty) (as : List Core.Atom) (d : Dest) :
+    Grows (lowerMk sc ty as d) := by unfold lowerMk; grows
+private theorem grows_lowerCtor (sc : Scope) (ty : Core.Ty) (tag : Nat) (p : Core.Atom)
+    (d : Dest) : Grows (lowerCtor sc ty tag p d) := by unfold lowerCtor; grows
+theorem grows_lowerParams (w : Core.Width) (body : Core.Exp) : (tys : List Core.Ty) →
+    (classes : List ParamClass) → (slot count : Nat) →
+    Grows (lowerParams w body tys classes slot count)
+  | _ :: tys, cls :: clss, slot, count => by
+    have := grows_lowerParams w body tys clss (slot + cls.wordCount) count
+    unfold lowerParams; grows
+  | [], [], _, _ | [], _ :: _, _, _ | _ :: _, [], _, _ => by simp only [lowerParams]; grows
+
 mutual
 /-- Lowering a term grows the allocation state. The proof follows `lowerExp`'s recursion and
 takes each case apart with `grows`, with the induction hypotheses for the parts. -/
 theorem lowerExp_grows : (e : Core.Exp) → (scope : Scope) → (dest : Dest) →
     Grows (lowerExp scope e dest)
-  | .atom _, _, _ | .bin .., _, _ | .checked .., _, _ | .un .., _, _ | .read _, _, _
-  | .borrow .., _, _ | .borrow2 .., _, _ | .slice .., _, _ | .len _, _, _ | .mk .., _, _
-  | .ctor .., _, _ | .call .., _, _ | .brk, _, _ | .cont, _, _ | .ret _, _, _ => by
-    dsimp only [lowerExp]; grows
-  | .letIn _ a b, _, _ | .seq a b, _, _ | .ite _ a b, _, _ => by
-    have := lowerExp_grows a; have := lowerExp_grows b; dsimp only [lowerExp]; grows
-  | .assign _ e, _, _ | .loop _ _ _ _ e, _, _ => by
-    have := lowerExp_grows e; dsimp only [lowerExp]; grows
+  | .atom _, _, _ => by rw [lowerExp_atom]; grows
+  | .bin .., _, _ => by rw [lowerExp_bin]; unfold lowerBin; grows
+  | .checked .., _, _ => by rw [lowerExp_checked]; apply grows_lowerChecked
+  | .un .., _, _ => by rw [lowerExp_un]; apply grows_lowerUn
+  | .read _, _, _ => by rw [lowerExp_read]; grows
+  | .borrow .., _, _ => by rw [lowerExp_borrow]; unfold lowerBorrow; grows
+  | .borrow2 .., _, _ => by rw [lowerExp_borrow2]; apply grows_lowerBorrow2
+  | .slice .., _, _ => by rw [lowerExp_slice]; apply grows_lowerSlice
+  | .len _, _, _ => by rw [lowerExp_len]; apply grows_lowerLen
+  | .mk .., _, _ => by rw [lowerExp_mk]; apply grows_lowerMk
+  | .ctor .., _, _ => by rw [lowerExp_ctor]; apply grows_lowerCtor
+  | .call .., _, _ => by
+    rw [lowerExp_call]; exact grows_bind (grows_lowerCall _ _ _ _ _) fun _ => grows_pure _
+  | .brk, _, _ => by rw [lowerExp_brk]; grows
+  | .cont, _, _ => by rw [lowerExp_cont]; grows
+  | .ret _, _, _ => by rw [lowerExp_ret]; grows
+  | .letIn _ a b, _, _ => by
+    have := lowerExp_grows a; have := lowerExp_grows b; rw [lowerExp_letIn]; grows
+  | .seq a b, _, _ => by
+    have := lowerExp_grows a; have := lowerExp_grows b; rw [lowerExp_seq]; grows
+  | .ite _ a b, _, _ => by
+    have := lowerExp_grows a; have := lowerExp_grows b; rw [lowerExp_ite]; grows
+  | .assign _ e, _, _ => by have := lowerExp_grows e; rw [lowerExp_assign]; grows
+  | .loop _ _ _ _ e, _, _ => by have := lowerExp_grows e; rw [lowerExp_loop]; grows
   | .matchEnum _ arms, _, _ => by
-    have := lowerArms_grows arms; dsimp only [lowerExp]; grows
+    have := lowerArms_grows arms; rw [lowerExp_matchEnum]; grows
   | .switch _ _ arms dflt, _, _ => by
-    have := lowerCases_grows arms; have := lowerExp_grows dflt; dsimp only [lowerExp]; grows
+    have := lowerCases_grows arms; have := lowerExp_grows dflt; rw [lowerExp_switch]; grows
 /-- Lowering the arms of an enum `match` grows the allocation state. -/
 theorem lowerArms_grows : (arms : Core.ExpList) → (scope : Scope) → (payloads : Core.TyList) →
     (k : Nat) → (tag : Flat.Operand) → (payload : Src) → (dest : Dest) →
     Grows (lowerArms scope payloads arms k tag payload dest)
-  | .nil, _, _, _, _, _, _ => by dsimp only [lowerArms]; grows
+  | .nil, _, _, _, _, _, _ => by rw [lowerArms_nil]; grows
   | .cons arm rest, _, _, _, _, _, _ => by
-    have := lowerArms_grows rest; have := lowerExp_grows arm; dsimp only [lowerArms]; grows
+    have := lowerArms_grows rest; have := lowerExp_grows arm
+    rw [lowerArms_cons]; grows
 /-- Lowering the arms of a `match` on numerals grows the allocation state. -/
 theorem lowerCases_grows : (arms : Core.ExpList) → (scope : Scope) → (cases : List Nat) →
     (dflt : Flat.Stmt) → (op : Flat.Operand) → (dest : Dest) →
     Grows (lowerCases scope cases arms dflt op dest)
-  | .nil, _, cases, _, _, _ => by cases cases <;> dsimp only [lowerCases] <;> grows
-  | .cons arm rest, _, cases, _, _, _ => by
-    have := lowerCases_grows rest; have := lowerExp_grows arm
-    cases cases <;> dsimp only [lowerCases] <;> grows
+  | .nil, _, [], _, _, _ => by rw [lowerCases_nil_nil]; grows
+  | .nil, _, _ :: _, _, _, _ => by rw [lowerCases_cons_nil]; grows
+  | .cons arm rest, _, [], _, _, _ => by rw [lowerCases_nil_cons]; grows
+  | .cons arm rest, _, _ :: _, _, _, _ => by
+    have := lowerCases_grows rest; have := lowerExp_grows arm; rw [lowerCases_cons_cons]; grows
 end
 
 end Millipede.Lower

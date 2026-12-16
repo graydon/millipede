@@ -30,10 +30,22 @@ theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty : Option
       (tyR = none → ty = none) ∧ ∀ r, tyR = some r → r = t ∧ ty = some .unit := by
   obtain ⟨u, wr, t, typedP, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   refine ⟨expectWritable_ok wr, t, ?_⟩
-  split at rest <;> try split at rest
-  all_goals cases hR : Check.typeOf ctx rhs <;> try rename_i tyR; cases tyR
-  all_goals (try split at rest) <;> simp_all [pure, Except.pure, throw, throwThe,
-    MonadExceptOf.throw, bind, Except.bind] <;> grind
+  cases hr : Lower.Ty.holdsRef t <;> simp only [hr, Bool.false_eq_true, ↓reduceIte] at rest
+  · by_cases ha : Check.assignsOutside 0 rhs
+    · simp [ha, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+    · obtain ⟨tyR, htyR, rest⟩ := by
+        simpa only [ha, Bool.false_eq_true, ↓reduceIte, except_bind_ok] using rest
+      cases tyR with
+      | none =>
+        simp only [pure, Except.pure, Except.ok.injEq] at rest
+        exact ⟨none, typedP, rfl, htyR, fun _ => rest.symm, nofun⟩
+      | some r =>
+        by_cases eq : r = t
+        · subst eq
+          simp only [beq_self_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at rest
+          exact ⟨some _, typedP, rfl, htyR, nofun, fun _ h => by cases h; exact ⟨rfl, rest.symm⟩⟩
+        · simp [eq, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
+  · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
 
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
 a cell that may be written and holds no reference. -/
@@ -43,19 +55,21 @@ theorem Keeps.ofPlace {width : Width} {run : Run width} {scope : Scope} {alloc :
     (ok : PlaceDest run scope alloc fst₀ ty dest path) :
     Keeps run scope alloc none .none fst₀ fst where
   slots n lt cells _ := h.slots n lt cells fun hn => by
-    have place := ok.home
-    have noRef := ok.noRef
-    have fits := ok.fits
-    cases dest <;> simp only [destWrites, List.mem_cons,
-      List.not_mem_nil] at hn
-    case pair => cases ty <;> simp_all [destFits, Lower.Ty.holdsRef]
+    have place := ok.home; have noRef := ok.noRef; have fits := ok.fits
+    cases dest <;> simp only [destWrites, List.mem_cons, List.not_mem_nil] at hn
+    case pair =>
+      cases ty <;> simp only [destFits, Lower.Ty.holdsRef, Bool.false_eq_true,
+        Bool.true_eq_false] at fits noRef
     case slot =>
       obtain ⟨-, c, hc, head, cty, w⟩ := place
       have inC : n ∈ c.slots := by
-        cases hp : c.place <;> simp_all [Cell.slots]
+        cases hp : c.place <;> simp only [hp, Cell.slots, List.head?_cons, List.head?_nil,
+          reduceCtorEq, Option.some.injEq] at head
+        all_goals subst head; simp only [or_false] at hn; subst hn; simp [Cell.slots, hp]
       rcases cells c (List.mem_of_getElem? (cellAt_index hc).2) inC with r | r
-      · cases ty <;> simp_all [Cell.isRef, Lower.Ty.holdsRef]
-      · simp_all
+      · cases ty <;> simp only [Cell.isRef, cty, Lower.Ty.holdsRef, Bool.false_eq_true,
+          Bool.true_eq_false] at r noRef
+      · rw [w] at r; cases r
   bytes a lo hi cells _ := h.bytes a lo hi cells fun t cell ht hc s hs => by
     simp only [Option.some.injEq] at ht; subst ht
     cases dest <;> simp only [destCell, reduceCtorEq, Option.some.injEq] at hc <;> subst hc <;>
@@ -81,34 +95,42 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
     (writable : RootWritable run scope path) (noRef : Lower.Ty.holdsRef ty = false) :
     PlaceDest run scope alloc fst ty loc.dest path := by
   have bits := inv.runOk.bits
-  refine ⟨fun n hn => below n (by cases loc <;> simp_all [Loc.dest, destSlots, locSlots]),
+  refine ⟨fun n hn => below n (by
+      cases loc <;> simp only [Loc.dest, destSlots, locSlots, List.not_mem_nil,
+        List.mem_cons] at hn ⊢ <;> exact hn),
     ?_, ?_, noRef, fun a o hd pos => ?_⟩
-  · cases loc with
-    | mem a o => cases ty <;> simp_all [Loc.dest, destFits, Lower.Ty.holdsRef]
-    | none => rfl
-    | _ =>
-      obtain ⟨sel, c, hc, place, rfl⟩ := at_
+  · have whole : ∀ {c : Cell}, cellAt (cellsOf run scope) path.root = some c →
+        ∃ v, Holds width (homeIn run scope) fst c v := fun hc => by
       obtain ⟨lt, idx⟩ := cellAt_index hc
-      obtain ⟨v, hv⟩ : ∃ v, st.cells[(cellsOf run scope).length - 1 - path.root]? = some v :=
-        ⟨_, List.getElem?_eq_getElem (by have := inv.cells.1; omega)⟩
-      have holds := inv.cells.2 _ _ _ idx hv
+      exact ⟨_, inv.cells.2 _ _ _ idx (List.getElem?_eq_getElem (by have := inv.cells.1; omega))⟩
+    cases loc with
+    | mem _ _ =>
+      revert noRef; cases ty <;> intro noRef <;>
+        simp only [Loc.dest, destFits, Lower.Ty.holdsRef, Bool.true_eq_false] at noRef ⊢
+    | none => rfl
+    | slot _ =>
+      obtain ⟨sel, c, hc, place, cty⟩ := at_; obtain ⟨v, holds⟩ := whole hc
       simp only [cellPlaceOf, Option.some.injEq] at place
-      simp only [Holds, ← place] at holds
-      first
-      | (obtain ⟨-, w, hw, -⟩ := holds
-         cases hty : c.ty <;> simp_all [wordOf, Loc.dest, destFits, Ty.isWord])
-      | (cases hty : c.ty <;> simp_all [Lower.Ty.holdsRef])
+      simp only [Holds, ← place] at holds; rcases c with ⟨cty', _, _⟩; dsimp only at cty holds
+      obtain ⟨-, w, hw, -⟩ := holds; rw [← cty]
+      cases cty' <;> cases v <;>
+        simp only [wordOf, Loc.dest, destFits, Ty.isWord, reduceCtorEq] at hw ⊢
+    | pair _ =>
+      obtain ⟨sel, c, hc, place, cty⟩ := at_; obtain ⟨v, holds⟩ := whole hc
+      simp only [cellPlaceOf, Option.some.injEq] at place
+      simp only [Holds, ← place] at holds; rcases c with ⟨cty', _, _⟩; dsimp only at cty holds
+      cases cty' with
+      | slice _ _ => rw [← cty] at noRef; cases noRef
+      | _ => cases v <;> cases holds
   · obtain ⟨c, hc, cw⟩ := writable
     cases loc with
     | mem a o =>
-      obtain ⟨home, hh, rfl, addr, -, refs⟩ := at_
-      have fits := (inv.pathValue hh).1
-      refine ⟨⟨home.addr, by rw [hh, (RootWritable.home ⟨c, hc, cw⟩ hh : home.writable = true).symm], fun pos => ?_⟩, refs⟩
+      obtain ⟨home, hh, rfl, addr, -, refs⟩ := at_; have fits := (inv.pathValue hh).1
+      refine ⟨⟨home.addr, by rw [hh, (RootWritable.home ⟨c, hc, cw⟩ hh :
+          home.writable = true).symm], fun pos => ?_⟩, refs⟩
       rw [effectiveAddr_of_fits pos (by rw [addr pos]; exact fits), addr pos]
     | _ =>
-      obtain ⟨sel, c', hc', place, cty⟩ := at_
-      rw [hc, Option.some.injEq] at hc'
-      subst hc'
+      obtain ⟨sel, c', hc', place, cty⟩ := at_; rw [hc, Option.some.injEq] at hc'; subst hc'
       simp only [cellPlaceOf, Option.some.injEq] at place
       simp [Loc.dest, sel, hc, Cell.slots, ← place, cty, cw]
   · cases loc <;> simp only [Loc.dest, reduceCtorEq, Dest.mem.injEq] at hd
@@ -120,7 +142,7 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
 /-- Setting a value at a path keeps the steps. -/
 theorem State.set_steps {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st') :
     st'.steps = st.steps := by
-  unfold State.set at h; split at h <;> (try split at h) <;> cases h <;> rfl
+  unfold State.set at h; split at h <;> (try split at h) <;> cases h; rfl
 
 /-- An assignment simulates when its right side does. The right side runs into a temporary, a
 fresh destination as a `let`'s home; when it finishes normally, the place is resolved in the
@@ -130,7 +152,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
     ExpSim width (.assign p rhs) := by
   intro run low chk st fst out before eval
   have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok] at lowered
+  simp only [lowerExp_assign, M.bind_ok, M.pure_ok] at lowered
   obtain ⟨r₀, a₁, r₀Ok, ⟨tc, td, ts⟩, a₂, tempOk, c, a₃, cOk, r, a₄, rOk, cc, a₅, ccOk, codeEq,
     rfl⟩ := lowered
   obtain ⟨wr, t, tyR, typedP, noRef, typedR, noneR, someR⟩ := typed_assign before.typed
@@ -140,7 +162,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
   have sw : low.scope.width = run.core.width := by
     rw [before.inv.scopeWidth, before.inv.runOk.coreWidth]
   have g₁ := grows_resolvePlace _ _ _ _ _ r₀Ok
-  have g₂ := (show Grows (tempFor low.scope.width r₀.ty) by unfold tempFor; grows) _ _ _ tempOk
+  have g₂ := grows_tempFor low.scope.width r₀.ty _ _ _ tempOk
   have g₃ := lowerExp_grows _ _ _ _ _ _ cOk
   have g₄ := grows_resolvePlace _ _ _ _ _ rOk
   have g₅ := grows_copy _ _ _ _ _ _ _ ccOk
@@ -164,13 +186,9 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
         callees := before.callees.mono (by sites_within), inv, dest
         sound := fun visit mem => before.sound visit (by
           rw [Borrow.NoAlias.visits.eq_def]; exact List.mem_cons_of_mem _ mem) }) simRhs evalR
-  rw [evalR] at eval
-  obtain ⟨signal, stR⟩ := outR
+  rw [evalR] at eval; obtain ⟨signal, stR⟩ := outR
   cases signal with
-  | brk | cont | ret v =>
-    -- the right side did not finish normally, and neither does the assignment
-    simp only [Option.some.injEq] at eval
-    exact eval ▸ stops (by simp)
+  | brk | cont | ret v => simp only [Option.some.injEq] at eval; exact eval ▸ stops (by simp)
   | normal v =>
     obtain ⟨fstR, cont, keepsB, invR, slack, htR, unitImp, keptR, holdsR⟩ := normal v rfl
     have chkUnit := (someR t htR).2
@@ -207,7 +225,7 @@ theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs : ExpSim
         room := fun b q h pos => by subst h; exact destP.room invP' pos
         pairApart := fun f g hs _ => by
           rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
-          cases shape; simp_all [Lower.Ty.holdsRef]
+          cases shape; rw [‹t = .slice _ _›] at noRef; cases noRef
         memApart := fun tSlot o b q hs hd => by
           rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;> cases hs
           subst hd

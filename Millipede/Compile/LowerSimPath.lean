@@ -155,7 +155,9 @@ theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
 theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
     (h : cellAt cells level = some cell) :
     level < cells.length ∧ cells[cells.length - 1 - level]? = some cell := by
-  unfold cellAt at h; split at h <;> simp_all
+  unfold cellAt at h; split at h
+  · exact ⟨‹_›, h⟩
+  · cases h
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
 theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :

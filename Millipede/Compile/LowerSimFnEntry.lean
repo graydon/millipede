@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.LowerSimLet
-import Millipede.Meta.ProofTactics
 
 /-!
 # The entry of a lowered function
@@ -60,8 +59,9 @@ def TargetsOk (width : Width) (mem : Memory) : List Cell → List Span → List 
 
 /-- A parameter not passed by reference passes no span. -/
 theorem paramView_span {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
-    {words : List Nat} (h : ty.isByRef = false) : (paramView width mem cls ty v words).span = none := by
-  unfold paramView; split <;> (try split) <;> (try split) <;> simp_all [Ty.isByRef]
+    {words : List Nat} (h : ty.isByRef = false) :
+    (paramView width mem cls ty v words).span = none := by
+  unfold paramView; split <;> (try split) <;> (try split) <;> first | rfl | cases h
 
 /-- A parameter not passed by reference adds no cell to the targets. -/
 theorem targetCells_plain {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty}
@@ -69,20 +69,46 @@ theorem targetCells_plain {width : Width} {mem : Memory} {cls : ParamClass} {ty 
     (spans : List Span) :
     targetCells (ty :: tys) (v :: vals) ((paramView width mem cls ty v words).span.toList ++
       spans) = [] ++ targetCells tys vals spans := by
-  rw [paramView_span byRef]; cases ty <;> simp_all [Ty.isByRef, targetCells]
+  rw [paramView_span byRef]
+  cases ty with
+  | ref | slice => cases byRef
+  | _ => rfl
 
 /-- A parameter not passed by reference adds its value to the parameters' values and no target. -/
 theorem entryCells_plain {ty : Ty} {tys : List Ty} {v : Val} {vals : List Val} {next : Nat}
     {en : EntryCells} (byRef : ty.isByRef = false)
     (h : entryCells (ty :: tys) (v :: vals) next = some en) :
     ∃ later, entryCells tys vals next = some later ∧ en = ⟨v :: later.params, later.targets⟩ := by
-  cases ty <;> simp_all [Ty.isByRef, entryCells] <;> grind
+  cases ty <;> simp only [Ty.isByRef] at byRef
+  case ref | slice => cases byRef
+  all_goals
+    simp only [entryCells, Option.map_eq_some_iff] at h
+    obtain ⟨later, hl, rfl⟩ := h
+    exact ⟨later, hl, rfl⟩
+
+/-- A reference parameter adds its value as a target and a reference to its level. -/
+theorem entryCells_ref {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
+    {next : Nat} {en : EntryCells}
+    (h : entryCells (.ref ex target :: tys) (v :: vals) next = some en) :
+    ∃ later, entryCells tys vals (next + 1) = some later ∧
+      en = ⟨.ref ⟨next, []⟩ :: later.params, v :: later.targets⟩ := by
+  simp only [entryCells, Option.map_eq_some_iff] at h
+  obtain ⟨later, hl, rfl⟩ := h; exact ⟨later, hl, rfl⟩
+
+/-- A slice parameter adds its aggregate as a target and a slice to its level. -/
+theorem entryCells_slice {ex : Bool} {target : Ty} {tys : List Ty} {v : Val} {vals : List Val}
+    {next : Nat} {en : EntryCells}
+    (h : entryCells (.slice ex target :: tys) (v :: vals) next = some en) :
+    ∃ elems later, v = .agg elems ∧ entryCells tys vals (next + 1) = some later ∧
+      en = ⟨.slice ⟨next, []⟩ 0 elems.length :: later.params, .agg elems :: later.targets⟩ := by
+  cases v <;> simp only [entryCells, Option.map_eq_some_iff, reduceCtorEq] at h
+  obtain ⟨later, hl, rfl⟩ := h; exact ⟨_, later, rfl, hl, rfl⟩
 
 /-- Words that represent a parameter are as many as its class takes. -/
 theorem paramView_length {width : Width} {mem : Memory} {cls : ParamClass} {ty : Ty} {v : Val}
     {words : List Nat} (h : (paramView width mem cls ty v words).represents = true) :
     words.length = cls.wordCount := by
-  unfold paramView at h; split at h <;> simp_all [ParamClass.wordCount]
+  unfold paramView at h; split at h <;> first | rfl | cases h
 
 /-- The classes of a list of parameters are the first one's and then the others'. -/
 theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty}
@@ -90,7 +116,12 @@ theorem paramClasses_cons {width : Width} {index : Nat} {ty : Ty} {tys : List Ty
     ∃ c cs, classes = c :: cs ∧ ParamClass.ofTy width index ty = .ok c ∧
       paramClasses width (index + 1) tys = .ok cs := by
   simp only [paramClasses, bind, Except.bind, pure, Except.pure] at h
-  split at h <;> (try split at h) <;> simp_all
+  cases hc : ParamClass.ofTy width index ty with
+  | error e => simp only [hc, reduceCtorEq] at h
+  | ok c =>
+    cases hcs : paramClasses width (index + 1) tys with
+    | error e => simp only [hc, hcs, reduceCtorEq] at h
+    | ok cs => simp only [hc, hcs, Except.ok.injEq] at h; exact ⟨c, cs, h.symm, rfl, rfl⟩
 
 /-- The parameters of a call whose words represent its arguments pass spans at which their targets'
 cells hold the targets' values, as `TargetOk` says. -/
@@ -103,7 +134,10 @@ theorem targets_ok {width : Width} {mem : Memory} : ∀ {tys : List Ty} {vals : 
       (argsView width mem classes tys vals words).spans en.targets
   | [], [], classes, words, _, _, en, cls, rep, entry => by
     simp only [entryCells, Option.some.injEq] at entry; subst entry
-    cases words <;> simp_all [paramClasses, argsView, targetCells, TargetsOk]
+    simp only [paramClasses, Except.ok.injEq] at cls; subst cls
+    cases words with
+    | nil => simp only [argsView, targetCells, TargetsOk]
+    | cons _ _ => simp only [argsView, Bool.false_eq_true] at rep
   | [], _ :: _, _, _, _, _, _, _, _, entry | _ :: _, [], _, _, _, _, _, _, _, entry => by
     simp [entryCells] at entry
   | ty :: tys, v :: vals, classes, words, index, next, en, cls, rep, entry => by
@@ -111,27 +145,35 @@ theorem targets_ok {width : Width} {mem : Memory} : ∀ {tys : List Ty} {vals : 
     simp only [argsView, Bool.and_eq_true] at rep ⊢; obtain ⟨here, rest⟩ := rep
     cases byRef : ty.isByRef with
     | false =>
-      -- no span, no target
       obtain ⟨later, laterOk, rfl⟩ := entryCells_plain byRef entry
       rw [targetCells_plain byRef, paramView_span byRef]
       exact targets_ok (en := later) hcs rest laterOk
     | true =>
-      -- a reference or a slice passes the span of its target's cell
       cases ty <;> simp only [Ty.isByRef, ParamClass.ofTy, Bool.false_eq_true] at byRef hc
-      all_goals
-        split at hc <;> cases hc
-        -- the target's value is the argument, and a slice's is an array
-        first
-          | simp only [entryCells, Option.map_eq_some_iff] at entry
-            obtain ⟨later, laterOk, rfl⟩ := entry
-          | cases v <;> simp only [entryCells, Option.map_eq_some_iff, reduceCtorEq] at entry
-            obtain ⟨later, laterOk, rfl⟩ := entry
-        unfold paramView at here ⊢
-        split at here <;> simp_all [ParamClass.wordCount] <;> split at here <;>
-          simp_all [targetCells, TargetsOk]
-        exact ⟨⟨rfl, rfl, by simpa [Ty.holdsRef] using ‹_›,
-          (Layout.roundTrip width _ _ _ ‹Ty.encode _ _ _ = some _›).1,
-          ⟨_, ‹Ty.encode _ _ _ = some _›, by simp_all⟩, by simp_all⟩, targets_ok hcs rest laterOk⟩
+      · rename_i ex target; split at hc <;> cases hc; rename_i hnr
+        obtain ⟨later, laterOk, rfl⟩ := entryCells_ref entry
+        simp only [paramView, ParamClass.wordCount] at here
+        rcases words with _ | ⟨w, ws⟩; · cases here
+        simp only [List.take_succ_cons, List.take_zero] at here
+        split at here <;> simp only [Bool.and_eq_true, decide_eq_true_eq] at here
+        · rename_i bytes henc
+          simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero, henc]
+          exact ⟨⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
+            (Layout.roundTrip width _ _ _ henc).1, ⟨_, henc, here.1⟩, here.2⟩,
+            targets_ok hcs rest laterOk⟩
+        · cases here
+      · rename_i ex elem; split at hc <;> cases hc; rename_i hnr
+        obtain ⟨elems, later, rfl, laterOk, rfl⟩ := entryCells_slice entry
+        simp only [paramView, ParamClass.wordCount] at here
+        rcases words with _ | ⟨addr, _ | ⟨len, ws⟩⟩ <;> try (cases here; done)
+        simp only [List.take_succ_cons, List.take_zero] at here
+        split at here <;> simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at here
+        · rename_i heq henc
+          simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero, henc]
+          exact ⟨⟨rfl, rfl, by simpa only [Lower.Ty.holdsRef, Bool.not_eq_true] using hnr,
+            (Layout.roundTrip width _ _ _ henc).1, ⟨_, henc, here.1.2⟩, here.2⟩,
+            targets_ok hcs rest laterOk⟩
+        · cases here
 
 /-- `TargetsOk` at each position of its lists, which have one length. -/
 theorem TargetsOk.get {width : Width} {mem : Memory} :
@@ -139,10 +181,13 @@ theorem TargetsOk.get {width : Width} {mem : Memory} :
       cs.length = vs.length ∧ ss.length = vs.length ∧
       ∀ (k : Nat) (c : Cell), cs[k]? = some c →
         ∃ s v, ss[k]? = some s ∧ vs[k]? = some v ∧ TargetOk width mem c s v
-  | [], [], [], _ => by simp
+  | [], [], [], _ => ⟨rfl, rfl, fun _ _ h => by simp at h⟩
   | c :: cs, s :: ss, v :: vs, ⟨here, rest⟩ => by
-    have := TargetsOk.get rest
-    exact ⟨by simp_all, by simp_all, fun k c' h => by cases k <;> simp_all⟩
+    obtain ⟨lc, ls, get⟩ := TargetsOk.get rest
+    refine ⟨congrArg (· + 1) lc, congrArg (· + 1) ls, fun k c' h => ?_⟩
+    cases k with
+    | zero => cases h; exact ⟨s, v, rfl, rfl, here⟩
+    | succ k => exact get k c' h
   | [], [], _ :: _, h | [], _ :: _, _, h | _ :: _, [], _, h | _ :: _, _ :: _, [], h => h.elim
 
 /-- A target's cell spans exactly the span its parameter passes. -/
@@ -156,7 +201,15 @@ theorem exclusiveApart_get {spans : List Span} (apart : exclusiveApart spans = t
     (either : (s.exclusive || t.exclusive) = true) : s.disjoint t = true := by
   simp only [exclusiveApart, List.all_eq_true, List.mem_range] at apart
   have := apart i (List.getElem?_eq_some_iff.1 hs).1 j (List.getElem?_eq_some_iff.1 ht).1
-  simp_all [List.getD_eq_getElem?_getD]; grind
+  simp only [List.getD_eq_getElem?_getD, hs, ht, Bool.or_eq_true] at this
+  rcases this with h | h
+  · cases hx : s.exclusive <;> cases hy : t.exclusive
+    · simp only [hx, hy, Bool.false_or, Bool.false_eq_true] at either
+    all_goals
+      simp only [Option.getD_some, hx, hy, Bool.not_true, Bool.false_and, Bool.and_false,
+        Bool.false_eq_true, or_false, beq_iff_eq] at h
+      exact absurd h ne
+  · exact h
 
 /-- The bytes of a target's span may be read, and written when the span is exclusive. -/
 theorem TargetOk.access {width : Width} {mem : Memory} {c : Cell} {s : Span} {v : Val}
@@ -164,12 +217,18 @@ theorem TargetOk.access {width : Width} {mem : Memory} {c : Cell} {s : Span} {v 
       (s.exclusive = true → mem.writable s.addr s.len = true) := by
   obtain ⟨bytes, enc, held⟩ := h.holds; rw [h.len, ← (Layout.roundTrip width _ _ _ enc).1]
   simp only [holdsBytes, Bool.and_eq_true] at held
-  cases hx : s.exclusive <;> simp_all [Memory.readable_of_writable]
+  cases hx : s.exclusive <;> simp only [hx, ↓reduceIte] at held
+  · exact ⟨held.2, fun e => absurd (hx ▸ e) Bool.false_ne_true⟩
+  · exact ⟨Memory.readable_of_writable held.2, fun _ => held.2⟩
 
 /-- The cell at a level below the targets' count is a target's. -/
 theorem cellAt_targets {l r : List Cell} {k : Nat} (lt : k < r.length) :
     cellAt (l ++ r.reverse) k = r[k]? := by
-  simp only [cellAt]; grind
+  simp only [cellAt, List.length_append, List.length_reverse, show k < l.length + r.length by omega,
+    ↓reduceIte, show l.length + r.length - 1 - k = l.length + (r.length - 1 - k) by omega,
+    List.getElem?_append_right (by omega : l.length ≤ l.length + (r.length - 1 - k)),
+    Nat.add_sub_cancel_left, List.getElem?_reverse (by omega : r.length - 1 - k < r.length)]
+  congr 2; omega
 
 /-- Memory with one more region may read and write what it could. -/
 theorem access_cons {mem : Memory} {region : Region} {addr len : Nat} :
@@ -280,28 +339,24 @@ theorem Ok.parts (ok : e.Ok) : e.words.length = e.conv.argWords ∧ e.args.repre
   have h := ok.represents; simp only [view, callView, Bool.and_eq_true, beq_iff_eq] at h ⊢
   exact ⟨h.1.1.1, h.1.1.2, fun span hs => by simpa [hs] using h.1.2, h.2, rfl⟩
 
-/-- A convention gives each parameter the class of its type and the result the class of the
-result type. -/
-theorem ofSig_classes {sig : Sig} {conv : Convention} (h : Convention.ofSig width sig = .ok conv) :
-    paramClasses width 0 sig.params = .ok conv.params ∧
-      ResultClass.ofTy width sig.result = .ok conv.result := by
-  simp only [Convention.ofSig, bind, Except.bind, pure, Except.pure] at h
-  split at h <;> (try split at h) <;> grind
-
 /-- The targets of the call's references and slices hold their values, as `TargetsOk` says. -/
 theorem Ok.targets (ok : e.Ok) {en : EntryCells}
     (hen : entryCells e.fn.sig.params e.vals 0 = some en) :
     TargetsOk width e.mem (targetCells e.fn.sig.params e.vals e.args.spans) e.args.spans
       en.targets :=
-  targets_ok (ofSig_classes ok.conv).1 ok.parts.2.1 hen
+  targets_ok (ofSig_parts ok.conv).1 ok.parts.2.1 hen
 
 /-- The hidden result buffer of a call that has one is the span of the run's hidden address,
 the first argument word. -/
 theorem Ok.hiddenSpan (ok : e.Ok) {bytes : Nat} (h : e.conv.result = .hidden bytes) :
     ∃ rest, e.words = e.run.hidden :: rest ∧
       Lower.hiddenSpan e.conv e.words = some ⟨e.run.hidden, bytes, true⟩ := by
-  cases hw : e.words <;> have := ok.parts.1 <;>
-    simp_all [Convention.argWords, Lower.hiddenSpan, run, hiddenCount] <;> omega
+  have len := ok.parts.1
+  cases hw : e.words with
+  | nil => simp only [hw, List.length_nil, Convention.argWords, h] at len; omega
+  | cons _ _ =>
+    simp only [Lower.hiddenSpan, h, run, hiddenCount, hw, List.headD_cons, ↓reduceIte]
+    exact ⟨_, rfl, trivial⟩
 
 /-- The targets' cells are the cells of the scope at entry. -/
 theorem cellsOf_scope : cellsOf e.run e.scope =
@@ -316,36 +371,37 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
   obtain ⟨-, -, hiddenOk, apart, spansEq⟩ := ok.parts; obtain ⟨lc, ls, get⟩ := (ok.targets hen).get
   generalize hcs : targetCells e.fn.sig.params e.vals e.args.spans = cs at lc get
   have cells : cellsOf e.run e.scope = cs.reverse := by rw [cellsOf_scope, hcs]
-  -- the cell at position `i` is the target at position `cs.length - 1 - i`, with its span and value
   have at_ : ∀ i c, (cellsOf e.run e.scope)[i]? = some c → ∃ s v, i < cs.length ∧
       e.args.spans[cs.length - 1 - i]? = some s ∧ en.targets.reverse[i]? = some v ∧
         TargetOk width e.mem c s v := fun i c hc => by
-    rw [cells] at hc; grind
+    rw [cells] at hc; have hi : i < cs.length := by simpa using (List.getElem?_eq_some_iff.1 hc).1
+    rw [List.getElem?_reverse hi] at hc; obtain ⟨s, v, hs, hv, tok⟩ := get (cs.length - 1 - i) c hc
+    exact ⟨s, v, hi, hs, by rw [List.getElem?_reverse (by omega), ← lc]; exact hv, tok⟩
   have member : ∀ c ∈ cellsOf e.run e.scope, ∃ i s v, i < cs.length ∧
-      e.args.spans[cs.length - 1 - i]? = some s ∧ TargetOk width e.mem c s v := fun c hc => by
-    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hc; grind
+      e.args.spans[cs.length - 1 - i]? = some s ∧ TargetOk width e.mem c s v := fun c hc =>
+    let ⟨i, hi⟩ := List.mem_iff_getElem?.1 hc; let ⟨s, v, lti, hs, _, tok⟩ := at_ i c hi
+    ⟨i, s, v, lti, hs, tok⟩
   have noSlots : (cellsOf e.run e.scope).flatMap Cell.slots = [] := List.flatMap_eq_nil_iff.2
-    fun c hc => by obtain ⟨_, s, v, _, _, tok⟩ := member c hc; simp [Cell.slots, tok.place]
-  -- a byte the caller's memory may read is outside the free stack
+    fun c hc => by obtain ⟨_, _, _, _, _, tok⟩ := member c hc; simp [Cell.slots, tok.place]
   have notFree : ∀ {addr len a : Nat}, e.mem.readable addr len = true → addr ≤ a →
       a < addr + len → e.free a = false := fun {addr len a} h lo hi => by
     simp only [Memory.readable, List.all_eq_true, List.mem_range] at h
-    have := h (a - addr) (by omega)
-    cases hf : e.free a <;> simp_all [ok.free a, Nat.add_sub_cancel' lo]
+    cases hf : e.free a; · rfl
+    exact absurd (ok.free a hf) (by simpa [Nat.add_sub_cancel' lo] using h (a - addr) (by omega))
   have app : ∀ {k : Nat} {s : Span}, e.args.spans[k]? = some s →
-      (e.args.spans ++ (Lower.hiddenSpan e.conv e.words).toList)[k]? = some s := by grind
-  refine
+      (e.args.spans ++ (Lower.hiddenSpan e.conv e.words).toList)[k]? = some s := fun h =>
+    (List.getElem?_append_left (List.getElem?_eq_some_iff.1 h).1).trans h
+  exact
     { runOk :=
         { coreWidth := ok.coreWidth, bits := ok.bits, free := ok.free, block := ok.block
           blockEnd := ok.blockEnd
           targets := fun c hc s hs a ha => by
-            obtain ⟨_, s', v, _, _, tok⟩ := member c (by simp [cellsOf, scope, hc])
+            obtain ⟨_, _, _, _, _, tok⟩ := member c (by simp [cellsOf, scope, hc])
             rw [tok.span] at hs; cases hs
             simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
             exact notFree tok.access.1 ha.1 ha.2 }
       cells := ⟨by simp [cells, lc], fun i c v hc hv => by
         obtain ⟨s, v', _, _, hv', tok⟩ := at_ i c hc; rw [hv'] at hv; cases hv
-        -- the caller's bytes at the target's span encode its value
         obtain ⟨enc, encOk, held⟩ := tok.holds
         simp only [holdsBytes, Bool.and_eq_true, beq_iff_eq] at held; unfold Holds; rw [tok.place]
         exact ⟨enc, by rw [Ty.encodeIn_eq width _ _ tok.noRef]; exact encOk,
@@ -354,9 +410,9 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
       allocated :=
         { slots := by simp [noSlots]
           hidden := fun n hn => by
-            simp only [hiddenSlots] at hn; split at hn <;> simp_all [hiddenCount, scope]
-          data := fun v hv => by simp [scope] at hv
-          top := Nat.le_refl _ }
+            cases hres : e.conv.result <;> simp [hiddenSlots, hiddenCount, scope, hres] at hn ⊢
+            subst hn; decide
+          data := fun v hv => by simp [scope] at hv, top := Nat.le_refl _ }
       apart := fun i j ne s t hs ht either => by
         obtain ⟨c, hc, cs'⟩ := Option.bind_eq_some_iff.1 hs
         obtain ⟨d, hd, ds⟩ := Option.bind_eq_some_iff.1 ht
@@ -376,18 +432,17 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
         obtain ⟨-, -, hs⟩ := ok.hiddenSpan h; obtain ⟨writable, fits⟩ := hiddenOk _ hs
         refine ⟨fits, access_cons.2 writable, fun a lo hi =>
           ⟨notFree (Memory.readable_of_writable writable) lo hi,
-            ⟨⟨e.run.hidden, bytes, true⟩, ?_, rfl, ?_⟩⟩, ?_⟩
-        · show _ ∈ e.view.spans; rw [spansEq, hs]; simp
-        · simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]; exact ⟨lo, hi⟩
-        · intro c hc s' hs'; obtain ⟨i, s, v, lt, hidx, tok⟩ := member c hc
-          rw [tok.span] at hs'; cases hs'
-          exact exclusiveApart_get apart (i := cs.length - 1 - i) (j := e.args.spans.length)
-            (by omega) (app hidx) (by simp [hs]) (by simp)
-      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl, cost := by simp [start],
-      scopeWidth := rfl
+            ⟨⟨e.run.hidden, bytes, true⟩, by show _ ∈ e.view.spans; rw [spansEq, hs]; simp, rfl,
+              by simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]; exact ⟨lo, hi⟩⟩⟩,
+          fun c hc s' hs' => by
+            obtain ⟨i, _, _, lt, hidx, tok⟩ := member c hc; rw [tok.span] at hs'; cases hs'
+            exact exclusiveApart_get apart (i := cs.length - 1 - i) (j := e.args.spans.length)
+              (by omega) (app hidx) (by simp [hs]) (by simp)⟩
+      dataAddr := rfl, regions := rfl, untouched := fun _ _ _ => rfl, world := rfl,
+      cost := by simp [start], scopeWidth := rfl
       hidden := fun n hn => by
         simp only [hiddenSlots] at hn; split at hn <;> simp at hn
-        obtain ⟨rest, words, -⟩ := ok.hiddenSpan ‹_›
+        obtain ⟨_, words, -⟩ := ok.hiddenSpan ‹_›
         simp [hn, start, Flat.Frame.entry, words, scope]
       refsDown := pointsDown_iff.2 fun i v hv => by
         obtain ⟨s, v', -, -, hv', tok⟩ := at_ i _ (List.getElem?_eq_getElem (by
@@ -399,14 +454,6 @@ theorem Ok.baseInv (ok : e.Ok) {en : EntryCells}
 end Entry
 
 /-! ## The parameters -/
-
-/-- `lowerParams` grows the allocation state. -/
-theorem grows_lowerParams (width : Width) (body : Exp) : (tys : List Ty) →
-    (classes : List ParamClass) → (slot count : Nat) →
-    Grows (lowerParams width body tys classes slot count)
-  | _ :: tys, _ :: classes, _, _ => by
-    simp only [lowerParams]; have := grows_lowerParams width body tys classes; grows
-  | [], [], _, _ | [], _ :: _, _, _ | _ :: _, [], _, _ => by simp only [lowerParams]; grows
 
 /-- Where the code of the parameters stands before the parameters `tys` of classes `classes`, with
 values `vals` and words `words`, the first word in slot `slot`, and their targets' cells at the
@@ -466,17 +513,23 @@ theorem ParamsAt.next {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
   obtain ⟨_, _, ⟨⟩, -, hcs⟩ := paramClasses_cons cls'
   simp only [argsView, Bool.and_eq_true] at rep targets
   have down : Borrow.NoAlias.pointsDown (st.push pv) = true := pointsDown_iff.2 fun i w h => by
-    have := pointsDown_iff.1 inv.refsDown; have := bound.below
-    cases i <;> simp_all [State.push, Nat.sub_sub, Nat.add_comm]
+    have hdown := pointsDown_iff.1 inv.refsDown; have hbelow := bound.below
+    cases i with
+    | zero =>
+      simp only [State.push, List.getElem?_cons_zero, Option.some.injEq] at h
+      rw [← h]; exact hbelow
+    | succ i =>
+      simp only [State.push, List.length_cons, List.getElem?_cons_succ, Nat.add_sub_cancel] at h ⊢
+      rw [Nat.add_comm i 1, ← Nat.sub_sub]; exact hdown i w h
   refine ⟨bound.inv.push bound.home bound.holds down, ⟨_, hcs⟩, rep.2, fun j h => ?_,
-    fun w h => small w (List.mem_of_mem_drop h), by simp; omega, fun k c h => ?_⟩
+    fun w h => small w (List.mem_of_mem_drop h), by simp only [List.length_drop]; omega,
+    fun k c h => ?_⟩
   · simp only [List.length_drop] at h
-    rw [Nat.add_assoc, bound.slots _ (by omega) (by omega), held _ (by omega)]
-    simp
+    rw [Nat.add_assoc, bound.slots _ (by omega) (by omega), held _ (by omega), List.getElem_drop]
   · have whole := targets (pre.length + k) c (by
       rw [shift, List.getElem?_append_right (by omega), Nat.add_sub_cancel_left]; exact h)
     rw [cellsOf_push, Nat.add_assoc, cellAt_cons _ (by
-      unfold cellAt at whole; split at whole <;> simp_all)]
+      unfold cellAt at whole; split at whole <;> first | exact Nat.le_refl _ | omega | cases whole)]
     exact whole
 
 /-- A parameter kept in its own slots, which are the slots from its first word's, has a new
@@ -519,8 +572,7 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
   have wSmall := at_.small w (by simp)
   have bits := at_.inv.runOk.bits; have len := (Layout.roundTrip width _ _ _ enc).1
   have slotBelow : slot < a.nextSlot := by have := at_.below; simp at this; omega
-  have g₂ := (show Grows (wordToBytes (ty.size width) (.slot slot) a₁.nextSlot 0) by grows) _ _ _
-    write
+  have g₂ := grows_wordToBytes _ _ _ _ _ _ _ write
   -- the home's code puts the address of new bytes of the data block in a fresh slot
   have invA : Inv e.run scope a st fst := at_.inv.realloc (at_.inv.allocated.grow
     ⟨Nat.le_of_lt slotBelow, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩)
@@ -533,7 +585,6 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
   have ready : StoreReady e.run scope { a₁ with nextSlot := a₁.nextSlot + 1 } st fstQ ty
       (.mem a₁.nextSlot 0) :=
     ⟨(freshQ.inv invA).realloc (invA.allocated.grow gH), home.dest, fitsQ⟩
-  -- the word's low bytes are written there
   have wordQ : (Flat.Operand.slot slot).eval fstQ.frame = BitVec.ofNat width.bits w := by
     simp [freshQ.slots slot slotBelow, word]
   obtain ⟨fst', reach, fresh⟩ := wordToBytes_reaches (ctx := e.flat) write
@@ -554,8 +605,8 @@ theorem ParamsAt.frame {width : Width} {e : Entry width} {ty : Ty} {tys : List T
     ⟨bytes, by rw [Ty.encodeIn_eq width _ _ noRef]; exact enc, by simpa [effectiveAddr] using fresh⟩
   obtain ⟨⟨-, top, size, fit, align, work⟩, fitsH, -, bytesH⟩ := home.fresh a₂ g₂ fits
   refine ⟨fst', (reachQ.seqs_cons reach), at_.next (cls := .word (ty.size width))
-    ⟨invS.realloc at_.inv.allocated, ⟨⟨by simp, top, size, fit, align, work⟩, fitsH,
-      by simp [varCell, Cell.slots], bytesH⟩,
+    ⟨invS.realloc at_.inv.allocated,
+      ⟨⟨by simp, top, size, fit, align, work⟩, fitsH, by simp [varCell, Cell.slots], bytesH⟩,
       home.holds _ fst' v (by simp [destReads, fresh.slots a₁.nextSlot (by simp)])
         (fun h => absurd h notUnit) holdsS, Borrow.NoAlias.pointsBelow_mono (Nat.zero_le _) _
         (Borrow.NoAlias.encode_refFree width _ _ _ enc),
@@ -657,49 +708,44 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
       rw [slotWord, BitVec.toNat_ofNat, Nat.mod_eq_of_lt wn, rep]
   | ref ex target | slice ex target =>
     simp only [ParamClass.ofTy] at hc; split at hc; · cases hc
-    cases hc
-    obtain ⟨_, _, ⟨rfl, rfl⟩, rest, _, restOk, rfl, rfl⟩ := by
+    cases hc; obtain ⟨_, _, ⟨rfl, rfl⟩, rest, _, restOk, rfl, rfl⟩ := by
       simpa only [lowerParams, M.bind_ok, M.pure_ok] using lowered
-    -- the first word is the address of the target, a slice's an array, whose cell is at level
-    -- `next`; a slice's second word is its length
     first
-      | simp only [entryCells, Option.map_eq_some_iff] at entry
-        obtain ⟨later, laterOk, rfl⟩ := entry
-      | cases v <;> simp only [entryCells, Option.map_eq_some_iff, reduceCtorEq] at entry
-        obtain ⟨later, laterOk, rfl⟩ := entry; rename_i elems
-    obtain _ | ⟨addr, ws⟩ := words; · simp [ParamClass.wordCount] at wcLe
-    have slotWord : fst.frame.slots slot = BitVec.ofNat width.bits addr := at_.held 0 (by simp)
-    first
-    | obtain ⟨bytes, henc⟩ : ∃ bytes, target.encode width v = some bytes := by
-        cases henc : target.encode width v <;> simp_all [paramView, ParamClass.wordCount]
-      have cell := at_.targets 0 ⟨target, .mem addr, ex⟩
-        (by simp [argsView, paramView, henc, targetCells, ParamClass.wordCount])
-      obtain ⟨home, lt⟩ := targetAt (by simpa using cell)
-      exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .ref ⟨next, []⟩, [⟨target, .mem addr, ex⟩], later,
-        Reaches.skip fst, laterOk, rfl, at_.next ⟨inv,
-          .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
-          by simpa [varCell, Holds, Ty.admits, wordOf, refAddr, home] using slotWord,
-          by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩ wcLe (Nat.le_refl _)
-          (fun spans => by simp [paramView, henc, targetCells, ParamClass.wordCount])⟩
-    | obtain _ | ⟨len, ws⟩ := ws; · simp [ParamClass.wordCount] at wcLe
-      obtain ⟨bytes, henc⟩ : ∃ bytes,
-          (Ty.arr target elems.length).encode width (.agg elems) = some bytes := by
-        cases henc : (Ty.arr target elems.length).encode width (.agg elems) <;>
-          simp_all [paramView, ParamClass.wordCount]
-      obtain rfl : len = elems.length := by
-        simp [paramView, henc, ParamClass.wordCount] at here; exact here.1.1
-      have cell := at_.targets 0 ⟨.arr target elems.length, .mem addr, ex⟩
-        (by simp [argsView, paramView, henc, targetCells, ParamClass.wordCount])
-      obtain ⟨home, lt⟩ := targetAt (by simpa using cell)
-      exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .slice ⟨next, []⟩ 0 elems.length,
-        [⟨.arr target elems.length, .mem addr, ex⟩], later, Reaches.skip fst, laterOk, rfl, at_.next ⟨inv,
-          .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
-          by simpa [varCell, Holds, SliceHolds, home] using
-            ⟨at_.small elems.length (by simp), slotWord, at_.held 1 (by simp)⟩,
-          by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩ wcLe (Nat.le_refl _)
-          (fun spans => by simp [paramView, henc, targetCells, ParamClass.wordCount])⟩
+    | (obtain ⟨later, laterOk, rfl⟩ := entryCells_ref entry
+       obtain _ | ⟨addr, ws⟩ := words; · simp [ParamClass.wordCount] at wcLe
+       have slotWord : fst.frame.slots slot = BitVec.ofNat width.bits addr := at_.held 0 (by simp)
+       obtain ⟨bytes, henc⟩ : ∃ bytes, target.encode width v = some bytes := by
+         simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
+         split at here; exact ⟨_, ‹_›⟩; simp only [Bool.false_eq_true] at here
+       obtain ⟨home, lt⟩ := targetAt (by
+         simpa using at_.targets 0 ⟨target, .mem addr, ex⟩
+           (by simp [argsView, paramView, henc, targetCells, ParamClass.wordCount]))
+       exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .ref ⟨next, []⟩,
+         [⟨target, .mem addr, ex⟩], later, Reaches.skip fst, laterOk, rfl, at_.next ⟨inv,
+           .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount]) (by simp),
+           by simpa [varCell, Holds, Ty.admits, wordOf, refAddr, home] using slotWord,
+           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩ wcLe (Nat.le_refl _)
+           (fun spans => by simp [paramView, henc, targetCells, ParamClass.wordCount])⟩)
+    | (obtain ⟨elems, later, rfl, laterOk, rfl⟩ := entryCells_slice entry
+       obtain _ | ⟨addr, _ | ⟨len, ws⟩⟩ := words <;> try (simp [ParamClass.wordCount] at wcLe; done)
+       have slotWord : fst.frame.slots slot = BitVec.ofNat width.bits addr := at_.held 0 (by simp)
+       obtain ⟨bytes, henc⟩ : ∃ bytes,
+           (Ty.arr target elems.length).encode width (.agg elems) = some bytes := by
+         simp only [paramView, ParamClass.wordCount, List.take_succ_cons, List.take_zero] at here
+         split at here; exact ⟨_, ‹_›⟩; simp only [Bool.false_eq_true] at here
+       obtain rfl : len = elems.length := by
+         simp [paramView, henc, ParamClass.wordCount] at here; exact here.1.1
+       obtain ⟨home, lt⟩ := targetAt (by
+         simpa using at_.targets 0 ⟨.arr target elems.length, .mem addr, ex⟩
+           (by simp [argsView, paramView, henc, targetCells, ParamClass.wordCount]))
+       exact ⟨_, _, rest, a, rfl, restOk, wcLe, rfl, rfl, fst, .slice ⟨next, []⟩ 0 elems.length,
+         [⟨.arr target elems.length, .mem addr, ex⟩], later, Reaches.skip fst, laterOk, rfl,
+         at_.next ⟨inv, .ofSlots fitsA (by simp [varCell, Cell.slots, ParamClass.wordCount])
+           (by simp), by simpa [varCell, Holds, SliceHolds, home] using
+             ⟨at_.small elems.length (by simp), slotWord, at_.held 1 (by simp)⟩,
+           by simpa [Borrow.NoAlias.pointsBelow] using lt, fun _ _ _ => rfl⟩ wcLe (Nat.le_refl _)
+           (fun spans => by simp [paramView, henc, targetCells, ParamClass.wordCount])⟩)
   | arr _ _ | struct _ _ | enum _ _ | slots _ _ =>
-    -- an aggregate of at most a word is kept in the data block
     simp only [ParamClass.ofTy] at hc; split at hc; · cases hc
     split at hc <;> try (cases hc; done)
     rename_i noRef fitsWord; cases hc
@@ -707,8 +753,9 @@ theorem ParamsAt.step {width : Width} {e : Entry width} {ty : Ty} {tys : List Ty
     obtain ⟨off, a₁, alloc, t, a₂, ⟨rfl, rfl⟩, store, a₃, write, _, _, ⟨rfl, rfl⟩, rest, _,
       restOk, rfl, rfl⟩ := by
       simpa only [lowerParams, M.bind_ok, M.pure_ok, freshSlot_ok] using lowered
-    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame rfl (by simp [Width.bytes, bits] at fitsWord; omega)
-      (by simpa using noRef) rfl nofun alloc write (fitsRest restOk)
+    obtain ⟨fst₁, reach, nextAt⟩ := at_.frame rfl
+      (by simp [Width.bytes, bits] at fitsWord; omega) (by simpa using noRef) rfl nofun alloc
+      write (fitsRest restOk)
     exact ⟨_, _, rest, a₃, rfl, restOk, wcLe, rfl, rfl, fst₁, _, [], later, reach, laterOk, rfl,
       nextAt⟩
 
@@ -729,17 +776,24 @@ theorem ParamsAt.entry {width : Width} {e : Entry width} : ∀ {tys : List Ty}
   | [], [], [], words, slot, next, count, a, a', params, scope, st, fst, en, at_, lowered,
       entry, fits => by
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
-    obtain rfl : en = ⟨[], []⟩ := by simpa [entryCells] using entry.symm
-    obtain rfl : words = [] := by have := at_.represents; cases words <;> simp_all [argsView]
-    exact ⟨rfl, by simp, fst, Reaches.skip fst, by simpa using at_.inv⟩
+    obtain rfl : en = ⟨[], []⟩ := by simpa only [entryCells, Option.some.injEq] using entry.symm
+    obtain rfl : words = [] := by
+      have := at_.represents
+      cases words with
+      | nil => rfl
+      | cons _ _ => simp only [argsView, Bool.false_eq_true] at this
+    exact ⟨rfl, (fun _ h => nomatch h), fst, Reaches.skip fst,
+      by simpa only [List.reverse_nil, List.nil_append, List.length_nil, Nat.add_zero] using
+        at_.inv⟩
   | ty :: tys, cls :: classes, v :: vals, words, slot, next, count, a, a', params, scope, st,
       fst, en, at_, lowered, entry, fits => by
     obtain ⟨nv, code, rest, a₁, rfl, restOk, wcLe, nvTy, nvW, fst₁, pv, pre, later, reach, laterOk,
       enParams, nextAt⟩ := ParamsAt.step at_ lowered entry fits
     obtain ⟨tysEq, restW, fst', reachRest, inv⟩ := ParamsAt.entry nextAt restOk laterOk fits
-    refine ⟨by simp [nvTy, tysEq], by simpa [nvW] using restW, fst', reach.seq reachRest, ?_⟩
+    refine ⟨by simp only [List.map_cons, nvTy, tysEq], ?_, fst', reach.seq reachRest, ?_⟩
+    · intro u hu; rcases List.mem_cons.1 hu with rfl | hu; exact nvW; exact restW u hu
     rw [show slot + cls.wordCount + (words.drop cls.wordCount).length = slot + words.length by
-      simp; omega] at inv
+      simp only [List.length_drop]; omega] at inv
     simpa [Scope.push, State.push, enParams] using inv
   | [], [], _ :: _, _, _, _, _, _, _, _, _, _, _, _, _, _, entry, _
   | [], _ :: _, _, _, _, _, _, _, _, _, _, _, _, _, _, lowered, _, _
@@ -757,7 +811,8 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
     params.vars.map (·.ty) = e.fn.sig.params ∧ (∀ v ∈ params.vars, v.writable = false) ∧
       ∃ fst', Reaches e.flat params.entry e.start fst' ∧
       Inv e.run { e.scope with vars := params.vars.reverse } a'
-        { cells := en.params.reverse ++ en.targets.reverse, world := e.world, steps := 0 } fst' := by
+        { cells := en.params.reverse ++ en.targets.reverse, world := e.world, steps := 0 }
+        fst' := by
   obtain ⟨len, rep, -, -, -⟩ := ok.parts
   -- the words after the hidden result pointer are those from its count on
   have hw : paramWords e.conv e.words = e.words.drop e.hiddenCount := by
@@ -765,12 +820,13 @@ theorem Entry.Ok.paramsInv {width : Width} {e : Entry width} (ok : e.Ok) {en : E
   have argWords : e.conv.argWords = e.hiddenCount + (paramWords e.conv e.words).length := by
     rw [hw, List.length_drop, ← len]
     have : e.hiddenCount ≤ e.words.length := by
-      rw [len]; unfold Convention.argWords Entry.hiddenCount; split <;> simp_all
+      rw [len]; unfold Convention.argWords Entry.hiddenCount
+      cases e.conv.result <;> dsimp only <;> omega
     omega
   have at_ : ParamsAt e e.fn.sig.params e.conv.params e.vals (paramWords e.conv e.words)
       e.hiddenCount 0 { nextSlot := e.conv.argWords } e.scope
       { cells := en.targets.reverse, world := e.world, steps := 0 } e.start :=
-    { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_classes ok.conv).1⟩, represents := rep
+    { inv := ok.baseInv hen, classOk := ⟨0, (ofSig_parts ok.conv).1⟩, represents := rep
       held := fun j h => by
         simp only [hw, List.length_drop] at h
         simp [hw, Entry.start, Flat.Frame.entry, List.getD_eq_getElem?_getD,

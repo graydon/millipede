@@ -1,10 +1,5 @@
 module
 
-public import Millipede.Compile.LowerSimPath
-public import Millipede.Compile.LowerSimChecked
-public import Millipede.Compile.LowerSimLet
-public import Millipede.Compile.LowerSimSwitch
-public import Millipede.Compile.LowerSimPlace
 public import Millipede.Compile.LowerSimCall
 public import Millipede.Compile.LowerSimFn
 public import Millipede.Compile.LowerSimMatch
@@ -32,7 +27,7 @@ open Millipede.Core
 theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk st fst out before eval
   obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := by
-    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
+    simpa only [lowerExp_ret, M.bind_ok, M.pure_ok, seqs] using before.lowered
   obtain ⟨v, value, rfl⟩ := by simpa only [Exp.eval, Option.map_eq_some_iff] using eval
   have inv := before.inv.tick
   -- the atom's code, then `emitReturn`

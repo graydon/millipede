@@ -39,7 +39,7 @@ def _root_.Millipede.Check.Ctx.withLoop (ctx : Check.Ctx) (b : Bool)
 /-- `rootPath` does not read the flag. -/
 @[simp] theorem rootPath_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (p : Place) :
     rootPath (ctx.withLoop b c) p = rootPath ctx p := by
-  cases p <;> simp [rootPath, rootPath_inLoop] <;> rfl
+  cases p <;> (simp [rootPath, rootPath_inLoop]; try rfl)
 
 /-- `placeLevels` does not read the flag. -/
 @[simp] theorem placeLevels_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
@@ -86,16 +86,33 @@ end
     (rhs : Exp) : indexKept (ctx.withLoop b c) loans p rhs = indexKept ctx loans p rhs := by
   simp only [indexKept, exclusiveRoots_inLoop, usedLevels_inLoop, withLoop_vars]; rfl
 
+section
+variable {ctx : Check.Ctx} {b : Bool} {c : List (String × Sig)} {loans : List Loan}
+  {live : List Nat}
+@[simp] private theorem accessAtom_inLoop (a : Atom) :
+    accessAtom (ctx.withLoop b c) loans live a = accessAtom ctx loans live a := by
+  cases a <;> simp [accessAtom, access, rootPath_inLoop]
+@[simp] private theorem accessArg_inLoop (ty : Ty) (a : Atom) :
+    accessArg (ctx.withLoop b c) loans live ty a = accessArg ctx loans live ty a := by
+  cases a <;> simp [accessArg, access, rootPath_inLoop]
+@[simp] private theorem accessPlace_inLoop (w : Bool) (p : Place) :
+    accessPlace (ctx.withLoop b c) loans live w p = accessPlace ctx loans live w p := by
+  simp [accessPlace, access, rootPath_inLoop]
+@[simp] private theorem readChecked_inLoop (p : Place) :
+    readChecked (ctx.withLoop b c) loans live p = readChecked ctx loans live p := by
+  simp [readChecked, readTargets, rootPath_inLoop]
+end
+
 mutual
 /-- The borrow checker gives the same answer whether or not a term is inside a loop. -/
 theorem borrowExp_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig))
     (loans : List Loan) (live : List Nat)
     (e : Exp) : borrowExp (ctx.withLoop b c) loans live e = borrowExp ctx loans live e := by
   cases e <;> simp only [borrowExp, borrowExp_inLoop, borrowArms_inLoop, borrowCases_inLoop,
-    access, accessAtom, accessArg, accessPlace, readChecked, readTargets, borrowTargets, atomLevels,
-    distinctExclusive, varTy, level, withLoop_vars, withLoop_push, indexKept_inLoop,
-    usedLevels_inLoop, usedArms_inLoop, usedCases_inLoop, placeLevels_inLoop, rootPath_inLoop,
-    placeTy_inLoop] <;> rfl
+    accessAtom_inLoop, accessArg_inLoop, accessPlace_inLoop, readChecked_inLoop,
+    borrowTargets, atomLevels, distinctExclusive, varTy, level, rootPath_inLoop,
+    withLoop_vars, withLoop_push, indexKept_inLoop, usedLevels_inLoop, usedArms_inLoop,
+    usedCases_inLoop, placeLevels_inLoop, placeTy_inLoop]; try rfl
 /-- `borrowArms` does not read the flag. -/
 theorem borrowArms_inLoop (ctx : Check.Ctx) (b : Bool) (c : List (String × Sig)) (loans : List Loan)
     (live : List Nat) (tys : TyList) (arms : ExpList) :
