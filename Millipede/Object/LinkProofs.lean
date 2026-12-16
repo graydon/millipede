@@ -17,6 +17,10 @@ the symbol's name, because an import resolves to the first export of its name an
 refuses a second export of a name. `relocField_holds` says what a fix's field holds for each kind
 of relocation, and `window_patchAll` reads a part of patched bytes, such as one function's, as
 that part patched by the fixes inside it.
+
+When an image imports functions from shared libraries, `linkImports_ok` and `LinkedImports`
+characterize `linkImports` in terms of `link` on the thunks object followed by the runtime and user
+objects, placing every `.text` section and symbol of those objects past the thunks.
 -/
 
 @[expose] public section
@@ -894,5 +898,331 @@ theorem link_machine {objects : List Object} {opts : LinkOptions} {image : Image
     · simp [throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at ended
     · simp only [pure, Except.pure, Except.ok.injEq] at ended
       rw [← ended]
+
+/-! ## Linking imports -/
+
+/-- Every section `placeRun` places sits at or past the starting position `pos`. -/
+theorem placeRun_le {pos : Nat} {refs : List SectionRef} {placed : Placed}
+    (mem : placed ∈ placeRun pos refs) : pos ≤ placed.addr := by
+  induction refs generalizing pos with
+  | nil => cases mem
+  | cons ref rest ih =>
+    simp only [placeRun, List.mem_cons] at mem
+    have aligned : pos ≤ alignUp pos ref.sec.align := le_alignUp pos ref.sec.align
+    rcases mem with rfl | inRest
+    · exact aligned
+    · have later : alignUp pos ref.sec.align + ref.sec.bytes.length ≤ placed.addr := ih inRest
+      omega
+
+/-- The section references of `head :: tail` place `head`'s sections at object index 0 before
+`tail`'s sections shifted by one object index. -/
+theorem sectionRefs_cons (head : Object) (tail : List Object) :
+    sectionRefs (head :: tail) =
+      (head.sections.zipIdx.map fun entry =>
+        { object := 0, index := entry.2, sec := entry.1 }) ++
+        (sectionRefs tail).map fun ref => { ref with object := ref.object + 1 } := by
+  simp only [sectionRefs, List.zipIdx_cons, List.flatMap_cons, List.zipIdx_succ,
+    List.flatMap_map, List.map_flatMap, List.map_map]
+  rfl
+
+/-- A symbol defined by an object receives from `resolve` its section's address plus its offset.
+The proof recurses along the object list until reaching `position` and reads the symbol's address
+from `mapM_ok_getElem?`. -/
+theorem resolve_def_addr {runs : List KindRun} :
+    ∀ {rest : List Object} {object : Nat} {exports : List Export} {resolution : Resolution},
+      resolve runs object exports rest = .ok resolution →
+      ∀ {position : Nat} {obj : Object}, rest[position]? = some obj →
+        ∀ {index : Nat} {sym : Symbol} {place : Nat × Nat},
+          obj.symbols[index]? = some sym → sym.def? = some place →
+            ∃ base, sectionAddress runs (object + position) place.1 = some base ∧
+              (resolution.addrs.getD position []).getD index 0 = base + place.2
+  | [], _, _, _, _, _, _, found, _, _, _, _, _ => by cases found
+  | first :: rest, object, exports, resolution, resolved, position, obj, found, index, sym, place,
+      symFound, defined => by
+    simp only [resolve, bind, Except.bind] at resolved
+    split at resolved; · cases resolved
+    rename_i addrs addrsOk
+    split at resolved; · cases resolved
+    split at resolved; · cases resolved
+    rename_i later laterOk
+    simp only [pure, Except.pure, Except.ok.injEq] at resolved
+    subst resolved
+    cases position with
+    | succ position =>
+      rw [show object + (position + 1) = object + 1 + position by omega]
+      exact resolve_def_addr laterOk (by simpa using found) symFound defined
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      obtain ⟨addr, addrFound, addrOk⟩ := mapM_ok_getElem? addrsOk symFound
+      simp only [symbolAddress, defined] at addrOk
+      split at addrOk
+      · rename_i base baseIs
+        simp only [pure, Except.pure, Except.ok.injEq] at addrOk
+        exact ⟨base, by simpa using baseIs, by
+          simp [List.getD_eq_getElem?_getD, addrFound, addrOk]⟩
+      · cases addrOk
+
+/-- Every thunk returned by `thunkOf` contains at least one byte. -/
+theorem thunkOf_bytes_pos {machine : Machine} {thunk : Thunk}
+    (found : thunkOf machine = some thunk) : 0 < thunk.bytes.length := by
+  cases machine <;> simp only [thunkOf, Option.some.injEq, reduceCtorEq] at found <;>
+    subst found <;> decide
+
+/-- What `linkImports` produces when `opts.imports` is not empty, for the machine's thunk `thunk`,
+the base image `baseImage`, the symbol resolution `resolution`, the section layout `runs`, the
+thunk block base `code` and the slot table base `slots`. This is proof-only evidence. -/
+structure LinkedImports (objects : List Object) (opts : LinkOptions) (image : Image)
+    (thunk : Thunk) (baseImage : Image) (resolution : Resolution) (runs : List KindRun)
+    (code slots : Nat) : Prop where
+  /-- the target machine provides the thunk -/
+  thunkIs : thunkOf opts.machine = some thunk
+  /-- the thunk has at least one byte -/
+  thunkPos : 0 < thunk.bytes.length
+  /-- the section layout of the thunks object, the runtime objects and `objects` -/
+  runsIs : runs =
+    imageLayout (importObject opts.machine thunk opts.imports :: opts.prelude ++ objects) opts
+  /-- linking the thunks object before `opts.prelude ++ objects` produces `baseImage` -/
+  baseOk : link (importObject opts.machine thunk opts.imports :: opts.prelude ++ objects) opts =
+    .ok baseImage
+  /-- symbol resolution succeeds on the combined objects with `resolution` -/
+  resolved : resolve runs 0 opts.cExports
+      (importObject opts.machine thunk opts.imports :: opts.prelude ++ objects) = .ok resolution
+  /-- the thunks sit in object 0, section 0 at `code` -/
+  codeAt : sectionAddress runs 0 0 = some code
+  /-- the import slots sit in object 0, section 1 at `slots` -/
+  slotsAt : sectionAddress runs 0 1 = some slots
+  /-- the image keeps the segments of `baseImage` -/
+  segments : image.segments = baseImage.segments
+  /-- the image keeps the entry address of `baseImage` -/
+  entry : image.entry = baseImage.entry
+  /-- the image keeps the position-independence flag of `baseImage` -/
+  positionIndependent : image.positionIndependent = baseImage.positionIndependent
+  /-- the image keeps the machine of `baseImage` -/
+  machine : image.machine = baseImage.machine
+  /-- the image imports equal the zipped thunk and slot entries -/
+  importsEq : image.imports = opts.imports.zipIdx.map fun (imp, i) =>
+    { library := imp.library, symbol := imp.symbol, thunk := code + i * thunk.bytes.length,
+      slot := slots + 8 * i }
+  /-- the image holds one `ImageImport` per entry of `opts.imports` -/
+  importsLength : image.imports.length = opts.imports.length
+  /-- each import holds its library, symbol, thunk and slot, and `resolve` exports its symbol at
+  its thunk from object 0, section 0 -/
+  importEach : ∀ i (inImg : i < image.imports.length) (inOpts : i < opts.imports.length),
+    let imp := image.imports[i]
+    imp.library = opts.imports[i].library ∧
+      imp.symbol = opts.imports[i].symbol ∧
+      imp.thunk = code + i * thunk.bytes.length ∧
+      imp.slot = slots + 8 * i ∧
+      (importObject opts.machine thunk opts.imports).symbols[i]? = some
+        { name := imp.symbol, def? := some (0, i * thunk.bytes.length), global := true,
+          size := thunk.bytes.length } ∧
+      ∃ ex, resolution.exports.find? (fun ex => decide (ex.name = imp.symbol)) = some ex ∧
+        ex.addr = imp.thunk ∧ (resolution.addrs.getD 0 []).getD i 0 = imp.thunk
+  /-- every `.text` section of `opts.prelude ++ objects` sits at or past the end of the thunks -/
+  textSectionAbove : ∀ {position : Nat} {obj : Object} {secIdx : Nat} {sec : Section}
+      {addr : Nat},
+    (opts.prelude ++ objects)[position]? = some obj →
+    obj.sections[secIdx]? = some sec → sec.kind = .text →
+    sectionAddress runs (position + 1) secIdx = some addr →
+    code + opts.imports.length * thunk.bytes.length ≤ addr
+  /-- every symbol of `opts.prelude ++ objects` defined in a `.text` section sits at or past the
+  end of the thunks -/
+  textSymbolAbove : ∀ {position : Nat} {obj : Object} {symIdx : Nat} {sym : Symbol}
+      {secIdx offset : Nat} {sec : Section},
+    (opts.prelude ++ objects)[position]? = some obj →
+    obj.symbols[symIdx]? = some sym → sym.def? = some (secIdx, offset) →
+    obj.sections[secIdx]? = some sec → sec.kind = .text →
+    code + opts.imports.length * thunk.bytes.length ≤
+      (resolution.addrs.getD (position + 1) []).getD symIdx 0 ∧
+      (sym.global = true → ∃ ex,
+        resolution.exports.find? (fun ex => decide (ex.name = sym.name)) = some ex ∧
+          ex.addr = (resolution.addrs.getD (position + 1) []).getD symIdx 0)
+
+/-- The flattened concatenation of `n` copies of `bytes` has length `n * bytes.length`. -/
+private theorem length_flatten_replicate {α : Type} (n : Nat) (bytes : List α) :
+    (List.replicate n bytes).flatten.length = n * bytes.length := by
+  induction n with
+  | zero => simp
+  | succ n ih => simp [List.replicate, ih, Nat.succ_mul]; omega
+
+/-- Each import thunk lies strictly below the end of the thunk block, so no `.text` section or
+symbol of `opts.prelude ++ objects` can collide with it. -/
+theorem LinkedImports.thunk_lt {objects : List Object} {opts : LinkOptions} {image : Image}
+    {thunk : Thunk} {baseImage : Image} {resolution : Resolution} {runs : List KindRun}
+    {code slots : Nat}
+    (linked : LinkedImports objects opts image thunk baseImage resolution runs code slots)
+    {i : Nat} (inImg : i < image.imports.length) :
+    image.imports[i].thunk + thunk.bytes.length ≤ code + opts.imports.length * thunk.bytes.length ∧
+      image.imports[i].thunk < code + opts.imports.length * thunk.bytes.length := by
+  have inOpts : i < opts.imports.length := linked.importsLength ▸ inImg
+  have atIndex := (linked.importEach i inImg inOpts).2.2.1
+  have pos : 0 < thunk.bytes.length := linked.thunkPos
+  have bound : (i + 1) * thunk.bytes.length ≤ opts.imports.length * thunk.bytes.length :=
+    Nat.mul_le_mul_right _ inOpts
+  rw [atIndex]
+  rw [Nat.succ_mul] at bound
+  omega
+
+/-- Every `.text` section of `rest` in `thunks :: rest` is placed at or past the end of the
+thunks in section 0 of `thunks`. The proof unfolds the `.text` run of `imageLayout` and applies
+`placeRun_le` to the tail after section `(0, 0)`. -/
+private theorem thunks_text_section_above {rest : List Object} {opts : LinkOptions}
+    {thunk : Thunk} {imports : List DynImport} {code : Nat}
+    (codeAt : sectionAddress (imageLayout (importObject opts.machine thunk imports :: rest) opts)
+      0 0 = some code) :
+    ∀ {position : Nat} {obj : Object} {secIdx : Nat} {sec : Section} {addr : Nat},
+      rest[position]? = some obj → obj.sections[secIdx]? = some sec → sec.kind = .text →
+      sectionAddress (imageLayout (importObject opts.machine thunk imports :: rest) opts)
+        (position + 1) secIdx = some addr →
+      code + imports.length * thunk.bytes.length ≤ addr := by
+  let textStart : Nat := alignUp opts.base opts.pageSize
+  let textSec : Section :=
+    { name := ".text", kind := .text, align := 8,
+      bytes := (List.replicate imports.length thunk.bytes).flatten }
+  let tailRefs : List SectionRef :=
+    ((sectionRefs rest).filter fun ref => ref.sec.kind = .text).map fun ref =>
+      { ref with object := ref.object + 1 }
+  let textCode : Nat := alignUp textStart 8
+  have textRefs : (sectionRefs (importObject opts.machine thunk imports :: rest)).filter
+      (fun ref => ref.sec.kind = .text) =
+      { object := 0, index := 0, sec := textSec } :: tailRefs := by
+    simp only [sectionRefs_cons, importObject, List.zipIdx_cons, List.zipIdx_nil, List.map_cons,
+      List.map_nil, List.cons_append, List.nil_append, List.filter_cons, List.filter_map, textSec]
+    rfl
+  let textPlaced : List Placed :=
+    { ref := { object := 0, index := 0, sec := textSec }, addr := textCode } ::
+      placeRun (textCode + imports.length * thunk.bytes.length) tailRefs
+  let textRun : KindRun :=
+    { kind := .text, start := textStart, placed := textPlaced, stop := runEnd textStart textPlaced }
+  have runsEq : imageLayout (importObject opts.machine thunk imports :: rest) opts =
+      textRun :: layoutRuns (sectionRefs (importObject opts.machine thunk imports :: rest))
+        opts.pageSize textRun.stop [.rodata, .data, .bss] := by
+    simp only [imageLayout, kindOrder, layoutRuns, textRefs, placeRun, textRun, textPlaced,
+      textStart, textCode]
+    rw [show textSec.bytes.length = imports.length * thunk.bytes.length from
+      length_flatten_replicate imports.length thunk.bytes]
+  -- `sectionAddress runs 0 0` hits the head of `textRun.placed`, fixing `code = textCode`
+  have codeEq : code = textCode := by
+    have found : sectionAddress (imageLayout (importObject opts.machine thunk imports :: rest) opts)
+        0 0 = some textCode := by
+      simp [sectionAddress, runsEq, textRun, textPlaced]
+    rw [found] at codeAt
+    exact (Option.some.inj codeAt).symm
+  intro position obj secIdx sec addr objAt secAt isText addrAt
+  simp only [sectionAddress, Option.map_eq_some_iff] at addrAt
+  obtain ⟨placed, placedFound, rfl⟩ := addrAt
+  have placedMem := List.mem_of_find?_eq_some placedFound
+  have placedProps := List.find?_some placedFound
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at placedProps
+  -- `placed` cannot lie in `.rodata`, `.data`, or `.bss`, because its section is `.text`
+  have inTextRun : placed ∈ textPlaced := by
+    rw [runsEq, List.flatMap_cons, List.mem_append] at placedMem
+    rcases placedMem with inText | inOther
+    · exact inText
+    · obtain ⟨run, runMem, inRun⟩ := List.mem_flatMap.mp inOther
+      have kindNotText : run.kind ≠ .text := by
+        simp only [layoutRuns, List.mem_cons, List.not_mem_nil, or_false] at runMem
+        rcases runMem with h | h | h <;> simp [h]
+      have refIn := mem_placeRun ((layoutRuns_placed run runMem) ▸ inRun)
+      simp only [List.mem_filter, decide_eq_true_eq] at refIn
+      obtain ⟨obj', obj'At, sec'At⟩ := mem_sectionRefs refIn.1
+      rw [placedProps.1, show (importObject opts.machine thunk imports :: rest)[position + 1]? =
+          rest[position]? from rfl, objAt] at obj'At
+      cases obj'At
+      rw [placedProps.2, secAt] at sec'At
+      cases sec'At
+      exact absurd (refIn.2.symm.trans isText) kindNotText
+  rcases List.mem_cons.mp inTextRun with isHead | inTail
+  · have : placed.ref.object = 0 := by rw [isHead]
+    omega
+  · rw [codeEq]; exact placeRun_le inTail
+
+/-- When `opts.imports` is empty, `linkImports` is `link (opts.prelude ++ objects) opts` and
+produces an image with no imports. -/
+theorem linkImports_empty {objects : List Object} {opts : LinkOptions} {image : Image}
+    (empty : opts.imports = []) (links : linkImports objects opts = .ok image) :
+    link (opts.prelude ++ objects) opts = .ok image ∧ image.imports = [] := by
+  have isEmpty : opts.imports.isEmpty = true := by simp [empty]
+  simp only [linkImports, isEmpty, ite_true] at links
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, noImports⟩ :=
+    link_ok ⟨opts.prelude ++ objects, opts, image, links⟩
+  exact ⟨links, noImports⟩
+
+/-- When `opts.imports` is not empty, `linkImports` links `importObject opts.machine thunk opts.imports`
+before `opts.prelude ++ objects`, keeps its segments, entry and position independence, maps each
+import to its exported thunk at object 0, section 0, and places every `.text` section and symbol of
+`opts.prelude ++ objects` at or past the end of the thunks. -/
+theorem linkImports_nonempty {objects : List Object} {opts : LinkOptions} {image : Image}
+    (nonempty : opts.imports ≠ []) (links : linkImports objects opts = .ok image) :
+    ∃ thunk baseImage resolution runs code slots,
+      LinkedImports objects opts image thunk baseImage resolution runs code slots := by
+  have notEmpty : opts.imports.isEmpty = false := List.isEmpty_eq_false_iff.mpr nonempty
+  unfold linkImports at links
+  simp only [notEmpty, Bool.false_eq_true, ite_false] at links
+  rcases hThunk : thunkOf opts.machine with _ | thunk
+  · simp [hThunk, throw, throwThe, MonadExceptOf.throw] at links
+  rw [hThunk] at links
+  simp only [bind, Except.bind] at links
+  rcases hBase : link (importObject opts.machine thunk opts.imports :: opts.prelude ++ objects) opts with
+    err | baseImage
+  · rw [hBase] at links; cases links
+  rw [hBase] at links
+  dsimp only at links
+  let thunks : Object := importObject opts.machine thunk opts.imports
+  let runs : List KindRun := imageLayout (thunks :: opts.prelude ++ objects) opts
+  rcases hCode : sectionAddress runs 0 0 with _ | code
+  · simp only [runs, thunks] at hCode; rw [hCode] at links; cases links
+  simp only [runs, thunks] at hCode
+  rw [hCode] at links
+  rcases hSlots : sectionAddress runs 0 1 with _ | slots
+  · simp only [runs, thunks] at hSlots; rw [hSlots] at links; cases links
+  simp only [runs, thunks] at hSlots
+  rw [hSlots] at links
+  simp only [pure, Except.pure, Except.ok.injEq] at links
+  subst links
+  obtain ⟨_, resolution, resolved, -, -, -, -, -, -, -, -⟩ :=
+    link_ok ⟨thunks :: opts.prelude ++ objects, opts, baseImage, hBase⟩
+  refine ⟨thunk, baseImage, resolution, runs, code, slots,
+    { thunkIs := hThunk, thunkPos := thunkOf_bytes_pos hThunk, runsIs := rfl, baseOk := hBase,
+      resolved, codeAt := hCode, slotsAt := hSlots, segments := rfl, entry := rfl,
+      positionIndependent := rfl, machine := rfl, importsEq := rfl, importsLength := by simp,
+      importEach := fun i inImg inOpts => ?_,
+      textSectionAbove := fun objAt secAt isText addrAt =>
+        thunks_text_section_above hCode objAt secAt isText addrAt,
+      textSymbolAbove := fun objAt symAt defined secAt isText => ?_ }⟩
+  · have symFound : thunks.symbols[i]? = some
+        { name := opts.imports[i].symbol, def? := some (0, i * thunk.bytes.length),
+          global := true, size := thunk.bytes.length } := by
+      simp only [thunks, importObject]
+      rw [List.getElem?_append_left (by simp; exact inOpts), List.getElem?_map,
+        List.getElem?_zipIdx, List.getElem?_eq_getElem inOpts]
+      simp
+    obtain ⟨ex, exFound, addrEq, defAddr⟩ := resolve_find resolved (position := 0) rfl symFound rfl
+    obtain ⟨base, baseAt, exEq⟩ := defAddr (0, i * thunk.bytes.length) rfl
+    rw [Nat.zero_add, hCode] at baseAt; cases baseAt
+    simp only [List.getElem_map, List.getElem_zipIdx, Nat.zero_add]
+    exact ⟨trivial, trivial, trivial, trivial, symFound, ex, exFound, exEq, addrEq.trans exEq⟩
+  · have objAtAll : (thunks :: opts.prelude ++ objects)[_ + 1]? = some _ := objAt
+    obtain ⟨addr, addrAt, addrEq⟩ :=
+      resolve_def_addr resolved (position := _ + 1) objAtAll symAt defined
+    rw [Nat.zero_add] at addrAt
+    have secAboveAddr := thunks_text_section_above hCode objAt secAt isText addrAt
+    refine ⟨by rw [addrEq]; omega, fun global => ?_⟩
+    obtain ⟨ex, exFound, exAddr, -⟩ :=
+      resolve_find resolved (position := _ + 1) objAtAll symAt global
+    exact ⟨ex, exFound, exAddr.symm⟩
+
+/-- Characterizes every successful `linkImports objects opts = .ok image`, covering both the
+import-free case (`link (opts.prelude ++ objects) opts = .ok image`) and the nonempty-import case
+(`LinkedImports`). -/
+theorem linkImports_ok {objects : List Object} {opts : LinkOptions} {image : Image}
+    (links : linkImports objects opts = .ok image) :
+    (opts.imports = [] ∧ link (opts.prelude ++ objects) opts = .ok image ∧ image.imports = []) ∨
+      (opts.imports ≠ [] ∧ ∃ thunk baseImage resolution runs code slots,
+        LinkedImports objects opts image thunk baseImage resolution runs code slots) := by
+  by_cases empty : opts.imports = []
+  · exact Or.inl ⟨empty, linkImports_empty empty links⟩
+  · exact Or.inr ⟨empty, linkImports_nonempty empty links⟩
 
 end Millipede.Linker

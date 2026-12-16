@@ -12,6 +12,9 @@ an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`, in wh
 of the image is mapped at its address plus the base, execution starts at the image's entry plus
 the base, each import is at its thunk plus the base and the word Windows writes for it comes from
 the background. `ObjectFormat.pe_verified` then proves `ObjectFormat.Verified` for PE.
+`load_mappings`, `load_bias_aligned`, `load_stdHandles` and `slotBytes_outside` record the
+disjointness, size and address bounds, base alignment, standard handles and non-slot byte
+preservation of the loader.
 
 The proof follows the loader through the file. `header_reads` reads the fields of the headers it
 uses, `readSectionHeaders` the section table, `mapping_image` each segment's mapping, and
@@ -506,6 +509,96 @@ theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loa
   obtain ⟨imports, -, loads⟩ := bind_eq_ok.mp loads
   simp only [pure, Except.pure, Except.ok.injEq] at loads; subst loads
   exact stackPlaced_ofSegments checked _ 0
+
+/-- At any address outside every `bias + imp.slot .. bias + imp.slot + 8` interval, `slotBytes`
+returns the original byte. -/
+theorem slotBytes_outside {config : LoadConfig} {bias : Nat} {imports : List ImageImport}
+    {bytes : Nat → UInt8} {addr : Nat}
+    (outside : ∀ imp ∈ imports, addr < bias + imp.slot ∨ bias + imp.slot + 8 ≤ addr) :
+    slotBytes config bias imports bytes addr = bytes addr := by
+  have notIn : (imports.any fun imp => inSlot bias imp addr) = false := by
+    simp only [List.any_eq_false, inSlot, Bool.and_eq_true, decide_eq_true_eq, not_and]
+    intro imp mem
+    have apart : addr < bias + imp.slot ∨ bias + imp.slot + 8 ≤ addr := outside imp mem
+    omega
+  simp [slotBytes, notIn]
+
+/-- Parts extracted from a successful `load config file = .ok loaded`: base alignment, distinct
+stream handles, section checks, stack placement, disjointness, and mappings. -/
+private theorem load_parts {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) :
+    let pe : Nat := readLe file 0x3C 4
+    let mapped := ((List.range (readLe file (pe + 6) 2)).map fun k =>
+      readSectionHeader file (pe + 24 + readLe file (pe + 20) 2 + sectionHeaderSize * k)).filter
+      (·.virtualAddress ≠ readLe file (pe + 24 + 120) 4)
+    config.loadBias % 0x10000 = 0 ∧ (config.stdHandles.length = 3 ∧ config.stdHandles.Nodup) ∧
+      (∀ header ∈ mapped, sectionProblem file config.loadBias header = none) ∧
+      StackPlaced 8 config loaded ∧
+      disjointRegions (loaded.mappings.map Mapping.region) = true ∧
+      loaded.mappings = mapped.map (sectionMapping file config.loadBias) ++ [stackMapping config] ∧
+      loaded.stdHandles = config.stdHandles := by
+  unfold load at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or] at loads
+  obtain ⟨-, -, -, -, -, -, -, aligned, handles, loads⟩ := loads
+  split at loads
+  · simp only [bind_eq_ok, throw_eq_ok, false_and, exists_false] at loads
+  rename_i noProblem
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false, false_or] at loads
+  obtain ⟨⟨⟩, checked, disjoint, loads⟩ := loads
+  split at loads <;> try (simp [throw_eq_ok] at loads; done)
+  obtain ⟨imports, -, loads⟩ := bind_eq_ok.mp loads
+  simp only [pure, Except.pure, Except.ok.injEq] at loads
+  subst loads
+  refine ⟨by omega, ⟨?_, ?_⟩, ?_, stackPlaced_ofSegments checked _ 0, by simpa using disjoint,
+    by simp [Loaded.ofSegments], by simp [Loaded.ofSegments]⟩
+  · by_cases len3 : config.stdHandles.length = 3
+    · exact len3
+    · exact absurd (Or.inl len3) handles
+  · by_cases nodup : config.stdHandles.Nodup
+    · exact nodup
+    · exact absurd (Or.inr (by simp [nodup])) handles
+  · cases filtered : _root_.List.filterMap (sectionProblem file config.loadBias) _ with
+    | nil => intro header mem; exact List.filterMap_eq_nil_iff.mp filtered header mem
+    | cons first rest => exfalso; exact noProblem first (by rw [filtered]; rfl)
+
+/-- The PE loader refuses a base that is not a multiple of 64 KiB, so every successful load has
+a load bias divisible by `0x10000` and therefore by `pageSize`. -/
+theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) :
+    config.loadBias % 0x10000 = 0 ∧ pageSize ∣ config.loadBias :=
+  let mod64k := (load_parts loads).1
+  ⟨mod64k, Nat.dvd_trans (by decide : pageSize ∣ 0x10000) (Nat.dvd_of_mod_eq_zero mod64k)⟩
+
+/-- Every state the PE loader produces holds three distinct standard stream handles. -/
+theorem load_stdHandles {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) :
+    loaded.stdHandles.length = 3 ∧ loaded.stdHandles.Nodup :=
+  let parts := load_parts loads
+  parts.2.2.2.2.2.2 ▸ parts.2.1
+
+/-- **What the loader of Windows checks of the mappings it gives**: no two overlap, and each covers
+its file bytes and ends at or below `2^47`. The proof reads `disjointRegions`, `sectionProblem` on
+each mapped section, and `stackPlaced_ofSegments` for the stack from `load_parts`. -/
+theorem load_mappings {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) :
+    disjointRegions (loaded.mappings.map Mapping.region) = true ∧
+      ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
+        mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
+  obtain ⟨-, -, eachProblem, stack, disjoint, mappingsEq, -⟩ := load_parts loads
+  refine ⟨disjoint, fun mapping member => ?_⟩
+  rw [mappingsEq, List.mem_append, List.mem_map, List.mem_singleton] at member
+  rcases member with ⟨header, headerMem, rfl⟩ | rfl
+  · have noProb := eachProblem header headerMem
+    dsimp only [sectionProblem] at noProb
+    split at noProb; · cases noProb
+    split at noProb; · cases noProb
+    split at noProb; · cases noProb
+    simp only [sectionMapping, List.length_take, List.length_drop]
+    omega
+  · simp only [stackMapping, List.length_nil]
+    have stackSizeLe : config.stackSize ≤ config.stackTop := stack.2.1
+    have stackTopLe : config.stackTop ≤ 2 ^ 47 := stack.2.2.1.2
+    omega
 
 end Millipede.Pe
 

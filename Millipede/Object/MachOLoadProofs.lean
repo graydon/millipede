@@ -12,6 +12,8 @@ an image that `imageFits` accepts, the state it gives is `Loaded.ofImage`, in wh
 of the image is mapped at its address plus the slide, execution starts at the image's entry plus
 the slide, each import is at its stub plus the slide and the word dyld writes for it comes from
 the background. `ObjectFormat.macho_verified` then proves `ObjectFormat.Verified` for Mach-O.
+`load_disjoint`, `load_bias_aligned`, `load_mappings` and `slotOverlay_outside` record the
+disjointness, alignment, size and address bounds, and non-slot byte preservation of the loader.
 
 The proof follows the loader through the file. `executable_commands` walks the load commands,
 `mapped_commands` finds the image's segment commands among them, `segmentMapping_image` reads
@@ -956,6 +958,179 @@ theorem load_stackPlaced {config : LoadConfig} {file : List UInt8} {loaded : Loa
     · exact placed _ _
     · simp only [StackPlaced, Loaded.ofSegments, Memory.writable] at placed ⊢
       exact placed _ 0
+
+/-- At any address outside every `slot..slot+8` interval, `slotOverlay` returns the original byte. -/
+theorem slotOverlay_outside {background : Nat → UInt8} {slots : List Nat}
+    {bytes : Nat → UInt8} {addr : Nat}
+    (outside : ∀ slot ∈ slots, addr < slot ∨ slot + 8 ≤ addr) :
+    slotOverlay background slots bytes addr = bytes addr := by
+  have notIn : slots.any (fun slot => slot ≤ addr && addr < slot + 8) = false := by
+    simp only [List.any_eq_false, Bool.and_eq_true, decide_eq_true_eq, not_and]
+    intro slot mem
+    have apart : addr < slot ∨ slot + 8 ≤ addr := outside slot mem
+    omega
+  simp [slotOverlay, notIn]
+
+/-- The Mach-O loader refuses a slide that is not a multiple of the page size, so every
+successful load has a page-aligned load bias. -/
+theorem load_bias_aligned {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) : config.loadBias % pageSize = 0 := by
+  unfold load at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+    false_or] at loads
+  obtain ⟨-, -, -, -, aligned, -⟩ := loads
+  omega
+
+/-- Every state the Mach-O loader produces has pairwise disjoint mapping regions. -/
+theorem load_disjoint {config : LoadConfig} {file : List UInt8} {loaded : Loaded}
+    (loads : load config file = .ok loaded) :
+    disjointRegions (loaded.mappings.map Mapping.region) = true := by
+  unfold load at loads
+  simp only [ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and, exists_false, and_false,
+    false_or] at loads
+  obtain ⟨-, -, -, -, -, loads⟩ := loads
+  split at loads
+  · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at loads; cases loads
+  all_goals
+    iterate 4 (split at loads <;> try (rw [throw_eq_ok] at loads; cases loads))
+    simp only [bind_eq_ok] at loads
+    obtain ⟨⟨⟩, -, loads⟩ := loads
+    rw [ite_eq_ok] at loads
+    rcases loads with ⟨bad, hBad⟩ | ⟨disjoint, loads⟩
+    · simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hBad; cases hBad
+    obtain ⟨imports, -, loads⟩ := bind_eq_ok.mp loads
+    split at loads <;> simp only [pure, Except.pure, Except.ok.injEq] at loads <;> subst loads <;>
+      simpa using disjoint
+
+/-- The last section of a segment that fits ends at the end of the segment's memory range. -/
+private theorem segmentSections_last_end {count : Nat} {placed : PlacedSegment}
+    (fits : PlacedFits count placed) :
+    let last := (segmentSections count placed).getLastD default
+    last.addr + last.size = placed.segment.vaddr + placed.segment.memSize := by
+  obtain ⟨-, ⟨inside, -⟩, stubs, words⟩ := fits
+  unfold segmentSections
+  split
+  · simp [executableSection]
+  · rename_i nonzero
+    cases kind : placed.segment.kind
+    · have := stubs nonzero kind
+      simp [executableSection, restSection, kind, stubSize] at *; omega
+    · simp [executableSection, kind]
+    · have := words nonzero kind
+      simp [executableSection, restSection, kind] at *; omega
+    · simp [executableSection, kind]
+
+/-- Each element of a list of commands appears with its trailing bytes in `suffixes`. -/
+private theorem mem_suffixes {cmds : List (List UInt8)} {rest cmd : List UInt8}
+    (mem : cmd ∈ cmds) : ∃ tail, cmd ++ tail ∈ suffixes cmds rest := by
+  induction cmds with
+  | nil => cases mem
+  | cons first later ih =>
+    rcases List.mem_cons.mp mem with rfl | inLater
+    · exact ⟨later.flatten ++ rest, List.mem_cons_self⟩
+    · obtain ⟨tail, memTail⟩ := ih inLater
+      exact ⟨tail, List.mem_cons_of_mem _ memTail⟩
+
+/-- When `filterMap` yields no `some`, every element of the list maps to `none`. -/
+private theorem head?_filterMap_none {α β : Type} {f : α → Option β} {items : List α}
+    (noneHead : (items.filterMap f).head? = none) : ∀ item ∈ items, f item = none := by
+  cases filtered : items.filterMap f with
+  | nil =>
+    intro item mem
+    exact List.filterMap_eq_nil_iff.mp filtered item mem
+  | cons first rest =>
+    rw [filtered] at noneHead
+    cases noneHead
+
+/-- Loading the executable written for an image that `imageFits` accepts succeeds only when every
+image segment command passes `segmentProblem`. -/
+private theorem imageSuffixes_segmentProblem {config : LoadConfig} {image : Image}
+    {loaded : Loaded} (fits : imageFits image = true)
+    (loads : load config (executableBytes image) = .ok loaded) :
+    ∀ cmd ∈ imageSuffixes image,
+      segmentProblem (executableBytes image) config.loadBias cmd = none := by
+  obtain ⟨code, rest, fit⟩ := imageFits_fits fits
+  have commands := fit.commands
+  have few := length_le_flatten (lists := executableCommands image)
+    (fun cmd mem => by have := (executableCommands_sized image cmd mem).2; omega)
+  have header := executableBytes_split image ▸ headerBytes_readsBack (fileType := mhExecute)
+    (ncmds := (executableCommands image).length)
+    (sizeofcmds := (executableCommands image).flatten.length) (flags := executableFlags)
+    ⟨by decide, by simp only [pageSize, headerSize] at commands; omega, by decide⟩
+    ((executableCommands image).flatten ++ executableTail image)
+  obtain ⟨mapped, zero, edit, segments, -⟩ := executable_mapped image
+  have mappedEq : (zero :: (imageSuffixes image ++ [edit])).filter
+      (fun x => decide ¬readLe x 64 4 = 0) = imageSuffixes image := by rw [← segments]; exact mapped
+  unfold load at loads
+  simp only [header.magic, header.cpu, header.fileType, header.ncmds, header.flags,
+    executable_commands, segments, ne_eq, not_true_eq_false, ite_false, mappedEq,
+    executableFlags, Nat.reduceDiv, Nat.reduceMod, ite_eq_ok, bind_eq_ok, throw_eq_ok, false_and,
+    exists_false, and_false, false_or] at loads
+  obtain ⟨-, loads⟩ := loads
+  cases hProb : ((imageSuffixes image).filterMap
+      (segmentProblem (executableBytes image) config.loadBias)).head? with
+  | some p => simp only [hProb, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at loads; cases loads.2
+  | none => exact head?_filterMap_none hProb
+
+/-- **What the loader of macOS guarantees of the mappings it gives for an image that fits**: no
+two mappings overlap, and each covers its file bytes and ends at or below `2^47`. The proof uses
+`load_disjoint`, `load_executableBytes` to identify the mappings, `load_stackPlaced` for the stack,
+and `segmentProblem` on each image segment command for the `2^47` bound. -/
+theorem load_mappings {config : LoadConfig} {image : Image} {loaded : Loaded}
+    (fits : imageFits image = true)
+    (loads : load config (executableBytes image) = .ok loaded) :
+    disjointRegions (loaded.mappings.map Mapping.region) = true ∧
+      ∀ mapping ∈ loaded.mappings, mapping.bytes.length ≤ mapping.region.size ∧
+        mapping.region.base + mapping.region.size ≤ 2 ^ 47 := by
+  refine ⟨load_disjoint loads, ?_⟩
+  obtain ⟨code, rest, fit⟩ := imageFits_fits fits
+  have asImage : loaded = Loaded.ofImage config image := load_executableBytes fits loaded loads
+  have stack : StackPlaced 0 config loaded := load_stackPlaced loads
+  have problems := imageSuffixes_segmentProblem fits loads
+  intro mapping member
+  rw [asImage] at member
+  have mappingsEq : (Loaded.ofImage config image).mappings =
+      image.segments.map (imageMapping config.loadBias) ++ [stackMapping config] := by
+    unfold Loaded.ofImage
+    simp only [fit.pie, ite_true]
+    split <;> rfl
+  rw [mappingsEq, List.mem_append, List.mem_map, List.mem_singleton] at member
+  rcases member with ⟨seg, segMem, rfl⟩ | rfl
+  · refine ⟨(fit.each seg segMem).2.1, ?_⟩
+    rw [← placeSegments_segments pageSize pageSize image.segments] at segMem
+    obtain ⟨placed, placedMem, rfl⟩ := List.mem_map.mp segMem
+    obtain ⟨index, indexLt, placedAt⟩ := List.mem_iff_getElem.mp placedMem
+    change index < (placedImage image).length at indexLt
+    change (placedImage image)[index] = placed at placedAt
+    have lenEq : (placedImage image).length = image.segments.length :=
+      placeSegments_length pageSize pageSize image.segments
+    have inZip : (index, placed) ∈ (List.range image.segments.length).zip (placedImage image) :=
+      List.mem_iff_getElem.mpr ⟨index, by simp [lenEq]; omega, by
+        simp [List.getElem_zip, placedAt]⟩
+    obtain ⟨tail, suffixMem⟩ := mem_suffixes
+      (rest := (linkEditCommands image).flatten ++ executableTail image)
+      (List.mem_map.mpr ⟨(index, placed), inZip, rfl⟩)
+    have noProblem := problems _ suffixMem
+    dsimp only [segmentProblem] at noProblem
+    split at noProblem; · cases noProblem
+    split at noProblem; · cases noProblem
+    rename_i notOutside
+    split at noProblem; · cases noProblem
+    split at noProblem; · cases noProblem
+    have placedFit : PlacedFits image.imports.length placed := placedFits fit placedMem
+    have read := SegmentCommand.readsBack (imageSegmentCommand_fits (index := index) placedFit) tail
+    have lastEnd := segmentSections_last_end placedFit
+    rw [read.sections] at notOutside
+    simp only [not_or] at notOutside
+    have notLess := notOutside.2
+    change ¬ (_ < ((segmentSections image.imports.length placed).getLastD default).addr +
+      ((segmentSections image.imports.length placed).getLastD default).size) at notLess
+    simp only [imageMapping]
+    omega
+  · simp only [stackMapping, List.length_nil]
+    have stackSizeLe : config.stackSize ≤ config.stackTop := stack.2.1
+    have stackTopLe : config.stackTop ≤ 2 ^ 47 := stack.2.2.1.2
+    omega
 
 end Millipede.MachO
 
