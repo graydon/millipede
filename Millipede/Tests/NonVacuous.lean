@@ -608,7 +608,7 @@ theorem bumper_obligations :
     subst this
     rcases grows with below | ⟨answer, extended⟩
     · exact ⟨n + 1, rfl, below⟩
-    · simp [Reactor.Continues, extended, Reactor.cutAtExit, X64.linuxToolchain, exitCall,
+    · simp [Reactor.Continues, extended, Reactor.cutAtExit, exitCall,
         linuxSyscallExits, Backend.linuxExits] at continues
 
 /-- The source reactor of `bumper` never gets stuck, under every oracle. -/

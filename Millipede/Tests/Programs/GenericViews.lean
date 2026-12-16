@@ -47,6 +47,7 @@ mp def fill (s : &mut [T]) (x : &T) : Unit := do
   for y in &mut s do
     y := x
 
+set_option mp.autoProve false in
 public mp def putAll (w : &mut Writer T) (src : &[T]) requires w.pos + src.len ≤ w.end
     ensures w'.written = w.written ++ src.toList : Unit := do
   for x in src invariant pref _ => w'.lo = w.lo + pref.length ∧ w'.hi = w.hi ∧

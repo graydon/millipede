@@ -71,8 +71,6 @@ public structure Row (T : Type) (n : Nat) where
   len : UInt64
   deriving Data
 
-mp def rowLen (r : &(Row T n)) : UInt64 := r.len
-
 mp def outerLen (v : &(Vec (Row T n) m)) : usize := vlen (&v)
 
 mp def firstRowLen (v : &(Vec (Row T n) m)) requires 0 < m : UInt64 := do

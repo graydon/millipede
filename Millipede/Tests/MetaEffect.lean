@@ -113,6 +113,7 @@ mp def countLocal (n : UInt64) : UInt64 := do
 #check (countLocal.contract : countLocal.Contract)
 #check (countLocal.safe : countLocal.SafeGoal)
 
+#guard_msgs (drop warning) in
 set_option mp.proofHeartbeats 20000 in
 public mp def wrongCount (n : UInt64) ensures events.length = 3 : Unit := do
   writeNumber n

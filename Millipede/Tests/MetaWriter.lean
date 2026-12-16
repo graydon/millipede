@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Tests.MetaSlice
+public import Millipede.Meta
 open Millipede
 
 /-!
@@ -131,11 +131,14 @@ mp def unbound (out : &mut [UInt8]) : Unit := do
   let w := out.writer
   w.put 1
 
+-- a cursor function used only to check the writer-as-cursor refusal without importing `MetaSlice`
+mp def takeCursor (c : &mut Cursor UInt8) : Unit := c.advance 0
+
 /-- error: this parameter takes a cursor, and `w` is a writer -/
 #guard_msgs in
-mp def writerAsCursor (out : &mut [UInt8]) requires 3 ≤ out.len : UInt64 := do
+mp def writerAsCursor (out : &mut [UInt8]) requires 3 ≤ out.len : Unit := do
   let mut w := out.writer
-  MetaSlice.word (&mut w)
+  takeCursor (&mut w)
 
 /-- error: this parameter takes a writer, and `c` is a cursor -/
 #guard_msgs in

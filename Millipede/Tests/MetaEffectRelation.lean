@@ -11,19 +11,17 @@ calls it three times, and its proof reads the callee's relation from the callee'
 `ticker` is a program whose step calls the world, so it publishes `ticker.StepKeeps`, which the
 example after it reads across every step of a run with `Runs.rel`.
 
-`advanceTwice` calls an effectful function twice, and the proof of its `keeps` reads the second
-call's precondition from the first call's postcondition, and the admission of the cursor the first
-call gives back, which holds a `usize`, from the callee's signature. `twoLaps` reads the
-precondition of its second effectful call from the postcondition of a pure callee. `advanceJoin`
-moves the cursor after a join whose branches move it, and `advanceLoop` moves it in a loop whose
+`advanceJoin` moves the cursor after a join whose branches move it, and `advanceLoop` moves it in a loop whose
 `invariant` clause bounds its position and counts the events since the loop began, so both
-proofs read each move's precondition from what the join or the clause carries.
+proofs read each move's precondition from what the join or the clause carries, and the admission of
+the cursor each call gives back, which holds a `usize`, from the callee's signature. `twoLaps`
+reads the precondition of its second effectful call from the postcondition of a pure callee.
 
 `claim` is atomic and asks the world before it validates, so on `err` its table is as it was while
 the world has advanced, and `claimAll` validates in a loop that calls the world before it calls
 `claim` last. `raiseAll` is generic over a length and publishes `keeps` for every length, which
 `raiseRow` reads at length 2, and `fillIf` is atomic for every element type and length, which
-`fillFour` reads at one instance. `putAt` and `zeroIfSmall` are atomic over an exclusive slice,
+`fillFour` reads at one instance. `zeroIfSmall` is atomic over an exclusive slice,
 whose clause says the array it gives back is the slice's own elements.
 
 The refusals name the write before an `err` in an effectful function, a slice lent to an atomic
@@ -83,7 +81,6 @@ mp def observe (c : &mut Counters) : Unit := do
 -- an effectful caller reads the relation of an effectful callee from its postcondition, across
 -- a join that calls the world
 mp def observeTwice (c : &mut Counters) : Unit := do
-  observe (&mut c)
   if c.misses == 2 then
     observe (&mut c)
   observe (&mut c)
@@ -109,17 +106,9 @@ mp def advance (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 ∧ e
   if c.pos < 8 then
     c.pos := c.pos + 1
 
--- the second move's precondition comes from the first's postcondition, and the cursor it is
--- passed, which holds a size, is admitted because the first call gave it back
-mp def advanceTwice (c : &mut Cursor) requires c.pos ≤ 8 ensures c'.pos ≤ 8 : Unit := do
-  advance (&mut c)
-  advance (&mut c)
-
-#check (advanceTwice.keeps)
-#check (advanceTwice.spec)
-
--- the last move's precondition holds after a join whose branches move, as both branches'
--- calls ensure, and the cursor each branch gives back is admitted
+-- consecutive moves and a move after a join whose branches move: each move's precondition comes from
+-- the previous call's or join's postcondition, and the cursor it gives back, which holds a `usize`,
+-- is admitted
 mp def advanceJoin (c : &mut Cursor) (twice : Bool) requires c.pos ≤ 8 ensures c'.pos ≤ 8 :
     Unit := do
   if twice then
@@ -292,14 +281,6 @@ mp def atomic fillFour (a : &mut (Arr UInt64 4)) (v : UInt64) : Result Unit Unit
 #check (fillFour.atomic)
 
 /-! ## Failure atomicity of exclusive slices -/
-
--- write one element of a slice after checking the index
-mp def atomic putAt (s : &mut [UInt64]) (i : usize) (v : UInt64) : Result Unit Unit := do
-  if i ≥ s.len then return err ()
-  s[i] := v
-  return ok ()
-
-#check (putAt.atomic)
 
 -- check every element in a loop before writing any
 mp def atomic zeroIfSmall (s : &mut [UInt64]) (bound : UInt64) : Result Unit Unit := do

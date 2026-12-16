@@ -35,6 +35,7 @@ set_option experimental.vcgen true
 
 /-! ## The functions of the language document -/
 
+set_option mp.autoProve false in
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
   for i in (0 : UInt64)...<3 do

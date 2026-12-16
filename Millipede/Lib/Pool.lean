@@ -41,6 +41,7 @@ and holds `v`, and every other cell is as full as it was. -/
 @[expose] public def AllocOk (p : Pool8) (v : UInt64) (k : Nat) (q : Pool8) : Prop :=
   k < 8 ∧ q.Owns k ∧ q.cells[k]? = some v ∧ ∀ j, j ≠ k → (q.Owns j ↔ p.Owns j)
 
+set_option mp.autoProve false in
 public mp def alloc (p : &mut Pool8) (v : UInt64)
     ensures (∀ k, result = ok k → k < 8 ∧ p'.Owns k ∧ (p'.cells[k]?).map (·.toNat) = some v ∧
         ∀ j, j ≠ k → (p'.Owns j ↔ p.Owns j)) ∧
@@ -85,6 +86,7 @@ public mp def get (p : &Pool8) (k : usize) requires k < 8 ∧ p.Owns k
     ensures (p.cells[k]?).map (·.toNat) = some result : UInt64 :=
   p.cells[k]
 
+set_option mp.autoProve false in
 public mp def free (p : &mut Pool8) (k : usize) requires k < 8 ∧ p.Owns k
     ensures (p.cells[k]?).map (·.toNat) = some result ∧ ¬ p'.Owns k ∧
       (∀ j, j ≠ k → (p'.Owns j ↔ p.Owns j)) : UInt64 := do
