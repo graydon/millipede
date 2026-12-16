@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Target.A64.SelLaws
-public import Millipede.Target.A64.SelPatternsFrame
+public import Millipede.Target.A64.SelPatternsIdx
 public import Millipede.Backend.SelCompose
 
 /-!
@@ -28,10 +28,9 @@ theorem patterns : target.Patterns where
   frameAddr_runs := frameAddr_runs
   load_runs := load_runs
   store_runs := store_runs
-  -- the target has no indexed addressing, so selection refuses indexed accesses
-  loadIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
-  storeIdx_runs _ _ _ _ _ _ _ _ _ _ _ _ _ _ h := by cases h
-  idx_noLabels _ := ⟨fun _ _ _ _ _ _ _ h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h)⟩
+  loadIdx_runs := loadIdx_runs
+  storeIdx_runs := storeIdx_runs
+  idx_noLabels := idx_noLabels
   jnz_runs := jnz_runs
   jcmp_runs := jcmp_runs
   pieces_noLabels := pieces_noLabels

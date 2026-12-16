@@ -185,7 +185,7 @@ checks describes.
 main theorems beneath them, and the build fails if the list differs from `propext`,
 `Classical.choice` and `Quot.sound`. It prints those of the AArch64 and RISC-V 64 headlines too,
 which also rest on the axioms `bv_decide` adds for the lemmas on the encodings of their
-instructions, eleven for AArch64.
+instructions, twelve for AArch64.
 
 ## The trusted base
 
@@ -920,7 +920,7 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
-For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndexPass` of
+For a target whose `RegConv` has `indexed`, which are x86-64 and AArch64, `fuseIndexPass` of
 `Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
 location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
 before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
@@ -963,10 +963,13 @@ prologue, and `run_composes` answers one Lin instruction at a time with `selectS
 `call_pattern`, `syscall_pattern` or `selectReturn`, keeping the machine in agreement with Lin at
 the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
 
-x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, and
-`X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for `X64.target`, which
-the linker's proofs read. AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct` the same way. No open claim states what
-selection achieves.
+x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, with
+`X64.Sel.loadIdx_runs` and `X64.Sel.storeIdx_runs` of `Target/X64/SelOkIdx.lean` for indexed loads
+and stores, and `X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for
+`X64.target`, which the linker's proofs read. AArch64 proves `A64.loadIdx_runs` and
+`A64.storeIdx_runs` in `Target/A64/SelPatternsIdx.lean` for register-offset accesses and their
+`addrIdx` fallback, and AArch64 and RISC-V prove `A64.select_correct` and `RV64.select_correct`
+the same way. No open claim states what selection achieves.
 
 The x86-64 patterns of an ALU operation and of a multiplication compute in the destination's
 register when the destination is a register that the right operand does not read, and in `r11`
@@ -1456,6 +1459,7 @@ under `Millipede/` that holds each.
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
 | `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
+| `A64.loadIdx_runs`, `storeIdx_runs` | `Target/A64/SelPatternsIdx.lean` | AArch64's register-offset loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |

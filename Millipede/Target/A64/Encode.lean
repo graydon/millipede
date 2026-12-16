@@ -44,6 +44,8 @@ inductive Shape where
   | rdm
   /-- `rn` and `rm` -/
   | rnm
+  /-- `rd`, `rn`, `rm` and the shift bit `S` at bit 12 -/
+  | r3s
   /-- `rd`, `rn` and a 12-bit immediate at bit 10 -/
   | i12
   /-- `rn` and a 12-bit immediate at bit 10 -/
@@ -64,6 +66,7 @@ inductive Shape where
 def Shape.fields : Shape → BitVec 32
   | .r3 => 0x001F03FF
   | .r4 => 0x001F7FFF
+  | .r3s => 0x001F13FF
   | .rdm => 0x001F001F
   | .rnm => 0x001F03E0
   | .i12 => 0x003FFFFF
@@ -83,6 +86,8 @@ inductive Form where
   | mvn | msub | addImm | subImm | cmp | cmpImm | movz | movk | cset
   | ldr (width : Flat.Width)
   | str (width : Flat.Width)
+  | ldrIdx (width : Flat.Width)
+  | strIdx (width : Flat.Width)
   | b | bcond | bl | ret | svc
   deriving DecidableEq, Repr
 
@@ -90,8 +95,8 @@ inductive Form where
 def Form.all : List Form :=
   [.reg .add, .reg .sub, .reg .and, .reg .orr, .reg .eor, .reg .mul, .reg .umulh, .reg .udiv,
    .reg .sdiv, .reg .lslv, .reg .lsrv, .reg .asrv, .mvn, .msub, .addImm, .subImm, .cmp, .cmpImm,
-   .movz, .movk, .cset, .ldr .w1, .ldr .w2, .ldr .w4, .ldr .w8, .str .w1, .str .w2, .str .w4, .str .w8, .b, .bcond, .bl, .ret,
-   .svc]
+   .movz, .movk, .cset, .ldr .w1, .ldr .w2, .ldr .w4, .ldr .w8, .str .w1, .str .w2, .str .w4, .str .w8, .ldrIdx .w1, .ldrIdx .w2, .ldrIdx .w4, .ldrIdx .w8,
+   .strIdx .w1, .strIdx .w2, .strIdx .w4, .strIdx .w8, .b, .bcond, .bl, .ret, .svc]
 
 /-- The shape of a form. -/
 def Form.shape : Form → Shape
@@ -99,6 +104,7 @@ def Form.shape : Form → Shape
   | .mvn => .rdm
   | .msub => .r4
   | .addImm | .subImm | .ldr _ | .str _ => .i12
+  | .ldrIdx _ | .strIdx _ => .r3s
   | .cmp => .rnm
   | .cmpImm => .ni12
   | .movz | .movk => .wide
@@ -121,6 +127,9 @@ def Form.pattern : Form → BitVec 32
   | .ldr .w1 => 0x39400000 | .ldr .w2 => 0x79400000 | .ldr .w4 => 0xB9400000
   | .ldr .w8 => 0xF9400000 | .str .w1 => 0x39000000 | .str .w2 => 0x79000000
   | .str .w4 => 0xB9000000 | .str .w8 => 0xF9000000
+  | .ldrIdx .w1 => 0x38606800 | .ldrIdx .w2 => 0x78606800 | .ldrIdx .w4 => 0xB8606800
+  | .ldrIdx .w8 => 0xF8606800 | .strIdx .w1 => 0x38206800 | .strIdx .w2 => 0x78206800
+  | .strIdx .w4 => 0xB8206800 | .strIdx .w8 => 0xF8206800
   | .b => 0x14000000 | .bcond => 0x54000000 | .bl => 0x94000000 | .ret => 0xD65F03C0
   | .svc => 0xD4000001
 
@@ -145,6 +154,10 @@ def packR3 (pattern : BitVec 32) (rd rn rm : BitVec 5) : BitVec 32 :=
 /-- The word of shape `r4`. -/
 def packR4 (pattern : BitVec 32) (rd rn rm ra : BitVec 5) : BitVec 32 :=
   packR3 pattern rd rn rm ||| at5 ra 10
+
+/-- The word of shape `r3s`, with `rn` read as `sp` or a register by the form. -/
+def packR3S (pattern : BitVec 32) (rd rn rm : BitVec 5) (s : BitVec 1) : BitVec 32 :=
+  packR3 pattern rd rn rm ||| s.setWidth 32 <<< 12
 
 /-- The word of shape `rdm`. -/
 def packRdm (pattern : BitVec 32) (rd rm : BitVec 5) : BitVec 32 :=
@@ -206,6 +219,12 @@ def encodeInstr : Instr → Option (BitVec 32)
     pure (packI12 (Form.ldr width).pattern (← dst.gp) base.bits (← offsetField width offset))
   | .str width src base offset => do
     pure (packI12 (Form.str width).pattern (← src.gp) base.bits (← offsetField width offset))
+  | .ldrIdx width dst base index scaled => do
+    pure (packR3S (Form.ldrIdx width).pattern (← dst.gp) base.bits (← index.gp)
+      (BitVec.ofBool scaled))
+  | .strIdx width src base index scaled => do
+    pure (packR3S (Form.strIdx width).pattern (← src.gp) base.bits (← index.gp)
+      (BitVec.ofBool scaled))
   | .label _ => none
   | .b _ => none
   | .bcond _ _ => none

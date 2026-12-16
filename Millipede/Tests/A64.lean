@@ -130,4 +130,40 @@ def premisesHold (module : Core.Module) : Bool :=
 #guard premisesHold twiceModule
 #guard premisesHold multiModule
 
+-- Register-offset selection emits `ldrIdx` and `strIdx` when the offset is zero and the scale
+-- matches the width or is zero, and falls back to `addrIdx` otherwise.
+#guard A64.selectLoadIdx (.reg .x3) .w8 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 0 ==
+  [.ldrIdx .w8 .x3 .x0 .x1 true]
+#guard A64.selectLoadIdx (.reg .x3) .w4 (.loc (.reg .x0)) (.loc (.reg .x1)) 0 0 ==
+  [.ldrIdx .w4 .x3 .x0 .x1 false]
+#guard A64.selectStoreIdx .w8 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 0 (.loc (.reg .x2)) ==
+  [.strIdx .w8 .x2 .x0 .x1 true]
+#guard !(A64.selectStoreIdx .w8 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 8 (.loc (.reg .x2))).any
+  (fun | .strIdx .. => true | _ => false)
+#guard !(A64.selectLoadIdx (.reg .x3) .w4 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 0).any
+  (fun | .ldrIdx .. => true | _ => false)
+
+/-- Run plain AArch64 instructions sequentially through `execBasic`. -/
+def runBasic (state : A64.MachState) : List A64.Instr → Option A64.MachState
+  | [] => some state
+  | i :: rest => (A64.execBasic state state.pc i).bind (runBasic · rest)
+
+/-- A machine state with writable memory at `0x7000` and base `x0`, index `x1` and value `x2`. -/
+def idxTestState : A64.MachState :=
+  { regs := fun
+      | .x0 => some 0x7000 | .x1 => some 3 | .x2 => some 0x1122334455667788
+      | .sp => some 0x8000 | _ => some 0,
+    pc := 0, flags := A64.Flags.undefined,
+    mem := { bytes := fun _ => 0, regions := [{ base := 0x7000, size := 0x1100, writable := true }] },
+    world := [] }
+
+#guard (runBasic idxTestState
+    (A64.selectStoreIdx .w8 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 0 (.loc (.reg .x2)) ++
+     A64.selectLoadIdx (.reg .x3) .w8 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 0)).bind
+    (·.regs .x3) == some 0x1122334455667788
+#guard (runBasic idxTestState
+    (A64.selectStoreIdx .w4 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 8 (.imm 0xCAFEBABE) ++
+     A64.selectLoadIdx (.reg .x4) .w4 (.loc (.reg .x0)) (.loc (.reg .x1)) 3 8)).bind
+    (·.regs .x4) == some 0xCAFEBABE
+
 end Millipede.Tests.A64Run

@@ -148,6 +148,12 @@ def store (state : MachState) (width : Flat.Width) (base : Reg) (offset : Nat)
   let mem ← storeWord state.mem width.bytes (← state.addr base offset) value
   return { state with mem }
 
+/-- The offset `index * width` of a register-offset access whose index is `scaled`, or `index`
+alone. -/
+def idxOffset (state : MachState) (width : Flat.Width) (index : Reg) (scaled : Bool) :
+    Option Nat := do
+  return ((← state.regs index) * BitVec.ofNat 64 (if scaled then width.bytes else 1)).toNat
+
 end MachState
 
 /-- The mask of the 16 bits of a `movk` at shift `shift`. -/
@@ -182,6 +188,12 @@ def execBasic (state : MachState) (next : BitVec 64) : Instr → Option MachStat
     return { state.setReg dst (← state.load width base offset) with pc := next }
   | .str width src base offset => do
     return { (← state.store width base offset (← state.regs src)) with pc := next }
+  | .ldrIdx width dst base index scaled => do
+    let value ← state.load width base (← state.idxOffset width index scaled)
+    return { state.setReg dst value with pc := next }
+  | .strIdx width src base index scaled => do
+    let mem ← state.store width base (← state.idxOffset width index scaled) (← state.regs src)
+    return { mem with pc := next }
   | .ret => do return { state with pc := ← state.regs .x30 }
   | .svc | .label _ | .b _ | .bcond _ _ | .bl _ => none
 

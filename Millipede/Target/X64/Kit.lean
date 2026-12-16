@@ -321,15 +321,21 @@ def selectLoadIdx (ctx : SelCtx) (dst : Spot) (width : Width) (base index : Src)
     [loadInstr width (resultReg dst) (idxMem base index scale disp)] ++
     moveTo dst (.loc (.reg (resultReg dst)))
 
-/-- The pattern of a store of the low `width` bytes of `src` to `base + index * 2^scale + offset`.
-The address goes to `r11` with `lea`, which frees `r10` for the word, and the store is then
+/-- The pattern of a store of the low `width` bytes of `src` to `base + index * 2^scale + offset`:
+one store to `[base + index * 2^scale + disp]` when the word is in a register. Otherwise the
+address goes to `r11` with `lea`, which frees `r10` for the word, and the store is then
 `selectStore`'s. -/
 def selectStoreIdx (ctx : SelCtx) (width : Width) (base index : Src) (scale offset : Nat)
     (src : Src) : Except String (List Instr) := do
   let disp ← disp ctx offset
-  return (toReg .r11 base).code ++ (toReg .r10 index).code ++
-    [.lea .r11 (idxMem base index scale 0)] ++ (toReg .r10 src).code ++
-    [storeInstr width { base := .r11, disp } (toReg .r10 src).reg]
+  match src with
+  | .loc (.reg r) =>
+    return (toReg .r11 base).code ++ (toReg .r10 index).code ++
+      [storeInstr width (idxMem base index scale disp) r]
+  | _ =>
+    return (toReg .r11 base).code ++ (toReg .r10 index).code ++
+      [.lea .r11 (idxMem base index scale 0)] ++ (toReg .r10 src).code ++
+      [storeInstr width { base := .r11, disp } (toReg .r10 src).reg]
 
 /-- The copy of a system call's fourth argument from `rcx`, where the parallel move of
 `syscallSetup` puts it, into `r10`, when the call has one. -/

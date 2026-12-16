@@ -308,8 +308,9 @@ theorem idx_noLabels (ctx : SelCtx) :
     fun width b i scale offset src code h => noLabels_of ?_⟩
   all_goals
     simp only [selectLoadIdx, selectStoreIdx, bind, Except.bind, pure, Except.pure] at h
-    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
-    subst h
+    repeat' split at h
+    all_goals simp only [Except.ok.injEq, reduceCtorEq] at h
+    all_goals subst h
   all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel]
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/

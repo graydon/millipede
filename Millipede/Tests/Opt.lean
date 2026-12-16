@@ -113,18 +113,32 @@ def unwrapped (code : List (Instr Nat)) : List (Instr Nat) :=
 def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
   [.bin 2 .mul (s 1) (im 8), .bin 3 .add (s 0) (s 2), .load 4 .w8 (s 3) 0, .ret [s 4]]
 
--- `Backend.passes` runs `fuseIndexPass` on x86-64, drops the dead address computation in
--- allocation, and skips `fuseIndexPass` on AArch64 and RISC-V.
+-- `Backend.passes` runs `fuseIndexPass` on x86-64 and AArch64, drops the dead address
+-- computation in allocation, and skips `fuseIndexPass` on RISC-V.
 #guard ((Opt.optimise (passes X64.regConv 64) idxLoadFn).code.any fun
   | .loadIdx .. => true | _ => false)
-#guard !((Opt.optimise (passes A64.regConv 64) idxLoadFn).code.any fun
+#guard ((Opt.optimise (passes A64.regConv 64) idxLoadFn).code.any fun
   | .loadIdx .. => true | _ => false)
 #guard !((Opt.optimise (passes RV64.regConv 64) idxLoadFn).code.any fun
   | .loadIdx .. => true | _ => false)
 #guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
 #guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
 #guard (optReport X64.regConv 64 idxLoadFn).length == 4
+#guard (optReport A64.regConv 64 idxLoadFn).length == 4
 #guard (optReport RV64.regConv 64 idxLoadFn).length == 3
+
+/-- A function that computes `base + index * 8` and stores through it. -/
+def idxStoreFn : Fn Nat := mkFn "idxStore" [0, 1, 2] 0
+  [.bin 3 .mul (s 1) (im 8), .bin 4 .add (s 0) (s 3), .store .w8 (s 4) 0 (s 2), .ret []]
+
+#guard ((Opt.optimise (passes X64.regConv 64) idxStoreFn).code.any fun
+  | .storeIdx .. => true | _ => false)
+#guard ((Opt.optimise (passes A64.regConv 64) idxStoreFn).code.any fun
+  | .storeIdx .. => true | _ => false)
+#guard !((Opt.optimise (passes RV64.regConv 64) idxStoreFn).code.any fun
+  | .storeIdx .. => true | _ => false)
+#guard (backend idxStoreFn).code.any fun | .storeIdx .. => true | _ => false
+#guard !(backend idxStoreFn).code.any fun | .bin .. => true | _ => false
 
 /-- Constant folding forgets a slot overwritten by `loadIdx` and substitutes small constants in
 its operands. -/

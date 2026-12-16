@@ -33,7 +33,7 @@ theorem execBasic_withPc (state : MachState) (pc next next' : BitVec 64) (instr 
     (hret : instr ≠ .ret) :
     execBasic { state with pc } next instr = (execBasic state next' instr).map ({ · with pc := next }) := by
   cases instr <;> simp_all [execBasic, Option.map_bind, Function.comp_def, MachState.store,
-    MachState.addr, MachState.setReg, MachState.load, Option.bind_assoc]
+    MachState.addr, MachState.setReg, MachState.load, MachState.idxOffset, Option.bind_assoc]
 
 /-- The AArch64 assembler keeps the facts the shared proof of fetching needs. -/
 theorem fixedAsm_sound : fixedAsm.Sound where
@@ -154,6 +154,9 @@ theorem execBasic_kept {state after : MachState} {next : BitVec 64} {instr : Ins
       SelTarget.MemKept state.mem after.mem := by
   cases instr <;> simp [execBasic, MachState.setReg, MachState.store, MachState.load,
     Option.bind_eq_some_iff] at h
+  case strIdx =>
+    obtain ⟨_, -, _, -, _, ⟨_, -, _, hstore, rfl⟩, rfl⟩ := h
+    exact ⟨rfl, rfl, SelTarget.MemKept.of_storeWord hstore⟩
   case cset => rcases h with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact ⟨rfl, rfl, ⟨rfl, fun _ _ => rfl⟩⟩
   case str =>
     obtain ⟨_, -, _, ⟨_, -, _, hstore, rfl⟩, rfl⟩ := h
