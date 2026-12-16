@@ -366,4 +366,103 @@ def sliceState (start len : Nat) : State :=
     some "a slice parameter comes after a reference or slice parameter",
     some "a slice parameter comes after a reference or slice parameter"]
 
+section AutoInline
+
+/-- A Core term with `2 * depth` extra nodes wrapped around `body`. -/
+def nestLets : Nat → Exp → Exp
+  | 0, body => body
+  | n + 1, body => .letIn .u64 (.atom (.var 0)) (nestLets n body)
+
+def autoSmallPriv : Fn :=
+  { name := "_private.Tests.0.autoSmallPriv", sig := ⟨[.u64], .u64⟩,
+    body := nestLets 3 (.bin .add .u64 (.var 0) (.lit .u64 1)) }
+
+def autoBoundaryPriv : Fn :=
+  { name := "_private.Tests.0.autoBoundaryPriv", sig := ⟨[.u64], .unit⟩,
+    body := nestLets 15 (.assign (.var 0) (.atom (.var 0))) }
+
+def autoBigPriv : Fn :=
+  { name := "_private.Tests.0.autoBigPriv", sig := ⟨[.u64], .u64⟩,
+    body := nestLets 16 (.bin .add .u64 (.var 0) (.lit .u64 3)) }
+
+def autoSmallPub : Fn :=
+  { name := "autoSmallPub", sig := ⟨[.u64], .u64⟩,
+    body := nestLets 3 (.bin .add .u64 (.var 0) (.lit .u64 2)) }
+
+def autoEarlyPriv : Fn :=
+  { name := "_private.Tests.0.autoEarlyPriv", sig := ⟨[.u64], .u64⟩,
+    body := .seq (.ret (.lit .u64 0)) (.atom (.var 0)) }
+
+def autoGenericPriv : Fn :=
+  { name := "_private.Tests.0.autoGenericPriv", params := [.size "N"], sig := ⟨[.u64], .u64⟩,
+    body := .atom (.var 0) }
+
+def autoCaller : Fn :=
+  { name := "autoCaller", sig := ⟨[.u64], .u64⟩,
+    body :=
+      .letIn .u64 (.call (.fn autoSmallPriv.name) autoSmallPriv.sig [.var 0]) <|
+      .letIn .u64 (.call (.fn autoSmallPub.name) autoSmallPub.sig [.var 1]) <|
+      .letIn .u64 (.call (.fn autoBigPriv.name) autoBigPriv.sig [.var 2]) <|
+      .letIn .u64 (.bin .add .u64 (.var 1) (.var 0)) <|
+      .bin .add .u64 (.var 3) (.var 0) }
+
+-- `autoBoundaryPriv` sits at `autoInlineLimit` with 32 nodes, and `autoBigPriv` sits one node
+-- above it with 33, so an off-by-one change from `≤` to `<` fails the first check and dropping
+-- the node bound fails the second
+#guard Inline.expNodes autoSmallPriv.body == 7 &&
+  Inline.expNodes autoSmallPriv.body ≤ Inline.autoInlineLimit
+#guard Inline.expNodes autoBoundaryPriv.body == Inline.autoInlineLimit
+#guard Inline.expNodes autoBigPriv.body == Inline.autoInlineLimit + 1
+
+-- only small, concrete, unrefused private functions pass `canInline`; dropping `isPrivateSym`
+-- from `canInline` flips `autoSmallPub` to `true`, and loosening `autoInlineLimit` flips
+-- `autoBigPriv` to `true`
+#guard [autoSmallPriv, autoBoundaryPriv, autoBigPriv, autoSmallPub, autoEarlyPriv,
+    autoGenericPriv].map Inline.canInline == [true, true, false, false, false, false]
+#guard (Inline.visible [] [autoSmallPriv, autoBoundaryPriv, autoBigPriv, autoSmallPub,
+    autoEarlyPriv, autoGenericPriv]).map (·.name) == [autoSmallPriv.name, autoBoundaryPriv.name]
+#guard (Inline.callees [autoSmallPriv, autoBoundaryPriv, autoBigPriv, autoSmallPub] autoCaller).map
+    (·.name) == [autoSmallPriv.name]
+
+def autoModule : Core.Module :=
+  { name := "AutoInline", imports := [],
+    fns := [autoSmallPriv, autoSmallPub, autoBigPriv, autoCaller] }
+
+#guard (Inline.module [] autoModule).fns.map (·.body.callees) ==
+  [[], [], [], [autoSmallPub.name, autoBigPriv.name]]
+
+-- inlining is single-pass on the original bodies of `m.fns.take i`, so chained calls of small
+-- private helpers do not cascade exponentially
+def autoChainMid : Fn :=
+  { name := "_private.Tests.0.autoChainMid", sig := ⟨[.u64], .u64⟩,
+    body := .call (.fn autoSmallPriv.name) autoSmallPriv.sig [.var 0] }
+
+def autoChainTop : Fn :=
+  { name := "autoChainTop", sig := ⟨[.u64], .u64⟩,
+    body := .call (.fn autoChainMid.name) autoChainMid.sig [.var 0] }
+
+def autoChainModule : Core.Module :=
+  { name := "Chain", imports := [], fns := [autoSmallPriv, autoChainMid, autoChainTop] }
+
+#guard (Inline.module [] autoChainModule).fns.map (·.body.callees) == [[], [], [autoSmallPriv.name]]
+
+def autoCtx : Ctx :=
+  { aliasCtx with
+    env := fun sym =>
+      if sym = autoSmallPriv.name then autoSmallPriv.meaning aliasCtx
+      else if sym = autoSmallPub.name then autoSmallPub.meaning aliasCtx
+      else if sym = autoBigPriv.name then autoBigPriv.meaning aliasCtx
+      else fun _ _ => none }
+
+#guard
+  let m := Inline.module [] autoModule
+  match m.fns.find? (·.name == autoCaller.name) with
+  | some after =>
+    (autoCaller.meaning autoCtx [.u64 10] []).map (·.result) ==
+      (after.meaning autoCtx [.u64 10] []).map (·.result) &&
+    (after.meaning autoCtx [.u64 10] []).map (·.result) == some (.u64 36)
+  | none => false
+
+end AutoInline
+
 end Millipede.Tests.FrontInline

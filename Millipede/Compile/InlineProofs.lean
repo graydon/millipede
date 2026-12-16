@@ -582,8 +582,7 @@ theorem finalValues_cells {a b : State} (cells : a.cells = b.cells) :
       intro level; simp only [State.cellAt, cells]
     simp only [finalValues, cellAt, finalValues_cells cells tys]
 
-/-- The substitute for a call of a function the inliner may substitute is one for a function
-that `callees` gives. -/
+/-- The substitute for a call of an inlinable function is one for a function that `callees` gives. -/
 theorem substitute_callee {inlinable : List Fn} {f : Fn} {sym : String} {sig : Sig}
     {args : List Atom} {e : Exp} (called : sym ∈ f.body.callees)
     (found : substitute inlinable sym sig args = some e) :
