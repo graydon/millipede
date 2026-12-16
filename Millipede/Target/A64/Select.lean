@@ -186,6 +186,53 @@ def selectStore (width : Width) (addr : Src) (offset : Nat) (src : Src) : List I
   let srcIn := toReg scratch1 src
   addrIn.code ++ at_.code ++ srcIn.code ++ [.str width srcIn.reg at_.base at_.offset]
 
+/-- Whether a register offset reaches `[base + index * 2^scale + offset]`, and with the index
+shifted or not: the architecture takes no offset beside the index, and a shift of 0 or of the log2
+of the width alone. -/
+def idxShift (width : Width) (scale offset : Nat) : Option Bool :=
+  if offset ≠ 0 then none
+  else if scale = 0 then some false
+  else if 2 ^ scale = width.bytes then some true
+  else none
+
+/-- The code that computes `base + index * 2^scale` into `x16`, for an indexed access that a
+register offset does not reach: the product first, then the base added to it. -/
+def addrIdx (base index : Src) (scale : Nat) : List Instr :=
+  let indexIn := toReg scratch1 index
+  let baseIn := toReg scratch1 base
+  indexIn.code ++ movImm scratch0 (2 ^ scale) ++ [.reg .mul scratch0 indexIn.reg scratch0] ++
+    baseIn.code ++ [.reg .add scratch0 baseIn.reg scratch0]
+
+/-- The pattern of a load of `width` bytes from `base + index * 2^scale + offset`: one `ldr` with
+a register offset where it reaches, else the address computed into `x16`. -/
+def selectLoadIdx (dst : Spot) (width : Width) (base index : Src) (scale offset : Nat) :
+    List Instr :=
+  match idxShift width scale offset with
+  | some scaled =>
+    let baseIn := toReg scratch0 base
+    let indexIn := toReg scratch1 index
+    baseIn.code ++ indexIn.code ++ [.ldrIdx width (resultReg dst) baseIn.reg indexIn.reg scaled] ++
+      finish dst
+  | none =>
+    let at_ := addressFor width scratch0 offset
+    addrIdx base index scale ++ at_.code ++ [.ldr width (resultReg dst) at_.base at_.offset] ++
+      finish dst
+
+/-- The pattern of a store of the low `width` bytes of `src` to `base + index * 2^scale + offset`:
+one `str` with a register offset where it reaches and the word is in a register, else the address
+computed into `x16` and the word brought into `x17`. -/
+def selectStoreIdx (width : Width) (base index : Src) (scale offset : Nat) (src : Src) :
+    List Instr :=
+  match idxShift width scale offset, src with
+  | some scaled, .loc (.reg r) =>
+    let baseIn := toReg scratch0 base
+    let indexIn := toReg scratch1 index
+    baseIn.code ++ indexIn.code ++ [.strIdx width r baseIn.reg indexIn.reg scaled]
+  | _, _ =>
+    let at_ := addressFor width scratch0 offset
+    let srcIn := toReg scratch1 src
+    addrIdx base index scale ++ at_.code ++ srcIn.code ++ [.str width srcIn.reg at_.base at_.offset]
+
 /-- The code that puts a system call's arguments in `x0` to `x5` and its AArch64 number in `x8`.
 The number must be a constant that the model supports with as many arguments as the call passes. -/
 def syscallSetupWith (ctx : SelCtx) (args : List Src) : Except String (List Instr) := do
@@ -221,7 +268,8 @@ def enter (frame : Frame) : List Instr :=
 /-- The largest offset from `sp` that a load or store of a word of the frame can encode. -/
 def frameReach : Nat := 8 * 4095
 
-/-- The pieces AArch64 gives selection. A system call puts its generic number in `x8` and traps
+/-- The pieces AArch64 gives selection. An indexed access takes a register offset where the
+architecture has one. A system call puts its generic number in `x8` and traps
 with `svc`, and a frame whose words lie beyond the reach of `sp` is refused. -/
 def kit : SelKit Reg Instr where
   toMoveKit := moves
@@ -239,6 +287,8 @@ def kit : SelKit Reg Instr where
   frameAddr _ dst total := .ok (selectFrameAddr dst total)
   load _ dst width addr offset := .ok (selectLoad dst width addr offset)
   store _ width addr offset src := .ok (selectStore width addr offset src)
+  loadIdx _ dst width base index scale offset := .ok (selectLoadIdx dst width base index scale offset)
+  storeIdx _ width base index scale offset src := .ok (selectStoreIdx width base index scale offset src)
   jnz src l := let condIn := toReg scratch0 src; condIn.code ++ [.cmpImm condIn.reg 0, .bcond .ne l]
   jcmp cmp lhs rhs l :=
     let lhsIn := toReg scratch0 lhs

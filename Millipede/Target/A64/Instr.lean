@@ -93,7 +93,8 @@ inductive RegOp where
 
 /-- An AArch64 instruction. A branch names a label local to its function, and a call names a
 symbol, which the assembler turns into a relocation. A load or store of `width` bytes addresses
-`[base + offset]`, where `offset` is a multiple of the width below `4096` times the width. -/
+`[base + offset]`, where `offset` is a multiple of the width below `4096` times the width, or
+`[base + index]` with the index shifted by the log2 of the width or by nothing. -/
 inductive Instr where
   /-- `op dst, lhs, rhs` on registers -/
   | reg (op : RegOp) (dst lhs rhs : Reg)
@@ -119,6 +120,12 @@ inductive Instr where
   | ldr (width : Flat.Width) (dst base : Reg) (offset : Nat)
   /-- the store of the low `width` bytes of `src` at `[base + offset]` -/
   | str (width : Flat.Width) (src base : Reg) (offset : Nat)
+  /-- the zero-extending load of `width` bytes at `[base, index, lsl #k]`, where `k` is the log2
+  of the width when `scaled` holds and 0 otherwise -/
+  | ldrIdx (width : Flat.Width) (dst base index : Reg) (scaled : Bool)
+  /-- the store of the low `width` bytes of `src` at `[base, index, lsl #k]`, with `k` as for
+  `ldrIdx` -/
+  | strIdx (width : Flat.Width) (src base index : Reg) (scaled : Bool)
   /-- a label, which encodes to no bytes -/
   | label (l : Nat)
   /-- `b label` -/

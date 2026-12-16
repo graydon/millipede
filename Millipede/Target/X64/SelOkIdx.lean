@@ -7,8 +7,9 @@ public import Millipede.Target.X64.SelOkPieces
 
 `loadIdx_runs` and `storeIdx_runs` are the pieces of `SelTarget.Patterns` for Lin's `loadIdx` and
 `storeIdx`. Both bring the base into `r11` and the index into `r10` when they are not in
-registers. A load then reads `[base + index * 2^scale + offset]` in one instruction, and a store
-puts that address in `r11` with `lea`, so that `r10` is free for the word, and stores through it.
+registers. A load then reads `[base + index * 2^scale + offset]` in one instruction, and so does a
+store of a word in a register. A store of any other word puts that address in `r11` with `lea`,
+so that `r10` is free for the word, and stores through it.
 -/
 
 @[expose] public section
@@ -110,9 +111,38 @@ theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (wid
     ∃ next, target.Straight code state next ∧ next.mem = mem ∧ (∀ a, next.undef a = false) ∧
       ∃ regs : List Reg, target.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ scratchRegs := by
   simp only [selectStoreIdx, bind, Except.bind, pure, Except.pure] at selected
-  split at selected <;> simp only [Except.ok.injEq, reduceCtorEq] at selected
-  obtain rfl := disp_ok ‹_›; subst selected
+  split at selected; · simp only [reduceCtorEq] at selected
+  obtain rfl := disp_ok ‹_›
   obtain ⟨m1, ran1, held1, held2, writes1⟩ := run_baseIndex body.defined bOk iOk bHeld iHeld
+  obtain ⟨writable, rfl⟩ := SelTarget.storeWord_some.mp store
+  split at selected
+  · -- the word in a register: one store through `[base + index * 2^scale + disp]`
+    rename_i r srcIs
+    simp only [Except.ok.injEq] at selected; subst selected
+    have ne := src_reg_ok srcOk r srcIs
+    have rHeld : m1.regs r = some value := by
+      have := (srcValue_kept writes1 body.defined (fun r' e => by
+        rw [srcIs] at e; cases e; simp [ne.2.1, ne.2.2]) (by decide)).trans srcHeld
+      simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue] using this
+    have stores : m1.store width.bytes (idxMem (ctx.src b) (ctx.src i) scale offset) value =
+        some (m1.stored width.bytes (Lin.indexedAddr x y scale offset) value) := by
+      simp only [MachState.store, idxMem, idx_addr held1 held2, Option.bind_eq_bind,
+        Option.bind_some]
+      exact storeAt_some value (by rw [writes_mem writes1]; exact writable)
+    refine ⟨{ stored m1 width.bytes (Lin.indexedAddr x y scale offset) value with rip := m1.rip },
+      straight_of_run ?_ ?_, by simp [stored, writes_mem writes1], fun a' => ?_, [.r11, .r10],
+      ⟨writes1.regs, writes1.defRegs, writes1.world, writes1.exitStatus⟩, by simp [scratchRegs]⟩
+    · have := toReg_keepsRsp (ctx.src b) (by decide : Reg.r11 ≠ .rsp)
+      have := toReg_keepsRsp (ctx.src i) (by decide : Reg.r10 ≠ .rsp)
+      cases width <;> simp_all [storeInstr, keepsRsp]
+    · rw [run_append, ran1, Option.bind_some]
+      cases width <;> simp only [Width.bytes] at stores <;>
+        simp [storeInstr, execPlain, Width.bytes, rHeld, stores]
+    · simp only [stored, MachState.markBytes]
+      split
+      · rfl
+      · exact writes1.defined body.defined a'
+  simp only [Except.ok.injEq] at selected; subst selected
   -- `lea` puts the address in `r11`
   let addr : Nat := Lin.indexedAddr x y scale 0
   have leaAddr : m1.addr (idxMem (ctx.src b) (ctx.src i) scale 0) = some addr := by
@@ -133,7 +163,6 @@ theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (wid
   have address : (BitVec.ofNat 64 addr + BitVec.ofInt 64 (offset : Int)).toNat =
       Lin.indexedAddr x y scale offset := by
     simp [addr, Lin.indexedAddr, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod]
-  obtain ⟨writable, rfl⟩ := SelTarget.storeWord_some.mp store
   refine ⟨{ stored m3 width.bytes (Lin.indexedAddr x y scale offset) value with rip := m3.rip },
     straight_of_run ?_ ?_, by simp [stored, writes_mem writes], fun a' => ?_, [.r11, .r10, .r11, .r10],
     ⟨writes.regs, writes.defRegs, writes.world, writes.exitStatus⟩, by simp [scratchRegs]⟩

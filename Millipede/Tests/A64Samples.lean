@@ -41,6 +41,10 @@ def widthGnu (width : Flat.Width) (reg : Reg) : String × String :=
   match width with
   | .w1 => ("b", regW reg) | .w2 => ("h", regW reg) | .w4 => ("", regW reg) | .w8 => ("", regX reg)
 
+/-- The shift of a register-offset access: the log2 of the width when scaled, else none. -/
+def shiftGnu (width : Flat.Width) (scaled : Bool) : String :=
+  if scaled then s!", lsl #{width.bytes.log2}" else ""
+
 /-- A signed offset from the current instruction, as the assembler reads it. -/
 def dotOffset (offset : Int) : String :=
   if offset < 0 then s!".-{offset.natAbs}" else s!".+{offset.toNat}"
@@ -63,6 +67,12 @@ def gnu : MachInstr → String
   | .plain (.str width src base offset) =>
     let (suffix, reg) := widthGnu width src
     s!"str{suffix} {reg}, [{regX base}, #{offset}]"
+  | .plain (.ldrIdx width dst base index scaled) =>
+    let (suffix, reg) := widthGnu width dst
+    s!"ldr{suffix} {reg}, [{regX base}, {regX index}{shiftGnu width scaled}]"
+  | .plain (.strIdx width src base index scaled) =>
+    let (suffix, reg) := widthGnu width src
+    s!"str{suffix} {reg}, [{regX base}, {regX index}{shiftGnu width scaled}]"
   | .plain .ret => "ret"
   | .plain .svc => "svc #0"
   | .plain (.label _) | .plain (.b _) | .plain (.bcond _ _) | .plain (.bl _) => "unencodable"
@@ -102,6 +112,9 @@ def samples : List MachInstr :=
   (widths.flatMap fun width => [.sp, .x30].flatMap fun base =>
     [0, 4095 * width.bytes].flatMap fun offset =>
       [.plain (.ldr width .x1 base offset), .plain (.str width .x30 base offset)]) ++
+  -- every width with a register offset, scaled or not, from `sp` and a register
+  (widths.flatMap fun width => [.sp, .x30].flatMap fun base => [false, true].flatMap fun scaled =>
+    [.plain (.ldrIdx width .x1 base .x30 scaled), .plain (.strIdx width .x30 base .x0 scaled)]) ++
   -- branches at the ends of their reach
   [.bRel 0, .bRel 4, .bRel (-4), .bRel (2 ^ 27 - 4), .bRel (-(2 ^ 27)), .blRel 0, .blRel 128,
    .blRel (-(2 ^ 27))] ++
@@ -121,6 +134,7 @@ def roundTrips (instr : MachInstr) : Bool :=
 #guard encode (.plain (.reg .add .sp .x0 .x1)) = none
 #guard encode (.plain (.addImm .x0 .x1 4096)) = none
 #guard encode (.plain (.ldr .w8 .x0 .x1 4)) = none
+#guard encode (.plain (.ldrIdx .w8 .x0 .x1 .sp true)) = none
 #guard encode (.bRel 2) = none
 #guard encode (.bcondRel .eq (2 ^ 20)) = none
 

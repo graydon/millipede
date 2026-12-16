@@ -33,6 +33,8 @@ def rnOf (word : BitVec 32) : BitVec 5 := field5 word 5
 def raOf (word : BitVec 32) : BitVec 5 := field5 word 10
 /-- The `rm` field. -/
 def rmOf (word : BitVec 32) : BitVec 5 := field5 word 16
+/-- The shift bit `S` at bit 12. -/
+def sOf (word : BitVec 32) : BitVec 1 := word.extractLsb' 12 1
 /-- The 12-bit immediate at bit 10. -/
 def imm12Of (word : BitVec 32) : BitVec 12 := word.extractLsb' 10 12
 /-- The 16-bit immediate at bit 5. -/
@@ -79,6 +81,12 @@ def Form.read (form : Form) (word : BitVec 32) : Option MachInstr :=
   | .str width => do
     pure (.plain (.str width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
       ((imm12Of word).toNat * width.bytes)))
+  | .ldrIdx width => do
+    pure (.plain (.ldrIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+      (← Reg.ofGp (rmOf word)) ((sOf word) == 1)))
+  | .strIdx width => do
+    pure (.plain (.strIdx width (← Reg.ofGp (rdOf word)) (Reg.ofSp (rnOf word))
+      (← Reg.ofGp (rmOf word)) ((sOf word) == 1)))
   | .b => some (.bRel (4 * (imm26Of word).toInt))
   | .bcond => do pure (.bcondRel (← Cond.ofCode (bcondCondOf word).toNat) (4 * (imm19Of
     word).toInt))

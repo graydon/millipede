@@ -54,6 +54,14 @@ theorem packR4_reads (pattern : BitVec 32) (rd rn rm ra : BitVec 5)
   simp only [packR4, packR3, at5, Shape.mask, Shape.fields, rdOf, rnOf, rmOf, raOf, field5] at *
   bv_decide
 
+theorem packR3S_reads (pattern : BitVec 32) (rd rn rm : BitVec 5) (sh : BitVec 1)
+    (free : pattern &&& Shape.r3s.fields = 0) :
+    packR3S pattern rd rn rm sh &&& Shape.r3s.mask = pattern ∧
+      rdOf (packR3S pattern rd rn rm sh) = rd ∧ rnOf (packR3S pattern rd rn rm sh) = rn ∧
+      rmOf (packR3S pattern rd rn rm sh) = rm ∧ sOf (packR3S pattern rd rn rm sh) = sh := by
+  simp only [packR3S, packR3, at5, Shape.mask, Shape.fields, rdOf, rnOf, rmOf, sOf, field5] at *
+  bv_decide
+
 theorem packRdm_reads (pattern : BitVec 32) (rd rm : BitVec 5)
     (free : pattern &&& Shape.rdm.fields = 0) :
     packRdm pattern rd rm &&& Shape.rdm.mask = pattern ∧ rdOf (packRdm pattern rd rm) = rd ∧
@@ -202,6 +210,20 @@ theorem decode_encodeInstr {instr : Instr} {word : BitVec 32} (h : encodeInstr i
       (Form.free rfl)
     simp [decodeWord_of_matches (.str width) rfl holds, Form.read, rd, rn, ri,
       Reg.ofGp_gp hd, Reg.ofSp_bits, offsetField_toNat hi]
+  case ldrIdx width dst base index scaled =>
+    obtain ⟨d, hd, m, hm, rfl⟩ := h
+    obtain ⟨holds, rd, rn, rm, rs⟩ := packR3S_reads (Form.ldrIdx width).pattern d base.bits m
+      (BitVec.ofBool scaled) (Form.free rfl)
+    rw [decodeWord_of_matches (.ldrIdx width) rfl holds]
+    simp only [Form.read, rd, rn, rm, rs]
+    cases scaled <;> simp [Reg.ofGp_gp hd, Reg.ofGp_gp hm, Reg.ofSp_bits]
+  case strIdx width src base index scaled =>
+    obtain ⟨d, hd, m, hm, rfl⟩ := h
+    obtain ⟨holds, rd, rn, rm, rs⟩ := packR3S_reads (Form.strIdx width).pattern d base.bits m
+      (BitVec.ofBool scaled) (Form.free rfl)
+    rw [decodeWord_of_matches (.strIdx width) rfl holds]
+    simp only [Form.read, rd, rn, rm, rs]
+    cases scaled <;> simp [Reg.ofGp_gp hd, Reg.ofGp_gp hm, Reg.ofSp_bits]
   case ret => subst h; exact decodeWord_of_matches .ret rfl (by decide)
   case svc => subst h; exact decodeWord_of_matches .svc rfl (by decide)
 
