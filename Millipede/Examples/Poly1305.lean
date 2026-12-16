@@ -82,7 +82,7 @@ public structure Poly where
 -- The number a secret little-endian field of four bytes holds. `LE4.get` of the library takes a
 -- public field, and a function cannot be generic over a label, so this is its secret copy.
 set_option mp.autoProve false in
-mp def inline le32 (x : Secret LE4)
+public mp def inline le32 (x : Secret LE4)
     ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 32 : Secret UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
@@ -347,7 +347,7 @@ public theorem keyLimbs (t0 t1 t2 t3 : UInt64) (h0 : t0.toNat < 2^32) (h1 : t1.t
 -- The state for the one-time key whose eight words are the first eight of `otk`: `r` from the
 -- first four, clamped and cut into limbs, and `s` from the next four.
 set_option mp.autoProve false in
-mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
+public mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
     ensures Words (nats otk) → RBound st'.r ∧ AccBound st'.acc ∧ limbs st'.acc = 0 ∧
       limbs st'.r = clamp (wordsNum ((nats otk).take 4)) ∧
       nats st'.pad = ((nats otk).drop 4).take 4 : Unit := do

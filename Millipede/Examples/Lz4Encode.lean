@@ -219,7 +219,7 @@ mp prove putLiterals by
 
 -- The literals start at `anchor` and the search is at `pos`. The invariant is `Enc.Progress`.
 set_option mp.autoProve false in
-mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 hashCount)) (dst : &mut [UInt8])
+public mp def encodeBlock (src : &[UInt8]) (hashes : &mut (Arr UInt64 hashCount)) (dst : &mut [UInt8])
     requires src.len ≤ 65536
     ensures (Spec.compressBound src.len ≤ dst.len → ∃ k, result = ok k) ∧
       ∀ k, result = ok k → k ≤ dst.len ∧ Spec.Encodes src.toList (dst'.toList.take k) :

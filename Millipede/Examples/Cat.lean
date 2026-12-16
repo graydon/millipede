@@ -36,7 +36,7 @@ public structure CatRoot where
   block : Arr UInt8 blockLen
   deriving Data
 
-mp def catInit (r : &mut CatRoot) : Unit := do
+public mp def catInit (r : &mut CatRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
   if fd < 0 then
     let _ := sysExit 1
@@ -57,7 +57,7 @@ mp def copyBlock (fd : UInt64) (block : &mut Arr UInt8 blockLen) : Unit := do
     if !written then
       let _ := sysExit 1
 
-mp def catStep (r : &mut CatRoot) : Unit := do
+public mp def catStep (r : &mut CatRoot) : Unit := do
   copyBlock r.fd (&mut r.block)
 
 mp program cat units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args]

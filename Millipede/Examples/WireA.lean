@@ -72,19 +72,19 @@ section fields
 -- the functions that write several fields read them only by their contracts
 attribute [local grind =] be16 UInt64.toNat_toUInt8 UInt64.toNat_div UInt64.toNat_mod
 
-mp def putU16 (w : &mut Writer UInt8) (v : UInt64) requires v < 65536 ∧ w.pos + 2 ≤ w.end
+public mp def putU16 (w : &mut Writer UInt8) (v : UInt64) requires v < 65536 ∧ w.pos + 2 ≤ w.end
     ensures w'.written = w.written ++ be16 v : Unit := do
   w.put (v / 256).toUInt8
   w.put (v % 256).toUInt8
 
-mp def putU16Sticky (w : &mut Sticky UInt8) (v : UInt64) requires v < 65536
+public mp def putU16Sticky (w : &mut Sticky UInt8) (v : UInt64) requires v < 65536
     ensures w'.ok → w.ok ∧ w'.written = w.written ++ be16 v : Unit := do
   w.put (v / 256).toUInt8
   w.put (v % 256).toUInt8
 
 end fields
 
-mp def putBytes (w : &mut Writer UInt8) (src : &[UInt8]) requires w.pos + src.len ≤ w.end
+public mp def putBytes (w : &mut Writer UInt8) (src : &[UInt8]) requires w.pos + src.len ≤ w.end
     ensures w'.written = w.written ++ src.toList.map UInt8.toNat : Unit := do
   -- the bytes of `src` before the current one are written, and the position follows them
   for b in src invariant pref _ => w'.lo = w.lo + pref.length ∧ w'.hi = w.hi ∧
@@ -109,7 +109,7 @@ mp prove putBytes by
 
 -- the proof of `putHeader` reads the encoding of a header as the encodings of its fields
 attribute [local grind =] Header.encode in
-mp def putHeader (w : &mut Writer UInt8) (h : &Header) requires h.Fits ∧ w.pos + 12 ≤ w.end
+public mp def putHeader (w : &mut Writer UInt8) (h : &Header) requires h.Fits ∧ w.pos + 12 ≤ w.end
     ensures w'.written = w.written ++ h.encode : Unit := do
   putU16 (&mut w) h.id
   putU16 (&mut w) h.control

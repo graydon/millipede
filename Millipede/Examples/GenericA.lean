@@ -24,11 +24,11 @@ variable {T : Type}
 -- the length of an array
 variable {n : Nat}
 
-mp def fill (a : &mut (Arr T n)) (x : T) : Unit := do
+public mp def fill (a : &mut (Arr T n)) (x : T) : Unit := do
   for i in 0...<n do
     a[i] := x
 
-mp def total (a : &(Arr UInt64 n)) : UInt64 := do
+public mp def total (a : &(Arr UInt64 n)) : UInt64 := do
   let mut s : UInt64 := 0
   for i in 0...<n do
     -- the marked line, which scripts/test-multimodule.sh edits to check that importers stay as

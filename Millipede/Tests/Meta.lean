@@ -25,14 +25,12 @@ of their de Bruijn levels, `mp def capped` failed with `capped.denote_eq` not pr
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 /-- The meaning of a Core function on arguments in an environment without callees. -/
-def runCore (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
+@[expose] public def runCore (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
   Core.Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ f args []
 
 /-- The meaning of a Core function whose callees are the functions `fns`. -/
-def runWith (fns : List Core.Fn) (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
+@[expose] public def runWith (fns : List Core.Fn) (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
   Core.Fn.meaning ⟨.w64, Link.fnEnv .w64 (fun _ _ => default) fns, fun _ _ => default⟩ f args []
 
 /-! ## The functions of the language document -/
@@ -125,17 +123,17 @@ example : runCore MetaTestNs.chain.core [.u64 1] = some ⟨.u64 11, [], []⟩ :=
 example : runCore MetaTestNs.chain.core [.u64 9] = some ⟨.u64 12, [], []⟩ := by
   with_unfolding_all decide
 
-structure Depth where
+public structure Depth where
   cur : UInt64
   max : UInt64
   deriving DecidableEq, Data
 
-inductive Kind where
+public inductive Kind where
   | paren
   | other (c : UInt64)
   deriving Data
 
-mp def swap (a : &mut UInt64) (b : &mut UInt64) : Unit := do
+public mp def swap (a : &mut UInt64) (b : &mut UInt64) : Unit := do
   let t := a
   a := b
   b := t
@@ -202,7 +200,7 @@ mp def goodCall ensures result ≤ 100 : UInt64 := under100 7
 mp def badCall : UInt64 := under100 200
 
 #guard_msgs (drop warning) in
-mp def offByOne (a : Arr UInt64 4) : UInt64 := do
+public mp def offByOne (a : Arr UInt64 4) : UInt64 := do
   let mut s : UInt64 := 0
   for i in 0...<5 do
     s := s +% a[i]
@@ -227,7 +225,7 @@ its `match` apart through a splitter that Lean makes on demand, with auxiliary d
 own, and the check of `smallFirst.spec` with the other bodies sealed sees all of them. -/
 
 /-- The first number of a pair that is present, or 0. -/
-def firstOr (o : Option (Option (Nat × Nat))) : Nat :=
+@[expose] public def firstOr (o : Option (Option (Nat × Nat))) : Nat :=
   match o with
   | some (some (a, _)) => a
   | _ => 0
@@ -300,7 +298,7 @@ mp def immut (x : UInt64) : UInt64 := do
 error: the body of `swapElems` is not covered by a typed term, so it has no normal form: a typed term covers several arguments passed by reference only without elements
 -/
 #guard_msgs in
-mp def swapElems (xs : Arr UInt64 4) (ys : Arr UInt64 4) : UInt64 := do
+public mp def swapElems (xs : Arr UInt64 4) (ys : Arr UInt64 4) : UInt64 := do
   let mut xs := xs
   let mut ys := ys
   swap (&mut xs[0]) (&mut ys[1])

@@ -36,7 +36,7 @@ mp def putResponse (w : &mut Writer UInt8) (h : &Header) (body : &[UInt8])
   putU16 (&mut w) body.len.toUInt64
   putBytes (&mut w) body
 
-mp def answer (out : &mut [UInt8]) (h : &Header) (body : &[UInt8]) requires h.Fits
+public mp def answer (out : &mut [UInt8]) (h : &Header) (body : &[UInt8]) requires h.Fits
     ensures ∀ n, result = ok n →
       written (out'.toList.map UInt8.toNat) n = encodeResponse h (body.toList.map UInt8.toNat) :
     Result Unit usize := do
@@ -49,7 +49,7 @@ mp def answer (out : &mut [UInt8]) (h : &Header) (body : &[UInt8]) requires h.Fi
 
 -- the proof of `answerSticky` reads the encoding of a header as the encodings of its fields
 attribute [local grind =] Header.encode in
-mp def answerSticky (out : &mut [UInt8]) (h : &Header) requires h.Fits
+public mp def answerSticky (out : &mut [UInt8]) (h : &Header) requires h.Fits
     ensures ∀ n, result = ok n → written (out'.toList.map UInt8.toNat) n = h.encode :
     Result Unit usize := do
   let mut w := out.sticky

@@ -142,20 +142,13 @@ def refusePrivateMention (id : Ident) (part : String) (e : Expr) : TermElabM Uni
     throwErrorAt id "`{id.getId}` is public, but its {part} names `{privateToUserName g}`, which \
       is private to this module; make `{id.getId}` private, or `{privateToUserName g}` public"
 
-/-- `set_option mp.privateByDefault true` makes an `mp def` written without `public` or `private`
-private when it is outside a `public section`, as Lean's `Visibility.isInferredPublic` decides for
-any declaration of a module. It is false until the examples are moved to declare their exports
-with `public`, and such an `mp def` is public meanwhile. -/
-register_option mp.privateByDefault : Bool := {
-  defValue := false
-  descr := "whether an `mp def` without `public` or `private` outside a `public section` is private"
-}
-
-/-- Whether a declaration with the visibility `vis?` is public, exported by its module: `public`
-or `private` as written, and otherwise public inside a `public section` and private outside one,
-as Lean's `Visibility.isInferredPublic` decides, or public whenever `mp.privateByDefault` is
-false. -/
-def isPublicDecl (vis? : Option (TSyntax ``Parser.Command.visibility)) : CommandElabM Bool := do
+/-- Whether the function `id`, declared with the visibility `vis?`, is public, exported by its
+module: `public` or `private` as written, and private when written without either, as Lean's
+`Visibility.isInferredPublic` decides outside a `public section`. Such an `mp def` inside a
+`public section` is refused, because a section would make every function in it public, and a
+module exports only the functions it marks `public` one by one. -/
+def isPublicDecl (vis? : Option (TSyntax ``Parser.Command.visibility)) (id : Ident) :
+    CommandElabM Bool := do
   match vis? with
   | some v =>
     match v with
@@ -163,8 +156,11 @@ def isPublicDecl (vis? : Option (TSyntax ``Parser.Command.visibility)) : Command
     | `(Parser.Command.visibility| public) => return true
     | _ => throwErrorAt v "unexpected visibility modifier"
   | none =>
-    if !mp.privateByDefault.get (← getOptions) then return true
-    return Visibility.regular.isInferredPublic ((← getEnv).setExporting (← getScope).isPublic)
+    if (← getScope).isPublic then
+      throwErrorAt id "`{id.getId}` is inside a `public section`, which would export every \
+        function in it; write `public mp def {id.getId}` for a function of the module's \
+        interface, and declare the others outside the section, where they are private"
+    return false
 
 /-- The full name of the function `id` declared with `view`'s visibility: under the current
 namespace, and made private to the module, as Lean makes the name of a private declaration, when
@@ -181,7 +177,7 @@ def MpDefView.read (stx : Syntax) : CommandElabM MpDefView := do
       $[$eff:mpEffects]? $[$events?:mpEvents]? $[$pre:mpRequires]? $[$post:mpEnsures]?
       $[$bound:mpCost]? : $result := $body) := stx
     | throwUnsupportedSyntax
-  let isPublic ← isPublicDecl vis?
+  let isPublic ← isPublicDecl vis? id
   let requires? ← pre.mapM fun
     | `(mpRequires| requires $p) => pure p
     | _ => throwUnsupportedSyntax

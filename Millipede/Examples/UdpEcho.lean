@@ -93,7 +93,7 @@ mp def bindLoopback (port : UInt64) requires port < 65536 : Int64 := do
     return -1
   return fd
 
-mp def udpEchoInit (r : &mut EchoRoot) : Unit := do
+public mp def udpEchoInit (r : &mut EchoRoot) : Unit := do
   let len := readCmdline (&mut r.line)
   let start := argStart (&r.line) len 1
   let stop := argEnd (&r.line) len start
@@ -119,7 +119,7 @@ mp def echoOnce (fd : UInt64) (datagram : &mut Arr UInt8 1536) (peer : &mut Arr 
   else
     let _ := socketSendTo fd (&datagram[0...<n.toUsize]) 0 (&peer[0...<16])
 
-mp def udpEchoStep (r : &mut EchoRoot) : Unit := do
+public mp def udpEchoStep (r : &mut EchoRoot) : Unit := do
   echoOnce r.fd (&mut r.datagram) (&mut r.peer)
 
 mp program udpEcho units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args]

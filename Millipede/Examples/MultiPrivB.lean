@@ -32,14 +32,6 @@ error: `isSep` is not a Millipede function; only functions defined with `mp def`
 #guard_msgs in
 mp def callsPrivateInline (c : UInt64) : Bool := isSep c
 
-/--
-error: `privateInSection` is not a Millipede function; only functions defined with `mp def` or `mp extern` before this one are called
--/
-#guard_msgs in
-mp def callsPrivateInSection (c : UInt64) : UInt64 := privateInSection c
-
-mp def callsInSection (c : UInt64) : UInt64 := inSection c
-
 /-- error: Unknown identifier `digitVal.spec` -/
 #guard_msgs in
 example := digitVal.spec
@@ -54,10 +46,10 @@ public structure PrivRoot where
   unused : UInt64
   deriving Data
 
-mp def privInit (r : &mut PrivRoot) : Unit := do
+public mp def privInit (r : &mut PrivRoot) : Unit := do
   r.unused := 0
 
-mp def privStep (r : &mut PrivRoot) ensures events.length ≤ 1 : Unit := do
+public mp def privStep (r : &mut PrivRoot) ensures events.length ≤ 1 : Unit := do
   let _ := exit (twice (countDigits 0x3735))
 
 mp program privDigits units [Millipede.Examples.MultiPrivA]

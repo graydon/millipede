@@ -62,6 +62,14 @@ public import Millipede.Examples.Tokens
 attribute [-instance] Millipede.Examples.Token.instLinear
 EOF
 expect+=("the erasure of an instance|SeedEraseInst\.lean:3: the erasure of an instance")
+# a public section around Millipede functions, which would export them all
+plant Millipede/SeedSection.lean <<'EOF'
+module
+@[expose] public section
+mp def seedSection (x : UInt64) : UInt64 := x
+end
+EOF
+expect+=("a public section|SeedSection\.lean:2: a public section in a module of Millipede functions")
 
 git add -A
 staged=$(bash scripts/precommit-modularity.sh 2>&1)

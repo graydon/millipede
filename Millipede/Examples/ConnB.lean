@@ -24,14 +24,12 @@ trace invariant without unfolding `serverStep`.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Examples.Conn
 
 open Millipede
 
 /-- The configuration of the server, which `serverInit` sets. This is data. -/
-structure Config where
+public structure Config where
   /-- the number of slots of the table in use -/
   slots : UInt64
   /-- the units of work a step may spend on data -/
@@ -39,7 +37,7 @@ structure Config where
   deriving Data
 
 /-- The root of the server. This is data. -/
-structure Server where
+public structure Server where
   /-- the configuration, frozen after `serverInit` -/
   cfg : Config
   /-- the identifier of the next connection, which only rises -/
@@ -51,13 +49,13 @@ structure Server where
 mp guard Server frozen [cfg]
 
 -- set the configuration and announce the server to the world
-mp def serverInit (r : &mut Server) ensures r'.cfg.work = 64 : Unit := do
+public mp def serverInit (r : &mut Server) ensures r'.cfg.work = 64 : Unit := do
   r.cfg := ⟨8, 64⟩
   Mono.raise (&mut r.nextId) 1
   let _ := send 0 0
 
 -- read four segments and apply each to the connection it names
-mp def serverStep (r : &mut Server) : Unit := do
+public mp def serverStep (r : &mut Server) : Unit := do
   let mut budget : Budget := ⟨r.cfg.work⟩
   for _ in 0...<4 do
     let seg := recvSeg 0
@@ -78,7 +76,7 @@ mp program server (root : Server) init serverInit step serverStep
 
 /-- The runs of the server's steps at the context `ctx`, from roots that the step's relation
 covers. -/
-abbrev ServerRuns (ctx : Core.Ctx) : Server × World → Server × World → Prop :=
+public abbrev ServerRuns (ctx : Core.Ctx) : Server × World → Server × World → Prop :=
   Runs (serverStep ctx) (Guard.Ready serverStep.sig serverStep.Pre ctx.width)
 
 /-- A connection that has closed is closed at every later step, whatever the world answers. -/

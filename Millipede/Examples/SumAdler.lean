@@ -27,12 +27,12 @@ public structure Adler where
   deriving Data
 
 /- The sums of no bytes. -/
-mp def adlerStart (st : &mut Adler) : Unit := do
+public mp def adlerStart (st : &mut Adler) : Unit := do
   st.a := 1
   st.b := 0
 
 /- The sums after the bytes of `s`. -/
-mp def adlerUpdate (st : &mut Adler) (s : &[UInt8]) : Unit := do
+public mp def adlerUpdate (st : &mut Adler) (s : &[UInt8]) : Unit := do
   let mut a := st.a % adlerMod
   let mut b := st.b % adlerMod
   for x in s invariant _ _ => a' < adlerMod ∧ b' < adlerMod do

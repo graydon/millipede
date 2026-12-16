@@ -25,12 +25,10 @@ length, and `mp def push` fails.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.Ghost
 
 /-- An index into an array of eight elements. -/
-structure Idx8 where
+public structure Idx8 where
   /-- the index -/
   val : usize
   /-- the index is in range -/
@@ -38,7 +36,7 @@ structure Idx8 where
   deriving DecidableEq, Data
 
 /-- A buffer of at most sixteen words, of which the first `len` are filled. -/
-structure Buf where
+public structure Buf where
   /-- the words -/
   data : Arr UInt64 16
   /-- the number of words filled -/
@@ -52,20 +50,20 @@ structure Buf where
   deriving Data
 
 /-- A word that is not zero, such as a divisor. -/
-abbrev NonZero := {d : UInt64 // d ≠ 0}
+public abbrev NonZero := {d : UInt64 // d ≠ 0}
 
-mp def pick (a : &(Arr UInt64 8)) (i : Idx8) : UInt64 := a[i.val]
+public mp def pick (a : &(Arr UInt64 8)) (i : Idx8) : UInt64 := a[i.val]
 
 mp def idxOf (n : usize) requires n < 8 : Idx8 := ⟨n⟩
 
-mp def push (b : &mut Buf) (x : UInt64) requires b.len < b.cap
+public mp def push (b : &mut Buf) (x : UInt64) requires b.len < b.cap
     ensures b'.len = b.len + 1 ∧ b'.cap = b.cap : Unit := do
   b.data[b.len] := x
   b.len := b.len + 1
 
-mp def peek (b : &Buf) (i : usize) requires i < b.len : UInt64 := b.data[i]
+public mp def peek (b : &Buf) (i : usize) requires i < b.len : UInt64 := b.data[i]
 
-mp def divBy (x : UInt64) (d : NonZero) : UInt64 := x / d.val
+public mp def divBy (x : UInt64) (d : NonZero) : UInt64 := x / d.val
 
 mp def nonZero (x : UInt64) : Result Unit NonZero := if x == 0 then .err () else .ok ⟨x⟩
 

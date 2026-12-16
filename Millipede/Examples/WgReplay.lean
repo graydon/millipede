@@ -52,7 +52,7 @@ marked in it. -/
 
 attribute [local grind =] Window.Blocked Window.slot in
 -- Whether the counter `c` is not blocked, so that its message may be opened.
-mp def fresh (w : &Window) (c : UInt64) ensures (result = true ↔ ¬ w.Blocked c) : Bool := do
+public mp def fresh (w : &Window) (c : UInt64) ensures (result = true ↔ ¬ w.Blocked c) : Bool := do
   if c ≥ w.next then
     return true
   if w.next - c > 2048 then

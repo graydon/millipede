@@ -121,7 +121,7 @@ mp def mac1Key (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
   Blake2s.hash (&buf[0...<40]) (&mut out)
 
 -- The first MAC of the handshake message `msg` to the peer whose public key is `pub`.
-mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 16)
+public mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 16)
     requires msg.len ≤ Blake2s.maxLen : Unit := do
   let mut key : Arr UInt8 32 := .replicate _ 0
   mac1Key (&pub) (&mut key)

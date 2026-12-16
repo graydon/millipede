@@ -32,7 +32,7 @@ example := atLeastTwo.spec
 
 -- a function whose specification does not follow from `g`'s contract
 #guard_msgs (drop warning) in
-mp def exactlySeven ensures result = 7 : UInt64 := g 2
+public mp def exactlySeven ensures result = 7 : UInt64 := g 2
 
 /--
 error: `Millipede.Examples.MultiCiteB.exactlySeven.spec` is refused: the proof uses `Millipede.Examples.MultiCite.g_two`, a statement about `Millipede.Examples.MultiCite.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract

@@ -23,7 +23,7 @@ mp def hexDigit (d : UInt64) requires d < 16 : UInt8 := do
   return ('a' + d - 10).toUInt8
 
 /- Write the low `digits` hexadecimal digits of `v`, at most 16, to `out`. -/
-mp def putHex (out : &mut Output) (buf : &mut Arr UInt8 4096) (v : UInt64) (digits : UInt64) :
+public mp def putHex (out : &mut Output) (buf : &mut Arr UInt8 4096) (v : UInt64) (digits : UInt64) :
     Unit := do
   for k in 0...<16 do
     let place := (15 - k).toUInt64

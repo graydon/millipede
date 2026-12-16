@@ -22,8 +22,6 @@ in the enclosing namespaces alone refuses `putTwice`.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaNames
 
 namespace Lib

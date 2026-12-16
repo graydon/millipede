@@ -19,7 +19,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples
 
-mp def kindOf (c : UInt64) : UInt64 := do
+public mp def kindOf (c : UInt64) : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 92, 123]
   for i in (0 : UInt64)...<3 do
     if openers[i.toUsize] == c then return i

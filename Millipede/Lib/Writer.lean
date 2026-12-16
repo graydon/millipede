@@ -21,7 +21,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Lib.Writer
 
-mp def inline stickyPut (w : &mut Writer UInt8) (ok : &mut Bool) (b : UInt8)
+public mp def inline stickyPut (w : &mut Writer UInt8) (ok : &mut Bool) (b : UInt8)
     ensures (ok' → ok ∧ w'.written = w.written ++ [b]) ∧
       (ok → w.pos < w.end → ok' ∧ w'.pos = w.pos + 1) ∧ w'.end = w.end : Unit := do
   if w.len == 0 then

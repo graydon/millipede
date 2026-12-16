@@ -6,8 +6,6 @@ open Millipede
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.RefLet
 
 /- A reference bound by `let` is an alias of the place it borrows, so it is passed on and written

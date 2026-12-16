@@ -34,14 +34,14 @@ mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 : UInt64
 mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
-mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
+public mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
   let tab := Udp.crcTab.make ()
   Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
 
-mp def recordsInit (_r : &mut CrcRoot) : Unit := do
+public mp def recordsInit (_r : &mut CrcRoot) : Unit := do
   ()
 
-mp def recordsStep (r : &mut CrcRoot) : Unit := do
+public mp def recordsStep (r : &mut CrcRoot) : Unit := do
   let mut ended := false
   for i in 0...<64 do
     let c := readByte 0

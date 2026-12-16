@@ -21,8 +21,6 @@ or lets a module call an instance whose arguments name placeholders.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.MetaGeneric
 
 -- the type of the elements of an array
@@ -37,13 +35,13 @@ mp def fillAll (a : &mut (Arr T n)) (x : T) : Unit := do
 mp def zero (a : &(Arr UInt64 n)) ensures result = 0 : UInt64 := 0
 
 #guard_msgs (drop warning) in
-mp def wrong (a : &(Arr UInt64 n)) ensures result = 1 : UInt64 := 0
+public mp def wrong (a : &(Arr UInt64 n)) ensures result = 1 : UInt64 := 0
 
 #guard_msgs (drop warning) in
 mp def useZero (a : &(Arr UInt64 4)) ensures result = 0 : UInt64 := zero (&a)
 
 #guard_msgs (drop warning) in
-mp def misuse (a : &(Arr UInt64 4)) ensures result = 1 : UInt64 := zero (&a)
+public mp def misuse (a : &(Arr UInt64 4)) ensures result = 1 : UInt64 := zero (&a)
 
 /-- The statement of `zero.denote_eq` at the instance of length 4: the meaning of that instance's
 Core term agrees with `zero` at length 4, which is what a caller of the instance cites. -/

@@ -23,7 +23,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Tests.Programs.Inline
 
-mp def putThree (out : &mut [UInt8]) (a b c : UInt8) : Result Unit usize := do
+public mp def putThree (out : &mut [UInt8]) (a b c : UInt8) : Result Unit usize := do
   let mut w := out.sticky
   w.put a
   w.put b

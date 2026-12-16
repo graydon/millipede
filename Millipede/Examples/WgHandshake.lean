@@ -77,7 +77,7 @@ mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (ep
 -- private key `eph`, the static private key `priv` and the TAI64N timestamp `ts`, and keep the
 -- chaining key in `ckOut` and the hash in `h` for the response. False when a shared secret is
 -- zero.
-mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
+public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
     (ts : &Arr UInt8 12) (ckOut : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
     (msg : &mut Arr UInt8 256) : Bool := do
   let mut ck0 : Arr UInt8 32 := .replicate _ 0
@@ -140,7 +140,7 @@ mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
 -- hash `h0`, made with the static private key `priv` and the ephemeral private key `eph`, with
 -- the pre-shared key `psk`, and keep the keys of the transport in `send` and `recv`: false, with
 -- both as they were, when its MAC, a shared secret or its empty sealed message is wrong.
-mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0 : &Arr UInt8 32)
+public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0 : &Arr UInt8 32)
     (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
   if !respMacOk (&keys.pub) resp then
     return false

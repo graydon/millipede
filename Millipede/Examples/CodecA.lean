@@ -32,7 +32,7 @@ variable {T : Type}
 -- the length of an array
 variable {n : Nat}
 
-mp def putAll (w : &mut Writer T) (src : &[T]) requires w.pos + src.len ≤ w.end
+public mp def putAll (w : &mut Writer T) (src : &[T]) requires w.pos + src.len ≤ w.end
     ensures w'.written = w.written ++ src.toList : Unit := do
   -- the elements of `src` before the current one are written, and the position follows them
   for x in src invariant pref _ => w'.lo = w.lo + pref.length ∧ w'.hi = w.hi ∧
@@ -55,7 +55,7 @@ mp prove putAll by
   all_goals try simp only [range_length, getElem_toVector] at *
   all_goals grind [putAll.Pre, putAll.Post, List.take_succ_eq_append_getElem]
 
-mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end ∧ n ≤ sizeMax
+public mp def putArr (w : &mut Writer T) (a : &(Arr T n)) requires w.pos + n ≤ w.end ∧ n ≤ sizeMax
     ensures w'.written = w.written ++ a.toList : Unit := do
   putAll (&mut w) (&a[0...<n])
 
@@ -70,7 +70,7 @@ mp def getAll (c : &mut Cursor T) (dst : &mut [T]) ensures result ≤ dst.len : 
     k := k + 1
   k
 
-mp def getArr (c : &mut Cursor T) (a : &mut (Arr T n)) requires n ≤ sizeMax
+public mp def getArr (c : &mut Cursor T) (a : &mut (Arr T n)) requires n ≤ sizeMax
     ensures result ≤ n : usize := do
   getAll (&mut c) (&mut a[0...<n])
 

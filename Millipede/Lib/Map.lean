@@ -34,20 +34,18 @@ given is arbitrary. `Map.find` and `Map.contains` only read.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Lib
 
 /-! ## Slots in a row that wraps around -/
 
 /-- The slot `d` places after `h` in a row of `n` slots that wraps around. -/
-def slotAt (h d n : Nat) : Nat := if h + d < n then h + d else h + d - n
+@[expose] public def slotAt (h d n : Nat) : Nat := if h + d < n then h + d else h + d - n
 
 /-- How many places after `h` the slot `i` is in a row of `n` slots that wraps around. -/
-def dist (h i n : Nat) : Nat := if h ≤ i then i - h else i + n - h
+@[expose] public def dist (h i n : Nat) : Nat := if h ≤ i then i - h else i + n - h
 
 /-- The home slot of key `k` in a map of `n` slots, where its probe starts. -/
-def homeOf (k n : Nat) : Nat := k % n
+@[expose] public def homeOf (k n : Nat) : Nat := k % n
 
 section Wrap
 
@@ -91,30 +89,30 @@ variable {n : Nat}
 
 /-- Slot `i` holds an entry. A slot's tag is 0 when it never held one, 1 when it holds one, and 2
 when the entry it held was removed. -/
-def Full (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 1
+@[expose] public def Full (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 1
 
 /-- Slot `i` never held an entry, so a probe that reaches it stops. -/
-def Vacant (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 0
+@[expose] public def Vacant (tags : Arr UInt8 n) (i : Nat) : Prop := tags[i]? = some 0
 
 /-- The key of slot `i`, as a number. -/
-def keyOf (keys : Arr UInt64 n) (i : Nat) : Nat := (keys[i]?.getD 0).toNat
+@[expose] public def keyOf (keys : Arr UInt64 n) (i : Nat) : Nat := (keys[i]?.getD 0).toNat
 
-instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Full tags i) := by
+public instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Full tags i) := by
   unfold Full; infer_instance
 
-instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Vacant tags i) := by
+public instance (tags : Arr UInt8 n) (i : Nat) : Decidable (Vacant tags i) := by
   unfold Vacant; infer_instance
 
 /-- The invariant of a map's slots: the row has at least one slot and its length is a size, each
 key is in at most one full slot, and no slot between a full slot's home and the slot itself is
 vacant, so a probe from the home reaches the slot. -/
-def MapWf (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Prop :=
+@[expose] public def MapWf (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Prop :=
   (0 < n ∧ n ≤ sizeMax) ∧
   (∀ i, i < n → ∀ j, j < n → (Full tags i ∧ Full tags j ∧ keyOf keys i = keyOf keys j) → i = j) ∧
   (∀ i, i < n → Full tags i → ∀ d, d < dist (homeOf (keyOf keys i) n) i n →
     ¬ Vacant tags (slotAt (homeOf (keyOf keys i) n) d n))
 
-instance (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Decidable (MapWf keys tags) := by
+public instance (keys : Arr UInt64 n) (tags : Arr UInt8 n) : Decidable (MapWf keys tags) := by
   unfold MapWf; infer_instance
 
 section Slots
@@ -123,16 +121,16 @@ section Slots
 variable {keys : Arr UInt64 n} {tags : Arr UInt8 n} {i j : Nat} {k : Nat} {t : UInt8}
 
 /-- A slot is full after a write of its tag exactly when the tag written is `1`. -/
-@[simp] theorem full_set (hi : i < n) : Full (tags.set i t hi) j ↔ if i = j then t = 1 else Full tags j := by
+@[simp] public theorem full_set (hi : i < n) : Full (tags.set i t hi) j ↔ if i = j then t = 1 else Full tags j := by
   unfold Full; rw [Vector.getElem?_set]; split <;> simp
 
 /-- A slot is vacant after a write of its tag exactly when the tag written is `0`. -/
-@[simp] theorem vacant_set (hi : i < n) :
+@[simp] public theorem vacant_set (hi : i < n) :
     Vacant (tags.set i t hi) j ↔ if i = j then t = 0 else Vacant tags j := by
   unfold Vacant; rw [Vector.getElem?_set]; split <;> simp
 
 /-- A slot's key after a write of a key is the key written, at that slot. -/
-@[simp] theorem keyOf_set {x : UInt64} (hi : i < n) :
+@[simp] public theorem keyOf_set {x : UInt64} (hi : i < n) :
     keyOf (keys.set i x hi) j = if i = j then x.toNat else keyOf keys j := by
   unfold keyOf; rw [Vector.getElem?_set]; split <;> simp
 
@@ -204,7 +202,7 @@ end Slots
 
 /-- A map from word keys to values of type `V` in `n` slots, with open addressing and linear
 probing. This is data with a ghost field, the invariant of the slots. -/
-structure Map (V : Type) (n : Nat) where
+public structure Map (V : Type) (n : Nat) where
   /-- the key of each full slot -/
   keys : Arr UInt64 n
   /-- the value of each full slot -/
@@ -222,11 +220,11 @@ namespace Map
 
 /-- The abstract model of a map: the value of key `k`, or `none` when the map has no entry for
 it. -/
-def get (m : Map V n) (k : Nat) : Option V :=
+@[expose] public def get (m : Map V n) (k : Nat) : Option V :=
   ((List.range n).find? fun i => decide (Full m.tags i ∧ keyOf m.keys i = k)).bind (m.vals[·]?)
 
 /-- The number of entries of a map. -/
-def size (m : Map V n) : Nat := m.tags.toList.count 1
+@[expose] public def size (m : Map V n) : Nat := m.tags.toList.count 1
 
 /-- A map has at least one slot. -/
 theorem pos (m : Map V n) : 0 < n := m.wf.1.1
@@ -381,7 +379,7 @@ end Map
 /-- What a probe for key `k` gives: the full slot that holds `k`, or, when the map has no entry for
 `k`, a slot that is not full where `k` may go, with no vacant slot between its home and it, or `n`
 when every slot is full. -/
-def Probed (m : Map V n) (k r : Nat) : Prop :=
+@[expose] public def Probed (m : Map V n) (k r : Nat) : Prop :=
   (r < n ∧ Full m.tags r ∧ keyOf m.keys r = k) ∨
   (m.get k = none ∧ r ≤ n ∧
     (r < n → ¬ Full m.tags r ∧
@@ -412,7 +410,7 @@ theorem absent {m : Map V n} {k d : Nat} (hd : d ≤ n)
 
 /-- The state of a probe for `k` after `d` steps, at slot `i`, with `free` the first slot that was
 not full, or `n`. -/
-def ProbeInv (m : Map V n) (k d i free : Nat) : Prop :=
+@[expose] public def ProbeInv (m : Map V n) (k d i free : Nat) : Prop :=
   d ≤ n ∧ i = slotAt (homeOf k n) d n ∧ free ≤ n ∧
   (∀ e, e < d → ¬ Vacant m.tags (slotAt (homeOf k n) e n) ∧
     ¬ (Full m.tags (slotAt (homeOf k n) e n) ∧ keyOf m.keys (slotAt (homeOf k n) e n) = k)) ∧
@@ -684,7 +682,7 @@ mp prove Map.contains by
 
 -- the value of key `k`, or `err` when the map has none
 set_option mp.autoProve false in
-mp def Map.find (m : &(Map V n)) (k : UInt64)
+public mp def Map.find (m : &(Map V n)) (k : UInt64)
     ensures (∀ v, result = ok v → m.get k = some v) ∧ (result = err () → m.get k = none) :
     Result Unit V := do
   let i := Map.probe (&m) k
@@ -796,7 +794,7 @@ mp prove Map.remove by
 
 -- remove every entry: mark every slot removed, then vacant
 set_option mp.autoProve false in
-mp def Map.clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) ∧ m'.size = 0 : Unit := do
+public mp def Map.clear (m : &mut (Map V n)) ensures (∀ x, m'.get x = none) ∧ m'.size = 0 : Unit := do
   for i in 0...<n do
     m.tags[i] := 2
   for i in 0...<n do

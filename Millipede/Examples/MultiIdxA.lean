@@ -42,23 +42,23 @@ public abbrev ns : Measure Dim := ⟨.time, 1⟩
 /-- Microseconds. -/
 public abbrev us : Measure Dim := ⟨.time, 1000⟩
 
-mp def openDoor (h : UInt64) : Door .opened := ⟨h⟩
+public mp def openDoor (h : UInt64) : Door .opened := ⟨h⟩
 
-mp def closeDoor (d : Door .opened) : Door .closed := do
+public mp def closeDoor (d : Door .opened) : Door .closed := do
   let ⟨h⟩ := d
   ⟨h⟩
 
-mp def finish (d : Door .closed) : UInt64 := do
+public mp def finish (d : Door .closed) : UInt64 := do
   let ⟨h⟩ := d
   h
 
-mp def mint (n : UInt64) : Tok := ⟨n⟩
+public mp def mint (n : UInt64) : Tok := ⟨n⟩
 
-mp def spend (t : Tok) : UInt64 := do
+public mp def spend (t : Tok) : UInt64 := do
   let ⟨serial⟩ := t
   serial
 
-mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
+public mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
 
 end Millipede.Examples.MultiIdx
 

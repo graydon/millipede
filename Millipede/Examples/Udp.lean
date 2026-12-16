@@ -138,7 +138,7 @@ public theorem not_le_xor (n : Nat) (b : UInt8) : ¬256 ≤ n % 256 ^^^ b.toNat 
 public theorem and_255 (n : Nat) : n &&& 255 = n % 256 := Nat.and_two_pow_sub_one_eq_mod n 8
 
 set_option mp.autoProve false in
-mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
+public mp def crc32 (tab : &(Arr UInt64 256)) (s : &[UInt8]) (init : UInt64)
     requires tab = crcTab ∧ s.len ≤ crcMax
     ensures result = (crcFold init.toUInt64 s.toList).toNat : UInt64 := do
   let mut c := init

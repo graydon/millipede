@@ -71,13 +71,13 @@ mp def respond (r : &HttpRoot) : Unit := do
   else
     writeText (&"HTTP/1.0 400 Bad Request\r\n\r\n")
 
-mp def httpInit (r : &mut HttpRoot) : Unit := do
+public mp def httpInit (r : &mut HttpRoot) : Unit := do
   r.part := .method
   r.methodLen := 0
   r.pathLen := 0
   r.tooLong := false
 
-mp def httpStep (r : &mut HttpRoot) : Unit := do
+public mp def httpStep (r : &mut HttpRoot) : Unit := do
   let c := readByte stdinFd
   if c ≥ endOfInput then
     writeText (&"HTTP/1.0 400 Bad Request\r\n\r\n")

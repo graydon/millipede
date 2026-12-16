@@ -29,7 +29,7 @@ public structure RpnRoot where
 
 mp extern syscall 60 rpnExit (status : UInt64) : UInt64
 
-mp def rpnInit (r : &mut RpnRoot) : Unit := do
+public mp def rpnInit (r : &mut RpnRoot) : Unit := do
   r.code[0] := 3
   r.code[1] := 4
   r.code[2] := 1000001
@@ -50,7 +50,7 @@ mp def apply (s : &mut (Stack UInt64 32)) (op : UInt64) : Unit := do
     else
       push (&mut s) (a *% b)
 
-mp def rpnStep (r : &mut RpnRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
+public mp def rpnStep (r : &mut RpnRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
     Unit := do
   for i in 0...<8 do
     let t := r.code[i]

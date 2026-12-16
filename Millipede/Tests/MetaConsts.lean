@@ -64,7 +64,7 @@ public abbrev wrongLimit : Nat := 2 ^ 64
 
 -- `x + 1` overflows for `x = 2 ^ 64 - 1`, which `wrongLimit` admits, so the proof fails
 #guard_msgs (drop warning) in
-mp def overflows (x : UInt64) requires x < wrongLimit : UInt64 := x + 1
+public mp def overflows (x : UInt64) requires x < wrongLimit : UInt64 := x + 1
 
 /-- error: Unknown constant `Millipede.TestConsts.overflows.spec` -/
 #guard_msgs in
@@ -75,7 +75,7 @@ public abbrev wrongStep : Nat := 4
 
 -- the loop adds `step` and the invariant says `wrongStep`, so `loop_step` is false
 set_option mp.autoProve false in
-mp def wrongTotal (n : usize) ensures result = wrongStep * min n cap : usize := do
+public mp def wrongTotal (n : usize) ensures result = wrongStep * min n cap : usize := do
   let mut s : usize := 0
   for i in 0...<min n cap invariant pref _ => s' = wrongStep * min pref.length n do
     s := s + step

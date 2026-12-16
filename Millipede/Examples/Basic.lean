@@ -37,7 +37,7 @@ mp prove kindOf by
     · fun _ _ (s : Option UInt64 × PUnit) => ∀ v, s.1 = some v → v.toNat ≤ 3
   <;> grind [kindOf.Pre, kindOf.Post, Range.bounds_of_split, sizeMax]
 
-mp def capped (n : UInt64) : UInt64 := do
+public mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
   for i in 0...<min n 5 do
@@ -53,7 +53,7 @@ public theorem checksum_pack {s1 s2 : UInt64} (h1 : s1.toNat < 65521)
   simp only [Nat.shiftLeft_eq]
   exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) (by simp; omega)
 
-mp def checksum (a : &(Arr UInt64 16)) ensures result < 4294967296 : UInt64 := do
+public mp def checksum (a : &(Arr UInt64 16)) ensures result < 4294967296 : UInt64 := do
   let mut s1 : UInt64 := 0
   let mut s2 : UInt64 := 0
   for i in 0...<16 do
@@ -71,12 +71,10 @@ mp prove checksum by
   all_goals simp_all [UInt64.toNat_mod]
   all_goals omega
 
-@[expose] public section
-
 /-- The invariant of the search in `isqrt` after `done` halvings, over natural numbers: `lo` is
 a root from below and `hi` one from above, `lo < hi ≤ 2^32`, and the gap between them is at most
 `2^(32 - done)`. -/
-def IsqrtInv (x lo hi done : Nat) : Prop :=
+@[expose] public def IsqrtInv (x lo hi done : Nat) : Prop :=
   lo * lo ≤ x ∧ x < hi * hi ∧ lo < hi ∧ hi ≤ 2 ^ 32 ∧ hi - lo ≤ 2 ^ (32 - done)
 
 theorem IsqrtInv.mid_lt {x lo hi done : Nat} (h : IsqrtInv x lo hi done) :
@@ -156,9 +154,7 @@ theorem IsqrtInv.round {x lo hi : UInt64} {done : Nat}
     rw [hmid]
     exact h.step_over hdone hover
 
-end
-
-mp def isqrt (x : UInt64) ensures result * result ≤ x ∧ x < (result + 1) * (result + 1) :
+public mp def isqrt (x : UInt64) ensures result * result ≤ x ∧ x < (result + 1) * (result + 1) :
     UInt64 := do
   let mut lo : UInt64 := 0
   let mut hi : UInt64 := 4294967296
@@ -190,7 +186,7 @@ mp prove isqrt by
   all_goals exfalso
   all_goals first | contradiction | simp at *
 
-mp def countAbove (buf : &(Arr UInt8 64)) (t : UInt8) ensures result ≤ 64 : UInt64 := do
+public mp def countAbove (buf : &(Arr UInt8 64)) (t : UInt8) ensures result ≤ 64 : UInt64 := do
   let mut n : UInt64 := 0
   for i in 0...<64 do
     if buf[i] > t then n := n + 1

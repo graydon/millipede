@@ -17,7 +17,6 @@ function, makes the `#guard_msgs` of `halfInline` or `namesPrivate` fail.
 -/
 
 set_option experimental.vcgen true
-set_option mp.privateByDefault true
 
 namespace MetaPrivate
 

@@ -1429,4 +1429,27 @@ if [ "$public_edit" != "changed rebuilt " ]; then
 fi
 lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1
 
+# A function written without `public` or `private` is private, and one inside a `public section`
+# is refused, so no section makes a module's functions public wholesale. The file is planted here
+# because scripts/lib/lean-code.pl refuses a `public section` in a module of the repository that
+# declares an `mp def`. Its marked functions, the control, elaborate inside the section.
+mkdir -p "$work/sec"
+cat >"$work/sec/Sec.lean" <<'EOF'
+module
+public import Millipede.Meta
+namespace Sec
+public section
+public mp def marked (x : UInt64) : UInt64 := x
+private mp def hidden (x : UInt64) : UInt64 := x
+mp def unmarked (x : UInt64) : UInt64 := x
+end
+end Sec
+EOF
+sec=$(lean_outside "$work/sec" Sec)
+if ! printf '%s\n' "$sec" | grep -qF '`unmarked` is inside a `public section`' \
+    || [ "$(printf '%s\n' "$sec" | grep -c 'error')" != 1 ]; then
+  echo "test-multimodule: an unmarked mp def in a public section was not refused alone: $sec"
+  status=1
+fi
+
 if [ "$status" = 0 ]; then echo "test-multimodule: green"; else echo "test-multimodule: red"; exit 1; fi

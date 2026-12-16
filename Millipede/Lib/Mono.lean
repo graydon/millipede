@@ -20,12 +20,10 @@ several callees in turn knows by transitivity that together they spent at most w
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede
 
 /-- A counter that only rises. This is data, one word. -/
-structure Mono where
+public structure Mono where
   /-- the count -/
   val : UInt64
   deriving Data
@@ -36,7 +34,7 @@ mp def Mono.incr (m : &mut Mono) requires m.val < 18446744073709551615
   m.val := m.val + 1
 
 -- raise the counter to `v` when it is below `v`
-mp def Mono.raise (m : &mut Mono) (v : UInt64)
+public mp def Mono.raise (m : &mut Mono) (v : UInt64)
     ensures m.val.toNat ≤ m'.val.toNat ∧ v ≤ m'.val.toNat :
     Unit := do
   if m.val < v then
@@ -45,13 +43,13 @@ mp def Mono.raise (m : &mut Mono) (v : UInt64)
 mp guard Mono ops [Mono.incr, Mono.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
 
 /-- A budget that only falls. This is data, one word. -/
-structure Budget where
+public structure Budget where
   /-- what is left to spend -/
   left : UInt64
   deriving Data
 
 -- spend `k` of the budget, which must hold at least `k`
-mp def Budget.spend (b : &mut Budget) (k : UInt64) requires k ≤ b.left.toNat
+public mp def Budget.spend (b : &mut Budget) (k : UInt64) requires k ≤ b.left.toNat
     ensures b'.left.toNat + k = b.left.toNat : Unit := do
   b.left := b.left - k
 

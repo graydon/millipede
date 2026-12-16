@@ -62,7 +62,7 @@ mp def hmacInto (key : &Arr (Labeled ℓ UInt8) hashLen) (msg : &Arr (Labeled �
   putHash (&st) (&mut out)
 
 -- HMAC-BLAKE2s of `data` under `key`, 32 bytes into `out`.
-mp def hmac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
+public mp def hmac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     (out : &mut Arr (Labeled ℓ UInt8) hashLen) requires data.len ≤ maxLen : Unit := do
   let msg : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   hmacInto (&key) (&msg) 0 data (&mut out)
@@ -91,7 +91,7 @@ mp def kdfKey (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled �
 
 -- The key derivation of WireGuard with one output: `t1` from the chaining key `key` and the first
 -- `inLen` bytes of `input`.
-mp def kdf1 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
+public mp def kdf1 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
   let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
@@ -99,7 +99,7 @@ mp def kdf1 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ 
   kdfNext (&t0) (&t0) 0 1 (&mut t1)
 
 -- The key derivation of WireGuard with two outputs, `t1` and `t2`.
-mp def kdf2 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
+public mp def kdf2 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 t2 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
   let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
@@ -108,7 +108,7 @@ mp def kdf2 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ 
   kdfNext (&t0) (&t1) hashLen 2 (&mut t2)
 
 -- The key derivation of WireGuard with three outputs, `t1`, `t2` and `t3`.
-mp def kdf3 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
+public mp def kdf3 (key : &Arr (Labeled ℓ UInt8) hashLen) (input : &Arr (Labeled ℓ UInt8) hashLen)
     (inLen : usize) (t1 t2 t3 : &mut Arr (Labeled ℓ UInt8) hashLen) requires inLen ≤ hashLen :
     Unit := do
   let mut t0 : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0

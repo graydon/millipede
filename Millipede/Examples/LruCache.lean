@@ -33,14 +33,12 @@ cache behaves as the model of an LRU cache in `LruModel`.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Examples.Lru
 
 open Millipede.Lib
 
 /-- An LRU cache in 16 slots, of which the first `used` hold entries. This is data. -/
-structure Cache where
+public structure Cache where
   /-- the slot of each cached key -/
   index : Map UInt64 16
   /-- the used slots, from the least recently used to the most -/
@@ -56,13 +54,13 @@ structure Cache where
   deriving Data
 
 /-- The value cached under key `k`, as a number, as contracts read words. -/
-def Cache.get (c : Cache) (k : Nat) : Option Nat :=
+@[expose] public def Cache.get (c : Cache) (k : Nat) : Option Nat :=
   (c.index.get k).bind fun s => (c.vals[s.toNat]?).map (·.toNat)
 
 /-- The invariant of a cache, over the models of its map and its list: the list holds exactly the
 used slots, the map sends a key only to a used slot that holds it and sends each used slot's key to
 it, and the map has one entry per used slot. -/
-structure Cache.Inv (c : Cache) : Prop where
+public structure Cache.Inv (c : Cache) : Prop where
   /-- the list is well formed -/
   order : c.order.Inv
   /-- the list holds the used slots -/
@@ -80,19 +78,19 @@ theorem Cache.Inv.slot_inj {c : Cache} {x y : Nat} {s : UInt64} (hinv : c.Inv)
   have := (hinv.key x s hx).2; have := (hinv.key y s hy).2; grind
 
 /-- The key and the value of slot `s`, as numbers. -/
-def Cache.entry (c : Cache) (s : Nat) : Nat × Nat :=
+@[expose] public def Cache.entry (c : Cache) (s : Nat) : Nat × Nat :=
   ((c.keys[s]?.getD 0).toNat, (c.vals[s]?.getD 0).toNat)
 
 /-- The slot that `Cache.put` gives key `k`: the key's own slot when it is cached, the next unused
 slot when there is one, and otherwise the least recently used slot, the front of the order. -/
-def Cache.slotFor (c : Cache) (k : Nat) : Nat :=
+@[expose] public def Cache.slotFor (c : Cache) (k : Nat) : Nat :=
   match c.index.get k with
   | some s => s.toNat
   | none => if c.used < 16 then c.used else c.order.toList.headD 0
 
 /-- Slot `s` of `c'` holds key `k` and value `v` and has moved to the back of `c`'s order as the
 most recently used, and every other slot keeps its entry from `c`. This is proof-only. -/
-structure Cache.Placed (c c' : Cache) (s k v : Nat) : Prop where
+public structure Cache.Placed (c c' : Cache) (s k v : Nat) : Prop where
   /-- the slot leaves the order and comes back at its end -/
   order : c'.order.toList = c.order.toList.erase s ++ [s]
   /-- the slot holds the key and the value, and the others are as they were -/

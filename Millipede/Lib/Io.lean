@@ -37,7 +37,7 @@ mp def writeSome (fd : UInt64) (data : &[UInt8]) (off : usize) ensures result â‰
   return off + r.toUsize
 
 /- Whether every byte of `data` is written to `fd`. A write that writes nothing ends the loop. -/
-mp def writeAll (fd : UInt64) (data : &[UInt8]) : Bool := do
+public mp def writeAll (fd : UInt64) (data : &[UInt8]) : Bool := do
   let mut off : usize := 0
   let mut ok := true
   for _ in data invariant _ _ => off' â‰¤ data.len do
@@ -127,7 +127,7 @@ mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
   return !out.failed
 
 /- Append `b` to `out`, whose buffer is `buf`, writing the buffer out first when it is full. -/
-mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8) : Unit := do
+public mp def putByte (out : &mut Output) (buf : &mut Arr UInt8 4096) (b : UInt8) : Unit := do
   if out.len < 4096 then
     buf[out.len.toUsize] := b
     out.len := out.len + 1

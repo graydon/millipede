@@ -36,12 +36,12 @@ mp def spend (t : Token) : UInt64 := do
   let ⟨serial⟩ := t
   serial
 
-mp def tokInit (r : &mut TokRoot) : Unit := do
+public mp def tokInit (r : &mut TokRoot) : Unit := do
   let old := replace r.tok ⟨1⟩
   r.next := 2
   r.spent := spend old
 
-mp def tokStep (r : &mut TokRoot) : Unit := do
+public mp def tokStep (r : &mut TokRoot) : Unit := do
   let old := replace r.tok ⟨r.next⟩
   r.next := r.next +% 1
   r.spent := r.spent +% spend old

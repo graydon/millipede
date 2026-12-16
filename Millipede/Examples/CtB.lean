@@ -78,7 +78,7 @@ mp def isHello (msg hello : &[UInt8]) : Bool := ctEqBytes msg hello != 0
 error: in `Millipede.Examples.Ct.leakyCheck`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public`
 -/
 #guard_msgs in
-mp def leakyCheck (a b : &[Secret UInt8]) : Bool := ctEqBytes a b != 0
+public mp def leakyCheck (a b : &[Secret UInt8]) : Bool := ctEqBytes a b != 0
 
 set_option mp.constantTime false
 
@@ -98,7 +98,7 @@ mp def sendChecked (net : &Cap "net") (slot msg : UInt64) : Unit := do
 error: in `Millipede.Examples.Ct.sendKey`, argument 1 of `Millipede.Examples.Ct.netSend` has the label `Secrecy.secret`, which does not flow to `Secrecy.public`
 -/
 #guard_msgs in
-mp def sendKey (net : &Cap "net") (slot : UInt64) : Unit := do
+public mp def sendKey (net : &Cap "net") (slot : UInt64) : Unit := do
   let k := keyWord slot
   let _ := netSend k
 

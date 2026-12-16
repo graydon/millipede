@@ -16,8 +16,6 @@ contract as open and no others.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.Programs.Containers
 
 open Millipede.Lib

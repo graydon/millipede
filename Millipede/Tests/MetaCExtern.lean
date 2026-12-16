@@ -26,8 +26,6 @@ one bound as bounded, the guards on `costOnlyCaller` and `stackOnlyCaller` fail.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.CExtern
 
 mp extern c "mp_cext_put" put (b : UInt64) stack 48 cost 300 : UInt64
@@ -55,32 +53,32 @@ error: a cost bound is a number known before the program runs
 #guard_msgs in
 mp extern c "mp_cext_param" byParam (b : UInt64) cost b : UInt64
 
-mp def twice (b : UInt64) : Unit := do
+public mp def twice (b : UInt64) : Unit := do
   let _ := put b
   let _ := put b
 
-mp def heavy (b : UInt64) : Unit := do
+public mp def heavy (b : UInt64) : Unit := do
   let _ := put b
   let _ := big b
 
-mp def logCaller (b : UInt64) : Unit := do
+public mp def logCaller (b : UInt64) : Unit := do
   let _ := put b
   let _ := logOnly b
 
-mp def costOnlyCaller (b : UInt64) : Unit := do
+public mp def costOnlyCaller (b : UInt64) : Unit := do
   let _ := costOnly b
 
-mp def stackOnlyCaller (b : UInt64) : Unit := do
+public mp def stackOnlyCaller (b : UInt64) : Unit := do
   let _ := stackOnly b
 
 mp unit
 
 /-- The declaration of a function of this module in its interface. -/
-def declOf (sym : String) : Option Core.Decl :=
+@[expose] public def declOf (sym : String) : Option Core.Decl :=
   Core.Decl.find? Millipede.Tests.MetaCExtern.interface.exports s!"Millipede.Tests.CExtern.{sym}"
 
 /-- The stack of a function of this module as its declaration bounds it. -/
-def stackOf (sym : String) : Nat := ((declOf sym).map (·.stack)).getD 0
+@[expose] public def stackOf (sym : String) : Nat := ((declOf sym).map (·.stack)).getD 0
 
 -- two calls of `put` cost at least their declared 600 instructions, in the declared cost and
 -- in the declaration, and the cost of a caller of `put` alone is not more than a few of them in

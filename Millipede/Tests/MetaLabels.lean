@@ -37,16 +37,14 @@ target's variable-latency operations are among those constant-time mode refuses.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaLabels
 
-mp def mix (k : Secret UInt64) (n : UInt64) : Secret UInt64 := k +% n
+public mp def mix (k : Secret UInt64) (n : UInt64) : Secret UInt64 := k +% n
 
 mp def copyOut (k : Secret UInt64) (out : &mut Secret UInt64) : Unit := do
   out := k ^^^ 1
 
-mp def pick (c : Bool) (k : Secret UInt64) : Secret UInt64 := if c then k else 0
+public mp def pick (c : Bool) (k : Secret UInt64) : Secret UInt64 := if c then k else 0
 
 mp def reveal (k : Secret UInt64) : UInt64 := declassify (mix k 1)
 
@@ -64,40 +62,40 @@ example : mix.sig = { params := [.u64, .u64], result := .u64 } := rfl
 
 /-- error: in `MetaLabels.leak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leak (k : Secret UInt64) : UInt64 := k
+public mp def leak (k : Secret UInt64) : UInt64 := k
 
 /-- error: in `MetaLabels.leakArg`, argument 1 of `MetaLabels.pick` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leakArg (k : Secret UInt64) : Secret UInt64 := pick (k == 0) k
+public mp def leakArg (k : Secret UInt64) : Secret UInt64 := pick (k == 0) k
 
 /-- error: in `MetaLabels.leakOut`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leakOut (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+public mp def leakOut (k : Secret UInt64) (out : &mut UInt64) : Unit := do
   out := k
 
 /-- error: in `MetaLabels.implicit`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def implicit (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+public mp def implicit (k : Secret UInt64) (out : &mut UInt64) : Unit := do
   if k == 0 then
     out := 1
 
 /-- error: in `MetaLabels.early`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def early (k : Secret UInt64) (out : &mut UInt64) : Unit := do
+public mp def early (k : Secret UInt64) (out : &mut UInt64) : Unit := do
   if k == 0 then
     return
   out := 1
 
 /-- error: in `MetaLabels.through`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def through (k : Secret UInt64) : UInt64 := do
+public mp def through (k : Secret UInt64) : UInt64 := do
   let x := k +% 1
   let y := x
   y
 
 /-- error: in `MetaLabels.pinned`, the value bound to `p` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def pinned (k : Secret UInt64) : Secret UInt64 := do
+public mp def pinned (k : Secret UInt64) : Secret UInt64 := do
   let p : Public UInt64 := k
   p
 
@@ -108,13 +106,13 @@ mp extern c "mp_key" readKey (slot : UInt64) : Secret UInt64
 
 /-- error: in `MetaLabels.sendKey`, argument 1 of `MetaLabels.send` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def sendKey (net : &Cap "net") : Unit := do
+public mp def sendKey (net : &Cap "net") : Unit := do
   let k := readKey 0
   let _ := send k
 
 /-- error: in `MetaLabels.sendIf`, the call of `MetaLabels.send`, an event of the world that shows it was made, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def sendIf (net : &Cap "net") (k : Secret UInt64) : Unit := do
+public mp def sendIf (net : &Cap "net") (k : Secret UInt64) : Unit := do
   if k == 0 then
     let _ := send 1
 
@@ -151,16 +149,16 @@ mp def selectSecret (mask a b : Secret UInt64) : Secret UInt64 := ctSelect mask 
 
 /-- error: in `MetaLabels.selectLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def selectLeak (mask : Secret UInt64) (a b : UInt64) : UInt64 := ctSelect mask a b
+public mp def selectLeak (mask : Secret UInt64) (a b : UInt64) : UInt64 := ctSelect mask a b
 
 /-- error: in `MetaLabels.leakVar`, the value assigned to `out` has the label `ℓ`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leakVar (k : Labeled ℓ UInt64) (out : &mut UInt64) : Unit := do
+public mp def leakVar (k : Labeled ℓ UInt64) (out : &mut UInt64) : Unit := do
   out := k
 
 /-- error: `MetaLabels.ctBranchVar` is checked in constant-time mode, but the condition of an `if` has the label `ℓ`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctBranchVar (k : Labeled ℓ UInt64) : Labeled ℓ UInt64 := if k == 0 then 1 else 2
+public mp def ctBranchVar (k : Labeled ℓ UInt64) : Labeled ℓ UInt64 := if k == 0 then 1 else 2
 
 -- a slice parameter's length is public, so constant-time mode branches and loops on it
 mp def ctEqLen (a b : &[Secret UInt8]) : Secret UInt64 := do
@@ -171,7 +169,7 @@ mp def ctEqLen (a b : &[Secret UInt8]) : Secret UInt64 := do
     acc := acc ||| (a[i] ^^^ b[i]).toUInt64
   acc
 
-mp def lenOf (a : &[Secret UInt8]) : usize := a.len
+public mp def lenOf (a : &[Secret UInt8]) : usize := a.len
 
 mp def cutLen (a : &[Secret UInt8]) requires 2 ≤ a.len : usize := do
   let s := &a[0...<2]
@@ -180,23 +178,23 @@ mp def cutLen (a : &[Secret UInt8]) requires 2 ≤ a.len : usize := do
 /-- error: in `MetaLabels.cutLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
 set_option mp.constantTime false in
-mp def cutLeak (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize := do
+public mp def cutLeak (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize := do
   let s := &a[0...<n]
   s.len
 
 /-- error: in `MetaLabels.cutPass`, the length of argument 1 of `MetaLabels.lenOf`, which it sees as public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
 set_option mp.constantTime false in
-mp def cutPass (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize :=
+public mp def cutPass (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize :=
   lenOf (&a[0...<n])
 
 /-- error: `MetaLabels.ctBranch` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctBranch (k : Secret UInt64) : Secret UInt64 := if k == 0 then 1 else 2
+public mp def ctBranch (k : Secret UInt64) : Secret UInt64 := if k == 0 then 1 else 2
 
 /-- error: `MetaLabels.ctLoop` is checked in constant-time mode, but the operand of `min`, which is compared and branched on, has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctLoop (n : Secret usize) : Secret UInt64 := do
+public mp def ctLoop (n : Secret usize) : Secret UInt64 := do
   let mut acc := 0
   for _ in 0...<min n 8 do
     acc := acc +% 1
@@ -204,19 +202,19 @@ mp def ctLoop (n : Secret usize) : Secret UInt64 := do
 
 /-- error: `MetaLabels.ctIndex` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctIndex (a : &Arr UInt64 4) (i : Secret usize) requires i < 4 : Secret UInt64 := a[i]
+public mp def ctIndex (a : &Arr UInt64 4) (i : Secret usize) requires i < 4 : Secret UInt64 := a[i]
 
 /-- error: `MetaLabels.ctDiv` is checked in constant-time mode, but an operand of `/`, whose time on some target depends on it, has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctDiv (k : Secret UInt64) : Secret UInt64 := k / 3
+public mp def ctDiv (k : Secret UInt64) : Secret UInt64 := k / 3
 
 /-- error: `MetaLabels.ctAnd` is checked in constant-time mode, but the left operand of `&&` or `||`, which decides whether the right one runs, has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctAnd (k : Secret Bool) (c : Bool) : Secret Bool := k && c
+public mp def ctAnd (k : Secret Bool) (c : Bool) : Secret Bool := k && c
 
 /-- error: `MetaLabels.ctCall` is checked in constant-time mode, but argument 1 of `MetaLabels.mix`, which was not checked in constant-time mode, has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def ctCall (k : Secret UInt64) : Secret UInt64 := mix k 1
+public mp def ctCall (k : Secret UInt64) : Secret UInt64 := mix k 1
 
 mp def ctEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
   let mut acc := 0
@@ -233,7 +231,7 @@ mp def earlyEq4 (a b : &Arr (Secret UInt64) 4) : Secret UInt64 := do
   0
 
 /-- The number of steps Core's semantics takes to run the body of `f` on `args`. -/
-def stepsOf (f : Core.Fn) (args : List Core.Val) : Option Nat :=
+@[expose] public def stepsOf (f : Core.Fn) (args : List Core.Val) : Option Nat :=
   match Core.entryCells f.sig.params args 0 with
   | some entry =>
     let start : Core.State :=
@@ -243,14 +241,14 @@ def stepsOf (f : Core.Fn) (args : List Core.Val) : Option Nat :=
 
 /-- Arrays of four words that differ from `[1, 2, 3, 4]` at a different position each, or not at
 all, as the secrets of runs to compare. -/
-def secretPairs : List (List Core.Val × List Core.Val) :=
+@[expose] public def secretPairs : List (List Core.Val × List Core.Val) :=
   let base := [1, 2, 3, 4]
   let words := fun (ws : List Nat) => Core.Val.agg (ws.map (.u64 ·))
   (List.range 5).map fun k =>
     ([words base, words base], [words base, words (base.set k 0)])
 
 /-- Whether both runs of `pair` finish, and `f` takes as many steps on each. -/
-def sameSteps (f : Core.Fn) (pair : List Core.Val × List Core.Val) : Bool :=
+@[expose] public def sameSteps (f : Core.Fn) (pair : List Core.Val × List Core.Val) : Bool :=
   (stepsOf f pair.2).isSome && stepsOf f pair.1 == stepsOf f pair.2
 
 -- the constant-time comparison takes as many steps on every pair of secrets, and the one with an
@@ -263,18 +261,18 @@ example : secretPairs.all (fun pair => (stepsOf earlyEq4.core pair.2).isSome) = 
 /-! ## Releases and lattices -/
 
 /-- Two levels whose releases need a capability of class `release`. -/
-inductive Level where
+public inductive Level where
   | low
   | high
   deriving DecidableEq
 
 /-- `low` flows to everything, and `high` only to itself. -/
-def Level.le : Level → Level → Bool
+@[expose] public def Level.le : Level → Level → Bool
   | .low, _ => true
   | .high, .high => true
   | .high, .low => false
 
-instance : LabelLattice Level where
+public instance : LabelLattice Level where
   le := Level.le
   join a b := if a == .high || b == .high then .high else .low
   bot := .low

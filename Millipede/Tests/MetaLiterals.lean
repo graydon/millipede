@@ -23,8 +23,6 @@ one element fewer than the type leaves, `padded` is seven bytes long and its typ
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaLiterals
 
 #guard_msgs in

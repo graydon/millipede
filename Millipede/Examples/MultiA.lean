@@ -22,10 +22,10 @@ mp extern c "mp_readbyte" readByte (fd : UInt64) stack 32 cost 64 : UInt64
 mp extern c "mp_writebyte" writeByte (fd : UInt64) (b : UInt64) stack 32 cost 64 : UInt64
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
-mp def inline isDigit (c : UInt64) : Bool :=
+public mp def inline isDigit (c : UInt64) : Bool :=
   48 ≤ c && c ≤ 57
 
-mp def digitOf (c : UInt64) : UInt64 :=
+public mp def digitOf (c : UInt64) : UInt64 :=
   -- the marked line, which scripts/test-multimodule.sh edits to check that importers stay as
   -- they were when a body changes and its declaration does not
   if 48 ≤ c && c ≤ 57 then c -% 48 else 0 -- MULTI-A-BODY

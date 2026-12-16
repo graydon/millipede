@@ -19,8 +19,6 @@ lowest bit of the field, the proof of every setter below failed.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaLayout
 
 /-! ## Bitfields -/
@@ -64,7 +62,7 @@ mp bitfield Odd : UInt16 where
 /-! ## Flag sets -/
 
 /-- The permissions of a mapping. -/
-inductive Perm where
+public inductive Perm where
   | read
   | write
   | exec
@@ -86,7 +84,7 @@ mp def writeExec (s : Perms) ensures (result = true ↔
   Perms.contains s Perm.write && Perms.contains s Perm.exec
 
 /-- An enum without `DecidableEq`. -/
-inductive Bare where
+public inductive Bare where
   | a
   | b
   deriving Data
@@ -128,7 +126,5 @@ mp table wrong : Arr Bool 4 := Arr.ofFn fun _ => true
 mp def small (a : Arr UInt64 4) (b : UInt8) : UInt64 := a[b]
 
 end MetaLayout
-
-end
 
 mp unit

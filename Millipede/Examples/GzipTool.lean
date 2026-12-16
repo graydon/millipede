@@ -77,14 +77,14 @@ mp def stage (win : &(Arr UInt8 98304)) (lo : UInt64) (n : UInt64) (out : &mut (
 mp def drained (g : &Gunzip) : Bool :=
   g.pos.eof && g.pos.inPos == g.pos.inLen && g.z.bits.count < 8
 
-mp def gunzipInit (r : &mut GunzipRoot) : Unit := do
+public mp def gunzipInit (r : &mut GunzipRoot) : Unit := do
   startMember (&mut r.g)
   r.g.z.bits := ⟨0, 0, true⟩
   r.g.pos := ⟨0, 0, false, 0, 65536⟩
   r.crc := 4294967295
   r.size := 0
 
-mp def gunzipStep (r : &mut GunzipRoot) : Unit := do
+public mp def gunzipStep (r : &mut GunzipRoot) : Unit := do
   compact (&mut r.inbuf) (&mut r.g.pos)
   for _ in 0...<65536 do
     if r.g.pos.eof || r.g.pos.inLen >= 65536 then break
@@ -153,7 +153,7 @@ mp def crcBlock (raw : &(Arr UInt8 65535)) (len : usize) (crc : UInt64) : UInt64
   crc32 (&tab) (&raw[0...<len]) crc
 
 -- The header of a member without a name or a time, made on Unix.
-mp def gzipInit (r : &mut GzipRoot) : Unit := do
+public mp def gzipInit (r : &mut GzipRoot) : Unit := do
   tables (&mut r.tabs)
   r.bits := ⟨0, 0⟩
   r.crc := 4294967295
@@ -167,7 +167,7 @@ mp def gzipInit (r : &mut GzipRoot) : Unit := do
 
 -- Each step reads a block and writes its compressed form, and at the end of the input the last
 -- block and the trailer; every loop is a statement of the body itself.
-mp def gzipStep (r : &mut GzipRoot) : Unit := do
+public mp def gzipStep (r : &mut GzipRoot) : Unit := do
   let mut len : usize := 0
   let mut ended := false
   for i in 0...<65535 do

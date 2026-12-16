@@ -42,7 +42,7 @@ public def phaseOf (r : LineRoot) : Phase := if r.closed then .closed else .read
 attribute [local grind =] Trace.always_cons Trace.Calls
 attribute [local grind .] Trace.always_nil
 
-mp def lineInit (r : &mut LineRoot)
+public mp def lineInit (r : &mut LineRoot)
     ensures r'.closed = false ∧ events.length = 3 ∧ Trace.Always (Trace.Calls writeName) events :
     Unit := do
   r.closed := false
@@ -51,7 +51,7 @@ mp def lineInit (r : &mut LineRoot)
   let _ := writeByte stdoutFd 'i'
   let _ := writeByte stdoutFd '\n'
 
-mp def lineStep (r : &mut LineRoot)
+public mp def lineStep (r : &mut LineRoot)
     ensures Trace.Always readByte.Assumption events →
       (r.closed = true → r'.closed = true ∧ events.length = 1 ∧
         Trace.Always (Trace.Calls (.syscall 60)) events) ∧

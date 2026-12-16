@@ -443,7 +443,7 @@ mp def setup (r : &mut Server)
 -- perform four actions, so that a step reads or writes up to four bytes; the loop's clause carries
 -- each action's precondition to the next and both monitors' runs over the events so far
 attribute [local grind =] Server.Wf in
-mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
+public mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
     events [stdio ≤ 8, proc ≤ 8] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
       (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) ∧
@@ -459,7 +459,7 @@ mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects
 -- set the server up and write the first byte of the greeting
 attribute [local grind =] phaseOf Io.phase Phase.write Server.Wf Io.Wf Io.Framed connOf Io.input
   Spec.Conn.start Spec.Conn.step Spec.Conn.write in
-mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
+public mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
     ensures r'.Wf ∧ r'.cfg = cfg0 ∧
       (Trace.Always readByte.Assumption events → protocol.run .owed events = some (phaseOf r')) ∧
       (Trace.Always readByte.Assumption events →

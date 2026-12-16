@@ -93,7 +93,7 @@ mp def ladder (x2 z2 : &mut Fe) (k : &Arr (Secret UInt8) 32) (x1 : &Fe) (bits : 
 
 -- X25519 of RFC 7748: the 32 bytes of the u-coordinate of `scalar`, clamped, times the point
 -- whose u-coordinate is `point`, into `out`.
-mp def x25519 (out : &mut Arr (Secret UInt8) keyLen) (scalar : &Arr (Secret UInt8) keyLen)
+public mp def x25519 (out : &mut Arr (Secret UInt8) keyLen) (scalar : &Arr (Secret UInt8) keyLen)
     (point : &Arr UInt8 keyLen) : Unit := do
   let mut k : Arr (Secret UInt8) keyLen := scalar
   k[0] := k[0] &&& clampLow
@@ -116,7 +116,7 @@ mp def releaseKey (k : &Arr (Secret UInt8) keyLen) (out : &mut Arr UInt8 keyLen)
 
 -- The public key of the private key `scalar`: X25519 of the scalar and the base point 9, released
 -- into `pub`.
-mp def publicKey (scalar : &Arr (Secret UInt8) keyLen) (pub : &mut Arr UInt8 keyLen) : Unit := do
+public mp def publicKey (scalar : &Arr (Secret UInt8) keyLen) (pub : &mut Arr UInt8 keyLen) : Unit := do
   let base : Arr UInt8 keyLen :=
     #x"0900000000000000000000000000000000000000000000000000000000000000"
   let mut k : Arr (Secret UInt8) keyLen := .replicate _ 0
@@ -125,7 +125,7 @@ mp def publicKey (scalar : &Arr (Secret UInt8) keyLen) (pub : &mut Arr UInt8 key
 
 -- Whether the 32 bytes of `k` are all zero, released, since a shared secret of zero, from a point
 -- of small order, is a failure the protocol reports. Its time does not depend on `k`.
-mp def isZero (k : &Arr (Secret UInt8) keyLen) : Bool := do
+public mp def isZero (k : &Arr (Secret UInt8) keyLen) : Bool := do
   let mut acc : Secret UInt64 := 0
   for i in 0...<keyLen do
     acc := acc ||| k[i].toUInt64

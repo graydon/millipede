@@ -20,14 +20,12 @@ it.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaRelation
 
 open Millipede
 
 /-- A counter that only rises. This is data. -/
-structure Tally where
+public structure Tally where
   val : UInt64
   deriving Data
 
@@ -43,7 +41,7 @@ mp def Tally.raise (m : &mut Tally) (v : UInt64)
 mp guard Tally ops [Tally.incr, Tally.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
 
 /-- A quota that only falls. This is data. -/
-structure Quota where
+public structure Quota where
   left : UInt64
   deriving Data
 
@@ -54,7 +52,7 @@ mp def Quota.spend (b : &mut Quota) (k : UInt64) requires k ≤ b.left.toNat
 mp guard Quota ops [Quota.spend] rel fun a b => b.left.toNat ≤ a.left.toNat
 
 /-- A pair of counters and a word. This is data. -/
-structure Counters where
+public structure Counters where
   hits : Tally
   peak : Tally
   misses : UInt64
@@ -101,14 +99,14 @@ mp def both (m : &mut Tally) (b : &mut Quota) (k : UInt64) : Unit := do
   Guarded.rel m r.2.1 ∧ Guarded.rel b r.2.2)
 
 /-- A door. This is data. -/
-inductive Door where
+public inductive Door where
   | shut
   | ajar
   | gone
   deriving Data
 
 /-- The moves of a door. -/
-inductive Door.Step : Door → Door → Prop where
+public inductive Door.Step : Door → Door → Prop where
   | open_ : Step .shut .ajar
   | close : Step .ajar .shut
   | remove : Step .ajar .gone
@@ -116,7 +114,7 @@ inductive Door.Step : Door → Door → Prop where
 mp guard Door step Door.Step
 
 /-- A room with a door. This is data. -/
-structure Room where
+public structure Room where
   door : Door
   visits : UInt64
   deriving Data
@@ -135,7 +133,7 @@ mp def swing (r : &mut Room) : Unit := do
 
 -- a move the relation does not allow leaves the specification unproved
 #guard_msgs (drop warning) in
-mp def slam (r : &mut Room) : Unit := do
+public mp def slam (r : &mut Room) : Unit := do
   match r.door with
   | .shut => r.door := .gone
   | _ => return
@@ -145,7 +143,7 @@ mp def slam (r : &mut Room) : Unit := do
 #check slam.spec
 
 /-- A cell that is filled once. This is data. -/
-inductive Peer where
+public inductive Peer where
   | unknown
   | at_ (addr : UInt64)
   deriving Data
@@ -153,7 +151,7 @@ inductive Peer where
 mp guard Peer once
 
 /-- A connection's view of its peer. This is data. -/
-structure Link where
+public structure Link where
   peer : Peer
   deriving Data
 
@@ -169,7 +167,7 @@ mp def learn (l : &mut Link) (addr : UInt64) : Unit := do
 
 -- a cell that may be full is not filled
 #guard_msgs (drop warning) in
-mp def overwrite (l : &mut Link) (addr : UInt64) : Unit := do
+public mp def overwrite (l : &mut Link) (addr : UInt64) : Unit := do
   l.peer := .at_ addr
 
 /-- error: Unknown constant `MetaRelation.overwrite.spec` -/
@@ -189,7 +187,7 @@ mp def replaceAll (c : &mut Counters) (d : Counters) : Unit := do
   c := d
 
 /-- A gauge whose `drop` is not among its guard's operations. This is data. -/
-structure Gauge where
+public structure Gauge where
   level : UInt64
   deriving Data
 
@@ -198,10 +196,10 @@ mp def Gauge.lift (g : &mut Gauge) requires g.level < 100
     Unit := do
   g.level := g.level + 1
 
-mp def Gauge.drop (g : &mut Gauge) : Unit := do
+public mp def Gauge.drop (g : &mut Gauge) : Unit := do
   g.level := 0
 
-mp def Gauge.read (g : Gauge) : UInt64 := g.level
+public mp def Gauge.read (g : Gauge) : UInt64 := g.level
 
 /-- error: `MetaRelation.Gauge.read` is not lent a `MetaRelation.Gauge` by `&mut`, or has effects -/
 #guard_msgs in
@@ -220,7 +218,7 @@ mp def sneak (g : &mut Gauge) : Unit := Gauge.drop (&mut g)
 /-! ## Frozen fields -/
 
 /-- A root with a frozen setting. This is data. -/
-structure Root where
+public structure Root where
   limit : UInt64
   ticks : Tally
   deriving Data
@@ -230,9 +228,9 @@ mp guard Root frozen [limit]
 mp def setLimit (r : &mut Root) : Unit := do
   r.limit := 10
 
-mp def rootInit (r : &mut Root) : Unit := setLimit (&mut r)
+public mp def rootInit (r : &mut Root) : Unit := setLimit (&mut r)
 
-mp def rootStep (r : &mut Root) : Unit := do
+public mp def rootStep (r : &mut Root) : Unit := do
   if r.ticks.val < r.limit then
     Tally.incr (&mut r.ticks)
 

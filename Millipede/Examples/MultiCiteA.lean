@@ -16,7 +16,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.MultiCite
 
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 
 /-- A fact about `g`'s normal form, read off its body by unfolding everything. -/
 public theorem g_two : g 2 = pure 7 := by with_unfolding_all decide

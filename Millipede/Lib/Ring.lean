@@ -25,13 +25,11 @@ the slot as a plain sum or difference that `omega` reads.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Lib
 
 /-- A queue of at most `n` elements of type `T`, the `count` elements of `data` from `head` on,
 wrapping around at the end. This is data with one ghost field. -/
-structure Ring (T : Type) (n : Nat) where
+public structure Ring (T : Type) (n : Nat) where
   /-- the elements, of which `count` from `head` on are held -/
   data : Arr T n
   /-- the position of the front element -/
@@ -51,17 +49,17 @@ variable {n : Nat}
 
 /-- The array position `k` places after position `h` in an array of `n` elements, for `h` below
 `n` and `k` at most `n`. -/
-def slot (h k n : Nat) : Nat := if h + k < n then h + k else h + k - n
+@[expose] public def slot (h k n : Nat) : Nat := if h + k < n then h + k else h + k - n
 
 /-- The slot as a sum or a difference, which `omega` reads. -/
 theorem slot_eq (h k n : Nat) : slot h k n = if h + k < n then h + k else h + k - n := rfl
 
 /-- A slot of positions below `n` is a position of the array. -/
-theorem slot_lt {h k n : Nat} (hh : h < n) (hk : k ≤ n) : slot h k n < n := by
+public theorem slot_lt {h k n : Nat} (hh : h < n) (hk : k ≤ n) : slot h k n < n := by
   unfold slot; split <;> omega
 
 /-- The elements a ring holds, from the front to the back. -/
-def toList (r : Ring T n) : List T :=
+@[expose] public def toList (r : Ring T n) : List T :=
   List.ofFn (n := r.count.toNat) fun k =>
     r.data[slot r.head.toNat k n]'(slot_lt r.fits.1 (by have := r.fits; omega))
 

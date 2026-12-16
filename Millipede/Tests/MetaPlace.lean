@@ -16,8 +16,6 @@ terms refused such a precondition, `lowThenQuit` had no normal form and its `#gu
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.PlaceUse
 
 open Millipede.Tests.Place
@@ -126,4 +124,3 @@ mp def lowThenQuitSlice (p : &mut Pool) (s : &[UInt64]) : Unit := do
 
 end Millipede.Tests.PlaceUse
 
-end
