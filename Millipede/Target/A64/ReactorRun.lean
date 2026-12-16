@@ -21,66 +21,123 @@ open Millipede.Backend.SelTarget (RunsIn PieceAt)
 
 /-! ## Stores of zero -/
 
-/-- A store of `x0`, which holds zero, at `[sp + offset]` writes zeros there and nothing else. -/
-theorem str_zero {state : MachState} {rsp : BitVec 64} {width : Flat.Width} {offset : Nat}
-    (held : state.regs .sp = some rsp) (aligned : rsp.toNat % 16 = 0)
-    (zero : state.regs .x0 = some 0) (fits : rsp.toNat + offset + width.bytes < 2 ^ 64)
-    (writable : state.mem.writable (rsp.toNat + offset) width.bytes = true) :
-    execBasic state state.pc (.str width .x0 .sp offset) =
-      some { state with mem := state.mem.writeNat (rsp.toNat + offset) width.bytes 0 } := by
-  have addr : (rsp + BitVec.ofNat 64 offset).toNat = rsp.toNat + offset := by
-    have : offset < 2 ^ 64 := by omega
-    simp only [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt this]
-    exact Nat.mod_eq_of_lt (by omega)
-  have sp : (rsp.toNat % 16 != 0) = false := by simp [aligned]
-  simp only [execBasic, MachState.store, MachState.addr, held, zero, sp, addr, storeWord, writable,
-    bind, Option.bind_some, Bool.and_false, Bool.false_eq_true, ↓reduceIte, pure]
+/-- Writability transfers across memory states with the same region layout. -/
+private theorem writable_of_regions {mem mem' : Memory} (regions : mem'.regions = mem.regions)
+    {low size at_ count : Nat} (writable : mem.writable low size = true)
+    (lo : low ≤ at_) (hi : at_ + count ≤ low + size) : mem'.writable at_ count = true := by
+  rw [(SelTarget.access_of_regions regions _ _).2]; exact SelTarget.writable_sub writable lo hi
+
+/-- One store of `x0`, holding zero, at `[x16 + offset]` writes `width` zero bytes there and
+keeps every register, flag, event, exit status and memory region. -/
+theorem str_x16_zero {state : MachState} {base : Nat} {width : Flat.Width} {offset : Nat}
+    (held : state.regs .x16 = some (BitVec.ofNat 64 base)) (zero : state.regs .x0 = some 0)
+    (fits : base + offset + width.bytes < 2 ^ 64)
+    (writable : state.mem.writable (base + offset) width.bytes = true) :
+    execBasic state state.pc (.str width .x0 .x16 offset) =
+      some { state with mem := state.mem.writeNat (base + offset) width.bytes 0 } := by
+  have addr : (BitVec.ofNat 64 base + BitVec.ofNat 64 offset).toNat = base + offset := by
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+  have notSp : (decide (Reg.x16 = Reg.sp)) = false := rfl
+  simp only [execBasic, MachState.store, MachState.addr, held, zero, notSp, addr, storeWord, writable,
+    bind, Option.bind_some, Bool.false_and, Bool.false_eq_true, ↓reduceIte, pure]
   rfl
 
-/-- The store of a zero word or byte that clears `[sp + offset, sp + offset + width)`. -/
-def storeInstr (store : Flat.Width × Nat) : Instr := .str store.1 .x0 .sp store.2
-
-/-- **A run of stores of zero** at `[sp + offset]` for each `(width, offset)` of a list, from a state
-whose `sp` is `rsp`, a multiple of 16 inside `[low, high]`, and `x0` holds zero, keeps everything
-but the memory, whose regions it keeps, and clears the bytes the stores cover. -/
-theorem zeroStores_runs {low high : Nat} {rsp : BitVec 64} (aligned : rsp.toNat % 16 = 0)
-    (inBounds : low ≤ rsp.toNat ∧ rsp.toNat ≤ high) :
-    ∀ (stores : List (Flat.Width × Nat)) (state : MachState), state.regs .sp = some rsp →
-      state.regs .x0 = some 0 →
-      (∀ store ∈ stores, rsp.toNat + store.2 + store.1.bytes < 2 ^ 64 ∧
-        state.mem.writable (rsp.toNat + store.2) store.1.bytes = true) →
-      ∃ mem, target.RunsIn low high (stores.map storeInstr) state { state with mem } ∧
+/-- **A chunk of stores of zero** through `x16` clears `count` values of `width` bytes from `base`,
+keeping every register, region, event and exit status. The proof runs by induction on `count`,
+clearing the prefix first and storing the final value with `str_x16_zero`. -/
+theorem zeroChunk_runs (width : Flat.Width) (base : Nat) :
+    ∀ (count : Nat) (state : MachState), state.regs .x16 = some (BitVec.ofNat 64 base) →
+      state.regs .x0 = some 0 → base + width.bytes * count < 2 ^ 64 →
+      state.mem.writable base (width.bytes * count) = true →
+      ∃ mem, target.Straight (zeroChunk width count) state { state with mem } ∧
         mem.regions = state.mem.regions ∧
-        (∀ a, (∃ store ∈ stores, rsp.toNat + store.2 ≤ a ∧ a < rsp.toNat + store.2 + store.1.bytes) →
-          mem.bytes a = 0) ∧
-        (∀ a, (¬ ∃ store ∈ stores, rsp.toNat + store.2 ≤ a ∧ a < rsp.toNat + store.2 + store.1.bytes) →
-          mem.bytes a = state.mem.bytes a)
-  | [], state, held, _, _ =>
-    ⟨state.mem, .nil _ ⟨rsp, held, inBounds⟩, rfl, by simp, by simp⟩
-  | store :: stores, state, held, zero, fits => by
-    obtain ⟨inFrame, writable⟩ := fits store List.mem_cons_self
-    have exec := str_zero held aligned zero inFrame writable
-    obtain ⟨mem, run, regions, covered, kept⟩ := zeroStores_runs aligned inBounds stores
-      { state with mem := state.mem.writeNat (rsp.toNat + store.2) store.1.bytes 0 } held zero
-      (fun other member => ⟨(fits other (List.mem_cons_of_mem _ member)).1, by
-        have := (fits other (List.mem_cons_of_mem _ member)).2
-        rwa [(SelTarget.access_of_regions (mem := state.mem) (mem' := state.mem.writeNat _ _ 0)
-          rfl _ _).2]⟩)
-    refine ⟨mem, .cons _ _ _ _ _ ⟨rsp, held, inBounds⟩ rfl exec run, regions, fun a ⟨other, member, within⟩ => ?_,
-      fun a none => ?_⟩
-    · by_cases head : rsp.toNat + store.2 ≤ a ∧ a < rsp.toNat + store.2 + store.1.bytes
-      · by_cases rest : ∃ other ∈ stores, rsp.toNat + other.2 ≤ a ∧ a < rsp.toNat + other.2 + other.1.bytes
-        · exact covered a rest
-        · rw [kept a rest, SelTarget.writeNat_bytes]
-          simp [head]
-      · rcases List.mem_cons.mp member with rfl | member
-        · exact absurd within head
-        · exact covered a ⟨other, member, within⟩
-    · have notHead : ¬ (rsp.toNat + store.2 ≤ a ∧ a < rsp.toNat + store.2 + store.1.bytes) :=
-        fun h => none ⟨store, List.mem_cons_self, h⟩
-      rw [kept a fun ⟨other, member, within⟩ => none ⟨other, List.mem_cons_of_mem _ member, within⟩,
-        SelTarget.writeNat_bytes]
-      simp [notHead]
+        (∀ a, mem.bytes a =
+          if base ≤ a ∧ a < base + width.bytes * count then 0 else state.mem.bytes a)
+  | 0, state, _, _, _, _ => ⟨state.mem, .nil _, rfl, fun a => by simp; omega⟩
+  | count + 1, state, held, zero, fits, writable => by
+    obtain ⟨midMem, run, regions, bytes⟩ := zeroChunk_runs width base count state held zero
+      (by rw [Nat.mul_succ] at fits; omega)
+      (SelTarget.writable_sub writable (Nat.le_refl _) (by rw [Nat.mul_succ]; omega))
+    have exec := str_x16_zero (state := { state with mem := midMem }) (width := width)
+      (offset := width.bytes * count) held zero
+      (by rw [Nat.mul_succ] at fits; omega)
+      (writable_of_regions regions writable (by omega) (by rw [Nat.mul_succ]; omega))
+    refine ⟨midMem.writeNat (base + width.bytes * count) width.bytes 0, ?_, regions, fun a => ?_⟩
+    · simpa [zeroChunk, List.range_succ] using
+        run.append (.cons _ _ _ { state with mem := midMem.writeNat (base + width.bytes * count) width.bytes 0 } _
+          rfl exec rfl (.nil _))
+    · rw [SelTarget.writeNat_bytes, bytes a, Nat.mul_succ]
+      simp only [Nat.zero_div, show UInt8.ofNat 0 = 0 from rfl]
+      repeat' split
+      all_goals first | rfl | omega
+
+/-- **Stepping `x16` forward** by `bytes` through `x17` adds `bytes` to `x16` and keeps memory,
+events, exit status and every register other than `x16` and `x17`. -/
+theorem stepBase_runs {state : MachState} {base : Nat} (bytes : Nat)
+    (held : state.regs .x16 = some (BitVec.ofNat 64 base)) :
+    ∃ next, target.Straight (stepBase bytes) state next ∧
+      next.regs .x16 = some (BitVec.ofNat 64 (base + bytes)) ∧
+      (∀ r, r ≠ .x16 → r ≠ .x17 → next.regs r = state.regs r) ∧
+      next.mem = state.mem ∧ next.world = state.world ∧ next.exitStatus = state.exitStatus := by
+  have r1 := Runs.setReg (instr := .movz .x17 bytes 0) (state := state) (r := .x17)
+    (value := BitVec.ofNat 64 bytes) rfl (by simp [execBasic, MachState.setReg]) (by decide)
+  have r2 := Runs.setReg (instr := .reg .add .x16 .x16 .x17)
+    (state := state.setReg .x17 (BitVec.ofNat 64 bytes)) (r := .x16)
+    (value := BitVec.ofNat 64 (base + bytes)) rfl
+    (by simp [execBasic, held, RegOp.eval, BitVec.ofNat_add]; rfl) (by decide)
+  have both := (r1.append r2).mono (regs' := ([Reg.x16, Reg.x17] : List Reg)) (words' := [])
+    (by decide) (by simp)
+  exact ⟨_, both.1, by simp [MachState.setReg],
+    fun r h16 h17 => both.2.regs r (by simp [h16, h17]),
+    both.2.mem_eq, both.2.world, both.2.exitStatus⟩
+
+/-- **Clearing full chunks** of 4096 eight-byte words from `x16` clears `32768 * chunks` bytes
+from `base` and leaves `x16` at `base + 32768 * chunks`, keeping every register other than `x16`
+and `x17`, memory regions, events and exit status. Each step runs `zeroChunk_runs` and then
+`stepBase_runs`. -/
+theorem zeroChunks_runs (base : Nat) :
+    ∀ (chunks : Nat) (state : MachState), state.regs .x16 = some (BitVec.ofNat 64 base) →
+      state.regs .x0 = some 0 → base + 32768 * chunks < 2 ^ 64 →
+      state.mem.writable base (32768 * chunks) = true →
+      ∃ next, target.Straight
+          ((List.range chunks).flatMap fun _ =>
+            zeroChunk .w8 zeroChunkWords ++ stepBase (8 * zeroChunkWords))
+          state next ∧
+        next.regs .x16 = some (BitVec.ofNat 64 (base + 32768 * chunks)) ∧
+        (∀ r, r ≠ .x16 → r ≠ .x17 → next.regs r = state.regs r) ∧
+        next.mem.regions = state.mem.regions ∧
+        (∀ a, next.mem.bytes a =
+          if base ≤ a ∧ a < base + 32768 * chunks then 0 else state.mem.bytes a) ∧
+        next.world = state.world ∧ next.exitStatus = state.exitStatus
+  | 0, state, held, _, _, _ =>
+    ⟨state, .nil _, held, fun _ _ _ => rfl, rfl, fun a => by simp; omega, rfl, rfl⟩
+  | chunks + 1, state, held, zero, fits, writable => by
+    -- clear the prefix chunks, then one 32 KiB chunk and step `x16` past it
+    obtain ⟨mid, runMid, x16Mid, regsMid, regMid, bytesMid, worldMid, exitMid⟩ :=
+      zeroChunks_runs base chunks state held zero (by rw [Nat.mul_succ] at fits; omega)
+        (SelTarget.writable_sub writable (Nat.le_refl _) (by rw [Nat.mul_succ]; omega))
+    obtain ⟨memChunk, runChunk, regChunk, bytesChunk⟩ :=
+      zeroChunk_runs .w8 (base + 32768 * chunks) zeroChunkWords mid x16Mid
+        ((regsMid .x0 (by decide) (by decide)).trans zero)
+        (by
+          rw [show Flat.Width.w8.bytes * zeroChunkWords = 32768 from rfl]
+          rw [Nat.mul_succ, ← Nat.add_assoc] at fits
+          exact fits)
+        (writable_of_regions regMid writable (by omega)
+          (by
+            rw [show Flat.Width.w8.bytes * zeroChunkWords = 32768 from rfl,
+              Nat.mul_succ, ← Nat.add_assoc]
+            exact Nat.le_refl _))
+    obtain ⟨next, runStep, x16Step, regsStep, memStep, worldStep, exitStep⟩ :=
+      stepBase_runs (state := { mid with mem := memChunk }) (8 * zeroChunkWords) x16Mid
+    refine ⟨next, ?_, ?_, fun r h16 h17 => (regsStep r h16 h17).trans (regsMid r h16 h17),
+      memStep ▸ regChunk.trans regMid, fun a => ?_, worldStep.trans worldMid, exitStep.trans exitMid⟩
+    · simpa [List.range_succ, List.flatMap_append] using runMid.append (runChunk.append runStep)
+    · simpa [show 8 * zeroChunkWords = 32768 from rfl,
+        show base + 32768 * chunks + 32768 = base + 32768 * (chunks + 1) by omega] using x16Step
+    · rw [memStep, bytesChunk, bytesMid, show Flat.Width.w8.bytes * zeroChunkWords = 32768 from rfl]
+      repeat' split
+      all_goals first | rfl | omega
 
 /-! ## The reactor's instructions -/
 
@@ -133,32 +190,98 @@ theorem zeroRegs_runs : ∀ (regs : List Reg) (state : MachState), .sp ∉ regs 
 theorem mem_zeroedRegs (r : Reg) (notSp : r ≠ .sp) : r ∈ zeroedRegs := by
   cases r <;> first | exact absurd rfl notSp | decide
 
-/-- The stores of zero that clear the root: `(width, offset)` of each. -/
-def zeroStores (rootBytes : Nat) : List (Flat.Width × Nat) :=
-  (List.range (rootBytes / 8)).map (fun i => (.w8, 8 * i)) ++
-    (List.range (rootBytes % 8)).map fun i => (.w1, 8 * (rootBytes / 8) + i)
+/-- The number of instructions `zeroRoot` emits. -/
+theorem zeroRoot_length (rootBytes : Nat) :
+    (zeroRoot rootBytes).length =
+      1 + rootBytes / 8 / zeroChunkWords * (zeroChunkWords + 2) +
+        rootBytes / 8 % zeroChunkWords +
+        if rootBytes % 8 = 0 then 0 else 2 + rootBytes % 8 := by
+  have flatLen : ∀ (n : Nat) (body : List Instr),
+      ((List.range n).flatMap fun _ => body).length = n * body.length := by
+    intro n body
+    induction n with
+    | zero => simp
+    | succ n ih => simp [List.range_succ, ih, Nat.succ_mul]
+  simp only [zeroRoot, flatLen, List.length_append, List.length_cons, List.length_nil]
+  split <;> simp [zeroChunk, stepBase] <;> omega
 
-/-- The instructions that clear the root are the stores of `zeroStores`. -/
-theorem zeroRoot_eq (rootBytes : Nat) :
-    zeroRoot rootBytes = (zeroStores rootBytes).map storeInstr := by
-  simp [zeroRoot, zeroStores, storeInstr, List.map_map, Function.comp_def]
-
-/-- Each store lies inside the root. -/
-theorem zeroStores_le {rootBytes : Nat} {store : Flat.Width × Nat}
-    (member : store ∈ zeroStores rootBytes) : store.2 + store.1.bytes ≤ rootBytes := by
-  simp only [zeroStores, List.mem_append, List.mem_map, List.mem_range] at member
-  rcases member with ⟨i, lt, rfl⟩ | ⟨i, lt, rfl⟩ <;> simp [Flat.Width.bytes] <;> omega
-
-/-- Every byte of the root is cleared by one of the stores. -/
-theorem zeroStores_cover {rootBytes a : Nat} (lt : a < rootBytes) :
-    ∃ store ∈ zeroStores rootBytes, store.2 ≤ a ∧ a < store.2 + store.1.bytes := by
-  by_cases word : a < 8 * (rootBytes / 8)
-  · exact ⟨(.w8, 8 * (a / 8)), by
-      simp only [zeroStores, List.mem_append, List.mem_map, List.mem_range]
-      exact .inl ⟨a / 8, by omega, rfl⟩, by simp [Flat.Width.bytes]; omega⟩
-  · exact ⟨(.w1, a), by
-      simp only [zeroStores, List.mem_append, List.mem_map, List.mem_range]
-      exact .inr ⟨a - 8 * (rootBytes / 8), by omega, by simp; omega⟩, by simp [Flat.Width.bytes]⟩
+/-- **Clearing the root** with `zeroRoot` writes zero to `[rootAddr, rootAddr + rootBytes)` and
+keeps `sp`, memory regions, events, exit status and every register other than `x16` and `x17`. The
+proof copies `sp` into `x16`, runs `zeroChunks_runs` for the full 32 KiB chunks, `zeroChunk_runs`
+for the remaining words, and `stepBase_runs` plus `zeroChunk_runs` for any trailing bytes. -/
+theorem zeroRoot_runs (rootAddr rootBytes : Nat) (state : MachState)
+    (sp : state.regs .sp = some (BitVec.ofNat 64 rootAddr)) (zero : state.regs .x0 = some 0)
+    (fits : rootAddr + rootBytes < 2 ^ 64)
+    (writable : state.mem.writable rootAddr rootBytes = true) :
+    ∃ next, target.Straight (zeroRoot rootBytes) state next ∧
+      (∀ r, r ≠ .x16 → r ≠ .x17 → next.regs r = state.regs r) ∧
+      next.mem.regions = state.mem.regions ∧
+      (∀ a, next.mem.bytes a =
+        if rootAddr ≤ a ∧ a < rootAddr + rootBytes then 0 else state.mem.bytes a) ∧
+      next.world = state.world ∧ next.exitStatus = state.exitStatus := by
+  let words := rootBytes / 8
+  let chunks := words / zeroChunkWords
+  let remWords := words % zeroChunkWords
+  have splitWords : 32768 * chunks + 8 * remWords = 8 * words := by
+    simp only [chunks, remWords, zeroChunkWords]; omega
+  -- copy `sp` into `x16`, clear full 32 KiB chunks, then clear the remaining eight-byte words
+  let s1 : MachState := state.setReg .x16 (BitVec.ofNat 64 rootAddr)
+  have r1 : target.Straight [.addImm .x16 .sp 0] state s1 :=
+    .cons _ _ _ _ _ rfl (by simp [execBasic, sp, s1]; rfl) (by simp [s1, MachState.setReg]) (.nil _)
+  have x0S1 : s1.regs .x0 = some 0 := by simpa [s1, MachState.setReg] using zero
+  obtain ⟨s2, r2, x16S2, regsS2, regS2, bytesS2, worldS2, exitS2⟩ :=
+    zeroChunks_runs rootAddr chunks s1 (by simp [s1]) x0S1 (by omega)
+      (SelTarget.writable_sub writable (Nat.le_refl _) (by omega))
+  obtain ⟨mem3, r3, regS3, bytesS3⟩ :=
+    zeroChunk_runs .w8 (rootAddr + 32768 * chunks) remWords s2 x16S2
+      ((regsS2 .x0 (by decide) (by decide)).trans x0S1)
+      (by rw [show Flat.Width.w8.bytes = 8 from rfl]; omega)
+      (writable_of_regions regS2 writable (by omega)
+        (by rw [show Flat.Width.w8.bytes = 8 from rfl]; omega))
+  let s3 : MachState := { s2 with mem := mem3 }
+  have r123 : target.Straight ([.addImm .x16 .sp 0] ++
+      ((List.range chunks).flatMap fun _ =>
+        zeroChunk .w8 zeroChunkWords ++ stepBase (8 * zeroChunkWords)) ++
+      zeroChunk .w8 remWords) state s3 := by
+    simpa [List.append_assoc] using r1.append (r2.append r3)
+  have regsS3 : ∀ r, r ≠ .x16 → r ≠ .x17 → s3.regs r = state.regs r := fun r h16 h17 => by
+    show s2.regs r = state.regs r
+    rw [regsS2 r h16 h17]; simp [s1, MachState.setReg, h16]
+  have bytes3 : ∀ a, s3.mem.bytes a =
+      if rootAddr ≤ a ∧ a < rootAddr + 8 * words then 0 else state.mem.bytes a := fun a => by
+    change mem3.bytes a = _
+    rw [bytesS3, bytesS2, show Flat.Width.w8.bytes = 8 from rfl]
+    change (if rootAddr + 32768 * chunks ≤ a ∧ a < rootAddr + 32768 * chunks + 8 * remWords then 0
+      else if rootAddr ≤ a ∧ a < rootAddr + 32768 * chunks then 0 else state.mem.bytes a) = _
+    repeat' split
+    all_goals first | rfl | omega
+  -- clear any trailing bytes after the words
+  by_cases tail : rootBytes % 8 = 0
+  · refine ⟨s3, ?_, regsS3, regS3.trans regS2, fun a => ?_, worldS2, exitS2⟩
+    · simpa [zeroRoot, words, chunks, remWords, tail] using r123
+    · rw [bytes3, show 8 * words = rootBytes by simp only [words]; omega]
+  · obtain ⟨s4, r4, x16S4, regsS4, memS4, worldS4, exitS4⟩ :=
+      stepBase_runs (state := s3) (8 * remWords) x16S2
+    have regS4 : s4.mem.regions = state.mem.regions := by rw [memS4]; exact regS3.trans regS2
+    obtain ⟨mem5, r5, regS5, bytesS5⟩ :=
+      zeroChunk_runs .w1 (rootAddr + 8 * words) (rootBytes % 8) s4
+        (by simpa [show rootAddr + 32768 * chunks + 8 * remWords = rootAddr + 8 * words by omega] using x16S4)
+        ((regsS4 .x0 (by decide) (by decide)).trans ((regsS3 .x0 (by decide) (by decide)).trans zero))
+        (by rw [show Flat.Width.w1.bytes = 1 from rfl]; omega)
+        (writable_of_regions regS4 writable (by omega)
+          (by rw [show Flat.Width.w1.bytes = 1 from rfl]; omega))
+    refine ⟨{ s4 with mem := mem5 }, ?_,
+      fun r h16 h17 => (regsS4 r h16 h17).trans (regsS3 r h16 h17),
+      regS5.trans regS4, fun a => ?_, worldS4.trans worldS2, exitS4.trans exitS2⟩
+    · simpa [zeroRoot, words, chunks, remWords, tail, List.append_assoc] using
+        r123.append (r4.append r5)
+    · change mem5.bytes a = _
+      rw [bytesS5, memS4]
+      change (if rootAddr + 8 * words ≤ a ∧ a < rootAddr + 8 * words + 1 * (rootBytes % 8) then 0
+        else s3.mem.bytes a) = _
+      rw [bytes3]
+      repeat' split
+      all_goals first | rfl | omega
 
 /-- **The reactor's prologue runs.** From the state Linux starts the program in, at the reactor's
 first instruction with `sp` at the top of the stack, the prologue takes at most as many steps as it
@@ -225,36 +348,27 @@ theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {st
   have enterX0 : entered.regs .x0 = some 0 := by
     exact (enterRegs .x0 (by decide) (by decide) (by decide)).trans (zeroed .x0 (by decide))
   -- the stores of zero over the root
-  have storesFit : ∀ store ∈ zeroStores stub.rootBytes,
-      (top - reactorStack stub.rootBytes) + store.2 + store.1.bytes < 2 ^ 64 ∧
-      entered.mem.writable ((top - reactorStack stub.rootBytes) + store.2) store.1.bytes = true :=
-    fun store member => by
-      have := zeroStores_le member
-      refine ⟨by omega, SelTarget.writable_sub (mem := entered.mem) (addr := stackLow)
-        (count := top - stackLow) ?_ (by omega) (by omega)⟩
-      rw [(SelTarget.access_of_regions enterRegions _ _).2]; exact stack
-  obtain ⟨stored, storeRun, storeRegions, storeZero, storeKept⟩ := zeroStores_runs
-    (low := top - reactorStack stub.rootBytes) (high := top) (rsp := BitVec.ofNat 64 (top - reactorStack stub.rootBytes))
-    (by rw [rootNat]; exact rootAligned) (by rw [rootNat]; omega) (zeroStores stub.rootBytes) entered
-    enterSp enterX0 (by rw [rootNat]; exact storesFit)
-  rw [rootNat] at storeZero storeKept
+  obtain ⟨storedState, zeroRun, storedRegs, storedRegions, storedBytes, storedWorld, storedExit⟩ :=
+    zeroRoot_runs (top - reactorStack stub.rootBytes) stub.rootBytes entered enterSp enterX0
+      (by omega) (writable_of_regions enterRegions stack (by omega) (by omega))
+  have storedSp : storedState.regs .sp = some (BitVec.ofNat 64 (top - reactorStack stub.rootBytes)) :=
+    zeroRun.sp.trans enterSp
   -- the move of the root's address into `x0`
-  let storedState : MachState := { entered with mem := stored }
   let final : MachState := storedState.setReg .x0 (BitVec.ofNat 64 (top - reactorStack stub.rootBytes))
   have moveRun : target.RunsIn (top - reactorStack stub.rootBytes) top [Instr.addImm .x0 .sp 0]
-      storedState { final with pc := storedState.pc } :=
-    .cons _ _ _ _ _ (spIn _ enterSp) rfl (by simp [execBasic, final, storedState, enterSp])
-      (.nil _ (spIn _ (by simp [final, storedState, MachState.setReg, enterSp])))
+      storedState final :=
+    .cons _ _ _ _ _ (spIn _ storedSp) rfl (by simp [execBasic, final, storedSp]; rfl)
+      (.nil _ (spIn _ (by simp [final, MachState.setReg, storedSp])))
   -- the whole prologue as one run, and as a run of the machine
   have pieces : prologue stub.rootBytes = zeroedRegs.map (fun r => .movz r 0 0) ++
       ((pushRecord ++ moveSp true (roundUp16 stub.rootBytes)) ++
-        ((zeroStores stub.rootBytes).map storeInstr ++ [.addImm .x0 .sp 0])) := by
-    simp [prologue, zeroRoot_eq]
+        (zeroRoot stub.rootBytes ++ [.addImm .x0 .sp 0])) := by
+    simp [prologue]
   have whole : target.RunsIn (top - reactorStack stub.rootBytes) top (prologue stub.rootBytes) start
-      { final with pc := storedState.pc } := by
+      final := by
     rw [pieces]
     exact (zrun.runsIn ⟨_, sp, by rw [topNat]; omega, by rw [topNat]; omega⟩).append
-      (enterRun.append (storeRun.append moveRun))
+      (enterRun.append ((zeroRun.runsIn (spIn _ enterSp)).append moveRun))
   have pieceAt : PieceAt (reactorInstrs stub) (prologue stub.rootBytes) 0 := fun i h => by
     rw [reactorInstrs_eq, Nat.zero_add, List.getElem?_append_left h]
     exact List.getElem?_eq_getElem h
@@ -266,33 +380,40 @@ theorem prologue_runs {env : MachEnv} {placement : Placement} {asm : AsmOut} {st
   simp only [Nat.zero_add] at ran
   have calleeSaved : ∀ r ∈ target.kit.conv.calleeSaved,
       r ≠ .sp ∧ r ≠ .x29 ∧ r ∉ target.kit.conv.scratch := by decide
+  have keptNotScratch : ∀ r ∈ target.keptRegs, r ≠ .x16 ∧ r ≠ .x17 := by decide
   refine ⟨steps, _, fewer, ran, rfl, ?_, ?_, ?_, fun r member => ?_, ?_, ?_, ?_, within⟩
-  · exact enterExit.trans running
-  · simp [final, storedState, MachState.setReg, enterSp]
-  · simp [final, storedState, MachState.setReg]
+  · exact storedExit.trans (enterExit.trans running)
+  · simp [final, MachState.setReg, storedSp]
+  · simp [final, MachState.setReg]
   · by_cases isX0 : r = .x0
-    · simp [final, storedState, MachState.setReg, isX0]
-    · simp only [final, storedState, MachState.setReg, isX0, ↓reduceIte]
+    · simp [final, MachState.setReg, isX0]
+    · obtain ⟨notX16, notX17⟩ := keptNotScratch r member
+      simp only [final, MachState.setReg, isX0, ↓reduceIte]
+      show (storedState.regs r).isSome = true
+      rw [storedRegs r notX16 notX17]
       rcases List.mem_cons.mp member with rfl | member
       · exact enterFp
       · obtain ⟨notSp, notFp, notScratch⟩ := calleeSaved r member
         have := enterRegs r notSp notFp notScratch
         show (entered.regs r).isSome = true
         rw [show entered.regs r = zregs r from this, zeroed r notSp]; rfl
-  · exact enterWorld
-  · exact storeRegions.trans enterRegions
+  · exact storedWorld.trans enterWorld
+  · exact storedRegions.trans enterRegions
   · apply List.ext_getElem (by simp [Memory.readBytes])
     intro i lt _
     have inside : i < stub.rootBytes := by simpa [Memory.readBytes] using lt
-    obtain ⟨store, member, low, high⟩ := zeroStores_cover inside
     simp only [Memory.readBytes, List.getElem_map, List.getElem_range, List.getElem_replicate]
-    exact storeZero _ ⟨store, member, by omega, by omega⟩
+    rw [show final.mem.bytes (top - reactorStack stub.rootBytes + i) =
+      storedState.mem.bytes (top - reactorStack stub.rootBytes + i) from rfl, storedBytes]
+    simp [show top - reactorStack stub.rootBytes ≤ top - reactorStack stub.rootBytes + i by omega,
+      show top - reactorStack stub.rootBytes + i < top - reactorStack stub.rootBytes + stub.rootBytes by omega]
 
 /-- No instruction of the prologue is a label. -/
 theorem prologue_noLabel (rootBytes l : Nat) : Instr.label l ∉ prologue rootBytes := by
   have moveSp : Instr.label l ∉ moveSp true (roundUp16 rootBytes) := by
     rw [(moveSp_eq true _).1]; simp
-  simp [prologue, pushRecord, moveSp, zeroRoot]
+  simp only [prologue, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false]
+  simp [pushRecord, moveSp, zeroRoot, zeroChunk, stepBase]
 
 /-- The loop's label is the first label of the reactor, after the prologue and the call of
 `init`. -/
@@ -425,7 +546,7 @@ theorem initEnters {run : HeadlineRun} (assumptions : run.Assumptions link.targe
     code.initCode.fits
   have retZero : link.retBytes = 0 := rfl
   have stubSteps : (link.stubSteps run.rootBytes).1 = (prologue run.rootBytes).length + 1 := by
-    simp [reactorSteps, prologue, pushRecord, zeroRoot, zeroedRegs]; omega
+    simp [reactorSteps, prologue, pushRecord, zeroRoot_length, zeroedRegs]; omega
   have stack : (startState run.loaded).mem.writable run.stackLow
       (run.config.stackTop - run.stackLow) = true := by
     show run.loaded.memory.writable (run.config.stackTop - run.config.stackSize)
