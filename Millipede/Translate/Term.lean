@@ -310,8 +310,12 @@ def Code.window (lo₀ hi₀ : Nat) : Code := ⟨Window lo₀ hi₀, inferInstan
 constructor. -/
 def Field.window (lo₀ hi₀ : Nat) (hi : Bool) : Field (Code.window lo₀ hi₀) (Core.Scalar.code .usize) where
   idx := if hi then 1 else 0
-  get (w : Window lo₀ hi₀) := if hi then w.hi else w.lo
-  setK := Field.partialK fun (w : Window lo₀ hi₀) y => if hi then Window.mk? w.lo y else Window.mk? y w.hi
+  get w := match hi with
+    | false => w.lo
+    | true => w.hi
+  setK := Field.partialK fun w y => match hi with
+    | false => Window.mk? y w.hi
+    | true => Window.mk? w.lo y
   get_val w := by cases hi <;> rfl
   setK_val := Field.partialK_val fun w y z h => by
     cases hi <;> obtain ⟨_, h⟩ := Op.ghost_eq_some.mp h <;> cases h <;> rfl
