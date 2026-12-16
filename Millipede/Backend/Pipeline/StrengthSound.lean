@@ -59,59 +59,58 @@ theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     (h : step setting code state = some (.running next)) :
     ∀ x, x ∉ defsOf instr → next.vals x = state.vals x := by
   intro x hx
-  have next1 : ∀ vals : Nat → Word width, some (state.next vals) = some (.running next) →
-      next.vals = vals := by
-    intro vals h; simp only [State.next, Option.some.injEq, Config.running.injEq] at h; rw [← h]
+  have set1 : ∀ {dst : Nat} {val : Word width},
+      some (state.next (setVal state.vals dst val)) = some (.running next) →
+      defsOf instr = [dst] → next.vals x = state.vals x := by
+    intro dst val h' defs
+    cases h'
+    have ne : x ≠ dst := fun e => hx (defs ▸ e ▸ List.mem_singleton.mpr rfl)
+    simp only [setVal, ne, ↓reduceIte]
   have jump1 : ∀ l, state.jump code l = some (.running next) → next.vals = state.vals := by
     intro l h
     obtain ⟨p, -, h⟩ := Option.map_eq_some_iff.mp h
     simp only [Config.running.injEq] at h; rw [← h]
   cases instr with
   | call => exact absurd rfl (notCall _ _ _ _)
-  | mov dst src =>
-    rw [next1 _ ((step_mov setting hc).symm.trans h)]; simp_all [setVal, defsOf]
-  | bin dst op lhs rhs =>
-    rw [next1 _ ((step_bin setting hc).symm.trans h)]; simp_all [setVal, defsOf]
-  | frameAddr dst offset =>
-    rw [next1 _ ((step_frameAddr setting hc).symm.trans h)]; simp_all [setVal, defsOf]
+  | mov dst src => exact set1 ((step_mov setting hc).symm.trans h) rfl
+  | bin dst op lhs rhs => exact set1 ((step_bin setting hc).symm.trans h) rfl
+  | frameAddr dst offset => exact set1 ((step_frameAddr setting hc).symm.trans h) rfl
   | load dst w addr offset =>
     rw [step_load setting hc] at h
-    obtain ⟨v, -, h⟩ := Option.map_eq_some_iff.mp h
-    rw [next1 _ (congrArg some h)]; simp_all [setVal, defsOf]
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    exact set1 (congrArg some h) rfl
   | store w addr offset src =>
     rw [step_store setting hc] at h
-    obtain ⟨m, -, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [Config.running.injEq] at h; rw [← h]
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    cases h; rfl
   | loadIdx dst w base index scale offset =>
     rw [step_loadIdx setting hc] at h
-    obtain ⟨v, -, h⟩ := Option.map_eq_some_iff.mp h
-    rw [next1 _ (congrArg some h)]; simp_all [setVal, defsOf]
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    exact set1 (congrArg some h) rfl
   | storeIdx w base index scale offset src =>
     rw [step_storeIdx setting hc] at h
-    obtain ⟨m, -, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [Config.running.injEq] at h; rw [← h]
+    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
+    cases h; rfl
   | syscall args dst =>
     rw [step_syscall setting hc] at h
-    obtain ⟨o, -, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨vals, hv, h⟩ := Option.map_eq_some_iff.mp h
-    simp only [Config.running.injEq] at h; rw [← h]
-    exact setVals_other hv (by simpa [defsOf] using hx)
-  | label l => rw [next1 _ ((step_label setting hc).symm.trans h)]
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
+    cases h
+    exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
+  | label l => rw [step_label setting hc] at h; cases h; rfl
   | jmp l => rw [jump1 l ((step_jmp setting hc).symm.trans h)]
   | jnz cond l =>
     rw [step_jnz setting hc] at h
     split at h
     · rw [jump1 l h]
-    · rw [next1 _ h]
+    · cases h; rfl
   | jcmp cmp lhs rhs l =>
     rw [step_jcmp setting hc] at h
     split at h
     · rw [jump1 l h]
-    · rw [next1 _ h]
+    · cases h; rfl
   | ret vals => rw [step_ret setting hc] at h; cases h
-  | tick n =>
-    rw [step_tick setting hc] at h
-    simp only [Option.some.injEq, Config.running.injEq] at h; rw [← h]
+  | tick n => rw [step_tick setting hc] at h; cases h; rfl
 
 /-- A step of `bin` sets its destination. -/
 theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
@@ -120,9 +119,7 @@ theorem step_bin_vals (setting : Setting Nat width) {code : List (Instr Nat)}
     (h : step setting code state = some (.running next)) :
     next.vals = setVal state.vals dst
       (op.eval (Operand.eval state.vals lhs) (Operand.eval state.vals rhs)) := by
-  rw [step_bin setting hc] at h
-  simp only [State.next, Option.some.injEq, Config.running.injEq] at h
-  rw [← h]
+  rw [step_bin setting hc] at h; cases h; rfl
 
 /-- What `slotStep` finds. -/
 theorem slotStep_some {instr : Instr Nat} {step : SlotStep} (h : slotStep instr = some step) :
@@ -130,10 +127,9 @@ theorem slotStep_some {instr : Instr Nat} {step : SlotStep} (h : slotStep instr 
   unfold slotStep at h
   split at h
   · split at h
-    · simp only [Option.some.injEq] at h
-      subst h; subst_vars; rfl
-    · simp at h
-  · simp at h
+    · cases h; subst_vars; rfl
+    · cases h
+  · cases h
 
 /-- The arithmetic of a fact whose slot steps: `(i + (a + e / k)) * k = (i + a) * k + e`. -/
 theorem step_slot_arith (a e k : Nat) (x base : Word width) (dvd : e % k = 0) :
@@ -242,7 +238,8 @@ theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
         · rename_i ne
           simp only [List.mem_singleton] at mem
           subst mem
-          simp [Fact.Holds, Fact.value, vals, setVal, Operand.eval, BinOp.eval, ne]
+          simp only [Fact.Holds, Fact.value, vals, setVal, ↓reduceIte, ne, Operand.eval,
+            BinOp.eval, BitVec.ofNat_eq_ofNat, BitVec.add_zero, BitVec.zero_add]
         · simp at mem
       · -- a sum of a base and a slot, and the facts about the slot it carries
         rename_i idx
@@ -254,7 +251,8 @@ theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
             · rename_i ne'
               simp only [List.mem_singleton] at plain
               subst plain
-              simp [Fact.Holds, Fact.value, vals, setVal, Operand.eval, BinOp.eval, ne, ne']
+              simp only [Fact.Holds, Fact.value, vals, setVal, ↓reduceIte, ne, ne',
+                Operand.eval, BinOp.eval, BitVec.add_zero, BitVec.mul_one]
             · simp at plain
           · split at carried
             · rename_i cond
@@ -263,7 +261,8 @@ theorem gen_holds (setting : Setting Nat width) {code : List (Instr Nat)}
               subst carried
               have h₀ := holds fact₀ mem₀
               simp only [Fact.Holds, Fact.value, hbase, hdst] at h₀
-              simp [Fact.Holds, Fact.value, vals, setVal, Operand.eval, BinOp.eval, ne, hidx, h₀]
+              simp only [Fact.Holds, Fact.value, vals, setVal, ↓reduceIte, ne, hidx,
+                Operand.eval, BinOp.eval, h₀, BitVec.ofNat_eq_ofNat, BitVec.zero_add]
             · simp at carried
         · simp at mem
       · simp at mem
@@ -365,10 +364,13 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
     obtain ⟨config', h', alike⟩ := step_same setting sameInstr h
     refine ⟨config', h', ?_⟩
     cases config with
-    | returned out => cases config' <;> simp_all [StepsAlike, Matched]
+    | returned out =>
+      cases config' with
+      | running _ => cases alike
+      | returned out' => exact alike
     | running next =>
       cases config' with
-      | returned _ => simp [StepsAlike] at alike
+      | returned _ => cases alike
       | running next' =>
         obtain ⟨hrest, agree, moved⟩ := alike
         have samePc : next'.pc = next.pc := by
@@ -401,10 +403,9 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
       (state := ⟨pc₁, vals₁, mem₁, world₁, cost₁, calls₁⟩) new hdst
     refine ⟨_, h', ?_⟩
     simp only [State.next, Matched]
-    refine ⟨by simp, fun x hx => ?_, by simpa using rel.old,
-      transfer_holds setting new h' rel.new track⟩
+    refine ⟨rfl, fun x hx => ?_, rel.old, transfer_holds setting new h' rel.new track⟩
     simp only [List.mem_cons, not_or] at hx
-    simp [setVal, hx.1, rel.agree x hx.2]
+    simp only [setVal, hx.1, ↓reduceIte, rel.agree x hx.2]
   split at hpost
   · -- a dropped instruction against a `tick 0`
     rename_i isTick
@@ -415,9 +416,9 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
     refine ⟨_, step_tick setting
       (state := ⟨pc₁, vals₁, mem₁, world₁, cost₁, calls₁⟩) (isTick ▸ new), ?_⟩
     simp only [State.next, Matched]
-    refine ⟨by simp, ?_⟩
+    refine ⟨rfl, ?_⟩
     have old' := transfer_holds setting pair.old hstep rel.old track
-    refine ⟨fun x hx => ?_, old', by simpa using rel.new⟩
+    refine ⟨fun x hx => ?_, old', rel.new⟩
     simp only at old' ⊢
     dsimp only at hx
     by_cases hd : x = dst
@@ -426,8 +427,7 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
       split at hx
       · rename_i agrees
         obtain ⟨fact, mem, ok⟩ := List.any_eq_true.mp agrees
-        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
-          ne_eq] at ok
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, ne_eq] at ok
         obtain ⟨⟨hdst', inNew⟩, reads⟩ := ok
         have holdsOld := old' fact mem
         have holdsNew := rel.new fact inNew
@@ -436,11 +436,13 @@ theorem post_sound (setting : Setting Nat width) {track : Nat → Bool}
         rw [holdsNew, holdsOld]
         exact (Fact.value_congr fun y hy => by
           obtain ⟨ne, notDiv⟩ := reads y hy
-          simp [setVal, ne, rel.agree y (by simpa using notDiv)]).symm
-      · simp at hx
+          simp only [setVal, ne, ↓reduceIte, rel.agree y (by simpa using notDiv)]).symm
+      · exact absurd (.head _) hx
     · have notDiv : x ∉ abs.diverged := by
-        split at hx <;> simp_all
-      simp [setVal, hd, rel.agree x notDiv]
+        split at hx
+        · exact fun h => hx (List.mem_filter.mpr ⟨h, decide_eq_true hd⟩)
+        · exact fun h => hx (.tail _ h)
+      simp only [setVal, hd, ↓reduceIte, rel.agree x notDiv]
   · simp at hpost
 
 /-! ## The whole run -/
@@ -451,7 +453,7 @@ theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
     ∀ {j : Nat} {code code' : List (Instr Nat)}, verifyFrom check j code code' = true →
       code.length = code'.length ∧ ∀ i instr instr', code[i]? = some instr →
         code'[i]? = some instr' → check (j + i) instr instr' = true
-  | _, [], [], _ => ⟨rfl, by simp⟩
+  | _, [], [], _ => ⟨rfl, fun _ _ _ h => nomatch h⟩
   | _, [], _ :: _, h => by simp [verifyFrom] at h
   | _, _ :: _, [], h => by simp [verifyFrom] at h
   | j, instr :: rest, instr' :: rest', h => by
@@ -462,9 +464,10 @@ theorem verifyFrom_ok {check : Nat → Instr Nat → Instr Nat → Bool} :
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at ho hn
       subst ho hn
-      simpa using h.1
+      exact h.1
     | succ i =>
-      simpa [Nat.add_assoc, Nat.add_comm 1] using at_ i o n (by simpa using ho) (by simpa using hn)
+      rw [Nat.add_comm i 1, ← Nat.add_assoc]
+      exact at_ i o n ho hn
 
 /-- What `verify` establishes. This is proof-only evidence. -/
 structure Verified (track : Nat → Bool) (code code' : List (Instr Nat))
@@ -561,10 +564,10 @@ theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
     | none => simp [hstep] at h
     | some config =>
       rw [hstep] at h
-      obtain ⟨instr, hc, -, -⟩ : ∃ instr, code[state.pc]? = some instr ∧ True ∧ True := by
+      obtain ⟨instr, hc⟩ : ∃ instr, code[state.pc]? = some instr := by
         cases hc : code[state.pc]? with
         | none => simp [step_none setting hc] at hstep
-        | some instr => exact ⟨instr, rfl, trivial, trivial⟩
+        | some instr => exact ⟨instr, rfl⟩
       obtain ⟨instr', hc'⟩ : ∃ instr', code'[state.pc]? = some instr' := by
         have := (List.getElem?_eq_some_iff.mp hc).1
         exact ⟨_, List.getElem?_eq_getElem (by rw [← verified.length]; exact this)⟩
@@ -576,14 +579,11 @@ theorem runSteps_lockstep (setting : Setting Nat width) {track : Nat → Bool}
       cases config with
       | returned out₀ =>
         cases config' with
-        | running _ => simp [Matched] at matched
-        | returned out₁ =>
-          simp only [Matched] at matched
-          subst matched
-          simpa using h
+        | running _ => cases matched
+        | returned out₁ => cases matched; dsimp only at h ⊢; rw [runSteps_returned] at h ⊢; exact h
       | running next =>
         cases config' with
-        | returned _ => simp [Matched] at matched
+        | returned _ => cases matched
         | running next' =>
           obtain ⟨rest, related⟩ := matched
           refine runSteps_lockstep setting verified steps next next' ⟨rest, fun instr₁ h₁ => ?_⟩ h
@@ -603,7 +603,8 @@ theorem lockstep_keeps {track : Nat → Bool} (fn : Fn Nat) {code' : List (Instr
     intro instr hi
     rw [pc] at hi ⊢
     obtain ⟨abs, hs, old, new⟩ := verified.entry instr hi
-    exact ⟨abs, hs, fun _ _ => rfl, by simp [old], by simp [new]⟩
+    exact ⟨abs, hs, ⟨fun _ _ => rfl, (by rw [old]; exact fun _ h => nomatch h),
+      (by rw [new]; exact fun _ h => nomatch h)⟩⟩
 
 /-- **Whatever `check` accepts keeps what the function returns**: the padded code keeps it by
 `padded_keeps`, and the new code keeps what the padded code returns by `lockstep_keeps`. -/
