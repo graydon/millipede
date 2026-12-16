@@ -7,10 +7,10 @@ public import Millipede.Compile.BorrowSound
 /-!
 # The inliner
 
-The inliner is a Core pass that replaces a call of a function marked `inline` by the function's
-body, which it takes from the callee's declaration or from an `inline` function earlier in the
-module. The substitute does what the call does, in the caller's store. A call passes a
-reference parameter the value its reference points at, and writes the parameter's final value
+The inliner is a Core pass that replaces a call of a function marked `inline`, or of a small
+private function of the module without an `inline` mark, by the function's body, which it takes
+from the callee's declaration or from an earlier function in the module. The substitute does what
+the call does, in the caller's store. A call passes a reference parameter the value its reference points at, and writes the parameter's final value
 back when the callee returns, so the substitute binds each reference argument and a copy of the
 value it points at, runs the body on parameters that borrow those copies, and then assigns each
 exclusive parameter's copy back through its reference, in parameter order. Every other
@@ -107,10 +107,40 @@ def substituteFn (g : Fn) (args : List Atom) : Option Exp := do
     if tys.any writesBack then .letIn g.sig.result call (writeBacks count tys 0) else call
   return bindRefs (bindCopies inner count tys) refs 0
 
-/-- The substitute for a call of a function marked `inline` among `inlinable`, if there is one. -/
+/-- The most Core AST nodes a private function without an `inline` mark may have for the inliner
+to inline its calls automatically within its module. -/
+def autoInlineLimit : Nat := 32
+
+/-- Whether `sym` names a private function of its module, whose name Lean places under `_private.`
+and whose body no module interface publishes. -/
+def isPrivateSym (sym : String) : Bool :=
+  sym.startsWith "_private."
+
+/-- The number of nodes of a Core term. -/
+def expNodes : Exp → Nat
+  | .letIn _ a b | .seq a b | .ite _ a b => 1 + expNodes a + expNodes b
+  | .assign _ rhs | .loop _ _ _ _ rhs => 1 + expNodes rhs
+  | .matchEnum _ arms => 1 + armNodes arms
+  | .switch _ _ arms dflt => 1 + armNodes arms + expNodes dflt
+  | _ => 1
+where
+  /-- The number of nodes of the arms of a `match`. -/
+  armNodes : ExpList → Nat
+    | .nil => 0
+    | .cons arm rest => expNodes arm + armNodes rest
+
+/-- Whether the inliner may substitute calls of `g`: either `g` is marked `inline`, or `g` is a
+concrete private function whose body has a shape the inliner substitutes and at most
+`autoInlineLimit` nodes. -/
+def canInline (g : Fn) : Bool :=
+  g.inline ||
+    (isPrivateSym g.name && g.params.isEmpty && (refusal g).isNone &&
+      expNodes g.body ≤ autoInlineLimit)
+
+/-- The substitute for a call of an inlinable function among `inlinable`, if there is one. -/
 def substitute (inlinable : List Fn) (sym : String) (sig : Sig) (args : List Atom) :
     Option Exp := do
-  let g ← inlinable.find? fun g => g.inline && g.name == sym
+  let g ← inlinable.find? fun g => canInline g && g.name == sym
   guard (g.sig == sig)
   substituteFn g args
 
@@ -136,23 +166,24 @@ def inlineArms (inlinable : List Fn) : ExpList → ExpList
 end
 
 /-- The bodies the inliner may substitute into a function: those that the declarations
-`imports` publish, and those of the functions `earlier` in the module that are marked `inline`.
-The body of a function not marked `inline` is never handed to the inliner, so an edit of it changes
-no other function. -/
+`imports` publish, and those of the functions `earlier` in the module that `canInline` accepts.
+A public function not marked `inline` and any private function above `autoInlineLimit` are never
+handed to the inliner, so an edit of such a function changes no other function. -/
 def visible (imports : List Decl) (earlier : List Fn) : List Fn :=
-  imports.filterMap (·.inlineBody) ++ earlier.filter (·.inline)
+  imports.filterMap (·.inlineBody) ++ earlier.filter canInline
 
 /-- Inline a module's calls. A function's calls are replaced using the bodies `visible` gives
 it from the functions of the module before it, so the inliner sees an imported function only
-through its declaration and a function of the module only when it is marked `inline`. -/
+through its declaration and a function of the module only when it is marked `inline` or is a
+small private function. -/
 def module (imports : List Decl) (m : Module) : Module :=
   { m with fns := m.fns.mapIdx fun i f =>
       { f with body := inlineExp (visible imports (m.fns.take i)) f.body } }
 
-/-- The functions among `inlinable` that are marked `inline` and that the body of `f` calls,
+/-- The functions among `inlinable` that `canInline` accepts and that the body of `f` calls,
 which are the only ones whose bodies inlining into `f` substitutes. -/
 def callees (inlinable : List Fn) (f : Fn) : List Fn :=
-  inlinable.filter fun g => g.inline && f.body.callees.contains g.name
+  inlinable.filter fun g => canInline g && f.body.callees.contains g.name
 
 /-- A function passes every check: its types and signature, and its linearity and borrows. -/
 def checked (width : Width) (callable : List (String × Sig)) (f : Fn) : Prop :=

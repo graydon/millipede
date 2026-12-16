@@ -94,7 +94,9 @@ The declaration of a private function, its contract, its theorems, its cost and 
 - its symbol is its Lean name made private, `_private.M.0.f` for the function `f` of the module `M`,
   and the object that `mp emit` writes holds it as a local symbol, so that no other object links to
   it. The link of `mp build` refuses a unit that imports another unit's private symbol;
-- a private `inline` function is substituted within its module and publishes nothing.
+- a private `inline` function, and a concrete private function without an `inline` mark whose
+  body has a substitutable shape and at most 32 Core nodes, are substituted within their module
+  and publish nothing.
 
 The public part of a module holds a public function's contract and types, and an importer
 substitutes the body of a public `inline` function, so `mp def` refuses a public function whose
@@ -563,6 +565,11 @@ substitute the body at a call, and an edit of the body rebuilds every module tha
 mp def inline isDigit (c : UInt64) : Bool :=
   48 ≤ c && c ≤ 57
 ```
+
+A concrete private function without an `inline` mark is also substituted into callers of its own
+module when its body has a substitutable shape and at most 32 Core nodes, without appearing in the
+module's interface or warning when its shape prevents substitution. Public functions without an
+`inline` mark are never substituted automatically.
 
 A substituted body writes the elements of a slice argument in the caller's array in place. The
 inliner substitutes once, so a call inside a substituted body stays a call, and it never substitutes

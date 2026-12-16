@@ -50,8 +50,9 @@ def checkModule (width : Core.Width) (module : Core.Module) : Except String Core
   Borrow.module width module
   return module
 
-/-- The Core passes, which are the inliner alone: each call of an `inline` function is replaced
-by its body, which an imported function's declaration publishes. -/
+/-- The Core passes, which are the inliner alone: each call of an `inline` function or small
+private function of the module is replaced by its body, which for an imported function comes
+from its declaration. -/
 def corePasses (imports : List Core.Decl) (module : Core.Module) : Except String Core.Module :=
   .ok (Inline.module imports module)
 
@@ -231,19 +232,6 @@ def roundSized (b : Core.SizeLin) : Core.SizeLin :=
 
 /-! ## Cost -/
 
-/-- The number of nodes of a Core term. -/
-def expNodes : Core.Exp → Nat
-  | .letIn _ a b | .seq a b | .ite _ a b => 1 + expNodes a + expNodes b
-  | .assign _ rhs | .loop _ _ _ _ rhs => 1 + expNodes rhs
-  | .matchEnum _ arms => 1 + armNodes arms
-  | .switch _ _ arms dflt => 1 + armNodes arms + expNodes dflt
-  | _ => 1
-where
-  /-- The number of nodes of the arms of a `match`. -/
-  armNodes : Core.ExpList → Nat
-    | .nil => 0
-    | .cons arm rest => expNodes arm + armNodes rest
-
 /-- The functions a Core term calls in the body of a loop, each once for every call. -/
 def loopCallees : Core.Exp → List String
   | .letIn _ a b | .seq a b | .ite _ a b => loopCallees a ++ loopCallees b
@@ -292,7 +280,7 @@ def checkCodeLength (toolchain : Toolchain) (model : Core.CostModel) (core : Cor
   if (Lin.tickSpan allocated.code).isNone then
     throw s!"the code of {core.name} has a cycle that charges no cost"
   let length ← toolchain.codeLength allocated
-  let allowed : Nat := model.node toolchain.width core.body * expNodes core.body + model.entry
+  let allowed : Nat := model.node toolchain.width core.body * Inline.expNodes core.body + model.entry
   if allowed < length then
     throw s!"the cost model allows {allowed} instructions for one pass over \
       {core.name}, whose code has {length}"
@@ -480,7 +468,8 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
   let narrow : Core.CostModel := toolchain.costModel 0
   let perWord : Nat := (toolchain.costModel 1).node width fn.body - narrow.node width fn.body
   let node : Core.LinExpr := .ofNat (narrow.node width fn.body) + .ofNat perWord * widest
-  let length : Core.LinExpr := node * .ofNat (expNodes fn.body) + .ofNat narrow.entry
+  let nodes : Nat := Inline.expNodes fn.body
+  let length : Core.LinExpr := node * .ofNat nodes + .ofNat narrow.entry
   let span : Core.LinExpr := node + .ofNat narrow.entry
   let ticks : Core.LinExpr := .ofNat 2 + Core.Generic.expBound
     { params := fn.params, node := .ofNat 1, callee := fun _ => .ofNat 0 } fn.body
@@ -488,7 +477,7 @@ def declareGeneric (toolchain : Toolchain) (known : List Core.Decl) (requests : 
     (syms.map fun sym => (calleeCost.lookup sym).getD (.ofNat 0)).foldl (· + ·) (.ofNat 0)
   let cost : Core.LinExpr := .ofNat 2 * (((ticks + .ofNat 1) * span + .ofNat 1) *
     (.ofNat 2 * length) + sumCosts fn.body.callees + sumCosts (loopCallees fn.body) * ticks)
-  let stack : Core.LinExpr := .ofNat (128 + 8 * expNodes fn.body) + calleeStack +
+  let stack : Core.LinExpr := .ofNat (128 + 8 * nodes) + calleeStack +
     .ofNat 16 * typeWords.foldl (· + ·) (.ofNat 0)
   return { name := fn.name, sig := fn.sig, cost := roundLin cost, stack := 0, bounded,
            generic := some { params := fn.params, stack := roundLin stack },

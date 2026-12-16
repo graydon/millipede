@@ -15033,6 +15033,116 @@ Millipede.TestAtomicSlice.tail.specs : Millipede.Core.Specs #91116433023271488 :
 _private.Millipede.Tests.MetaAtomicSlice.0.Millipede.TestAtomicSlice.tail.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAtomicSlice.0.Millipede.TestAtomicSlice.tail.core_body✝ #8742317986689453944
 _private.Millipede.Tests.MetaAtomicSlice.0.Millipede.TestAtomicSlice.tail.core_body._@.Millipede.Tests.MetaAtomicSlice._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3226 characters> #2119496886404155175
 _private.Millipede.Tests.MetaAtomicSlice.0.Millipede.TestAtomicSlice.tail_body._@.Millipede.Tests.MetaAtomicSlice._hyg.1 : (s : Millipede.Slice UInt8) → Nat → UInt8 → Option (Prod (Millipede.Result PUnit PUnit) (Millipede.Arr UInt8 s.len)) #14113617681564163057 := <901 characters> #12328936072240385537
+## Millipede.Tests.MetaAutoInline MetaAutoInline.pubHelper
+MetaAutoInline.pubHelper : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper_body✝ x #14643105750749387246
+MetaAutoInline.pubHelper.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <380 characters> #2312631720846573630
+MetaAutoInline.pubHelper.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core width     MetaAutoInline.pubHelper.specs MetaAutoInline.pubHelper.coreSpec #10153815698460537938
+MetaAutoInline.pubHelper.CostLe : Prop #16206377925492777055 := instLENat.le   ((Millipede.Core.Fn.costBound Millipede.declaredCostModel Millipede.Core.Width.w64         _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core).eval     fun sym => (List.lookup sym List.nil).getD 0)   MetaAutoInline.pubHelper.cost #7536433337852970598
+MetaAutoInline.pubHelper.DenoteEq : Prop #16206377925492777055 := <302 characters> #16874017560763394877
+MetaAutoInline.pubHelper.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+MetaAutoInline.pubHelper.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+MetaAutoInline.pubHelper.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core width     MetaAutoInline.pubHelper.specs MetaAutoInline.pubHelper.coreSpec #6491807772853025633
+MetaAutoInline.pubHelper.contract : MetaAutoInline.pubHelper.Contract #1480321991963913448
+MetaAutoInline.pubHelper.coreSpec : Millipede.Core.Spec #15653003677477802974 := <646 characters> #4212057030403046842
+MetaAutoInline.pubHelper.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+MetaAutoInline.pubHelper.cost_le : MetaAutoInline.pubHelper.CostLe #8593419690902062200
+MetaAutoInline.pubHelper.denote_eq : MetaAutoInline.pubHelper.DenoteEq #55383587303987843
+MetaAutoInline.pubHelper.pre_of_isSome : (x : UInt64) → Eq (Option.isSome (MetaAutoInline.pubHelper x)) Bool.true → MetaAutoInline.pubHelper.Pre x #6327881377542344115
+MetaAutoInline.pubHelper.safe : MetaAutoInline.pubHelper.SafeGoal #14141136218694864631
+MetaAutoInline.pubHelper.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+MetaAutoInline.pubHelper.spec : ∀ (x : UInt64),   Std.WP.Triple (MetaAutoInline.pubHelper x) (MetaAutoInline.pubHelper.Pre x)     (fun __mp_r => MetaAutoInline.pubHelper.Post x __mp_r) Lean.Order.bot #14948791252652119430
+MetaAutoInline.pubHelper.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core_body✝ #3902320604428556512
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper.core_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <384 characters> #17573275930580214252
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.pubHelper_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure (instHAdd.hAdd x 3) #7980736046782344543
+## Millipede.Tests.MetaAutoInline MetaAutoInline.useAll
+MetaAutoInline.useAll : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll_body✝ x #12128221357161183255
+MetaAutoInline.useAll.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <374 characters> #18389595189823842578
+MetaAutoInline.useAll.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll.core width     MetaAutoInline.useAll.specs MetaAutoInline.useAll.coreSpec #12198715695628247868
+MetaAutoInline.useAll.CostLe : Prop #16206377925492777055 := <792 characters> #8295904885682010247
+MetaAutoInline.useAll.DenoteEq : Prop #16206377925492777055 := <1031 characters> #12376297615943150381
+MetaAutoInline.useAll.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+MetaAutoInline.useAll.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+MetaAutoInline.useAll.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll.core width     MetaAutoInline.useAll.specs MetaAutoInline.useAll.coreSpec #7411131974801659041
+MetaAutoInline.useAll.contract : MetaAutoInline.useAll.Contract #12878708494622813646
+MetaAutoInline.useAll.coreSpec : Millipede.Core.Spec #15653003677477802974 := <637 characters> #672321156440324049
+MetaAutoInline.useAll.cost : Nat #17138770655250818868 := 2048 #9101736557719625815
+MetaAutoInline.useAll.cost_le : MetaAutoInline.useAll.CostLe #15189680255150545815
+MetaAutoInline.useAll.denote_eq : MetaAutoInline.useAll.DenoteEq #15137610647331258805
+MetaAutoInline.useAll.pre_of_isSome : (x : UInt64) → Eq (Option.isSome (MetaAutoInline.useAll x)) Bool.true → MetaAutoInline.useAll.Pre x #9962890255642729445
+MetaAutoInline.useAll.safe : MetaAutoInline.useAll.SafeGoal #836648359564251815
+MetaAutoInline.useAll.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+MetaAutoInline.useAll.spec : ∀ (x : UInt64),   Std.WP.Triple (MetaAutoInline.useAll x) (MetaAutoInline.useAll.Pre x)     (fun __mp_r => MetaAutoInline.useAll.Post x __mp_r) Lean.Order.bot #12144141263922004700
+MetaAutoInline.useAll.specs : Millipede.Core.Specs #91116433023271488 := <814 characters> #7922156906217862024
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll.core_body✝ #10903977020500935266
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll.core_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <3425 characters> #13759509322041108783
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.useAll_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := <651 characters> #5307426343855345443
+## Millipede.Tests.MetaAutoInline _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate_body✝ x #7964768239600940093
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <466 characters> #1679756708865654238
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Contract : Prop #16206377925492777055 := <301 characters> #2424068314122013886
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.CostLe : Prop #16206377925492777055 := <309 characters> #3265642072861974245
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.DenoteEq : Prop #16206377925492777055 := <346 characters> #11490199981637808009
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.core width     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.specs     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.coreSpec #8744609334722215673
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.contract : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Contract #13312780732489857542
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.core_body✝ #17912560274643088566
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.coreSpec : Millipede.Core.Spec #15653003677477802974 := <787 characters> #12663226106442631694
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.core_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <5760 characters> #9054663517025842872
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.cost : Nat #17138770655250818868 := 1024 #413449494532711313
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.cost_le : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.CostLe #12067716406030466650
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.denote_eq : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.DenoteEq #6852929365301607051
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.pre_of_isSome : (x : UInt64) →   Eq (Option.isSome (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate x)) Bool.true →     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Pre x #14112074960256874407
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.safe : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.SafeGoal #12768793202539498239
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.spec : ∀ (x : UInt64),   Std.WP.Triple (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate x)     (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Pre x)     (fun __mp_r => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.Post x __mp_r) Lean.Order.bot #87550829175453751
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.bigPrivate_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := <677 characters> #17098807949217898378
+## Millipede.Tests.MetaAutoInline _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall_body✝ x #13287607871495657474
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <470 characters> #8304636303196088306
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Contract : Prop #16206377925492777055 := <307 characters> #16574898361875902821
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.CostLe : Prop #16206377925492777055 := <313 characters> #17641967531113265720
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.DenoteEq : Prop #16206377925492777055 := <350 characters> #1200105613529183985
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.SafeGoal : Prop #16206377925492777055 := <302 characters> #5158100235226239123
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.contract : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Contract #17642341352925404804
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.core_body✝ #11206017541526700876
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.coreSpec : Millipede.Core.Spec #15653003677477802974 := <793 characters> #9826494148878350785
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.core_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <429 characters> #9536854062169571363
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.cost_le : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.CostLe #9553671578339390547
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.denote_eq : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.DenoteEq #8940980152233046393
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.pre_of_isSome : (x : UInt64) →   Eq (Option.isSome (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall x)) Bool.true →     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.Pre x #5831733936753966355
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.safe : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.SafeGoal #4815332245513666287
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.spec : <306 characters> #3215744620666839820
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.defaultSmall_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure (instHAdd.hAdd x 2) #12692708572087332837
+## Millipede.Tests.MetaAutoInline _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd : UInt64 → Option UInt64 #1595357304459342962 := fun x => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd_body✝ x #10315415445204559463
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <460 characters> #3977562168683892650
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Contract : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Satisfies _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.core width     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.specs     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.coreSpec #3147177177108713121
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.CostLe : Prop #16206377925492777055 := <303 characters> #11037592180785415077
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.DenoteEq : Prop #16206377925492777055 := <340 characters> #13971000354998223721
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Post : UInt64 → UInt64 → Prop #17978293223007028658 := fun x result => True #13457857105434062386
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Pre : UInt64 → Prop #3301450977233025382 := fun x => True #10381880485415692783
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.SafeGoal : Prop #16206377925492777055 := ∀ (width : Millipede.Core.Width),   Millipede.Core.Fn.Safe _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.core width     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.specs     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.coreSpec #1591986154674190271
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.contract : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Contract #7894254069145266640
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.core : Millipede.Core.Fn #14076092813838918936 := _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.core_body✝ #14224263639733392959
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.coreSpec : Millipede.Core.Spec #15653003677477802974 := <778 characters> #11672801907227720618
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.core_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : Millipede.Core.Fn #14076092813838918936 := <424 characters> #6105149447252189202
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.cost : Nat #17138770655250818868 := 128 #9652866694857486872
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.cost_le : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.CostLe #15424572927756065493
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.denote_eq : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.DenoteEq #2571033063365766419
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.pre_of_isSome : (x : UInt64) →   Eq (Option.isSome (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd x)) Bool.true →     _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Pre x #6842177370822893868
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.safe : _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.SafeGoal #6302950798029727159
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.sig : Millipede.Core.Sig #2713158258867833678 := { params := List.cons (Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64) List.nil,   result := Millipede.Core.Ty.scalar Millipede.Core.Scalar.u64 } #2946573337367571998
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.spec : ∀ (x : UInt64),   Std.WP.Triple (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd x)     (_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Pre x)     (fun __mp_r => _private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.Post x __mp_r) Lean.Order.bot #8193670300450486903
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd.specs : Millipede.Core.Specs #91116433023271488 := fun sym => Option.none #11931516158292431388
+_private.Millipede.Tests.MetaAutoInline.0.MetaAutoInline.tinyAdd_body._@.Millipede.Tests.MetaAutoInline._hyg.1 : UInt64 → Option UInt64 #1595357304459342962 := fun x =>   have _axiom := @propext;   have _axiom := @Classical.choice;   have _axiom := @Quot.sound;   instAlternativeOption.pure (instHAdd.hAdd x 1) #6742103199964125893
 ## Millipede.Tests.MetaBranch Millipede.TestBranch.After.classify
 Millipede.TestBranch.After.classify : UInt64 → Bool → Option UInt64 #6998906149621458685 := fun x big => _private.Millipede.Tests.MetaBranch.0.Millipede.TestBranch.After.classify_body✝ x big #13582754445656639553
 Millipede.TestBranch.After.classify.Agrees : Millipede.Core.FnMeaning → Prop #2435376728625968696 := <488 characters> #17256913818968289601

@@ -715,27 +715,34 @@ conditions, indices and operands of instructions whose latency varies, and it ha
 
 ## The inliner
 
-The inliner of `Millipede/Compile/Inline.lean` replaces a call of a function marked `inline` by a
-substitute built from the function's body. A call passes a reference parameter the value its
-reference points at and writes the final value back when the callee returns, and the substitute does
-the same. It binds each reference argument and a copy of the value it points at, runs the body on
-parameters that borrow the copies, and assigns each exclusive copy back through its reference in
-parameter order. The substitute therefore keeps the call's meaning even when two arguments name one
-place, and whether it is right depends only on the callee.
+The inliner of `Millipede/Compile/Inline.lean` replaces a call of a function that `Inline.canInline`
+accepts by a substitute built from the function's body. `Inline.canInline` accepts a function marked
+`inline` and any concrete private function of the same module whose body is substitutable and holds
+at most `Inline.autoInlineLimit` Core nodes, which bounds expansion linearly while leaving module
+interfaces unchanged.
+
+A call passes a reference parameter the value its reference points at and writes the final value
+back when the callee returns, and the substitute does the same. It binds each reference argument and
+a copy of the value it points at, runs the body on parameters that borrow the copies, and assigns
+each exclusive copy back through its reference in parameter order. The substitute therefore keeps the
+call's meaning even when two arguments name one place, and whether it is right depends only on the
+callee.
 
 `Inline.Statement` says that inlining keeps the result, the final values and the events of every
 function that passes the checks. Its premises, `Inline.Premises`, are that the function and the
-`inline` functions it calls pass the checks, that the environment gives each of those its body's
-meaning, and that its callees give back no reference when passed none. The arguments must hold no
-reference either.
+inlinable functions `Inline.callees` names pass the checks, that the environment gives each of those
+its body's meaning, and that its callees give back no reference when passed none. The arguments must
+hold no reference either.
 
 `Inline.statement` in `Compile/InlineCall.lean` proves `Inline.Statement` by
 `Inline.statement_of_call` of `Compile/InlineProofs.lean`, from a theorem about single calls,
-`Inline.call_statement`. `inlineExp_eval` follows the run of the body and the run of the inlined
-body side by side, and `Borrow.NoAlias.callArgs` supplies the fact that each call passes references
-where the callee takes them. `Inline.Call.Statement` says that the substitute for a call of a
-checked function runs as the call does, to the same signal, cells and world, when the function, like
-its callees, gives back no reference when passed none.
+`Inline.call_statement`. `Inline.substitute_callee` establishes that every substituted callee comes
+from `Inline.callees`, and `UnitBuilt.visible_cases` proves that every body `Inline.visible` offers
+is either an imported `inline` body or an earlier function of the same module. `inlineExp_eval`
+follows the run of the body and the run of the inlined body side by side, and `Borrow.NoAlias.callArgs`
+supplies the fact that each call passes references where the callee takes them. `Inline.Call.Statement`
+says that the substitute for a call of a checked function runs as the call does, to the same signal,
+cells and world, when the function, like its callees, gives back no reference when passed none.
 
 The substitute's bindings lay out the callee's entry cells above the references and the caller's
 cells, so the callee's body runs there as it runs in the call, moved up the store.

@@ -282,6 +282,28 @@ describes the proofs of the compiler.
 - `mp.privateByDefault` is false while the examples, most of which declare their functions outside
   a `public section`, are moved to declare their exports with `public`. The move sets it, then
   removes the option.
+- Automatic inlining of small private functions lives in `Compile/Inline.lean` through `canInline`
+  and `autoInlineLimit`, set to 32 Core nodes measured by `expNodes`, instead of setting
+  `Core.Fn.inline` in `mp def`. Leaving `Core.Fn.inline` false keeps `Decl.inlineBody` as `none`
+  and leaves every module interface, generated `f.core` constant and `scripts/meta/generated.txt`
+  entry unchanged.
+- `canInline` accepts a concrete function with `isPrivateSym`, no refusal from `InlineShape` and at
+  most `autoInlineLimit` Core nodes, while `Inline.module` substitutes once over `m.fns.take i`.
+  Single-pass substitution keeps expansion linear on call chains, public non-`inline` functions are
+  never substituted, and unsubstitutable private functions skip auto-inlining silently without
+  warning.
+- `Millipede/Tests/FrontInline.lean` and `Millipede/Tests/MetaAutoInline.lean` test small private
+  auto-inlining, the 32-node limit, public non-`inline` non-inlining and interface invariance, and
+  `scripts/test-multimodule.sh` verifies that `MultiPrivA.countDigits` links and runs with `digitVal`
+  kept local in the object while private contract edits rebuild no importer.
+- Measured with `scripts/bench.sh` before and after the change, ChaCha20's double round is 407
+  instructions against 305 from `gcc -O1`, with `doubleRound` 52.46 ns and ratio 1.41 before and
+  58.05 ns and ratio 1.37 after, `kindOf` 9.62 ns to 15.89 ns, `capped` 11.45 ns to 14.07 ns,
+  `checksum` 360.51 ns to 348.68 ns, `isqrt` 224.15 ns to 225.69 ns, `countAbove` 174.12 ns to
+  169.18 ns, `crc32` 205279.21 ns to 207482.49 ns, and `fnvUpdate` 98037.98 ns to 96753.80 ns, as
+  those benchmarks do not define non-`inline` private helpers; `MultiPrivA.countDigits` emits zero
+  call instructions by auto-inlining `digitVal`. Measured with `scripts/loc.sh`, `library` goes from
+  84504 to 84512 lines, `examples` stays at 14667 lines, and `tests` goes from 9427 to 9545 lines.
 
 ## Known limits
 
