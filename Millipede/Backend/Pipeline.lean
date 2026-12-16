@@ -6,6 +6,7 @@ public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.IndexAddr
 public import Millipede.Backend.Pipeline.Opt
+public import Millipede.Backend.Pipeline.Unroll
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -47,7 +48,7 @@ omit [DecidableEq R] [Repr R] [Inhabited R] in
 target whose register convention `conv` enables its target-specific passes. Each is proved or
 validated, and `Opt.optimise_keeps` covers the list. -/
 def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
-  [ConstFold.pass width,
+  [ConstFold.pass width, Unroll.pass width, ConstFold.pass width,
    { name := "copies", run := fun fn => propagateCopies fn.code,
      trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,

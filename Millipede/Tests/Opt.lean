@@ -123,8 +123,8 @@ def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
   | .loadIdx .. => true | _ => false)
 #guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
 #guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
-#guard (optReport X64.regConv 64 idxLoadFn).length == 4
-#guard (optReport RV64.regConv 64 idxLoadFn).length == 3
+#guard (optReport X64.regConv 64 idxLoadFn).length == 6
+#guard (optReport RV64.regConv 64 idxLoadFn).length == 5
 
 /-- Constant folding forgets a slot overwritten by `loadIdx` and substitutes small constants in
 its operands. -/
@@ -135,5 +135,132 @@ def foldIdxFn : Fn Nat := mkFn "foldIdx" [0, 1] 1
 #guard folded foldIdxFn ==
   [.mov 2 (im 3), .mov 4 (im 5), .loadIdx 2 .w8 (s 0) (im 5) 3 0, .bin 3 .add (s 2) (im 1),
    .ret [s 3]]
+
+/-! ## Loop unrolling -/
+
+/-- Return the result words and charged tick cost of running a Lin function on slots. -/
+def runSrcCost (fn : Fn Nat) (args : List Nat) : Option (List Nat × Nat) :=
+  match fn.run srcSetting (args.map (BitVec.ofNat 64)) emptyMem [] 10000 with
+  | some (.returned out) => some (out.outcome.results.map BitVec.toNat, out.cost)
+  | _ => none
+
+/-- Return the result words and charged tick cost of running a compiled Lin function. -/
+def runDstCost (fn : Fn (Loc X64.Reg)) (args : List Nat) : Option (List Nat × Nat) :=
+  match fn.run dstSetting (args.map (BitVec.ofNat 64)) emptyMem [] 10000 with
+  | some (.returned out) => some (out.outcome.results.map BitVec.toNat, out.cost)
+  | _ => none
+
+/-- Build a constant-bound `for` loop in the shape lowered by `Linearize` and `Branch`, with optional
+early exit to `lExit` or continue to `lCont` inside `body`. -/
+def mkForLoop (bound? : Option Nat) (counter test lo hi lHead lThen lExit : Nat)
+    (lAfter? : Option Nat := some (lThen + 1)) (body : List (Instr Nat)) : List (Instr Nat) :=
+  (match bound? with | some b => [.mov b (im hi)] | none => []) ++
+  [.mov counter (im lo), .label lHead, .bin test .ult (s counter) (match bound? with | some b => s b | none => im hi),
+   .jcmp .ult (s counter) (match bound? with | some b => s b | none => im hi) lThen, .jmp lExit] ++
+  (match lAfter? with | some la => [.jmp la, .label lThen, .label la] | none => [.label lThen]) ++
+  body ++ [.bin counter .add (s counter) (im 1), .jmp lHead]
+
+/-- A 4-iteration `for` loop summing `acc += i + x` with a dynamic `continue` and a `tick 3`
+inside the loop. -/
+def unrollSumFn : Fn Nat := mkFn "unrollSum" [0] 1 <|
+  [.mov 1 (im 0)] ++
+  mkForLoop (some 10) 2 3 0 4 0 1 2 (some 3)
+    [.tick 3, .jcmp .eq (s 2) (im 1) 4, .bin 1 .add (s 1) (s 2), .bin 1 .add (s 1) (s 0), .label 4] ++
+  [.label 2, .ret [s 1]]
+
+-- `Unroll` fires on `unrollSumFn`, passes validation, preserves results and exact tick cost (4 * 3 = 12),
+-- and lets later passes eliminate the loop control flow.
+#guard Unroll.unrollCode 64 unrollSumFn.code != unrollSumFn.code
+#guard Opt.ticksOf (Unroll.unrollCode 64 unrollSumFn.code) == [3, 3, 3, 3]
+#guard isOk (Unroll.checkUnroll 64 unrollSumFn (Unroll.unrollCode 64 unrollSumFn.code))
+#guard isOk ((Unroll.pass 64).result unrollSumFn)
+#guard runSrcCost unrollSumFn [5] == some ([20], 12)
+#guard runSrcCost ((Unroll.pass 64).apply unrollSumFn) [5] == runSrcCost unrollSumFn [5]
+#guard agrees unrollSumFn [[0], [5], [100]]
+#guard runDstCost (backend unrollSumFn) [5] == runSrcCost unrollSumFn [5]
+#guard !(Opt.optimise (passes X64.regConv 64) unrollSumFn).code.any fun
+  | .jcmp .ult .. => true | _ => false
+
+/-- A `wordLoop`-shaped loop (`bound = none`) with nonzero start `lo = 2` and `hi = 5`. -/
+def wordRangeFn : Fn Nat := mkFn "wordRange" [0] 1 <|
+  [.mov 1 (s 0)] ++
+  mkForLoop none 2 3 2 5 10 11 12 none
+    [.tick 5, .bin 1 .add (s 1) (s 2)] ++
+  [.label 12, .ret [s 1]]
+
+#guard isOk (Unroll.checkUnroll 64 wordRangeFn (Unroll.unrollCode 64 wordRangeFn.code))
+#guard runSrcCost wordRangeFn [10] == some ([19], 15)
+#guard runSrcCost ((Unroll.pass 64).apply wordRangeFn) [10] == some ([19], 15)
+#guard agrees wordRangeFn [[0], [10]]
+#guard runDstCost (backend wordRangeFn) [10] == some ([19], 15)
+#guard !(Opt.optimise (passes X64.regConv 64) wordRangeFn).code.any fun
+  | .jmp _ | .jcmp .. => true | _ => false
+
+/-- A 0-trip constant loop unrolls to zero iterations and keeps zero tick cost. -/
+def zeroTripFn : Fn Nat := mkFn "zeroTrip" [0] 1 <|
+  [.mov 1 (s 0)] ++
+  mkForLoop (some 10) 2 3 4 2 0 1 2 (some 3) [.tick 7, .bin 1 .add (s 1) (im 99)] ++
+  [.label 2, .ret [s 1]]
+
+#guard (Unroll.unrollCode 64 zeroTripFn.code).length < zeroTripFn.code.length
+#guard isOk (Unroll.checkUnroll 64 zeroTripFn (Unroll.unrollCode 64 zeroTripFn.code))
+#guard runSrcCost ((Unroll.pass 64).apply zeroTripFn) [42] == some ([42], 0)
+#guard runDstCost (backend zeroTripFn) [42] == some ([42], 0)
+
+/-- Loops over the trip-count cap (`17 > 16`) or body non-tick cap (`65 > 64`) are left unchanged. -/
+def tooManyItersFn : Fn Nat := mkFn "tooManyIters" [0] 1 <|
+  [.mov 1 (im 0)] ++
+  mkForLoop (some 10) 2 3 0 17 0 1 2 none [.bin 1 .add (s 1) (s 2)] ++
+  [.label 2, .ret [s 1]]
+
+def hugeBodyFn : Fn Nat := mkFn "hugeBody" [0] 1 <|
+  [.mov 1 (im 0)] ++
+  mkForLoop (some 10) 2 3 0 2 0 1 2 none (List.replicate 65 (.bin 1 .add (s 1) (im 1))) ++
+  [.label 2, .ret [s 1]]
+
+#guard Unroll.unrollCode 64 tooManyItersFn.code == tooManyItersFn.code
+#guard Unroll.unrollCode 64 hugeBodyFn.code == hugeBodyFn.code
+
+/-- `maxGrowth` rejects a pass that exceeds `1024` added instructions, while `Unroll.unrollCode`
+keeps cumulative expansion across loops within `maxTotalGrowth`. -/
+def unrollOverCapPass : Opt.Pass 64 :=
+  { Unroll.pass 64 with maxGrowth := some 4 }
+
+def threeLoopsFn : Fn Nat :=
+  let body := List.replicate 30 (.bin 1 .add (s 1) (im 1))
+  mkFn "threeLoops" [0] 1 <|
+    [.mov 1 (s 0)] ++
+    mkForLoop (some 10) 2 3 0 16 0 1 2 none body ++ [.label 2] ++
+    mkForLoop (some 11) 4 5 0 16 10 11 12 none body ++ [.label 12] ++
+    mkForLoop (some 12) 6 7 0 16 20 21 22 none body ++ [.label 22, .ret [s 1]]
+
+#guard (Unroll.unrollCode 64 threeLoopsFn.code).length ≤ threeLoopsFn.code.length + Unroll.maxTotalGrowth
+#guard isOk (Unroll.checkUnroll 64 threeLoopsFn (Unroll.unrollCode 64 threeLoopsFn.code))
+#guard !isOk (unrollOverCapPass.result unrollSumFn)
+#guard !isOk (Opt.checkPassShape true false (some Unroll.maxTotalGrowth)
+  unrollSumFn.code (unrollSumFn.code ++ List.replicate (Unroll.maxTotalGrowth + 1) (.tick 0)))
+
+-- Seeded bugs: skipping the last iteration, passing a wrong counter immediate, clashing labels,
+-- or writing the loop counter inside the body are all refused by `checkUnroll`.
+def unrollBugShort : List (Instr Nat) :=
+  let good := Unroll.unrollCode 64 unrollSumFn.code
+  good.dropLast.dropLast ++ [.ret [s 1]]
+
+def unrollBugBadIter : List (Instr Nat) :=
+  (Unroll.unrollCode 64 unrollSumFn.code).map fun
+    | .mov 2 (.imm 3) => .mov 2 (im 9)
+    | i => i
+
+def unrollMutateCounterFn : Fn Nat := mkFn "mutateCtr" [0] 1 <|
+  [.mov 1 (s 0)] ++
+  mkForLoop (some 10) 2 3 0 3 0 1 2 none [.mov 2 (im 2)] ++
+  [.label 2, .ret [s 1]]
+
+#guard !isOk (Unroll.checkUnroll 64 unrollSumFn unrollBugShort)
+#guard !isOk (Unroll.checkUnroll 64 unrollSumFn unrollBugBadIter)
+#guard runSrcCost { unrollSumFn with code := unrollBugBadIter } [5] != runSrcCost unrollSumFn [5]
+#guard Unroll.unrollCode 64 unrollMutateCounterFn.code == unrollMutateCounterFn.code
+#guard !isOk (Unroll.checkUnroll 64 unrollMutateCounterFn
+  (unrollMutateCounterFn.code.drop 1))
 
 end Millipede.Tests.Opt

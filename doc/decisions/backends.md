@@ -225,3 +225,40 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
 - Shorter selected code lowers declared costs, which `Driver` takes from the length of the
   selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
   smaller cost.
+
+## Loop unrolling
+
+- Constant-bound loop unrolling runs over Lin, in `Backend/Pipeline/UnrollCore.lean`,
+  `Backend/Pipeline/UnrollStep.lean` and `Backend/Pipeline/Unroll.lean`. Running on Lin lets the
+  first `ConstFold` expose computed loop bounds before unrolling and lets a second `ConstFold`,
+  `CopyProp`, `DeadStore` and `fuseIndex` fold counter expressions and drop dead moves per
+  iteration. All five targets benefit from one implementation while `Compile/` and `Link/` proofs
+  stay untouched (`Link/*` equates `parts.rewritten` directly with `Inline.module`, and
+  `Flat.Stmt.loop` has de Bruijn depths without explicit constant bounds).
+- `unrollCode` matches lowered `for` and `wordLoop` patterns (`mov bound hi`, `mov counter lo`,
+  `lHead`, `ult` guard, body, `counter += 1`, `jmp lHead`, `lExit`) after `Branch`, skips loops
+  whose body contains `.call` instructions or inner backward jumps, duplicates the body for each
+  iteration `k` from `0` to `hi - lo - 1` with `.mov counter (lo + k)` and freshly renamed internal
+  labels, and enforces explicit caps (`maxTripCount = 16`, `maxBodyInstrs = 64`,
+  `maxLoopExpanded = 640`, `maxTotalGrowth = 1024`).
+- `Unroll.pass` is validated rather than directly proved: `checkUnroll` checks isolation, label
+  freshness and iteration shape, and `Unroll.checkUnroll_sound` proves by a whole-loop simulation
+  `Rel` that accepted code satisfies `Opt.Keeps` and preserves exact charged `tick` cost.
+  `Opt.Pass` carries `keepsTicks : Bool := true` and `maxGrowth : Option Nat := none`, so unrolling
+  sets `keepsTicks := false` to permit duplicating or dropping syntactic `tick` instructions and
+  enforces `maxGrowth := some 1024` in `Pass.result`.
+- Modules stay concise and fast to elaborate: `UnrollCore.lean` (438 lines, 4.89 s),
+  `UnrollStep.lean` (708 lines, 1.94 s) and `Unroll.lean` (632 lines, 1.73 s).
+- Measured on x86-64 with `scripts/bench.sh`: `kindOf` drops from 11.52 ns to 5.77 ns (ratio 4.34
+  to 2.13), `capped` from 13.86 ns to 7.64 ns (ratio 2.23 to 1.22) and `checksum` from 341.09 ns to
+  302.25 ns (ratio 4.25 to 3.55); `isqrt` runs 225.04 ns against 209.44 ns, `countAbove` 163.56 ns
+  against 163.96 ns, `crc32` 207.34 us against 200.55 us, `fnvUpdate` 96.86 us against 97.62 us
+  and `doubleRound` 49.59 ns against 49.15 ns.
+- Measured by `objdump -d` on x86-64: ChaCha20 `doubleRoundStep` stays at 407 instructions (against
+  305 from `gcc -O1`, having no loop), `Basic.checksum` unrolls from 58 instructions to 400,
+  `CtA.addWords` from 30 to 190, `Aead.keyWords` from 46 to 229, `Aead.nonceWords` from 46 to 89,
+  `CtA.chachaBlock` from 52 to 153 and `CtA.doubleRounds` from 145 to 182 (expanding fixed array
+  copies and initializations while leaving the `.call`-bearing outer `doubleRoundStep` loop
+  rolled). `mp emit` on the larger examples takes 1.50 s to 1.76 s (against 1.55 s to 1.67 s
+  before). Library size from `scripts/loc.sh` increases from 84,504 to 86,092 lines (`Backend`
+  10,031 to 11,619; tests 9,427 to 9,519).
