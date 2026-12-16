@@ -27,12 +27,13 @@ source's. `scripts/test-a64.sh` and `scripts/test-rv64.sh` run the same programs
 `scripts/test-pe.sh` runs the Windows executables under wine. `scripts/test-macho.sh` checks the
 macOS files with the LLVM tools, since no macOS machine runs here. `scripts/test-abi.sh` runs
 compiled code against C compiled by gcc or clang in both directions on the three Linux targets,
-69 cases on x86-64 and 71 on AArch64 and RISC-V 64, including `Int64` and `UInt32` arguments and
-results, and results through a hidden pointer, which AArch64 passes in `x8` as AAPCS64 does.
+76 cases on x86-64 and 78 on AArch64 and RISC-V 64, including `Int64`, `Int32` and `UInt32`
+arguments and results, and results through a hidden pointer, which AArch64 passes in `x8` as
+AAPCS64 does.
 
-Besides `UInt64`, `UInt8`, `Bool` and sizes, a program may use the signed `Int64` and the unsigned
-`UInt32`. Core holds each as a number in a word, an `Int64` as its two's-complement bit pattern,
-and lowering gives an operation on an `Int64` a signed division, remainder, right shift or
+Besides `UInt64`, `UInt8`, `Bool` and sizes, a program may use the signed `Int64` and `Int32` and
+the unsigned `UInt32`. Core holds each as a number in a word, signed integers as two's-complement
+bit patterns, and lowering gives signed types signed division, remainder, right shift and
 comparison, which every target selects and every proof of the compiler covers. The system calls of
 `Lib/Sys.lean` have forms that answer an `Int64`, so an error reads as a negative number, and
 `Lib/Io.lean`, `Lib/Args.lean` and some examples use them. A byte string may be written as a
@@ -99,9 +100,9 @@ and `kvClient` run against each other over pipes.
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
-budget of 100,000 lines with its proofs, holds 81,201, of which `Compile` has 27,428, `Target`
-11,230, `Meta` 10,906, `Backend` 8,656, `Link` 6,999, `Object` 6,270, `Core` 4,850, `Translate`
-2,551 and `Lib` 2,172. The examples, 13,241 lines, and the tests, 8,938, are counted apart.
+budget of 100,000 lines with its proofs, holds 90,330, of which `Compile` has 28,564, `Backend`
+14,927, `Target` 11,806, `Meta` 11,346, `Link` 7,012, `Object` 6,270, `Core` 4,993, `Translate`
+2,953 and `Lib` 2,319. The examples, 14,648 lines, and the tests, 10,103, are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
@@ -115,10 +116,10 @@ modules runs through `Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard
 ## Speed
 
 `scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
-`gcc -O1`, and times both on the same arguments. In one run on the shared development machine,
-Millipede's code took 1.01 times gcc's time for the FNV hash, 1.41 for the CRC-32 and 1.35 for
-ChaCha20's double round. The five functions of `Examples/Basic.lean` took 1.3 to 4.4 times gcc's
-time, and four of them miss the goal of twice gcc's time. The double round is 407 instructions
+`gcc -O1`, and times both on the same arguments. In one run on the development machine,
+Millipede's code took 1.00 times gcc's time for the FNV hash, 1.08 for the CRC-32 and 1.39 for
+ChaCha20's double round. The five functions of `Examples/Basic.lean` took 1.13 to 3.64 times gcc's
+time, and three of them miss the goal of twice gcc's time. The double round is 407 instructions
 against gcc's 305.
 
 `aeadSeal` of ChaCha20-Poly1305 seals 16 KiB at 43 MB/s on x86-64, against 380 MB/s for OpenSSL
@@ -131,7 +132,7 @@ system calls included, and 85% of the instructions it executes are the AEAD's.
 The step bound is a bound against denial of service rather than a count. A function's declared
 cost adds its callees' costs along a chain of calls and multiplies only where a loop calls a
 function, but each step of Lin is bounded by twice the whole selected code, so the CRC-32 is
-charged 32,768 instructions for each byte. A cost in the sizes of a function's arguments reaches
+charged 16,384 instructions for each byte. A cost in the sizes of a function's arguments reaches
 one level of calls, and the instances of generic functions declare 100 to 1,600 times their
 code's cost. The `cost` clause of `mp def` is checked apart from the declaration the driver
 computes, which is the one the headline uses.
@@ -150,10 +151,11 @@ of a secret local array has a secret length over Core, since the check there see
 A `keeps` proof carries the relation and the callees' postconditions across a join, and around a
 loop only the relation and the loop's `invariant` clause, so a precondition inside a loop without a
 clause must follow from the relation. An atomic function takes no
-cursor, and a caller cannot cut a structure's field to lend it.
+cursor, and a writer cannot be made over a structure field.
 
-Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE is proved
-safe but not against a specification, the loops over blocks of BLAKE2s, HKDF and the X25519
+Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE's `inflate`
+and `packBlock` are proved safe rather than against a specification, the loops over blocks of BLAKE2s,
+HKDF and the X25519
 ladder are tested rather than proved, and the LRU theorem is about the step's normal form, since
 that server makes no extern call. The key-value server reads and writes one byte per extern call,
 and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the ends of the streams.

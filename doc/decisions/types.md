@@ -14,12 +14,12 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   integers, and every other operation, and every operation of an unsigned type, to
   `BinOp.applyNat`, the unsigned semantics as it was. `BinOp.apply_of_nat` takes an unsigned case
   back to the old proofs, which is why most proofs about operations changed by one rewrite.
-- The canonical word of every scalar is its number, so a `UInt32` is zero-extended and a value of
-  every type that holds an integer has one word. A conversion that keeps the integer, `UnOp.conv`,
-  therefore compiles to a move, and `UnOp.conv_number` states that its number is unchanged. A
-  conversion that reinterprets or wraps, `UnOp.convW`, keeps the number modulo the target's size,
-  `UnOp.convW_number`, which is a move for a 64-bit target and a mask for a narrower one, because
-  every size divides `2^64`.
+- The canonical word `Scalar.word` of every scalar gives one word representation for every type
+  that holds an integer, equal to its number except for `Int32`, whose word is sign-extended. A
+  conversion that keeps the integer, `UnOp.conv`, therefore compiles to a move, and
+  `UnOp.conv_word` states that its word is unchanged. A conversion that reinterprets or wraps,
+  `UnOp.convW`, computes the word modulo the target's size, `UnOp.convW_number`, which is a move for
+  a 64-bit target and a mask for a narrower one, because every size divides `2^64`.
 - An `Int32`'s Core number is its 32-bit pattern, but its word in a Flat slot is sign-extended,
   `Scalar.word`, so `wordOf` in `LowerSimInv` gives `s.word n` and every other scalar's word stays
   its number by `Scalar.word_of_ne`. `Lower.canonOf` makes a slot canonical from its low bits: a
@@ -165,15 +165,14 @@ slices, cursors and writers, and layout descriptions. `doc/REFERENCE.md` describ
   `w.written` hold bytes that no `put` wrote.
 - `Sticky T` is a writer and a flag `w_ok : &mut Bool`, so it is lent to a writer parameter as its
   writer; a flag in every writer would add a parameter and a conjunct to every call. Its `put` calls
-  the `inline` function `stickyPut` and is read through its contract, because an `if` in place was a
-  join the automation could not take apart. A precompiled module cannot import
+  the `inline` function `stickyPut` and is read through its contract, because an `if` in place
+  makes a join the automation could not take apart. A precompiled module cannot import
   `Millipede.Lib.Writer`, so it cannot write through a sticky writer.
 - `stickyPut` takes a writer of bytes, so a function generic in its element type cannot write
   through a sticky writer; one generic only in sizes can. The flag only falls because `stickyPut`
   alone writes it and the checker refuses assigning `w_ok`; no type states this.
-- A writer or cursor over a field of a reference is refused, and a slice of such a field is not
-  covered by a typed term, so reactors pass each array of the root to a function as its own
-  reference.
+- A writer or sticky writer over a field of a reference is refused, so reactors that write a root
+  field through a writer pass that array as its own reference.
 
 ## Layout descriptions
 

@@ -65,15 +65,13 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   none.
 - A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
   RISC-V encode in the instruction, so a large constant stays in its register and is not
-  materialised at each use. Allocation already drops a `mov` or `bin` whose slot is dead, so the
+  materialised at each use. Allocation drops a `mov` or `bin` whose slot is dead, so the
   pass leaves dead definitions to it.
-- Measured with `set_option mp.optReport true` and `scripts/bench.sh`: ChaCha20's double round is
-  still 407 instructions against 305 from `gcc -O1`, as before the pass. In X25519,
-  `k[keyLen - 1]` now computes its index 31 when the module compiles, and the address is still an
-  `add` of the base and 31, which addressing by base and offset would remove. A check of such
-  an index against a constant length folds into `jmp` or `tick 0`.
-- Costs: `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s. `mp unit` of
-  CtA, with the report, takes 32 s in all.
+- With constant folding, `k[keyLen - 1]` in X25519 computes its index 31 when the module compiles,
+  and a check of such an index against a constant length folds into `jmp` or `tick 0`, while
+  ChaCha20's double round stays at 407 instructions against 305 from `gcc -O1`.
+- `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s, and `mp unit` of
+  `CtA` with `mp.optReport` enabled takes 32 s.
 
 ## Copies and register allocation
 
@@ -83,24 +81,19 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   is one forward pass that assumes nothing at a label a later jump reaches, so a copy reaches a
   join of an `if` and not a loop's head. It keeps at most 32 copies before an instruction, so its
   time is linear in the code. The pass leaves the moves in place and allocation drops the dead ones.
-- Measured on 2026-12-15, before the change and after it with OF's constant folding merged:
-  ChaCha20's double round stays at 407 instructions. Its 32 Lin moves were already coalesced by
-  the allocator before this work, and its excess over gcc's 305 is elsewhere: 32 rotations of four
-  instructions where gcc has one `rol`, 64 32-bit masks `mov %eXX,%eXX`, and the results of the
-  first four quarter rounds stored to the frame and loaded back, 48 stores, 48 loads and 40 `lea`.
+- ChaCha20's double round has 407 instructions against 305 from `gcc -O1`: 32 rotations of four
+  instructions where gcc has one `rol`, 64 32-bit masks `mov %eXX,%eXX`, and 48 stores, 48 loads
+  and 40 `lea` for the first four quarter rounds' results in the frame.
 - Most of the register-to-register moves that remain are the copies a two-address instruction
   needs when its first operand stays live, the moves into argument registers at a call, and the
-  traffic through `r11` of a spilled slot. The allocator now prefers the register a call or a
-  return passes a slot in, and the location of an operand an operation reads into its destination.
-  When colouring in slot order spills, it also tries the spills that a colouring by weighted uses
-  per live instruction picks, and keeps whichever spills less weight. On x86-64, instructions per
-  function: Poly1305's `polyBlock` 263 to 192, `polyFinish` 176 to 164, BLAKE2s's `mix` 139 to 102,
-  `hashInto` 204 to 172, `loadBlock` 120 to 109; the Poly1305 module 798 to 684 and BLAKE2s 2882 to
-  2787. Copy propagation alone gave 5 and 10 of these. The LZ4 decoder's functions lose one to
-  three each.
-- Choosing the spills by priority for every function made functions with no spill longer, because
-  slot order follows the code and puts a slot's hints before it. Hence the two colourings and the
-  choice by weight.
+  traffic through `r11` of a spilled slot. The allocator prefers the register a call or a return
+  passes a slot in, and the location of an operand an operation reads into its destination. When
+  colouring in slot order spills, it also tries a colouring by weighted uses per live instruction
+  and keeps whichever spills less weight. On x86-64, Poly1305's `polyBlock` takes 192 instructions
+  and the Poly1305 module 684, while BLAKE2s takes 2787.
+- Because colouring by slot order puts a slot's hints before it, colouring every function by
+  priority lengthens functions that spill nothing, which is why the allocator runs both colourings
+  and chooses by weight.
 
 ## The targets
 
@@ -217,20 +210,15 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   to be live. `AllocCheck` exempts a dead definition that allocation drops, which keeps
   `AllocCheck.sound` without a new argument, and the allocator computes liveness after removing
   dead definitions, adding one liveness pass per function.
-- Measured on x86-64 with `scripts/bench.sh`, `crc32` runs at 1.11 times `gcc -O1`, `fnvUpdate` at
-  0.94, `isqrt` at 1.35 and `doubleRound` at 1.52, and the double round stays at 407 instructions
-  against 305 from `gcc -O1`. One-instruction register stores leave zero `lea` instructions over
-  SIB operands in `Blake2s`, `Aead` and `Poly1305` and one in `Lz4Encode`, alongside 11, 16, 1 and 6
-  SIB stores and 46, 17, 5 and 8 SIB loads; `Examples.Basic` has 211 instructions and `Udp` 864.
-  On AArch64, enabling `indexed` drops `Basic` from 208 to 199 instructions, `Udp` from 1117 to
-  1113, `Blake2s` from 2026 to 1910, `Aead` from 1866 to 1810, `Lz4Encode` from 834 to 816 and
-  `Poly1305` from 731 to 723, emitting 46, 17, 8 and 5 `ldrIdx` and 11, 16, 6 and 1 `strIdx`
-  instructions in the last four. `mp emit` takes 1.37 s on `Basic`, 1.49 s on `Wg`, 1.56 s on
-  `Blake2s` and 1.57 s on `Aead`, and `SelPatternsIdx.lean` and `SelOkIdx.lean` elaborate in 1.0 s
-  and 5.7 s.
+- On x86-64, one-instruction register stores leave zero `lea` instructions over SIB operands in
+  `Blake2s`, `Aead` and `Poly1305` and one in `Lz4Encode`, alongside 11, 16, 1 and 6 SIB stores and
+  46, 17, 5 and 8 SIB loads, while `Examples.Basic` has 211 instructions and `Udp` 864. On
+  AArch64, `Blake2s` takes 1910 instructions, `Aead` 1810, `Lz4Encode` 816 and `Poly1305` 723,
+  emitting 46, 17, 8 and 5 `ldrIdx` and 11, 16, 6 and 1 `strIdx` instructions. `SelPatternsIdx.lean`
+  and `SelOkIdx.lean` elaborate in 1.0 s and 5.7 s.
 - Shorter selected code lowers declared costs, which `Driver` takes from the length of the
-  selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
-  smaller cost.
+  selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects that
+  cost.
 
 ## Strength reduction of loop addresses
 
@@ -249,19 +237,16 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   `dst = base + (idx + add) * scale` of each run, so a dropped instruction's slot agrees again
   when a fact of the new run gives it the word the old run computes.
 - `Strength.check_sound` proves that whatever the checker accepts returns what the function
-  returns. The pass runs in `Backend.passes` when `RegConv.indexed` is false, which covers AArch64
-  and RISC-V, since on x86-64 `fuseIndexPass` uses indexed loads and stores instead.
-- Measured on RISC-V with `set_option mp.optReport true`: each reduced address costs one or two
-  Lin instructions once before its loop and saves one or two on every iteration. `Basic`'s
-  `checksum` goes from 49 to 50 Lin instructions, `countAbove` 41 to 42, `CodecB`'s `codecInit` 54
-  to 55, `sumBack` 58 to 60, `SumAdler`'s `adlerUpdate` 63 to 64 and `SumFnv`'s `fnvUpdate` 40 to
-  41, while `Lz4Decode`'s `takeToken`, `takeLitLength` and `takeOffsetLow` stay unchanged because
-  their loops step a cursor rather than an index; the checker refuses none.
-- Elaboration cost: `Pad.lean` takes 1.9 s, `StrengthCheck.lean` 1.0 s, `StrengthSound.lean` 3.6 s
-  and `Strength.lean` 1.0 s, or 7.5 s together. `scripts/bench.sh` times x86-64, where the pass does
-  not run.
-- Reducing a derived `u := i * k` that is not an address is not enabled; the checker already allows
-  it as a fact without a base.
+  returns. The pass runs in `Backend.passes` when `RegConv.indexed` is false, which covers RISC-V,
+  since x86-64 and AArch64 set `indexed` and run `fuseIndexPass` instead.
+- On RISC-V, each reduced address costs one or two Lin instructions once before its loop and saves
+  one or two on each iteration. `Lz4Decode`'s `takeToken`, `takeLitLength` and `takeOffsetLow` are
+  unchanged because their loops step a cursor rather than an index.
+- `Pad.lean` elaborates in 1.9 s, `StrengthCheck.lean` in 1.0 s, `StrengthSound.lean` in 3.6 s and
+  `Strength.lean` in 1.0 s, and `scripts/bench.sh` times x86-64, where `Strength.pass` does not
+  run.
+- Reducing a derived `u := i * k` that is not an address is disabled, though the checker allows it
+  as a fact without a base.
 
 ## Loop-invariant code motion
 
@@ -283,13 +268,10 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   and slots live at the header stay inside to preserve zero-iteration runs.
 - `LicmSound.checkStep_keeps` and `LicmSound.checkStep_ranked` in `Backend/Pipeline/LicmSound.lean`
   prove that every accepted hoist preserves function returns, `Lin.Ranked`, code length and nonzero
-  ticks. Together the three modules add 2,115 source lines under `Backend` in `scripts/loc.sh` and
-  elaborate in 3.91 s, 18.77 s and 1.01 s.
-- Measured on x86-64 on 2026-12-16 before and after the pass with `scripts/bench.sh`, ChaCha20's
-  double round stays at 407 instructions against 305 from `gcc -O1` and the microbenchmarks stay
-  within run noise, with `kindOf` hoisting its array `frameAddr` at 4.05 times `gcc -O1` against
-  4.26 before. `mp emit` on `Wg`, `Field25519`, `Blake2s`, `Deflate` and `Lz4` measures 1.91 s,
-  1.79 s, 1.73 s, 1.79 s and 1.65 s against 1.85 s, 1.73 s, 1.66 s, 1.64 s and 1.66 s before.
+  ticks. `Licm.lean`, `LicmCheck.lean` and `LicmSound.lean` hold 2,115 source lines and elaborate in
+  3.91 s, 18.77 s and 1.01 s.
+- With LICM enabled, `kindOf` hoists its array `frameAddr`, while ChaCha20's double round stays at
+  407 instructions against 305 from `gcc -O1`.
 
 ## Loop unrolling
 
@@ -297,34 +279,29 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   `Backend/Pipeline/UnrollStep.lean` and `Backend/Pipeline/Unroll.lean`. Running on Lin lets the
   first `ConstFold` expose computed loop bounds before unrolling and lets a second `ConstFold`,
   `CopyProp`, `DeadStore` and `fuseIndex` fold counter expressions and drop dead moves per
-  iteration. All five targets benefit from one implementation while `Compile/` and `Link/` proofs
-  stay untouched (`Link/*` equates `parts.rewritten` directly with `Inline.module`, and
-  `Flat.Stmt.loop` has de Bruijn depths without explicit constant bounds).
-- `unrollCode` matches lowered `for` and `wordLoop` patterns (`mov bound hi`, `mov counter lo`,
-  `lHead`, `ult` guard, body, `counter += 1`, `jmp lHead`, `lExit`) after `Branch`, skips loops
-  whose body contains `.call` instructions or inner backward jumps, duplicates the body for each
-  iteration `k` from `0` to `hi - lo - 1` with `.mov counter (lo + k)` and freshly renamed internal
-  labels, and enforces explicit caps (`maxTripCount = 16`, `maxBodyInstrs = 64`,
-  `maxLoopExpanded = 640`, `maxTotalGrowth = 1024`).
-- `Unroll.pass` is validated rather than directly proved: `checkUnroll` checks isolation, label
-  freshness and iteration shape, and `Unroll.checkUnroll_sound` proves by a whole-loop simulation
-  `Rel` that accepted code satisfies `Opt.Keeps` and preserves exact charged `tick` cost.
-  `Opt.Pass` carries `keepsTicks : Bool := true` and `maxGrowth : Option Nat := none`, so unrolling
-  sets `keepsTicks := false` to permit duplicating or dropping syntactic `tick` instructions and
-  enforces `maxGrowth := some 1024` in `Pass.result`.
-- Modules stay concise and fast to elaborate: `UnrollCore.lean` (438 lines, 4.89 s),
-  `UnrollStep.lean` (708 lines, 1.94 s) and `Unroll.lean` (632 lines, 1.73 s).
-- Measured on x86-64 with `scripts/bench.sh`: `kindOf` drops from 11.52 ns to 5.77 ns (ratio 4.34
-  to 2.13), `capped` from 13.86 ns to 7.64 ns (ratio 2.23 to 1.22) and `checksum` from 341.09 ns to
-  302.25 ns (ratio 4.25 to 3.55); `isqrt` runs 225.04 ns against 209.44 ns, `countAbove` 163.56 ns
-  against 163.96 ns, `crc32` 207.34 us against 200.55 us, `fnvUpdate` 96.86 us against 97.62 us
-  and `doubleRound` 49.59 ns against 49.15 ns.
-- Measured by `objdump -d` on x86-64: ChaCha20 `doubleRoundStep` stays at 407 instructions (against
-  305 from `gcc -O1`, having no loop), `Basic.checksum` unrolls from 58 instructions to 400,
-  `CtA.addWords` from 30 to 190, `Aead.keyWords` from 46 to 229, `Aead.nonceWords` from 46 to 89,
-  `CtA.chachaBlock` from 52 to 153 and `CtA.doubleRounds` from 145 to 182 (expanding fixed array
-  copies and initializations while leaving the `.call`-bearing outer `doubleRoundStep` loop
-  rolled). `mp emit` on the larger examples takes 1.50 s to 1.76 s (against 1.55 s to 1.67 s
-  before). Library size from `scripts/loc.sh` increases from 84,504 to 86,092 lines (`Backend`
-  10,031 to 11,619; tests 9,427 to 9,519).
->>>>>>> worktree-agent-unroll
+  iteration. All five targets share one implementation while `Compile/` and `Link/` proofs stay
+  untouched, since `Link` equates `parts.rewritten` with `Inline.module` and `Flat.Stmt.loop` uses
+  de Bruijn depths without explicit constant bounds.
+- `unrollCode` matches lowered `for` and `wordLoop` patterns after `Branch`, namely `mov bound hi`,
+  `mov counter lo`, `lHead`, an `ult` guard, the body, `counter += 1`, `jmp lHead` and `lExit`. It
+  skips loops whose body contains `.call` instructions or inner backward jumps, duplicates the body
+  for each iteration `k` from `0` to `hi - lo - 1` with `.mov counter (lo + k)` and freshly renamed
+  internal labels, and enforces `maxTripCount = 16`, `maxBodyInstrs = 64`, `maxLoopExpanded = 640`
+  and `maxTotalGrowth = 1024`.
+- `Unroll.pass` is validated by `checkUnroll`, which checks isolation, label freshness and iteration
+  shape, and `Unroll.checkUnroll_sound` proves by a whole-loop simulation `Rel` that accepted code
+  satisfies `Opt.Keeps` and preserves exact charged `tick` cost. `Opt.Pass` carries
+  `keepsTicks : Bool := true` and `maxGrowth : Option Nat := none`, so unrolling sets
+  `keepsTicks := false` to permit duplicating or dropping syntactic `tick` instructions and enforces
+  `maxGrowth := some 1024` in `Pass.result`.
+- `UnrollCore.lean` is 438 lines and elaborates in 4.89 s, `UnrollStep.lean` is 708 lines and
+  1.94 s, and `Unroll.lean` is 632 lines and 1.73 s.
+- On x86-64 in `scripts/bench.sh`, `kindOf` takes 5.31 ns against 2.16 ns for `gcc -O1`, `capped`
+  5.90 ns against 5.20 ns, `checksum` 307.16 ns against 84.43 ns, `isqrt` 221.79 ns against
+  168.35 ns, `countAbove` 186.94 ns against 56.64 ns, `crc32` 207.17 us against 192.40 us,
+  `fnvUpdate` 95.72 us against 95.68 us and `doubleRound` 49.45 ns against 35.59 ns.
+- By `objdump -d` on x86-64, ChaCha20 `doubleRoundStep` stays at 407 instructions against 305 from
+  `gcc -O1` because it has no loop, `Basic.checksum` is 400 instructions, `CtA.addWords` is 190,
+  `Aead.keyWords` is 229, `Aead.nonceWords` is 89, `CtA.chachaBlock` is 153 and
+  `CtA.doubleRounds` is 182, expanding fixed array copies while keeping the outer `.call`-bearing
+  `doubleRoundStep` loop rolled. `mp emit` on the larger examples takes 1.50 s to 1.76 s.

@@ -184,16 +184,13 @@ A size has the plain arithmetic of a word with `sizeMax` as its largest value, s
 carry the obligation that the result is at most `sizeMax`. The wrapping and bitwise operators,
 whose results would depend on the width of a word, are refused on a size.
 
-A conversion is written as a field. `x.toUsize` converts a byte to a size,
-or a word with the obligation that it is at most `sizeMax`. `x.toUInt64` converts a size or a byte
-to a word, and `x.toUInt8` converts a size or a word to a byte, with the obligation that it is
-below 256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`.
-
-The conversions among `UInt8`, `UInt32`, `UInt64`, `Int32`, `Int64` and `usize` are written
-`x.toUInt8`, `x.toUInt32`, `x.toUInt64`, `x.toInt32`, `x.toInt64` and `x.toUsize`. Each keeps the
-integer and carries the obligation that the target holds it, so `x.toInt32` of an `Int64` asks
-that it lie between `-2^31` and `2^31 - 1` and `x.toUInt32` of an `Int32` that it not be negative.
-A conversion to a type that holds every value of the source carries none: a byte converts to every
+A conversion is written as a field among `UInt8`, `UInt32`, `UInt64`, `Int32`, `Int64` and
+`usize`, using `x.toUInt8`, `x.toUInt32`, `x.toUInt64`, `x.toInt32`, `x.toInt64` and `x.toUsize`.
+Each keeps the integer and carries the obligation that the target holds it, so `x.toInt32` of an
+`Int64` asks that it lie between `-2^31` and `2^31 - 1`, `x.toUInt32` of an `Int32` that it not
+be negative, `x.toUsize` of a word that it is at most `sizeMax`, and `x.toUInt8` that it is below
+256. An index is a size, so a program that indexes with a word writes `a[k.toUsize]`. A conversion
+to a type that holds every value of the source carries no obligation: a byte converts to every
 other type, a `UInt32` to `UInt64`, `Int64` and `usize`, and an `Int32` to `Int64`. Four functions
 reinterpret bits between types of one width and are defined everywhere: `bitsToInt64 w` is the
 `Int64` whose bits are the word `w`'s, so a word of `2^63` or more is negative, `bitsToUInt64 i` is
@@ -1270,7 +1267,7 @@ given to `grind`, for example with `attribute [local grind =] … in` before the
 A conversation between two programs can be written once, as a global monitor over messages, and
 each program's monitor derived from it. A `Trace.Msg α` is a direction, `toServer` or `toClient`,
 and a payload; `Trace.Chunk` is the payload of a byte stream, a byte, the end of a party's input
-(`eof`), or the close of its output (`close`), which are different events. A port,
+`eof`, or the close of its output `close`, which are different events. A port,
 `Event → Option (List (Trace.Port α))`, says what each of a party's events is in the conversation: a
 list of payloads it sends or receives, or `none` for an event that has no place in it.
 `global.project port .server` is the server's monitor: it reads each of the server's events through
@@ -1756,15 +1753,16 @@ of the code and with the iterations its loops may make, and it charges each call
 once for each call the code can make, so costs add along a chain of calls and multiply only where a
 loop calls a function. It is rounded up to a power of two, and the compile refuses a function whose
 code is longer than the model allows for one pass over its body. A declared stack bound is the
-function's frame plus the largest declared stack of its callees, not rounded.
+function's frame plus the largest declared stack of its callees, without rounding.
 
 A function whose loops run over a slice parameter, or up to `min e N` for an argument `e`, also
 declares a cost linear in the sizes of its arguments, where a size is a scalar's number or an
 array's or slice's length. A call whose arguments have static bounds, such as a literal, a constant
 or a slice cut to a literal length, charges the callee its cost at those bounds when that is less
-than its declared cost, which reaches one level of calls. `crc32` declares `2^31` instructions and
-`32768 + 32768 * len` in the length of its slice, so this function of `Examples/CrcRecords.lean`,
-which passes it 64 bytes, declares `2^30` where the CRC-32's declared cost would give `2^32`:
+than its declared cost, which reaches one level of calls. `crc32` declares `2^30` instructions and
+`32768 + 16384 * len` in the length of its slice, so this function of `Examples/CrcRecords.lean`,
+which passes it 64 bytes, is charged `16384 * 66` for the call and declares `2^30` instead of
+rounding above `2^30`:
 
 ```lean
 mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do

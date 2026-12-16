@@ -112,13 +112,14 @@ With these, `Ct.doubleRoundStep` is 407 instructions, of which 193 are `mov`, an
 compiled by `gcc -O1`, 64-bit words masked as the source masks them, is 305; `scripts/bench.sh`
 prints both counts.
 
-### Proposed: what the backend still costs
+### Open costs of the backend
 
 Of the 401 instructions of the double round over an array, 40 are `lea` and 96 load or store. The
 16 loads and 16 stores of the state are the caller's memory, which C also reads and writes once
 each. The other 64 move the eight quarter rounds' structures through the frame: each is stored
 field by field and read back field by field, through an address that a `lea` computed for that
-one use. A C compiler keeps them in registers. In order of gain per line of proof:
+one use, while a C compiler keeps them in registers. The following changes reduce those costs, in
+order of gain per line of proof:
 
 1. Frame-relative operands. A use of a variable that lives in the frame puts its address into a
    fresh slot with `frameAddr` and then loads or stores through the slot, so each of the 40 `lea`
@@ -139,24 +140,24 @@ one use. A C compiler keeps them in registers. In order of gain per line of proo
    variable's home becomes a run of slots, and the lowering simulation's cells, which now hold a
    variable in one slot, in a pair or in memory, gain a structure held in slots, which
    `found_field` and `found_index` resolve into, and which a copy, a borrow or a call refuses or
-   spills to memory first. Estimate: 600 to 1,000 lines, most of them in `LowerSimPlace`,
-   `LowerSimCopy` and `LowerSimInv` (12,800 lines across `LowerSim*` now), and a run of the swept
-   modules' stored statements. Doing it in Lin instead would need a proof that no other address
-   reaches the bytes, which lowering has from the borrow checker for free. More values in slots
-   raise the allocator's pressure: after the four column rounds all sixteen of their words are
-   live, against 12 allocatable registers, so about four spill, still far fewer accesses than 64.
-3. Register allocation of the state, O2's item 6. The allocator, `Backend/RegAlloc.lean` checked
-   by `checkAlloc`, already colours slots and spills, and the double round spills nothing: its
-   frame is the eight quarter rounds' structures. The state stays in memory because
+   spills to memory first. This touches `LowerSimPlace`, `LowerSimCopy` and `LowerSimInv`, which
+   hold about 12,800 lines together, and needs a run of the swept modules' stored statements. Doing
+   it in Lin instead would need a proof that no other address reaches the bytes, which lowering has
+   from the borrow checker for free. More values in slots raise the allocator's pressure: after the
+   four column rounds all sixteen of their words are live, against 12 allocatable registers, so
+   about four spill, far fewer accesses than 64.
+3. Register allocation of the state. The allocator, `Backend/RegAlloc.lean` checked
+   by `checkAlloc`, colours slots and spills, and the double round spills nothing because its
+   frame holds the eight quarter rounds' structures. The state stays in memory because
    `doubleRounds` holds it in a local `State` and passes it by reference to `doubleRoundStep`,
    ten calls that each load and store all sixteen words. Keeping it in registers across the loop
-   needs the call inlined and then item 2 applied to the local, and sixteen live words exceed
-   x86-64's 12 allocatable registers, so some spill. The gain is at most the 32 loads and stores
-   of each double round, and no new allocator is needed.
+   needs the call inlined and then scalar replacement applied to the local, and sixteen live words
+   exceed x86-64's 12 allocatable registers, so some spill. The gain is at most the 32 loads and
+   stores of each double round, and no new allocator is needed.
 4. Loops. A loop's test is a compare and a conditional jump over an unconditional jump, and a
    test whose result the branch pass cannot fuse is a `setcc` and a `test`.
 
-AArch64 and RISC-V already compute in the destination's register; a mask of the low half and a
+AArch64 and RISC-V compute in the destination's register; a mask of the low half and a
 shift by an immediate there need new instructions in each model and encoder.
 
 ## `lower` and the memory model
@@ -188,7 +189,6 @@ shift by an immediate there need new instructions in each model and encoder.
   only when a caller's region shares an address with its data block, `enterFrame`, and an empty
   block or region shares none. Every address a call passes ends below `2 ^ bits`, `Lower.callView`
   and `Lower.Premises`, because lowered address arithmetic wraps there and Core's does not.
-  `Lower.Statement` was false without the last two.
 - `Lower.Premises` assumes the functions a body calls give back no reference when passed none, which
   the borrow checker rests on and which a callee's realisation alone does not give.
 - `lower` runs an assignment's right side into a temporary, then resolves the place and copies, as a
@@ -212,11 +212,10 @@ shift by an immediate there need new instructions in each model and encoder.
   the type passes `Check.localTyOk`.
 - `Headline.CStatement` is proved for every Linux target, through `Compose.link_run` and a per-run
   `HeadlineRun.CLinked`, so a target without a proof of its C calls keeps `Headline.Statement`.
-- Three forms of the C statement were false and are fixed in it: it takes the build's table of C
-  addresses, `Build.cAddress`, since one byte off gives a different trace; the stack region must
-  hold `Build.codeStack`, the reactor's frame and the larger of `init`'s and `step`'s stack, with a
-  C function charged its return address, `Driver.cStack`; and `cEntries` refuses two entries at one
-  address.
+- `Headline.CStatement` takes the build's table of C addresses, `Build.cAddress`, because one byte
+  off gives a different trace. It requires the stack region to hold `Build.codeStack`, the reactor's
+  frame and the larger of `init`'s and `step`'s stack, with a C function charged its return address
+  by `Driver.cStack`, and `cEntries` refuses two entries at one address.
 - `CAssumptions` asks that the C units declare no Millipede function. C functions may come as
   objects linked as units, `mp build … c [objects]`, or at addresses, `LinkOptions.cSymbols`, which
   resolve as exports. `linkUnits` refuses a Millipede symbol at a C function's address, and

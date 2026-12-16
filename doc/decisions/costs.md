@@ -69,8 +69,10 @@ charged. The standing rule on cost and stack bounds is in `doc/decisions.md`, un
   reference, since a slice parameter passed one would pass the value it names; `FnBuild.charged`
   charges the narrowed callees, and `ProgramCode.Realises.sized` is the callee's side. `DeclCovers`
   asks a unit's `sizeCost` to be no less than the function's.
-- The coefficient `32768` per unit of cost is `span · 2 · length`, rounded, not an artefact of
-  rounding. `doc/agents/NEXT.md` says what would tighten it, and why the `cost` clause of `mp def`
-  stays separate from the driver's declaration.
-- `crcRecords` of `Examples/CrcRecords.lean` is charged `2^32` per step where the CRC-32's declared
-  cost would give `2^34`; most of the rest is `crcTab.make`, which builds the table at each call.
+- For `Udp.crc32`, the coefficient `16384` per unit of cost equals `span · 2 · length`, rounded
+  by the formula rather than by rounding up the total. `doc/agents/NEXT.md` says what would
+  tighten it, and why the `cost` clause of `mp def` stays separate from the driver's declaration.
+- In `Examples/CrcRecords.lean`, `recordCrc` passes `Udp.crc32` a 64-byte slice, which is charged
+  `16384 * 66` instructions instead of `crc32`'s `2^30` declared cost, so `recordCrc` declares
+  `2^30`, most of it from `crcTab.make`'s `2^29` to build the table at each call, and `recordsStep`
+  declares `2^31`.

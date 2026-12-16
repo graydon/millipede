@@ -173,11 +173,11 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
   a value reaches a lent place only through a write that `guardedAssign?` or `scanGuarded` sees. A
   lent place holding guarded data is lent on only to an operation of its guard, to a function that
   publishes `keeps` for it, or to one that writes a frozen field.
-- `f.keeps` is proved, not assumed, over the normal form, so Core and the compile are unchanged. Its
-  proof is one `vcgen` run over a partial-correctness triple, with the invariant `Tracks.holds` for
-  every loop and `Guard.bind_ite_tracks` across each join, so it is linear in the `if`s in sequence.
-  `Tracks` relates every carried value of a lent place's type to that place, so a function that
-  carries a local of the same type through a loop or a join publishes no `keeps`.
+- `f.keeps` is proved over the normal form rather than assumed, so Core and the compile are
+  unchanged. Its proof is one `vcgen` run over a partial-correctness triple, with the invariant
+  `Tracks.holds` for every loop and `Guard.bind_ite_tracks` across each join, so it is linear in
+  the `if`s in sequence. `Tracks` relates every carried value of a lent place's type to that place,
+  so a function that carries a local of the same type through a loop or a join publishes no `keeps`.
 - An effectful function lent a guarded place publishes `f.keeps` over its effectful normal form,
   under the hypotheses of `f.spec`, and it holds whatever the world answers. The relation is
   conjoined last to the postcondition, and `f.spec` is proved from `f.keeps` with `Effect.post_and`.
@@ -223,5 +223,3 @@ trace invariants and monitors, two-party protocols, guarded places and failure a
   `a' = a`: `Atomic.cut_restore`, whose pattern names the cut's end as a variable because `grind`
   folds `1 + 2` into `3`, and `Atomic.toList_injective` as a `grind inj` theorem, since a pattern
   over two arrays would fire on every pair.
-- A structure field cannot be cut, `&mut b.data[lo...<hi]`, because a typed term slices only an
-  array variable or a reference's array.
