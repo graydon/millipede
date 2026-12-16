@@ -165,6 +165,16 @@ events ends the process. -/
 def Reactor.Continues (exits : ExternCall → Bool) (world : World) (r : Core.CallResult) : Prop :=
   (Reactor.cutAtExit exits (r.world.drop world.length)).2 = false
 
+/-- The events up to the first that ends the process are a prefix of the events. -/
+theorem Reactor.cutAtExit_prefix (exits : ExternCall → Bool) :
+    ∀ events, (Reactor.cutAtExit exits events).1 <+: events
+  | [] => List.prefix_refl _
+  | e :: rest => by
+    simp only [Reactor.cutAtExit]
+    split
+    · exact ⟨rest, rfl⟩
+    · exact (List.prefix_cons_inj e).mpr (Reactor.cutAtExit_prefix exits rest)
+
 /-- The contracts of a program's functions, by symbol, the specs its fold over modules gives, and
 an invariant of the root. This is data, with proof-only contracts and invariant. -/
 structure ProgramSpecs where
@@ -222,11 +232,15 @@ theorem reactorCall_of_holds {width : Core.Width} {entry : ProgramEntry}
   obtain ⟨⟨result, finals, world'⟩, called, typed, ensures⟩ :=
     holds [root] world (by simpa [Core.Sig.admitsArgs, ProgramEntry.reactorSig,
       Core.admitsArgList, Core.Ty.admitsPassed] using admits) requires
-  simp only [Core.Sig.admitsResult, ProgramEntry.reactorSig, Core.Ty.admits, Core.admitsFinalList,
-    Core.Ty.isExclusive, Bool.and_eq_true, beq_iff_eq] at typed
+  have unitEq : Core.Ty.admits width .unit result = (result == .unit) := rfl
+  simp only [Core.Sig.admitsResult, ProgramEntry.reactorSig, unitEq, Bool.and_eq_true, beq_iff_eq]
+    at typed
   obtain ⟨rfl, typedFinals⟩ := typed
-  rcases finals with _ | ⟨root', _ | ⟨_, _⟩⟩ <;> simp [Core.Ty.admitsPassed] at typedFinals
-  exact ⟨root', world', called, typedFinals, ensures⟩
+  rcases finals with _ | ⟨root', _ | ⟨_, _⟩⟩
+  · cases typedFinals
+  · exact ⟨root', world', called, by simpa [Core.admitsFinalList, Core.Ty.isExclusive,
+      Core.Ty.admitsPassed] using typedFinals, ensures⟩
+  · simp [Core.admitsFinalList, Core.Ty.isExclusive] at typedFinals
 
 /-- What the source reactor knows at a state: before `init` the root is its starting value, and
 between calls of `step` it is a value of its type that meets the invariant. -/

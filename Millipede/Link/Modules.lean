@@ -1,7 +1,5 @@
 module
 
-public import Std.Tactic.Do
-
 /-!
 # Composing parts in order
 
@@ -65,11 +63,8 @@ theorem realise_parts {Realises : String → Prop} {trusted : String → Prop}
       intro sym called
       rcases compose.inOrder index part found sym called with isTrusted | ⟨earlier, lt', defines⟩
       · exact compose.trustedRealise sym isTrusted
-      · cases hEarlier : parts[earlier]? with
-        | none => simp [hEarlier] at defines
-        | some other =>
-          simp only [hEarlier, Option.map_some, Option.some.injEq] at defines
-          exact defines ▸ ih earlier other (by omega) hEarlier
+      · obtain ⟨other, foundEarlier, rfl⟩ := Option.map_eq_some_iff.mp defines
+        exact ih earlier other (by omega) foundEarlier
   intro part member
   obtain ⟨index, found⟩ := List.getElem?_of_mem member
   exact below (index + 1) index part (by omega) found

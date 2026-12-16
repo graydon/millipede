@@ -272,12 +272,11 @@ theorem catchUp {src tgt : Semantics} (sim : ForwardSim src tgt) (det : tgt.Dete
       have recurse :
           ∃ (index' : sim.Index) (source' : src.State) (target' : tgt.State)
             (rest : List Event), sim.CaughtUp next last remaining index' source' target' rest := by
-        rcases decreases with positive | smaller
+        by_cases zero : answer = 0
+        · subst zero
+          exact ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
+            remainingRun
         · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
-        · cases answer with
-          | succ _ =>
-            exact ihSteps (steps - _) (by omega) index₁ matched₁ (safe.step step) remainingRun
-          | zero => exact ihIndex index₁ smaller matched₁ (safe.step step) remainingRun
       obtain ⟨index', source', target', rest, caught⟩ := recurse
       obtain ⟨sourceSteps, sourceRun⟩ := caught.sourceRun
       refine ⟨index', source', target', rest, ⟨⟨sourceSteps + 1, ?_⟩, caught.targetRun,
@@ -520,12 +519,11 @@ theorem KeepsAlong.holds {src tgt : Semantics} {sim : ForwardSim src tgt}
       exact along steps trace last within run
     · -- the answer is a prefix of the given run: go on from the next matched pair
       obtain ⟨remaining, remainingRun, -⟩ := StarN.prefix det answerRun run (by omega)
-      rcases decreases with positive | smaller
+      by_cases zero : answer = 0
+      · subst zero
+        exact ihIndex index₁ (decreases.resolve_left (by omega)) matched₁ (safe.step step)
+          remainingRun
       · exact ihSteps (steps - answer) (by omega) index₁ matched₁ (safe.step step) remainingRun
-      · cases answer with
-        | succ _ =>
-          exact ihSteps (steps - _) (by omega) index₁ matched₁ (safe.step step) remainingRun
-        | zero => exact ihIndex index₁ smaller matched₁ (safe.step step) remainingRun
 
 end ForwardSim
 

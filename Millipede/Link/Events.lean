@@ -83,16 +83,6 @@ theorem Checked.keeps {width : Width} {classes : ExternName → List String}
   | empty => intro _ _ _ _ _ called; cases called
   | add module _ fns ih => exact extendEnv_keeps module.fns ih fns
 
-/-- The events a reactor step keeps are a prefix of those its call appends. -/
-theorem cutAtExit_prefix (exits : ExternCall → Bool) :
-    ∀ events : List Event, (Reactor.cutAtExit exits events).1 <+: events
-  | [] => List.prefix_refl _
-  | event :: rest => by
-    simp only [Reactor.cutAtExit]
-    split
-    · exact List.prefix_cons_inj _ |>.mpr (List.nil_prefix)
-    · exact List.prefix_cons_inj _ |>.mpr (cutAtExit_prefix exits rest)
-
 /-- The budget of one reactor step for the class `cls`: the larger of the budgets of `init` and
 `step`. -/
 def stepBudget (budgets : String → Budgets) (entry : ProgramEntry) (cls : String) : Nat :=
@@ -116,7 +106,7 @@ theorem reactor_step_count_le {classes : ExternName → List String} {budgets : 
     obtain ⟨appended, eq, le⟩ := keeps sym cls _ _ _ found
     simp only at eq
     rw [eq, List.drop_left]
-    exact Nat.le_trans (World.count_le_of_prefix (cutAtExit_prefix exits appended)) le
+    exact Nat.le_trans (World.count_le_of_prefix (Reactor.cutAtExit_prefix exits appended)) le
   cases state with
   | beforeInit root world =>
     exact Nat.le_trans (callLe _ _ _ step) (Nat.le_max_left _ _)

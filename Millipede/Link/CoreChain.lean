@@ -130,35 +130,64 @@ theorem Represents.of_agree {free : Nat → Bool} {mem mem' : Memory}
 
 /-! ## The convention a compiled function keeps -/
 
+private theorem lowerFn_header {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+    (lowered : Lower.lowerFn width f = .ok flatFn) :
+    flatFn.name = f.name ∧ flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
+      flatFn.hiddenCalls = Lower.hiddenCalls width f.body := by
+  simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at lowered
+  split at lowered; · cases lowered
+  split at lowered; rotate_left 1; · cases lowered
+  split at lowered; · cases lowered
+  cases lowered; exact ⟨rfl, rfl, rfl⟩
+
+/-- `lower` keeps a function's name. -/
+theorem lowerFn_name {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
+    (lowered : Lower.lowerFn width f = .ok flatFn) : flatFn.name = f.name :=
+  (lowerFn_header lowered).1
+
 /-- `lower` records whether a function's result goes through a hidden pointer and the symbols its
 body calls at a signature whose result does. -/
 theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
     (lowered : Lower.lowerFn width f = .ok flatFn) :
     flatFn.hiddenResult = Lower.Convention.hiddenOf width f.sig ∧
-      flatFn.hiddenCalls = Lower.hiddenCalls width f.body := by
-  simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure] at lowered
-  repeat' split at lowered
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
-  cases lowered
-  exact ⟨rfl, rfl⟩
+      flatFn.hiddenCalls = Lower.hiddenCalls width f.body :=
+  (lowerFn_header lowered).2
 
-/-- The backend keeps both. -/
-theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
+private theorem runFn_header {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
     {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
     (ok : Backend.runFn conv 64 fn = .ok allocated) :
-    allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls := by
+    allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes ∧
+      allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls := by
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok; · cases ok
   split at ok; · cases ok
   rename_i allocatedOk
   split at ok; · cases ok
   cases ok
-  simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure] at allocatedOk
-  repeat' split at allocatedOk
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
+  simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at allocatedOk
+  split at allocatedOk; · cases allocatedOk
+  split at allocatedOk; · cases allocatedOk
+  split at allocatedOk; · cases allocatedOk
   cases allocatedOk
-  exact ⟨congrArg Lin.Fn.hiddenResult (Backend.Opt.optimise_header _ _),
-    congrArg Lin.Fn.hiddenCalls (Backend.Opt.optimise_header _ _)⟩
+  have h := Backend.Opt.optimise_header (Backend.passes conv 64) (Backend.branchFn fn)
+  exact ⟨congrArg Lin.Fn.name h, congrArg Lin.Fn.dataBytes h,
+    congrArg Lin.Fn.hiddenResult h, congrArg Lin.Fn.hiddenCalls h⟩
+
+/-- The backend keeps a function's name and the size of its data block. -/
+theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
+    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
+    (ok : Backend.runFn conv 64 fn = .ok allocated) :
+    allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes :=
+  ⟨(runFn_header ok).1, (runFn_header ok).2.1⟩
+
+/-- The backend keeps whether a result goes through a hidden pointer and the hidden calls. -/
+theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
+    {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
+    (ok : Backend.runFn conv 64 fn = .ok allocated) :
+    allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls :=
+  (runFn_header ok).2.2
 
 /-- The code of a compiled function takes its words as a function of its signature does: through a
 hidden result pointer exactly when the signature's result goes through one. -/
@@ -263,6 +292,18 @@ theorem dataBlock_below {L : LinkTarget} {frame : Backend.Frame L.Reg} {sp : Bit
   simp only [Backend.SelTarget.dataAddrAt, Backend.Frame.stackBytes, Backend.Frame.rbpOffset] at *
   omega
 
+/-- Machine words read back as numbers and made words again are the words. -/
+theorem map_ofNat_toNat : ∀ args : List (BitVec 64), (args.map BitVec.toNat).map (BitVec.ofNat 64) = args
+  | [] => rfl
+  | _ :: rest => by simp [map_ofNat_toNat rest]
+
+/-- Numbers read from machine words are below `2 ^ 64`. -/
+theorem map_toNat_lt (args : List (BitVec 64)) :
+    ∀ word ∈ args.map BitVec.toNat, word < 2 ^ 64 := by
+  intro word member
+  obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
+  exact arg.isLt
+
 /-- The machine code of a compiled Core function realises the function's Core meaning within a cost
 at each call's arguments, when the machine runs the code as the Flat function runs, within that
 cost, from every Flat run that charges at most `Lower.tickBoundAt` at those arguments. `Lower.Statement`, applied to the caller's memory
@@ -335,15 +376,10 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
   obtain ⟨out, ⟨fuel, flatCost, ran, flatCostLe⟩, outRepresents⟩ :=
     lower .w64 core (flatCtx L env calls) f flatFn dataAddr (callStack L sp need) compiled.lowered
       premises conv convOk vals (L.world entry) result (args.map BitVec.toNat) flatMem
-      (fun word mem => by
-        obtain ⟨arg, -, rfl⟩ := List.mem_map.mp mem
-        exact arg.isLt)
+      (map_toNat_lt args)
       (by rw [sameView]; exact represents) noRegion coreReturns
-  have argsBack : (args.map BitVec.toNat).map (BitVec.ofNat Core.Width.w64.bits) = args := by
-    conv => rhs; rw [← List.map_id args]
-    simp only [List.map_map]
-    exact List.map_congr_left fun arg _ => by simp [Core.Width.w64]
-  rw [argsBack] at ran
+  rw [show (args.map BitVec.toNat).map (BitVec.ofNat Core.Width.w64.bits) = args from
+    map_ofNat_toNat args] at ran
   -- selection gives a machine run that ends as the Flat run does
   obtain ⟨steps, final, stepped, exit, within, stepsLe⟩ :=
     machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn

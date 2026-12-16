@@ -2,7 +2,6 @@ module
 
 public import Millipede.Link.CoreChain
 public import Millipede.Compile.LinTicks
-public import Millipede.Compile.Driver
 
 /-!
 # The machine steps of a function
@@ -213,6 +212,20 @@ theorem le_powerOfTwoAbove (n : Nat) : n ≤ Driver.powerOfTwoAbove n := by
   unfold Driver.powerOfTwoAbove
   omega
 
+private theorem declare_bounds_ok {toolchain : Toolchain} {known : List Core.Decl}
+    {fn : Driver.CompiledFn toolchain} {decl : Core.Decl}
+    (declared : Driver.declare toolchain known fn = .ok decl) :
+    ∃ bounds, Driver.bounds toolchain known fn = .ok bounds ∧
+      decl = { name := fn.core.name, sig := fn.core.sig, cost := Driver.roundLin bounds.cost,
+               stack := bounds.stack, bounded := bounds.bounded,
+               inlineBody := if fn.published.inline then some fn.published else none,
+               labels := fn.published.labels.map (·.own),
+               sizeCost := if bounds.bounded && bounds.cost.terms.isEmpty then
+                 some (Driver.roundSized bounds.sizeCost) else none } := by
+  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
+  split at declared; · cases declared
+  cases declared; exact ⟨_, ‹_›, rfl⟩
+
 /-- What a declaration that bounds a call by a number says of the driver's bounds: every function
 the code calls has a declaration that bounds a call by a number, and the cost of a call is at least
 `machineBound` of the selected code's length and the bound `Lin.callBound` finds for the calls
@@ -227,10 +240,7 @@ theorem _root_.Millipede.Driver.declare_bound {toolchain : Toolchain} {known : L
       Lin.callBound fn.allocated.code (Driver.chargedCost known fn.core) = some calls ∧
       machineBound (Lower.tickBound toolchain.width fn.core flatFn)
         ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤ bound := by
-  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
-  split at declared; · cases declared
-  rename_i bounds boundsOk
-  cases declared
+  obtain ⟨bounds, boundsOk, rfl⟩ := declare_bounds_ok declared
   obtain ⟨length, flatFn, calls, lengthOk, lowered, callsOk, rfl⟩ := Driver.bounds_ok boundsOk
   simp only [Core.Decl.bound, Driver.roundLin, List.map_eq_nil_iff, List.isEmpty_iff,
     Bool.and_eq_true, List.all_eq_true, Option.any_eq_true, List.mem_map, List.flatMap_eq_nil_iff,
@@ -293,30 +303,19 @@ theorem _root_.Millipede.Driver.declare_sized {toolchain : Toolchain} {known : L
       ∀ vals, machineBound (Lower.tickBoundAt toolchain.width fn.core flatFn vals)
         ((Lin.tickSpan fn.allocated.code).getD 0) length calls ≤
           sized.eval (vals.map Core.Val.size) := by
-  -- the condition that gives a bound in the sizes makes the cost a number
+  obtain ⟨bounds, boundsOk, declIs⟩ := declare_bounds_ok declared
+  have isSized' := declIs ▸ isSized
+  simp only at isSized'
+  split at isSized'
+  rotate_left; · cases isSized'
+  rename_i isBounded
+  cases isSized'
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at isBounded
   have isBound : decl.bound = some decl.cost.const := by
-    have declared' := declared
-    simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared'
-    split at declared'; · cases declared'
-    cases declared'
-    simp only at isSized
-    split at isSized
-    rotate_left; · cases isSized
-    rename_i isBounded
-    simp only [Bool.and_eq_true, List.isEmpty_iff] at isBounded
-    simp [Core.Decl.bound, Driver.roundLin, isBounded.1, isBounded.2]
+    rw [declIs]; simp [Core.Decl.bound, Driver.roundLin, isBounded.1, isBounded.2]
   obtain ⟨-, -, -, -, -, found, -⟩ := Driver.declare_bound declared isBound
-  simp only [Driver.declare, bind, Except.bind, pure, Except.pure] at declared
-  split at declared; · cases declared
-  rename_i bounds boundsOk
-  cases declared
   obtain ⟨length, flatFn, calls, lengthOk, lowered, callsOk, rfl⟩ := Driver.bounds_ok boundsOk
-  simp only at isSized
-  split at isSized
-  rotate_left; · cases isSized
-  cases isSized
-  refine ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, fun vals => ?_⟩
-  exact Nat.le_trans (machineBound_le_sized (Lower.tickBoundAt_le_sized _ _ _ vals))
-    (le_roundSized _ _)
+  exact ⟨length, flatFn, calls, lengthOk, lowered, found, callsOk, fun vals =>
+    Nat.le_trans (machineBound_le_sized (Lower.tickBoundAt_le_sized _ _ _ vals)) (le_roundSized _ _)⟩
 
 end Millipede.Link
