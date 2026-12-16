@@ -120,7 +120,7 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 /-- info: 'Millipede.Backend.fuseIndexFn_runs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.fuseIndexFn_runs
 
-/-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Millipede.Backend.run_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.run_ok
 
 /-- info: 'Millipede.Linearize.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/

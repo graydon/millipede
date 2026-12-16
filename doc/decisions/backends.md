@@ -46,6 +46,35 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   system's loader fills. The machine model treats a call that reaches a thunk as a call of the
   function it names, so the thunks' code and the system's loader are trusted.
 
+## The optimiser
+
+- The optimiser's passes run over Lin between the branch pass and allocation, one function at a
+  time, as `Backend.passes` lists them for the target's `RegConv`, and `Toolchain.optReport`
+  reports what each target's passes do. A pass is an `Opt.Pass`: its rewriting of the code and its
+  trust, a theorem or a checker with a theorem, so adding a pass is one entry of the list, and
+  `Opt.optimise_keeps` covers the list. A pass whose output its checker refuses, or that drops a
+  tick or grows the code without leave, is skipped for that function and never fails the compile.
+- `Backend.runFn` takes the width of the target's words, 64 on every target built, and the passes
+  compute at it, so constant folding evaluates wrapping, shifts, comparisons and the signed
+  operations as the semantics does at that width. `Backend.runFn_sound` holds for every positive
+  width, of the code the backend gives at that width.
+- Constant folding is proved rather than validated: its rewriting is a function of facts
+  computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
+  labels are checked by `ConstFold.hintsOk`. The module is 731 lines with its proofs. It keeps facts across a label only when every
+  jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
+  none.
+- A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
+  RISC-V encode in the instruction, so a large constant stays in its register and is not
+  materialised at each use. Allocation already drops a `mov` or `bin` whose slot is dead, so the
+  pass leaves dead definitions to it.
+- Measured with `set_option mp.optReport true` and `scripts/bench.sh`: ChaCha20's double round is
+  still 407 instructions against 305 from `gcc -O1`, as before the pass. In X25519,
+  `k[keyLen - 1]` now computes its index 31 when the module compiles, and the address is still an
+  `add` of the base and 31, which addressing by base and offset would remove. A check of such
+  an index against a constant length folds into `jmp` or `tick 0`.
+- Costs: `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s. `mp unit` of
+  CtA, with the report, takes 32 s in all.
+
 ## The targets
 
 - On x86-64 the high word of a product is `mul r11` with the left operand in `rax`, and the pattern
@@ -148,7 +177,8 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   pass is proved by `fuseIndexFn_runs`, because no label falls between the address computation and
   the access, so execution reaches the access only through them, and the invariant `Inv` tracks
   the words they wrote.
-- The pass runs after dead-store elimination for any target whose `RegConv` sets `indexed`. Only
+- The pass runs in `Backend.passes` as `fuseIndexPass` after dead-store elimination for any target
+  whose `RegConv` sets `indexed`. Only
   x86-64 sets it, where selection reads `[base + index * 2^scale + disp]` in one instruction and
   stores through `lea` and one store. AArch64 and RISC-V refuse the indexed forms in selection, so
   their laws hold vacuously and the pass leaves them unchanged; AArch64's `[base, index, lsl #k]`

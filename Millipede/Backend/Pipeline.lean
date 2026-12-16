@@ -1,8 +1,10 @@
 module
 
 public import Millipede.Backend.BranchCheck
+public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.IndexAddr
+public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -10,11 +12,13 @@ public import Millipede.Backend.RegAlloc
 
 `Backend.run` takes a Lin module over frame slots to one over the locations of a target, against
 the target's `RegConv`. For each function it runs the branch pass and checks it with
-`checkBranch`, drops dead stores, proposes an allocation with `allocate` and checks it with `checkAlloc`, and checks
-that every location is one the selector accepts. A refusal names the function.
+`checkBranch`, runs the optimiser's `passes` with `Opt.optimise`, proposes an allocation with
+`allocate` and checks it with `checkAlloc`, and checks that every location is one the selector
+accepts. A refusal names the function. The backend takes the width of the target's words, which
+the passes compute at.
 
 `Backend.runFn_sound` says that what a function returns over slots, its result through the
-backend returns over locations. It joins `BranchCheck.runs_iff`, `dropDeadStoresFn_runs` and
+backend returns over locations. It joins `BranchCheck.runs_iff`, `Opt.optimise_keeps` and
 `AllocCheck.sound`.
 -/
 
@@ -37,53 +41,57 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The function with its element accesses indexed, for a target whose selector takes them. -/
-def indexFor (conv : RegConv R) (fn : Fn Nat) : Fn Nat :=
-  { fn with code := if conv.indexed then fuseIndex fn.code else fn.code }
+omit [DecidableEq R] [Repr R] [Inhabited R] in
+/-- The optimiser's passes over Lin, in the order they run, on words of `width` bits, for a
+target whose register convention `conv` enables its target-specific passes. Each is proved or
+validated, and `Opt.optimise_keeps` covers the list. -/
+def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
+  [ConstFold.pass width,
+   { name := "dead stores", run := fun fn => dropDeadStores fn.code,
+     trust := .proved fun fn => dropDeadStoresFn_runs fn }] ++
+  if conv.indexed then [fuseIndexPass width] else []
 
-/-- Indexing for a target keeps every return, by `fuseIndexFn_runs`. -/
-theorem indexFor_runs (conv : RegConv R) {width : Nat} (setting : Setting Nat width) (fn : Fn Nat)
-    (call : CallInputs width) (out : Returned width)
-    (runs : fn.Runs setting call.args call.mem call.world out) :
-    (indexFor conv fn).Runs setting call.args call.mem call.world out := by
-  unfold indexFor; split
-  · exact (fuseIndexFn_runs setting fn call out).mpr runs
-  · exact runs
-
-/-- The backend's passes over one Lin function: branches, dead stores, allocation for `conv`, and
-checks. -/
-def runFn (conv : RegConv R) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
+/-- The backend's passes over one Lin function: branches, the optimiser at words of `width` bits,
+allocation for `conv`, and checks. -/
+def runFn (conv : RegConv R) (width : Nat) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let pruned : Fn Nat := indexFor conv (dropDeadStoresFn branched)
-  let allocated ← checkAlloc conv.callClobbers pruned (allocate conv pruned)
+  let optimised : Fn Nat := Opt.optimise (passes conv width) branched
+  let allocated ← checkAlloc conv.callClobbers optimised (allocate conv optimised)
   checkAssignable conv allocated
   return allocated
 
+omit [DecidableEq R] [Repr R] [Inhabited R] in
+/-- What each of the optimiser's passes did to a function after the branch pass, one line per
+pass. -/
+def optReport (conv : RegConv R) (width : Nat) (fn : Fn Nat) : List String :=
+  Opt.report (passes conv width) (branchFn fn)
+
 /-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
-def runFns (conv : RegConv R) : List (Fn Nat) → Except String (List (Fn (Loc R)))
+def runFns (conv : RegConv R) (width : Nat) :
+    List (Fn Nat) → Except String (List (Fn (Loc R)))
   | [] => .ok []
   | fn :: fns =>
-    match runFn conv fn with
-    | .ok fn' => (runFns conv fns).map (fn' :: ·)
+    match runFn conv width fn with
+    | .ok fn' => (runFns conv width fns).map (fn' :: ·)
     | .error msg => .error s!"{fn.name}: {msg}"
 
 /-- The backend's passes over Lin on a module. -/
-def run (conv : RegConv R) (mod : Module Nat) : Except String (Module (Loc R)) := do
-  let fns ← runFns conv mod.fns
+def run (conv : RegConv R) (width : Nat) (mod : Module Nat) : Except String (Module (Loc R)) := do
+  let fns ← runFns conv width mod.fns
   return { name := mod.name, fns, externs := mod.externs }
 
 /-- When the backend accepts a list of functions, it gives at each index what `runFn` gives. -/
-theorem runFns_ok {conv : RegConv R} {fns : List (Fn Nat)} {fns' : List (Fn (Loc R))}
-    (ok : runFns conv fns = .ok fns') :
+theorem runFns_ok {conv : RegConv R} {width : Nat} {fns : List (Fn Nat)}
+    {fns' : List (Fn (Loc R))} (ok : runFns conv width fns = .ok fns') :
     fns'.length = fns.length ∧
       ∀ (i : Nat) (fn : Fn Nat), fns[i]? = some fn → ∃ fn', fns'[i]? = some fn' ∧
-        runFn conv fn = .ok fn' := by
+        runFn conv width fn = .ok fn' := by
   induction fns generalizing fns' with
   | nil => cases ok; simp
   | cons fn fns ih =>
     simp only [runFns] at ok
-    split at ok <;> cases hrest : runFns conv fns <;> simp [hrest, Except.map] at ok
+    split at ok <;> cases hrest : runFns conv width fns <;> simp [hrest, Except.map] at ok
     obtain ⟨len, at_⟩ := ih hrest
     subst ok
     refine ⟨by simp [len], fun i g hg => ?_⟩
@@ -91,11 +99,11 @@ theorem runFns_ok {conv : RegConv R} {fns : List (Fn Nat)} {fns' : List (Fn (Loc
 
 /-- When the backend accepts a module, each function of the result is what `runFn` gives for the
 function at the same index of the module, so `runFn_sound` applies to it. -/
-theorem run_ok {conv : RegConv R} {mod : Module Nat} {mod' : Module (Loc R)}
-    (ok : run conv mod = .ok mod') :
+theorem run_ok {conv : RegConv R} {width : Nat} {mod : Module Nat} {mod' : Module (Loc R)}
+    (ok : run conv width mod = .ok mod') :
     mod'.name = mod.name ∧ mod'.externs = mod.externs ∧ mod'.fns.length = mod.fns.length ∧
       ∀ (i : Nat) (fn : Fn Nat), mod.fns[i]? = some fn → ∃ fn', mod'.fns[i]? = some fn' ∧
-        runFn conv fn = .ok fn' := by
+        runFn conv width fn = .ok fn' := by
   simp only [run, bind, Except.bind, pure, Except.pure] at ok
   split at ok <;> simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
@@ -103,21 +111,21 @@ theorem run_ok {conv : RegConv R} {mod : Module Nat} {mod' : Module (Loc R)}
 
 /-- A function the backend accepted for the registers `conv` describes, and the function it gave.
 This is a mix: `fn` and `result` are data, and `ok` is the backend's success. -/
-structure BackendAccepted (conv : RegConv R) where
+structure BackendAccepted (conv : RegConv R) (width : Nat) where
   /-- the function over frame slots -/
   fn : Fn Nat
   /-- the function over the target's locations that the backend gave -/
   result : Fn (Loc R)
   /-- the backend accepted `fn` and gave `result` -/
-  ok : runFn conv fn = .ok result
+  ok : runFn conv width fn = .ok result
 
 /-- When the backend accepts a function, whatever it returns on a call under the setting `src`
 over slots, the function it gives returns under the setting `dst` over registers, when the
 settings agree but for junk words and the registers a call destroys. The branch pass keeps every
-run, by `BranchCheck.runs_iff`, and dropping dead stores and the allocation every return, by
-`dropDeadStoresFn_runs` and `AllocCheck.sound`. -/
+run, by `BranchCheck.runs_iff`, and the optimiser and the allocation every return, by
+`Opt.optimise_keeps` at the width the backend took and `AllocCheck.sound`. -/
 theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
-    (accepted : BackendAccepted conv)
+    (accepted : BackendAccepted conv width)
     (settings : AgreeingSettings conv.callClobbers width) (call : CallInputs width) :
     ∀ out : Returned width, accepted.fn.Runs settings.src call.args call.mem call.world out →
       accepted.result.Runs settings.dst call.args call.mem call.world out := by
@@ -128,8 +136,8 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (indexFor_runs conv _ _ call out
-    (dropDeadStoresFn_runs _ _ call out
-      ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr runs)))
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps (passes conv width) _ _ call out
+    ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr
+      runs))
 
 end Millipede.Backend

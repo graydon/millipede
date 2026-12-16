@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
+public import Millipede.Backend.Pipeline.Opt
 
 /-!
 # Addressing by base, index and scale
@@ -15,7 +16,8 @@ labels, and register allocation drops them when nothing else reads `t` and `u`.
 The load or store follows the instructions that compute its address with no label between them,
 so a run reaches it only through them, and `t` then holds `base + index * 2^scale`. `Inv` says so of
 every state of a run: the word an instruction wrote is still there just after it, and so is the
-product before an add. `fuseIndexFn_runs` says the function runs exactly as before.
+product before an add. `fuseIndexFn_runs` says the function runs exactly as before, and
+`fuseIndexPass` wraps it as an `Opt.Pass`.
 -/
 
 @[expose] public section
@@ -134,6 +136,7 @@ structure Inv (code : List (Instr L)) (state : State L width) : Prop where
   /-- the product two instructions before is still there -/
   two : ∀ q, state.pc = q + 2 → NoLabelAt code (q + 2) → Holds2 state.vals code[q]? code[q + 1]?
 
+omit [DecidableEq L] in
 /-- A state at the entry has nothing before it. -/
 theorem inv_entry (code : List (Instr L)) (state : State L width) (pc : state.pc = 0) :
     Inv code state :=
@@ -247,7 +250,7 @@ theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state stat
       rw [show state.pc = q by omega]; exact hq
     rw [step_bin setting at_] at step
     cases step
-    simp [State.next, setVal, eval_setVal lhsNe, eval_setVal rhsNe]
+    simp [setVal, eval_setVal lhsNe, eval_setVal rhsNe]
   · intro q pc noLabel u index m t lhs rhs h2 h1 tu indexU indexT
     have from_ := step_from step (pc ▸ noLabel)
     have at_ : code[state.pc]? = some (.bin t .add lhs rhs) := by
@@ -257,8 +260,8 @@ theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state stat
     simp only [BinOp.eval] at product
     rw [step_bin setting at_] at step
     cases step
-    simp only [State.next, eval_setVal indexT]
-    simp only [setVal, if_neg (Ne.symm tu)]
+    simp only [eval_setVal indexT]
+    simp only [setVal, ite_eq_right (Ne.symm tu)]
     exact product
 
 /-- From a state where `Inv` holds, the fused code runs every number of steps as the old code. -/
@@ -298,6 +301,12 @@ theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInp
   unfold Fn.Runs
   rw [show (fuseIndexFn fn).results = fn.results from rfl]
   simp only [run]
+
+/-- Indexing element accesses as a pass of the optimiser, on words of `width` bits. -/
+def fuseIndexPass (width : Nat) : Opt.Pass width where
+  name := "indexed"
+  run fn := fuseIndex fn.code
+  trust := .proved fun fn setting call out runs => (fuseIndexFn_runs setting fn call out).mpr runs
 
 end Simulation
 

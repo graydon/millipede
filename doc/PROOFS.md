@@ -851,7 +851,7 @@ linearized code returns the same result words, memory, events and cost. The proo
 simulation in which a Flat state corresponds to the Lin state with the same slots, memory and world,
 and every jump finds its label because the labels are distinct.
 
-## The branch pass, dead stores and register allocation
+## The branch pass, the optimiser and register allocation
 
 The branch pass and register allocation are proved by translation validation. An unproved pass proposes its output, a checker
 proved sound compares it with the input, and the compile fails when the checker refuses.
@@ -872,7 +872,28 @@ its liveness from the code without its dead definitions, so that it also drops w
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
-Between the two, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean` replaces a store by `tick 0`
+Between the two, the optimiser runs its passes over each function, `Backend.passes`, with
+`Opt.optimise` of `Backend/Pipeline/Opt.lean`. A pass is either proved, with a theorem that the
+rewritten function returns whatever the old one returns, or validated, with a checker of its output
+and a theorem that whatever the checker accepts returns the same. The optimiser keeps a pass's code
+only when its checker accepts it, when it keeps every nonzero `tick` in order and when it is no
+longer than the old code, and otherwise keeps the function as it was, so a refusal costs speed and
+never fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever
+the function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
+changes. The backend takes the target's `RegConv` and the width of its words, and the passes
+compute at that width for the flags `conv` sets.
+
+The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
+walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
+`mov` of the word `BinOp.eval` gives at the backend's width, puts small constants in place of the
+slots operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
+keeps the facts that hold on every jump to it and on the instruction falling into it, when every
+such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the pass uses them.
+`ConstFold.foldFn_keeps` proves that the folded function returns whatever the old one returns,
+because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
+each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
+
+The second pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
 when a later store of the same width through the same address operand and offset writes the same
 bytes, with only stores, ticks and instructions that set other locations between them. An inline
 callee that returns a structure zeroes its slot before storing every field, and these are the stores
@@ -880,17 +901,18 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
-For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndex` of
-`Backend/Pipeline/IndexAddr.lean` then replaces a load or store through a location `t` by
-`loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just before it
-compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those instructions,
-so the code keeps its indices and labels, and the allocator drops them when `t` and `u` are dead.
-`fuseIndexFn_runs` proves that the function runs exactly as before, by an invariant, `Inv`: at an
-index with no label the word the instruction before wrote is still there, and so is a product two
-instructions back, because a run reaches such an index only from the one before it.
+For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndexPass` of
+`Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
+location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
+before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
+instructions, so the code keeps its indices and labels, and the allocator drops them when `t` and
+`u` are dead. `fuseIndexFn_runs` proves that the function runs exactly as before, by an invariant,
+`Inv`: at an index with no label the word the instruction before wrote is still there, and so is a
+product two instructions back, because a run reaches such an index only from the one before it.
 
-`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the four, for every target, under any two
-settings that agree but for junk words and the registers a call destroys.
+`Backend.runFn_sound` in `Backend/Pipeline.lean` joins the branch pass, the optimiser and the
+allocation, for every target, under any two settings that agree but for junk words and the
+registers a call destroys.
 
 ## Selection
 
@@ -1400,6 +1422,8 @@ under `Millipede/` that holds each.
 | `Linearize.correct` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns |
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
+| `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
+| `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
 | `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |

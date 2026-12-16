@@ -14,6 +14,7 @@ public import Millipede.Compile.LabelCheck
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Toolchain
+public import Millipede.Backend.Pipeline
 public import Millipede.Backend.Realise
 public import Millipede.Object.Ledger
 
@@ -583,6 +584,20 @@ def compileUnitParts (toolchain : Toolchain) (imports : List Core.Decl) (module 
   stage "lower" (checkDataAlign flatModule)
   let (allocated, object) ← compileFlatParts toolchain flatModule
   return { rewritten, allocated, object }
+
+/-- What the optimiser did to each function of a module, for the target `toolchain`: the counts of
+Lin instructions before and after each pass, then the count after allocation and the count of
+machine instructions, one line per function. It compiles the module again through `linearize`
+without the checks of `compileUnitParts`, so it is for a module that compiled. -/
+def optReport (toolchain : Toolchain) (imports : List Core.Decl) (module : Core.Module) :
+    Except String (List String) := do
+  let rewritten ← corePasses imports (concreteModule imports module)
+  let linModule : Lin.Module Nat := linearize (← lowerModule toolchain.width rewritten)
+  let allocated ← toolchain.allocate linModule
+  (linModule.fns.zip allocated.fns).mapM fun (fn, allocatedFn) => do
+    let length ← toolchain.codeLength allocatedFn
+    let passes : String := ", ".intercalate (toolchain.optReport fn)
+    return s!"{fn.name}: {passes}, allocation {allocatedFn.code.length}, machine {length}"
 
 /-- The compiled form of the function `published` among `parts`, whose code fits its cost model. -/
 def compiledFn (toolchain : Toolchain) (parts : UnitParts toolchain) (published : Core.Fn) :
