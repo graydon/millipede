@@ -169,6 +169,7 @@ __asm__(
   "  TRAMP c_ref, 0, ref_impl\n  TRAMP cimp_ref, 0, ref_impl\n"
   "  TRAMP c_pair, 2, pair_impl\n  TRAMP cimp_pair, 2, pair_impl\n"
   "  TRAMP cimp_small, 4, small_impl\n  TRAMP cimp_wide, 5, wide_impl\n"
+  "  TRAMP c_triple, 6, triple_impl\n  TRAMP c_hidden7, 6, hidden7_impl\n"
   "  TRAMP cimp_triple, 6, triple_impl\n  TRAMP cimp_hidden8, 6, hidden8_impl\n"
   "  TRAMP cimp_slice, 1, slice_impl\n  TRAMP cimp_slice_late, 1, slice_late_impl\n"
   "  TRAMP cimp_param_small, 1, param_small_impl\n");
@@ -318,6 +319,13 @@ struct T3 triple_impl(uint64_t a, uint64_t b, uint64_t c) {
   return (struct T3){a + 100, b + 200, c + 300};
 }
 
+struct T3 hidden7_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
+                       uint64_t g) {
+  hidden_ok(tr_name);
+  tr_n = 7;
+  return (struct T3){take_impl(a, b, c, d, e, f, g, 0, 0, 0), f, g};
+}
+
 struct T3 hidden8_impl(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
                        uint64_t g, uint64_t h) {
   hidden_ok(tr_name);
@@ -398,7 +406,7 @@ MP word1 mp_x_call0, mp_x_call1, mp_x_call2, mp_x_call3, mp_x_call4, mp_x_call5,
   mp_x_call7, mp_x_call8, mp_x_call9, mp_x_call10, mp_x_mixed, mp_x_ret_u8, mp_x_ret_bool,
   mp_x_ret_long, mp_x_ret_u32, mp_x_ret_int, mp_x_take_int, mp_x_take_u32, mp_x_take_u32_stack,
   mp_x_bytes, mp_x_void, mp_x_ref,
-  mp_x_pair, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
+  mp_x_pair, mp_x_triple, mp_x_hidden7, mp_y_take8, mp_y_take7, mp_y_pair, mp_y_small, mp_y_wide, mp_y_triple, mp_y_hidden8,
   mp_y_ref, mp_y_slice, mp_y_slice_late, mp_y_param_small;
 MP uint64_t mp_z_outer(uint64_t, uint64_t);
 
@@ -690,6 +698,8 @@ static void test_millipede_calls_c(void) {
     {"mp_x_bytes", mp_x_bytes, x, FOLD(1, 2, 3, 4, 5) + (uint8_t)(x + 7)},
     {"mp_x_void", mp_x_void, x, x + 1},
     {"mp_x_ref", mp_x_ref, x, x + 9}, {"mp_x_pair", mp_x_pair, x, FOLD(x * 3, 6)},
+    {"mp_x_triple", mp_x_triple, x, FOLD(x + 100, 202, 303, x)},
+    {"mp_x_hidden7", mp_x_hidden7, x, FOLD(fold(o, 7), o[5], o[6], x)},
     {"mp_y_take8", mp_y_take8, x, fold(o, 8) + x}, {"mp_y_take7", mp_y_take7, x, fold(o, 7) + x},
     {"mp_y_pair", mp_y_pair, x, FOLD(x * 3, 6, x)},
     {"mp_y_small", mp_y_small, x, FOLD(0x34, 0x12, x)},
