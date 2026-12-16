@@ -307,36 +307,7 @@ theorem fn_typed {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) {passed : Li
   split at member
   rotate_left; · simp at member
   rename_i entry entryIs
-  have free := passedFit.mem fun _ _ fits => fits.refFree
-  let check := entryCheck f
-  obtain ⟨⟨params, noRef⟩, tyB, typed, -⟩ := checked_fn premises.checked
-  obtain ⟨targets, paramsOk⟩ := entry_ok passedFit params entryIs
-  let tys := targetTys f.sig.params passed ++ f.sig.params
-  have len := (Borrow.NoAlias.entrySpec free entryIs).len
-  have store : StoreOk tys
-      { cells := entry.params.reverse ++ entry.targets.reverse, world, steps := 0 } := by
-    refine ⟨by simp [tys, len, targets.length, Nat.add_comm], fun level t v found got => ?_⟩
-    rw [Borrow.NoAlias.start_cellAt] at got
-    by_cases below : level < entry.targets.length
-    · rw [List.getElem?_append_left below] at got
-      rw [List.getElem?_append_left (by rw [← targets.length]; exact below)] at found
-      obtain ⟨_, got', noRef, fits⟩ := targets.get found
-      rw [got] at got'; cases got'
-      exact .of_fits noRef fits
-    · rw [List.getElem?_append_right (by omega)] at got
-      rw [List.getElem?_append_right (by rw [← targets.length]; omega)] at found
-      obtain ⟨_, got', ok⟩ := (paramsOk tys level (fun k t got => by
-        rw [Nat.zero_add, List.getElem?_append_left (List.getElem?_eq_some_iff.mp got).1]
-        exact got) (by rw [← targets.length]; omega)).get found
-      rw [← targets.length, got] at got'; cases got'
-      exact ok
-  have ok : Scope.Ok ⟨check, tys⟩ _ := ⟨rfl, ⟨targetTys f.sig.params passed, by
-    simp [tys, check, entryCheck, Function.comp_def]⟩, store⟩
-  have run : Run ctx ⟨check, tys⟩ f.body _ := ⟨premises.width, ok, noRef, fun visit member =>
-    Borrow.NoAlias.valueNoEscape ctx (callSites f.body) f passed world
-      ⟨by rw [premises.width]; exact premises.checked, by rw [premises.width]; exact premises.borrowed,
-        free, premises.calleesRefFree⟩ visit (by simp [Borrow.NoAlias.fnVisits, entryIs, member]),
-    premises.calls⟩
+  obtain ⟨-, tyB, typed, -, -, run⟩ := fn_entry_run premises passedFit entryIs
   exact visits_typed ctx f.body _ _ tyB run typed x member
 
 /-- Every slice the store holds lies within its array. This is a `Prop`. -/

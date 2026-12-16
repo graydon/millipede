@@ -132,10 +132,12 @@ theorem Ctx.call_count_le {counted : ExternName → Bool} {weight : Callee → N
       World.count counted r.world ≤ World.count counted world + weight callee := by
     intro name named h
     obtain ⟨event, eventName, eq⟩ := Ctx.callExtern_event h
-    have := weighs.externs callee name named
+    have hge := weighs.externs callee name named
       (by cases callee <;> cases named <;> simp [Exp.externs])
     rw [eq]
-    by_cases hc : counted name = true <;> simp_all [World.count] <;> omega
+    by_cases hc : counted name = true
+    · have := hge hc; simp [World.count, eventName, hc]; omega
+    · simp [World.count, eventName, hc]
   cases callee with
   | fn sym =>
     obtain ⟨events, eq, le⟩ := weighs.fns sym (by simp [Exp.callees]) _ _ _ called
@@ -224,9 +226,11 @@ theorem Exp.eval_count_le (counted : ExternName → Bool) (weight : Callee → N
     all_goals (simp [Exp.eventBound] at h1 h2 ⊢; omega)
   | _ =>
     simp only [Exp.eval] at h
-    all_goals (repeat' split at h) <;> simp_all [Option.map_eq_some_iff, Exp.eventBound]
-    all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
-    all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
+    repeat' split at h
+    all_goals first
+      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; simp [Nat.le_add_right])
+      | (cases h; simp [Nat.le_add_right])
+      | cases h
 /-- A run of arm `k` raises the count of the world by at most the largest bound of the arms. -/
 theorem ExpList.evalArm_count_le (counted : ExternName → Bool) (weight : Callee → Nat)
     (ctx : Ctx) (arms : ExpList) (k : Nat) (st : State)

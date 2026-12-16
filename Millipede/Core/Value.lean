@@ -266,4 +266,9 @@ def TyList.admitsAt (width : Width) : TyList → Nat → Val → Bool
     | k + 1 => ts.admitsAt width k v
 end
 
+/-- A scalar type admits a scalar value of that type below the type's size. -/
+theorem Ty.admits_scalar (width : Width) (s : Scalar) (n : Nat) :
+    Ty.admits width (.scalar s) (.scalar s n) = decide (n < s.size width) := by
+  simp [Ty.admits]
+
 end Millipede.Core

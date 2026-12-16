@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.TypeSoundCall
-public import Millipede.Compile.Inline
 
 /-!
 # Evaluation keeps the checker's types
@@ -103,7 +102,6 @@ theorem Post.pop {scope : Scope} {check : Check.Ctx} {ty : Ty} {t : Option Ty} {
     exact ⟨tv, rfl, fun holds => (ok holds).move (.inr (below _ rfl))
       fun i lt => List.getElem?_append_left lt⟩
   · rw [← result]; exact post
-  all_goals trivial
 
 /-- A value of a type that is neither a reference, a slice nor a pair fits its type, which holds
 no reference. -/
@@ -249,10 +247,12 @@ theorem slice_ok (ctx : Ctx) (exclusive : Bool) (p : Place) (lo hi : Atom) :
     rename_i ex elem
     obtain rfl : ty = some (.slice exclusive elem) := by
       split at typed <;> simp [pure, Except.pure, throw, throwThe, MonadExceptOf.throw, bind,
-        Except.bind] at typed <;> exact typed.symm
+        Except.bind] at typed
+      exact typed.symm
     rcases okW.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
     · simp [Lower.Ty.holdsRef] at noRef
-    · cases w <;> simp only [RefOk] at ref <;> simp only at eval
+    · cases w <;> simp only [RefOk] at ref
+      simp only at eval
       obtain ⟨noRef, short, n, within, arrTo⟩ := ref
       split at eval <;> cases eval
       exact .value run.ok (.of_refOk ⟨noRef, by omega, n, by omega, arrTo⟩)
@@ -283,7 +283,8 @@ theorem len_ok (ctx : Ctx) (p : Place) : ExpOk ctx (.len p) := by
     cases pure_eq_ok typed
     rcases okW.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
     · simp [Lower.Ty.holdsRef] at noRef
-    · cases w <;> simp only [RefOk] at ref <;> simp only at eval
+    · cases w <;> simp only [RefOk] at ref
+      simp only at eval
       cases eval
       exact .value run.ok (usize_ok ref.2.1)
     · cases isPair
@@ -313,8 +314,8 @@ theorem ctor_ok (ctx : Ctx) (ty : Ty) (tag : Nat) (payload : Atom) :
     have typed' := typed
     simp only [Check.typeOf, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at typed'
     rw [run.ok.width] at typed'
-    cases ty <;> simp only [] at typed' <;> (repeat' split at typed') <;> cases typed' <;>
-      simp_all [Width.w64]
+    cases ty <;> simp only [] at typed' <;> (repeat' split at typed') <;> cases typed'
+    simp_all [Width.w64]
   obtain ⟨rfl, noRef, payloads, name, pty, rfl, found, typedP⟩ := Lower.Sim.typed_ctor typed
   simp only [Exp.eval, run.width, Option.map_eq_some_iff] at eval
   obtain ⟨v, got, rfl⟩ := eval

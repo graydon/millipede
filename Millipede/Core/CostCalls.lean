@@ -451,28 +451,22 @@ theorem entryCells_passOk : ∀ (tys : List Ty) (vals : List Val) (next : Nat) (
   | _ :: _, [], _, _, h, _, _, _, _, _, _, _, _, _ => by simp [entryCells] at h
   | ty :: tys, v :: vals, next, en, h, free, k, ty', p, v', atTy, notRef, atP, atV => by
     simp only [entryCells] at h
+    have tail (n : Nat) (rest : EntryCells) (found : entryCells tys vals n = some rest) :=
+      entryCells_passOk tys vals n rest found (fun x m => free x (List.mem_cons_of_mem _ m))
     split at h
     · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
       cases k with
       | zero => simp at atTy; subst atTy; exact absurd rfl (notRef _ _)
-      | succ k =>
-        exact entryCells_passOk tys vals _ rest found (fun x m => free x (List.mem_cons_of_mem _ m))
-          k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
+      | succ k => exact tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
     · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
       cases k with
       | zero => simp at atP atV; subst atP atV; simp [Val.isRef, Val.size]
-      | succ k =>
-        exact entryCells_passOk tys vals _ rest found (fun x m => free x (List.mem_cons_of_mem _ m))
-          k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
+      | succ k => exact tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
     · cases h
     · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
       cases k with
-      | zero =>
-        simp at atP atV; subst atP atV
-        exact ⟨free _ (List.mem_cons_self ..), Nat.le_refl _⟩
-      | succ k =>
-        exact entryCells_passOk tys vals _ rest found (fun x m => free x (List.mem_cons_of_mem _ m))
-          k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
+      | zero => simp at atP atV; subst atP atV; exact ⟨free _ (List.mem_cons_self ..), Nat.le_refl _⟩
+      | succ k => exact tail _ rest found k ty' p v' (by simpa using atTy) notRef (by simpa using atP) (by simpa using atV)
 
 /-- The facts of `passFacts` hold of a call's entry cells, when no argument is a reference. -/
 theorem passFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
