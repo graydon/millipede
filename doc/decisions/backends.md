@@ -262,3 +262,31 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   not run.
 - Reducing a derived `u := i * k` that is not an address is not enabled; the checker already allows
   it as a fact without a base.
+
+## Loop-invariant code motion
+
+- `Backend.Licm.licmCode` in `Backend/Pipeline/Licm.lean` hoists pure instructions `mov`, `bin`
+  and `frameAddr` out of loops into the preheader before the loop header label. It runs in
+  `Backend.passes` after dead-store elimination and before indexed addressing, so an invariant
+  address leaves its loop once while a loop-variant index stays in place for fusion.
+- `Licm.findLoops` pairs each label with the latest jump targeting it and processes intervals from
+  shortest to longest so an instruction hoisted from an inner loop can hoist again from an enclosing
+  loop. A fixpoint planner proposes a boolean mask per loop, and `LicmCheck.checkStep` in
+  `Backend/Pipeline/LicmCheck.lean` validates each step and falls back to the unchanged code on
+  refusal.
+- `checkStep` requires a valid liveness table checked by `checkLiveValid`, disjoint loop labels,
+  no jump from outside the loop into the loop, no `call` inside the loop and a kept instruction at
+  the loop's end. Every hoisted destination must be dead at the loop header and written nowhere else
+  in the loop, and every hoisted operand must be invariant in the loop or defined earlier in the
+  hoisted prefix.
+- Loops with a `call` stay untouched because `Lin.step` allows calls to clobber unmentioned slots,
+  and slots live at the header stay inside to preserve zero-iteration runs.
+- `LicmSound.checkStep_keeps` and `LicmSound.checkStep_ranked` in `Backend/Pipeline/LicmSound.lean`
+  prove that every accepted hoist preserves function returns, `Lin.Ranked`, code length and nonzero
+  ticks. Together the three modules add 2,115 source lines under `Backend` in `scripts/loc.sh` and
+  elaborate in 3.91 s, 18.77 s and 1.01 s.
+- Measured on x86-64 on 2026-12-16 before and after the pass with `scripts/bench.sh`, ChaCha20's
+  double round stays at 407 instructions against 305 from `gcc -O1` and the microbenchmarks stay
+  within run noise, with `kindOf` hoisting its array `frameAddr` at 4.05 times `gcc -O1` against
+  4.26 before. `mp emit` on `Wg`, `Field25519`, `Blake2s`, `Deflate` and `Lz4` measures 1.91 s,
+  1.79 s, 1.73 s, 1.79 s and 1.65 s against 1.85 s, 1.73 s, 1.66 s, 1.64 s and 1.66 s before.

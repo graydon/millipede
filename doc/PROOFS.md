@@ -926,6 +926,15 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
+The fourth pass, `Licm.licmCode` of `Backend/Pipeline/Licm.lean`, hoists pure instructions `mov`,
+`bin` and `frameAddr` out of loops before their header labels. An unproved loop finder and fixpoint
+planner propose one loop slice at a time from innermost to outermost, and `LicmCheck.checkStep` of
+`Backend/Pipeline/LicmCheck.lean` checks valid liveness, loop isolation, absence of calls, header
+deadness of hoisted destinations and invariance of operands, falling back to the input code on
+refusal. `LicmSound.checkStep_keeps` and `checkStep_ranked` of `Backend/Pipeline/LicmSound.lean`
+prove by a forward simulation `SimState` and a scaled ranking function that each accepted step keeps
+returns, `Ranked`, code length and nonzero ticks, giving `licmFn_keeps` and `licmFn_ranked`.
+
 For a target whose `RegConv` has `indexed`, which are x86-64 and AArch64, `fuseIndexPass` of
 `Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
 location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
@@ -1476,6 +1485,7 @@ under `Millipede/` that holds each.
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.Licm.licmFn_keeps`, `licmFn_ranked` | `Backend/Pipeline/Licm.lean` | loop-invariant code motion keeps returns and ranking |
 | `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
 | `Backend.padded_keeps` | `Backend/Pipeline/Pad.lean` | padding code with `tick 0` keeps returns |
 | `Backend.Strength.check_sound` | `Backend/Pipeline/StrengthSound.lean` | what the strength checker accepts keeps returns |

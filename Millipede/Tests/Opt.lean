@@ -123,9 +123,9 @@ def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
   | .loadIdx .. => true | _ => false)
 #guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
 #guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
-#guard (optReport X64.regConv 64 idxLoadFn).length == 4
-#guard (optReport A64.regConv 64 idxLoadFn).length == 4
-#guard (optReport RV64.regConv 64 idxLoadFn).length == 4
+#guard (optReport X64.regConv 64 idxLoadFn).length == 5
+#guard (optReport A64.regConv 64 idxLoadFn).length == 5
+#guard (optReport RV64.regConv 64 idxLoadFn).length == 5
 
 /-- A function that computes `base + index * 8` and stores through it. -/
 def idxStoreFn : Fn Nat := mkFn "idxStore" [0, 1, 2] 0
@@ -192,5 +192,152 @@ def addrsIdxFn : Fn Nat := mkFn "addrsIdx" [0, 1] 1
 
 #guard isOk (Strength.check addrsIdxFn (Strength.reduceCode addrsIdxFn.code))
 #guard Strength.reduceCode addrsIdxFn.code != addrsIdxFn.code
+
+/-! ## Loop-invariant code motion -/
+
+/-- A loop computing an invariant chain (`k * 8 + 3`) and a `frameAddr` inside a loop: all three
+pure invariant instructions hoist before the header label while preserving ticks, length, and runs. -/
+def licmLoopFn : Fn Nat := mkFn "licmLoop" [0, 1] 1
+  [.mov 2 (im 0),
+   .label 1,
+   .jcmp .ule (s 0) (im 0) 2,
+   .bin 3 .mul (s 1) (im 8),
+   .bin 4 .add (s 3) (im 3),
+   .frameAddr 5 16,
+   .bin 6 .add (s 4) (s 5),
+   .bin 2 .add (s 2) (s 6),
+   .bin 0 .sub (s 0) (im 1),
+   .tick 1,
+   .jmp 1,
+   .label 2,
+   .ret [s 2]]
+
+#guard (Licm.licmCode licmLoopFn.code).length == licmLoopFn.code.length
+#guard Opt.ticksOf (Licm.licmCode licmLoopFn.code) == Opt.ticksOf licmLoopFn.code
+#guard match (Licm.licmCode licmLoopFn.code).take 5 with
+  | [.mov 2 (.imm 0), .bin 3 .mul .., .bin 4 .add .., .frameAddr 5 16, .bin 6 .add ..] => true
+  | _ => false
+#guard (Licm.licmCode licmLoopFn.code)[5]? == some (.label 1)
+#guard agrees licmLoopFn [[0, 7], [1, 7], [4, 7]]
+
+/-- Nested loops: `k + 5` is invariant in both loops and hoists out of the outer loop; `x * 2` is
+invariant in the inner loop only and lands between the outer header and the inner header. -/
+def licmNestedFn : Fn Nat := mkFn "licmNested" [0, 1, 2, 3] 1
+  [.mov 4 (im 0),
+   .label 1,
+   .jcmp .ule (s 0) (im 0) 4,
+   .mov 5 (s 1),
+   .label 2,
+   .jcmp .ule (s 5) (im 0) 3,
+   .bin 6 .add (s 2) (im 5),
+   .bin 7 .mul (s 3) (im 2),
+   .bin 8 .add (s 6) (s 7),
+   .bin 4 .add (s 4) (s 8),
+   .bin 5 .sub (s 5) (im 1),
+   .tick 1,
+   .jmp 2,
+   .label 3,
+   .bin 3 .add (s 3) (im 1),
+   .bin 0 .sub (s 0) (im 1),
+   .tick 1,
+   .jmp 1,
+   .label 4,
+   .ret [s 4]]
+
+#guard (Licm.licmCode licmNestedFn.code)[1]? == some (.bin 6 .add (Operand.loc 2) (Operand.imm 5))
+#guard (Licm.licmCode licmNestedFn.code)[2]? == some (.label 1)
+#guard (Licm.licmCode licmNestedFn.code)[5]? == some (.bin 7 .mul (Operand.loc 3) (Operand.imm 2))
+#guard agrees licmNestedFn [[0, 2, 5, 3], [2, 3, 5, 3]]
+
+/-- A loop containing a `call` is left unchanged, because `call` may clobber slots. -/
+def licmCallFn : Fn Nat := mkFn "licmCall" [0, 1] 1
+  [.mov 2 (im 0),
+   .label 1,
+   .jcmp .ule (s 0) (im 0) 2,
+   .bin 3 .mul (s 1) (im 4),
+   .call "helper" [s 3] [4],
+   .bin 2 .add (s 2) (s 4),
+   .bin 0 .sub (s 0) (im 1),
+   .tick 1,
+   .jmp 1,
+   .label 2,
+   .ret [s 2]]
+
+#guard Licm.licmCode licmCallFn.code == licmCallFn.code
+
+/-- A loop assigning `x` (`s 2`) whose value is live on the 0-trip exit must not hoist `x`. -/
+def licmExitLiveFn : Fn Nat := mkFn "licmExitLive" [0, 1, 2] 1
+  [.label 1,
+   .jcmp .ule (s 0) (im 0) 2,
+   .bin 2 .add (s 1) (im 5),
+   .bin 0 .sub (s 0) (im 1),
+   .tick 1,
+   .jmp 1,
+   .label 2,
+   .ret [s 2]]
+
+#guard Licm.licmCode licmExitLiveFn.code == licmExitLiveFn.code
+#guard agrees licmExitLiveFn [[0, 10, 42], [3, 10, 42]]
+
+/-- Seeded bug 1: hoisting a slot live on loop exit is refused by `checkStep`, falls back in
+`applyStep`, and corrupts the 0-trip return value when applied without checking. -/
+def badExitPlan : LicmCheck.LoopPlan :=
+  { headerPc := 0, backPc := 5
+    mask := [true, true, false, true, true, true]
+    live := liveness licmExitLiveFn.code }
+
+/-- Unchecked hoisted code built from `badExitPlan`. -/
+def badExitUnchecked : List (Instr Nat) :=
+  LicmCheck.preOf licmExitLiveFn.code badExitPlan ++
+    LicmCheck.hoistedOf licmExitLiveFn.code badExitPlan ++
+    LicmCheck.loop'Of licmExitLiveFn.code badExitPlan ++
+    LicmCheck.postOf licmExitLiveFn.code badExitPlan
+
+#guard !isOk (LicmCheck.checkStep licmExitLiveFn.code badExitPlan)
+#guard Licm.applyStep licmExitLiveFn.code badExitPlan == licmExitLiveFn.code
+#guard runSrc { licmExitLiveFn with code := badExitUnchecked } [0, 10, 42] !=
+  runSrc licmExitLiveFn [0, 10, 42]
+
+/-- Loop where slot 4 reads variant slot 3 (`s 3 = s 3 + 1`): hoisting `s 4` is unsound. -/
+def licmVariantFn : Fn Nat := mkFn "licmVariant" [0, 1] 1
+  [.mov 2 (im 0),
+   .mov 3 (im 1),
+   .label 1,
+   .jcmp .ule (s 0) (im 0) 2,
+   .bin 4 .mul (s 3) (im 2),
+   .bin 2 .add (s 2) (s 4),
+   .bin 3 .add (s 3) (im 1),
+   .bin 0 .sub (s 0) (im 1),
+   .tick 1,
+   .jmp 1,
+   .label 2,
+   .ret [s 2]]
+
+/-- A bad plan that hoists `bin 4` reading the variant slot 3. -/
+def badVarPlan : LicmCheck.LoopPlan :=
+  { headerPc := 2, backPc := 9
+    mask := [true, true, false, true, true, true, true, true]
+    live := liveness licmVariantFn.code }
+
+/-- Unchecked hoisted code built from `badVarPlan`. -/
+def badVarUnchecked : List (Instr Nat) :=
+  LicmCheck.preOf licmVariantFn.code badVarPlan ++
+    LicmCheck.hoistedOf licmVariantFn.code badVarPlan ++
+    LicmCheck.loop'Of licmVariantFn.code badVarPlan ++
+    LicmCheck.postOf licmVariantFn.code badVarPlan
+
+-- Seeded bug 2: hoisting an instruction using a loop-variant slot is refused by `checkStep`, and
+-- applying it unchecked gives the wrong result on multi-iteration calls.
+#guard !isOk (LicmCheck.checkStep licmVariantFn.code badVarPlan)
+#guard runSrc { licmVariantFn with code := badVarUnchecked } [3, 0] !=
+  runSrc licmVariantFn [3, 0]
+
+/-- A bad plan that proposes hoisting from a loop containing `call`. -/
+def badCallPlan : LicmCheck.LoopPlan :=
+  { headerPc := 1, backPc := 8
+    mask := [true, true, false, true, true, true, true, true]
+    live := liveness licmCallFn.code }
+
+#guard !isOk (LicmCheck.checkStep licmCallFn.code badCallPlan)
 
 end Millipede.Tests.Opt
