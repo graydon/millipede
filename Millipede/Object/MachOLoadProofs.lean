@@ -252,7 +252,7 @@ theorem executableBytes_split (image : Image) :
 private theorem dyldPath_length : dyldPath.length = 14 := by decide
 private theorem libSystemPath_length : libSystemPath.length = 27 := by decide
 
-private theorem read_cmd (tag : Nat) {f : List UInt8} (h : tag < 2 ^ 32 := by decide) (r : List UInt8) :
+private theorem read_cmd (tag : Nat) (h : tag < 2 ^ 32) {f : List UInt8} (r : List UInt8) :
     readLe (command tag f ++ r) 0 4 = tag := read_command _ _ _ h
 
 private theorem read_symtab (a b c d : Nat) (r : List UInt8) :
@@ -360,9 +360,9 @@ theorem editSuffixes_segments (image : Image) :
   refine ⟨(linkEditCommand image).bytes ++ (((linkEditCommands image).drop 1).flatten ++
     executableTail image), ?_, by rw [(shape _).2.2]; simp [linkEditCommand]⟩
   simp only [editSuffixes, linkEditCommands, suffixes, List.filter_cons, List.filter_nil,
-    List.drop_succ_cons, List.drop_zero, fun r => (shape r).1, read_cmd lcDyldInfoOnly, read_symtab,
-    read_dysymtab, read_cmd lcLoadDylinker, read_cmd lcUuid, read_buildVersion, read_cmd lcMain,
-    read_cmd lcLoadDylib]
+    List.drop_succ_cons, List.drop_zero, fun r => (shape r).1, read_cmd lcDyldInfoOnly (by decide),
+    read_symtab, read_dysymtab, read_cmd lcLoadDylinker (by decide), read_cmd lcUuid (by decide),
+    read_buildVersion, read_cmd lcMain (by decide), read_cmd lcLoadDylib (by decide)]
   simp only [lcSegment64, lcDyldInfoOnly, lcSymtab, lcDysymtab, lcLoadDylinker, lcUuid,
     lcBuildVersion, lcMain, lcLoadDylib, Nat.reduceEqDiff, decide_true, decide_false, ite_true]
   rfl
@@ -800,13 +800,14 @@ theorem executable_found {image : Image} {code : Segment} {rest : List Segment}
           (fun x => decide (readLe x 0 4 = c)) := fun {c} h1 h2 => by
     rw [executable_suffixes, List.find?_cons, zeroType, decide_eq_false (Ne.symm h1),
       List.find?_append, images _ h1, Option.none_or, editSuffixes, linkEditCommands,
-      find?_ne h1.symm editType, find?_ne h2.symm (read_cmd lcDyldInfoOnly)]; rfl
+      find?_ne h1.symm editType, find?_ne h2.symm (read_cmd lcDyldInfoOnly (by decide))]; rfl
   refine ⟨?_, ?_, ?_⟩
   · constructor; constructor
     · rw [skip2 (by decide) (by decide), linkEditCommands, List.drop_succ_cons, List.drop_succ_cons,
         List.drop_zero, find?_ne (by decide) (read_symtab _ _ _ _), find?_ne (by decide) (read_dysymtab _),
-        find?_ne (by decide) (read_cmd lcLoadDylinker), find?_ne (by decide) (read_cmd lcUuid),
-        find?_ne (by decide) read_buildVersion, find?_eq (read_cmd lcMain)]
+        find?_ne (by decide) (read_cmd lcLoadDylinker (by decide)),
+        find?_ne (by decide) (read_cmd lcUuid (by decide)),
+        find?_ne (by decide) read_buildVersion, find?_eq (read_cmd lcMain (by decide))]
     · rw [show (8 : Nat) = 8 + 0 from rfl, read_command_field _ _ _ (by simp [length_le]),
         readLe_here_le]; omega
   · constructor; constructor
