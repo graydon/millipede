@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.LowerSimCallArgs
-import Millipede.Meta.ProofTactics
 
 /-!
 # A call's result words in memory
@@ -43,18 +42,21 @@ theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {byte
 /-- A slot receives a value without references only of a scalar type. -/
 theorem destFits_slot {ty : Ty} {n : Nat} (fits : destFits ty (.slot n) = true)
     (noRef : Lower.Ty.holdsRef ty = false) : ∃ s, ty = .scalar s := by
-  cases ty <;> simp_all [destFits, Ty.isWord, Lower.Ty.holdsRef]
+  cases ty <;> simp only [destFits, Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
+    Bool.true_eq_false] at fits noRef
+  exact ⟨_, rfl⟩
 
 /-- A pair of slots receives no value without references. -/
 theorem destFits_pair {ty : Ty} {n : Nat} (fits : destFits ty (.pair n) = true)
     (noRef : Lower.Ty.holdsRef ty = false) : False := by
-  cases ty <;> simp_all [destFits, Lower.Ty.holdsRef]
+  cases ty <;> simp only [destFits, Lower.Ty.holdsRef, Bool.false_eq_true,
+    Bool.true_eq_false] at fits noRef
 
 /-- The code after a call that puts a result of one or two words at the destination, masking a
 narrow scalar first, stores the result there. -/
-theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {alloc mid after : Alloc}
-    {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val} {dest : Dest}
-    {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
+theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
+    {alloc mid after : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val}
+    {dest : Dest} {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
     (ready : StoreReady run scope alloc st fst ty dest)
     (cls : ResultClass.ofTy width ty = .ok (.words count size))
     (enc : ty.encode width v = some bytes) (slots : ResultSlots fst dsts bytes)
@@ -86,7 +88,9 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
   by_cases isWord : Ty.isWord ty
   · -- a scalar, masked to its size, is copied as a word
     obtain ⟨s, rfl⟩ : ∃ s, ty = .scalar s := by
-      cases ty <;> simp_all [Ty.isWord, Lower.Ty.holdsRef]
+      cases ty <;> simp only [Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
+        Bool.true_eq_false] at isWord noRef
+      exact ⟨_, rfl⟩
     have small := (Scalar.bytes_le bits s).2.2
     obtain rfl : count = 1 := by
       rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, gt, -⟩ | ⟨h, -⟩ <;> (try simp at h) <;>
@@ -122,7 +126,8 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
     exact ⟨fst₂, mask.seq reach, Stored.prefix fresh destBelow stored⟩
   · -- an aggregate is written as its words' low bytes, and nothing is masked
     have noMask : maskOf width ty ((List.range count).map (alloc.nextSlot + ·)) = .skip := by
-      unfold maskOf; split <;> simp_all [Ty.isWord]
+      unfold maskOf; split; · exact absurd rfl isWord
+      · rfl
     rw [noMask]
     cases dest with
     | slot n => obtain ⟨s, rfl⟩ := destFits_slot fits noRef; simp [Ty.isWord] at isWord
@@ -145,7 +150,8 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
       obtain ⟨fst', reach, fresh⟩ := wordToBytes_reaches (ctx := run.flat) (st := fst) lowered
         { bits, small := by omega, wordBelow := fun n h => by cases h; omega
           dstBelow := by omega, fits, writable }
-      refine ⟨fst', (Reaches.skip fst).seq reach, bytes, by rwa [Ty.encodeIn_eq width _ _ noRef], ?_⟩
+      refine ⟨fst', (Reaches.skip fst).seq reach, bytes,
+        by rwa [Ty.encodeIn_eq width _ _ noRef], ?_⟩
       rw [at_, ← word₁ rfl le]
       exact fresh.mono (by omega)
     · -- two words: the first word's eight bytes and the second's low bytes
@@ -160,7 +166,7 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope} {all
         { bits, small := Nat.le_refl _, wordBelow := fun n h => by cases h; omega
           dstBelow := by omega, fits := by omega
           writable := by simpa using writable_within writable (start := 0) (len := 8) (by omega) }
-      have grows₁ := (by grows : Grows (wordToBytes 8 (.slot alloc.nextSlot) a o)) _ _ _ lowOk
+      have grows₁ := grows_wordToBytes 8 (.slot alloc.nextSlot) a o _ _ _ lowOk
       have aSame := fresh₁.slots a (by omega)
       have rSame := fresh₁.slots (alloc.nextSlot + 1) (by omega)
       simp only at aSame rSame

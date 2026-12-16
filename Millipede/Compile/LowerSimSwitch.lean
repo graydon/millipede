@@ -2,7 +2,6 @@ module
 
 import Millipede.Compile.LowerSimValueProofs
 public import Millipede.Compile.LowerSimControlProofs
-import Millipede.Meta.ProofTactics
 
 /-!
 # The simulation of a `match` on numerals
@@ -83,7 +82,7 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     exact dfltOk rfl fst (OnlyFresh.refl _ _)
   | c :: cs, .cons arm rest, m, m', code, fst, lowered, ready, dfltOk, armOk => by
-    simp only [lowerCases, testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
+    simp only [lowerCases_cons_cons, testEq, M.bind_ok, freshSlot_ok, M.pure_ok] at lowered
     obtain ⟨⟨tc, test⟩, a₁, ⟨t, a₀, ⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl⟩, armCode, a₂, armOk',
       others, a₃, othersOk, rfl, rfl⟩ := lowered
     have gArm := lowerExp_grows _ _ _ _ _ _ armOk'
@@ -94,7 +93,7 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
     by_cases same : n = c
     · subst same
       simpa using armOk 0 arm _ _ armCode (by simp [firstCase]) rfl armOk'
-        ⟨by simp, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩ gOthers fst₁ fresh₁
+        (Alloc.Grows.bump m 1) gOthers fst₁ fresh₁
     have rest' : firstCase (c :: cs) n = (firstCase cs n).map (· + 1) := by
       simp [firstCase, Ne.symm same]
     simpa [same] using cases_ends cs rest a₂ _ others fst₁ othersOk
@@ -105,8 +104,8 @@ theorem cases_ends {scope : Scope} {dflt : Flat.Stmt} {op : Flat.Operand} {dest 
       (fun k arm' m₀ m₀' code' first at_ low g₀ g₁ fst' fresh => armOk (k + 1) arm' m₀ m₀' code'
         (by simp [rest', first]) (by simpa [armAt] using at_) low (grows₁.trans g₀) g₁ fst'
         (fresh₁.trans (fresh.mono grows₁.slots)))
-  | [], .cons _ _, _, _, _, _, lowered, _, _, _
-  | _ :: _, .nil, _, _, _, _, lowered, _, _, _ => by simp [lowerCases] at lowered
+  | [], .cons _ _, _, _, _, _, lowered, _, _, _ => by simp [lowerCases_nil_cons] at lowered
+  | _ :: _, .nil, _, _, _, _, lowered, _, _, _ => by simp [lowerCases_cons_nil] at lowered
 
 /-! ## Arms -/
 
@@ -132,8 +131,9 @@ theorem armAt_some : ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = 
   | .cons _ _, 0, _, h => by
     simp only [armAt, Option.some.injEq] at h; subst h
     exact ⟨fun _ _ => rfl, fun _ _ => by simp [Borrow.NoAlias.visitArm], fun _ h => h.1,
-      by simp_all [callSites.armSites], by simp_all [externSites.armSites],
-      by simp_all [syscallSites.armSites]⟩
+      fun _ m => by simp only [callSites.armSites, List.mem_append]; exact .inl m,
+      fun _ m => by simp only [externSites.armSites, List.mem_append]; exact .inl m,
+      fun _ m => by simp only [syscallSites.armSites, List.mem_append]; exact .inl m⟩
   | .cons _ rest, k + 1, _, h => by
     have ih := armAt_some (arms := rest) h
     exact ⟨ih.eval, fun _ _ => by simp [Borrow.NoAlias.visitArm, ih.visit], fun w h => ih.sim w h.2,
@@ -181,8 +181,14 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
       Check.casesTy ctx cases.length arms = .ok armsTy ∧ Check.typeOf ctx dflt = .ok dfltTy ∧
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
   obtain ⟨t, typed, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
-  cases t <;> simp only at rest <;> try split at rest
-  all_goals simp_all [except_bind_ok, throw, throwThe, MonadExceptOf.throw]
+  cases t <;> simp only [throw, throwThe, MonadExceptOf.throw, reduceCtorEq] at rest
+  rename_i s
+  split at rest
+  · next hcond =>
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, List.all_eq_true, decide_eq_true_eq] at hcond
+    obtain ⟨armsTy, hArms, dfltTy, hDflt, hJoin⟩ := by simpa only [except_bind_ok] using rest
+    exact ⟨s, armsTy, dfltTy, typed, hcond.1, hcond.2, hArms, hDflt, hJoin⟩
+  · simp only [bind, Except.bind, reduceCtorEq] at rest
 
 /-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
 leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,
@@ -192,7 +198,7 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     ExpSim width (.switch scrut cases arms dflt) := by
   intro run low chk st fst out before eval
   obtain ⟨⟨c, op⟩, m₁, h₁, dfltCode, m₂, h₂, chain, _, h₃, lowCode, rfl⟩ := by
-    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
+    simpa only [lowerExp_switch, M.bind_ok, M.pure_ok, seqs] using before.lowered
   dsimp only at h₃
   obtain ⟨s, armsTy, dfltTy, scrutTy, notI32, fits, armsTyped, dfltTyped, joined⟩ :=
     typed_switch before.typed
@@ -211,7 +217,12 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
   | some n =>
   simp only [hn] at eval soundAll
   obtain ⟨s', vScrut⟩ : ∃ s, scrut.eval width st.cells = some (.scalar s n) := by
-    unfold Atom.evalNat at hn; split at hn <;> simp_all
+    unfold Atom.evalNat at hn
+    cases hn' : Atom.eval width st.cells scrut with
+    | none => rw [hn'] at hn; cases hn
+    | some v =>
+      cases v <;> rw [hn'] at hn <;> cases hn
+      exact ⟨_, rfl⟩
   have inv₀ := before.inv.tick
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
   -- the scrutinee is of its type, which is not `Int32`, so its word is its number
@@ -230,8 +241,9 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
     (fun none fst' fresh => by
       simp only [none] at eval soundAll
       exact branch_ends (low := low) (branchLow := ⟨low.scope, low.dest, m₁, m₂, dfltCode⟩)
-        simDflt ⟨h₂, g₁, lowerCases_grows _ _ _ _ _ _ _ _ _ h₃, dfltTyped, both.2,
-          ⟨_, borrowDflt⟩, by sites_within⟩ before (start fresh)
+        simDflt ⟨h₂, g₁, lowerCases_grows _ _ _ _ _ _ _ _ _ h₃, dfltTyped, both.2, ⟨_, borrowDflt⟩,
+          ⟨fun x h => by simp [callSites, h], fun x h => by simp [externSites, h],
+            fun x h => by simp [syscallSites, h]⟩⟩ before (start fresh)
         (fun v m => soundAll v (List.mem_cons_of_mem _ m)) eval)
     (fun k arm m₀ m₀' armCode first at_ lowArm g g' fst' fresh => by
       have ar := armAt_some at_

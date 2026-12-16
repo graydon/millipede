@@ -282,8 +282,7 @@ def copy (width : Width) (ty : Ty) (src : Src) (dest : Dest) : M Flat.Stmt := do
     | .scalar s =>
       return if s.signed && s.bytes width < width.bytes then .seq load (canonOf width s n) else load
     | _ => return load
-  | .mem a o, .pair g =>
-    return seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)]
+  | .mem a o, .pair g => return seqs [.load g .w8 (.slot a) o, .load (g + 1) .w8 (.slot a) (o + 8)]
   | .mem a o, .mem b p => copyBytes (ty.size width) a o b p
   | _, _ => refuse "a value cannot be moved between these locations"
 
@@ -562,11 +561,12 @@ def argWords (scope : Scope) (cCall : Bool) (cls : ParamClass) (a : Atom) :
 def argsWords (scope : Scope) (cCall : Bool) :
     List ParamClass → List Atom → M (Flat.Stmt × List Flat.Operand)
   | [], [] => return (.skip, [])
+  | [], _ :: _ => refuse "a call has the wrong number of arguments"
+  | _ :: _, [] => refuse "a call has the wrong number of arguments"
   | c :: cs, a :: as => do
     let (code, ws) ← argWords scope cCall c a
     let (codes, wss) ← argsWords scope cCall cs as
     return (.seq code codes, ws ++ wss)
-  | _, _ => refuse "a call has the wrong number of arguments"
 
 /-- Code that returns from the function with the value at `src`. 32-bit scalar results are
 sign-extended to 64 bits to match C's RISC-V calling convention. -/
@@ -685,207 +685,219 @@ def testEq (op : Flat.Operand) (n : Nat) : M (Flat.Stmt × Flat.Operand) := do
   let t ← freshSlot
   return (.bin t .eq op (.imm n), .slot t)
 
+/-- Lower a checked operation into a `Result` destination. -/
+def lowerChecked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
+    (dest : Dest) : M Flat.Stmt := do
+  let (c1, a) ← atomOperand scope lhs
+  let (c2, b) ← atomOperand scope rhs
+  match dest with
+  | .none => return seqs [.tick 1, c1, c2]
+  | _ =>
+  let (addr, off) ← memDest dest "a checked result"
+  let resTy : Ty := .result .unit (.scalar ty)
+  let r ← freshSlot
+  let bad ← freshSlot
+  let limit := ty.size scope.width - 1
+  -- the result word `r` and whether the operation does not fit, `bad`
+  let compute ← match op with
+    | .add => pure (seqs [.bin r .add a b,
+        if limit + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
+        else .bin bad .ult (.imm limit) (.slot r)])
+    | .sub => pure (seqs [.bin r .sub a b, .bin bad .ult a b])
+    | .mul =>
+      if limit + 1 = 2 ^ 64 then do
+        let q ← freshSlot
+        let nz ← freshSlot
+        pure (seqs [.bin r .mul a b, .bin q .udiv (.slot r) a, .bin bad .ne (.slot q) b,
+          .bin nz .ne a (.imm 0), .bin bad .band (.slot bad) (.slot nz)])
+      else pure (seqs [.bin r .mul a b, .bin bad .ult (.imm limit) (.slot r)])
+  let payOff := Layout.payloadOffset scope.width (TyList.shapes scope.width
+    (.cons (.scalar ty) (.cons .unit .nil)))
+  let zero ← zeroBytes (resTy.size scope.width) addr off
+  let tagW ← accessOf scope.width.bytes
+  let okCode := seqs [.store tagW (.slot addr) off (.imm 0),
+    ← copy scope.width (.scalar ty) (.word (.slot r)) (.mem addr (off + payOff))]
+  let errCode := Flat.Stmt.store tagW (.slot addr) off (.imm 1)
+  return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
+
+/-- Lower a unary operation. -/
+def lowerUn (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) :
+    M Flat.Stmt := do
+  let (c, a) ← atomOperand scope arg
+  let resTy : Ty := match op with
+    | .not => .scalar ty | .toU64 => .u64 | .toU8 | .toU8W => .u8 | .toUsize => .usize
+    | .conv target | .convW target => .scalar target
+  let make : Nat → Flat.Stmt := fun t => match op, ty with
+    | .not, .bool => .bin t .bxor a (.imm 1)
+    | .not, s => .bin t .bxor a (.imm (s.word (s.size scope.width - 1)))
+    | .toU8W, _ => .bin t .band a (.imm 255)
+    -- an `Int32`'s number is the low half of its word
+    | .toU64, .i32 | .toUsize, .i32 => .bin t .band a (.imm 4294967295)
+    | .convW target, _ =>
+      if target.bytes scope.width < 8 then
+        if target.signed then .seq (.mov t a) (canonOf scope.width target t)
+        else .bin t .band a (.imm (target.size scope.width - 1))
+      else .mov t a
+    | _, _ => .mov t a
+  return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
+
+/-- Lower a pair of borrows `&p, &q`. -/
+def lowerBorrow2 (scope : Scope) (p q : Place) (dest : Dest) : M Flat.Stmt := do
+  let rp ← resolvePlace scope p; let rq ← resolvePlace scope q
+  match rp.loc, rq.loc with
+  | .mem a o, .mem b o' =>
+    match dest with
+    | .none => return seqs [.tick 1, rp.code, rq.code]
+    | _ =>
+    let (d, e) ← memDest dest "a pair of references"
+    let t ← freshSlot; let u ← freshSlot
+    return seqs [.tick 1, rp.code, rq.code, .bin t .add (.slot a) (.imm o),
+      .bin u .add (.slot b) (.imm o'), .store .w8 (.slot d) e (.slot t),
+      .store .w8 (.slot d) (e + 8) (.slot u)]
+  | _, _ => refuse "a double borrow of places that are not in memory"
+
+/-- Lower a slice operation. -/
+def lowerSlice (scope : Scope) (p : Place) (lo hi : Atom) (dest : Dest) : M Flat.Stmt := do
+  let r ← resolvePlace scope p; let (c1, l) ← atomOperand scope lo
+  let (c2, h) ← atomOperand scope hi
+  let (baseCode, baseSlot, elem) ← match r.ty, r.loc with
+    | .arr elem _, .mem a o => do
+      let t ← freshSlot; pure (Flat.Stmt.bin t .add (.slot a) (.imm o), t, elem)
+    | .slice _ elem, .pair f => pure (Flat.Stmt.skip, f, elem)
+    | _, _ => refuse "a slice of a value that is not an array or a slice"
+  let (ac, ptr) ← indexAddr (.slot baseSlot) l (elem.size scope.width)
+  let len ← freshSlot
+  -- the address and the length go to two adjacent slots, which are then copied
+  let pair ← freshSlot; let _ ← freshSlot
+  let c3 ← copy scope.width (.slice false elem) (.pair pair) dest
+  return seqs [.tick 1, r.code, c1, c2, baseCode, ac, .bin len .sub h l,
+    .mov pair (.slot ptr), .mov (pair + 1) (.slot len), c3]
+
+/-- Lower a `.len` query on an array or slice. -/
+def lowerLen (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
+  let r ← resolvePlace scope p
+  match r.ty, r.loc with
+  | .slice _ _, .pair f =>
+    return seqs [.tick 1, ← copy scope.width .usize (.word (.slot (f + 1))) dest]
+  | .arr _ n, _ =>
+    if 2 ^ scope.width.bits ≤ n then refuse s!"the length {n} of an array does not fit a usize"
+    return seqs [.tick 1, ← copy scope.width .usize (.word (.imm n)) dest]
+  | _, _ => refuse "the length of a value that is not an array or a slice"
+
+/-- Lower a structure or array construction. -/
+def lowerMk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) : M Flat.Stmt := do
+  match dest with
+  | .none => return .tick 1
+  | _ =>
+  let (a, o) ← memDest dest "a structure or array"
+  let parts : List (Ty × Nat) ← match ty with
+    | .struct fields _ => pure (fields.toList.zip (fields.fieldOffsets scope.width))
+    | .arr elem n => pure ((List.range n).map fun i => (elem, i * elem.size scope.width))
+    | _ => refuse "a construction of a type that is not a structure or an array"
+  if parts.length ≠ args.length then refuse "a construction with the wrong number of parts"
+  let zero ← zeroBytes (ty.size scope.width) a o
+  let writes ← (parts.zip args).mapM fun ((pty, poff), arg) => do
+    let (c, src, _) ← atomSrc scope arg
+    return .seq c (← copy scope.width pty src (.mem a (o + poff)))
+  return seqs ([.tick 1, zero] ++ writes)
+
+/-- Lower an enum constructor. -/
+def lowerCtor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) :
+    M Flat.Stmt := do
+  match dest with
+  | .none => return .tick 1
+  | _ =>
+  let (a, o) ← memDest dest "an enum value"
+  let payloads ← match ty with
+    | .enum payloads _ => pure payloads
+    | _ => refuse "a constructor of a type that is not an enum"
+  let pty ← match payloads.get? tag with
+    | some t => pure t
+    | none => refuse s!"constructor {tag} does not exist"
+  if 2 ^ scope.width.bits ≤ tag then refuse s!"constructor {tag} does not fit in a word"
+  let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
+  let zero ← zeroBytes (ty.size scope.width) a o
+  let tagW ← accessOf scope.width.bytes
+  let (c, src, _) ← atomSrc scope payload
+  let write ← copy scope.width pty src (.mem a (o + payOff))
+  return seqs [.tick 1, zero, .store tagW (.slot a) o (.imm tag), c, write]
+
+/-- Lower a binary operation, placing its scalar or boolean result at `dest`. -/
+def lowerBin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
+    M Flat.Stmt := do
+  let (c1, a) ← atomOperand scope lhs; let (c2, b) ← atomOperand scope rhs
+  let resultTy : Ty := match op with | .eq | .ne | .lt | .le => .bool | _ => .scalar ty
+  let c3 ← toDest scope.width resultTy dest fun t => binCode scope.width op ty t a b
+  return seqs [.tick 1, c1, c2, c3]
+
+/-- Lower a borrow of a place, producing the address of its memory location. -/
+def lowerBorrow (scope : Scope) (p : Place) (dest : Dest) : M Flat.Stmt := do
+  let r ← resolvePlace scope p
+  match r.loc with
+  | .mem a o =>
+    let c ← toDest scope.width (.ref false r.ty) dest fun t => .bin t .add (.slot a) (.imm o)
+    return seqs [.tick 1, r.code, c]
+  | _ => refuse "a borrow of a place that is not in memory"
+
 mutual
 /-- Lower a term, putting its value at `dest`. -/
-def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
-  | .atom a, dest => do
+def lowerExp (scope : Scope) (e : Exp) (dest : Dest) : M Flat.Stmt :=
+  match e with
+  | .atom a => do
     let (code, src, ty) ← atomSrc scope a
     return seqs [.tick 1, code, ← copy scope.width ty src dest]
-  | .bin op ty lhs rhs, dest => do
-    let (c1, a) ← atomOperand scope lhs
-    let (c2, b) ← atomOperand scope rhs
-    let resultTy : Ty := match op with
-      | .eq | .ne | .lt | .le => .bool
-      | _ => .scalar ty
-    let c3 ← toDest scope.width resultTy dest fun t => binCode scope.width op ty t a b
-    return seqs [.tick 1, c1, c2, c3]
-  | .checked op ty lhs rhs, dest => do
-    let (c1, a) ← atomOperand scope lhs
-    let (c2, b) ← atomOperand scope rhs
-    match dest with
-    | .none => return seqs [.tick 1, c1, c2]
-    | _ =>
-    let (addr, off) ← memDest dest "a checked result"
-    let resTy : Ty := .result .unit (.scalar ty)
-    let r ← freshSlot
-    let bad ← freshSlot
-    let limit := ty.size scope.width - 1
-    -- the result word `r` and whether the operation does not fit, `bad`
-    let compute ← match op with
-      | .add => pure (seqs [.bin r .add a b,
-          if limit + 1 = 2 ^ 64 then .bin bad .ult (.slot r) a
-          else .bin bad .ult (.imm limit) (.slot r)])
-      | .sub => pure (seqs [.bin r .sub a b, .bin bad .ult a b])
-      | .mul =>
-        if limit + 1 = 2 ^ 64 then do
-          let q ← freshSlot
-          let nz ← freshSlot
-          pure (seqs [.bin r .mul a b, .bin q .udiv (.slot r) a, .bin bad .ne (.slot q) b,
-            .bin nz .ne a (.imm 0), .bin bad .band (.slot bad) (.slot nz)])
-        else pure (seqs [.bin r .mul a b, .bin bad .ult (.imm limit) (.slot r)])
-    let payOff := Layout.payloadOffset scope.width (TyList.shapes scope.width
-      (.cons (.scalar ty) (.cons .unit .nil)))
-    let zero ← zeroBytes (resTy.size scope.width) addr off
-    let tagW ← accessOf scope.width.bytes
-    let okCode := seqs [.store tagW (.slot addr) off (.imm 0),
-      ← copy scope.width (.scalar ty) (.word (.slot r)) (.mem addr (off + payOff))]
-    let errCode := Flat.Stmt.store tagW (.slot addr) off (.imm 1)
-    return seqs [.tick 1, c1, c2, compute, zero, .ite (.slot bad) errCode okCode]
-  | .un op ty arg, dest => do
-    let (c, a) ← atomOperand scope arg
-    let resTy : Ty := match op with
-      | .not => .scalar ty | .toU64 => .u64 | .toU8 | .toU8W => .u8 | .toUsize => .usize
-      | .conv target | .convW target => .scalar target
-    let make : Nat → Flat.Stmt := fun t => match op, ty with
-      | .not, .bool => .bin t .bxor a (.imm 1)
-      | .not, s => .bin t .bxor a (.imm (s.word (s.size scope.width - 1)))
-      | .toU8W, _ => .bin t .band a (.imm 255)
-      -- an `Int32`'s number is the low half of its word
-      | .toU64, .i32 | .toUsize, .i32 => .bin t .band a (.imm 4294967295)
-      | .convW target, _ =>
-        if target.bytes scope.width < 8 then
-          if target.signed then .seq (.mov t a) (canonOf scope.width target t)
-          else .bin t .band a (.imm (target.size scope.width - 1))
-        else .mov t a
-      | _, _ => .mov t a
-    return seqs [.tick 1, c, ← toDest scope.width resTy dest make]
-  | .read p, dest => do
+  | .bin op ty lhs rhs => lowerBin scope op ty lhs rhs dest
+  | .checked op ty lhs rhs => lowerChecked scope op ty lhs rhs dest
+  | .un op ty arg => lowerUn scope op ty arg dest
+  | .read p => do
     let r ← resolvePlace scope p
     return seqs [.tick 1, r.code, ← copy scope.width r.ty r.loc.src dest]
-  | .borrow _ p, dest => do
-    let r ← resolvePlace scope p
-    match r.loc with
-    | .mem a o =>
-      let c ← toDest scope.width (.ref false r.ty) dest fun t => .bin t .add (.slot a) (.imm o)
-      return seqs [.tick 1, r.code, c]
-    | _ => refuse "a borrow of a place that is not in memory"
-  | .borrow2 p q, dest => do
-    let rp ← resolvePlace scope p
-    let rq ← resolvePlace scope q
-    match rp.loc, rq.loc with
-    | .mem a o, .mem b o' =>
-      match dest with
-      | .none => return seqs [.tick 1, rp.code, rq.code]
-      | _ =>
-      let (d, e) ← memDest dest "a pair of references"
-      let t ← freshSlot
-      let u ← freshSlot
-      return seqs [.tick 1, rp.code, rq.code, .bin t .add (.slot a) (.imm o),
-        .bin u .add (.slot b) (.imm o'), .store .w8 (.slot d) e (.slot t),
-        .store .w8 (.slot d) (e + 8) (.slot u)]
-    | _, _ => refuse "a double borrow of places that are not in memory"
-  | .slice _ p lo hi, dest => do
-    let r ← resolvePlace scope p
-    let (c1, l) ← atomOperand scope lo
-    let (c2, h) ← atomOperand scope hi
-    let (baseCode, baseSlot, elem) ← match r.ty, r.loc with
-      | .arr elem _, .mem a o => do
-        let t ← freshSlot
-        pure (Flat.Stmt.bin t .add (.slot a) (.imm o), t, elem)
-      | .slice _ elem, .pair f => pure (Flat.Stmt.skip, f, elem)
-      | _, _ => refuse "a slice of a value that is not an array or a slice"
-    let (ac, ptr) ← indexAddr (.slot baseSlot) l (elem.size scope.width)
-    let len ← freshSlot
-    -- the address and the length go to two adjacent slots, which are then copied
-    let pair ← freshSlot
-    let _ ← freshSlot
-    let c3 ← copy scope.width (.slice false elem) (.pair pair) dest
-    return seqs [.tick 1, r.code, c1, c2, baseCode, ac, .bin len .sub h l,
-      .mov pair (.slot ptr), .mov (pair + 1) (.slot len), c3]
-  | .len p, dest => do
-    let r ← resolvePlace scope p
-    match r.ty, r.loc with
-    | .slice _ _, .pair f =>
-      return seqs [.tick 1, ← copy scope.width .usize (.word (.slot (f + 1))) dest]
-    | .arr _ n, _ =>
-      if 2 ^ scope.width.bits ≤ n then refuse s!"the length {n} of an array does not fit a usize"
-      return seqs [.tick 1, ← copy scope.width .usize (.word (.imm n)) dest]
-    | _, _ => refuse "the length of a value that is not an array or a slice"
-  | .mk ty args, dest => do
-    match dest with
-    | .none => return .tick 1
-    | _ =>
-    let (a, o) ← memDest dest "a structure or array"
-    let parts : List (Ty × Nat) ← match ty with
-      | .struct fields _ => pure (fields.toList.zip (fields.fieldOffsets scope.width))
-      | .arr elem n => pure ((List.range n).map fun i => (elem, i * elem.size scope.width))
-      | _ => refuse "a construction of a type that is not a structure or an array"
-    if parts.length ≠ args.length then refuse "a construction with the wrong number of parts"
-    let zero ← zeroBytes (ty.size scope.width) a o
-    let writes ← (parts.zip args).mapM fun ((pty, poff), arg) => do
-      let (c, src, _) ← atomSrc scope arg
-      return .seq c (← copy scope.width pty src (.mem a (o + poff)))
-    return seqs ([.tick 1, zero] ++ writes)
-  | .ctor ty tag payload, dest => do
-    match dest with
-    | .none => return .tick 1
-    | _ =>
-    let (a, o) ← memDest dest "an enum value"
-    let payloads ← match ty with
-      | .enum payloads _ => pure payloads
-      | _ => refuse "a constructor of a type that is not an enum"
-    let pty ← match payloads.get? tag with
-      | some t => pure t
-      | none => refuse s!"constructor {tag} does not exist"
-    if 2 ^ scope.width.bits ≤ tag then refuse s!"constructor {tag} does not fit in a word"
-    let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
-    let zero ← zeroBytes (ty.size scope.width) a o
-    let tagW ← accessOf scope.width.bytes
-    let (c, src, _) ← atomSrc scope payload
-    let write ← copy scope.width pty src (.mem a (o + payOff))
-    return seqs [.tick 1, zero, .store tagW (.slot a) o (.imm tag), c, write]
-  | .call callee sig args, dest => do
-    return .seq (.tick 1) (← lowerCall scope callee sig args dest)
-  | .letIn ty bound body, dest => do
+  | .borrow _ p => lowerBorrow scope p dest
+  | .borrow2 p q => lowerBorrow2 scope p q dest
+  | .slice _ p lo hi => lowerSlice scope p lo hi dest
+  | .len p => lowerLen scope p dest
+  | .mk ty args => lowerMk scope ty args dest
+  | .ctor ty tag payload => lowerCtor scope ty tag payload dest
+  | .call callee sig args => return .seq (.tick 1) (← lowerCall scope callee sig args dest)
+  | .letIn ty bound body => do
     withinScope do
-      let home ← homeFor scope.width ty (borrowsAt 0 body)
-      let (hc, hd) ← homeDest ty home
-      let b ← lowerExp scope bound hd
-      let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
+      let home ← homeFor scope.width ty (borrowsAt 0 body); let (hc, hd) ← homeDest ty home
+      let b ← lowerExp scope bound hd; let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
       return seqs [.tick 1, hc, b, rest]
-  | .assign p rhs, _ => do
+  | .assign p rhs => do
     -- the right side runs into a temporary of the place's type, and the place is resolved after
     -- it, as Core resolves it, so the right side cannot move the place it writes
     let ty := (← resolvePlace scope p).ty
-    let (tc, td, ts) ← tempFor scope.width ty
-    let c ← lowerExp scope rhs td
+    let (tc, td, ts) ← tempFor scope.width ty; let c ← lowerExp scope rhs td
     let r ← resolvePlace scope p
     return seqs [.tick 1, tc, c, r.code, ← copy scope.width r.ty ts r.loc.dest]
-  | .seq first second, dest => do
-    let a ← lowerExp scope first .none
-    let b ← lowerExp scope second dest
+  | .seq first second => do
+    let a ← lowerExp scope first .none; let b ← lowerExp scope second dest
     return seqs [.tick 1, a, b]
-  | .ite cond thenBranch elseBranch, dest => do
+  | .ite cond thenBranch elseBranch => do
     let (c, op) ← atomOperand scope cond
-    let t ← lowerExp scope thenBranch dest
-    let e ← lowerExp scope elseBranch dest
+    let t ← lowerExp scope thenBranch dest; let e ← lowerExp scope elseBranch dest
     return seqs [.tick 1, c, .ite op t e]
-  | .matchEnum scrut arms, dest => do
+  | .matchEnum scrut arms => do
     let r ← resolvePlace scope scrut
     match r.ty, r.loc with
     | .enum payloads _, .mem a o =>
-      let tag ← freshSlot
-      let tagW ← accessOf scope.width.bytes
+      let tag ← freshSlot; let tagW ← accessOf scope.width.bytes
       let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
       let chain ← lowerArms scope payloads arms 0 (.slot tag) (.mem a (o + payOff)) dest
       return seqs [.tick 1, r.code, .load tag tagW (.slot a) o, chain]
     | _, _ => refuse "a match on a value that is not an enum in memory"
-  | .switch scrut cases arms dflt, dest => do
-    let (c, op) ← atomOperand scope scrut
-    let dfltCode ← lowerExp scope dflt dest
+  | .switch scrut cases arms dflt => do
+    let (c, op) ← atomOperand scope scrut; let dfltCode ← lowerExp scope dflt dest
     let chain ← lowerCases scope cases arms dfltCode op dest
     return seqs [.tick 1, c, chain]
-  | .loop ty lo hi _ body, _ => do
-    let (c1, l) ← atomOperand scope lo
-    let (c2, h) ← atomOperand scope hi
-    let counter ← freshSlot
-    let bound ← freshSlot
-    let test ← freshSlot
+  | .loop ty lo hi _ body => do
+    let (c1, l) ← atomOperand scope lo; let (c2, h) ← atomOperand scope hi
+    let counter ← freshSlot; let bound ← freshSlot; let test ← freshSlot
     withinScope do
       let borrowed := borrowsAt 0 body
       let (home, store) ← if borrowed then do
-          let off ← allocData scope.width (.scalar ty)
-          let t ← freshSlot
+          let off ← allocData scope.width (.scalar ty); let t ← freshSlot
           let w ← accessOf (ty.bytes scope.width)
           pure (Home.frame off, seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
         else pure (Home.slot counter, Flat.Stmt.skip)
@@ -894,26 +906,21 @@ def lowerExp (scope : Scope) : Exp → Dest → M Flat.Stmt
         .block (.loop (seqs [.bin test .ult (.slot counter) (.slot bound),
           .ite (.slot test) .skip (.br 1), store, .block inner,
           .bin counter .add (.slot counter) (.imm 1), .br 0]))]
-  | .brk, _ => do
-    if scope.inLoop then return .seq (.tick 1) (.br 2) else refuse "`break` outside a loop"
-  | .cont, _ => do
+  | .brk => if scope.inLoop then return .seq (.tick 1) (.br 2) else refuse "`break` outside a loop"
+  | .cont =>
     if scope.inLoop then return .seq (.tick 1) (.br 0) else refuse "`continue` outside a loop"
-  | .ret a, _ => do
-    let (c, src, _) ← atomSrc scope a
-    return seqs [.tick 1, c, ← emitReturn scope src]
+  | .ret a => do let (c, src, _) ← atomSrc scope a; return seqs [.tick 1, c, ← emitReturn scope src]
 /-- Lower the arms of a `match` from constructor `k` on, as a chain of tests of the tag; the
 last arm runs without a test. Each arm binds a copy of the payload at `payload`. -/
 def lowerArms (scope : Scope) (payloads : TyList) :
-    ExpList → Nat → Flat.Operand → Src → Dest →
-    M Flat.Stmt
+    ExpList → Nat → Flat.Operand → Src → Dest → M Flat.Stmt
   | .nil, _, _, _, _ => refuse "a match without arms"
   | .cons arm rest, k, tag, payload, dest => do
     let pty ← match payloads.get? k with
       | some t => pure t
       | none => refuse s!"a match arm for constructor {k}, which does not exist"
     let armCode ← withinScope do
-      let home ← homeFor scope.width pty (borrowsAt 0 arm)
-      let (hc, hd) ← homeDest pty home
+      let home ← homeFor scope.width pty (borrowsAt 0 arm); let (hc, hd) ← homeDest pty home
       let bind ← copy scope.width pty payload hd
       let body ← lowerExp (scope.push ⟨pty, home, false⟩) arm dest
       return seqs [hc, bind, body]
@@ -926,14 +933,138 @@ def lowerArms (scope : Scope) (payloads : TyList) :
 /-- Lower the arms of a `switch` as a chain of comparisons, ending in the lowered default. -/
 def lowerCases (scope : Scope) : List Nat → ExpList → Flat.Stmt → Flat.Operand → Dest →
     M Flat.Stmt
+  | [], .nil, dflt, _, _ => return dflt
+  | [], .cons _ _, _, _, _ => refuse "a switch with different numbers of cases and arms"
+  | _ :: _, .nil, _, _, _ => refuse "a switch with different numbers of cases and arms"
   | c :: cs, .cons arm rest, dflt, op, dest => do
-    let (tc, test) ← testEq op c
-    let armCode ← lowerExp scope arm dest
+    let (tc, test) ← testEq op c; let armCode ← lowerExp scope arm dest
     let others ← lowerCases scope cs rest dflt op dest
     return seqs [tc, .ite test armCode others]
-  | [], .nil, dflt, _, _ => return dflt
-  | _, _, _, _, _ => refuse "a switch with different numbers of cases and arms"
 end
+
+/-! Explicit unfolding lemmas for `lowerExp`, `lowerArms`, and `lowerCases`, avoiding
+Lean's equation-lemma regeneration on the mutual definition. -/
+theorem lowerExp_atom (scope : Scope) (a : Atom) (dest : Dest) : lowerExp scope (.atom a) dest =
+    (do let (code, src, ty) ← atomSrc scope a
+        return seqs [.tick 1, code, ← copy scope.width ty src dest]) := rfl
+theorem lowerExp_bin (scope : Scope) (op : BinOp) (ty : Scalar) (lhs rhs : Atom) (dest : Dest) :
+    lowerExp scope (.bin op ty lhs rhs) dest = lowerBin scope op ty lhs rhs dest := rfl
+theorem lowerExp_checked (scope : Scope) (op : CheckedOp) (ty : Scalar) (lhs rhs : Atom)
+    (dest : Dest) : lowerExp scope (.checked op ty lhs rhs) dest =
+      lowerChecked scope op ty lhs rhs dest := rfl
+theorem lowerExp_un (scope : Scope) (op : UnOp) (ty : Scalar) (arg : Atom) (dest : Dest) :
+    lowerExp scope (.un op ty arg) dest = lowerUn scope op ty arg dest := rfl
+theorem lowerExp_read (scope : Scope) (p : Place) (dest : Dest) : lowerExp scope (.read p) dest =
+    (do let r ← resolvePlace scope p
+        return seqs [.tick 1, r.code, ← copy scope.width r.ty r.loc.src dest]) := rfl
+theorem lowerExp_borrow (scope : Scope) (mut_ : Bool) (p : Place) (dest : Dest) :
+    lowerExp scope (.borrow mut_ p) dest = lowerBorrow scope p dest := rfl
+theorem lowerExp_borrow2 (scope : Scope) (p q : Place) (dest : Dest) :
+    lowerExp scope (.borrow2 p q) dest = lowerBorrow2 scope p q dest := rfl
+theorem lowerExp_slice (scope : Scope) (mut_ : Bool) (p : Place) (lo hi : Atom) (dest : Dest) :
+    lowerExp scope (.slice mut_ p lo hi) dest = lowerSlice scope p lo hi dest := rfl
+theorem lowerExp_len (scope : Scope) (p : Place) (dest : Dest) :
+    lowerExp scope (.len p) dest = lowerLen scope p dest := rfl
+theorem lowerExp_mk (scope : Scope) (ty : Ty) (args : List Atom) (dest : Dest) :
+    lowerExp scope (.mk ty args) dest = lowerMk scope ty args dest := rfl
+theorem lowerExp_ctor (scope : Scope) (ty : Ty) (tag : Nat) (payload : Atom) (dest : Dest) :
+    lowerExp scope (.ctor ty tag payload) dest = lowerCtor scope ty tag payload dest := rfl
+theorem lowerExp_call (scope : Scope) (callee : Callee) (sig : Sig) (args : List Atom)
+    (dest : Dest) : lowerExp scope (.call callee sig args) dest =
+      return .seq (.tick 1) (← lowerCall scope callee sig args dest) := rfl
+theorem lowerExp_letIn (scope : Scope) (ty : Ty) (bound body : Exp) (dest : Dest) :
+    lowerExp scope (.letIn ty bound body) dest = (withinScope do
+      let home ← homeFor scope.width ty (borrowsAt 0 body); let (hc, hd) ← homeDest ty home
+      let b ← lowerExp scope bound hd; let rest ← lowerExp (scope.push ⟨ty, home, true⟩) body dest
+      return seqs [.tick 1, hc, b, rest]) := rfl
+theorem lowerExp_assign (scope : Scope) (p : Place) (rhs : Exp) (dest : Dest) :
+    lowerExp scope (.assign p rhs) dest = (do
+      let ty := (← resolvePlace scope p).ty
+      let (tc, td, ts) ← tempFor scope.width ty; let c ← lowerExp scope rhs td
+      let r ← resolvePlace scope p
+      return seqs [.tick 1, tc, c, r.code, ← copy scope.width r.ty ts r.loc.dest]) := rfl
+theorem lowerExp_seq (scope : Scope) (first second : Exp) (dest : Dest) :
+    lowerExp scope (.seq first second) dest = (do
+      let a ← lowerExp scope first .none; let b ← lowerExp scope second dest
+      return seqs [.tick 1, a, b]) := rfl
+theorem lowerExp_ite (scope : Scope) (cond : Atom) (thenBranch elseBranch : Exp) (dest : Dest) :
+    lowerExp scope (.ite cond thenBranch elseBranch) dest = (do
+      let (c, op) ← atomOperand scope cond
+      let t ← lowerExp scope thenBranch dest; let e ← lowerExp scope elseBranch dest
+      return seqs [.tick 1, c, .ite op t e]) := rfl
+theorem lowerExp_matchEnum (scope : Scope) (scrut : Place) (arms : ExpList) (dest : Dest) :
+    lowerExp scope (.matchEnum scrut arms) dest = (do
+      let r ← resolvePlace scope scrut
+      match r.ty, r.loc with
+      | .enum payloads _, .mem a o =>
+        let tag ← freshSlot; let tagW ← accessOf scope.width.bytes
+        let payOff := Layout.payloadOffset scope.width (payloads.shapes scope.width)
+        let chain ← lowerArms scope payloads arms 0 (.slot tag) (.mem a (o + payOff)) dest
+        return seqs [.tick 1, r.code, .load tag tagW (.slot a) o, chain]
+      | _, _ => refuse "a match on a value that is not an enum in memory") := rfl
+theorem lowerExp_switch (scope : Scope) (scrut : Atom) (cases : List Nat) (arms : ExpList)
+    (dflt : Exp) (dest : Dest) : lowerExp scope (.switch scrut cases arms dflt) dest = (do
+      let (c, op) ← atomOperand scope scrut; let dfltCode ← lowerExp scope dflt dest
+      let chain ← lowerCases scope cases arms dfltCode op dest
+      return seqs [.tick 1, c, chain]) := rfl
+theorem lowerExp_loop (scope : Scope) (ty : Scalar) (lo hi : Atom) (limit : Nat) (body : Exp)
+    (dest : Dest) : lowerExp scope (.loop ty lo hi limit body) dest = (do
+      let (c1, l) ← atomOperand scope lo; let (c2, h) ← atomOperand scope hi
+      let counter ← freshSlot; let bound ← freshSlot; let test ← freshSlot
+      withinScope do
+        let borrowed := borrowsAt 0 body
+        let (home, store) ← if borrowed then do
+            let off ← allocData scope.width (.scalar ty); let t ← freshSlot
+            let w ← accessOf (ty.bytes scope.width)
+            pure (Home.frame off, seqs [.frameAddr t off, .store w (.slot t) 0 (.slot counter)])
+          else pure (Home.slot counter, Flat.Stmt.skip)
+        let inner ← lowerExp { scope.push ⟨.scalar ty, home, false⟩ with inLoop := true } body .none
+        return seqs [.tick 1, c1, c2, .mov bound h, .mov counter l,
+          .block (.loop (seqs [.bin test .ult (.slot counter) (.slot bound),
+            .ite (.slot test) .skip (.br 1), store, .block inner,
+            .bin counter .add (.slot counter) (.imm 1), .br 0]))]) := rfl
+theorem lowerExp_brk (scope : Scope) (dest : Dest) : lowerExp scope .brk dest =
+    (if scope.inLoop then return .seq (.tick 1) (.br 2) else refuse "`break` outside a loop") :=
+  rfl
+theorem lowerExp_cont (scope : Scope) (dest : Dest) : lowerExp scope .cont dest =
+    (if scope.inLoop then return .seq (.tick 1) (.br 0)
+    else refuse "`continue` outside a loop") := rfl
+theorem lowerExp_ret (scope : Scope) (a : Atom) (dest : Dest) : lowerExp scope (.ret a) dest =
+    (do let (c, src, _) ← atomSrc scope a; return seqs [.tick 1, c, ← emitReturn scope src]) := rfl
+theorem lowerArms_nil (scope : Scope) (payloads : TyList) (k : Nat) (tag : Flat.Operand)
+    (payload : Src) (dest : Dest) :
+    lowerArms scope payloads .nil k tag payload dest = refuse "a match without arms" := rfl
+theorem lowerArms_cons (scope : Scope) (payloads : TyList) (arm : Exp) (rest : ExpList)
+    (k : Nat) (tag : Flat.Operand) (payload : Src) (dest : Dest) :
+    lowerArms scope payloads (.cons arm rest) k tag payload dest = (do
+      let pty ← match payloads.get? k with
+        | some t => pure t
+        | none => refuse s!"a match arm for constructor {k}, which does not exist"
+      let armCode ← withinScope do
+        let home ← homeFor scope.width pty (borrowsAt 0 arm); let (hc, hd) ← homeDest pty home
+        let bind ← copy scope.width pty payload hd
+        let body ← lowerExp (scope.push ⟨pty, home, false⟩) arm dest
+        return seqs [hc, bind, body]
+      match rest with
+      | .nil => return armCode
+      | _ =>
+        let (tc, test) ← testEq tag k
+        let others ← lowerArms scope payloads rest (k + 1) tag payload dest
+        return seqs [tc, .ite test armCode others]) := rfl
+theorem lowerCases_nil_nil (scope : Scope) (dflt : Flat.Stmt) (op : Flat.Operand)
+    (dest : Dest) : lowerCases scope [] .nil dflt op dest = return dflt := rfl
+theorem lowerCases_nil_cons (scope : Scope) (arm : Exp) (rest : ExpList) (dflt : Flat.Stmt)
+    (op : Flat.Operand) (dest : Dest) : lowerCases scope [] (.cons arm rest) dflt op dest =
+      refuse "a switch with different numbers of cases and arms" := rfl
+theorem lowerCases_cons_nil (scope : Scope) (c : Nat) (cs : List Nat) (dflt : Flat.Stmt)
+    (op : Flat.Operand) (dest : Dest) : lowerCases scope (c :: cs) .nil dflt op dest =
+      refuse "a switch with different numbers of cases and arms" := rfl
+theorem lowerCases_cons_cons (scope : Scope) (c : Nat) (cs : List Nat) (arm : Exp)
+    (rest : ExpList) (dflt : Flat.Stmt) (op : Flat.Operand) (dest : Dest) :
+    lowerCases scope (c :: cs) (.cons arm rest) dflt op dest = (do
+      let (tc, test) ← testEq op c; let armCode ← lowerExp scope arm dest
+      let others ← lowerCases scope cs rest dflt op dest
+      return seqs [tc, .ite test armCode others]) := rfl
 
 /-- The homes of a function's parameters and the code that stores, at entry, each parameter
 that lives in the data block. Parameters are numbered from the first, whose words start at slot
@@ -949,6 +1080,8 @@ structure Params where
 def lowerParams (width : Width) (body : Exp) :
     List Ty → List ParamClass → Nat → Nat → M Params
   | [], [], _, _ => return ⟨[], .skip⟩
+  | [], _ :: _, _, _ => refuse "a signature with the wrong number of parameter classes"
+  | _ :: _, [], _, _ => refuse "a signature with the wrong number of parameter classes"
   | ty :: tys, cls :: clss, slot, count => do
     -- the de Bruijn index of this parameter in the body is the number of parameters after it
     let after := tys.length
@@ -970,11 +1103,11 @@ def lowerParams (width : Width) (body : Exp) :
       | .word bytes, _ => do
         let off ← allocData width ty
         let t ← freshSlot
-        pure (⟨ty, .frame off, false⟩, seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
+        pure (⟨ty, .frame off, false⟩,
+          seqs [.frameAddr t off, ← wordToBytes bytes (.slot slot) t 0])
       | .wide, _ => refuse "a scalar parameter wider than a word, which only a 32-bit target has"
     let rest ← lowerParams width body tys clss (slot + cls.wordCount) count
     return ⟨v :: rest.vars, .seq entry rest.entry⟩
-  | _, _, _, _ => refuse "a signature with the wrong number of parameter classes"
 
 /-- The calls of Millipede functions a term makes, with their signatures. -/
 def callSites : Exp → List (String × Sig)
@@ -1040,7 +1173,8 @@ def lowerFn (width : Width) (f : Core.Fn) : Except String Flat.Fn := do
     return { name := f.name, params := conv.argWords, results := conv.resultWords,
              slots := alloc.nextSlot, dataBytes := Layout.roundUp alloc.dataMax alloc.dataAlign,
              dataAlign := alloc.dataAlign, body, work := alloc.work,
-             hiddenResult := Convention.hiddenOf width f.sig, hiddenCalls := hiddenCalls width f.body }
+             hiddenResult := Convention.hiddenOf width f.sig,
+             hiddenCalls := hiddenCalls width f.body }
 
 /-- The symbols a Flat statement calls. -/
 def stmtCallees : Flat.Stmt → List String

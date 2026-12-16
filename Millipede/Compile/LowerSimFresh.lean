@@ -28,7 +28,11 @@ namespace Millipede.Lower
 does from the state after it. -/
 theorem M.bind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {r : β} :
     (m >>= f) a = .ok (r, a') ↔ ∃ x a₁, m a = .ok (x, a₁) ∧ f x a₁ = .ok (r, a') := by
-  rcases h : m a with _ | ⟨x, a₁⟩ <;> simp_all [bind, StateT.bind, Except.bind, and_assoc]
+  constructor
+  · intro hm; cases h : m a with
+    | error e => simp only [bind, StateT.bind, Except.bind, h, reduceCtorEq] at hm
+    | ok p => exact ⟨p.1, p.2, rfl, by simpa only [bind, StateT.bind, Except.bind, h] using hm⟩
+  · rintro ⟨x, a₁, hx, hf⟩; simp only [bind, StateT.bind, Except.bind, hx, hf]
 
 /-- A lowering step that is `pure` gives its value and keeps the allocation state. -/
 theorem M.pure_ok {α : Type} {x r : α} {a a' : Alloc} :
@@ -177,7 +181,12 @@ theorem Holds.congr {homeOf : Path → Option PathHome} {cell : Cell} {v : Val}
     Holds width homeOf fst' cell v := by
   unfold Holds at h ⊢
   unfold Cell.slots at slots
-  split at h <;> simp_all [SliceHolds]
+  cases hp : cell.place <;> simp only [hp] at h ⊢
+  · exact h
+  · rcases h with ⟨ad, w, hw, eq⟩; exact ⟨ad, w, hw, (slots _ (by simp [hp])).trans eq⟩
+  · simp only [SliceHolds] at h ⊢
+    rw [slots _ (by simp [hp]), slots _ (by simp [hp])]; exact h
+  · rw [mem]; exact h
 
 /-- `Inv` reads only the slots of the cells and the hidden pointer, the memory, the world and the
 data block's address of the Flat state, so a state that agrees with it on those keeps it. -/
@@ -219,7 +228,8 @@ theorem Keeps.restart (h : Keeps run scope alloc ty dest fst₀' fst)
 theorem destCell_congr {width : Nat} {fst fst' : Flat.State width} {ty : Ty}
     (slots : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) : destCell fst' ty dest =
     destCell fst ty dest := by
-  cases dest <;> simp_all [destCell, destReads]
+  cases dest <;> simp only [destCell, destReads, List.mem_singleton] at slots ⊢
+  rw [slots _ rfl]
 
 /-- What a part that writes no destination leaves alone, followed by what the rest leaves alone
 from a later allocation state, is left alone by both, when the rest's destination keeps its
@@ -244,8 +254,8 @@ theorem Finish.fueled (h : Finish run scope alloc ty dest fst₀ out o) : o ≠ 
 /-- A term finishes from one state as from another with the same frame and memory, such as the
 state before its tick. -/
 theorem Finish.restart (h : Finish run scope alloc ty dest fst₀' out o)
-    (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) : Finish run scope alloc ty  dest
-    fst₀ out o := by
+    (frame : fst₀'.frame = fst₀.frame) (mem : fst₀'.mem = fst₀.mem) :
+    Finish run scope alloc ty dest fst₀ out o := by
   cases o <;> first | exact h | exact ⟨h.1.restart frame mem, h.2⟩
 
 /-- A term finishes normally at a state with more cost, within what Core's steps allow. -/
@@ -272,7 +282,8 @@ theorem Finish.uncharge {d : Nat} (h : Finish run scope alloc ty dest fst₀ out
     exact ⟨⟨keeps.slots, keeps.bytes⟩, sig,
       by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost)⟩
   | .ret vals fst, ⟨v, sig, returns, inv⟩ =>
-    exact ⟨v, sig, returns, by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost)⟩
+    exact ⟨v, sig, returns,
+      by simpa using inv.withCost (Nat.le_trans (Nat.le_add_right _ d) inv.cost)⟩
 
 /-- What a term whose code runs a prefix and then a part needs of the prefix. This is proof-only
 evidence. -/
@@ -347,7 +358,9 @@ theorem DestOk.none {ty : Ty} : DestOk run scope alloc fst ty .none where
 /-- A slot a destination's address is read from is one of its slots that it does not write. -/
 theorem destReads_slots {dest : Dest} {n : Nat} (h : n ∈ destReads dest) :
     n ∈ destSlots dest ∧ n ∉ destWrites dest := by
-  cases dest <;> simp_all [destReads, destSlots, destWrites]
+  cases dest <;> simp only [destReads, destSlots, destWrites, List.mem_singleton, List.not_mem_nil,
+    not_false_eq_true, and_true] at h ⊢
+  exact h
 
 /-- A term that writes a destination leaves alone the slot of the destination's address, which is
 a fresh temporary that no cell occupies. -/
@@ -410,7 +423,8 @@ temporaries. -/
 theorem OnlyFresh.operand {width : Nat} {fst fst' : Flat.State width} (h : OnlyFresh alloc fst fst')
     {op : Flat.Operand} (below : ∀ k, op = .slot k → k < alloc.nextSlot) :
     op.eval fst'.frame = op.eval fst.frame := by
-  cases op <;> simp_all [Flat.Operand.eval, h.slots]
+  cases op <;> simp only [Flat.Operand.eval]
+  exact h.slots _ (below _ rfl)
 
 /-- Code that changes only temporaries keeps `Inv`, whose cells lie below the first free slot. -/
 theorem OnlyFresh.inv (h : OnlyFresh alloc fst fst') (inv : Inv run scope alloc st fst) : Inv run
@@ -430,7 +444,9 @@ theorem OnlyFresh.keeps (h : OnlyFresh alloc fst fst') : Keeps run scope alloc t
 theorem readNat_eq_bytesToNat (mem : Memory) (addr count : Nat) : mem.readNat addr count =
     Layout.bytesToNat (mem.readBytes addr count) := by
   unfold Memory.readNat Memory.readBytes
-  induction List.range count <;> simp_all [Layout.bytesToNat]; omega
+  induction List.range count with
+  | nil => rfl
+  | cons x xs ih => simp only [List.foldr_cons, List.map_cons, Layout.bytesToNat]; rw [ih]; omega
 
 /-- The operand `atomOperand` gives a scalar atom holds the atom's word after the operand's code
 runs, and the code changes only temporaries. -/
@@ -448,7 +464,9 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
     simp only [atomSrc, M.pure_ok, Prod.mk.injEq] at srcOk rest
     obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := srcOk; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := rest
     simp only [Atom.eval] at value
-    exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by split at value <;> simp_all [Flat.Operand.eval]⟩
+    exact ⟨1, fst, rfl, OnlyFresh.refl _ _, by
+      split at value <;> simp only [Option.some.injEq, reduceCtorEq] at value
+      obtain ⟨rfl, rfl⟩ := value; rfl⟩
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : scope.vars[idx]? with
@@ -456,7 +474,9 @@ theorem atomOperand_word (inv : Inv run scope alloc st fst) {a : Atom} {code : F
     | some v =>
     -- the variable's cell holds its number
     have cell : (cellsOf run scope)[idx]? = some (varCell run.dataAddr v) := by
-      grind [cellsOf, List.getElem?_append_left, List.getElem?_eq_some_iff]
+      have hlt : idx < (scope.vars.map (varCell run.dataAddr)).length := by
+        simp [(List.getElem?_eq_some_iff.1 hv).1]
+      simp [cellsOf, List.getElem?_append_left hlt, hv]
     have holds := inv.cells.2 idx _ _ cell value
     simp only [atomSrc, varSrc, hv] at srcOk
     cases home : v.home with

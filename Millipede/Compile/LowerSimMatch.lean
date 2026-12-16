@@ -98,7 +98,8 @@ theorem armsTy_at {ctx : Check.Ctx} : ∀ {payloads : TyList} {arms : ExpList} {
       | nil => simp [armAt] at at_
       | cons a' rest =>
       obtain ⟨_, -, tr, hr, joined⟩ := by simpa only [Check.armsTy, except_bind_ok] using h
-      obtain ⟨tk, typed, same⟩ := armsTy_at hr (by simpa [armAt] using at_) (by simpa [TyList.get?] using hk)
+      obtain ⟨tk, typed, same⟩ :=
+        armsTy_at hr (by simpa [armAt] using at_) (by simpa [TyList.get?] using hk)
       exact ⟨tk, typed, fun t ht => (join_some joined).2 t (same t ht)⟩
   | .nil, _, _, _, _, _, _, _, hk => by simp [TyList.get?] at hk
   | .cons _ _, .nil, _, _, _, _, _, at_, _ => by simp [armAt] at at_
@@ -147,7 +148,9 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
     cases rest with
     | nil =>
       obtain rfl : n = k := by
-        have : n - k = 0 := by cases h : n - k <;> simp_all [armAt]
+        have : n - k = 0 := by
+          cases h : n - k <;> simp only [h, armAt, Option.isSome_none, Bool.false_eq_true] at hsome
+          rfl
         omega
       exact armOk arm m m' code (by simp [armAt]) whole (Alloc.Grows.refl _)
         (Alloc.Grows.refl _) fst (OnlyFresh.refl _ _)
@@ -157,16 +160,17 @@ theorem arms_ends {scope : Scope} {payloads : TyList} {op : Flat.Operand} {paylo
       rest'
     have single : lowerArms scope payloads (.cons arm .nil) k op payload dest m =
         .ok (armCode, a₁) := by
-      simp only [lowerArms, hk, M.bind_ok, M.pure_ok]; exact ⟨_, _, ⟨rfl, rfl⟩, _, _, armLow, rfl, rfl⟩
+      simp only [lowerArms_cons, hk, M.bind_ok, M.pure_ok]
+      exact ⟨_, _, ⟨rfl, rfl⟩, _, _, armLow, rfl, rfl⟩
     have gArm : Alloc.Grows m a₁ := lowerArms_grows _ _ _ _ _ _ _ _ _ _ single
     have gOthers := lowerArms_grows _ _ _ _ _ _ _ _ _ _ othersOk
     have grows₁ : Alloc.Grows m { a₁ with nextSlot := a₁.nextSlot + 1 } :=
-      gArm.trans (by constructor <;> simp <;> omega)
+      gArm.trans (Alloc.Grows.bump a₁ 1)
     refine ready.test gArm.slots (by have := ready.small; omega) fun fst₁ fresh₁ word => ?_
     by_cases same : n = k
     · subst same
       simpa using armOk arm m a₁ armCode (by simp [armAt]) single (Alloc.Grows.refl _)
-        ((by constructor <;> simp <;> omega : Alloc.Grows a₁ _).trans gOthers) fst₁ fresh₁
+        ((Alloc.Grows.bump a₁ 1).trans gOthers) fst₁ fresh₁
     simpa [same] using ih _ _ others fst₁ othersOk
       ⟨ready.bits, word, fun j h => Nat.lt_of_lt_of_le (ready.below j h) grows₁.slots,
         ready.small, by simp⟩
@@ -187,7 +191,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   have bits := before.inv.runOk.bits
   have sw := before.inv.scopeWidth
   have lowered := before.lowered
-  obtain ⟨r, m₁, rOk, rest⟩ := by simpa only [lowerExp, M.bind_ok] using lowered
+  obtain ⟨r, m₁, rOk, rest⟩ := by
+    simpa only [lowerExp_matchEnum, M.bind_ok] using lowered
   have typed := before.typed
   obtain ⟨t, typedP, armsTyOk⟩ := by simpa only [Check.typeOf, except_bind_ok] using typed
   obtain ⟨_, borrowed⟩ := before.borrowed
@@ -217,7 +222,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
   have g₁ := grows_resolvePlace _ _ _ _ _ rOk
   rcases r with ⟨code, loc, rty⟩
   simp only at rest found armsTyOk borrowedArms
-  cases rty <;> cases loc <;> simp only [M.refuse_ok] at rest
+  cases rty <;> cases loc <;> first | exact (M.refuse_ok.1 rest).elim | skip
   rename_i payloads lin a o
   simp only [M.bind_ok, freshSlot_ok, M.pure_ok] at rest armsTyOk borrowedArms
   obtain ⟨_, _, ⟨rfl, rfl⟩, tagW, _, tagOk, chain, _, chainOk, lowCode, rfl⟩ := rest
@@ -261,7 +266,7 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
     (fun arm₀ m₀ m₀' armCode hat₀ lowA g₀ g₁' fst' freshT => by
       simp only [Nat.sub_zero, hat, Option.some.injEq] at hat₀
       subst hat₀
-      simp only [lowerArms, hk, M.bind_ok, M.pure_ok] at lowA
+      simp only [lowerArms_cons, hk, M.bind_ok, M.pure_ok] at lowA
       obtain ⟨_, _, ⟨rfl, rfl⟩, armCode', aW, withinOk, rfl, rfl⟩ := lowA
       obtain ⟨aIn, inner, rfl⟩ := withinScope_ok withinOk
       simp only [M.bind_ok] at inner
@@ -316,7 +321,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
             simp only [nv] at this
             omega } bindOk
       have unitImp : pty = .unit → payload = .unit := fun h => by
-        subst h; cases payload <;> simp_all [Ty.encodeIn]
+        subst h; cases payload <;>
+          simp only [Ty.encodeIn, Option.some.injEq, reduceCtorEq] at penc; rfl
       obtain ⟨keepsB, -, invB, holdsB⟩ := stored_finish readyH stored unitImp
       -- the arm runs from the state charged for the copy's word loops, which the step pays for
       let fstR : Flat.State width.bits := { fstB with cost := fstB.cost + charged }
@@ -365,7 +371,8 @@ theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpList}
       exact Ends.seqs_cons reachH (Ends.seqs_cons reachB ⟨fin.fueled, fuelBody, rfl⟩))
   obtain ⟨-, fuel, exec⟩ : Ends run.flat low.code fst o' := by
     rw [← lowCode]
-    exact Ends.seqs_cons (Reaches.tick fst 1) (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))
+    exact Ends.seqs_cons (Reaches.tick fst 1)
+      (Ends.seqs_cons found.reach (Ends.seqs_cons load ends))
   exact ⟨fuel, by rw [exec]; exact goal⟩
 
 end Millipede.Lower.Sim

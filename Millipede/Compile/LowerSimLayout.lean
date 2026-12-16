@@ -23,38 +23,53 @@ open Millipede.Core
 
 /-- The offset after a structure's fields is at least the offset they start from. -/
 theorem fieldsEnd_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
-    ∀ o, o ≤ Layout.fieldsEnd ss o := by
-  induction ss <;> grind [Layout.fieldsEnd, Layout.roundUp_ge]
+    ∀ o, o ≤ Layout.fieldsEnd ss o := fun o => match ss with
+  | [] => by simp [Layout.fieldsEnd]
+  | t :: ss => Nat.le_trans (Layout.roundUp_ge o t.align (pos t (by simp)))
+    (Nat.le_trans (Nat.le_add_right _ _) (fieldsEnd_ge ss (fun s h => pos s (by simp [h])) _))
 
 /-- A field starts at or after the offset the fields start from. -/
 theorem fieldOffsets_ge (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
-    ∀ (o k off : Nat), (Layout.fieldOffsets ss o)[k]? = some off → o ≤ off := by
-  induction ss <;> intro o k off hoff <;> cases k <;> grind [Layout.fieldOffsets, Layout.roundUp_ge]
+    ∀ (o k off : Nat), (Layout.fieldOffsets ss o)[k]? = some off → o ≤ off := fun o k off h =>
+  match ss, k with
+  | [], _ => by simp [Layout.fieldOffsets] at h
+  | t :: _, 0 => by
+    simp only [Layout.fieldOffsets, List.getElem?_cons_zero, Option.some.injEq] at h
+    exact h ▸ Layout.roundUp_ge o t.align (pos t (by simp))
+  | t :: ss, k + 1 => Nat.le_trans (Nat.le_trans (Layout.roundUp_ge o t.align (pos t (by simp)))
+    (Nat.le_add_right _ _)) (fieldOffsets_ge ss (fun s h => pos s (by simp [h])) _ k off h)
 
 /-- A field ends before the fields' end. -/
 theorem fieldOffsets_le (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
     ∀ (o k off : Nat) (s : Shape), (Layout.fieldOffsets ss o)[k]? = some off → ss[k]? = some s →
-      off + s.size ≤ Layout.fieldsEnd ss o := by
-  induction ss <;> intro o k off s hoff hs <;> cases k <;>
-    grind [Layout.fieldOffsets, Layout.fieldsEnd, fieldsEnd_ge]
+      off + s.size ≤ Layout.fieldsEnd ss o := fun o k off s hoff hs => match ss, k with
+  | [], _ => by simp [Layout.fieldOffsets] at hoff
+  | _ :: ss, 0 => by
+    simp only [Layout.fieldOffsets, List.getElem?_cons_zero, Option.some.injEq] at hoff hs
+    subst hoff hs; exact fieldsEnd_ge ss (fun s h => pos s (by simp [h])) _
+  | _ :: ss, k + 1 => fieldOffsets_le ss (fun s h => pos s (by simp [h])) _ k off s hoff hs
 
 /-- An earlier field ends before a later one starts. -/
 theorem fieldOffsets_apart (ss : List Shape) (pos : ∀ s ∈ ss, 0 < s.align) :
-    ∀ (o k₁ k₂ off₁ off₂ : Nat) (s₁ : Shape), k₁ < k₂ → (Layout.fieldOffsets ss o)[k₁]? = some off₁ →
-      ss[k₁]? = some s₁ → (Layout.fieldOffsets ss o)[k₂]? = some off₂ → off₁ + s₁.size ≤ off₂ := by
-  induction ss with
-  | nil => simp
-  | cons t ss ih =>
-    intro o k₁ k₂ off₁ off₂ s₁ lt h₁ hs h₂
-    have := fieldOffsets_ge ss fun s h => pos s (by simp [h])
-    cases k₁ <;> cases k₂ <;> grind [Layout.fieldOffsets]
+    ∀ (o k₁ k₂ off₁ off₂ : Nat) (s₁ : Shape), k₁ < k₂ →
+      (Layout.fieldOffsets ss o)[k₁]? = some off₁ → ss[k₁]? = some s₁ →
+      (Layout.fieldOffsets ss o)[k₂]? = some off₂ → off₁ + s₁.size ≤ off₂ :=
+  fun o k₁ k₂ off₁ off₂ s₁ lt h₁ hs h₂ => match ss, k₁, k₂ with
+  | [], _, _ => by simp [Layout.fieldOffsets] at h₁
+  | _ :: ss, 0, k₂ + 1 => by
+    simp only [Layout.fieldOffsets, List.getElem?_cons_zero, List.getElem?_cons_succ,
+      Option.some.injEq] at h₁ hs h₂
+    subst h₁ hs; exact fieldOffsets_ge ss (fun s h => pos s (by simp [h])) _ k₂ off₂ h₂
+  | _ :: ss, k₁ + 1, k₂ + 1 =>
+    fieldOffsets_apart ss (fun s h => pos s (by simp [h])) _ k₁ k₂ off₁ off₂ s₁ (by omega) h₁ hs h₂
+  | _ :: _, _, 0 => by omega
 
 /-- The field of a structure type at a number has its shape among the fields' shapes. -/
 theorem TyList.shapes_get (width : Width) :
     ∀ (fields : TyList) (k : Nat) (fty : Ty), fields.get? k = some fty →
       (fields.shapes width)[k]? = some (fty.shape width)
   | .nil, _, _, h => by simp [TyList.get?] at h
-  | .cons t _, 0, _, h => by simp_all [TyList.get?, TyList.shapes]
+  | .cons t _, 0, _, h => by simp only [TyList.get?, Option.some.injEq] at h; subst h; rfl
   | .cons _ ts, k + 1, fty, h => by
     simpa [TyList.shapes] using TyList.shapes_get width ts k fty (by simpa [TyList.get?] using h)
 
@@ -88,7 +103,12 @@ def partAt (width : Width) : Ty → Nat → Option (Nat × Ty)
 theorem selAddr_cons (width : Width) (ty : Ty) (addr k : Nat) (rest : List Nat) :
     selAddr width ty addr (k :: rest) =
       (partAt width ty k).bind fun p => selAddr width p.2 (addr + p.1) rest := by
-  cases ty <;> simp only [selAddr, partAt, Option.bind_none] <;> (try split) <;> simp_all
+  cases ty with
+  | arr _ _ => simp only [selAddr, partAt]; split <;> rfl
+  | struct fields _ =>
+    simp only [selAddr, partAt]
+    cases fields.get? k <;> cases (fields.fieldOffsets width)[k]? <;> rfl
+  | _ => rfl
 
 /-- A selection of selections is the second applied to the part the first selects. -/
 theorem selAddr_append (width : Width) : ∀ (s r : List Nat) (ty : Ty) (addr : Nat),
@@ -152,7 +172,8 @@ def runIn (width : Width) (ty : Ty) (addr : Nat) : Option (Nat × Nat) → Optio
 
 /-- What a run passes lies inside its place. -/
 theorem runIn_within {width : Width} {ty : Ty} {addr lo len : Nat} {run : Option (Nat × Nat)}
-    (h : runIn width ty addr run = some (lo, len)) : addr ≤ lo ∧ lo + len ≤ addr + ty.size width := by
+    (h : runIn width ty addr run = some (lo, len)) :
+    addr ≤ lo ∧ lo + len ≤ addr + ty.size width := by
   unfold runIn at h
   repeat' split at h
   all_goals cases h
@@ -171,13 +192,15 @@ theorem runIn_some {width : Width} {ty : Ty} {addr start len lo n : Nat}
   exact ⟨_, _, rfl, ‹_›, rfl, rfl⟩
 
 /-- Two lists neither of which is a prefix of the other part ways after a common prefix. -/
-theorem parting {α : Type} [DecidableEq α] : ∀ (l₁ l₂ : List α), ¬ l₁ <+: l₂ → ¬ l₂ <+: l₁ →
+theorem parting {α : Type} : ∀ (l₁ l₂ : List α), ¬ l₁ <+: l₂ → ¬ l₂ <+: l₁ →
     ∃ c k₁ r₁ k₂ r₂, k₁ ≠ k₂ ∧ l₁ = c ++ k₁ :: r₁ ∧ l₂ = c ++ k₂ :: r₂
   | [], _, h, _ | _ :: _, [], _, h => absurd (List.nil_prefix) h
   | x :: xs, y :: ys, h₁, h₂ => by
+    classical
     by_cases xy : x = y
     · subst xy
-      obtain ⟨c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩ := parting xs ys (by simpa using h₁) (by simpa using h₂)
+      obtain ⟨c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩ :=
+        parting xs ys (by simpa using h₁) (by simpa using h₂)
       exact ⟨x :: c, k₁, r₁, k₂, r₂, ne, rfl, rfl⟩
     · exact ⟨[], x, xs, y, ys, xy, rfl, rfl⟩
 
@@ -204,49 +227,34 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
   | nil =>
     cases sb
     simp only [Borrow.NoAlias.Span.meetAtPath, Borrow.NoAlias.Span.nonempty] at meet
-    generalize a.run = x at ra meet
-    generalize b.run = y at rb meet
-    rcases x with _ | ⟨s, n⟩ <;> rcases y with _ | ⟨t, m⟩
+    cases hx : a.run <;> cases hy : b.run <;> simp only [hx, hy] at ra rb meet
     · simp at meet
     · obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some rb; simp at meet; simp [meet]
     · obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some ra; simp at meet; simp [meet]
-    · obtain ⟨elem, count, rfl, -, rfl, rfl⟩ := runIn_some ra
-      obtain ⟨elem', count', ty, -, rfl, rfl⟩ := runIn_some rb
-      cases ty
+    · obtain ⟨elem, _, rfl, -, rfl, rfl⟩ := runIn_some ra
+      obtain ⟨_, _, h, -, rfl, rfl⟩ := runIn_some rb; cases h
       simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_lt] at meet
-      dsimp only
       rcases meet with le | le <;>
         have := Nat.mul_le_mul_right (Ty.size width elem) le <;> rw [Nat.add_mul] at this <;> omega
   | cons idx r =>
-    simp only [Bool.and_eq_false_iff] at meet
-    rcases meet with out | empty
-    · -- the place of `b` lies in an element of `a`'s array outside `a`'s run
-      unfold Borrow.NoAlias.Span.hasElem at out
-      generalize a.run = x at ra out
-      rcases x with _ | ⟨start, len⟩
+    rcases Bool.and_eq_false_iff.1 meet with out | empty
+    · unfold Borrow.NoAlias.Span.hasElem at out
+      cases hx : a.run <;> simp only [hx] at ra out
       · cases out
-      obtain ⟨elem, count, rfl, -, rfl, rfl⟩ := runIn_some ra
-      rw [selAddr_cons] at sb
-      obtain ⟨⟨off, pt⟩, hp, hr⟩ := Option.bind_eq_some_iff.1 sb
-      simp only [partAt] at hp
-      split at hp <;> cases hp
-      have := selAddr_within width r elem _ B tb hr
-      have := runIn_within rb
+      obtain ⟨elem, _, rfl, -, rfl, rfl⟩ := runIn_some ra
+      obtain ⟨⟨off, pt⟩, hp, hr⟩ := Option.bind_eq_some_iff.1 (by rwa [selAddr_cons] at sb)
+      simp only [partAt] at hp; split at hp <;> cases hp
+      have := selAddr_within width r elem _ B tb hr; have := runIn_within rb
       simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at out
       rcases out with lt | le
-      · refine .inr (.inr (.inr ?_))
-        have : (idx + 1) * elem.size width ≤ start * elem.size width := Nat.mul_le_mul_right _ lt
+      · have := Nat.mul_le_mul_right (elem.size width) lt
         rw [Nat.succ_mul] at this; omega
-      · refine .inr (.inr (.inl ?_))
-        have : (start + len) * elem.size width ≤ idx * elem.size width := Nat.mul_le_mul_right _ le
+      · have := Nat.mul_le_mul_right (elem.size width) le
         rw [Nat.add_mul] at this; omega
-    · -- `b` passes nothing
-      simp only [Borrow.NoAlias.Span.nonempty] at empty
-      generalize b.run = y at rb empty
-      rcases y with _ | ⟨start, len⟩
+    · simp only [Borrow.NoAlias.Span.nonempty] at empty
+      cases hy : b.run <;> simp only [hy] at rb empty
       · cases empty
-      obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some rb
-      simp at empty; simp [empty]
+      obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some rb; simp at empty; simp [empty]
 
 /-- Two spans in one cell that do not overlap share no byte. -/
 theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoAlias.Span}

@@ -259,9 +259,9 @@ structure Represents (width : Width) (free : Nat → Bool) (sig : Sig) (conv : C
   untouched : Untouched free spans mem out.mem
 
 /-- A Flat meaning realises a Core meaning for a signature, given the free stack `free`: for
-every call whose words fit in a machine word and, with memory, represent the Core arguments, whose memory has no region that
-covers the free stack, and whose Core call gives back a result, the Flat meaning gives back an
-outcome that represents it. -/
+every call whose words fit in a machine word and, with memory, represent the Core arguments, whose
+memory has no region that covers the free stack, and whose Core call gives back a result, the Flat
+meaning gives back an outcome that represents it. -/
 def Realises (width : Width) (free : Nat → Bool) (sig : Sig) (core : FnMeaning)
     (flat : World → List Nat → Memory → CallOutcome width.bits → Prop) : Prop :=
   ∀ (conv : Convention), Convention.ofSig width sig = .ok conv →

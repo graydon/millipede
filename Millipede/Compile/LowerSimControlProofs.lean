@@ -1,9 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimInv
-public import Millipede.Compile.LowerSimFresh
 public import Millipede.Compile.LowerSimScope
-public import Millipede.Compile.LowerSimBytes
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -26,12 +23,14 @@ theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {
     {msg : String} (h : (if scope.inLoop = true then
       (pure ((Flat.Stmt.tick 1).seq (Flat.Stmt.br depth)) : M Flat.Stmt) else refuse msg) before =
         .ok (code, after)) : code = (Flat.Stmt.tick 1).seq (Flat.Stmt.br depth) := by
-  split at h <;> simp_all [M.pure_ok]
+  split at h
+  · obtain ⟨rfl, -⟩ := M.pure_ok.1 h; rfl
+  · exact (M.refuse_ok.1 h).elim
 
 /-- `break` simulates: its code charges one unit and branches by `br 2`. -/
 theorem brk_sim (width : Width) : ExpSim width .brk := by
   intro run low chk st fst out before eval
-  have lowered := before.lowered; simp only [lowerExp] at lowered
+  have lowered := before.lowered; rw [lowerExp_brk] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inl ⟨rfl, rfl⟩, before.inv.tick⟩⟩
@@ -39,7 +38,7 @@ theorem brk_sim (width : Width) : ExpSim width .brk := by
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
 theorem cont_sim (width : Width) : ExpSim width .cont := by
   intro run low chk st fst out before eval
-  have lowered := before.lowered; simp only [lowerExp] at lowered
+  have lowered := before.lowered; rw [lowerExp_cont] at lowered
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
   exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
     .inr ⟨rfl, rfl⟩, before.inv.tick⟩⟩
@@ -53,7 +52,7 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
     (simSecond : ExpSim width second) : ExpSim width (.seq first second) := by
   intro run low chk st fst out before eval
   obtain ⟨codeFirst, mid, lowFirst, codeSecond, _, lowSecond, code, rfl⟩ := by
-    simpa only [lowerExp, M.bind_ok, M.pure_ok, seqs] using before.lowered
+    simpa only [lowerExp_seq, M.bind_ok, M.pure_ok, seqs] using before.lowered
   obtain ⟨tyFirst, typedFirst, typedSecond⟩ := by
     simpa only [Check.typeOf, except_bind_ok] using before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
@@ -93,8 +92,10 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
       { lowered := lowSecond, fits := before.fits, workFits := before.workFits
         typed := by
           subst isSome; simp only at typedSecond
-          split at typedSecond <;>
-            simp_all [throw, throwThe, MonadExceptOf.throw, bind, Except.bind]
+          split at typedSecond
+          · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind,
+              reduceCtorEq] at typedSecond
+          · exact typedSecond
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
         inv := invFirst.realloc (before.inv.allocated.grow growsFirst)
@@ -181,7 +182,14 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
 /-- The common type of two branches is each one's whenever that is some type. -/
 theorem join_some {a b c : Option Ty} {what : String} (h : Check.join a b what = .ok c) :
     (∀ t, a = some t → c = some t) ∧ ∀ t, b = some t → c = some t := by
-  unfold Check.join at h; split at h <;> (try split at h) <;> simp_all
+  unfold Check.join at h
+  cases a <;> cases b <;> dsimp only at h
+  · exact ⟨nofun, nofun⟩
+  · simp only [Except.ok.injEq] at h; exact ⟨nofun, fun _ ht => ht ▸ h.symm⟩
+  · simp only [Except.ok.injEq] at h; exact ⟨fun _ ht => ht ▸ h.symm, nofun⟩
+  · split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+    exact ⟨fun _ ht => (by cases ht; exact h.symm),
+      fun _ ht => (by cases ht; exact (beq_iff_eq.1 ‹_›).symm ▸ h.symm)⟩
 
 /-- A conditional simulates when its branches do. The condition's code changes only temporaries
 and leaves the condition's word in its operand, so the Flat `ite` runs the branch Core runs, and
@@ -191,7 +199,7 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
     ExpSim width (.ite cond thenBranch elseBranch) := by
   intro run low chk st fst out before eval
   have lowered := before.lowered
-  simp only [lowerExp, M.bind_ok, M.pure_ok, seqs] at lowered
+  simp only [lowerExp_ite, M.bind_ok, M.pure_ok, seqs] at lowered
   obtain ⟨⟨condCode, op⟩, afterCond, condOk, thenCode, afterThen, thenOk, elseCode, _, elseOk,
     code, rfl⟩ := lowered
   obtain ⟨-, -, tyThen, typedThen, tyElse, typedElse, join⟩ := by
@@ -211,7 +219,11 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
   | none => simp [condValue] at eval
   | some n =>
   have condEval : cond.eval width st.cells = some (.scalar .bool n) := by
-    unfold Atom.evalScalar at condValue; split at condValue <;> simp_all
+    unfold Atom.evalScalar at condValue
+    cases hev : cond.eval width st.cells <;> simp only [hev, reduceCtorEq] at condValue
+    rename_i v; cases v <;> simp only [reduceCtorEq] at condValue
+    split at condValue <;> simp only [Option.some.injEq, reduceCtorEq] at condValue
+    next eq => rw [eq, condValue]
   obtain ⟨fuelCond, fstCond, execCond, fresh, opWord⟩ :=
     atomOperand_word (before.inv.tick) condOk condEval
   rw [condValue] at eval
