@@ -111,53 +111,44 @@ mp def fn (x : Nat → Nat) : Unit := ()
 mp def unknown (x : &mut Foo UInt8) : Unit := ()
 
 /-! The signed and 32-bit integers. An `Int64` is held as its two's-complement bits, so a negative
-numeral is a literal of its bits, and a contract reads an `Int64` as its integer. A conversion
-between `Int64` and a word either keeps the integer, with the obligation that the target holds it,
-or reinterprets the bits. -/
+numeral is a literal of its bits, and a contract reads an `Int64` as its integer. An `Int32` is
+held as its 32-bit pattern, sign-extended in its word. A `UInt32` shifts as a word does, at 32 bits.
+Every two integer types convert: with the obligation that the target holds the value where it may
+not, without one where the target is wider, and by `bitsToInt64`, `bitsToUInt64`, `bitsToInt32`,
+and `bitsToUInt32` between the bits of same-width types. -/
 
-mp def negate (x : Int64) requires -100 ≤ x ∧ x ≤ 100 : Int64 := x * -1
-mp def half (x : Int64) : Int64 := x >>> 1
-mp def quot (x : Int64) (y : Int64) requires y ≠ 0 ∧ y ≠ -1 : Int64 := x / y
-mp def below (x : Int64) : Bool := x < -1
-mp def wide (x : UInt32) : UInt64 := x.toUInt64
-mp def narrow (x : UInt64) requires x < 2 ^ 32 : UInt32 := x.toUInt32
-mp def signedOf (x : UInt64) : Int64 := bitsToInt64 x
-mp def wordOf (x : Int64) : UInt64 := bitsToUInt64 x
-mp def toSize (x : Int64) requires 0 ≤ x ∧ x ≤ 4294967295 : usize := x.toUsize
+mp def int64Ops (x : Int64) (y : Int64) (z : Int64)
+    requires -100 ≤ z ∧ z ≤ 100 ∧ y ≠ 0 ∧ y ≠ -1 : Bool := do
+  let _ := z * -1; let _ := x >>> 1; let _ := x / y; x < -1
 
-/-! An `Int32` is held as its 32-bit pattern, sign-extended in its word. -/
+mp def int32Ops (x : Int32) (z : Int32) requires -100 ≤ z ∧ z ≤ 100 : Bool := do
+  let _ := z * -1; let _ := x >>> 1; let _ := ~~~x; x < -1
 
-mp def negate32 (x : Int32) requires -100 ≤ x ∧ x ≤ 100 : Int32 := x * -1
-mp def half32 (x : Int32) : Int32 := x >>> 1
-mp def below32 (x : Int32) : Bool := x < -1
-mp def flip32 (x : Int32) : Int32 := ~~~x
-mp def wide32 (x : Int32) : Int64 := x.toInt64
-mp def narrow32 (x : Int64) requires -2147483648 ≤ x ∧ x ≤ 2147483647 : Int32 := x.toInt32
+mp def u32Shifts (x : UInt32) (k : UInt32) requires k < 32 : UInt32 := do
+  let _ := x <<< k; x >>> 3
 
-/-! A `UInt32` shifts as a word does, at 32 bits. Every two integer types convert: with the
-obligation that the target holds the value where it may not, without one where the target is
-wider, and by `bitsToInt32` and `bitsToUInt32` between the bits of the 32-bit types. -/
+mp def bitCasts (w : UInt64) (s : Int64) (u : UInt32) (i : Int32) : UInt32 := do
+  let _ := bitsToInt64 w; let _ := bitsToUInt64 s; let _ := bitsToInt32 u; bitsToUInt32 i
 
-mp def shl32 (x : UInt32) (k : UInt32) requires k < 32 : UInt32 := x <<< k
-mp def shr32 (x : UInt32) : UInt32 := x >>> 3
-mp def byteTo32 (x : UInt8) : UInt32 := x.toUInt32
-mp def byteToInt32 (x : UInt8) : Int32 := x.toInt32
-mp def byteToInt64 (x : UInt8) : Int64 := x.toInt64
-mp def u32ToInt64 (x : UInt32) : Int64 := x.toInt64
-mp def u32ToSize (x : UInt32) : usize := x.toUsize
-mp def sizeTo32 (x : usize) requires x < 4294967296 : UInt32 := x.toUInt32
-mp def i64To32 (x : Int64) requires 0 ≤ x ∧ x < 4294967296 : UInt32 := x.toUInt32
-mp def i32ToU32 (x : Int32) requires 0 ≤ x : UInt32 := x.toUInt32
-mp def u32ToI32 (x : UInt32) requires x < 2147483648 : Int32 := x.toInt32
-mp def wordToI32 (x : UInt64) requires x < 2147483648 : Int32 := x.toInt32
-mp def sizeToI32 (x : usize) requires x < 2147483648 : Int32 := x.toInt32
-mp def i32ToWord (x : Int32) requires 0 ≤ x : UInt64 := x.toUInt64
-mp def i32ToSize (x : Int32) requires 0 ≤ x : usize := x.toUsize
-mp def u32ToByte (x : UInt32) requires x < 256 : UInt8 := x.toUInt8
-mp def i32ToByte (x : Int32) requires 0 ≤ x ∧ x < 256 : UInt8 := x.toUInt8
-mp def i64ToByte (x : Int64) requires 0 ≤ x ∧ x < 256 : UInt8 := x.toUInt8
-mp def bits32 (x : UInt32) : Int32 := bitsToInt32 x
-mp def unbits32 (x : Int32) : UInt32 := bitsToUInt32 x
+mp def widenConvs (b : UInt8) (u : UInt32) (i : Int32) : Int64 := do
+  let _ := b.toUInt32; let _ := b.toInt32; let _ := b.toInt64; let _ := u.toUInt64
+  let _ := u.toUsize; let _ := u.toInt64; i.toInt64
+
+mp def i32NonNegConvs (i : Int32) requires 0 ≤ i : usize := do
+  let _ := i.toUInt32; let _ := i.toUInt64; i.toUsize
+
+mp def narrowToUInt32 (w : UInt64) (s : usize) (i : Int64)
+    requires w < 2 ^ 32 ∧ s < 4294967296 ∧ 0 ≤ i ∧ i ≤ 4294967295 : UInt32 := do
+  let _ := w.toUInt32; let _ := s.toUInt32; let _ := i.toUsize; i.toUInt32
+
+mp def narrowToInt32 (u : UInt32) (w : UInt64) (s : usize) (i : Int64)
+    requires u < 2147483648 ∧ w < 2147483648 ∧ s < 2147483648 ∧
+      -2147483648 ≤ i ∧ i ≤ 2147483647 : Int32 := do
+  let _ := u.toInt32; let _ := w.toInt32; let _ := s.toInt32; i.toInt32
+
+mp def narrowToByte (u : UInt32) (i32 : Int32) (i64 : Int64)
+    requires u < 256 ∧ 0 ≤ i32 ∧ i32 < 256 ∧ 0 ≤ i64 ∧ i64 < 256 : UInt8 := do
+  let _ := u.toUInt8; let _ := i32.toUInt8; i64.toUInt8
 
 /-- error: a negative numeral is signed, but UInt64 is expected -/
 #guard_msgs in

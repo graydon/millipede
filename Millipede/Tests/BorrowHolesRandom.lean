@@ -300,7 +300,8 @@ def trials (count : Nat) : List (Bool × Bool) :=
 
 -- every run of a function that passes the checks keeps the guarantee and the invariant, and a
 -- quarter of the functions pass them
-#guard (trials 1500).all (·.2)
-#guard (trials 1500).countP (·.1) > 300
+#guard
+  let ts := trials 1500
+  ts.all (·.2) && ts.countP (·.1) > 300
 
 end Millipede.Tests.BorrowHolesRandom

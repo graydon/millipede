@@ -41,8 +41,10 @@ open Millipede.Lower.Sim
 
 /-! ## The relation as checks -/
 
-/-- The window of addresses the checks look at, which covers the memory of the tests. -/
-def window : List Nat := List.range 20480
+/-- Whether `p` holds for every natural number in `[lo, lo + n)`. -/
+def allSpan (lo : Nat) : Nat → (Nat → Bool) → Bool
+  | 0, _ => true
+  | n + 1, p => p lo && allSpan (lo + 1) n p
 
 /-- The addresses of a span. -/
 def spanAddrs (s : Span) : List Nat := (List.range s.len).map (s.addr + ·)
@@ -95,7 +97,7 @@ def mayWriteB (run : Run .w64) (a : Nat) : Bool :=
 /-- `RunOk` as a check, on the window. -/
 def runOkB (run : Run .w64) : Bool :=
   run.core.width.bits == 64 &&
-    window.all (fun a => !run.free a || !run.entry.regions.any (·.contains a)) &&
+    allSpan 0 20480 (fun a => !run.free a || !run.entry.regions.any (·.contains a)) &&
     (List.range run.dataBytes).all (fun k => run.free (run.dataAddr + k)) &&
     run.dataAddr + run.dataBytes ≤ 2 ^ 64 &&
     run.targets.all fun c => match c.span .w64 with
@@ -135,7 +137,7 @@ def allocatedB (run : Run .w64) (scope : Scope) (alloc : Alloc) : Bool :=
 def invB (run : Run .w64) (scope : Scope) (alloc : Alloc) (st : Core.State)
     (fst : Flat.State 64) : Bool :=
   let cells := cellsOf run scope
-  runOkB run && scope.width.bits == 64 &&
+  scope.width.bits == 64 &&
   st.cells.length == cells.length &&
   (List.range cells.length).all (fun i =>
     match cells[i]?, st.cells[i]? with
@@ -148,7 +150,7 @@ def invB (run : Run .w64) (scope : Scope) (alloc : Alloc) (st : Core.State)
   hiddenOkB run scope fst.mem &&
   fst.frame.dataAddr == run.dataAddr &&
   fst.mem.regions == frameRegion run.dataAddr run.dataBytes :: run.entry.regions &&
-  window.all (fun a => run.free a ||
+  allSpan 0 20480 (fun a => run.free a ||
     run.spans.any (fun span => span.exclusive && span.contains a) ||
     fst.mem.bytes a == run.entry.bytes a) &&
   fst.world == st.world &&
@@ -180,7 +182,7 @@ def keepsB (run : Run .w64) (scope : Scope) (alloc : Alloc) (ty : Option Ty) (de
     cells.any (fun c => c.slots.contains n && !c.isRef && c.writable) ||
       (destWrites dest).contains n ||
       fst.frame.slots n == fst₀.frame.slots n) &&
-  (window.filter fun a => run.dataAddr ≤ a && a < run.dataAddr + alloc.dataTop).all fun a =>
+  allSpan run.dataAddr (min 20480 (run.dataAddr + alloc.dataTop) - run.dataAddr) fun a =>
     cells.any (fun c => match c.span .w64 with
       | some s => s.contains a
       | none => false) ||
@@ -460,7 +462,7 @@ def finishAt (call : Call) (p : Point) (fst : Flat.State 64) : Bool :=
 /-- Every check of one call: the points and ticks pair up, and at each pair `Inv` holds, the
 cost is within `work + 1` units for each step, and the term's premises and conclusion hold. -/
 def checkCall (call : Call) : Bool :=
-  call.points.length == call.ticks.length &&
+  runOkB call.run && call.points.length == call.ticks.length &&
     (call.points.zip call.ticks).all fun (p, fst) =>
       decide (fst.cost ≤ (call.run.work + 1) * p.st.steps) && beforeB call p fst &&
         finishAt call p fst
@@ -590,12 +592,12 @@ def calls : List (Option Call) :=
       callOf wide [.u64 41] [16384, 41] mem0,
       callOf signed32 [.scalar .i32 4294967280] [0x1fffffff0] mem0]
 
--- every call is set up and passes every check at every point
-#guard calls.all fun call => match call with
-  | some call => checkCall call
-  | none => false
-
--- the checks cover these constructs
-#guard (calls.filterMap id |>.flatMap kinds).eraseDups.length == 13
+-- every call is set up, passes every check at every point, and covers these constructs
+#guard
+  let cs := calls
+  (cs.all fun call => match call with
+    | some call => checkCall call
+    | none => false) &&
+    (cs.filterMap id |>.flatMap kinds).eraseDups.length == 13
 
 end Millipede.Tests.LowerSimCheck

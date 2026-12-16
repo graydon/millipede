@@ -49,7 +49,7 @@ example {n : Nat} {m m' : Map UInt64 n} {k v : UInt64}
   exact hpost.2 () rfl
 
 /-- Unlinking a slot and linking it at the back moves it to the end of the model. -/
-example {n : Nat} {l l₁ l₂ : Links n} {x : Nat} (hinv : l.Inv) (hx : x ∈ l.toList)
+example {n : Nat} {l l₁ l₂ : Links n} {x : Nat} (_hinv : l.Inv) (_hx : x ∈ l.toList)
     (h₁ : Links.unlink l x = some ((), l₁)) (h₂ : Links.pushBack l₁ x = some ((), l₂)) :
     l₂.Inv ∧ l₂.toList = l.toList.erase x ++ [x] := by
   have p₁ := Triple.post_of_eq_some ((), l₁) (Links.unlink.spec l x)
