@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Core.Sem
-public import Millipede.Core.Layout
 
 /-!
 # Cost and stack bounds

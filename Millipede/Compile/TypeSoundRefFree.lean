@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.TypeSoundFn
-public import Millipede.Compile.InlineProofs
+import Millipede.Compile.InlineProofs
 
 /-!
 # A checked function gives back no reference when passed none

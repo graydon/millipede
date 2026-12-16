@@ -142,30 +142,30 @@ theorem lowerExp_grows : (e : Core.Exp) → (scope : Scope) → (dest : Dest) �
   | .atom _, _, _ | .bin .., _, _ | .checked .., _, _ | .un .., _, _ | .read _, _, _
   | .borrow .., _, _ | .borrow2 .., _, _ | .slice .., _, _ | .len _, _, _ | .mk .., _, _
   | .ctor .., _, _ | .call .., _, _ | .brk, _, _ | .cont, _, _ | .ret _, _, _ => by
-    simp only [lowerExp]; grows
+    dsimp only [lowerExp]; grows
   | .letIn _ a b, _, _ | .seq a b, _, _ | .ite _ a b, _, _ => by
-    have := lowerExp_grows a; have := lowerExp_grows b; simp only [lowerExp]; grows
+    have := lowerExp_grows a; have := lowerExp_grows b; dsimp only [lowerExp]; grows
   | .assign _ e, _, _ | .loop _ _ _ _ e, _, _ => by
-    have := lowerExp_grows e; simp only [lowerExp]; grows
+    have := lowerExp_grows e; dsimp only [lowerExp]; grows
   | .matchEnum _ arms, _, _ => by
-    have := lowerArms_grows arms; simp only [lowerExp]; grows
+    have := lowerArms_grows arms; dsimp only [lowerExp]; grows
   | .switch _ _ arms dflt, _, _ => by
-    have := lowerCases_grows arms; have := lowerExp_grows dflt; simp only [lowerExp]; grows
+    have := lowerCases_grows arms; have := lowerExp_grows dflt; dsimp only [lowerExp]; grows
 /-- Lowering the arms of an enum `match` grows the allocation state. -/
 theorem lowerArms_grows : (arms : Core.ExpList) → (scope : Scope) → (payloads : Core.TyList) →
     (k : Nat) → (tag : Flat.Operand) → (payload : Src) → (dest : Dest) →
     Grows (lowerArms scope payloads arms k tag payload dest)
-  | .nil, _, _, _, _, _, _ => by simp only [lowerArms]; grows
+  | .nil, _, _, _, _, _, _ => by dsimp only [lowerArms]; grows
   | .cons arm rest, _, _, _, _, _, _ => by
-    have := lowerArms_grows rest; have := lowerExp_grows arm; simp only [lowerArms]; grows
+    have := lowerArms_grows rest; have := lowerExp_grows arm; dsimp only [lowerArms]; grows
 /-- Lowering the arms of a `match` on numerals grows the allocation state. -/
 theorem lowerCases_grows : (arms : Core.ExpList) → (scope : Scope) → (cases : List Nat) →
     (dflt : Flat.Stmt) → (op : Flat.Operand) → (dest : Dest) →
     Grows (lowerCases scope cases arms dflt op dest)
-  | .nil, _, cases, _, _, _ => by cases cases <;> simp only [lowerCases] <;> grows
+  | .nil, _, cases, _, _, _ => by cases cases <;> dsimp only [lowerCases] <;> grows
   | .cons arm rest, _, cases, _, _, _ => by
     have := lowerCases_grows rest; have := lowerExp_grows arm
-    cases cases <;> simp only [lowerCases] <;> grows
+    cases cases <;> dsimp only [lowerCases] <;> grows
 end
 
 end Millipede.Lower

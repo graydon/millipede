@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimValueProofs
+import Millipede.Compile.LowerSimValueProofs
 public import Millipede.Compile.LowerSimControlProofs
 import Millipede.Meta.ProofTactics
 

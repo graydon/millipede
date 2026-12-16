@@ -317,11 +317,6 @@ def relocatableBytes (obj : Object) : List UInt8 :=
 def writeRelocatable (obj : Object) : ByteArray :=
   ⟨(relocatableBytes obj).toArray⟩
 
-/-- `writeRelocatable` gives the bytes of the model `relocatableBytes`. -/
-theorem writeRelocatable_data (obj : Object) :
-    (writeRelocatable obj).data.toList = relocatableBytes obj := by
-  simp [writeRelocatable]
-
 /-! ## Executables -/
 
 /-- The program header type of a loadable segment, `PT_LOAD`. -/
@@ -355,10 +350,5 @@ def executableBytes (image : Image) : List UInt8 :=
 /-- The bytes of the ELF executable of an image. -/
 def writeExecutable (image : Image) : ByteArray :=
   ⟨(executableBytes image).toArray⟩
-
-/-- `writeExecutable` gives the bytes of the model `executableBytes`. -/
-theorem writeExecutable_data (image : Image) :
-    (writeExecutable image).data.toList = executableBytes image := by
-  simp [writeExecutable]
 
 end Millipede.Elf

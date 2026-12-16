@@ -1,8 +1,8 @@
 module
 
 public import Millipede.Compile.LowerSimFnEntry
-public import Millipede.Compile.BorrowSoundParts
-public import Millipede.Core.CostSizedProofs
+import Millipede.Compile.BorrowSoundParts
+import Millipede.Core.CostSizedProofs
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -125,7 +125,7 @@ theorem emitReturn_ends {width : Width} {run : Run width} {scope : Scope} {alloc
     have tBelow : t < mid.nextSlot := srcBelow t (by simp [srcSlots])
     rcases shape with ⟨none, zero⟩ | ⟨words, pos, le⟩ | ⟨words, pos, le⟩ | ⟨hidden, gt⟩
     · -- a value of no bytes returns no word
-      simp only [emitReturn, none, M.pure_ok, Prod.mk.injEq] at lowered
+      simp only [emitReturn, none, M.pure_ok] at lowered
       exact ⟨[], fst, 0, Nat.zero_le _, rfl, lowered.1 ▸ Ends.ret fst [], by
         simp [Returns, resultRepresents, none, enc, zero, Memory.readBytes], inv⟩
     rotate_right
@@ -314,8 +314,8 @@ theorem finals_represent {width : Width} {mem : Memory} {homeOf : Path → Optio
         -- the final value is the one the target's cell holds, whose bytes are its encoding
         rw [Nat.add_zero] at hw
         simp only [↓reduceIte, hw] at values
-        cases hr : finalValues st tys (next + 1) <;> simp only [hr, Option.map_eq_some_iff,
-          reduceCtorEq, Option.some.injEq, exists_eq_left'] at values
+        cases hr : finalValues st tys (next + 1) <;> simp only [hr,
+          reduceCtorEq, Option.some.injEq] at values
         rename_i finals'; subst values
         unfold Holds at hold; rw [targets.1.place] at hold
         obtain ⟨bytes, enc, read⟩ := hold
@@ -342,7 +342,7 @@ theorem StoreReady.tempSrc {width : Width} {run : Run width} {scope : Scope} {a 
     SrcAt (homeIn run scope) fst ty v src ∧ ∀ n ∈ srcSlots src, n ∈ destSlots dest := by
   refine ⟨?_, fun n h => by
     rcases srcIs with ⟨rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ | ⟨_, rfl, rfl⟩ <;>
-      simpa [srcSlots, destSlots] using h⟩
+      simp_all [srcSlots, destSlots]⟩
   rcases srcIs with ⟨rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨n, rfl, rfl⟩ | ⟨t, rfl, rfl⟩
   · exact unit rfl
   · simpa [Holds, SrcAt] using holds _ rfl

@@ -41,7 +41,7 @@ theorem extendEnv_not_mem {width : Core.Width} {oracle : Oracle} {sym : String} 
     have later := extendEnv_not_mem (width := width) (oracle := oracle) (before := fun s =>
       if s = fn.name then fn.meaning { width, env := before, oracle } else before s) absent.2
     simp only [extendEnv, List.foldl_cons] at later ⊢
-    rw [later, if_neg absent.1]
+    rw [later, ite_eq_right absent.1]
 
 /-- The functions of a list are in order when each calls only functions before it in the list or
 symbols the list does not define. This is a `Prop`. -/
@@ -82,7 +82,7 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
       sym ∉ (fn :: fns.drop (index + 1)).map (·.name) :=
     fun sym inEarlier inLater => disjoint sym inEarlier sym inLater rfl
   have own : extendEnv width oracle before fns fn.name = fn.meaning { width, env := earlier, oracle } := by
-    rw [whole, extendEnv_not_mem notLater, if_pos rfl]
+    rw [whole, extendEnv_not_mem notLater, ite_eq_left rfl]
   have agree : ∀ sym ∈ fn.body.callees,
       earlier sym = extendEnv width oracle before fns sym := by
     intro sym called
@@ -90,12 +90,12 @@ theorem extendEnv_self {width : Core.Width} {oracle : Oracle} {before : Core.Env
     rcases inOrder index fn found sym called with inEarlier | absent
     · have notThere := notAfter sym inEarlier
       simp only [List.map_cons, List.mem_cons, not_or] at notThere
-      rw [extendEnv_not_mem notThere.2, if_neg notThere.1]
+      rw [extendEnv_not_mem notThere.2, ite_eq_right notThere.1]
     · have absent' := absent
       rw [split] at absent'
       simp only [List.map_append, List.map_cons, List.mem_append, List.mem_cons, not_or]
         at absent'
-      rw [extendEnv_not_mem absent'.2.2, if_neg absent'.2.1]
+      rw [extendEnv_not_mem absent'.2.2, ite_eq_right absent'.2.1]
   rw [own]
   exact (Core.Fn.meaning_congr (ctx := { width, env := earlier, oracle }) agree).symm
 

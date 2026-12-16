@@ -3,7 +3,7 @@ module
 public import Millipede.Core.Generic
 public import Millipede.Core.Contract
 public import Millipede.Core.Cost
-public import Millipede.Core.SemProofs
+import Millipede.Core.SemProofs
 
 /-!
 # Renaming the calls of a function keeps its meaning
@@ -12,9 +12,7 @@ An instance of a generic function is compiled from the generic body with each ca
 renamed to the instance at the instance's own arguments, by `Fn.renameCalls`, while the Core
 statements a caller cites are about the body before the renaming. `Fn.meaning_renameCalls` relates
 the two: the renamed function means in an environment what the function itself means in the
-environment that gives each symbol the meaning of its new name. So the renamed function realises
-whatever spec the function realises, against the specs of the new names, by
-`Fn.realizes_renameCalls`.
+environment that gives each symbol the meaning of its new name.
 -/
 
 @[expose] public section
@@ -75,35 +73,5 @@ theorem Fn.meaning_renameCalls (rename : String → String) (ctx : Ctx) (f : Fn)
     (f.renameCalls rename).meaning ctx = f.meaning { ctx with env := ctx.env.renamed rename } := by
   funext args world
   simp only [Fn.meaning, Fn.renameCalls, Exp.eval_renameCalls]
-
-/-- The renamed function means what the function means in any environment that gives each of
-its callees the meaning of the callee's new name. -/
-theorem Fn.meaning_renameCalls_of {rename : String → String} {ctx : Ctx} {f : Fn} {env : Env}
-    (agree : ∀ sym ∈ f.body.callees, env sym = ctx.env (rename sym)) :
-    (f.renameCalls rename).meaning ctx = f.meaning { ctx with env := env } := by
-  rw [Fn.meaning_renameCalls]
-  exact Fn.meaning_congr (ctx := { ctx with env := env }) agree
-
-/-- Renaming the calls of a term renames its callees. -/
-theorem Exp.callees_renameCalls (rename : String → String) :
-    ∀ e : Exp, (e.renameCalls rename).callees = e.callees.map rename := by
-  intro e
-  induction e using Exp.rec (motive_1 := fun _ => True)
-    (motive_3 := fun arms => (arms.renameCalls rename).callees = arms.callees.map rename) with
-  | call callee _ _ => cases callee <;> rfl
-  | _ => simp_all [Exp.renameCalls, ExpList.renameCalls, Exp.callees, ExpList.callees]
-
-/-- **The renamed function realises the spec the function realises**, against specs that give
-each callee's new name the callee's spec. An environment that meets those specs, read through the
-renaming, meets the callees' specs, and the renamed function means there what the function
-means, by `Fn.meaning_renameCalls`. -/
-theorem Fn.realizes_renameCalls {rename : String → String} {f : Fn} {width : Width}
-    {specs renamedSpecs : Specs} {spec : Spec}
-    (sameSpecs : ∀ sym s, specs sym = some s → renamedSpecs (rename sym) = some s)
-    (realizes : f.Realizes width specs spec) :
-    (f.renameCalls rename).Realizes width renamedSpecs spec := by
-  intro env oracle meets
-  rw [Fn.meaning_renameCalls]
-  exact realizes (env.renamed rename) oracle fun sym s found => meets _ s (sameSpecs sym s found)
 
 end Millipede.Core

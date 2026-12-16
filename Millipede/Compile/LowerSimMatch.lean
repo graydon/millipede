@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Compile.LowerSimPlace
-public import Millipede.Compile.LowerSimLet
+import Millipede.Compile.LowerSimPlace
+import Millipede.Compile.LowerSimLet
 public import Millipede.Compile.LowerSimSwitch
 
 /-!

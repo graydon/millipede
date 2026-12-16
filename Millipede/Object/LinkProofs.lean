@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Object.Link
-public import Millipede.Core.LayoutProofs
 
 /-!
 # Proofs about the linker

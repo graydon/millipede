@@ -312,7 +312,7 @@ theorem core_realises_of_flat {L : LinkTarget} (lower : Lower.Statement)
     intro addr notFree
     have notBlock : ¬ (dataAddr ≤ addr ∧ addr < dataAddr + frame.dataBytes) := fun ⟨above, below⟩ =>
       by simp [inBlock addr above below] at notFree
-    simp only [flatMem, Backend.withMachineBlock, if_neg notBlock]
+    simp only [flatMem, Backend.withMachineBlock, ite_eq_right notBlock]
   -- an address the caller's memory covers is outside the call's stack
   have notStack : ∀ addr, linMem.readable addr 1 = true → callStack L sp need addr = false := by
     intro addr readable

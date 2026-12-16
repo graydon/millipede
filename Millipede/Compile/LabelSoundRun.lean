@@ -10,7 +10,7 @@ A run of a term that Core's label check accepts keeps what `Holds` says of its s
 back values without references. Under a secret program counter it also changes no public cell,
 no cell holding a reference or slice, and no event, and it leaves its block early only where the
 check's outcome says that it may. `run` proves this by structural induction over the term, with
-one lemma per constructor, and `runArms` proves it of the arms of a `match`.
+one lemma per constructor.
 
 Each constructor's lemma reads what the check gave the term's parts from an inversion lemma such
 as `check_letIn`. `Holds.set` and `Holds.writeBack` cover the writes of assignments and calls,
@@ -26,7 +26,7 @@ namespace Millipede.LabelSound
 
 open Millipede.Core
 open Millipede.LabelCheck
-open Millipede.Borrow.NoAlias (refFree pointsBelow allPointBelow allPointBelow_iff get_refFree
+open Millipede.Borrow.NoAlias (bind_eq_ok refFree pointsBelow allPointBelow allPointBelow_iff get_refFree
   held_set_sublist held_of_refFree pointsBelow_of_held mapM_getElem? passArgs_getElem?
   callExtern_refFree)
 
@@ -35,10 +35,7 @@ open Millipede.Borrow.NoAlias (refFree pointsBelow allPointBelow allPointBelow_i
 Each lemma below reads, from a check of a term that succeeded, the checks of its parts and the
 outcome built from them. -/
 
-/-- A step of the check succeeds only when the step before it does. -/
-theorem ok_of_bind {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β}
-    (h : (x >>= f) = .ok b) : ∃ a, x = .ok a ∧ f a = .ok b :=
-  match x, h with | .ok a, h => ⟨a, rfl, h⟩
+/-! ## Labels of reads -/
 
 theorem unbind_ok {α : Type} {r : Result α} {a : α} (h : unbind r = .ok a) : r = .ok a := by
   unfold unbind at h; split at h <;> simp_all [refuse]
@@ -48,8 +45,8 @@ theorem check_seq {scope : Scope} {cells : List Cell} {pc : Bool} {first second 
     ∃ a b, check scope cells pc first = .ok a ∧ check scope cells (pc || a.exit) second = .ok b ∧
       out = .at pc b.value (a.exit || b.exit) := by
   simp only [check] at h
-  obtain ⟨a, ha, h⟩ := ok_of_bind h
-  obtain ⟨b, hb, h⟩ := ok_of_bind h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
   exact ⟨a, b, ha, hb, (Except.ok.inj h).symm⟩
 
 theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {bound body : Exp}
@@ -63,15 +60,15 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
   simp only [check] at h
   split at h
   · rename_i label hl
-    obtain ⟨⟨cell, direct⟩, hlabel, h⟩ := ok_of_bind h
+    obtain ⟨⟨cell, direct⟩, hlabel, h⟩ := bind_eq_ok h
     refine .inl ⟨cell, direct, by rw [hl, hlabel], ?_⟩
     split at h
     · cases h
     · exact unbind_ok h
   · rename_i hl
-    obtain ⟨b, hb, h⟩ := ok_of_bind h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
     refine .inr ⟨hl, b, ?_⟩
-    split at h <;> obtain ⟨o, ho, h⟩ := ok_of_bind h
+    split at h <;> obtain ⟨o, ho, h⟩ := bind_eq_ok h
     · exact ⟨true, o, hb, fun _ => rfl, unbind_ok ho, (Except.ok.inj h).symm⟩
     · exact ⟨b.value, o, hb, id, unbind_ok ho, (Except.ok.inj h).symm⟩
 
@@ -80,8 +77,8 @@ theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place}
     ∃ r l, check scope cells pc rhs = .ok r ∧ placeLabel cells p = .ok l ∧
       ((r.value || l.index) = true → l.root = true) ∧ out = .at pc false r.exit := by
   simp only [check] at h
-  obtain ⟨r, hr, h⟩ := ok_of_bind h
-  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
   split at h
   · split at h <;> cases h
   · rename_i fits
@@ -93,9 +90,9 @@ theorem check_ite {scope : Scope} {cells : List Cell} {pc : Bool} {c : Atom} {t 
       check scope cells (pc || lc) e = .ok oe ∧
       out = .at pc (lc || ot.value || oe.value) (ot.exit || oe.exit) := by
   simp only [check] at h
-  obtain ⟨lc, hc, h⟩ := ok_of_bind h
-  obtain ⟨ot, ht, h⟩ := ok_of_bind h
-  obtain ⟨oe, he, h⟩ := ok_of_bind h
+  obtain ⟨lc, hc, h⟩ := bind_eq_ok h
+  obtain ⟨ot, ht, h⟩ := bind_eq_ok h
+  obtain ⟨oe, he, h⟩ := bind_eq_ok h
   exact ⟨lc, ot, oe, hc, ht, he, (Except.ok.inj h).symm⟩
 
 theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place}
@@ -104,8 +101,8 @@ theorem check_matchEnum {scope : Scope} {cells : List Cell} {pc : Bool} {p : Pla
       checkArms scope (⟨pc || l.root || l.index, false⟩ :: cells) (pc || l.root || l.index)
         arms = .ok o ∧ out = .at pc (pc || l.root || l.index || o.value) o.exit := by
   simp only [check] at h
-  obtain ⟨l, hl, h⟩ := ok_of_bind h
-  obtain ⟨o, ho, h⟩ := ok_of_bind h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
   exact ⟨l, o, hl, unbind_ok ho, (Except.ok.inj h).symm⟩
 
 theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {cases : List Nat}
@@ -115,9 +112,9 @@ theorem check_switch {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} 
       check scope cells (pc || la) dflt = .ok od ∧
       out = .at pc (la || oa.value || od.value) (oa.exit || od.exit) := by
   simp only [check] at h
-  obtain ⟨la, ha, h⟩ := ok_of_bind h
-  obtain ⟨oa, hoa, h⟩ := ok_of_bind h
-  obtain ⟨od, hod, h⟩ := ok_of_bind h
+  obtain ⟨la, ha, h⟩ := bind_eq_ok h
+  obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
+  obtain ⟨od, hod, h⟩ := bind_eq_ok h
   exact ⟨la, oa, od, ha, hoa, hod, (Except.ok.inj h).symm⟩
 
 theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar} {lo hi : Atom}
@@ -130,11 +127,11 @@ theorem check_loop {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Scalar}
         ∃ o', check scope (⟨true, false⟩ :: cells) true body = .ok o' ∧
           out = .at pc false o'.exit) := by
   simp only [check] at h
-  obtain ⟨ll, hll, h⟩ := ok_of_bind h
-  obtain ⟨lh, hlh, h⟩ := ok_of_bind h
-  obtain ⟨o, ho, h⟩ := ok_of_bind h
+  obtain ⟨ll, hll, h⟩ := bind_eq_ok h
+  obtain ⟨lh, hlh, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
   split at h
-  · obtain ⟨o', ho', h⟩ := ok_of_bind h
+  · obtain ⟨o', ho', h⟩ := bind_eq_ok h
     exact ⟨ll, lh, o, hll, hlh, unbind_ok ho, .inr ⟨by simp_all, o', unbind_ok ho',
       (Except.ok.inj h).symm⟩⟩
   · exact ⟨ll, lh, o, hll, hlh, unbind_ok ho, .inl ⟨(Except.ok.inj h).symm, fun hin => by
@@ -145,7 +142,7 @@ theorem check_call {scope : Scope} {cells : List Cell} {pc : Bool} {callee : Cal
     ∃ value, callLabel scope.labels cells pc callee sig args = .ok value ∧
       out = .at pc value false := by
   simp only [check] at h
-  obtain ⟨value, hv, h⟩ := ok_of_bind h
+  obtain ⟨value, hv, h⟩ := bind_eq_ok h
   exact ⟨value, hv, (Except.ok.inj h).symm⟩
 
 theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {out : Out}
@@ -153,7 +150,7 @@ theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {ou
     ∃ la, atomLabel cells a = .ok la ∧ ((la || pc) = true → scope.result = true) ∧
       out = .at pc false pc := by
   simp only [check] at h
-  obtain ⟨la, ha, h⟩ := ok_of_bind h
+  obtain ⟨la, ha, h⟩ := bind_eq_ok h
   split at h
   · cases h
   · exact ⟨la, ha, fun e => by simp_all, (Except.ok.inj h).symm⟩
@@ -161,7 +158,7 @@ theorem check_ret {scope : Scope} {cells : List Cell} {pc : Bool} {a : Atom} {ou
 theorem check_exit {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (leaves : e = .brk ∨ e = .cont) (h : check scope cells pc e = .ok out) :
     (pc = true → scope.result = true) ∧ out = .at pc false pc := by
-  rcases leaves with rfl | rfl <;> simp only [check] at h <;> obtain ⟨u, hu, h⟩ := ok_of_bind h <;>
+  rcases leaves with rfl | rfl <;> simp only [check] at h <;> obtain ⟨u, hu, h⟩ := bind_eq_ok h <;>
     simp only [exitOk] at hu <;> split at hu
   all_goals first | cases hu; done | exact ⟨fun e => by simp_all, (Except.ok.inj h).symm⟩
 
@@ -170,8 +167,8 @@ theorem checkArms_cons {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp}
     ∃ o os, check scope cells pc e = .ok o ∧ checkArms scope cells pc es = .ok os ∧
       out = ⟨o.value || os.value, o.exit || os.exit⟩ := by
   simp only [checkArms] at h
-  obtain ⟨o, ho, h⟩ := ok_of_bind h
-  obtain ⟨os, hos, h⟩ := ok_of_bind h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  obtain ⟨os, hos, h⟩ := bind_eq_ok h
   exact ⟨o, os, ho, hos, (Except.ok.inj h).symm⟩
 
 /-! ## Labels the check gives -/
@@ -205,7 +202,7 @@ theorem check_bounded (scope : Scope) : ∀ (e : Exp) (cells : List Cell) (pc : 
   | .read _, _, _, _, h | .len _, _, _, _, h | .mk .., _, _, _, h | .ctor .., _, _, _, h
   | .borrow .., _, _, _, h | .borrow2 .., _, _, _, h | .slice .., _, _, _, h => by
     simp only [check] at h
-    repeat obtain ⟨_, -, h⟩ := ok_of_bind h
+    repeat obtain ⟨_, -, h⟩ := bind_eq_ok h
     first | cases h; done | (cases h; exact Bounded.at nofun)
   | .call .., _, _, _, h => by
     obtain ⟨_, -, rfl⟩ := check_call h; exact Bounded.at nofun
@@ -258,13 +255,6 @@ program counter only when the function's result is secret. -/
 theorem exit_result {scope : Scope} {cells : List Cell} {pc : Bool} {e : Exp} {out : Out}
     (h : check scope cells pc e = .ok out) (exit : out.exit = true) : scope.result = true :=
   (check_bounded scope e cells pc out h).exit exit
-
-/-- The arms of a `match` the check accepts leave early under a secret program counter only when
-the function's result is secret. -/
-theorem exitArms_result {scope : Scope} {cells : List Cell} {pc : Bool} {arms : ExpList}
-    {out : Out} (h : checkArms scope cells pc arms = .ok out) (exit : out.exit = true) :
-    scope.result = true :=
-  (checkArms_bounded scope arms cells pc out h).exit exit
 
 /-! ## What a run keeps -/
 
@@ -333,7 +323,7 @@ def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
 theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
   intro cells pc out st r h holds ev
   simp only [check] at h
-  obtain ⟨l, hl, -⟩ := ok_of_bind h
+  obtain ⟨l, hl, -⟩ := bind_eq_ok h
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.atom_free hl hv)
 
@@ -355,7 +345,7 @@ theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp)
 theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
   intro cells pc out st r h holds ev
   simp only [check] at h
-  obtain ⟨l, hl, -⟩ := ok_of_bind h
+  obtain ⟨l, hl, -⟩ := bind_eq_ok h
   simp only [Exp.eval] at ev
   split at ev <;> try cases ev
   rename_i path hpath
@@ -373,8 +363,8 @@ theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
   | [], _, _, _, hx => by simp at hx
   | x :: xs, _, h, y, hy => by
     simp only [List.mapM_cons] at h
-    obtain ⟨b, hb, h⟩ := ok_of_bind h
-    obtain ⟨bs, hbs, -⟩ := ok_of_bind h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    obtain ⟨bs, hbs, -⟩ := bind_eq_ok h
     rcases List.mem_cons.mp hy with rfl | hy
     · exact ⟨b, hb⟩
     · exact mapM_ok hbs y hy
@@ -383,7 +373,7 @@ theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
     RunOk scope ctx (.mk ty args) := by
   intro cells pc out st r h holds ev
   simp only [check] at h
-  obtain ⟨ls, hls, -⟩ := ok_of_bind h
+  obtain ⟨ls, hls, -⟩ := bind_eq_ok h
   obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp ev
   refine Ran.value holds (allPointBelow_iff.mpr fun v hv => ?_)
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hv
@@ -395,7 +385,7 @@ theorem ctor_run (scope : Scope) (ctx : Ctx) (ty : Ty) (tag : Nat) (a : Atom) :
     RunOk scope ctx (.ctor ty tag a) := by
   intro cells pc out st r h holds ev
   simp only [check] at h
-  obtain ⟨l, hl, -⟩ := ok_of_bind h
+  obtain ⟨l, hl, -⟩ := bind_eq_ok h
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (by simpa [pointsBelow] using holds.atom_free hl hv)
 
@@ -545,21 +535,6 @@ theorem Holds.view {cells : List Cell} {st : State} {width : Width} {p : Place} 
     refine ⟨fun _ _ => lies, fun _ _ _ hv => ?_⟩
     have := h.get_free lies got; subst hv; simp [pointsBelow] at this
 
-/-- A place the check accepts as an array or slice holds a slice only when it is a variable,
-whose own cell holds the slice. -/
-theorem Holds.view_slice {cells : List Cell} {st : State} {width : Width} {p : Place}
-    {l : PlaceLabel} {path array : Path} {start len : Nat} (h : Holds cells st)
-    (hl : viewPlace cells p = .ok l) (hr : p.resolve width st = some path)
-    (got : st.get path = some (.slice array start len)) :
-    ∃ idx, p = .var idx ∧ st.cells[idx]? = some (.slice array start len) := by
-  cases p with
-  | var idx =>
-    simp only [Place.resolve] at hr; split at hr <;> cases hr
-    exact ⟨idx, rfl, by rwa [get_var ‹_›] at got⟩
-  | _ =>
-    have := h.get_free (h.resolve hl hr) got
-    simp [pointsBelow] at this
-
 /-- **A bound reference points where its label says**: a term that `refBound` recognises gives,
 without changing the store, a reference or slice into a cell that holds no reference and has the
 label `refBound` gives. A borrow resolves its place into such a cell, a slice views one, and a
@@ -570,15 +545,15 @@ theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : O
     ∃ v, r = .value v st.tick ∧ CellOk (cell :: cells) 0 cell v := by
   match bound with
   | .borrow x p =>
-    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
     split at h <;> cases h
     obtain ⟨path, hpath, rfl⟩ := Option.map_eq_some_iff.mp ev
     obtain ⟨lt, label⟩ := holds.resolve hl hpath
     exact ⟨_, rfl, CellOk.top rfl ⟨path, rfl, lt, label⟩⟩
   | .slice x p lo hi =>
-    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
-    obtain ⟨llo, -, h⟩ := ok_of_bind h
-    obtain ⟨lhi, -, h⟩ := ok_of_bind h
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
+    obtain ⟨llo, -, h⟩ := bind_eq_ok h
+    obtain ⟨lhi, -, h⟩ := bind_eq_ok h
     dsimp only at h
     split at h
     · cases h
@@ -763,11 +738,11 @@ theorem callLabel_ok {labels : Callee → Option FnLabels} {cells : List Cell} {
   simp only [callLabel] at h
   rcases hown : labels callee with _ | own <;> simp only [hown] at h
   · cases h
-  obtain ⟨ls, hls, h⟩ := ok_of_bind h
+  obtain ⟨ls, hls, h⟩ := bind_eq_ok h
   repeat' split at h
   all_goals first
     | cases h; done
-    | obtain ⟨u, hw, h⟩ := ok_of_bind h
+    | obtain ⟨u, hw, h⟩ := bind_eq_ok h
       exact ⟨own, ls, rfl, hls, fun ne => by first | exact (ne _ rfl).elim | simp_all, by simp_all,
         by simp_all, fun e => by simp_all, hw,
         (Except.ok.inj h).symm⟩
@@ -779,8 +754,8 @@ theorem argLabels_getElem {cells : List Cell} :
   | [], [], _, _, _, _, _, ht, _ => by simp at ht
   | ty :: tys, a :: as, ls, h, i, t, b, ht, hb => by
     simp only [argLabels] at h
-    obtain ⟨l, hl, h⟩ := ok_of_bind h
-    obtain ⟨rest, hrest, h⟩ := ok_of_bind h
+    obtain ⟨l, hl, h⟩ := bind_eq_ok h
+    obtain ⟨rest, hrest, h⟩ := bind_eq_ok h
     cases h
     cases i with
     | zero => simp at ht hb; subst ht hb; exact ⟨l, rfl, hl⟩
@@ -1026,14 +1001,5 @@ theorem run {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.la
     {r : Outcome} (h : check scope cells pc e = .ok out) (holds : Holds cells st)
     (ev : e.eval ⟨width, env o, o⟩ st = some r) : Ran cells pc out st r :=
   runs envOk width o e cells pc out st r h holds ev
-
-/-- A run of an arm of a list the check accepts keeps the store's labels, as `run` says of a
-term. -/
-theorem runArms {scope : Scope} {env : Oracle → Env} (envOk : EnvLabelled scope.labels env)
-    {width : Width} {o : Oracle} {arms : ExpList} {k : Nat} {cells : List Cell} {pc : Bool}
-    {out : Out} {st : State} {r : Outcome} (h : checkArms scope cells pc arms = .ok out)
-    (holds : Holds cells st) (ev : arms.evalArm ⟨width, env o, o⟩ k st = some r) :
-    Ran cells pc out st r :=
-  armsRuns envOk width o arms cells pc out k st r h holds ev
 
 end Millipede.LabelSound

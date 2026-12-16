@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimPlace
-public import Millipede.Compile.LowerSimFn
+import Millipede.Compile.LowerSimFn
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -81,7 +81,7 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
     (writable : RootWritable run scope path) (noRef : Lower.Ty.holdsRef ty = false) :
     PlaceDest run scope alloc fst ty loc.dest path := by
   have bits := inv.runOk.bits
-  refine ⟨fun n hn => below n (by cases loc <;> simpa [Loc.dest, destSlots, locSlots] using hn),
+  refine ⟨fun n hn => below n (by cases loc <;> simp_all [Loc.dest, destSlots, locSlots]),
     ?_, ?_, noRef, fun a o hd pos => ?_⟩
   · cases loc with
     | mem a o => cases ty <;> simp_all [Loc.dest, destFits, Lower.Ty.holdsRef]
@@ -97,7 +97,7 @@ theorem LocAt.placeDest {width : Width} {run : Run width} {scope : Scope} {alloc
       first
       | (obtain ⟨-, w, hw, -⟩ := holds
          cases hty : c.ty <;> simp_all [wordOf, Loc.dest, destFits, Ty.isWord])
-      | (cases hty : c.ty <;> simp_all [Loc.dest, destFits, Lower.Ty.holdsRef])
+      | (cases hty : c.ty <;> simp_all [Lower.Ty.holdsRef])
   · obtain ⟨c, hc, cw⟩ := writable
     cases loc with
     | mem a o =>

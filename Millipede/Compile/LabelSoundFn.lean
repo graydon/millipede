@@ -30,7 +30,7 @@ namespace Millipede.LabelSound
 open Millipede.Core
 open Millipede.Core.Noninterference
 open Millipede.LabelCheck
-open Millipede.Borrow.NoAlias (refFree)
+open Millipede.Borrow.NoAlias (refFree bind_eq_ok)
 open Millipede.TypeSound (Each PassedFits MeaningFits)
 
 /-! ## Instantiations -/
@@ -39,7 +39,7 @@ theorem forM_ok {α ε : Type} {f : α → Except ε Unit} :
     ∀ {xs : List α}, xs.forM f = .ok () → ∀ x ∈ xs, f x = .ok ()
   | [], _, _, hx => by simp at hx
   | y :: ys, h, x, hx => by
-    obtain ⟨u, hu, h⟩ := ok_of_bind h
+    obtain ⟨u, hu, h⟩ := bind_eq_ok h
     rcases List.mem_cons.mp hx with rfl | hx
     · exact hu
     · exact forM_ok h x hx
@@ -81,7 +81,7 @@ theorem fnAt_ok {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels} 
   · cases h
   split at h
   · cases h
-  obtain ⟨out, ho, h⟩ := ok_of_bind h
+  obtain ⟨out, ho, h⟩ := bind_eq_ok h
   split at h
   · cases h
   exact ⟨by simp_all, by simp_all, by simp_all, out, ho, fun e => by simp_all⟩
@@ -196,10 +196,6 @@ def entryParam (ty : Ty) (next : Nat) (v : Val) : Val :=
 theorem entryParam_target (ty : Ty) (next : Nat) (v : Val) :
     (entryParam ty next v).target = some ⟨next, []⟩ := by
   unfold entryParam; split <;> rfl
-
-theorem entryParam_ref {ty : Ty} {next : Nat} {v : Val} (h : Inline.isSlice ty = false) :
-    entryParam ty next v = .ref ⟨next, []⟩ := by
-  unfold entryParam; split <;> simp_all [Inline.isSlice]
 
 theorem entryCells_cons {ty : Ty} {tys : List Ty} {v : Val} {vs : List Val} {next : Nat}
     {e : EntryCells} (h : Core.entryCells (ty :: tys) (v :: vs) next = some e) :

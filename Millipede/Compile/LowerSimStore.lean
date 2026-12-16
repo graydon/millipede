@@ -165,7 +165,7 @@ theorem Stored.cost {homeOf : Path → Option PathHome}
 /-- The slot of a destination's address was allocated before the term. -/
 theorem DestOk.reads (h : DestOk run scope alloc fst ty dest) :
     ∀ n ∈ destReads dest, n < alloc.nextSlot := by
-  cases dest <;> simp [destReads, destSlots] <;> exact (h.below _ (by simp [destSlots])).1
+  cases dest <;> simp [destReads] <;> exact (h.below _ (by simp [destSlots])).1
 
 /-- Storing a value in fresh storage keeps `Inv` and `Keeps` and leaves the value there. -/
 theorem stored_fresh (ready : StoreReady run scope alloc st fst₀ ty dest)

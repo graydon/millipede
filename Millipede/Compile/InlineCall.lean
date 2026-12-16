@@ -53,10 +53,6 @@ theorem popN_world : ∀ (k : Nat) (out : Core.Outcome),
   | 0, _ => rfl
   | k + 1, out => popN_world k out
 
-theorem runs_of_eval {ctx : Ctx} {e : Exp} {st : State} {out : Core.Outcome}
-    (ran : e.eval ctx st = some out) : Runs ctx e st out :=
-  fun _ same => Exp.eval_same same ran
-
 /-- A term that ends normally with a value and leaves the cells and world alone. -/
 theorem runs_value {ctx : Ctx} {e : Exp} {st : State} {v : Val}
     (ran : e.eval ctx st = some (.value v st.tick)) : Runs ctx e st (.value v st) := by

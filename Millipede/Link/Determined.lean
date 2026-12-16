@@ -476,10 +476,10 @@ theorem allWrites_spans {call : CallSite} (ok : call.Ok) {r : Core.CallResult}
     rw [conv] at result
     obtain ⟨bytes, encoded, length⟩ := result
     rcases words : call.words with _ | ⟨addr, rest⟩
-    · simp only [hiddenSpan, conv, words, Option.toList, List.filter_nil, List.map_nil,
+    · simp only [hiddenSpan, conv, Option.toList, List.filter_nil, List.map_nil,
         List.append_nil, List.not_mem_nil, or_false]
       exact ⟨trivial, lengths⟩
-    · simp only [hiddenSpan, conv, words, encoded, Option.toList, List.map_cons, List.map_nil,
+    · simp only [hiddenSpan, conv, encoded, Option.toList, List.map_cons, List.map_nil,
         List.filter_cons, ite_true, List.filter_nil, List.mem_cons, List.not_mem_nil, or_false,
         true_and]
       refine fun write member => ?_
@@ -658,7 +658,7 @@ theorem canonical_represents {call : CallSite} (ok : call.Ok) {r : Core.CallResu
       rw [conv] at result placed
       obtain ⟨bytes, encoded⟩ := Option.isSome_iff_exists.mp result
       simp only [encoded, Option.some.injEq, Prod.mk.injEq] at placed
-      simp only [resultRepresents, conv, encoded, ← placed.1, beq_iff_eq]
+      simp only [resultRepresents, encoded, ← placed.1, beq_iff_eq]
       exact toNat_resultWords bytes count
     | hidden size =>
       rw [conv] at result placed
@@ -670,7 +670,7 @@ theorem canonical_represents {call : CallSite} (ok : call.Ok) {r : Core.CallResu
       have hiddenIn : (⟨⟨addr, size, true⟩, bytes⟩ : SpanWrite) ∈ allWrites call writes.finals r := by
         simp [allWrites, CallSite.resultWrites, hiddenSpan, conv, words, encoded]
       have held := readBack _ hiddenIn
-      simp only [resultRepresents, conv, encoded, ← placed.1, List.map_cons, List.map_nil,
+      simp only [resultRepresents, encoded, ← placed.1,
         Bool.and_eq_true, beq_iff_eq]
       refine ⟨?_, held⟩
       show [(BitVec.ofNat 64 addr).toNat] = [addr]
