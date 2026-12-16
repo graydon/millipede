@@ -31,7 +31,7 @@ def regConv : RegConv Reg where
   results := resultRegs
   scratch := scratchRegs
   reserved := [.rsp, .rbp]
-  indexedAddressing := true
+  indexed := true
 
 /-- The allocatable registers are the frame model's and none is reserved or scratch; every register
 is caller-saved, callee-saved or reserved, and none is both of the first two. -/

@@ -41,6 +41,10 @@ inductive Instr (L : Type) where
   | load (dst : L) (width : Width) (addr : Operand L) (offset : Nat)
   /-- store the low `width` bytes of `src` at `addr + offset` -/
   | store (width : Width) (addr : Operand L) (offset : Nat) (src : Operand L)
+  /-- `dst := zero-extended load of `width` bytes at `base + index * 2^scale + offset`` -/
+  | loadIdx (dst : L) (width : Width) (base index : Operand L) (scale offset : Nat)
+  /-- store the low `width` bytes of `src` at `base + index * 2^scale + offset` -/
+  | storeIdx (width : Width) (base index : Operand L) (scale offset : Nat) (src : Operand L)
   /-- call a function by symbol -/
   | call (sym : String) (args : List (Operand L)) (dsts : List L)
   /-- a system call -/

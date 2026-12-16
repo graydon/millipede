@@ -74,9 +74,8 @@ structure Toolchain where
   /-- the operations whose time depends on their operands on this target, which constant-time
   code applies to no secret; `Millipede.ctVariableLatency` must hold each of them -/
   variableLatency : List Core.BinOp := [.div, .mod]
-  /-- whether selection reads an address `base + index * size` within a load or a store, so that
-  the optimiser leaves loop addresses to it, as `Backend.passes` says -/
-  indexedAddressing : Bool := false
+  /-- what the backend's optimiser passes did to one Lin function, one line per pass -/
+  optReport : Lin.Fn Nat → List String := fun _ => []
 
 /-- The symbol where execution starts. -/
 abbrev Toolchain.entrySymbol (toolchain : Toolchain) : String := toolchain.os.entrySymbol

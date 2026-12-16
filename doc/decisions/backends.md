@@ -1,8 +1,9 @@
 # Backends, object formats and systems
 
-These notes cover the shared backend layer, each target's choices, object formats, operating
-systems, and how a result passed through a hidden pointer is called. The standing rules on targets
-and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust".
+These notes cover the shared backend layer, optimiser passes over Lin, each target's choices,
+object formats, operating systems, and how a result passed through a hidden pointer is called. The
+standing rules on targets and on the trusted models are in `doc/decisions.md`, under "Targets" and
+"Trust".
 
 ## The shared layer
 
@@ -48,16 +49,18 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 ## The optimiser
 
 - The optimiser's passes run over Lin between the branch pass and allocation, one function at a
-  time, as `Backend.passes` lists them. A pass is an `Opt.Pass`: its rewriting of the code and its
+  time, as `Backend.passes` lists them for the target's `RegConv`, and `Toolchain.optReport`
+  reports what each target's passes do. A pass is an `Opt.Pass`: its rewriting of the code and its
   trust, a theorem or a checker with a theorem, so adding a pass is one entry of the list, and
   `Opt.optimise_keeps` covers the list. A pass whose output its checker refuses, or that drops a
   tick or grows the code without leave, is skipped for that function and never fails the compile.
-- The passes compute on 64-bit words, the width of every target, so `Backend.runFn_sound` is stated
-  for that width. Constant folding has to evaluate wrapping and signed operations at the real
-  width, and a constant folded at one width is in general wrong at another.
+- `Backend.runFn` takes the width of the target's words, 64 on every target built, and the passes
+  compute at it, so constant folding evaluates wrapping, shifts, comparisons and the signed
+  operations as the semantics does at that width. `Backend.runFn_sound` holds for every positive
+  width, of the code the backend gives at that width.
 - Constant folding is proved rather than validated: its rewriting is a function of facts
   computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
-  labels are checked by `ConstFold.hintsOk`. The module is 710 lines with its proofs. It keeps facts across a label only when every
+  labels are checked by `ConstFold.hintsOk`. The module is 731 lines with its proofs. It keeps facts across a label only when every
   jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
   none.
 - A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
@@ -67,9 +70,37 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 - Measured with `set_option mp.optReport true` and `scripts/bench.sh`: ChaCha20's double round is
   still 407 instructions against 305 from `gcc -O1`, as before the pass. In X25519,
   `k[keyLen - 1]` now computes its index 31 when the module compiles, and the address is still an
-  `add` of the base and 31, which addressing by base and offset would remove.
+  `add` of the base and 31, which addressing by base and offset would remove. A check of such
+  an index against a constant length folds into `jmp` or `tick 0`.
 - Costs: `Backend/Pipeline/Opt.lean` elaborates in 2 s and `ConstFold.lean` in 7 s. `mp unit` of
   CtA, with the report, takes 32 s in all.
+
+## Copies and register allocation
+
+- Copy propagation, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, is a proved pass of the
+  optimiser. Its analysis is unproved and a proved check, `checkCopies`, accepts its copies before
+  the pass uses them, so the proof is a lockstep simulation, `propagateCopies_keeps`. The analysis
+  is one forward pass that assumes nothing at a label a later jump reaches, so a copy reaches a
+  join of an `if` and not a loop's head. It keeps at most 32 copies before an instruction, so its
+  time is linear in the code. The pass leaves the moves in place and allocation drops the dead ones.
+- Measured on 2026-12-15, before the change and after it with OF's constant folding merged:
+  ChaCha20's double round stays at 407 instructions. Its 32 Lin moves were already coalesced by
+  the allocator before this work, and its excess over gcc's 305 is elsewhere: 32 rotations of four
+  instructions where gcc has one `rol`, 64 32-bit masks `mov %eXX,%eXX`, and the results of the
+  first four quarter rounds stored to the frame and loaded back, 48 stores, 48 loads and 40 `lea`.
+- Most of the register-to-register moves that remain are the copies a two-address instruction
+  needs when its first operand stays live, the moves into argument registers at a call, and the
+  traffic through `r11` of a spilled slot. The allocator now prefers the register a call or a
+  return passes a slot in, and the location of an operand an operation reads into its destination.
+  When colouring in slot order spills, it also tries the spills that a colouring by weighted uses
+  per live instruction picks, and keeps whichever spills less weight. On x86-64, instructions per
+  function: Poly1305's `polyBlock` 263 to 192, `polyFinish` 176 to 164, BLAKE2s's `mix` 139 to 102,
+  `hashInto` 204 to 172, `loadBlock` 120 to 109; the Poly1305 module 798 to 684 and BLAKE2s 2882 to
+  2787. Copy propagation alone gave 5 and 10 of these. The LZ4 decoder's functions lose one to
+  three each.
+- Choosing the spills by priority for every function made functions with no spill longer, because
+  slot order follows the code and puts a slot's hints before it. Hence the two colourings and the
+  choice by weight.
 
 ## The targets
 
@@ -163,3 +194,65 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 - `scripts/test-abi.sh` runs calls in both directions on AArch64 and RISC-V, with the seed
   `hidden-pointer`. Its `abi_enter` keeps the caller's registers in static memory so that a
   Millipede function called from C finds its stack arguments where C put them.
+
+## Addressing by base, index and scale
+
+- `Backend.fuseIndex`, in `Backend/Pipeline/IndexAddr.lean`, turns a load or store through `t`
+  into Lin's `loadIdx` or `storeIdx` of a base, an index and a scale when the instructions
+  immediately before it are `u := index * 2^scale; t := base + u`, with a scale of 0 to 3, or
+  `t := base + u`. Keeping those two instructions preserves instruction indices and labels. The
+  pass is proved by `fuseIndexFn_runs`, because no label falls between the address computation and
+  the access, so execution reaches the access only through them, and the invariant `Inv` tracks
+  the words they wrote.
+- The pass runs in `Backend.passes` as `fuseIndexPass` after dead-store elimination for any target
+  whose `RegConv` sets `indexed`. Only
+  x86-64 sets it, where selection reads `[base + index * 2^scale + disp]` in one instruction and
+  stores through `lea` and one store. AArch64 and RISC-V refuse the indexed forms in selection, so
+  their laws hold vacuously and the pass leaves them unchanged; AArch64's `[base, index, lsl #k]`
+  requires the scale to match the access width and is left for later.
+- Lowering is unchanged because a pass after it keeps lowering's proofs as they are, whereas
+  emitting the form in lowering would change `Lower.Sim.found_index` and every target's selection
+  at once.
+- A dead sum `t` alone would leave its product `u` behind if every dropped instruction's reads had
+  to be live. `AllocCheck` exempts a dead definition that allocation drops, which keeps
+  `AllocCheck.sound` without a new argument, and the allocator computes liveness after removing
+  dead definitions, adding one liveness pass per function.
+- Measured on x86-64 with `scripts/bench.sh`, `crc32` drops from 1.28 times `gcc -O1` to 1.05,
+  while the other benchmarks stay within noise. The double round of ChaCha20 stays at 407
+  instructions, since it indexes no array. `Examples.Basic` drops from 220 instructions to 198,
+  and `checksum`'s load of `a[i]` drops from four instructions to one. The objects of BLAKE2s, the
+  AEAD, LZ4 and Poly1305 hold 59, 33, 8 and 6 indexed accesses.
+- Shorter selected code lowers declared costs, which `Driver` takes from the length of the
+  selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
+  smaller cost.
+
+## Strength reduction of loop addresses
+
+- `Strength.reduceCode` of `Backend/Pipeline/Strength.lean` finds a loop from a `jmp` back to a
+  label whose only entry falls into that label and which calls nothing. Its basic induction slots
+  are the slots it writes only by `i := i + c`. An address `u := i * k; t := base + u`, or
+  `t := base + i` for bytes, whose base the loop does not write and whose slot `t` is read only
+  after it in the same block is computed once before the label, stepped by `c * k` before each step
+  of `i`, and its multiply and add in the loop become `tick 0`, which selects to nothing. Before
+  each entry to the loop one or two instructions are added, so a run is longer by at most two
+  instructions for each entry to a loop and never longer otherwise.
+- The pass is validated by `Strength.check`, which lines the new code up with the old by `unpad`,
+  putting `tick 0` in the old code where an instruction was inserted, and `padded_keeps` proves that
+  padding keeps what a function returns. It then compares the padded code with the new index by
+  index under a dataflow of the slots whose words may differ and facts
+  `dst = base + (idx + add) * scale` of each run, so a dropped instruction's slot agrees again
+  when a fact of the new run gives it the word the old run computes.
+- `Strength.check_sound` proves that whatever the checker accepts returns what the function
+  returns. The pass runs in `Backend.passes` when `RegConv.indexed` is false, which covers AArch64
+  and RISC-V, since on x86-64 `fuseIndexPass` uses indexed loads and stores instead.
+- Measured on RISC-V with `set_option mp.optReport true`: each reduced address costs one or two
+  Lin instructions once before its loop and saves one or two on every iteration. `Basic`'s
+  `checksum` goes from 49 to 50 Lin instructions, `countAbove` 41 to 42, `CodecB`'s `codecInit` 54
+  to 55, `sumBack` 58 to 60, `SumAdler`'s `adlerUpdate` 63 to 64 and `SumFnv`'s `fnvUpdate` 40 to
+  41, while `Lz4Decode`'s `takeToken`, `takeLitLength` and `takeOffsetLow` stay unchanged because
+  their loops step a cursor rather than an index; the checker refuses none.
+- Elaboration cost: `Pad.lean` takes 1.9 s, `StrengthCheck.lean` 1.0 s, `StrengthSound.lean` 3.6 s
+  and `Strength.lean` 1.0 s, or 7.5 s together. `scripts/bench.sh` times x86-64, where the pass does
+  not run.
+- Reducing a derived `u := i * k` that is not an address is not enabled; the checker already allows
+  it as a fact without a base.

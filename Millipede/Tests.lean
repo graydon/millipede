@@ -2,6 +2,7 @@ module
 public import Millipede.Tests.Object
 public import Millipede.Tests.LinLinearize
 public import Millipede.Tests.LinCalls
+public import Millipede.Tests.LinIndex
 public import Millipede.Tests.X64Encode
 public import Millipede.Tests.CoreSem
 public import Millipede.Tests.FrontLower
@@ -63,6 +64,7 @@ public import Millipede.Tests.CExternLedger
 public import Millipede.Tests.MetaLayout
 public import Millipede.Tests.MetaLabels
 public import Millipede.Tests.LabelCheck
+public import Millipede.Tests.SliceLen
 public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaAtomicSlice
 public import Millipede.Tests.MetaTraceContract

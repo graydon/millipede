@@ -145,7 +145,7 @@ theorem lowerFn_hidden {width : Core.Width} {f : Core.Fn} {flatFn : Flat.Fn}
 /-- The backend keeps both. -/
 theorem runFn_hidden {R : Type} [DecidableEq R] [Repr R] [Inhabited R]
     {conv : Backend.RegConv R} {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    (ok : Backend.runFn conv fn = .ok allocated) :
+    (ok : Backend.runFn conv 64 fn = .ok allocated) :
     allocated.hiddenResult = fn.hiddenResult ∧ allocated.hiddenCalls = fn.hiddenCalls := by
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok; · cases ok

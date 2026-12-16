@@ -26,8 +26,9 @@ and a call with a secret mask a secret one, which `selectLeak` returns as public
 A body that writes an `ℓ` value to a public place, or branches on one in constant-time mode, is
 refused, since `ℓ` may be secret. A slice parameter's length is public whatever its elements'
 label, so `lenOf` gives it as public and `ctEqLen` branches on it, and so is the length of a slice
-of one at public bounds, which `cutLen` gives. A slice cut at a secret count has a secret length,
-which `cutLeak` returns as public and `cutPass` passes to a slice parameter, and both are refused.
+of one at public bounds, which `cutLen` gives. A slice is not cut at a secret count, so `cutLeak`,
+which would return its length as public, and `cutPass`, which would pass it to a slice parameter,
+are refused.
 Deleting the check in `Meta/Label.lean` that refuses each makes its `#guard_msgs` fail.
 
 Core's semantics runs the constant-time comparison `ctEq4` on pairs of secrets and takes as many
@@ -177,14 +178,14 @@ mp def cutLen (a : &[Secret UInt8]) requires 2 ≤ a.len : usize := do
   let s := &a[0...<2]
   s.len
 
-/-- error: in `MetaLabels.cutLeak`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+/-- error: in `MetaLabels.cutLeak`, a bound of a slice, whose length is public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
 set_option mp.constantTime false in
 mp def cutLeak (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize := do
   let s := &a[0...<n]
   s.len
 
-/-- error: in `MetaLabels.cutPass`, the length of argument 1 of `MetaLabels.lenOf`, which it sees as public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
+/-- error: in `MetaLabels.cutPass`, a bound of a slice, whose length is public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
 set_option mp.constantTime false in
 mp def cutPass (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : usize :=

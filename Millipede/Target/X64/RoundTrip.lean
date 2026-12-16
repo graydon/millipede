@@ -71,7 +71,7 @@ the operand, the ModRM mode and the displacement bytes. This is data, the pieces
 structure MemOperandBytes where
   /-- the low three bits of the ModRM reg field -/
   reg : Nat
-  /-- the memory operand `[base + disp]` -/
+  /-- the memory operand -/
   mem : Mem
   /-- the ModRM mode: 0 for no displacement, 1 for one byte, 2 for four -/
   mode : Nat
@@ -79,17 +79,21 @@ structure MemOperandBytes where
   dispBytes : List UInt8
 
 /-- The pieces of `operand` are a consistent encoding under the REX bits `rex`, with `rest`
-after the displacement: the fields fit, REX.B holds the base's high bit, mode 0 has no
-displacement and a base other than `rbp` and `r13`, and otherwise the displacement reads back.
-This is proof-only evidence. -/
+after the displacement: the fields fit, the index can be encoded, REX.B and REX.X hold the high
+bits of the base and the index, mode 0 has no displacement and a base other than `rbp` and
+`r13`, and otherwise the displacement reads back. This is proof-only evidence. -/
 structure MemOperandBytes.Encodes (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8) :
     Prop where
   /-- the mode is a memory mode -/
   modeLt : operand.mode < 3
   /-- the reg field fits three bits -/
   regLt : operand.reg < 8
+  /-- the index is not `rsp` and its scale fits two bits -/
+  indexOk : operand.mem.indexOk = true
   /-- REX.B is the high bit of the base -/
   rexB : rex.b = operand.mem.base.hi
+  /-- REX.X is the high bit of the index -/
+  rexX : rex.x = operand.mem.indexHi
   /-- mode 0 has no displacement bytes, a zero displacement and a base the mode allows -/
   noDisp : operand.mode = 0 →
     operand.mem.base.lo ≠ 5 ∧ operand.mem.disp = 0 ∧ operand.dispBytes = []
@@ -98,56 +102,95 @@ structure MemOperandBytes.Encodes (rex : Rex) (operand : MemOperandBytes) (rest 
     readSigned (if operand.mode = 1 then 1 else 4) (operand.dispBytes ++ rest) =
       some { value := operand.mem.disp, rest }
 
+/-- The rm field and SIB byte of a memory operand read back as its base and index. -/
+theorem readSib_mem (rex : Rex) (mem : Mem) (mode : Nat) (rest : List UInt8)
+    (indexOk : mem.indexOk = true) (hb : rex.b = mem.base.hi) (hx : rex.x = mem.indexHi)
+    (hmode : mode = 0 → mem.base.lo ≠ 5) :
+    readSib rex mode mem.rm (mem.sib ++ rest) = some (mem.base, mem.index, rest) := by
+  obtain ⟨base, disp, index⟩ := mem
+  have hlo := base.lo_lt
+  cases index with
+  | none =>
+    simp only [Mem.indexHi] at hx
+    simp only [Mem.rm, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Mem.sib, sibBytes]
+    by_cases h4 : base.lo = 4
+    · have hbase : Reg.ofNum (8 * base.hi + 4) = base := h4 ▸ base.ofNum_hi_lo
+      simp [readSib, h4, hb, hx, hbase]
+    · simp only [h4, ↓reduceIte, List.nil_append, readSib]
+      have : ¬(mode = 0 ∧ base.lo = 5) := fun h => hmode h.1 h.2
+      simp [this, hb]
+  | some pair =>
+    obtain ⟨i, sc⟩ := pair
+    simp only [Mem.indexOk, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at indexOk
+    simp only [Mem.indexHi] at hx
+    have hilo := i.lo_lt
+    have hval : (UInt8.ofNat (64 * sc + 8 * i.lo + base.lo)).toNat = 64 * sc + 8 * i.lo + base.lo :=
+      toNat_ofNat_of_lt (by omega)
+    have hnot : ¬(i.lo = 4 ∧ i.hi = 0) := by
+      rintro ⟨h4, h0⟩; apply indexOk.1
+      have := i.ofNum_hi_lo; rw [h4, h0] at this; exact this.symm
+    have hm : ¬(mode = 0 ∧ base.lo = 5) := fun h => hmode h.1 h.2
+    simp only [Mem.rm, Option.isSome_some, ↓reduceIte, Mem.sib, List.cons_append,
+      List.nil_append, readSib, hval]
+    have e1 : (64 * sc + 8 * i.lo + base.lo) % 8 = base.lo := by omega
+    have e2 : (64 * sc + 8 * i.lo + base.lo) / 8 % 8 = i.lo := by omega
+    have e3 : (64 * sc + 8 * i.lo + base.lo) / 64 = sc := by omega
+    simp [e1, e2, e3, hm, hnot, hb, hx]
+
 /-- A ModRM byte with a memory operand, its SIB byte and its displacement read back as the
 operand, when its pieces are a consistent encoding. -/
 theorem readModRM_modeMem (rex : Rex) (operand : MemOperandBytes) (rest : List UInt8)
     (encodes : operand.Encodes rex rest) :
-    readModRM rex (modrm operand.mode operand.reg operand.mem.base.lo ::
-        (sibBytes operand.mem.base ++ operand.dispBytes ++ rest)) =
+    readModRM rex (modrm operand.mode operand.reg operand.mem.rm ::
+        (operand.mem.sib ++ operand.dispBytes ++ rest)) =
       some { value := { reg := 8 * rex.r + operand.reg, ext := operand.reg,
                         operand := .mem operand.mem }, rest } := by
   -- the pieces as plain names, which `simp` and `omega` see through
   obtain ⟨reg, mem, mode, dispBytes⟩ := operand
-  obtain ⟨hmode, hreg, hb, hzero, hdisp⟩ := encodes
-  dsimp only at hmode hreg hb hzero hdisp ⊢
-  have hlo := mem.base.lo_lt
-  obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := mode) (by omega) hreg hlo
-  -- the SIB byte is there exactly when the base is `rsp` or `r12`
-  by_cases h4 : mem.base.lo = 4
-  · have hbase : Reg.ofNum (8 * mem.base.hi + 4) = mem.base := h4 ▸ mem.base.ofNum_hi_lo
-    rw [sibBytes, ite_eq_left h4]
-    by_cases h0 : mode = 0
-    · obtain ⟨-, hdisp0, hbytes⟩ := hzero h0
-      subst h0
-      simp [readModRM, hm, hf, hr.trans h4, hb, hbase, hbytes, ← hdisp0]
-    · simp [readModRM, hm, hf, hr.trans h4, hb, hbase, h0, hdisp h0, show mode ≠ 3 by omega]
-  · rw [sibBytes, ite_eq_right h4]
-    by_cases h0 : mode = 0
-    · obtain ⟨h5, hdisp0, hbytes⟩ := hzero h0
-      subst h0
-      simp [readModRM, hm, hf, hr, hb, h4, h5, hbytes, ← hdisp0]
-    · simp [readModRM, hm, hf, hr, hb, h0, h4, hdisp h0, show mode ≠ 3 by omega]
+  obtain ⟨hmode, hreg, hok, hb, hx, hzero, hdisp⟩ := encodes
+  dsimp only at hmode hreg hok hb hx hzero hdisp ⊢
+  have hrmLt : mem.rm < 8 := by
+    unfold Mem.rm; split
+    · omega
+    · exact mem.base.lo_lt
+  obtain ⟨hm, hf, hr⟩ := modrm_fields (mode := mode) (by omega) hreg hrmLt
+  have hsib := readSib_mem rex mem mode (dispBytes ++ rest) hok hb hx (fun h => (hzero h).1)
+  rw [List.append_assoc]
+  by_cases h0 : mode = 0
+  · obtain ⟨-, hdisp0, hbytes⟩ := hzero h0
+    subst h0
+    simp only [hbytes, List.nil_append] at hsib
+    simp only [readModRM, hm, hf, hr, hbytes, List.nil_append, hsib]
+    simp [← hdisp0]
+  · simp only [readModRM, hm, hf, hr, hsib, show mode ≠ 3 by omega, h0, ↓reduceIte,
+      Option.bind_some, hdisp h0, Option.map_some]
 
 /-- The bytes of a memory operand read back as the operand. -/
 theorem readModRM_mem (rex : Rex) (reg : Nat) (mem : Mem) (tail rest : List UInt8)
-    (hreg : reg < 8) (hb : rex.b = mem.base.hi) (enc : memBytes reg mem = some tail) :
+    (hreg : reg < 8) (hb : rex.b = mem.base.hi) (hx : rex.x = mem.indexHi)
+    (enc : memBytes reg mem = some tail) :
     readModRM rex (tail ++ rest) =
       some { value := { reg := 8 * rex.r + reg, ext := reg, operand := .mem mem }, rest } := by
   unfold memBytes at enc
   -- one case for each displacement form
   repeat' split at enc
   all_goals cases enc
-  · simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at *
-    simpa using readModRM_modeMem rex ⟨reg, mem, 0, []⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, fun _ => ⟨‹_ ∧ _›.2, ‹_ ∧ _›.1, rfl⟩, by simp⟩
+  all_goals simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, decide_eq_true_eq,
+    bne_iff_ne, ne_eq] at *
+  · simpa using readModRM_modeMem rex ⟨reg, mem, 0, []⟩ rest
+      ⟨show _ < 3 by simp, hreg, by assumption, hb, hx,
+        fun _ => ⟨‹_ ∧ _›.2, ‹_ ∧ _›.1, rfl⟩, by simp⟩
   · simpa using readModRM_modeMem rex ⟨reg, mem, 1, leSigned 1 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inl rfl) ‹_›⟩
+      ⟨show _ < 3 by simp, hreg, by assumption, hb, hx, by simp,
+        fun _ => readSigned_leSigned _ _ (.inl rfl) ‹_›⟩
   · simpa using readModRM_modeMem rex ⟨reg, mem, 2, leSigned 4 mem.disp⟩ rest
-      ⟨show _ < 3 by simp, hreg, hb, by simp, fun _ => readSigned_leSigned _ _ (.inr rfl) ‹_›⟩
+      ⟨show _ < 3 by simp, hreg, by assumption, hb, hx, by simp,
+        fun _ => readSigned_leSigned _ _ (.inr rfl) ‹_›⟩
 
 /-- The REX bits a prefix encodes, as the decoder reads them. -/
 def Prefix.rex (pre : Prefix) : Rex :=
-  { present := pre.force || pre.w + pre.r + pre.b != 0, w := pre.w, r := pre.r, x := 0, b := pre.b }
+  { present := pre.force || pre.w + pre.r + pre.x + pre.b != 0, w := pre.w, r := pre.r, x := pre.x,
+    b := pre.b }
 
 /-- The decoder decodes the opcode byte `op` after the prefix `pre` as an opcode: the prefix's REX
 bits are single bits, `op` is neither a REX prefix nor `0x66`, so the reading of prefixes stops
@@ -157,6 +200,8 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
   wBit : pre.w ≤ 1
   /-- REX.R is one bit -/
   rBit : pre.r ≤ 1
+  /-- REX.X is one bit -/
+  xBit : pre.x ≤ 1
   /-- REX.B is one bit -/
   bBit : pre.b ≤ 1
   /-- the opcode byte is not a REX prefix -/
@@ -168,33 +213,33 @@ structure Prefix.DecodesAt (pre : Prefix) (op : UInt8) : Prop where
 
 /-- `Prefix.DecodesAt` as its facts, so that `simp` proves it as a side condition. -/
 @[simp] theorem Prefix.decodesAt_iff (pre : Prefix) (op : UInt8) :
-    pre.DecodesAt op ↔ pre.w ≤ 1 ∧ pre.r ≤ 1 ∧ pre.b ≤ 1 ∧ op.toNat / 16 ≠ 4 ∧ op.toNat ≠ 0x66 ∧
-      (op.toNat ≠ 0x31 ∨ pre.w = 1) :=
-  ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩, fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1,
-    h.2.2.2.2.2⟩⟩
+    pre.DecodesAt op ↔ pre.w ≤ 1 ∧ pre.r ≤ 1 ∧ pre.x ≤ 1 ∧ pre.b ≤ 1 ∧ op.toNat / 16 ≠ 4 ∧
+      op.toNat ≠ 0x66 ∧ (op.toNat ≠ 0x31 ∨ pre.w = 1) :=
+  ⟨fun h => ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7⟩, fun h => ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1,
+    h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩⟩
 
 /-- The prefixes of an instruction read back, when the reading stops at the opcode's first byte. -/
 theorem readPrefixes_bytes (pre : Prefix) (op : UInt8) (tail : List UInt8)
     (stops : pre.DecodesAt op) :
     readPrefixes (pre.bytes ++ op :: tail) =
       { value := { opsize := pre.opsize, rex := pre.rex }, rest := op :: tail } := by
-  obtain ⟨hw, hr, hb, hrex, h66, -⟩ := stops
-  have hbyte : (0x40 + 8 * pre.w + 4 * pre.r + pre.b) % 256 =
-      0x40 + 8 * pre.w + 4 * pre.r + pre.b := by omega
-  have hfields : (0x40 + 8 * pre.w + 4 * pre.r + pre.b) / 16 = 4 ∧
-      (0x40 + 8 * pre.w + 4 * pre.r + pre.b) / 8 % 2 = pre.w ∧
-      (0x40 + 8 * pre.w + 4 * pre.r + pre.b) / 4 % 2 = pre.r ∧
-      (0x40 + 8 * pre.w + 4 * pre.r + pre.b) / 2 % 2 = 0 ∧
-      (0x40 + 8 * pre.w + 4 * pre.r + pre.b) % 2 = pre.b ∧
-      0x40 + 8 * pre.w + 4 * pre.r + pre.b ≠ 0x66 := by omega
+  obtain ⟨hw, hr, hx, hb, hrex, h66, -⟩ := stops
+  have hbyte : (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) % 256 =
+      0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b := by omega
+  have hfields : (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) / 16 = 4 ∧
+      (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) / 8 % 2 = pre.w ∧
+      (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) / 4 % 2 = pre.r ∧
+      (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) / 2 % 2 = pre.x ∧
+      (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b) % 2 = pre.b ∧
+      0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b ≠ 0x66 := by omega
   -- whether `0x66` is there, then whether a REX prefix is there
-  by_cases hpresent : (pre.force || pre.w + pre.r + pre.b != 0) = true
+  by_cases hpresent : (pre.force || pre.w + pre.r + pre.x + pre.b != 0) = true
   · cases hsize : pre.opsize <;>
       simp [Prefix.bytes, Prefix.rex, hsize, hpresent, readPrefixes, readRex, hbyte, hfields]
-  · have hzero : pre.force = false ∧ pre.w = 0 ∧ pre.r = 0 ∧ pre.b = 0 := by
+  · have hzero : pre.force = false ∧ pre.w = 0 ∧ pre.r = 0 ∧ pre.x = 0 ∧ pre.b = 0 := by
       simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not,
         Bool.not_eq_true] at hpresent
-      exact ⟨hpresent.1, by omega, by omega, by omega⟩
+      exact ⟨hpresent.1, by omega, by omega, by omega, by omega⟩
     cases hsize : pre.opsize <;>
       simp [Prefix.bytes, Prefix.rex, hsize, readPrefixes, readRex, hrex, h66, hzero]
 
@@ -205,14 +250,14 @@ theorem decodeParsed_prefix (pre : Prefix) (op : UInt8) (tail : List UInt8)
     decodeParsed (pre.bytes ++ op :: tail) =
       decodeOpcode { opsize := pre.opsize, rex := pre.rex } (op :: tail) := by
   have hprefixes := readPrefixes_bytes pre op tail decodes
-  obtain ⟨hw, hr, hb, -, -, h31⟩ := decodes
+  obtain ⟨hw, hr, hx, hb, -, -, h31⟩ := decodes
   -- the first byte is `0x66`, a REX prefix or the opcode, so it is not the `0x31` of `div`
   have hfirst : ∀ first second rest, pre.bytes ++ op :: tail = first :: second :: rest →
       first.toNat ≠ 0x31 := by
     intro first second rest heq
     unfold Prefix.bytes at heq
-    have : (UInt8.ofNat (0x40 + 8 * pre.w + 4 * pre.r + pre.b)).toNat =
-        0x40 + 8 * pre.w + 4 * pre.r + pre.b := toNat_ofNat_of_lt (by omega)
+    have : (UInt8.ofNat (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b)).toNat =
+        0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b := toNat_ofNat_of_lt (by omega)
     split at heq <;> split at heq <;> simp at heq <;> grind
   unfold decodeParsed
   split
@@ -229,20 +274,36 @@ attribute [local simp] Reg.hi_le Reg.lo_lt AluOp.ext_lt ShiftOp.ext_lt
 /-- The bytes of a memory operand never name `[rip + disp32]`. -/
 theorem memBytes_not_rip (reg : Nat) (mem : Mem) (tail rest : List UInt8) (hreg : reg < 8)
     (enc : memBytes reg mem = some tail) : isRipModRM (tail ++ rest) = false := by
-  obtain ⟨m0, -, r0⟩ := modrm_fields (mode := 0) (by omega) hreg mem.base.lo_lt
-  obtain ⟨m1, -, -⟩ := modrm_fields (mode := 1) (by omega) hreg mem.base.lo_lt
-  obtain ⟨m2, -, -⟩ := modrm_fields (mode := 2) (by omega) hreg mem.base.lo_lt
+  have hrm : mem.rm = 4 ∨ mem.rm = mem.base.lo := by unfold Mem.rm; split <;> simp
+  have hrmLt : mem.rm < 8 := by have := mem.base.lo_lt; omega
+  obtain ⟨m0, -, r0⟩ := modrm_fields (mode := 0) (by omega) hreg hrmLt
+  obtain ⟨m1, -, -⟩ := modrm_fields (mode := 1) (by omega) hreg hrmLt
+  obtain ⟨m2, -, -⟩ := modrm_fields (mode := 2) (by omega) hreg hrmLt
   -- mode 0 only for a base other than `rbp` and `r13`, and modes 1 and 2 otherwise
   unfold memBytes at enc
   repeat' split at enc
   all_goals cases enc
-  all_goals simp_all [isRipModRM]
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at h
+    simp only [List.cons_append, isRipModRM, r0, Bool.and_eq_false_imp, decide_eq_true_eq,
+      decide_eq_false_iff_not]
+    omega
+  all_goals simp [isRipModRM, m1, m2]
+
+/-- The high bit of an index is one bit. -/
+theorem Mem.indexHi_le (mem : Mem) : mem.indexHi ≤ 1 := by
+  unfold Mem.indexHi; split
+  · omega
+  · exact Reg.hi_le _
+
+attribute [local simp] Mem.indexHi_le
 
 /-- The bytes of an instruction with a memory operand: prefixes, opcode, then the operand. -/
 theorem memForm_some {pre : Prefix} {opcode : List UInt8} {reg : Reg} {mem : Mem}
     {bytes : List UInt8} (enc : memForm pre opcode reg mem = some bytes) :
     ∃ tail, memBytes reg.lo mem = some tail ∧
-      bytes = Prefix.bytes { pre with r := reg.hi, b := mem.base.hi } ++ (opcode ++ tail) := by
+      bytes = Prefix.bytes { pre with r := reg.hi, x := mem.indexHi, b := mem.base.hi } ++
+        (opcode ++ tail) := by
   unfold memForm at enc
   cases htail : memBytes reg.lo mem <;> simp [htail] at enc
   exact ⟨_, rfl, enc.symm⟩
@@ -280,7 +341,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
     have := opcodeReg_fields 0x50 src (by decide) (by decide)
     have := opcodeReg_fields 0x58 src (by decide) (by decide)
     simp only [List.append_assoc, List.cons_append, List.nil_append]
-    rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
+    rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by simp, by omega, by omega, .inl (by omega)⟩]
     simp [decodeOpcode, Prefix.rex, *]
   case ret | syscall =>
     cases enc
@@ -298,7 +359,7 @@ theorem decodeParsed_encodeInstr (instr : Instr) (bytes rest : List UInt8)
         readSigned, readLE_leBytes]
       split <;> omega
     all_goals simp only [List.append_assoc, List.cons_append, List.nil_append]
-    all_goals rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by omega, by omega,
+    all_goals rw [decodeParsed_prefix _ _ _ ⟨by simp, by simp, by simp, by simp, by omega, by omega,
       .inl (by omega)⟩]
     all_goals simp_all [decodeOpcode, Prefix.rex, readLE_leBytes, Nat.mod_eq_of_lt]
   case aluRI op dst imm =>

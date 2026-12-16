@@ -31,12 +31,9 @@ A label variable is a section variable that the signature names and whose type h
 function is checked once and is not generic in Core. A label of the walk is a constant label
 joined with a set of variables, and it flows to another when its constant flows and its variables
 are among the other's. A caller takes each variable of its callee as the join of the arguments at
-the parameters that name it. The length of a slice is public whatever its elements' label when
-the slice is fixed, as Core's check gives it: a slice parameter is fixed, and so is a slice of a
-fixed slice at public bounds. Any other slice's length has the slice's label, and a slice
-parameter, whose length the callee sees as public, is passed a slice whose length is public.
-Constant-time mode, whose bodies may take time that depends on lengths, sees a parameter's
-length as public, and a slice's bound by `let` as its bounds'.
+the parameters that name it. A slice is cut only at public bounds, and its length is public
+whatever its elements' label. Constant-time mode, whose bodies may take time that depends on
+lengths, sees a parameter's length as public, and a slice's bound by `let` as its bounds'.
 
 In constant-time mode, set by `set_option mp.constantTime true`, the check also refuses a label
 above the least one on a branch condition, a loop bound, the scrutinee of a `match`, an array
@@ -315,15 +312,13 @@ structure LabelCx where
   releases : Bool := false
 
 /-- What the walk changes: the inferred label of each variable that is not fixed, the label of the
-bounds of each slice bound by `let`, the slices bound by `let` that are fixed, and the join of the
-program counters at which the body has left a block early. This is data. -/
+bounds of each slice bound by `let`, and the join of the program counters at which the body has
+left a block early. This is data. -/
 structure LabelState where
   /-- the label of each variable that is not fixed, by unique id -/
   vars : Std.HashMap Nat Lbl := {}
   /-- the label of the bounds of each slice bound by `let`, by unique id -/
   lens : Std.HashMap Nat Lbl := {}
-  /-- the unique ids of the slices bound by `let` that are fixed, whose lengths are public -/
-  fixedSlices : Std.HashSet Nat := {}
   /-- the join of the program counters at each `return`, `break` and `continue` so far -/
   exit : Lbl
   /-- whether a label rose since the flag was last cleared, which a loop walks again on -/
@@ -444,6 +439,8 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
   | .slice _ p lo hi => do
     let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
     cx.constant m!"a bound of a slice" l
+    -- a slice's length is public, so it is cut only at public bounds
+    cx.flows m!"a bound of a slice, whose length is public," l cx.bot
     cx.join (← placeLabel cx p) l
   | .len p => lenLabel cx p
   | .elem e i _ => do
@@ -468,27 +465,14 @@ partial def indexLabel (cx : LabelCx) : Pl → LabelM Lbl
 partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
   cx.join (← cx.varLabel (plRoot p).2) (← indexLabel cx p)
 
-/-- Whether the place `p` is a fixed slice: a slice parameter, or a slice bound by `let` to a slice
-of a fixed slice at public bounds. -/
-partial def fixedSlice (cx : LabelCx) : Pl → LabelM Bool
-  | .var id _ (.slice ..) => return cx.params.contains id || (← get).fixedSlices.contains id
-  | _ => pure false
-
-/-- Whether a slice of the place `p` at bounds of label `bounds` is fixed: the bounds are public
-and `p` is a fixed slice, or an array in a function that releases. Core's check, which does not
-see types, sees an array's length as its elements' label, but it does not check a function that
-releases, so this check reads the length from the array's type there. -/
-partial def cutFixed (cx : LabelCx) (p : Pl) (bounds : Lbl) : LabelM Bool := do
-  unless ← cx.lat.labLe bounds.flow cx.bot.flow do return false
-  return (cx.releases && p.ty matches .arr ..) || (← fixedSlice cx p)
-
-/-- The label of the length of the slice place `p`. A flow sees the least label for a fixed slice
-and the slice's own label for any other, as Core's check does. Constant-time mode sees the least
-label for a parameter, whose length its caller chose, and the label of the bounds of a slice
-bound by `let`. -/
+/-- The label of the length of the slice place `p`. A flow sees the least label for a slice
+variable, and constant-time mode sees the least label for a parameter, whose length its caller
+chose, and the label of the bounds of a slice bound by `let`. -/
 partial def lenLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
   let l ← placeLabel cx p
-  let l := if ← fixedSlice cx p then { l with flow := cx.bot.flow } else l
+  let l := match p with
+    | .var _ _ (.slice ..) => { l with flow := cx.bot.flow }
+    | _ => l
   match p with
   | .var id .. | .deref (.var id ..) _ =>
     if cx.params.contains id then return { l with ct := cx.bot.ct }
@@ -496,14 +480,11 @@ partial def lenLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
     pure l
   | _ => pure l
 
-/-- The label of the length of the slice `e` passed as an argument, for a flow: the least label
-for a fixed slice or a slice of one at public bounds, and the slice's label for any other. -/
+/-- The label of the length of the slice `e` passed as an argument, for a flow: the bounds' label
+when cut inline, the least label for a slice variable, and the slice's label otherwise. -/
 partial def argLenLabel (cx : LabelCx) (e : Ex) : LabelM Lab := do
   match e with
-  | .slice _ p lo hi =>
-    let bounds ← cx.join (← exLabel cx lo) (← exLabel cx hi)
-    if ← cutFixed cx p bounds then return cx.bot.flow
-    return (← cx.join (← placeLabel cx p) bounds).flow
+  | .slice _ _ lo hi => return (← cx.join (← exLabel cx lo) (← exLabel cx hi)).flow
   | .var id name ty | .read (.var id name ty) => return (← lenLabel cx (.var id name ty)).flow
   | _ => return (← exLabel cx e).flow
 
@@ -581,15 +562,9 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
   | .letDecl id name _ _ rhs => do
     let l ← exLabel cx rhs
     cx.raise id (← cx.join l (← cx.pcNow)) m!"the value bound to `{name}`"
-    if let .slice _ p lo hi := rhs then
+    if let .slice _ _ lo hi := rhs then
       let bounds ← cx.join (← exLabel cx lo) (← exLabel cx hi)
       modify fun s => { s with lens := s.lens.insert id bounds }
-      -- a slice that stops being fixed as labels rise makes a loop walk its body again
-      let fixed ← cutFixed cx p bounds
-      let s ← get
-      if fixed then set { s with fixedSlices := s.fixedSlices.insert id }
-      else if s.fixedSlices.contains id then
-        set { s with fixedSlices := s.fixedSlices.erase id, changed := true }
   | .assign p rhs => do
     writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{(plRoot p).1}`"
   | .ite c t e => do

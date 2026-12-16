@@ -271,6 +271,22 @@ theorem step_same (setting : Setting Nat width) {code code' : List (Instr Nat)}
     rcases hx with hx | hx
     · exact hx
     · simp [defsOf] at hx
+  | loadIdx dst w base index scale offset =>
+    rw [step_loadIdx setting old] at h
+    obtain ⟨value, hv, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [step_loadIdx setting new, ev base (by simp +contextual [usesOf]),
+      ev index (by simp +contextual [usesOf]), mem', hv, Option.map_some]
+    exact ⟨_, rfl, next _ _ (set1 dst _ rfl)⟩
+  | storeIdx w base index scale offset src =>
+    rw [step_storeIdx setting old] at h
+    obtain ⟨mem, hm, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [step_storeIdx setting new, ev base (by simp +contextual [usesOf]),
+      ev index (by simp +contextual [usesOf]), ev src (by simp +contextual [usesOf]),
+      mem', hm, Option.map_some]
+    refine ⟨_, rfl, by simp [world', cost', calls'], fun x hx => ?_, Or.inl ⟨rfl, rfl⟩⟩
+    rcases hx with hx | hx
+    · exact hx
+    · simp [defsOf] at hx
   | call sym args dsts =>
     rw [step_call setting old] at h
     obtain ⟨outcome, ho, h⟩ := Option.bind_eq_some_iff.mp h

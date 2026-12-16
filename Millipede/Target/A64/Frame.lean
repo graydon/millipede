@@ -36,7 +36,6 @@ def regConv : Backend.RegConv Reg where
   results := [.x0, .x1]
   scratch := [.x16, .x17]
   reserved := [.sp, .x29, .x30, .x18]
-  indexedAddressing := true
 
 /-- The registers a system call pattern writes and so keeps in save slots: the argument registers
 of a system call and `x8`, which holds its number. -/

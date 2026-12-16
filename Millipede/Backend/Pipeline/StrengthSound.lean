@@ -82,6 +82,14 @@ theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     rw [step_store setting hc] at h
     obtain ⟨m, -, h⟩ := Option.map_eq_some_iff.mp h
     simp only [Config.running.injEq] at h; rw [← h]
+  | loadIdx dst w base index scale offset =>
+    rw [step_loadIdx setting hc] at h
+    obtain ⟨v, -, h⟩ := Option.map_eq_some_iff.mp h
+    rw [next1 _ (congrArg some h)]; simp_all [setVal, defsOf]
+  | storeIdx w base index scale offset src =>
+    rw [step_storeIdx setting hc] at h
+    obtain ⟨m, -, h⟩ := Option.map_eq_some_iff.mp h
+    simp only [Config.running.injEq] at h; rw [← h]
   | syscall args dst =>
     rw [step_syscall setting hc] at h
     obtain ⟨o, -, h⟩ := Option.bind_eq_some_iff.mp h

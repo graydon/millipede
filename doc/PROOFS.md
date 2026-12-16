@@ -669,6 +669,12 @@ hold none, and a value it finishes with or returns, at a visit of `return` that 
 has the shape of its result type, which holds none. Both take only the function's own checks and
 facts of its callees.
 
+`TypeSound.fn_typed` of `Compile/TypeSoundVisits.lean` proves that every visit of such a run is
+typed, so its term is checked in a scope whose types the store holds. At a typed visit every slice
+lies within its array by `TypeSound.Typed.within`, an argument variable for a slice parameter holds
+a slice by `TypeSound.Typed.call_slice`, and a call passes what fits its parameters by
+`TypeSound.Typed.passed`. `LabelSound` uses those three facts to give every slice a public length.
+
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
 it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
 of runs of random accepted functions.
@@ -687,17 +693,19 @@ releases a secret with `declassify` or `endorse` is not checked, and its labels 
 extern's are.
 
 The guarantee is `LabelSound.Statement` in `Compile/LabelSound.lean`, proved by
-`LabelSound.statement` of `Compile/LabelSoundFn.lean`. A function the check accepts noninterferes at
-every instantiation of its label variables, when its callees noninterfere for the labels they
-publish, keep the world when their labels say they do not reach it, and give back values without
-references. Two runs whose arguments hold no references and agree on their public parts and on the
-length of every slice, from worlds that agree on public events and against oracles that give equal
-answers to equal public calls, give the same public events, the same result when it is public and
-the same public final values. A slice parameter's length is therefore public whatever its elements'
-label. This is the standard form of noninterference, in which the two runs agree on the shapes of
-secret values. `LabelSound.run` shows that one run keeps the labels the check gives each cell and
-changes no public cell and no event under a secret condition, and `LabelSound.lock` that two runs
-under a public condition end in stores that agree on their public cells.
+`LabelSound.statement` of `Compile/LabelSoundFn.lean`. A function whose label, type and borrow
+checks succeed noninterferes at every instantiation of its label variables, when its callees
+noninterfere and give back what fits at each call site's signature, keep the world when their
+labels say they do not reach it, and give back values without references. Two runs whose arguments
+fit the parameter types and agree on their public parts and on the length of every slice, from
+worlds that agree on public events and against oracles that give equal answers to equal public
+calls, give the same public events, the same result when it is public and the same public final
+values. Every slice's length is therefore public whatever its elements' label. This is the
+standard form of noninterference, in which the two runs agree on the shapes of secret values.
+`LabelSound.run` shows that one run keeps the labels the check gives each cell and changes no
+public cell and no event under a secret condition, and `LabelSound.lock` that two runs under a
+public condition and whose visits are typed end in stores that agree on their public cells and on
+the lengths of any slices their cells hold.
 
 The headline gives the machine the source's traces under every oracle, so the machine makes the
 events whose public part the theorem fixes. No theorem yet joins the guarantees of a program's
@@ -864,9 +872,11 @@ jump is reached only from the comparison before it.
 
 The register allocator proposes a location for each frame slot, and `checkAlloc` of
 `Backend/AllocCheck.lean` validates it one instruction at a time. It asks that the slots an
-instruction reads are live before it, that liveness is closed under the flow of the code, that a
-written slot shares its location with no other live slot, and that a slot live across a call sits
-where calls keep it. `AllocCheck.sound` proves that the new function returns whatever the old one
+instruction reads are live before it, unless the instruction is a dead definition it drops, that
+liveness is closed under the flow of the code, that a written slot shares its location with no
+other live slot, and that a slot live across a call sits where calls keep it. The allocator takes
+its liveness from the code without its dead definitions, so that it also drops what only they read.
+`AllocCheck.sound` proves that the new function returns whatever the old one
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
@@ -878,9 +888,31 @@ only when its checker accepts it, when it keeps every nonzero `tick` in order an
 longer than the old code, and otherwise keeps the function as it was, so a refusal costs speed and
 never fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever
 the function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
-changes. The passes compute on the 64-bit words of every target.
+changes. The backend takes the target's `RegConv` and the width of its words, and the passes
+compute at that width for the flags `conv` sets.
 
-The first pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
+The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
+walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
+`mov` of the word `BinOp.eval` gives at the backend's width, puts small constants in place of the
+slots operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
+keeps the facts that hold on every jump to it and on the instruction falling into it, when every
+such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the pass uses them.
+`ConstFold.foldFn_keeps` proves that the folded function returns whatever the old one returns,
+because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
+each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
+
+The second pass, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, propagates copies. After
+`mov d s`, until either slot is written or a call runs, an instruction that reads `d` reads `s`
+instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
+instruction, meeting at a label those of its predecessors when they all come earlier, and
+`checkCopies` checks that the copies before each instruction hold after each instruction that may
+run before it. The pass rewrites only when the check accepts. `propagateCopies_keeps` proves that
+the new function returns whatever the old one returns, because from a state where the copies hold
+the new code steps exactly as the old one, `step_copies`, and each step keeps the copies of the
+instruction it reaches, `hold_next`. The pass changes only operands, so the code keeps its length,
+labels and ticks, and allocation drops the moves it leaves dead.
+
+The third pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
 when a later store of the same width through the same address operand and offset writes the same
 bytes, with only stores, ticks and instructions that set other locations between them. An inline
 callee that returns a structure zeroes its slot before storing every field, and these are the stores
@@ -888,28 +920,34 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 `dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
-The second pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
-walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
-`mov` of the word `BinOp.eval` gives at 64 bits, puts small constants in place of the slots
-operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
-keeps the facts that hold on every jump to it and on the instruction falling into it, when every
-such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the pass uses them.
-`ConstFold.foldFn_keeps` proves that the folded function returns whatever the old one returns,
-because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
-each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
+For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndexPass` of
+`Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
+location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
+before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
+instructions, so the code keeps its indices and labels, and the allocator drops them when `t` and
+`u` are dead. `fuseIndexFn_runs` proves that the function runs exactly as before, by an invariant,
+`Inv`: at an index with no label the word the instruction before wrote is still there, and so is a
+product two instructions back, because a run reaches such an index only from the one before it.
 
-The third pass, `Strength.reduceCode` of `Backend/Pipeline/Strength.lean`, reduces the address of
-an array element in a loop, `t := base + i * size`, to a slot computed before the loop and stepped
-by `c * size` before each step `i := i + c`; the multiply and add in the loop become `tick 0`. It
-runs only on a target whose `RegConv.indexedAddressing` is false, RISC-V, since x86-64 and AArch64
-read such an address within the load. The pass is unproved and `Strength.check` validates it.
-`unpad` lines the new code up with the old and pads the old with `tick 0` where the pass inserted
-an instruction, and `padded_keeps` in `Backend/Pipeline/Pad.lean` proves that padding keeps what a
-function returns, over `step_same`, one instruction run from two states that agree on its reads.
-The padded and the new code are then compared index by index under a dataflow of the slots whose
-words may differ and of facts `dst = base + (idx + add) * scale` of each run, and
-`Strength.check_sound` proves that whatever the checker accepts returns what the function returns,
-by `lockstep_keeps` over `post_sound`, with the facts kept by `transfer_holds`.
+For a target whose `RegConv` leaves `indexed` false, which is AArch64 and RISC-V, `Strength.pass`
+of `Backend/Pipeline/Strength.lean` runs instead. Its `Strength.reduceCode` reduces the address
+of an array element in a loop, `t := base + i * size`, to a slot computed before the loop and
+stepped by `c * size` before each step `i := i + c`, and replaces the multiply and add in the loop
+by `tick 0`. The pass is unproved and `Strength.check` validates it. `unpad` lines the new code up
+with the old and pads the old with `tick 0` where the pass inserted an instruction, and
+`padded_keeps` in `Backend/Pipeline/Pad.lean` proves that padding keeps what a function returns,
+over `step_same`, one instruction run from two states that agree on its reads. The padded and the
+new code are then compared index by index under a dataflow of the slots whose words may differ and
+of facts `dst = base + (idx + add) * scale` of each run, and `Strength.check_sound` proves that
+whatever the checker accepts returns what the function returns, by `lockstep_keeps` over
+`post_sound`, with the facts kept by `transfer_holds`.
+
+The allocator itself is unproved, since `checkAlloc` validates its output. It prefers the location
+of a move's other side, the register a call or a return passes a slot in, and the location of an
+operand an operation reads into its destination, which spares a two-address machine its copy. When
+colouring the slots in order spills, it also colours them by uses per instruction live across,
+weighted by the loops they sit in, keeps that colouring's choice of the slots to spill, and proposes
+whichever of the two spills the uses of less weight.
 
 `Backend.runFn_sound` in `Backend/Pipeline.lean` joins the branch pass, the optimiser and the
 allocation, for every target, under any two settings that agree but for junk words and the
@@ -1345,7 +1383,8 @@ its own.
 an extern answered into later parameters, because the bytes of the answer are placed at offsets
 that the earlier slices' lengths set, so a secret length moved what a public final value read. The
 statement now asks that the two runs' slices have equal lengths, `ShapeAgree`, and the check
-refuses a slice argument whose length is secret.
+refuses a slice cut at a secret bound, while the type check's invariant keeps every array at its
+declared length so every slice's length is public.
 
 `Headline.CStatement` as first written was false in three ways. It took any table of C addresses
 rather than the build's, it asked only that the stack region hold the stack bound, which a program
@@ -1409,6 +1448,7 @@ under `Millipede/` that holds each.
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
+| `TypeSound.fn_typed`, `Typed.within`, `Typed.call_slice` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, slice arguments hold slices, and slices lie within their arrays |
 | `TypeSound.fn_refFree` | `Compile/TypeSoundRefFree.lean` | checked functions give back no reference |
 | `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
@@ -1424,10 +1464,13 @@ under `Millipede/` that holds each.
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
-| `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
+| `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
+| `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
 | `Backend.padded_keeps` | `Backend/Pipeline/Pad.lean` | padding code with `tick 0` keeps returns |
 | `Backend.Strength.check_sound` | `Backend/Pipeline/StrengthSound.lean` | what the strength checker accepts keeps returns |
+| `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |

@@ -135,7 +135,7 @@ theorem lowerFn_name {width : Width} {f : Fn} {flatFn : Flat.Fn}
 /-- The backend keeps a function's name and the size of its data block. -/
 theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
     {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    (ok : Backend.runFn conv fn = .ok allocated) :
+    (ok : Backend.runFn conv 64 fn = .ok allocated) :
     allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes := by
   simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
   split at ok; · cases ok
