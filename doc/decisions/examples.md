@@ -82,12 +82,17 @@ implementations each is tested against.
   and `GzipTool.lean`. `Deflate.packBlock`, `Deflate.fixedBlock`, `Deflate.storedBlock`, and
   `Deflate.finishStream` meet the block-stream specification, `crc32_of_crcFold` equates `Udp.crcFold`
   to `Deflate.Spec.crc32`, and `gzip_encodes` proves `GzipTraceOk` over the reactor's emitted
-  bytes. The decoder `inflate` and reader `readMember` are proved memory-safe, and their
-  specification proofs against `Deflate.Spec` remain open.
+  bytes.
 - `GzipRoot` carries a `done` field so `gzip_encodes` separates terminated streams reaching `exit`
-  from running prefixes.
-- `gzipStep` splits non-empty block compression in `gzipBlock` from stream finalization in
-  `gzipFinish` so the two paths keep separate proof obligations and elaborate fast.
+  from running prefixes, and `gzipStep` splits non-empty block compression in `gzipBlock` from stream
+  finalization in `gzipFinish` so the two paths keep separate proof obligations and elaborate fast.
+- On the decoding side, `Examples/Huffman.lean` proves `Deflate.fromLengths`,
+  `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against
+  `Deflate.Spec.decodeSymbol`, and `Examples/InflateProof.lean` proves
+  `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff` and
+  `Deflate.inflate_runSliding_none_iff`, showing full equivalence between `Deflate.runSliding` and
+  `Deflate.Spec.inflate`. The gzip member reader `readMember` in `Examples/Gzip.lean` remains proved
+  safe rather than against `Deflate.Spec`.
 
 ## ChaCha20-Poly1305
 

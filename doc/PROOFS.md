@@ -1307,9 +1307,23 @@ and decode by `Deflate.Spec.gunzip` to the input bytes.
 In `Examples/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the
 prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream decoding
 past standard input read so far, and every trace reaching exit decodes by `Deflate.Spec.gunzip` to
-standard input. The contracts of `inflate` and `readMember` against `Deflate.Spec` in
-`Examples/DeflateSpec.lean` and `Examples/GzipSpec.lean` remain open, as does the equality of
-`Huffman.decode` with canonical decoding.
+standard input.
+
+On the decoding side `Examples/Huffman.lean` proves `Deflate.fromLengths`,
+`Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against RFC 1951 canonical
+decoding `Deflate.Spec.decodeSymbol`. `Deflate.fromLengths` checks `Deflate.Spec.fits` to populate
+tables satisfying `Deflate.Models`, `Huffman.search` matches the canonical code in a 15-bit prefix,
+and `Huffman.decode` advances the bit cursor by one symbol or clears `ok` when none matches.
+`Examples/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine whose
+transitions preserve `Deflate.StateInv` and `Deflate.Phase.eval`, and whose `Deflate.Phase.measure`
+decreases strictly on every non-terminal step. `Examples/InflateProof.lean` drives `Deflate.start`
+and `Deflate.inflate` in `Deflate.runSliding` with a sliding window, and
+`Deflate.inflate_runSliding_correct` proves it agrees with `Deflate.Spec.inflate` on every byte
+slice. The equivalence lemmas `Deflate.inflate_runSliding_some_iff` and
+`Deflate.inflate_runSliding_none_iff` establish both matching outputs and matching rejection, while
+`Deflate.inflate_run_sound` and `Deflate.inflate_run_correct` prove the fixed-window driver
+`Deflate.run` up to `98046` bytes. The gzip member reader `readMember` in `Examples/Gzip.lean`
+remains proved safe rather than against `Deflate.Spec`.
 
 `Examples.Wg.wg_conforms` of `Examples/Wg.lean` proves that every prefix of the trace of the
 compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/WgProto.lean`,
@@ -1549,5 +1563,7 @@ under `Millipede/` that holds each.
 | `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg.lean` | the WireGuard endpoint conforms to its monitor |
 | `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/WgRoute.lean` | routing by the longest prefix |
 | `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/WgReplay.lean` | the window refuses a counter once marked |
+| `Examples.Deflate.Huffman.search_correct`, `Huffman.decode_correct` | `Examples/Huffman.lean` | canonical Huffman lookup and stream decoding match `Spec.decodeSymbol` |
+| `Examples.Deflate.inflate_runSliding_correct`, `inflate_runSliding_some_iff`, `inflate_runSliding_none_iff` | `Examples/InflateProof.lean` | the DEFLATE decoder matches `Deflate.Spec.inflate` on every byte slice |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 
