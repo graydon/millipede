@@ -9,7 +9,8 @@ open Millipede
 
 A slice's length is public whatever the label of its elements, and a slice is cut only at public
 bounds. `sumAll` takes a slice of secret bytes and bounds its loop by the slice's length, and
-`firstOf` and `localSum` pass a slice of a parameter and of a secret array bound by `let` to it.
+`firstOf`, `localSum`, `viaRef`, `mutLocal` and `viaRefMut` pass slices of a parameter, a local
+array (even one assigned whole) and an array behind a shared or exclusive reference to it.
 `clipped` cuts a slice at a secret count after releasing the count with `publicCount`, a small
 function that releases.
 
@@ -45,6 +46,22 @@ mp def localSum (k : Secret UInt8) : Secret UInt64 := do
   buf[0] := k
   buf[3] := k
   sumAll (&buf[1...<4])
+
+-- a slice of an array behind a shared reference has public length and passes to a slice parameter
+mp def viaRef (r : &Arr (Secret UInt8) 4) : Secret UInt64 :=
+  sumAll (&r[1...<4])
+
+-- a slice of a secret `let mut` array assigned whole still has public length
+mp def mutLocal (k : Secret UInt8) : Secret UInt64 := do
+  let mut buf : Arr (Secret UInt8) 4 := .replicate _ 0
+  let acc := sumAll (&buf[0...<2])
+  buf := #v[k, k, k, k]
+  acc +% sumAll (&buf[1...<4])
+
+-- a slice of an array behind an exclusive reference
+mp def viaRefMut (r : &mut Arr (Secret UInt8) 4) (k : Secret UInt8) : Secret UInt64 := do
+  r[0] := k
+  sumAll (&r[0...<4])
 
 /-- error: in `SliceLen.cutSecret`, a bound of a slice, whose length is public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in

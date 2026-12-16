@@ -391,4 +391,35 @@ theorem Typed.passed {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom
     · exact (Borrow.NoAlias.ofSig_ok ‹_›).1
   exact passArgs_fits run.ok.store (run.ok.args checked (run.width ▸ got)) params passedIs
 
+theorem checkArgs_at {ctx : Check.Ctx} : ∀ {tys : List Ty} {args : List Atom},
+    Check.checkArgs ctx tys args = .ok () →
+    ∀ (k : Nat) (ty : Ty) (a : Atom), tys[k]? = some ty → args[k]? = some a →
+      Check.atomTy ctx a = .ok ty
+  | ty :: tys, a :: args, checked, 0, t, b, ht, hb => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at ht hb; subst ht hb
+    obtain ⟨_, expected, -⟩ := bind_eq_ok checked
+    exact expectAtom_ok expected
+  | _ :: tys, _ :: args, checked, k + 1, t, b, ht, hb => by
+    obtain ⟨_, -, rest⟩ := bind_eq_ok checked
+    exact checkArgs_at rest k t b (by simpa using ht) (by simpa using hb)
+  | [], _, _, _, _, _, ht, _ => by simp at ht
+  | _ :: _, [], checked, _, _, _, _, _ => by simp [Check.checkArgs] at checked
+
+/-- At a typed visit of a call, an argument variable for a slice parameter holds a slice. -/
+theorem Typed.call_slice {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List Atom} {st : State}
+    (typed : Typed ctx ⟨.call callee sig args, st⟩) {k idx : Nat} {ty : Ty} {v : Val}
+    (hty : sig.params[k]? = some ty) (sl : Inline.isSlice ty = true)
+    (ha : args[k]? = some (.var idx)) (hv : st.cells[idx]? = some v) :
+    ∃ array start len, v = .slice array start len := by
+  obtain ⟨scope, _, run, typedCall⟩ := typed
+  obtain ⟨-, checked⟩ := Lower.Sim.typed_call typedCall
+  have atomT := checkArgs_at checked k ty (.var idx) hty ha
+  have ok := run.ok.atom atomT (by simpa [Atom.eval] using hv)
+  cases ty <;> simp only [Inline.isSlice, Bool.false_eq_true] at sl
+  rcases ok.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
+  · simp [Lower.Ty.holdsRef] at noRef
+  · cases v <;> simp only [RefOk] at ref
+    exact ⟨_, _, _, rfl⟩
+  · cases isPair
+
 end Millipede.TypeSound

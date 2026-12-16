@@ -339,31 +339,28 @@ mp prove compress by
        omega)
     | simp_all
 
--- The byte at position `p` of the message that is the first `headLen` bytes of `head` followed by
--- `tail`, or zero past its end.
-mp def msgByte (head : &Arr (Labeled ℓ UInt8) headCap) (headLen : usize)
-    (tail : &[Labeled ℓ UInt8]) (p : usize) requires headLen ≤ headCap : Labeled ℓ UInt8 :=
-  if p < headLen then head[p] else if p - headLen < tail.len then tail[p - headLen] else 0
+-- The byte at position `p` of the message that is `head` followed by `tail`, or zero past its end.
+mp def msgByte (head : &[Labeled ℓ UInt8]) (tail : &[Labeled ℓ UInt8]) (p : usize) :
+    Labeled ℓ UInt8 :=
+  if p < head.len then head[p] else if p - head.len < tail.len then tail[p - head.len] else 0
 
 -- The sixteen little-endian words of the block of the message from byte `off`.
-mp def loadBlock (m : &mut Arr (Labeled ℓ UInt64) 16) (head : &Arr (Labeled ℓ UInt8) headCap)
-    (headLen : usize) (tail : &[Labeled ℓ UInt8]) (off : usize)
-    requires headLen ≤ headCap ∧ off ≤ 2 ^ 20 : Unit := do
+mp def loadBlock (m : &mut Arr (Labeled ℓ UInt64) 16) (head : &[Labeled ℓ UInt8])
+    (tail : &[Labeled ℓ UInt8]) (off : usize) requires off ≤ 2 ^ 20 : Unit := do
   for k in 0...<16 do
     let p := off + k * 4
-    let b0 := msgByte (&head) headLen tail p
-    let b1 := msgByte (&head) headLen tail (p + 1)
-    let b2 := msgByte (&head) headLen tail (p + 2)
-    let b3 := msgByte (&head) headLen tail (p + 3)
+    let b0 := msgByte head tail p
+    let b1 := msgByte head tail (p + 1)
+    let b2 := msgByte head tail (p + 2)
+    let b3 := msgByte head tail (p + 3)
     m[k] := b0.toUInt64 ||| (b1.toUInt64 <<< 8) ||| (b2.toUInt64 <<< 16) ||| (b3.toUInt64 <<< 24)
 
--- The state after BLAKE2s of the message that is the first `headLen` bytes of `head` followed by
--- `tail`, from the initialisation vector with the parameter word `param` added into its first
--- word. The output is the state's words, and the caller cuts as many bytes from them as it asks.
+-- The state after BLAKE2s of the message that is `head` followed by `tail`, from the
+-- initialisation vector with the parameter word `param` added into its first word. The output is
+-- the state's words, and the caller cuts as many bytes from them as it asks.
 set_option mp.autoProve false in
-mp def hashInto (param : UInt64) (head : &Arr (Labeled ℓ UInt8) headCap) (headLen : usize)
-    (tail : &[Labeled ℓ UInt8]) (h : &mut Arr (Labeled ℓ UInt64) 8)
-    requires headLen ≤ headCap ∧ tail.len ≤ maxLen : Unit := do
+mp def hashInto (param : UInt64) (head : &[Labeled ℓ UInt8]) (tail : &[Labeled ℓ UInt8])
+    (h : &mut Arr (Labeled ℓ UInt64) 8) requires head.len ≤ headCap ∧ tail.len ≤ maxLen : Unit := do
   h[0] := iv0 ^^^ param
   h[1] := iv1
   h[2] := iv2
@@ -373,11 +370,11 @@ mp def hashInto (param : UInt64) (head : &Arr (Labeled ℓ UInt8) headCap) (head
   h[6] := iv6
   h[7] := iv7
   let sig := sigmaTab.make ()
-  let n := headLen + tail.len
+  let n := head.len + tail.len
   let count : usize := if n == 0 then 1 else (n + blockLen - 1) / blockLen
   let mut m : Arr (Labeled ℓ UInt64) 16 := .replicate _ 0
   for j in 0...<min count maxBlocks invariant _ _ => True do
-    loadBlock (&mut m) (&head) headLen tail (j * blockLen)
+    loadBlock (&mut m) head tail (j * blockLen)
     let last := j + 1 == count
     let t := if last then n else (j + 1) * blockLen
     compress (&mut h) (&m) (&sig) t.toUInt64 last
@@ -387,7 +384,7 @@ mp prove hashInto by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   -- each block's offset is below the message's length plus a block, which bounds the counts
   all_goals simp_all [hashInto.Pre, hashInto.Post, sigmaTab.make.Pre, loadBlock.Pre, compress.Pre,
-    Range.toList, sizeMax, maxLen, blockLen, headCap, maxBlocks, Slice.len]
+    Range.toList, sizeMax, Slice.len]
   all_goals omega
 
 -- The 32 bytes of the words of `h`, each little-endian.
@@ -411,13 +408,13 @@ mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
     (out : &mut [Labeled ℓ UInt8]) : Result Unit Unit := do
   if hashLen < key.len || out.len == 0 || hashLen < out.len || maxLen < data.len then
     return err ()
-  let mut head : Arr (Labeled ℓ UInt8) headCap := .replicate _ 0
+  let mut head : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   for i in 0...<min key.len hashLen do
     head[i] := key[i]
   -- a key is padded to a block of its own
   let headLen : usize := if key.len == 0 then 0 else blockLen
   let mut h : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
-  hashInto (seqParam ||| (key.len.toUInt64 <<< 8) ||| out.len.toUInt64) (&head) headLen data
+  hashInto (seqParam ||| (key.len.toUInt64 <<< 8) ||| out.len.toUInt64) (&head[0...<headLen]) data
     (&mut h)
   let mut full : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   putHash (&h) (&mut full)
@@ -428,30 +425,27 @@ mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
 -- The hash of WireGuard: BLAKE2s of `data` without a key, 32 bytes into `out`.
 mp def hash (data : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) hashLen)
     requires data.len ≤ maxLen : Unit := do
-  let head : Arr (Labeled ℓ UInt8) headCap := .replicate _ 0
+  let none : Arr UInt8 1 := #v[0]
   let mut h : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
-  hashInto hashParam (&head) 0 data (&mut h)
+  hashInto hashParam (&none[0...<0]) data (&mut h)
   putHash (&h) (&mut out)
 
 -- The step of a transcript hash: `h` becomes the hash of `h` followed by `data`.
 mp def mixHash (h : &mut Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     requires data.len ≤ maxLen : Unit := do
-  let mut head : Arr (Labeled ℓ UInt8) headCap := .replicate _ 0
-  for i in 0...<hashLen do
-    head[i] := h[i]
   let mut st : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
-  hashInto hashParam (&head) hashLen data (&mut st)
+  hashInto hashParam (&h[0...<hashLen]) data (&mut st)
   putHash (&st) (&mut h)
 
 -- The MAC of WireGuard: BLAKE2s of `data` with the key `key` of 32 bytes, 16 bytes into `out`.
 mp def mac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     (out : &mut Arr (Labeled ℓ UInt8) macLen) requires data.len ≤ maxLen : Unit := do
-  let mut head : Arr (Labeled ℓ UInt8) headCap := .replicate _ 0
+  let mut head : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   for i in 0...<hashLen do
     head[i] := key[i]
   let mut st : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
   -- the key is padded to a block of its own
-  hashInto macParam (&head) blockLen data (&mut st)
+  hashInto macParam (&head[0...<blockLen]) data (&mut st)
   let mut full : Arr (Labeled ℓ UInt8) hashLen := .replicate _ 0
   putHash (&st) (&mut full)
   for i in 0...<macLen do

@@ -15,8 +15,8 @@ about one run.
 
 Where a term branches on a secret, or goes on in one run after the other has left early, the
 check has raised the program counter, so `run` confines what each run does there to secret cells
-and `Rel.keeps` relates the ends. A call meets its callee's guarantee: a function's from
-`EnvLabelled`, and an extern's from the hypothesis `ExternsNoninterfere`.
+and `Rel.keeps` relates the ends. A call meets its callee's guarantee: a function's from the
+hypothesis for its call site's signature, and an extern's from `ExternsNoninterfere`.
 -/
 
 @[expose] public section
@@ -26,7 +26,9 @@ namespace Millipede.LabelSound
 open Millipede.Core
 open Millipede.Core.Noninterference
 open Millipede.LabelCheck
-open Millipede.Borrow.NoAlias (refFree pointsBelow mapM_getElem? passArgs_getElem? callExtern_refFree)
+open Millipede.Borrow.NoAlias (Visit visits visitArm visitIterate refFree pointsBelow mapM_getElem?
+  passArgs_getElem? callExtern_refFree)
+open Millipede.TypeSound (Typed)
 
 /-! ## Signals that agree -/
 
@@ -115,7 +117,7 @@ theorem Rel.get_same {labels : Callee → Option FnLabels} {cells : List Cell} {
     st₁.get path = st₂.get path := by
   have l₁ := rel.holds₁.length
   have l₂ := rel.holds₂.length
-  obtain ⟨lt, fx, cell⟩ := lies
+  obtain ⟨lt, cell⟩ := lies
   rw [get_eq (by omega : path.root < st₁.cells.length), get_eq (by omega : path.root < st₂.cells.length),
     l₁, l₂, rel.same _ _ cell rfl]
 
@@ -124,12 +126,12 @@ theorem Rel.lies {labels : Callee → Option FnLabels} {cells : List Cell} {st�
     {width : Width} {p : Place} {l : PlaceLabel} {path : Path} (rel : Rel labels cells st₁ st₂)
     (hl : placeLabel cells p = .ok l) (root : l.root = false) (hp : p.resolve width st₁ = some path) :
     st₁.get path = st₂.get path :=
-  rel.get_same (by have := (rel.holds₁.resolve hl hp).1; rwa [root] at this)
+  rel.get_same (by have := rel.holds₁.resolve hl hp; rwa [root] at this)
 
-/-- Two related stores agree at the cell of a variable both runs see. -/
+/-- Two related stores agree at a public variable's cell. -/
 theorem Rel.var_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {idx : Nat} {c : Cell} (rel : Rel labels cells st₁ st₂) (hc : cells[idx]? = some c)
-    (pub : c.seen = true) :
+    (pub : c.secret = false) :
     idx < st₁.cells.length ∧ idx < st₂.cells.length ∧
       st₁.get ⟨st₁.cells.length - 1 - idx, []⟩ = st₂.get ⟨st₂.cells.length - 1 - idx, []⟩ := by
   have lt := (List.getElem?_eq_some_iff.mp hc).1
@@ -163,7 +165,7 @@ theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {s
     rcases hc : cells[idx]? with _ | c <;> rw [hc] at hl
     · cases hl
     cases hl
-    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc (seen_of_public root)
+    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc root
     refine ⟨by simp [Place.resolve, lt₂, rel.length], fun path hp => ?_⟩
     simp only [Place.resolve, lt₁, ite_true, Option.some.injEq] at hp
     subst hp; rw [same, rel.length]
@@ -193,7 +195,7 @@ theorem Rel.view_eq {labels : Callee → Option FnLabels} {cells : List Cell} {s
     cases hcr : c.ref <;> simp only [hcr, refuse, ite_true, ite_false, Bool.false_eq_true,
       reduceCtorEq, Except.ok.injEq] at hlr
     subst hlr
-    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc (seen_of_public root)
+    obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc root
     refine ⟨?_, fun _ hp => rel.lies (p := .deref (.var idx)) hl root hp⟩
     simp only [Place.resolve, lt₁, lt₂, ite_true, same]
   | .deref (.field ..), _, hl, _, _ | .deref (.index ..), _, hl, _, _
@@ -213,7 +215,7 @@ theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell} {
     (s₂ : st₂.set path v = some st₂') : Rel labels cells st₁' st₂' := by
   have l₁ := rel.holds₁.length
   have l₂ := rel.holds₂.length
-  obtain ⟨lt, fx, label⟩ := lies
+  obtain ⟨lt, label⟩ := lies
   have same := rel.same _ _ label rfl
   unfold State.set at s₁ s₂
   rw [cellAt_eq (by omega), l₁] at s₁
@@ -226,10 +228,17 @@ theorem Rel.set_same {labels : Callee → Option FnLabels} {cells : List Cell} {
   rename_i cell' hset
   simp only [hset, Option.some.injEq] at s₁
   subst s₁
-  refine ⟨h₁, h₂, fun idx c hc pub => ?_, rel.world⟩
-  by_cases e : cells.length - 1 - path.root = idx
-  · subst e; simp [List.getElem?_set, l₁, l₂]
-  · rw [List.getElem?_set_ne e, List.getElem?_set_ne e]; exact rel.same idx c hc pub
+  refine ⟨h₁, h₂, fun idx c hc pub => ?_, fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, rel.world⟩
+  · by_cases e : cells.length - 1 - path.root = idx
+    · subst e; simp [List.getElem?_set, l₁, l₂]
+    · rw [List.getElem?_set_ne e, List.getElem?_set_ne e]; exact rel.same idx c hc pub
+  · by_cases e : cells.length - 1 - path.root = idx
+    · subst e
+      have := (h₁.cell _ _ _ label g₁).1 rfl
+      simp [pointsBelow] at this
+    · rw [List.getElem?_set_ne e] at g₁
+      rw [List.getElem?_set_ne e] at g₂
+      exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
 
 /-! ## Terms that only compute a value -/
 
@@ -241,10 +250,15 @@ theorem lock_value {scope : Scope} {cells : List Cell} {l : Bool} {st₁ st₂ :
   ⟨rel.tick, fun _ h => same (by simpa [Out.at] using h)⟩
 
 /-- Every two runs of a term the check accepts under a public program counter, from related
-stores and against oracles `o₁` and `o₂`, lock. This is a `Prop`. -/
+stores, whose visits are typed and whose called functions noninterfere at each call site's
+signature, lock against oracles `o₁` and `o₂`. This is a `Prop`. -/
 def LockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂ : Oracle) (e : Exp) : Prop :=
   ∀ (cells : List Cell) (out : Out) (st₁ st₂ : State) (r₁ r₂ : Outcome),
     check scope cells false e = .ok out → Rel scope.labels cells st₁ st₂ →
+    (∀ x ∈ visits ⟨width, env o₁, o₁⟩ e st₁, Typed ⟨width, env o₁, o₁⟩ x) →
+    (∀ x ∈ visits ⟨width, env o₂, o₂⟩ e st₂, Typed ⟨width, env o₂, o₂⟩ x) →
+    (∀ sym sig, (sym, sig) ∈ Lower.callSites e → ∀ own inst, scope.labels (.fn sym) = some own →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym)) →
     e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁ → e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂ →
     Lock scope cells out r₁ r₂
 
@@ -254,13 +268,18 @@ def ArmsLockOk (scope : Scope) (env : Oracle → Env) (width : Width) (o₁ o₂
     (arms : ExpList) : Prop :=
   ∀ (cells : List Cell) (out : Out) (k : Nat) (st₁ st₂ : State) (r₁ r₂ : Outcome),
     checkArms scope cells false arms = .ok out → Rel scope.labels cells st₁ st₂ →
+    (∀ x ∈ visitArm ⟨width, env o₁, o₁⟩ arms k st₁, Typed ⟨width, env o₁, o₁⟩ x) →
+    (∀ x ∈ visitArm ⟨width, env o₂, o₂⟩ arms k st₂, Typed ⟨width, env o₂, o₂⟩ x) →
+    (∀ sym sig, (sym, sig) ∈ Lower.callSites.armSites arms → ∀ own inst,
+      scope.labels (.fn sym) = some own →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym)) →
     arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁ →
     arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂ → Lock scope cells out r₁ r₂
 
 variable {scope : Scope} {env : Oracle → Env} {width : Width} {o₁ o₂ : Oracle}
 
 theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
   obtain ⟨l, hl, h⟩ := ok_of_bind h
   cases h
@@ -271,7 +290,7 @@ theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
 theorem arith_lock (e : Exp)
     (arith : (∃ op ty a b, e = .bin op ty a b) ∨ (∃ op ty a b, e = .checked op ty a b) ∨
       ∃ op ty a, e = .un op ty a) : LockOk scope env width o₁ o₂ e := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   rcases arith with ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, rfl⟩ <;>
     simp only [check] at h <;> simp only [Exp.eval] at ev₁ ev₂
   case' inl | inr.inl =>
@@ -298,7 +317,7 @@ theorem arith_lock (e : Exp)
     simp_all [rel.atom_scalar ha]
 
 theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
   obtain ⟨l, hl, h⟩ := ok_of_bind h
   cases h
@@ -318,7 +337,7 @@ theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
   exact hv₁.symm
 
 theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
   obtain ⟨b, hb, h⟩ := ok_of_bind h
   cases h
@@ -326,18 +345,32 @@ theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
   obtain ⟨l, hl, hb⟩ := ok_of_bind hb
   cases hb
   simp only [Exp.eval] at ev₁ ev₂
-  by_cases fixed : fixedSlice cells p = true
-  · -- a fixed slice variable holds the same slice in both runs
-    obtain ⟨idx, c, rfl, hc, ref, fx⟩ := fixedSlice_var fixed
-    have same := rel.same idx c hc (by simp [Cell.seen, ref, fx])
-    have lt := (List.getElem?_eq_some_iff.mp hc).1
-    have lt₁ : idx < st₁.cells.length := by have := rel.holds₁.length; omega
-    have lt₂ : idx < st₂.cells.length := by have := rel.holds₂.length; omega
-    simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂, ← same] at ev₁ ev₂
-    rcases hw : st₁.cells[idx]? with _ | w <;> rw [hw] at ev₁ ev₂
-    · cases ev₁
-    cases w <;> simp only [Option.some.injEq, reduceCtorEq] at ev₁ ev₂ <;> subst ev₁ ev₂ <;>
+  by_cases refVar : isRefVar cells p = true
+  · -- a reference or slice variable: only a slice has a length, equal in both runs
+    cases p with
+    | var idx =>
+      simp only [isRefVar] at refVar
+      rcases hc : cells[idx]? with _ | c <;> rw [hc] at refVar
+      · cases refVar
+      have lt := (List.getElem?_eq_some_iff.mp hc).1
+      have lt₁ : idx < st₁.cells.length := by have := rel.holds₁.length; omega
+      have lt₂ : idx < st₂.cells.length := by have := rel.holds₂.length; omega
+      simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
+      rcases hw₁ : st₁.cells[idx]? with _ | w₁ <;> rw [hw₁] at ev₁
+      · cases ev₁
+      rcases hw₂ : st₂.cells[idx]? with _ | w₂ <;> rw [hw₂] at ev₂
+      · cases ev₂
+      obtain ⟨_, ht₁, -⟩ := (rel.holds₁.cell idx c w₁ hc hw₁).2 refVar
+      obtain ⟨_, ht₂, -⟩ := (rel.holds₂.cell idx c w₂ hc hw₂).2 refVar
+      cases w₁ <;> simp only [Val.target, reduceCtorEq] at ht₁ <;>
+        simp only [Option.some.injEq, reduceCtorEq] at ev₁
+      cases w₂ <;> simp only [Val.target, reduceCtorEq] at ht₂ <;>
+        simp only [Option.some.injEq, reduceCtorEq] at ev₂
+      subst ev₁ ev₂
+      have sameLen := rel.sliceLen idx _ _ _ _ _ _ hw₁ hw₂
+      subst sameLen
       exact lock_value rel fun _ => rfl
+    | _ => simp [isRefVar] at refVar
   · split at ev₁ <;> try cases ev₁
     rename_i path₁ hp₁
     split at ev₂ <;> try cases ev₂
@@ -353,7 +386,7 @@ theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
         subst ev₁ ev₂ <;> exact lock_value rel fun _ => rfl
     · repeat' split at ev₁ <;> try cases ev₁
       all_goals repeat' split at ev₂ <;> try cases ev₂
-      all_goals exact lock_value rel fun e' => absurd (by simpa [fixed] using e') e
+      all_goals exact lock_value rel fun e' => absurd (by simpa [refVar] using e') e
 
 theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
     ∀ {xs : List α} {ys : List β}, xs.mapM f = .ok ys → ∀ x ∈ xs, ∃ y ∈ ys, f x = .ok y
@@ -375,7 +408,7 @@ theorem mapM_congr {α β : Type} {f g : α → Option β} :
       mapM_congr (xs := xs) fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
 theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
   obtain ⟨ls, hls, h⟩ := ok_of_bind h
   cases h
@@ -392,7 +425,7 @@ theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ 
   exact rel.atom_eq (this ▸ ha)
 
 theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) : LockOk scope env width o₁ o₂ (.ctor ty tag a) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
   obtain ⟨l, hl, h⟩ := ok_of_bind h
   cases h
@@ -407,12 +440,12 @@ theorem ref_lock (e : Exp) (ref : (∃ x p, e = .borrow x p) ∨ (∃ p q, e = .
   rcases ref with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> cases h
 
 theorem exit_lock (e : Exp) (leaves : e = .brk ∨ e = .cont) : LockOk scope env width o₁ o₂ e := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨-, rfl⟩ := check_exit leaves h
   rcases leaves with rfl | rfl <;> cases ev₁ <;> cases ev₂ <;> exact ⟨rel.tick, fun _ => trivial⟩
 
 theorem ret_lock (a : Atom) : LockOk scope env width o₁ o₂ (.ret a) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   obtain ⟨l, hl, ok, rfl⟩ := check_ret h
   obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -481,21 +514,28 @@ theorem lock_then {cells : List Cell} {a out : Out} {x₁ x₂ r₁ r₂ : Outco
 theorem seq_lock (envOk : EnvLabelled scope.labels env) {first second : Exp}
     (okFirst : LockOk scope env width o₁ o₂ first) (okSecond : LockOk scope env width o₁ o₂ second) :
     LockOk scope env width o₁ o₂ (.seq first second) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨a, b, ha, hb, rfl⟩ := check_seq h
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
-  have first := okFirst _ _ _ _ _ _ ha rel.tick hx₁ hx₂
+  have first := okFirst _ _ _ _ _ _ ha rel.tick
+    (fun x m => typed₁ x (by simp [visits, m])) (fun x m => typed₂ x (by simp [visits, m]))
+    (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) hx₁ hx₂
   -- after a part that may leave early under a secret program counter, the rest is confined
   have conf : a.exit = true → ∀ {o : Oracle} {x r : Outcome}, Holds cells x.state →
       second.eval ⟨width, env o, o⟩ x.state = some r →
       Holds cells r.state ∧ Keeps cells x.state r.state := fun ae _ _ _ h ev => by
     have ran := run envOk (by simpa [ae] using hb) h ev
     exact ⟨ran.holds, ran.keeps rfl⟩
-  refine lock_then first (fun e => by simp_all [Out.at]) (fun v₁ v₂ _ _ k₁ k₂ => ?_)
+  refine lock_then first (fun e => by simp_all [Out.at]) (fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_)
     (fun ae _ _ k => conf ae first.rel.holds₁ k) (fun ae _ _ k => conf ae first.rel.holds₂ k) ev₁ ev₂
   cases ae : a.exit
-  · exact (okSecond _ _ _ _ _ _ (by simpa [ae] using hb) first.rel k₁ k₂).mono
+  · exact (okSecond _ _ _ _ _ _ (by simpa [ae] using hb) first.rel
+      (fun x m => typed₁ x (by
+        obtain ⟨sx₁, st₁'⟩ := x₁; cases s₁; simp [visits, hx₁, m]))
+      (fun x m => typed₂ x (by
+        obtain ⟨sx₂, st₂'⟩ := x₂; cases s₂; simp [visits, hx₂, m]))
+      (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) k₁ k₂).mono
       (by simp_all [Out.at]) (by simp_all [Out.at])
   · exact lock_keeps first.rel (conf ae first.rel.holds₁ k₁) (conf ae first.rel.holds₂ k₂)
       (by simp [Out.at])
@@ -509,11 +549,13 @@ abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : Option Ou
 
 theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Exp}
     (okRhs : LockOk scope env width o₁ o₂ rhs) : LockOk scope env width o₁ o₂ (.assign p rhs) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨o, l, ho, hl, fits, rfl⟩ := check_assign h
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
-  have first := okRhs _ _ _ _ _ _ ho rel.tick hx₁ hx₂
+  have first := okRhs _ _ _ _ _ _ ho rel.tick
+    (fun x m => typed₁ x (by simp [visits, m])) (fun x m => typed₂ x (by simp [visits, m]))
+    (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) hx₁ hx₂
   have free₁ := (run envOk ho rel.holds₁.tick hx₁).free
   have free₂ := (run envOk ho rel.holds₂.tick hx₂).free
   -- each run writes into the cell of label `l.root` that the place resolves to
@@ -528,8 +570,8 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
     rename_i path hp
     obtain ⟨st', hs, rfl⟩ := Option.map_eq_some_iff.mp ev
     have fv : refFree v = true := by simpa [sig, Signal.free] using free
-    have w := h.setDeep (h.resolve hl hp) fv hs
-    exact ⟨path, hp, hs, rfl, fv, w.1, w.2.2⟩
+    have w := h.set (h.resolve hl hp) fv hs
+    exact ⟨path, hp, hs, rfl, fv, w.1, w.2⟩
   -- an assignment after an early exit under a secret program counter writes a secret cell
   have secret : o.exit = true → l.root = true := fun e =>
     fits (by simp [(check_bounded scope rhs _ _ _ ho).exitValue e])
@@ -551,7 +593,7 @@ theorem assign_lock (envOk : EnvLabelled scope.labels env) {p : Place} {rhs : Ex
       subst same
       rw [first.rel.resolve_eq hl root pub.2, hp₂, Option.some.injEq] at hp₁
       subst hp₁
-      exact first.rel.set_same (root ▸ (first.rel.holds₂.resolve hl hp₂).1) h₁ h₂ set₁ set₂
+      exact first.rel.set_same (root ▸ first.rel.holds₂.resolve hl hp₂) h₁ h₂ set₁ set₂
     · exact first.rel.keeps (keep₁ root) (keep₂ root) h₁ h₂
   · obtain ⟨-, -, -, -, -, h₁, keep₁⟩ := write first.rel.holds₁ free₁ s k
     exact ⟨h₁, keep₁ (secret ae)⟩
@@ -588,19 +630,18 @@ theorem sliceSignal_congr {path : Path} {lo hi : Option Nat} {g₁ g₂ : Path �
     (same : g₁ path = g₂ path) : sliceSignal (some path) lo hi g₁ = sliceSignal (some path) lo hi g₂ := by
   cases lo <;> cases hi <;> simp only [sliceSignal, same]
 
-/-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
-a `let` binds the same value. -/
+/-- Two related stores give a reference or slice of public label the same value. -/
 theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
     {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
-    (pub : cell.seen = true) (view : ∀ x p lo hi, bound = .slice x p lo hi → fixedArray cells p = false) :
+    (pub : cell.secret = false) :
     (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) = (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
   cases bound
   case borrow x p =>
     obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
     split at h <;> cases h
     rename_i fits
-    have root : l.root = false := by simpa [Cell.seen] using pub
+    have root : l.root = false := pub
     simp only [Exp.eval, Option.map_map, rel.resolve_eq hl root (by simpa [root] using fits)]
     rfl
   case slice x p lo hi =>
@@ -615,28 +656,13 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
     · cases h
     rename_i fits
     cases h
-    have arr := view x p lo hi rfl
-    -- the place resolves alike and holds the same there, and the bounds are public: a public
-    -- place, or a fixed slice variable
-    have alike : (p.resolve width st₁ = p.resolve width st₂ ∧
-        ∀ path, p.resolve width st₁ = some path → st₁.get path = st₂.get path) ∧
-        llo = false ∧ lhi = false := by
-      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at bounds
-      cases root : l.root
-      · simp only [root, Bool.not_false, Bool.and_true, Bool.not_eq_true] at fits
-        exact ⟨rel.view_eq hl root fits, bounds.1, bounds.2⟩
-      · have fixed : fixedSlice cells p = true := by
-          simpa [Cell.seen, root, arr] using pub
-        obtain ⟨elo, ehi⟩ := bounds
-        obtain ⟨idx, c, rfl, hc, ref, fx⟩ := fixedSlice_var fixed
-        obtain ⟨lt₁, lt₂, same⟩ := rel.var_eq hc (by simp [Cell.seen, ref, fx])
-        refine ⟨⟨by simp [Place.resolve, lt₁, lt₂, rel.length], fun path hp => ?_⟩, elo, ehi⟩
-        simp only [Place.resolve, lt₁, ite_true, Option.some.injEq] at hp
-        subst hp; rw [same, rel.length]
-    obtain ⟨view, elo, ehi⟩ := alike
+    have root : l.root = false := pub
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at bounds
+    simp only [root, Bool.not_false, Bool.and_true, Bool.not_eq_true] at fits
+    have view := rel.view_eq (width := width) hl root fits
     rw [slice_signal, slice_signal]
     dsimp only
-    rw [view.1, rel.atom_scalar (elo ▸ hlo), rel.atom_scalar (ehi ▸ hhi)]
+    rw [view.1, rel.atom_scalar (bounds.1 ▸ hlo), rel.atom_scalar (bounds.2 ▸ hhi)]
     cases hr : p.resolve width st₂ with
     | none => rfl
     | some path => exact sliceSignal_congr (view.2 path (by rw [view.1]; exact hr))
@@ -663,16 +689,25 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
     rfl
   all_goals simp only [refBound, reduceCtorEq] at h
 
-/-- Two related stores give a reference or slice that both runs see, of public label or fixed, that
-a `let` binds the same value, when both give one. A slice of a fixed array is cut at public bounds
-from the array's own cell, whatever the array holds. -/
-theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
-    {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env} {x₁ x₂ : Outcome}
+/-- When `refBound` gives a slice, both runs give slices of the same length, even of a secret
+target: a cut slice takes public bounds, and a copy of a slice variable reads the variable's own
+cell. -/
+theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cells : List Cell}
+    {st₁ st₂ : State} {bound : Exp} {cell : Cell} {direct : Option Nat} {e₁ e₂ : Env}
+    {w₁ w₂ : Val} {st₁' st₂' : State}
     (rel : Rel labels cells st₁ st₂) (h : refBound cells bound = some (.ok (cell, direct)))
-    (pub : cell.seen = true) (ev₁ : bound.eval ⟨width, e₁, o₁⟩ st₁ = some x₁)
-    (ev₂ : bound.eval ⟨width, e₂, o₂⟩ st₂ = some x₂) : x₁.signal = x₂.signal := by
-  by_cases arr : ∃ x p lo hi, bound = .slice x p lo hi ∧ fixedArray cells p = true
-  · obtain ⟨x, p, lo, hi, rfl, arr⟩ := arr
+    (ev₁ : bound.eval ⟨width, e₁, o₁⟩ st₁ = some (.value w₁ st₁'))
+    (ev₂ : bound.eval ⟨width, e₂, o₂⟩ st₂ = some (.value w₂ st₂')) :
+    ∀ a₁ a₂ s₁ s₂ n₁ n₂, w₁ = .slice a₁ s₁ n₁ → w₂ = .slice a₂ s₂ n₂ → n₁ = n₂ := by
+  intro a₁ a₂ s₁ s₂ n₁ n₂ hw₁ hw₂
+  subst hw₁ hw₂
+  cases bound
+  case borrow =>
+    obtain ⟨_, _, h⟩ := ok_of_bind (Option.some.inj h)
+    split at h <;> cases h
+    obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁
+    cases e
+  case slice x p lo hi =>
     obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
     obtain ⟨llo, hlo, h⟩ := ok_of_bind h
     obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
@@ -681,67 +716,86 @@ theorem Rel.refBound_eq {labels : Callee → Option FnLabels} {cells : List Cell
     · cases h
     rename_i bounds
     simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at bounds
-    obtain ⟨elo, ehi⟩ := bounds
-    obtain ⟨idx, c, rfl, hc, ref, -⟩ := fixedArray_var arr
-    have lt := (List.getElem?_eq_some_iff.mp hc).1
-    have l₁ := rel.holds₁.length
-    have l₂ := rel.holds₂.length
-    have free : ∀ {st : State} {v : Val}, Holds cells st → st.cells[idx]? = some v →
-        refFree v = true := fun h hv => (h.cell idx c _ hc hv).1 ref
-    have lt₁ : idx < st₁.cells.length := by omega
-    have lt₂ : idx < st₂.cells.length := by omega
-    simp only [Exp.eval, Place.resolve, lt₁, lt₂, ite_true] at ev₁ ev₂
-    rw [rel.atom_scalar (elo ▸ hlo), rel.atom_scalar (ehi ▸ hhi)] at ev₁
-    rcases ea : lo.evalScalar width st₂.cells .usize with _ | a <;> rw [ea] at ev₁ ev₂
-    · cases ev₂
-    rcases eb : hi.evalScalar width st₂.cells .usize with _ | b <;> rw [eb] at ev₁ ev₂
-    · cases ev₂
-    simp only at ev₁ ev₂
-    rw [get_var lt₁] at ev₁
-    rw [get_var lt₂] at ev₂
-    rcases g₁ : st₁.cells[idx]? with _ | v₁ <;> rw [g₁] at ev₁
-    · cases ev₁
-    rcases g₂ : st₂.cells[idx]? with _ | v₂ <;> rw [g₂] at ev₂
-    · cases ev₂
-    have f₁ := free rel.holds₁ g₁
-    have f₂ := free rel.holds₂ g₂
-    cases v₁ <;> simp [pointsBelow] at ev₁ f₁
-    cases v₂ <;> simp [pointsBelow] at ev₂ f₂
-    obtain ⟨-, rfl⟩ := ev₁
-    obtain ⟨-, rfl⟩ := ev₂
-    simp [Outcome.value, l₁, l₂]
-  · have := rel.refBound_eq_view (width := width) (o₁ := o₁) (o₂ := o₂) (e₁ := e₁) (e₂ := e₂) h pub
-      fun x p lo hi e => by
-        cases a : fixedArray cells p
-        · rfl
-        · exact absurd ⟨x, p, lo, hi, e, a⟩ arr
-    rw [ev₁, ev₂] at this
-    simpa using this
+    simp only [Exp.eval] at ev₁ ev₂
+    rw [rel.atom_scalar (bounds.1 ▸ hlo), rel.atom_scalar (bounds.2 ▸ hhi)] at ev₁
+    cases hr₁ : p.resolve width st₁ <;> rw [hr₁] at ev₁; · cases ev₁
+    cases hr₂ : p.resolve width st₂ <;> rw [hr₂] at ev₂; · cases ev₂
+    cases ha : lo.evalScalar width st₂.cells .usize <;> rw [ha] at ev₁ ev₂; · cases ev₂
+    cases hb : hi.evalScalar width st₂.cells .usize <;> rw [hb] at ev₁ ev₂; · cases ev₂
+    dsimp only at ev₁ ev₂
+    split at ev₁ <;> try (cases ev₁; done)
+    all_goals
+      split at ev₁ <;> cases ev₁
+      split at ev₂ <;> try (cases ev₂; done)
+      all_goals split at ev₂ <;> cases ev₂; rfl
+  case atom a =>
+    cases a
+    case lit | unit => simp only [refBound, reduceCtorEq] at h
+    rename_i idx
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    obtain ⟨v₁, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨v₂, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+    cases e₁; cases e₂
+    exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+  case read p =>
+    cases p
+    case field | index | deref => simp only [refBound, reduceCtorEq] at h
+    rename_i idx
+    simp only [refBound] at h
+    split at h <;> try cases h
+    rename_i c hc
+    split at h <;> cases h
+    simp only [Exp.eval] at ev₁ ev₂
+    split at ev₁ <;> try cases ev₁
+    rename_i path₁ hp₁
+    split at ev₂ <;> try cases ev₂
+    rename_i path₂ hp₂
+    simp only [Place.resolve] at hp₁ hp₂
+    split at hp₁ <;> cases hp₁
+    split at hp₂ <;> cases hp₂
+    obtain ⟨v₁, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+    obtain ⟨v₂, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+    cases e₁; cases e₂
+    rw [get_var ‹_›] at hv₁
+    rw [get_var ‹_›] at hv₂
+    exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+  all_goals simp only [refBound, reduceCtorEq] at h
 
 theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body : Exp}
     (okBound : LockOk scope env width o₁ o₂ bound) (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.letIn ty bound body) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨x₁, hx₁, ev₁⟩ := eval_then ev₁
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
-  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, fx, o, hb, raised, ho, rfl⟩
-  · -- a reference or slice, the same in both runs when it points into a public cell or is fixed
-    obtain ⟨w₁, rfl, top₁, slice₁⟩ := refBound_run hl rel.holds₁.tick hx₁
-    obtain ⟨w₂, rfl, top₂, slice₂⟩ := refBound_run hl rel.holds₂.tick hx₂
-    have same : cell.seen = true → w₁ = w₂ := fun pub => by
-      have := rel.tick.refBound_eq hl pub hx₁ hx₂
+  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, raised, ho, rfl⟩
+  · -- a reference or slice, the same in both runs when it points into a public cell
+    obtain ⟨w₁, rfl, top₁⟩ := refBound_run hl rel.holds₁.tick hx₁
+    obtain ⟨w₂, rfl, top₂⟩ := refBound_run hl rel.holds₂.tick hx₂
+    have same : cell.secret = false → w₁ = w₂ := fun pub => by
+      have := rel.tick.refBound_eq_view (width := width) (o₁ := o₁) (o₂ := o₂)
+        (e₁ := env o₁) (e₂ := env o₂) hl pub
+      rw [hx₁, hx₂] at this
       simpa [Outcome.value] using this
+    have sl := rel.tick.refBound_sliceLen hl hx₁ hx₂
     rcases ev₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, -⟩
     · rcases ev₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, -⟩
       · cases s₁; cases s₂
         obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
         obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
-        exact (okBody _ _ _ _ _ _ hb (rel.tick.tick.push top₁ top₂ slice₁.tick slice₂.tick same)
+        exact (okBody _ _ _ _ _ _ hb (rel.tick.tick.push top₁ top₂ same sl)
+          (fun x m => typed₁ x (by simp [visits, hx₁, Outcome.value, m]))
+          (fun x m => typed₂ x (by simp [visits, hx₂, Outcome.value, m]))
+          (fun sym sig m => calls sym sig (by simp [Lower.callSites, m]))
           ey₁ ey₂).pop
       · simp [Outcome.value, Signal.early] at e₂
     · simp [Outcome.value, Signal.early] at e₁
   · -- any other value, which holds no reference
-    have first := okBound _ _ _ _ _ _ hb rel.tick hx₁ hx₂
+    have first := okBound _ _ _ _ _ _ hb rel.tick
+      (fun x m => typed₁ x (by simp [visits, m])) (fun x m => typed₂ x (by simp [visits, m]))
+      (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) hx₁ hx₂
     have free₁ := (run envOk hb rel.holds₁.tick hx₁).free
     have free₂ := (run envOk hb rel.holds₂.tick hx₂).free
     have conf : b.exit = true → ∀ {o' : Oracle} {x : Outcome} {v : Val} {r : Outcome},
@@ -750,8 +804,8 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
         Holds cells r.state ∧ Keeps cells x.state r.state := fun be _ _ v _ h free sig k => by
       obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp k
       have ran := (run envOk (by simpa [be] using ho)
-        (h.push (c := ⟨secret, false, fx⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
-          (.free (by simpa [sig, Signal.free] using free))) ev).pop
+        (h.push (c := ⟨secret, false⟩) ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩)
+        ev).pop
       exact ⟨ran.holds, ran.keeps rfl⟩
     refine lock_then (k₁ := fun v st => (body.eval ⟨width, env o₁, o₁⟩ (st.push v)).map Outcome.pop)
       (k₂ := fun v st => (body.eval ⟨width, env o₂, o₂⟩ (st.push v)).map Outcome.pop) first
@@ -765,13 +819,17 @@ theorem letIn_lock (envOk : EnvLabelled scope.labels env) {ty : Ty} {bound body 
         have := first.agree be; rw [s₁, s₂] at this
         exact this (by cases hv : b.value <;> simp_all)
       have top : ∀ {x : Outcome} {v : Val}, x.signal.free = true → x.signal = .normal v →
-          CellOk (⟨secret, false, fx⟩ :: cells) 0 ⟨secret, false, fx⟩ v := fun free sig =>
+          CellOk (⟨secret, false⟩ :: cells) 0 ⟨secret, false⟩ v := fun free sig =>
         ⟨fun _ => by simpa [sig, Signal.free] using free, nofun⟩
-      have slice : ∀ {x : Outcome} {v : Val}, x.signal.free = true → x.signal = .normal v →
-          SliceOk cells x.state v := fun free sig => .free (by simpa [sig, Signal.free] using free)
       exact (okBody _ _ _ _ _ _ (by simpa [be] using ho)
-        (first.rel.push (top free₁ s₁) (top free₂ s₂) (slice free₁ s₁) (slice free₂ s₂)
-          fun pub => same (by simpa [Cell.seen] using pub)) ey₁ ey₂).pop.mono
+        (first.rel.push (top free₁ s₁) (top free₂ s₂) same fun _ _ _ _ _ _ hv => by
+          have : refFree v₁ = true := by simpa [s₁, Signal.free] using free₁
+          subst hv; simp [pointsBelow] at this)
+        (fun x m => typed₁ x (by
+          obtain ⟨sx₁, st₁'⟩ := x₁; cases s₁; simp [visits, hx₁, m]))
+        (fun x m => typed₂ x (by
+          obtain ⟨sx₂, st₂'⟩ := x₂; cases s₂; simp [visits, hx₂, m]))
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ey₁ ey₂).pop.mono
         (by simp_all [Out.at]) (by simp_all [Out.at])
     · exact lock_keeps first.rel (conf be first.rel.holds₁ free₁ s₁ k₁)
         (conf be first.rel.holds₂ free₂ s₂ k₂) (by simp [Out.at])
@@ -792,21 +850,28 @@ theorem lock_raised (envOk : EnvLabelled scope.labels env) {cells : List Cell} {
 theorem ite_lock (envOk : EnvLabelled scope.labels env) {c : Atom} {t f : Exp}
     (okThen : LockOk scope env width o₁ o₂ t) (okElse : LockOk scope env width o₁ o₂ f) :
     LockOk scope env width o₁ o₂ (.ite c t f) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨lc, ot, of, hc, ht, hf, hout⟩ := check_ite h
   cases lc
   · -- a public condition: both runs take the same branch
     simp only [Exp.eval] at ev₁ ev₂
-    rw [rel.atom_scalar hc] at ev₁
+    have sc := rel.atom_scalar (width := width) (ty := .bool) hc
+    rw [sc] at ev₁
     subst hout
     split at ev₂
     · rename_i hv
       simp only [hv] at ev₁
-      exact (okThen _ _ _ _ _ _ (by simpa using ht) rel.tick ev₁ ev₂).mono
+      exact (okThen _ _ _ _ _ _ (by simpa using ht) rel.tick
+        (fun x m => typed₁ x (by simp [visits, sc ▸ hv, m]))
+        (fun x m => typed₂ x (by simp [visits, hv, m]))
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ev₁ ev₂).mono
         (by simp_all [Out.at]) (by simp_all [Out.at])
     · rename_i hv
       simp only [hv] at ev₁
-      exact (okElse _ _ _ _ _ _ (by simpa using hf) rel.tick ev₁ ev₂).mono
+      exact (okElse _ _ _ _ _ _ (by simpa using hf) rel.tick
+        (fun x m => typed₁ x (by simp [visits, sc ▸ hv, m]))
+        (fun x m => typed₂ x (by simp [visits, hv, m]))
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ev₁ ev₂).mono
         (by simp_all [Out.at]) (by simp_all [Out.at])
     · cases ev₂
   · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂ (by simp [hout, Out.at])
@@ -815,12 +880,13 @@ theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : L
     {arms : ExpList} {dflt : Exp} (okArms : ArmsLockOk scope env width o₁ o₂ arms)
     (okDflt : LockOk scope env width o₁ o₂ dflt) :
     LockOk scope env width o₁ o₂ (.switch a cases arms dflt) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨la, oa, od, ha, harms, hd, hout⟩ := check_switch h
   cases la
   · -- a public scrutinee: both runs take the same arm
     simp only [Exp.eval] at ev₁ ev₂
-    rw [rel.atom_nat ha] at ev₁
+    have sc := rel.atom_nat (width := width) ha
+    rw [sc] at ev₁
     subst hout
     split at ev₂ <;> try cases ev₂
     rename_i n hn
@@ -828,18 +894,24 @@ theorem switch_lock (envOk : EnvLabelled scope.labels env) {a : Atom} {cases : L
     split at ev₂
     · rename_i k hk
       simp only [hk] at ev₁
-      exact (okArms _ _ _ _ _ _ _ (by simpa using harms) rel.tick ev₁ ev₂).mono
+      exact (okArms _ _ _ _ _ _ _ (by simpa using harms) rel.tick
+        (fun x m => typed₁ x (by simp [visits, sc ▸ hn, hk, m]))
+        (fun x m => typed₂ x (by simp [visits, hn, hk, m]))
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ev₁ ev₂).mono
         (by simp_all [Out.at]) (by simp_all [Out.at])
     · rename_i hk
       simp only [hk] at ev₁
-      exact (okDflt _ _ _ _ _ _ (by simpa using hd) rel.tick ev₁ ev₂).mono
+      exact (okDflt _ _ _ _ _ _ (by simpa using hd) rel.tick
+        (fun x m => typed₁ x (by simp [visits, sc ▸ hn, hk, m]))
+        (fun x m => typed₂ x (by simp [visits, hn, hk, m]))
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ev₁ ev₂).mono
         (by simp_all [Out.at]) (by simp_all [Out.at])
   · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂ (by simp [hout, Out.at])
 
 theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms : ExpList}
     (okArms : ArmsLockOk scope env width o₁ o₂ arms) :
     LockOk scope env width o₁ o₂ (.matchEnum p arms) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨l, o, hl, ho, hout⟩ := check_matchEnum h
   cases inner : (l.root || l.index)
   · -- a public place: both runs match the same constructor and payload
@@ -851,28 +923,42 @@ theorem matchEnum_lock (envOk : EnvLabelled scope.labels env) {p : Place} {arms 
     split at ev₂ <;> try cases ev₂
     rename_i path hp
     simp only [hp] at ev₁
-    rw [rel.lies hl inner.1 (hr ▸ hp)] at ev₁
+    have hget := rel.lies hl inner.1 (hr ▸ hp)
+    rw [hget] at ev₁
     split at ev₂ <;> try cases ev₂
     rename_i tag payload got
     simp only [got] at ev₁
     obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
     obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
     have free : refFree payload = true := by
-      simpa [pointsBelow] using rel.holds₂.get_free (inner.1 ▸ (rel.holds₂.resolve hl hp).1) got
-    have top : CellOk (⟨false, false, false⟩ :: cells) 0 ⟨false, false, false⟩ payload :=
+      simpa [pointsBelow] using rel.holds₂.get_free (inner.1 ▸ rel.holds₂.resolve hl hp) got
+    have top : CellOk (⟨false, false⟩ :: cells) 0 ⟨false, false⟩ payload :=
       ⟨fun _ => free, nofun⟩
     exact (okArms _ _ _ _ _ _ _ (by simpa [inner] using ho)
-      (rel.tick.push top top (.free free) (.free free) fun _ => rfl) ey₁ ey₂).pop.mono (by simp_all [Out.at]) (by simp_all [Out.at])
+      (rel.tick.push top top (fun _ => rfl) fun _ _ _ _ _ _ hv => by
+        subst hv; simp [pointsBelow] at free)
+      (fun x m => typed₁ x (by simp [visits, hr ▸ hp, hget ▸ got, m]))
+      (fun x m => typed₂ x (by simp [visits, hp, got, m]))
+      (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ey₁ ey₂).pop.mono
+      (by simp_all [Out.at]) (by simp_all [Out.at])
   · exact lock_raised envOk rel (by simp_all [check] <;> rfl) rfl ev₁ ev₂
       (by simp [hout, inner, Out.at])
 
 theorem cons_lock {e : Exp} {es : ExpList} (okArm : LockOk scope env width o₁ o₂ e)
     (okRest : ArmsLockOk scope env width o₁ o₂ es) : ArmsLockOk scope env width o₁ o₂ (.cons e es) := by
-  intro cells out k st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out k st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨o, os, ho, hos, rfl⟩ := checkArms_cons h
   cases k with
-  | zero => exact (okArm _ _ _ _ _ _ ho rel ev₁ ev₂).mono (by simp_all) (by simp_all)
-  | succ k => exact (okRest _ _ _ _ _ _ _ hos rel ev₁ ev₂).mono (by simp_all) (by simp_all)
+  | zero =>
+    exact (okArm _ _ _ _ _ _ ho rel (fun x m => typed₁ x (by simpa [visitArm] using m))
+      (fun x m => typed₂ x (by simpa [visitArm] using m))
+      (fun sym sig m => calls sym sig (by simp [Lower.callSites.armSites, m])) ev₁ ev₂).mono
+      (by simp_all) (by simp_all)
+  | succ k =>
+    exact (okRest _ _ _ _ _ _ _ hos rel (fun x m => typed₁ x (by simpa [visitArm] using m))
+      (fun x m => typed₂ x (by simpa [visitArm] using m))
+      (fun sym sig m => calls sym sig (by simp [Lower.callSites.armSites, m])) ev₁ ev₂).mono
+      (by simp_all) (by simp_all)
 
 /-! ## Loops -/
 
@@ -929,19 +1015,26 @@ theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scope true s
 /-- **Two runs of the same iterations lock**: iterations of two loop bodies that lock, from
 related stores, lock. An iteration that stops one loop only may leave early under a secret
 program counter, which `x` says, and then the other loop's remaining iterations are confined. -/
-theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {B₁ B₂ : Nat → State → Option Outcome}
-    (step : ∀ i s₁ s₂ r₁ r₂, Rel scope.labels cells s₁ s₂ → B₁ i s₁ = some r₁ → B₂ i s₂ = some r₂ →
+theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out}
+    {V₁ V₂ : Nat → State → List Visit} {P₁ P₂ : Visit → Prop} {B₁ B₂ : Nat → State → Option Outcome}
+    (step : ∀ i s₁ s₂ r₁ r₂, Rel scope.labels cells s₁ s₂ →
+      (∀ v ∈ V₁ i s₁, P₁ v) → (∀ v ∈ V₂ i s₂, P₂ v) →
+      B₁ i s₁ = some r₁ → B₂ i s₂ = some r₂ →
       Rel scope.labels cells r₁.state r₂.state ∧ (x = false → Agree scope true r₁.signal r₂.signal))
     (conf₁ : x = true → ∀ i s r, Holds cells s → B₁ i s = some r → Ran cells true oc s r)
     (conf₂ : x = true → ∀ i s r, Holds cells s → B₂ i s = some r → Ran cells true oc s r) :
     ∀ (count counter : Nat) (s₁ s₂ : State) (r₁ r₂ : Outcome), Rel scope.labels cells s₁ s₂ →
+      (∀ v ∈ visitIterate V₁ B₁ count counter s₁, P₁ v) →
+      (∀ v ∈ visitIterate V₂ B₂ count counter s₂, P₂ v) →
       Exp.iterate B₁ count counter s₁ = some r₁ → Exp.iterate B₂ count counter s₂ = some r₂ →
       Lock scope cells (.at false false x) r₁ r₂
-  | 0, _, _, _, _, _, rel, ev₁, ev₂ => by cases ev₁; cases ev₂; exact ⟨rel, fun _ _ => rfl⟩
-  | count + 1, counter, s₁, s₂, r₁, r₂, rel, ev₁, ev₂ => by
+  | 0, _, _, _, _, _, rel, _, _, ev₁, ev₂ => by cases ev₁; cases ev₂; exact ⟨rel, fun _ _ => rfl⟩
+  | count + 1, counter, s₁, s₂, r₁, r₂, rel, p₁, p₂, ev₁, ev₂ => by
     obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁
     obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
-    obtain ⟨rel', ag⟩ := step _ _ _ _ _ rel hy₁ hy₂
+    obtain ⟨rel', ag⟩ := step _ _ _ _ _ rel
+      (fun v mv => p₁ v (by simp [visitIterate, mv]))
+      (fun v mv => p₂ v (by simp [visitIterate, mv])) hy₁ hy₂
     have rest : x = true → ∀ {B : Nat → State → Option Outcome} {y r : Outcome},
         (x = true → ∀ i s r, Holds cells s → B i s = some r → Ran cells true oc s r) →
         Holds cells y.state → Exp.iterate B count (counter + 1) y.state = some r →
@@ -949,7 +1042,15 @@ theorem iterate_lock {cells : List Cell} {x : Bool} {oc : Out} {B₁ B₂ : Nat 
       have ran := iterate_ran (conf xe) _ _ _ _ h ev
       exact ⟨ran.holds, ran.keeps rfl⟩
     rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
-    · exact iterate_lock step conf₁ conf₂ count (counter + 1) _ _ _ _ rel' it₁ it₂
+    · have sub₁ : ∀ v ∈ visitIterate V₁ B₁ count (counter + 1) y₁.state, P₁ v := fun v mv => by
+        refine p₁ v ?_
+        obtain ⟨sig₁, st₁'⟩ := y₁
+        cases sig₁ <;> simp_all [Signal.goesOn, visitIterate]
+      have sub₂ : ∀ v ∈ visitIterate V₂ B₂ count (counter + 1) y₂.state, P₂ v := fun v mv => by
+        refine p₂ v ?_
+        obtain ⟨sig₂, st₂'⟩ := y₂
+        cases sig₂ <;> simp_all [Signal.goesOn, visitIterate]
+      exact iterate_lock step conf₁ conf₂ count (counter + 1) _ _ _ _ rel' sub₁ sub₂ it₁ it₂
     all_goals cases xe : x
     all_goals try (have := (ag xe).goesOn; simp_all; done)
     · exact lock_keeps rel' (rest xe conf₁ rel'.holds₁ it₁) ⟨rel'.holds₂, Keeps.refl _ _⟩
@@ -966,14 +1067,16 @@ abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) : O
 theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : Atom} {limit : Nat}
     {body : Exp} (okBody : LockOk scope env width o₁ o₂ body) :
     LockOk scope env width o₁ o₂ (.loop ty lo hi limit body) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
   obtain ⟨ll, lh, o, hll, hlh, ho, alt⟩ := check_loop h
   cases inner : (ll || lh)
   · -- public bounds: both runs make the same iterations
     simp only [Bool.or_eq_false_iff] at inner
     obtain ⟨rfl, rfl⟩ := inner
     simp only [Exp.eval] at ev₁ ev₂
-    rw [rel.atom_scalar hll, rel.atom_scalar hlh] at ev₁
+    have scl := rel.atom_scalar (width := width) (ty := ty) hll
+    have sch := rel.atom_scalar (width := width) (ty := ty) hlh
+    rw [scl, sch] at ev₁
     split at ev₂ <;> try cases ev₂
     rename_i l u hl hu
     simp only [hl, hu] at ev₁
@@ -982,37 +1085,50 @@ theorem loop_lock (envOk : EnvLabelled scope.labels env) {ty : Scalar} {lo hi : 
     simp only [fits, ite_true] at ev₁
     -- one iteration, with the counter in one more public cell, locks
     have step : ∀ i s₁ s₂ r₁ r₂, Rel scope.labels cells s₁ s₂ →
+        (∀ v ∈ visits ⟨width, env o₁, o₁⟩ body (s₁.push (.scalar ty i)),
+          Typed ⟨width, env o₁, o₁⟩ v) →
+        (∀ v ∈ visits ⟨width, env o₂, o₂⟩ body (s₂.push (.scalar ty i)),
+          Typed ⟨width, env o₂, o₂⟩ v) →
         loopBody ⟨width, env o₁, o₁⟩ ty body i s₁ = some r₁ →
         loopBody ⟨width, env o₂, o₂⟩ ty body i s₂ = some r₂ → Lock scope cells o r₁ r₂ := by
-      intro i s₁ s₂ r₁ r₂ rel k₁ k₂
+      intro i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂
       obtain ⟨y₁, ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
       obtain ⟨y₂, ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
-      have top : CellOk (⟨false, false, false⟩ :: cells) 0 ⟨false, false, false⟩ (.scalar ty i) :=
+      have top : CellOk (⟨false, false⟩ :: cells) 0 ⟨false, false⟩ (.scalar ty i) :=
         ⟨fun _ => rfl, nofun⟩
       exact (okBody _ _ _ _ _ _ (by simpa using ho)
-        (rel.push top top (.free rfl) (.free rfl) fun _ => rfl) ey₁ ey₂).pop
+        (rel.push top top (fun _ => rfl) fun _ _ _ _ _ _ hv => by cases hv) v₁ v₂
+        (fun sym sig m => calls sym sig (by simp [Lower.callSites, m])) ey₁ ey₂).pop
+    have vis₁ : ∀ v ∈ visitIterate (fun i s => visits ⟨width, env o₁, o₁⟩ body (s.push (.scalar ty i)))
+        (loopBody ⟨width, env o₁, o₁⟩ ty body) (u - l) l st₁.tick,
+        Typed ⟨width, env o₁, o₁⟩ v := fun v mv =>
+      typed₁ v (by simp [visits, scl ▸ hl, sch ▸ hu, fits, mv])
+    have vis₂ : ∀ v ∈ visitIterate (fun i s => visits ⟨width, env o₂, o₂⟩ body (s.push (.scalar ty i)))
+        (loopBody ⟨width, env o₂, o₂⟩ ty body) (u - l) l st₂.tick,
+        Typed ⟨width, env o₂, o₂⟩ v := fun v mv =>
+      typed₂ v (by simp [visits, hl, hu, fits, mv])
     rcases alt with ⟨rfl, quiet⟩ | ⟨-, o', ho', rfl⟩
     · exact iterate_lock (oc := o)
-        (fun i s₁ s₂ r₁ r₂ rel k₁ k₂ => ⟨(step i s₁ s₂ r₁ r₂ rel k₁ k₂).rel,
-          fun e => ((step i s₁ s₂ r₁ r₂ rel k₁ k₂).agree e).mono nofun⟩)
+        (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
+          ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel,
+            fun e => ((step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).agree e).mono nofun⟩)
         (fun e => by simp [quiet rfl] at e) (fun e => by simp [quiet rfl] at e) _ _ _ _ _ _
-        rel.tick ev₁ ev₂
+        rel.tick vis₁ vis₂ ev₁ ev₂
     · -- after an iteration that leaves early in one run only, the other run's are confined
       have conf : ∀ {o'' : Oracle} i s r, Holds cells s →
           loopBody ⟨width, env o'', o''⟩ ty body i s = some r → Ran cells true o' s r := by
         intro _ i s r h k
         obtain ⟨y, ey, rfl⟩ := Option.map_eq_some_iff.mp k
-        exact (run envOk ho' (h.push (c := ⟨true, false, false⟩) ⟨fun _ => rfl, nofun⟩ (.free rfl))
-          ey).pop
-      refine iterate_lock (oc := o') (fun i s₁ s₂ r₁ r₂ rel k₁ k₂ =>
-        ⟨(step i s₁ s₂ r₁ r₂ rel k₁ k₂).rel, fun e => ?_⟩) (fun _ => conf) (fun _ => conf)
-        _ _ _ _ _ _ rel.tick ev₁ ev₂
-      obtain ⟨v₁, h₁⟩ := (conf i s₁ r₁ rel.holds₁ k₁).normal e
-      obtain ⟨v₂, h₂⟩ := (conf i s₂ r₂ rel.holds₂ k₂).normal e
+        exact (run envOk ho' (h.push (c := ⟨true, false⟩) ⟨fun _ => rfl, nofun⟩) ey).pop
+      refine iterate_lock (oc := o') (fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
+        ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel, fun e => ?_⟩) (fun _ => conf) (fun _ => conf)
+        _ _ _ _ _ _ rel.tick vis₁ vis₂ ev₁ ev₂
+      obtain ⟨v₁', h₁⟩ := (conf i s₁ r₁ rel.holds₁ k₁).normal e
+      obtain ⟨v₂', h₂⟩ := (conf i s₂ r₂ rel.holds₂ k₂).normal e
       rw [h₁, h₂]
       exact nofun
   · -- secret bounds: both runs are confined
-    have ho' : check scope (⟨true, false, false⟩ :: cells) true body = .ok o := by
+    have ho' : check scope (⟨true, false⟩ :: cells) true body = .ok o := by
       simpa [inner] using ho
     rcases alt with ⟨rfl, -⟩ | ⟨off, -⟩
     · exact lock_raised envOk rel (out' := .at true false o.exit)
@@ -1035,21 +1151,22 @@ def ExternsNoninterfere (width : Width) (labels : Callee → Option FnLabels) : 
   ∀ (name : ExternName) (sig : Sig) (own : FnLabels) (inst : Nat → Bool),
     labels (calleeOf name) = some own → (own.params.all (·.fixed) && own.result.fixed) = true →
     own.params.length = sig.params.length → slicesFit own.slices sig.params = true →
-    Noninterferes labels (callLabels (calleeOf name) own sig.params inst)
+    Noninterferes labels sig.params (callLabels (calleeOf name) own sig.params inst)
       (fun o => (⟨width, fun _ _ _ => none, o⟩ : Ctx).callExtern name sig)
 
-/-- A callee the check accepts noninterferes for the labels of the call: a function by
-`EnvLabelled`, and an extern by `ExternsNoninterfere`. -/
-theorem callee_noninterferes (envOk : EnvLabelled scope.labels env)
-    (ext : ExternsNoninterfere width scope.labels) {callee : Callee} {own : FnLabels} {sig : Sig}
-    (inst : Nat → Bool) (hown : scope.labels callee = some own)
+/-- A callee the check accepts noninterferes for the labels of the call: a function by the
+hypothesis for its call site, and an extern by `ExternsNoninterfere`. -/
+theorem callee_noninterferes (ext : ExternsNoninterfere width scope.labels) {callee : Callee}
+    {own : FnLabels} {sig : Sig} (inst : Nat → Bool) (hown : scope.labels callee = some own)
+    (fnOk : ∀ sym, callee = .fn sym →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
     (fixed : (∀ sym, callee = .fn sym → False) →
       (own.params.all (·.fixed) && own.result.fixed) = true)
     (len : own.params.length = sig.params.length) (slices : slicesFit own.slices sig.params = true) :
-    Noninterferes scope.labels (callLabels callee own sig.params inst)
+    Noninterferes scope.labels sig.params (callLabels callee own sig.params inst)
       (fun o => (⟨width, env o, o⟩ : Ctx).call callee sig) := by
   cases callee with
-  | fn sym => exact envOk.noninterferes sym own hown inst
+  | fn sym => exact fnOk sym rfl
   | externC sym => exact ext (.cfn sym) sig own inst hown (fixed nofun) len slices
   | syscall n => exact ext (.syscall n) sig own inst hown (fixed nofun) len slices
 
@@ -1121,8 +1238,8 @@ theorem Rel.arg_eq {labels : Callee → Option FnLabels} {cells : List Cell} {st
   by_cases byRef : ty.isByRef = true
   · cases a with
     | var idx =>
-      obtain ⟨c, hc, -, pub, -⟩ := argLabel_var byRef h
-      exact rel.same idx c hc (seen_of_public pub)
+      obtain ⟨c, hc, -, pub⟩ := argLabel_var byRef h
+      exact rel.same idx c hc pub
     | _ => simp [argLabel, byRef, refuse] at h
   · simp only [argLabel, byRef, Bool.false_eq_true, ite_false] at h
     exact rel.atom_eq h
@@ -1163,30 +1280,34 @@ theorem Rel.passed_agree {labels : Callee → Option FnLabels} {cells : List Cel
   rw [at₁ k _ _ hty h₁, at₂ k _ _ hty h₂, ev₁]
   cases hb : tys[k].isByRef
   · simp [State.passArg, hb]
-  · obtain ⟨path, points, lies, -⟩ := byRef hb
+  · obtain ⟨path, points, lies⟩ := byRef hb
     exact rel.passArg_eq points lies
 
 /-- **Slices are passed alike in length**: two related runs pass arrays of the same length for
-each slice parameter. A slice of public elements is the same in both runs, and one of secret
-elements is fixed, the same slice in both runs, and lies within its array in each. -/
+each slice parameter, because `Rel` gives every slice variable the same length in both runs and
+each run's typed visit keeps the slice within its array. -/
 theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cell} {st₁ st₂ : State}
-    {tys : List Ty} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val} {ls : List Bool}
-    (rel : Rel labels cells st₁ st₂) (hls : argLabels cells tys args = .ok ls)
+    {callee : Callee} {sig : Sig} {args : List Atom} {vals₁ vals₂ passed₁ passed₂ : List Val}
+    {ls : List Bool} {ctx₁ ctx₂ : Ctx}
+    (typed₁ : Typed ctx₁ ⟨.call callee sig args, st₁⟩)
+    (typed₂ : Typed ctx₂ ⟨.call callee sig args, st₂⟩)
+    (rel : Rel labels cells st₁ st₂) (hls : argLabels cells sig.params args = .ok ls)
     (hv₁ : args.mapM (Atom.eval width st₁.cells) = some vals₁)
     (hv₂ : args.mapM (Atom.eval width st₂.cells) = some vals₂)
-    (hp₁ : st₁.passArgs tys vals₁ = some passed₁) (hp₂ : st₂.passArgs tys vals₂ = some passed₂) :
-    ShapeAgree (tys.map Inline.isSlice) passed₁ passed₂ := by
+    (hp₁ : st₁.passArgs sig.params vals₁ = some passed₁)
+    (hp₂ : st₂.passArgs sig.params vals₂ = some passed₂) :
+    ShapeAgree (sig.params.map Inline.isSlice) passed₁ passed₂ := by
   obtain ⟨len₁, -, at₁⟩ := passArgs_at hp₁
   obtain ⟨len₂, -, at₂⟩ := passArgs_at hp₂
   intro k e₁ e₂ hk g₁ g₂
-  obtain ⟨ty, hty, sl⟩ : ∃ ty, tys[k]? = some ty ∧ Inline.isSlice ty = true := by
+  obtain ⟨ty, hty, sl⟩ : ∃ ty, sig.params[k]? = some ty ∧ Inline.isSlice ty = true := by
     simp only [List.getElem?_map] at hk
-    cases h : tys[k]? <;> simp_all
+    cases h : sig.params[k]? <;> simp_all
   have isRef : ty.isByRef = true := by cases ty <;> simp_all [Inline.isSlice, Ty.isByRef]
-  have lt : k < tys.length := (List.getElem?_eq_some_iff.mp hty).1
+  have lt : k < sig.params.length := (List.getElem?_eq_some_iff.mp hty).1
   obtain ⟨v₁, h₁⟩ : ∃ v, vals₁[k]? = some v := ⟨_, List.getElem?_eq_getElem (by omega)⟩
   obtain ⟨v₂, h₂⟩ : ∃ v, vals₂[k]? = some v := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-  obtain ⟨a, l, ha, ev₁, hl, hal, byRef, -⟩ := rel.holds₁.args hv₁ hls k ty v₁ hty h₁
+  obtain ⟨a, l, ha, ev₁, hl, hal, -⟩ := rel.holds₁.args hv₁ hls k ty v₁ hty h₁
   obtain ⟨a', -, ha', ev₂, -⟩ := rel.holds₂.args hv₂ hls k ty v₂ hty h₂
   rw [ha, Option.some.injEq] at ha'
   subst ha'
@@ -1194,35 +1315,17 @@ theorem Rel.passed_shape {labels : Callee → Option FnLabels} {cells : List Cel
   rw [at₂ k ty v₂ hty h₂] at g₂
   cases a with
   | var idx =>
-    obtain ⟨c, hc, ref, rfl, fixedArg⟩ := argLabel_var isRef hal
     simp only [Atom.eval] at ev₁ ev₂
-    cases sec : c.secret
-    · -- a slice into a public cell, passed alike
-      rw [rel.same idx c hc (seen_of_public sec), ev₂, Option.some.injEq] at ev₁
-      subst ev₁
-      obtain ⟨path, points, lies, -⟩ := byRef isRef
-      rw [rel.passArg_eq points (sec ▸ lies), g₂, Option.some.injEq, Val.agg.injEq] at g₁
-      rw [g₁]
-    · -- a fixed slice, the same in both runs, which lies within its array in each
-      obtain ⟨idx', c', e, hc', cref, cfixed⟩ := fixedSlice_var (fixedArg sec sl)
-      cases e
-      rw [hc] at hc'
-      cases hc'
-      have same := rel.same idx c hc (by simp [Cell.seen, cref, cfixed])
-      rw [same, ev₂, Option.some.injEq] at ev₁
-      subst ev₁
-      obtain ⟨path, fx, points, -, label, -, fixed⟩ := rel.holds₂.copy hc cref ev₂
-      obtain ⟨rfl, sel, start, len, rfl⟩ := fixed cfixed
-      have len_of : ∀ {st : State} {e : List Val}, Holds cells st →
-          st.cells[idx]? = some (.slice path start len) →
-          st.passArg ty (.slice path start len) = some (.agg e) → e.length = len := by
-        intro st e h hv g
-        obtain ⟨elems, got, inside⟩ := h.slices idx _ hv path start len _ rfl sel label
-        simp only [State.passArg, isRef, get_nil sel, got, Option.some.injEq, Val.agg.injEq] at g
-        subst g
-        simp only [List.length_take, List.length_drop]
-        omega
-      rw [len_of rel.holds₁ (same.trans ev₂) g₁, len_of rel.holds₂ ev₂ g₂]
+    obtain ⟨a₁, s₁, n₁, rfl⟩ := typed₁.call_slice hty sl ha ev₁
+    obtain ⟨a₂, s₂, n₂, rfl⟩ := typed₂.call_slice hty sl ha ev₂
+    have eqLen := rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ ev₁ ev₂
+    obtain ⟨elems₁, got₁, inside₁⟩ := typed₁.within idx a₁ s₁ n₁ ev₁
+    obtain ⟨elems₂, got₂, inside₂⟩ := typed₂.within idx a₂ s₂ n₂ ev₂
+    simp only [State.passArg, isRef, got₁, Option.some.injEq, Val.agg.injEq] at g₁
+    simp only [State.passArg, isRef, got₂, Option.some.injEq, Val.agg.injEq] at g₂
+    subst g₁ g₂
+    simp only [List.length_take, List.length_drop]
+    omega
   | _ => simp [argLabel, isRef, refuse] at hal
 
 /-- Writing back the same final value through the same reference or slice into a public cell of
@@ -1253,20 +1356,18 @@ theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} 
       (∀ (i : Nat) (ty : Ty) (v₁ v₂ : Val), tys[i]? = some ty → ty.isExclusive = true →
         vals₁[i]? = some v₁ →
         vals₂[i]? = some v₂ → ∃ l p₁ p₂, ls[i]? = some l ∧ v₁.target = some p₁ ∧
-          v₂.target = some p₂ ∧ LiesIn cells p₁ l ∧ LiesIn cells p₂ l ∧ (l = false → v₁ = v₂) ∧
-          (∀ p, v₁ = .ref p → Deep cells p) ∧ (∀ p, v₂ = .ref p → Deep cells p)) →
-      (∀ v ∈ vals₁, SliceOk cells st₁ v) → (∀ v ∈ vals₂, SliceOk cells st₂ v) →
+          v₂.target = some p₂ ∧ LiesIn cells p₁ l ∧ LiesIn cells p₂ l ∧ (l = false → v₁ = v₂)) →
       PublicAgree fs fin₁ fin₂ → (∀ f ∈ fin₁, refFree f = true) → (∀ f ∈ fin₂, refFree f = true) →
       st₁.writeBack tys vals₁ fin₁ = some st₁' → st₂.writeBack tys vals₂ fin₂ = some st₂' →
       Rel labels cells st₁' st₂'
-  | [], _, _, _, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, _, _, _, _, _, _, _, w₁, w₂ => by
+  | [], _, _, _, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, _, _, _, _, _, w₁, w₂ => by
     have e₁ : st₁' = st₁ := by
       cases vals₁ <;> cases fin₁ <;> simp [State.writeBack] at w₁; exact w₁.symm
     have e₂ : st₂' = st₂ := by
       cases vals₂ <;> cases fin₂ <;> simp [State.writeBack] at w₂; exact w₂.symm
     subst e₁ e₂
     exact rel
-  | ty :: tys, args, ls, fs, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, ok, each, sl₁, sl₂,
+  | ty :: tys, args, ls, fs, vals₁, vals₂, fin₁, fin₂, st₁, st₂, st₁', st₂', rel, ok, each,
       agree, free₁, free₂, w₁, w₂ => by
     obtain ⟨v₁, vs₁, rfl⟩ : ∃ v vs, vals₁ = v :: vs := by
       cases vals₁ with
@@ -1281,14 +1382,12 @@ theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} 
     have later : ∀ (i : Nat) (t : Ty) (u₁ u₂ : Val), tys[i]? = some t → t.isExclusive = true →
         vs₁[i]? = some u₁ → vs₂[i]? = some u₂ → ∃ l p₁ p₂, ls[i]? = some l ∧
           u₁.target = some p₁ ∧ u₂.target = some p₂ ∧ LiesIn cells p₁ l ∧ LiesIn cells p₂ l ∧
-          (l = false → u₁ = u₂) ∧ (∀ p, u₁ = .ref p → Deep cells p) ∧
-          (∀ p, u₂ = .ref p → Deep cells p) := fun i => each (i + 1)
+          (l = false → u₁ = u₂) := fun i => each (i + 1)
     simp only [State.writeBack] at w₁ w₂
     simp only [writesOk] at ok
     cases ex : ty.isExclusive
     · simp only [ex, Bool.false_eq_true, ite_false] at w₁ w₂ ok
-      exact Rel.writeBack rel ok later (fun u hu => sl₁ u (by simp [hu]))
-        (fun u hu => sl₂ u (by simp [hu])) agree free₁ free₂ w₁ w₂
+      exact Rel.writeBack rel ok later agree free₁ free₂ w₁ w₂
     · simp only [ex, ite_true] at w₁ w₂ ok
       obtain ⟨f, fs, g₁, gs₁, g₂, gs₂, rfl, rfl, rfl⟩ :
           ∃ f fs' g₁ gs₁ g₂ gs₂, fs = f :: fs' ∧ fin₁ = g₁ :: gs₁ ∧ fin₂ = g₂ :: gs₂ := by
@@ -1301,26 +1400,27 @@ theorem Rel.writeBack {labels : Callee → Option FnLabels} {cells : List Cell} 
       rename_i s₁ wa₁
       split at w₂ <;> try cases w₂
       rename_i s₂ wa₂
-      obtain ⟨l', p₁, p₂, hl, t₁, t₂, lies₁, lies₂, same, deep₁, deep₂⟩ :=
+      obtain ⟨l', p₁, p₂, hl, t₁, t₂, lies₁, lies₂, same⟩ :=
         each 0 ty v₁ v₂ rfl ex rfl rfl
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hl
       subst hl
-      have hw₁ := rel.holds₁.writeArg t₁ lies₁ deep₁ (sl₁ v₁ (by simp)) (free₁ g₁ (by simp)) wa₁
-      have hw₂ := rel.holds₂.writeArg t₂ lies₂ deep₂ (sl₂ v₂ (by simp)) (free₂ g₂ (by simp)) wa₂
+      have hw₁ := rel.holds₁.writeArg t₁ lies₁ (free₁ g₁ (by simp)) wa₁
+      have hw₂ := rel.holds₂.writeArg t₂ lies₂ (free₂ g₂ (by simp)) wa₂
       have rel' : Rel labels cells s₁ s₂ := by
         cases l
         · rw [PublicAgree.head agree (by simpa using fits)] at wa₁
           cases same rfl
           exact rel.writeArg_same t₁ lies₁ hw₁.1 hw₂.1 wa₁ wa₂
-        · exact rel.keeps (hw₁.2.2 rfl) (hw₂.2.2 rfl) hw₁.1 hw₂.1
-      exact Rel.writeBack rel' ok later (fun u hu => (sl₁ u (by simp [hu])).shaped hw₁.2.1)
-        (fun u hu => (sl₂ u (by simp [hu])).shaped hw₂.2.1) (PublicAgree.tail agree)
+        · exact rel.keeps (hw₁.2 rfl) (hw₂.2 rfl) hw₁.1 hw₂.1
+      exact Rel.writeBack rel' ok later (PublicAgree.tail agree)
         (fun f hf => free₁ f (by simp [hf])) (fun f hf => free₂ f (by simp [hf])) w₁ w₂
 
 theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) (callee : Callee) (sig : Sig) (args : List Atom) :
     LockOk scope env width o₁ o₂ (.call callee sig args) := by
-  intro cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  intro cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
+  have t₁ := typed₁ ⟨.call callee sig args, st₁⟩ (by simp [visits])
+  have t₂ := typed₂ ⟨.call callee sig args, st₂⟩ (by simp [visits])
   have held₁ := (run envOk h rel.holds₁ ev₁).holds
   have held₂ := (run envOk h rel.holds₂ ev₂).holds
   obtain ⟨value, hl, rfl⟩ := check_call h
@@ -1342,23 +1442,18 @@ theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterf
   obtain ⟨s₂, hw₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
   have each₁ := rel.holds₁.args hv₁ hls
   have each₂ := rel.holds₂.args hv₂ hls
-  have passedFree₁ := rel.holds₁.passArgs (fun i ty v hty hv => by
-    obtain ⟨-, l, -, -, -, -, byRef, byVal⟩ := each₁ i ty v hty hv
-    exact ⟨fun e => by obtain ⟨path, points, lies, -⟩ := byRef e; exact ⟨path, l, points, lies⟩,
-      byVal⟩)
-    hp₁
-  have passedFree₂ := rel.holds₂.passArgs (fun i ty v hty hv => by
-    obtain ⟨-, l, -, -, -, -, byRef, byVal⟩ := each₂ i ty v hty hv
-    exact ⟨fun e => by obtain ⟨path, points, lies, -⟩ := byRef e; exact ⟨path, l, points, lies⟩,
-      byVal⟩)
-    hp₂
-  obtain ⟨world, result, finals⟩ := callee_noninterferes envOk ext (sig := sig)
-    (instOf own.params ls) hown fixed
-    (by simpa [argLabels_length hls] using (flowsAll_length flows).symm) slices o₁ o₂ passed₁
+  have fit₁ := t₁.passed hv₁ hp₁
+  have fit₂ := t₂.passed hv₂ hp₂
+  have passedFree₁ : ∀ w ∈ passed₁, refFree w = true := fit₁.mem fun _ _ fits => fits.refFree
+  have passedFree₂ : ∀ w ∈ passed₂, refFree w = true := fit₂.mem fun _ _ fits => fits.refFree
+  obtain ⟨world, result, finals⟩ := callee_noninterferes ext (sig := sig)
+    (instOf own.params ls) hown (fun sym e => by
+      subst e; exact calls sym sig (by simp [Lower.callSites]) own (instOf own.params ls) hown)
+    fixed (by simpa [argLabels_length hls] using (flowsAll_length flows).symm) slices o₁ o₂ passed₁
     passed₂ st₁.world st₂.world res₁ res₂ agree rel.world
     (rel.passed_agree hls flows hv₁ hv₂ hp₁ hp₂) (ShapeAgree.congr (fun k => (slicesFit_iff slices k).symm)
-      (rel.passed_shape hls hv₁ hv₂ hp₁ hp₂))
-    passedFree₁ passedFree₂ hc₁ hc₂
+      (rel.passed_shape t₁ t₂ hls hv₁ hv₂ hp₁ hp₂))
+    fit₁ fit₂ hc₁ hc₂
   -- each exclusive argument points into a cell of its label, the same in both runs when public
   have rel' := rel.writeBack writes (fun i ty v₁ v₂ hty ex h₁ h₂ => by
       obtain ⟨a, l, ha, e₁, hl, hal, byRef, -⟩ := each₁ i ty v₁ hty h₁
@@ -1367,22 +1462,15 @@ theorem call_lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterf
       subst ha'
       rw [hl, Option.some.injEq] at hl'
       subst hl'
-      obtain ⟨p₁, t₁, lies₁, deep₁⟩ := byRef (isByRef_of_isExclusive ex)
-      obtain ⟨p₂, t₂, lies₂, deep₂⟩ := byRef' (isByRef_of_isExclusive ex)
-      refine ⟨l, p₁, p₂, hl, t₁, t₂, lies₁, lies₂, fun pub => ?_, deep₁, deep₂⟩
+      obtain ⟨p₁, t₁, lies₁⟩ := byRef (isByRef_of_isExclusive ex)
+      obtain ⟨p₂, t₂, lies₂⟩ := byRef' (isByRef_of_isExclusive ex)
+      refine ⟨l, p₁, p₂, hl, t₁, t₂, lies₁, lies₂, fun pub => ?_⟩
       subst pub
       rw [rel.arg_eq hal, e₂, Option.some.injEq] at e₁
       exact e₁.symm)
-    (fun v hv => by
-      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hv
-      obtain ⟨a, -, hav⟩ := mapM_getElem? hv₁ i v hi
-      exact rel.holds₁.atom_slice hav)
-    (fun v hv => by
-      obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hv
-      obtain ⟨a, -, hav⟩ := mapM_getElem? hv₂ i v hi
-      exact rel.holds₂.atom_slice hav)
     finals (call_free envOk passedFree₁ hc₁) (call_free envOk passedFree₂ hc₂) hw₁ hw₂
-  exact ⟨⟨held₁, held₂, rel'.same, world⟩, fun _ pub => result (by simpa [callLabels, Out.at] using pub)⟩
+  exact ⟨⟨held₁, held₂, rel'.same, rel'.sliceLen, world⟩,
+    fun _ pub => result (by simpa [callLabels, Out.at] using pub)⟩
 
 /-! ## Every term -/
 
@@ -1418,29 +1506,41 @@ theorem locks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere 
 /-- Every two runs of the same arm of a list the check accepts lock. -/
 theorem armsLocks (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) : (arms : ExpList) → ArmsLockOk scope env width o₁ o₂ arms
-  | .nil => fun _ _ _ _ _ _ _ _ _ ev => by cases ev
+  | .nil => fun _ _ _ _ _ _ _ _ _ _ _ _ ev => by cases ev
   | .cons e es => cons_lock (locks envOk ext agree e) (armsLocks envOk ext agree es)
 end
 
 /-- **Two runs of a checked term lock**: in an environment whose functions meet `EnvLabelled`,
 with externs that noninterfere and oracles that agree on public calls, two runs of a term that
-Core's label check accepts under a public program counter, from related stores, end in related
-stores. Their signals agree unless the term may leave early under a secret program counter: both
-finish normally, with the same value when the value's label is public, or both leave by the same
-`break`, `continue` or `return`, with the same returned value when the result is public. -/
+Core's label check accepts under a public program counter, from related stores, whose visits are
+typed and whose called functions noninterfere at each call site's signature, end in related stores.
+Their signals agree unless the term may leave early under a secret program counter: both finish
+normally, with the same value when the value's label is public, or both leave by the same `break`,
+`continue` or `return`, with the same returned value when the result is public. -/
 theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) {e : Exp} {cells : List Cell} {out : Out}
     {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : check scope cells false e = .ok out)
-    (rel : Rel scope.labels cells st₁ st₂) (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
+    (rel : Rel scope.labels cells st₁ st₂)
+    (typed₁ : ∀ x ∈ visits ⟨width, env o₁, o₁⟩ e st₁, Typed ⟨width, env o₁, o₁⟩ x)
+    (typed₂ : ∀ x ∈ visits ⟨width, env o₂, o₂⟩ e st₂, Typed ⟨width, env o₂, o₂⟩ x)
+    (calls : ∀ sym sig, (sym, sig) ∈ Lower.callSites e → ∀ own inst, scope.labels (.fn sym) = some own →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
+    (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
-  locks envOk ext agree e cells out st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  locks envOk ext agree e cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
 
 /-- Two runs of the same arm of a list the check accepts lock, as `lock` says of a term. -/
 theorem lockArms (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
     (agree : OraclesAgree scope.labels o₁ o₂) {arms : ExpList} {k : Nat} {cells : List Cell}
     {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : checkArms scope cells false arms = .ok out)
-    (rel : Rel scope.labels cells st₁ st₂) (ev₁ : arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁)
+    (rel : Rel scope.labels cells st₁ st₂)
+    (typed₁ : ∀ x ∈ visitArm ⟨width, env o₁, o₁⟩ arms k st₁, Typed ⟨width, env o₁, o₁⟩ x)
+    (typed₂ : ∀ x ∈ visitArm ⟨width, env o₂, o₂⟩ arms k st₂, Typed ⟨width, env o₂, o₂⟩ x)
+    (calls : ∀ sym sig, (sym, sig) ∈ Lower.callSites.armSites arms → ∀ own inst,
+      scope.labels (.fn sym) = some own →
+      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
+    (ev₁ : arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁)
     (ev₂ : arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
-  armsLocks envOk ext agree arms cells out k st₁ st₂ r₁ r₂ h rel ev₁ ev₂
+  armsLocks envOk ext agree arms cells out k st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
 
 end Millipede.LabelSound

@@ -670,10 +670,10 @@ has the shape of its result type, which holds none. Both take only the function'
 facts of its callees.
 
 `TypeSound.fn_typed` of `Compile/TypeSoundVisits.lean` proves that every visit of such a run is
-typed: its term is checked in a scope whose types the store holds. At a typed visit every slice
-lies within its array, `TypeSound.Typed.within`, and a call passes what fits the parameters it
-calls at, `TypeSound.Typed.passed`. These are the facts the label check's proof needs to treat
-every slice's length as public, which is not done yet; `doc/decisions/labels.md` says how.
+typed, so its term is checked in a scope whose types the store holds. At a typed visit every slice
+lies within its array by `TypeSound.Typed.within`, an argument variable for a slice parameter holds
+a slice by `TypeSound.Typed.call_slice`, and a call passes what fits its parameters by
+`TypeSound.Typed.passed`. `LabelSound` uses those three facts to give every slice a public length.
 
 `Tests/BorrowHoles.lean` evaluates the statement on runs of refused functions, each of which breaks
 it, and of accepted ones, which keep it, and `Tests/BorrowHolesRandom.lean` checks it at every visit
@@ -693,17 +693,19 @@ releases a secret with `declassify` or `endorse` is not checked, and its labels 
 extern's are.
 
 The guarantee is `LabelSound.Statement` in `Compile/LabelSound.lean`, proved by
-`LabelSound.statement` of `Compile/LabelSoundFn.lean`. A function the check accepts noninterferes at
-every instantiation of its label variables, when its callees noninterfere for the labels they
-publish, keep the world when their labels say they do not reach it, and give back values without
-references. Two runs whose arguments hold no references and agree on their public parts and on the
-length of every slice, from worlds that agree on public events and against oracles that give equal
-answers to equal public calls, give the same public events, the same result when it is public and
-the same public final values. A slice parameter's length is therefore public whatever its elements'
-label. This is the standard form of noninterference, in which the two runs agree on the shapes of
-secret values. `LabelSound.run` shows that one run keeps the labels the check gives each cell and
-changes no public cell and no event under a secret condition, and `LabelSound.lock` that two runs
-under a public condition end in stores that agree on their public cells.
+`LabelSound.statement` of `Compile/LabelSoundFn.lean`. A function whose label, type and borrow
+checks succeed noninterferes at every instantiation of its label variables, when its callees
+noninterfere and give back what fits at each call site's signature, keep the world when their
+labels say they do not reach it, and give back values without references. Two runs whose arguments
+fit the parameter types and agree on their public parts and on the length of every slice, from
+worlds that agree on public events and against oracles that give equal answers to equal public
+calls, give the same public events, the same result when it is public and the same public final
+values. Every slice's length is therefore public whatever its elements' label. This is the
+standard form of noninterference, in which the two runs agree on the shapes of secret values.
+`LabelSound.run` shows that one run keeps the labels the check gives each cell and changes no
+public cell and no event under a secret condition, and `LabelSound.lock` that two runs under a
+public condition and whose visits are typed end in stores that agree on their public cells and on
+the lengths of any slices their cells hold.
 
 The headline gives the machine the source's traces under every oracle, so the machine makes the
 events whose public part the theorem fixes. No theorem yet joins the guarantees of a program's
@@ -1317,7 +1319,8 @@ its own.
 an extern answered into later parameters, because the bytes of the answer are placed at offsets
 that the earlier slices' lengths set, so a secret length moved what a public final value read. The
 statement now asks that the two runs' slices have equal lengths, `ShapeAgree`, and the check
-refuses a slice argument whose length is secret.
+refuses a slice cut at a secret bound, while the type check's invariant keeps every array at its
+declared length so every slice's length is public.
 
 `Headline.CStatement` as first written was false in three ways. It took any table of C addresses
 rather than the build's, it asked only that the stack region hold the stack bound, which a program
@@ -1381,7 +1384,7 @@ under `Millipede/` that holds each.
 | `checkSealed` | `Meta/Command.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
-| `TypeSound.fn_typed`, `Typed.within` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, and its slices lie within their arrays |
+| `TypeSound.fn_typed`, `Typed.within`, `Typed.call_slice` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, slice arguments hold slices, and slices lie within their arrays |
 | `TypeSound.fn_refFree` | `Compile/TypeSoundRefFree.lean` | checked functions give back no reference |
 | `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
 | `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
