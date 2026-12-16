@@ -245,13 +245,14 @@ describes the proofs of the compiler.
   every later call cites it. It mentions only `g`'s precondition and signature, so `checkSealed`
   checks it with every body sealed. A generic callee has none, and neither has a callee whose
   theorem fails, so their calls prove the fit at the call. `admitsTactic` discharges `Data.Fits`
-  values and slices (including enum fields inside nested records, arrays of enums, and records with
-  ghost fields) with `Data.admits_of_fits` and `Effect.admitsPassed_slice` using `mp_admits_disch`,
-  calling `mp_split_admits` only when an enum or `Result` without `Data.Fits` stays unclosed;
-  `calleeAgreement` therefore does not split `Data.Fits` enums per callee.
+  values and slices, including enum fields inside nested records, arrays of enums, and records with
+  ghost fields, with `Data.admits_of_fits` and `Effect.admitsPassed_slice` using `mp_admits_disch`,
+  calling `mp_split_admits` only when an enum or `Result` without `Data.Fits` stays unclosed, so
+  `calleeAgreement` does not split `Data.Fits` enums per callee.
 - `Core.CostSized.factOf` extracts slice bounds through `let` bindings, `seq` blocks, base places
-  of subslices, and array constructors, so `for x in s` over cursor views (`rest`, `take`) or
-  computed subslices is costed linearly in the base slice's symbolic length instead of `sizeMax`.
+  of subslices, and array constructors, so `for x in s` over cursor views such as `rest` and
+  `take`, or over computed subslices, is costed linearly in the base slice's symbolic length instead
+  of `sizeMax`.
 - The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
   failed attempt at `putBytes` of `Examples/Features/WireA` ran to 7 MB and took 85 s to print.
 - Every module of a program loads the shared object of `MillipedeElab`, the modules the elaborator

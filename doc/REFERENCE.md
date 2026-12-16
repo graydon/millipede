@@ -237,9 +237,9 @@ for a character, which is encoded in UTF-8, so `"\xff"` is the two bytes of `ÿ`
 the escape `\xff` is the byte 255.
 
 Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
-With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond`
-of `Examples/Small/Http.lean` writes a fixed status line by lending a string literal to `writeText`, which
-writes the bytes of a slice one at a time:
+With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond` of
+`Examples/Small/Http.lean` writes a fixed status line by lending a string literal to `writeText`,
+which writes the bytes of a slice one at a time:
 
 ```lean
     writeText (&"HTTP/1.0 200 OK\r\n\r\n")
@@ -800,8 +800,8 @@ yet consumed, and these forms read and narrow it:
   each with the obligation `n ≤ c.len`;
 - `let x := c.take n` binds the slice of the first `n` elements and consumes them.
 
-The function `digit` of `Examples/Features/CursorA.lean` reads a decimal digit, and `twoDigits` of another
-module bounds its result from the contract of `digit`:
+The function `digit` of `Examples/Features/CursorA.lean` reads a decimal digit, and `twoDigits` of
+another module bounds its result from the contract of `digit`:
 
 ```lean
 mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
@@ -838,9 +838,9 @@ as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms
 - in a contract or a loop invariant, `w.written` is the list of elements before the position, each
   byte or word read as its number, and `w'.written` is that list after the call.
 
-Each function of `Examples/Features/WireA.lean` writes one field of a response, and its contract appends an
-encoding to what was written before, so a function that writes several fields states what it
-writes by list concatenation:
+Each function of `Examples/Features/WireA.lean` writes one field of a response, and its contract
+appends an encoding to what was written before, so a function that writes several fields states what
+it writes by list concatenation:
 
 ```lean
 @[expose] public def be16 (v : Nat) : List Nat := [v / 256, v % 256]
@@ -1318,8 +1318,8 @@ as a string, such as `Cap "stdio.out"`, and a function holds one by taking a par
 `Cap c` or `&Cap c`. A body never builds a token, but `mp program` grants `init` and `step` the
 tokens they take, and `Cap.narrow t` derives a token of a narrower class from a token `t` held. A
 token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩ := t`, exactly once. In
-`Examples/Small/CapUpper.lean`, whose externs `capRead`, `capWrite` and `capExit` declare the classes
-`stdio.in`, `stdio.out` and `proc`, the step lends `put` only the right to write:
+`Examples/Small/CapUpper.lean`, whose externs `capRead`, `capWrite` and `capExit` declare the
+classes `stdio.in`, `stdio.out` and `proc`, the step lends `put` only the right to write:
 
 ```lean
 mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
@@ -1377,8 +1377,8 @@ program that has them is outside the theorem.
 A function marked `atomic`, as in `mp def atomic f …`, leaves each of its exclusive parameters as
 it was when it returns `err`. The mark adds to `f.Post` the clause `∀ e, result = err e → p' = p`
 for each exclusive parameter `p`, which `mp def` proves as `f.atomic`, so the `ensures` clause
-speaks of the `ok` path alone. `insert` of `Examples/Servers/Sessions.lean` tests the table before it
-writes:
+speaks of the `ok` path alone. `insert` of `Examples/Servers/Sessions.lean` tests the table before
+it writes:
 
 ```lean
 mp def atomic insert (t : &mut Table) (k v : UInt64)
@@ -1397,15 +1397,15 @@ callee's `ok` path, so a `match` that returns the callee's `err` unchanged is ac
 automation fails, `mp prove f` proves the whole postcondition, the clause included.
 
 An atomic function returns a `Result`, has an exclusive parameter and takes no cursor. An exclusive
-slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]` or a field
-`&mut r.f` (including nested fields) of an exclusive parameter lent to an atomic callee leaves the
-whole parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
+slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]`, a field
+`&mut r.f` or a nested field of an exclusive parameter lent to an atomic callee leaves the whole
+parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
 where a forged record leaves the buffer as it was. The automation hands `grind` the structure
 extensionality rules of the parameter's record types so rebuilt records match the original
-parameter. `Map.insert`,
-`Map.update` and `Map.remove` of the containers are atomic. A function that calls an extern may be
-extern may be atomic, and its clause then speaks only of the memory it is lent, since the events
-before the `err` stay in the trace. A generic function may be atomic when it calls no extern.
+parameter. `Map.insert`, `Map.update` and `Map.remove` of the containers are atomic. A function
+that calls an extern may be atomic, and its clause then speaks only of the memory it is lent, since
+the events before the `err` stay in the trace. A generic function may be atomic when it calls no
+extern.
 
 ## Guarded places
 
@@ -1439,8 +1439,8 @@ mp guard Mono ops [Mono.incr, Mono.raise] rel fun a b => a.val.toNat ≤ b.val.t
 
 A function lent a `Mono` therefore publishes that the counter did not fall, so an identifier taken
 from it before an increment is below every later value of it. An enum with a transition relation
-states the moves of a state machine, as in `Examples/Servers/ConnA.lean`, which guards the state of a
-connection and the structure that holds it:
+states the moves of a state machine, as in `Examples/Servers/ConnA.lean`, which guards the state of
+a connection and the structure that holds it:
 
 ```lean
 inductive ConnState.Step : ConnState → ConnState → Prop where
@@ -1474,9 +1474,9 @@ field of the root holds what `init` set for the whole run.
 When the root's type is guarded, `mp program p` states `p.StepKeeps`, that a step relates the root
 before it to the root after it, and proves it as `p.step_keeps`. The theorem `Runs.recall` carries
 any predicate that the relation keeps from one step to every later one, whatever the world answers,
-so `Examples/Servers/ConnB.lean` proves in a few lines that a closed connection stays closed. The relation
-of an effectful function is part of its postcondition too, so a proof about a program's trace
-reads it without unfolding the step.
+so `Examples/Servers/ConnB.lean` proves in a few lines that a closed connection stays closed. The
+relation of an effectful function is part of its postcondition too, so a proof about a program's
+trace reads it without unfolding the step.
 
 ### Limits of guards
 
@@ -1536,8 +1536,8 @@ its callers check its published labels. A program therefore keeps its releases i
 A function may be generic over labels. A label variable is a section variable of a lattice,
 `variable {ℓ : Secrecy}`, which the signature names, and a call instantiates it as the join of the
 labels of the arguments at the parameters that name it. A label variable flows only to a label that
-names it, since it may be secret. The helpers of `Examples/Crypto/CtA.lean` give a public result from
-public arguments and a secret one from a secret argument:
+names it, since it may be secret. The helpers of `Examples/Crypto/CtA.lean` give a public result
+from public arguments and a secret one from a secret argument:
 
 ```lean
 variable {ℓ : Secrecy}
@@ -1633,10 +1633,10 @@ mp program lineServer units [Millipede.Examples.Servers.LineProto] (root : LineR
 ```
 
 `Link.Headline.Holds.prefixTraces_of_invariant` carries a property that `T` gives, closed under
-prefixes, to the machine's traces. So `lineServer_conforms` of `Examples/Servers/LineServer.lean` proves
-that, where the headline theorem holds of the program and its functions meet their obligations, the
-protocol accepts every prefix of the compiled program's trace, for every oracle that meets
-`p.Assumed`.
+prefixes, to the machine's traces. So `lineServer_conforms` of `Examples/Servers/LineServer.lean`
+proves that, where the headline theorem holds of the program and its functions meet their
+obligations, the protocol accepts every prefix of the compiled program's trace, for every oracle
+that meets `p.Assumed`.
 
 ### Building
 
@@ -1773,13 +1773,13 @@ mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
   Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
 ```
 
-A loop over the elements of a slice has `sizeMax` as its static `f.cost` bound, while `sizeCost`
-keeps the symbolic length of the slice (or of the base slice or array that a subslice or cursor
-views), so calls that statically bound the slice or array are charged at that bound rather than
-`sizeMax`. The declaration of a generic function estimates the cost of its instances from its body, as
-terms in its size variables and in the words of its type variables, and the compile refuses an
-instance whose code exceeds the estimate. The estimates are loose, by a factor of 100 to 1,600 for
-the instances of the examples that call nothing.
+A loop over the elements of a slice has `sizeMax` as its static `f.cost` bound, while the linear
+cost in the declaration keeps the symbolic length of the slice, or of the base slice or array that
+a subslice or cursor views, so calls that statically bound the slice or array are charged at that
+bound rather than `sizeMax`. The declaration of a generic function estimates the cost of its
+instances from its body, as terms in its size variables and in the words of its type variables, and
+the compile refuses an instance whose code exceeds the estimate. The estimates are loose, by a
+factor of 100 to 1,600 for the instances of the examples that call nothing.
 
 ### Bounds of a program
 

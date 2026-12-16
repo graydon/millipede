@@ -50,18 +50,18 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   of the store to the requests it reads by `kv_serves`, and `kvClient`, a load generator whose
   protocol is projected from the same global protocol as the server's, so that the two agree on
   the bytes they exchange by `kv_session`;
-- `lruDemo`, which runs the LRU cache of `Examples/Lru/LruCache.lean` on a fixed sequence of requests,
-  and the LRU cache server of `Examples/Lru/LruServer.lean`, which is compiled but not run and whose
-  answers refine a list model by `Millipede.Examples.Lru.lru_refines`;
+- `lruDemo`, which runs the LRU cache of `Examples/Lru/LruCache.lean` on a fixed sequence of
+  requests, and the LRU cache server of `Examples/Lru/LruServer.lean`, which is compiled but not
+  run and whose answers refine a list model by `Millipede.Examples.Lru.lru_refines`;
 - `crcRecords`, which checksums records with a CRC-32 whose cost is linear in its input;
 - `lz4c` and `lz4d`, an LZ4 codec in a frame with a CRC-32, whose decoder is proved safe on every
   input and whose block decoder computes a specification of the format, so that decoding what the
   encoder writes gives back its input;
 - `gzip` and `gunzip`, a DEFLATE compressor proved end to end against RFC 1951 and RFC 1952 and a
   decompressor of every block type proved safe on every input;
-- the ChaCha20-Poly1305 AEAD of `Examples/Crypto/Aead.lean`, written in constant-time mode, whose four
-  functions pass the label check over Core with two one-line release helpers trusted, called from a
-  C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
+- the ChaCha20-Poly1305 AEAD of `Examples/Crypto/Aead.lean`, written in constant-time mode, whose
+  four functions pass the label check over Core with two one-line release helpers trusted, called
+  from a C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
   and field operations are proved against RFC 7693 and RFC 7748, called from a C harness;
 - `wg`, a WireGuard endpoint for up to 16 peers, as initiator and as responder, a tunnel endpoint on
@@ -118,9 +118,9 @@ modules runs through `Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard
 `scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
 `gcc -O1`, and times both on the same arguments. In one run on the development machine,
 Millipede's code took 1.00 times gcc's time for the FNV hash, 1.08 for the CRC-32 and 1.39 for
-ChaCha20's double round. The five functions of `Examples/Small/Basic.lean` took 1.13 to 3.64 times gcc's
-time, and three of them miss the goal of twice gcc's time. The double round is 407 instructions
-against gcc's 305.
+ChaCha20's double round. The five functions of `Examples/Small/Basic.lean` took 1.13 to 3.64 times
+gcc's time, and three of them miss the goal of twice gcc's time. The double round is 407
+instructions against gcc's 305.
 
 `aeadSeal` of ChaCha20-Poly1305 seals 16 KiB at 43 MB/s on x86-64, against 380 MB/s for OpenSSL
 without SIMD and 1200 MB/s with it, and under callgrind half of the instructions it executes are
@@ -154,11 +154,11 @@ clause must follow from the relation. An atomic function takes no
 cursor, and a writer cannot be made over a structure field.
 
 Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, gzip reading is
-proved safe while its specification proof remains open, the loops over blocks
-of BLAKE2s, HKDF and the X25519
-ladder are tested rather than proved, and the LRU theorem is about the step's normal form, since
-that server makes no extern call. The key-value server reads and writes one byte per extern call,
-and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the ends of the streams.
+proved safe while its specification proof is open, the loops over blocks of BLAKE2s, HKDF and
+the X25519 ladder are tested rather than proved, and the LRU theorem is about the step's normal
+form, since that server makes no extern call. The key-value server reads and writes one byte per
+extern call, and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the ends of
+the streams.
 
 ## Checks
 

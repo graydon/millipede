@@ -1243,18 +1243,17 @@ server answers each request with one response, and after it closes it only exits
 assumes the headline's conclusion for the program, its `SourceObligations`, that the contracts of
 its `init` and `step` are those of `kvInit` and `kvStep`, that the source reactor starts, and that
 the oracle meets the program's assumptions, `kv.Assumed`, which include the contract of
-`readByte`. `Examples.Lru.lru_refines` of `Examples/Lru/LruServer.lean` proves
-that from `init`, the LRU cache server answers every sequence of requests as a list model of
-capacity 16 that evicts the least recently used key, `Examples/Lru/LruModel.lean`, with 0 for a miss.
-The server makes no extern call, so this theorem is about the normal form of its step rather than
-about a trace.
+`readByte`. `Examples.Lru.lru_refines` of `Examples/Lru/LruServer.lean` proves that from `init`, the
+LRU cache server answers every sequence of requests as a list model of capacity 16 that evicts the
+least recently used key, `Examples/Lru/LruModel.lean`, with 0 for a miss. The server makes no extern
+call, so this theorem is about the normal form of its step rather than about a trace.
 
 `Examples.Kv.kv_serves` of `Examples/Kv/KvServes.lean` goes further than `kv_conforms`: under the
 same hypotheses, every prefix of the server's trace writes the greeting and then the responses of a
-model of the store, `Examples/Kv/KvModel.lean`, to the frames it has read, in order. The contracts of
-the store, the parser and the server state each step in the model's terms, a second monitor whose
-state is the model and the bytes still owed carries them over the trace, and one induction turns a
-run of that monitor into the statement over the stream. `Examples.Kv.kv_session` of
+model of the store, `Examples/Kv/KvModel.lean`, to the frames it has read, in order. The contracts
+of the store, the parser and the server state each step in the model's terms, a second monitor
+whose state is the model and the bytes still owed carries them over the trace, and one induction
+turns a run of that monitor into the statement over the stream. `Examples.Kv.kv_session` of
 `Examples/Kv/KvSession.lean` joins the server's conformance to that of the client of
 `Examples/Kv/KvClient.lean`, both projected from one global protocol, by `Monitor.project_coupled`:
 over a channel that delivers each direction in order, the bytes the two exchange merge into a
@@ -1265,69 +1264,73 @@ compute RFC 8439's sealing and opening, `Examples/Crypto/Rfc8439.lean`, and `Aea
 `Examples/Crypto/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contract of
 LZ4's `decodeBlock` in `Examples/Lz4/Lz4Decode.lean` says that it computes exactly the decompression
 of a list-level specification of the block format, `Examples/Lz4/Lz4Spec.lean`, and that of
-`encodeBlock` in `Examples/Lz4/Lz4Encode.lean` that it writes a block whenever its output has the room
-of liblz4's `compressBound`, and that the block parses to sequences that keep the format's rules
-for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_decode` of
-`Examples/Lz4/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input. BLAKE2s's
-compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and the field operations of
-`Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
-ladder are tested against Python and OpenSSL rather than proved.
+`encodeBlock` in `Examples/Lz4/Lz4Encode.lean` that it writes a block whenever its output has the
+room of liblz4's `compressBound`, and that the block parses to sequences that keep the format's
+rules for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_decode` of
+`Examples/Lz4/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input.
+BLAKE2s's compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and the field
+operations of `Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over
+blocks and the X25519 ladder are tested against Python and OpenSSL rather than proved.
 
-DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/Gzip/DeflateSpec.lean` decodes
-a stream of bits, least significant first, into stored, fixed and dynamic blocks over canonical
-Huffman codes, and `Examples/Gzip/GzipSpec.lean` reads a member's header, its DEFLATE body and its
-trailer and checks the CRC-32 and length. `Tests/Programs/Deflate.lean` checks the specification by
-kernel evaluation on streams that zlib wrote, one of each kind of block and one gzip member. On the
-writing side `Deflate.Spec.inflate_stream` of `Examples/Gzip/DeflateEncodeProof.lean` proves that a
-stream of fixed and stored blocks, as a compressor writes them, whose copies reach back only into
-what is already out, decodes by the specification to what its tokens expand to, with the bits after
-it left over. It rests on `decodeSymbol_symbolBits`, that the canonical code of a symbol decodes
-to that symbol when no shorter code starts it, on `decodeSymbol_fixedLit` and
-`decodeSymbol_fixedDist` for the fixed codes, and on `blocks_fixed` and `blocks_stored` for one
-block each. The contracts of `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.lean` say which
-bytes they append, as a number read least significant byte first, and `Deflate.BitAppends` of
-`Examples/Gzip/DeflateWriteProof.lean` restates them as appending bits to the stream that the bytes
-written and the bits held make. The contract of `Deflate.putSymbol` states with it that the symbol
-written through the fixed table is the specification's code for it, and that of `Deflate.putCopy`
-that, with the tables that `tables` fills, `TablesOk`, a copy is written as the specification's
-`tokenBits` of it: its length symbol and extra bits, then its distance symbol and extra bits.
+DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/Gzip/DeflateSpec.lean`
+decodes a stream of bits, least significant first, into stored, fixed and dynamic blocks over
+canonical Huffman codes, and `Examples/Gzip/GzipSpec.lean` reads a member's header, its DEFLATE
+body and its trailer and checks the CRC-32 and length. `Tests/Programs/Deflate.lean` checks the
+specification by kernel evaluation on streams that zlib wrote, one of each kind of block and one
+gzip member. On the writing side `Deflate.Spec.inflate_stream` of
+`Examples/Gzip/DeflateEncodeProof.lean` proves that a stream of fixed and stored blocks, as a
+compressor writes them, whose copies reach back only into what is already out, decodes by the
+specification to what its tokens expand to, with the bits after it left over. It rests on
+`decodeSymbol_symbolBits`, that the canonical code of a symbol decodes to that symbol when no
+shorter code starts it, on `decodeSymbol_fixedLit` and `decodeSymbol_fixedDist` for the fixed
+codes, and on `blocks_fixed` and `blocks_stored` for one block each. The contracts of `BitOut.put`
+and `BitOut.flush` in `Lib/BitCursor.lean` say which bytes they append, as a number read least
+significant byte first, and `Deflate.BitAppends` of `Examples/Gzip/DeflateWriteProof.lean` restates
+them as appending bits to the stream that the bytes written and the bits held make. The contract
+of `Deflate.putSymbol` states with it that the symbol written through the fixed table is the
+specification's code for it, and that of `Deflate.putCopy` that, with the tables that `tables`
+fills, `TablesOk`, a copy is written as the specification's `tokenBits` of it: its length symbol and
+extra bits, then its distance symbol and extra bits.
 
-`Deflate.fixedBlock` drives the hash-table search `fixedSearch` and tail loop `fixedTail` to append a
-valid fixed-Huffman block expanding to the input slice. `Deflate.storedBlock` appends an uncompressed
-stored block expanding to the same bytes, and `Deflate.packBlock` joins both paths into a single
-specification contract. `Deflate.finishStream` closes the stream with an empty final fixed block,
-byte-alignment padding, and the eight-byte trailer of CRC-32 and byte count.
+`Deflate.fixedBlock` drives the hash-table search `fixedSearch` and tail loop `fixedTail` to append
+a valid fixed-Huffman block expanding to the input slice. `Deflate.storedBlock` appends an
+uncompressed stored block expanding to the same bytes, and `Deflate.packBlock` joins both paths into
+a single specification contract. `Deflate.finishStream` closes the stream with an empty final fixed
+block, byte-alignment padding, and the eight-byte trailer of CRC-32 and byte count.
 
-`Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one CRC
-bit step over XOR, equating the table-driven CRC-32 of `Examples/Net/Udp.lean` to `Deflate.Spec.crc32`.
-From `Deflate.Spec.inflate_stream`, `Deflate.member_of_gzipStream` shows that the ten-byte header, a
-`BodyOk` sequence of blocks, and `finishStream`'s trailer satisfy `Deflate.Spec.MemberWellFormed`
-and decode by `Deflate.Spec.gunzip` to the input bytes.
+`Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one
+CRC bit step over XOR, equating the table-driven CRC-32 of `Examples/Net/Udp.lean` to
+`Deflate.Spec.crc32`. From `Deflate.Spec.inflate_stream`, `Deflate.member_of_gzipStream` shows that
+the ten-byte header, a `BodyOk` sequence of blocks, and `finishStream`'s trailer satisfy
+`Deflate.Spec.MemberWellFormed` and decode by `Deflate.Spec.gunzip` to the input bytes.
 
-In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the
-prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream decoding
-past standard input read so far, and every trace reaching exit decodes by `Deflate.Spec.gunzip` to
-standard input.
+In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove
+the prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream
+decoding past standard input read so far, and every trace reaching exit decodes by
+`Deflate.Spec.gunzip` to standard input.
 
 On the decoding side `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
 `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against RFC 1951 canonical
 decoding `Deflate.Spec.decodeSymbol`. `Deflate.fromLengths` checks `Deflate.Spec.fits` to populate
 tables satisfying `Deflate.Models`, `Huffman.search` matches the canonical code in a 15-bit prefix,
 and `Huffman.decode` advances the bit cursor by one symbol or clears `ok` when none matches.
-`Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine whose
-transitions preserve `Deflate.StateInv` and `Deflate.Phase.eval`, and whose `Deflate.Phase.measure`
-decreases strictly on every non-terminal step. `Examples/Gzip/InflateProof.lean` drives `Deflate.start`
-and `Deflate.inflate` in `Deflate.runSliding` with a sliding window, and
-`Deflate.inflate_runSliding_correct` proves it agrees with `Deflate.Spec.inflate` on every byte
-slice. The equivalence lemmas `Deflate.inflate_runSliding_some_iff` and
-`Deflate.inflate_runSliding_none_iff` establish both matching outputs and matching rejection, while
-`Deflate.inflate_run_sound` and `Deflate.inflate_run_correct` prove the fixed-window driver
-`Deflate.run` up to `98046` bytes. The gzip member reader `readMember` in `Examples/Gzip/Gzip.lean`
-remains proved safe rather than against `Deflate.Spec`.
+
+`Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine
+whose transitions preserve `Deflate.StateInv` and `Deflate.Phase.eval`, and whose
+`Deflate.Phase.measure` decreases strictly on every non-terminal step.
+`Examples/Gzip/InflateProof.lean` drives `Deflate.start` and `Deflate.inflate` in
+`Deflate.runSliding` with a sliding window, and `Deflate.inflate_runSliding_correct` proves it
+agrees with `Deflate.Spec.inflate` on every byte slice. The equivalence lemmas
+`Deflate.inflate_runSliding_some_iff` and `Deflate.inflate_runSliding_none_iff` establish both
+matching outputs and matching rejection, while `Deflate.inflate_run_sound` and
+`Deflate.inflate_run_correct` prove the fixed-window driver `Deflate.run` up to `98046` bytes. The
+gzip member reader `readMember` in `Examples/Gzip/Gzip.lean` is proved safe rather than against
+`Deflate.Spec`.
 
 `Examples.Wg.wg_conforms` of `Examples/Wg/Wg.lean` proves that every prefix of the trace of the
-compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/Wg/WgProto.lean`,
-whatever the network sends, under hypotheses of the same kind as `kv_conforms`. `wg` keeps up to
+compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of
+`Examples/Wg/WgProto.lean`, whatever the network sends, under hypotheses of the same kind as
+`kv_conforms`. `wg` keeps up to
 16 peers, each in a numbered slot of a table. A session is the pair of keys that one handshake
 derives, and the program writes a line to standard output as it starts one. The monitor keeps a
 state for each slot, and it reads a datagram sent by its type, its counter and the slot of the

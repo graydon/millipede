@@ -8,10 +8,10 @@ in `EXTENSIONS_PLAN.md` under "Results for the owner", and the briefs the agents
 ## State of main
 
 Items 1–9 are complete on `main`. Main holds INT2, PV, PM, SL, SL2, OF, CP, BX, BX2, SR, AutoInline,
-LICM, Unroll, RV64 C-ABI, Language Gaps (Groups A & B), full Gzip encoder & decoder proofs,
-`Millipede/Examples/` grouped into 11 project subdirectories, parallelized gate + `Link.linkUnitsFast`
-(`gate.sh` ~3.5–4.5m), and zero-warning proof/elaboration speedups across all compiler and library
-directories (library 91,078 lines).
+LICM, Unroll, RV64 C-ABI, Language Gaps Groups A and B, full Gzip encoder and decoder proofs,
+`Millipede/Examples/` grouped into 11 project subdirectories, parallelized `gate.sh` at
+3.5–4.5m with `Link.linkUnitsFast`, and zero-warning proof and elaboration speedups across all
+compiler and library directories, with 91,078 lines in the library.
 
 ## Stopped work, by branch
 
@@ -20,22 +20,25 @@ Resume each from its branch with its brief, then gate and merge.
 
 | id | work | state at its last commit |
 |---|---|---|
-| (all stopped work merged) | — | — |
+| none | — | — |
 
 ## Queued, in order
 
 1. Finish and merge the stopped work above: done.
-2. The optimiser's later passes: done (LICM and constant-bound loop unrolling merged and compressed).
-3. Private by default, step 2: done (`PM` merged).
-4. Private by default, step 3: done (automatic inlining of small private functions merged).
+2. The optimiser's later passes: done, with LICM and constant-bound loop unrolling merged and
+   compressed.
+3. Private by default, step 2: done, with `PM` merged.
+4. Private by default, step 3: done, with automatic inlining of small private functions merged.
 5. Moving `Millipede/Examples/` into directories by project with
-   `scripts/examples/move-by-project.sh`: done (116 modules moved into 11 project subdirectories).
-6. The rest of gzip's end-to-end proof: done (encoder specs + `gzip_encodes` and decoder
-   `Huffman` + `InflateProof` full equivalence proved).
-7. The language gaps the idiom cleanup found: done (Groups A & B merged).
-8. The RISC-V C convention: done (Flat/Lin distinguish C calls, 32-bit scalar C args/returns sign-extended on RISC-V, `test-abi.sh` verified).
-9. Before the owner returns: done (`doc/REFERENCE.md`, `doc/PROOFS.md`, `doc/status.md`,
-   `EXTENSIONS_PLAN.md` verdicts, worktree cleanup, and final modularity audit complete).
+   `scripts/examples/move-by-project.sh`: done, with 116 modules moved into 11 project
+   subdirectories.
+6. The rest of gzip's end-to-end proof: done, with encoder specs, `gzip_encodes`, `Huffman`, and
+   `InflateProof` full equivalence proved.
+7. The language gaps the idiom cleanup found: done, with Groups A and B merged.
+8. The RISC-V C convention: done; `Flat` and `Lin` distinguish C calls, 32-bit scalar C arguments
+   and returns are sign-extended on RISC-V, and `test-abi.sh` passes.
+9. Before the owner returns: done; `doc/REFERENCE.md`, `doc/PROOFS.md`, `doc/status.md`,
+   `EXTENSIONS_PLAN.md` verdicts, worktree cleanup, and the final modularity audit are complete.
 
 ## How a merge is done
 
