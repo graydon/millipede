@@ -8,7 +8,7 @@ owner", and the briefs the agents were given are in `briefs/`.
 
 ## State of main
 
-The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), and OF (optimiser framework over Lin, dead-store pass, width-aware constant folding; library 83,297 lines), each merged with a green gate.
+The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), OF (optimiser framework over Lin, dead-store pass, width-aware constant folding), and SL2 (public lengths for every slice via the type-check invariant; Hkdf/Blake2s/Wg* on slices; library 83,499 lines), each merged with a green gate.
 The owner's TUN test of `wg` passes every case.
 
 ## Stopped work, by branch
@@ -22,7 +22,6 @@ Resume each from its branch with its brief, then gate and merge.
 | aa2b1b6375ecf3500 | BX2: AArch64 register-offset addressing, a one-instruction indexed store on x86-64 | started, ungated |
 | a5108e0733e4016ae | SR: loop strength reduction, `Pad.lean` proved, checker's soundness unfinished, pass not enabled; needs a per-target switch since it conflicts with BX on x86-64 | ungated after its last merge |
 | add534f194bd05681 | CP: copy propagation and move coalescing | was running its gate; result unknown |
-| ab8f703a574832486 | SL2: public lengths for every slice through the type check's invariant; Hkdf/Blake2s onto slices; remove `refBound_eq_view`'s heartbeat bump | in progress, ungated |
 | aa93c1c729f031a62 | PM: private by default everywhere, the lint, delete `mp.privateByDefault` | in progress, ungated |
 | a874b3e33bba280c5 | BX's helper: the x86-64 machine model's indexed operands, contained in BX's branch | remove after BX merges |
 
