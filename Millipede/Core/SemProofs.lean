@@ -21,8 +21,7 @@ externs appends only events of that set, which is the meaning of an effect set.
 
 The proofs that a function with extern calls is safe evaluate its term step by step.
 `externParam_scalar` and `externResult_scalar` say what an extern call that passes and returns
-scalars records and gives back at every width, and `Exp.iterate_keeps_cells` says that a loop is
-not stuck when no iteration of its body is.
+scalars records and gives back at every width.
 -/
 
 @[expose] public section
@@ -452,33 +451,5 @@ theorem Ty.admits_scalar_iff {width : Width} {s : Scalar} {v : Val} :
 theorem Ty.admits_unit_iff {width : Width} {v : Val} :
     Ty.unit.admits width v = true ↔ v = .unit := by
   cases v <;> simp [Ty.admits]
-
-/-- A loop whose body, at every counter value the loop reaches and from every state with the cells
-the loop starts with, finishes without `return` and keeps those cells, finishes normally and keeps
-them, whatever the body does to the world. -/
-theorem Exp.iterate_keeps_cells {body : Nat → State → Option Outcome} {count counter : Nat}
-    {st : State}
-    (step : ∀ k s, counter ≤ k → k < counter + count → s.cells = st.cells →
-      ∃ o, body k s = some o ∧ o.state.cells = st.cells ∧ ∀ v, o.signal ≠ .ret v) :
-    ∃ s', Exp.iterate body count counter st = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells := by
-  -- induction on the count, from any state with the loop's cells
-  suffices h : ∀ count counter (s : State), s.cells = st.cells →
-      (∀ k s', counter ≤ k → k < counter + count → s'.cells = st.cells →
-        ∃ o, body k s' = some o ∧ o.state.cells = st.cells ∧ ∀ v, o.signal ≠ .ret v) →
-      ∃ s', Exp.iterate body count counter s = some ⟨.normal .unit, s'⟩ ∧ s'.cells = st.cells from
-    h count counter st rfl step
-  intro count
-  induction count with
-  | zero => intro _ s same _; exact ⟨s, rfl, same⟩
-  | succ count ih =>
-    intro counter s same steps
-    obtain ⟨⟨signal, s'⟩, ran, kept, notRet⟩ := steps counter s (by omega) (by omega) same
-    obtain ⟨s'', rest, kept'⟩ :=
-      ih (counter + 1) s' kept fun k s₁ lo hi => steps k s₁ (by omega) (by omega)
-    cases signal with
-    | normal v => exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
-    | cont => exact ⟨s'', by simp [Exp.iterate, ran, rest], kept'⟩
-    | brk => exact ⟨s', by simp [Exp.iterate, ran], kept⟩
-    | ret v => exact absurd rfl (notRet v)
 
 end Millipede.Core

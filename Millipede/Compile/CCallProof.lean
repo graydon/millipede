@@ -37,7 +37,7 @@ theorem Laid.append_left {mem' mem : Memory} {words : List Nat} :
     ∀ {bufs bufs' : List Buffer} {out : List UInt8}, Laid mem' mem words (bufs ++ bufs') out →
       Laid mem' mem words bufs out
   | [], _, _, _ => trivial
-  | buf :: bufs, _, _, h => ⟨h.1, Laid.append_left h.2⟩
+  | _ :: _, _, _, h => ⟨h.1, Laid.append_left h.2⟩
 
 /-- The end of a list of laid buffers is laid over the rest of the answer. -/
 theorem Laid.append_right {mem' mem : Memory} {words : List Nat} :

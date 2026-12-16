@@ -276,7 +276,7 @@ theorem params_agree {width : Width} {homeOf : Path → Option PathHome} {mem : 
         · simpa [finalsRepresent, at₀, at₁] using ih.finals out written mem' h (by simpa using one)
             fun s mem ex => by
               simpa using hold s (List.mem_cons_of_mem _ (by simpa using mem)) ex
-        · simp only [externFinals] at h
+        · dsimp only at h
           split at h <;> simp only [Option.some.injEq, reduceCtorEq] at h
           rename_i final later' finalOk laterOk'
           subst h

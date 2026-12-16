@@ -1,7 +1,8 @@
 module
 
 public import Millipede.Core.Memory
-public import Millipede.Core.LayoutProofs
+public import Millipede.Core.Layout
+import Millipede.Core.LayoutProofs
 
 /-!
 # Bytes of files

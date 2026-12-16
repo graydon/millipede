@@ -46,13 +46,6 @@ theorem Reaches.reset {c d : Nat} (h : Reaches ctx a st st') (cost : st'.cost = 
     Reaches ctx a st { ({ st' with cost := c } : Flat.State w) with cost := c + d } := by
   obtain ⟨_, _, _, _⟩ := st'; simp only at cost; subst cost; exact h
 
-/-- A run charged `d` more than a state, then a run charged `e` more from it, is charged
-`e + d`. -/
-theorem Reaches.seq_charged {d e : Nat} (first : Reaches ctx a st { mid with cost := mid.cost + d })
-    (second : Reaches ctx b mid { st' with cost := st'.cost + e }) :
-    Reaches ctx (.seq a b) st { st' with cost := st'.cost + (e + d) } := by
-  simpa [Nat.add_assoc] using first.seq (second.addCost d)
-
 theorem Reaches.skip_inv : Reaches ctx .skip st st' → st' = st
   | ⟨fuel + 1, h⟩ => by simp_all [Flat.exec, Flat.execSimple]
 

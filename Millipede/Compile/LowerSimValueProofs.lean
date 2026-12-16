@@ -378,10 +378,6 @@ theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} {t : Nat
     Reaches ctx (.bin t op lhs rhs) st { st with frame := st.frame.set t v } :=
   h ▸ Reaches.bin st t op lhs rhs
 
-/-- The low 32 bits of an `Int32`'s word are its number. -/
-theorem word_i32_mod {x : Nat} (hx : x < 4294967296) : Scalar.word .i32 x % 4294967296 = x := by
-  simp only [Scalar.word]; split <;> omega
-
 /-- Complementing an `Int32`'s word gives the word of its complement. -/
 theorem not_i32 {x : Nat} (hx : x < 4294967296) :
     BitVec.ofNat 64 (Scalar.word .i32 x) ^^^ BitVec.ofNat 64 (Scalar.word .i32 4294967295) =

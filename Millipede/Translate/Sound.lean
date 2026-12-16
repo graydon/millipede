@@ -1314,12 +1314,14 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
   | atom a =>
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (a.den run.store)) st.tick,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], fun _ => rfl,
-      run.store, hst, fun _ _ => rfl, _, rfl, h⟩
+      by show (Core.Exp.atom a.erase).eval _ _ = _; simp [Core.Exp.eval, hst, Atom.eval_erase],
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | bin op ty a b =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := binK_some setting.ctx.width h
-    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
+    exact ⟨.value _ st.tick,
+      by show (Core.Exp.bin op ty a.erase b.erase).eval _ _ = _
+         simp [Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
       fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | checked op ty a b =>
     intro _ A run st hst h
@@ -1329,13 +1331,16 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
   | un op ty a =>
     intro _ A run st hst h
     obtain ⟨x, happly, hk⟩ := unK_some setting.ctx.width h
-    exact ⟨.value _ st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
+    exact ⟨.value _ st.tick,
+      by show (Core.Exp.un op ty a.erase).eval _ _ = _
+         simp [Core.Exp.eval, hst, Atom.evalScalar_erase, happly],
       fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | read p =>
     intro _ A run st hst h
     obtain ⟨path, x, hr, hg, hk⟩ := p.getK_sound setting.ctx.width hst h
-    exact ⟨.value (Code.val _ x) st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hg], fun _ => rfl,
-      run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
+    exact ⟨.value (Code.val _ x) st.tick,
+      by show (Core.Exp.read p.erase).eval _ _ = _; simp [Core.Exp.eval, hr, hg],
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, x, rfl, hk⟩
   | @sliceOf scope c n path exclusive base located lo hi =>
     intro _ A run st hst h
     obtain ⟨path0, x, hr, hg, hk⟩ := base.getK_sound setting.ctx.width hst h
@@ -1356,7 +1361,9 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     have hlen : (Vector.toList (x : Vector c.lean n)).length = n := Vector.length_toList
     rw [arr_val] at hg
     exact ⟨.value ((Code.span exclusive path c).val ⟨lo.den run.store, hi.den run.store - lo.den run.store⟩)
-      st.tick, by simp [Exp.erase, Core.Exp.eval, hr, hlo, hhi, hg, Core.Scalar.nat, hlen, hle]; rfl,
+      st.tick, by
+        show (Core.Exp.slice exclusive base.erase lo.erase hi.erase).eval _ _ = _
+        simp [Core.Exp.eval, hr, hlo, hhi, hg, Core.Scalar.nat, hlen, hle]; rfl,
       fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, hk⟩
   | subspan exclusive sv lo hi =>
     intro _ A run st hst h
@@ -1374,7 +1381,8 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     have hhi := hi.evalScalar_erase setting.ctx.width run.store
     rw [← hst] at hlo hhi
     exact ⟨.value (Code.val _ _) st.tick, by
-      simp [Exp.erase, Core.Exp.eval, resolve_var _ st hlt, hlo, hhi, hg, Core.Scalar.nat, hle]; rfl,
+      show (Core.Exp.slice exclusive (.var sv.idx) lo.erase hi.erase).eval _ _ = _
+      simp [Core.Exp.eval, resolve_var _ st hlt, hlo, hhi, hg, Core.Scalar.nat, hle]; rfl,
       fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, hk⟩
   | lenOf sv =>
     intro _ A run st hst h
@@ -1383,17 +1391,18 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
       rw [get_var st hlt, hst, Var.getElem_cells]
     rw [span_val] at hg
     exact ⟨.value (Code.val (Core.Scalar.code .usize) (sv.get run.store).len) st.tick, by
-      simp [Exp.erase, Core.Exp.eval, resolve_var _ st hlt, hg]; rfl,
+      show (Core.Exp.len (.var sv.idx)).eval _ _ = _
+      simp [Core.Exp.eval, resolve_var _ st hlt, hg]; rfl,
       fun _ => rfl, run.store, hst, fun _ _ => rfl, (sv.get run.store).len, rfl, h⟩
   | mk shape args =>
     intro _ A run st hst h
     obtain ⟨z, hz, hk⟩ := shape.buildK_val _ _ h
-    exact ⟨.value (Code.val _ z) st.tick, by simp [Exp.erase, Core.Exp.eval, hst, Atoms.mapM_eval, hz],
+    exact ⟨.value (Code.val _ z) st.tick,
+      by show (Core.Exp.mk _ args.erase).eval _ _ = _; simp [Core.Exp.eval, hst, Atoms.mapM_eval, hz],
       fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, hk⟩
   | call g mem args =>
     -- the callee is read through its agreement, and its final values are written back
     intro hok A run st hst h
-    simp only [Exp.ok] at hok
     obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx (.fn g.sym) g.sig rfl g.paramsWf hok hst h
     obtain ⟨out, hout, hw⟩ := Option.bind_eq_some_iff.mp hk
     have hm := Fun.apply_agree xs (setting.agree.of_mem mem) hout st.world
@@ -1402,82 +1411,104 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     exact ⟨_, heval, fun _ => rfl, s', rfl, frame, out.result, rfl, hk'⟩
   | callFx g args =>
     intro hok A run st hst h
-    simp only [Exp.ok] at hok
     obtain ⟨xs, hk, after⟩ := args.eval_erase setting.ctx g.callee g.sig g.sigParams g.paramsWf hok
       hst h
     obtain ⟨r, hr, hw⟩ := Option.bind_eq_some_iff.mp hk
     obtain ⟨s', hk', frame, _, heval⟩ := after _ r.1.finals (Effect.call_some hr) rfl hw
-    exact ⟨_, heval, by simp [Exp.fx], s', rfl, frame, r.1.result, rfl, hk'⟩
+    exact ⟨_, heval, nofun, s', rfl, frame, r.1.result, rfl, hk'⟩
   | letIn name bound body ihb ihbody =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true] at hok
-    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihb hok.1 ⟨run.store, _, run.answer⟩ st.tick hst h
+    have ⟨hok1, hok2⟩ := Bool.and_eq_true _ _ |>.mp (hok : (bound.ok && body.ok) = true)
+    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihb hok1 ⟨run.store, _, run.answer⟩ st.tick hst h
     have sub : ∀ i, (Exp.letIn name bound body).keeps i = true → bound.keeps i = true :=
-      fun i hi => by simp_all [Exp.keeps]
+      fun i hi => (Bool.and_eq_true _ _ |>.mp (hi : (bound.keeps i && body.keeps (i + 1)) = true)).1
     cases sig
     case normal v =>
       obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
       dsimp only [Kont.withNext] at hk hcells hw1
       rw [bindName_eq] at hk
-      obtain ⟨out2, h2, hw2, reach2⟩ := ihbody hok.2 ⟨(x, s1), run.kont.under, run.answer⟩
+      obtain ⟨out2, h2, hw2, reach2⟩ := ihbody hok2 ⟨(x, s1), run.kont.under, run.answer⟩
         (st1.push (Code.val _ x)) (by simp [State.push, hcells, Store.cells]) hk
-      exact ⟨out2.pop, by simp [Exp.erase, Core.Exp.eval, h1, h2],
-        fun hfx => by simp_all [Exp.fx, Outcome.pop, State.pop, State.push, State.tick],
-        reach2.pop.from hframe fun i hi => by simp_all [Exp.keeps]⟩
-    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1],
-      fun hfx => hw1 (by simp_all [Exp.fx]), reach1.abrupt (by simp) sub⟩
+      exact ⟨out2.pop,
+        by show (Core.Exp.letIn _ bound.erase body.erase).eval _ _ = _; simp [Core.Exp.eval, h1, h2],
+        fun hfx => by
+          have ⟨hb, hbo⟩ := Bool.or_eq_false_iff.mp (hfx : (bound.fx || body.fx) = false)
+          simp [hw1 hb, hw2 hbo, Outcome.pop, State.pop, State.push, State.tick],
+        reach2.pop.from hframe fun i hi =>
+          Bool.and_eq_true _ _ |>.mp (hi : (bound.keeps i && body.keeps (i + 1)) = true)⟩
+    all_goals exact ⟨_,
+      by show (Core.Exp.letIn _ bound.erase body.erase).eval _ _ = _; simp [Core.Exp.eval, h1],
+      fun hfx => hw1 (Bool.or_eq_false_iff.mp (hfx : (bound.fx || body.fx) = false)).1,
+      reach1.abrupt (by simp) sub⟩
   | assign p rhs ih =>
     intro hok A run st hst h
-    simp only [Exp.ok] at hok
     obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ih hok ⟨run.store, _, run.answer⟩ st.tick hst h
     have sub : ∀ i, (Exp.assign p rhs).keeps i = true → rhs.keeps i = true :=
-      fun i hi => by simp_all [Exp.keeps]
+      fun i hi => (Bool.and_eq_true _ _ |>.mp (hi : ((p.root != i) && rhs.keeps i) = true)).2
     cases sig
     case normal w =>
       obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
       dsimp only at hcells hw1 hk
       obtain ⟨path, s2, hr, hset, hframe2, hk2⟩ := p.setK_sound setting.ctx.width hcells x hk
       refine ⟨.value .unit { st1 with cells := s2.cells },
-        by simp [Exp.erase, Core.Exp.eval, h1, hr, hset], hw1, s2, rfl, ?_, (), rfl, hk2⟩
+        by show (Core.Exp.assign p.erase rhs.erase).eval _ _ = _; simp [Core.Exp.eval, h1, hr, hset],
+        hw1, s2, rfl, ?_, (), rfl, hk2⟩
       intro i hi
-      simp only [Exp.keeps, Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
+      change ((p.root != i) && rhs.keeps i) = true at hi
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hi
       rw [hframe2 i (Ne.symm hi.1), hframe i hi.2]
-    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1], hw1, reach1.abrupt (by simp) sub⟩
+    all_goals exact ⟨_,
+      by show (Core.Exp.assign p.erase rhs.erase).eval _ _ = _; simp [Core.Exp.eval, h1],
+      hw1, reach1.abrupt (by simp) sub⟩
   | seq first second ihf ihs =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true] at hok
-    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihf hok.1 ⟨run.store, _, run.answer⟩ st.tick hst h
+    have ⟨hok1, hok2⟩ := Bool.and_eq_true _ _ |>.mp (hok : (first.ok && second.ok) = true)
+    obtain ⟨⟨sig, st1⟩, h1, hw1, reach1⟩ := ihf hok1 ⟨run.store, _, run.answer⟩ st.tick hst h
     have sub : ∀ i, (Exp.seq first second).keeps i = true → first.keeps i = true :=
-      fun i hi => by simp_all [Exp.keeps]
+      fun i hi => (Bool.and_eq_true _ _ |>.mp (hi : (first.keeps i && second.keeps i) = true)).1
     cases sig
     case normal w =>
       obtain ⟨s1, hcells, hframe, x, rfl, hk⟩ := reach1
-      obtain ⟨out2, h2, hw2, reach2⟩ := ihs hok.2 ⟨s1, run.kont, run.answer⟩ st1 hcells hk
-      exact ⟨out2, by simp [Exp.erase, Core.Exp.eval, h1, h2],
-        fun hfx => by simp_all [Exp.fx, State.tick],
-        reach2.from hframe fun i hi => by simp_all [Exp.keeps]⟩
-    all_goals exact ⟨_, by simp [Exp.erase, Core.Exp.eval, h1],
-      fun hfx => hw1 (by simp_all [Exp.fx]), reach1.abrupt (by simp) sub⟩
+      obtain ⟨out2, h2, hw2, reach2⟩ := ihs hok2 ⟨s1, run.kont, run.answer⟩ st1 hcells hk
+      exact ⟨out2,
+        by show (Core.Exp.seq first.erase second.erase).eval _ _ = _; simp [Core.Exp.eval, h1, h2],
+        fun hfx =>
+          have ⟨hf, hs⟩ := Bool.or_eq_false_iff.mp (hfx : (first.fx || second.fx) = false)
+          (hw2 hs).trans (hw1 hf),
+        reach2.from hframe fun i hi =>
+          Bool.and_eq_true _ _ |>.mp (hi : (first.keeps i && second.keeps i) = true)⟩
+    all_goals exact ⟨_,
+      by show (Core.Exp.seq first.erase second.erase).eval _ _ = _; simp [Core.Exp.eval, h1],
+      fun hfx => hw1 (Bool.or_eq_false_iff.mp (hfx : (first.fx || second.fx) = false)).1,
+      reach1.abrupt (by simp) sub⟩
   | ite cond thenB elseB iht ihe =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true] at hok
+    have ⟨hok1, hok2⟩ := Bool.and_eq_true _ _ |>.mp (hok : (thenB.ok && elseB.ok) = true)
     have hcond := cond.evalScalar_erase setting.ctx.width run.store
     rw [← hst] at hcond
     simp only [Exp.den] at h
     cases hb : cond.den run.store <;> simp only [hb, Bool.false_eq_true, ite_false, ite_true] at h
-    · obtain ⟨out, he, hw, reach⟩ := ihe hok.2 run st.tick hst h
-      exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
-        fun hfx => hw (by simp_all [Exp.fx]),
-        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
-    · obtain ⟨out, he, hw, reach⟩ := iht hok.1 run st.tick hst h
-      exact ⟨out, by simp [Exp.erase, Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
-        fun hfx => hw (by simp_all [Exp.fx]),
-        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
+    · obtain ⟨out, he, hw, reach⟩ := ihe hok2 run st.tick hst h
+      exact ⟨out,
+        by show (Core.Exp.ite cond.erase thenB.erase elseB.erase).eval _ _ = _
+           simp [Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+        fun hfx => hw (Bool.or_eq_false_iff.mp (hfx : (thenB.fx || elseB.fx) = false)).2,
+        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi =>
+          ⟨rfl, (Bool.and_eq_true _ _ |>.mp (hi : (thenB.keeps i && elseB.keeps i) = true)).2⟩⟩
+    · obtain ⟨out, he, hw, reach⟩ := iht hok1 run st.tick hst h
+      exact ⟨out,
+        by show (Core.Exp.ite cond.erase thenB.erase elseB.erase).eval _ _ = _
+           simp [Core.Exp.eval, hcond, hb, Core.Scalar.nat, he],
+        fun hfx => hw (Bool.or_eq_false_iff.mp (hfx : (thenB.fx || elseB.fx) = false)).1,
+        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi =>
+          ⟨rfl, (Bool.and_eq_true _ _ |>.mp (hi : (thenB.keeps i && elseB.keeps i) = true)).1⟩⟩
   | @armsCons scope c d e v con first rest ihf ihr =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true] at hok
-    obtain ⟨⟨hokf, hokr⟩, hat⟩ := hok
-    simp only [Exp.den] at h
+    have ⟨hkfr, hat⟩ := Bool.and_eq_true _ _ |>.mp
+      (hok : ((first.ok && rest.ok) && rest.armsAt v.idx (con.tag + 1)) = true)
+    have ⟨hokf, hokr⟩ := Bool.and_eq_true _ _ |>.mp hkfr
+    change con.case (v.get run.store) (fun p => first.den setting.ctx (p, run.store) st.world
+        run.kont.under) (fun x => rest.den setting.ctx (v.set run.store x) st.world run.kont) = _ at h
     have hlt : v.idx < st.cells.length := by rw [hst, Store.length_cells]; exact v.idx_lt
     have hval : st.get ⟨st.cells.length - 1 - v.idx, []⟩ = some (c.val (v.get run.store)) := by
       rw [get_var st hlt, hst, Var.getElem_cells]
@@ -1487,38 +1518,55 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     · rw [hcase] at h
       obtain ⟨out, he, hw, reach⟩ := ihf hokf ⟨(p, run.store), run.kont.under, run.answer⟩
         (st.tick.push (d.val p)) (by simp [State.push, State.tick, hst, Store.cells]) h
-      refine ⟨out.pop, ?_, fun hfx => by simp_all [Exp.fx, Outcome.pop, State.pop, State.push,
-        State.tick], reach.pop.from (keeps1 := fun _ => true) (fun _ _ => rfl)
-          fun i hi => by simp_all [Exp.keeps]⟩
-      simp only [Exp.erase, Core.Exp.eval, resolve_var _ _ hlt, hval, hx, evalArm_pad, he,
-        Option.map_some]
+      refine ⟨out.pop, ?_, fun hfx => by
+        have hf := (Bool.or_eq_false_iff.mp (hfx : (first.fx || rest.fx) = false)).1
+        simp [hw hf, Outcome.pop, State.pop, State.push, State.tick],
+        reach.pop.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi =>
+          ⟨rfl, (Bool.and_eq_true _ _ |>.mp (hi : (first.keeps (i + 1) && rest.keeps i) = true)).1⟩⟩
+      show (Core.Exp.matchEnum (.var v.idx)
+        (padArms con.tag (.cons first.erase (armsAfter (con.tag + 1) rest.erase)))).eval _ _ = _
+      simp only [Core.Exp.eval, resolve_var _ _ hlt, hval, hx, evalArm_pad, he, Option.map_some]
     · rw [hcase, Var.set_get] at h
       obtain ⟨out, he, hw, reach⟩ := ihr hokr run st hst h
-      refine ⟨out, ?_, fun hfx => hw (by simp_all [Exp.fx]),
-        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi => by simp_all [Exp.keeps]⟩
+      refine ⟨out, ?_,
+        fun hfx => hw (Bool.or_eq_false_iff.mp (hfx : (first.fx || rest.fx) = false)).2,
+        reach.from (keeps1 := fun _ => true) (fun _ _ => rfl) fun i hi =>
+          ⟨rfl, (Bool.and_eq_true _ _ |>.mp (hi : (first.keeps (i + 1) && rest.keeps i) = true)).2⟩⟩
       cases rest with
       | armsCons v' con' first' rest' =>
-        simp only [Exp.armsAt, Bool.and_eq_true, beq_iff_eq] at hat
-        simp only [Exp.erase, hat.1, hat.2] at he
-        simp only [Exp.erase, armsAfter, hat.1, hat.2, dropArms_pad]
+        have hat := Bool.and_eq_true _ _ |>.mp (hat : (v'.idx == v.idx && con'.tag == con.tag + 1) = true)
+        have h1 : v'.idx = v.idx := beq_iff_eq.mp hat.1
+        have h2 : con'.tag = con.tag + 1 := beq_iff_eq.mp hat.2
+        change (Core.Exp.matchEnum (.var v'.idx)
+          (padArms con'.tag (.cons first'.erase (armsAfter (con'.tag + 1) rest'.erase)))).eval _ _ = _ at he
+        show (Core.Exp.matchEnum (.var v.idx)
+          (padArms con.tag (.cons first.erase (armsAfter (con.tag + 1) (.matchEnum (.var v'.idx)
+            (padArms con'.tag (.cons first'.erase (armsAfter (con'.tag + 1) rest'.erase)))))))).eval _ _ = _
+        rw [h1, h2] at he ⊢
+        simp only [armsAfter, dropArms_pad]
         simp only [Core.Exp.eval, resolve_var _ _ hlt, hval, hx] at he ⊢
         rw [evalArm_pad_ne _ _ _ _ _ hne]
         exact he
-      | armsNil v' => simp [Exp.den] at h
-      | _ => simp [Exp.armsAt] at hat
+      | armsNil v' => cases h
+      | _ => cases hat
   | armsNil v =>
     intro _ A run st hst h
-    simp [Exp.den] at h
+    cases h
   | ctor con a =>
     intro _ A run st hst h
     exact ⟨.value (Code.val _ (con.build (a.den run.store))) st.tick,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase, con.build_val], fun _ => rfl,
-      run.store, hst, fun _ _ => rfl, _, rfl, h⟩
+      by show (Core.Exp.ctor _ con.tag a.erase).eval _ _ = _
+         simp [Core.Exp.eval, hst, Atom.eval_erase, con.build_val],
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | @join scope cs c vars returns leaves world body ih =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true, beq_iff_eq] at hok
-    obtain ⟨⟨hokb, hcov⟩, hworld⟩ := hok
-    simp only [Exp.den, joinThen_eq] at h
+    have ⟨hkbc, hworld⟩ := Bool.and_eq_true _ _ |>.mp
+      (hok : ((body.ok && vars.covers body.keeps) && world == body.fx) = true)
+    have ⟨hokb, hcov⟩ := Bool.and_eq_true _ _ |>.mp hkbc
+    have hworld : world = body.fx := beq_iff_eq.mp hworld
+    change joinThen world st.world
+      (body.den setting.ctx run.store st.world (Kont.join vars returns leaves world)) _ = _ at h
+    rw [joinThen_eq] at h
     obtain ⟨p, hp, hrest⟩ := Option.bind_eq_some_iff.mp h
     rw [Vars.unpick_eq] at hrest
     obtain ⟨⟨sig, stO⟩, he, hw, s1, hcells, hframe, ht⟩ := ih hokb ⟨run.store, _, p⟩ st hst hp
@@ -1526,7 +1574,7 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
       cases world
       · exact .inr (hw hworld.symm)
       · exact .inl rfl
-    refine ⟨⟨sig, stO⟩, he, fun hfx => hw (by simpa [Exp.fx] using hfx), ?_⟩
+    refine ⟨⟨sig, stO⟩, he, fun hfx => hw hfx, ?_⟩
     -- the body finishes with the value, the store and the world the join gives back
     have same := vars.restore_tuple hcov fun i _ hi => hframe i hi
     cases sig <;> simp only [Kont.Takes] at ht
@@ -1552,8 +1600,8 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
   | ret a =>
     intro _ A run st hst h
     exact ⟨⟨.ret (Code.val _ (a.den run.store)), st.tick⟩,
-      by simp [Exp.erase, Core.Exp.eval, hst, Atom.eval_erase], fun _ => rfl, run.store, hst,
-      fun _ _ => rfl, _, rfl, h⟩
+      by show (Core.Exp.ret a.erase).eval _ _ = _; simp [Core.Exp.eval, hst, Atom.eval_erase],
+      fun _ => rfl, run.store, hst, fun _ _ => rfl, _, rfl, h⟩
   | brk =>
     intro _ A run st hst h
     exact ⟨⟨.brk, st.tick⟩, rfl, fun _ => rfl, run.store, hst, fun _ _ => rfl, h⟩
@@ -1562,14 +1610,21 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     exact ⟨⟨.cont, st.tick⟩, rfl, fun _ => rfl, run.store, hst, fun _ _ => rfl, h⟩
   | guard pre dec body ih =>
     intro hok A run st hst h
-    simp only [Exp.den] at h
+    change @_root_.ite _ (pre run.store) (dec run.store)
+      (body.den setting.ctx run.store st.world run.kont) (throw ()) = _ at h
     split at h
     · exact ih hok run st hst h
     · cases h
   | @loop scope cs d head vars body ih =>
     intro hok A run st hst h
-    simp only [Exp.ok, Bool.and_eq_true, beq_iff_eq] at hok
-    simp only [Exp.den] at h
+    have ⟨hkbv, hworld⟩ := Bool.and_eq_true _ _ |>.mp
+      (hok : ((body.ok && vars.covers (fun i => body.keeps (i + 1))) && head.world == body.fx) = true)
+    have ⟨hokb, hcov⟩ := Bool.and_eq_true _ _ |>.mp hkbv
+    have hworld : head.world = body.fx := beq_iff_eq.mp hworld
+    change bind (@Loop.run _ _ _ head.ty.counter ⟨head.lo.den run.store, head.hi.den run.store⟩ head.limit
+      (Carried.mk st.world (Tuple.ofStore (vars.pick run.store)))
+      (named head.name fun i p => vars.unpick (Tuple.toStore p.val) run.store fun s' =>
+        body.den setting.ctx (i, s') (p.world st.world) (Kont.loop vars head.returns head.world))) _ = _ at h
     obtain ⟨⟨ret?, p⟩, hrun, hafter⟩ := Option.bind_eq_some_iff.mp h
     rw [Vars.unpick_eq] at hafter
     -- a loop that does not carry the world keeps it
@@ -1592,13 +1647,13 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
         have hw' : p.world st.world = st'.world := hold.2.symm
         simp only [named, Vars.unpick_eq, hw'] at hstep
         obtain ⟨out, he, hw, s2, hc2, hf2, ht⟩ :=
-          ih hok.1.1 ⟨(x, _), Kont.loop vars head.returns head.world, step⟩
+          ih hokb ⟨(x, _), Kont.loop vars head.returns head.world, step⟩
           (st'.push (.scalar head.ty (@Scalar.toNat _ head.ty.counter.toScalar x)))
           (by simp [State.push, Store.cells, hold.1, Vars.frame, scalar_val, counter_toNat]) hstep
         have hcells : (vars.frame head.world run.store st.world).cellsOf
             (Carried.mk out.state.world (Tuple.ofStore (vars.pick s2.2))) = s2.2.cells := by
           simp only [Vars.frame, Carried.val_mk]
-          exact vars.restore_tuple hok.1.2 fun i hi hk => by
+          exact vars.restore_tuple hcov fun i hi hk => by
             have := hf2 (i + 1) hk
             simp only [Store.cells, List.getElem?_cons_succ] at this
             rw [this, vars.restore_other hi]
@@ -1609,7 +1664,7 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
           refine (Carried.world_mk _ ?_).symm
           rcases Bool.eq_false_or_eq_true head.world with hwd | hwd
           · exact .inl hwd
-          · exact .inr ((hw (hok.2 ▸ hwd)).trans (hw'.symm.trans (kept hwd p)))
+          · exact .inr ((hw (hworld ▸ hwd)).trans (hw'.symm.trans (kept hwd p)))
         dsimp only
         rw [he, Option.map_some]
         obtain ⟨sig, stE⟩ := out
@@ -1631,20 +1686,22 @@ theorem Exp.sound {callees : List Callee} (setting : Setting callees) {scope : L
     -- after the loop, the store holds the carried variables it ended with
     have frameAfter : ∀ i, (Exp.loop head vars body).keeps i = true →
         (vars.restore (Tuple.toStore p.val) run.store).cells[i]? = run.store.cells[i]? := fun i hi =>
-      vars.restore_other (by simp_all [Exp.keeps]) _ _
+      vars.restore_other
+        (by have hk := (Bool.and_eq_true _ _ |>.mp (hi : (body.keeps (i + 1) && !vars.idxs.contains i) = true)).2
+            simpa using hk) _ _
     cases ret? with
     | none =>
       obtain ⟨stE, he, hold⟩ := exit
       have hwE : p.world st.world = stE.world := hold.2.symm
       rw [hwE, afterLoop_none] at hafter
-      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hok.2.trans hfx) p), _, hold.1, frameAfter,
+      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hworld.trans hfx) p), _, hold.1, frameAfter,
         (), rfl, hafter⟩
     | some v =>
       obtain ⟨stE, he, hold⟩ := exit
       have hwE : p.world st.world = stE.world := hold.2.symm
       rw [hwE] at hafter
       obtain ⟨x, hx, hk⟩ := afterLoop_some hafter
-      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hok.2.trans hfx) p), _, hold.1, frameAfter,
+      exact ⟨_, he, fun hfx => hwE.symm.trans (kept (hworld.trans hfx) p), _, hold.1, frameAfter,
         x, hx, hk⟩
 
 /-! ## Functions -/

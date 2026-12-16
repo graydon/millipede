@@ -55,11 +55,6 @@ def layBytes (old out : List UInt8) : List UInt8 :=
   simp only [layBytes, List.length_append, List.length_take, List.length_drop]
   omega
 
-/-- The bytes of a buffer that a call wrote no further than `out.length` are the answer's there. -/
-theorem layBytes_take {old out : List UInt8} (within : out.length ≤ old.length) :
-    (layBytes old out).take out.length = out := by
-  simp [layBytes, List.take_of_length_le within]
-
 /-- `l.mapM f` gives the list of `g` of each element when `f` gives `g` of each. -/
 theorem mapM_eq_some_map {α β : Type} (f : α → Option β) (g : α → β) :
     ∀ l : List α, (∀ a ∈ l, f a = some (g a)) → l.mapM f = some (l.map g)

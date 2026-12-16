@@ -14,7 +14,6 @@ public import Millipede.Compile.LabelCheck
 public import Millipede.Compile.LowerCorrect
 public import Millipede.Compile.LinCalls
 public import Millipede.Backend.Toolchain
-public import Millipede.Backend.Pipeline
 public import Millipede.Backend.Realise
 public import Millipede.Object.Ledger
 

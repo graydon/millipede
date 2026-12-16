@@ -26,7 +26,7 @@ namespace Millipede.LabelSound
 open Millipede.Core
 open Millipede.Core.Noninterference
 open Millipede.LabelCheck
-open Millipede.Borrow.NoAlias (Visit visits visitArm visitIterate refFree pointsBelow mapM_getElem?
+open Millipede.Borrow.NoAlias (bind_eq_ok Visit visits visitArm visitIterate refFree pointsBelow mapM_getElem?
   passArgs_getElem? callExtern_refFree)
 open Millipede.TypeSound (Typed)
 
@@ -281,7 +281,7 @@ variable {scope : Scope} {env : Oracle → Env} {width : Width} {o₁ o₂ : Ora
 theorem atom_lock (a : Atom) : LockOk scope env width o₁ o₂ (.atom a) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
-  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases h
   obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -294,8 +294,8 @@ theorem arith_lock (e : Exp)
   rcases arith with ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, b, rfl⟩ | ⟨op, ty, a, rfl⟩ <;>
     simp only [check] at h <;> simp only [Exp.eval] at ev₁ ev₂
   case' inl | inr.inl =>
-    obtain ⟨la, ha, h⟩ := ok_of_bind h
-    obtain ⟨lb, hb, h⟩ := ok_of_bind h
+    obtain ⟨la, ha, h⟩ := bind_eq_ok h
+    obtain ⟨lb, hb, h⟩ := bind_eq_ok h
     cases h
     split at ev₁ <;> try cases ev₁
     split at ev₂ <;> try cases ev₂
@@ -306,7 +306,7 @@ theorem arith_lock (e : Exp)
     obtain ⟨rfl, rfl⟩ := e
     simp_all [rel.atom_scalar ha, rel.atom_scalar hb]
   case inr.inr =>
-    obtain ⟨la, ha, h⟩ := ok_of_bind h
+    obtain ⟨la, ha, h⟩ := bind_eq_ok h
     cases h
     split at ev₁ <;> try cases ev₁
     split at ev₂ <;> try cases ev₂
@@ -319,7 +319,7 @@ theorem arith_lock (e : Exp)
 theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
-  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases h
   simp only [Exp.eval] at ev₁ ev₂
   split at ev₁ <;> try cases ev₁
@@ -339,10 +339,10 @@ theorem read_lock (p : Place) : LockOk scope env width o₁ o₂ (.read p) := by
 theorem len_lock (p : Place) : LockOk scope env width o₁ o₂ (.len p) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
-  obtain ⟨b, hb, h⟩ := ok_of_bind h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
   cases h
   simp only [lenLabel] at hb
-  obtain ⟨l, hl, hb⟩ := ok_of_bind hb
+  obtain ⟨l, hl, hb⟩ := bind_eq_ok hb
   cases hb
   simp only [Exp.eval] at ev₁ ev₂
   by_cases refVar : isRefVar cells p = true
@@ -393,8 +393,8 @@ theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
   | [], _, _, _, hx => by simp at hx
   | x :: xs, _, h, y, hy => by
     simp only [List.mapM_cons] at h
-    obtain ⟨b, hb, h⟩ := ok_of_bind h
-    obtain ⟨bs, hbs, h⟩ := ok_of_bind h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    obtain ⟨bs, hbs, h⟩ := bind_eq_ok h
     cases h
     rcases List.mem_cons.mp hy with rfl | hy
     · exact ⟨b, by simp, hb⟩
@@ -410,7 +410,7 @@ theorem mapM_congr {α β : Type} {f g : α → Option β} :
 theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ (.mk ty args) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
-  obtain ⟨ls, hls, h⟩ := ok_of_bind h
+  obtain ⟨ls, hls, h⟩ := bind_eq_ok h
   cases h
   obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -427,7 +427,7 @@ theorem mk_lock (ty : Ty) (args : List Atom) : LockOk scope env width o₁ o₂ 
 theorem ctor_lock (ty : Ty) (tag : Nat) (a : Atom) : LockOk scope env width o₁ o₂ (.ctor ty tag a) := by
   intro cells out st₁ st₂ r₁ r₂ h rel _ _ _ ev₁ ev₂
   simp only [check] at h
-  obtain ⟨l, hl, h⟩ := ok_of_bind h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
   cases h
   obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -638,16 +638,16 @@ theorem Rel.refBound_eq_view {labels : Callee → Option FnLabels} {cells : List
     (bound.eval ⟨width, e₁, o₁⟩ st₁).map (·.signal) = (bound.eval ⟨width, e₂, o₂⟩ st₂).map (·.signal) := by
   cases bound
   case borrow x p =>
-    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
     split at h <;> cases h
     rename_i fits
     have root : l.root = false := pub
     simp only [Exp.eval, Option.map_map, rel.resolve_eq hl root (by simpa [root] using fits)]
     rfl
   case slice x p lo hi =>
-    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
-    obtain ⟨llo, hlo, h⟩ := ok_of_bind h
-    obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
+    obtain ⟨llo, hlo, h⟩ := bind_eq_ok h
+    obtain ⟨lhi, hhi, h⟩ := bind_eq_ok h
     dsimp only at h
     split at h
     · cases h
@@ -703,14 +703,14 @@ theorem Rel.refBound_sliceLen {labels : Callee → Option FnLabels} {cells : Lis
   subst hw₁ hw₂
   cases bound
   case borrow =>
-    obtain ⟨_, _, h⟩ := ok_of_bind (Option.some.inj h)
+    obtain ⟨_, _, h⟩ := bind_eq_ok (Option.some.inj h)
     split at h <;> cases h
     obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁
     cases e
   case slice x p lo hi =>
-    obtain ⟨l, hl, h⟩ := ok_of_bind (Option.some.inj h)
-    obtain ⟨llo, hlo, h⟩ := ok_of_bind h
-    obtain ⟨lhi, hhi, h⟩ := ok_of_bind h
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
+    obtain ⟨llo, hlo, h⟩ := bind_eq_ok h
+    obtain ⟨lhi, hhi, h⟩ := bind_eq_ok h
     dsimp only at h
     split at h
     · cases h
@@ -1208,8 +1208,8 @@ theorem argLabels_length {cells : List Cell} : ∀ {tys : List Ty} {args : List 
   | [], [], _, h => by simp only [argLabels] at h; cases h; rfl
   | _ :: _, _ :: _, _, h => by
     simp only [argLabels] at h
-    obtain ⟨l, -, h⟩ := ok_of_bind h
-    obtain ⟨rest, hrest, h⟩ := ok_of_bind h
+    obtain ⟨l, -, h⟩ := bind_eq_ok h
+    obtain ⟨rest, hrest, h⟩ := bind_eq_ok h
     cases h
     simp [argLabels_length hrest]
   | [], _ :: _, _, h | _ :: _, [], _, h => by cases h
@@ -1528,19 +1528,5 @@ theorem lock (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere w
     (ev₁ : e.eval ⟨width, env o₁, o₁⟩ st₁ = some r₁)
     (ev₂ : e.eval ⟨width, env o₂, o₂⟩ st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
   locks envOk ext agree e cells out st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
-
-/-- Two runs of the same arm of a list the check accepts lock, as `lock` says of a term. -/
-theorem lockArms (envOk : EnvLabelled scope.labels env) (ext : ExternsNoninterfere width scope.labels)
-    (agree : OraclesAgree scope.labels o₁ o₂) {arms : ExpList} {k : Nat} {cells : List Cell}
-    {out : Out} {st₁ st₂ : State} {r₁ r₂ : Outcome} (h : checkArms scope cells false arms = .ok out)
-    (rel : Rel scope.labels cells st₁ st₂)
-    (typed₁ : ∀ x ∈ visitArm ⟨width, env o₁, o₁⟩ arms k st₁, Typed ⟨width, env o₁, o₁⟩ x)
-    (typed₂ : ∀ x ∈ visitArm ⟨width, env o₂, o₂⟩ arms k st₂, Typed ⟨width, env o₂, o₂⟩ x)
-    (calls : ∀ sym sig, (sym, sig) ∈ Lower.callSites.armSites arms → ∀ own inst,
-      scope.labels (.fn sym) = some own →
-      Noninterferes scope.labels sig.params (own.at inst) (fun o => env o sym))
-    (ev₁ : arms.evalArm ⟨width, env o₁, o₁⟩ k st₁ = some r₁)
-    (ev₂ : arms.evalArm ⟨width, env o₂, o₂⟩ k st₂ = some r₂) : Lock scope cells out r₁ r₂ :=
-  armsLocks envOk ext agree arms cells out k st₁ st₂ r₁ r₂ h rel typed₁ typed₂ calls ev₁ ev₂
 
 end Millipede.LabelSound

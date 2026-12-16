@@ -2,8 +2,8 @@ module
 
 public import Millipede.Link.Compose
 public import Millipede.Link.ReactorCode
-public import Millipede.Link.Machine
-public import Millipede.Backend.SelMem
+import Millipede.Link.Machine
+import Millipede.Backend.SelMem
 public import Millipede.Backend.SelRuns
 
 /-!

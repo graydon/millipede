@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Compile.LowerSimBytes
+import Millipede.Compile.LowerSimBytes
 public import Millipede.Compile.LowerSimLayout
 
 /-!

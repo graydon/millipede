@@ -123,16 +123,6 @@ theorem linuxAgrees_sound {width : Width} {number : Nat} {sig : Sig}
   · simp only [SyscallSpec.linux]
     split <;> (try split) <;> rfl
 
-/-- A function whose calls pass `checkFnCalls` calls only symbols its scope defines. -/
-theorem checkFnCalls_defines {scope : CallScope} {fn : Fn} (checked : checkFnCalls scope fn = .ok ())
-    {sym : String} (member : sym ∈ fn.body.callees) : scope.defines sym = true := by
-  unfold checkFnCalls at checked
-  split at checked
-  · cases checked
-  · rename_i none
-    have := List.filter_eq_nil_iff.mp none sym member
-    simpa using this
-
 /-- The functions of a list of functions none of which is generic, whose calls pass
 `checkFnsCalls`, each pass `checkFnCalls` against the functions before them. -/
 theorem checkFnsCalls_at :
@@ -352,14 +342,6 @@ theorem compileUnitParts_facts {toolchain : Toolchain} {imports : List Decl} {mo
             lowered := ⟨flatModule, stage_ok loweredOk, stage_ok alignedOk,
               (compileFlatParts_allocate flatOk).1⟩
             emitted := (compileFlatParts_allocate flatOk).2 }
-
-/-- A concrete module calls no instance, so it imports none. -/
-theorem importedInstances_concrete {width : Width} {imports : List Decl} {module : Module}
-    (concrete : Driver.concrete module = true) :
-    importedInstances width imports module.instances = .ok [] := by
-  simp only [Driver.concrete, Bool.and_eq_true, List.isEmpty_iff] at concrete
-  rw [concrete.1]
-  rfl
 
 /-- What a compile of a module that gives a unit checked and gives. This is proof-only
 evidence. -/

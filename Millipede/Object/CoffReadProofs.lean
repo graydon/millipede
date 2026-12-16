@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Object.CoffRead
-public import Millipede.Object.MachOReadProofs
+import Millipede.Object.MachOReadProofs
 
 /-!
 # Proofs about the COFF reader

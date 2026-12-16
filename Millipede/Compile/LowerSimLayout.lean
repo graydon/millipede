@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimInv
-public import Millipede.Core.LayoutProofs
+import Millipede.Core.LayoutProofs
 
 /-!
 # Where the parts of a value lie

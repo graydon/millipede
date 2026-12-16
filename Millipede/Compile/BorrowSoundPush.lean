@@ -44,10 +44,6 @@ theorem pointsBelow_mono {a b : Nat} (hab : a ≤ b) :
     ∀ (v : Val), pointsBelow a v = true → pointsBelow b v = true := fun v h =>
   (pointsBelow_held v).mpr fun x hx => Nat.le_trans ((pointsBelow_held v).mp h x hx) hab
 
-theorem allPointBelow_mono {a b : Nat} (hab : a ≤ b) :
-    ∀ (vs : List Val), allPointBelow a vs = true → allPointBelow b vs = true := fun vs h =>
-  (allPointBelow_held vs 0).mpr fun x hx => Nat.le_trans ((allPointBelow_held vs 0).mp h x hx) hab
-
 /-! ## The store and the checker's state after a push -/
 
 theorem cellAt_push (st : State) (v : Val) (lvl : Nat) :

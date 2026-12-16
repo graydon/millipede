@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Object.ElfLoadProofs
-public import Millipede.Object.LinkProofs
+import Millipede.Object.LinkProofs
 
 /-!
 # Proofs about the reader

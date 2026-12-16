@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimBuild
-public import Millipede.Core.SemSteps
+import Millipede.Core.SemSteps
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -208,8 +208,10 @@ theorem resolvePlace_ty {scope : Scope} {ctx : Check.Ctx} (agrees : Agrees scope
     | ok t₁ =>
     obtain rfl := resolvePlace_ty agrees base baseOk tb
     cases ty₁ <;> cases loc <;> simp only [M.refuse_ok, M.bind_ok] at rest <;>
-      (try obtain ⟨_, _, -, rest⟩ := rest; split at rest) <;>
-      simp_all [M.bind_ok, StateT.pure, freshSlot_ok, pure, Except.pure, except_bind_ok] <;> grind
+      (try split at rest) <;>
+      simp only [M.bind_ok, StateT.pure, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq,
+        except_bind_ok] at rest typed <;>
+      first | (obtain ⟨rfl, -⟩ := rest; exact typed.symm) | (obtain ⟨_, _, _, -, ⟨rfl, -⟩, -⟩ := rest; exact typed.symm) | grind
 
 /-- A variable resolves to its cell: in slots or nowhere, in place, or in memory at the address
 of its bytes, which `frameAddr` puts in a fresh slot. -/
@@ -1041,10 +1043,10 @@ theorem slice_sim (width : Width) (exclusive : Bool) (p : Core.Place) (lo hi : A
     refine tail acOk c3Ok lowCode (Reaches.skip fst₃) (OnlyFresh.refl _ _) (Alloc.Grows.refl _) ?_
       eval.symm ⟨Nat.lt_of_lt_of_le fBelow g₁₃.slots, ⟨hh, homeTy, ?_⟩,
         by rw [fresh₃.slots f fBelow]; exact slotF, by simp only; omega⟩
-    · simp only at checks; split at checks <;> simp_all [pure, Except.pure, throw, throwThe,
-        MonadExceptOf.throw, bind, Except.bind]
-    · cases exclusive <;> cases ex <;> simp_all [throw, throwThe, MonadExceptOf.throw, bind,
-        Except.bind]
-  all_goals simp [M.bind_ok] at rest
+    · dsimp only at checks; split at checks
+      · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind, reduceCtorEq] at checks
+      · simp only [pure, Except.pure, Except.ok.injEq] at checks; exact checks.symm
+    · cases exclusive <;> cases ex <;> first | rfl | exact hw | (simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind, Bool.not_false, Bool.true_and, ↓reduceIte, reduceCtorEq] at checks)
+  all_goals simp only [M.bind_ok, M.refuse_ok, false_and, exists_false] at rest
 
 end Millipede.Lower.Sim

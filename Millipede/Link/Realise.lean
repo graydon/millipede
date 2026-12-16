@@ -2,13 +2,13 @@ module
 
 public import Millipede.Link.CanonicalRealise
 public import Millipede.Link.Fits
-public import Millipede.Compile.TypeSoundRefFree
-public import Millipede.Link.Modules
+import Millipede.Compile.TypeSoundRefFree
+import Millipede.Link.Modules
 public import Millipede.Link.Steps
-public import Millipede.Target.Target
-public import Millipede.Compile.BorrowSoundCall
-public import Millipede.Compile.InlineCall
-public import Millipede.Compile.CCallProof
+import Millipede.Target.Target
+import Millipede.Compile.BorrowSoundCall
+import Millipede.Compile.InlineCall
+import Millipede.Compile.CCallProof
 public import Millipede.Link.CostSteps
 import Millipede.Compile.LowerSim
 
@@ -666,16 +666,6 @@ theorem calleesWithin (proved : L.Facts) (fn : FnBuild program) (core : Core.Env
     rcases callees sym member with realised | ⟨sig, -, -, -, room⟩
     · exact realised.stackRoom addr found
     · exact room
-
-/-- The code of the symbols a function's code calls realises the environment of the program, as
-`SelectCorrect` asks, when each of those symbols realises its declaration or is a C function, the
-functions its body calls realise their declarations, and its C functions are the program's. -/
-theorem calleesRealise (proved : L.Facts) (fn : FnBuild program)
-    (callees : ∀ sym ∈ Backend.callSyms fn.allocated.code, program.Callee sym)
-    (facts : FnFacts program fn) (sources : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
-    L.CalleesRealise program.env (program.placementAt fn.addr) program.calls
-      (Backend.callSyms fn.allocated.code) fn.allocated.hiddenCalls :=
-  (fn.calleesWithin proved program.core program.symbolCost callees facts sources).toRealise
 
 /-- A symbol a function's body calls after the inliner is among the functions its body calls. -/
 theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig : Core.Sig}

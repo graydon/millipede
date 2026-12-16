@@ -3,7 +3,6 @@ module
 public import Millipede.Core.Sem
 public import Millipede.Core.Layout
 public import Millipede.Compile.Driver
-public import Millipede.Compile.InstanceProofs
 public import Millipede.Link.Simulation
 
 /-!

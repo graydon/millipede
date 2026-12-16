@@ -129,21 +129,6 @@ theorem level_push {α : Type} {cells : List α} {c : α} {root : Nat} (lt : roo
     (c :: cells)[(c :: cells).length - 1 - root]? = cells[cells.length - 1 - root]? := by
   rw [show (c :: cells).length - 1 - root = (cells.length - 1 - root) + 1 by simp; omega]; simp
 
-theorem cellAt_push {st : State} {v : Val} {root : Nat} (lt : root < st.cells.length) :
-    (st.push v).cellAt root = st.cellAt root := by
-  simp only [State.cellAt, push_cells, List.length_cons, lt, show root < st.cells.length + 1 by omega,
-    ite_true]
-  exact level_push lt
-
-theorem cellAt_pop {st : State} {root : Nat} (lt : root + 1 < st.cells.length) :
-    st.pop.cellAt root = st.cellAt root := by
-  obtain ⟨c, rest, e⟩ : ∃ c rest, st.cells = c :: rest := by
-    cases h : st.cells <;> simp_all
-  have lt' : root < rest.length := by rw [e] at lt; simp at lt; omega
-  simp only [State.cellAt, pop_cells, e, List.tail_cons, lt', ite_true, List.length_cons,
-    show root < rest.length + 1 by omega]
-  exact (level_push (c := c) lt').symm
-
 /-- What a cell holds stays so under one more, younger cell. -/
 theorem CellOk.push {cells : List Cell} {idx : Nat} {c new : Cell} {v : Val}
     (ok : CellOk cells idx c v) : CellOk (new :: cells) (idx + 1) c v := by
@@ -272,10 +257,6 @@ theorem get_var {st : State} {idx : Nat} (lt : idx < st.cells.length) :
 theorem get_lt {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     path.root < st.cells.length := by
   simp only [State.get, State.cellAt] at h; split at h <;> (try split at h) <;> simp_all
-
-/-- A value without references is no slice and no reference. -/
-theorem refFree_target {v : Val} (free : refFree v = true) : v.target = none := by
-  cases v <;> simp_all [Val.target, pointsBelow]
 
 /-- The cell a path lies in: its label, and that it holds no reference. -/
 abbrev LiesIn (cells : List Cell) (path : Path) (secret : Bool) : Prop :=

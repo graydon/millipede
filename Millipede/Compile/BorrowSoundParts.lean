@@ -1,8 +1,8 @@
 module
 
 public import Millipede.Compile.BorrowSoundEntry
-public import Millipede.Compile.BorrowSoundLet
-public import Millipede.Compile.BorrowSoundBorrow
+import Millipede.Compile.BorrowSoundLet
+import Millipede.Compile.BorrowSoundBorrow
 
 /-!
 # The borrow checker is sound

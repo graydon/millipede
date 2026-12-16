@@ -221,12 +221,12 @@ theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Inst
       sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := by
   intro sym member
   have services : L.toolchain.os.serviceCalls = none := rfl
-  simp only [checkCodeCalls, services, Option.getD_none, List.map_nil] at checked
+  simp only [checkCodeCalls] at checked
   split at checked
   · cases checked
   · rename_i none
     have := List.find?_eq_none.mp none sym member
-    simp only [List.contains_nil, Bool.or_false, Bool.not_eq_true', Bool.or_eq_false_iff,
+    simp only [Bool.not_eq_true', Bool.or_eq_false_iff,
       List.any_eq_false, beq_iff_eq] at this
     grind [List.contains_iff_mem]
 

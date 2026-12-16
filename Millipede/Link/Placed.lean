@@ -55,7 +55,7 @@ theorem emitModule_fn {L : LinkTarget} (proved : L.Facts) {mod : Lin.Module (Lin
     ∃ (instrs : List L.Instr) (asm : Backend.AsmOut), L.kit.select f = .ok instrs ∧
       L.assemble instrs = .ok asm ∧
       ∃ fn : PlacedFn, fn.name = f.name ∧ fn.asm = asm ∧ FnPlaced L.textLayout obj fn := by
-  simp only [LinkTarget.toolchain, Backend.emitModule, Bytes.bind_eq_ok,
+  simp only [Backend.emitModule, Bytes.bind_eq_ok,
     Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and, exists_false, and_false, false_or] at emitted
   obtain ⟨assembled, assembledOk, -, placed⟩ := emitted
   -- each function of the module is selected and assembled
@@ -89,7 +89,7 @@ theorem relocField_shift {kind : Obj.RelocKind} (relative : kind ≠ .abs64) {bi
        rw [same]
        split at written
        · rename_i inRange
-         simp only [inRange, if_true]
+         simp only [inRange]
          exact written
        · cases written)
 
@@ -829,7 +829,7 @@ theorem programBuilt {L : LinkTarget} (proved : L.Facts) {run : HeadlineRun}
   have exports := link.exports_eq
   -- the reactor's object holds its code, which the link places at the entry symbol
   have stubOk := linux.stubOk
-  simp only [LinkTarget.toolchain, Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
+  simp only [Bytes.bind_eq_ok, Bytes.ite_eq_ok, Bytes.throw_eq_ok, false_and,
     exists_false, and_false, false_or] at stubOk
   obtain ⟨-, asm, assembled, placedOk⟩ := stubOk
   obtain ⟨fn, named, rfl, placed⟩ :=

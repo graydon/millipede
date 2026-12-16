@@ -5,7 +5,7 @@ public import Millipede.Link.CoreChain
 public import Millipede.Link.Target
 public import Millipede.Link.Machine
 public import Millipede.Link.CTable
-public import Millipede.Object.ElfReadProofs
+import Millipede.Object.ElfReadProofs
 
 /-!
 # What the reactor is given
@@ -163,7 +163,7 @@ theorem cutAtExit_ended_append {exits : ExternCall → Bool} :
     · rename_i goesOn
       simp only [goesOn, Bool.false_eq_true, ite_false, Prod.mk.injEq, List.cons.injEq,
         true_and] at cut
-      simp only [cutAtExit_ended_append rest (Prod.ext cut.1 cut.2), Prod.mk.injEq, true_and]
+      simp only [cutAtExit_ended_append rest (Prod.ext cut.1 cut.2)]
 
 /-! ## What the build places -/
 

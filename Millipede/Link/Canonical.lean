@@ -255,7 +255,7 @@ theorem decodeParam_of_represents {width : Core.Width} {mem : Memory} {cls : Par
       simp only [beq_iff_eq] at represents
       obtain ⟨length, decoded⟩ := Core.Layout.roundTrip width ty value bytes encoded
       have sized : size = ty.size width := classSize size rfl
-      simp only [decodeParam, sized, if_true]
+      simp only [decodeParam, sized, ite_true]
       rw [← natToBytes_mod, ← sized, represents, sized, ← length, natToBytes_bytesToNat, decoded]
     · cases represents
   · -- a scalar of two words: the words' low bytes are the encoding's two halves
