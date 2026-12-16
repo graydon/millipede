@@ -15,7 +15,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lake build Millipede.Object Millipede.Target.X64.Windows Millipede.Tests.PeSamples millipede-e2e >/dev/null
+lake build Millipede.Object Millipede.Target.X64.Windows Millipede.Tests.PeSamples millipede-e2e millipede-link >/dev/null
+linker=.lake/build/bin/millipede-link
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -103,6 +104,18 @@ check() {
   else
     echo "  no executable answer"; n=$((n + 3))
   fi
+  if "$linker" -o "$dir/link-answer.exe" "$dir/answer.o"; then
+    executable "$dir/link-answer.exe" || n=$((n + $?))
+    runs "$dir/link-answer.exe" "$dir/answer.expect" "$dir/answer.out" || n=$((n + 1))
+  else
+    echo "  millipede-link failed on auto-detected COFF"; n=$((n + 3))
+  fi
+  if "$linker" --format pe -o "$dir/link-answer-fmt.exe" "$dir/answer.o"; then
+    executable "$dir/link-answer-fmt.exe" || n=$((n + $?))
+    runs "$dir/link-answer-fmt.exe" "$dir/answer.expect" "$dir/answer.out" || n=$((n + 1))
+  else
+    echo "  millipede-link failed with --format pe"; n=$((n + 3))
+  fi
   return "$n"
 }
 
@@ -126,9 +139,16 @@ for exe in countdown hello bumper multi; do
   for obj in "${objects[@]}"; do readable "$obj" || fail "$obj"; done
   executable "$work/e2e/$exe" || fail "$exe"
   runs "$work/e2e/$exe" "$work/e2e/$exe.expect" "$work/e2e/$exe.out" || fail "$exe under wine"
+  "$linker" -o "$work/e2e/link-$exe.exe" "${objects[@]}" || fail "millipede-link rejects $exe"
+  executable "$work/e2e/link-$exe.exe" || fail "link-$exe"
+  runs "$work/e2e/link-$exe.exe" "$work/e2e/$exe.expect" "$work/e2e/$exe.out" || fail "millipede-link's $exe under wine"
   link "$work/e2e/lld-$exe.exe" _start "$work/good/runtime.o" "${objects[@]}" || fail "lld-link rejects $exe"
   runs "$work/e2e/lld-$exe.exe" "$work/e2e/$exe.expect" "$work/e2e/$exe.out" || fail "lld-link's $exe under wine"
 done
+# An import must resolve to an export of an earlier object.
+if "$linker" -o "$work/e2e/link-bad.exe" "$work/e2e/hello.1.o" "$work/e2e/hello.0.o" 2>/dev/null; then
+  fail "millipede-link accepted COFF objects in the wrong order"
+fi
 
 seeded=0
 check "$work/seeded" seed >/dev/null 2>&1 || seeded=$?

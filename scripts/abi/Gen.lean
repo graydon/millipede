@@ -16,34 +16,28 @@ message, one case per line, the name and the message separated by a tab.
 
 open Millipede
 
-/-- Whether a case is one the x86-64 harness has callees for: all but the C functions with a
-hidden result pointer that only the harness of the fixed-width targets defines. -/
-def x64Case (module : Core.Module) : Bool :=
-  module.name != "mp_x_triple" && module.name != "mp_x_hidden7"
-
-/-- The toolchain of a target, and whether a case is compiled for it. -/
-def target? : String → Option (Toolchain × (Core.Module → Bool))
-  | "x86_64-linux" => some (X64.linuxToolchain, x64Case)
-  | "aarch64-linux" => some (A64.linuxToolchain, fun _ => true)
-  | "riscv64-linux" => some (RV64.linuxToolchain, fun _ => true)
+/-- The toolchain of a target. -/
+def target? : String → Option Toolchain
+  | "x86_64-linux" => some X64.linuxToolchain
+  | "aarch64-linux" => some A64.linuxToolchain
+  | "riscv64-linux" => some RV64.linuxToolchain
   | _ => none
 
 def main (args : List String) : IO UInt32 := do
   let some dir := args.head? | IO.eprintln "usage: Gen.lean DIR [TARGET]"; pure 2
-  let some (toolchain, wanted) := target?  (args.getD 1 "x86_64-linux")
+  let some toolchain := target? (args.getD 1 "x86_64-linux")
     | IO.eprintln "unknown target"; pure 2
   IO.FS.createDirAll dir
   let mut compiled := ""
   let mut refused := ""
   for case in Tests.Abi.cases do
     let module := case.module
-    if wanted module then
-      match Driver.compileUnit toolchain (Tests.Abi.cDecls module) module with
-      | .ok unit =>
-        Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") unit.object
-        compiled := compiled ++ module.name ++ "\n"
-      | .error message =>
-        refused := refused ++ module.name ++ "\t" ++ message.replace "\n" " " ++ "\n"
+    match Driver.compileUnit toolchain (Tests.Abi.cDecls module) module with
+    | .ok unit =>
+      Emit.writeObjectFile (System.FilePath.mk dir / s!"{module.name}.o") unit.object
+      compiled := compiled ++ module.name ++ "\n"
+    | .error message =>
+      refused := refused ++ module.name ++ "\t" ++ message.replace "\n" " " ++ "\n"
   IO.FS.writeFile (System.FilePath.mk dir / "compiled") compiled
   IO.FS.writeFile (System.FilePath.mk dir / "refused") refused
   pure 0

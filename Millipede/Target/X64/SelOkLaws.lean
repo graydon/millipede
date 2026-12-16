@@ -80,10 +80,8 @@ theorem stepCode_eq (code : List Instr) (pc : Nat) (state : MachState) :
   cases hget : code[pc]? with
   | none => erw [hget]; rfl
   | some instr =>
-    erw [hget]
-    cases instr <;> simp only [Option.map_map, Function.comp_def, hlabel] <;> try rfl
-    rename_i c l
-    change (c.eval state.flags).bind _ = _
+    erw [hget]; cases instr <;> simp only [Option.map_map, Function.comp_def, hlabel] <;> try rfl
+    rename_i c l; change (c.eval state.flags).bind _ = _
     cases c.eval state.flags with
     | none => rfl
     | some taken => cases taken <;> simp [Option.map_map, Function.comp_def]
@@ -111,27 +109,18 @@ theorem oneStep : target.OneStep := fun _ _ _ _ _ _ _ _ placed hrun hpc hget pla
 /-- An assembled function's first instruction is at offset zero. -/
 theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble instrs = .ok asm) :
     asm.offsets.getD 0 0 = 0 := by
-  unfold assemble at h
-  split at h
-  · cases h
-  rename_i out hout
-  split at h <;> cases h
+  unfold assemble at h; split at h; · cases h
+  rename_i out hout; split at h <;> cases h
   unfold assembleUnchecked at hout
-  simp only [bind, Except.bind, pure, Except.pure] at hout
-  split at hout
-  · cases hout
-  rename_i items _
-  generalize growJumps _ items = grown at hout
-  split at hout
-  · simp [throw, throwThe, MonadExceptOf.throw] at hout
-  split at hout
-  · cases hout
-  rename_i result hresult
-  cases hout
-  -- with no items the loop emits no bytes, and otherwise the first item is at zero
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at hout
+  split at hout; · cases hout
+  rename_i items _; generalize growJumps _ items = grown at hout
+  split at hout; · cases hout
+  split at hout; · cases hout
+  rename_i _ hres; cases hout
   cases grown with
-  | nil => simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hresult; cases hresult; rfl
-  | cons item rest => simp [itemOffsets]
+  | nil => simp only [itemOffsets, List.zip_nil_left, List.forIn_nil] at hres; cases hres; rfl
+  | cons _ _ => simp [itemOffsets]
 
 /-- A register that is neither reserved nor scratch is caller-saved or callee-saved, not both. -/
 theorem saved_ok (r : Reg) : r ∉ regConv.reserved → r ∉ regConv.scratch →
@@ -157,9 +146,7 @@ theorem laws : target.Laws where
   withPc_pc _ := rfl; exec_withPc := exec_withPc
   retAt_withPc _ _ _ := Iff.rfl; trapReady_withPc _ _ _ := Iff.rfl
   branch_withPc instr holds l state addr h := by
-    cases instr <;> simp [target, ctlOf] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rfl
+    cases instr <;> simp [target, ctlOf] at h; obtain ⟨rfl, rfl⟩ := h; rfl
   -- the machine keeps the code
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2.1
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
@@ -174,15 +161,13 @@ theorem laws : target.Laws where
   regNum_lt r := (by cases r <;> decide); saved_ok := saved_ok
   sp_reserved := (by decide); fp_reserved := (by decide); fp_ne_sp := (by decide)
   allocatable_ok := (by decide); argRegs_ok b := (by cases b <;> decide)
-  results_ok := (by decide)
-  saveOrder_ok := (by decide); saveOrder_nodup := (by decide)
+  results_ok := (by decide); saveOrder_ok := (by decide); saveOrder_nodup := (by decide)
   argRegs_nodup b := (by cases b <;> decide); argRegs_long b := (by cases b <;> decide)
   results_nodup := (by decide); calleeSaved_ok := (by decide); temp_scratch := (by decide)
   resultScratch_scratch := (by decide); moveScratch_scratch := (by decide)
   temp_ne_moveScratch := (by decide)
   frameConv_calleeSaved := rfl; frameConv_argRegCount := rfl; frameConv_saves := rfl
   frameConv_syscall _ _ := rfl
-  -- how the target sees control
   ctl_label _ := rfl; ctl_jmp _ := rfl; ctl_call _ := rfl; ctl_trap := rfl; ctl_ret := rfl
 
 end Sel

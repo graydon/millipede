@@ -58,9 +58,11 @@ theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
       by rw [held, zero none], writes_mono (Writes.refl _) (fun _ h => nomatch h) (by simp)⟩
   refine ⟨{ state.setReg .rsp (BitVec.ofNat 64 b) with
       flags := (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).flags, rip := state.rip },
-    fun _ _ h h' => ?_, by simp [MachState.setReg], writes_ripFlags (writes_setReg _ _ _) _ _⟩
-  rw [ite_eq_right_of_eq_false _ _ (eq_false none)]
-  exact .cons _ _ _ _ _ h rfl ((exec_eq _ _).trans (by simp [execPlain, held, eval]; rfl)) (.nil _ h')
+    fun _ _ h h' => by
+      rw [ite_eq_right_of_eq_false _ _ (eq_false none)]
+      exact .cons _ _ _ _ _ h rfl ((exec_eq _ _).trans (by simp [execPlain, held, eval]; rfl))
+        (.nil _ h'),
+    by simp [MachState.setReg], writes_ripFlags (writes_setReg _ _ _) _ _⟩
 
 /-! ## Pushes and pops -/
 
@@ -102,34 +104,29 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Re
         state final
   | [], start, state, ready => ⟨state, .nil _ (spIn_ofNat ready.rsp (by have := ready.room; omega)
       (by simp) (Nat.le_refl _)), ⟨by simpa using ready.rsp, (fun _ h => nomatch h), ready.room,
-      (fun _ h => nomatch h), ready.defined⟩, writes_mono (Writes.refl _) (fun _ h => nomatch h)
-      (by simp)⟩
+      (fun _ h => nomatch h), ready.defined⟩, writes_mono (Writes.refl _) (fun _ h => nomatch h) (by simp)⟩
   | r :: rest, start, state, ready => by
-    have room := ready.room
-    simp only [List.length_cons] at room
+    have room := ready.room; simp only [List.length_cons] at room
     obtain ⟨rNe, held⟩ := ready.held r (by simp)
     have writable : state.mem.writable (top - 8 * (start + 1)) 8 = true :=
       SelTarget.writable_sub ready.writable (by simp; omega) (by simp; omega)
-    -- the first push
-    obtain ⟨first, hfirst⟩ : ∃ first : MachState, first = { stored (state.setReg .rsp
-        (BitVec.ofNat 64 (top - 8 * (start + 1)))) 8 (top - 8 * (start + 1)) (value r) with
-        rip := state.rip } := ⟨_, rfl⟩
+    let first : MachState := { stored (state.setReg .rsp (BitVec.ofNat 64 (top - 8 * (start + 1))))
+      8 (top - 8 * (start + 1)) (value r) with rip := state.rip }
     have ran : execPlain state state.rip (.push r) = some first := by
-      have sub : BitVec.ofNat 64 (top - 8 * start) - 8 = BitVec.ofNat 64 (top - 8 * (start + 1)) := by
-        apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_sub]; omega
+      have sub : BitVec.ofNat 64 (top - 8 * start) - 8 = BitVec.ofNat 64 (top - 8 * (start + 1)) :=
+        BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_sub]; omega)
       simp only [execPlain, MachState.pushOpt, ready.rsp, held, sub, Option.bind_eq_bind,
         Option.bind_some, Option.pure_def, BitVec.toNat_ofNat,
         Nat.mod_eq_of_lt (by omega : top - 8 * (start + 1) < 2 ^ 64)]
-      rw [storeAt_some (value r) (by simpa [MachState.setReg] using writable), hfirst]; rfl
+      rw [storeAt_some (value r) (by simpa [MachState.setReg] using writable)]; rfl
     have firstWrites : target.Writes ([.rsp] : List Reg) [top - 8 * (start + 1)] state first :=
-      hfirst ▸ writes_rip (writes_trans (writes_setReg _ _ _) (writes_stored _ _ _)) _
+      writes_rip (writes_trans (writes_setReg _ _ _) (writes_stored _ _ _)) _
     have firstDefined := firstWrites.defined ready.defined
-    -- the rest
     obtain ⟨final, runRest, done, restWrites⟩ := pushes_run top value rest (start + 1) first
-      ⟨by simp [hfirst, stored, MachState.setReg, MachState.markBytes], fun r' hr' => by
-        obtain ⟨ne, held'⟩ := ready.held r' (by simp [hr'])
-        exact ⟨ne, (writes_kept firstWrites (by simpa using ne)).trans held'⟩, by omega,
-       (SelTarget.access_of_regions firstWrites.regions _ _).2.trans
+      ⟨by simp [first, stored, MachState.setReg, MachState.markBytes], fun r' hr' =>
+          let h := ready.held r' (by simp [hr'])
+          ⟨h.1, (writes_kept firstWrites (by simpa using h.1)).trans h.2⟩,
+        by omega, (SelTarget.access_of_regions firstWrites.regions _ _).2.trans
           (SelTarget.writable_sub ready.writable (by simp; omega) (by simp; omega)), firstDefined⟩
     refine ⟨final, .cons _ _ _ _ _ (spIn_ofNat ready.rsp (by omega) (by simp; omega)
       (Nat.le_refl _)) rfl ran (runRest.widen (by simp; omega) (by omega)),
@@ -138,7 +135,7 @@ theorem pushes_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Re
       writes_mono (writes_trans firstWrites restWrites) (by simp) (fun _ h => h)⟩
     cases i with
     | zero =>
-      rw [loadAt_writes restWrites firstDefined (by simp; omega), hfirst]
+      rw [loadAt_writes restWrites firstDefined (by simp; omega)]
       exact loadAt_stored_same8 _ _ writable
     | succ i =>
       rw [show start + (i + 1) + 1 = start + 1 + i + 1 by omega]
@@ -163,38 +160,36 @@ theorem pops_run (top : Nat) (value : Reg → BitVec 64) : ∀ (regs : List Reg)
       (by have := ready.room; omega) (by simp) (Nat.le_refl _)), by simpa using ready.rsp,
       (fun _ h => nomatch h), writes_mono (Writes.refl _) (fun _ h => nomatch h) (by simp)⟩
   | r :: rest, start, state, ready => by
-    have room := ready.room
-    simp only [List.length_cons] at room
+    have room := ready.room; simp only [List.length_cons] at room
     obtain ⟨mid, runRest, done⟩ := pops_run top value rest (start + 1) state
       ⟨by simpa [Nat.add_assoc, Nat.add_comm 1] using ready.rsp,
        fun r' hr' => ready.notRsp r' (by simp [hr']), by omega, fun i h => by
          have := ready.loads (i + 1) (by simpa using h)
          rwa [show start + (i + 1) + 1 = start + 1 + i + 1 by omega] at this, ready.defined⟩
-    -- the pop of `r`, whose word the pops of the rest kept
     have word : mid.loadAt 8 (top - 8 * (start + 1)) = some (some (value r)) := by
       rw [loadAt_writes done.writes ready.defined (by simp)]; exact ready.loads 0 (by simp)
-    have add : BitVec.ofNat 64 (top - 8 * (start + 1)) + 8#64 = BitVec.ofNat 64 (top - 8 * start) := by
-      apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add]; omega
-    obtain ⟨final, hfinal⟩ : ∃ final : MachState, final = { (mid.setReg .rsp
-        (BitVec.ofNat 64 (top - 8 * start))).setReg r (value r) with rip := mid.rip } := ⟨_, rfl⟩
+    have add : BitVec.ofNat 64 (top - 8 * (start + 1)) + 8#64 = BitVec.ofNat 64 (top - 8 * start) :=
+      BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_add]; omega)
+    let final : MachState :=
+      { (mid.setReg .rsp (BitVec.ofNat 64 (top - 8 * start))).setReg r (value r) with rip := mid.rip }
     have ran : execPlain mid mid.rip (.pop r) = some final := by
-      simp [hfinal, execPlain, MachState.pop, done.rsp, word, add, Nat.mod_eq_of_lt
+      simp [final, execPlain, MachState.pop, done.rsp, word, add, Nat.mod_eq_of_lt
         (by omega : top - 8 * (start + 1) < 2 ^ 64), MachState.setRegOpt, MachState.setReg]
     have rNe := ready.notRsp r (by simp)
     have finalRsp : final.regs .rsp = some (BitVec.ofNat 64 (top - 8 * start)) := by
-      simp [hfinal, MachState.setReg, Ne.symm rNe]
-    have popWrites : target.Writes ([.rsp, r] : List Reg) [] mid final := hfinal ▸
+      simp [final, MachState.setReg, Ne.symm rNe]
+    have popWrites : target.Writes ([.rsp, r] : List Reg) [] mid final :=
       writes_rip (writes_trans (writes_setReg mid .rsp _) (writes_setReg _ r (value r))) mid.rip
     have whole : target.RunsIn (top - 8 * (start + (rest.length + 1))) (top - 8 * start)
         (rest.reverse.map .pop ++ [.pop r]) state final :=
       (runRest.widen (by omega) (by omega)).append (.cons _ _ _ _ _ (spIn_ofNat done.rsp (by omega)
         (by omega) (by omega)) rfl ran (.nil _ (spIn_ofNat finalRsp (by omega) (by omega)
-        (Nat.le_refl _))))
+          (Nat.le_refl _))))
     refine ⟨final, by rw [List.reverse_cons, List.map_append]; exact whole, finalRsp,
       fun r' hr' => ?_, writes_mono (writes_trans done.writes popWrites)
         (fun x hx => by simp at hx ⊢; grind) (by simp)⟩
     by_cases e : r' = r
-    · simp [hfinal, MachState.setReg, e]
+    · simp [final, MachState.setReg, e]
     · exact (writes_kept popWrites (by simpa [e] using ready.notRsp r' hr')).trans
         (done.popped r' (by simpa [e] using hr'))
 
@@ -245,21 +240,19 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
       HeadDone frame top entry headed := by
   have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
   have room := ready.room
-  -- push rbp, then mov rbp, rsp
   obtain ⟨pushed, runRbp, rbpDone, rbpWrites⟩ := pushes_run top (fun r => (entry.regs r).getD 0) [.rbp] 1
     entry ⟨by simpa using ready.rsp, fun r hr => ready.value r (by simp at hr; simp [hr]),
       ⟨by simp; omega, room.2⟩,
       SelTarget.writable_sub ready.writable (by simp; omega) (by simp; omega), ready.defined⟩
   have rbpRsp : pushed.regs .rsp = some (BitVec.ofNat 64 (top - 16)) := by simpa using rbpDone.rsp
-  obtain ⟨framed, hframed⟩ : ∃ framed : MachState,
-      framed = { pushed.setReg .rbp (BitVec.ofNat 64 (top - 16)) with rip := pushed.rip } := ⟨_, rfl⟩
+  let framed : MachState :=
+    { pushed.setReg .rbp (BitVec.ofNat 64 (top - 16)) with rip := pushed.rip }
   have movWrites : target.Writes ([.rbp] : List Reg) [] pushed framed :=
-    hframed ▸ writes_rip (writes_setReg _ _ _) _
+    writes_rip (writes_setReg _ _ _) _
   have runMov := (straight_of_run (code := [.movRR .rbp .rsp]) (final := framed) (by decide)
-    (by simp [hframed, execPlain, rbpRsp])).runsIn
+    (by simp [framed, execPlain, rbpRsp])).runsIn
       (spIn_ofNat rbpRsp (by omega) (Nat.le_refl _) (Nat.le_refl _))
   have framedDefined := movWrites.defined (rbpWrites.defined ready.defined)
-  -- the pushes of the saved registers
   obtain ⟨all, runSaved, savedDone, savedWrites⟩ := pushes_run top (fun r => (entry.regs r).getD 0)
     frame.savedRegs 2 framed ⟨(writes_kept movWrites (by decide)).trans rbpRsp, fun r hr => by
       obtain ⟨ne, ne'⟩ := (by decide : ∀ r ∈ calleeSaved, r ≠ .rsp ∧ r ≠ .rbp) r (ready.saved r hr)
@@ -267,25 +260,20 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
         (by simpa using ne))).trans (ready.value r (by simp [hr])).2⟩, ⟨by omega, room.2⟩,
       (SelTarget.access_of_regions (movWrites.regions.trans rbpWrites.regions) _ _).2.trans
         (SelTarget.writable_sub ready.writable (by omega) (by omega)), framedDefined⟩
-  -- `sub rsp, body` reaches the body's `rsp`
   obtain ⟨headed, runSub, subRsp, subWrites⟩ := adjust_run (op := .sub) (bytes := frame.bodyBytes)
-    (b := top - frame.stackBytes) savedDone.rsp (by
-      simp only [AluOp.eval, Option.some.injEq]
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]
-      omega) (by omega)
+    (b := top - frame.stackBytes) savedDone.rsp
+    (by simp [AluOp.eval]; exact BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_sub]; omega)) (by omega)
   refine ⟨headed, ((runRbp.widen (by simp; omega) (by omega)).append
     (runMov.widen (by omega) (by omega)) |>.append (runSaved.widen (by omega) (by omega))).append
       (runSub _ _ (spIn_ofNat savedDone.rsp (by omega) (by omega) (by omega))
-        (spIn_ofNat subRsp (by omega) (Nat.le_refl _) (by omega))), subRsp, ?_,
-    writes_mono (writes_trans (writes_trans (writes_trans rbpWrites movWrites)
-      savedWrites) subWrites) (by simp) (fun _ h => ?_), fun i h => ?_⟩
-  · rw [writes_kept subWrites (by decide), writes_kept savedWrites (by decide), hframed]
-    simp [MachState.setReg]
-  · simp only [List.append_nil, List.mem_append] at h
-    rcases h with h | h
-    · exact List.mem_cons.mpr (.inl (by simpa using h))
-    · exact List.mem_cons_of_mem _ h
+        (spIn_ofNat subRsp (by omega) (Nat.le_refl _) (by omega))), subRsp,
+    by rw [writes_kept subWrites (by decide), writes_kept savedWrites (by decide)]
+       simp [framed, MachState.setReg],
+    writes_mono (writes_trans (writes_trans (writes_trans rbpWrites movWrites) savedWrites) subWrites)
+      (by simp) (fun _ h => by
+        simp only [List.append_nil, List.mem_append] at h
+        exact h.elim (fun h => List.mem_cons.mpr (.inl (by simpa using h)))
+          (fun h => List.mem_cons_of_mem _ h)), fun i h => ?_⟩
   rw [loadAt_writes subWrites (savedWrites.defined framedDefined) (by simp)]
   cases i with
   | zero =>
@@ -294,8 +282,7 @@ theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
       loadAt_writes movWrites (rbpWrites.defined ready.defined) (by simp)]
     exact rbpDone.loads 0 (by simp)
   | succ i =>
-    rw [show 1 + (i + 1) + 1 = 2 + i + 1 by omega]
-    exact savedDone.loads i (by simpa using h)
+    rw [show 1 + (i + 1) + 1 = 2 + i + 1 by omega]; exact savedDone.loads i (by simpa using h)
 
 /-- **`enter` runs**, as `SelTarget.Patterns.enter_runs` states it, read off `head_run`. -/
 theorem enter_runs : ∀ (frame : Frame) (state : MachState) (top : Nat) (retAddr : BitVec 64),
@@ -346,22 +333,17 @@ theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top :
     stateRsp bytes regions stateDefined
   have ready : EnterReady frame top entry := ⟨rsp, ⟨room, fits⟩, writable, defined, kept, saved⟩
   obtain ⟨headed', ran', done⟩ := head_run ready
-  obtain rfl : headed = headed' :=
-    Option.some.inj ((run_of_runsIn ran).symm.trans (run_of_runsIn ran'))
+  obtain rfl := ran.det ran'
   have stack : frame.stackBytes = frame.bodyBytes + 8 * frame.savedRegs.length + 16 := rfl
-  -- the saved area of `state` reads as `headed`'s
   have same : ∀ a, top - 8 * (frame.savedRegs.length + 2) ≤ a → a + 8 ≤ top →
       state.loadAt 8 a = headed.loadAt 8 a := fun a lo hi =>
     loadAt_congr (regions.trans done.writes.regions.symm)
       (fun i _ => bytes _ (by simp [inRange]; omega))
       (fun i _ => (stateDefined _).trans (done.writes.defined defined _).symm)
-  -- release the body, then pop the saved registers and `rbp`
   obtain ⟨released, runAdd, addRsp, addWrites⟩ := adjust_run (op := .add) (bytes := frame.bodyBytes)
-    (b := top - 8 * (1 + (Reg.rbp :: frame.savedRegs).length)) stateRsp (by
-      simp only [AluOp.eval, Option.some.injEq]
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_add, BitVec.toNat_ofNat, List.length_cons]
-      omega) (by simp; omega)
+    (b := top - 8 * (1 + (Reg.rbp :: frame.savedRegs).length)) stateRsp
+    (by simp [AluOp.eval]; exact BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_add]; omega))
+    (by simp; omega)
   obtain ⟨next, runPops, popsDone⟩ := pops_run top (fun r => (entry.regs r).getD 0)
     (Reg.rbp :: frame.savedRegs) 1 released ⟨addRsp, fun r hr => (ready.value r hr).1,
       ⟨by simp; omega, fits⟩, fun i h => by
@@ -369,9 +351,10 @@ theorem leave_runs : ∀ (frame : Frame) (entry headed state : MachState) (top :
         exact done.loads i h, addWrites.defined stateDefined⟩
   have writes := writes_trans addWrites popsDone.writes
   have nextRsp : next.regs .rsp = some (BitVec.ofNat 64 (top - 8)) := by simpa using popsDone.rsp
-  have code : leave frame = (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes])
-      ++ ((Reg.rbp :: frame.savedRegs).reverse.map .pop : List Instr) := by simp [leave]
-  refine ⟨next, code ▸ (runAdd _ _ (spIn_ofNat stateRsp (by omega) (Nat.le_refl _) (by omega))
+  refine ⟨next, (by simp [leave] : leave frame =
+      (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
+        ((Reg.rbp :: frame.savedRegs).reverse.map .pop : List Instr)) ▸ (runAdd _ _
+      (spIn_ofNat stateRsp (by omega) (Nat.le_refl _) (by omega))
       (spIn_ofNat addRsp (by omega) (by simp; omega) (by simp))).append
       (runPops.widen (by simp; omega) (by omega)), nextRsp, ?_,
     fun r hr => (popsDone.popped r hr).trans (ready.value r hr).2.symm,

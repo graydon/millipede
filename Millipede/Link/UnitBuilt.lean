@@ -186,14 +186,15 @@ theorem lookup_fns {sym : String} {sig : Sig} :
     · obtain ⟨f, member, named, signed⟩ := lookup_fns found
       exact ⟨f, List.mem_cons_of_mem _ member, named, signed⟩
 
-/-- The code that passes `checkCodeCalls` for a target of Linux calls only the functions its term
-calls, of Millipede or of C. -/
-theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Instr (Lin.Loc L.Reg))}
-    (checked : checkCodeCalls L.toolchain core code = .ok ()) :
+/-- The code that passes `checkCodeCalls` for a toolchain calls only the functions its term calls,
+of Millipede or of C, or the functions through which the operating system takes system calls. -/
+theorem checkCodeCalls_os {toolchain : Toolchain} {core : Fn}
+    {code : List (Lin.Instr (Lin.Loc toolchain.Reg))}
+    (checked : checkCodeCalls toolchain core code = .ok ()) :
     ∀ sym ∈ Backend.callSyms code,
-      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := by
+      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) ∨
+        sym ∈ (toolchain.os.serviceCalls.getD []).map (·.2) := by
   intro sym member
-  have services : L.toolchain.os.serviceCalls = none := rfl
   simp only [checkCodeCalls] at checked
   split at checked
   · cases checked
@@ -202,6 +203,15 @@ theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Inst
     simp only [Bool.not_eq_true', Bool.or_eq_false_iff,
       List.any_eq_false, beq_iff_eq] at this
     grind [List.contains_iff_mem]
+
+/-- The code that passes `checkCodeCalls` for a target of Linux calls only the functions its term
+calls, of Millipede or of C. -/
+theorem checkCodeCalls_linux {L : LinkTarget} {core : Fn} {code : List (Lin.Instr (Lin.Loc L.Reg))}
+    (checked : checkCodeCalls L.toolchain core code = .ok ()) :
+    ∀ sym ∈ Backend.callSyms code,
+      sym ∈ core.body.callees ∨ sym ∈ (Lower.externSites core.body).map (·.1) := by
+  intro sym member
+  simpa [LinkTarget.toolchain, Os.linux] using checkCodeCalls_os checked sym member
 
 /-- Each function a body that an import publishes calls is declared by an import that is not
 generic, when the imports pass `checkPublishedCalls`. -/
