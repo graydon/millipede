@@ -48,6 +48,18 @@ theorem Val.set_append : ∀ (v : Val) (a b : List Nat) (x : Val),
       simp only [Option.bind_some]
       cases u.set b x <;> rfl
 
+private theorem Val.set_cons_some {elems : List Val} {k : Nat} {rest : List Nat} {x v' : Val}
+    (h : Val.set (.agg elems) (k :: rest) x = some v') :
+    ∃ elem elem', elems[k]? = some elem ∧ elem.set rest x = some elem' ∧
+      v' = .agg (elems.set k elem') := by
+  simp only [Val.set] at h
+  cases hk : elems[k]? with
+  | none => simp [hk] at h
+  | some elem =>
+    cases hs : elem.set rest x with
+    | none => simp [hk, hs] at h
+    | some elem' => simp only [hk, hs, Option.some.injEq] at h; exact ⟨elem, elem', rfl, hs, h.symm⟩
+
 /-- A part just replaced reads as its replacement. -/
 theorem Val.get_set_self : ∀ (v : Val) (sel : List Nat) (x v' : Val), v.set sel x = some v' →
     v'.get sel = some x
@@ -55,16 +67,9 @@ theorem Val.get_set_self : ∀ (v : Val) (sel : List Nat) (x v' : Val), v.set se
   | v, k :: rest, x, v', h => by
     cases v with
     | agg elems =>
-      simp only [Val.set] at h
-      cases found : elems[k]? with
-      | none => simp [found] at h
-      | some elem =>
-        cases set : elem.set rest x with
-        | none => simp [found, set] at h
-        | some elem' =>
-          simp only [found, set, Option.some.injEq] at h; subst h
-          simp only [Val.get, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1]
-          exact Val.get_set_self elem rest x elem' set
+      obtain ⟨elem, elem', found, set, rfl⟩ := Val.set_cons_some h
+      simp only [Val.get, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1]
+      exact Val.get_set_self elem rest x elem' set
     | _ => simp [Val.set] at h
 
 /-- Replacing a part twice is replacing it with the second value. -/
@@ -74,17 +79,10 @@ theorem Val.set_set_self : ∀ (v : Val) (sel : List Nat) (x y v' : Val), v.set 
   | v, k :: rest, x, y, v', h => by
     cases v with
     | agg elems =>
-      simp only [Val.set] at h
-      cases found : elems[k]? with
-      | none => simp [found] at h
-      | some elem =>
-        cases set : elem.set rest x with
-        | none => simp [found, set] at h
-        | some elem' =>
-          simp only [found, set, Option.some.injEq] at h; subst h
-          simp only [Val.set, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1, found,
-            Val.set_set_self elem rest x y elem' set]
-          cases elem.set rest y <;> simp [List.set_set]
+      obtain ⟨elem, elem', found, set, rfl⟩ := Val.set_cons_some h
+      simp only [Val.set, List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1, found,
+        Val.set_set_self elem rest x y elem' set]
+      cases elem.set rest y <;> simp [List.set_set]
     | _ => simp [Val.set] at h
 
 theorem State.set_append {st : State} {root : Nat} {a b : List Nat} {x : Val} :
@@ -105,6 +103,10 @@ theorem State.get_append {st : State} {root : Nat} {a b : List Nat} :
   simp only [State.get]
   cases st.cellAt root <;> simp [Val.get_append]
 
+private theorem cellAt_lt {st : State} {level : Nat} {v : Val} (h : st.cellAt level = some v) :
+    level < st.cells.length := by
+  simp only [State.cellAt] at h; split at h <;> first | assumption | cases h
+
 theorem State.cellAt_set_self {st st' : State} {path : Path} {v : Val}
     (h : st.set path v = some st') :
     ∃ cell cell', st.cellAt path.root = some cell ∧ cell.set path.sel v = some cell' ∧
@@ -118,8 +120,7 @@ theorem State.cellAt_set_self {st st' : State} {path : Path} {v : Val}
     | none => simp [found, set] at h
     | some cell' =>
       simp only [found, set, Option.some.injEq] at h; subst h
-      have lt : path.root < st.cells.length := by
-        simp only [State.cellAt] at found; split at found <;> first | omega | cases found
+      have lt := cellAt_lt found
       refine ⟨cell, cell', rfl, set, ?_, rfl, rfl, rfl⟩
       simp only [State.cellAt, List.length_set, ite_eq_left lt]
       exact List.getElem?_set_self (by omega)
@@ -147,37 +148,29 @@ theorem cellAt_above {st : State} {above : List Val} {level : Nat} (lt : level <
 theorem root_lt {st : State} {path : Path} {v : Val} (h : st.get path = some v) :
     path.root < st.cells.length := by
   simp only [State.get] at h
-  split at h
-  · rename_i found
-    simp only [State.cellAt] at found
-    split at found <;> first | assumption | cases found
-  · cases h
+  cases found : st.cellAt path.root with
+  | none => simp [found] at h
+  | some _ => exact cellAt_lt found
+
+private theorem cellAt_above_eq {s st : State} {above : List Val} {level : Nat}
+    (cells : s.cells = above ++ st.cells) (lt : level < st.cells.length) :
+    s.cellAt level = st.cellAt level := by
+  rw [show s.cellAt level = ({ st with cells := above ++ st.cells } : State).cellAt level
+    by simp only [State.cellAt, cells]]
+  exact cellAt_above lt
 
 /-- A path into the cells below reads the same value with more cells above them. -/
 theorem get_above {s st : State} {above : List Val} {path : Path} {v : Val}
     (cells : s.cells = above ++ st.cells) (h : st.get path = some v) : s.get path = some v := by
-  have same : s.cellAt path.root = st.cellAt path.root := by
-    rw [show s.cellAt path.root = ({ st with cells := above ++ st.cells } : State).cellAt path.root
-      by simp only [State.cellAt, cells]]
-    exact cellAt_above (root_lt h)
-  simp only [State.get, same]; exact h
+  simp only [State.get, cellAt_above_eq cells (root_lt h)]; exact h
 
 /-- A path into the cells below writes them alike with more cells above them. -/
 theorem set_above {s st st' : State} {above : List Val} {path : Path} {v : Val}
     (cells : s.cells = above ++ st.cells) (h : st.set path v = some st') :
     s.set path v = some { s with cells := above ++ st'.cells } := by
-  have lt : path.root < st.cells.length := by
-    simp only [State.set] at h
-    split at h
-    · rename_i found
-      simp only [State.cellAt] at found
-      split at found <;> first | assumption | cases found
-    · cases h
-  have same : s.cellAt path.root = st.cellAt path.root := by
-    rw [show s.cellAt path.root = ({ st with cells := above ++ st.cells } : State).cellAt path.root
-      by simp only [State.cellAt, cells]]
-    exact cellAt_above lt
-  simp only [State.set, same] at h ⊢
+  obtain ⟨_, _, found, _⟩ := State.cellAt_set_self h
+  have lt := cellAt_lt found
+  simp only [State.set, cellAt_above_eq cells lt] at h ⊢
   split at h <;> try cases h
   split at h <;> cases h
   simp only [cells, List.length_append, Option.some.injEq, State.mk.injEq, and_true]
@@ -320,9 +313,12 @@ def Room (embed : Embed) (k : Nat) (st : State) : Prop :=
 
 theorem at?_eq_some {embed : Embed} {level : Nat} {w : Window} :
     embed.at? level = some w ↔ embed.window = some w ∧ w.level = level := by
-  simp only [at?]
-  cases embed.window <;> simp [Option.filter]
-  grind
+  cases h : embed.window with
+  | none => simp [at?, h]
+  | some w' =>
+    by_cases eq : w'.level = level <;> simp [at?, h, Option.filter, eq]
+    · rintro rfl; exact eq
+    · rintro rfl eq'; exact eq eq'
 
 theorem okVals_iff (embed : Embed) : ∀ vs : List Val,
     embed.okVals vs = true ↔ ∀ v ∈ vs, embed.okVal v = true
@@ -415,20 +411,11 @@ theorem okVal_set (embed : Embed) : ∀ (sel : List Nat) (v new u : Val), embed.
     cases v <;> simp only [Val.set, reduceCtorEq] at h
     rename_i elems
     have all := (okVals_iff embed elems).mp (by simpa [okVal] using ok)
-    cases found : elems[k]? with
-    | none => simp [found] at h
-    | some elem =>
-      cases set : elem.set rest new with
-      | none => simp [found, set] at h
-      | some elem' =>
-        simp only [found, set, Option.some.injEq] at h; subst h
-        have okElem := okVal_set embed rest elem new elem'
-          (all _ (List.mem_of_getElem? found)) okNew set
-        simp only [okVal, okVals_iff]
-        intro x member
-        rcases List.mem_or_eq_of_mem_set member with member | rfl
-        · exact all x member
-        · exact okElem
+    obtain ⟨elem, elem', found, set, rfl⟩ := Val.set_cons_some h
+    have okElem := okVal_set embed rest elem new elem' (all _ (List.mem_of_getElem? found)) okNew set
+    simp only [okVal, okVals_iff]
+    intro x member
+    exact (List.mem_or_eq_of_mem_set member).elim (all x) (· ▸ okElem)
 
 /-! ### The frame's cells -/
 
@@ -700,8 +687,7 @@ theorem set_run {α : Type} {arr mid tail : List α} {s k : Nat} {x : α} (fits 
 theorem State.cellAt_set_ne {st st' : State} {path : Path} {v : Val} (h : st.set path v = some st')
     {level : Nat} (ne : level ≠ path.root) : st'.cellAt level = st.cellAt level := by
   obtain ⟨_, _, found, _, _, cells, _⟩ := State.cellAt_set_self h
-  have lt : path.root < st.cells.length := by
-    simp only [State.cellAt] at found; split at found <;> first | omega | cases found
+  have lt := cellAt_lt found
   simp only [State.cellAt, cells, List.length_set]
   split
   · rw [List.getElem?_set_ne (by omega)]
@@ -734,12 +720,33 @@ theorem Holds.getWindow {embed : Embed} {small big : State} (holds : embed.Holds
     have atw : embed.at? w.level = some w := at?_eq_some.mpr ⟨hw, rfl⟩
     simp only [path, atw, shiftSel]
     refine get_above (st := ⟨low, [], 0⟩) (above := embed.frame small.cells) cells ?_
-    have whole : (⟨low, [], 0⟩ : State).get ⟨w.array.root, w.array.sel⟩ = some _ :=
-      State.get_set_self set
-    rw [State.get_append, whole]
+    rw [State.get_append, State.get_set_self set]
     simp only [Option.bind_some, Val.get]
     rw [getElem?_run (mid := elems.map embed.val) sle (by simpa using klt)]
     simp [found, get_val, h]
+
+private theorem Holds.replaceWindow {embed : Embed} {small big small' : State}
+    (holds : embed.Holds small big) {w : Window} (hw : embed.window = some w)
+    {elems arr : List Val} (elems' : List Val)
+    (cell : small.cellAt w.level = some (.agg elems))
+    (got : (⟨embed.below, [], 0⟩ : State).get w.array = some (.agg arr))
+    (fits : w.len = 0 ∨ w.start + w.len ≤ arr.length)
+    (got' : small'.cellAt w.level = some (.agg elems')) (len' : elems'.length = w.len)
+    (cells' : small'.cells = small.cells.set (small.cells.length - 1 - w.level) (.agg elems'))
+    (world' : small'.world = small.world) (steps' : small'.steps = small.steps) :
+    ∃ low'', (⟨embed.below, [], 0⟩ : State).set w.array (.agg (arr.take w.start ++
+      elems'.map embed.val ++ arr.drop (w.start + w.len))) = some ⟨low'', [], 0⟩ ∧
+      embed.Holds small' { big with cells := embed.frame small.cells ++ low'' } := by
+  obtain ⟨⟨low'', world'', steps''⟩, set'', hw'', hs''⟩ := State.set_of_get got
+    (.agg (arr.take w.start ++ elems'.map embed.val ++ arr.drop (w.start + w.len)))
+  simp only at hw'' hs''; subst hw'' hs''
+  refine ⟨low'', set'', ⟨⟨low'', ?_, ?_⟩, by simp [world', holds.world], by simp [steps', holds.steps]⟩⟩
+  · have lt := cellAt_lt cell
+    have atw : embed.at? w.level = some w := at?_eq_some.mpr ⟨hw, rfl⟩
+    rw [cells', frame_set_window embed small.cells _ _ (by omega)
+      (by rw [show small.cells.length - 1 - (small.cells.length - 1 - w.level) = w.level
+        by omega, atw]; rfl)]
+  · simp only [Low, hw]; exact ⟨_, arr, got', len', got, fits, set''⟩
 
 theorem Holds.setWindow {embed : Embed} {small big small' : State}
     (holds : embed.Holds small big) {w : Window} (hw : embed.window = some w) {k : Nat}
@@ -751,43 +758,21 @@ theorem Holds.setWindow {embed : Embed} {small big small' : State}
   obtain ⟨elems, arr, cell, len, got, fits, set⟩ := lowOk
   obtain ⟨c, c', found, setCell, got', cells', world', steps'⟩ := State.cellAt_set_self h
   simp only [cell, Option.some.injEq] at found; subst found
-  simp only [Val.set] at setCell
-  cases foundK : elems[k]? with
-  | none => simp [foundK] at setCell
-  | some e =>
-    cases setE : e.set rest v with
-    | none => simp [foundK, setE] at setCell
-    | some e' =>
-      simp only [foundK, setE, Option.some.injEq] at setCell; subst setCell
-      have klt := (List.getElem?_eq_some_iff.mp foundK).1
-      have sle : w.start ≤ arr.length := by rcases fits with z | le <;> omega
-      have atw : embed.at? w.level = some w := at?_eq_some.mpr ⟨hw, rfl⟩
-      -- the caller's array is written again, with the element replaced
-      obtain ⟨st'', set'', world'', steps''⟩ := State.set_of_get got
-        (.agg (arr.take w.start ++ (elems.set k e').map embed.val ++ arr.drop (w.start + w.len)))
-      obtain ⟨low'', _, _⟩ := st''
-      simp only at world'' steps''; subst world'' steps''
-      have whole : (⟨low, [], 0⟩ : State).get ⟨w.array.root, w.array.sel⟩ = some _ :=
-        State.get_set_self set
-      have lowSet : (⟨low, [], 0⟩ : State).set
-          ⟨w.array.root, w.array.sel ++ (w.start + k) :: rest⟩ (embed.val v) =
-          some ⟨low'', [], 0⟩ := by
-        have klt' : k < (elems.map embed.val).length := by simpa using klt
-        rw [State.set_append, whole]
-        simp only [Option.bind_some, Val.set]
-        rw [getElem?_run sle klt']
-        simp only [List.getElem?_map, foundK, Option.map_some, set_val, setE, Option.map_some,
-          Option.bind_some]
-        rw [set_run sle klt', ← List.map_set, State.set_set_self set, ← set'']
-      refine ⟨_, by simp only [path, atw, shiftSel]; exact set_above (st := ⟨low, [], 0⟩) cells lowSet,
-        ⟨⟨low'', ?_, ?_⟩, by simp [world', holds.world], by simp [steps', holds.steps]⟩⟩
-      · have lt : w.level < small.cells.length := by
-          simp only [State.cellAt] at cell; split at cell <;> first | omega | cases cell
-        rw [cells', frame_set_window embed small.cells _ _ (by omega)
-          (by rw [show small.cells.length - 1 - (small.cells.length - 1 - w.level) = w.level
-            by omega, atw]; rfl)]
-      · simp only [Low, hw]
-        exact ⟨_, arr, got', by simp [len], got, fits, set''⟩
+  obtain ⟨e, e', foundK, setE, rfl⟩ := Val.set_cons_some setCell
+  have klt := (List.getElem?_eq_some_iff.mp foundK).1
+  have sle : w.start ≤ arr.length := by rcases fits with z | le <;> omega
+  have atw : embed.at? w.level = some w := at?_eq_some.mpr ⟨hw, rfl⟩
+  obtain ⟨low'', set'', holds'⟩ := holds.replaceWindow hw (elems.set k e') cell got fits
+    got' (by simp [len]) cells' world' steps'
+  have lowSet : (⟨low, [], 0⟩ : State).set
+      ⟨w.array.root, w.array.sel ++ (w.start + k) :: rest⟩ (embed.val v) = some ⟨low'', [], 0⟩ := by
+    have klt' : k < (elems.map embed.val).length := by simpa using klt
+    rw [State.set_append, State.get_set_self set]
+    simp only [Option.bind_some, Val.set]
+    rw [getElem?_run sle klt']
+    simp only [List.getElem?_map, foundK, Option.map_some, set_val, setE, Option.bind_some]
+    rw [set_run sle klt', ← List.map_set, State.set_set_self set, ← set'']
+  exact ⟨_, by simp only [path, atw, shiftSel]; exact set_above (st := ⟨low, [], 0⟩) cells lowSet, holds'⟩
 
 theorem Holds.get {embed : Embed} {small big : State} (holds : embed.Holds small big) {p : Path}
     {v : Val} (h : small.get p = some v) (notWhole : embed.whole p = false) :
@@ -816,8 +801,7 @@ theorem Holds.set {embed : Embed} {small big small' : State} (holds : embed.Hold
     obtain ⟨low, cells, lowOk⟩ := holds.cells
     have lowLen := lowOk.length
     obtain ⟨cell, cell', found, setCell, _, cells', world', steps'⟩ := State.cellAt_set_self h
-    have lt : p.root < small.cells.length := by
-      simp only [State.cellAt] at found; split at found <;> first | omega | cases found
+    have lt := cellAt_lt found
     have bigAt := holds.cellAt atp
     rw [found] at bigAt
     simp only [path, atp, State.set, bigAt, Option.map_some, set_val, setCell]
@@ -845,56 +829,38 @@ theorem Holds.resolve {embed : Embed} {small big : State} (holds : embed.Holds s
     ∀ {p : Place} {path : Path}, inScopePlace k p = true → p.resolve width small = some path →
       p.resolve width big = some (embed.path path) ∧ embed.whole path = false
   | .var idx, path, scope, h => by
-    simp only [inScopePlace, decide_eq_true_eq] at scope
-    simp only [Place.resolve] at h ⊢
+    simp only [inScopePlace, decide_eq_true_eq] at scope; simp only [Place.resolve] at h ⊢
     split at h <;> cases h
     obtain ⟨low, cells, lowOk⟩ := holds.cells
-    have lowLen := lowOk.length
-    have free := at?_var room scope
-    simp only [cells, List.length_append, frame_length, lowLen]
-    rw [ite_eq_left (by omega)]
+    have lowLen := lowOk.length; have free := at?_var room scope
+    simp only [cells, List.length_append, frame_length, lowLen]; rw [ite_eq_left (by omega)]
     refine ⟨?_, by simp [whole, free]⟩
-    simp only [Embed.path, free, Option.some.injEq, Path.mk.injEq, and_true]
-    omega
+    simp only [Embed.path, free, Option.some.injEq, Path.mk.injEq, and_true]; omega
   | .field base k', path, scope, h => by
-    simp only [inScopePlace] at scope
-    simp only [Place.resolve] at h ⊢
+    simp only [inScopePlace] at scope; simp only [Place.resolve] at h ⊢
     split at h <;> cases h
-    rename_i p0 found
-    obtain ⟨found', notWhole⟩ := holds.resolve room fine scope found
-    rw [found']
-    exact ⟨by rw [path_field notWhole], whole_extend embed p0 k'⟩
+    obtain ⟨found', notWhole⟩ := holds.resolve room fine scope ‹_›
+    rw [found']; exact ⟨by rw [path_field notWhole], whole_extend embed _ k'⟩
   | .deref base, path, scope, h => by
-    simp only [inScopePlace] at scope
-    simp only [Place.resolve] at h ⊢
-    split at h <;> try cases h
-    rename_i p0 found
-    obtain ⟨found', notWhole⟩ := holds.resolve room fine scope found
-    rw [found']; dsimp only
-    split at h <;> try cases h
-    rename_i target got
-    rw [holds.get got notWhole]
-    refine ⟨rfl, ?_⟩
-    simpa [okVal] using fine_get fine got
+    simp only [inScopePlace] at scope; simp only [Place.resolve] at h ⊢
+    split at h <;> (try cases h)
+    obtain ⟨found', notWhole⟩ := holds.resolve room fine scope ‹_›
+    rw [found']; dsimp only; split at h <;> (try cases h)
+    rename_i _ got; rw [holds.get got notWhole]
+    exact ⟨rfl, by simpa [okVal] using fine_get fine got⟩
   | .index base a, path, scope, h => by
-    simp only [inScopePlace, Bool.and_eq_true] at scope
-    simp only [Place.resolve] at h ⊢
-    split at h <;> try cases h
+    simp only [inScopePlace, Bool.and_eq_true] at scope; simp only [Place.resolve] at h ⊢
+    split at h <;> (try cases h)
     rename_i p0 i found index
     obtain ⟨found', notWhole⟩ := holds.resolve room fine scope.1 found
     rw [found', holds.scalar room scope.2 index]; dsimp only
-    split at h <;> try cases h
-    · rename_i elems got
-      rw [holds.get got notWhole]
-      simp only [val, vals_eq, List.length_map]
-      split at h <;> cases h
-      rw [ite_eq_left ‹_›]
+    split at h <;> (try cases h)
+    · rw [holds.get ‹_› notWhole]; simp only [val, vals_eq, List.length_map]
+      split at h <;> cases h; rw [ite_eq_left ‹_›]
       exact ⟨by rw [path_field notWhole], whole_extend embed p0 i⟩
     · rename_i array start len got
-      rw [holds.get got notWhole]
-      simp only [val]
-      split at h <;> cases h
-      rw [ite_eq_left ‹_›]
+      rw [holds.get got notWhole]; simp only [val]
+      split at h <;> cases h; rw [ite_eq_left ‹_›]
       exact ⟨by rw [path_index, Nat.add_assoc], whole_extend embed array (start + i)⟩
 
 theorem isPrefixOf_append : ∀ (l a b : List Nat), (l ++ a).isPrefixOf (l ++ b) = a.isPrefixOf b
@@ -908,25 +874,17 @@ theorem Holds.disjoint {embed : Embed} {small big : State} (holds : embed.Holds 
   obtain ⟨low, _, lowOk⟩ := holds.cells
   have below : ∀ w, embed.window = some w → w.array.root < embed.below.length :=
     fun w hw => lowOk.array_lt hw
-  obtain ⟨pr, ps⟩ := p
-  obtain ⟨qr, qs⟩ := q
+  obtain ⟨pr, ps⟩ := p; obtain ⟨qr, qs⟩ := q
   simp only [Path.disjoint, Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not,
-    Bool.not_true, Bool.or_eq_false_iff] at apart ⊢
-  simp only [path]
+    Bool.not_true, Bool.or_eq_false_iff, path] at apart ⊢
   cases ap : embed.at? pr <;> cases aq : embed.at? qr
-  · simp only; rcases apart with ne | h
-    · left; omega
-    · right; exact h
-  · rename_i w; obtain ⟨hw, _⟩ := at?_eq_some.mp aq; left; have := below w hw; simp only; omega
-  · rename_i w; obtain ⟨hw, _⟩ := at?_eq_some.mp ap; left; have := below w hw; simp only; omega
-  · rename_i w w'
-    obtain ⟨hw, lp⟩ := at?_eq_some.mp ap
-    obtain ⟨hw', lq⟩ := at?_eq_some.mp aq
-    rw [hw] at hw'; cases hw'
-    right
+  · simp only; exact apart.elim (fun ne => .inl (by omega)) .inr
+  · obtain ⟨hw, _⟩ := at?_eq_some.mp aq; left; have := below _ hw; simp only; omega
+  · obtain ⟨hw, _⟩ := at?_eq_some.mp ap; left; have := below _ hw; simp only; omega
+  · obtain ⟨hw, lp⟩ := at?_eq_some.mp ap; obtain ⟨hw', lq⟩ := at?_eq_some.mp aq
+    rw [hw] at hw'; cases hw'; right
     simp only [whole, ap, aq, Option.isSome_some, Bool.true_and, List.isEmpty_eq_false_iff] at pNot qNot
-    rcases apart with ne | h
-    · omega
+    rcases apart with ne | h; · omega
     obtain ⟨x, xs, rfl⟩ := List.exists_cons_of_ne_nil pNot
     obtain ⟨y, ys, rfl⟩ := List.exists_cons_of_ne_nil qNot
     simpa [shiftSel, isPrefixOf_append, List.isPrefixOf] using h
@@ -940,6 +898,29 @@ theorem take_drop_run {α : Type} {arr mid tail : List α} {s start len : Nat}
   rw [List.append_assoc, List.drop_append, List.drop_eq_nil_of_le (by omega), short,
     Nat.add_sub_cancel_left, List.nil_append, List.drop_append_of_le_length (by omega),
     List.take_append_of_le_length (by simp; omega)]
+
+private theorem Holds.windowArray {embed : Embed} {small big : State}
+    (holds : embed.Holds small big) {array : Path} {start len : Nat} {elems : List Val}
+    (ok : embed.okVal (.slice array start len) = true)
+    (wh : embed.whole array = true) (got : small.get array = some (.agg elems)) :
+    ∃ w low arr, embed.window = some w ∧ array = ⟨w.level, []⟩ ∧ embed.at? w.level = some w ∧
+      start + len ≤ w.len ∧ elems.length = w.len ∧ small.cellAt w.level = some (.agg elems) ∧
+      big.cells = embed.frame small.cells ++ low ∧
+      (⟨embed.below, [], 0⟩ : State).get w.array = some (.agg arr) ∧
+      (w.len = 0 ∨ w.start + w.len ≤ arr.length) ∧
+      (⟨embed.below, [], 0⟩ : State).set w.array (.agg (arr.take w.start ++ elems.map embed.val ++
+        arr.drop (w.start + w.len))) = some ⟨low, [], 0⟩ := by
+  obtain ⟨root, sel⟩ := array
+  simp only [whole, Bool.and_eq_true, Option.isSome_iff_exists, List.isEmpty_iff] at wh
+  obtain ⟨⟨w, atw⟩, selNil⟩ := wh
+  obtain ⟨hw, lvl⟩ := at?_eq_some.mp atw
+  subst lvl selNil
+  simp only [okVal, atw, decide_eq_true_eq] at ok
+  obtain ⟨low, cells, lowOk⟩ := holds.cells
+  simp only [Low, hw] at lowOk
+  obtain ⟨elems', arr, cell, len', gotA, fits, set⟩ := lowOk
+  simp only [State.get, cell, Val.get, Option.some.injEq, Val.agg.injEq] at got; subst got
+  exact ⟨w, low, arr, hw, rfl, atw, ok, len', cell, cells, gotA, fits, set⟩
 
 theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed.Holds small big)
     {ty : Ty} {v x : Val} (ok : embed.okVal v = true) (h : small.passArg ty v = some x) :
@@ -960,16 +941,9 @@ theorem Holds.passArg {embed : Embed} {small big : State} (holds : embed.Holds s
     · rw [holds.get got wh, offset_of_whole wh]
       simp [val, List.map_drop, List.map_take]
     -- a slice of the window's cell reads the run of the caller's array
-    obtain ⟨root, sel⟩ := array
-    simp only [whole, Bool.and_eq_true, Option.isSome_iff_exists, List.isEmpty_iff] at wh
-    obtain ⟨⟨w, atw⟩, selNil⟩ := wh
-    obtain ⟨hw, lvl⟩ := at?_eq_some.mp atw
-    subst lvl selNil
-    simp only [okVal, atw, decide_eq_true_eq] at ok
-    obtain ⟨low, cells, lowOk⟩ := holds.cells
-    simp only [Low, hw] at lowOk
-    obtain ⟨elems', arr, cell, len', _, fits, set⟩ := lowOk
-    simp only [State.get, cell, Val.get, Option.some.injEq, Val.agg.injEq] at got; subst got
+    obtain ⟨w, low, arr, _, arrEq, atw, ok, len', _, cells, _, fits, set⟩ :=
+      holds.windowArray ok wh got
+    subst arrEq
     have whole : (⟨low, [], 0⟩ : State).get w.array = some _ := State.get_set_self set
     simp only [path, offset, atw, shiftSel, List.append_nil]
     rw [get_above (st := ⟨low, [], 0⟩) cells whole]
@@ -1016,7 +990,7 @@ theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed
     ∃ big', big.writeArg (embed.val v) (embed.val final) = some big' ∧ embed.Holds small' big' ∧
       embed.Fine small' := by
   cases v with
-  | ref target =>
+  | ref _ =>
     simp only [State.writeArg] at h
     obtain ⟨big', set, holds'⟩ := holds.set h (by simpa [okVal] using okV)
     exact ⟨big', set, holds', fine.set okF h⟩
@@ -1024,11 +998,9 @@ theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed
     cases final with
     | agg new =>
       simp only [State.writeArg] at h
-      split at h
-      case h_2 => cases h
+      split at h <;> (try cases h)
       rename_i elems got
-      split at h
-      case isFalse => cases h
+      split at h <;> (try cases h)
       rename_i newLen
       have fine' := fine.set (okVal_splice (fine_get fine got) okF) h
       cases wh : embed.whole array
@@ -1037,55 +1009,27 @@ theorem Holds.writeArg {embed : Embed} {small big small' : State} (holds : embed
         simp only [State.writeArg, val, vals_eq, holds.get got wh, offset_of_whole wh,
           Nat.zero_add, List.length_map, newLen, ↓reduceIte]
         simpa [val, List.map_take, List.map_drop] using set
-      -- the window's cell as a whole: write the run of the caller's array
-      obtain ⟨root, sel⟩ := array
-      simp only [whole, Bool.and_eq_true, Option.isSome_iff_exists, List.isEmpty_iff] at wh
-      obtain ⟨⟨w, atw⟩, selNil⟩ := wh
-      obtain ⟨hw, lvl⟩ := at?_eq_some.mp atw
-      subst lvl selNil
-      simp only [okVal, atw, decide_eq_true_eq] at okV
-      obtain ⟨low, cells, lowOk⟩ := holds.cells
-      simp only [Low, hw] at lowOk
-      obtain ⟨elems', arr, cell, len', gotA, fits, set⟩ := lowOk
-      simp only [State.get, cell, Val.get, Option.some.injEq, Val.agg.injEq] at got; subst got
-      have whole : (⟨low, [], 0⟩ : State).get w.array = some _ := State.get_set_self set
-      obtain ⟨cellOld, cellNew, found, setCell, got', cells', world', steps'⟩ :=
-        State.cellAt_set_self h
-      simp only [Val.set, Option.some.injEq] at setCell; subst setCell
-      have lenE : (elems'.take start ++ new ++ elems'.drop (start + len)).length = w.len := by
-        simp; omega
-      obtain ⟨st'', set'', world'', steps''⟩ := State.set_of_get gotA (.agg (arr.take w.start ++
-        (elems'.take start ++ new ++ elems'.drop (start + len)).map embed.val ++
-        arr.drop (w.start + w.len)))
-      obtain ⟨low'', _, _⟩ := st''
-      simp only at world'' steps''; subst world'' steps''
-      have lowSet : (⟨low, [], 0⟩ : State).set w.array
-          (.agg ((arr.take w.start ++ elems'.map embed.val ++ arr.drop (w.start + w.len)).take
-              (w.start + start) ++ new.map embed.val ++
-            (arr.take w.start ++ elems'.map embed.val ++ arr.drop (w.start + w.len)).drop
-              (w.start + start + len))) = some ⟨low'', [], 0⟩ := by
-        have fitsRun : (elems'.map embed.val).length = 0 ∨ w.start ≤ arr.length := by
-          rcases fits with z | le
-          · exact .inl (by rw [List.length_map]; omega)
-          · exact .inr (by omega)
-        rw [splice_run fitsRun (by simp; omega) (by simpa using newLen), State.set_set_self set, ← set'']
-        simp [List.map_take, List.map_drop]
-      refine ⟨{ big with cells := embed.frame small.cells ++ low'' }, ?_,
-        ⟨⟨low'', ?_, ?_⟩, ?_, ?_⟩, fine'⟩
-      · simp only [State.writeArg, val, vals_eq, path, offset, atw, shiftSel, List.append_nil]
-        rw [get_above (st := ⟨low, [], 0⟩) cells whole]
+      · obtain ⟨w, low, arr, hw, arrEq, atw, _, _, cell, cells, gotA, fits, set⟩ :=
+          holds.windowArray okV wh got
+        subst arrEq
+        obtain ⟨_, _, _, setCell, got', cells', world', steps'⟩ := State.cellAt_set_self h
+        simp only [Val.set, Option.some.injEq] at setCell; subst setCell
+        obtain ⟨low'', set'', holds'⟩ := holds.replaceWindow hw
+          (elems.take start ++ new ++ elems.drop (start + len)) cell gotA fits
+          got' (by simp; omega) cells' world' steps'
+        have lowSet : (⟨low, [], 0⟩ : State).set w.array
+            (.agg ((arr.take w.start ++ elems.map embed.val ++ arr.drop (w.start + w.len)).take
+                (w.start + start) ++ new.map embed.val ++
+              (arr.take w.start ++ elems.map embed.val ++ arr.drop (w.start + w.len)).drop
+                (w.start + start + len))) = some ⟨low'', [], 0⟩ := by
+          rw [splice_run (by rcases fits with z | le; exact .inl (by rw [List.length_map]; omega); exact .inr (by omega))
+            (by simp; omega) (by simpa using newLen), State.set_set_self set, ← set'']
+          simp [List.map_take, List.map_drop]
+        refine ⟨{ big with cells := embed.frame small.cells ++ low'' }, ?_, holds', fine'⟩
+        simp only [State.writeArg, val, vals_eq, path, offset, atw, shiftSel, List.append_nil]
+        rw [get_above (st := ⟨low, [], 0⟩) cells (State.get_set_self set)]
         simp only [List.length_map, newLen, ↓reduceIte, Nat.add_assoc]
-        rw [← Nat.add_assoc]
-        exact set_above (st := ⟨low, [], 0⟩) cells lowSet
-      · have lt : w.level < small.cells.length := by
-          simp only [State.cellAt] at cell; split at cell <;> first | omega | cases cell
-        rw [cells', frame_set_window embed small.cells _ _ (by omega)
-          (by rw [show small.cells.length - 1 - (small.cells.length - 1 - w.level) = w.level
-            by omega, atw]; rfl)]
-      · simp only [Low, hw]
-        exact ⟨_, arr, got', lenE, gotA, fits, set''⟩
-      · simp [world', holds.world]
-      · simp [steps', holds.steps]
+        rw [← Nat.add_assoc]; exact set_above (st := ⟨low, [], 0⟩) cells lowSet
     | _ => simp [State.writeArg] at h
   | _ => simp [State.writeArg] at h
 
@@ -1101,26 +1045,20 @@ theorem Holds.writeBack {embed : Embed} :
   | _ :: _, [], _, _, _, _, _, _, _, _, h => by cases h
   | ty :: tys, v :: vs, finals, small, big, small', holds, fine, okVs, okFs, h => by
     simp only [okVals, Bool.and_eq_true] at okVs
-    simp only [State.writeBack] at h
-    simp only [List.map_cons, State.writeBack]
-    split at h
-    · rename_i ex
-      simp only [ex, ↓reduceIte]
-      cases finals with
+    simp only [State.writeBack, List.map_cons] at h ⊢
+    cases ex : ty.isExclusive <;> simp only [ex, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    · exact Holds.writeBack tys vs finals small big small' holds fine okVs.2 okFs h
+    · cases finals with
       | nil => cases h
       | cons final rest =>
-        simp only [okVals, Bool.and_eq_true] at okFs
-        simp only [List.map_cons]
+        simp only [okVals, Bool.and_eq_true] at okFs; simp only [List.map_cons]
         cases wrote : small.writeArg v final with
         | none => simp [wrote] at h
         | some s1 =>
-        simp only [wrote] at h
-        obtain ⟨b1, wrote', holds1, fine1⟩ := holds.writeArg fine okVs.1 okFs.1 wrote
-        rw [wrote']
-        exact Holds.writeBack tys vs rest s1 b1 small' holds1 fine1 okVs.2 okFs.2 h
-    · rename_i ex
-      simp only [ex, Bool.false_eq_true, ↓reduceIte]
-      exact Holds.writeBack tys vs finals small big small' holds fine okVs.2 okFs h
+          simp only [wrote] at h
+          obtain ⟨b1, wrote', holds1, fine1⟩ := holds.writeArg fine okVs.1 okFs.1 wrote
+          rw [wrote']
+          exact Holds.writeBack tys vs rest s1 b1 small' holds1 fine1 okVs.2 okFs.2 h
 
 theorem Holds.passArgs {embed : Embed} {small big : State} (holds : embed.Holds small big) :
     ∀ (tys : List Ty) (vs passed : List Val), embed.okVals vs = true →
@@ -1244,6 +1182,14 @@ structure Movable (ctx : Ctx) (syms : List String) (run : List Visit) : Prop whe
   /-- each call of the run passes values without references -/
   args : ∀ visit ∈ run, passesArgs ctx.width visit
 
+private theorem Embed.Ran.unpack {embed : Embed} {k : Nat} {small : State}
+    {o o' : Core.Outcome} (ran : embed.Ran o o') (room : embed.Room k small)
+    (len : o.state.cells.length = small.cells.length) :
+    ∃ sig s s', o = ⟨sig, s⟩ ∧ o' = ⟨embed.signal sig, s'⟩ ∧ embed.Fits k s s' := by
+  obtain ⟨sig, s⟩ := o; obtain ⟨sig', s'⟩ := o'
+  have same := ran.signal; simp only at same; subst same
+  exact ⟨sig, s, s', rfl, rfl, ran.fits room len⟩
+
 /-- Iterating loop bodies that run the same way in the caller's store does too. -/
 theorem iterate_embed {embed : Embed} {k : Nat} {body : Nat → State → Option Core.Outcome}
     {visitBody : Nat → State → List Visit} {good : Visit → Prop}
@@ -1255,31 +1201,38 @@ theorem iterate_embed {embed : Embed} {k : Nat} {body : Nat → State → Option
       (∀ visit ∈ visitIterate visitBody body count counter small, good visit) →
       embed.Fits k small big → Exp.iterate body count counter small = some out →
         ∃ out', Exp.iterate body count counter big = some out' ∧ embed.Ran out out'
-  | 0, _, small, big, out, _, fits, h => by
-    cases h; exact ⟨_, rfl, ⟨rfl, fits.holds, fits.fine, rfl⟩⟩
+  | 0, _, _, _, _, _, fits, h => by cases h; exact ⟨_, rfl, ⟨rfl, fits.holds, fits.fine, rfl⟩⟩
   | count + 1, counter, small, big, out, goodAll, fits, h => by
-    simp only [visitIterate, List.mem_append] at goodAll
-    simp only [Exp.iterate] at h ⊢
+    simp only [visitIterate, List.mem_append] at goodAll; simp only [Exp.iterate] at h ⊢
     cases found : body counter small with
-    | none => rw [found] at h; cases h
+    | none => simp [found] at h
     | some o =>
       rw [found] at h
-      obtain ⟨o', found', ran, len⟩ :=
-        step _ _ _ _ (fun visit member => goodAll visit (.inl member)) fits found
+      obtain ⟨o', found', ran, len⟩ := step _ _ _ _ (fun _ m => goodAll _ (.inl m)) fits found
       rw [found']
-      have fits' := ran.fits fits.room len
-      obtain ⟨signal, s⟩ := o
-      obtain ⟨signal', s'⟩ := o'
-      have same := ran.signal; simp only at same; subst same
-      cases signal with
-      | normal v =>
+      obtain ⟨sig, s, s', rfl, rfl, fits'⟩ := ran.unpack fits.room len
+      cases sig with
+      | normal _ | cont =>
         exact iterate_embed step count (counter + 1) s s' out
-          (fun visit member => goodAll visit (.inr (by rw [found]; exact member))) fits' h
-      | cont =>
-        exact iterate_embed step count (counter + 1) s s' out
-          (fun visit member => goodAll visit (.inr (by rw [found]; exact member))) fits' h
+          (fun _ m => goodAll _ (.inr (by rw [found]; exact m))) fits' h
       | brk => cases h; exact ⟨_, rfl, ⟨rfl, ran.holds, ran.fine, rfl⟩⟩
-      | ret v => cases h; exact ⟨_, rfl, ran⟩
+      | ret _ => cases h; exact ⟨_, rfl, ran⟩
+
+private theorem Movable.sub {ctx : Ctx} {syms syms' : List String} {run run' : List Visit}
+    (m : Movable ctx syms run) (hSyms : ∀ sym ∈ syms', sym ∈ syms)
+    (hRun : ∀ v ∈ run', v ∈ run) : Movable ctx syms' run' :=
+  ⟨fun sym h => m.1 sym (hSyms sym h), fun v h => m.2 v (hRun v h)⟩
+
+private theorem embed_ran_scalar_apply {embed : Embed} {k : Nat} {small big : State}
+    (fits : embed.Fits k small big) {o : Option Val} {out : Core.Outcome}
+    (h : o.map (Outcome.value · small.tick) = some out)
+    (free : ∀ v, o = some v → refFree v = true) :
+    ∃ out', o.map (Outcome.value · big.tick) = some out' ∧ embed.Ran out out' := by
+  obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+  rw [found, Option.map_some]
+  refine ⟨_, rfl, ?_⟩
+  simpa [Embed.val_free embed v (free v found)] using
+    Embed.ran_value fits (Embed.okVal_free embed v (free v found))
 
 open Embed in
 mutual
@@ -1296,145 +1249,102 @@ theorem eval_embed (ctx : Ctx) (embed : Embed) :
       embed.Fits k small big → e.eval ctx small = some out →
         ∃ out', e.eval ctx big = some out' ∧ embed.Ran out out'
   | .atom _, k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval, Option.map_eq_some_iff] at h ⊢
-    obtain ⟨v, found, rfl⟩ := h
-    exact ⟨_, ⟨_, fits.holds.atom fits.room scope found, rfl⟩,
-      ran_value fits (fine_atom fits.fine found)⟩
-  | .ctor .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval, Option.map_eq_some_iff] at h ⊢
-    obtain ⟨v, found, rfl⟩ := h
-    exact ⟨_, ⟨_, fits.holds.atom fits.room scope found, rfl⟩,
-      ran_value fits (v := .enum _ v) (by simpa [okVal] using fine_atom fits.fine found)⟩
-  | .ret _, k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval, Option.map_eq_some_iff] at h ⊢
-    obtain ⟨v, found, rfl⟩ := h
-    exact ⟨_, ⟨_, fits.holds.atom fits.room scope found, rfl⟩,
-      ⟨rfl, fits.holds.tick, fits.fine, fine_atom fits.fine found⟩⟩
-  | .brk, k, small, big, out, _, _, fits, h | .cont, k, small, big, out, _, _, fits, h => by
-    cases h; exact ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, rfl⟩⟩
-  | .bin .., k, small, big, out, _, scope, fits, h
-  | .checked .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
-    rename_i first second
-    rw [fits.holds.scalar fits.room scope.1 first, fits.holds.scalar fits.room scope.2 second]
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
     obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
-    dsimp only
-    have free : refFree v = true := by
-      first
-        | exact refFree_of_apply.1 _ _ _ _ _ found
-        | exact refFree_of_apply.2.1 _ _ _ _ _ found
-    rw [found, Option.map_some]
-    have ran := ran_value fits (okVal_free embed v free)
-    rw [val_free embed v free] at ran
-    exact ⟨_, rfl, ran⟩
+    rw [fits.holds.atom fits.room scope found, Option.map_some]
+    exact ⟨_, rfl, ran_value fits (fine_atom fits.fine found)⟩
+  | .ctor .., k, small, big, out, _, scope, fits, h => by
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
+    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [fits.holds.atom fits.room scope found, Option.map_some]
+    exact ⟨_, rfl, ran_value fits (v := .enum _ v) (by simpa [okVal] using fine_atom fits.fine found)⟩
+  | .ret _, k, small, big, out, _, scope, fits, h => by
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
+    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [fits.holds.atom fits.room scope found, Option.map_some]
+    exact ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, fine_atom fits.fine found⟩⟩
+  | .brk, k, small, big, out, _, _, fits, h => by
+    cases h; exact ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, rfl⟩⟩
+  | .cont, k, small, big, out, _, _, fits, h => by
+    cases h; exact ⟨_, rfl, ⟨rfl, fits.holds.tick, fits.fine, rfl⟩⟩
+  | .bin .., k, small, big, out, _, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> try cases h
+    rw [fits.holds.scalar fits.room scope.1 ‹_›, fits.holds.scalar fits.room scope.2 ‹_›]
+    exact embed_ran_scalar_apply fits h (fun _ => refFree_of_apply.1 _ _ _ _ _)
+  | .checked .., k, small, big, out, _, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> try cases h
+    rw [fits.holds.scalar fits.room scope.1 ‹_›, fits.holds.scalar fits.room scope.2 ‹_›]
+    exact embed_ran_scalar_apply fits h (fun _ => refFree_of_apply.2.1 _ _ _ _ _)
   | .un .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval] at h ⊢
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
     split at h <;> try cases h
     rw [fits.holds.scalar fits.room scope ‹_›]
-    obtain ⟨v, found, rfl⟩ := Option.map_eq_some_iff.mp h
-    dsimp only
-    have free : refFree v = true := refFree_of_apply.2.2 _ _ _ _ found
-    rw [found, Option.map_some]
-    have ran := ran_value fits (okVal_free embed v free)
-    rw [val_free embed v free] at ran
-    exact ⟨_, rfl, ran⟩
+    exact embed_ran_scalar_apply fits h (fun _ => refFree_of_apply.2.2 _ _ _ _)
   | .read _, k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
-    rename_i path resolved
-    obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope resolved
-    rw [resolved']; dsimp only
-    obtain ⟨v, got, rfl⟩ := Option.map_eq_some_iff.mp h
-    rw [fits.holds.get got notWhole]
-    exact ⟨_, rfl, ran_value fits (fine_get fits.fine got)⟩
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> (try cases h)
+    obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope ‹_›
+    rw [resolved']; dsimp only; obtain ⟨v, got, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [fits.holds.get got notWhole]; exact ⟨_, rfl, ran_value fits (fine_get fits.fine got)⟩
   | .borrow .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval] at h ⊢
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
     obtain ⟨path, resolved, rfl⟩ := Option.map_eq_some_iff.mp h
     obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope resolved
-    rw [resolved']
-    exact ⟨_, rfl, ran_value fits (v := .ref path) (by simp [okVal, notWhole])⟩
+    rw [resolved']; exact ⟨_, rfl, ran_value fits (v := .ref path) (by simp [okVal, notWhole])⟩
   | .borrow2 .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     split at h <;> try cases h
-    rename_i pp qp rp rq
-    obtain ⟨rp', np⟩ := fits.holds.resolve fits.room fits.fine scope.1 rp
-    obtain ⟨rq', nq⟩ := fits.holds.resolve fits.room fits.fine scope.2 rq
+    obtain ⟨rp', np⟩ := fits.holds.resolve fits.room fits.fine scope.1 ‹_›
+    obtain ⟨rq', nq⟩ := fits.holds.resolve fits.room fits.fine scope.2 ‹_›
     rw [rp', rq']; dsimp only
     split at h <;> cases h
-    rename_i apart
-    rw [ite_eq_left (fits.holds.disjoint np nq apart)]
-    exact ⟨_, rfl, ran_value fits (v := .agg [.ref pp, .ref qp])
-      (by simp [okVal, okVals, np, nq])⟩
+    rw [ite_eq_left (fits.holds.disjoint np nq ‹_›)]
+    exact ⟨_, rfl, ran_value fits (v := .agg [.ref _, .ref _]) (by simp [okVal, okVals, np, nq])⟩
   | .slice .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     split at h <;> try cases h
     rename_i path l u resolved lOk uOk
     obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope.1.1 resolved
     rw [resolved', fits.holds.scalar fits.room scope.1.2 lOk,
-      fits.holds.scalar fits.room scope.2 uOk]
-    dsimp only
+      fits.holds.scalar fits.room scope.2 uOk]; dsimp only
     split at h <;> try cases h
     · rename_i elems got
-      rw [fits.holds.get got notWhole]
-      simp only [val, vals_eq, List.length_map]
+      rw [fits.holds.get got notWhole]; simp only [val, vals_eq, List.length_map]
       split at h <;> cases h
       rw [ite_eq_left ‹_›]
       have ran := ran_value fits (okVal_slice notWhole l (u - l))
-      rw [val_slice notWhole] at ran
-      exact ⟨_, rfl, ran⟩
+      rw [val_slice notWhole] at ran; exact ⟨_, rfl, ran⟩
     · rename_i array start len got
-      rw [fits.holds.get got notWhole]
-      simp only [val]
+      rw [fits.holds.get got notWhole]; simp only [val]
       split at h <;> cases h
-      rename_i bounds
-      rw [ite_eq_left bounds]
-      have ran := ran_value fits
-        (okVal_subslice (fine_get fits.fine got) bounds.1 bounds.2)
-      simp only [val, ← Nat.add_assoc] at ran
-      exact ⟨_, rfl, ran⟩
+      rename_i bounds; rw [ite_eq_left bounds]
+      have ran := ran_value fits (okVal_subslice (fine_get fits.fine got) bounds.1 bounds.2)
+      simp only [val, ← Nat.add_assoc] at ran; exact ⟨_, rfl, ran⟩
   | .len _, k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval] at h ⊢
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
     split at h <;> try cases h
-    rename_i path resolved
-    obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope resolved
+    obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope ‹_›
     rw [resolved']; dsimp only
     split at h <;> try cases h
-    · rename_i array start len got
-      rw [fits.holds.get got notWhole]
-      exact ⟨_, rfl, ran_value fits rfl⟩
-    · rename_i elems got
-      rw [fits.holds.get got notWhole]
-      simp only [val, vals_eq, List.length_map]
+    · rw [fits.holds.get ‹_› notWhole]; exact ⟨_, rfl, ran_value fits rfl⟩
+    · rw [fits.holds.get ‹_› notWhole]; simp only [val, vals_eq, List.length_map]
       exact ⟨_, rfl, ran_value fits rfl⟩
   | .mk .., k, small, big, out, _, scope, fits, h => by
-    simp only [inScope] at scope
-    simp only [Exp.eval, Option.map_eq_some_iff] at h ⊢
-    obtain ⟨vs, found, rfl⟩ := h
+    simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
+    obtain ⟨vs, found, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [fits.holds.mapM fits.room scope found, Option.map_some]
     have ran := ran_value fits (v := .agg vs) (by simpa [okVal] using fine_mapM fits.fine found)
-    simp only [val, vals_eq] at ran
-    exact ⟨_, ⟨_, fits.holds.mapM fits.room scope found, rfl⟩, ran⟩
+    simp only [val, vals_eq] at ran; exact ⟨_, rfl, ran⟩
   | .call callee sig args, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    -- the call passes and gets back values without references, which do not move
     have passes : passesArgs ctx.width ⟨.call callee sig args, small⟩ := good _ (by simp [visits])
-    simp only [passesArgs, ArgsPassed] at passes
-    simp only [inScope] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
+    simp only [passesArgs, ArgsPassed] at passes; simp only [inScope] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> (try cases h)
     rename_i vals found
-    split at h <;> try cases h
+    split at h <;> (try cases h)
     rename_i passed passedFound
-    split at h <;> try cases h
+    split at h <;> (try cases h)
     rename_i r called
     have free := (passes vals found).2.2 passed passedFound
     have back : refFree r.result = true ∧ ∀ v ∈ r.finals, refFree v = true := by
@@ -1446,169 +1356,133 @@ theorem eval_embed (ctx : Ctx) (embed : Embed) :
     have okArgs := fine_mapM fits.fine found
     obtain ⟨big', written', holds', fine'⟩ := Holds.writeBack sig.params vals r.finals small big
       st' fits.holds fits.fine okArgs
-      ((okVals_iff embed _).mpr fun v member => okVal_free embed v (back.2 v member)) written
+      ((okVals_iff embed _).mpr fun v m => okVal_free embed v (back.2 v m)) written
     rw [fits.holds.mapM fits.room scope found]; dsimp only
-    rw [fits.holds.passArgs sig.params vals passed okArgs passedFound, vals_free' free]
-    dsimp only
-    rw [fits.holds.world, called]; dsimp only
-    rw [← vals_free' (embed := embed) back.2, written']
-    refine ⟨_, rfl, ⟨by simp [Outcome.value, signal, val_free embed _ back.1],
+    rw [fits.holds.passArgs sig.params vals passed okArgs passedFound, vals_free' free]; dsimp only
+    rw [fits.holds.world, called]; dsimp only; rw [← vals_free' (embed := embed) back.2, written']
+    exact ⟨_, rfl, ⟨by simp [Outcome.value, signal, val_free embed _ back.1],
       ⟨holds'.cells, rfl, by simp [Outcome.value, fits.holds.steps]⟩, fine', okVal_free embed _ back.1⟩⟩
-  | .letIn ty bound body, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees, List.mem_append] at refFree'
-    simp only [visits, List.mem_cons, List.mem_append] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+  | .letIn ty bound body, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     cases found : bound.eval ctx small.tick with
-    | none => rw [found] at h; cases h
+    | none => simp [found] at h
     | some o =>
       rw [found] at h
       obtain ⟨o', found', ran⟩ := eval_embed ctx embed bound k _ _ _
-        ⟨fun sym member => refFree' sym (.inl member),
-          fun visit member => good visit (.inl (.inr member))⟩ scope.1 fits.tick found
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
+        scope.1 fits.tick found
       rw [found']
-      have fits' := ran.fits fits.tick.room (Exp.eval_length ctx bound _ _ found)
-      obtain ⟨signal, s⟩ := o
-      obtain ⟨signal', s'⟩ := o'
-      have same := ran.signal; simp only at same; subst same
-      cases signal with
-      | normal v =>
+      obtain ⟨sig, s, s', rfl, rfl, fits'⟩ := ran.unpack fits.tick.room (Exp.eval_length ctx bound _ _ found)
+      cases sig
+      case normal v =>
         obtain ⟨o2, ran2, rfl⟩ := Option.map_eq_some_iff.mp h
         obtain ⟨o2', ran2', r⟩ := eval_embed ctx embed body (k + 1) _ _ _
-          ⟨fun sym member => refFree' sym (.inr member),
-            fun visit member => good visit (.inr (by rw [found]; exact member))⟩ scope.2
-          (fits'.push ran.ok) ran2
-        simp only [Embed.signal]
-        rw [ran2']
+          (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+          scope.2 (fits'.push ran.ok) ran2
+        simp only [Embed.signal]; rw [ran2']
         exact ⟨_, rfl, r.pop (fits'.room.le (Nat.zero_le k)) (Exp.eval_length ctx body _ _ ran2)⟩
-      | brk | cont | ret _ => cases h; exact ⟨_, rfl, ran⟩
-  | .assign p rhs, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees] at refFree'
-    simp only [visits, List.mem_cons] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+      all_goals (cases h; exact ⟨_, rfl, ran⟩)
+  | .assign p rhs, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     cases found : rhs.eval ctx small.tick with
-    | none => rw [found] at h; cases h
+    | none => simp [found] at h
     | some o =>
       rw [found] at h
       obtain ⟨o', found', ran⟩ := eval_embed ctx embed rhs k _ _ _
-        ⟨refFree', fun visit member => good visit (.inr member)⟩ scope.2 fits.tick found
+        (mov.sub (fun _ m => m) (fun _ m => by simp [visits, m])) scope.2 fits.tick found
       rw [found']
-      have fits' := ran.fits fits.tick.room (Exp.eval_length ctx rhs _ _ found)
-      obtain ⟨signal, s⟩ := o
-      obtain ⟨signal', s'⟩ := o'
-      have same := ran.signal; simp only at same; subst same
-      cases signal with
-      | normal v =>
+      obtain ⟨sig, s, s', rfl, rfl, fits'⟩ := ran.unpack fits.tick.room (Exp.eval_length ctx rhs _ _ found)
+      cases sig
+      case normal v =>
         simp only [Embed.signal] at h ⊢
-        split at h <;> try cases h
-        rename_i path resolved
-        obtain ⟨resolved', notWhole⟩ := fits'.holds.resolve fits'.room fits'.fine scope.1 resolved
-        rw [resolved']; dsimp only
-        obtain ⟨s2, written, rfl⟩ := Option.map_eq_some_iff.mp h
-        obtain ⟨b2, written', holds2⟩ := fits'.holds.set written notWhole
-        rw [written']
-        exact ⟨_, rfl, ⟨rfl, holds2, fits'.fine.set ran.ok written, rfl⟩⟩
-      | brk | cont | ret _ => cases h; exact ⟨_, rfl, ran⟩
-  | .seq first second, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees, List.mem_append] at refFree'
-    simp only [visits, List.mem_cons, List.mem_append] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+        cases res : p.resolve ctx.width s with
+        | none => simp [res] at h
+        | some path =>
+          obtain ⟨resolved', notWhole⟩ := fits'.holds.resolve fits'.room fits'.fine scope.1 res
+          rw [res] at h; rw [resolved']; dsimp only
+          obtain ⟨s2, written, rfl⟩ := Option.map_eq_some_iff.mp h
+          obtain ⟨b2, written', holds2⟩ := fits'.holds.set written notWhole
+          rw [written']; exact ⟨_, rfl, ⟨rfl, holds2, fits'.fine.set ran.ok written, rfl⟩⟩
+      all_goals (cases h; exact ⟨_, rfl, ran⟩)
+  | .seq first second, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     cases found : first.eval ctx small.tick with
-    | none => rw [found] at h; cases h
+    | none => simp [found] at h
     | some o =>
       rw [found] at h
       obtain ⟨o', found', ran⟩ := eval_embed ctx embed first k _ _ _
-        ⟨fun sym member => refFree' sym (.inl member),
-          fun visit member => good visit (.inl (.inr member))⟩ scope.1 fits.tick found
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, m]))
+        scope.1 fits.tick found
       rw [found']
-      have fits' := ran.fits fits.tick.room (Exp.eval_length ctx first _ _ found)
-      obtain ⟨signal, s⟩ := o
-      obtain ⟨signal', s'⟩ := o'
-      have same := ran.signal; simp only at same; subst same
-      cases signal with
-      | normal v =>
-        exact eval_embed ctx embed second k _ _ _ ⟨fun sym member => refFree' sym (.inr member),
-          fun visit member => good visit (.inr (by rw [found]; exact member))⟩ scope.2 fits' h
-      | brk | cont | ret _ => cases h; exact ⟨_, rfl, ran⟩
-  | .ite cond a b, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees, List.mem_append] at refFree'
-    simp only [visits, List.mem_cons] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
+      obtain ⟨sig, s, s', rfl, rfl, fits'⟩ := ran.unpack fits.tick.room (Exp.eval_length ctx first _ _ found)
+      cases sig
+      case normal v =>
+        exact eval_embed ctx embed second k _ _ _
+          (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, m]))
+          scope.2 fits' h
+      all_goals (cases h; exact ⟨_, rfl, ran⟩)
+  | .ite cond a b, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
     split at h
     · rename_i isTrue
       rw [fits.holds.scalar fits.room scope.1.1 isTrue]
-      exact eval_embed ctx embed a k _ _ _ ⟨fun sym member => refFree' sym (.inl member),
-        fun visit member => good visit (.inr (by rw [isTrue]; exact member))⟩ scope.1.2
-        fits.tick h
+      exact eval_embed ctx embed a k _ _ _
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isTrue, m]))
+        scope.1.2 fits.tick h
     · rename_i isFalse
       rw [fits.holds.scalar fits.room scope.1.1 isFalse]
-      exact eval_embed ctx embed b k _ _ _ ⟨fun sym member => refFree' sym (.inr member),
-        fun visit member => good visit (.inr (by rw [isFalse]; exact member))⟩ scope.2
-        fits.tick h
+      exact eval_embed ctx embed b k _ _ _
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, isFalse, m]))
+        scope.2 fits.tick h
     · cases h
-  | .matchEnum scrut arms, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees] at refFree'
-    simp only [visits, List.mem_cons] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
+  | .matchEnum scrut arms, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> (try cases h)
     rename_i path resolved
     obtain ⟨resolved', notWhole⟩ := fits.holds.resolve fits.room fits.fine scope.1 resolved
     rw [resolved']; dsimp only
-    split at h <;> try cases h
+    split at h <;> (try cases h)
     rename_i tag payload got
     rw [fits.holds.get got notWhole]; simp only [val]
     obtain ⟨o, ran, rfl⟩ := Option.map_eq_some_iff.mp h
-    have okP : embed.okVal payload = true := by simpa [okVal] using fine_get fits.fine got
     obtain ⟨o', ran', r⟩ := evalArm_embed ctx embed arms tag (k + 1) _ _ _
-      ⟨refFree', fun visit member => good visit (.inr (by
-        rw [resolved]; simp only [got]; exact member))⟩ scope.2 (fits.tick.push okP) ran
+      (mov.sub (fun _ m => m) (fun _ m => by simp [visits, resolved, got, m]))
+      scope.2 (fits.tick.push (by simpa [okVal] using fine_get fits.fine got)) ran
     rw [ran']
-    exact ⟨_, rfl, r.pop (fits.tick.room.le (Nat.zero_le k))
-      (ExpList.evalArm_length ctx arms _ _ _ ran)⟩
-  | .switch scrut cases arms dflt, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees, List.mem_append] at refFree'
-    simp only [visits, List.mem_cons] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
+    exact ⟨_, rfl, r.pop (fits.tick.room.le (Nat.zero_le k)) (ExpList.evalArm_length ctx arms _ _ _ ran)⟩
+  | .switch scrut cases arms dflt, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> (try cases h)
     rename_i n found
     rw [fits.holds.nat fits.room scope.1.1 found]; dsimp only
     split at h
     · rename_i i picked
-      exact evalArm_embed ctx embed arms i k _ _ _ ⟨fun sym member => refFree' sym (.inl member),
-        fun visit member => good visit (.inr (by rw [found]; simp only [picked]; exact member))⟩
+      exact evalArm_embed ctx embed arms i k _ _ _
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, picked, m]))
         scope.1.2 fits.tick h
     · rename_i none'
-      exact eval_embed ctx embed dflt k _ _ _ ⟨fun sym member => refFree' sym (.inr member),
-        fun visit member => good visit (.inr (by rw [found]; simp only [none']; exact member))⟩
+      exact eval_embed ctx embed dflt k _ _ _
+        (mov.sub (fun _ m => by simp [Exp.callees, m]) (fun _ m => by simp [visits, found, none', m]))
         scope.2 fits.tick h
-  | .loop ty lo hi limit body, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [Exp.callees] at refFree'
-    simp only [visits, List.mem_cons] at good
-    simp only [inScope, Bool.and_eq_true] at scope
-    simp only [Exp.eval] at h ⊢
-    split at h <;> try cases h
+  | .loop ty lo hi limit body, k, small, big, out, mov, scope, fits, h => by
+    simp only [inScope, Bool.and_eq_true] at scope; simp only [Exp.eval] at h ⊢
+    split at h <;> (try cases h)
     rename_i l u lOk uOk
-    rw [fits.holds.scalar fits.room scope.1.1 lOk, fits.holds.scalar fits.room scope.1.2 uOk]
-    dsimp only
-    split at h <;> try cases h
+    rw [fits.holds.scalar fits.room scope.1.1 lOk, fits.holds.scalar fits.room scope.1.2 uOk]; dsimp only
+    split at h <;> (try cases h)
     rename_i bounded
     rw [ite_eq_left bounded]
     refine iterate_embed (good := passesArgs ctx.width) (fun i s b o goodBody fitsI ran => ?_)
-      _ _ _ _ _ (fun visit member => good visit (.inr (by
-        rw [lOk, uOk]; simp only [bounded, ↓reduceIte]; exact member))) fits.tick h
+      _ _ _ _ _ (fun _ m => mov.args _ (by
+        simp only [visits, List.mem_cons, lOk, uOk, bounded, ↓reduceIte]; exact .inr m)) fits.tick h
     obtain ⟨o2, ran2, rfl⟩ := Option.map_eq_some_iff.mp ran
-    obtain ⟨o2', ran2', r⟩ := eval_embed ctx embed body (k + 1) _ _ _ ⟨refFree', goodBody⟩
+    obtain ⟨o2', ran2', r⟩ := eval_embed ctx embed body (k + 1) _ _ _
+      ⟨fun sym m => mov.refFree sym (by simp [Exp.callees, m]), goodBody⟩
       scope.2 (fitsI.push (v := .scalar ty i) rfl) ran2
     have len := Exp.eval_length ctx body _ _ ran2
     simp only [val] at ran2'
     refine ⟨_, by rw [ran2']; rfl, r.pop (fitsI.room.le (Nat.zero_le k)) len, ?_⟩
-    simp only [Outcome.pop, State.pop, List.length_tail, len, State.push, List.length_cons]
-    omega
+    simp only [Outcome.pop, State.pop, List.length_tail, len, State.push, List.length_cons]; omega
 
 /-- Arms run the same way in the caller's store, as `eval_embed` says of a term. -/
 theorem evalArm_embed (ctx : Ctx) (embed : Embed) :
@@ -1617,16 +1491,15 @@ theorem evalArm_embed (ctx : Ctx) (embed : Embed) :
       embed.Fits k small big → arms.evalArm ctx i small = some out →
         ∃ out', arms.evalArm ctx i big = some out' ∧ embed.Ran out out'
   | .nil, _, _, _, _, _, _, _, _, h => by simp [ExpList.evalArm] at h
-  | .cons arm rest, i, k, small, big, out, ⟨refFree', good⟩, scope, fits, h => by
-    simp only [ExpList.callees, List.mem_append] at refFree'
+  | .cons arm rest, i, k, small, big, out, mov, scope, fits, h => by
     simp only [inScopeArms, Bool.and_eq_true] at scope
     cases i with
     | zero =>
-      exact eval_embed ctx embed arm k _ _ _ ⟨fun sym member => refFree' sym (.inl member),
-        fun visit member => good visit (by simp only [visitArm]; exact member)⟩ scope.1 fits h
+      exact eval_embed ctx embed arm k _ _ _
+        (mov.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) scope.1 fits h
     | succ i =>
-      exact evalArm_embed ctx embed rest i k _ _ _ ⟨fun sym member => refFree' sym (.inr member),
-        fun visit member => good visit (by simp only [visitArm]; exact member)⟩ scope.2 fits h
+      exact evalArm_embed ctx embed rest i k _ _ _
+        (mov.sub (fun _ m => by simp [ExpList.callees, m]) (fun _ m => by simp [visitArm, m])) scope.2 fits h
 end
 
 end Millipede.Inline

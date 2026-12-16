@@ -72,12 +72,8 @@ theorem letIn_typed {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : VisitsTy
     (okBody : VisitsTyped ctx body) : VisitsTyped ctx (.letIn ty bound body) := by
   intro scope st t run typed x member
   obtain ⟨tb, typedB, -, someB⟩ := Lower.Sim.typed_let typed
-  have holdsOk : Check.localTyOk ty = true := by
-    cases isLocal : Check.localTyOk ty
-    · simp [Check.typeOf, isLocal, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at typed
-    · rfl
-  have runB : Run ctx scope bound st.tick := run.sub (run.ok.cells rfl) rfl
-    (fun v member => by simp [visits, member]) (fun x member => by simp [callSites, member])
+  have runB : Run ctx scope bound st.tick :=
+    run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [callSites, m])
   simp only [visits, List.mem_cons, List.mem_append] at member
   rcases member with (rfl | member) | member
   · exact ⟨scope, t, run, typed⟩
@@ -87,32 +83,26 @@ theorem letIn_typed {ctx : Ctx} {ty : Ty} {bound body : Exp} (okBound : VisitsTy
   | some outB =>
   rcases outB with ⟨signal, st'⟩
   cases signal <;> simp only [evalB, List.not_mem_nil] at member
-  rename_i v
-  obtain ⟨storeB, tv, rfl, okV⟩ := exp_ok ctx bound scope st.tick tb _ runB typedB evalB
-  obtain ⟨rfl, typedBody⟩ := someB tv rfl
-  have runBody : Run ctx ⟨scope.check.push tv .local, scope.tys ++ [tv]⟩ body (st'.push v) :=
-    run.sub (Scope.Ok.push ⟨run.ok.width, run.ok.vars, storeB⟩ (okV holdsOk) rfl rfl) rfl
-      (fun x member => by simp [visits, evalB, member])
-      (fun x member => by simp [callSites, member])
+  obtain ⟨-, typedBody, runBody⟩ :=
+    letIn_body_run run typed someB evalB (exp_ok ctx bound scope st.tick tb _ runB typedB evalB)
   exact okBody _ _ t runBody typedBody x member
 
 theorem assign_typed {ctx : Ctx} {p : Place} {rhs : Exp} (okRhs : VisitsTyped ctx rhs) :
     VisitsTyped ctx (.assign p rhs) := by
   intro scope st ty run typed x member
-  obtain ⟨-, t, tyR, typedP, noRef, typedR, -, someR⟩ := Lower.Sim.typed_assign typed
+  obtain ⟨-, -, tyR, -, -, typedR, -⟩ := Lower.Sim.typed_assign typed
   simp only [visits, List.mem_cons] at member
   rcases member with rfl | member
   · exact ⟨scope, ty, run, typed⟩
-  · exact okRhs scope st.tick tyR (run.sub (run.ok.cells rfl) rfl
-      (fun v member => by simp [visits, member]) (fun x member => by simp [callSites, member]))
-      typedR x member
+  · exact okRhs scope st.tick tyR
+      (run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [callSites, m])) typedR x member
 
 theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsTyped ctx first)
     (okSecond : VisitsTyped ctx second) : VisitsTyped ctx (.seq first second) := by
   intro scope st ty run typed x member
   obtain ⟨⟨tf, typedF⟩, same⟩ := Borrow.NoAlias.typeOf_seq typed
-  have runF : Run ctx scope first st.tick := run.sub (run.ok.cells rfl) rfl
-    (fun v member => by simp [visits, member]) (fun x member => by simp [callSites, member])
+  have runF : Run ctx scope first st.tick :=
+    run.tickSub (fun _ m => by simp [visits, m]) (fun _ m => by simp [callSites, m])
   simp only [visits, List.mem_cons, List.mem_append] at member
   rcases member with (rfl | member) | member
   · exact ⟨scope, ty, run, typed⟩
@@ -125,8 +115,7 @@ theorem seq_typed {ctx : Ctx} {first second : Exp} (okFirst : VisitsTyped ctx fi
   obtain ⟨storeF, t, rfl, -⟩ := exp_ok ctx first scope st.tick tf _ runF typedF evalF
   rw [same t typedF] at typed
   exact okSecond scope st' ty (run.sub ⟨run.ok.width, run.ok.vars, storeF⟩ rfl
-      (fun x member => by simp [visits, evalF, member])
-      (fun x member => by simp [callSites, member])) typed x member
+      (fun _ m => by simp [visits, evalF, m]) (fun _ m => by simp [callSites, m])) typed x member
 
 theorem ite_typed {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
     (okThen : VisitsTyped ctx thenBranch) (okElse : VisitsTyped ctx elseBranch) :
@@ -140,27 +129,18 @@ theorem ite_typed {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
   rcases member with rfl | member
   · exact ⟨scope, ty, run, typed⟩
   split at member
-  · rename_i chosen
-    exact okThen scope st.tick tt (run.sub (run.ok.cells rfl) rfl
-      (fun x member => by simp [visits, chosen, member])
-      (fun x member => by simp [callSites, member])) typedT x member
-  · rename_i chosen
-    exact okElse scope st.tick te (run.sub (run.ok.cells rfl) rfl
-      (fun x member => by simp [visits, chosen, member])
-      (fun x member => by simp [callSites, member])) typedE x member
+  · rename_i chosen; exact okThen scope st.tick tt
+      (run.tickSub (fun _ m => by simp [visits, chosen, m]) (fun _ m => by simp [callSites, m])) typedT x member
+  · rename_i chosen; exact okElse scope st.tick te
+      (run.tickSub (fun _ m => by simp [visits, chosen, m]) (fun _ m => by simp [callSites, m])) typedE x member
   · simp at member
 
 theorem matchEnum_typed {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : ArmsTyped ctx arms) :
     VisitsTyped ctx (.matchEnum scrut arms) := by
   intro scope st ty run typed x member
-  have typed' := typed
-  obtain ⟨t, typedP, typed'⟩ := bind_eq_ok typed'
   simp only [visits, List.mem_cons] at member
   rcases member with rfl | member
   · exact ⟨scope, ty, run, typed⟩
-  split at typed'
-  rotate_left; · exact absurd typed' throw_ne_ok
-  rename_i payloads linear
   rw [run.width] at member
   split at member <;> try simp at member
   rename_i path resolved
@@ -170,21 +150,7 @@ theorem matchEnum_typed {ctx : Ctx} {scrut : Place} {arms : ExpList} (okArms : A
   | none => simp [visitArm_none found] at member
   | some arm =>
   rw [visitArm_of_armAt found] at member
-  have at_ := armAt_some found
-  obtain ⟨w, got', okW⟩ := run.ok.store.get (run.ok.place scrut typedP resolved) (Nat.le_refl _)
-  rw [got] at got'; cases got'
-  obtain ⟨noRef, fits⟩ := okW.plain (fun _ => by simp [RefOk]) nofun
-  obtain ⟨_, _, pty, same, -, foundP, fitsP⟩ := fits_enum.mp fits
-  cases same
-  obtain ⟨tk, typedArm, -⟩ := Lower.Sim.armsTy_at typed' found foundP
-  have okP : ValOk scope.tys scope.tys.length pty payload :=
-    .of_fits (holdsRef_get_false (by simpa [Lower.Ty.holdsRef] using noRef) foundP) fitsP
-  have runArm : Run ctx ⟨scope.check.push pty .payload, scope.tys ++ [pty]⟩ arm
-      (st.tick.push payload) :=
-    run.sub (Scope.Ok.push (run.ok.cells (st' := st.tick) rfl) okP
-      (check := scope.check.push pty .payload) rfl rfl) rfl
-      (fun x member => by simp [visits, run.width, resolved, got, at_.visit, member])
-      (fun x member => by simp [callSites, at_.calls x member])
+  obtain ⟨pty, tk, runArm, typedArm, -⟩ := matchEnum_arm_run run typed resolved got found
   exact okArms.at found _ _ tk runArm typedArm x member
 
 theorem switch_typed {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpList} {dflt : Exp}
@@ -205,11 +171,11 @@ theorem switch_typed {ctx : Ctx} {scrut : Atom} {cases : List Nat} {arms : ExpLi
     rw [visitArm_of_armAt found] at member
     have at_ := armAt_some found
     obtain ⟨tk, typedArm, -⟩ := Lower.Sim.casesTy_at typedArms found
-    exact okArms.at found scope st.tick tk (run.sub (run.ok.cells rfl) rfl
+    exact okArms.at found scope st.tick tk (run.tickSub
       (fun x member => by simp [visits, gotN, first, at_.visit, member])
       (fun x member => by simp [callSites, at_.calls x member])) typedArm x member
   · rename_i none
-    exact okDflt scope st.tick dfltT (run.sub (run.ok.cells rfl) rfl
+    exact okDflt scope st.tick dfltT (run.tickSub
       (fun x member => by simp [visits, gotN, none, member])
       (fun x member => by simp [callSites, member])) typedDflt x member
 
@@ -241,23 +207,16 @@ theorem iterate_typed {ctx : Ctx} {scope : Scope} {s : Scalar} {body : Exp} {h :
     | some outBody =>
     obtain ⟨store', -⟩ := exp_ok ctx body _ _ tb outBody run typed evalBody
     rcases outBody with ⟨signal, st'⟩
-    cases signal <;>
-      simp only [evalBody, Option.map_some, Outcome.pop, List.not_mem_nil] at below member
-    · exact iterate_typed okBody runBody ⟨tb, typed⟩ count (counter + 1) _ (by omega)
+    cases signal with
+    | normal _ | cont =>
+      simp only [evalBody, Option.map_some, Outcome.pop] at below member
+      exact iterate_typed okBody runBody ⟨tb, typed⟩ count (counter + 1) _ (by omega)
         store'.pop (fun x member => below x (.inr member)) x member
-    · exact iterate_typed okBody runBody ⟨tb, typed⟩ count (counter + 1) _ (by omega)
-        store'.pop (fun x member => below x (.inr member)) x member
+    | brk | ret _ => simp only [evalBody, Option.map_some, Outcome.pop, List.not_mem_nil] at member
 
 theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
     (okBody : VisitsTyped ctx body) : VisitsTyped ctx (.loop s lo hi limit body) := by
   intro scope st ty run typed x member
-  have typedHi : Check.atomTy scope.check hi = .ok (.scalar s) := by
-    have typed' := typed
-    obtain ⟨_, -, typed'⟩ := bind_eq_ok typed'
-    obtain ⟨_, typedHi, -⟩ := bind_eq_ok typed'
-    exact expectAtom_ok typedHi
-  have typed' := typed
-  obtain ⟨rfl, -, typedBody⟩ := Lower.Sim.typed_loop typed'
   simp only [visits, List.mem_cons] at member
   rcases member with rfl | member
   · exact ⟨scope, _, run, typed⟩
@@ -266,13 +225,9 @@ theorem loop_typed {ctx : Ctx} {s : Scalar} {lo hi : Atom} {limit : Nat} {body :
   rename_i l h gotL gotH
   obtain ⟨small, member⟩ := member
   replace small : h - l ≤ limit := by omega
-  have hLt := run.ok.scalar typedHi gotH
-  exact iterate_typed okBody (fun i st' lt store below => ⟨run.width,
-    Scope.Ok.push ⟨run.ok.width, run.ok.vars, store⟩
-      (.of_fits rfl (fits_scalar.mpr ⟨i, rfl, by omega⟩))
-      (check := (scope.check.push (.scalar s) .counter).withLoop true) rfl rfl,
-    run.result, below, fun sym sig member => run.calls sym sig (by simpa [callSites] using member)⟩)
-    typedBody (h - l) l st.tick (by omega) (run.ok.cells (st' := st.tick) rfl).store
+  obtain ⟨-, -, typedBody, runBody⟩ := loop_body_run run typed gotH
+  exact iterate_typed okBody runBody typedBody (h - l) l st.tick (by omega)
+    (run.ok.cells (st' := st.tick) rfl).store
     (fun x member => run.below x (by simp [visits, run.width, gotL, gotH, small, member])) x member
 
 mutual
@@ -387,10 +342,8 @@ theorem Typed.call_slice {ctx : Ctx} {callee : Callee} {sig : Sig} {args : List 
   have atomT := checkArgs_at checked k ty (.var idx) hty ha
   have ok := run.ok.atom atomT (by simpa [Atom.eval] using hv)
   cases ty <;> simp only [Inline.isSlice, Bool.false_eq_true] at sl
-  rcases ok.cases with ⟨noRef, -⟩ | ref | ⟨_, _, _, _, isPair, -⟩
-  · simp [Lower.Ty.holdsRef] at noRef
-  · cases v <;> simp only [RefOk] at ref
-    exact ⟨_, _, _, rfl⟩
-  · cases isPair
+  have ref := ok.asSlice
+  cases v <;> simp only [RefOk] at ref
+  exact ⟨_, _, _, rfl⟩
 
 end Millipede.TypeSound
