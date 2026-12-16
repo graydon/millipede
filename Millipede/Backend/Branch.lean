@@ -30,7 +30,7 @@ def cmpOfBinOp : BinOp → Option Cmp
   | .ult => some .ult
   | .ule => some .ule
   | .add | .sub | .mul | .mulhu | .udiv | .urem | .band | .bor | .bxor | .shl | .shr
-  | .sdiv | .srem | .sar | .slt | .sle => none
+  | .sdiv | .srem | .sar | .slt | .sle | .rol32 => none
 
 /-- The conditional jump that replaces `instr` when the instruction before it is `prev`: a
 `jnz d l` after a comparison `bin d op a b` whose operands are not `d` becomes `jcmp cmp a b l`. -/

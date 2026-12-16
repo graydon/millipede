@@ -180,6 +180,14 @@ def binOpCode (op : BinOp) (target lhs rhs : Reg) : List Instr :=
     | .ne => [.reg .xor scratch0 lhs rhs, .reg .sltu target .zero scratch0]
     | .ule => [.reg .sltu target rhs lhs, .imm .xori target target 1]
     | .sle => [.reg .slt target rhs lhs, .imm .xori target target 1]
+    | .rol32 =>
+      [.imm .addi .t4 .zero 1, .slli .t4 .t4 32, .imm .addi .t4 .t4 (-1),
+       .reg .and .t4 lhs .t4,
+       .imm .addi .t5 .zero 31, .reg .and .t5 rhs .t5,
+       .imm .addi .t6 .zero 32, .reg .sub .t6 .t6 .t5,
+       .reg .sll .t5 .t4 .t5, .reg .srl .t6 .t4 .t6, .reg .or .t5 .t5 .t6,
+       .imm .addi .t4 .zero 1, .slli .t4 .t4 32, .imm .addi .t4 .t4 (-1),
+       .reg .and target .t5 .t4]
     | _ => [.reg .sltu target lhs rhs]
 
 /-- The pattern of a binary operation: the operands into registers, the operation, and the result
