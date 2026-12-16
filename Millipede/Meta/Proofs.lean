@@ -332,6 +332,80 @@ equation of a Lean type's Core type with the literal type a signature holds. -/
 macro "mp_admits_disch" : tactic =>
   `(tactic| first | omega | (with_reducible assumption) | mp_same_ty)
 
+/-- Collect the closed arguments of `Millipede.Data.toVal` appearing in `e`. -/
+partial def collectToValArgs (e : Expr) (acc : Array Expr := #[]) : Array Expr :=
+  let acc := if e.isAppOfArity ``Millipede.Data.toVal 3 then
+      let arg := e.getArg! 2
+      if !arg.hasLooseBVars && !arg.hasMVar then acc.push arg else acc
+    else acc
+  match e with
+  | .app f a => collectToValArgs a (collectToValArgs f acc)
+  | .lam _ t b _ => collectToValArgs b (collectToValArgs t acc)
+  | .forallE _ t b _ => collectToValArgs b (collectToValArgs t acc)
+  | .letE _ t v b _ => collectToValArgs b (collectToValArgs v (collectToValArgs t acc))
+  | .mdata _ b => collectToValArgs b acc
+  | .proj _ _ b => collectToValArgs b acc
+  | _ => acc
+
+/-- Find an argument `e` of an enum or `Result` type inside `Data.toVal e` in `ty` that is not
+already a constructor, so `mp_split_admits` splits only values left unclosed by `Data.Fits`. -/
+def findSplitTarget? (ty : Expr) : MetaM (Option Expr) := do
+  let env ← getEnv
+  for arg in collectToValArgs ty do
+    let isCtor := match arg.getAppFn with
+      | .const c _ => match env.find? c with
+        | some (.ctorInfo _) => true
+        | _ => false
+      | _ => false
+    if isCtor then continue
+    let argTy ← whnf (← inferType arg)
+    let .const indName _ := argTy.getAppFn | continue
+    if indName == ``Bool then continue
+    if let some (.inductInfo info) := env.find? indName then
+      if info.numCtors > 1 then return some arg
+  return none
+
+/-- One step reducing or splitting an unclosed enum/`Result` `Data.toVal` in `goal`, or `none`
+when no such subterm remains. -/
+def splitAdmitsGoal? (goal : MVarId) : MetaM (Option (List MVarId)) :=
+  goal.withContext do
+    let ty ← instantiateMVars (← goal.getType)
+    if let some arg ← findSplitTarget? ty then
+      if let .fvar fv := arg then
+        return some ((← goal.cases fv).toList.map (·.mvarId))
+      let (fvs, g2) ← goal.generalize #[{ expr := arg, xName? := some `_mp_e, hName? := some `_mp_he }]
+      return some ((← g2.cases fvs[0]!).toList.map (·.mvarId))
+    let hasToVal := (ty.find? (·.isAppOfArity ``Millipede.Data.toVal 3)).isSome
+    if ty.isAppOfArity ``And 2 && hasToVal then
+      return some (← goal.applyConst ``And.intro)
+    if ty.isForall && hasToVal then
+      return some [(← goal.intro1P).2]
+    return none
+
+/-- Split any unreduced enum or `Result` values remaining in `Data.toVal` after `simp`, re-running
+`simpStep` after each split. Returns immediately when `Data.admits_of_fits` already closed them. -/
+partial def splitAdmitsLoop (simpStep : TSyntax `tactic) (fuel : Nat := 16) :
+    Tactic.TacticM Unit := do
+  if fuel == 0 then return
+  let goals ← Tactic.getGoals
+  let mut progress := false
+  let mut nextGoals : List MVarId := []
+  for goal in goals do
+    if ← goal.isAssigned then continue
+    if let some gs ← splitAdmitsGoal? goal then
+      progress := true
+      nextGoals := nextGoals ++ gs
+    else
+      nextGoals := nextGoals.concat goal
+  Tactic.setGoals nextGoals
+  if progress then
+    Tactic.evalTactic (← `(tactic| all_goals (try $simpStep:tactic)))
+    splitAdmitsLoop simpStep (fuel - 1)
+
+/-- `mp_split_admits tac` repeatedly splits any enum or `Result` inside an unreduced
+`Millipede.Data.toVal` and runs `tac` on the resulting subgoals. -/
+elab "mp_split_admits " tac:tactic : tactic => splitAdmitsLoop tac
+
 /-- What the fact about a call's result asks of the argument `y` of a parameter of type `ty`, at
 the run's context `ctx`, so that the call's admission follows: a size is below `2^32`, and a value
 that `Guard.Admits` reads as `Data.Admitted` is admitted. -/
@@ -596,6 +670,42 @@ at the first goal that fails, with its error, rather than trying the remaining g
 elab "mp_first_error " tac:tactic : tactic =>
   withReader ({ · with recover := false }) (Lean.Elab.Tactic.evalTactic tac)
 
+/-- Add `structName` and all parent structures from `extends` to `acc`. -/
+partial def addStructParents (env : Environment) (structName : Name)
+    (acc : Array Name) : Array Name :=
+  let acc := if acc.contains structName then acc else acc.push structName
+  match getStructureInfo? env structName with
+  | some info =>
+    info.parentInfo.foldl (init := acc) fun a p => addStructParents env p.structName a
+  | none => acc
+
+/-- The Lean structure declarations reachable inside `ty`, collected for `grind`'s extensionality
+when an `atomic` function lends a field of an exclusive parameter. -/
+partial def collectStructDecls (env : Environment) (ty : MTy)
+    (acc : Array Name := #[]) : Array Name :=
+  match ty with
+  | .ref _ target => collectStructDecls env target acc
+  | .arr elem _ | .slice _ elem => collectStructDecls env elem acc
+  | .result a b | .pair a b => collectStructDecls env b (collectStructDecls env a acc)
+  | .struct head fields =>
+    let acc := addStructParents env head.decl acc
+    fields.foldl (init := acc) fun a (_, fty) => collectStructDecls env fty a
+  | .enum _ ctors =>
+    ctors.foldl (init := acc) fun a (_, payload?) =>
+      match payload? with
+      | some pty => collectStructDecls env pty a
+      | none => a
+  | .unit | .scalar _ | .param _ _ | .window _ | .final _ _ => acc
+
+/-- The `grind` parameters for structure extensionality on the exclusive parameters of an
+`atomic` function. -/
+def atomicStructParams (env : Environment) (params : List (Name × MTy)) :
+    TermElabM (Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
+  let names := params.foldl (init := #[]) fun acc (_, ty) => match ty with
+    | .ref true _ => collectStructDecls env ty acc
+    | _ => acc
+  names.mapM fun n => `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
 of the `loops` loops, or with `invariants?` when it is given, then `grind` with the contracts of the function and of its `callees`. `vcgen`
@@ -648,7 +758,8 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
     vcArgs := vcArgs ++ #[← `(Lean.Parser.Tactic.simpLemma| $joinW:ident),
       ← `(Lean.Parser.Tactic.simpLemma| $loopW:ident), ⟨erase.raw⟩]
   let (haves, joinParams) ← joinFacts info callees
-  let lemmas := lemmas ++ joinParams ++ fxFacts
+  let extStructs ← if info.atomic then atomicStructParams env info.params else pure #[]
+  let lemmas := lemmas ++ joinParams ++ fxFacts ++ extStructs
   -- each statement of a straight run, such as a serialiser's run of writes, adds a generation to
   -- the terms that `grind` instantiates, so a run of a dozen needs more than the default eight;
   -- a failure reports the goal left without `grind`'s diagnostics, whose terms can run to
@@ -788,37 +899,55 @@ def proveByTerm (name : Name) (stmt : Expr) (proof : TermElabM Expr) :
 made any other way does not count. -/
 def hasTheorem (name : Name) : CommandElabM Bool := return (contractFn? (← getEnv) name).isSome
 
+/-- Whether a type holds an enum, a `Result`, or a generic type parameter anywhere inside it. -/
+partial def hasEnumOrResult : MTy → Bool
+  | .enum .. | .result .. | .param .. => true
+  | .ref _ t | .arr t _ => hasEnumOrResult t
+  | .pair a b => hasEnumOrResult a || hasEnumOrResult b
+  | .struct _ fields => fields.any fun (_, t) => hasEnumOrResult t
+  | _ => false
+
 /-- The tactic that proves that the arguments `ys` of a call of `callee` fit its Core types, from
 `this`, which says that they meet its precondition: a size among them fits because the precondition
 or the invariant of a value that holds it bounds it. `inst` holds the lemmas that instantiate a
 generic callee's types. -/
 def admitsTactic (callee : FnDecl) (ys : Array Ident)
-    (inst : Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) : CommandElabM (TSyntax `tactic) := do
+    (inst : Array (TSyntax ``Lean.Parser.Tactic.simpLemma))
+    (callArgs? : Option (Array MArg) := none) : CommandElabM (TSyntax `tactic) := do
   let calleePre := mkCIdent (callee.name ++ `Pre)
-  -- an argument of an enum type is admitted constructor by constructor
-  (ys.zip callee.params.toArray).foldlM (init := ← `(tactic|
+  let tys : List MTy := match callArgs? with
+    | some args => callee.params.map fun (p : Name × MTy) => MTy.instArgs args p.2
+    | none => callee.params.map fun (p : Name × MTy) => p.2
+  unless tys.any hasEnumOrResult do
+    let _ := ys
+    return ← `(tactic|
       (simp [$(mkCIdent (callee.name ++ `coreSpec)):ident, $(mkCIdent (callee.name ++ `sig)):ident,
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
         Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
         Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
-        List.length_map,
-        Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
+        List.length_map, Vector.length_toList, List.all_map, List.all_eq_true, Millipede.toNat_lt_u64,
         Millipede.toNat_lt_u8, Millipede.Data.ty, $inst,*]
-        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])))
-    fun acc (y, (_, ty)) => match (match ty with | .ref _ t => t | t => t) with
-      | .enum .. | .result .. => `(tactic| (cases $y:ident <;> $acc))
-      -- and a structure's fields of an enum type are too
-      | .struct _ fields => do
-        let fs := (Array.range fields.length).map fun k =>
-          mkIdent (y.getId.appendAfter s!"_{k}")
-        let acc ← (fs.zip fields.toArray).foldlM (init := acc) fun acc (f, (_, fty)) =>
-          match fty with
-          | .enum .. | .result .. => `(tactic| (cases $f:ident <;> $acc))
-          | _ => pure acc
-        if fields.any (·.2 matches .enum .. | .result ..) then
-          `(tactic| (obtain ⟨$fs,*⟩ := $y:ident; $acc))
-        else pure acc
-      | _ => pure acc
+        <;> grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident]))
+  let _ := ys
+  let fits ← `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Data.admits_of_fits):ident)
+  let admitted ←
+    `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Data.admits_of_admitted):ident)
+  let slice ← `(Lean.Parser.Tactic.simpLemma| ↓ $(mkCIdent ``Millipede.Effect.admitsPassed_slice):ident)
+  let simpStep ← `(tactic|
+    simp (disch := mp_admits_disch) [
+      $fits, $admitted, $slice,
+      $(mkCIdent (callee.name ++ `coreSpec)):ident, $(mkCIdent (callee.name ++ `sig)):ident,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+      Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.TyList.admitsAll,
+      Millipede.Core.TyList.admitsAt, Millipede.Core.TyList.ofList, Millipede.Core.Scalar.size,
+      List.length_map, Vector.length_toList, List.all_map, List.all_eq_true,
+      Bool.and_eq_true, Bool.and_true, Bool.true_and, decide_eq_true_eq,
+      Millipede.toNat_lt_u64, Millipede.toNat_lt_u8, Millipede.toNat_le_u64,
+      Millipede.Data.ty, $inst,*])
+  `(tactic|
+    ((try $simpStep:tactic);
+      mp_split_admits (try $simpStep:tactic);
+      all_goals grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident]))
 
 /-- The private theorem of the current module that arguments of the function `callee` that meet
 its precondition fit its signature, `∀ width ys, g.Pre ys → g.sig.admitsArgs width (vals ys)`,
@@ -870,7 +999,9 @@ def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : 
   -- the fit of the arguments, from the module's theorem of the callee when it has one
   let admits ← match ← (if call?.isSome then pure none else calleeAdmits? callee) with
     | some lemma => `(tactic| exact $(mkCIdent lemma) _ $ys* this)
-    | none => admitsTactic callee ys (← liftTermElabM <| simpArgs instLemmas)
+    | none =>
+      let inst ← liftTermElabM <| simpArgs instLemmas
+      admitsTactic callee ys inst (call?.map (·.args.toArray))
   let agree ← if callee.hasEnsures then `(__mp_ens.1) else `(__mp_ens)
   let agree ← if ys.isEmpty then `($agree rfl __mp_res __mp_hres)
     else `($agree $ys* rfl __mp_res __mp_hres)

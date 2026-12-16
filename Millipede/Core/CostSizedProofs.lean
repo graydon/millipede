@@ -349,52 +349,164 @@ theorem atomFact_sound {width : Width} {sizes : List Nat} {facts : Facts} {cells
     simp [Val.size]
   | unit => cases known
 
+/-- Resolving a variable `j` with a fact in `facts` reads its cell and bounds its size. -/
+theorem resolve_var_size {ctx : Ctx} {sizes : List Nat} {facts : Facts} {st : State} {j : Nat}
+    {k : SizeLin} {path : Path} (holds : FactsHold (SizeOk sizes) facts st.cells)
+    (fact : facts[j]? = some (some k))
+    (resolved : (Place.var j).resolve ctx.width st = some path) :
+    ∃ cell, st.get path = some cell ∧ cell.size ≤ k.eval sizes := by
+  cases found : st.cells[j]? with
+  | none =>
+    have outside : ¬ j < st.cells.length := fun lt => by
+      simp [List.getElem?_eq_getElem lt] at found
+    simp [Place.resolve, outside] at resolved
+  | some cell =>
+    have lt : j < st.cells.length := (List.getElem?_eq_some_iff.mp found).1
+    have get : st.get ⟨st.cells.length - 1 - j, []⟩ = some cell := by
+      simp only [State.get, State.cellAt, Val.get]
+      simp only [show st.cells.length - 1 - j < st.cells.length by omega, ↓reduceIte,
+        show st.cells.length - 1 - (st.cells.length - 1 - j) = j by omega, found]
+    simp only [Place.resolve, lt, ↓reduceIte, Option.some.injEq] at resolved
+    subst resolved
+    exact ⟨cell, get, holds j k cell fact found⟩
+
+/-- A `mapM` preserves list length when it succeeds. -/
+private theorem length_mapM_eq {α β : Type} {f : α → Option β} {xs : List α} {ys : List β}
+    (h : xs.mapM f = some ys) : ys.length = xs.length := by
+  induction xs generalizing ys with
+  | nil => cases h; rfl
+  | cons a rest ih =>
+    simp only [List.mapM_cons, bind, Option.bind] at h
+    cases ha : f a <;> simp only [ha, reduceCtorEq] at h
+    cases hrest : rest.mapM f <;> simp_all [Pure.pure]
+    cases h; simp [ih]
+
 /-- The value a variable is bound to is no larger than what `factOf` says of it. -/
 theorem factOf_sound {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Exp} {st st' : State}
     {v : Val} {k : SizeLin} (holds : FactsHold (SizeOk sizes) facts st.cells)
     (known : factOf facts bound = some k)
     (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) : v.size ≤ k.eval sizes := by
-  unfold factOf at known
-  split at known <;> try cases known
-  · -- an atom: its own value
+  cases bound with
+  | atom a =>
+    simp only [factOf] at known
     simp only [Exp.eval, Option.map_eq_some_iff] at ran
     obtain ⟨w, found, same⟩ := ran
     cases same
     exact atomFact_sound holds known found
-  · -- the length of a variable: the length of the slice or array it holds
-    rename_i j
-    have fact := Facts.getD_some known
-    simp only [Exp.eval] at ran
-    cases found : st.cells[j]? with
-    | none =>
-      have outside : ¬ j < st.cells.length := fun lt => by
-        simp [List.getElem?_eq_getElem lt] at found
-      simp [Place.resolve, outside] at ran
-    | some cell =>
-      have lt : j < st.cells.length := (List.getElem?_eq_some_iff.mp found).1
-      have get : st.get ⟨st.cells.length - 1 - j, []⟩ = some cell := by
-        simp only [State.get, State.cellAt, Val.get]
-        simp only [show st.cells.length - 1 - j < st.cells.length by omega, ↓reduceIte,
-          show st.cells.length - 1 - (st.cells.length - 1 - j) = j by omega, found]
-      have := holds j k cell fact found
-      simp only [Place.resolve, lt, ↓reduceIte, get] at ran
-      cases cell <;> simp only [Outcome.value, Option.some.injEq, Outcome.mk.injEq,
-        Signal.normal.injEq, reduceCtorEq] at ran this <;> (try obtain ⟨⟨rfl⟩, -⟩ := ran) <;>
-        simpa [Val.size] using this
-  · -- a slice: no longer than its upper end
-    rename_i hi
+  | len p =>
+    cases p with
+    | var j =>
+      simp only [factOf] at known
+      have fact := Facts.getD_some known
+      simp only [Exp.eval] at ran
+      cases hres : (Place.var j).resolve ctx.width st with
+      | none => simp [hres] at ran
+      | some path =>
+        simp only [hres] at ran
+        obtain ⟨cell, get, sizeLe⟩ := resolve_var_size holds fact hres
+        simp only [get] at ran
+        cases cell <;> simp only [Outcome.value, Option.some.injEq, Outcome.mk.injEq,
+          Signal.normal.injEq, reduceCtorEq] at ran sizeLe <;> (try obtain ⟨⟨rfl⟩, -⟩ := ran) <;>
+          simpa [Val.size] using sizeLe
+    | _ => simp [factOf] at known
+  | slice _ p lo hi =>
+    simp only [factOf, sliceFact] at known
     simp only [Exp.eval] at ran
     split at ran <;> try cases ran
-    rename_i path l h _ _ hiIs
-    have upper : h ≤ k.eval sizes := by
-      simp only [Atom.evalScalar] at hiIs
-      split at hiIs <;> try cases hiIs
-      rename_i w n found
-      split at hiIs <;> cases hiIs
-      simpa [Val.size] using atomFact_sound holds known found
+    rename_i path l h hres _ hiIs
+    have byAtom : ∀ a, atomFact facts hi = some a → v.size ≤ a.eval sizes := by
+      intro a ha
+      have upper : h ≤ a.eval sizes := by
+        simp only [Atom.evalScalar] at hiIs
+        split at hiIs <;> try cases hiIs
+        rename_i w n found
+        split at hiIs <;> cases hiIs
+        simpa [Val.size] using atomFact_sound holds ha found
+      split at ran <;> try cases ran
+      all_goals split at ran <;> cases ran
+      all_goals simp only [Val.size]; omega
+    have byPlace : ∀ b, placeFact facts p = some b → v.size ≤ b.eval sizes := by
+      intro b hb
+      cases p with
+      | var j =>
+        simp only [placeFact] at hb
+        obtain ⟨cell, get, sizeLe⟩ := resolve_var_size holds (Facts.getD_some hb) hres
+        simp only [get] at ran
+        cases cell <;> simp only [reduceCtorEq] at ran
+        · split at ran <;> cases ran
+          simp only [Val.size] at sizeLe ⊢; omega
+        · split at ran <;> cases ran
+          simp only [Val.size] at sizeLe ⊢; omega
+      | _ => cases hb
+    cases ha : atomFact facts hi <;> cases hb : placeFact facts p <;>
+      simp only [ha, hb, Option.some.injEq, reduceCtorEq] at known
+    · subst known; exact byPlace _ hb
+    · subst known; exact byAtom _ ha
+    · split at known <;> cases known
+      · exact byPlace _ hb
+      · exact byAtom _ ha
+  | mk ty args =>
+    cases ty with
+    | arr elem n =>
+      simp only [factOf, Option.some.injEq] at known
+      subst known
+      simp only [Exp.eval, Option.map_eq_some_iff] at ran
+      obtain ⟨vs, hmap, same⟩ := ran
+      cases same
+      simp only [Val.size, SizeLin.eval_ofNat, length_mapM_eq hmap, Nat.le_refl]
+    | _ => cases known
+  | letIn _ bound body =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    cases hb : bound.eval ctx st.tick with
+    | none => simp [hb] at ran
+    | some o1 =>
+      obtain ⟨sig, st1⟩ := o1
+      cases sig <;> simp only [hb, Option.map_eq_some_iff, Option.some.injEq, Outcome.mk.injEq,
+        false_and, reduceCtorEq] at ran
+      obtain ⟨o2, ranBody, popEq⟩ := ran
+      obtain ⟨sig2, st2⟩ := o2
+      simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+      cases popEq.1
+      have after : FactsHold (SizeOk sizes) (Facts.after facts bound) st1.cells := by
+        unfold Facts.after; split
+        · exact Exp.eval_keeps_facts ctx sizeOk_set bound facts st.tick _ ‹_› holds hb
+        · exact FactsHold.nil _ _
+      have holds' : FactsHold (SizeOk sizes)
+          ((if body.keeps [factOf facts bound] then factOf facts bound else none) ::
+            Facts.after facts bound) (st1.push _).cells :=
+        after.push fun b hbFact => by
+          split at hbFact <;> try cases hbFact
+          exact factOf_sound (st := st.tick) holds ‹_› hb
+      exact factOf_sound holds' known ranBody
+  | seq first second =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    cases hf : first.eval ctx st.tick with
+    | none => simp [hf] at ran
+    | some o1 =>
+      obtain ⟨sig, st1⟩ := o1
+      cases sig <;> simp only [hf, Option.some.injEq, Outcome.mk.injEq, false_and,
+        reduceCtorEq] at ran
+      have after : FactsHold (SizeOk sizes) (Facts.after facts first) st1.cells := by
+        unfold Facts.after; split
+        · exact Exp.eval_keeps_facts ctx sizeOk_set first facts st.tick _ ‹_› holds hf
+        · exact FactsHold.nil _ _
+      exact factOf_sound after known ran
+  | ite c th el =>
+    simp only [factOf] at known
+    cases hth : factOf facts th <;> cases hel : factOf facts el <;>
+      simp only [hth, hel, Option.some.injEq, reduceCtorEq] at known
+    subst known
+    rename_i a b
+    have joinLe := SizeLin.le_eval_join a b sizes
+    simp only [Exp.eval] at ran
     split at ran <;> try cases ran
-    all_goals split at ran <;> cases ran
-    all_goals simp only [Val.size]; omega
+    · have le := factOf_sound (st := st.tick) holds hth ran
+      omega
+    · have le := factOf_sound (st := st.tick) holds hel ran
+      omega
+  | _ => simp [factOf] at known
 
 /-- **A loop's steps stay within `loopSized`.** Each iteration takes at most the body's bound and
 keeps the facts when the body keeps them. A loop whose upper bound is a known variable runs at most

@@ -99,6 +99,11 @@ describes the proofs of the compiler.
 - A shared borrow `&⟨…⟩` binds the constructed structure to a temporary before the statement via
   `requireExt`, just as `&"…"` does for string literals, and `genericCall` defers unannotated
   anonymous constructors and borrows of them until other arguments determine type parameters.
+- `autoTactic` passes the structure declarations reachable from an `atomic` function's exclusive
+  parameters to `grind`, and `Meta/Data.lean` provides `Data.Fits` instances on `Result` and pair
+  types over `Data.Fits` payloads, so `grind` equates rebuilt records when an `atomic` function
+  lends one field of a parameter to an atomic callee without altering global `deriving Data`
+  attributes.
 
 ## The proofs `mp def` attempts
 
@@ -239,7 +244,14 @@ describes the proofs of the compiler.
   private theorem `g.admits_mp`, that arguments meeting `g`'s precondition fit its signature, and
   every later call cites it. It mentions only `g`'s precondition and signature, so `checkSealed`
   checks it with every body sealed. A generic callee has none, and neither has a callee whose
-  theorem fails, so their calls prove the fit at the call.
+  theorem fails, so their calls prove the fit at the call. `admitsTactic` discharges `Data.Fits`
+  values and slices (including enum fields inside nested records, arrays of enums, and records with
+  ghost fields) with `Data.admits_of_fits` and `Effect.admitsPassed_slice` using `mp_admits_disch`,
+  calling `mp_split_admits` only when an enum or `Result` without `Data.Fits` stays unclosed;
+  `calleeAgreement` therefore does not split `Data.Fits` enums per callee.
+- `Core.CostSized.factOf` extracts slice bounds through `let` bindings, `seq` blocks, base places
+  of subslices, and array constructors, so `for x in s` over cursor views (`rest`, `take`) or
+  computed subslices is costed linearly in the base slice's symbolic length instead of `sizeMax`.
 - The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
   failed attempt at `putBytes` of `Examples/WireA` ran to 7 MB and took 85 s to print.
 - Every module of a program loads the shared object of `MillipedeElab`, the modules the elaborator

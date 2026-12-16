@@ -1397,10 +1397,13 @@ callee's `ok` path, so a `match` that returns the callee's `err` unchanged is ac
 automation fails, `mp prove f` proves the whole postcondition, the clause included.
 
 An atomic function returns a `Result`, has an exclusive parameter and takes no cursor. An exclusive
-slice parameter `s` is kept in the sense `s' = s.toVector`, and a cut `&mut a[lo...<hi]` of an
-exclusive parameter lent to an atomic callee leaves the parameter unchanged when the callee fails,
-as in `openRecord` of `Examples/Record.lean`, where a forged record leaves the buffer as it was.
-`Map.insert`, `Map.update` and `Map.remove` of the containers are atomic. A function that calls an
+slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]` or a field
+`&mut r.f` (including nested fields) of an exclusive parameter lent to an atomic callee leaves the
+whole parameter unchanged when the callee fails, as in `openRecord` of `Examples/Record.lean`,
+where a forged record leaves the buffer as it was. The automation hands `grind` the structure
+extensionality rules of the parameter's record types so rebuilt records match the original
+parameter. `Map.insert`,
+`Map.update` and `Map.remove` of the containers are atomic. A function that calls an extern may be
 extern may be atomic, and its clause then speaks only of the memory it is lent, since the events
 before the `err` stay in the trace. A generic function may be atomic when it calls no extern.
 
@@ -1755,14 +1758,14 @@ loop calls a function. It is rounded up to a power of two, and the compile refus
 code is longer than the model allows for one pass over its body. A declared stack bound is the
 function's frame plus the largest declared stack of its callees, without rounding.
 
-A function whose loops run over a slice parameter, or up to `min e N` for an argument `e`, also
-declares a cost linear in the sizes of its arguments, where a size is a scalar's number or an
-array's or slice's length. A call whose arguments have static bounds, such as a literal, a constant
-or a slice cut to a literal length, charges the callee its cost at those bounds when that is less
-than its declared cost, which reaches one level of calls. `crc32` declares `2^30` instructions and
-`32768 + 16384 * len` in the length of its slice, so this function of `Examples/CrcRecords.lean`,
-which passes it 64 bytes, is charged `16384 * 66` for the call and declares `2^30` instead of
-rounding above `2^30`:
+A function whose loops run over a slice parameter, a subslice cut from a slice or array, a cursor's
+`rest` or `take`, or up to `min e N` for an argument `e`, also declares a cost linear in the sizes
+of its arguments, where a size is a scalar's number or an array's or slice's length. A call whose
+arguments have static bounds, such as a literal, a constant or a slice cut to a literal length,
+charges the callee its cost at those bounds when that is less than its declared cost, which reaches
+one level of calls. `crc32` declares `2^30` instructions and `32768 + 16384 * len` in the length of
+its slice, so this function of `Examples/CrcRecords.lean`, which passes it 64 bytes, is charged
+`16384 * 66` for the call and declares `2^30` instead of rounding above `2^30`:
 
 ```lean
 mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
@@ -1770,9 +1773,10 @@ mp def recordCrc (buf : &(Arr UInt8 65536)) : UInt64 := do
   Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
 ```
 
-A loop over the elements of a slice has `sizeMax` as its static bound, so a function that loops over
-a slice declares a cost that is a multiple of `sizeMax` and is cheaper only at calls that bound the
-slice. The declaration of a generic function estimates the cost of its instances from its body, as
+A loop over the elements of a slice has `sizeMax` as its static `f.cost` bound, while `sizeCost`
+keeps the symbolic length of the slice (or of the base slice or array that a subslice or cursor
+views), so calls that statically bound the slice or array are charged at that bound rather than
+`sizeMax`. The declaration of a generic function estimates the cost of its instances from its body, as
 terms in its size variables and in the words of its type variables, and the compile refuses an
 instance whose code exceeds the estimate. The estimates are loose, by a factor of 100 to 1,600 for
 the instances of the examples that call nothing.

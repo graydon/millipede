@@ -167,4 +167,20 @@ mp def writeWhileLent (a : Arr UInt64 4) : UInt64 := do
 
 example : (Borrow.fn .w64 writeWhileLent.core).toBool = false := by with_unfolding_all decide
 
+-- a slice loop and a cursor-rest slice loop are both costed linearly in the slice's length
+mp def totalRest (s : &[UInt64]) requires 1 ≤ s.len : UInt64 := do
+  let mut c := s.cursor
+  c.advance 1
+  let body := c.rest
+  let mut acc : UInt64 := 0
+  for x in body do
+    acc := acc +% x
+  acc
+
+#check (totalRest.denote_eq : totalRest.DenoteEq)
+#check (totalRest.safe : totalRest.SafeGoal)
+
+example : total.core.sized.perArg = [4] := by with_unfolding_all decide
+example : totalRest.core.sized.perArg = [4] := by with_unfolding_all decide
+
 end MetaSlice

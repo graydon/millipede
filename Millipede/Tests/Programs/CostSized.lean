@@ -59,5 +59,61 @@ example : (raised.sized [some (.single 0 1)]).isConst = true := by decide +kerne
 -- a loop over each element of a slice counts the slice's length
 example : sumBytes.core.sized.perArg = [6] := by decide +kernel
 
+-- a loop over a subslice with a computed bound counts the base slice's length
+mp def sumSubExpr (s : &[UInt8]) requires 2 ≤ s.len : UInt64 := do
+  let sub := &s[1...<(s.len - 1)]
+  let mut t : UInt64 := 0
+  for b in sub do
+    t := t +% b.toUInt64
+  t
+
+example : sumSubExpr.core.sized.perArg = [6] := by decide +kernel
+
+-- a loop over the rest of a cursor counts the underlying slice's length
+mp def sumRest (s : &[UInt8]) requires 1 ≤ s.len : UInt64 := do
+  let mut c := s.cursor
+  c.advance 1
+  let body := c.rest
+  let mut t : UInt64 := 0
+  for b in body do
+    t := t +% b.toUInt64
+  t
+
+example : sumRest.core.sized.perArg = [6] := by decide +kernel
+
+-- a loop over `take` of a cursor counts the underlying slice's length
+mp def sumTake (s : &[UInt8]) (k : usize) requires k ≤ s.len : UInt64 := do
+  let mut c := s.cursor
+  let body := c.take k
+  let mut t : UInt64 := 0
+  for b in body do
+    t := t +% b.toUInt64
+  t
+
+example : sumTake.core.sized.perArg = [6] := by decide +kernel
+
+-- a loop over `dropBack` then `rest` of a cursor counts the underlying slice's length
+mp def sumDropBack (s : &[UInt8]) (k : usize) requires k ≤ s.len : UInt64 := do
+  let mut c := s.cursor
+  c.dropBack k
+  let body := c.rest
+  let mut t : UInt64 := 0
+  for b in body do
+    t := t +% b.toUInt64
+  t
+
+example : sumDropBack.core.sized.perArg = [6] := by decide +kernel
+
+-- a loop over a dynamically sliced local array stays bounded by the array's length
+mp def sumLocalArr (k : usize) requires k ≤ 8 : UInt64 := do
+  let arr : Arr UInt8 8 := #v[1, 2, 3, 4, 5, 6, 7, 8]
+  let sub := &arr[0...<k]
+  let mut t : UInt64 := 0
+  for b in sub do
+    t := t +% b.toUInt64
+  t
+
+example : sumLocalArr.core.sized = { const := 59, perArg := [] } := by decide +kernel
+
 end Millipede.Tests.Programs.CostSized
 
