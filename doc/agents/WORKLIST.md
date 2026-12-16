@@ -8,7 +8,7 @@ owner", and the briefs the agents were given are in `briefs/`.
 
 ## State of main
 
-The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), OF (optimiser framework over Lin, dead-store pass, width-aware constant folding), SL2 (public lengths for every slice via the type-check invariant; Hkdf/Blake2s/Wg* on slices), CP (copy propagation over Lin and register allocator move hints), BX (indexed loads/stores, `fuseIndexPass` gated by `RegConv.indexed`, x86-64 SIB operands), BX2 (AArch64 register-offset addressing and X64 one-instruction indexed stores), and SR (RISC-V loop strength reduction; library 86,004 lines), each merged with a green gate.
+The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), OF (optimiser framework over Lin, dead-store pass, width-aware constant folding), SL2 (public lengths for every slice via the type-check invariant; Hkdf/Blake2s/Wg* on slices), CP (copy propagation over Lin and register allocator move hints), BX (indexed loads/stores, `fuseIndexPass` gated by `RegConv.indexed`, x86-64 SIB operands), BX2 (AArch64 register-offset addressing and X64 one-instruction indexed stores), SR (RISC-V loop strength reduction), AutoInline (automatic inlining of small private functions), and RV64 C-ABI (32-bit sign extension on RISC-V C calls; library 86,250 lines), each merged with a green gate.
 The owner's TUN test of `wg` passes every case.
 
 ## Stopped work, by branch
@@ -30,8 +30,7 @@ Resume each from its branch with its brief, then gate and merge.
    `@[expose] public section` from every example, mark each module's real exports `public`, and
    add a lint to the gate that refuses a blanket `public section` in a file that declares
    `mp def`s. PV's report says where the lint lives.
-4. Private by default, step 3: automatic inlining of small private functions, which DECISIONS
-   item 19 now allows.
+4. Private by default, step 3: done (automatic inlining of small private functions merged).
 5. Moving `Millipede/Examples/` into directories by project with
    `scripts/examples/move-by-project.sh`, as the last merge of a quiet period. The script built in
    a clone, and `generated.txt` and the two guard scripts it prints a patch for need finishing by
@@ -50,9 +49,7 @@ Resume each from its branch with its brief, then gate and merge.
    - a `Nat` constant cannot be converted with `.toUInt64`, and a character literal outside a body
      is a `Char`;
    - `&⟨…⟩` is not a place, and a slice of a reference's array field is refused.
-8. The RISC-V C convention: a 32-bit value passed to or returned from C must be sign-extended in
-   its register, which Millipede does not do. It needs Flat to tell a C call from a Millipede call
-   and `ArgHolds` to state only the low bytes for such calls. See `doc/decisions/backends.md`.
+8. The RISC-V C convention: done (Flat/Lin distinguish C calls, 32-bit scalar C args/returns sign-extended on RISC-V, `test-abi.sh` verified).
 9. Before the owner returns: update `doc/REFERENCE.md`, `doc/PROOFS.md` and `doc/status.md` for
    what merged, add a verdict per piece to `EXTENSIONS_PLAN.md`, remove merged worktrees, and run
    the six-hourly modularity audit.
