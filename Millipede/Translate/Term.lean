@@ -53,7 +53,7 @@ bounds and back with `Window.recastK`.
 
 namespace Millipede.Typed
 
-open Millipede.Core (BinOp UnOp Width)
+open Millipede.Core (BinOp CheckedOp UnOp Width)
 
 /-- A type code: a Lean type and its encoding as a Core value. This is data. -/
 structure Code where
@@ -303,11 +303,10 @@ of a body holds the referenced value in the cell at that level and nothing in th
 def Code.ref (exclusive : Bool) (level : Nat) (c : Code) : Code :=
   ⟨Unit, ⟨.ref exclusive c.ty, fun _ => .ref ⟨level, []⟩⟩⟩
 
-/-- The code of a slice of the array in the cell at level `level`, whose elements have code `c`: a
-span, which Core holds as a slice value of that cell, in a slice parameter's own cell and in a
-`let`. -/
-def Code.span (exclusive : Bool) (level : Nat) (c : Code) : Code :=
-  ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice ⟨level, []⟩ sp.start sp.len⟩⟩
+/-- The code of a slice of the array at `path`, whose elements have code `c`: a span, which Core
+holds as a slice value of that path, in a slice parameter's own cell and in a `let`. -/
+def Code.span (exclusive : Bool) (path : Core.Path) (c : Code) : Code :=
+  ⟨Span, ⟨.slice exclusive c.ty, fun sp => .slice path sp.start sp.len⟩⟩
 
 /-- The code of a cursor's window between `lo₀` and `hi₀`. -/
 def Code.window (lo₀ hi₀ : Nat) : Code := ⟨Window lo₀ hi₀, inferInstance⟩
@@ -336,6 +335,32 @@ def Shape.window (lo₀ hi₀ : Nat) :
     cases h
     rfl
 
+/-- A chain of structure fields from a root value of code `c` to a part of code `d`. -/
+inductive Fields : Code → Code → Type 1
+  /-- the root value itself -/
+  | nil {c : Code} : Fields c c
+  /-- a field appended to a chain -/
+  | cons {c d e : Code} (base : Fields c d) (f : Field d e) : Fields c e
+
+namespace Fields
+
+/-- The field indices along the chain, outermost first. -/
+def sel {c d : Code} : Fields c d → List Nat
+  | .nil => []
+  | .cons base f => base.sel ++ [f.idx]
+
+/-- Read the part along `fields` from `x`. -/
+def get {c d : Code} : Fields c d → c.lean → d.lean
+  | .nil, x => x
+  | .cons base f, x => f.get (base.get x)
+
+/-- Replace the part along `fields` inside `x` by `y`, passing the updated root value to `k`. -/
+def setK {A : Type} {c d : Code} : Fields c d → c.lean → d.lean → (c.lean → Option A) → Option A
+  | .nil, _, y, k => k y
+  | .cons base f, x, y, k => f.setK (base.get x) y fun x' => base.setK x x' k
+
+end Fields
+
 /-- A place of a typed term: a variable, which carries its name, a field of a structure place, an
 element of an array place, the target of a reference parameter, or an element of a slice. -/
 inductive Place (scope : List Code) : Code → Type 1
@@ -351,11 +376,12 @@ inductive Place (scope : List Code) : Code → Type 1
   | deref {c : Code} {exclusive : Bool} {level : Nat} (name : String)
       (ref : Var scope (Code.ref exclusive level c)) (target : Var scope c)
       (located : (target.idx + level + 1 == scope.length) = true) : Place scope c
-  /-- the element at an index of the slice `sv`, which views the array in the cell at level
-  `level`, named `name` and held in the store as the variable `arr` -/
-  | span {c : Code} {exclusive : Bool} {level n : Nat} (name : String)
-      (sv : Var scope (Code.span exclusive level c)) (arr : Var scope (Code.arr c n))
-      (located : (arr.idx + level + 1 == scope.length) = true)
+  /-- the element at an index of the slice `sv`, which views the array at `path`, named `name`
+  and reached through the fields `fs` of the cell variable `base` -/
+  | span {c root : Code} {exclusive : Bool} {path : Core.Path} {n : Nat} (name : String)
+      (sv : Var scope (Code.span exclusive path c)) (base : Var scope root)
+      (fs : Fields root (Code.arr c n))
+      (located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true)
       (i : Atom scope (Core.Scalar.code .usize)) : Place scope c
 
 namespace Place
@@ -368,7 +394,7 @@ def erase {c : Code} : Place scope c → Core.Place
   | .field base f => .field base.erase f.idx
   | .elem base i => .index base.erase i.erase
   | .deref _ ref _ _ => .deref (.var ref.idx)
-  | .span _ sv _ _ i => .index (.var sv.idx) i.erase
+  | .span _ sv _ _ _ i => .index (.var sv.idx) i.erase
 
 /-- Whether the place has no element, so that Core resolves it to one path, `staticPath`, in
 every state that holds a store of the scope. -/
@@ -382,14 +408,16 @@ def staticPath {c : Code} : Place scope c → Core.Path
   | .var _ v => ⟨scope.length - 1 - v.idx, []⟩
   | .field base f => { base.staticPath with sel := base.staticPath.sel ++ [f.idx] }
   | .elem base _ => base.staticPath
-  | .deref _ _ target _ | .span _ _ target _ _ => ⟨scope.length - 1 - target.idx, []⟩
+  | .deref _ _ target _ => ⟨scope.length - 1 - target.idx, []⟩
+  | .span (path := path) .. => path
 
 /-- The de Bruijn index of the variable that holds the place's value. -/
 def root {c : Code} : Place scope c → Nat
   | .var _ v => v.idx
   | .field base _ => base.root
   | .elem base _ => base.root
-  | .deref _ _ target _ | .span _ _ target _ _ => target.idx
+  | .deref _ _ target _ => target.idx
+  | .span _ _ base _ _ _ => base.idx
 
 /-- Pass the place's value in a store to `k`; an element out of range has none. -/
 def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → Option A) → Option A
@@ -397,7 +425,8 @@ def getK {A : Type} {c : Code} : Place scope c → Store scope → (c.lean → O
   | .field base f, s, k => base.getK s fun x => k (f.get x)
   | .elem base i, s, k => base.getK s fun a => bind (Op.idx a (i.den s)) k
   | .deref _ _ target _, s, k => k (target.get s)
-  | .span _ sv arr _ i, s, k => bind (Op.spanIdx (arr.get s) (sv.get s) (i.den s)) k
+  | .span _ sv base fs _ i, s, k =>
+    bind (Op.spanIdx (fs.get (base.get s)) (sv.get s) (i.den s)) k
 
 /-- Pass the store with the place's value replaced by `y` to `k`, binding the variable's new value
 by a `let` that carries its name; an element out of range has none. -/
@@ -408,8 +437,9 @@ def setK {A : Type} {c : Code} : Place scope c → Store scope → c.lean → (S
   | .elem base i, s, y, k =>
     base.getK s fun a => bind (Op.set a (i.den s) y) fun a' => base.setK s a' k
   | .deref n _ target _, s, y, k => let x := named n y; k (target.set s x)
-  | .span n sv arr _ i, s, y, k =>
-    bind (Op.spanSet (arr.get s) (sv.get s) (i.den s) y) fun a => let x := named n a; k (arr.set s x)
+  | .span n sv base fs _ i, s, y, k =>
+    bind (Op.spanSet (fs.get (base.get s)) (sv.get s) (i.den s) y) fun a =>
+      fs.setK (base.get s) a fun r => let x := named n r; k (base.set s x)
 
 end Place
 
@@ -486,7 +516,8 @@ def cellCodes : List Param → Nat → List Code
   | [], _ => []
   | .val c :: ps, next => c :: cellCodes ps next
   | .ref exclusive _ inner _ :: ps, next => Code.ref exclusive next inner :: cellCodes ps (next + 1)
-  | .slice exclusive elem _ _ :: ps, next => Code.span exclusive next elem :: cellCodes ps (next + 1)
+  | .slice exclusive elem _ _ :: ps, next =>
+    Code.span exclusive ⟨next, []⟩ elem :: cellCodes ps (next + 1)
 
 /-- The codes of the target cells of the reference and slice parameters, first parameter first. -/
 def targetCodes : List Param → List Code
@@ -595,12 +626,13 @@ inductive Args (scope : List Code) : List Param → Type 1
   /-- a place passed by reference, then the rest -/
   | ref {c : Code} {ps : List Param} (exclusive : Bool) (p : Place scope c) (rest : Args scope ps) :
       Args scope (Param.byRef exclusive c :: ps)
-  /-- the slice `sv`, which views the array in the cell at level `level`, held in the store as
-  the variable `arr`, then the rest; Core passes the slice's elements -/
-  | span {c : Code} {ps : List Param} {e : Bool} {level n : Nat} (exclusive : Bool)
-      (sv : Var scope (Code.span e level c)) (arr : Var scope (Code.arr c n))
-      (located : (arr.idx + level + 1 == scope.length) = true) (rest : Args scope ps) :
-      Args scope (Param.bySlice exclusive c :: ps)
+  /-- the slice `sv`, which views the array at `path`, reached through `fs` of the cell variable
+  `base`, then the rest; Core passes the slice's elements -/
+  | span {c root : Code} {ps : List Param} {e : Bool} {path : Core.Path} {n : Nat}
+      (exclusive : Bool) (sv : Var scope (Code.span e path c)) (base : Var scope root)
+      (fs : Fields root (Code.arr c n))
+      (located : ((base.idx + path.root + 1 == scope.length) && (fs.sel == path.sel)) = true)
+      (rest : Args scope ps) : Args scope (Param.bySlice exclusive c :: ps)
 
 /-- A Core atom under `n` more binders. -/
 def shiftAtom (n : Nat) : Core.Atom → Core.Atom
@@ -631,7 +663,7 @@ def refs {ps : List Param} : Args scope ps → Nat
   | .nil => 0
   | .val _ rest => rest.refs
   | .ref _ _ rest => rest.refs + 1
-  | .span _ _ _ _ rest => rest.refs
+  | .span _ _ _ _ _ rest => rest.refs
 
 /-- The Core atoms of a call whose arguments passed by reference Core binds by `let`s next to the
 call, the last innermost, so that the atoms passed by value are `shift` binders further out. -/
@@ -639,7 +671,7 @@ def atoms {ps : List Param} (shift : Nat) : Args scope ps → List Core.Atom
   | .nil => []
   | .val a rest => shiftAtom shift a.erase :: rest.atoms shift
   | .ref _ _ rest => .var rest.refs :: rest.atoms shift
-  | .span _ sv _ _ rest => shiftAtom shift (.var sv.idx) :: rest.atoms shift
+  | .span _ sv _ _ _ rest => shiftAtom shift (.var sv.idx) :: rest.atoms shift
 
 /-- The arguments passed by reference, in order: whether each is exclusive, its Core type and its
 Core place. -/
@@ -647,7 +679,7 @@ def borrows {ps : List Param} : Args scope ps → List (Bool × Core.Ty × Core.
   | .nil => []
   | .val _ rest => rest.borrows
   | .ref (c := c) exclusive p rest => (exclusive, .ref exclusive c.ty, p.erase) :: rest.borrows
-  | .span _ _ _ _ rest => rest.borrows
+  | .span _ _ _ _ _ rest => rest.borrows
 
 /-- The Core term of a call `call atoms`, with the arguments passed by reference borrowed by
 `let`s around it. -/
@@ -659,14 +691,14 @@ def static {ps : List Param} : Args scope ps → Bool
   | .nil => true
   | .val _ rest => rest.static
   | .ref _ p rest => p.static && rest.static
-  | .span _ _ _ _ rest => rest.static
+  | .span _ _ _ _ _ rest => rest.static
 
 /-- The number of arguments that a call borrows or writes back: the places passed by reference
 and the exclusive slices. -/
 def lent {ps : List Param} : Args scope ps → Nat
   | .nil => 0
-  | .val _ rest | .span false _ _ _ rest => rest.lent
-  | .ref _ _ rest | .span true _ _ _ rest => rest.lent + 1
+  | .val _ rest | .span false _ _ _ _ rest => rest.lent
+  | .ref _ _ rest | .span true _ _ _ _ rest => rest.lent + 1
 
 /-- Whether Core's write-back of the final values and the denotation's agree: there is at most
 one argument that is borrowed or written back, or each place passed by reference is without an
@@ -680,8 +712,8 @@ def storeK {A : Type} {ps : List Param} : Args scope ps → Store scope →
   | .nil, _, k => k ()
   | .val a rest, s, k => rest.storeK s fun xs => k (a.den s, xs)
   | .ref _ p rest, s, k => p.getK s fun x => rest.storeK s fun xs => k (x, xs)
-  | .span _ sv arr _ rest, s, k =>
-    bind (Op.spanElems (arr.get s) (sv.get s)) fun x => rest.storeK s fun xs => k (x, xs)
+  | .span _ sv base fs _ rest, s, k =>
+    bind (Op.spanElems (fs.get (base.get s)) (sv.get s)) fun x => rest.storeK s fun xs => k (x, xs)
 
 /-- Pass the store with the final values `fs` written to the places passed by exclusive
 reference and to the arrays of the exclusive slices to `k`, writing each to the store as the ones
@@ -692,9 +724,10 @@ def writeK {A : Type} {ps : List Param} : Args scope ps → Store scope → Stor
   | .val _ rest, s0, s, fs, k => rest.writeK s0 s fs k
   | .ref false _ rest, s0, s, fs, k => rest.writeK s0 s fs k
   | .ref true p rest, s0, s, fs, k => p.setK s fs.1 fun s' => rest.writeK s0 s' fs.2 k
-  | .span false _ _ _ rest, s0, s, fs, k => rest.writeK s0 s fs k
-  | .span true sv arr _ rest, s0, s, fs, k =>
-    bind (Op.spanWrite (arr.get s) (sv.get s0) fs.1) fun a => rest.writeK s0 (arr.set s a) fs.2 k
+  | .span false _ _ _ _ rest, s0, s, fs, k => rest.writeK s0 s fs k
+  | .span true sv base fs _ rest, s0, s, ys, k =>
+    bind (Op.spanWrite (fs.get (base.get s)) (sv.get s0) ys.1) fun a =>
+      fs.setK (base.get s) a fun r => rest.writeK s0 (base.set s r) ys.2 k
 
 /-- Whether the arguments keep the variable of de Bruijn index `i`, which a call assigns when it
 passes a place of it by exclusive reference. -/
@@ -703,8 +736,8 @@ def keeps {ps : List Param} : Args scope ps → Nat → Bool
   | .val _ rest, i => rest.keeps i
   | .ref false _ rest, i => rest.keeps i
   | .ref true p rest, i => p.root != i && rest.keeps i
-  | .span false _ _ _ rest, i => rest.keeps i
-  | .span true _ arr _ rest, i => arr.idx != i && rest.keeps i
+  | .span false _ _ _ _ rest, i => rest.keeps i
+  | .span true _ base _ _ rest, i => base.idx != i && rest.keeps i
 
 end Args
 
@@ -789,6 +822,41 @@ abbrev unResult : UnOp → Core.Scalar → Core.Scalar
   | .toU8, _ | .toU8W, _ => .u8
   | .toUsize, _ => .usize
   | .conv t, _ | .convW t, _ => t
+
+/-- The code of the `Result` returned by a checked operation on a scalar type. -/
+abbrev checkedResult : Core.Scalar → Code
+  | .u64 => ⟨Result Unit UInt64, inferInstance⟩
+  | .u8 => ⟨Result Unit UInt8, inferInstance⟩
+  | .bool => ⟨Result Unit Bool, inferInstance⟩
+  | .usize => ⟨Result Unit usize, inferInstance⟩
+  | .i64 => ⟨Result Unit Int64, inferInstance⟩
+  | .u32 => ⟨Result Unit UInt32, inferInstance⟩
+  | .i32 => ⟨Result Unit Int32, inferInstance⟩
+
+/-- A checked operation on Lean values, passed to `k`: a `Result` holding `ok` when the result
+fits or `err ()` when it does not, or `none` for a type without checked arithmetic or a size
+addition or multiplication that exceeds `sizeMax` and would depend on the width of a word. -/
+def checkedK {A : Type} (op : CheckedOp) (s : Core.Scalar) (a b : s.code.lean)
+    (k : (checkedResult s).lean → Option A) : Option A :=
+  match op with
+  | .add =>
+    match s, a, b, k with
+    | .u64, a, b, k => k (if a.toNat + b.toNat < 2 ^ 64 then .ok (a + b) else .err ())
+    | .u8, a, b, k => k (if a.toNat + b.toNat < 2 ^ 8 then .ok (a + b) else .err ())
+    | .usize, a, b, k => bind (Op.add (α := usize) a b) fun x => k (.ok x)
+    | _, _, _, _ => none
+  | .sub =>
+    match s, a, b, k with
+    | .u64, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
+    | .u8, a, b, k => k (if b.toNat ≤ a.toNat then .ok (a - b) else .err ())
+    | .usize, a, b, k => k (if b ≤ a then .ok (a - b) else .err ())
+    | _, _, _, _ => none
+  | .mul =>
+    match s, a, b, k with
+    | .u64, a, b, k => k (if a.toNat * b.toNat < 2 ^ 64 then .ok (a * b) else .err ())
+    | .u8, a, b, k => k (if a.toNat * b.toNat < 2 ^ 8 then .ok (a * b) else .err ())
+    | .usize, a, b, k => bind (Op.mul (α := usize) a b) fun x => k (.ok x)
+    | _, _, _, _ => none
 
 /-- A binary operation on Lean values, passed to `k`: a partial one through `bind`, and `none`
 for an operation a type does not have. -/
@@ -1295,24 +1363,27 @@ inductive Exp (callees : List Callee) (result : Code) : List Code → Code → T
   /-- a binary operation on scalars -/
   | bin {scope : List Code} (op : BinOp) (s : Core.Scalar) (a b : Atom scope s.code) :
       Exp callees result scope (binResult op s).code
+  /-- a checked operation on unsigned scalars, whose value is a `Result` -/
+  | checked {scope : List Code} (op : CheckedOp) (s : Core.Scalar) (a b : Atom scope s.code) :
+      Exp callees result scope (checkedResult s)
   /-- a unary operation on a scalar -/
   | un {scope : List Code} (op : UnOp) (s : Core.Scalar) (a : Atom scope s.code) :
       Exp callees result scope (unResult op s).code
   /-- read a place -/
   | read {scope : List Code} {c : Code} (p : Place scope c) : Exp callees result scope c
-  /-- the slice `lo...<hi` of an array place without elements, which is the cell at level
-  `level` -/
-  | sliceOf {scope : List Code} {c : Code} {n level : Nat} (exclusive : Bool)
+  /-- the slice `lo...<hi` of an array place without elements, which is at `path` -/
+  | sliceOf {scope : List Code} {c : Code} {n : Nat} {path : Core.Path} (exclusive : Bool)
       (base : Place scope (Code.arr c n))
-      (located : (base.static && base.staticPath == ⟨level, []⟩) = true)
-      (lo hi : Atom scope (Core.Scalar.code .usize)) : Exp callees result scope (Code.span exclusive level c)
+      (located : (base.static && base.staticPath == path) = true)
+      (lo hi : Atom scope (Core.Scalar.code .usize)) :
+      Exp callees result scope (Code.span exclusive path c)
   /-- the slice `lo...<hi` of the slice `sv` -/
-  | subspan {scope : List Code} {c : Code} {e : Bool} {level : Nat} (exclusive : Bool)
-      (sv : Var scope (Code.span e level c)) (lo hi : Atom scope (Core.Scalar.code .usize)) :
-      Exp callees result scope (Code.span exclusive level c)
+  | subspan {scope : List Code} {c : Code} {e : Bool} {path : Core.Path} (exclusive : Bool)
+      (sv : Var scope (Code.span e path c)) (lo hi : Atom scope (Core.Scalar.code .usize)) :
+      Exp callees result scope (Code.span exclusive path c)
   /-- the length of the slice `sv` -/
-  | lenOf {scope : List Code} {c : Code} {e : Bool} {level : Nat} (sv : Var scope (Code.span e level c)) :
-      Exp callees result scope (Core.Scalar.code .usize)
+  | lenOf {scope : List Code} {c : Code} {e : Bool} {path : Core.Path}
+      (sv : Var scope (Code.span e path c)) : Exp callees result scope (Core.Scalar.code .usize)
   /-- a structure or an array built from atoms -/
   | mk {scope cs : List Code} {c : Code} (shape : Shape cs c) (args : Atoms scope cs) :
       Exp callees result scope c
@@ -1373,6 +1444,7 @@ variable {callees : List Callee} {result : Code}
 def erase {scope : List Code} {c : Code} : Exp callees result scope c → Core.Exp
   | .atom a => .atom a.erase
   | .bin op s a b => .bin op s a.erase b.erase
+  | .checked op s a b => .checked op s a.erase b.erase
   | .un op s a => .un op s a.erase
   | .read p => .read p.erase
   | .sliceOf exclusive base _ lo hi => .slice exclusive base.erase lo.erase hi.erase
@@ -1455,6 +1527,7 @@ noncomputable def den {A : Type} (ctx : Core.Ctx) {scope : List Code} {c : Code}
     Exp callees result scope c → Store scope → World → Kont result scope c A → Option A
   | .atom a, s, w, k => k.next s w (a.den s)
   | .bin op ty a b, s, w, k => binK op ty (a.den s) (b.den s) (k.next s w)
+  | .checked op ty a b, s, w, k => checkedK op ty (a.den s) (b.den s) (k.next s w)
   | .un op ty a, s, w, k => unK op ty (a.den s) (k.next s w)
   | .read p, s, w, k => p.getK s (k.next s w)
   | .sliceOf (n := n) _ base _ lo hi, s, w, k =>

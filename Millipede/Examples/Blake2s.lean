@@ -243,7 +243,7 @@ public theorem nats_init (h : Vector UInt64 8) (t w14 : UInt64) :
 public theorem nats_init_last (h : Vector UInt64 8) (t : UInt64) :
     nats (#v[h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1779033703, 3144134277, 1013904242,
       2773480762, 1359893119 ^^^ t &&& 4294967295, (2600822924 : UInt64) ^^^ t >>> 32,
-      528734635 ^^^ 4294967295, 1541459225] : Vector UInt64 16) =
+      3766232660, 1541459225] : Vector UInt64 16) =
     Rfc7693.initVec (nats h) t.toNat true := by
   rw [nats_init]; rfl
 

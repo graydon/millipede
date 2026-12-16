@@ -224,7 +224,7 @@ partial def constValue? (env : Environment) (c : Name) : Option Expr := do
   guard (isNumeric info.value)
   return info.value
 where
-  /-- Whether `e` is a numeral or arithmetic on numerals and named constants. -/
+  /-- Whether `e` is a numeral, character coercion, or arithmetic on numerals and named constants. -/
   isNumeric (e : Expr) : Bool :=
     match e with
     | .lit (.natVal _) => true
@@ -235,6 +235,10 @@ where
       match e.getAppFn with
       | .const f _ =>
         if f == ``OfNat.ofNat && args.size == 3 then args[1]!.isRawNatLit
+        else if f == ``Char.ofNat && args.size == 1 then isNumeric args[0]!
+        else if (f == ``Coe.coe || f == ``CoeT.coe || f == ``CoeHTCT.coe) && args.size == 4 then
+          isNumeric args[3]!
+        else if f == ``Char.toNat && args.size == 1 then isNumeric args[0]!
         else if numericOps.contains f && args.size == 6 then isNumeric args[4]! && isNumeric args[5]!
         else if f == ``Neg.neg && args.size == 3 then isNumeric args[2]!
         else false

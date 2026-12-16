@@ -545,16 +545,35 @@ structure Ctx where
   /-- the name the matchers of the body's `match`es are named after -/
   declName : Name
 
+/-- The expression `Core.Path.mk root sel`. -/
+def pathExpr (path : Core.Path) : Expr :=
+  mkApp2 (tc ``Core.Path.mk) (mkNatLit path.root) (toExpr path.sel)
+
+/-- The array cell and field chain a slice variable views. -/
+structure SpanTarget where
+  /-- the level of the cell that holds the root value -/
+  level : Nat
+  /-- the field indices from the root cell to the array -/
+  sel : List Nat
+  /-- the path expression `Core.Path.mk level sel` -/
+  path : Expr
+  /-- the `Typed.Fields root (Code.arr c n)` expression -/
+  fields : Expr
+  /-- the code `Code.arr c n` of the array -/
+  arrCode : Expr
+
 /-- The scope at one point of a body: the code of each variable by level, the scope as a list at
 each depth, the level of each variable of the program by unique id, the level of the target cell
-of each reference parameter and whether the reference is exclusive, whether a `return` here
-leaves the function, which it does outside a joined branch, and whether a `break` or `continue`
-leaves a loop, which it does in a loop's body outside a joined branch. -/
+of each reference parameter and whether the reference is exclusive, the array target of each slice
+variable by level, whether a `return` here leaves the function, which it does outside a joined
+branch, and whether a `break` or `continue` leaves a loop, which it does in a loop's body outside a
+joined branch. -/
 structure Env where
   codes : Array Expr := #[]
   scopes : Array Expr
   levels : Std.HashMap Nat Nat := {}
   targets : Std.HashMap Nat (Nat × Bool) := {}
+  spans : Std.HashMap Nat SpanTarget := {}
   canRet : Bool := true
   canBrk : Bool := false
 
@@ -570,9 +589,17 @@ def scope (g : Env) : Expr := g.scopes.back!
 def push (g : Env) (c : Expr) : MetaM Env := do
   return { g with codes := g.codes.push c, scopes := g.scopes.push (← mkAppM ``List.cons #[c, g.scope]) }
 
+/-- The scope inside one more slice variable binder, recording its array target `st`. -/
+def pushSpan (g : Env) (c : Expr) (st : SpanTarget) : MetaM Env := do
+  return { (← g.push c) with spans := g.spans.insert g.depth st }
+
 /-- The scope inside the binder of the variable with unique id `id`. -/
 def bind (g : Env) (id : Nat) (c : Expr) : MetaM Env := do
   return { (← g.push c) with levels := g.levels.insert id g.depth }
+
+/-- The scope inside the binder of a slice variable `id`, recording its array target `st`. -/
+def bindSpan (g : Env) (id : Nat) (c : Expr) (st : SpanTarget) : MetaM Env := do
+  return { (← g.bind id c) with spans := g.spans.insert g.depth st }
 
 /-- The level of the variable with unique id `id`. -/
 def level (g : Env) (id : Nat) : Nat := g.levels.getD id 0
@@ -768,30 +795,29 @@ place passed by reference, exclusive when `exclusive` holds. -/
 inductive ArgAt where
   | val (a : AtomAt)
   | ref (exclusive : Bool) (p : PlaceAt)
-  /-- the slice variable at level `l`, whose array is the cell at level `level`, passed to an
-  exclusive slice when `exclusive` holds -/
-  | span (exclusive : Bool) (l level : Nat)
+  /-- the slice variable at level `l`, viewing `target`, passed to an exclusive slice when
+  `exclusive` holds -/
+  | span (exclusive : Bool) (l : Nat) (target : SpanTarget)
 
-/-- The level of the array and the element code of a slice variable's code
-`Code.span e level c`. -/
-def spanParts? (c : Expr) : Option (Nat × Expr) :=
+/-- The path expression and the element code of a slice variable's code `Code.span e path c`. -/
+def spanParts? (c : Expr) : Option (Expr × Expr) :=
   match c.getAppFnArgs with
-  | (``Typed.Code.span, #[_, level, elem]) => return (← level.nat?, elem)
+  | (``Typed.Code.span, #[_, path, elem]) => some (path, elem)
   | _ => none
 
-/-- The parts of the slice variable at level `l`: the level of its array, the code of its
-elements and the number of elements of its array. -/
-def spanAt (g : Env) (l : Nat) : MetaM (Nat × Expr × Expr) := do
-  let some (level, c) := g.codes[l]?.bind spanParts? | throwError "a slice that is not a variable"
-  let some arr := g.codes[level]? | throwError "a slice without its array"
-  return (level, c, arr.getArg! 1)
+/-- The target array, the element code and the number of elements of the slice variable at level
+`l`. -/
+def spanAt (g : Env) (l : Nat) : MetaM (SpanTarget × Expr × Expr) := do
+  let some (_, c) := g.codes[l]?.bind spanParts? | throwError "a slice that is not a variable"
+  let some target := g.spans.get? l | throwError "a slice without its array"
+  return (target, c, target.arrCode.getArg! 1)
 
 /-- The place of element `i` of the slice variable at level `l`, which names its array `name`. -/
 def spanPlace (g0 : Env) (l : Nat) (name : String) (i : AtomAt) : MetaM PlaceAt := do
-  let (level, c, _) ← spanAt g0 l
+  let (target, c, _) ← spanAt g0 l
   return fun g => do
-    return (← mkAppM ``Typed.Place.span #[mkStrLit name, ← g.var l, ← g.var level, ← reflTrue,
-      (← i g).1], c)
+    return (← mkAppM ``Typed.Place.span #[mkStrLit name, ← g.var l, ← g.var target.level,
+      target.fields, ← reflTrue, (← i g).1], c)
 
 /-- The code of the window of the cursor place `p`, a variable or a cursor parameter's target. -/
 def windowCode (g : Env) (p : Pl) : MetaM Expr := do
@@ -819,8 +845,9 @@ def argsExp (g : Env) (as : List ArgAt) : MetaM Expr := do
     match a with
     | .val a => mkAppM ``Typed.Args.val #[(← a g).1, rest]
     | .ref exclusive pl => mkAppM ``Typed.Args.ref #[toExpr exclusive, (← pl g).1, rest]
-    | .span exclusive l level =>
-      mkAppM ``Typed.Args.span #[toExpr exclusive, ← g.var l, ← g.var level, ← reflTrue, rest]
+    | .span exclusive l target =>
+      mkAppM ``Typed.Args.span #[toExpr exclusive, ← g.var l, ← g.var target.level,
+        target.fields, ← reflTrue, rest]
 
 /-- The `Typed.Callee` of a function without effects, at the instance `inst?` when it is
 generic, whose arguments may name the parameters of the generic body that calls it. -/
@@ -873,6 +900,52 @@ def staticPlace : Pl → Bool
   | .field base .. | .deref base _ => staticPlace base
   | .index .. => false
 
+/-- The array cell and field chain of a static array place `p` in `g`. -/
+partial def spanTargetOf (g : Env) : Pl → MetaM SpanTarget
+  | .var id _ _ => do
+    let l := g.level id
+    let some rootCode := g.codes[l]? | throwError "unknown variable"
+    return {
+      level := l
+      sel := []
+      path := pathExpr ⟨l, []⟩
+      fields := mkApp (tc ``Typed.Fields.nil) rootCode
+      arrCode := rootCode }
+  | .deref (.var id _ _) _ => do
+    let some (l, _) := g.targets.get? id
+      | throwError "a typed term dereferences only a reference parameter"
+    let some rootCode := g.codes[l]? | throwError "unknown reference target"
+    return {
+      level := l
+      sel := []
+      path := pathExpr ⟨l, []⟩
+      fields := mkApp (tc ``Typed.Fields.nil) rootCode
+      arrCode := rootCode }
+  | .field base idx fname ty => do
+    let t ← spanTargetOf g base
+    let f ← fieldOf base.ty idx fname ty
+    let d ← codeOf ty
+    let sel := t.sel ++ [idx]
+    return {
+      level := t.level
+      sel
+      path := pathExpr ⟨t.level, sel⟩
+      fields := ← mkAppM ``Typed.Fields.cons #[t.fields, f]
+      arrCode := d }
+  | _ => throwError "a typed term slices only a static array place or a slice"
+
+/-- The target of an expression that denotes a slice, if it is a slice literal or slice variable. -/
+def spanTarget? (g : Env) : Ex → MetaM (Option SpanTarget)
+  | .slice _ p .. =>
+    match p.ty with
+    | .arr .. => some <$> spanTargetOf g p
+    | .slice .. => match p with
+      | .var id _ _ => some <$> (·.1) <$> spanAt g (g.level id)
+      | _ => throwError "a typed term slices only a slice variable"
+    | _ => throwError "only an array or a slice is sliced"
+  | .var id _ _ => return g.spans.get? (g.level id)
+  | _ => return none
+
 mutual
 /-- The typed term of an expression, as `genExp` builds its Core term. -/
 partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
@@ -882,6 +955,10 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     let c ← codeOf e.ty
     trAtom g a fun g a => trAtom g b fun g b => do
       return (← exp ``Typed.Exp.bin #[toExpr op, toExpr s, (← a g).1, (← b g).1], c)
+  | .checked op s a b =>
+    let c ← codeOf e.ty
+    trAtom g a fun g a => trAtom g b fun g b => do
+      return (← exp ``Typed.Exp.checked #[toExpr op, toExpr s, (← a g).1, (← b g).1], c)
   | .un op s _ a =>
     let c ← codeOf e.ty
     trAtom g a fun g a => do return (← exp ``Typed.Exp.un #[toExpr op, toExpr s, (← a g).1], c)
@@ -929,7 +1006,7 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     let c ← codeOf ty
     let (con, _) ← ctorRecord (← read).declName ty tag
     trAtom g payload fun g a => do return (← exp ``Typed.Exp.ctor #[con, (← a g).1], c)
-  | .slice x p lo hi => trSlice g x p lo hi fun _ s => pure s
+  | .slice x p lo hi => trSlice g x p lo hi fun _ s _ => pure s
   | .len (.var id _ _) => do
     return (← exp ``Typed.Exp.lenOf #[← g.var (g.level id)],
       mkApp (tc ``Core.Scalar.code) (toExpr Core.Scalar.usize))
@@ -941,37 +1018,35 @@ partial def trExp (g : Env) (tail : Bool) (e : Ex) : TM TExp := do
     match e with
     | .var id _ _ => read g (g.level id)
     | .slice x p lo hi =>
-      trSlice g x p lo hi fun g s => do letIn none s (← read (← g.push s.2) g.depth)
+      trSlice g x p lo hi fun g s st => do letIn none s (← read (← g.pushSpan s.2 st) g.depth)
     | _ => do
       let bound ← trExp g false e
-      letIn none bound (← read (← g.push bound.2) g.depth)
+      let g' ← match ← spanTarget? g e with
+        | some st => g.pushSpan bound.2 st
+        | none => g.push bound.2
+      letIn none bound (← read g' g.depth)
   | _ => throwError "a typed term does not cover this expression"
 
 /-- The typed term of a slice, as `genExp` builds its Core term, given to `fin` inside the `let`s
-of its bounds. -/
-partial def trSlice (g : Env) (x : Bool) (p : Pl) (lo hi : Ex) (fin : Env → TExp → TM TExp) :
-    TM TExp := do
+of its bounds together with its array target. -/
+partial def trSlice (g : Env) (x : Bool) (p : Pl) (lo hi : Ex)
+    (fin : Env → TExp → SpanTarget → TM TExp) : TM TExp := do
   match p.ty with
   | .arr elem _ => do
-    -- a slice of an array variable or of a reference parameter's array
-    let level ← match p with
-      | .var id _ _ => pure (g.level id)
-      | .deref (.var id _ _) _ => match g.targets.get? id with
-        | some (l, _) => pure l
-        | none => throwError "a typed term dereferences only a reference parameter"
-      | _ => throwError "a typed term slices only an array variable or a reference's array"
+    -- a slice of an array place without elements
+    let st ← spanTargetOf g p
     let c ← codeOf elem
     trPlace g p fun g b => trAtom g lo fun g lo => trAtom g hi fun g hi => do
-      fin g (← expOpt ``Typed.Exp.sliceOf #[none, none, none, mkNatLit level, toExpr x,
+      fin g (← expOpt ``Typed.Exp.sliceOf #[none, none, none, st.path, toExpr x,
         (← b g).1, ← reflTrue, (← lo g).1, (← hi g).1],
-        mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
+        mkApp3 (tc ``Typed.Code.span) (toExpr x) st.path c) st
   | .slice .. => do
     let .var id _ _ := p | throwError "a typed term slices only a slice variable"
     let l := g.level id
-    let (level, c, _) ← spanAt g l
+    let (st, c, _) ← spanAt g l
     trAtom g lo fun g lo => trAtom g hi fun g hi => do
       fin g (← exp ``Typed.Exp.subspan #[toExpr x, ← g.var l, (← lo g).1, (← hi g).1],
-        mkApp3 (tc ``Typed.Code.span) (toExpr x) (mkNatLit level) c)
+        mkApp3 (tc ``Typed.Code.span) (toExpr x) st.path c) st
   | _ => throwError "only an array or a slice is sliced"
 
 /-- Bind an expression to an atom, as `genAtom` does: a variable or numeral is its own atom, a
@@ -991,7 +1066,8 @@ partial def trAtom (g : Env) (e : Ex) (k : Env → AtomAt → TM TExp) : TM TExp
     k g (litAtom s n)
   | .unit => k g unitAtom
   | .slice x p lo hi =>
-    trSlice g x p lo hi fun g s => do letIn none s (← k (← g.push s.2) (·.varAtom g.depth))
+    trSlice g x p lo hi fun g s st => do
+      letIn none s (← k (← g.pushSpan s.2 st) (·.varAtom g.depth))
   | _ =>
     let bound ← trExp g false e
     letIn none bound (← k (← g.push bound.2) (·.varAtom g.depth))
@@ -1064,15 +1140,19 @@ where
       | .borrow .., _ | _, .ref .. => throwError "a typed term does not cover this argument"
       | _, .slice exclusive _ =>
         let pass (g : Env) (l : Nat) : TM TExp := do
-          let (level, _, _) ← spanAt g l
-          go g tys es (.span exclusive l level :: as)
+          let (st, _, _) ← spanAt g l
+          go g tys es (.span exclusive l st :: as)
         match e with
         | .var id _ _ => pass g (g.level id)
         | .slice x p lo hi =>
-          trSlice g x p lo hi fun g s => do letIn none s (← pass (← g.push s.2) g.depth)
+          trSlice g x p lo hi fun g s st => do
+            letIn none s (← pass (← g.pushSpan s.2 st) g.depth)
         | _ => do
           let bound ← trExp g false e
-          letIn none bound (← pass (← g.push bound.2) g.depth)
+          let g' ← match ← spanTarget? g e with
+            | some st => g.pushSpan bound.2 st
+            | none => g.push bound.2
+          letIn none bound (← pass g' g.depth)
       | _, _ => trAtom g e fun g a => go g tys es (.val a :: as)
     | [], _ :: _, _ => throwError "a call with another number of arguments"
 
@@ -1164,7 +1244,10 @@ partial def trBlock (g : Env) (tail : Bool) : List St → TM TExp
         throwError "a window of another type"
     else unless ty matches .slice .. || bound.2 == (← codeOf ty) do
       throwError "a `let` of another type"
-    letIn (some name.toString) bound (← trBlock (← g.bind id bound.2) tail rest)
+    let g' ← match ← spanTarget? g rhs with
+      | some st => g.bindSpan id bound.2 st
+      | none => g.bind id bound.2
+    letIn (some name.toString) bound (← trBlock g' tail rest)
   | [s] => trStmt g tail s
   | s :: rest => do
     let (first, _) ← trStmt g false s
@@ -1268,10 +1351,11 @@ def unfoldNames : Array Name := #[``Typed.normalForm, ``Typed.Fun.collect, ``Typ
   ``Typed.Carried.mk, ``Typed.Carried.val, ``Typed.Carried.world, ``Typed.joinThen, ``Typed.Code.val,
   ``Typed.joinVal, ``Typed.joinRet, ``Typed.joinLeave, ``Typed.joinNext, ``Typed.afterJoin, ``Typed.Code.empty, ``Core.Scalar.counter,
   ``Typed.Atom.den, ``Typed.Var.get, ``Typed.Var.set, ``Typed.Vars.pick, ``Typed.Vars.unpick,
-  ``Typed.binK, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
+  ``Typed.binK, ``Typed.checkedK, ``Typed.checkedResult, ``Typed.unK, ``Typed.bindName, ``Typed.ofNat, ``Typed.Store, ``Typed.Fun,
   ``Typed.Code.unit, ``Core.Scalar.code, ``Core.Scalar.lean, ``Typed.binResult, ``Typed.unResult,
   ``List.reverseAux, ``Typed.Code.arr, ``Typed.Code.fields, ``Typed.Build, ``Typed.Build.apply,
-  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK, ``Typed.Field.totalK,
+  ``Typed.Atoms.store, ``Typed.Place.getK, ``Typed.Place.setK, ``Typed.Fields.get,
+  ``Typed.Fields.setK, ``Typed.Field.totalK,
   ``Typed.Field.partialK, ``Typed.Shape.totalK, ``Typed.Shape.partialK, ``Typed.Code.slice,
   ``Typed.Code.span, ``Typed.Param.bySlice, ``Typed.Param.byRef, ``Typed.Fun.via, ``Typed.Code.window,
   ``Typed.Field.window, ``Typed.Shape.window, ``Millipede.Window.recastK]
@@ -1423,8 +1507,11 @@ def translate (src : Source) : MetaM Body := do
     | .ref exclusive _ =>
       g ← g.bind id (mkApp3 (tc ``Typed.Code.ref) (toExpr exclusive) (mkNatLit level) g.codes[level]!)
     | .slice exclusive elem =>
-      g ← g.bind id (mkApp3 (tc ``Typed.Code.span) (toExpr exclusive) (mkNatLit level)
-        (← codeOf elem))
+      let path := pathExpr ⟨level, []⟩
+      let arrCode := g.codes[level]!
+      let st : SpanTarget := {
+        level, sel := [], path, fields := mkApp (tc ``Typed.Fields.nil) arrCode, arrCode }
+      g ← g.bindSpan id (mkApp3 (tc ``Typed.Code.span) (toExpr exclusive) path (← codeOf elem)) st
     | _ => g ← g.bind id (← codeOf ty)
   let (term, c) ← (do
     let b ← trBlock g true body

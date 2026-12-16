@@ -212,20 +212,20 @@ def takeInstances : CoreM (List InstanceCall) := do
   return calls.foldl (init := []) fun taken call =>
     if taken.any (·.request == call.request) then taken else taken ++ [call]
 
-/-- Check a call of the generic function `info`. `check` checks one argument against an expected
-type. The arguments whose parameter types name no parameter are checked against those types,
-the others without an expected type, except numerals, which are checked last against their
-parameter's type once the other arguments have bound the parameters. The call is of the instance
-under the bound parameters, which is recorded. -/
-def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term)
+/-- Check a call of the generic function `info`. `defer` identifies arguments that carry no type of
+their own and are checked last against their parameter's instantiated type once the other arguments
+have bound the parameters; `check` checks one argument against an expected type. The arguments
+whose parameter types name no parameter are checked against those types, the others without an
+expected type, except deferred arguments. The call is of the instance under the bound parameters,
+which is recorded. -/
+def genericCall (stx : Syntax) (info : FnDecl) (args : Array Term) (defer : Term → Bool)
     (check : Term → Option MTy → StateRefT Nat TermElabM Ex) : StateRefT Nat TermElabM Ex := do
-  let isNumeral (a : Term) : Bool := a.raw.isNatLit?.isSome || a.raw.isCharLit?.isSome
   let mut bound : Array (Option MArg) := Array.replicate info.generic.length none
   let mut checked : Array (Option Ex) := Array.replicate args.size none
-  -- the arguments that are not numerals bind the parameters
+  -- the arguments that carry a type bind the parameters
   for (a, i) in args.toList.zipIdx do
     let ty := info.params[i]!.2
-    if isNumeral a && !ty.core.closed then continue
+    if defer a && !ty.core.closed then continue
     let e ← check a (if ty.core.closed then some ty else none)
     if let some next := matchParams bound ty e.ty then
       bound := next

@@ -72,3 +72,5 @@ public import Millipede.Tests.MetaEvents
 public import Millipede.Tests.MetaRelation
 public import Millipede.Tests.MetaEffectRelation
 public import Millipede.Tests.BulkSyscall
+public import Millipede.Tests.MetaGapsAConsts
+public import Millipede.Tests.MetaGapsA

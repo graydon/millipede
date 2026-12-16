@@ -86,6 +86,19 @@ describes the proofs of the compiler.
 - A structure with ghost data is built and updated by its checked constructor, `Op.ghost`. `dsimp`
   does not enter proofs, so the partial evaluation evaluates a structure under each projection that
   still names a typed term.
+- Checked arithmetic `+?`, `-?` and `*?` lowers through `Exp.checked` and `checkedK` to `Result`
+  without `let` bindings inside `checkedResult`, because `partialEval` runs `dsimp` with
+  `zeta := false` and must unfold the result code directly. On `usize`, addition and multiplication
+  require sums and products below `2^32` in `checkedK`, so the typed denotation stays independent
+  of target word width.
+- A slice's typed code `Code.span` pairs a `Core.Path` with a `Typed.Fields` chain from the root
+  cell variable in `Place.span` and `Args.span`. Both top-level arrays and static array fields of
+  variables and references then use `Fields.span_at` and `Fields.setK_span_at` in the soundness
+  proof, and `Meta/Translate.lean` unfolds `Typed.Fields.get` and `Typed.Fields.setK` during partial
+  evaluation.
+- A shared borrow `&⟨…⟩` binds the constructed structure to a temporary before the statement via
+  `requireExt`, just as `&"…"` does for string literals, and `genericCall` defers unannotated
+  anonymous constructors and borrows of them until other arguments determine type parameters.
 
 ## The proofs `mp def` attempts
 
@@ -149,13 +162,23 @@ describes the proofs of the compiler.
   contract, its own or a callee's, by `vcgen`, `simp` or `unfold`, reads numbers, and no proof
   names a constant to unfold it.
 - A named constant is an `abbrev` without universe parameters, of `Nat`, `Int` or a fixed-width
-  integer type, whose value is a numeral or `+`, `-`, `*`, `/`, `%`, `^`, a bitwise operation, a
-  shift or a negation of numerals and other named constants (`VcNames.constValue?`). Constants of
+  integer type, whose value is a numeral, a character literal, a scalar coercion or `+`, `-`, `*`,
+  `/`, `%`, `^`, a bitwise operation, a shift or a negation of numerals, characters and other
+  named constants (`VcNames.constValue?`). Character coercions outside bodies allow definitions
+  such as `abbrev tag : UInt64 := '#'`, and `VcNames.constValue?` handles `Char.ofNat`, `Char.toNat`
+  and `Coe` nodes so specifications unfold them to their codes too. Constants of
   Lean's modules and of `Millipede.Meta` and `Millipede.Core` keep their names, because lemmas such
   as those about `sizeMax` and `UInt8.size` are stated of the names. So does a `def`, such as the
   prime of Poly1305: lemmas about it are stated of the name, and `rw` matches a `def` only as
   written, where it sees through an `abbrev`. Unfolding every `def` of a number broke the proof of
   `polyBlock`, whose `rw` with a lemma about `prime` found the number in its place.
+- Constant folding in `Meta/Check.lean` evaluates concrete binary, checked, comparison, boolean,
+  bitwise negation and scalar conversion expressions on constants before Core when their operands
+  contain no generic placeholder and `Core.BinOp.apply`, `Core.CheckedOp.apply` or `Core.UnOp.apply`
+  succeeds under 32-bit width rules. Expressions that fail an obligation or exceed `usize` 32-bit
+  bounds remain unfolded so safety obligations still refuse them. `Nat` constants resolve directly
+  with `.toUInt64` and the other scalar conversions, while `.toUInt64` above `2^32 - 1` stays a
+  literal of `UInt64` without failing 32-bit `usize` checks.
 - The replacement is up to unfolding definitions, so the kernel checks the theorems unchanged. The
   cost is that `f.Pre` and `f.Post`, as the generated statements show them, hold the numbers, and
   the source alone holds the names. Two alternatives were rejected: a goal-only unfolding leaves the
