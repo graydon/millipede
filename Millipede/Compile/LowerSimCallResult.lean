@@ -65,15 +65,14 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
     (lowered : resultCodeOf width ty (.words count size) dsts dest mid = .ok (code, after)) :
     ∃ fst', Reaches run.flat (.seq (maskOf width ty dsts) code) fst fst' ∧
       Stored (homeIn run scope) alloc ty v fst fst' dest := by
+  have bytes8 : width.bytes = 8 := by simp [Width.bytes, ready.inv.runOk.bits]
   have bits := ready.inv.runOk.bits
-  have bytes8 : width.bytes = 8 := by simp [Width.bytes, bits]
   have pow : (2 : Nat) ^ width.bits = 2 ^ 64 := by rw [bits]
   obtain ⟨noRef, shape⟩ := ofTy_ok cls
   have blen := (Layout.roundTrip width ty v bytes enc).1
   rw [bytes8] at shape
   obtain ⟨rfl, grows⟩ := dstsOk
-  have destBelow := ready.dest.reads
-  have fits := ready.dest.fits
+  have destBelow := ready.dest.reads; have fits := ready.dest.fits
   -- the bytes word `k` carries are the `k`-th eight of the result's
   have word : ∀ k, k < count → Memory.natBytes (fst.frame.slots (alloc.nextSlot + k)).toNat
       (min 8 (ty.size width - 8 * k)) = Layout.window bytes (8 * k) 8 := fun k lt => by
@@ -138,10 +137,8 @@ theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
         simp [resultCodeOf, isWord, List.range_succ] at lowered <;> obtain ⟨rfl, rfl⟩ := lowered <;>
         exact ⟨fst, (Reaches.skip fst).seq (Reaches.skip fst), OnlyFresh.refl _ _⟩
     | mem a o =>
-    obtain ⟨fits, writable⟩ := DestOk.room ready pos
-    rw [pow] at fits
-    have at_ := effectiveAddr_of_fits pos (pow ▸ fits)
-    have aBelow := destBelow a (by simp [destReads])
+    obtain ⟨fits, writable⟩ := DestOk.room ready pos; rw [pow] at fits
+    have at_ := effectiveAddr_of_fits pos (pow ▸ fits); have aBelow := destBelow a (by simp [destReads])
     rcases shape with ⟨h, -⟩ | ⟨h, -, le⟩ | ⟨h, gt, le⟩ | ⟨h, -⟩ <;>
       simp only [ResultClass.words.injEq, reduceCtorEq] at h <;> obtain ⟨rfl, rfl⟩ := h
     · -- one word: its low bytes

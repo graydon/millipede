@@ -28,20 +28,16 @@ theorem lowered_jump {scope : Scope} {before after : Alloc} {code : Flat.Stmt} {
   · exact (M.refuse_ok.1 h).elim
 
 /-- `break` simulates: its code charges one unit and branches by `br 2`. -/
-theorem brk_sim (width : Width) : ExpSim width .brk := by
-  intro run low chk st fst out before eval
-  have lowered := before.lowered; rw [lowerExp_brk] at lowered
+theorem brk_sim (width : Width) : ExpSim width .brk := fun _ _ _ _ _ _ before eval => by
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
-  exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
-    .inl ⟨rfl, rfl⟩, before.inv.tick⟩⟩
+  exact ⟨2, lowered_jump (by simpa [lowerExp_brk] using before.lowered) ▸
+    ⟨Keeps.tick, .inl ⟨rfl, rfl⟩, before.inv.tick⟩⟩
 
 /-- `continue` simulates: its code charges one unit and branches by `br 0`. -/
-theorem cont_sim (width : Width) : ExpSim width .cont := by
-  intro run low chk st fst out before eval
-  have lowered := before.lowered; rw [lowerExp_cont] at lowered
+theorem cont_sim (width : Width) : ExpSim width .cont := fun _ _ _ _ _ _ before eval => by
   simp only [Exp.eval, Option.some.injEq] at eval; subst eval
-  exact ⟨2, by rw [lowered_jump lowered]; exact ⟨⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩,
-    .inr ⟨rfl, rfl⟩, before.inv.tick⟩⟩
+  exact ⟨2, lowered_jump (by simpa [lowerExp_cont] using before.lowered) ▸
+    ⟨Keeps.tick, .inr ⟨rfl, rfl⟩, before.inv.tick⟩⟩
 
 /-! ## Sequences -/
 
@@ -91,10 +87,8 @@ theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim width fi
       codeSecond⟩ ⟨chk.ctx, chk.ty, chk.loans, chk.liveAfter⟩ stFirst fstFirst _
       { lowered := lowSecond, fits := before.fits, workFits := before.workFits
         typed := by
-          subst isSome; simp only at typedSecond
-          split at typedSecond
-          · simp only [throw, throwThe, MonadExceptOf.throw, bind, Except.bind,
-              reduceCtorEq] at typedSecond
+          subst isSome; dsimp only at typedSecond; split at typedSecond
+          · simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at typedSecond
           · exact typedSecond
         borrowed := ⟨_, borrowSecond⟩, agrees := before.agrees
         callees := before.callees.mono (by sites_within)
@@ -162,9 +156,7 @@ theorem branch_ends {width : Width} {run : Run width} {low : Lowered} {chk : Che
     (eval : e.eval run.core st.tick = some out) :
     ∃ o, Ends run.flat branchLow.code fst' o ∧
       Finish run low.scope low.before chk.ty low.dest fst out o := by
-  have keeps : Keeps run low.scope low.before none .none fst fst' :=
-    (⟨fun _ _ _ _ => rfl, fun _ _ _ _ _ => rfl⟩ : Keeps run low.scope low.before none .none fst
-      { fst with cost := fst.cost + 1 }).then fresh.keeps
+  have keeps : Keeps run low.scope low.before none .none fst fst' := Keeps.tick.then fresh.keeps
   have dest := fun t ht => (before.dest t ht).keep keeps part.growsBefore
   obtain ⟨fuel, finish⟩ := sim run ⟨low.scope, low.dest, branchLow.before, branchLow.after,
       branchLow.code⟩ ⟨chk.ctx, ty, chk.loans, chk.liveAfter⟩ st.tick fst' out
@@ -219,8 +211,8 @@ theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Exp}
   | none => simp [condValue] at eval
   | some n =>
   have condEval : cond.eval width st.cells = some (.scalar .bool n) := by
-    unfold Atom.evalScalar at condValue
-    cases hev : cond.eval width st.cells <;> simp only [hev, reduceCtorEq] at condValue
+    cases hev : cond.eval width st.cells <;>
+      simp only [Atom.evalScalar, hev, reduceCtorEq] at condValue
     rename_i v; cases v <;> simp only [reduceCtorEq] at condValue
     split at condValue <;> simp only [Option.some.injEq, reduceCtorEq] at condValue
     next eq => rw [eq, condValue]

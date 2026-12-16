@@ -153,24 +153,6 @@ theorem grows_callStmtOf (sc : Scope) (ce : Core.Callee) (hw ws : List Flat.Oper
     (ds : List Nat) : Grows (callStmtOf sc ce hw ws ds) := by unfold callStmtOf; grows
 theorem grows_resultCodeOf (w : Core.Width) (ty : Core.Ty) (res : ResultClass) (ds : List Nat)
     (d : Dest) : Grows (resultCodeOf w ty res ds d) := by unfold resultCodeOf; grows
-private theorem grows_lowerCall (sc : Scope) (ce : Core.Callee) (sig : Core.Sig)
-    (as : List Core.Atom) (d : Dest) : Grows (lowerCall sc ce sig as d) := by
-  unfold lowerCall; grows
-private theorem grows_lowerChecked (sc : Scope) (op : Core.CheckedOp) (ty : Core.Scalar)
-    (l r : Core.Atom) (d : Dest) : Grows (lowerChecked sc op ty l r d) := by
-  unfold lowerChecked; grows
-private theorem grows_lowerUn (sc : Scope) (op : Core.UnOp) (ty : Core.Scalar) (a : Core.Atom)
-    (d : Dest) : Grows (lowerUn sc op ty a d) := by unfold lowerUn; grows
-private theorem grows_lowerBorrow2 (sc : Scope) (p q : Core.Place) (d : Dest) :
-    Grows (lowerBorrow2 sc p q d) := by unfold lowerBorrow2; grows
-private theorem grows_lowerSlice (sc : Scope) (p : Core.Place) (lo hi : Core.Atom) (d : Dest) :
-    Grows (lowerSlice sc p lo hi d) := by unfold lowerSlice; grows
-private theorem grows_lowerLen (sc : Scope) (p : Core.Place) (d : Dest) :
-    Grows (lowerLen sc p d) := by unfold lowerLen; grows
-private theorem grows_lowerMk (sc : Scope) (ty : Core.Ty) (as : List Core.Atom) (d : Dest) :
-    Grows (lowerMk sc ty as d) := by unfold lowerMk; grows
-private theorem grows_lowerCtor (sc : Scope) (ty : Core.Ty) (tag : Nat) (p : Core.Atom)
-    (d : Dest) : Grows (lowerCtor sc ty tag p d) := by unfold lowerCtor; grows
 theorem grows_lowerParams (w : Core.Width) (body : Core.Exp) : (tys : List Core.Ty) →
     (classes : List ParamClass) → (slot count : Nat) →
     Grows (lowerParams w body tys classes slot count)
@@ -186,17 +168,17 @@ theorem lowerExp_grows : (e : Core.Exp) → (scope : Scope) → (dest : Dest) �
     Grows (lowerExp scope e dest)
   | .atom _, _, _ => by rw [lowerExp_atom]; grows
   | .bin .., _, _ => by rw [lowerExp_bin]; unfold lowerBin; grows
-  | .checked .., _, _ => by rw [lowerExp_checked]; apply grows_lowerChecked
-  | .un .., _, _ => by rw [lowerExp_un]; apply grows_lowerUn
+  | .checked .., _, _ => by rw [lowerExp_checked]; unfold lowerChecked; grows
+  | .un .., _, _ => by rw [lowerExp_un]; unfold lowerUn; grows
   | .read _, _, _ => by rw [lowerExp_read]; grows
   | .borrow .., _, _ => by rw [lowerExp_borrow]; unfold lowerBorrow; grows
-  | .borrow2 .., _, _ => by rw [lowerExp_borrow2]; apply grows_lowerBorrow2
-  | .slice .., _, _ => by rw [lowerExp_slice]; apply grows_lowerSlice
-  | .len _, _, _ => by rw [lowerExp_len]; apply grows_lowerLen
-  | .mk .., _, _ => by rw [lowerExp_mk]; apply grows_lowerMk
-  | .ctor .., _, _ => by rw [lowerExp_ctor]; apply grows_lowerCtor
+  | .borrow2 .., _, _ => by rw [lowerExp_borrow2]; unfold lowerBorrow2; grows
+  | .slice .., _, _ => by rw [lowerExp_slice]; unfold lowerSlice; grows
+  | .len _, _, _ => by rw [lowerExp_len]; unfold lowerLen; grows
+  | .mk .., _, _ => by rw [lowerExp_mk]; unfold lowerMk; grows
+  | .ctor .., _, _ => by rw [lowerExp_ctor]; unfold lowerCtor; grows
   | .call .., _, _ => by
-    rw [lowerExp_call]; exact grows_bind (grows_lowerCall _ _ _ _ _) fun _ => grows_pure _
+    rw [lowerExp_call]; unfold lowerCall; exact grows_bind (by grows) fun _ => grows_pure _
   | .brk, _, _ => by rw [lowerExp_brk]; grows
   | .cont, _, _ => by rw [lowerExp_cont]; grows
   | .ret _, _, _ => by rw [lowerExp_ret]; grows

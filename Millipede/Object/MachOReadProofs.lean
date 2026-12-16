@@ -129,26 +129,23 @@ theorem relocatable_parts (obj : Object) : FileParts obj := by
       alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8 := rfl
   have data : (relocatableBytes obj).drop (layout obj).dataStart = objectData obj := by
     rw [relocatableBytes, ← List.append_assoc]
-    apply List.drop_left'
-    rw [List.length_append, objectCommands_length]
-    simp [headerBytes, length_le, layout, headerSize]
+    exact List.drop_left' (by rw [List.length_append, objectCommands_length]; simp [headerBytes, length_le, layout, headerSize])
   have relocs : (relocatableBytes obj).drop (layout obj).relStart =
       ((groupedRelocs obj).map (relocBytes obj)).flatten ++
         (symbolTable obj ++ paddedTable (symbolNames obj)) := by
     rw [show (layout obj).relStart = (layout obj).dataStart +
       ((layout obj).relStart - (layout obj).dataStart) by omega, ← List.drop_drop, data,
       objectData, ← List.append_assoc]
-    apply List.drop_left'
-    simp [zeros]; omega
+    exact List.drop_left' (by simp [zeros]; omega)
   have symbols : (relocatableBytes obj).drop (layout obj).symStart =
       symbolTable obj ++ paddedTable (symbolNames obj) := by
     rw [show (layout obj).symStart = (layout obj).relStart + relocSize * (groupedRelocs obj).length
       from rfl, ← List.drop_drop, relocs]
     exact List.drop_left' (by rw [length_flatten_records _ (relocBytes_length obj)]; simp [Nat.mul_comm])
-  refine ⟨data, relocs, symbols, ?_⟩
-  rw [show (layout obj).strStart = (layout obj).symStart + nlistSize * obj.symbols.length
-    from rfl, ← List.drop_drop, symbols]
-  exact List.drop_left' (symbolTable_length obj)
+  exact ⟨data, relocs, symbols, by
+    rw [show (layout obj).strStart = (layout obj).symStart + nlistSize * obj.symbols.length
+      from rfl, ← List.drop_drop, symbols]
+    exact List.drop_left' (symbolTable_length obj)⟩
 
 /-- An object's file ends with its string table. -/
 theorem relocatable_length (obj : Object) :
@@ -191,15 +188,13 @@ theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k
     (own : k < obj.sections.length) : (objectSectionHeader obj k).Fits := by
   obtain ⟨data, relocs, symbols, file⟩ := bounded wellFormed
   obtain ⟨before, tail, split, addr⟩ := bodies_section own
-  obtain ⟨mem, sec⟩ := placed_getD own
+  obtain ⟨-, sec⟩ := placed_getD own
   obtain ⟨rest, grouped⟩ := groupedRelocs_split own
   have bodies := congrArg List.length split
   have count := congrArg List.length grouped
   have align := (wellFormed.sections _ (List.getElem_mem own)).1
-  have log : Nat.log2 obj.sections[k].align < 64 := by
-    by_cases zero : obj.sections[k].align = 0
-    · simp [zero]
-    · exact (Nat.log2_lt zero).mpr align
+  have log : Nat.log2 obj.sections[k].align < 64 :=
+    if z : obj.sections[k].align = 0 then by simp [z] else (Nat.log2_lt z).mpr align
   simp only [List.length_append] at bodies count
   simp only [relocSize] at relocs
   refine ⟨⟨field16_length _, field16_length _⟩, ⟨?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
@@ -210,8 +205,7 @@ theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k
 theorem objectSegment_fits {obj : Object} (wellFormed : WellFormed obj) :
     (objectSegment obj).Fits := by
   have ⟨_, _, _⟩ := bounded wellFormed
-  refine ⟨?_, by simp [objectSegment], ?_, ?_⟩
-  · simp only [objectSegment]; omega
+  refine ⟨by simp [objectSegment]; omega, by simp [objectSegment], ?_, ?_⟩
   · simp only [objectSegment, List.length_map, List.length_range]; have := wellFormed.count; omega
   · simp only [objectSegment, List.mem_map, List.mem_range]
     rintro _ ⟨k, own, rfl⟩
@@ -256,10 +250,8 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
                                  align := 2 ^ Nat.log2 obj.sections[k].align } := by
   obtain ⟨-, sec⟩ := placed_getD own
   obtain ⟨align, zeroed⟩ := wellFormed.sections _ (List.getElem_mem own)
-  have log : Nat.log2 obj.sections[k].align < 64 := by
-    by_cases zero : obj.sections[k].align = 0
-    · simp [zero]
-    · exact (Nat.log2_lt zero).mpr align
+  have log : Nat.log2 obj.sections[k].align < 64 :=
+    if z : obj.sections[k].align = 0 then by simp [z] else (Nat.log2_lt z).mpr align
   -- the header holds the section's kind, alignment, size and offset
   have kind : sectionKind (objectSectionHeader obj k) = obj.sections[k].kind :=
     sectionKind_written _ (by simp only [objectSectionHeader, sec]) (by simp only [objectSectionHeader, sec])
@@ -390,13 +382,11 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
       .ok ((orderedSymbols obj).map fun sym => { sym with global := machoGlobal sym, size := 0 }) := by
   have ordered := orderedSymbols_length obj
   have bound := bounded wellFormed
-  have length := relocatable_length obj
-  have file := wellFormed.file
+  have := relocatable_length obj; have := wellFormed.file
   have holds := StringTable.build_holds ((orderedSymbols obj).map Symbol.name)
   conv => rhs; rw [← map_range_getD (orderedSymbols obj), ordered, List.map_map]
-  apply mapM_ok_of_mem
-  simp only [List.mem_range]
-  intro j below
+  refine mapM_ok_of_mem fun j below => ?_
+  rw [List.mem_range] at below
   have inRange : j < (orderedSymbols obj).length := by omega
   have items : j < ((List.range (orderedSymbols obj).length).zip (orderedSymbols obj)).length := by
     simpa using inRange
@@ -409,29 +399,23 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
   have nameIn := StringTable.offset_lt holds j (by simpa using inRange)
   have tableIn : (symbolNames obj).bytes.length ≤ (paddedTable (symbolNames obj)).length := by
     simp [paddedTable]
-  have fits : SymbolRecord.Fits
-      { placed := (layout obj).placed,
-        headers := (List.range obj.sections.length).map (objectSectionHeader obj),
-        strings := paddedTable (symbolNames obj), nameOffset := (symbolNames obj).offset j,
-        sym := (orderedSymbols obj)[j] } :=
-    { nameFits := show (symbolNames obj).offset j < 2 ^ 32 by simp only [symbolNames] at *; omega
-      named := ⟨tail ++ zeros (alignUp (symbolNames obj).bytes.length 8 -
-          (symbolNames obj).bytes.length), show (paddedTable (symbolNames obj)).drop ((symbolNames obj).offset j) = _ by
+  rw [readSymbol_bytes (record := ⟨(layout obj).placed,
+    (List.range obj.sections.length).map (objectSectionHeader obj),
+    paddedTable (symbolNames obj), (symbolNames obj).offset j, (orderedSymbols obj)[j]⟩)
+    ⟨show (symbolNames obj).offset j < 2 ^ 32 by simp only [symbolNames] at *; omega,
+      ⟨tail ++ zeros (alignUp (symbolNames obj).bytes.length 8 - (symbolNames obj).bytes.length), by
         rw [paddedTable, List.drop_append_of_le_length (by simp only [symbolNames] at *; omega)]
         simp only [symbolNames] at named ⊢
         rw [List.getElem_map] at named
-        rw [named]; simp⟩
-      noZero := nameFits
-      defined := fun place defined => by
+        rw [named]; simp⟩,
+      nameFits, fun place defined => by
         dsimp only at defined ⊢
         obtain ⟨own, offset⟩ := noZero place defined
         obtain ⟨before, tail, split, addr⟩ := bodies_section own
         have bodies := congrArg List.length split
         simp only [List.length_append] at bodies
         have ⟨_, _, _⟩ := bound; have := wellFormed.count
-        refine ⟨by simpa using own, by omega, ?_, by omega⟩
-        simp [List.getD_eq_getElem?_getD, own, objectSectionHeader] }
-  rw [readSymbol_bytes fits]
+        exact ⟨by simpa using own, by omega, by simp [List.getD_eq_getElem?_getD, own, objectSectionHeader], by omega⟩⟩]
   simp [List.getD_eq_getElem?_getD, inRange]
 
 /-! ## Relocations read back -/
@@ -579,10 +563,10 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   have segment : ∀ rest, (objectSegment obj).ReadsBack ((objectSegment obj).bytes ++ rest) :=
     SegmentCommand.readsBack (objectSegment_fits wellFormed)
   have build : ∀ rest, readLe (buildVersionCommand ++ rest) 0 4 = lcBuildVersion :=
-    fun rest => read_command _ _ _ (by decide)
+    fun _ => read_command _ _ _ (by decide)
   have symtab : ∀ rest, readLe (symtabCommand (layout obj).symStart obj.symbols.length
       (layout obj).strStart (paddedTable (symbolNames obj)).length ++ rest) 0 4 = lcSymtab :=
-    fun rest => read_command _ _ _ (by decide)
+    fun _ => read_command _ _ _ (by decide)
   have fields := fun rest => symtabCommand_reads (symoff := (layout obj).symStart)
     (nsyms := obj.symbols.length) (stroff := (layout obj).strStart)
     (strsize := (paddedTable (symbolNames obj)).length) ⟨by omega, by have := wellFormed.count.2; omega,
