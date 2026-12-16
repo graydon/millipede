@@ -144,12 +144,12 @@ mp def set (v : &mut (Vec T n)) (i : usize) (x : &T) requires i < v.toList.lengt
     ensures v'.toList = v.toList.set i x : Unit := do
   v.data[i] := x
 
-mp def push (v : &mut (Vec T n)) (x : &T) requires v.toList.length < n
+public mp def push (v : &mut (Vec T n)) (x : &T) requires v.toList.length < n
     ensures v'.toList = v.toList ++ [x] : Unit := do
   v.data[v.count.toUsize] := x
   v.count := v.count + 1
 
-mp def pop (v : &mut (Vec T n)) requires 0 < v.toList.length
+public mp def pop (v : &mut (Vec T n)) requires 0 < v.toList.length
     ensures v'.toList ++ [result] = v.toList : T := do
   v.count := v.count - 1
   v.data[v.count.toUsize]

@@ -49,12 +49,12 @@ public structure Sched where
     ∀ e ∈ s.timers.toList, e.val.conn.toNat < maxConn
 
 -- empty both queues
-mp def clear (s : &mut Sched) ensures s'.ready.toList = [] ∧ s'.timers.toList = [] : Unit := do
+public mp def clear (s : &mut Sched) ensures s'.ready.toList = [] ∧ s'.timers.toList = [] : Unit := do
   Ring.clear (&mut s.ready)
   SortedVec.clear (&mut s.timers)
 
 -- set the timer `e`, unless every timer is in use
-mp def arm (s : &mut Sched) (e : &(Keyed Work))
+public mp def arm (s : &mut Sched) (e : &(Keyed Work))
     ensures (result = true → s'.timers.toList =
         s.timers.toList.insertIdx (Keyed.rank s.timers.toList e.key.toNat) e) ∧
       (result = false → s'.timers = s.timers) ∧ s'.ready = s.ready : Bool := do
@@ -71,7 +71,7 @@ back of the ready list. -/
 
 -- move each timer whose deadline is at most `now` to the ready queue, while it has room
 set_option mp.autoProve false in
-mp def expire (s : &mut Sched) (now : UInt64) ensures ∃ moved, Expired s s' now moved :
+public mp def expire (s : &mut Sched) (now : UInt64) ensures ∃ moved, Expired s s' now moved :
     Unit := do
   for _ in 0...<32 do
     if SortedVec.len (&s.timers) == 0 then break
@@ -104,12 +104,12 @@ mp prove expire by
   all_goals grind
 
 /-- An empty scheduler is valid. -/
-theorem Sched.valid_empty {s : Sched} (hr : s.ready.toList = []) (ht : s.timers.toList = []) :
+public theorem Sched.valid_empty {s : Sched} (hr : s.ready.toList = []) (ht : s.timers.toList = []) :
     s.Valid := by
   simp [Sched.Valid, hr, ht]
 
 /-- Setting a timer for a valid connection keeps the scheduler valid. -/
-theorem Sched.valid_arm {s s' : Sched} {e : Keyed Work} {ok : Bool} (hv : s.Valid)
+public theorem Sched.valid_arm {s s' : Sched} {e : Keyed Work} {ok : Bool} (hv : s.Valid)
     (he : e.val.conn.toNat < maxConn) (h : arm.Post s e ok s') : s'.Valid := by
   obtain ⟨htrue, hfalse, hready⟩ := h
   refine ⟨by rw [hready]; exact hv.1, fun x hx => ?_⟩
@@ -121,7 +121,7 @@ theorem Sched.valid_arm {s s' : Sched} {e : Keyed Work} {ok : Bool} (hv : s.Vali
     · exact hv.2 x hx
 
 /-- Moving due timers to the ready queue keeps the scheduler valid. -/
-theorem Sched.valid_expire {s s' : Sched} {now : Nat} {moved : List (Keyed Work)}
+public theorem Sched.valid_expire {s s' : Sched} {now : Nat} {moved : List (Keyed Work)}
     (hv : s.Valid) (h : Expired s s' now moved) : s'.Valid := by
   obtain ⟨ht, hr, -⟩ := h
   obtain ⟨hvr, hvt⟩ := hv
@@ -134,7 +134,7 @@ theorem Sched.valid_expire {s s' : Sched} {now : Nat} {moved : List (Keyed Work)
 
 /-- Taking the front of the ready queue keeps the scheduler valid, and the work taken names a
 valid connection. -/
-theorem Sched.valid_popFront {s s' : Sched} {w : Work} (hv : s.Valid)
+public theorem Sched.valid_popFront {s s' : Sched} {w : Work} (hv : s.Valid)
     (hr : s.ready.toList = w :: s'.ready.toList) (ht : s'.timers = s.timers) :
     s'.Valid ∧ w.conn.toNat < maxConn := by
   obtain ⟨hvr, hvt⟩ := hv

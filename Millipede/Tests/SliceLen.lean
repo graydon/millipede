@@ -63,7 +63,7 @@ mp def viaRefMut (r : &mut Arr (Secret UInt8) 4) (k : Secret UInt8) : Secret UIn
 
 /-- error: in `SliceLen.cutSecret`, a bound of a slice, whose length is public, has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def cutSecret (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : Secret UInt64 :=
+public mp def cutSecret (a : &[Secret UInt8]) (n : Secret usize) requires n ≤ a.len : Secret UInt64 :=
   sumAll (&a[0...<n])
 
 -- a count released in a small function of its own
@@ -78,7 +78,7 @@ mp def clipped (a : &[Secret UInt8]) (n : Secret usize) : Secret UInt64 := do
 
 /-- error: in `SliceLen.branchElem`, the value of the body has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def branchElem (a : &[Secret UInt8]) requires 1 ≤ a.len : UInt64 :=
+public mp def branchElem (a : &[Secret UInt8]) requires 1 ≤ a.len : UInt64 :=
   if a[0] == 0 then 1 else 0
 
 end SliceLen

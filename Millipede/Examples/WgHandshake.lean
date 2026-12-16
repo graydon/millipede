@@ -26,7 +26,7 @@ open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
   Millipede.Examples.X25519 Millipede.Examples.Ct
 
 -- The four little-endian bytes of the low 32 bits of `v` at `pos` in `msg`.
-mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requires pos + 4 ≤ 256 :
+public mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requires pos + 4 ≤ 256 :
     Unit := do
   msg[pos] := lowByte v
   msg[pos + 1] := lowByte (v >>> 8)
@@ -112,7 +112,7 @@ mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
 -- hash `h` with `τ` mixed into it: whether its tag holds. The hash is released, since the
 -- responder computes it from the same values and it is only additional data, and the empty
 -- plaintext is written into a slice of a local array, which only a function that releases may lend.
-mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (Secret UInt8) 32)
+public mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (Secret UInt8) 32)
     (tag : &[UInt8]) : Bool := do
   let mut mixed : Arr (Secret UInt8) 32 := .replicate _ 0
   for i in 0...<32 do
@@ -126,7 +126,7 @@ mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (S
 
 -- Mix the shared secret of `priv` and `pub` into the chaining key `ck`: false, with `ck` as it
 -- was, when it is zero.
-mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
+public mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
     (pub : &Arr UInt8 32) : Bool := do
   let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
   x25519 (&mut dh) (&priv) (&pub)

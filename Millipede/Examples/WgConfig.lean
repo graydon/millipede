@@ -514,7 +514,7 @@ mp def parseLines (t : &[UInt8]) (c : &mut Conf) : Result UInt64 Unit := do
   return ok ()
 
 -- Read the configuration in `t` into `c`.
-mp def parseConf (t : &[UInt8]) (c : &mut Conf) : Result ConfError Unit := do
+public mp def parseConf (t : &[UInt8]) (c : &mut Conf) : Result ConfError Unit := do
   startConf (&mut c)
   match parseLines t (&mut c) with
   | ok _ =>

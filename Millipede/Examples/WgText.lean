@@ -112,7 +112,7 @@ public abbrev afInet : UInt8 := 2
 private mp def isBlank (c : UInt8) : Bool := c == ' ' || c == '\t' || c == '\r'
 
 -- Consume the blanks at the front of `c`.
-mp def skipBlank (c : &mut Cursor UInt8) : Unit := do
+public mp def skipBlank (c : &mut Cursor UInt8) : Unit := do
   for _ in 0...<min c.len textSize do
     if c.len != 0 && isBlank c.peek then
       c.advance 1
@@ -120,7 +120,7 @@ mp def skipBlank (c : &mut Cursor UInt8) : Unit := do
       break
 
 -- Drop the blanks at the back of `c`.
-mp def trimBack (c : &mut Cursor UInt8) : Unit := do
+public mp def trimBack (c : &mut Cursor UInt8) : Unit := do
   for _ in 0...<min c.len textSize do
     if c.len != 0 && isBlank c[c.len - 1] then
       c.dropBack 1
@@ -128,12 +128,12 @@ mp def trimBack (c : &mut Cursor UInt8) : Unit := do
       break
 
 -- Consume the blanks at both ends of `c`.
-mp def trim (c : &mut Cursor UInt8) : Unit := do
+public mp def trim (c : &mut Cursor UInt8) : Unit := do
   skipBlank (&mut c)
   trimBack (&mut c)
 
 -- Consume the bytes of `c` before the first `ch`, which is left at its front, or all of them.
-mp def skipTo (c : &mut Cursor UInt8) (ch : UInt8) : Unit := do
+public mp def skipTo (c : &mut Cursor UInt8) (ch : UInt8) : Unit := do
   for _ in 0...<min c.len textSize do
     if c.len != 0 && c.peek != ch then
       c.advance 1
@@ -144,7 +144,7 @@ mp def skipTo (c : &mut Cursor UInt8) (ch : UInt8) : Unit := do
 private mp def lower (c : UInt8) : UInt8 := if 'A' ≤ c && c ≤ 'Z' then c - 'A' + 'a' else c
 
 -- Whether `s` is `name`, which is in lower case, in any case.
-mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
+public mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
   if s.len != name.len then
     return false
   let mut same := true
@@ -204,7 +204,7 @@ private mp def decodeKey (s : &[UInt8]) (key : &mut Arr UInt8 32) : Result Unit 
   | err _ => return err ()
 
 -- Decode the key of 44 base64 characters, the last `=`, in `s` into `out`.
-mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Unit := do
+public mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Unit := do
   let mut key : Arr UInt8 32 := .replicate _ 0
   match decodeKey s (&mut key) with
   | ok _ =>
@@ -216,7 +216,7 @@ mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Un
 -- those of `parseIp` and `readGroups` index the slice up to `textSize` rather than run over its
 -- elements, because a loop over a slice's elements is costed at `sizeMax` iterations, which made
 -- the cost bound of `parseConf` 2^26 times larger.
-mp def parseNum (s : &[UInt8]) (max : UInt64) requires max < 2 ^ 60
+public mp def parseNum (s : &[UInt8]) (max : UInt64) requires max < 2 ^ 60
     ensures ∀ v, result = ok v → v.toNat ≤ max : Result Unit UInt64 := do
   if s.len == 0 || s.len > textSize then
     return err ()
@@ -235,7 +235,7 @@ mp def parseNum (s : &[UInt8]) (max : UInt64) requires max < 2 ^ 60
 /-! ## Addresses -/
 
 -- The IPv4 address written as four decimal numbers joined by dots in `s`.
-mp def parseIp (s : &[UInt8]) : Result Unit UInt64 := do
+public mp def parseIp (s : &[UInt8]) : Result Unit UInt64 := do
   let mut v : UInt64 := 0
   let mut octet : UInt64 := 0
   let mut digits : UInt64 := 0
@@ -345,7 +345,7 @@ private mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut 
     s.ok := false
 
 -- Read the IPv6 address in `t` into `k`, its first 64 bits in `hi` and the rest in `lo`.
-mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
+public mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
   let mut groups : Arr UInt64 8 := .replicate _ 0
   let mut s : GroupRead := ⟨0, 0, 0, 0, ip6Groups, false⟩
   readGroups t (&mut groups) (&mut s)
@@ -385,7 +385,7 @@ private mp def sockaddrIn (ip : UInt64) (port : UInt64) (out : &mut Arr UInt8 16
     lowByte (ip >>> (2 * byteBits)), lowByte (ip >>> byteBits), lowByte ip, 0, 0, 0, 0, 0, 0, 0, 0]
 
 -- The `sockaddr_in` of the address and port `a.b.c.d:port` in `s` into `out`.
-mp def atomic parseEndpoint (s : &[UInt8]) (out : &mut Arr UInt8 16) : Result Unit Unit := do
+public mp def atomic parseEndpoint (s : &[UInt8]) (out : &mut Arr UInt8 16) : Result Unit Unit := do
   let mut port := s.cursor
   skipTo (&mut port) ':'
   if port.len == 0 then

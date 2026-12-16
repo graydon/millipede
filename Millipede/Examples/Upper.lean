@@ -50,7 +50,7 @@ public abbrev caseGap : UInt64 := 32
 /-- The status `upper` exits with is its count of lines modulo this. -/
 public abbrev statusRange : UInt64 := 256
 
-mp def upperOf (c : UInt64) ensures ('a'.toNat ≤ c ∧ c ≤ 'z'.toNat → result = c - caseGap.toNat) ∧
+public mp def upperOf (c : UInt64) ensures ('a'.toNat ≤ c ∧ c ≤ 'z'.toNat → result = c - caseGap.toNat) ∧
     (¬('a'.toNat ≤ c ∧ c ≤ 'z'.toNat) → result = c) : UInt64 :=
   if 'a' ≤ c && c ≤ 'z' then c - caseGap else c
 

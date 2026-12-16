@@ -128,7 +128,7 @@ mp def prefixMask (bits : UInt64) requires bits ≤ 64 : UInt64 :=
 
 -- Add the network of the first `bits` bits of the address `hi`, `lo` for the peer in slot `peer`:
 -- false when the table is full or the prefix is longer than the address.
-mp def addRoute (t : &mut Routes) (v6 : Bool) (hi : UInt64) (lo : UInt64) (bits : UInt64)
+public mp def addRoute (t : &mut Routes) (v6 : Bool) (hi : UInt64) (lo : UInt64) (bits : UInt64)
     (peer : UInt64) : Bool := do
   if t.count ≥ 64 then
     return false
@@ -258,7 +258,7 @@ theorem lookup_of_scanned {t : Routes} {k : Key} {found : Bool} {best bestBits :
 -- The slot of the peer whose network holds `k` with the longest prefix, the first such in the
 -- table, or `noPeer` when no network holds it.
 set_option mp.autoProve false in
-mp def lookup (t : &Routes) (k : &Key)
+public mp def lookup (t : &Routes) (k : &Key)
     ensures (result = noPeer ∧ ∀ r ∈ t.toList, ¬ r.Matches k) ∨
       ∃ i, ∃ hi : i < t.toList.length, Longest t.toList k i ∧ result = t.toList[i].peer :
     UInt64 := do
@@ -342,7 +342,7 @@ mp def isV6 (pkt : &Arr UInt8 2048) (len : usize) : Bool :=
 
 -- The destination address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it
 -- was, when the packet is neither an IPv4 nor an IPv6 packet.
-mp def dstKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
+public mp def dstKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
   if isV4 (&pkt) len then
     addrAt (&pkt) 16 false (&mut k)
     return true
@@ -353,7 +353,7 @@ mp def dstKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
 
 -- The source address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it was,
 -- when the packet is neither an IPv4 nor an IPv6 packet.
-mp def srcKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
+public mp def srcKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
   if isV4 (&pkt) len then
     addrAt (&pkt) 12 false (&mut k)
     return true

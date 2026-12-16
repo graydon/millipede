@@ -46,7 +46,7 @@ public abbrev tagLen : Nat := 16
 
 -- The eight words of a key, each a secret little-endian field of four bytes.
 set_option mp.autoProve false in
-mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
+public mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
     ensures ∀ j (h : j < 8), kw'[j].toNat = decodeLE key[j].bytes.toList : Unit := do
   for i in 0...<8 invariant pref _ =>
       ∀ j (h : j < 8), j < pref.length → kw'[j].toNat = decodeLE key[j].bytes.toList do
@@ -74,7 +74,7 @@ mp prove keyWords by
 
 -- The three words of a nonce, each a little-endian field of four bytes.
 set_option mp.autoProve false in
-mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3)
+public mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3)
     ensures ∀ j (h : j < 3), nw'[j].toNat = decodeLE nonce[j].bytes.toList : Unit := do
   for i in 0...<3 invariant pref _ =>
       ∀ j (h : j < 3), j < pref.length → nw'[j].toNat = decodeLE nonce[j].bytes.toList do

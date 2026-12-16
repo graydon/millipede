@@ -63,7 +63,7 @@ theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Ke
   · simp_all
 
 /-- The rank is at most the length of the list. -/
-theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
+public theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
 
 grind_pattern rank_le => rank l k
 
@@ -280,10 +280,10 @@ variable {n : Nat}
 @[expose] public def toList (s : SortedVec T n) : List (Keyed T) := s.items.toList
 
 /-- A sorted vector holds at most `n` entries. -/
-theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
+public theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
 
 /-- The entries of a sorted vector are sorted. -/
-theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
+public theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
 
 grind_pattern length_toList_le => s.toList
 grind_pattern sorted_toList => s.toList
@@ -296,9 +296,9 @@ attribute [local grind =] toList_eq
 
 /-! The operations. -/
 
-mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
+public mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
 
-mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
+public mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
     ensures s.toList[i]? = some result : Keyed T := Vec.get (&s.items) i
 
 set_option mp.autoProve false in
@@ -341,7 +341,7 @@ mp prove upperBound by
 
 -- the first entry with the key `k`, found by binary search for the rank of `k - 1`
 set_option mp.autoProve false in
-mp def find (s : &(SortedVec T n)) (k : UInt64)
+public mp def find (s : &(SortedVec T n)) (k : UInt64)
     ensures (∀ i, result = ok i → (s.toList[i]?.map (·.key.toNat)) = some k ∧
         ∀ e ∈ s.toList.take i, e.key.toNat < k) ∧
       (result = err () → ∀ e ∈ s.toList, e.key.toNat ≠ k) : Result Unit usize := do
@@ -389,7 +389,7 @@ theorem eq_cons_eraseIdx_zero {l : List (Keyed T)} {a : Keyed T} (h : l[0]? = so
 attribute [local grind .] Keyed.sorted_insertIdx Keyed.sorted_eraseIdx
 attribute [local grind →] eq_cons_eraseIdx_zero
 
-mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toList.length < n
+public mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toList.length < n
     ensures s'.toList = s.toList.insertIdx (Keyed.rank s.toList e.key.toNat) e : Unit := do
   let i := upperBound (&s) e.key
   Vec.insertAt (&mut s.items) i (&e)
@@ -398,11 +398,11 @@ mp def remove (s : &mut (SortedVec T n)) (i : usize) requires i < s.toList.lengt
     ensures s.toList[i]? = some result ∧ s'.toList = s.toList.eraseIdx i : Keyed T :=
   Vec.removeAt (&mut s.items) i
 
-mp def popFirst (s : &mut (SortedVec T n)) requires 0 < s.toList.length
+public mp def popFirst (s : &mut (SortedVec T n)) requires 0 < s.toList.length
     ensures s.toList = result :: s'.toList : Keyed T :=
   Vec.removeAt (&mut s.items) 0
 
-mp def clear (s : &mut (SortedVec T n)) ensures s'.toList = [] : Unit :=
+public mp def clear (s : &mut (SortedVec T n)) ensures s'.toList = [] : Unit :=
   Vec.clear (&mut s.items)
 
 end SortedVec

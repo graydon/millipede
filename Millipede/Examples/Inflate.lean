@@ -270,14 +270,14 @@ mp def stored (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block)
 
 -- Starts a stream at the next bit of `z.bits`, which a caller sets, since a stream may start in
 -- the middle of its input.
-mp def start (z : &mut Inflate) : Unit := do
+public mp def start (z : &mut Inflate) : Unit := do
   z.block := ⟨modeHeader, false, 0⟩
   z.codes.lenTab := lengthCodes.make ()
   z.codes.distTab := distCodes.make ()
 
 -- One part of a stream at `out`: a block's header, a stretch of a stored block up to `limit`, or
 -- one code; gives the position after what it writes.
-mp def inflate (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
+public mp def inflate (c : &mut Cursor UInt8) (b : &mut BitBuf) (blk : &mut Block) (k : &mut Codes)
     (win : &mut (Arr UInt8 98304)) (out : usize) (limit : usize)
     requires out + 258 ≤ limit ∧ limit ≤ 98304 : usize := do
   if blk.mode == modeHeader then

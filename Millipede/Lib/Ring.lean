@@ -64,7 +64,7 @@ public theorem slot_lt {h k n : Nat} (hh : h < n) (hk : k ≤ n) : slot h k n < 
     r.data[slot r.head.toNat k n]'(slot_lt r.fits.1 (by have := r.fits; omega))
 
 /-- A ring holds at most `n` elements. -/
-theorem length_toList_le (r : Ring T n) : r.toList.length ≤ n := by
+public theorem length_toList_le (r : Ring T n) : r.toList.length ≤ n := by
   simp [toList, r.fits.2.1]
 
 grind_pattern length_toList_le => r.toList
@@ -126,7 +126,7 @@ grind_pattern fits => self.count
 
 /-! The operations. -/
 
-mp def len (r : &(Ring T n)) ensures result = r.toList.length : usize := r.count.toUsize
+public mp def len (r : &(Ring T n)) ensures result = r.toList.length : usize := r.count.toUsize
 
 -- the position `k` places after the front, which wraps around without a sum above `n`
 mp def index (r : &(Ring T n)) (k : usize) requires k ≤ n
@@ -142,13 +142,13 @@ mp def peekFront (r : &(Ring T n)) requires 0 < r.toList.length
     ensures r.toList.head? = some result : T := r.data[r.head.toUsize]
 
 set_option mp.autoProve false in
-mp def pushBack (r : &mut (Ring T n)) (x : &T) requires r.toList.length < n
+public mp def pushBack (r : &mut (Ring T n)) (x : &T) requires r.toList.length < n
     ensures r'.toList = r.toList ++ [x] : Unit := do
   r.data[index (&r) r.count.toUsize] := x
   r.count := r.count + 1
 
 set_option mp.autoProve false in
-mp def popFront (r : &mut (Ring T n)) requires 0 < r.toList.length
+public mp def popFront (r : &mut (Ring T n)) requires 0 < r.toList.length
     ensures r.toList = result :: r'.toList : T := do
   let x := r.data[r.head.toUsize]
   r.head := (index (&r) 1).toUInt64
@@ -177,7 +177,7 @@ mp prove popFront by
     exact toList_pop _ _ (by grind [popFront.Pre]) rfl (by grind) (by grind)
   all_goals grind [popFront.Pre, index.Pre, index.Post]
 
-mp def clear (r : &mut (Ring T n)) ensures r'.toList = [] : Unit := do
+public mp def clear (r : &mut (Ring T n)) ensures r'.toList = [] : Unit := do
   r.count := 0
 
 end Ring

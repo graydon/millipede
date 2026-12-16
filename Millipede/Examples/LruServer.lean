@@ -153,12 +153,12 @@ mp program lru units [Millipede.Lib.Map, Millipede.Lib.Links, Millipede.Examples
   (root : LruRoot) init lruInit step lruStep invariant fun r => r.cache.Inv
 
 /-- `init` establishes the invariant. -/
-theorem lru_establishes : lru.InitEstablishes := by
+public theorem lru_establishes : lru.InitEstablishes := by
   intro r r' h
   exact (Triple.post_of_eq_some r' (lruInit.spec r) (lruInit.pre_of_isSome r) h).1
 
 /-- Each step keeps the invariant. -/
-theorem lru_preserves : lru.StepPreserves := by
+public theorem lru_preserves : lru.StepPreserves := by
   intro r r' _ h
   exact (Triple.post_of_eq_some r' (lruStep.spec r) (lruStep.pre_of_isSome r) h).1
 

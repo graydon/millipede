@@ -496,7 +496,7 @@ mp prove feMul by
 -- The product of `f` and the constant 121665 of the ladder, reduced: each limb's product in two
 -- words, as in `feMul`, with `249169920`, the constant shifted left by 11 bits.
 set_option mp.autoProve false in
-mp def feMulA24 (h : &mut Fe) (f : &Fe)
+public mp def feMulA24 (h : &mut Fe) (f : &Fe)
     ensures Loose f → Reduced h' ∧ feVal h' % prime = feVal f * 121665 % prime : Unit := do
   let f0 := f[0]
   let f1 := f[1]
@@ -580,7 +580,7 @@ mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100 : Unit := do
 
 -- The inverse of `z`, `z^(p-2)` by the chain of squarings and products that computes the
 -- exponent `2^255 - 21` from `z^11` and `z^(2^5 - 1)`.
-mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
+public mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
   let mut t0 : Fe := .replicate _ 0
   let mut t1 : Fe := .replicate _ 0
   let mut t2 : Fe := .replicate _ 0
@@ -640,7 +640,7 @@ public mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32) : Unit := do
 -- which is 1 exactly when `f` is at least the prime, and `f + 19 q` carried with its top carry
 -- dropped is `f - q p`. The limbs are then packed into four words.
 set_option mp.autoProve false in
-mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
+public mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
   let mut h0 := f[0]
   let mut h1 := f[1]
   let mut h2 := f[2]

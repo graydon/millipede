@@ -70,7 +70,7 @@ public structure Tables where
   dists : Arr UInt64 30
   deriving Data
 
-mp def tables (t : &mut Tables) : Unit := do
+public mp def tables (t : &mut Tables) : Unit := do
   t.lit := fixedLitCodes.make ()
   t.dist := fixedDistCodes.make ()
   t.lenSlot := lengthSlots.make ()
@@ -378,7 +378,7 @@ mp def storedBlock (src : &[UInt8]) (o : &mut BitOut) (dst : &mut (Arr UInt8 819
 
 -- One block of the first `len` bytes of `raw`, the shorter of their fixed codes and the bytes
 -- stored, into `dst`; gives the number of bytes written.
-mp def packBlock (raw : &(Arr UInt8 65535)) (len : usize) (hashes : &mut (Arr UInt64 16384))
+public mp def packBlock (raw : &(Arr UInt8 65535)) (len : usize) (hashes : &mut (Arr UInt64 16384))
     (t : &Tables) (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) requires len ≤ 65535 :
     usize := do
   let saved := o
@@ -393,7 +393,7 @@ mp def packBlock (raw : &(Arr UInt8 65535)) (len : usize) (hashes : &mut (Arr UI
 -- An empty last block of fixed codes, the bits left padded to a byte, and the gzip trailer of
 -- the CRC `crc`, before its final complement, and the length `size`; gives the number of bytes
 -- written.
-mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (crc : UInt64) (size : UInt64) :
+public mp def finishStream (o : &mut BitOut) (dst : &mut (Arr UInt8 81920)) (crc : UInt64) (size : UInt64) :
     usize := do
   let mut w := dst.sticky
   BitOut.put (&mut w) (&mut o) 3 3

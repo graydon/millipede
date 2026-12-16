@@ -46,7 +46,7 @@ public mp def overfill (b : &mut Buf) : Unit := do
   b.len := b.cap + 1
 
 #guard_msgs (drop warning) in
-mp def badDivisor (x : UInt64) : UInt64 := divBy x ⟨0⟩
+public mp def badDivisor (x : UInt64) : UInt64 := divBy x ⟨0⟩
 
 /--
 error: Invalid field `spec`: The environment does not contain `Option.spec`, so it is not possible to project the field `spec` from an expression

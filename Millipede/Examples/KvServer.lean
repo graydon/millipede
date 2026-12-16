@@ -241,7 +241,7 @@ mp def feed (io : &mut Io) (c : UInt8) requires io.hdr = 2 → 1 ≤ io.left
 /-- A byte that `feed` reads moves the place in the stream as the model's `Input.feed` does: to
 the place after it, or to the end of the frame it completes, whose length and first bytes the
 connection then holds. -/
-public theorem feed_input {io io' : Io} {c : UInt8} {last : Bool} (h : feed.Post io c last io') :
+theorem feed_input {io io' : Io} {c : UInt8} {last : Bool} (h : feed.Post io c last io') :
     Spec.Input.feed c.toNat io.input =
       if last then .frame io'.flen (bytesOf io'.rx io'.got) else .more io'.input := by
   obtain ⟨-, -, -, f1, f2, -, -, h0, h1, h2⟩ := h

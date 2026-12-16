@@ -90,13 +90,13 @@ public mp def atomic remove (t : &mut Table) (k : UInt64)
   return ok ()
 
 -- close the session of key `k` if it is open
-mp def evict (t : &mut Table) (k : UInt64) ensures t.Inv → t'.Inv : Unit := do
+public mp def evict (t : &mut Table) (k : UInt64) ensures t.Inv → t'.Inv : Unit := do
   let i := slot k
   if t.used[i] && t.keys[i] == k then
     t.used[i] := false
 
 -- the value of the session of key `k`, or `err` when it is not open
-mp def lookup (t : &Table) (k : UInt64) : Result Unit UInt64 := do
+public mp def lookup (t : &Table) (k : UInt64) : Result Unit UInt64 := do
   let i := slot k
   if !t.used[i] || t.keys[i] != k then return err ()
   return ok t.vals[i]

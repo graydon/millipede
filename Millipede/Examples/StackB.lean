@@ -63,20 +63,20 @@ variable {n : Nat}
 
 public mp def size (s : &(Stack T n)) ensures result = s.toList.length : usize := s.len
 
-mp def push (s : &mut (Stack T n)) (x : T) requires s.toList.length < n
+public mp def push (s : &mut (Stack T n)) (x : T) requires s.toList.length < n
     ensures s'.toList = s.toList ++ [x] : Unit := do
   put (&mut s.data) s.len x
   s.len := s.len + 1
 
-mp def pop (s : &mut (Stack T n)) requires 0 < s.toList.length
+public mp def pop (s : &mut (Stack T n)) requires 0 < s.toList.length
     ensures s'.toList ++ [result] = s.toList : T := do
   s.len := s.len - 1
   s.data[s.len]
 
-mp def peek (s : &(Stack T n)) requires 0 < s.toList.length
+public mp def peek (s : &(Stack T n)) requires 0 < s.toList.length
     ensures s.toList.getLast? = some result : T := s.data[s.len - 1]
 
-mp def tryPush (s : &mut (Stack T n)) (x : T)
+public mp def tryPush (s : &mut (Stack T n)) (x : T)
     ensures (result = true ∧ s'.toList = s.toList ++ [x]) ∨ (result = false ∧ s' = s) :
     Bool := do
   if size (&s) < n then

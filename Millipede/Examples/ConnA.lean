@@ -140,7 +140,7 @@ mp def credit (c : &mut Conn) (n : UInt64) : Unit := do
 -- apply a segment of kind `kind` to the connection `c`, of which `got` bytes of data were paid
 -- for, and say whether it accepted a connection with identifier `id`; an opening segment is
 -- answered through the world
-mp def handle (c : &mut Conn) (kind : UInt64) (id : UInt64) (got : UInt64) : Bool := do
+public mp def handle (c : &mut Conn) (kind : UInt64) (id : UInt64) (got : UInt64) : Bool := do
   let mut took := false
   if kind == 1 then
     match accept (&mut c) id with

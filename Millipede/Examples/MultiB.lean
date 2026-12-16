@@ -20,7 +20,7 @@ namespace Millipede.Examples.Multi
 public mp def pushDigit (acc : UInt64) (c : UInt64) : UInt64 :=
   if isDigit c then acc *% 10 +% digitOf c else acc
 
-mp def writeNumber (n : UInt64)
+public mp def writeNumber (n : UInt64)
     ensures events.length = 4 ∧ Trace.Always (Trace.Calls (.cfn "mp_writebyte")) events :
     Unit := do
   let _ := writeByte 1 (48 +% (n / 100) % 10)

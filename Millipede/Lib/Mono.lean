@@ -29,7 +29,7 @@ public structure Mono where
   deriving Data
 
 -- add one to the counter, which must be below the largest word
-mp def Mono.incr (m : &mut Mono) requires m.val < 18446744073709551615
+public mp def Mono.incr (m : &mut Mono) requires m.val < 18446744073709551615
     ensures m'.val.toNat = m.val.toNat + 1 : Unit := do
   m.val := m.val + 1
 

@@ -109,14 +109,14 @@ mp def getByte (inp : &mut Input) (buf : &mut Arr UInt8 4096) ensures result ≤
   return buf[0].toUInt64
 
 /- An `Output` of `fd` with nothing waiting. -/
-mp def Output.start (out : &mut Output) (fd : UInt64) : Unit := do
+public mp def Output.start (out : &mut Output) (fd : UInt64) : Unit := do
   out.fd := fd
   out.len := 0
   out.failed := false
 
 /- Write out the bytes waiting in `out`, whose buffer is `buf`: whether every write so far
 succeeded. -/
-mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
+public mp def flush (out : &mut Output) (buf : &mut Arr UInt8 4096) : Bool := do
   let mut n := out.len
   if n > 4096 then
     n := 4096

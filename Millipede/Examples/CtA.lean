@@ -414,7 +414,7 @@ mp prove doubleRoundStep by
 
 set_option mp.autoProve false in
 -- Ten double rounds of ChaCha20 on `s`, held in a `State` meanwhile.
-mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
+public mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
     ensures Words (nats s) → Words (nats s') ∧ nats s' = Nat.repeat doubleRound 10 (nats s) :
     Unit := do
   let mut st : State := ⟨s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11],

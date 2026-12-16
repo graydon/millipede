@@ -87,14 +87,14 @@ set_option mp.constantTime true
 
 /-- error: `Millipede.Tests.Programs.Aead.earlyTagEq` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def earlyTagEq (tag : &Arr (Secret UInt64) 4) (received : &Arr UInt64 4) : Bool := do
+public mp def earlyTagEq (tag : &Arr (Secret UInt64) 4) (received : &Arr UInt64 4) : Bool := do
   for k in 0...<4 do
     if tag[k] != received[k] then return false
   true
 
 /-- error: in `Millipede.Tests.Programs.Aead.leakPlaintext`, the value assigned to `w_data` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leakPlaintext (pt : &[Secret UInt8]) (w : &mut Writer UInt8)
+public mp def leakPlaintext (pt : &[Secret UInt8]) (w : &mut Writer UInt8)
     requires pt.len ≤ 16384 ∧ w.pos + pt.len ≤ w.end : Unit := do
   for i in 0...<min pt.len 16384 do
     w.put pt[i]

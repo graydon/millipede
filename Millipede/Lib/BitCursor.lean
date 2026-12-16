@@ -81,7 +81,7 @@ public mp def skip (b : &mut BitBuf) (n : UInt64) requires n ≤ 32 : Unit := do
     b.bits := b.bits >>> n
     b.count := b.count - n
 
-mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
+public mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
     ensures result < 2 ^ n : UInt64 := do
   need (&mut c) (&mut b) n
   if b.count < n then
@@ -92,7 +92,7 @@ mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n �
   b.count := b.count - n
   v
 
-mp def align (b : &mut BitBuf) : Unit := do
+public mp def align (b : &mut BitBuf) : Unit := do
   let n := b.count % 8
   b.bits := b.bits >>> n
   b.count := b.count - n
@@ -263,7 +263,7 @@ mp prove put by
 
 set_option mp.autoProve false in
 -- Pads the bits `o` holds with zeros to a byte and writes it, when it holds any, and empties `o`.
-mp def flush (w : &mut Sticky UInt8) (o : &mut BitOut)
+public mp def flush (w : &mut Sticky UInt8) (o : &mut BitOut)
     ensures (o.bits.toNat < 2 ^ o.count.toNat →
         (w'.ok → w.ok ∧ ∃ bytes : List UInt8, w'.written = w.written ++ bytes.map UInt8.toNat ∧
           bytes.length = (o.count.toNat + 7) / 8 ∧ leValue bytes = o.bits.toNat)) ∧

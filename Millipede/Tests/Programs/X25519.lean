@@ -86,19 +86,19 @@ set_option mp.constantTime true
 
 /-- error: `Millipede.Tests.Programs.X25519.branchOnBit` is checked in constant-time mode, but the condition of an `if` has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def branchOnBit (k : &Arr (Secret UInt8) 32) (x2 x3 : &mut Arr (Secret UInt64) 10) : Unit := do
+public mp def branchOnBit (k : &Arr (Secret UInt8) 32) (x2 x3 : &mut Arr (Secret UInt64) 10) : Unit := do
   if k[0] &&& 1 != 0 then
     x2[0] := x3[0]
 
 /-- error: `Millipede.Tests.Programs.X25519.indexByScalar` is checked in constant-time mode, but an array index has the label `Secrecy.secret`, so its time would depend on a secret -/
 #guard_msgs in
-mp def indexByScalar (k : &Arr (Secret UInt8) 32) (x2 : &Arr (Secret UInt64) 10) :
+public mp def indexByScalar (k : &Arr (Secret UInt8) 32) (x2 : &Arr (Secret UInt64) 10) :
     Secret UInt64 :=
   x2[(k[0] &&& 7).toUsize]
 
 /-- error: in `Millipede.Tests.Programs.X25519.leakSecret`, the value assigned to `out` has the label `Secrecy.secret`, which does not flow to `Secrecy.public` -/
 #guard_msgs in
-mp def leakSecret (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
+public mp def leakSecret (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
   out[0] := k[0]
 
 end Millipede.Tests.Programs.X25519

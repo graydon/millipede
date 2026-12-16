@@ -125,10 +125,10 @@ theorem toList_eq {l : Links n} {L : List Nat} (hw : l.Wf L) : l.toList = L := b
 @[expose] public def Inv (l : Links n) : Prop := l.Wf l.toList
 
 /-- A list links each slot at most once. -/
-theorem Inv.nodup {l : Links n} (h : l.Inv) : l.toList.Nodup := Wf.nodup h
+public theorem Inv.nodup {l : Links n} (h : l.Inv) : l.toList.Nodup := Wf.nodup h
 
 /-- A list links only slots of the row. -/
-theorem Inv.lt {l : Links n} (h : l.Inv) (x : Nat) (hx : x ∈ l.toList) : x < n := Wf.lt h x hx
+public theorem Inv.lt {l : Links n} (h : l.Inv) (x : Nat) (hx : x ∈ l.toList) : x < n := Wf.lt h x hx
 
 /-- Arrays that link some list meet the invariant, since that list is their walk. -/
 theorem Inv.of_wf {l : Links n} {L : List Nat} (hw : l.Wf L) : l.Inv := by
@@ -142,19 +142,19 @@ theorem Wf.enc_le {l : Links n} {L : List Nat} {o : Option Nat} (hw : l.Wf L)
   | some b => simp; exact hw.lt b (ho b rfl)
 
 /-- Every code fits in a size, which the call of a function that takes a list needs. -/
-theorem next_lt (l : Links n) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
+public theorem next_lt (l : Links n) (i : Nat) (hi : i < n) : l.next[i] < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).1; omega
 
 /-- Every predecessor code fits in a size. -/
-theorem prev_lt (l : Links n) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
+public theorem prev_lt (l : Links n) (i : Nat) (hi : i < n) : l.prev[i] < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; have := (this.2.2.2 i hi).2; omega
 
 /-- The head's code fits in a size. -/
-theorem head_lt (l : Links n) : l.head < 2 ^ 32 := by
+public theorem head_lt (l : Links n) : l.head < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; omega
 
 /-- The tail's code fits in a size. -/
-theorem tail_lt (l : Links n) : l.tail < 2 ^ 32 := by
+public theorem tail_lt (l : Links n) : l.tail < 2 ^ 32 := by
   have := l.codes; unfold Codes sizeMax at this; omega
 
 grind_pattern next_lt => l.next[i]
@@ -455,7 +455,7 @@ mp prove Links.unlink by
 
 -- link slot `j` at the end of the list
 set_option mp.autoProve false in
-mp def Links.pushBack (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n ∧ j ∉ l.toList
+public mp def Links.pushBack (l : &mut (Links n)) (j : usize) requires l.Inv ∧ j < n ∧ j ∉ l.toList
     ensures l'.Inv ∧ l'.toList = l.toList ++ [j] : Unit := do
   Links.splice (&mut l) j l.tail 0
 
@@ -522,7 +522,7 @@ mp prove Links.insertAfter by
 
 -- unlink the slot at the front of the list and give it, or `err` when the list is empty
 set_option mp.autoProve false in
-mp def Links.popFront (l : &mut (Links n)) requires l.Inv
+public mp def Links.popFront (l : &mut (Links n)) requires l.Inv
     ensures l'.Inv ∧ (result = err () → l.toList = [] ∧ l'.toList = []) ∧
       (∀ j, result = ok j → l.toList = j :: l'.toList) : Result Unit usize := do
   if l.head == 0 then return err ()
@@ -562,7 +562,7 @@ mp prove Links.front by
 
 -- make the list empty
 set_option mp.autoProve false in
-mp def Links.clear (l : &mut (Links n)) ensures l'.Inv ∧ l'.toList = [] : Unit := do
+public mp def Links.clear (l : &mut (Links n)) ensures l'.Inv ∧ l'.toList = [] : Unit := do
   l.head := 0
   l.tail := 0
 

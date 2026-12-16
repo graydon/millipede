@@ -77,7 +77,7 @@ mp prove putHeader by
 
 -- Seal the packet `pkt` as the transport message `c` to the receiver `receiver` under `key` into
 -- the front of `out`: the message's length, or 0 when the packet is longer than `maxPacket`.
-mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) (pkt : &[UInt8])
+public mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) (pkt : &[UInt8])
     (out : &mut Arr UInt8 2048)
     ensures result = 0 ∨ (32 ≤ result ∧ result ≤ 2048 ∧ out'.toList.take 16 = header receiver c) :
     usize := do
@@ -93,7 +93,7 @@ mp def sealData (key : &Arr (Secret UInt8) 32) (receiver : UInt64) (c : UInt64) 
 -- packet's length, or 4096 when the message is not authentic. The packet is opened into a local
 -- array, since it is secret until it is released, byte by byte, into `out`, which the peer writes
 -- to its device.
-mp def openData (key : &Arr (Secret UInt8) 32) (c : UInt64) (msg : &[UInt8])
+public mp def openData (key : &Arr (Secret UInt8) 32) (c : UInt64) (msg : &[UInt8])
     (out : &mut Arr UInt8 2048) ensures result ≤ 2016 ∨ result = 4096 : usize := do
   if msg.len < 32 || msg.len - 32 > 2016 then
     return 4096

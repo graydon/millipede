@@ -701,7 +701,7 @@ mp prove Map.find by
 
 -- give key `k` the value `v`, which fails when the map has no entry for `k` and no slot left
 set_option mp.autoProve false in
-mp def atomic Map.insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
+public mp def atomic Map.insert (m : &mut (Map V n)) (k : UInt64) (v : &V)
     ensures (result = ok () → (∀ x, m'.get x = if x = k then some v else m.get x) ∧
         m'.size = if m.get k = none then m.size + 1 else m.size) ∧
       (result = err () → m.get k = none ∧ m.size = n) : Result Unit Unit := do
@@ -767,7 +767,7 @@ mp prove Map.update by
 
 -- remove the entry of key `k`, which fails when the map has none
 set_option mp.autoProve false in
-mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
+public mp def atomic Map.remove (m : &mut (Map V n)) (k : UInt64)
     ensures (result = ok () → (∀ x, m'.get x = if x = k then none else m.get x) ∧
         m'.size + 1 = m.size) ∧ (result = err () → m.get k = none) : Result Unit Unit := do
   let i := Map.probe (&m) k

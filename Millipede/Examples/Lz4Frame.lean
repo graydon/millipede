@@ -70,7 +70,7 @@ mp def putField (w : &mut Writer UInt8) (x : &LE4) requires w.pos + fieldSize �
   w.put x.bytes[2]
   w.put x.bytes[3]
 
-mp def putHeader (packed : &mut (Arr UInt8 packedMax)) : usize := do
+public mp def putHeader (packed : &mut (Arr UInt8 packedMax)) : usize := do
   let h : FrameHeader := ⟨LE4.of frameMagic, LE4.of blockMax⟩
   let mut w := packed.writer
   putField (&mut w) (&h.magic)
@@ -83,7 +83,7 @@ mp def putLength (out : &mut [UInt8]) (k : usize) : Unit := do
   let mut w := out.writer
   putField (&mut w) (&size)
 
-mp def putTrailer (packed : &mut (Arr UInt8 packedMax)) (crc : UInt64) : usize := do
+public mp def putTrailer (packed : &mut (Arr UInt8 packedMax)) (crc : UInt64) : usize := do
   let ending := LE4.of 0
   let check := LE4.of ((crc ^^^ crcMask) % fieldRange)
   let mut w := packed.writer
@@ -93,7 +93,7 @@ mp def putTrailer (packed : &mut (Arr UInt8 packedMax)) (crc : UInt64) : usize :
 
 -- The block of the first `len` bytes of `raw`, with its length field, and the number of bytes it
 -- takes in `packed`; `err` where it does not fit, which the bound of the format rules out.
-mp def packBlock (raw : &(Arr UInt8 blockMax)) (len : usize) (hashes : &mut (Arr UInt64 hashCount))
+public mp def packBlock (raw : &(Arr UInt8 blockMax)) (len : usize) (hashes : &mut (Arr UInt64 hashCount))
     (packed : &mut (Arr UInt8 packedMax)) (crc : &mut UInt64) requires len ≤ blockMax :
     Result Unit usize := do
   let tab := crcTab.make ()
@@ -112,7 +112,7 @@ mp def takeField (c : &mut Cursor UInt8) : Result Unit UInt64 := do
   c.advance fieldSize
   return ok (LE4.get x)
 
-mp def checkHeader (field : &(Arr UInt8 headerSize)) : Bool := do
+public mp def checkHeader (field : &(Arr UInt8 headerSize)) : Bool := do
   let mut c := field.cursor
   match takeField (&mut c) with
   | err _ => return false
@@ -121,11 +121,11 @@ mp def checkHeader (field : &(Arr UInt8 headerSize)) : Bool := do
     | err _ => return false
     | ok largest => return magic == frameMagic && largest == blockMax
 
-mp def blockLength (field : &(Arr UInt8 headerSize)) : Result Unit UInt64 := do
+public mp def blockLength (field : &(Arr UInt8 headerSize)) : Result Unit UInt64 := do
   let mut c := field.cursor
   return takeField (&mut c)
 
-mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
+public mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
     (raw : &mut (Arr UInt8 blockMax)) (crc : &mut UInt64) : Result Unit usize := do
   if size > packedMax then return err ()
   match decodeBlock (&packed) size.toUsize (&mut raw) with
@@ -136,7 +136,7 @@ mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
     crc := crc32 (&tab) (&raw[0...<k]) crc
     return ok k
 
-mp def checkTrailer (packed : &(Arr UInt8 packedMax)) (crc : UInt64) : Bool := do
+public mp def checkTrailer (packed : &(Arr UInt8 packedMax)) (crc : UInt64) : Bool := do
   let mut c := packed.cursor
   match takeField (&mut c) with
   | err _ => return false

@@ -42,7 +42,7 @@ public structure Statics where
 
 -- The low byte of `x`.
 set_option mp.autoProve false in
-mp def lowByte (x : UInt64) ensures result = x % 256 : UInt8 := (x &&& 255).toUInt8
+public mp def lowByte (x : UInt64) ensures result = x % 256 : UInt8 := (x &&& 255).toUInt8
 
 mp prove lowByte by
   mp_vcgen
@@ -54,12 +54,12 @@ mp prove lowByte by
 -- The bytes of the key `k` in `out`, released. A peer keeps the keys it derives in its root
 -- between steps, and a variable has one label, so a root holding a secret key would make every
 -- field of it secret, the datagrams and counters with them, and no step could branch on those.
-mp def storeKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
+public mp def storeKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr UInt8 32) : Unit := do
   for i in 0...<32 do
     out[i] := declassify k[i]
 
 -- The key of the AEAD, eight little-endian fields of four bytes, from the 32 bytes of `k`.
-mp def aeadKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr (Secret LE4) 8) : Unit := do
+public mp def aeadKey (k : &Arr (Secret UInt8) 32) (out : &mut Arr (Secret LE4) 8) : Unit := do
   for i in 0...<8 do
     out[i] := ⟨#v[k[4 * i], k[4 * i + 1], k[4 * i + 2], k[4 * i + 3]]⟩
 
@@ -73,7 +73,7 @@ mp def nonceOf (c : UInt64) (out : &mut Arr LE4 3) : Unit := do
 
 -- Seal `pt` with the additional data `aad` under `key` and the counter `c` into the front of
 -- `out`, the plaintext's length and 16 bytes of tag: false when `out` has no room.
-mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (pt : &[Secret UInt8])
+public mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (pt : &[Secret UInt8])
     (out : &mut [UInt8]) : Bool := do
   let mut kw : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
@@ -87,7 +87,7 @@ mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (pt 
 -- Open `ct` with the tag `tag` and the additional data `aad` under `key` and the counter `c` into
 -- the front of `out`: false, with `out` as it was, when the tag does not hold or a length is
 -- wrong.
-mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (ct : &[UInt8])
+public mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (ct : &[UInt8])
     (tag : &[UInt8]) (out : &mut [Secret UInt8]) : Bool := do
   let mut kw : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
@@ -102,7 +102,7 @@ mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8]) (ct 
 
 -- The chaining key and the hash every handshake starts from: the hash of the construction's name,
 -- and the hash of that, the protocol's identifier and the responder's public key `peer`.
-mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) :
+public mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) :
     Unit := do
   let construction : Arr UInt8 37 := "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s"
   Blake2s.hash (&construction[0...<37]) (&mut ck)
@@ -129,7 +129,7 @@ public mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 
 
 -- Mix the shared secret of `priv` and `pub` into the chaining key `ck`, and give the key of the
 -- next AEAD in `k`: false, with `ck` and `k` as they were, when the shared secret is zero.
-mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
+public mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
     (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) : Bool := do
   let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
   x25519 (&mut dh) (&priv) (&pub)

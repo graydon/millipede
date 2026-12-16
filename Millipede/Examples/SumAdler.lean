@@ -42,7 +42,7 @@ public mp def adlerUpdate (st : &mut Adler) (s : &[UInt8]) : Unit := do
   st.b := b
 
 /- The checksum: `b` in the high 16 bits and `a` in the low. -/
-mp def adlerValue (st : &Adler) : UInt64 := do
+public mp def adlerValue (st : &Adler) : UInt64 := do
   return ((st.b % adlerMod) <<< 16) ||| (st.a % adlerMod)
 
 end Millipede.Examples.Sums

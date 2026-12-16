@@ -103,7 +103,7 @@ mp prove putMatch by
 
 -- The four bytes at `i` as a little-endian number, which the compressor hashes and compares.
 set_option mp.autoProve false in
-mp def read4 (s : &[UInt8]) (i : usize) requires i + 4 ≤ s.len
+public mp def read4 (s : &[UInt8]) (i : usize) requires i + 4 ≤ s.len
     ensures result = Enc.quad s.toList i : UInt64 :=
   s[i].toUInt64 ||| s[i + 1].toUInt64 <<< 8 ||| s[i + 2].toUInt64 <<< 16 ||| s[i + 3].toUInt64 <<< 24
 
@@ -118,7 +118,7 @@ mp prove read4 by
 -- The length of the match between `a` and `b`, at least the four bytes already compared and at
 -- most `limit`, over which the bytes at the two positions agree.
 set_option mp.autoProve false in
-mp def matchLength (src : &[UInt8]) (a : usize) (b : usize) (limit : usize)
+public mp def matchLength (src : &[UInt8]) (a : usize) (b : usize) (limit : usize)
     requires a < b ∧ b + limit ≤ src.len ∧ 4 ≤ limit ∧ limit ≤ 65536
     ensures 4 ≤ result ∧ result ≤ limit ∧
       ∀ j, 4 ≤ j → j < result → src.toList[a + j]? = src.toList[b + j]? : usize := do

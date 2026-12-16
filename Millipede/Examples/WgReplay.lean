@@ -62,7 +62,7 @@ public mp def fresh (w : &Window) (c : UInt64) ensures (result = true ↔ ¬ w.B
 -- Clear the slots of the `gap` counters from `w.next` on, at most `windowSize` of them, which leave
 -- the window when it moves forward past them.
 set_option mp.autoProve false in
-mp def clearFrom (w : &mut Window) (gap : usize) requires gap ≤ 2048
+public mp def clearFrom (w : &mut Window) (gap : usize) requires gap ≤ 2048
     ensures w'.next = w.next ∧ ∀ d, d < w.next.toNat → w.next.toNat + gap ≤ d + windowSize →
       w'.slot d = w.slot d : Unit := do
   let base := (w.next % 2048).toUsize
@@ -92,7 +92,7 @@ mp prove clearFrom by
 -- Record the counter `c`, below the largest counter a message may carry: mark it, after moving the
 -- window forward past the counters below it when `c` is past it.
 set_option mp.autoProve false in
-mp def mark (w : &mut Window) (c : UInt64) requires c + 1 < 2 ^ 64
+public mp def mark (w : &mut Window) (c : UInt64) requires c + 1 < 2 ^ 64
     ensures w'.Blocked c ∧ ∀ d, w.Blocked d → w'.Blocked d : Unit := do
   if c < w.next then
     w.seen[(c % 2048).toUsize] := 1
