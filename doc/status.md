@@ -100,9 +100,9 @@ and `kvClient` run against each other over pipes.
 ## Size and build time
 
 `scripts/loc.sh` counts lines of Lean code without blanks or comments. The library, which has a
-budget of 100,000 lines with its proofs, holds 90,330, of which `Compile` has 28,564, `Backend`
-14,927, `Target` 11,806, `Meta` 11,346, `Link` 7,012, `Object` 6,270, `Core` 4,993, `Translate`
-2,953 and `Lib` 2,319. The examples, 14,648 lines, and the tests, 10,103, are counted apart.
+budget of 100,000 lines with its proofs, holds 91,078, of which `Compile` has 29,272, `Backend`
+14,227, `Target` 11,757, `Meta` 11,363, `Link` 7,128, `Object` 6,236, `Core` 5,130, `Translate`
+2,996 and `Lib` 2,829. The examples, 25,222 lines, and the tests, 10,290, are counted apart.
 
 A clean build of the library and the examples takes about ten minutes on the development
 machine's 72 cores while other builds share them, and the tests take about one minute more, so a
@@ -153,8 +153,8 @@ loop only the relation and the loop's `invariant` clause, so a precondition insi
 clause must follow from the relation. An atomic function takes no
 cursor, and a writer cannot be made over a structure field.
 
-Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE decompression
-and gzip reading are proved safe while their specification proofs remain open, the loops over blocks
+Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, gzip reading is
+proved safe while its specification proof remains open, the loops over blocks
 of BLAKE2s, HKDF and the X25519
 ladder are tested rather than proved, and the LRU theorem is about the step's normal form, since
 that server makes no extern call. The key-value server reads and writes one byte per extern call,
@@ -167,7 +167,7 @@ and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the e
 `test-elab-time` alone, runs the remaining read-only test scripts and `scripts/audit.sh` in
 parallel, and runs `test-multimodule` alone afterward because that script edits and rebuilds
 example modules. On a warm cache on the development machine's 72 cores, the gate completes in about
-five minutes, and `scripts/test-examples.sh` runs in about two and a half minutes.
+four minutes, and `scripts/test-examples.sh` runs in about 70 seconds.
 
 `scripts/audit.sh` fails on
 `sorry`, `admit`, `axiom`, `native_decide` and on `bv_decide` outside a target's encoding lemmas,

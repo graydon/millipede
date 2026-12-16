@@ -58,6 +58,41 @@ takes about 590 seconds, over the five-minute budget, for the two reasons E5's l
 guard files, `scripts/lib/meta-files.txt` and `scripts/lib/lakefile-roots.pl`, are no longer read
 by any script, and whether to delete them is the owner's call.
 
+- OF, CP, BX, BX2, SR, LICM and Unroll, the Lin optimiser passes: keep. Seven passes run over
+  `Lin` in `Backend/Pipeline/`, five checked by validators with soundness proofs and two proved
+  directly: target-width constant folding, constant-bound unrolling (`maxTripCount = 16`,
+  `maxTotalGrowth = 1024`), copy propagation with allocator move hints, dead-store elimination,
+  loop-invariant code motion, and either `fuseIndexPass` on x86-64 and AArch64 or loop strength
+  reduction on RISC-V. `kindOf` and `capped` halved their runtime under unrolling, and `Licm*`
+  and `Unroll*` were compressed to 3,055 code lines elaborating in 16 s total.
+- SL2, public slice lengths over Core: keep, at 175 lines fewer. Every slice has a public length
+  over Core via `TypeSound.fn_typed`, so `Blake2s`, `Hkdf` and `Wg*` now take slices directly.
+- PM and AutoInline, private by default and intra-module inlining: keep. Unadorned `mp def`
+  defaults to private, `mp.privateByDefault` is gone, two-layer lint forbids blanket
+  `public section` in modules declaring `mp def`, and small concrete private functions up to 32
+  Core nodes inline within their module without leaking bodies into `.olean` interfaces.
+- RV64 C-ABI, 32-bit sign extension: keep. `Flat.Stmt.call` and `Lin.Instr.call` carry `cCall`,
+  lowering sign-extends 32-bit scalar C arguments and returns on RISC-V, and `test-abi.sh` passes
+  all 78 cases with 1,653 checks and 14 of 14 seeded bugs caught.
+- Gaps A and Gaps B, language gaps from the idiom cleanup: keep. Constant folding before Core,
+  checked operations on constants, `Nat` scalar conversions, `Char` constants, `&⟨…⟩` places,
+  slicing static array fields, `Data.Fits` on `Result` and pairs with `mp_split_admits`,
+  slice-loop symbolic cost and atomic field lending all work and are covered by `MetaGapsA*`,
+  `MetaEnumRecord` and `MetaAtomic`.
+- Gzip, end-to-end RFC 1951 and 1952 proofs: proved. `Deflate.{tables,fixedBlock,storedBlock,
+  packBlock,finishStream}`, `GzipTool.gzip_encodes` (`GzipTraceOk`), `Huffman.{search_correct,
+  decode_correct}`, `Inflate.*` and `InflateProof.inflate_runSliding_*` are all proved against
+  `Deflate.Spec` with the standard three axioms, while `Gzip.readMember` remains proved safe.
+- Move Examples, project directories: keep. All 116 example modules live in 11 project
+  subdirectories under `Millipede/Examples/`, with `generated.txt`, `lakefile.toml`,
+  `scripts/test-multimodule.sh` and docs updated.
+- Cycle-time speedups and janitorial passes: keep. Parallelizing `scripts/` and replacing
+  quadratic `Link.cApart` symbol lookup with `Link.linkUnitsFast` cut `gate.sh` from about 17 min
+  to 3.5–4.5 min, taking standalone `wg.lean` from 175.3 s to 9.7 s and `test-examples.sh` from
+  242.9 s to 56.4 s. Proof and warning janitors cleared all compiler warnings, removed dead
+  `St.switch` and sped up `Lower*`, `Meta/`, `Backend/`, `Lib/` and `Examples/` elaboration by
+  23%–61% while keeping `library` at 91,078 lines.
+
 - F7, event budgets: keep. It is proved down to the machine in about 540 lines and reports real
   bounds on existing code, such as 84 writes per step for `httpStep`. Its weak point is that
   extern classes must agree across modules, and nothing checks that yet.

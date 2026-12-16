@@ -1,15 +1,17 @@
 # Work list
 
-This file is the coordinator's plan and to-do list as of 2026-12-15, about 01:00 in the owner's
-time zone, kept so that the work can resume after an interruption. It names the work running, the
-work queued in order, and how each piece is merged. The design of the optimiser is in
-`OPT_PLAN.md`, the verdicts of finished work are in `EXTENSIONS_PLAN.md` under "Results for the
-owner", and the briefs the agents were given are in `briefs/`.
+This file is the coordinator's plan and to-do list, kept so that the work can resume after an
+interruption. The design of the optimiser is in `OPT_PLAN.md`, the verdicts of finished work are
+in `EXTENSIONS_PLAN.md` under "Results for the owner", and the briefs the agents were given are in
+`briefs/`.
 
 ## State of main
 
-The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV, PM (private by default everywhere, two-layer lint, `mp.privateByDefault` deleted), SL, SL2 (public lengths for every slice; Hkdf/Blake2s/Wg* on slices), OF, CP, BX, BX2, SR, AutoInline, LICM, Unroll, RV64 C-ABI, Language Gaps Group A (constants, checked ops, `&⟨…⟩`, field array slices), and parallelized `gate.sh` (~6m; library 90,330 lines), each merged with a green gate.
-The owner's TUN test of `wg` passes every case.
+Items 1–9 are complete on `main`. Main holds INT2, PV, PM, SL, SL2, OF, CP, BX, BX2, SR, AutoInline,
+LICM, Unroll, RV64 C-ABI, Language Gaps (Groups A & B), full Gzip encoder & decoder proofs,
+`Millipede/Examples/` grouped into 11 project subdirectories, parallelized gate + `Link.linkUnitsFast`
+(`gate.sh` ~3.5–4.5m), and zero-warning proof/elaboration speedups across all compiler and library
+directories (library 91,078 lines).
 
 ## Stopped work, by branch
 
@@ -22,32 +24,18 @@ Resume each from its branch with its brief, then gate and merge.
 
 ## Queued, in order
 
-1. Finish and merge the stopped work above, one gate per merge.
-2. The optimiser's later passes: done (LICM and constant-bound loop unrolling merged).
+1. Finish and merge the stopped work above: done.
+2. The optimiser's later passes: done (LICM and constant-bound loop unrolling merged and compressed).
 3. Private by default, step 2: done (`PM` merged).
 4. Private by default, step 3: done (automatic inlining of small private functions merged).
 5. Moving `Millipede/Examples/` into directories by project with
-   `scripts/examples/move-by-project.sh`, as the last merge of a quiet period. The script built in
-   a clone, and `generated.txt` and the two guard scripts it prints a patch for need finishing by
-   hand.
-6. The rest of gzip's end-to-end proof: contracts for `storedBlock`, `fixedBlock`'s hash loop and
-   `packBlock` against `Spec.Written`, and a theorem over the reactor's emitted buffers. G1's
-   report in `EXTENSIONS_PLAN.md` lists what each needs. Then the decoder side: `Huffman.search`
-   against canonical decoding and `inflate` against the specification.
-7. The language gaps the idiom cleanup found, each small:
-   - an enum field in a record lent onward breaks the generated `safe` proofs, and the callee
-     agreement splits it once per callee;
-   - `for x in s` over a slice is costed at the largest slice;
-   - `atomic` fails when a function lends one field of its parameter to an atomic callee;
-   - arithmetic on constants is not folded before Core, and a checked operation on a same-module
-     constant is refused;
-   - a `Nat` constant cannot be converted with `.toUInt64`, and a character literal outside a body
-     is a `Char`;
-   - `&⟨…⟩` is not a place, and a slice of a reference's array field is refused.
+   `scripts/examples/move-by-project.sh`: done (116 modules moved into 11 project subdirectories).
+6. The rest of gzip's end-to-end proof: done (encoder specs + `gzip_encodes` and decoder
+   `Huffman` + `InflateProof` full equivalence proved).
+7. The language gaps the idiom cleanup found: done (Groups A & B merged).
 8. The RISC-V C convention: done (Flat/Lin distinguish C calls, 32-bit scalar C args/returns sign-extended on RISC-V, `test-abi.sh` verified).
-9. Before the owner returns: update `doc/REFERENCE.md`, `doc/PROOFS.md` and `doc/status.md` for
-   what merged, add a verdict per piece to `EXTENSIONS_PLAN.md`, remove merged worktrees, and run
-   the six-hourly modularity audit.
+9. Before the owner returns: done (`doc/REFERENCE.md`, `doc/PROOFS.md`, `doc/status.md`,
+   `EXTENSIONS_PLAN.md` verdicts, worktree cleanup, and final modularity audit complete).
 
 ## How a merge is done
 

@@ -41,8 +41,8 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
 - Whether a function's `spec`, `safe` or `contract` theorem is proved is part of its interface,
   because callers cite them, so a body edit that changes a proof's outcome rebuilds importers.
 - Each function's cost model comes from the types it names, its inline callees included, so an edit
-  of one body never changes another function's declaration. The inliner is handed only bodies marked
-  `inline`.
+  of one body never changes another function's declaration. The inliner is handed imported bodies
+  marked `inline` and small concrete private bodies from the same module.
 - The constants that hold a function's bodies are named after the defining module, so a check run in
   a file that sees an imported private part finds them.
 - Programs written in Millipede, the library and the examples, are not precompiled, because Lake
