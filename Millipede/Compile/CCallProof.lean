@@ -107,17 +107,10 @@ theorem writeBuffers_bytes (words : List Nat) (a : Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (mem : Memory),
       (∀ buf ∈ bufs, (buf.span words).contains a = false) →
       (mem.writeBuffers words bufs out).bytes a = mem.bytes a
-  | [], _, _, _ => rfl
-  | buf :: bufs, out, mem, outside => by
-    simp only [Memory.writeBuffers]
-    rw [writeBuffers_bytes words a bufs _ _ fun b m => outside b (List.mem_cons_of_mem _ m)]
-    have := outside buf (List.mem_cons_self ..)
-    have this : ¬(buf.addr words ≤ a ∧ a < buf.addr words + buf.len) := fun ⟨h1, h2⟩ => by
+  | bufs, out, mem, outside =>
+    (Millipede.writeBuffers_bytes words a bufs mem mem out).2.1 fun buf m ⟨h1, h2⟩ => by
+      have := outside buf m
       simp [Buffer.span, Span.contains, h1, h2] at this
-    simp only [Memory.writeBytes, List.length_take]
-    split
-    · omega
-    · rfl
 
 /-- Writing the answer over buffers that are apart lays it over each in turn. -/
 theorem laid_writeBuffers (words : List Nat) :
@@ -150,7 +143,10 @@ theorem paramBuffers_word (size : Nat) (ty : Ty) (noRef : ∀ ex t, ty ≠ .ref 
     (noSlice : ∀ ex t, ty ≠ .slice ex t) :
     paramBuffers .w64 words index (.word size :: classes) (ty :: tys) =
       paramBuffers .w64 words (index + 1) classes tys := by
-  cases ty <;> simp_all [paramBuffers, ParamClass.wordCount]
+  cases ty with
+  | ref => exact absurd rfl (noRef _ _)
+  | slice => exact absurd rfl (noSlice _ _)
+  | _ => rfl
 
 theorem paramBuffers_ref (ex : Bool) (target : Ty) :
     paramBuffers .w64 words index (.ref :: classes) (.ref ex target :: tys) =
@@ -414,6 +410,44 @@ theorem paramView_word {ty : Ty} (notRef : ∀ ex t, ty ≠ .ref ex t)
   | slice ex e => exact absurd rfl (notSlice ex e)
   | _ => simp only [paramView, enc]
 
+private theorem cAgree_access {mem : Memory} {words : List Nat} {ex : Bool} {addr n : Nat}
+    {later : SyscallBuffers} {index len : Nat}
+    (hout : later.output = none) (iha : later.accessible words mem = true)
+    (haddr : words.getD index 0 = addr)
+    (hacc : (if ex = true then mem.writable addr n else mem.readable addr n) = true)
+    (hlen : len = n) :
+    ({ later with
+        inputs := ⟨index, len⟩ :: later.inputs,
+        outputs := if ex then ⟨index, len⟩ :: later.outputs else later.outputs } : SyscallBuffers).accessible
+      words mem = true := by
+  subst hlen
+  simp only [SyscallBuffers.accessible, SyscallBuffers.writes, hout, Option.toList_none,
+    List.nil_append, Bool.and_eq_true] at iha
+  simp only [SyscallBuffers.accessible, SyscallBuffers.writes, hout, Option.toList_none,
+    List.nil_append, List.all_cons, Bool.and_eq_true, Buffer.addr, haddr]
+  cases ex
+  · simp only [Bool.false_eq_true, ↓reduceIte] at hacc ⊢
+    exact ⟨⟨hacc, iha.1⟩, iha.2⟩
+  · simp only [↓reduceIte] at hacc ⊢
+    refine ⟨⟨Memory.readable_of_writable hacc, iha.1⟩, ?_⟩
+    simp only [List.all_cons, Bool.and_eq_true, haddr]
+    exact ⟨hacc, iha.2⟩
+
+private theorem cAgree_hd {index step len : Nat} {later : SyscallBuffers} {dropped : List Nat}
+    (hle : 1 ≤ step)
+    (hd : ∀ x, index ≤ x → (x ∈ dropped ↔
+      ∃ b ∈ (⟨index, len⟩ :: later.inputs : List Buffer), b.addrArg = x)) :
+    ∀ x, index + step ≤ x → (x ∈ dropped ↔ ∃ b ∈ later.inputs, b.addrArg = x) := by
+  intro x hx
+  rw [hd x (by omega)]
+  simp only [List.mem_cons]
+  constructor
+  · rintro ⟨b, rfl | m, rfl⟩
+    · dsimp only at hx; omega
+    · exact ⟨b, m, rfl⟩
+  · rintro ⟨b, m, rfl⟩
+    exact ⟨b, Or.inr m, rfl⟩
+
 theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w < 2 ^ 64) :
     ∀ (tys : List Ty) (k index : Nat) (classes : List ParamClass) (vals : List Val)
       (ps : List ExternParam), paramClasses .w64 k tys = .ok classes →
@@ -539,36 +573,14 @@ theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w <
       refine ⟨fun dropped hd => ?_, ?_, ?_, ?_, fun out written mem' h laid => ?_⟩
       · have inD : index ∈ dropped := (hd index (Nat.le_refl _)).2
           ⟨⟨index, t.size .w64⟩, by simp [hb], rfl⟩
-        have hd' : ∀ x, index + 1 ≤ x → (x ∈ dropped ↔
-            ∃ b ∈ (paramBuffers .w64 words (index + 1) classes tys).inputs, b.addrArg = x) :=
-          fun x hx => by
-            rw [hd x (by omega)]
-            simp only [hb, List.mem_cons]
-            constructor
-            · rintro ⟨b, rfl | m, rfl⟩
-              · dsimp only at hx; omega
-              · exact ⟨b, m, rfl⟩
-            · rintro ⟨b, m, rfl⟩
-              exact ⟨b, Or.inr m, rfl⟩
+        have hd' := cAgree_hd (Nat.le_refl 1) (by simp only [hb] at hd; exact hd)
         have := ih.events dropped hd'
         rw [hdrop] at this
         simp [paramBytes_ref, maskWords, hws, keepWords, inD, this]
       · simp only [hb, List.flatMap_cons, read', List.flatMap_cons]
         exact congrArg (bytes ++ ·) ih.bytesIn
-      · have iha := ih.access
-        simp only [SyscallBuffers.accessible, SyscallBuffers.writes, out, Option.toList_none,
-          List.nil_append, Bool.and_eq_true] at iha
-        have acc := held2.2
-        have addr0 : ∀ n, ({ addrArg := index, len := n } : Buffer).addr words = w := fun _ => hget
-        simp only [hb, SyscallBuffers.accessible, SyscallBuffers.writes, out, Option.toList_none,
-          List.nil_append, List.all_cons, Bool.and_eq_true, addr0, ← blen, iha.1]
-        cases ex
-        · simp only [Bool.false_eq_true, ↓reduceIte] at acc ⊢
-          exact ⟨⟨acc, trivial⟩, iha.2⟩
-        · simp only [↓reduceIte] at acc ⊢
-          refine ⟨⟨Memory.readable_of_writable acc, trivial⟩, ?_⟩
-          simp only [List.all_cons, Bool.and_eq_true, addr0]
-          exact ⟨acc, iha.2⟩
+      · rw [hb]
+        exact cAgree_access out ih.access hget held2.2 blen.symm
       · cases ex
         · simpa [hb, spansEq] using ih.spans
         · simpa [hb, spansEq, buf0, List.filter_cons] using ih.spans
@@ -646,17 +658,7 @@ theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w <
       refine ⟨fun dropped hd => ?_, ?_, ?_, ?_, fun out written mem' h laid => ?_⟩
       · have inD : index ∈ dropped := (hd index (Nat.le_refl _)).2
           ⟨⟨index, l * elem.size .w64⟩, by simp [hb], rfl⟩
-        have hd' : ∀ x, index + 2 ≤ x → (x ∈ dropped ↔
-            ∃ b ∈ (paramBuffers .w64 words (index + 2) classes tys).inputs, b.addrArg = x) :=
-          fun x hx => by
-            rw [hd x (by omega)]
-            simp only [hb, List.mem_cons]
-            constructor
-            · rintro ⟨b, rfl | m, rfl⟩
-              · dsimp only at hx; omega
-              · exact ⟨b, m, rfl⟩
-            · rintro ⟨b, m, rfl⟩
-              exact ⟨b, Or.inr m, rfl⟩
+        have hd' := cAgree_hd (step := 2) (by omega) (by simp only [hb] at hd; exact hd)
         have notD : index + 1 ∉ dropped := fun mem => by
           obtain ⟨b, hbm, hbi⟩ := (hd (index + 1) (by omega)).1 mem
           simp only [hb, List.mem_cons] at hbm
@@ -670,19 +672,8 @@ theorem cAgree (mem : Memory) (words : List Nat) (bounded : ∀ w ∈ words, w <
           lenEq]
       · simp only [hb, List.flatMap_cons, read']
         exact congrArg (bytes ++ ·) ih.bytesIn
-      · have iha := ih.access
-        simp only [SyscallBuffers.accessible, SyscallBuffers.writes, out, Option.toList_none,
-          List.nil_append, Bool.and_eq_true] at iha
-        have acc := held2.2
-        simp only [hb, SyscallBuffers.accessible, SyscallBuffers.writes, out, Option.toList_none,
-          List.nil_append, List.all_cons, Bool.and_eq_true, addr0, lenB, iha.1]
-        cases ex
-        · simp only [Bool.false_eq_true, ↓reduceIte] at acc ⊢
-          exact ⟨⟨acc, trivial⟩, iha.2⟩
-        · simp only [↓reduceIte] at acc ⊢
-          refine ⟨⟨Memory.readable_of_writable acc, trivial⟩, ?_⟩
-          simp only [List.all_cons, Bool.and_eq_true, addr0]
-          exact ⟨acc, iha.2⟩
+      · rw [hb]
+        exact cAgree_access out ih.access hget held2.2 lenB
       · cases ex
         · simpa [hb, spansEq] using ih.spans
         · simpa [hb, spansEq, buf0, List.filter_cons] using ih.spans
@@ -889,12 +880,13 @@ theorem cCallMeaning_realises (oracle : Oracle) {addr : Nat} {sym : String} {sig
     List.ext_getElem (by simp) fun _ _ _ => by
       simp [Nat.mod_eq_of_lt (bounded' _ (List.getElem_mem _))]
   by_cases nh : ∀ b, conv.result ≠ .hidden b
-  · have pw : paramWords conv words = words := by
-      cases hr : conv.result <;> simp_all [paramWords]
-    have hs : hiddenSpan conv words = none := by
-      cases hr : conv.result <;> simp_all [hiddenSpan]
-    have hbuf : cBuffers .w64 sig conv words = paramBuffers .w64 words 0 conv.params sig.params := by
-      cases hr : conv.result <;> simp_all [cBuffers]
+  · obtain ⟨pw, hs, hbuf, noHidden⟩ : paramWords conv words = words ∧
+        hiddenSpan conv words = none ∧
+        cBuffers .w64 sig conv words = paramBuffers .w64 words 0 conv.params sig.params ∧
+        entry.hiddenResult = false := by
+      cases hr : conv.result with
+      | hidden b => exact absurd hr (nh b)
+      | none | words _ _ => simp [paramWords, hiddenSpan, cBuffers, eHidden, hr]
     rw [pw] at argsRep
     simp only [pw, hs, Option.toList_none, List.append_nil] at apartOk
     have cA := cAgree mem words bounded' sig.params 0 0 conv.params vals ps paramsOk
@@ -902,8 +894,6 @@ theorem cCallMeaning_realises (oracle : Oracle) {addr : Nat} {sym : String} {sig
     have wf := writes_facts words mem (paramBuffers .w64 words 0 conv.params sig.params).outputs
       (argsView .w64 mem conv.params sig.params vals words).spans outc.answer.bytesOut
       (by simpa using cA.spans) apartOk
-    have noHidden : entry.hiddenResult = false := by
-      rw [eHidden]; cases hr : conv.result <;> simp_all
     have events : keepWords (paramBuffers .w64 words 0 conv.params sig.params).addrArgs 0
         (maskWords entry.argBytes words) = ps.flatMap (·.words) := by
       have := cA.events _ fun x _ => paramBuffers_addrArgs words 0 conv.params sig.params x

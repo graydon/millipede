@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.BorrowSoundGood
-public import Millipede.Core.Cost
 
 /-!
 # The invariant, term by term

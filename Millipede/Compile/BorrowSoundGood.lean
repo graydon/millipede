@@ -348,8 +348,7 @@ theorem good_sound (width : Width) (cv : CVisit) (h : cv.good = true) :
   obtain ⟨_, htyped⟩ := isSome_toOption htyped
   obtain ⟨_, hborrow⟩ := isSome_toOption hborrow
   have hc : GoodCall cv.ghost cv.visit.state sig args :=
-    ⟨by simpa [usedLevels] using hinv, typeOf_call_ok htyped, (borrowExp_call_ok hborrow).1,
-      (borrowExp_call_ok hborrow).2⟩
+    ⟨hinv, typeOf_call_ok htyped, (borrowExp_call_ok hborrow).1, (borrowExp_call_ok hborrow).2⟩
   rw [argSpans_eq width _ _ _ _ hvals, apart_iff, List.pairwise_filterMap,
     List.pairwise_iff_forall_sublist]
   exact hc.pair_ok width
