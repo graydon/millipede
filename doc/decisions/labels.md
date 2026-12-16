@@ -21,25 +21,30 @@ constant time".
 
 ## Lengths of slices
 
-- A slice's length is public whatever its elements' label (DECISIONS 43), and a slice is cut only
-  at public bounds, in the elaborator and over Core, so a length computed from a secret is released
-  first. Noninterference is stated in its standard form: two runs whose public arguments agree and
-  whose slice arguments have equal lengths give the same public events, result and final values.
-- Over Core a slice's length is public when the slice is fixed, so that two runs hold the same
-  slice and it lies within its array in each. A fixed array keeps its length: a slice parameter's
-  array, and an array bound by `let` that the body never names whole, as `namesWhole` decides from
-  the syntax. A fixed slice is a slice parameter or a slice of a fixed slice or of a fixed array.
-  `Cell.fixed` marks both; the check refuses a place that names a fixed array whole, so a write
-  into one lands on an element and keeps its length. `Cell.seen` is the cells two related runs hold
-  equal. `FnLabels.slices` says which parameters are slices and `slicesFit` checks it at each call
-  and entry, and `ShapeAgree` is the hypothesis that slices have equal lengths.
-- Core's check does not see types, so an array it cannot see as fixed may change its length, and a
-  slice of it has its elements' label as its length's: a slice of an array behind a reference, or
-  of a local array the body assigns, copies or lends whole, as `&mut buf` to a reference parameter
-  does, since the callee's final value replaces the whole array. Passing such a slice to a slice
-  parameter is refused over Core, which the elaborator does not foresee for a local array lent
-  whole. Making every slice's length public needs Core's label proof to rely on the type check's
-  invariant, that a cell holds a value of its type, which is the way to close this.
+- A slice's length is public whatever its elements' label, and a slice is cut only at public
+  bounds in the elaborator and over Core, so a length computed from a secret is released first.
+  Noninterference takes its standard form, in which two runs whose arguments fit the parameter
+  types, agree on their public parts and pass equal lengths for their slice parameters give the same
+  public events, result and final values.
+- Untyped Core cannot keep array lengths on its own because a whole assignment or an exclusive
+  write-back may replace an array with one of another length while a slice views it.
+  `LabelSound.Statement` therefore assumes `Check.fn` and `Borrow.fn` of the function with 64-bit
+  words as the type check's proof has them, `Noninterferes` assumes that the arguments fit the
+  parameter types, and each callee's noninterference and `MeaningFits` are assumed at each call
+  site's signature as `TypeSound.FnPremises` assumes them.
+- `TypeSound.fn_typed` gives `Typed` at every visit of a run, which supplies `Typed.within` so every
+  live slice lies within its array, `Typed.call_slice` so a variable passed to a slice parameter
+  holds a slice, and `Typed.passed` so a call passes values that fit its parameters.
+- Core's label check gives every slice variable's length the public label and lets any slice pass
+  to a slice parameter, and `FnLabels.slices` says which parameters are slices so `slicesFit` and
+  `ShapeAgree` check and state equal slice lengths at each call and entry.
+- `Rel` requires both stores to hold, to agree on every public cell, to hold a slice of the same
+  length in both runs at every slice cell and to agree on public events, which a slice cut at
+  public bounds preserves. `Keeps` preserves every public cell and every cell holding a reference
+  or slice, because no write targets one directly.
+- `LockOk` assumes that every visit of each run is typed and that each call site's function
+  noninterferes at its signature, which each term's lemma passes on from the visits and call sites
+  of the whole, so the call lemma passes equal-length slices that fit the callee's signature.
 - An extern answers as many bytes for each exclusive parameter as its type's size or slice's length,
   both public, so each final value lies at the same offset in two answers, `ExclAgree`, and an
   extern's result is not joined into its final values.
@@ -63,13 +68,13 @@ constant time".
   program counter.
 - A function that releases with `declassify` or `endorse` is not checked over Core, and its labels
   are trusted, as an extern's are. The examples keep each release in a small function of its own.
-- `Millipede.LabelSound.statement` proves that a function the check accepts noninterferes at every
-  instantiation of its variables when its callees do for their published labels. The proof is in
-  `LabelSoundRun.lean`, one run keeps what labels say and under a secret program counter changes no
-  public cell or event; `LabelSoundLock.lean`, two runs under a public program counter end related;
-  `LabelSoundFn.lean`, entry cells and final values; and `LabelSoundState.lean`, the store
-  invariants. Because the headline gives the machine the source's events, the machine's traces
-  noninterfere too.
+- `Millipede.LabelSound.statement` proves that a function whose label, type and borrow checks
+  succeed noninterferes at every instantiation of its variables when its callees do at each call
+  site's signature. The proof is in `LabelSoundRun.lean`, one run keeps what labels say and under a
+  secret program counter changes no public cell, reference cell or event; `LabelSoundLock.lean`, two
+  runs under a public program counter end related; `LabelSoundFn.lean`, entry cells and final
+  values; and `LabelSoundState.lean`, the store invariants. Because the headline gives the machine
+  the source's events, the machine's traces noninterfere too.
 
 ## Constant-time mode
 

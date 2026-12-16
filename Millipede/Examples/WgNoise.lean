@@ -136,7 +136,7 @@ mp def mixDh (ck : &mut Arr (Secret UInt8) 32) (k : &mut Arr (Secret UInt8) 32)
   if isZero (&dh) then
     return false
   let prev : Arr (Secret UInt8) 32 := ck
-  kdf2 (&prev) (&dh) 32 (&mut ck) (&mut k)
+  kdf2 (&prev) (&dh[0...<32]) (&mut ck) (&mut k)
   return true
 
 /-! ## The lengths of the messages -/

@@ -1559,12 +1559,9 @@ mp def clipped (a : &[Secret UInt8]) (n : Secret usize) : Secret UInt64 := do
   0
 ```
 
-The check over the core term does not see types, so it sees a slice's length as public when the
-slice views an array that keeps its length: a slice parameter's, or an array bound by `let` that
-the function indexes, cuts and measures but never assigns, copies or lends whole. A slice of an
-array behind a reference, or of a local array the function also lends as `&mut buf`, has its
-elements' label as its length's there, and passing it to a slice parameter is refused. A function
-that needs one passes the buffer on as a slice parameter instead.
+Core's label check sees every slice's length as public because the type check keeps every array at
+its declared length, so a slice of a slice parameter, a local array or an array behind a reference
+passes freely to a slice parameter when cut at public bounds.
 
 ### What is proved
 

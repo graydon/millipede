@@ -11,14 +11,14 @@ reaches Core's check, and each is checked at labels under which it leaks and at 
 it does not. The leaks are a secret returned as public, a write to a public place under a secret
 branch, a return under a secret branch from a function with a public result, a secret written
 through a reference into a public cell, a secret passed to a public parameter of an extern, an
-extern called under a secret branch, a label variable returned at a public result, a slice cut at a
-secret bound, a slice parameter's array assigned whole, and a slice of an array bound by `let`
-passed to a slice parameter after the array is assigned whole. Deleting the check in `Millipede/Compile/LabelCheck.lean` that
-refuses each makes its `#guard` fail. The accepted cases show that a `let` takes a secret label
-when a secret is assigned to it, directly or through a reference, that a generic identity is
-accepted at its variable, and that a slice's length is public whatever its elements' label: a
-slice parameter's, a slice's of it or of an array bound by `let` at public bounds, and the offset in
-an extern's answer that a secret slice's length sets.
+extern called under a secret branch, a label variable returned at a public result, labels that
+do not say which parameters are slices, and a slice cut at a secret bound. Deleting the check in
+`Millipede/Compile/LabelCheck.lean` that refuses each makes its `#guard` fail. The accepted cases
+show that a `let` takes a secret label when a secret is assigned to it, directly or through a
+reference, that a generic identity is accepted at its variable, and that every slice's length is
+public whatever its elements' label: a slice parameter's, a slice's of it, of an array bound by
+`let` (even one assigned whole) or of an array behind a reference at public bounds, and the offset
+in an extern's answer that a secret slice's length sets.
 -/
 
 namespace LabelCheckTests
@@ -177,18 +177,19 @@ def cutZero (hi : Atom) : Fn :=
 #guard accepts (cutZero (.lit .usize 1)) { countAndSlice with finals := [secret] }
 #guard !accepts (cutZero (.var 1)) { countAndSlice with finals := [secret] }
 
-/-- `buf's array := [0]`, with `buf : &mut [UInt8]`, which names the array the slice parameter
-views and could shorten it. -/
-def shortens : Fn :=
-  { name := "shortens", sig := { params := [.slice true (.scalar .u8)], result := .unit },
-    body := .assign (.var 1) (.mk (.arr (.scalar .u8) 1) [.lit .u8 0]) }
+/-- `let r := &k; let s := &(*r)[0...<2]; zero s; s.len`, with `k : &Arr UInt8 2`: a slice
+of a secret array behind a reference, cut at public bounds. -/
+def refZero : Fn :=
+  { name := "refZero", sig := { params := [.ref false (.arr (.scalar .u8) 2)], result := .usize },
+    body := .letIn (.slice false (.scalar .u8)) (.slice false (.deref (.var 0)) (.lit .usize 0) (.lit .usize 2))
+      (.seq (.call (.externC "zero") { params := [.slice false (.scalar .u8)], result := .unit }
+        [.var 0]) (.len (.var 0))) }
 
-#guard !accepts shortens
-  { params := [secret], finals := [secret], result := «public», effectful := false,
-    slices := [true] }
+#guard accepts refZero
+  { params := [secret], result := «public», effectful := false, slices := [false] }
 
 /-- `let buf := [k, 0]; let s := &mut buf[0...<hi]; zero s; tail`, with `k : UInt8`: a slice of
-an array bound by `let`, which `tail` may name whole. -/
+an array bound by `let`, which `tail` may assign whole. -/
 def localZero (hi : Atom) (tail : Exp) : Fn :=
   { name := "localZero", sig := { params := [.scalar .u8], result := .unit },
     body := .letIn (.arr (.scalar .u8) 2) (.mk (.arr (.scalar .u8) 2) [.var 0, .lit .u8 0])
@@ -199,16 +200,14 @@ def localZero (hi : Atom) (tail : Exp) : Fn :=
 /-- The labels of `localZero`, of a secret byte. -/
 def localLabels : FnLabels := pure [secret] «public»
 
--- a secret array bound by `let` and never named whole is fixed, so `zero` sees the length of a
--- slice of it as public
+-- every slice of a secret array bound by `let` at public bounds passes to `zero` and has public
+-- length, whether read, element-written, or assigned whole at the array's type
 #guard accepts (localZero (.lit .usize 2) (.atom .unit)) localLabels
--- reading or writing an element keeps it fixed
 #guard accepts (localZero (.lit .usize 2) (.seq (.read (.index (.var 1) (.lit .usize 0))) (.atom .unit)))
   localLabels
 #guard accepts (localZero (.lit .usize 2) (.assign (.index (.var 1) (.lit .usize 0)) (.atom (.var 2))))
   localLabels
--- an array the body writes whole may change its length, so a slice of it has a secret length
-#guard !accepts (localZero (.lit .usize 2) (.assign (.var 1) (.mk (.arr (.scalar .u8) 1) [.var 2])))
+#guard accepts (localZero (.lit .usize 2) (.assign (.var 1) (.mk (.arr (.scalar .u8) 2) [.var 2, .lit .u8 0])))
   localLabels
 -- a slice is not cut at a secret bound
 #guard !accepts (localZero (.var 1) (.atom .unit)) { localLabels with params := [secret] }
