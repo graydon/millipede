@@ -78,7 +78,16 @@ implementations each is tested against.
   about half again the size of `gzip -6`'s, and `gzip -dc` reads it.
 - The seeded link of `scripts/test-examples.sh` replaces `verdict` with one that accepts every
   trailer, so some corrupted files must then pass.
-- Nothing of DEFLATE is proved against a specification.
+- The gzip encoder is proved end to end against `Deflate.Spec` and RFC 1952 in `GzipEncodeProof.lean`
+  and `GzipTool.lean`. `Deflate.packBlock`, `Deflate.fixedBlock`, `Deflate.storedBlock`, and
+  `Deflate.finishStream` meet the block-stream specification, `crc32_of_crcFold` equates `Udp.crcFold`
+  to `Deflate.Spec.crc32`, and `gzip_encodes` proves `GzipTraceOk` over the reactor's emitted
+  bytes. The decoder `inflate` and reader `readMember` are proved memory-safe, and their
+  specification proofs against `Deflate.Spec` remain open.
+- `GzipRoot` carries a `done` field so `gzip_encodes` separates terminated streams reaching `exit`
+  from running prefixes.
+- `gzipStep` splits non-empty block compression in `gzipBlock` from stream finalization in
+  `gzipFinish` so the two paths keep separate proof obligations and elaborate fast.
 
 ## ChaCha20-Poly1305
 
