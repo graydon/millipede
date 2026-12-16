@@ -78,7 +78,16 @@ implementations each is tested against.
   about half again the size of `gzip -6`'s, and `gzip -dc` reads it.
 - The seeded link of `scripts/test-examples.sh` replaces `verdict` with one that accepts every
   trailer, so some corrupted files must then pass.
-- Nothing of DEFLATE is proved against a specification.
+- On the decoding side, `Examples/Huffman.lean` proves `Deflate.fromLengths`,
+  `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against
+  `Deflate.Spec.decodeSymbol`. `Examples/InflateProof.lean` proves
+  `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff` and
+  `Deflate.inflate_runSliding_none_iff`, showing full equivalence between `Deflate.runSliding` and
+  `Deflate.Spec.inflate`.
+- On the encoding side, `Examples/DeflateEncodeProof.lean` proves `Deflate.Spec.inflate_stream`
+  and `Examples/DeflateWriteProof.lean` proves bit-writing contracts for `Deflate.putSymbol` and
+  `Deflate.putCopy`, while the compressor's block writers and `packBlock` remain unproved against
+  `Deflate.Spec`.
 
 ## ChaCha20-Poly1305
 
