@@ -2,6 +2,7 @@ module
 
 public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.ConstFold
+public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
@@ -44,6 +45,8 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
 proved or validated, and `Opt.optimise_keeps` covers the list. -/
 def passes (width : Nat) : List (Opt.Pass width) :=
   [ConstFold.pass width,
+   { name := "copies", run := fun fn => propagateCopies fn.code,
+     trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn }]
 
@@ -128,10 +131,14 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   obtain ⟨fn, fn', ok⟩ := accepted
   dsimp only at runs ⊢
   simp only [runFn, bind, Except.bind, pure, Except.pure] at ok
+  -- the optimiser's result is opaque here, so that no unification runs the passes
+  have keeps : Opt.Keeps width (branchFn fn) (Opt.optimise (passes width) (branchFn fn)) :=
+    Opt.optimise_keeps (passes width) (branchFn fn)
+  generalize Opt.optimise (passes width) (branchFn fn) = optimised at ok keeps
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok
-  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (Opt.optimise_keeps (passes width) _ _ call out
+  exact AllocCheck.sound ⟨_, _, _, _, ‹_›⟩ settings call out (keeps settings.src call out
     ((BranchCheck.runs_iff pos ⟨_, _, ‹checkBranch _ _ = _›⟩ settings.src call out).mpr
       runs))
 
