@@ -233,3 +233,34 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
 - Shorter selected code lowers declared costs, which `Driver` takes from the length of the
   selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
   smaller cost.
+
+## Strength reduction of loop addresses
+
+- `Strength.reduceCode` of `Backend/Pipeline/Strength.lean` finds a loop from a `jmp` back to a
+  label whose only entry falls into that label and which calls nothing. Its basic induction slots
+  are the slots it writes only by `i := i + c`. An address `u := i * k; t := base + u`, or
+  `t := base + i` for bytes, whose base the loop does not write and whose slot `t` is read only
+  after it in the same block is computed once before the label, stepped by `c * k` before each step
+  of `i`, and its multiply and add in the loop become `tick 0`, which selects to nothing. Before
+  each entry to the loop one or two instructions are added, so a run is longer by at most two
+  instructions for each entry to a loop and never longer otherwise.
+- The pass is validated by `Strength.check`, which lines the new code up with the old by `unpad`,
+  putting `tick 0` in the old code where an instruction was inserted, and `padded_keeps` proves that
+  padding keeps what a function returns. It then compares the padded code with the new index by
+  index under a dataflow of the slots whose words may differ and facts
+  `dst = base + (idx + add) * scale` of each run, so a dropped instruction's slot agrees again
+  when a fact of the new run gives it the word the old run computes.
+- `Strength.check_sound` proves that whatever the checker accepts returns what the function
+  returns. The pass runs in `Backend.passes` when `RegConv.indexed` is false, which covers AArch64
+  and RISC-V, since on x86-64 `fuseIndexPass` uses indexed loads and stores instead.
+- Measured on RISC-V with `set_option mp.optReport true`: each reduced address costs one or two
+  Lin instructions once before its loop and saves one or two on every iteration. `Basic`'s
+  `checksum` goes from 49 to 50 Lin instructions, `countAbove` 41 to 42, `CodecB`'s `codecInit` 54
+  to 55, `sumBack` 58 to 60, `SumAdler`'s `adlerUpdate` 63 to 64 and `SumFnv`'s `fnvUpdate` 40 to
+  41, while `Lz4Decode`'s `takeToken`, `takeLitLength` and `takeOffsetLow` stay unchanged because
+  their loops step a cursor rather than an index; the checker refuses none.
+- Elaboration cost: `Pad.lean` takes 1.9 s, `StrengthCheck.lean` 1.0 s, `StrengthSound.lean` 3.6 s
+  and `Strength.lean` 1.0 s, or 7.5 s together. `scripts/bench.sh` times x86-64, where the pass does
+  not run.
+- Reducing a derived `u := i * k` that is not an address is not enabled; the checker already allows
+  it as a fact without a base.

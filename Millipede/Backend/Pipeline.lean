@@ -6,6 +6,7 @@ public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.IndexAddr
 public import Millipede.Backend.Pipeline.Opt
+public import Millipede.Backend.Pipeline.Strength
 public import Millipede.Backend.RegAlloc
 
 /-!
@@ -44,15 +45,16 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
 
 omit [DecidableEq R] [Repr R] [Inhabited R] in
 /-- The optimiser's passes over Lin, in the order they run, on words of `width` bits, for a
-target whose register convention `conv` enables its target-specific passes. Each is proved or
-validated, and `Opt.optimise_keeps` covers the list. -/
+target whose register convention `conv` enables its target-specific passes: targets whose selector
+takes indexed loads and stores run `fuseIndexPass`, and the others run strength reduction of loop
+addresses. Each pass is proved or validated, and `Opt.optimise_keeps` covers the list. -/
 def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
   [ConstFold.pass width,
    { name := "copies", run := fun fn => propagateCopies fn.code,
      trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
      trust := .proved fun fn => dropDeadStoresFn_runs fn }] ++
-  if conv.indexed then [fuseIndexPass width] else []
+  if conv.indexed then [fuseIndexPass width] else [Strength.pass width]
 
 /-- The backend's passes over one Lin function: branches, the optimiser at words of `width` bits,
 allocation for `conv`, and checks. -/

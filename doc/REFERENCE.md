@@ -1645,7 +1645,10 @@ builds an executable that no theorem covers.
 
 The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
 named constant `keyLen` equal to 32 is computed as 31 when the module compiles. It also reads a
-copied value from its source, so a `let` that only renames a value costs no move.
+copied value from its source, so a `let` that only renames a value costs no move. On targets whose
+loads take no index register, which are AArch64 and RISC-V, the address of an array element in a
+loop is computed once before the loop and stepped with the index, rather than multiplied and added
+on every iteration.
 `set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
 on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
 many register allocation leaves, and how many machine instructions selection gives.

@@ -929,6 +929,19 @@ instructions, so the code keeps its indices and labels, and the allocator drops 
 `Inv`: at an index with no label the word the instruction before wrote is still there, and so is a
 product two instructions back, because a run reaches such an index only from the one before it.
 
+For a target whose `RegConv` leaves `indexed` false, which is AArch64 and RISC-V, `Strength.pass`
+of `Backend/Pipeline/Strength.lean` runs instead. Its `Strength.reduceCode` reduces the address
+of an array element in a loop, `t := base + i * size`, to a slot computed before the loop and
+stepped by `c * size` before each step `i := i + c`, and replaces the multiply and add in the loop
+by `tick 0`. The pass is unproved and `Strength.check` validates it. `unpad` lines the new code up
+with the old and pads the old with `tick 0` where the pass inserted an instruction, and
+`padded_keeps` in `Backend/Pipeline/Pad.lean` proves that padding keeps what a function returns,
+over `step_same`, one instruction run from two states that agree on its reads. The padded and the
+new code are then compared index by index under a dataflow of the slots whose words may differ and
+of facts `dst = base + (idx + add) * scale` of each run, and `Strength.check_sound` proves that
+whatever the checker accepts returns what the function returns, by `lockstep_keeps` over
+`post_sound`, with the facts kept by `transfer_holds`.
+
 The allocator itself is unproved, since `checkAlloc` validates its output. It prefers the location
 of a move's other side, the register a call or a return passes a slot in, and the location of an
 operand an operation reads into its destination, which spares a two-address machine its copy. When
@@ -1458,6 +1471,8 @@ under `Millipede/` that holds each.
 | `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
+| `Backend.padded_keeps` | `Backend/Pipeline/Pad.lean` | padding code with `tick 0` keeps returns |
+| `Backend.Strength.check_sound` | `Backend/Pipeline/StrengthSound.lean` | what the strength checker accepts keeps returns |
 | `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `A64.loadIdx_runs`, `storeIdx_runs` | `Target/A64/SelPatternsIdx.lean` | AArch64's register-offset loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
