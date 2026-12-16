@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Meta.Effect
-public import Millipede.Meta.SliceOps
 
 /-!
 # Typed terms of a body

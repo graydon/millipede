@@ -300,7 +300,7 @@ theorem refFree_of_apply {v : Val} :
   refine ⟨fun w op ty a b h => ?_, fun w op ty a b h => ?_, fun w op ty a h => ?_⟩ <;>
     cases op <;> simp only [BinOp.apply, BinOp.applyNat, BinOp.applySigned, CheckedOp.apply,
       UnOp.apply, Scalar.result] at h <;>
-    (repeat' split at h) <;> simp_all <;> subst h <;> rfl
+    (repeat' split at h) <;> first | cases h <;> rfl | exact absurd h nofun
 
 theorem pure_eq_ok {α : Type} {a b : α} (h : (pure a : Except String α) = .ok b) : b = a :=
   (Except.ok.inj h).symm

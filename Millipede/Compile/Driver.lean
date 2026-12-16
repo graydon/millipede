@@ -1,6 +1,5 @@
 module
 
-public import Millipede.Core.Syntax
 public import Millipede.Core.Decl
 public import Millipede.Core.CostCalls
 public import Millipede.Core.Generic
