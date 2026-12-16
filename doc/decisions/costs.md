@@ -72,7 +72,7 @@ charged. The standing rule on cost and stack bounds is in `doc/decisions.md`, un
 - For `Udp.crc32`, the coefficient `16384` per unit of cost equals `span · 2 · length`, rounded
   by the formula rather than by rounding up the total. `doc/agents/NEXT.md` says what would
   tighten it, and why the `cost` clause of `mp def` stays separate from the driver's declaration.
-- In `Examples/CrcRecords.lean`, `recordCrc` passes `Udp.crc32` a 64-byte slice, which is charged
+- In `Examples/Net/CrcRecords.lean`, `recordCrc` passes `Udp.crc32` a 64-byte slice, which is charged
   `16384 * 66` instructions instead of `crc32`'s `2^30` declared cost, so `recordCrc` declares
   `2^30`, most of it from `crcTab.make`'s `2^29` to build the table at each call, and `recordsStep`
   declares `2^31`.

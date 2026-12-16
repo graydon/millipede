@@ -12,7 +12,7 @@ proves from the callees' contracts. A local writer over an exclusive slice param
 array variable and over the array of a `&mut` parameter is lent to a writer parameter. A sticky
 writer is lent to a writer parameter after a test of room, and `finish` gives its position or an
 error. The sticky writer's own `put` calls `Millipede.Lib.Writer.stickyPut`, which a precompiled
-module such as this one cannot import, so `Millipede/Examples/WireB.lean` tests it, and this file
+module such as this one cannot import, so `Millipede/Examples/Features/WireB.lean` tests it, and this file
 checks the message for a sticky `put` without it.
 
 The suite catches seeded bugs. With a `put` that does not advance the position, the contract of

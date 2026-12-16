@@ -1184,7 +1184,7 @@ than an argument, so a loop over a slice parameter counts its length rather than
 of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at the
 call's arguments, and the driver declares `Core.Decl.sizeCost`, which
 `Link.FnBuild.coreWithinSized` proves the function's code keeps. The CRC-32 of
-`Examples/Udp.lean` declares `2^30` steps, and `32768 + 16384 * s.len` in the sizes.
+`Examples/Net/Udp.lean` declares `2^30` steps, and `32768 + 16384 * s.len` in the sizes.
 
 A caller charges such a callee at the static bounds of what its calls pass, `Core.Fn.allowed`, which
 a literal, a variable whose bound is a constant or a slice that ends at one gives. The headline
@@ -1237,48 +1237,48 @@ monitor over known events into one step per event, so `grind` proves those contr
 ## Functional correctness of the examples
 
 Several examples prove what they compute, beyond safety and the movement of data.
-`Examples.Kv.kv_conforms` of `Examples/KvServer.lean` proves that every prefix of the trace of
+`Examples.Kv.kv_conforms` of `Examples/Kv/KvServer.lean` proves that every prefix of the trace of
 the compiled key-value server is accepted by its protocol's monitor, whatever the client sends: the
 server answers each request with one response, and after it closes it only exits. The theorem
 assumes the headline's conclusion for the program, its `SourceObligations`, that the contracts of
 its `init` and `step` are those of `kvInit` and `kvStep`, that the source reactor starts, and that
 the oracle meets the program's assumptions, `kv.Assumed`, which include the contract of
-`readByte`. `Examples.Lru.lru_refines` of `Examples/LruServer.lean` proves
+`readByte`. `Examples.Lru.lru_refines` of `Examples/Lru/LruServer.lean` proves
 that from `init`, the LRU cache server answers every sequence of requests as a list model of
-capacity 16 that evicts the least recently used key, `Examples/LruModel.lean`, with 0 for a miss.
+capacity 16 that evicts the least recently used key, `Examples/Lru/LruModel.lean`, with 0 for a miss.
 The server makes no extern call, so this theorem is about the normal form of its step rather than
 about a trace.
 
-`Examples.Kv.kv_serves` of `Examples/KvServes.lean` goes further than `kv_conforms`: under the
+`Examples.Kv.kv_serves` of `Examples/Kv/KvServes.lean` goes further than `kv_conforms`: under the
 same hypotheses, every prefix of the server's trace writes the greeting and then the responses of a
-model of the store, `Examples/KvModel.lean`, to the frames it has read, in order. The contracts of
+model of the store, `Examples/Kv/KvModel.lean`, to the frames it has read, in order. The contracts of
 the store, the parser and the server state each step in the model's terms, a second monitor whose
 state is the model and the bytes still owed carries them over the trace, and one induction turns a
 run of that monitor into the statement over the stream. `Examples.Kv.kv_session` of
-`Examples/KvSession.lean` joins the server's conformance to that of the client of
-`Examples/KvClient.lean`, both projected from one global protocol, by `Monitor.project_coupled`:
+`Examples/Kv/KvSession.lean` joins the server's conformance to that of the client of
+`Examples/Kv/KvClient.lean`, both projected from one global protocol, by `Monitor.project_coupled`:
 over a channel that delivers each direction in order, the bytes the two exchange merge into a
 transcript the global protocol accepts.
 
-The contracts of the AEAD's `aeadSeal` and `aeadOpen` in `Examples/Aead.lean` state that they
-compute RFC 8439's sealing and opening, `Examples/Rfc8439.lean`, and `Aead.aeadSeal_opens` of
-`Examples/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contract of
-LZ4's `decodeBlock` in `Examples/Lz4Decode.lean` says that it computes exactly the decompression
-of a list-level specification of the block format, `Examples/Lz4Spec.lean`, and that of
-`encodeBlock` in `Examples/Lz4Encode.lean` that it writes a block whenever its output has the room
+The contracts of the AEAD's `aeadSeal` and `aeadOpen` in `Examples/Crypto/Aead.lean` state that they
+compute RFC 8439's sealing and opening, `Examples/Crypto/Rfc8439.lean`, and `Aead.aeadSeal_opens` of
+`Examples/Crypto/AeadProof.lean` that what `aeadSeal` writes opens to its plaintext. The contract of
+LZ4's `decodeBlock` in `Examples/Lz4/Lz4Decode.lean` says that it computes exactly the decompression
+of a list-level specification of the block format, `Examples/Lz4/Lz4Spec.lean`, and that of
+`encodeBlock` in `Examples/Lz4/Lz4Encode.lean` that it writes a block whenever its output has the room
 of liblz4's `compressBound`, and that the block parses to sequences that keep the format's rules
 for the end of a block, `Spec.WellFormed`, and decode to its input. `Lz4.encode_decode` of
-`Examples/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input. BLAKE2s's
-compression in `Examples/Blake2s.lean` computes RFC 7693's, and the field operations of
-`Examples/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
+`Examples/Lz4/Lz4RoundTrip.lean` says that decoding what the encoder writes gives back its input. BLAKE2s's
+compression in `Examples/Crypto/Blake2s.lean` computes RFC 7693's, and the field operations of
+`Examples/Crypto/Field25519.lean` compute modulo `2^255 - 19`, while the loops over blocks and the X25519
 ladder are tested against Python and OpenSSL rather than proved.
 
-DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/DeflateSpec.lean` decodes
+DEFLATE and gzip are specified as RFC 1951 and 1952 read them: `Examples/Gzip/DeflateSpec.lean` decodes
 a stream of bits, least significant first, into stored, fixed and dynamic blocks over canonical
-Huffman codes, and `Examples/GzipSpec.lean` reads a member's header, its DEFLATE body and its
+Huffman codes, and `Examples/Gzip/GzipSpec.lean` reads a member's header, its DEFLATE body and its
 trailer and checks the CRC-32 and length. `Tests/Programs/Deflate.lean` checks the specification by
 kernel evaluation on streams that zlib wrote, one of each kind of block and one gzip member. On the
-writing side `Deflate.Spec.inflate_stream` of `Examples/DeflateEncodeProof.lean` proves that a
+writing side `Deflate.Spec.inflate_stream` of `Examples/Gzip/DeflateEncodeProof.lean` proves that a
 stream of fixed and stored blocks, as a compressor writes them, whose copies reach back only into
 what is already out, decodes by the specification to what its tokens expand to, with the bits after
 it left over. It rests on `decodeSymbol_symbolBits`, that the canonical code of a symbol decodes
@@ -1286,7 +1286,7 @@ to that symbol when no shorter code starts it, on `decodeSymbol_fixedLit` and
 `decodeSymbol_fixedDist` for the fixed codes, and on `blocks_fixed` and `blocks_stored` for one
 block each. The contracts of `BitOut.put` and `BitOut.flush` in `Lib/BitCursor.lean` say which
 bytes they append, as a number read least significant byte first, and `Deflate.BitAppends` of
-`Examples/DeflateWriteProof.lean` restates them as appending bits to the stream that the bytes
+`Examples/Gzip/DeflateWriteProof.lean` restates them as appending bits to the stream that the bytes
 written and the bits held make. The contract of `Deflate.putSymbol` states with it that the symbol
 written through the fixed table is the specification's code for it, and that of `Deflate.putCopy`
 that, with the tables that `tables` fills, `TablesOk`, a copy is written as the specification's
@@ -1298,35 +1298,35 @@ stored block expanding to the same bytes, and `Deflate.packBlock` joins both pat
 specification contract. `Deflate.finishStream` closes the stream with an empty final fixed block,
 byte-alignment padding, and the eight-byte trailer of CRC-32 and byte count.
 
-`Examples/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one CRC
-bit step over XOR, equating the table-driven CRC-32 of `Examples/Udp.lean` to `Deflate.Spec.crc32`.
+`Examples/Gzip/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one CRC
+bit step over XOR, equating the table-driven CRC-32 of `Examples/Net/Udp.lean` to `Deflate.Spec.crc32`.
 From `Deflate.Spec.inflate_stream`, `Deflate.member_of_gzipStream` shows that the ten-byte header, a
 `BodyOk` sequence of blocks, and `finishStream`'s trailer satisfy `Deflate.Spec.MemberWellFormed`
 and decode by `Deflate.Spec.gunzip` to the input bytes.
 
-In `Examples/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the
+In `Examples/Gzip/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the
 prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream decoding
 past standard input read so far, and every trace reaching exit decodes by `Deflate.Spec.gunzip` to
 standard input.
 
-On the decoding side `Examples/Huffman.lean` proves `Deflate.fromLengths`,
+On the decoding side `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
 `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against RFC 1951 canonical
 decoding `Deflate.Spec.decodeSymbol`. `Deflate.fromLengths` checks `Deflate.Spec.fits` to populate
 tables satisfying `Deflate.Models`, `Huffman.search` matches the canonical code in a 15-bit prefix,
 and `Huffman.decode` advances the bit cursor by one symbol or clears `ok` when none matches.
-`Examples/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine whose
+`Examples/Gzip/Inflate.lean` proves `Deflate.inflate` against an abstract `Deflate.Phase` machine whose
 transitions preserve `Deflate.StateInv` and `Deflate.Phase.eval`, and whose `Deflate.Phase.measure`
-decreases strictly on every non-terminal step. `Examples/InflateProof.lean` drives `Deflate.start`
+decreases strictly on every non-terminal step. `Examples/Gzip/InflateProof.lean` drives `Deflate.start`
 and `Deflate.inflate` in `Deflate.runSliding` with a sliding window, and
 `Deflate.inflate_runSliding_correct` proves it agrees with `Deflate.Spec.inflate` on every byte
 slice. The equivalence lemmas `Deflate.inflate_runSliding_some_iff` and
 `Deflate.inflate_runSliding_none_iff` establish both matching outputs and matching rejection, while
 `Deflate.inflate_run_sound` and `Deflate.inflate_run_correct` prove the fixed-window driver
-`Deflate.run` up to `98046` bytes. The gzip member reader `readMember` in `Examples/Gzip.lean`
+`Deflate.run` up to `98046` bytes. The gzip member reader `readMember` in `Examples/Gzip/Gzip.lean`
 remains proved safe rather than against `Deflate.Spec`.
 
-`Examples.Wg.wg_conforms` of `Examples/Wg.lean` proves that every prefix of the trace of the
-compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/WgProto.lean`,
+`Examples.Wg.wg_conforms` of `Examples/Wg/Wg.lean` proves that every prefix of the trace of the
+compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/Wg/WgProto.lean`,
 whatever the network sends, under hypotheses of the same kind as `kv_conforms`. `wg` keeps up to
 16 peers, each in a numbered slot of a table. A session is the pair of keys that one handshake
 derives, and the program writes a line to standard output as it starts one. The monitor keeps a
@@ -1343,16 +1343,16 @@ the state that `phaseOf` reads of the root before the call to the state it reads
 `wg_traceObligations` proves the program's trace invariant from them. A function that serves one
 peer states the run of that peer's own monitor, `peerMon`, which `run_lift` and `view_lift` carry to
 a run of `protocol` that moves that peer alone. The contract of `sealData` in
-`Examples/WgTransport.lean` says that a transport message begins with the header that holds its
+`Examples/Wg/WgTransport.lean` says that a transport message begins with the header that holds its
 counter, which is what the monitor reads.
 
 Two more functions of `wg` have contracts that state what they compute. `lookup` in
-`Examples/WgRoute.lean` finds the peer to which a packet's address is routed. Its contract,
+`Examples/Wg/WgRoute.lean` finds the peer to which a packet's address is routed. Its contract,
 proved as `lookup.contract`, says that the result is the peer of the network of the table that
 holds the address with the longest prefix, the first in the table when several have that length,
 and `noPeer` when no network holds the address. The loop over the table keeps `Scanned`, the best
 entry among those scanned, which `scanned_take` and `scanned_skip` preserve, and `Longest.unique`
-proves that the longest match is unique. The window of `Examples/WgReplay.lean` records the
+proves that the longest match is unique. The window of `Examples/Wg/WgReplay.lean` records the
 counters of a session received. The contract of its `fresh` says that it accepts exactly the
 counters that the window does not block, and that of `mark` that the counter it records is blocked
 afterwards and that every counter blocked before stays blocked, so the window refuses a counter
@@ -1553,17 +1553,17 @@ under `Millipede/` that holds each.
 | `Link.Headline.Holds.prefixTraces_of`, `prefixTraces_of_invariant`, `TraceObligations.ofReactor` | `Link/Traces.lean` | trace properties and invariants reach the machine |
 | `Guard.triple_of_spec`, `Runs.rel`, `Runs.recall` | `Meta/Guard.lean` | relations across calls and steps |
 | `Atomic.post_and`, `Atomic.keeps` | `Meta/AtomicRules.lean` | failure atomicity in a caller's proof |
-| `Examples.Kv.kv_conforms` | `Examples/KvServer.lean` | the key-value server conforms to its protocol |
-| `Examples.Lru.lru_refines` | `Examples/LruServer.lean` | the LRU cache server refines its model |
-| `Examples.Kv.kv_serves` | `Examples/KvServes.lean` | the key-value server answers as its model |
+| `Examples.Kv.kv_conforms` | `Examples/Kv/KvServer.lean` | the key-value server conforms to its protocol |
+| `Examples.Lru.lru_refines` | `Examples/Lru/LruServer.lean` | the LRU cache server refines its model |
+| `Examples.Kv.kv_serves` | `Examples/Kv/KvServes.lean` | the key-value server answers as its model |
 | `Trace.Monitor.project_coupled` | `Meta/TwoParty.lean` | two conforming parties agree on the bytes |
-| `Examples.Aead.aeadSeal_opens` | `Examples/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
-| `Examples.Deflate.gzip_encodes`, `gzip_traceObligations` | `Examples/GzipTool.lean` | every emitted stream of the gzip reactor decodes under RFC 1952 |
-| `Examples.Lz4.encode_decode` | `Examples/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
-| `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg.lean` | the WireGuard endpoint conforms to its monitor |
-| `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/WgRoute.lean` | routing by the longest prefix |
-| `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/WgReplay.lean` | the window refuses a counter once marked |
-| `Examples.Deflate.Huffman.search_correct`, `Huffman.decode_correct` | `Examples/Huffman.lean` | canonical Huffman lookup and stream decoding match `Spec.decodeSymbol` |
-| `Examples.Deflate.inflate_runSliding_correct`, `inflate_runSliding_some_iff`, `inflate_runSliding_none_iff` | `Examples/InflateProof.lean` | the DEFLATE decoder matches `Deflate.Spec.inflate` on every byte slice |
+| `Examples.Aead.aeadSeal_opens` | `Examples/Crypto/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
+| `Examples.Deflate.gzip_encodes`, `gzip_traceObligations` | `Examples/Gzip/GzipTool.lean` | every emitted stream of the gzip reactor decodes under RFC 1952 |
+| `Examples.Lz4.encode_decode` | `Examples/Lz4/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
+| `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg/Wg.lean` | the WireGuard endpoint conforms to its monitor |
+| `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/Wg/WgRoute.lean` | routing by the longest prefix |
+| `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/Wg/WgReplay.lean` | the window refuses a counter once marked |
+| `Examples.Deflate.Huffman.search_correct`, `Huffman.decode_correct` | `Examples/Gzip/Huffman.lean` | canonical Huffman lookup and stream decoding match `Spec.decodeSymbol` |
+| `Examples.Deflate.inflate_runSliding_correct`, `inflate_runSliding_some_iff`, `inflate_runSliding_none_iff` | `Examples/Gzip/InflateProof.lean` | the DEFLATE decoder matches `Deflate.Spec.inflate` on every byte slice |
 | `X64.RuntimeCall.Statement` | `Target/X64/Windows.lean` | open: the Windows runtime |
 

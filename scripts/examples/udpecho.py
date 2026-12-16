@@ -1,4 +1,4 @@
-"""The test of the UDP echo server of Millipede/Examples/UdpEcho.lean, run by
+"""The test of the UDP echo server of Millipede/Examples/Net/UdpEcho.lean, run by
 scripts/test-examples.sh as `python3 -I udpecho.py SERVER`. It starts SERVER on a free port of
 127.0.0.1, sends it datagrams of 1 to 1500 bytes from two sockets, and checks that each comes back
 unchanged to the socket that sent it. An empty datagram must then end the server with status 0.

@@ -1,4 +1,4 @@
-/* The buffered byte I/O that Millipede/Examples/Lz4.lean declares with `mp extern c`, written
+/* The buffered byte I/O that Millipede/Examples/Lz4/Lz4.lean declares with `mp extern c`, written
    with raw Linux system calls so that it links without the C library. `mp_getbyte` returns the next
    byte of a file descriptor, or 256 at the end of the input or on an error, reading 64 KiB at a
    time. `mp_putbyte` appends a byte to a buffer of 64 KiB, which it writes out when it is full, and

@@ -2,7 +2,7 @@ module
 
 public import Millipede.Lib.Map
 public import Millipede.Lib.Links
-public import Millipede.Examples.LruServer
+public import Millipede.Examples.Lru.LruServer
 
 /-!
 # Tests of the map, the linked list and the LRU cache

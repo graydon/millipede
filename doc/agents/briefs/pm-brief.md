@@ -43,7 +43,7 @@ The option `mp.privateByDefault` defaults to false, because about 100 files with
 
 ## Coordination
 
-- SL may still be changing `Examples/Hkdf.lean` and `Blake2s.lean`. Do those two last, after `git log main --oneline | grep "Merge SL"` shows SL merged, or leave them for a follow-up commit.
+- SL may still be changing `Examples/Crypto/Hkdf.lean` and `Blake2s.lean`. Do those two last, after `git log main --oneline | grep "Merge SL"` shows SL merged, or leave them for a follow-up commit.
 - The optimiser agents (OF, BX, CP, SR) work in `Backend/` and do not touch examples.
 - This change touches nearly every example, so commit in groups (one commit per example group), merge main between groups, and keep each commit green.
 

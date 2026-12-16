@@ -1,4 +1,4 @@
-//! The test of the WireGuard peer `wg` of Millipede/Examples/Wg.lean against boringtun, run by
+//! The test of the WireGuard peer `wg` of Millipede/Examples/Wg/Wg.lean against boringtun, run by
 //! scripts/test-examples.sh as `wg-harness WG`, and the peer of scripts/examples/wg/tun-test.sh.
 //!
 //! The harness plays the responder with boringtun's `noise::Tunn` on a UDP socket of 127.0.0.1. It

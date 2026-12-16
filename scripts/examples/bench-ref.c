@@ -1,4 +1,4 @@
-/* C versions of the example functions of Millipede/Examples/Basic.lean, written as a C programmer
+/* C versions of the example functions of Millipede/Examples/Small/Basic.lean, written as a C programmer
    would write them, for scripts/bench.sh, which compiles this file with gcc -O1 and compares. */
 #include <stdint.h>
 
@@ -39,7 +39,7 @@ uint64_t c_count_above(const uint8_t *buf, uint8_t t) {
   return n;
 }
 
-/* crc32 of Millipede/Examples/Udp.lean, over at most 65536 bytes. */
+/* crc32 of Millipede/Examples/Net/Udp.lean, over at most 65536 bytes. */
 uint64_t c_crc32(const uint64_t *tab, const uint8_t *s, uint64_t len, uint64_t init) {
   uint64_t c = init;
   uint64_t n = len < 65536 ? len : 65536;
@@ -47,13 +47,13 @@ uint64_t c_crc32(const uint64_t *tab, const uint8_t *s, uint64_t len, uint64_t i
   return c;
 }
 
-/* fnvUpdate of Millipede/Examples/SumFnv.lean. */
+/* fnvUpdate of Millipede/Examples/Sums/SumFnv.lean. */
 uint64_t c_fnv(uint64_t h, const uint8_t *s, uint64_t len) {
   for (uint64_t i = 0; i < len; i++) h = (h ^ s[i]) * 0x100000001b3ull;
   return h;
 }
 
-/* A ChaCha20 quarter round as Millipede/Examples/CtA.lean writes it, on 64-bit words masked to
+/* A ChaCha20 quarter round as Millipede/Examples/Crypto/CtA.lean writes it, on 64-bit words masked to
    32 bits. */
 static inline __attribute__((always_inline)) void quarter(uint64_t *a, uint64_t *b, uint64_t *c, uint64_t *d) {
   *a = (*a + *b) & 0xffffffff; *d ^= *a; *d = ((*d << 16) | (*d >> 16)) & 0xffffffff;
@@ -62,7 +62,7 @@ static inline __attribute__((always_inline)) void quarter(uint64_t *a, uint64_t 
   *c = (*c + *d) & 0xffffffff; *b ^= *c; *b = ((*b << 7) | (*b >> 25)) & 0xffffffff;
 }
 
-/* doubleRoundStep of Millipede/Examples/CtA.lean. */
+/* doubleRoundStep of Millipede/Examples/Crypto/CtA.lean. */
 void c_double_round(uint64_t *x) {
   quarter(&x[0], &x[4], &x[8], &x[12]); quarter(&x[1], &x[5], &x[9], &x[13]);
   quarter(&x[2], &x[6], &x[10], &x[14]); quarter(&x[3], &x[7], &x[11], &x[15]);

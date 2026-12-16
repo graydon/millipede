@@ -58,7 +58,7 @@ expect+=("a lakefile dependency|require seedDep")
 # the erasure of another module's instance, which would make a linear type ordinary to the module
 plant Millipede/SeedEraseInst.lean <<'EOF'
 module
-public import Millipede.Examples.Tokens
+public import Millipede.Examples.Small.Tokens
 attribute [-instance] Millipede.Examples.Token.instLinear
 EOF
 expect+=("the erasure of an instance|SeedEraseInst\.lean:3: the erasure of an instance")

@@ -16,7 +16,7 @@ extern uint64_t isqrt(uint64_t x) __asm__("Millipede.Examples.isqrt");
 extern uint64_t count_above(const uint8_t *buf, uint8_t t)
     __asm__("Millipede.Examples.countAbove");
 
-/* The cursor parsers of Millipede/Examples/CursorA.lean and CursorB.lean. A cursor parameter is a
+/* The cursor parsers of Millipede/Examples/Features/CursorA.lean and CursorB.lean. A cursor parameter is a
    slice, a pointer and a length, and a pointer to its window, the positions `lo` and `hi` of the
    bytes it has left. */
 struct window { uint64_t lo; uint64_t hi; };
@@ -52,7 +52,7 @@ extern struct result pool_alloc(struct pool8 *p, uint64_t v) __asm__("Millipede.
 extern uint64_t pool_get(const struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.get");
 extern uint64_t pool_free(struct pool8 *p, uint64_t k) __asm__("Millipede.Lib.Pool8.free");
 
-/* The serialisers of Millipede/Examples/WireA.lean and WireB.lean: a header of six words, and the
+/* The serialisers of Millipede/Examples/Features/WireA.lean and WireB.lean: a header of six words, and the
 calls that write a response into a slice, a pointer and a length. */
 struct header { uint64_t id, flags, questions, answers, authority, additional; };
 extern struct result wire_answer(uint8_t *out, uint64_t out_len, const struct header *h,
@@ -67,7 +67,7 @@ static void print_result(const char *sep, struct result r) {
   else printf("%sE", sep);
 }
 
-/* The AEAD of Millipede/Examples/Aead.lean. `aeadSeal` takes a key of 32 bytes, a nonce of 12, the
+/* The AEAD of Millipede/Examples/Crypto/Aead.lean. `aeadSeal` takes a key of 32 bytes, a nonce of 12, the
    additional data and the plaintext as slices, and the output as a slice, and `aeadOpen` the key,
    the nonce, and the additional data, the ciphertext, the tag and the output as slices, and it
    leaves the output as it was when the tag does not hold. */
@@ -142,7 +142,7 @@ static void run_aead(const uint64_t *nums) {
   printf("\n");
 }
 
-/* The record layer of Millipede/Examples/Record.lean. `openRecord` takes the key, the nonce, a
+/* The record layer of Millipede/Examples/Crypto/Record.lean. `openRecord` takes the key, the nonce, a
    record and a receive buffer as slices, and the count of bytes the buffer holds. */
 extern struct result open_record(const uint8_t *key, const uint8_t *nonce, const uint8_t *rec,
                                  uint64_t rec_len, uint8_t *buf, uint64_t buf_len,
@@ -178,8 +178,8 @@ static void run_record(const uint64_t *nums) {
   printf(kept ? " kept\n" : " changed\n");
 }
 
-/* BLAKE2s of Millipede/Examples/Blake2s.lean and HMAC-BLAKE2s and the key derivation of
-   Millipede/Examples/Hkdf.lean. `blake2s` takes the key, the data and the output as slices and
+/* BLAKE2s of Millipede/Examples/Crypto/Blake2s.lean and HMAC-BLAKE2s and the key derivation of
+   Millipede/Examples/Crypto/Hkdf.lean. `blake2s` takes the key, the data and the output as slices and
    gives `err` for a key or an output it cannot take, whose layout is one word, the tag. The
    others take keys and outputs of fixed size as pointers. */
 extern uint64_t b2_blake2s(const uint8_t *key, uint64_t key_len, const uint8_t *data,
@@ -247,7 +247,7 @@ static void run_hkdf(const uint64_t *nums) {
   printf("\n");
 }
 
-/* X25519 of Millipede/Examples/X25519.lean. `x25519` takes the output, the scalar and the point,
+/* X25519 of Millipede/Examples/Crypto/X25519.lean. `x25519` takes the output, the scalar and the point,
    `publicKey` the private key and the output, and `isZero` a shared secret. */
 extern void x_x25519(uint8_t *out, const uint8_t *scalar, const uint8_t *point)
     __asm__("Millipede.Examples.X25519.x25519");
@@ -292,8 +292,8 @@ static void run_x25519(const uint64_t *nums, int count) {
   }
 }
 
-/* WireGuard's cookies of Millipede/Examples/WgCookie.lean and the responder's half of its handshake
-   of Millipede/Examples/WgResponder.lean, with the initiator's half of WgHandshake.lean. A Bool is
+/* WireGuard's cookies of Millipede/Examples/Wg/WgCookie.lean and the responder's half of its handshake
+   of Millipede/Examples/Wg/WgResponder.lean, with the initiator's half of WgHandshake.lean. A Bool is
    returned in a byte. */
 extern void wg_hchacha20(const uint8_t *key, const uint8_t *nonce, uint8_t *out)
     __asm__("Millipede.Examples.Wg.hchacha20");

@@ -125,13 +125,13 @@ precompileModules = false
 # body. This library is declared last, so Lake places these modules in it.
 [[lean_lib]]
 name = "MillipedeMulti"
-roots = ["Millipede.Examples.MultiA", "Millipede.Examples.MultiB", "Millipede.Examples.MultiMain",
-  "Millipede.Examples.MultiImporter", "Millipede.Examples.MultiCiteA", "Millipede.Examples.MultiCiteH",
-  "Millipede.Examples.MultiCiteB", "Millipede.Examples.GenericA", "Millipede.Examples.GenericB",
-  "Millipede.Examples.GenericC", "Millipede.Examples.StackA", "Millipede.Examples.StackB",
-  "Millipede.Examples.StackC",
-  "Millipede.Examples.MultiIdxA", "Millipede.Examples.MultiIdxB", "Millipede.Examples.MultiIdxC",
-  "Millipede.Examples.MultiPrivA", "Millipede.Examples.MultiPrivB"]
+roots = ["Millipede.Examples.Features.MultiA", "Millipede.Examples.Features.MultiB", "Millipede.Examples.Features.MultiMain",
+  "Millipede.Examples.Features.MultiImporter", "Millipede.Examples.Features.MultiCiteA", "Millipede.Examples.Features.MultiCiteH",
+  "Millipede.Examples.Features.MultiCiteB", "Millipede.Examples.Features.GenericA", "Millipede.Examples.Features.GenericB",
+  "Millipede.Examples.Features.GenericC", "Millipede.Examples.Features.StackA", "Millipede.Examples.Features.StackB",
+  "Millipede.Examples.Features.StackC",
+  "Millipede.Examples.Features.MultiIdxA", "Millipede.Examples.Features.MultiIdxB", "Millipede.Examples.Features.MultiIdxC",
+  "Millipede.Examples.Features.MultiPrivA", "Millipede.Examples.Features.MultiPrivB"]
 
 # The tests that import modules of `MillipedeLib` or `MillipedeExamples`, which are not
 # precompiled either: a precompiled importer loads the shared object of every library it imports

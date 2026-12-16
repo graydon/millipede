@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Examples.CrcRecords
+public import Millipede.Examples.Net.CrcRecords
 
 /-!
 # Tests of the charge of a callee in the sizes a call passes
@@ -8,7 +8,7 @@ public import Millipede.Examples.CrcRecords
 A caller charges a callee that declares a cost in the sizes of its arguments,
 `Core.Decl.sizeCost`, that cost at the static bounds of what its calls pass, `Core.Fn.allowed`,
 when it is less than the callee's declared cost, as `Driver.sizedCharge` finds. The CRC-32 of
-`Examples/Udp.lean` declares 2^30 instructions for a slice of up to 65536 bytes, and 32768 more
+`Examples/Net/Udp.lean` declares 2^30 instructions for a slice of up to 65536 bytes, and 32768 more
 than 16384 for each byte of its slice; a call on a slice that ends at the literal 64 is charged
 16384 · 66.
 
@@ -20,13 +20,13 @@ may write the slice's variable back; each of them is charged the declared cost.
 namespace Millipede.Tests.Programs.CostCalls
 open Millipede Millipede.Core
 
-/-- The symbol of the CRC-32 of `Examples/Udp.lean`. -/
+/-- The symbol of the CRC-32 of `Examples/Net/Udp.lean`. -/
 @[expose] public def crcSym : String := "Millipede.Examples.Udp.crc32"
 
-/-- The declarations `Examples/Udp.lean` publishes. -/
-@[expose] public def udp : List Decl := Millipede.Examples.Udp.interface.exports
+/-- The declarations `Examples/Net/Udp.lean` publishes. -/
+@[expose] public def udp : List Decl := Millipede.Examples.Net.Udp.interface.exports
 
--- the CRC-32 of a record of 64 bytes, as `Examples/CrcRecords.lean` computes it
+-- the CRC-32 of a record of 64 bytes, as `Examples/Net/CrcRecords.lean` computes it
 mp def crcOf (buf : &(Arr UInt8 65536)) : UInt64 := do
   let tab := Examples.Udp.crcTab.make ()
   Examples.Udp.crc32 (&tab) (&buf[0...<64]) 0xFFFFFFFF
@@ -66,7 +66,7 @@ example : ((touchThenCrc true).sites [none, none]).getLast? =
 
 -- the reactor's CRC of a record declares no more than the CRC-32's declared cost alone, to
 -- which its own cost rounds up
-example : ((Decl.find? Examples.CrcRecords.interface.exports
+example : ((Decl.find? Examples.Net.CrcRecords.interface.exports
     "Millipede.Examples.CrcRecords.recordCrc").map fun d => decide (d.cost.const ≤ 2 ^ 30)) =
     some true := by decide +kernel
 

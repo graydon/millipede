@@ -1,0 +1,58 @@
+module
+
+public import Millipede.Examples.Crypto.Aead
+
+/-!
+# Sealing and opening, end to end
+
+The contracts of `Millipede/Examples/Crypto/Aead.lean` state that `aeadSeal` writes RFC 8439's sealed
+message and that `aeadOpen` gives RFC 8439's opening. This module proves, against the functions of
+`Millipede/Examples/Crypto/Rfc8439.lean`, that opening a sealed message under the same key, nonce and
+additional data gives the plaintext back, and joins that to `aeadSeal`'s contract: the bytes
+`aeadSeal` writes open to the plaintext it was given.
+-/
+
+@[expose] public section
+
+namespace Millipede.Examples.Rfc8439
+
+/-- Opening a sealed message, cut into its ciphertext and its tag, under the same key, nonce and
+additional data gives the plaintext: the tag over the ciphertext is the tag sent, and encrypting
+twice under the same key stream gives the message. -/
+theorem aeadOpen_aeadSeal (key nonce aad pt : List Nat) (hk : key.length = 32)
+    (hn : nonce.length = 12) :
+    aeadOpen key nonce aad ((aeadSeal key nonce aad pt).take pt.length)
+      ((aeadSeal key nonce aad pt).drop pt.length) = some pt := by
+  have hkw : (leWords key).length = 8 := by rw [length_leWords, hk]
+  have hnw : (leWords nonce).length = 3 := by rw [length_leWords, hn]
+  have hlen : (encrypt key 1 nonce pt).length = pt.length :=
+    length_encryptWords _ _ _ _ hkw hnw
+  simp only [aeadSeal]
+  rw [List.take_left' hlen, List.drop_left' hlen, aeadOpen, ite_eq_left rfl, encrypt, encrypt,
+    encryptWords_encryptWords _ _ _ _ hkw hnw]
+
+end Millipede.Examples.Rfc8439
+
+namespace Millipede.Examples.Aead
+
+open Millipede Millipede.Lib
+
+/-- What `aeadSeal` writes opens to its plaintext: when it gives `ok n`, the first `pt.len` bytes
+of `out` are a ciphertext and the next 16 its tag, and RFC 8439's opening of them under the same
+key, nonce and additional data is the plaintext. -/
+theorem aeadSeal_opens (key : Vector LE4 8) (nonce : Vector LE4 3) (aad pt out : Slice UInt8)
+    (out' : Vector UInt8 out.toList.length) (n : Nat)
+    (h : aeadSeal.Post key nonce aad pt out (ok n) out') :
+    Rfc8439.aeadOpen (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+      (aad.toList.map UInt8.toNat) ((out'.toList.map UInt8.toNat).take pt.len)
+      (((out'.toList.map UInt8.toNat).take n).drop pt.len) = some (pt.toList.map UInt8.toNat) := by
+  obtain ⟨hn, hs⟩ := h n rfl
+  have e : (out'.toList.map UInt8.toNat).take pt.len =
+      ((out'.toList.map UInt8.toNat).take n).take pt.len := by
+    rw [List.take_take, Nat.min_eq_left (by omega)]
+  rw [e, hs]
+  have := Rfc8439.aeadOpen_aeadSeal (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
+    (aad.toList.map UInt8.toNat) (pt.toList.map UInt8.toNat) (by simp) (by simp)
+  simpa using this
+
+end Millipede.Examples.Aead

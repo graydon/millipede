@@ -22,11 +22,11 @@ normal form's triple, for every environment that meets the callees' specs. Each 
 gives its `Agrees` that `f.denote_eq` needs, because the postcondition of `g.coreSpec` says that a
 call gives the normal form's result, and `g.pre_of_isSome` says that where the normal form `g`
 gives a result its precondition held. `swapPair` and `twoKinds` of `Millipede/Tests/Meta.lean` and
-`pushDigit` of `Millipede/Examples/MultiB.lean`, which calls a function of another module, are
+`pushDigit` of `Millipede/Examples/Features/MultiB.lean`, which calls a function of another module, are
 the tests, and `offByOne` and `badCall` there are functions whose `safe` is false and stays
 unproved. A function that calls externs and is not generic has a normal form, with the trace contract
 `ensures True` when it states none, and its `safe` follows from `f.spec` and `f.denote_eq`, which
-`upperStep` of `Millipede/Examples/Upper.lean`, `multiStep` of `MultiMain.lean` and `respond` and
+`upperStep` of `Millipede/Examples/Small/Upper.lean`, `multiStep` of `MultiMain.lean` and `respond` and
 `httpStep` of `Http.lean` test.
 
 The Core statements of a generic function hold for every value of its parameters and are about

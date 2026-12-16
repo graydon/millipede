@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The test of the example programs. Lake builds the modules Millipede/Examples/Basic.lean,
+# The test of the example programs. Lake builds the modules Millipede/Examples/Small/Basic.lean,
 # Upper.lean and Http.lean and the arenas Millipede/Lib/Bump.lean and Pool.lean, each of which
 # ends with `mp unit` and so is compiled alone. A Lean file that imports them writes each
 # module's object with `mp emit` and links the reactors `upper` and `http` with Millipede's
@@ -9,44 +9,44 @@
 # and a pointer to its window, and runs each corpus scripts/examples/NAME.in through it. It links each reactor
 # with gcc too, with the C functions of scripts/examples/sys.c, and runs both executables on each
 # input of scripts/examples/upper and scripts/examples/http. The corpus `wire` writes DNS-style
-# responses with the writers of Millipede/Examples/WireA.lean and WireB.lean, once with a test of
+# responses with the writers of Millipede/Examples/Features/WireA.lean and WireB.lean, once with a test of
 # room and once with a sticky writer, and compares the bytes written; the inliner substitutes the
 # sticky writer's `put`, so their objects name no `stickyPut` and link without the object of
 # Millipede/Lib/Writer.lean. The reactor `capUpper` of
-# Millipede/Examples/CapUpper.lean, which reaches the world only through capability tokens, runs
-# on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/LineServer.lean, whose
+# Millipede/Examples/Small/CapUpper.lean, which reaches the world only through capability tokens, runs
+# on the inputs of `upper`. The reactor `lineServer` of Millipede/Examples/Servers/LineServer.lean, whose
 # C functions are declared in LineProto.lean, runs on the inputs of scripts/examples/lineServer, and
 # its ledger must list the contract of `mp_readbyte`. The key-value server `kv` of
-# Millipede/Examples/KvServer.lean, built from nine units of Millipede/Lib and Millipede/Examples and
+# Millipede/Examples/Kv/KvServer.lean, built from nine units of Millipede/Lib and Millipede/Examples and
 # the instances of their generic functions, runs on the binary inputs of scripts/examples/kv, which
 # scripts/examples/kv/corpus.py writes, malformed requests among them. Its client `kvClient` of
-# Millipede/Examples/KvClient.lean runs against it, the two connected by pipes through
+# Millipede/Examples/Kv/KvClient.lean runs against it, the two connected by pipes through
 # scripts/examples/kvpair.py, which records both directions: both must exit with 0, and the server's
 # output must be what the reference gives for the client's requests. A response whose byte the relay
 # flips must make the client exit with 1. The reactor `crcRecords` of
-# Millipede/Examples/CrcRecords.lean runs on the inputs of scripts/examples/crcRecords, and the step
+# Millipede/Examples/Net/CrcRecords.lean runs on the inputs of scripts/examples/crcRecords, and the step
 # bound of its ledger must be below the one its CRC-32's declared cost gives. Every output and exit
 # status is compared with that of scripts/examples/reference.py.
 #
 # The corpora `blake2s`, `hkdf` and `x25519` run BLAKE2s, HMAC-BLAKE2s and WireGuard's key
-# derivation of Millipede/Examples/Blake2s.lean and Hkdf.lean, and X25519 of
-# Millipede/Examples/X25519.lean, which reference.py computes with Python's hashlib and with
+# derivation of Millipede/Examples/Crypto/Blake2s.lean and Hkdf.lean, and X25519 of
+# Millipede/Examples/Crypto/X25519.lean, which reference.py computes with Python's hashlib and with
 # OpenSSL's libcrypto; the corpus of X25519 holds the vectors of RFC 7748 and points of small order.
 # The corpus `cookie` runs HChaCha20, XChaCha20-Poly1305 and WireGuard's cookies and MACs of
-# Millipede/Examples/WgCookie.lean, and its first line the vectors of sections 2.2.1 and A.3.1 of
+# Millipede/Examples/Wg/WgCookie.lean, and its first line the vectors of sections 2.2.1 and A.3.1 of
 # draft-irtf-cfrg-xchacha-03, which reference.py checks its own results against. The corpus `noise`
 # runs WireGuard's handshake between the initiator of WgHandshake.lean and the responder of
 # WgResponder.lean, which reference.py computes as section 5.4 of WireGuard's paper writes it, with
 # a byte of the initiation flipped on some lines.
 #
-# The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4.lean read and write through the buffered
+# The reactors `lz4c` and `lz4d` of Millipede/Examples/Lz4/Lz4.lean read and write through the buffered
 # C functions of scripts/examples/bufio.c. Each file of the corpus that scripts/examples/lz4ref.py
 # writes must come back unchanged through `lz4c` and then `lz4d`. When the reference library
 # liblz4 is on the machine, lz4ref.py decompresses each frame of `lz4c` and compresses each file
 # into a frame for `lz4d`, and both must give the file back. Frames that lz4ref.py corrupts must
 # make `lz4d` exit with 0, 1 or 2, never by a signal or a timeout.
 #
-# The reactors `gunzip` and `gzip` of Millipede/Examples/GzipTool.lean read and write through the
+# The reactors `gunzip` and `gzip` of Millipede/Examples/Gzip/GzipTool.lean read and write through the
 # same C functions. Each file of the corpus that scripts/examples/gzipcorpus.py writes must come
 # back unchanged when the system's `gzip -c` compresses it and `gunzip` decompresses it, and when
 # `gzip` compresses it and `gzip -dc` decompresses it. Files that `gzip` writes at levels 1 and 9,
@@ -56,15 +56,15 @@
 # copies must then be caught.
 #
 # The programs of the bulk system calls of Millipede/Lib/Sys.lean read and write a block at a time.
-# The reactor `cat` of Millipede/Examples/Cat.lean must copy a file of 3 MiB unchanged, from
+# The reactor `cat` of Millipede/Examples/Small/Cat.lean must copy a file of 3 MiB unchanged, from
 # standard input, from a pipe and from the path its first argument names, as must its link with
 # gcc, and must exit with 1 on a path that does not exist. The reactor `sums` of
-# Millipede/Examples/Sums.lean, linked from ten modules, runs on the inputs of scripts/examples/sums
+# Millipede/Examples/Sums/Sums.lean, linked from ten modules, runs on the inputs of scripts/examples/sums
 # and on the file of 3 MiB, by its path. The UDP echo server `udpEcho` of
-# Millipede/Examples/UdpEcho.lean is driven by scripts/examples/udpecho.py over the loopback
+# Millipede/Examples/Net/UdpEcho.lean is driven by scripts/examples/udpecho.py over the loopback
 # interface.
 #
-# The WireGuard peer `wg` of Millipede/Examples/Wg.lean runs against boringtun's `noise::Tunn` in
+# The WireGuard peer `wg` of Millipede/Examples/Wg/Wg.lean runs against boringtun's `noise::Tunn` in
 # the Rust harness of scripts/examples/wg, which cargo builds outside the repository. The harness
 # checks that `wg` refuses malformed configurations, carries thousands of packets each way through
 # its device across rekeys, refuses forgeries, replays and packets outside its window, resends a
@@ -75,7 +75,7 @@
 # counter, from scripts/examples/wg/seeded.c.
 # Without cargo the test is skipped with a message.
 #
-# The program `generic` of Millipede/Examples/GenericC.lean calls no C function. Its three modules
+# The program `generic` of Millipede/Examples/Features/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
 # `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
 # riscv64-linux run under qemu-aarch64 and qemu-riscv64 and must give the output and exit status of
@@ -83,7 +83,7 @@
 # arm64 and a PE32+ x86-64 executable. A build for a target that a module's unit lacks must be
 # refused, the check that a unit is never linked with another target's.
 #
-# The test then shows that it catches seeded bugs. The module Millipede/Examples/Seeded.lean
+# The test then shows that it catches seeded bugs. The module Millipede/Examples/Small/Seeded.lean
 # holds a `kindOf` whose table holds 92 where it should hold 91 and an `upperOf` that leaves `z`
 # in lower case, under the symbols of the right functions. The script makes those symbols weak
 # in the objects of Basic and Upper and links them with the object of Seeded, so the calls reach
@@ -111,8 +111,8 @@ mkdir -p "$jobs" "$lean_dir" "$clean/examples" "$clean/upper" "$clean/http" "$cl
   "$clean/gzip/c" "$clean/cat" "$clean/sums" "$clean/echo" "$clean/wg"
 
 # Build the Lean modules, C support objects, and the Rust wg harness concurrently.
-lake build Millipede.Examples Millipede.Lib Millipede.Examples.Seeded MillipedeMulti \
-  Millipede.Examples.WgCookie Millipede.Examples.WgResponder >"$work/build.log" 2>&1 &
+lake build Millipede.Examples Millipede.Lib Millipede.Examples.Small.Seeded MillipedeMulti \
+  Millipede.Examples.Wg.WgCookie Millipede.Examples.Wg.WgResponder >"$work/build.log" 2>&1 &
 build_pid=$!
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" &
@@ -153,175 +153,175 @@ wait "$build_pid" || { grep -E 'error' "$work/build.log" | head; exit 1; }
 
 # Write one Lean file per independent emit/build group so each runs in its own Lean process.
 cat >"$lean_dir/examples.lean" <<EOF
-import Millipede.Examples.Basic
-import Millipede.Examples.CursorB
-import Millipede.Examples.WireB
-import Millipede.Examples.Aead
-import Millipede.Examples.Record
-import Millipede.Examples.Hkdf
-import Millipede.Examples.X25519
-import Millipede.Examples.WgCookie
-import Millipede.Examples.WgResponder
+import Millipede.Examples.Small.Basic
+import Millipede.Examples.Features.CursorB
+import Millipede.Examples.Features.WireB
+import Millipede.Examples.Crypto.Aead
+import Millipede.Examples.Crypto.Record
+import Millipede.Examples.Crypto.Hkdf
+import Millipede.Examples.Crypto.X25519
+import Millipede.Examples.Wg.WgCookie
+import Millipede.Examples.Wg.WgResponder
 import Millipede.Lib
-mp emit Millipede.Examples.Basic "$clean/examples/basic.o"
-mp emit Millipede.Examples.CursorA "$clean/examples/cursora.o"
-mp emit Millipede.Examples.CursorB "$clean/examples/cursorb.o"
-mp emit Millipede.Examples.WireA "$clean/examples/wirea.o"
-mp emit Millipede.Examples.WireB "$clean/examples/wireb.o"
-mp emit Millipede.Examples.CtA "$clean/examples/cta.o"
-mp emit Millipede.Examples.Poly1305 "$clean/examples/poly1305.o"
-mp emit Millipede.Examples.Aead "$clean/examples/aead.o"
-mp emit Millipede.Examples.Record "$clean/examples/record.o"
-mp emit Millipede.Examples.Blake2s "$clean/examples/blake2s.o"
-mp emit Millipede.Examples.Hkdf "$clean/examples/hkdf.o"
-mp emit Millipede.Examples.Field25519 "$clean/examples/field25519.o"
-mp emit Millipede.Examples.X25519 "$clean/examples/x25519.o"
-mp emit Millipede.Examples.WgNoise "$clean/examples/wgnoise.o"
-mp emit Millipede.Examples.WgHandshake "$clean/examples/wghandshake.o"
-mp emit Millipede.Examples.WgCookie "$clean/examples/wgcookie.o"
-mp emit Millipede.Examples.WgResponder "$clean/examples/wgresponder.o"
+mp emit Millipede.Examples.Small.Basic "$clean/examples/basic.o"
+mp emit Millipede.Examples.Features.CursorA "$clean/examples/cursora.o"
+mp emit Millipede.Examples.Features.CursorB "$clean/examples/cursorb.o"
+mp emit Millipede.Examples.Features.WireA "$clean/examples/wirea.o"
+mp emit Millipede.Examples.Features.WireB "$clean/examples/wireb.o"
+mp emit Millipede.Examples.Crypto.CtA "$clean/examples/cta.o"
+mp emit Millipede.Examples.Crypto.Poly1305 "$clean/examples/poly1305.o"
+mp emit Millipede.Examples.Crypto.Aead "$clean/examples/aead.o"
+mp emit Millipede.Examples.Crypto.Record "$clean/examples/record.o"
+mp emit Millipede.Examples.Crypto.Blake2s "$clean/examples/blake2s.o"
+mp emit Millipede.Examples.Crypto.Hkdf "$clean/examples/hkdf.o"
+mp emit Millipede.Examples.Crypto.Field25519 "$clean/examples/field25519.o"
+mp emit Millipede.Examples.Crypto.X25519 "$clean/examples/x25519.o"
+mp emit Millipede.Examples.Wg.WgNoise "$clean/examples/wgnoise.o"
+mp emit Millipede.Examples.Wg.WgHandshake "$clean/examples/wghandshake.o"
+mp emit Millipede.Examples.Wg.WgCookie "$clean/examples/wgcookie.o"
+mp emit Millipede.Examples.Wg.WgResponder "$clean/examples/wgresponder.o"
 mp emit Millipede.Lib.Bump "$clean/examples/bump.o"
 mp emit Millipede.Lib.Pool "$clean/examples/pool.o"
 EOF
 cat >"$lean_dir/upper.lean" <<EOF
-import Millipede.Examples.Upper
-mp emit Millipede.Examples.Upper "$clean/upper/upper.o"
+import Millipede.Examples.Small.Upper
+mp emit Millipede.Examples.Small.Upper "$clean/upper/upper.o"
 mp build Millipede.Examples.upper "$clean/upper/upper.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/http.lean" <<EOF
-import Millipede.Examples.Http
-mp emit Millipede.Examples.Http "$clean/http/http.o"
+import Millipede.Examples.Small.Http
+mp emit Millipede.Examples.Small.Http "$clean/http/http.o"
 mp build Millipede.Examples.http "$clean/http/http.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/capupper.lean" <<EOF
-import Millipede.Examples.CapUpper
-mp emit Millipede.Examples.CapUpper "$clean/capupper/capupper.o"
+import Millipede.Examples.Small.CapUpper
+mp emit Millipede.Examples.Small.CapUpper "$clean/capupper/capupper.o"
 mp build Millipede.Examples.capUpper "$clean/capupper/upper.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/line.lean" <<EOF
-import Millipede.Examples.LineServer
-mp emit Millipede.Examples.LineProto "$clean/line/lineproto.o"
-mp emit Millipede.Examples.LineServer "$clean/line/lineserver.o"
+import Millipede.Examples.Servers.LineServer
+mp emit Millipede.Examples.Servers.LineProto "$clean/line/lineproto.o"
+mp emit Millipede.Examples.Servers.LineServer "$clean/line/lineserver.o"
 mp build Millipede.Examples.Line.lineServer "$clean/line/lineServer.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/kv.lean" <<EOF
-import Millipede.Examples.KvServer
+import Millipede.Examples.Kv.KvServer
 mp emit Millipede.Lib.Bytes "$clean/kv/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/kv/writer.o"
 mp emit Millipede.Lib.Mono "$clean/kv/mono.o"
 mp emit Millipede.Lib.Map "$clean/kv/map.o"
 mp emit Millipede.Lib.Links "$clean/kv/links.o"
-mp emit Millipede.Examples.LruCache "$clean/kv/lrucache.o"
-mp emit Millipede.Examples.WireA "$clean/kv/wirea.o"
-mp emit Millipede.Examples.KvProto "$clean/kv/kvproto.o"
-mp emit Millipede.Examples.KvStore "$clean/kv/kvstore.o"
-mp emit Millipede.Examples.KvServer "$clean/kv/kvserver.o"
+mp emit Millipede.Examples.Lru.LruCache "$clean/kv/lrucache.o"
+mp emit Millipede.Examples.Features.WireA "$clean/kv/wirea.o"
+mp emit Millipede.Examples.Kv.KvProto "$clean/kv/kvproto.o"
+mp emit Millipede.Examples.Kv.KvStore "$clean/kv/kvstore.o"
+mp emit Millipede.Examples.Kv.KvServer "$clean/kv/kvserver.o"
 mp build Millipede.Examples.Kv.kv "$clean/kv/kv.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/kvclient.lean" <<EOF
-import Millipede.Examples.KvClient
-mp emit Millipede.Examples.KvClient "$clean/kvclient/kvclient.o"
+import Millipede.Examples.Kv.KvClient
+mp emit Millipede.Examples.Kv.KvClient "$clean/kvclient/kvclient.o"
 mp build Millipede.Examples.Kv.Client.kvClient "$clean/kvclient/kvClient.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/crc.lean" <<EOF
-import Millipede.Examples.CrcRecords
-mp emit Millipede.Examples.Ipv4 "$clean/crc/ipv4.o"
-mp emit Millipede.Examples.Udp "$clean/crc/udp.o"
-mp emit Millipede.Examples.CrcRecords "$clean/crc/crcrecords.o"
+import Millipede.Examples.Net.CrcRecords
+mp emit Millipede.Examples.Net.Ipv4 "$clean/crc/ipv4.o"
+mp emit Millipede.Examples.Net.Udp "$clean/crc/udp.o"
+mp emit Millipede.Examples.Net.CrcRecords "$clean/crc/crcrecords.o"
 mp build Millipede.Examples.CrcRecords.crcRecords "$clean/crc/crcRecords.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/cat.lean" <<EOF
-import Millipede.Examples.Cat
+import Millipede.Examples.Small.Cat
 mp emit Millipede.Lib.Io "$clean/cat/io.o"
 mp emit Millipede.Lib.Args "$clean/cat/args.o"
-mp emit Millipede.Examples.Cat "$clean/cat/cat.o"
+mp emit Millipede.Examples.Small.Cat "$clean/cat/cat.o"
 mp build Millipede.Examples.Cat.cat "$clean/cat/cat.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/sums.lean" <<EOF
-import Millipede.Examples.Sums
+import Millipede.Examples.Sums.Sums
 mp emit Millipede.Lib.Bytes "$clean/sums/bytes.o"
-mp emit Millipede.Examples.Ipv4 "$clean/sums/ipv4.o"
-mp emit Millipede.Examples.Udp "$clean/sums/udp.o"
+mp emit Millipede.Examples.Net.Ipv4 "$clean/sums/ipv4.o"
+mp emit Millipede.Examples.Net.Udp "$clean/sums/udp.o"
 mp emit Millipede.Lib.Io "$clean/sums/io.o"
 mp emit Millipede.Lib.Args "$clean/sums/args.o"
-mp emit Millipede.Examples.SumAdler "$clean/sums/sumadler.o"
-mp emit Millipede.Examples.SumFnv "$clean/sums/sumfnv.o"
-mp emit Millipede.Examples.SumHex "$clean/sums/sumhex.o"
-mp emit Millipede.Examples.Sums "$clean/sums/sums.o"
+mp emit Millipede.Examples.Sums.SumAdler "$clean/sums/sumadler.o"
+mp emit Millipede.Examples.Sums.SumFnv "$clean/sums/sumfnv.o"
+mp emit Millipede.Examples.Sums.SumHex "$clean/sums/sumhex.o"
+mp emit Millipede.Examples.Sums.Sums "$clean/sums/sums.o"
 mp build Millipede.Examples.Sums.sums "$clean/sums/sums.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/echo.lean" <<EOF
-import Millipede.Examples.UdpEcho
+import Millipede.Examples.Net.UdpEcho
 mp build Millipede.Examples.UdpEcho.udpEcho "$clean/echo/udpEcho.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/wg.lean" <<EOF
-import Millipede.Examples.Wg
+import Millipede.Examples.Wg.Wg
 mp emit Millipede.Lib.Io "$clean/wg/io.o"
 mp emit Millipede.Lib.Args "$clean/wg/args.o"
 mp emit Millipede.Lib.Bytes "$clean/wg/bytes.o"
-mp emit Millipede.Examples.CtA "$clean/wg/cta.o"
-mp emit Millipede.Examples.Poly1305 "$clean/wg/poly1305.o"
-mp emit Millipede.Examples.Aead "$clean/wg/aead.o"
-mp emit Millipede.Examples.Blake2s "$clean/wg/blake2s.o"
-mp emit Millipede.Examples.Hkdf "$clean/wg/hkdf.o"
-mp emit Millipede.Examples.Field25519 "$clean/wg/field25519.o"
-mp emit Millipede.Examples.X25519 "$clean/wg/x25519.o"
-mp emit Millipede.Examples.WgNoise "$clean/wg/wgnoise.o"
-mp emit Millipede.Examples.WgRoute "$clean/wg/wgroute.o"
-mp emit Millipede.Examples.WgText "$clean/wg/wgtext.o"
-mp emit Millipede.Examples.WgConfig "$clean/wg/wgconfig.o"
-mp emit Millipede.Examples.WgCookie "$clean/wg/wgcookie.o"
-mp emit Millipede.Examples.WgReplay "$clean/wg/wgreplay.o"
-mp emit Millipede.Examples.WgHandshake "$clean/wg/wghandshake.o"
-mp emit Millipede.Examples.WgResponder "$clean/wg/wgresponder.o"
-mp emit Millipede.Examples.WgTransport "$clean/wg/wgtransport.o"
-mp emit Millipede.Examples.WgIo "$clean/wg/wgio.o"
-mp emit Millipede.Examples.WgSend "$clean/wg/wgsend.o"
-mp emit Millipede.Examples.WgRecv "$clean/wg/wgrecv.o"
-mp emit Millipede.Examples.WgTimers "$clean/wg/wgtimers.o"
-mp emit Millipede.Examples.WgTable "$clean/wg/wgtable.o"
-mp emit Millipede.Examples.WgSetup "$clean/wg/wgsetup.o"
-mp emit Millipede.Examples.Wg "$clean/wg/wg.o"
+mp emit Millipede.Examples.Crypto.CtA "$clean/wg/cta.o"
+mp emit Millipede.Examples.Crypto.Poly1305 "$clean/wg/poly1305.o"
+mp emit Millipede.Examples.Crypto.Aead "$clean/wg/aead.o"
+mp emit Millipede.Examples.Crypto.Blake2s "$clean/wg/blake2s.o"
+mp emit Millipede.Examples.Crypto.Hkdf "$clean/wg/hkdf.o"
+mp emit Millipede.Examples.Crypto.Field25519 "$clean/wg/field25519.o"
+mp emit Millipede.Examples.Crypto.X25519 "$clean/wg/x25519.o"
+mp emit Millipede.Examples.Wg.WgNoise "$clean/wg/wgnoise.o"
+mp emit Millipede.Examples.Wg.WgRoute "$clean/wg/wgroute.o"
+mp emit Millipede.Examples.Wg.WgText "$clean/wg/wgtext.o"
+mp emit Millipede.Examples.Wg.WgConfig "$clean/wg/wgconfig.o"
+mp emit Millipede.Examples.Wg.WgCookie "$clean/wg/wgcookie.o"
+mp emit Millipede.Examples.Wg.WgReplay "$clean/wg/wgreplay.o"
+mp emit Millipede.Examples.Wg.WgHandshake "$clean/wg/wghandshake.o"
+mp emit Millipede.Examples.Wg.WgResponder "$clean/wg/wgresponder.o"
+mp emit Millipede.Examples.Wg.WgTransport "$clean/wg/wgtransport.o"
+mp emit Millipede.Examples.Wg.WgIo "$clean/wg/wgio.o"
+mp emit Millipede.Examples.Wg.WgSend "$clean/wg/wgsend.o"
+mp emit Millipede.Examples.Wg.WgRecv "$clean/wg/wgrecv.o"
+mp emit Millipede.Examples.Wg.WgTimers "$clean/wg/wgtimers.o"
+mp emit Millipede.Examples.Wg.WgTable "$clean/wg/wgtable.o"
+mp emit Millipede.Examples.Wg.WgSetup "$clean/wg/wgsetup.o"
+mp emit Millipede.Examples.Wg.Wg "$clean/wg/wg.o"
 mp build Millipede.Examples.Wg.wg "$clean/wg/wg.run" c ["$work/sys.o"]
 EOF
 cat >"$lean_dir/lz4c.lean" <<EOF
-import Millipede.Examples.Lz4
+import Millipede.Examples.Lz4.Lz4
 mp build Millipede.Examples.Lz4.lz4c "$clean/lz4/lz4c.run" c ["$work/bufio.o"]
 EOF
 cat >"$lean_dir/lz4d.lean" <<EOF
-import Millipede.Examples.Lz4
+import Millipede.Examples.Lz4.Lz4
 mp build Millipede.Examples.Lz4.lz4d "$clean/lz4/lz4d.run" c ["$work/bufio.o"]
 EOF
 cat >"$lean_dir/gunzip.lean" <<EOF
-import Millipede.Examples.GzipTool
+import Millipede.Examples.Gzip.GzipTool
 mp emit Millipede.Lib.Bytes "$clean/gzip/bytes.o"
 mp emit Millipede.Lib.Writer "$clean/gzip/writer.o"
 mp emit Millipede.Lib.BitCursor "$clean/gzip/bitcursor.o"
-mp emit Millipede.Examples.Ipv4 "$clean/gzip/ipv4.o"
-mp emit Millipede.Examples.Udp "$clean/gzip/udp.o"
-mp emit Millipede.Examples.Lz4Encode "$clean/gzip/lz4encode.o"
-mp emit Millipede.Examples.Huffman "$clean/gzip/huffman.o"
-mp emit Millipede.Examples.Inflate "$clean/gzip/inflate.o"
-mp emit Millipede.Examples.Gzip "$clean/gzip/gzip.o"
-mp emit Millipede.Examples.Deflate "$clean/gzip/deflate.o"
-mp emit Millipede.Examples.GzipTool "$clean/gzip/gziptool.o"
+mp emit Millipede.Examples.Net.Ipv4 "$clean/gzip/ipv4.o"
+mp emit Millipede.Examples.Net.Udp "$clean/gzip/udp.o"
+mp emit Millipede.Examples.Lz4.Lz4Encode "$clean/gzip/lz4encode.o"
+mp emit Millipede.Examples.Gzip.Huffman "$clean/gzip/huffman.o"
+mp emit Millipede.Examples.Gzip.Inflate "$clean/gzip/inflate.o"
+mp emit Millipede.Examples.Gzip.Gzip "$clean/gzip/gzip.o"
+mp emit Millipede.Examples.Gzip.Deflate "$clean/gzip/deflate.o"
+mp emit Millipede.Examples.Gzip.GzipTool "$clean/gzip/gziptool.o"
 mp build Millipede.Examples.Deflate.gunzip "$clean/gzip/gunzip.run" c ["$work/bufio.o"]
 EOF
 cat >"$lean_dir/gzip.lean" <<EOF
-import Millipede.Examples.GzipTool
+import Millipede.Examples.Gzip.GzipTool
 mp build Millipede.Examples.Deflate.gzip "$clean/gzip/c/gzip.run" c ["$work/bufio.o"]
 EOF
 cat >"$lean_dir/targets.lean" <<EOF
-import Millipede.Examples.GenericC
+import Millipede.Examples.Features.GenericC
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
 mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/arm64-macos" unproved target "arm64-macos"
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-windows.exe" unproved target "x86_64-windows"
 EOF
-printf 'import Millipede.Examples.Seeded\nmp emit Millipede.Examples.Seeded "%s"\n' \
+printf 'import Millipede.Examples.Small.Seeded\nmp emit Millipede.Examples.Small.Seeded "%s"\n' \
   "$work/seeded.o" >"$lean_dir/seeded.lean"
-printf 'import Millipede.Examples.Upper\nmp build Millipede.Examples.upper "%s" target "aarch64-linux"\n' \
+printf 'import Millipede.Examples.Small.Upper\nmp build Millipede.Examples.upper "%s" target "aarch64-linux"\n' \
   "$work/refused" >"$lean_dir/refused.lean"
 
 # Run one Lean file from $lean_dir, capturing errors on failure.
@@ -571,7 +571,7 @@ run_target() { timeout 20 $2 "$clean/targets/$1" 2>&1; echo "exit $?"; }
 
 # Launch every emit/build job directly from the parent shell so every `wait` operates on direct children.
 (
-  for source in Millipede/Examples/*.lean Millipede/Lib/*.lean; do
+  for source in Millipede/Examples/*/*.lean Millipede/Lib/*.lean; do
     ir=.lake/build/lib/lean/${source%.lean}.ir
     if [ ! -e "$ir" ]; then
       echo "test-examples: $ir is missing"

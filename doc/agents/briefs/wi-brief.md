@@ -2,7 +2,7 @@ You are WI. Your job is to rewrite the WireGuard configuration parser of Millipe
 
 ## Why
 
-The owner read `Examples/WgText.lean` and `Examples/WgConfig.lean` and found them written as near-assembly C. The functions:
+The owner read `Examples/Wg/WgText.lean` and `Examples/Wg/WgConfig.lean` and found them written as near-assembly C. The functions:
 
 - pass plain `usize` positions `a`/`b` into a fixed `&Arr UInt8 textSize`, where the language has slices and cursors;
 - return sentinel numbers (`notNumber`, `0x1000000`, `64`, `false`), where it has `Result`;

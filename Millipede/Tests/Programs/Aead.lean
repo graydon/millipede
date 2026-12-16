@@ -1,14 +1,14 @@
 module
 
-public import Millipede.Examples.Aead
+public import Millipede.Examples.Crypto.Aead
 
 /-!
 # Tests of ChaCha20-Poly1305
 
-The specification of `Examples/Rfc8439.lean` gives the test vectors of RFC 8439: the encryption of
+The specification of `Examples/Crypto/Rfc8439.lean` gives the test vectors of RFC 8439: the encryption of
 section 2.4.2, the tag of section 2.5.2, and the sealing and opening of section 2.8.2, whose tag
 changed in one byte fails to open. `scripts/test-examples.sh` runs the compiled program of
-`Examples/Aead.lean` on the same inputs and on others against OpenSSL.
+`Examples/Crypto/Aead.lean` on the same inputs and on others against OpenSSL.
 
 Constant-time mode refuses the two mistakes an implementation of the construction is likeliest to
 make: a tag comparison that stops at the first difference, and plaintext written out as public.

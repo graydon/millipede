@@ -86,12 +86,12 @@ implementations each is tested against.
 - `GzipRoot` carries a `done` field so `gzip_encodes` separates terminated streams reaching `exit`
   from running prefixes, and `gzipStep` splits non-empty block compression in `gzipBlock` from stream
   finalization in `gzipFinish` so the two paths keep separate proof obligations and elaborate fast.
-- On the decoding side, `Examples/Huffman.lean` proves `Deflate.fromLengths`,
+- On the decoding side, `Examples/Gzip/Huffman.lean` proves `Deflate.fromLengths`,
   `Deflate.Huffman.search_correct` and `Deflate.Huffman.decode_correct` against
-  `Deflate.Spec.decodeSymbol`, and `Examples/InflateProof.lean` proves
+  `Deflate.Spec.decodeSymbol`, and `Examples/Gzip/InflateProof.lean` proves
   `Deflate.inflate_runSliding_correct`, `Deflate.inflate_runSliding_some_iff` and
   `Deflate.inflate_runSliding_none_iff`, showing full equivalence between `Deflate.runSliding` and
-  `Deflate.Spec.inflate`. The gzip member reader `readMember` in `Examples/Gzip.lean` remains proved
+  `Deflate.Spec.inflate`. The gzip member reader `readMember` in `Examples/Gzip/Gzip.lean` remains proved
   safe rather than against `Deflate.Spec`.
 
 ## ChaCha20-Poly1305
@@ -169,7 +169,7 @@ implementations each is tested against.
 
 ## WireGuard against boringtun
 
-- `wg IFNAME CONFIG` of `Examples/Wg.lean` is a WireGuard endpoint for up to 16 peers, a tunnel
+- `wg IFNAME CONFIG` of `Examples/Wg/Wg.lean` is a WireGuard endpoint for up to 16 peers, a tunnel
   endpoint that runs until it is killed or its device is closed. `CONFIG` is in the format of
   `wg setconf`, and a `wg-quick` file loads too, its extra keys ignored. The device is the TUN
   interface `IFNAME`, made with `/dev/net/tun` and `TUNSETIFF`, or an inherited descriptor that the

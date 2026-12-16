@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Examples.KvSession
+public import Millipede.Examples.Kv.KvSession
 
 /-!
 # Tests of the two projections of the key-value protocol

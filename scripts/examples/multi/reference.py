@@ -1,4 +1,4 @@
-"""The reference behaviour of the program `multi` of Millipede/Examples/MultiMain.lean: for each
+"""The reference behaviour of the program `multi` of Millipede/Examples/Features/MultiMain.lean: for each
 line of standard input, the number its decimal digits spell, wrapping at 2^64, modulo 1000, as
 three digits and a newline; a last line without a newline is ignored, and the exit status is the
 number of lines modulo 256."""

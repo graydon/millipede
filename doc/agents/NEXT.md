@@ -19,7 +19,7 @@ arguments at the static bounds of what the calls pass when that is less, `Driver
   against `Core.Decl.sizeCost`, once the elaborator sees the driver's declaration and a clause's
   named quantities map to argument sizes.
 - The coefficient for each unit of cost, 32768 for each element of the CRC-32 of
-  `Examples/Udp.lean`, is `Link.machineBound`'s `span · 2 · length`, because `Backend.SelStep`'s
+  `Examples/Net/Udp.lean`, is `Link.machineBound`'s `span · 2 · length`, because `Backend.SelStep`'s
   `Reaches` bounds each step of Lin by twice the whole selected code. A bound for each Lin
   instruction from the code it selects to would replace the code's length by the longest
   instruction's, and would make a function of straight-line code, such as the 2^29 steps of

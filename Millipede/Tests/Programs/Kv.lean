@@ -1,11 +1,11 @@
 module
 
-public import Millipede.Examples.KvServer
+public import Millipede.Examples.Kv.KvServer
 
 /-!
 # Tests of the key-value server's protocol
 
-The monitor `protocol` of `Examples/KvProto.lean` accepts the greeting, a request and its response,
+The monitor `protocol` of `Examples/Kv/KvProto.lean` accepts the greeting, a request and its response,
 and an exit between frames. It refuses a response before its request is read, a second response,
 a read while a response is owed, and every event but an exit after the server closes.
 -/

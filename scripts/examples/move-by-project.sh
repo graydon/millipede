@@ -32,14 +32,14 @@ table='
 Wg: Wg*
 Crypto: Rfc8439 CtA CtB AeadFacts Poly1305 Aead AeadProof Record Rfc7693 Blake2s Hkdf Rfc7748 Field25519 X25519
 Lz4: Lz4*
-Gzip: Huffman Inflate Deflate* Gzip*
+Gzip: Huffman Inflate* Deflate* Gzip*
 Kv: Kv*
 Lru: Lru*
 Net: Ipv4 Udp UdpEcho CrcRecords
 Sums: Sums SumAdler SumFnv SumHex
 Servers: LineProto LineServer Sessions SessionServer ConnA ConnB TimerA TimerB Meter MeterLog
 Small: Basic Bounds Tokens Seeded Cat Upper CapUpper Http
-Features: MultiA MultiB MultiMain MultiImporter MultiSame MultiCiteA MultiCiteB MultiCiteH MultiIdxA MultiIdxB MultiIdxC GenericA GenericB GenericC StackA StackB StackC CodecA CodecB CursorA CursorB WireA WireB
+Features: MultiA MultiB MultiMain MultiImporter MultiSame MultiCiteA MultiCiteB MultiCiteH MultiIdxA MultiIdxB MultiIdxC MultiPrivA MultiPrivB GenericA GenericB GenericC StackA StackB StackC CodecA CodecB CursorA CursorB WireA WireB
 '
 
 # one line "Dir Module" for each module of the table that the tree holds

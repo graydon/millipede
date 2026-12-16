@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The test of the WireGuard peer `wg` of Millipede/Examples/Wg.lean on real TUN interfaces, which
+# The test of the WireGuard peer `wg` of Millipede/Examples/Wg/Wg.lean on real TUN interfaces, which
 # scripts/test-examples.sh does not run, because it needs the capability CAP_NET_ADMIN. It is safe
 # to run on a desktop with sudo: it touches only the interfaces it creates, named mpwg0, mpwg1 and
 # so on, refuses to start when one of them already exists, refuses a test network that is already
@@ -109,12 +109,12 @@ for tool in lake cargo gcc ping ip; do
 done
 
 echo "tun-test: building wg and the harness as ${SUDO_USER:-$(id -un)}"
-as_user lake build Millipede.Examples.Wg >"$work/build.log" 2>&1 \
+as_user lake build Millipede.Examples.Wg.Wg >"$work/build.log" 2>&1 \
   || { keep=1; echo "tun-test: lake build failed: $(tail -5 "$work/build.log")"; exit 1; }
 as_user gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables \
   -fcf-protection=none -c -o "$work/sys.o" scripts/examples/sys.c \
   || { keep=1; echo "tun-test: gcc failed on sys.c"; exit 1; }
-as_user sh -c 'printf "import Millipede.Examples.Wg\nmp build Millipede.Examples.Wg.wg \"%s\" c [\"%s\"]\n" "$1/mpwg" "$1/sys.o" >"$1/build.lean"' sh "$work"
+as_user sh -c 'printf "import Millipede.Examples.Wg.Wg\nmp build Millipede.Examples.Wg.wg \"%s\" c [\"%s\"]\n" "$1/mpwg" "$1/sys.o" >"$1/build.lean"' sh "$work"
 as_user lake env lean "$work/build.lean" >"$work/link.log" 2>&1 \
   || { keep=1; echo "tun-test: the link failed: $(cat "$work/link.log")"; exit 1; }
 # one build directory per checkout, as scripts/test-examples.sh keeps, so a worktree never runs

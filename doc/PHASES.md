@@ -397,7 +397,7 @@ accepts any term that is still a `Core.Fn`, so it cannot catch a wrong number or
 of a list dropped or reordered, a Boolean flipped or another constructor of the right type. Each
 copy is tested on its own, and no test compares the two. `Millipede/Tests/MetaPlaceA.lean` runs
 `f.core` in the kernel with `decide` on concrete arguments, and `scripts/test-examples.sh` runs the
-compiled code of the functions of `Millipede/Examples/Basic.lean`, of the cursor parsers, of the
+compiled code of the functions of `Millipede/Examples/Small/Basic.lean`, of the cursor parsers, of the
 arenas and of the example reactors on input corpora, and compares their output with an independent
 reference, `scripts/examples/reference.py`, or with liblz4 and OpenSSL.
 
@@ -732,7 +732,7 @@ importer reads only declarations. `mp` commands refuse to run in a module that u
 | name | where |
 |---|---|
 | `Core.Decl`, `Core.Interface` | `Millipede/Core/Decl.lean` |
-| the tests of what an importer sees | `Millipede/Examples/MultiImporter.lean`, `scripts/test-multimodule.sh` |
+| the tests of what an importer sees | `Millipede/Examples/Features/MultiImporter.lean`, `scripts/test-multimodule.sh` |
 | what an importer sees, and what a proof may cite | the module doc of `Millipede/Meta/Command.lean` |
 | the design of modules and declarations | `doc/agents/DESIGN.md`, the section on modules and declarations |
 | the refusal of `import all` | `doc/decisions.md`, Modularity |

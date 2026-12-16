@@ -1,19 +1,19 @@
 module
 
-public import Millipede.Examples.GzipTool
-public import Millipede.Examples.GzipSpec
+public import Millipede.Examples.Gzip.GzipTool
+public import Millipede.Examples.Gzip.GzipSpec
 
 /-!
 # Tests of DEFLATE and gzip
 
-The decoder `inflate` of `Examples/Inflate.lean` and the reader `readMember` of
-`Examples/Gzip.lean` are safe on every input: their preconditions bound the room in the window and
+The decoder `inflate` of `Examples/Gzip/Inflate.lean` and the reader `readMember` of
+`Examples/Gzip/Gzip.lean` are safe on every input: their preconditions bound the room in the window and
 say nothing of the bytes. The tables the decoder and the compressor read are computed from the
 lists of RFC 1951 when their modules are elaborated, and the tests below check entries of them
 against values the RFC gives, so a wrong entry in a list is caught here as well as by
 `scripts/test-examples.sh`.
 
-The specification of `Examples/DeflateSpec.lean` and `Examples/GzipSpec.lean` is checked against
+The specification of `Examples/Gzip/DeflateSpec.lean` and `Examples/Gzip/GzipSpec.lean` is checked against
 streams that zlib and Python's `gzip` module wrote: a block of fixed codes, a stored block, a
 block of dynamic codes and a gzip member, each of which it decodes to the bytes compressed, and the
 member with a wrong CRC, which it rejects.

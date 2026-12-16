@@ -2,7 +2,7 @@
 # The elaboration time of two large modules, compared with the stored times in
 # scripts/meta/elab-time.txt: one function of 160 word statements, and one of 40 `if`s, which
 # scripts/bench/gen.py writes. Each module is elaborated as lake elaborates
-# Millipede.Examples.Basic, and the test fails when one takes more than 1.3 times its stored time,
+# Millipede.Examples.Small.Basic, and the test fails when one takes more than 1.3 times its stored time,
 # so that a change to the elaborator that makes it slower is noticed. `--update` stores the times
 # measured.
 #
@@ -14,7 +14,7 @@ stored=scripts/meta/elab-time.txt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 lean=$(lake env which lean) || exit 1
-lake build Millipede.Examples.Basic >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
+lake build Millipede.Examples.Small.Basic >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
 python3 scripts/bench/gen.py Line 170 160 line >"$work/Line.lean"
 python3 scripts/bench/gen.py Ifs 170 160 ifs >"$work/Ifs.lean"
 # both modules at once, each with its own setup, its time in seconds in its own file

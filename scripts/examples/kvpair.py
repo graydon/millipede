@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the key-value client of Millipede/Examples/KvClient.lean against the server of
+"""Run the key-value client of Millipede/Examples/Kv/KvClient.lean against the server of
 KvServer.lean. `kvpair.py SERVER CLIENT [FLIP]` starts both executables and relays the bytes
 between them through pipes, one direction per thread, recording each. It prints the exit status of
 each program and whether the server's output is what `reference.py kv` gives for the bytes the

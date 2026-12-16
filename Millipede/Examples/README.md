@@ -30,20 +30,20 @@ These modules are each a small program or a check of one feature in one module.
 
 | file | role |
 |---|---|
-| `Basic.lean` | five small functions, four with contracts, called from C by `harness.c` and timed by `scripts/bench.sh` |
-| `Upper.lean` | `upper`, which copies its input in upper case, and the externs that `Http` uses too |
-| `CapUpper.lean` | `capUpper`, the same through capability tokens |
-| `Http.lean` | `http`, a minimal HTTP responder |
-| `Cat.lean` | `cat`, which copies a block of 4096 bytes at a time |
-| `Bounds.lean` | a call of a C function that returns a structure through a hidden pointer, on three targets |
-| `Tokens.lean` | a linear token in a reactor's root |
-| `Seeded.lean` | `kindOf`, `upperOf` and `verdict` with a bug each, under the right functions' names |
+| `Small/Basic.lean` | five small functions, four with contracts, called from C by `harness.c` and timed by `scripts/bench.sh` |
+| `Small/Upper.lean` | `upper`, which copies its input in upper case, and the externs that `Http` uses too |
+| `Small/CapUpper.lean` | `capUpper`, the same through capability tokens |
+| `Small/Http.lean` | `http`, a minimal HTTP responder |
+| `Small/Cat.lean` | `cat`, which copies a block of 4096 bytes at a time |
+| `Small/Bounds.lean` | a call of a C function that returns a structure through a hidden pointer, on three targets |
+| `Small/Tokens.lean` | a linear token in a reactor's root |
+| `Small/Seeded.lean` | `kindOf`, `upperOf` and `verdict` with a bug each, under the right functions' names |
 
 `scripts/test-examples.sh` runs `Basic`'s functions on the corpora `kindOf`, `capped`, `checksum`,
 `isqrt` and `countAbove`, runs `upper`, `capUpper` and `http` on `scripts/examples/upper` and
-`scripts/examples/http`, and copies a file of 3 MiB through `cat`. It links `Seeded.lean`'s object in
+`scripts/examples/http`, and copies a file of 3 MiB through `cat`. It links `Small/Seeded.lean`'s object in
 place of the right functions and requires that the runs then fail. `scripts/lib/scan-seeds.sh`,
-which `scripts/test-scan-seeds.sh` runs, plants a module that imports `Tokens.lean` and erases its
+which `scripts/test-scan-seeds.sh` runs, plants a module that imports `Small/Tokens.lean` and erases its
 linear instance, which the scan must report.
 
 ## Features across modules
@@ -53,19 +53,19 @@ its callees only through their declarations. The table groups them by name.
 
 | file | role |
 |---|---|
-| `MultiA.lean`, `MultiB.lean`, `MultiMain.lean` | `multi`, a program of three modules, with an `inline` helper and one seen by its declaration |
-| `MultiImporter.lean` | what an importer sees of an imported function: its declaration, and no body |
-| `MultiSame.lean` | what a function sees of another function of its own module |
-| `MultiCiteA.lean`, `MultiCiteH.lean`, `MultiCiteB.lean` | a proof may cite another module's function only through its contract theorems |
-| `MultiIdxA.lean`, `MultiIdxB.lean`, `MultiIdxC.lean` | type indices, units and linear tokens across modules |
-| `GenericA.lean`, `GenericB.lean`, `GenericC.lean` | `generic`, whose generic functions are compiled once per instance in their own unit |
-| `StackA.lean`, `StackB.lean`, `StackC.lean` | `stack`, a generic stack whose instances call further instances |
-| `CodecA.lean`, `CodecB.lean` | `codec`, generic functions over writers and cursors at a structure and at bytes |
-| `CursorA.lean`, `CursorB.lean` | parsers over a cursor whose window only narrows |
-| `WireA.lean`, `WireB.lean` | serialisers of DNS-style responses through writers, and `be16`, which the key-value server's protocol uses |
+| `Features/MultiA.lean`, `Features/MultiB.lean`, `Features/MultiMain.lean` | `multi`, a program of three modules, with an `inline` helper and one seen by its declaration |
+| `Features/MultiImporter.lean` | what an importer sees of an imported function: its declaration, and no body |
+| `Features/MultiSame.lean` | what a function sees of another function of its own module |
+| `Features/MultiCiteA.lean`, `Features/MultiCiteH.lean`, `Features/MultiCiteB.lean` | a proof may cite another module's function only through its contract theorems |
+| `Features/MultiIdxA.lean`, `Features/MultiIdxB.lean`, `Features/MultiIdxC.lean` | type indices, units and linear tokens across modules |
+| `Features/GenericA.lean`, `Features/GenericB.lean`, `Features/GenericC.lean` | `generic`, whose generic functions are compiled once per instance in their own unit |
+| `Features/StackA.lean`, `Features/StackB.lean`, `Features/StackC.lean` | `stack`, a generic stack whose instances call further instances |
+| `Features/CodecA.lean`, `Features/CodecB.lean` | `codec`, generic functions over writers and cursors at a structure and at bytes |
+| `Features/CursorA.lean`, `Features/CursorB.lean` | parsers over a cursor whose window only narrows |
+| `Features/WireA.lean`, `Features/WireB.lean` | serialisers of DNS-style responses through writers, and `be16`, which the key-value server's protocol uses |
 
-The functions' contracts are proved, and `MultiSame.lean`, `MultiImporter.lean`, `MultiCiteB.lean`,
-`MultiIdxB.lean` and `MultiIdxC.lean` check with `#guard_msgs` that the elaborator refuses what a
+The functions' contracts are proved, and `Features/MultiSame.lean`, `Features/MultiImporter.lean`, `Features/MultiCiteB.lean`,
+`Features/MultiIdxB.lean` and `Features/MultiIdxC.lean` check with `#guard_msgs` that the elaborator refuses what a
 module may not do or see. `Millipede/Tests/Programs/GenericHeadline.lean` decides the
 premises of the headline theorem for `generic`, `stack` and `codec`.
 
@@ -85,29 +85,29 @@ are these.
 
 | file | role |
 |---|---|
-| `Rfc8439.lean` | ChaCha20, Poly1305 and the AEAD as RFC 8439 specifies them |
-| `CtA.lean` | constant-time masks, selection and comparison, and the ChaCha20 block function |
-| `CtB.lean` | toy message tags checked with `CtA`'s functions through their declarations, and a send of a key that the label check refuses |
-| `AeadFacts.lean` | facts about RFC 8439 in the shapes that the loops of `Poly1305` and `Aead` need |
-| `Poly1305.lean` | Poly1305 in limbs of 26 bits |
-| `Aead.lean` | ChaCha20-Poly1305 sealing and opening |
-| `AeadProof.lean` | a sealed message opens to its plaintext |
-| `Record.lean` | a record layer that opens sealed records in place into a receive buffer |
-| `Rfc7693.lean` | BLAKE2s as RFC 7693 specifies it |
-| `Blake2s.lean` | BLAKE2s, generic over a label of secrecy |
-| `Hkdf.lean` | HMAC-BLAKE2s and WireGuard's key derivation |
-| `Rfc7748.lean` | X25519 as RFC 7748 specifies it |
-| `Field25519.lean` | arithmetic modulo `2^255 - 19` in five limbs of 51 bits |
-| `X25519.lean` | the Montgomery ladder of X25519 |
+| `Crypto/Rfc8439.lean` | ChaCha20, Poly1305 and the AEAD as RFC 8439 specifies them |
+| `Crypto/CtA.lean` | constant-time masks, selection and comparison, and the ChaCha20 block function |
+| `Crypto/CtB.lean` | toy message tags checked with `CtA`'s functions through their declarations, and a send of a key that the label check refuses |
+| `Crypto/AeadFacts.lean` | facts about RFC 8439 in the shapes that the loops of `Poly1305` and `Aead` need |
+| `Crypto/Poly1305.lean` | Poly1305 in limbs of 26 bits |
+| `Crypto/Aead.lean` | ChaCha20-Poly1305 sealing and opening |
+| `Crypto/AeadProof.lean` | a sealed message opens to its plaintext |
+| `Crypto/Record.lean` | a record layer that opens sealed records in place into a receive buffer |
+| `Crypto/Rfc7693.lean` | BLAKE2s as RFC 7693 specifies it |
+| `Crypto/Blake2s.lean` | BLAKE2s, generic over a label of secrecy |
+| `Crypto/Hkdf.lean` | HMAC-BLAKE2s and WireGuard's key derivation |
+| `Crypto/Rfc7748.lean` | X25519 as RFC 7748 specifies it |
+| `Crypto/Field25519.lean` | arithmetic modulo `2^255 - 19` in five limbs of 51 bits |
+| `Crypto/X25519.lean` | the Montgomery ladder of X25519 |
 
-The contracts state the RFCs' functions. That of `chachaBlock` in `CtA.lean` is the block
-function, that of `polyBlock` in `Poly1305.lean` is one block of Poly1305 modulo `2^130 - 5` by the
-lemma `mulStep`, and that of `compress` in `Blake2s.lean` is RFC 7693's compression function.
+The contracts state the RFCs' functions. That of `chachaBlock` in `Crypto/CtA.lean` is the block
+function, that of `polyBlock` in `Crypto/Poly1305.lean` is one block of Poly1305 modulo `2^130 - 5` by the
+lemma `mulStep`, and that of `compress` in `Crypto/Blake2s.lean` is RFC 7693's compression function.
 `aeadSeal` and `aeadOpen` state the RFC's sealed message and opening, from `aeadSeal_eq` and
-`aeadOpen_eq` of `AeadFacts.lean`, and `aeadSeal_opens` in `AeadProof.lean` says that the bytes
+`aeadOpen_eq` of `Crypto/AeadFacts.lean`, and `aeadSeal_opens` in `Crypto/AeadProof.lean` says that the bytes
 `aeadSeal` writes open to the plaintext it was given.
 
-The field operations of `Field25519.lean` state their bounds and their result modulo the prime,
+The field operations of `Crypto/Field25519.lean` state their bounds and their result modulo the prime,
 from `limb_product` and `mulCols`. HMAC, the key derivation, the inversion, the conversions from
 and to bytes, and the ladder are tested and not proved.
 
@@ -121,37 +121,37 @@ check the three specifications against the RFCs' test vectors.
 `wg IFNAME CONFIG` is a WireGuard endpoint for up to 16 peers over UDP. It reads a configuration in
 the format of `wg setconf`, opens a TUN interface or an inherited descriptor, runs the handshake in
 both roles, seals and opens transport messages, routes packets by each peer's `AllowedIPs`, and
-keeps the timers of the WireGuard paper. Its cryptography is that of `Aead.lean`, `Blake2s.lean`,
-`Hkdf.lean` and `X25519.lean`.
+keeps the timers of the WireGuard paper. Its cryptography is that of `Crypto/Aead.lean`, `Crypto/Blake2s.lean`,
+`Crypto/Hkdf.lean` and `Crypto/X25519.lean`.
 
 The modules of the program are these, from the configuration up to the reactor.
 
 | file | role |
 |---|---|
-| `WgText.lean` | spans of the configuration's text, and the values read from them: base64 keys, numbers, addresses |
-| `WgConfig.lean` | the parser of the configuration file |
-| `WgRoute.lean` | the routing table of every peer's networks, with a lookup by longest prefix |
-| `WgNoise.lean` | the Noise IKpsk2 handshake as its initiator, over the primitives |
-| `WgHandshake.lean` | the initiation written and the response checked, for the initiator |
-| `WgResponder.lean` | the initiation taken and the response written, for the responder |
-| `WgCookie.lean` | cookie replies, XChaCha20-Poly1305 and the two MACs of a message |
-| `WgTransport.lean` | transport messages sealed and opened |
-| `WgReplay.lean` | the sliding window that accepts each counter at most once |
-| `WgProto.lean` | the monitor `protocol` over the program's events, and its per-peer view `peerMon` |
-| `WgIo.lean` | the root and the reads of the command line, the configuration, the clock and random bytes |
-| `WgSetup.lean` | the socket and the device opened, and the configuration loaded |
-| `WgSend.lean` | what a peer sends: transport messages, initiations and the line that starts a session |
-| `WgRecv.lean` | what a peer does with a datagram it receives |
-| `WgTimers.lean` | a peer's timers: retries, rekeys and keepalives |
-| `WgTable.lean` | the table of peers, and the dispatch of a datagram or a timer to one of them |
-| `Wg.lean` | the reactor `wg`, its `init` and its `step` |
+| `Wg/WgText.lean` | spans of the configuration's text, and the values read from them: base64 keys, numbers, addresses |
+| `Wg/WgConfig.lean` | the parser of the configuration file |
+| `Wg/WgRoute.lean` | the routing table of every peer's networks, with a lookup by longest prefix |
+| `Wg/WgNoise.lean` | the Noise IKpsk2 handshake as its initiator, over the primitives |
+| `Wg/WgHandshake.lean` | the initiation written and the response checked, for the initiator |
+| `Wg/WgResponder.lean` | the initiation taken and the response written, for the responder |
+| `Wg/WgCookie.lean` | cookie replies, XChaCha20-Poly1305 and the two MACs of a message |
+| `Wg/WgTransport.lean` | transport messages sealed and opened |
+| `Wg/WgReplay.lean` | the sliding window that accepts each counter at most once |
+| `Wg/WgProto.lean` | the monitor `protocol` over the program's events, and its per-peer view `peerMon` |
+| `Wg/WgIo.lean` | the root and the reads of the command line, the configuration, the clock and random bytes |
+| `Wg/WgSetup.lean` | the socket and the device opened, and the configuration loaded |
+| `Wg/WgSend.lean` | what a peer sends: transport messages, initiations and the line that starts a session |
+| `Wg/WgRecv.lean` | what a peer does with a datagram it receives |
+| `Wg/WgTimers.lean` | a peer's timers: retries, rekeys and keepalives |
+| `Wg/WgTable.lean` | the table of peers, and the dispatch of a datagram or a timer to one of them |
+| `Wg/Wg.lean` | the reactor `wg`, its `init` and its `step` |
 
-`wg_conforms` in `Wg.lean` carries the contracts of `wgInit` and `wgStep` to every prefix of the
-compiled program's trace. The trace is accepted by the monitor `protocol` of `WgProto.lean`, which
+`wg_conforms` in `Wg/Wg.lean` carries the contracts of `wgInit` and `wgStep` to every prefix of the
+compiled program's trace. The trace is accepted by the monitor `protocol` of `Wg/WgProto.lean`, which
 starts a session only after the handshake messages that allow it, and lets the counters of one
 session's transport messages only increase from 0 and stay below `rejectAfterMessages`, so no nonce
-repeats under a session's keys. The contracts of `WgReplay.lean` say that a counter is accepted at
-most once, which `keeps_after_move` supports, and the contract of `lookup` in `WgRoute.lean` says
+repeats under a session's keys. The contracts of `Wg/WgReplay.lean` say that a counter is accepted at
+most once, which `keeps_after_move` supports, and the contract of `lookup` in `Wg/WgRoute.lean` says
 that it gives the peer of the longest matching prefix, from `lookup_of_scanned` and
 `Longest.unique`. The responder's handshake and the cookies are tested and not proved.
 
@@ -164,20 +164,20 @@ gate.
 
 ## IPv4, UDP and CRC-32
 
-`Ipv4.lean` and `Udp.lean` are a piece of a network stack, and `Udp.lean` also holds the CRC-32 of
+`Net/Ipv4.lean` and `Net/Udp.lean` are a piece of a network stack, and `Net/Udp.lean` also holds the CRC-32 of
 IEEE 802.3 that the LZ4 frame, gzip and `sums` use. Two small programs run over them, as the
 table shows.
 
 | file | role |
 |---|---|
-| `Ipv4.lean` | the IPv4 header laid out as on the wire, its acceptance test and its checksum |
-| `Udp.lean` | the UDP header, its pseudo-header sum, and `crc32` over a table computed at elaboration |
-| `UdpEcho.lean` | `udpEcho PORT`, which sends each datagram back to its sender |
-| `CrcRecords.lean` | `crcRecords`, which writes the CRC-32 of each record of 64 bytes |
+| `Net/Ipv4.lean` | the IPv4 header laid out as on the wire, its acceptance test and its checksum |
+| `Net/Udp.lean` | the UDP header, its pseudo-header sum, and `crc32` over a table computed at elaboration |
+| `Net/UdpEcho.lean` | `udpEcho PORT`, which sends each datagram back to its sender |
+| `Net/CrcRecords.lean` | `crcRecords`, which writes the CRC-32 of each record of 64 bytes |
 
 The contract of `Ipv4.plain` states the acceptance test over the header's fields, and that of
 `crc32` states its result as a fold of the byte-at-a-time `crcUpdate`. The contract of `echoOnce`
-in `UdpEcho.lean` says that each step moves the monitor `echoProtocol` from waiting back to waiting,
+in `Net/UdpEcho.lean` says that each step moves the monitor `echoProtocol` from waiting back to waiting,
 or to closed when it exits.
 
 `scripts/test-examples.sh` drives `udpEcho` with `scripts/examples/udpecho.py` over the loopback
@@ -193,20 +193,20 @@ specification of the block format, in these modules.
 
 | file | role |
 |---|---|
-| `Lz4Spec.lean` | the block format as plain Lean: sequences, their bytes, and what a block decompresses to |
-| `Lz4SpecFacts.lean` | facts of the specification that the proofs of the decoder and the encoder use |
-| `Lz4DecodeProof.lean` | the decoder as a machine over the parts of a sequence |
-| `Lz4Decode.lean` | the block decoder `decodeBlock` |
-| `Lz4EncodeProof.lean` | the facts behind the encoder's loop invariant and size bound |
-| `Lz4Encode.lean` | the greedy block encoder `encodeBlock` |
-| `Lz4RoundTrip.lean` | the round trip of the two |
-| `Lz4Frame.lean` | the frame's header, blocks and CRC-32 trailer |
-| `Lz4.lean` | the reactors `lz4c` and `lz4d` |
+| `Lz4/Lz4Spec.lean` | the block format as plain Lean: sequences, their bytes, and what a block decompresses to |
+| `Lz4/Lz4SpecFacts.lean` | facts of the specification that the proofs of the decoder and the encoder use |
+| `Lz4/Lz4DecodeProof.lean` | the decoder as a machine over the parts of a sequence |
+| `Lz4/Lz4Decode.lean` | the block decoder `decodeBlock` |
+| `Lz4/Lz4EncodeProof.lean` | the facts behind the encoder's loop invariant and size bound |
+| `Lz4/Lz4Encode.lean` | the greedy block encoder `encodeBlock` |
+| `Lz4/Lz4RoundTrip.lean` | the round trip of the two |
+| `Lz4/Lz4Frame.lean` | the frame's header, blocks and CRC-32 trailer |
+| `Lz4/Lz4.lean` | the reactors `lz4c` and `lz4d` |
 
 The contract of `decodeBlock` says that it computes exactly `Spec.decompress`, for every input. The
 contract of `encodeBlock` says that an output with the room of `Spec.compressBound` is enough and
 that the block it writes is well formed and decodes to the input. `encode_decode` in
-`Lz4RoundTrip.lean` joins them: a block that `encodeBlock` wrote decompresses to its input.
+`Lz4/Lz4RoundTrip.lean` joins them: a block that `encodeBlock` wrote decompresses to its input.
 
 `scripts/test-examples.sh` sends each file of the corpus that `scripts/examples/lz4ref.py` writes
 through `lz4c` and then `lz4d`, compares frames with liblz4 when it is installed, and checks that
@@ -217,21 +217,21 @@ checks the decoder's precondition.
 
 `gunzip` decompresses a gzip file from standard input, and `gzip` compresses standard input into a
 gzip file of one member, with fixed Huffman codes. The compressor finds matches with `matchLength` of
-`Lz4Encode.lean`, and `gunzip` checks and `gzip` writes the CRC-32 of `Udp.lean`. The modules are
+`Lz4/Lz4Encode.lean`, and `gunzip` checks and `gzip` writes the CRC-32 of `Net/Udp.lean`. The modules are
 these.
 
 | file | role |
 |---|---|
-| `Huffman.lean` | canonical Huffman codes, decoded with a table of nine bits |
-| `Inflate.lean` | the DEFLATE decoder `inflate`, one part of a stream per call |
-| `Deflate.lean` | the compressor `packBlock`, one DEFLATE block at a time |
-| `Gzip.lean` | the gzip container: `readMember`, trailers and the window |
-| `GzipTool.lean` | the reactors `gunzip` and `gzip` |
-| `DeflateSpec.lean` | RFC 1951 as plain Lean: decoding a stream of bits, and writing blocks |
-| `GzipSpec.lean` | RFC 1952 as plain Lean: a member's header, body, CRC-32 and length |
-| `DeflateEncodeProof.lean` | fixed and stored blocks a compressor writes decode to their tokens |
-| `DeflateWriteProof.lean` | the bit writer's contracts as bits appended to the stream |
-| `GzipEncodeProof.lean` | CRC-32 equivalence, RFC 1952 member decoding and the gzip trace invariant |
+| `Gzip/Huffman.lean` | canonical Huffman codes, decoded with a table of nine bits |
+| `Gzip/Inflate.lean` | the DEFLATE decoder `inflate`, one part of a stream per call |
+| `Gzip/Deflate.lean` | the compressor `packBlock`, one DEFLATE block at a time |
+| `Gzip/Gzip.lean` | the gzip container: `readMember`, trailers and the window |
+| `Gzip/GzipTool.lean` | the reactors `gunzip` and `gzip` |
+| `Gzip/DeflateSpec.lean` | RFC 1951 as plain Lean: decoding a stream of bits, and writing blocks |
+| `Gzip/GzipSpec.lean` | RFC 1952 as plain Lean: a member's header, body, CRC-32 and length |
+| `Gzip/DeflateEncodeProof.lean` | fixed and stored blocks a compressor writes decode to their tokens |
+| `Gzip/DeflateWriteProof.lean` | the bit writer's contracts as bits appended to the stream |
+| `Gzip/GzipEncodeProof.lean` | CRC-32 equivalence, RFC 1952 member decoding and the gzip trace invariant |
 
 The decoder and the reader are proved safe on every input. The precondition of `inflate` bounds
 only the room in the window and says nothing of the bytes, and `readMember` has none. On the
@@ -245,21 +245,21 @@ emitted stream of the `gzip` reactor decodes by `Spec.gunzip` to standard input 
 
 `scripts/test-examples.sh` sends each file that `scripts/examples/gzipcorpus.py` writes through the
 system's gzip and these programs in both directions, and checks that corrupted files make `gunzip`
-exit with 1 or 2. A seeded `verdict` of `Seeded.lean` that accepts every trailer must be caught.
+exit with 1 or 2. A seeded `verdict` of `Small/Seeded.lean` that accepts every trailer must be caught.
 `Millipede/Tests/Programs/Deflate.lean` checks the preconditions and the tables against RFC 1951.
 
 ## Checksums
 
 `sums` reads a file a block at a time and writes its CRC-32, Adler-32, 64-bit FNV-1a hash and
-length in hexadecimal. It is linked from ten modules, four of them from `Millipede/Lib`, `Ipv4.lean`,
-`Udp.lean`, and these four.
+length in hexadecimal. It is linked from ten modules, four of them from `Millipede/Lib`, `Net/Ipv4.lean`,
+`Net/Udp.lean`, and these four.
 
 | file | role |
 |---|---|
-| `SumAdler.lean` | Adler-32 over a slice |
-| `SumFnv.lean` | FNV-1a over a slice |
-| `SumHex.lean` | a word written in hexadecimal to a buffered output |
-| `Sums.lean` | the reactor `sums` |
+| `Sums/SumAdler.lean` | Adler-32 over a slice |
+| `Sums/SumFnv.lean` | FNV-1a over a slice |
+| `Sums/SumHex.lean` | a word written in hexadecimal to a buffered output |
+| `Sums/Sums.lean` | the reactor `sums` |
 
 Their functions have no `ensures` clause, so what is proved of them is their safety.
 `scripts/test-examples.sh` runs `sums` on the inputs of `scripts/examples/sums` and on a file of
@@ -272,28 +272,28 @@ which sees the library through its declarations, in the other.
 
 | file | role |
 |---|---|
-| `LineProto.lean` | the protocol of a line server as a monitor, and the externs it reaches the world through |
-| `LineServer.lean` | `lineServer`, which answers each line with its length |
-| `Sessions.lean` | a table of eight sessions with atomic `insert`, `update` and `remove` |
-| `SessionServer.lean` | a request handler over the table, itself atomic |
-| `ConnA.lean` | one connection of a server, whose state is a guarded field shaped like TCP's |
-| `ConnB.lean` | a server that keeps a table of eight connections |
-| `TimerA.lean` | a scheduler of a ready `Ring` and a `SortedVec` of timers |
-| `TimerB.lean` | the reactors `timer` and `timerRun` over the scheduler |
-| `MeterLog.lean` | a log writer whose `logRecord` declares a budget of four events |
-| `Meter.lean` | `meter`, which counts bytes by kind and logs them within a budget per step |
+| `Servers/LineProto.lean` | the protocol of a line server as a monitor, and the externs it reaches the world through |
+| `Servers/LineServer.lean` | `lineServer`, which answers each line with its length |
+| `Servers/Sessions.lean` | a table of eight sessions with atomic `insert`, `update` and `remove` |
+| `Servers/SessionServer.lean` | a request handler over the table, itself atomic |
+| `Servers/ConnA.lean` | one connection of a server, whose state is a guarded field shaped like TCP's |
+| `Servers/ConnB.lean` | a server that keeps a table of eight connections |
+| `Servers/TimerA.lean` | a scheduler of a ready `Ring` and a `SortedVec` of timers |
+| `Servers/TimerB.lean` | the reactors `timer` and `timerRun` over the scheduler |
+| `Servers/MeterLog.lean` | a log writer whose `logRecord` declares a budget of four events |
+| `Servers/Meter.lean` | `meter`, which counts bytes by kind and logs them within a budget per step |
 
-`lineServer_conforms` in `LineServer.lean` says that the protocol accepts every prefix of the
-compiled program's trace, and `protocol_run_writes` of `LineProto.lean` lets a caller read the
+`lineServer_conforms` in `Servers/LineServer.lean` says that the protocol accepts every prefix of the
+compiled program's trace, and `protocol_run_writes` of `Servers/LineProto.lean` lets a caller read the
 monitor's run from the contract of `writeCount` alone.
 
-The other pairs prove invariants of a table or a root. `handle_keeps` in `SessionServer.lean` says
-that every request keeps the table's invariant, and `timer_preserves` in `TimerB.lean` that every
+The other pairs prove invariants of a table or a root. `handle_keeps` in `Servers/SessionServer.lean` says
+that every request keeps the table's invariant, and `timer_preserves` in `Servers/TimerB.lean` that every
 piece of work names a valid connection. `closed_stays`, `id_fresh` and `config_frozen` in
-`ConnB.lean` read three facts from the step's relation across any number of steps.
+`Servers/ConnB.lean` read three facts from the step's relation across any number of steps.
 
 `meterStep` declares at most 16 log events a step, which `Link.Headline.events_within` carries to
-the machine, and `Meter.lean` checks that a loop over `logRecord` that exceeds its budget is
+the machine, and `Servers/Meter.lean` checks that a loop over `logRecord` that exceeds its budget is
 refused.
 
 `scripts/test-examples.sh` runs `lineServer` on the inputs of `scripts/examples/lineServer`, and
@@ -308,19 +308,19 @@ key-value server of the next section. The modules are these.
 
 | file | role |
 |---|---|
-| `LruModel.lean` | the model of an LRU cache of 16 entries over lists |
-| `LruCache.lean` | the cache, its invariant `Cache.Inv`, `Cache.lookup` and `Cache.put` |
-| `LruRefine.lean` | the cache refines the model |
-| `LruServer.lean` | the program `lru`, which serves batches of requests from the cache |
-| `LruDemo.lean` | the program `lruDemo`, a fixed run that exits with 120 |
+| `Lru/LruModel.lean` | the model of an LRU cache of 16 entries over lists |
+| `Lru/LruCache.lean` | the cache, its invariant `Cache.Inv`, `Cache.lookup` and `Cache.put` |
+| `Lru/LruRefine.lean` | the cache refines the model |
+| `Lru/LruServer.lean` | the program `lru`, which serves batches of requests from the cache |
+| `Lru/LruDemo.lean` | the program `lruDemo`, a fixed run that exits with 120 |
 
-`Cache.put_refines`, `Cache.lookup_refines` and `Cache.clear_refines` in `LruRefine.lean` say that
+`Cache.put_refines`, `Cache.lookup_refines` and `Cache.clear_refines` in `Lru/LruRefine.lean` say that
 each operation on a cache that meets `Cache.Inv` gives the cache whose view is what the model's
-operation gives. `lru_establishes` and `lru_preserves` in `LruServer.lean` prove the program's
+operation gives. `lru_establishes` and `lru_preserves` in `Lru/LruServer.lean` prove the program's
 invariant, and `lru_refines` says that the outboxes of a run hold what an empty model answers to the
 requests in order.
 
-`scripts/test-multimodule.sh` builds `LruCache.lean`, `LruDemo.lean` and `LruServer.lean` and runs
+`scripts/test-multimodule.sh` builds `Lru/LruCache.lean`, `Lru/LruDemo.lean` and `Lru/LruServer.lean` and runs
 `lruDemo`, and `Millipede/Tests/Programs/MapLinks.lean` cites `lru_establishes` and
 `lru_preserves`.
 
@@ -333,22 +333,22 @@ these modules.
 
 | file | role |
 |---|---|
-| `KvModel.lean` | the model of the server over lists: the store, `Spec.serve` and the frames of a stream |
-| `KvProto.lean` | the codec of requests and responses, and the global protocol `kvGlobal` with its two projections |
-| `KvStore.lean` | the store over the LRU cache of `LruCache.lean`, refining the model |
-| `KvWire.lean` | the monitor `Spec.wire` of the server's bytes as the model's responses |
-| `KvServer.lean` | the reactor `kv` |
-| `KvServes.lean` | the theorem that `kv` answers as the model does |
-| `KvClient.lean` | the reactor `kvClient` |
-| `KvSession.lean` | the server and the client together |
+| `Kv/KvModel.lean` | the model of the server over lists: the store, `Spec.serve` and the frames of a stream |
+| `Kv/KvProto.lean` | the codec of requests and responses, and the global protocol `kvGlobal` with its two projections |
+| `Kv/KvStore.lean` | the store over the LRU cache of `Lru/LruCache.lean`, refining the model |
+| `Kv/KvWire.lean` | the monitor `Spec.wire` of the server's bytes as the model's responses |
+| `Kv/KvServer.lean` | the reactor `kv` |
+| `Kv/KvServes.lean` | the theorem that `kv` answers as the model does |
+| `Kv/KvClient.lean` | the reactor `kvClient` |
+| `Kv/KvSession.lean` | the server and the client together |
 
-`kv_conforms` in `KvServer.lean` and `kvClient_conforms` in `KvClient.lean` say that every prefix of
+`kv_conforms` in `Kv/KvServer.lean` and `kvClient_conforms` in `Kv/KvClient.lean` say that every prefix of
 each compiled program's trace is accepted by that party's projection of `kvGlobal`. `kv_serves` in
-`KvServes.lean` says that the bytes `kv` writes are the model's answers to the requests it reads,
-through `wire_stream` of `KvWire.lean`. `kv_session` in `KvSession.lean` joins the two parties, so
+`Kv/KvServes.lean` says that the bytes `kv` writes are the model's answers to the requests it reads,
+through `wire_stream` of `Kv/KvWire.lean`. `kv_session` in `Kv/KvSession.lean` joins the two parties, so
 when the channel delivers each direction's bytes in order, the bytes they send merge into a
 transcript that `kvGlobal` accepts, by `kv_coupled`, `kvGlobal_oneSpeaker` and `kvGlobal_endsFinal`.
-`basic_answers` and `lru_answers` of `KvModel.lean` check the model on two cases of the corpus.
+`basic_answers` and `lru_answers` of `Kv/KvModel.lean` check the model on two cases of the corpus.
 
 `scripts/test-examples.sh` runs `kv` on the inputs of `scripts/examples/kv` against
 `reference.py`, and runs `kvClient` against `kv` through `scripts/examples/kvpair.py`.

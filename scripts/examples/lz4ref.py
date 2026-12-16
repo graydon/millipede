@@ -1,6 +1,6 @@
 """The reference side of the LZ4 test of scripts/test-examples.sh.
 
-The frame is the one of Millipede/Examples/Lz4Frame.lean: the magic `MLZ4`, the largest block
+The frame is the one of Millipede/Examples/Lz4/Lz4Frame.lean: the magic `MLZ4`, the largest block
 65536, then blocks of a four-byte little-endian length and LZ4 block data, a length of zero, and
 the CRC-32 of the decompressed bytes. The blocks are compressed and decompressed by the reference
 LZ4 library, `liblz4.so.1`, through ctypes.

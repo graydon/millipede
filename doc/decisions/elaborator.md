@@ -253,7 +253,7 @@ describes the proofs of the compiler.
   of subslices, and array constructors, so `for x in s` over cursor views (`rest`, `take`) or
   computed subslices is costed linearly in the base slice's symbolic length instead of `sizeMax`.
 - The automatic attempt at `spec` runs `grind` with `verbose := false`, because the diagnostics of a
-  failed attempt at `putBytes` of `Examples/WireA` ran to 7 MB and took 85 s to print.
+  failed attempt at `putBytes` of `Examples/Features/WireA` ran to 7 MB and took 85 s to print.
 - Every module of a program loads the shared object of `MillipedeElab`, the modules the elaborator
   runs or cites, so none starts until those are compiled and linked, about 135 s into a clean
   build, while the proofs about the compiler build beside the programs. `scripts/build-profile.sh`

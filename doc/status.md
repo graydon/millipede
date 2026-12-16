@@ -50,8 +50,8 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   of the store to the requests it reads by `kv_serves`, and `kvClient`, a load generator whose
   protocol is projected from the same global protocol as the server's, so that the two agree on
   the bytes they exchange by `kv_session`;
-- `lruDemo`, which runs the LRU cache of `Examples/LruCache.lean` on a fixed sequence of requests,
-  and the LRU cache server of `Examples/LruServer.lean`, which is compiled but not run and whose
+- `lruDemo`, which runs the LRU cache of `Examples/Lru/LruCache.lean` on a fixed sequence of requests,
+  and the LRU cache server of `Examples/Lru/LruServer.lean`, which is compiled but not run and whose
   answers refine a list model by `Millipede.Examples.Lru.lru_refines`;
 - `crcRecords`, which checksums records with a CRC-32 whose cost is linear in its input;
 - `lz4c` and `lz4d`, an LZ4 codec in a frame with a CRC-32, whose decoder is proved safe on every
@@ -59,7 +59,7 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
   encoder writes gives back its input;
 - `gzip` and `gunzip`, a DEFLATE compressor proved end to end against RFC 1951 and RFC 1952 and a
   decompressor of every block type proved safe on every input;
-- the ChaCha20-Poly1305 AEAD of `Examples/Aead.lean`, written in constant-time mode, whose four
+- the ChaCha20-Poly1305 AEAD of `Examples/Crypto/Aead.lean`, written in constant-time mode, whose four
   functions pass the label check over Core with two one-line release helpers trusted, called from a
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
 - BLAKE2s, HMAC and HKDF over it, and X25519, in constant-time mode, whose compression function
@@ -118,7 +118,7 @@ modules runs through `Lib/Bytes`, ChaCha20, Poly1305, the AEAD and the WireGuard
 `scripts/bench.sh` compiles eight functions of the examples and the same functions in C with
 `gcc -O1`, and times both on the same arguments. In one run on the development machine,
 Millipede's code took 1.00 times gcc's time for the FNV hash, 1.08 for the CRC-32 and 1.39 for
-ChaCha20's double round. The five functions of `Examples/Basic.lean` took 1.13 to 3.64 times gcc's
+ChaCha20's double round. The five functions of `Examples/Small/Basic.lean` took 1.13 to 3.64 times gcc's
 time, and three of them miss the goal of twice gcc's time. The double round is 407 instructions
 against gcc's 305.
 

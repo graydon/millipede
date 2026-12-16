@@ -174,7 +174,7 @@ the variable is used up and each linear field must be read once, which is what
 reference is taken out and the part keeps a value. Any other move out of a part, and an
 assignment that would drop a linear part, is refused. `Meta/Linear.lean` checks these rules on
 the typed body, with messages that name the variables, and `Compile/Borrow.lean` checks them again
-on the Core term. `Tests/MetaIndices.lean` refuses seeded breaches, and `Examples/Tokens.lean`
+on the Core term. `Tests/MetaIndices.lean` refuses seeded breaches, and `Examples/Small/Tokens.lean`
 keeps a linear token in a reactor's root and spends one at each step. Making every user type
 linear unless it is declared copyable would change only the default in `Meta/Derive.lean`, and it
 is a decision for the owner.
@@ -409,16 +409,16 @@ Status: built as a monitor library, described under "Temporal properties and mon
 manual. A protocol is a deterministic `Trace.Monitor` whose acceptance is closed under prefixes,
 and a program conforms when a function of its root gives the monitor's state after the trace so
 far, `Monitor.Conforms`, which it states as its trace invariant. The line server of
-`Millipede/Examples/LineServer.lean` conforms to its protocol on the machine, and the key-value
+`Millipede/Examples/Servers/LineServer.lean` conforms to its protocol on the machine, and the key-value
 server of `KvServer.lean` to its own whatever the client sends. The automation steps a monitor over
 each path's events with `monitor_step`, so the key-value server's proof needs no lemma about its
 monitor. A global protocol of two parties is a monitor over directed messages, and
 `Monitor.project` of `Millipede/Meta/TwoParty.lean` gives each party's monitor along a port that
 reads its events as sends and receipts. The key-value server's protocol is the server's projection
-of `kvGlobal`, `Examples/KvClient.lean` proves a client conforms to the client's, and
+of `kvGlobal`, `Examples/Kv/KvClient.lean` proves a client conforms to the client's, and
 `project_coupled` merges the data of two conforming traces over an in-order channel into a
 transcript the global monitor accepts where one party speaks at a time, with `kv_coupled` of
-`Examples/KvSession.lean` its instance. Protocols of more than two parties, a language of global
+`Examples/Kv/KvSession.lean` its instance. Protocols of more than two parties, a language of global
 types and typed channels are not built.
 
 ### Capabilities
@@ -458,7 +458,7 @@ set, which `effectSet` in `Millipede/Meta/Capability.lean` holds the callees to,
 the classes whose names it begins. `Cap "c"` of `Millipede/Meta/Cap.lean` is a linear token indexed
 by a string, which `mp program` grants to `init` and `step`, `Cap.narrow` attenuates and `eraseCaps`
 erases before Core. `Core.Fn.meaning_appendsOnly` in `Millipede/Core/SemProofs.lean` is the meaning
-of an effect set. `Millipede/Examples/CapUpper.lean` is a reactor whose `step` alone holds tokens,
+of an effect set. `Millipede/Examples/Small/CapUpper.lean` is a reactor whose `step` alone holds tokens,
 and `Millipede/Tests/MetaCaps.lean` tests attenuation, effect sets and the refusals.
 
 ### Information-flow control
@@ -506,7 +506,7 @@ including functions generic over label variables, and the compile checks each bo
 in `Millipede/Compile/LabelCheck.lean` against its callees' published labels.
 `Millipede.LabelSound.statement` proves that a function this check accepts noninterferes when its
 callees do. A slice parameter's length is public whatever its elements' label, so the four functions
-of `Millipede/Examples/Aead.lean` are checked, and only two helpers that release a byte of
+of `Millipede/Examples/Crypto/Aead.lean` are checked, and only two helpers that release a byte of
 ciphertext and whether a tag holds are trusted. Three parts are open. A function that releases with
 `declassify` or `endorse` is trusted rather than checked, no theorem states noninterference for a
 whole program, and a slice of a secret local array has a secret length over Core, whose check sees
@@ -534,7 +534,7 @@ listed in the ledger as a trusted assumption.
 Status: built at the source as `set_option mp.constantTime true`, described under "Constant-time
 mode" in the manual. The check refuses secret branch conditions, loop bounds, indices, slice bounds
 and operands of `ctVariableLatency`, the union of the targets' `Toolchain.variableLatency`.
-`Millipede/Examples/CtA.lean` holds constant-time helpers, each generic over its label and written
+`Millipede/Examples/Crypto/CtA.lean` holds constant-time helpers, each generic over its label and written
 once, and the ChaCha20 block function, and `CtB.lean` a tag check that uses them from another
 module. A theorem of constant time is open. The test on pairs of secrets runs Core's semantics and
 compares step counts, and the preservation to the machine is not in the ledger.
@@ -559,7 +559,7 @@ padding, so two inputs can decode to one value, and a canonical format would als
 padding is zero.
 
 The work is about 800 to 1500 lines, all in the elaborator and a library. The reader would take a
-cursor over the input, as the parsers of `Examples/CursorA.lean` do, so it reads a value from the
+cursor over the input, as the parsers of `Examples/Features/CursorA.lean` do, so it reads a value from the
 middle of a buffer and gives back a window that only narrows. DECISIONS 14 says that
 parsers of untrusted input are derived from format descriptions, and a type's own layout is one
 such description, so this would be built as the first producer of format descriptions, which

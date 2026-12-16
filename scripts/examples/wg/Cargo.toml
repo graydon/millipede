@@ -1,4 +1,4 @@
-# The harness that runs the WireGuard peer `wg` of Millipede/Examples/Wg.lean against boringtun's
+# The harness that runs the WireGuard peer `wg` of Millipede/Examples/Wg/Wg.lean against boringtun's
 # `noise::Tunn`, which scripts/test-examples.sh builds and runs.
 [package]
 name = "wg-harness"

@@ -11,7 +11,7 @@ INT built `Int64` and `UInt32` through Core, intervals (partially), costs, label
 - signed arithmetic, `shr` and conversions in the interval analysis, which gives up on them;
 - the conversion pairs beyond u64↔i64, i64↔usize, u32↔u64 and u64→u32, and shifts on `UInt32`;
 - on RV64, sign-extending a `UInt32` with its top bit set when it is passed to C, which the RISC-V convention requires;
-- migrating `Examples/UdpEcho.lean` to the `Int64` externs.
+- migrating `Examples/Net/UdpEcho.lean` to the `Int64` externs.
 
 ## Tasks, in order
 
@@ -29,4 +29,4 @@ Commit and keep the gate green after each.
 
 **Budget:** library growth under about 1,200 lines. Report each changed module's elaboration time.
 
-**Coordination.** SW1 is sweeping literals and zero fills everywhere and moving the `Wg*` files to the Int64 externs. SW1 also owns deleting the old externs from `Lib/Sys.lean`/`Lib/Args.lean`. You own Core, intervals, lowering, the backends, the ABI tests, and `Examples/UdpEcho.lean`. Merge main often.
+**Coordination.** SW1 is sweeping literals and zero fills everywhere and moving the `Wg*` files to the Int64 externs. SW1 also owns deleting the old externs from `Lib/Sys.lean`/`Lib/Args.lean`. You own Core, intervals, lowering, the backends, the ABI tests, and `Examples/Net/UdpEcho.lean`. Merge main often.

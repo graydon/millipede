@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The test of a program of three modules compiled one at a time. Lake builds the Lean modules
-# Millipede/Examples/MultiA.lean, MultiB.lean and MultiMain.lean one after another, and each ends
+# Millipede/Examples/Features/MultiA.lean, MultiB.lean and MultiMain.lean one after another, and each ends
 # with `mp unit`, which compiles that module alone against the interfaces of the modules it
 # imports. A Lean file that imports the three writes each module's object with `mp emit` and
 # links the program `multi` with Millipede's linker through `mp build`, together with the C
@@ -58,36 +58,36 @@
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
-source_a=Millipede/Examples/MultiA.lean
+source_a=Millipede/Examples/Features/MultiA.lean
 cp "$source_a" "$work/MultiA.lean.orig"
-source_generic=Millipede/Examples/GenericA.lean
+source_generic=Millipede/Examples/Features/GenericA.lean
 cp "$source_generic" "$work/GenericA.lean.orig"
-source_priv=Millipede/Examples/MultiPrivA.lean
+source_priv=Millipede/Examples/Features/MultiPrivA.lean
 cp "$source_priv" "$work/MultiPrivA.lean.orig"
 restore() {
   if ! cmp -s "$work/MultiA.lean.orig" "$source_a"; then
     cp "$work/MultiA.lean.orig" "$source_a"
-    lake build Millipede.Examples.MultiMain >/dev/null 2>&1
+    lake build Millipede.Examples.Features.MultiMain >/dev/null 2>&1
   fi
   if ! cmp -s "$work/GenericA.lean.orig" "$source_generic"; then
     cp "$work/GenericA.lean.orig" "$source_generic"
-    lake build Millipede.Examples.GenericC >/dev/null 2>&1
+    lake build Millipede.Examples.Features.GenericC >/dev/null 2>&1
   fi
   if ! cmp -s "$work/MultiPrivA.lean.orig" "$source_priv"; then
     cp "$work/MultiPrivA.lean.orig" "$source_priv"
-    lake build Millipede.Examples.MultiPrivB >/dev/null 2>&1
+    lake build Millipede.Examples.Features.MultiPrivB >/dev/null 2>&1
   fi
   rm -rf "$work"
 }
 trap restore EXIT
 corpus=scripts/examples/multi
-olean=.lake/build/lib/lean/Millipede/Examples
+olean=.lake/build/lib/lean/Millipede/Examples/Features
 status=0
 
 # Build the three modules, one Lake target each, append Lake's output to $work/build.log, and
 # print the errors of a failed build.
 build_modules() {
-  lake build Millipede.Examples.MultiA Millipede.Examples.MultiB Millipede.Examples.MultiMain \
+  lake build Millipede.Examples.Features.MultiA Millipede.Examples.Features.MultiB Millipede.Examples.Features.MultiMain \
     >>"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; return 1; }
 }
 
@@ -105,10 +105,10 @@ emit_and_link() {
   local dir=$1
   mkdir -p "$dir"
   cat >"$dir/emit.lean" <<EOF
-import Millipede.Examples.MultiMain
-mp emit Millipede.Examples.MultiA "$dir/a.o"
-mp emit Millipede.Examples.MultiB "$dir/b.o"
-mp emit Millipede.Examples.MultiMain "$dir/main.o"
+import Millipede.Examples.Features.MultiMain
+mp emit Millipede.Examples.Features.MultiA "$dir/a.o"
+mp emit Millipede.Examples.Features.MultiB "$dir/b.o"
+mp emit Millipede.Examples.Features.MultiMain "$dir/main.o"
 mp build Millipede.Examples.Multi.multi "$dir/multi.run" c ["$work/sys.o"] unproved
 EOF
   lake env lean "$dir/emit.lean" || return 1
@@ -148,7 +148,7 @@ run_corpus() {
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" scripts/examples/sys.c || exit 1
 build_modules || { echo "test-multimodule: the modules do not build"; exit 1; }
-lake build Millipede.Examples.MultiImporter >>"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiImporter >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: MultiImporter does not build"; exit 1; }
 emit_and_link "$work/clean" || { echo "test-multimodule: emit or link failed"; exit 1; }
 failed=$(run_corpus "$work/clean")
@@ -178,7 +178,7 @@ edit_body() {
   for file in MultiB.olean MultiB.ilean MultiB.trace MultiMain.olean MultiMain.ilean MultiMain.trace; do
     if changed "$file"; then echo "test-multimodule: the edit at $mark changed $file"; status=1; fi
   done
-  rebuilt=$(grep -oE 'Built Millipede\.Examples\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
+  rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(MultiB|MultiMain)\b' "$work/build.log" | sort -u)
   if [ -n "$rebuilt" ]; then
     echo "test-multimodule: the edit at $mark rebuilt importers: $(echo $rebuilt)"; status=1
   fi
@@ -212,7 +212,7 @@ build_modules || { echo "test-multimodule: the restored modules do not build"; e
 # instances once, in GenericA, from the bodies that GenericA's unit holds, and writes each
 # instance's object beside the executable. Both executables must exit with 31.
 gen_build() {
-  lake build Millipede.Examples.GenericA Millipede.Examples.GenericB Millipede.Examples.GenericC \
+  lake build Millipede.Examples.Features.GenericA Millipede.Examples.Features.GenericB Millipede.Examples.Features.GenericC \
     >>"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; return 1; }
 }
 # Link the program `generic` into DIR, with Millipede's linker as DIR/generic.run and with gcc as
@@ -221,10 +221,10 @@ gen_link() {
   local dir=$1
   mkdir -p "$dir"
   cat >"$dir/emit.lean" <<EOF
-import Millipede.Examples.GenericC
-mp emit Millipede.Examples.GenericA "$dir/a.o"
-mp emit Millipede.Examples.GenericB "$dir/b.o"
-mp emit Millipede.Examples.GenericC "$dir/c.o"
+import Millipede.Examples.Features.GenericC
+mp emit Millipede.Examples.Features.GenericA "$dir/a.o"
+mp emit Millipede.Examples.Features.GenericB "$dir/b.o"
+mp emit Millipede.Examples.Features.GenericC "$dir/c.o"
 mp build Millipede.Examples.Generic.generic "$dir/generic.run" unproved
 EOF
   lake env lean "$dir/emit.lean" || return 1
@@ -279,7 +279,7 @@ for file in GenericB.olean GenericB.trace GenericC.olean GenericC.trace; do
     echo "test-multimodule: the edit of a generic body changed $file"; status=1
   fi
 done
-rebuilt=$(grep -oE 'Built Millipede\.Examples\.(GenericB|GenericC)\b' "$work/build.log" | sort -u)
+rebuilt=$(grep -oE 'Built Millipede\.Examples\.Features\.(GenericB|GenericC)\b' "$work/build.log" | sort -u)
 if [ -n "$rebuilt" ]; then
   echo "test-multimodule: the edit of a generic body rebuilt importers: $(echo $rebuilt)"; status=1
 fi
@@ -297,7 +297,7 @@ gen_build || { echo "test-multimodule: the restored generic modules do not build
 # An edit of a private function's contract leaves the public part of its module byte for byte as
 # it was, so Lake rebuilds no importer, while the same kind of edit of a public function's contract
 # changes it and rebuilds MultiPrivB, the control that keeps the check from passing vacuously.
-lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiPrivB >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
 mkdir -p "$work/priv_edit"
 edit_priv() {
@@ -305,9 +305,9 @@ edit_priv() {
   grep -qF -- "$old -- $mark" "$source_priv" || { echo "no line marked $mark"; return; }
   cp "$o/MultiPrivA.olean" "$o/MultiPrivB.olean" "$o/MultiPrivB.trace" "$work/priv_edit/"
   sed -i "s/$old -- $mark/$new -- $mark/" "$source_priv"
-  lake build Millipede.Examples.MultiPrivB >"$work/priv_edit/build.log" 2>&1 || { echo "fails"; return; }
+  lake build Millipede.Examples.Features.MultiPrivB >"$work/priv_edit/build.log" 2>&1 || { echo "fails"; return; }
   cmp -s "$work/priv_edit/MultiPrivA.olean" "$o/MultiPrivA.olean" && echo same || echo changed
-  if grep -q 'Built Millipede\.Examples\.MultiPrivB\b' "$work/priv_edit/build.log" \
+  if grep -q 'Built Millipede\.Examples\.Features\.MultiPrivB\b' "$work/priv_edit/build.log" \
       || ! cmp -s "$work/priv_edit/MultiPrivB.trace" "$o/MultiPrivB.trace"; then
     echo rebuilt
   fi
@@ -321,26 +321,26 @@ public_edit=$(edit_priv PRIV-A-PUBLIC 'requires x < 1000' 'requires x < 999' | t
 if [ "$public_edit" != "changed rebuilt " ]; then
   echo "test-multimodule: an edit of a public contract gave: $public_edit, not changed rebuilt"; status=1
 fi
-lake build Millipede.Examples.MultiPrivB >>"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiPrivB >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: restored MultiPrivB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
 
 # Build the remaining modules under Lake and check their build logs before launching parallel jobs.
-lake build Millipede.Examples.MultiCiteB >>"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiCiteB >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: MultiCiteB does not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
-lake build Millipede.Examples.StackA Millipede.Examples.StackB Millipede.Examples.StackC \
+lake build Millipede.Examples.Features.StackA Millipede.Examples.Features.StackB Millipede.Examples.Features.StackC \
   >>"$work/stack.log" 2>&1 \
   || { echo "test-multimodule: the stack modules do not build"; grep -E 'error' "$work/stack.log" | head; exit 1; }
 if grep -qE 'is not proved|are not stated|are not all proved' "$work/stack.log"; then
   echo "test-multimodule: a theorem of the stack program is not proved:"
   grep -E 'is not proved|are not stated|are not all proved' "$work/stack.log" | head -3; status=1
 fi
-lake build Millipede.Examples.CodecA Millipede.Examples.CodecB >>"$work/codec.log" 2>&1 \
+lake build Millipede.Examples.Features.CodecA Millipede.Examples.Features.CodecB >>"$work/codec.log" 2>&1 \
   || { echo "test-multimodule: the codec modules do not build"; grep -E 'error' "$work/codec.log" | head; exit 1; }
 if grep -qE 'are not stated|are not all proved' "$work/codec.log"; then
   echo "test-multimodule: a theorem of the codec program is not proved:"
   grep -E 'are not stated|are not all proved' "$work/codec.log" | head -3; status=1
 fi
-lake build Millipede.Examples.LruCache Millipede.Examples.LruDemo Millipede.Examples.LruServer \
+lake build Millipede.Examples.Lru.LruCache Millipede.Examples.Lru.LruDemo Millipede.Examples.Lru.LruServer \
   >>"$work/lru.log" 2>&1 \
   || { echo "test-multimodule: the LRU modules do not build"; grep -E 'error' "$work/lru.log" | head; exit 1; }
 if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; then
@@ -349,13 +349,13 @@ if grep -qE 'is not proved|are not stated|are not all proved' "$work/lru.log"; t
 fi
 lake build Millipede.Tests.Programs.GenericHeadline >>"$work/headline.log" 2>&1 \
   || { echo "test-multimodule: the headline test of the generic programs does not build"; status=1; }
-lake build Millipede.Examples.TimerB >"$work/timer.log" 2>&1 \
+lake build Millipede.Examples.Servers.TimerB >"$work/timer.log" 2>&1 \
   || { echo "test-multimodule: the timer modules do not build"; grep -E 'error' "$work/timer.log" | head; exit 1; }
 if grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | grep -qE 'Timer|Lib/(Vec|Ring|SortedVec)'; then
   echo "test-multimodule: a theorem of the timer program is not proved:"
   grep -E 'is not proved|are not stated|are not all proved' "$work/timer.log" | head -3; status=1
 fi
-lake build Millipede.Examples.MultiIdxC >>"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiIdxC >>"$work/build.log" 2>&1 \
   || { echo "test-multimodule: the modules of indices, units and linearity do not build"; grep -E 'error' "$work/build.log" | head; exit 1; }
 
 # Phase 2: all remaining checks are read-only against the built library and run in isolated dirs.
@@ -414,7 +414,7 @@ collect_wave() {
 # A call at a signature other than the callee's declaration is refused.
 job_mismatch() {
   cat >"$work/mismatch.lean" <<'EOF'
-import Millipede.Examples.MultiMain
+import Millipede.Examples.Features.MultiMain
 open Millipede in
 /-- A module whose one function calls `digitOf` with two arguments, which takes one. -/
 def mismatched : Core.Module :=
@@ -426,7 +426,7 @@ def mismatched : Core.Module :=
   { name := "Mismatch", fns := [caller],
     imports := [("Millipede.Examples.Multi.digitOf", wrongSig)] }
 open Millipede in
-#eval match Driver.compileUnit X64.linuxToolchain Millipede.Examples.MultiA.interface.exports
+#eval match Driver.compileUnit X64.linuxToolchain Millipede.Examples.Features.MultiA.interface.exports
     mismatched with
   | .ok _ => "accepted"
   | .error msg => s!"refused: {msg}"
@@ -441,7 +441,7 @@ EOF
 # The commands that define, prove or compile functions are refused where bodies are visible.
 job_nonmodule() {
   cat >"$work/nonmodule.lean" <<'EOF'
-import Millipede.Examples.MultiA
+import Millipede.Examples.Features.MultiA
 mp def seen (c : UInt64) : UInt64 := c
 mp prove Millipede.Examples.Multi.digitOf by rfl
 mp extern c "seen" seenC (c : UInt64) : UInt64
@@ -456,10 +456,10 @@ EOF
 }
 
 job_importall() {
-  printf 'module\nimport all Millipede.Examples.MultiA\nmp def seen (c : UInt64) : UInt64 := c\n' \
+  printf 'module\nimport all Millipede.Examples.Features.MultiA\nmp def seen (c : UInt64) : UInt64 := c\n' \
     >"$work/importall.lean"
   if ! lake env lean "$work/importall.lean" 2>&1 \
-      | grep -q 'imports `Millipede.Examples.MultiA` with'; then
+      | grep -q 'imports `Millipede.Examples.Features.MultiA` with'; then
     echo "test-multimodule: a module with \`import all\` defined a function"; return 1
   fi
 }
@@ -468,9 +468,9 @@ job_importall() {
 # module importing MultiCiteA with `import all` is built outside Lake and must be refused too.
 job_cite() {
   mkdir -p "$work/cite"
-  printf 'module\npublic import Millipede.Examples.MultiCiteA\nimport all Millipede.Examples.MultiCiteA\nopen Millipede.Examples.MultiCite\npublic theorem CiteH.g_two : g 2 = pure 7 := by with_unfolding_all decide\n' \
+  printf 'module\npublic import Millipede.Examples.Features.MultiCiteA\nimport all Millipede.Examples.Features.MultiCiteA\nopen Millipede.Examples.MultiCite\npublic theorem CiteH.g_two : g 2 = pure 7 := by with_unfolding_all decide\n' \
     >"$work/cite/CiteH.lean"
-  printf 'module\npublic import Millipede.Meta\npublic import Millipede.Examples.MultiCiteA\nimport CiteH\nset_option experimental.vcgen true\nopen Millipede.Examples.MultiCite\nmp def seven ensures result = 7 : UInt64 := g 2\nmp prove seven by\n  simp only [seven, seven.Pre, seven.Post, CiteH.g_two]\n  vcgen\n  all_goals simp\n' \
+  printf 'module\npublic import Millipede.Meta\npublic import Millipede.Examples.Features.MultiCiteA\nimport CiteH\nset_option experimental.vcgen true\nopen Millipede.Examples.MultiCite\nmp def seven ensures result = 7 : UInt64 := g 2\nmp prove seven by\n  simp only [seven, seven.Pre, seven.Post, CiteH.g_two]\n  vcgen\n  all_goals simp\n' \
     >"$work/cite/CiteC.lean"
   local cited
   cited=$(lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"
@@ -615,17 +615,17 @@ EOF
 # that defines it.
 job_forge() {
   mkdir -p "$work/forge"
-  printf 'module\nimport all Millipede.Examples.MultiA\n' >"$work/forge/ForgeH.lean"
+  printf 'module\nimport all Millipede.Examples.Features.MultiA\n' >"$work/forge/ForgeH.lean"
   cat >>"$work/forge/ForgeH.lean" <<'EOF'
 public import Millipede.Meta
 public meta import Millipede.Meta
-public import Millipede.Examples.MultiA
+public import Millipede.Examples.Features.MultiA
 open Lean Elab Command Millipede.Meta Millipede
 public theorem ForgeH.fact : True := trivial
 meta unsafe def forge : CommandElabM Unit := do
   let env ← getEnv
   let g := `Millipede.Examples.Multi.digitOf
-  let some u := findUnit? env `Millipede.Examples.MultiA | throwError "no unit"
+  let some u := findUnit? env `Millipede.Examples.Features.MultiA | throwError "no unit"
   let some decl := u.interface.exports.find? (·.name == toString g) | throwError "no decl"
   let some core := env.constants.toList.map (·.1) |>.find? (privateToUserName · == g ++ `core)
     | throwError "no core"
@@ -1090,17 +1090,17 @@ job_genprobe() {
 module
 public import Millipede.Meta
 public meta import Millipede.Meta
-public import Millipede.Examples.GenericA
+public import Millipede.Examples.Features.GenericA
 open Lean Elab Command Millipede.Meta
 run_cmd do
-  let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
+  let some u := findUnit? (← getEnv) `Millipede.Examples.Features.GenericA | throwError "no unit"
   logInfo m!"importer: bodies {u.generics.length}, declarations {u.interface.exports.length}"
 EOF
   cat >"$work/genprobe/linker.lean" <<'EOF'
-import Millipede.Examples.GenericA
+import Millipede.Examples.Features.GenericA
 open Lean Elab Command Millipede.Meta
 run_cmd do
-  let some u := findUnit? (← getEnv) `Millipede.Examples.GenericA | throwError "no unit"
+  let some u := findUnit? (← getEnv) `Millipede.Examples.Features.GenericA | throwError "no unit"
   logInfo m!"linker: bodies {u.generics.length}"
 EOF
   local probed
@@ -1116,10 +1116,10 @@ EOF
 job_stack() {
   mkdir -p "$work/stack"
   cat >"$work/stack/emit.lean" <<EOF
-import Millipede.Examples.StackC
-mp emit Millipede.Examples.StackA "$work/stack/a.o"
-mp emit Millipede.Examples.StackB "$work/stack/b.o"
-mp emit Millipede.Examples.StackC "$work/stack/c.o"
+import Millipede.Examples.Features.StackC
+mp emit Millipede.Examples.Features.StackA "$work/stack/a.o"
+mp emit Millipede.Examples.Features.StackB "$work/stack/b.o"
+mp emit Millipede.Examples.Features.StackC "$work/stack/c.o"
 mp build Millipede.Examples.Stack.stack "$work/stack/stack.run"
 EOF
   if lake env lean "$work/stack/emit.lean" >"$work/stack/emit.log" 2>&1 \
@@ -1147,9 +1147,9 @@ EOF
 job_codec() {
   mkdir -p "$work/codec"
   cat >"$work/codec/emit.lean" <<EOF
-import Millipede.Examples.CodecB
-mp emit Millipede.Examples.CodecA "$work/codec/a.o"
-mp emit Millipede.Examples.CodecB "$work/codec/b.o"
+import Millipede.Examples.Features.CodecB
+mp emit Millipede.Examples.Features.CodecA "$work/codec/a.o"
+mp emit Millipede.Examples.Features.CodecB "$work/codec/b.o"
 mp build Millipede.Examples.Codec.codec "$work/codec/codec.run"
 EOF
   if lake env lean "$work/codec/emit.lean" >"$work/codec/emit.log" 2>&1 \
@@ -1162,7 +1162,7 @@ EOF
     fi
     instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
       | sort | tr '\n' ' ')
-    expected_instances='Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 _private.Millipede.Examples.CodecA.0.Millipede.Examples.Codec.getAll$S02_ww '
+    expected_instances='Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 _private.Millipede.Examples.Features.CodecA.0.Millipede.Examples.Codec.getAll$S02_ww '
     if [ "$instances" != "$expected_instances" ]; then
       echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
       return 1
@@ -1176,11 +1176,11 @@ EOF
 job_lru() {
   mkdir -p "$work/lru"
   cat >"$work/lru/emit.lean" <<EOF
-import Millipede.Examples.LruDemo
+import Millipede.Examples.Lru.LruDemo
 mp emit Millipede.Lib.Map "$work/lru/map.o"
 mp emit Millipede.Lib.Links "$work/lru/links.o"
-mp emit Millipede.Examples.LruCache "$work/lru/cache.o"
-mp emit Millipede.Examples.LruDemo "$work/lru/demo.o"
+mp emit Millipede.Examples.Lru.LruCache "$work/lru/cache.o"
+mp emit Millipede.Examples.Lru.LruDemo "$work/lru/demo.o"
 mp build Millipede.Examples.Lru.lruDemo "$work/lru/demo.run"
 EOF
   if lake env lean "$work/lru/emit.lean" >"$work/lru/emit.log" 2>&1; then
@@ -1219,7 +1219,7 @@ EOF
 job_timer() {
   mkdir -p "$work/timer"
   cat >"$work/timer/emit.lean" <<EOF
-import Millipede.Examples.TimerB
+import Millipede.Examples.Servers.TimerB
 mp build Millipede.Examples.Timer.timerRun "$work/timer/timer.run"
 EOF
   if lake env lean "$work/timer/emit.lean" >"$work/timer/emit.log" 2>&1; then
@@ -1434,7 +1434,7 @@ EOF
 # The constants that hold a function's bodies are named after the module that defines it.
 job_bodies() {
   mkdir -p "$work/bodies"
-  printf 'module\npublic import Millipede.Meta\npublic meta import Millipede.Meta\nimport all Millipede.Examples.MultiCiteA\n' \
+  printf 'module\npublic import Millipede.Meta\npublic meta import Millipede.Meta\nimport all Millipede.Examples.Features.MultiCiteA\n' \
     >"$work/bodies/Bodies.lean"
   cat >>"$work/bodies/Bodies.lean" <<'EOF'
 open Lean Elab Command Millipede.Meta
@@ -1451,12 +1451,12 @@ EOF
 # A private function stays in its module (MultiPrivA and MultiPrivB).
 job_priv() {
   local priv_prefix expected got linker
-  priv_prefix=_private.Millipede.Examples.MultiPrivA.0.Millipede.Examples.MultiPriv
+  priv_prefix=_private.Millipede.Examples.Features.MultiPrivA.0.Millipede.Examples.MultiPriv
   mkdir -p "$work/priv"
   cat >"$work/priv/emit.lean" <<EOF
-import Millipede.Examples.MultiPrivB
-mp emit Millipede.Examples.MultiPrivA "$work/priv/a.o"
-mp emit Millipede.Examples.MultiPrivB "$work/priv/b.o"
+import Millipede.Examples.Features.MultiPrivB
+mp emit Millipede.Examples.Features.MultiPrivA "$work/priv/a.o"
+mp emit Millipede.Examples.Features.MultiPrivB "$work/priv/b.o"
 mp build Millipede.Examples.MultiPrivB.privDigits "$work/priv/p.run" c ["$work/sys.o"]
 EOF
   if lake env lean "$work/priv/emit.lean" \
@@ -1490,10 +1490,10 @@ EOF
   fi
 
   cat >"$work/priv/seeded.lean" <<EOF
-import Millipede.Examples.MultiPrivB
+import Millipede.Examples.Features.MultiPrivB
 open Lean Elab Command Millipede.Meta
 run_cmd do
-  let some { object := some o, .. } := findUnit? (← getEnv) \`Millipede.Examples.MultiPrivA
+  let some { object := some o, .. } := findUnit? (← getEnv) \`Millipede.Examples.Features.MultiPrivA
     | throwError "no object of MultiPrivA"
   Millipede.Emit.writeObjectFile "$work/priv/seeded.o" o
 EOF

@@ -238,7 +238,7 @@ the escape `\xff` is the byte 255.
 
 Where an array is expected, its type must be `Arr UInt8 n` with `n` the literal's number of bytes.
 With no type written, `let s := "hi"` gives `s` the type `Arr UInt8 2`. The function `respond`
-of `Examples/Http.lean` writes a fixed status line by lending a string literal to `writeText`, which
+of `Examples/Small/Http.lean` writes a fixed status line by lending a string literal to `writeText`, which
 writes the bytes of a slice one at a time:
 
 ```lean
@@ -326,7 +326,7 @@ mp def spend (t : Token) : UInt64 := do
 The statement `let old := replace p e` moves the value out of the place `p`, a variable or a part
 of one such as `r.tok` whose indices are variables or numerals, and writes `e` there in the same
 statement, so a linear value is taken out of a field while the field keeps a value. The reactor of
-`Examples/Tokens.lean` spends one token of its root `r` at each step:
+`Examples/Small/Tokens.lean` spends one token of its root `r` at each step:
 
 ```lean
 mp def tokStep (r : &mut TokRoot) : Unit := do
@@ -728,7 +728,7 @@ it comes from:
 A goal reached through branches has the branches it takes appended to its name, in order. An arm
 of a `match` on the result of a call is named by the callee's last name and the constructor, as
 `find_ok`, an arm of any other `match` by the constructor alone, and the branches of an `if` are
-`then` and `else`, so a postcondition of `Cache.put` in `Examples/LruCache.lean` is
+`then` and `else`, so a postcondition of `Cache.put` in `Examples/Lru/LruCache.lean` is
 `post.find_err.else.popFront_ok.remove_ok.insert_ok`. A goal's name does not depend on the goals
 before it, so an edit before a loop or inside one arm leaves the proofs of the others as they were.
 
@@ -800,7 +800,7 @@ yet consumed, and these forms read and narrow it:
   each with the obligation `n ≤ c.len`;
 - `let x := c.take n` binds the slice of the first `n` elements and consumes them.
 
-The function `digit` of `Examples/CursorA.lean` reads a decimal digit, and `twoDigits` of another
+The function `digit` of `Examples/Features/CursorA.lean` reads a decimal digit, and `twoDigits` of another
 module bounds its result from the contract of `digit`:
 
 ```lean
@@ -838,7 +838,7 @@ as `(w : &mut Writer T)`, which a caller passes as `&mut w`. The following forms
 - in a contract or a loop invariant, `w.written` is the list of elements before the position, each
   byte or word read as its number, and `w'.written` is that list after the call.
 
-Each function of `Examples/WireA.lean` writes one field of a response, and its contract appends an
+Each function of `Examples/Features/WireA.lean` writes one field of a response, and its contract appends an
 encoding to what was written before, so a function that writes several fields states what it
 writes by list concatenation:
 
@@ -985,7 +985,7 @@ few shifts and no call. A field is written whole, as `h.totalLen := BE2.of v`.
 The command `mp bitfield T : C where f : w …` declares a structure `T` of one field `bits` of type
 `C`, which is `UInt8` or `UInt64`. Its fields of `w` bits each are listed from the most significant
 bit down and must cover the whole word, so reserved bits are a named field. The flags and fragment
-offset of an IPv4 header are declared so in `Examples/Ipv4.lean`:
+offset of an IPv4 header are declared so in `Examples/Net/Ipv4.lean`:
 
 ```lean
 mp bitfield Frag : UInt64 where
@@ -1017,7 +1017,7 @@ iteration must be structural, as with `Nat.repeat`. It defines the Lean constant
 `spec`, the theorem `t.get : t[i] = f i` when `spec` is `Arr.ofFn f`, and the function `t.make ()`,
 which builds the table from literals and ensures `result = t`. A program has no read-only data, so
 it makes the table once and lends it to a function that requires it to be the table, as the CRC-32
-of `Examples/Udp.lean` does, whose proof cites `crcTab.get` and never reasons about the entries:
+of `Examples/Net/Udp.lean` does, whose proof cites `crcTab.get` and never reasons about the entries:
 
 ```lean
 mp table crcTab : Arr UInt64 256 := Arr.ofFn crcStep
@@ -1084,7 +1084,7 @@ structure that counts its elements with a word is one.
 
 A generic function may take slices, writers and cursors whose elements are of a type variable,
 which a call binds through the elements of the view it lends, as `putArr` of
-`Examples/CodecA.lean` lends its writer and all of its array to `putAll`:
+`Examples/Features/CodecA.lean` lends its writer and all of its array to `putAll`:
 
 ```lean
 mp def putAll (w : &mut Writer T) (src : &[T]) requires w.pos + src.len ≤ w.end
@@ -1255,7 +1255,7 @@ root, so the state costs nothing at run time:
 ```
 
 A function's contract states the monitor's run over the events of a call, as the step of
-`Examples/KvServer.lean` does with
+`Examples/Kv/KvServer.lean` does with
 `Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')`.
 For an effectful function the automation runs the tactic `monitor_step` on each goal before
 `grind`, which rewrites a run over known events into one step per event and unfolds the step of a
@@ -1272,7 +1272,7 @@ and a payload; `Trace.Chunk` is the payload of a byte stream, a byte, the end of
 list of payloads it sends or receives, or `none` for an event that has no place in it.
 `global.project port .server` is the server's monitor: it reads each of the server's events through
 the port as the messages the server sends and receives, and runs the global monitor over them.
-`Examples/KvProto.lean` defines the key-value protocol as `kvGlobal` and both ends from it:
+`Examples/Kv/KvProto.lean` defines the key-value protocol as `kvGlobal` and both ends from it:
 
 ```lean
 @[expose] public def protocol : Trace.Monitor Phase := kvGlobal.project kvPort .server
@@ -1280,7 +1280,7 @@ the port as the messages the server sends and receives, and runs the global moni
 ```
 
 `monitor_step` unfolds a projection as it does any monitor, so the server's step and the client in
-`Examples/KvClient.lean` are each proved to conform to their projection with no proof written.
+`Examples/Kv/KvClient.lean` are each proved to conform to their projection with no proof written.
 `Monitor.project_coupled` then says that two traces conforming to the two projections agree: the
 data each party sends and receives merge into one transcript the global monitor accepts. It needs
 three conditions:
@@ -1318,7 +1318,7 @@ as a string, such as `Cap "stdio.out"`, and a function holds one by taking a par
 `Cap c` or `&Cap c`. A body never builds a token, but `mp program` grants `init` and `step` the
 tokens they take, and `Cap.narrow t` derives a token of a narrower class from a token `t` held. A
 token is linear, so one held by value is passed on, or dropped with `let ⟨_⟩ := t`, exactly once. In
-`Examples/CapUpper.lean`, whose externs `capRead`, `capWrite` and `capExit` declare the classes
+`Examples/Small/CapUpper.lean`, whose externs `capRead`, `capWrite` and `capExit` declare the classes
 `stdio.in`, `stdio.out` and `proc`, the step lends `put` only the right to write:
 
 ```lean
@@ -1377,7 +1377,7 @@ program that has them is outside the theorem.
 A function marked `atomic`, as in `mp def atomic f …`, leaves each of its exclusive parameters as
 it was when it returns `err`. The mark adds to `f.Post` the clause `∀ e, result = err e → p' = p`
 for each exclusive parameter `p`, which `mp def` proves as `f.atomic`, so the `ensures` clause
-speaks of the `ok` path alone. `insert` of `Examples/Sessions.lean` tests the table before it
+speaks of the `ok` path alone. `insert` of `Examples/Servers/Sessions.lean` tests the table before it
 writes:
 
 ```lean
@@ -1399,7 +1399,7 @@ automation fails, `mp prove f` proves the whole postcondition, the clause includ
 An atomic function returns a `Result`, has an exclusive parameter and takes no cursor. An exclusive
 slice parameter `s` is kept in the sense `s' = s.toVector`. A cut `&mut a[lo...<hi]` or a field
 `&mut r.f` (including nested fields) of an exclusive parameter lent to an atomic callee leaves the
-whole parameter unchanged when the callee fails, as in `openRecord` of `Examples/Record.lean`,
+whole parameter unchanged when the callee fails, as in `openRecord` of `Examples/Crypto/Record.lean`,
 where a forged record leaves the buffer as it was. The automation hands `grind` the structure
 extensionality rules of the parameter's record types so rebuilt records match the original
 parameter. `Map.insert`,
@@ -1439,7 +1439,7 @@ mp guard Mono ops [Mono.incr, Mono.raise] rel fun a b => a.val.toNat ≤ b.val.t
 
 A function lent a `Mono` therefore publishes that the counter did not fall, so an identifier taken
 from it before an increment is below every later value of it. An enum with a transition relation
-states the moves of a state machine, as in `Examples/ConnA.lean`, which guards the state of a
+states the moves of a state machine, as in `Examples/Servers/ConnA.lean`, which guards the state of a
 connection and the structure that holds it:
 
 ```lean
@@ -1474,7 +1474,7 @@ field of the root holds what `init` set for the whole run.
 When the root's type is guarded, `mp program p` states `p.StepKeeps`, that a step relates the root
 before it to the root after it, and proves it as `p.step_keeps`. The theorem `Runs.recall` carries
 any predicate that the relation keeps from one step to every later one, whatever the world answers,
-so `Examples/ConnB.lean` proves in a few lines that a closed connection stays closed. The relation
+so `Examples/Servers/ConnB.lean` proves in a few lines that a closed connection stays closed. The relation
 of an effectful function is part of its postcondition too, so a proof about a program's trace
 reads it without unfolding the step.
 
@@ -1518,7 +1518,7 @@ in `Millipede.Examples.Ct.sendKey`, argument 1 of `Millipede.Examples.Ct.netSend
 `declassify e` gives `e` at the least label of a secrecy lattice, and `endorse e` gives `e` at the
 least label of an integrity lattice, and each refuses the other kind. When a lattice names a class
 of capability, a release takes a token of that class first, as `declassify t e`. `checkTag` of
-`Examples/CtB.lean` compares two tags in constant time and releases only the answer:
+`Examples/Crypto/CtB.lean` compares two tags in constant time and releases only the answer:
 
 ```lean
 mp def checkTag (key : &Arr (Secret UInt64) 8) (nonce : &Arr UInt64 3) (msg : &[UInt8])
@@ -1536,7 +1536,7 @@ its callers check its published labels. A program therefore keeps its releases i
 A function may be generic over labels. A label variable is a section variable of a lattice,
 `variable {ℓ : Secrecy}`, which the signature names, and a call instantiates it as the join of the
 labels of the arguments at the parameters that name it. A label variable flows only to a label that
-names it, since it may be secret. The helpers of `Examples/CtA.lean` give a public result from
+names it, since it may be secret. The helpers of `Examples/Crypto/CtA.lean` give a public result from
 public arguments and a secret one from a secret argument:
 
 ```lean
@@ -1604,7 +1604,7 @@ invariant of the root. The clause `units [A, B]` is left out when every function
 current module:
 
 ```lean
-mp program multi units [Millipede.Examples.MultiA, Millipede.Examples.MultiB]
+mp program multi units [Millipede.Examples.Features.MultiA, Millipede.Examples.Features.MultiB]
   (root : MultiRoot) init multiInit step multiStep invariant fun _ => True
 ```
 
@@ -1628,12 +1628,12 @@ the programmer proves as a Lean theorem. The line server's invariant is conforma
 protocol:
 
 ```lean
-mp program lineServer units [Millipede.Examples.LineProto] (root : LineRoot) init lineInit
+mp program lineServer units [Millipede.Examples.Servers.LineProto] (root : LineRoot) init lineInit
   step lineStep trace (protocol.Conforms phaseOf) invariant fun _ => True
 ```
 
 `Link.Headline.Holds.prefixTraces_of_invariant` carries a property that `T` gives, closed under
-prefixes, to the machine's traces. So `lineServer_conforms` of `Examples/LineServer.lean` proves
+prefixes, to the machine's traces. So `lineServer_conforms` of `Examples/Servers/LineServer.lean` proves
 that, where the headline theorem holds of the program and its functions meet their obligations, the
 protocol accepts every prefix of the compiled program's trace, for every oracle that meets
 `p.Assumed`.
@@ -1655,7 +1655,7 @@ commands:
 The examples are linked this way by `scripts/test-examples.sh`:
 
 ```lean
-import Millipede.Examples.Http
+import Millipede.Examples.Small.Http
 mp build Millipede.Examples.http "out/http.run" c ["sys.o"]
 ```
 
@@ -1764,7 +1764,7 @@ of its arguments, where a size is a scalar's number or an array's or slice's len
 arguments have static bounds, such as a literal, a constant or a slice cut to a literal length,
 charges the callee its cost at those bounds when that is less than its declared cost, which reaches
 one level of calls. `crc32` declares `2^30` instructions and `32768 + 16384 * len` in the length of
-its slice, so this function of `Examples/CrcRecords.lean`, which passes it 64 bytes, is charged
+its slice, so this function of `Examples/Net/CrcRecords.lean`, which passes it 64 bytes, is charged
 `16384 * 66` for the call and declares `2^30` instead of rounding above `2^30`:
 
 ```lean

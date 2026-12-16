@@ -7,7 +7,7 @@
 - **Commits:** commit green states as you go, with `git commit --no-gpg-sign`. Commit as a command on its own, not chained. Never skip hooks.
 - **Hands off:** `doc/agents/STYLE.md`, `doc/agents/WORKING.md`, `scripts/lib/meta-files.txt` (tell me if you add a Meta file), and the top-level `README.md` and `NEWS`.
 - **Other agents running now, each owning its files:**
-  - **W3** owns `Millipede/Examples/Wg*`, `scripts/examples/wg/`, and the `recvmmsg`/`sendmmsg` additions to `Lib/Sys.lean` and `sys.c`.
+  - **W3** owns `Millipede/Examples/Wg/Wg*`, `scripts/examples/wg/`, and the `recvmmsg`/`sendmmsg` additions to `Lib/Sys.lean` and `sys.c`.
   - **O2** owns the ChaCha20, Poly1305, AEAD and CtA examples, plus small code-generation fixes for them.
   - **LIT** owns string literals in the elaborator.
   - **INT** owns signed and 32-bit types.

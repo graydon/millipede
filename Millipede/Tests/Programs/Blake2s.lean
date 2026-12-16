@@ -1,15 +1,15 @@
 module
 
-public import Millipede.Examples.Hkdf
+public import Millipede.Examples.Crypto.Hkdf
 
 /-!
 # Tests of BLAKE2s
 
-The specification of `Examples/Rfc7693.lean` gives the test vector of appendix B of RFC 7693, the
+The specification of `Examples/Crypto/Rfc7693.lean` gives the test vector of appendix B of RFC 7693, the
 keyed vectors of the BLAKE2 reference implementation, and WireGuard's first chaining key and hash,
 which section 5.4.2 of its paper names. The HMAC and the key derivation are checked against
 Python's `hmac` over `hashlib.blake2s`. `scripts/test-examples.sh` runs the compiled programs of
-`Examples/Blake2s.lean` and `Examples/Hkdf.lean` on other inputs against `hashlib`.
+`Examples/Crypto/Blake2s.lean` and `Examples/Crypto/Hkdf.lean` on other inputs against `hashlib`.
 -/
 
 namespace Millipede.Tests.Programs.Blake2s

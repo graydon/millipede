@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Examples.Udp
+public import Millipede.Examples.Net.Udp
 
 /-!
 # Tests of the cost in the sizes of the arguments
 
 A function whose loop runs over a slice declares, besides its cost as a number, a bound linear in
 the sizes of its arguments, `Core.Decl.sizeCost`, which `Link.FnBuild.coreWithinSized` proves its
-code keeps. The CRC-32 of `Examples/Udp.lean` loops to `min s.len 65536`, so its bound grows with
+code keeps. The CRC-32 of `Examples/Net/Udp.lean` loops to `min s.len 65536`, so its bound grows with
 the length of `s` alone and at a short slice is far below its declared cost.
 
 The last tests seed the mistake of trusting a variable bound to a parameter that its scope then
@@ -18,9 +18,9 @@ parameter's size.
 namespace Millipede.Tests.Programs.CostSized
 open Millipede Millipede.Core
 
-/-- The declaration of the CRC-32 the unit of `Examples/Udp.lean` publishes. -/
+/-- The declaration of the CRC-32 the unit of `Examples/Net/Udp.lean` publishes. -/
 @[expose] public def crcDecl : Option Decl :=
-  Decl.find? Millipede.Examples.Udp.interface.exports "Millipede.Examples.Udp.crc32"
+  Decl.find? Millipede.Examples.Net.Udp.interface.exports "Millipede.Examples.Udp.crc32"
 
 -- the bound grows with the length of the slice, the second argument, and with nothing else
 example : (crcDecl.bind (·.sizeCost)).map (fun b => b.perArg.length == 2 &&

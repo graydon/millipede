@@ -38,7 +38,7 @@ Commit and keep the gate green after each.
 ## Ownership
 
 - You own the `Wg*` files, the literal sweep everywhere, and the old externs in `Lib/Sys.lean`/`Lib/Args.lean`.
-- INT2 is working on Core and the backends for Int32 and signed intervals, and on `Examples/UdpEcho.lean`. Do not touch those.
+- INT2 is working on Core and the backends for Int32 and signed intervals, and on `Examples/Net/UdpEcho.lean`. Do not touch those.
 - Merge main often.
 
 **Budget:** library growth under about 150 lines for the fill sugar and any new externs. The examples should shrink.

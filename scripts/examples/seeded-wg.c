@@ -1,5 +1,5 @@
 /* Seeded bugs for the corpora `cookie` and `noise` in scripts/test-examples.sh. The script makes
-   the symbols of `hchacha20` of Millipede/Examples/WgCookie.lean and of `stampAfter` of
+   the symbols of `hchacha20` of Millipede/Examples/Wg/WgCookie.lean and of `stampAfter` of
    WgResponder.lean weak in copies of their objects and links this file with them, so the calls
    reach these functions: the first writes a subkey of zeros and the second takes every timestamp
    for a later one, and the comparison with the reference must fail on both corpora. */

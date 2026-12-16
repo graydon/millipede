@@ -65,7 +65,7 @@ rather than holding the slice in a local (`Millipede/Meta/Slice.lean`). `w.writt
 that `grind` reads it with are in `Millipede/Meta/SliceOps.lean`. The window's type says only that
 the end does not grow, so every function that takes a writer also states `w'.end = w.end`, which the
 elaborator adds and the automation proves. `Millipede/Tests/MetaWriter.lean` tests writers, and
-`Millipede/Examples/WireA.lean` and `WireB.lean` serialise DNS-style responses with them.
+`Millipede/Examples/Features/WireA.lean` and `WireB.lean` serialise DNS-style responses with them.
 
 ### Disjoint splits and chunks of an exclusive slice
 
@@ -113,7 +113,7 @@ manual. `BE2` to `LE8` are `Bytes2`, `Bytes4` and `Bytes8` of an `Order`, a type
 ensures `result = decodeBE x.bytes.toList`, and below `2^16` for two bytes and `2^32` for four, and
 `BE2.of v` requires `v < 2^16` and ensures that the bytes are `encodeBE 2 v`. The round trip
 `decodeBE_encodeBE` is proved once for every width. A field is made whole by `of` rather than
-changed by `set`, since a field is a value. The examples `Millipede/Examples/Ipv4.lean` and
+changed by `set`, since a field is a value. The examples `Millipede/Examples/Net/Ipv4.lean` and
 `Udp.lean` read and build IPv4 and UDP headers and refuse a little-endian field where a big-endian
 one is expected.
 
@@ -155,7 +155,7 @@ a setter `T.setF`, whose contract states the field read back and the frame of ev
 proved by `bitsAt_setField_same` and `bitsAt_setField_other` and a `decide` over the mask. A flag
 set has `single`, `insert`, `erase`, `contains`, `union` and `inter`, whose contracts state
 `Flags.model`, and callers in `Millipede/Tests/MetaLayout.lean` prove automatically from them.
-`Examples/Ipv4.lean` reads the version, the header length and the fragment fields of an IPv4 header
+`Examples/Net/Ipv4.lean` reads the version, the header length and the fragment fields of an IPv4 header
 through them.
 
 ### Running folds over a cursor
@@ -177,7 +177,7 @@ type counts bytes or tracks a maximum. It extends the cursor's rules in the elab
 `advance n` becomes a loop bounded by the length of the slice, which the language already allows.
 Prior art is zlib's incremental `crc32` and the verified streaming functor of HACL*.
 
-Status: open. The CRC-32 of `Millipede/Examples/Udp.lean` states its result as a fold in its
+Status: open. The CRC-32 of `Millipede/Examples/Net/Udp.lean` states its result as a fold in its
 contract instead.
 
 ## Indices, keys and arenas
@@ -270,7 +270,7 @@ functional models this design follows.
 Status: built and proved in `Millipede/Lib/`, described under "Containers" in the manual. `Vec`,
 `Ring` and `SortedVec` are each counted by a word so that containers nest, with stored values passed
 as `&T`. `SortedVec` orders entries of a word key and a value, and its `find` is a binary search of
-32 rounds. The timer queue of `Millipede/Examples/TimerA.lean` and `TimerB.lean` uses a `Ring` of
+32 rounds. The timer queue of `Millipede/Examples/Servers/TimerA.lean` and `TimerB.lean` uses a `Ring` of
 work and a `SortedVec` of deadlines, and proves its reactor's invariant from the containers'
 contracts by lemmas on lists. `Map V n` of `Millipede/Lib/Map.lean` is an open-addressed hash map
 with word keys, linear probing and tombstones, whose model is `Map.get` and `Map.size` and whose
@@ -297,9 +297,9 @@ Status: built and proved in `Millipede/Lib/Links.lean`, described under "Contain
 with `pushBack`, `pushFront`, `insertAfter`, `unlink`, `popFront`, `front` and `clear` on the model
 `toList`. The proofs never walk the list: `Links.Wf` describes the arrays position by position, and
 two lemmas, `Wf.insert` and `Wf.erase`, carry each link and unlink. The bound on codes is a ghost
-field and the shape of the list a precondition. `Examples/LruCache.lean` and
-`Examples/LruServer.lean` join it with `Map` in an LRU cache whose invariant is stated on the two
-models alone, and `Examples/LruRefine.lean` proves that the cache refines a list model that evicts
+field and the shape of the list a precondition. `Examples/Lru/LruCache.lean` and
+`Examples/Lru/LruServer.lean` join it with `Map` in an LRU cache whose invariant is stated on the two
+models alone, and `Examples/Lru/LruRefine.lean` proves that the cache refines a list model that evicts
 the least recently used key.
 
 ### Tables over finite types and tables derived from specifications
@@ -325,7 +325,7 @@ Status: `mp table` and the byte index are built and proved, described under "Tab
 and `Table E T` is open. `mp table t : Arr T N := Arr.ofFn f`, in `Millipede/Meta/Layout.lean`,
 computes the entries with the kernel, publishes `t.get : t[i] = f i`, and defines `t.make ()`, which
 returns the literal array, since Core has no read-only data. An array of at least 256 elements
-accepts a `UInt8` index, whose bound the automation proves. `Millipede/Examples/Udp.lean` computes
+accepts a `UInt8` index, whose bound the automation proves. `Millipede/Examples/Net/Udp.lean` computes
 the CRC-32 over `crcTab` with a contract that states the result as `crcFold`, a fold of `crcUpdate`
 over the bytes, and checks the standard's check value.
 
@@ -440,10 +440,10 @@ guard as an instance of `Guarded`, the checks of `Millipede/Meta/Relation.lean` 
 write to a lent place, and `Millipede/Meta/Keeps.lean` proves `f.keeps` of every function lent a
 guarded place that has a normal form, pure, generic or effectful. An effectful function's relation
 is conjoined to `f.Post`, and its `keeps` reads its callees' postconditions across joins and in
-loops whose `invariant` clause it carries, so `kvStep` of `Examples/KvServer.lean` calls `act` in a
+loops whose `invariant` clause it carries, so `kvStep` of `Examples/Kv/KvServer.lean` calls `act` in a
 loop. `mp program` proves `p.step_keeps`, and `Steps.recall` and `Runs.recall` of
 `Millipede/Meta/Guard.lean` are witness and recall across any answers of the world.
-`Millipede/Examples/ConnA.lean` and `ConnB.lean` are a server's connection table whose cross-step
+`Millipede/Examples/Servers/ConnA.lean` and `ConnB.lean` are a server's connection table whose cross-step
 theorems use the relation alone, and `Millipede/Tests/MetaRelation.lean` tests the refusals. Two
 limits are open. A generic effectful function publishes no `keeps`, so a guarded place is not lent
 to one, and a loop without an `invariant` clause carries only the relation, so a precondition of a
@@ -467,7 +467,7 @@ F*'s monotonic counters.
 
 Status: built and proved, described under "Guarded places" in the manual. `Mono` and `Budget` are in
 `Millipede/Lib/Mono.lean`, and each operation's `keeps` is proved once from its contract. `id_fresh`
-of `Millipede/Examples/ConnB.lean` proves that an identifier handed out at one step stays below the
+of `Millipede/Examples/Servers/ConnB.lean` proves that an identifier handed out at one step stays below the
 counter at every later step, from the published relation alone.
 
 ### Write-once cells and fields frozen after init
@@ -492,7 +492,7 @@ Status: built and proved, described under "Guarded places" in the manual. `mp gu
 freezes fields, `FnDecl.writesFrozen` publishes whether a function writes one, and `mp program`
 refuses a `step` that does. A write-once cell is an enum whose first constructor is empty, guarded
 by `mp guard T once`, rather than a generic `Once T`. `config_frozen` and `server_preserves` of
-`Millipede/Examples/ConnB.lean` prove that the configuration never changes and the program's
+`Millipede/Examples/Servers/ConnB.lean` prove that the configuration never changes and the program's
 invariant from it.
 
 ### Sticky failure
@@ -518,7 +518,7 @@ its writer. Its `put` is a call of the `inline` function `Millipede.Lib.Writer.s
 contract `ok' → ok ∧ w'.written = w.written ++ [b]` is the fixed lemma, so a module that uses it
 imports `Millipede/Lib/Writer.lean`. `w.finish` gives `ok w.pos` or `err ()`. The flag only falls
 because nothing else writes it, which no type states. `answerSticky` of
-`Millipede/Examples/WireB.lean` writes a header in the sticky style.
+`Millipede/Examples/Features/WireB.lean` writes a header in the sticky style.
 
 ### Fields with a transition relation
 
@@ -541,7 +541,7 @@ TLA+ and the state machines of the P language.
 Status: built and proved, described under "Guarded places" in the manual. `mp guard S step R`
 declares the relation, an assignment becomes a `require` of it that `f.spec` carries, and the
 published relation is `Guard.Reach R`. `Guard.Reach.terminal` proves that a state with no step out
-stays, which `closed_stays` of `Millipede/Examples/ConnB.lean` applies to the table's connections
+stays, which `closed_stays` of `Millipede/Examples/Servers/ConnB.lean` applies to the table's connections
 across steps.
 
 ### Permutation-only slices
@@ -614,8 +614,8 @@ proves the clause `f.atomic` automatically and conjoins it into `f.Post`, or lea
 of the whole postcondition when the automation fails. An atomic function may be generic or
 effectful, and on `err` an effectful one leaves its exclusive parameters unchanged while the world
 may have advanced. It may lend a cut `&mut a[lo...<hi]` of an exclusive array or slice to an atomic
-callee, as the record layer of `Examples/Record.lean` lends its receive buffer to `aeadOpen` of
-`Examples/Aead.lean`. `Examples/SessionServer.lean` proves its handler's invariant from the `ok`
+callee, as the record layer of `Examples/Crypto/Record.lean` lends its receive buffer to `aeadOpen` of
+`Examples/Crypto/Aead.lean`. `Examples/Servers/SessionServer.lean` proves its handler's invariant from the `ok`
 path alone, and `Tests/MetaAtomic.lean` and `Tests/MetaAtomicSlice.lean` hold the refusals. An
 atomic function takes no cursor and a structure's field cannot be cut, and both limits are open.
 
@@ -644,7 +644,7 @@ proves `f.events_le` by the kernel's evaluation of `Events.Scope.check` of
 `Millipede/Compile/Events.lean`. `Core.Exp.eval_count_le` of `Millipede/Core/Events.lean` is the
 soundness lemma, `Events.fn_within` gives each class's trace contract, and
 `Link.Headline.events_within` of `Millipede/Link/Events.lean` carries the bound per reactor step to
-the machine. `Millipede/Examples/MeterLog.lean` and `Meter.lean` are a metrics writer whose step
+the machine. `Millipede/Examples/Servers/MeterLog.lean` and `Meter.lean` are a metrics writer whose step
 keeps a budget declared across a module boundary, and `Millipede/Tests/MetaEvents.lean` tests the
 inference and the refusals. Two declarations of one extern with different classes are not refused,
 which leaves such a program outside the theorem.

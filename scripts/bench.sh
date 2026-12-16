@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare the code Millipede compiles for the example functions of Millipede/Examples/Basic.lean,
+# Compare the code Millipede compiles for the example functions of Millipede/Examples/Small/Basic.lean,
 # for Udp's crc32, SumFnv's fnvUpdate and CtA's doubleRoundStep, with the C versions in
 # scripts/examples/bench-ref.c compiled by gcc -O1. Each module ends with `mp unit`, and `mp emit`
 # writes its object. The driver scripts/examples/bench.c times both on the same arguments and

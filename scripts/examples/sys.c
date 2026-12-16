@@ -4,7 +4,7 @@
    error, and `mp_writebyte` writes one byte and returns what `write` returns. `mp_open` and
    `mp_recvfrom`, `mp_clock_gettime`, `mp_poll`, `mp_ioctl` and `mp_nonblock` are the C functions
    of Millipede/Lib/Sys.lean, whose system calls take arguments that are not slices. `mp_send` is
-   that of Millipede/Examples/WgSend.lean. */
+   that of Millipede/Examples/Wg/WgSend.lean. */
 #include <stdint.h>
 
 static long syscall3(long number, long a, long b, long c) {
@@ -89,7 +89,7 @@ uint64_t mp_writebyte(uint64_t fd, uint64_t b) {
   return (uint64_t)syscall3(1, (long)fd, (long)&byte, 1);
 }
 
-/* `mp_putbyte` of Millipede/Examples/KvProto.lean writes one byte to standard output. */
+/* `mp_putbyte` of Millipede/Examples/Kv/KvProto.lean writes one byte to standard output. */
 uint64_t mp_putbyte(uint8_t b) {
   return (uint64_t)syscall3(1, 1, (long)&b, 1);
 }

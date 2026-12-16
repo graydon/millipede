@@ -13,7 +13,7 @@ elements, and a caller passes all of one or a part of an array, which the callee
 replaces. A cursor parameter is consumed with `take`, `dropBack`, `rest` and an index, and a
 contract names the window a call gives back. `mp def` proves each function's `denote_eq`, which the
 file checks with `safe` for all but `clearAll` and `word`. The cursor parsers across two modules
-are `Millipede/Examples/CursorA.lean` and `CursorB.lean`.
+are `Millipede/Examples/Features/CursorA.lean` and `CursorB.lean`.
 
 The suite has caught a seeded bug: when the proof of `denote_eq` took the cell that a loop's body
 writes through a slice to be the slice's own cell rather than its array's, `clear` was not proved.

@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 stored=scripts/meta/generated.txt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-modules=$(git grep -l -E '^ *mp (def|prove) ' -- 'Millipede/Lib/*.lean' 'Millipede/Examples/*.lean' \
+modules=$(git grep -l -E '^ *mp (def|prove) ' -- 'Millipede/Lib/*.lean' 'Millipede/Examples/*/*.lean' \
   'Millipede/Tests/*.lean' | sed 's/\.lean$//; s#/#.#g' | sort)
 lake build $modules >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
 # Run `lake env` once around xargs, scaling workers by available memory (~5 GB RSS per worker).

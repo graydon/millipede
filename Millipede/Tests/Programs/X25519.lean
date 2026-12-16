@@ -1,13 +1,13 @@
 module
 
-public import Millipede.Examples.X25519
+public import Millipede.Examples.Crypto.X25519
 
 /-!
 # Tests of X25519
 
-The specification of `Examples/Rfc7748.lean` gives the two test vectors of section 5.2 of RFC 7748
+The specification of `Examples/Crypto/Rfc7748.lean` gives the two test vectors of section 5.2 of RFC 7748
 and the exchange of section 6.1: each party's public key, and the secret that both compute.
-`scripts/test-examples.sh` runs the compiled program of `Examples/X25519.lean` on these, on the
+`scripts/test-examples.sh` runs the compiled program of `Examples/Crypto/X25519.lean` on these, on the
 iteration of section 5.2 to 1000, on points of small order and on random pairs against OpenSSL.
 Constant-time mode refuses the leaks of the scalar that the last section writes.
 -/

@@ -55,7 +55,7 @@ report_logged() {
 }
 
 run "build library" lake build Millipede Millipede.Lib Millipede.Examples \
-  Millipede.Examples.Seeded MillipedeMulti millipede-e2e millipede-link
+  Millipede.Examples.Small.Seeded MillipedeMulti millipede-e2e millipede-link
 run "build tests" lake build Millipede.Tests Millipede.Tests.AbiCases \
   Millipede.Tests.A64Samples Millipede.Tests.RV64Samples Millipede.Tests.ObjectSamples \
   Millipede.Tests.MachOSamples Millipede.Tests.PeSamples Millipede.Tests.SelectSamples \

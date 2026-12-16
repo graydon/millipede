@@ -11,10 +11,10 @@ set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-lake build Millipede.Examples.MultiMain >"$work/build.log" 2>&1 \
+lake build Millipede.Examples.Features.MultiMain >"$work/build.log" 2>&1 \
   || { grep -E 'error' "$work/build.log" | head; echo "test-link: red"; exit 1; }
 cat >"$work/link.lean" <<EOF
-import Millipede.Examples.MultiMain
+import Millipede.Examples.Features.MultiMain
 mp build Millipede.Examples.Multi.multi "$work/multi.run" unproved
 EOF
 message=$(lake env lean "$work/link.lean" 2>&1)

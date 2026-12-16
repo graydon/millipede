@@ -1,12 +1,12 @@
 module
 
-public import Millipede.Examples.Udp
+public import Millipede.Examples.Net.Udp
 
 /-!
 # Tests of the byte-order fields and the CRC of the network examples
 
 A field's byte order is part of its type, so a little-endian field is refused where a big-endian
-one is expected, and the CRC-32 of `Examples/Udp.lean` gives the standard's check value.
+one is expected, and the CRC-32 of `Examples/Net/Udp.lean` gives the standard's check value.
 -/
 
 namespace Millipede.Tests.Programs.Network

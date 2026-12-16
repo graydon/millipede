@@ -1,8 +1,8 @@
 module
 
 public import Millipede.Meta
-public import Millipede.Examples.MultiPrivA
-meta import Millipede.Examples.MultiPrivA
+public import Millipede.Examples.Features.MultiPrivA
+meta import Millipede.Examples.Features.MultiPrivA
 
 /-!
 # Elaborator tests of automatic inlining
@@ -80,6 +80,6 @@ mp unit
 #guard (Millipede.Tests.MetaAutoInline.interface.exports.map (·.name)) ==
   ["MetaAutoInline.pubHelper", "MetaAutoInline.useAll"]
 #guard Millipede.Tests.MetaAutoInline.interface.exports.all (·.inlineBody.isNone)
-#guard (Millipede.Examples.MultiPrivA.interface.exports.map (·.name)) ==
+#guard (Millipede.Examples.Features.MultiPrivA.interface.exports.map (·.name)) ==
   ["Millipede.Examples.MultiPriv.twice", "Millipede.Examples.MultiPriv.countDigits"]
-#guard Millipede.Examples.MultiPrivA.interface.exports.all (·.inlineBody.isNone)
+#guard Millipede.Examples.Features.MultiPrivA.interface.exports.all (·.inlineBody.isNone)
