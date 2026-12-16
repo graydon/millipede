@@ -1656,12 +1656,13 @@ and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path
 builds an executable that no theorem covers.
 
 The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
-named constant `keyLen` equal to 32 is computed as 31 when the module compiles. It also reads a
-copied value from its source, so a `let` that only renames a value costs no move, and hoists pure
-loop-invariant computations before a loop's header when their operands are unchanged inside the loop
-and their destinations are dead on loop entry. On targets whose loads take no index register, which
-are AArch64 and RISC-V, the address of an array element in a loop is computed once before the loop
-and stepped with the index, rather than multiplied and added on every iteration.
+named constant `keyLen` equal to 32 computes as 31 when the module compiles, unrolls small
+constant-bound loops within its growth cap, reads a copied value from its source so a `let` that
+only renames a value costs no move, drops dead redundant stores, hoists pure loop-invariant
+computations before a loop's header when their operands are unchanged inside the loop and their
+destinations are dead on loop entry, fuses scaled element indexing where the target supports it,
+and on RISC-V computes an array element's address once before the loop and steps it with the
+index rather than multiplying and adding on every iteration.
 `set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
 on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
 many register allocation leaves, and how many machine instructions selection gives.

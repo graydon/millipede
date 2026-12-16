@@ -11,12 +11,12 @@ two ways, which `Trust` records: a theorem says that whatever the function retur
 function returns too, or a checker compares the rewritten code with the old and a theorem says
 that whatever the checker accepts keeps what the function returns.
 
-`Pass.apply` runs a pass and keeps its code only when its checker accepts, when the code keeps
-every nonzero `tick` in order, and when it is no longer than the old code, unless the pass is
-marked as growing code. Otherwise the function stays as it was, so a bug in an unproved pass costs
-speed and never correctness. `optimise` runs a list of passes in turn, and `optimise_keeps` says
-that the result returns what the function returns, from `Pass.apply_keeps` for each pass.
-`optimise_header` says that only the code changes. `report` lists what each pass did to a function.
+`Pass.apply` runs a pass and keeps its code when its checker accepts, when it respects its tick
+and growth settings, and when it stays within any length cap. Otherwise the function stays as it
+was, so a bug in an unproved pass costs speed and never correctness. `optimise` runs a list of
+passes in turn, and `optimise_keeps` says that the result returns what the function returns, from
+`Pass.apply_keeps` for each pass. `optimise_header` says that only the code changes. `report`
+lists what each pass did to a function.
 -/
 
 @[expose] public section
@@ -54,8 +54,8 @@ inductive Trust (width : Nat) (run : Fn Nat → List (Instr Nat)) where
   | validated (check : Fn Nat → List (Instr Nat) → Except String Unit)
       (sound : ∀ fn code, check fn code = .ok () → Keeps width fn (withCode fn code))
 
-/-- An optimiser pass over one function, for words of `width` bits. This is a mix: `name`, `run`
-and `grows` are data, and `trust` holds the pass's checker and proofs. -/
+/-- An optimiser pass over one function, for words of `width` bits. This is a mix: `name`, `run`,
+`grows`, `keepsTicks` and `maxGrowth` are data, and `trust` holds the pass's checker and proofs. -/
 structure Pass (width : Nat) where
   /-- the pass's name, for the report -/
   name : String
@@ -65,6 +65,10 @@ structure Pass (width : Nat) where
   trust : Trust width run
   /-- whether the pass may make code longer -/
   grows : Bool := false
+  /-- whether the pass must keep the same sequence of syntactic nonzero ticks -/
+  keepsTicks : Bool := true
+  /-- an optional cap on how many instructions the pass may add -/
+  maxGrowth : Option Nat := none
 
 /-- The amounts of the nonzero ticks of a code, in order. A `tick 0` charges nothing. -/
 def ticksOf (code : List (Instr Nat)) : List Nat :=
@@ -76,6 +80,14 @@ def ticksOf (code : List (Instr Nat)) : List Nat :=
 def checkShape (grows : Bool) (code code' : List (Instr Nat)) : Except String Unit := do
   unless ticksOf code' = ticksOf code do throw "it changed the ticks"
   unless grows || code'.length ≤ code.length do throw "it made the code longer"
+
+/-- Check that new code satisfies a pass's tick, growth and length-cap flags. -/
+def checkPassShape (grows keepsTicks : Bool) (maxGrowth : Option Nat)
+    (code code' : List (Instr Nat)) : Except String Unit := do
+  if keepsTicks then checkShape grows code code'
+  else unless grows || code'.length ≤ code.length do throw "it made the code longer"
+  if let some cap := maxGrowth then
+    unless code'.length ≤ code.length + cap do throw "it grew past its size cap"
 
 /-- The checker of a pass, which accepts everything for a proved pass. -/
 def Pass.check {width : Nat} (pass : Pass width) (fn : Fn Nat) (code : List (Instr Nat)) :
@@ -89,7 +101,7 @@ def Pass.result {width : Nat} (pass : Pass width) (fn : Fn Nat) :
     Except String (List (Instr Nat)) := do
   let code : List (Instr Nat) := pass.run fn
   pass.check fn code
-  checkShape pass.grows fn.code code
+  checkPassShape pass.grows pass.keepsTicks pass.maxGrowth fn.code code
   return code
 
 /-- A function after a pass, or as it was when the pass is refused. -/
@@ -123,7 +135,7 @@ theorem Pass.apply_keeps {width : Nat} (pass : Pass width) (fn : Fn Nat) :
     Keeps width fn (pass.apply fn) := by
   -- the result is the pass's code only when the checker accepted it
   unfold Pass.apply Pass.result Pass.check
-  obtain ⟨name, run, trust, grows⟩ := pass
+  obtain ⟨name, run, trust, grows, keepsTicks, maxGrowth⟩ := pass
   cases trust with
   | proved sound =>
     dsimp only

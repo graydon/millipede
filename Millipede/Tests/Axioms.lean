@@ -283,3 +283,6 @@ info: 'Millipede.Link.Compose.a64_cheadline' depends on axioms: [propext,
 
 /-- info: 'Millipede.Backend.Licm.licmFn_ranked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms Millipede.Backend.Licm.licmFn_ranked
+
+/-- info: 'Millipede.Backend.Unroll.checkUnroll_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms Millipede.Backend.Unroll.checkUnroll_sound

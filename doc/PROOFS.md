@@ -889,13 +889,13 @@ slot assigned to it.
 Between the two, the optimiser runs its passes over each function, `Backend.passes`, with
 `Opt.optimise` of `Backend/Pipeline/Opt.lean`. A pass is either proved, with a theorem that the
 rewritten function returns whatever the old one returns, or validated, with a checker of its output
-and a theorem that whatever the checker accepts returns the same. The optimiser keeps a pass's code
-only when its checker accepts it, when it keeps every nonzero `tick` in order and when it is no
-longer than the old code, and otherwise keeps the function as it was, so a refusal costs speed and
-never fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever
-the function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
-changes. The backend takes the target's `RegConv` and the width of its words, and the passes
-compute at that width for the flags `conv` sets.
+and a theorem that whatever the checker accepts returns the same. The optimiser keeps a pass's code when its checker accepts it, when it satisfies its tick and
+growth flags (`keepsTicks` enforces equal syntactic nonzero `tick` sequences, `grows` permits code
+lengthening, and `maxGrowth` caps added instructions), and otherwise keeps the function as it was,
+so a refusal costs speed and never fails the compile. `Opt.optimise_keeps` proves that the
+optimised function returns whatever the function returns, from the theorem of each pass, and
+`Opt.optimise_header` that only the code changes. The backend takes the target's `RegConv` and the
+width of its words, and the passes compute at that width for the flags `conv` sets.
 
 The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
 walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
@@ -907,9 +907,19 @@ such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the p
 because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
 each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
 
-The second pass, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, propagates copies. After
-`mov d s`, until either slot is written or a call runs, an instruction that reads `d` reads `s`
-instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
+Loop unrolling, `unrollCode` in `Backend/Pipeline/UnrollCore.lean`, runs next to expand small
+constant-bound loops (`count ≤ 16`, non-tick body size `≤ 64`, per-loop expansion `≤ 640`, total
+added instructions `≤ 1024`) before a second pass of `ConstFold` folds the per-iteration counter
+expressions. It rejects bodies containing `.call` instructions or inner backward jumps, renames
+internal body labels cleanly per iteration, and sets `keepsTicks := false` because repeating the
+loop body repeats its syntactic `tick` instructions. `checkUnroll` validates isolation, label
+freshness and iteration shape, and `Unroll.checkUnroll_sound` in `Backend/Pipeline/Unroll.lean`
+proves by a whole-loop simulation (`Rel`) that accepted code preserves every return and exact
+charged `tick` cost.
+
+After the second constant fold, `propagateCopies` of `Backend/Pipeline/CopyProp.lean` propagates
+copies. After `mov d s`, until either slot is written or a call runs, an instruction that reads `d`
+reads `s` instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
 instruction, meeting at a label those of its predecessors when they all come earlier, and
 `checkCopies` checks that the copies before each instruction hold after each instruction that may
 run before it. The pass rewrites only when the check accepts. `propagateCopies_keeps` proves that
@@ -918,7 +928,7 @@ the new code steps exactly as the old one, `step_copies`, and each step keeps th
 instruction it reaches, `hold_next`. The pass changes only operands, so the code keeps its length,
 labels and ticks, and allocation drops the moves it leaves dead.
 
-The third pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
+Next, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean` replaces a store by `tick 0`
 when a later store of the same width through the same address operand and offset writes the same
 bytes, with only stores, ticks and instructions that set other locations between them. An inline
 callee that returns a structure zeroes its slot before storing every field, and these are the stores
@@ -1483,6 +1493,7 @@ under `Millipede/` that holds each.
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
+| `Backend.Unroll.checkUnroll_sound` | `Backend/Pipeline/Unroll.lean` | loop unrolling keeps returns and exact tick cost |
 | `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
 | `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.Licm.licmFn_keeps`, `licmFn_ranked` | `Backend/Pipeline/Licm.lean` | loop-invariant code motion keeps returns and ranking |
