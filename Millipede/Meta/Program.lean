@@ -409,7 +409,7 @@ def checkPrivateImports (ref : Syntax) (linked : List (CompiledUnit × List Stri
   let units ← match Driver.withInstances toolchain (cUnits ++ linked.map (·.1)) with
     | .ok units => pure units
     | .error msg => throwErrorAt stx "the program is refused: {msg}"
-  match Link.linkUnits toolchain units declared.entry with
+  match Link.linkUnitsFast toolchain units declared.entry with
   | .error msg => throwErrorAt stx "the program is refused: {msg}"
   | .ok built =>
     Emit.writeExecutableFile path (ByteArray.mk built.executable.toArray)
