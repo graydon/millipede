@@ -73,7 +73,7 @@ def slotStep : Instr Nat → Option SlotStep
 when the instruction writes nothing it names, and otherwise lost. A call may destroy any slot. -/
 def Fact.after (instr : Instr Nat) (fact : Fact) : Option Fact :=
   match instr with
-  | .call _ _ _ => none
+  | .call _ _ _ _ => none
   | _ =>
     match slotStep instr with
     | some step =>

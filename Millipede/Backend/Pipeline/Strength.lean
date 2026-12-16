@@ -103,7 +103,7 @@ def isLoop (info : CodeInfo) (head back : Nat) : Bool :=
   info.jumps.all (fun (j, target) => !inside target || inside j) &&
   (List.range (back + 1 - head)).all fun k =>
     match info.code[head + k]? with
-    | some (.call _ _ _) => false
+    | some (.call _ _ _ _) => false
     | _ => true
 
 /-- Whether a slot is a basic induction slot of the loop: written in it only by steps. -/

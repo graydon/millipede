@@ -55,7 +55,7 @@ theorem Fact.holds_keep {fact : Fact} {vals vals' : Nat → Word width}
 /-- A step of an instruction that is not a call changes only the slots it writes. -/
 theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     {state next : State Nat width} {instr : Instr Nat} (hc : code[state.pc]? = some instr)
-    (notCall : ∀ sym args dsts, instr ≠ .call sym args dsts)
+    (notCall : ∀ sym args dsts cCall, instr ≠ .call sym args dsts cCall)
     (h : step setting code state = some (.running next)) :
     ∀ x, x ∉ defsOf instr → next.vals x = state.vals x := by
   intro x hx
@@ -67,7 +67,7 @@ theorem step_other (setting : Setting Nat width) {code : List (Instr Nat)}
     obtain ⟨p, -, h⟩ := Option.map_eq_some_iff.mp h
     simp only [Config.running.injEq] at h; rw [← h]
   cases instr with
-  | call => exact absurd rfl (notCall _ _ _)
+  | call => exact absurd rfl (notCall _ _ _ _)
   | mov dst src =>
     rw [next1 _ ((step_mov setting hc).symm.trans h)]; simp_all [setVal, defsOf]
   | bin dst op lhs rhs =>
@@ -164,7 +164,7 @@ theorem after_holds (setting : Setting Nat width) {code : List (Instr Nat)}
   split at after
   · simp at after
   rename_i notCall
-  have other := step_other setting hc (fun sym args dsts eq => notCall sym args dsts eq) h
+  have other := step_other setting hc (fun sym args dsts cCall eq => notCall sym args dsts cCall eq) h
   split at after
   · rename_i step hstep
     have eq := slotStep_some hstep
