@@ -5,6 +5,7 @@ public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
 public import Millipede.Backend.Pipeline.IndexAddr
+public import Millipede.Backend.Pipeline.Licm
 public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
 
@@ -51,7 +52,8 @@ def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
    { name := "copies", run := fun fn => propagateCopies fn.code,
      trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
-     trust := .proved fun fn => dropDeadStoresFn_runs fn }] ++
+     trust := .proved fun fn => dropDeadStoresFn_runs fn },
+   Licm.pass width] ++
   if conv.indexed then [fuseIndexPass width] else []
 
 /-- The backend's passes over one Lin function: branches, the optimiser at words of `width` bits,

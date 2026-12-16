@@ -1,0 +1,614 @@
+module
+
+public import Millipede.Backend.LinStep
+public import Millipede.Compile.LinTicks
+
+/-!
+# The checker of loop-invariant code motion
+
+`checkStep` validates one loop-hoisting step proposed for a Lin function's code. Given a
+`LoopPlan` naming a loop region `[headerPc, backPc]`, a boolean `mask` separating instructions to
+keep in the loop from instructions to hoist into its preheader, and a liveness table `live`, it
+checks that the header is a label, `live` is valid over the code, no external instruction jumps into
+the loop, no label inside the loop shadows one before it, the loop contains no `call`, every
+hoisted instruction is pure (`mov`, `bin`, or `frameAddr`), no hoisted destination is live at the
+loop header or written again in the loop, and every operand read by a hoisted instruction is either
+invariant in the loop or defined by an earlier hoisted instruction.
+
+The checker constructs `pre ++ hoisted ++ loop' ++ post` only when all checks succeed, leaving the
+length of the code and every nonzero `tick` unchanged. Structural lemmas in this file relate the
+instructions, labels, and indices of the split code to the original code for `LicmSound`.
+-/
+
+@[expose] public section
+
+namespace Millipede.Backend.LicmCheck
+
+open Millipede.Lin
+
+/-- A proposed single-loop hoisting transformation for `code`. This is data. -/
+structure LoopPlan where
+  /-- index in `code` of the loop header label -/
+  headerPc : Nat
+  /-- index in `code` of the last instruction of the loop region -/
+  backPc : Nat
+  /-- per-instruction mask over `[headerPc, backPc]`: `true` keeps, `false` hoists -/
+  mask : List Bool
+  /-- slots live before each instruction of `code` -/
+  live : List (List Nat)
+  deriving Repr
+
+/-- The destination slot of a pure, non-trapping instruction that LICM may hoist, or `none`. -/
+def dstOf : Instr Nat → Option Nat
+  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ => some dst
+  | _ => none
+
+/-- The label an instruction may jump to, if it is a jump. -/
+def jumpTarget : Instr Nat → Option Nat
+  | .jmp l | .jnz _ l | .jcmp _ _ _ l => some l
+  | _ => none
+
+/-- Whether an instruction does not jump to any label in `labels`. -/
+def noJumpTo (labels : List Nat) (instr : Instr Nat) : Bool :=
+  match jumpTarget instr with
+  | some l => !labels.contains l
+  | none => true
+
+/-- Whether an instruction is not a `call`, which in Lin may clobber arbitrary slots. -/
+def noCall : Instr Nat → Bool
+  | .call _ _ _ => false
+  | _ => true
+
+/-- The slots live before the instruction at `pc`, or `[]` past the end. -/
+def liveAt (live : List (List Nat)) (pc : Nat) : List Nat := live.getD pc []
+
+/-- Check that `live` covers all uses and is closed backward along every control-flow edge. -/
+def checkLiveValid (code : List (Instr Nat)) (live : List (List Nat)) : Bool :=
+  live.length == code.length &&
+    code.zipIdx.all fun (instr, pc) =>
+      let inn := liveAt live pc
+      (usesOf instr).all inn.contains &&
+        (successors code pc instr).all fun q =>
+          (liveAt live q).all fun x => (defsOf instr).contains x || inn.contains x
+
+/-- Extract either the kept (`keep = true`) or hoisted (`keep = false`) instructions of a loop
+according to `mask`. -/
+def filterMask (keep : Bool) : List (Instr Nat) → List Bool → List (Instr Nat)
+  | instr :: rest, k :: ks =>
+    if k = keep then instr :: filterMask keep rest ks else filterMask keep rest ks
+  | _, _ => []
+
+/-- Number of kept (`true`) entries in `mask` strictly before index `i`. -/
+def keptBefore (mask : List Bool) (i : Nat) : Nat :=
+  (mask.take i).count true
+
+/-- Original loop index corresponding to kept instruction index `j` under `mask`. -/
+def origIndex : List Bool → Nat → Nat
+  | [], j => j
+  | true :: _, 0 => 0
+  | true :: ks, j + 1 => origIndex ks j + 1
+  | false :: ks, j => origIndex ks j + 1
+
+/-- Check that each instruction in a hoisted sequence is pure, defines a fresh slot not live at the
+loop header and not written in the remaining loop body, and reads only invariant slots or slots
+defined earlier in the hoisted sequence. -/
+def checkHoistedSeq (remDefs liveHeader defined : List Nat) : List (Instr Nat) → Bool
+  | [] => true
+  | instr :: rest =>
+    match dstOf instr with
+    | none => false
+    | some dst =>
+      !defined.contains dst &&
+      !remDefs.contains dst &&
+      !liveHeader.contains dst &&
+      (usesOf instr).all (fun u =>
+        !remDefs.contains u && (defined.contains u || liveHeader.contains u)) &&
+      checkHoistedSeq remDefs liveHeader (dst :: defined) rest
+
+/-- The prefix of `code` before the loop header. -/
+def preOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+  code.take plan.headerPc
+
+/-- The loop slice of `code` from `headerPc` through `backPc`. -/
+def loopOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+  (code.drop plan.headerPc).take (plan.backPc + 1 - plan.headerPc)
+
+/-- The suffix of `code` after `backPc`. -/
+def postOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+  code.drop (plan.backPc + 1)
+
+/-- The hoisted instructions extracted from `loopOf code plan` according to `plan.mask`. -/
+def hoistedOf (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+  filterMask false (loopOf code plan) plan.mask
+
+/-- The kept instructions remaining in the loop according to `plan.mask`. -/
+def loop'Of (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
+  filterMask true (loopOf code plan) plan.mask
+
+/-- Validate `plan` against `code` and build the transformed code on acceptance. -/
+def checkStep (code : List (Instr Nat)) (plan : LoopPlan) : Except String (List (Instr Nat)) :=
+  if !(plan.headerPc ≤ plan.backPc ∧ plan.backPc < code.length) then
+    .error "invalid loop bounds"
+  else if !(plan.mask.length == plan.backPc + 1 - plan.headerPc) then
+    .error "mask length mismatch"
+  else
+    match code[plan.headerPc]? with
+    | some (.label _) =>
+      if !checkLiveValid code plan.live then
+        .error "invalid liveness table"
+      else
+        let pre : List (Instr Nat) := preOf code plan
+        let loop : List (Instr Nat) := loopOf code plan
+        let post : List (Instr Nat) := postOf code plan
+        let hoisted : List (Instr Nat) := filterMask false loop plan.mask
+        let loop' : List (Instr Nat) := filterMask true loop plan.mask
+        let preLabels : List Nat := pre.filterMap labelOf
+        let loopLabels : List Nat := loop.filterMap labelOf
+        if !loopLabels.all (!preLabels.contains ·) then
+          .error "loop label shadows a label before the loop"
+        else if !(pre ++ post).all (noJumpTo loopLabels) then
+          .error "external jump enters the loop"
+        else if !loop'.all noCall then
+          .error "call inside loop"
+        else if !(plan.mask.getLast? == some true) then
+          .error "loop must end with a non-hoisted instruction"
+        else if !checkHoistedSeq (loop'.flatMap defsOf) (liveAt plan.live plan.headerPc) [] hoisted then
+          .error "hoisted instruction is not pure, invariant, and dead at header"
+        else
+          .ok (pre ++ hoisted ++ loop' ++ post)
+    | _ => .error "loop header is not a label"
+
+/-! ## Evidence established by `checkStep` -/
+
+/-- The properties established when `checkStep` accepts a loop hoist. This is proof-only
+evidence. -/
+structure Checked (code : List (Instr Nat)) (plan : LoopPlan) (code' : List (Instr Nat)) : Prop where
+  /-- `pre` has length `plan.headerPc` -/
+  preLen : (preOf code plan).length = plan.headerPc
+  /-- `loop` has length `plan.backPc + 1 - plan.headerPc` -/
+  loopLen : (loopOf code plan).length = plan.backPc + 1 - plan.headerPc
+  /-- `plan.mask` matches `loop` in length -/
+  maskLen : plan.mask.length = (loopOf code plan).length
+  /-- original code decomposition -/
+  codeEq : code = preOf code plan ++ loopOf code plan ++ postOf code plan
+  /-- new code decomposition -/
+  code'Eq : code' = preOf code plan ++ hoistedOf code plan ++ loop'Of code plan ++ postOf code plan
+  /-- the loop starts with a label -/
+  headerLabel : ∃ l, (loopOf code plan)[0]? = some (.label l)
+  /-- liveness is valid on `code` -/
+  liveValid : checkLiveValid code plan.live = true
+  /-- no label in `loop` shadows one in `pre` -/
+  disjointLabels : ∀ l ∈ (loopOf code plan).filterMap labelOf, l ∉ (preOf code plan).filterMap labelOf
+  /-- nothing in `pre` or `post` jumps to a label defined in `loop` -/
+  noEntryJump : ∀ instr ∈ preOf code plan ++ postOf code plan,
+    noJumpTo ((loopOf code plan).filterMap labelOf) instr = true
+  /-- no `call` remains in `loop'` -/
+  noCallInLoop : ∀ instr ∈ loop'Of code plan, noCall instr = true
+  /-- the last instruction of `loop` is kept -/
+  lastKept : plan.mask.getLast? = some true
+  /-- the hoisted sequence passes `checkHoistedSeq` -/
+  hoistedOk : checkHoistedSeq ((loop'Of code plan).flatMap defsOf) (liveAt plan.live plan.headerPc)
+    [] (hoistedOf code plan) = true
+
+/-- Unpack `Checked` from a successful `checkStep`. -/
+theorem checkStep_ok {code : List (Instr Nat)} {plan : LoopPlan} {code' : List (Instr Nat)}
+    (ok : checkStep code plan = .ok code') : Checked code plan code' := by
+  unfold checkStep at ok
+  split at ok; · simp at ok
+  split at ok; · simp at ok
+  split at ok
+  · rename_i hBounds hMask _ l hLabel
+    split at ok; · simp at ok
+    dsimp only at ok
+    split at ok; · simp at ok
+    split at ok; · simp at ok
+    split at ok; · simp at ok
+    split at ok; · simp at ok
+    split at ok; · simp at ok
+    rename_i hLive hDisj hNoEntry hNoCall hLast hHoist
+    simp only [Except.ok.injEq] at ok
+    subst ok
+    simp only [Bool.not_eq_true', Bool.not_eq_false, decide_eq_true_eq,
+      beq_iff_eq] at hBounds hMask hLive hDisj hNoEntry hNoCall hLast hHoist
+    obtain ⟨hLe, hLt⟩ := hBounds
+    have hPre : (preOf code plan).length = plan.headerPc := by
+      rw [preOf, List.length_take]; omega
+    have hLoop : (loopOf code plan).length = plan.backPc + 1 - plan.headerPc := by
+      rw [loopOf, List.length_take, List.length_drop]; omega
+    have hDecomp : code = preOf code plan ++ loopOf code plan ++ postOf code plan := by
+      simp only [preOf, loopOf, postOf]
+      have h1 : code.take plan.headerPc ++ code.drop plan.headerPc = code := List.take_append_drop _ _
+      have h2 : (code.drop plan.headerPc).take (plan.backPc + 1 - plan.headerPc) ++
+          (code.drop plan.headerPc).drop (plan.backPc + 1 - plan.headerPc) =
+          code.drop plan.headerPc := List.take_append_drop _ _
+      rw [List.drop_drop,
+        show plan.headerPc + (plan.backPc + 1 - plan.headerPc) = plan.backPc + 1 by omega] at h2
+      rw [List.append_assoc, h2, h1]
+    have hHdr : ∃ l, (loopOf code plan)[0]? = some (.label l) := by
+      simp only [loopOf, List.getElem?_take,
+        show (0 : Nat) < plan.backPc + 1 - plan.headerPc by omega, ↓reduceIte,
+        List.getElem?_drop, Nat.add_zero]
+      exact ⟨l, hLabel⟩
+    exact
+      { preLen := hPre
+        loopLen := hLoop
+        maskLen := by rw [hMask, hLoop]
+        codeEq := hDecomp
+        code'Eq := rfl
+        headerLabel := hHdr
+        liveValid := hLive
+        disjointLabels := fun l hl => by
+          have := List.all_eq_true.mp hDisj l hl
+          simpa using this
+        noEntryJump := fun instr hi => List.all_eq_true.mp hNoEntry instr hi
+        noCallInLoop := fun instr hi => List.all_eq_true.mp hNoCall instr hi
+        lastKept := hLast
+        hoistedOk := hHoist }
+  · simp at ok
+
+/-! ## Structural lemmas for `filterMask`, `keptBefore`, `origIndex`, and `findLabel` -/
+
+theorem filterMask_length (xs : List (Instr Nat)) (mask : List Bool) (h : mask.length = xs.length) :
+    (filterMask false xs mask).length + (filterMask true xs mask).length = xs.length := by
+  induction xs generalizing mask with
+  | nil => cases mask <;> simp_all [filterMask]
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at h
+    | cons k ks =>
+      have hk : ks.length = xs.length := by simpa using h
+      have ih' := ih ks hk
+      cases k <;> simp [filterMask] <;> omega
+
+theorem filterMask_mem {keep : Bool} {xs : List (Instr Nat)} {mask : List Bool} {instr : Instr Nat}
+    (h : instr ∈ filterMask keep xs mask) : instr ∈ xs := by
+  induction xs generalizing mask with
+  | nil => simp [filterMask] at h
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp [filterMask] at h
+    | cons k ks =>
+      simp only [filterMask] at h
+      split at h
+      · rcases List.mem_cons.mp h with rfl | h
+        · exact .head _
+        · exact .tail _ (ih h)
+      · exact .tail _ (ih h)
+
+theorem filterMask_pure_false_none {xs : List (Instr Nat)} {mask : List Bool}
+    (h : ∀ instr ∈ filterMask false xs mask, (dstOf instr).isSome) :
+    ∀ instr ∈ filterMask false xs mask, labelOf instr = none ∧ instr.charge = 0 := by
+  intro instr hi
+  have := h instr hi
+  cases instr <;> simp_all [dstOf, labelOf, Instr.charge]
+
+theorem checkHoistedSeq_dsts {remDefs liveHeader defined : List Nat} {xs : List (Instr Nat)}
+    (ok : checkHoistedSeq remDefs liveHeader defined xs = true) :
+    ∀ instr ∈ xs, (dstOf instr).isSome := by
+  induction xs generalizing defined with
+  | nil => intro _ h; cases h
+  | cons x rest ih =>
+    intro instr hi
+    simp only [checkHoistedSeq] at ok
+    split at ok
+    · cases ok
+    · simp only [Bool.and_eq_true] at ok
+      rcases List.mem_cons.mp hi with rfl | hi
+      · simp_all
+      · exact ih ok.2 instr hi
+
+@[simp] theorem keptBefore_zero (mask : List Bool) : keptBefore mask 0 = 0 := by
+  simp [keptBefore]
+
+theorem keptBefore_succ_true {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
+    keptBefore mask (i + 1) = keptBefore mask i + 1 := by
+  simp [keptBefore, List.take_add_one, h]
+
+theorem keptBefore_succ_false {mask : List Bool} {i : Nat} (h : mask[i]? = some false) :
+    keptBefore mask (i + 1) = keptBefore mask i := by
+  simp [keptBefore, List.take_add_one, h]
+
+theorem keptBefore_len {xs : List (Instr Nat)} {mask : List Bool} (h : mask.length = xs.length) :
+    keptBefore mask xs.length = (filterMask true xs mask).length := by
+  induction xs generalizing mask with
+  | nil => cases mask <;> simp_all [keptBefore, filterMask]
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at h
+    | cons k ks =>
+      have hk : ks.length = xs.length := by simpa using h
+      have ih' := ih hk
+      cases k <;> simp [keptBefore, filterMask] <;> exact ih'
+
+theorem filterMask_get_keptBefore {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
+    {instr : Instr Nat} (hlen : mask.length = xs.length) (hi : xs[i]? = some instr)
+    (hk : mask[i]? = some true) :
+    (filterMask true xs mask)[keptBefore mask i]? = some instr := by
+  induction xs generalizing mask i with
+  | nil => simp at hi
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases i with
+      | zero =>
+        cases hi; cases hk
+        simp [filterMask, keptBefore]
+      | succ i =>
+        cases k
+        · simp only [filterMask, Bool.false_eq_true, ↓reduceIte, keptBefore, List.take_succ_cons,
+            List.count_cons, beq_iff_eq]
+          exact ih hk' hi hk
+        · simp only [filterMask, ↓reduceIte, keptBefore, List.take_succ_cons, List.count_cons,
+            beq_iff_eq]
+          rw [List.getElem?_cons_succ]
+          exact ih hk' hi hk
+
+theorem filterMask_get_false {xs : List (Instr Nat)} {mask : List Bool} {i : Nat}
+    {instr : Instr Nat} (hlen : mask.length = xs.length) (hi : xs[i]? = some instr)
+    (hk : mask[i]? = some false) : instr ∈ filterMask false xs mask := by
+  induction xs generalizing mask i with
+  | nil => simp at hi
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases i with
+      | zero => cases hi; cases hk; simp [filterMask]
+      | succ i =>
+        cases k <;> simp only [filterMask, Bool.true_eq_false, ↓reduceIte]
+        · exact .tail _ (ih hk' hi hk)
+        · exact ih hk' hi hk
+
+theorem origIndex_lt {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
+    (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
+    origIndex mask j < xs.length := by
+  induction xs generalizing mask j with
+  | nil => simp [filterMask] at hj
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases k
+      · simp only [filterMask, Bool.false_eq_true, ↓reduceIte] at hj
+        exact Nat.succ_lt_succ (ih hk' hj)
+      · cases j with
+        | zero => simp [origIndex]
+        | succ j =>
+          simp only [filterMask, ↓reduceIte, List.length_cons] at hj
+          exact Nat.succ_lt_succ (ih hk' (Nat.lt_of_succ_lt_succ hj))
+
+theorem origIndex_spec {xs : List (Instr Nat)} {mask : List Bool} {j : Nat}
+    (hlen : mask.length = xs.length) (hj : j < (filterMask true xs mask).length) :
+    mask[origIndex mask j]? = some true ∧
+      (filterMask true xs mask)[j]? = xs[origIndex mask j]? ∧
+      keptBefore mask (origIndex mask j) = j := by
+  induction xs generalizing mask j with
+  | nil => simp [filterMask] at hj
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases k
+      · simp only [filterMask, Bool.false_eq_true, ↓reduceIte] at hj
+        obtain ⟨hm, heq, hkb⟩ := ih hk' hj
+        refine ⟨hm, heq, ?_⟩
+        simpa [origIndex, keptBefore, List.take_succ_cons] using hkb
+      · cases j with
+        | zero => simp [origIndex, filterMask, keptBefore]
+        | succ j =>
+          simp only [filterMask, ↓reduceIte, List.length_cons] at hj
+          obtain ⟨hm, heq, hkb⟩ := ih hk' (Nat.lt_of_succ_lt_succ hj)
+          refine ⟨hm, heq, ?_⟩
+          simp only [origIndex, keptBefore, List.take_succ_cons, List.count_cons, beq_iff_eq,
+            ↓reduceIte]
+          rw [show (List.take (origIndex ks j) ks).count true + 1 = j + 1 by
+            simpa [keptBefore] using hkb]
+
+theorem origIndex_lt_succ {mask : List Bool} (j : Nat) :
+    origIndex mask j < origIndex mask (j + 1) := by
+  induction mask generalizing j with
+  | nil => simp [origIndex]
+  | cons k ks ih =>
+    cases k
+    · simpa [origIndex] using ih j
+    · cases j
+      · simp [origIndex]
+      · simpa [origIndex] using ih _
+
+theorem origIndex_keptBefore {mask : List Bool} {i : Nat} (h : mask[i]? = some true) :
+    origIndex mask (keptBefore mask i) = i := by
+  induction mask generalizing i with
+  | nil => simp at h
+  | cons k ks ih =>
+    cases i with
+    | zero => cases h; simp [keptBefore, origIndex]
+    | succ i =>
+      cases k
+      · simp only [keptBefore, List.take_succ_cons, List.count_cons, beq_iff_eq,
+          Bool.false_eq_true, ↓reduceIte, Nat.add_zero, origIndex]
+        exact congrArg (· + 1) (ih h)
+      · simp only [keptBefore, List.take_succ_cons, List.count_cons, beq_iff_eq, ↓reduceIte,
+          origIndex]
+        exact congrArg (· + 1) (ih h)
+
+theorem origIndex_gap_false {mask : List Bool} {j k : Nat}
+    (hlo : origIndex mask j < k) (hhi : k < origIndex mask (j + 1)) :
+    mask[k]? = some false := by
+  induction mask generalizing j k with
+  | nil => simp [origIndex] at hlo hhi; omega
+  | cons b ks ih =>
+    cases b
+    · cases k with
+      | zero => simp [origIndex] at hlo
+      | succ k => exact ih (by simpa [origIndex] using hlo) (by simpa [origIndex] using hhi)
+    · cases j with
+      | zero =>
+        cases k with
+        | zero => simp [origIndex] at hlo
+        | succ k =>
+          have hhi' : k < origIndex ks 0 := by simpa [origIndex] using hhi
+          clear ih hlo hhi
+          induction ks generalizing k with
+          | nil => simp [origIndex] at hhi'
+          | cons b' ks' ih' =>
+            cases b'
+            · cases k
+              · rfl
+              · exact @ih' _ (by simpa [origIndex] using hhi')
+            · simp [origIndex] at hhi'
+      | succ j =>
+        cases k with
+        | zero => simp [origIndex] at hlo
+        | succ k => exact ih (by simpa [origIndex] using hlo) (by simpa [origIndex] using hhi)
+
+theorem origIndex_last {xs : List (Instr Nat)} {mask : List Bool}
+    (hlen : mask.length = xs.length) (hlast : mask.getLast? = some true) :
+    0 < (filterMask true xs mask).length ∧
+      origIndex mask ((filterMask true xs mask).length - 1) + 1 = xs.length := by
+  induction xs generalizing mask with
+  | nil => cases mask <;> simp at hlen hlast
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons b ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases ks with
+      | nil =>
+        have hx : xs = [] := List.eq_nil_of_length_eq_zero hk'.symm
+        subst hx
+        have hb : b = true := by simpa using hlast
+        subst hb
+        simp [filterMask, origIndex]
+      | cons b2 ks2 =>
+        have hlast' : (b2 :: ks2).getLast? = some true := by simpa using hlast
+        obtain ⟨hne, hlastIdx⟩ := ih hk' hlast'
+        cases b
+        · simp only [filterMask, Bool.false_eq_true, ↓reduceIte, origIndex, List.length_cons]
+          exact ⟨hne, by omega⟩
+        · simp only [filterMask, ↓reduceIte, List.length_cons]
+          cases hlen' : (filterMask true xs (b2 :: ks2)).length with
+          | zero => omega
+          | succ m =>
+            rw [hlen', show m + 1 - 1 = m by omega] at hlastIdx
+            simp only [origIndex, Nat.add_sub_cancel]
+            exact ⟨by omega, by omega⟩
+
+theorem findLabel_append {L : Type} (xs ys : List (Instr L)) (l : Nat) :
+    findLabel (xs ++ ys) l =
+      match findLabel xs l with
+      | some p => some p
+      | none => (findLabel ys l).map (xs.length + ·) := by
+  induction xs with
+  | nil => simp [findLabel]
+  | cons x xs ih =>
+    rw [List.cons_append, findLabel_cons, findLabel_cons, ih]
+    split
+    · rfl
+    · cases findLabel xs l with
+      | some p => rfl
+      | none => simp [Option.map_map, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+
+theorem findLabel_none_of_noLabel {L : Type} {xs : List (Instr L)}
+    (h : ∀ instr ∈ xs, labelOf instr = none) (l : Nat) : findLabel xs l = none := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [findLabel_cons, h x (.head _)]
+    simp [ih fun y hy => h y (.tail _ hy)]
+
+theorem findLabel_isSome_iff {L : Type} (xs : List (Instr L)) (l : Nat) :
+    (findLabel xs l).isSome ↔ l ∈ xs.filterMap labelOf := by
+  induction xs with
+  | nil => simp [findLabel]
+  | cons x xs ih =>
+    rw [findLabel_cons]
+    cases hx : labelOf x with
+    | none => simp [hx, ← ih]
+    | some l' =>
+      by_cases eq : l' = l
+      · subst eq; simp [hx]
+      · simp [hx, eq, Ne.symm eq, ← ih]
+
+theorem filterMap_labelOf_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+    (hlen : mask.length = xs.length)
+    (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none) :
+    (filterMask true xs mask).filterMap labelOf = xs.filterMap labelOf := by
+  induction xs generalizing mask with
+  | nil => cases mask <;> simp_all [filterMask]
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      cases k
+      · simp only [filterMask, Bool.false_eq_true, ↓reduceIte] at noLabel ⊢
+        rw [List.filterMap_cons, noLabel x (.head _)]
+        exact ih hk' fun y hy => noLabel y (.tail _ hy)
+      · simp only [filterMask, ↓reduceIte, List.filterMap_cons] at noLabel ⊢
+        cases labelOf x <;> simp [ih hk' noLabel]
+
+theorem findLabel_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+    (hlen : mask.length = xs.length)
+    (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none)
+    {l i : Nat} (h : findLabel xs l = some i) :
+    findLabel (filterMask true xs mask) l = some (keptBefore mask i) := by
+  induction xs generalizing mask i with
+  | nil => simp [findLabel] at h
+  | cons x xs ih =>
+    cases mask with
+    | nil => simp at hlen
+    | cons k ks =>
+      have hk' : ks.length = xs.length := by simpa using hlen
+      rw [findLabel_cons] at h
+      cases k
+      · simp only [filterMask, Bool.false_eq_true, ↓reduceIte] at noLabel ⊢
+        have hx : labelOf x = none := noLabel x (.head _)
+        simp only [hx, reduceCtorEq, ↓reduceIte, Option.map_eq_some_iff] at h
+        obtain ⟨q, hq, rfl⟩ := h
+        simp only [keptBefore, List.take_succ_cons, List.count_cons, beq_iff_eq,
+          Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+        exact ih hk' (fun y hy => noLabel y (.tail _ hy)) hq
+      · simp only [filterMask, ↓reduceIte]
+        rw [findLabel_cons]
+        split at h
+        · rename_i heq
+          cases h
+          simp [heq, keptBefore]
+        · rename_i hne
+          obtain ⟨q, hq, rfl⟩ := Option.map_eq_some_iff.mp h
+          simp only [hne, ↓reduceIte, Option.map_eq_some_iff]
+          refine ⟨keptBefore ks q, ih hk' noLabel hq, ?_⟩
+          simp only [keptBefore, List.take_succ_cons, List.count_cons, beq_iff_eq, ↓reduceIte]
+
+theorem findLabel_none_filterMask_true {xs : List (Instr Nat)} {mask : List Bool}
+    (hlen : mask.length = xs.length)
+    (noLabel : ∀ instr ∈ filterMask false xs mask, labelOf instr = none)
+    {l : Nat} (h : findLabel xs l = none) :
+    findLabel (filterMask true xs mask) l = none := by
+  have h1 : ¬ (findLabel xs l).isSome := by simp [h]
+  rw [findLabel_isSome_iff, ← filterMap_labelOf_filterMask_true hlen noLabel, ← findLabel_isSome_iff] at h1
+  cases h2 : findLabel (filterMask true xs mask) l
+  · rfl
+  · simp [h2] at h1
+
+theorem checkLiveValid_at {code : List (Instr Nat)} {live : List (List Nat)}
+    (ok : checkLiveValid code live = true) {pc : Nat} {instr : Instr Nat}
+    (h : code[pc]? = some instr) :
+    (∀ x ∈ usesOf instr, x ∈ liveAt live pc) ∧
+      (∀ q ∈ successors code pc instr, ∀ x ∈ liveAt live q,
+        x ∈ defsOf instr ∨ x ∈ liveAt live pc) := by
+  simp only [checkLiveValid, Bool.and_eq_true, List.all_eq_true] at ok
+  have hmem : (instr, pc) ∈ code.zipIdx := by
+    simp only [List.mem_iff_getElem?, List.getElem?_zipIdx, Option.map_eq_some_iff, Prod.mk.injEq]
+    exact ⟨pc, instr, h, rfl, by simp⟩
+  have hAt := ok.2 (instr, pc) hmem
+  simp only [Bool.or_eq_true] at hAt
+  refine ⟨fun x hx => by simpa using hAt.1 x hx, fun q hq x hx => ?_⟩
+  simpa using hAt.2 q hq x hx
+
+end Millipede.Backend.LicmCheck
