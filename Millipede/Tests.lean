@@ -55,6 +55,7 @@ public import Millipede.Tests.MetaInvariant
 public import Millipede.Tests.MetaConsts
 public import Millipede.Tests.MetaBranch
 public import Millipede.Tests.MetaNames
+public import Millipede.Tests.MetaPrivate
 public import Millipede.Tests.MetaTypes
 public import Millipede.Tests.MetaLiterals
 public import Millipede.Tests.MetaCExtern
@@ -62,6 +63,7 @@ public import Millipede.Tests.CExternLedger
 public import Millipede.Tests.MetaLayout
 public import Millipede.Tests.MetaLabels
 public import Millipede.Tests.LabelCheck
+public import Millipede.Tests.SliceLen
 public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaAtomicSlice
 public import Millipede.Tests.MetaTraceContract

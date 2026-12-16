@@ -56,9 +56,9 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
     {out : Out} (h : check scope cells pc (.letIn ty bound body) = .ok out) :
     (∃ cell direct, refBound cells bound = some (.ok (cell, direct)) ∧
       check scope (cell :: cells) pc body = .ok out) ∨
-    (refBound cells bound = none ∧ ∃ b secret o, check scope cells pc bound = .ok b ∧
+    (refBound cells bound = none ∧ ∃ b secret fx o, check scope cells pc bound = .ok b ∧
       (b.value = true → secret = true) ∧
-      check scope (⟨secret, false, false⟩ :: cells) (pc || b.exit) body = .ok o ∧
+      check scope (⟨secret, false, fx⟩ :: cells) (pc || b.exit) body = .ok o ∧
       out = .at pc o.value (b.exit || o.exit)) := by
   simp only [check] at h
   split at h
@@ -72,8 +72,8 @@ theorem check_letIn {scope : Scope} {cells : List Cell} {pc : Bool} {ty : Ty} {b
     obtain ⟨b, hb, h⟩ := ok_of_bind h
     refine .inr ⟨hl, b, ?_⟩
     split at h <;> obtain ⟨o, ho, h⟩ := ok_of_bind h
-    · exact ⟨true, o, hb, fun _ => rfl, unbind_ok ho, (Except.ok.inj h).symm⟩
-    · exact ⟨b.value, o, hb, id, unbind_ok ho, (Except.ok.inj h).symm⟩
+    · exact ⟨true, _, o, hb, fun _ => rfl, unbind_ok ho, (Except.ok.inj h).symm⟩
+    · exact ⟨b.value, _, o, hb, id, unbind_ok ho, (Except.ok.inj h).symm⟩
 
 theorem check_assign {scope : Scope} {cells : List Cell} {pc : Bool} {p : Place} {rhs : Exp}
     {out : Out} (h : check scope cells pc (.assign p rhs) = .ok out) :
@@ -210,7 +210,7 @@ theorem check_bounded (scope : Scope) : ∀ (e : Exp) (cells : List Cell) (pc : 
   | .call .., _, _, _, h => by
     obtain ⟨_, -, rfl⟩ := check_call h; exact Bounded.at nofun
   | .letIn _ bound body, cells, pc, out, h => by
-    rcases check_letIn h with ⟨target, -, -, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
+    rcases check_letIn h with ⟨target, -, -, hb⟩ | ⟨-, b, secret, fx, o, hb, -, ho, rfl⟩
     · exact check_bounded scope body _ _ _ hb
     · exact Bounded.at (exit_or (check_bounded scope bound _ _ _ hb).exit
         (check_bounded scope body _ _ _ ho).exit)
@@ -485,7 +485,7 @@ theorem agg_set_length {es : List Val} {k : Nat} {rest : List Nat} {x v' : Val}
 /-- **A write keeps the store**: writing a value without references into a cell that holds no
 reference keeps what the store holds, and changes only that cell, so a write into a secret cell
 keeps the public cells and the world. The written cell held no reference, and a part of it
-replaced by a value without one leaves it without one. A write into a slice parameter's array is
+replaced by a value without one leaves it without one. A write into a fixed array is
 below its top or an array of its length, which `keep` says, so the array keeps its length. -/
 theorem Holds.set {cells : List Cell} {st st' : State} {path : Path} {secret : Bool} {v : Val}
     (h : Holds cells st) (lies : LiesIn cells path secret) (free : refFree v = true)
@@ -637,6 +637,18 @@ theorem fixedSlice_var {cells : List Cell} {p : Place} (h : fixedSlice cells p =
     · cases h
   · cases h
 
+theorem fixedArray_var {cells : List Cell} {p : Place} (h : fixedArray cells p = true) :
+    ∃ idx c, p = .var idx ∧ cells[idx]? = some c ∧ c.ref = false ∧ c.fixed = true := by
+  unfold fixedArray at h
+  split at h
+  · rename_i idx
+    split at h
+    · rename_i c hc
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+      exact ⟨idx, c, rfl, hc, h.1, h.2⟩
+    · cases h
+  · cases h
+
 /-- The value at a path to all of a cell is the cell's. -/
 theorem get_nil {st : State} {path : Path} (sel : path.sel = []) :
     st.get path = st.cellAt path.root := by
@@ -670,31 +682,49 @@ theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : O
     obtain ⟨llo, -, h⟩ := ok_of_bind h
     obtain ⟨lhi, -, h⟩ := ok_of_bind h
     dsimp only at h
+    split at h
+    · cases h
     split at h <;> cases h
     simp only [Exp.eval] at ev
     split at ev <;> try cases ev
     rename_i path a b hpath _ _
-    -- a fixed slice views a fixed slice variable
-    have fixedVar : ((!(llo || lhi)) && fixedSlice cells p) = true →
-        ∃ idx c, p = .var idx ∧ cells[idx]? = some c ∧ c.ref = true ∧ c.fixed = true ∧
-          c.secret = l.root := fun e => by
-      simp only [Bool.and_eq_true] at e
-      obtain ⟨idx, c, rfl, hc, ref, fixed⟩ := fixedSlice_var e.2
-      simp only [viewPlace, viewLabel, hc] at hl
-      cases hl
-      exact ⟨idx, c, rfl, hc, ref, fixed, rfl⟩
+    -- a fixed slice views a fixed slice variable or a fixed array variable
+    have fixedVar : (fixedSlice cells p || fixedArray cells p) = true →
+        ∃ idx c, p = .var idx ∧ cells[idx]? = some c ∧ c.fixed = true ∧ c.secret = l.root ∧
+          (c.ref = false → path = ⟨st.cells.length - 1 - idx, []⟩) := fun e => by
+      simp only [Bool.or_eq_true] at e
+      rcases e with e | e
+      · obtain ⟨idx, c, rfl, hc, ref, fixed⟩ := fixedSlice_var e
+        simp only [viewPlace, viewLabel, hc] at hl
+        cases hl
+        exact ⟨idx, c, rfl, hc, fixed, rfl, by simp [ref]⟩
+      · obtain ⟨idx, c, rfl, hc, ref, fixed⟩ := fixedArray_var e
+        simp only [viewPlace, viewLabel, hc] at hl
+        cases hl
+        simp only [Place.resolve] at hpath; split at hpath <;> cases hpath
+        exact ⟨idx, c, rfl, hc, fixed, rfl, fun _ => rfl⟩
     split at ev <;> try cases ev
     · rename_i elems got
       split at ev <;> cases ev
       rename_i fits
       obtain ⟨lt, fx, label⟩ := (holds.view hl hpath got).1 elems rfl
       refine ⟨_, rfl, CellOk.top rfl ⟨path, fx, rfl, lt, label, nofun, fun e => ?_⟩, ?_⟩
-      · -- a fixed slice variable holds a slice, not an array
-        obtain ⟨idx, c, rfl, hc, ref, -, -⟩ := fixedVar e
-        simp only [Place.resolve] at hpath; split at hpath <;> cases hpath
-        rw [get_var ‹_›] at got
-        obtain ⟨_, _, points, -⟩ := holds.copy hc ref got
-        simp [Val.target] at points
+      · obtain ⟨idx, c, rfl, hc, fixed, sec, plain⟩ := fixedVar e
+        cases ref : c.ref
+        · -- a fixed array variable, all of whose cell the slice views
+          obtain rfl := plain ref
+          have lt' : idx < cells.length := by
+            rcases List.getElem?_eq_some_iff.mp hc with ⟨lt', -⟩; exact lt'
+          have lt'' : idx < st.cells.length := holds.length ▸ lt'
+          simp only [holds.length, index_of_level lt', hc, Option.some.injEq] at label
+          cases c; simp only at ref fixed sec; subst ref fixed sec
+          simp only [Cell.mk.injEq] at label
+          exact ⟨by simp_all, rfl, _, _, rfl⟩
+        · -- a fixed slice variable holds a slice, not an array
+          simp only [Place.resolve] at hpath; split at hpath <;> cases hpath
+          rw [get_var ‹_›] at got
+          obtain ⟨_, _, points, -⟩ := holds.copy hc ref got
+          simp [Val.target] at points
       · rintro array start len s ⟨⟩ sel -
         exact ⟨elems, by rw [← get_nil sel]; exact got, by omega⟩
     · rename_i array start len got
@@ -703,8 +733,11 @@ theorem refBound_run {cells : List Cell} {bound : Exp} {cell : Cell} {direct : O
       obtain ⟨idx, rfl, hv⟩ := holds.view_slice hl hpath got
       obtain ⟨lt, fx, label⟩ := (holds.view hl hpath got).2 array start len rfl
       refine ⟨_, rfl, CellOk.top rfl ⟨array, fx, rfl, lt, label, nofun, fun e => ?_⟩, ?_⟩
-      · obtain ⟨idx', c, e', hc, ref, fixed, sec⟩ := fixedVar e
+      · obtain ⟨idx', c, e', hc, fixed, sec, -⟩ := fixedVar e
         cases e'
+        cases ref : c.ref
+        · -- a variable that holds no reference holds no slice
+          have := (holds.cell idx c _ hc hv).1 ref; simp [pointsBelow] at this
         obtain ⟨t, fx', points, -, label', -, rest⟩ := holds.copy hc ref hv
         simp only [Val.target, Option.some.injEq] at points; subst points
         obtain ⟨fx'', sel, -⟩ := rest fixed
@@ -747,7 +780,7 @@ theorem letIn_run {scope : Scope} {ctx : Ctx} {ty : Ty} {bound body : Exp}
     RunOk scope ctx (.letIn ty bound body) := by
   intro cells pc out st r h holds ev
   simp only [Exp.eval] at ev
-  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, o, hb, -, ho, rfl⟩
+  rcases check_letIn h with ⟨cell, direct, hl, hb⟩ | ⟨-, b, secret, fx, o, hb, -, ho, rfl⟩
   · -- a reference or slice, which points into a cell of the label `cell` gives
     split at ev
     · rename_i v st' hv
@@ -953,7 +986,7 @@ theorem argLabel_var {cells : List Cell} {ty : Ty} {idx : Nat} {l : Bool}
     cases hl
     exact ⟨c, rfl, hr, rfl, fun s sl => by simp_all⟩
 
-/-- The value of an atom lies within each slice parameter's array it views. -/
+/-- The value of an atom lies within each fixed array it views. -/
 theorem Holds.atom_slice {cells : List Cell} {st : State} {width : Width} {a : Atom} {v : Val}
     (h : Holds cells st) (hv : a.eval width st.cells = some v) : SliceOk cells st v := by
   cases a with
@@ -963,7 +996,7 @@ theorem Holds.atom_slice {cells : List Cell} {st : State} {width : Width} {a : A
 
 /-- An argument the check accepts for a parameter passed by reference holds a reference or slice
 into a cell of the label it gives, and any other argument holds no reference. A reference points
-below the top of a slice parameter's array. -/
+below the top of a fixed array. -/
 theorem Holds.arg {cells : List Cell} {st : State} {width : Width} {ty : Ty} {a : Atom} {l : Bool}
     {v : Val} (h : Holds cells st) (hl : argLabel cells ty a = .ok l)
     (hv : a.eval width st.cells = some v) :

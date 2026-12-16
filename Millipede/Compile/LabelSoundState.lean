@@ -40,7 +40,7 @@ def _root_.Millipede.Core.Val.target : Val → Option Path
 
 /-- What the cell with index `idx`, whose label is `cell`, holds, among cells of labels `cells`,
 innermost first: a value without references, or a reference or slice into an older cell that holds
-no reference and has its label. A reference into a slice parameter's array points at an element
+no reference and has its label. A reference into a fixed array points at an element
 or deeper, and a fixed slice views all of such an array. This is a `Prop`. -/
 def CellOk (cells : List Cell) (idx : Nat) (cell : Cell) (v : Val) : Prop :=
   (cell.ref = false → refFree v = true) ∧
@@ -49,7 +49,7 @@ def CellOk (cells : List Cell) (idx : Nat) (cell : Cell) (v : Val) : Prop :=
       (fx = true → v = .ref path → path.sel ≠ []) ∧
       (cell.fixed = true → fx = true ∧ path.sel = [] ∧ ∃ start len, v = .slice path start len))
 
-/-- A slice of all of a slice parameter's array lies within the array, in the store `st`. This is
+/-- A slice of all of a fixed array lies within the array, in the store `st`. This is
 a `Prop`. -/
 def SliceOk (cells : List Cell) (st : State) (v : Val) : Prop :=
   ∀ array start len s, v = .slice array start len → array.sel = [] →
@@ -62,7 +62,7 @@ structure Holds (cells : List Cell) (st : State) : Prop where
   length : st.cells.length = cells.length
   /-- each cell holds what its label says -/
   cell : ∀ idx c v, cells[idx]? = some c → st.cells[idx]? = some v → CellOk cells idx c v
-  /-- each slice of all of a slice parameter's array lies within it -/
+  /-- each slice of all of a fixed array lies within it -/
   slices : ∀ (idx : Nat) (v : Val), st.cells[idx]? = some v → SliceOk cells st v
 
 /-- Whether two runs see a cell alike: a public cell, or a fixed slice, whose bounds are public
@@ -195,7 +195,7 @@ theorem SliceOk.free {cells : List Cell} {st : State} {v : Val} (free : refFree 
     SliceOk cells st v := by
   rintro _ _ _ _ rfl; simp [pointsBelow] at free
 
-/-- A run from `st` to `st'` kept the length of each slice parameter's array. This is a `Prop`. -/
+/-- A run from `st` to `st'` kept the length of each fixed array. This is a `Prop`. -/
 def Shaped (cells : List Cell) (st st' : State) : Prop :=
   ∀ root s elems, cells[cells.length - 1 - root]? = some ⟨s, false, true⟩ →
     st.cellAt root = some (.agg elems) →
@@ -349,7 +349,7 @@ theorem refFree_target {v : Val} (free : refFree v = true) : v.target = none := 
 abbrev LiesIn (cells : List Cell) (path : Path) (secret : Bool) : Prop :=
   path.root < cells.length ∧ ∃ fx, cells[cells.length - 1 - path.root]? = some ⟨secret, false, fx⟩
 
-/-- A path into a slice parameter's array names an element or a part of one, so a write there
+/-- A path into a fixed array names an element or a part of one, so a write there
 keeps the array's length. -/
 abbrev Deep (cells : List Cell) (path : Path) : Prop :=
   ∀ s, cells[cells.length - 1 - path.root]? = some ⟨s, false, true⟩ → path.sel ≠ []
@@ -413,7 +413,7 @@ theorem placeLabel_index {cells : List Cell} {base : Place} {i : Atom} {l : Plac
   cases hl; exact ⟨view, li, hv, hi, rfl, rfl⟩
 
 /-- A place the check accepts resolves into a cell that holds no reference and has the label the
-check gives the place's root, and below the top of a slice parameter's array, which the check
+check gives the place's root, and below the top of a fixed array, which the check
 does not let a place name. -/
 theorem Holds.resolve {cells : List Cell} {st : State} {width : Width} (h : Holds cells st)
     {p : Place} {l : PlaceLabel} {path : Path} (hl : placeLabel cells p = .ok l)

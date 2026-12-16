@@ -347,9 +347,10 @@ def defineTraceObligations (name : Name) (rootTy traceInv : Term) (init step : F
 /-- The compiled unit of a module, for a link: its interface and its object. The current module's
 unit is the one `mp unit` published or a fresh compile. -/
 def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
-    CommandElabM (CompiledUnit × List Name) := do
+    CommandElabM (CompiledUnit × List Name × List String) := do
   let env ← getEnv
-  if moduleName == env.mainModule then return (← currentUnit ref toolchain, unprovedFns env)
+  if moduleName == env.mainModule then
+    return (← currentUnit ref toolchain, unprovedFns env, privateSymbols env)
   match findUnit? env moduleName toolchain.name with
   | none =>
     if (findUnit? env moduleName).isSome then
@@ -360,8 +361,23 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
     throwErrorAt ref "the object of `{moduleName}` is not visible; the link reads it in a file \
       that only links, which is not a module"
   | some { interface, unproved, object := some object, generics, genericCalls, instances, cImports,
-           imports, .. } =>
-    return ({ interface, object, generics, genericCalls, instances, cImports, imports }, unproved)
+           imports, privateSyms, .. } =>
+    return ({ interface, object, generics, genericCalls, instances, cImports, imports }, unproved,
+      privateSyms)
+
+/-- Refuse a link in which a unit imports a private function of another unit, which no compile
+makes, since an importer sees no declaration of a private function: each private function's
+symbol is global in the unit's object, under a name private to its module, and the link resolves
+an import by name. -/
+def checkPrivateImports (ref : Syntax) (linked : List (CompiledUnit × List String)) :
+    CommandElabM Unit := do
+  for (unit, _) in linked do
+    for sym in unit.object.symbols do
+      if sym.def?.isNone then
+        if let some _ := linked.find? fun (other, hidden) =>
+            other.interface.name != unit.interface.name && hidden.contains sym.name then
+          throwErrorAt ref "the program is refused: `{unit.interface.name}` imports `{sym.name}`, \
+            a private function of another module"
 
 @[command_elab mpBuild] def elabMpBuild : CommandElab := fun stx => do
   let `(mp build $id:ident $pathLit:str $[$objs:mpCObjects]? $[$allowUnproved:mpUnproved]?
@@ -377,7 +393,8 @@ def linkedUnit (ref : Syntax) (toolchain : Toolchain) (moduleName : Name) :
   let some toolchain := toolchainNamed? targetName
     | throwErrorAt stx "`{targetName}` is not a target; the targets are {toolchains.map (·.name)}"
   let linked ← declared.units.mapM (linkedUnit stx toolchain)
-  let unproved := linked.flatMap (·.2)
+  let unproved := linked.flatMap (·.2.1)
+  checkPrivateImports stx (linked.map fun (unit, _, hidden) => (unit, hidden))
   unless unproved.isEmpty || allowUnproved.isSome do
     throwErrorAt stx "the theorems of {unproved} are not all proved, so the program is not built; \
       `mp build p \"path\" unproved` builds an executable that no theorem covers"

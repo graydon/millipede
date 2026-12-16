@@ -21,24 +21,30 @@ constant time".
 
 ## Lengths of slices
 
-- A slice's length is public when the slice is fixed: a slice parameter, or a slice of a fixed slice
-  at public bounds. Any other slice's length has its elements' label. Noninterference is stated in
-  its standard form: two runs whose public arguments agree and whose slice arguments have equal
-  lengths give the same public events, result and final values.
-- `Cell.fixed` marks the array of a slice parameter and a fixed slice; the body reaches it only
-  through the parameter, so the check refuses a place that names it. `Cell.seen` is the cells two
-  related runs hold equal. `FnLabels.slices` says which parameters are slices and `slicesFit` checks
-  it at each call and entry, and `ShapeAgree` is the hypothesis that slices have equal lengths.
+- A slice's length is public whatever its elements' label (DECISIONS 43), and a slice is cut only
+  at public bounds, in the elaborator and over Core, so a length computed from a secret is released
+  first. Noninterference is stated in its standard form: two runs whose public arguments agree and
+  whose slice arguments have equal lengths give the same public events, result and final values.
+- Over Core a slice's length is public when the slice is fixed, so that two runs hold the same
+  slice and it lies within its array in each. A fixed array keeps its length: a slice parameter's
+  array, and an array bound by `let` that the body never names whole, as `namesWhole` decides from
+  the syntax. A fixed slice is a slice parameter or a slice of a fixed slice or of a fixed array.
+  `Cell.fixed` marks both; the check refuses a place that names a fixed array whole, so a write
+  into one lands on an element and keeps its length. `Cell.seen` is the cells two related runs hold
+  equal. `FnLabels.slices` says which parameters are slices and `slicesFit` checks it at each call
+  and entry, and `ShapeAgree` is the hypothesis that slices have equal lengths.
+- Core's check does not see types, so an array it cannot see as fixed may change its length, and a
+  slice of it has its elements' label as its length's: a slice of an array behind a reference, or
+  of a local array the body assigns, copies or lends whole, as `&mut buf` to a reference parameter
+  does, since the callee's final value replaces the whole array. Passing such a slice to a slice
+  parameter is refused over Core, which the elaborator does not foresee for a local array lent
+  whole. Making every slice's length public needs Core's label proof to rely on the type check's
+  invariant, that a cell holds a value of its type, which is the way to close this.
 - An extern answers as many bytes for each exclusive parameter as its type's size or slice's length,
   both public, so each final value lies at the same offset in two answers, `ExclAgree`, and an
   extern's result is not joined into its final values.
-- Core's check does not see types, so it takes the length of a slice of a secret array as secret,
-  whatever the array's type says. A local array is not seen as fixed over Core, which would need the
-  array's length kept across whole writes and calls that lend it. So `openRecord` takes its buffer
-  as a slice parameter, and a secret computed inside a function cannot be passed on as a slice.
-- A length computed from secret contents is secret, and returning it as public or passing the slice
-  to a slice parameter is refused. A slice argument cut at computed bounds binds the bounds first
-  and the slice after them, which Core's check needs.
+- A slice argument cut at computed bounds binds the bounds first and the slice after them, which
+  Core's check needs.
 
 ## The check over Core and its proof
 
@@ -68,7 +74,7 @@ constant time".
 ## Constant-time mode
 
 - The mode is recorded in `FnDecl.labels`, and it treats a parameter slice's length as public, since
-  a protocol's lengths are public.
+  a protocol's lengths are public, and a slice's bound by `let` as its bounds'.
 - The variable-latency operations belong to the target, `Toolchain.variableLatency`, but the
   elaborator does not know the target, so it refuses the union of the targets' lists, and a test
   checks that every target's list is in it.
