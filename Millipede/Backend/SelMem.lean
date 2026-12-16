@@ -105,7 +105,16 @@ theorem load8_congr {t : SelTarget} {state state' : t.State} {addr : Nat}
 /-- The address of a frame word, when it does not wrap. -/
 theorem wordAt_addr (base : BitVec 64) {offset : Nat} (fits : base.toNat + offset < 2 ^ 64) :
     (base + BitVec.ofNat 64 offset).toNat = base.toNat + offset := by
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+
+/-- A natural number below `2^64` converts back unchanged from a 64-bit word. -/
+theorem ofNat_toNat_of_lt {n : Nat} (lt : n < 2 ^ 64) : (BitVec.ofNat 64 n).toNat = n := by
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
+
+/-- Subtracting a small constant from a 64-bit word and adding it back recovers the value. -/
+theorem sub_ofNat_toNat_add (sp : BitVec 64) {k : Nat} (le : k ≤ sp.toNat) :
+    (sp - BitVec.ofNat 64 k).toNat + k = sp.toNat := by
+  have := sp.isLt; rw [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
 
 /-- A machine load reads the word Lin's load reads, when Lin's memory is a view of the machine's. -/
 theorem MemView.loadWord_eq {linMem machMem : Memory} {hidden : Nat → Bool}
@@ -164,8 +173,10 @@ theorem mem_eq {regs : List t.Reg} {state next : t.State} (writes : t.Writes reg
     t.mem next = t.mem state := by
   have bytes : (t.mem next).bytes = (t.mem state).bytes := funext fun a => writes.bytes a (by simp)
   have regions := writes.regions
-  revert bytes regions
-  cases t.mem next; cases t.mem state; simp_all
+  cases h1 : t.mem next; cases h2 : t.mem state
+  rw [h1, h2] at bytes regions
+  simp only at bytes regions
+  congr
 
 
 /-- A frame word whose address is apart from every word written reads as it did, when the stack
@@ -196,6 +207,18 @@ namespace FrameAt
 
 variable {t : SelTarget}
 
+/-- A byte in the call's stack outside the data block is in the stack and hidden from Lin. -/
+theorem inStack_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
+    (low : frameAt.low ≤ a) (high : a < frameAt.top)
+    (outside : a < frameAt.sp.toNat + frame.dataOffset ∨
+      frameAt.sp.toNat + frame.dataOffset + frame.dataBytes ≤ a) :
+    frameAt.inStack a = true ∧ frameAt.hidden frame a = true := by
+  have range : frameAt.inStack a = true := by simp only [inStack, inRange, Bool.and_eq_true, decide_eq_true_eq]; omega
+  refine ⟨range, ?_⟩
+  simp only [hidden, range, ite_true, inData, inRange, Bool.not_eq_true',
+    Bool.and_eq_false_iff, decide_eq_false_iff_not]
+  omega
+
 /-- A byte of a private word is in the call's stack, hidden from Lin and outside the saved area. -/
 theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
     (priv : frameAt.Private frame w) (low : w ≤ a) (high : a < w + 8)
@@ -204,10 +227,9 @@ theorem private_byte {frameAt : t.FrameAt} {frame : Frame t.Reg} {w a : Nat}
     frameAt.inStack a = true ∧ frameAt.hidden frame a = true ∧ frameAt.savedArea frame a = false := by
   have := dataOffset_le frame
   unfold Private at priv
-  have range : frameAt.inStack a = true := by simp [inStack, inRange]; omega
-  refine ⟨range, ?_, ?_⟩
-  · simp only [hidden, range, ite_true]; simp [inData, inRange]; omega
-  · simp [savedArea, inRange]; omega
+  have h := inStack_hidden (frameAt := frameAt) (frame := frame) (a := a)
+    (by omega) (by omega) (.inl (by omega))
+  exact ⟨h.1, h.2, by simp [savedArea, inRange]; omega⟩
 
 /-- A byte of the saved area is in the call's stack and hidden from Lin. -/
 theorem savedArea_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
@@ -217,8 +239,8 @@ theorem savedArea_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
   have := dataOffset_le frame
   have := frame.data_below_saved
   simp only [savedArea, inRange, Bool.and_eq_true, decide_eq_true_eq] at inSaved
-  have range : frameAt.inStack a = true := by simp [inStack, inRange]; omega
-  simp only [hidden, range, ite_true]; simp [inData, inRange]; omega
+  exact (inStack_hidden (frameAt := frameAt) (frame := frame) (a := a)
+    (by omega) (by omega) (.inr (by omega))).2
 
 /-- A byte outside the call's stack that the caller hides is hidden from Lin. -/
 theorem callerHidden_hidden {frameAt : t.FrameAt} {frame : Frame t.Reg} {a : Nat}
@@ -260,34 +282,28 @@ theorem Agrees.of_writes {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Frame
   have access := access_of_regions writes.regions
   refine
     { agrees with
-      live := live
-      sp := sp.trans agrees.sp
-      mem := ?_
+      live := live, sp := sp.trans agrees.sp
       callerKept := fun a caller outside => by
-        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).1]]
+        rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).1] at outside; cases outside]
         exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
-        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).2.2]]
+        rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).2.2] at inSaved; cases inSaved]
         exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans same.2.symm)
       running := writes.exitStatus.trans agrees.running
       stackWritable := ⟨agrees.stackWritable.1, by rw [(access _ _).2]; exact agrees.stackWritable.2⟩
-      defined := writes.defined agrees.defined
-      regions := writes.regions.trans agrees.regions
+      defined := writes.defined agrees.defined, regions := writes.regions.trans agrees.regions
       keptDefined := fun r hr => writes.defRegs r (agrees.keptDefined r hr)
       unsavedKept := fun r callee notSaved => by
         rw [← agrees.unsavedKept r callee notSaved]
-        by_cases written : r ∈ regs
-        · exact (saved r written callee).resolve_left notSaved
-        · exact writes.regs r written
-      leaveView := fun a h => agrees.leaveView a (by rw [← same.1]; exact h) }
-  rw [same.1]
-  exact
-    { agree := fun a notHidden => by
-        rw [kept a fun w hw inW => by simp_all [(privByte w hw a inW.1 inW.2).2.1]]
-        exact agrees.mem.agree a notHidden
-      readable := fun a h => by rw [(access _ _).1]; exact agrees.mem.readable a h
-      writable := fun a h => by rw [(access _ _).2]; exact agrees.mem.writable a h }
+        exact if written : r ∈ regs then (saved r written callee).resolve_left notSaved else writes.regs r written
+      leaveView := fun a h => agrees.leaveView a (by rw [← same.1]; exact h)
+      mem := same.1 ▸
+        { agree := fun a notHidden => by
+            rw [kept a fun w hw ⟨lo, hi⟩ => by rw [(privByte w hw a lo hi).2.1] at notHidden; cases notHidden]
+            exact agrees.mem.agree a notHidden
+          readable := fun a h => by rw [(access _ _).1]; exact agrees.mem.readable a h
+          writable := fun a h => by rw [(access _ _).2]; exact agrees.mem.writable a h } }
 
 /-- **Agreement survives a store that Lin makes.** The machine may make the same store, and a
 state with its memory, the stack pointer and the callee-saved registers kept and no byte
@@ -311,8 +327,11 @@ theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Fra
     writable_iff.mpr fun i lt => agrees.mem.writable _ (writable_iff.mp linWritable i lt)
   have machKept : ∀ a, frameAt.hidden ctx.frame a = true →
       ((t.mem mach).writeNat addr count value.toNat).bytes a = (t.mem mach).bytes a := fun a h =>
-    writeNat_bytes_apart _ _ (Classical.byContradiction fun _ => by
-      simp_all [visible a (by omega) (by omega)])
+    writeNat_bytes_apart _ _ (by
+      by_cases lo : a < addr; · exact .inl lo
+      by_cases hi : addr + count ≤ a; · exact .inr hi
+      have := visible a (Nat.not_lt.mp lo) (Nat.lt_of_not_ge hi)
+      rw [this] at h; cases h)
   refine ⟨_, storeWord_some.mpr ⟨machWritable, rfl⟩, machKept,
     fun next regs mem writes sp notCallee defined world live => ?_⟩
   have hiddenKept : ∀ a, frameAt.hidden ctx.frame a = true →
@@ -321,35 +340,23 @@ theorem Agrees.of_linStore {t : SelTarget} {ctx : SelCtx t.Reg} {frameAt : t.Fra
   have access := access_of_regions (mem := t.mem mach) (mem' := t.mem next) (by rw [mem]; rfl)
   exact
     { agrees with
-      live := live
-      sp := sp.trans agrees.sp
+      live := live, sp := sp.trans agrees.sp, defined := defined, regions := by rw [mem]; exact agrees.regions
       mem :=
         { agree := fun a notHidden => by
-            rw [linMem, mem, writeNat_bytes, writeNat_bytes]
-            split
-            · rfl
-            · exact agrees.mem.agree a notHidden
-          readable := fun a h => by
-            rw [linMem] at h; rw [(access _ _).1]; exact agrees.mem.readable a h
-          writable := fun a h => by
-            rw [linMem] at h; rw [(access _ _).2]; exact agrees.mem.writable a h }
+            rw [linMem, mem, writeNat_bytes, writeNat_bytes]; split; rfl; exact agrees.mem.agree a notHidden
+          readable := fun a h => by rw [linMem] at h; rw [(access _ _).1]; exact agrees.mem.readable a h
+          writable := fun a h => by rw [linMem] at h; rw [(access _ _).2]; exact agrees.mem.writable a h }
       callerKept := fun a caller outside => by
-        rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]
-        exact agrees.callerKept a caller outside
+        rw [hiddenKept a (FrameAt.callerHidden_hidden caller outside)]; exact agrees.callerKept a caller outside
       savedKept := fun a inSaved => by
-        rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]
-        exact agrees.savedKept a inSaved
+        rw [hiddenKept a (FrameAt.savedArea_hidden inSaved agrees.frameTop below)]; exact agrees.savedKept a inSaved
       world := writes.world.trans (agrees.world.trans world.symm)
       running := writes.exitStatus.trans agrees.running
       stackWritable := ⟨below, by rw [(access _ _).2]; exact agrees.stackWritable.2⟩
-      defined := defined
-      regions := by rw [mem]; exact agrees.regions
       keptDefined := fun r hr => writes.defRegs r (agrees.keptDefined r hr)
       unsavedKept := fun r callee notSaved => by
-        rw [writes.regs r fun h => notCallee r h callee]
-        exact agrees.unsavedKept r callee notSaved
-      leaveView := fun a h => agrees.leaveView a (by
-        rw [linMem] at h; exact h) }
+        rw [writes.regs r fun h => notCallee r h callee]; exact agrees.unsavedKept r callee notSaved
+      leaveView := fun a h => agrees.leaveView a (by rw [linMem] at h; exact h) }
 
 end SelTarget
 

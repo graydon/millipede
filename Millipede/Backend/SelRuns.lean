@@ -54,6 +54,31 @@ theorem SpIn.widen {t : SelTarget} {low high low' high' : Nat} {state : t.State}
     t.SpIn low' high' state := by
   obtain ⟨v, hv, lo, hi⟩ := hin; exact ⟨v, hv, by omega, by omega⟩
 
+/-- A run whose intermediate stack pointers stay as at the start and whose start and end are in
+bounds keeps the stack pointer in bounds. -/
+theorem SpWithin.of_keeps {t : SelTarget} {env : t.Env} {state middle : t.State}
+    {steps low high : Nat} (ran : t.stepN env steps state = some middle)
+    (keeps : ∀ k inner, k < steps → t.stepN env k state = some inner →
+      t.regs inner t.sp = t.regs state t.sp)
+    (first : t.SpIn low high state) (last : t.SpIn low high middle) :
+    t.SpWithin env state steps low high := fun k _ hk hreach => by
+  rcases Nat.lt_or_eq_of_le hk with hlt | rfl
+  · exact first.of_sp (keeps k _ hlt hreach)
+  · exact (Option.some.inj (ran.symm.trans hreach)) ▸ last
+
+/-- A run whose first piece keeps the stack pointer as at its start before each step and whose
+rest stays in bounds keeps the stack pointer in bounds. -/
+theorem SpWithin.append_keeps {t : SelTarget} (laws : t.Laws) {env : t.Env}
+    {state middle : t.State} {addr : BitVec 64} {first rest low high : Nat}
+    (bound : t.SpIn low high state)
+    (hfirst : t.stepN env first (t.withPc state addr) = some middle)
+    (hinner : ∀ k inner, k < first → t.stepN env k (t.withPc state addr) = some inner →
+      t.regs inner t.sp = t.regs (t.withPc state addr) t.sp)
+    (hwithin : t.SpWithin env middle rest low high) :
+    t.SpWithin env (t.withPc state addr) (first + rest) low high :=
+  SpWithin.append (SpWithin.of_keeps hfirst hinner (bound.of_sp (by rw [laws.regs_withPc]))
+    (hwithin 0 _ (Nat.zero_le _) rfl)) hfirst hwithin
+
 /-! ## Code stays placed -/
 
 /-- A memory keeps itself. -/
@@ -322,11 +347,7 @@ theorem CodeStepsIn.machine {t : SelTarget} (laws : t.Laws) {env : t.Env} {place
     obtain ⟨rest, hrestLe, hrest, hwithin⟩ := ih (hplaced.of_kept hkept)
       ((stepCode_exitStatus laws hstep).trans hrun) hend
     refine ⟨first + rest, by omega, by rw [stepN_add, hfirst, Option.bind_some]; exact hrest,
-      SpWithin.append (fun k inner hk hreach => ?_) hfirst hwithin⟩
-    rcases Nat.lt_or_eq_of_le hk with hlt | rfl
-    · exact hin.of_sp ((hinner k inner hlt hreach).trans (by rw [laws.regs_withPc]))
-    · rw [hfirst, Option.some.injEq] at hreach
-      exact hreach ▸ hwithin 0 _ (Nat.zero_le _) rfl
+      SpWithin.append_keeps laws hin hfirst hinner hwithin⟩
 
 end SelTarget
 
