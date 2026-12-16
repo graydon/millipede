@@ -6,6 +6,16 @@ public import Millipede.Tests.SelectSamples
 meta import Millipede.Target.X64.SelectCorrect
 meta import Millipede.Target.X64.Target
 meta import Millipede.Tests.SelectSamples
+public import Millipede.Target.X64.Select
+public import Millipede.Compile.Syscall
+meta import Millipede.Target.X64.Select
+meta import Millipede.Compile.Syscall
+public import Millipede.Backend.Os
+public import Millipede.Target.X64.Kit
+meta import Millipede.Backend.Os
+meta import Millipede.Target.X64.Kit
+
+@[expose] public section
 
 /-!
 # `SelectCorrect` on real examples
@@ -23,7 +33,6 @@ call environment means what `cCallMeaning` gives, which the checks evaluate on s
 `mp_rotate` without the cycle-breaking move, makes a check fail.
 -/
 
-@[expose] public section
 
 namespace Millipede.X64.Tests.SelectExample
 
@@ -201,3 +210,151 @@ def realiseCHolds (calls : CallEnv 64) (entry : CEntry) (sym : String) (world : 
 #guard exampleHolds memops [0x3000, 0xDEADBEEF01020304]
 
 end Millipede.X64.Tests.SelectExample
+
+
+/-! ### Select -/
+
+/-!
+# Tests of instruction selection
+
+The checks below cover what `select_correct` does not: the frame layout of the samples, that the
+selector and the assembler accept every sample, and the refusals of the selector, each with the
+construct its message names. `scripts/test-select.sh` runs the selected samples natively.
+Accepting a parameter in a reserved register in `select` makes the first refusal check fail.
+-/
+
+
+namespace Millipede.X64.Tests.Select
+
+open Millipede.Lin (Loc)
+open Millipede.Tests.SelectSamples
+
+-- The frames of the samples keep `rsp` 16-byte aligned at calls and the data block aligned.
+#guard sampleModule.fns.all fun fn =>
+  let frame := Frame.ofFn fn
+  frame.stackBytes % 16 == 0 && frame.dataOffset % 16 == 0
+
+-- `mp_add3` saves `rbx` and has a spill slot: the frame is 48 bytes from the return address
+-- down.
+#guard (Frame.ofFn add3).stackBytes == 48 && (Frame.ofFn add3).savedRegs == [.rbx]
+
+-- `mp_call8` passes two words on the stack.
+#guard (Frame.ofFn call8).outArgWords == 2
+
+-- Every sample selects and assembles.
+#guard sampleModule.fns.all fun fn => (select fn >>= assemble).toBool
+
+-- The sample module emits an object with one symbol per function and extern, and one
+-- relocation per call.
+#guard match emitModule sampleModule with
+  | .ok obj => obj.symbols.length == 14 && obj.relocs.length == 4
+  | .error _ => false
+
+/-- Whether a selection is refused with a message that contains `text`. -/
+def refusedWith (result : Except String (List Instr)) (text : String) : Bool :=
+  match result with
+  | .error message => (message.splitOn text).length > 1
+  | .ok _ => false
+
+-- A location in a scratch register is refused.
+#guard refusedWith (select { add3 with params := [.reg .r11, .reg .rax, .stack 0] }) "reserved"
+
+-- A spill slot beyond the frame's is refused.
+#guard refusedWith (select { add3 with stackSlots := 0 }) "outside the spill slots"
+
+-- Three result words are refused.
+#guard refusedWith (select { add3 with results := 3 }) "result words"
+
+-- A caller-saved register live across a call is refused.
+#guard refusedWith
+  (select { callSaved with code := [.call "f" [] [], .ret [.loc (.reg .rsi)]],
+                           params := [.reg .rsi, .reg .r13] })
+  "destroys"
+
+-- A location read before it is written, other than a parameter, is refused.
+#guard refusedWith (select { add3 with code := [.ret [.loc (.reg .rcx)]] }) "live at entry"
+
+-- A call of an undeclared symbol is refused when the module is emitted.
+#guard match emitModule { sampleModule with externs := ["c_sum8"] } with
+  | .error message => (message.splitOn "neither defined nor").length > 1
+  | .ok _ => false
+
+-- An indexed store of a register word takes one store instruction; an immediate takes `lea` first.
+#guard (Sel.selectStoreIdx (Sel.kit.ctxOf add3) .w8 (.loc (.reg .rdi)) (.loc (.reg .rsi)) 3 8
+    (.loc (.reg .rax))).toOption ==
+  some [.store64 { base := .rdi, disp := 8, index := some (.rsi, 3) } .rax]
+#guard (Sel.selectStoreIdx (Sel.kit.ctxOf add3) .w8 (.loc (.reg .rdi)) (.loc (.reg .rsi)) 3 8
+    (.imm 7)).toOption ==
+  some [.lea .r11 { base := .rdi, disp := 0, index := some (.rsi, 3) },
+        .movRI .r10 7, .store64 { base := .r11, disp := 8 } .r10]
+
+end Millipede.X64.Tests.Select
+
+
+/-! ### BulkSyscall -/
+
+/-!
+# The system calls that move buffers
+
+`SyscallSpec.linuxAgrees` accepts a system call's signature exactly when its byte slices are the
+buffers `linuxBufferSlots` lists for the call's number, each exclusive where the call writes it.
+The guards accept `read` with an exclusive slice, `write`, `bind` and `sendto` with shared ones,
+and `close` and `exit` with none, and refuse `read` with a shared slice, `write` with an exclusive
+one, `sendto` with its address before its data, and a slice passed to `exit` or to a call the
+table does not list. Making `linuxAgrees` accept any signature of a listed call fails the guards
+of refusal.
+
+x86-64 passes a system call's fourth argument in the scratch register `r10`, which a parallel
+move refuses. The guards select the setup of `sendto` with its six arguments in the registers of
+the C convention, which must succeed and end with the copy from `rcx` into `r10`. Selecting the
+setup as one parallel move into `r10` makes the first guard fail.
+-/
+
+
+namespace Millipede.Tests.BulkSyscall
+
+open Millipede.Core
+
+/-- A word, a shared byte slice and an exclusive one. -/
+def word : Ty := .scalar .u64
+def shared : Ty := .slice false (.scalar .u8)
+def exclusive : Ty := .slice true (.scalar .u8)
+
+/-- Whether the signature with parameters `params` agrees with the model of system call
+`number` at the width of 64 bits. -/
+def agrees (number : Nat) (params : List Ty) : Bool :=
+  SyscallSpec.linuxAgrees .w64 number { params, result := .scalar .usize }
+
+#guard agrees 0 [word, exclusive]
+#guard agrees 1 [word, shared]
+#guard agrees 49 [word, shared]
+#guard agrees 44 [word, shared, word, shared]
+#guard agrees 3 [word]
+#guard agrees 60 [word]
+#guard !agrees 0 [word, shared]
+#guard !agrees 1 [word, exclusive]
+#guard !agrees 44 [word, word, shared, shared]
+#guard !agrees 60 [shared]
+#guard !agrees 257 [word, shared, word, word]
+
+open Millipede.X64 Millipede.X64.Sel
+open Millipede.Lin (Loc)
+
+/-- A function that makes the system call `sendto` with its six arguments where it receives them,
+in the argument registers of the C convention. -/
+def send : Lin.Fn (Loc Reg) :=
+  { name := "send", params := [.reg .rdi, .reg .rsi, .reg .rdx, .reg .rcx, .reg .r8, .reg .r9],
+    results := 1, dataBytes := 0, stackSlots := 0,
+    code := [.syscall [.imm 44, .loc (.reg .rdi), .loc (.reg .rsi), .loc (.reg .rdx),
+      .loc (.reg .rcx), .loc (.reg .r8), .loc (.reg .r9)] (.reg .rax), .ret [.loc (.reg .rax)]] }
+
+/-- The sources of the system call of `send`. -/
+def sendArgs : List Src :=
+  [.imm 44, .loc (.reg .rdi), .loc (.reg .rsi), .loc (.reg .rdx), .loc (.reg .rcx),
+    .loc (.reg .r8), .loc (.reg .r9)]
+
+#guard match syscallSetup (kit.ctxOf send) sendArgs with
+  | .ok code => code.getLast? == some (.movRR .r10 .rcx)
+  | .error _ => false
+
+end Millipede.Tests.BulkSyscall
