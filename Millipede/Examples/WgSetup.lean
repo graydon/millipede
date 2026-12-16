@@ -93,6 +93,7 @@ mp def readConf (line : &mut Arr UInt8 4096) (text : &mut Arr UInt8 textSize) (c
       return false
 
 -- Take the interface's part of the configuration `conf`, and compute its public key.
+set_option mp.autoProve false in
 mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do
   iface.priv := conf.priv
   iface.limits := conf.limits
@@ -100,17 +101,32 @@ mp def applyConf (conf : &Conf) (iface : &mut Iface) : Unit := do
   iface.peers := conf.opts.peers
   publicKey (&iface.priv) (&mut iface.pub)
 
+mp prove applyConf by
+  mp_vcgen
+  all_goals
+    (try simp only [applyConf.Pre, applyConf.Post, publicKey.Pre] at *)
+    first | done | exact True.intro | omega
+
 -- Open `/dev/urandom` into `rand`: its descriptor, or a negated error number.
-attribute [local grind =] Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
-attribute [local grind →] quiet_open in
+set_option mp.autoProve false in
 mp def openRandom (rand : &mut Int64) ensures Trace.Always Quiet events : Unit := do
   let random : Arr UInt8 12 := "/dev/urandom"
   rand := openAt (&random[0...<12]) 0 0
 
+mp prove openRandom by
+  intro ctx meets world
+  have h_open := openAt.triple ctx
+  mp_vcgen [h_open]
+  all_goals try clear h_open meets
+  all_goals
+    (try mp_split_hyps)
+    (try simp only [openRandom.Pre, openRandom.Post, sizeMax] at *)
+    first | done | exact True.intro | omega |
+      grind [Trace.always_cons, Trace.always_nil, quiet_open]
+
 -- A non-blocking UDP socket, bound to the port `port` of every address when it is not 0: its
 -- descriptor, or a negative number on an error.
-attribute [local grind =] Quiet in
+set_option mp.autoProve false in
 mp def openSocket (port : UInt64) ensures Trace.Always Quiet events : Int64 := do
   if port > 65535 then
     return -1
@@ -124,11 +140,25 @@ mp def openSocket (port : UInt64) ensures Trace.Always Quiet events : Int64 := d
     return -1
   return fd
 
+mp prove openSocket by
+  intro ctx meets world
+  have h_open := socketOpen.triple ctx
+  have h_bind := socketBind.triple ctx
+  mp_vcgen [h_open, h_bind]
+  all_goals try clear h_open h_bind meets
+  all_goals
+    (try mp_split_hyps)
+    (try simp only [openSocket.Pre, openSocket.Post, lowByte.Pre, sizeMax] at *)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩) |
+      (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩) |
+      grind |
+      grind [Quiet, Trace.always_cons, Trace.always_nil, Trace.always_append,
+        List.append_nil, List.append_assoc]
+
 -- The TUN interface whose name is argument 1 of the command line in `line`, non-blocking and
 -- without the header of packet information: its descriptor, or a negative number on an error.
-attribute [local grind =] Trace.always_append Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
-attribute [local grind →] quiet_of_reads quiet_open quiet_ioctl in
+set_option mp.autoProve false in
 mp def openTun (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : Int64 := do
   let len := readCmdline (&mut line)
   let start := argStart (&line) len 1
@@ -148,19 +178,75 @@ mp def openTun (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events : 
     return -1
   return fd
 
+mp prove openTun by
+  intro ctx meets world
+  have h_cmd := fun line w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Lib.Args.readCmdline" readCmdline.coreSpec (by simp [openTun.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      line w
+  have h_open := openAt.triple ctx
+  have h_ioctl := fdIoctl.triple ctx
+  mp_vcgen [h_cmd, h_open, h_ioctl]
+  all_goals try clear h_cmd h_open h_ioctl meets
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Bool.and_eq_true, openTun.sig, readCmdline.sig] at *)
+    (try simp only [openTun.Pre, openTun.Post, readCmdline.Pre, readCmdline.Post, argStart.Pre,
+      argStart.Post, argEnd.Pre, argEnd.Post, Scalar.toNat_usize, Scalar.bound_usize,
+      sizeMax] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩) |
+      (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩) |
+      grind |
+      grind [Trace.always_append, Trace.always_cons, Trace.always_nil,
+        quiet_of_reads, quiet_open, quiet_ioctl, List.append_nil, List.append_assoc]
+
 -- The device: the descriptor `fd` that the configuration names, or else the TUN interface that
 -- argument 1 of the command line in `line` names.
+set_option mp.autoProve false in
 mp def openDevice (fd : UInt64) (line : &mut Arr UInt8 4096) ensures Trace.Always Quiet events :
     Int64 := do
   if fd != 0xFFFFFFFFFFFFFFFF then
     return bitsToInt64 fd
   return openTun (&mut line)
 
+mp prove openDevice by
+  intro ctx meets world
+  have h_tun := fun line w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.WgSetup.0.Millipede.Examples.Wg.openTun"
+        openTun.coreSpec (by simp [openDevice.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      line w
+  mp_vcgen [h_tun]
+  all_goals try clear h_tun meets
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Bool.and_eq_true, openDevice.sig, openTun.sig] at *)
+    (try simp only [openDevice.Pre, openDevice.Post, openTun.Pre, openTun.Post] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩) |
+      (refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›⟩) |
+      grind
+
 -- Read the configuration, open `/dev/urandom`, the socket and the device, and read the clock:
 -- false, after the exit, when one of them fails.
-attribute [local grind =] Trace.always_append Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
-attribute [local grind →] quiet_nonblock in
+set_option mp.autoProve false in
 public mp def setup (iface : &mut Iface) (input : &mut Input)
     ensures Trace.Always Quiet events : Bool := do
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
@@ -185,6 +271,70 @@ public mp def setup (iface : &mut Iface) (input : &mut Input)
     fail (&what[0...<24]) 1
     return false
   return true
+
+mp prove setup by
+  intro ctx meets world
+  have h_rc := fun line text conf w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.WgSetup.0.Millipede.Examples.Wg.readConf"
+        readConf.coreSpec (by simp [setup.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (line, text, conf) w
+  have h_rand := fun rand w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.WgSetup.0.Millipede.Examples.Wg.openRandom"
+        openRandom.coreSpec (by simp [setup.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      rand w
+  have h_sock := fun port w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.WgSetup.0.Millipede.Examples.Wg.openSocket"
+        openSocket.coreSpec (by simp [setup.specs]))
+      (by intro _ _ h; simp only [Prod.mk.injEq, and_true, Millipede.Data.toVal_inj] at h; exact h)
+      port w
+  have h_dev := fun fd line w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.WgSetup.0.Millipede.Examples.Wg.openDevice"
+        openDevice.coreSpec (by simp [setup.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (fd, line) w
+  have h_fail := fun what status w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.fail" fail.coreSpec (by simp [setup.specs]))
+      (by intro a b _; exact Subsingleton.elim a b) (what, status) w
+  have h_nb := fdNonblock.triple ctx
+  have h_clk := fun now w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.readClock" readClock.coreSpec (by simp [setup.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      now w
+  dsimp only at h_rc h_rand h_sock h_dev h_fail h_clk
+  mp_vcgen [h_rc, h_rand, h_sock, h_dev, h_fail, h_nb, h_clk]
+  all_goals try clear h_rc h_rand h_sock h_dev h_fail h_nb h_clk meets
+  all_goals
+    mp_admitted_args
+    (try mp_split_hyps)
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      ↓ Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+      Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
+      setup.sig, readConf.sig, openRandom.sig, openSocket.sig, openDevice.sig, fail.sig,
+      readClock.sig] at *)
+    (try simp only [setup.Pre, setup.Post, readConf.Pre, readConf.Post, applyConf.Pre,
+      openRandom.Pre, openRandom.Post, openSocket.Pre, openSocket.Post, openDevice.Pre,
+      openDevice.Post, fail.Pre, fail.Post, readClock.Pre, readClock.Post,
+      Slice.len, sizeMax] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_nonblock,
+        List.append_nil, List.append_assoc]
 
 end Millipede.Examples.Wg
 

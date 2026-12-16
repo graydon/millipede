@@ -123,13 +123,13 @@ mp prove copyBack by
   case loop_step.j.then =>
     -- the loop has copied all `count` bytes
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, copyMax, decide_eq_true_eq] at h_pre h_then
+    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_then
     rw [length_range_usize, show min 259 count = min pref.length count by omega]
     exact hinv
   case loop_step.j.else =>
     -- one more byte of the match
     have hj := (Range.split_usize hsplit).1
-    simp only [copyBack.Pre, copyMax, decide_eq_true_eq] at h_pre h_else
+    simp only [copyBack.Pre, decide_eq_true_eq] at h_pre h_else
     have prev : dst'.toList.take (pos + j) = Spec.copyMatch off (dst.toList.take pos) j := by
       rwa [show min pref.length count = j by omega] at hinv
     rw [List.length_append, List.length_singleton, show min (pref.length + 1) count = j + 1 by omega,
@@ -137,9 +137,9 @@ mp prove copyBack by
     exact take_copy_succ prev _ ⟨by omega, by omega⟩ (by simp; omega)
   mp_case obligation =>
     have := (Range.split_usize hsplit).1
-    simp_all [copyBack.Pre, copyMax, sizeMax] <;> omega
+    simp_all [copyBack.Pre, sizeMax] <;> omega
   mp_case loop_exit =>
-    simp only [copyBack.Pre, copyMax, copyBack.Post, length_range_usize] at *
+    simp only [copyBack.Pre, copyBack.Post, length_range_usize] at *
     rwa [show min 259 count = count by omega] at hinv
 
 -- The offset's high byte, after which the first `nibble + minMatch` bytes of the match are
@@ -166,7 +166,7 @@ mp prove takeOffsetHigh by
     have := b.toNat_lt
     have := v.offLo.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeOffsetHigh.Pre, copyBack.Pre, copyMax, sizeMax] <;> omega
+    simp_all [takeOffsetHigh.Pre, copyBack.Pre, sizeMax] <;> omega
 
 -- An extension byte of the match length, which copies that many more bytes of the match.
 set_option mp.autoProve false in
@@ -188,7 +188,7 @@ mp prove takeMatchExt by
   mp_case obligation pre =>
     have := b.toNat_lt
     have := v.nibble.toNat_lt
-    simp_all [takeMatchExt.Pre, copyBack.Pre, copyMax, sizeMax] <;> omega
+    simp_all [takeMatchExt.Pre, copyBack.Pre, sizeMax] <;> omega
 
 /-! ## The decoder -/
 

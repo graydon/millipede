@@ -252,22 +252,47 @@ the monitor has seen it start, with a counter the monitor allows. -/
 /-! ## Reading bytes -/
 
 -- The little-endian number of the four bytes at `pos` of `d`.
+set_option mp.autoProve false in
 public mp def le32At (d : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 2048 : UInt64 :=
   d[pos].toUInt64 ||| (d[pos + 1].toUInt64 <<< 8) ||| (d[pos + 2].toUInt64 <<< 16) |||
     (d[pos + 3].toUInt64 <<< 24)
 
+mp prove le32At by
+  mp_vcgen
+  all_goals
+    (try simp only [le32At.Pre, le32At.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The little-endian number of the eight bytes at `pos` of `d`.
+set_option mp.autoProve false in
 public mp def le64At (d : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 2048 : UInt64 :=
   le32At (&d) pos ||| (le32At (&d) (pos + 4) <<< 32)
 
+mp prove le64At by
+  mp_vcgen
+  all_goals
+    (try simp only [le64At.Pre, le64At.Post, le32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The little-endian number of the eight bytes at `pos` of `d`.
+set_option mp.autoProve false in
 mp def le64At16 (d : &Arr UInt8 16) (pos : usize) requires pos + 8 ≤ 16 : UInt64 :=
   d[pos].toUInt64 ||| (d[pos + 1].toUInt64 <<< 8) ||| (d[pos + 2].toUInt64 <<< 16) |||
     (d[pos + 3].toUInt64 <<< 24) ||| (d[pos + 4].toUInt64 <<< 32) |||
     (d[pos + 5].toUInt64 <<< 40) ||| (d[pos + 6].toUInt64 <<< 48) ||| (d[pos + 7].toUInt64 <<< 56)
 
+mp prove le64At16 by
+  mp_vcgen
+  all_goals
+    (try simp only [le64At16.Pre, le64At16.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The TAI64N timestamp of the `timespec` `tsp`, its seconds and nanoseconds as little-endian
 -- words: the seconds plus `2^62 + 10` in eight big-endian bytes, then the nanoseconds in four.
+set_option mp.autoProve false in
 public mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
   let secs := le64At16 (&tsp) 0
   let nsec := le64At16 (&tsp) 8
@@ -275,6 +300,13 @@ public mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
   ts := #v[lowByte (t >>> 56), lowByte (t >>> 48), lowByte (t >>> 40), lowByte (t >>> 32),
     lowByte (t >>> 24), lowByte (t >>> 16), lowByte (t >>> 8), lowByte t, lowByte (nsec >>> 24),
     lowByte (nsec >>> 16), lowByte (nsec >>> 8), lowByte nsec]
+
+mp prove tai64n by
+  mp_vcgen
+  all_goals
+    (try simp only [tai64n.Pre, tai64n.Post, le64At16.Pre, lowByte.Pre,
+      UInt64.reduceToNat, Scalar.toNat_u64] at *)
+    first | done | exact True.intro | omega
 
 /-! ## The clock and randomness -/
 
@@ -311,6 +343,7 @@ public mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize)
 /-! ## Messages -/
 
 -- The decimal digits of `v` at the end of `out`: the position of the first.
+set_option mp.autoProve false in
 public mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20 : usize := do
   let mut rest := v
   let mut first : usize := 19
@@ -321,9 +354,16 @@ public mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20
     rest := rest / 10
   return first
 
+mp prove decimal by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    (try simp only [decimal.Pre, decimal.Post, lowByte.Pre, UInt64.reduceToNat,
+      Scalar.toNat_u64, Scalar.toNat_usize, Nat.not_le] at *)
+    first | done | exact True.intro | omega
+
 -- Write `lead`, the number `v` and a newline to the descriptor `fd`.
-attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
+set_option mp.autoProve false in
 public mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤ 40 :
     Unit := do
   let mut buf : Arr UInt8 64 := .replicate _ 0
@@ -339,9 +379,22 @@ public mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.
   buf[pos] := '\n'
   let _ := fdWrite fd (&buf[0...<pos + 1])
 
+mp prove report by
+  intro ctx meets world
+  have h_fdWrite := fdWrite.triple ctx
+  mp_vcgen [h_fdWrite]
+  all_goals try clear h_fdWrite meets
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    mp_split_hyps
+    (try simp only [report.Pre, report.Post, decimal.Post, Slice.len, length_range_usize,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax,
+      List.length_append, List.length_cons, List.length_nil] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
-attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
+set_option mp.autoProve false in
 public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
     ensures Trace.Always Quiet events : Unit := do
   let mut buf : Arr UInt8 64 := "wg: " ++ .replicate _ 0
@@ -352,6 +405,19 @@ public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
   buf[0] := 'w'
   let _ := fdWrite 2 (&buf[0...<5 + what.len])
   let _ := sysExit status
+
+mp prove fail by
+  intro ctx meets world
+  have h_fdWrite := fdWrite.triple ctx
+  have h_sysExit := sysExit.triple ctx
+  mp_vcgen [h_fdWrite, h_sysExit]
+  all_goals try clear h_fdWrite h_sysExit meets
+  all_goals try exact fun _ _ _ => True
+  all_goals
+    mp_split_hyps
+    (try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *)
+    first | done | exact True.intro | omega |
+      grind [Quiet, startsSession, Trace.always_append, Trace.always_cons, Trace.always_nil]
 
 end Millipede.Examples.Wg
 

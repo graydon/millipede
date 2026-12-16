@@ -221,6 +221,21 @@ the low sum of each column plus 4 times the high sum of the one below, and the t
 sum times 76 into the bottom one, since `4 * 2^255` is 76 modulo the prime. Each column is below
 `2^62`, and the columns stand for the product modulo the prime. `col` gives each column, and
 `limb_product` the product. -/
+private theorem mul19_toNat (x : UInt64) (hx : x.toNat < 2 ^ 53) :
+    (x * 19).toNat = x.toNat * 19 := by
+  simp only [UInt64.toNat_mul, UInt64.reduceToNat]; omega
+
+private theorem col_toNat (l k c : UInt64) (n : Nat) (hc : c.toNat = n)
+    (hl : l.toNat < 5 * 2 ^ 53) (h : k.toNat * n < 385 * 2 ^ 53) :
+    (l + k * c).toNat = l.toNat + k.toNat * n ∧ (l + k * c).toNat < 2 ^ 62 := by
+  have hk : (k * c).toNat = k.toNat * n := by simp only [UInt64.toNat_mul, hc]; omega
+  simp only [UInt64.toNat_add, hk]; omega
+
+private theorem carry_step_toNat (x y : UInt64) (hx : x.toNat < 2 ^ 62) :
+    (x + (y >>> 51)).toNat = x.toNat + y.toNat / 2 ^ 51 := by
+  have := UInt64.toNat_lt y
+  simp only [UInt64.toNat_add, toNat_shr51]; omega
+
 public theorem mulCols (f0 f1 f2 f3 f4 g0 g1 g2 g3 g4 : UInt64)
     (hf : f0.toNat < 2 ^ 53 ∧ f1.toNat < 2 ^ 53 ∧ f2.toNat < 2 ^ 53 ∧ f3.toNat < 2 ^ 53 ∧
       f4.toNat < 2 ^ 53)
@@ -264,10 +279,10 @@ public theorem mulCols (f0 f1 f2 f3 f4 g0 g1 g2 g3 g4 : UInt64)
   obtain ⟨hf0, hf1, hf2, hf3, hf4⟩ := hf
   obtain ⟨hg0, hg1, hg2, hg3, hg4⟩ := hg
   -- the limbs times 19 fit
-  have e1 : f1_19.toNat = f1.toNat * 19 := by simp only [f1_19, UInt64.toNat_mul]; simp; omega
-  have e2 : f2_19.toNat = f2.toNat * 19 := by simp only [f2_19, UInt64.toNat_mul]; simp; omega
-  have e3 : f3_19.toNat = f3.toNat * 19 := by simp only [f3_19, UInt64.toNat_mul]; simp; omega
-  have e4 : f4_19.toNat = f4.toNat * 19 := by simp only [f4_19, UInt64.toNat_mul]; simp; omega
+  have e1 : f1_19.toNat = f1.toNat * 19 := mul19_toNat f1 hf1
+  have e2 : f2_19.toNat = f2.toNat * 19 := mul19_toNat f2 hf2
+  have e3 : f3_19.toNat = f3.toNat * 19 := mul19_toNat f3 hf3
+  have e4 : f4_19.toNat = f4.toNat * 19 := mul19_toNat f4 hf4
   -- each column is a `col`, its products bounded by `2^53`, or `19 * 2^53` past `2^255`
   have c0 : l0.toNat < 5 * 2 ^ 53 ∧ k0.toNat < _ ∧ l0.toNat + 2 ^ 53 * k0.toNat = _ :=
     col f0 f1_19 f2_19 f3_19 f4_19 g0 g4 g3 g2 g1 (2 ^ 53) (19 * 2 ^ 53) (19 * 2 ^ 53)
@@ -289,21 +304,26 @@ public theorem mulCols (f0 f1 f2 f3 f4 g0 g1 g2 g3 g4 : UInt64)
       ⟨hf0, hf1, hf2, hf3, hf4⟩ (by omega) ⟨hg4, hg3, hg2, hg1, hg0⟩
   simp only [e1, e2, e3, e4] at c0 c1 c2 c3 c4
   -- so no column overflows
-  have h0 : t0.toNat = l0.toNat + k4.toNat * 76 := by
-    simp only [t0, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]; omega
-  have h1 : t1.toNat = l1.toNat + k0.toNat * 4 := by
-    simp only [t1, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]; omega
-  have h2 : t2.toNat = l2.toNat + k1.toNat * 4 := by
-    simp only [t2, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]; omega
-  have h3 : t3.toNat = l3.toNat + k2.toNat * 4 := by
-    simp only [t3, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]; omega
-  have h4 : t4.toNat = l4.toNat + k3.toNat * 4 := by
-    simp only [t4, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]; omega
-  refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
+  have ⟨h0, b0⟩ := col_toNat l0 k4 76 76 rfl c0.1 (by omega)
+  have ⟨h1, b1⟩ := col_toNat l1 k0 4 4 rfl c1.1 (by omega)
+  have ⟨h2, b2⟩ := col_toNat l2 k1 4 4 rfl c2.1 (by omega)
+  have ⟨h3, b3⟩ := col_toNat l3 k2 4 4 rfl c3.1 (by omega)
+  have ⟨h4, b4⟩ := col_toNat l4 k3 4 4 rfl c4.1 (by omega)
+  refine ⟨⟨b0, b1, b2, b3, b4⟩, ?_⟩
   -- the columns differ from those of `limb_product` by `4 * prime` times the top high sum
   rw [h0, h1, h2, h3, h4, ← limb_product, Nat.add_mul_mod_self_left, ← c0.2.2, ← c1.2.2,
     ← c2.2.2, ← c3.2.2, ← c4.2.2]
   exact mod_eq_of_add (val_carried ..)
+
+private theorem carry_val_eq (h0 h1 h2 h3 h4 a1 a2 a3 a4 b0 b1 b2 b3 b4 e0 c0 c1 : Nat)
+    (ha1 : a1 = h1 + h0 / 2 ^ 51) (hb0 : b0 = h0 % 2 ^ 51)
+    (ha2 : a2 = h2 + a1 / 2 ^ 51) (hb1 : b1 = a1 % 2 ^ 51)
+    (ha3 : a3 = h3 + a2 / 2 ^ 51) (hb2 : b2 = a2 % 2 ^ 51)
+    (ha4 : a4 = h4 + a3 / 2 ^ 51) (hb3 : b3 = a3 % 2 ^ 51)
+    (he0 : e0 = b0 + a4 / 2 ^ 51 * 19) (hb4 : b4 = a4 % 2 ^ 51)
+    (hc1 : c1 = b1 + e0 / 2 ^ 51) (hc0 : c0 = e0 % 2 ^ 51) :
+    val h0 h1 h2 h3 h4 = val c0 c1 b2 b3 b4 + prime * (a4 / 2 ^ 51) := by
+  simp only [val, prime]; omega
 
 /-- The carry of `feCarry`, on words: each limb carried into the next, the carry out of the top
 limb back into the bottom one times 19, and the bottom one carried once more. The limbs that
@@ -331,27 +351,73 @@ public theorem carry (h0 h1 h2 h3 h4 : UInt64)
   intro a1 b0 a2 b1 a3 b2 a4 b3 e0 b4 c1 c0
   obtain ⟨hh0, hh1, hh2, hh3, hh4⟩ := hh
   -- each carry fits, since no limb comes near `2^64`
-  have ha1 : a1.toNat = h1.toNat + h0.toNat / 2 ^ 51 := by
-    simp only [a1, UInt64.toNat_add, toNat_shr51]; omega
+  have ha1 : a1.toNat = h1.toNat + h0.toNat / 2 ^ 51 := carry_step_toNat h1 h0 hh1
   have hb0 : b0.toNat = h0.toNat % 2 ^ 51 := toNat_mask51 _
-  have ha2 : a2.toNat = h2.toNat + a1.toNat / 2 ^ 51 := by
-    simp only [a2, UInt64.toNat_add, toNat_shr51]; omega
+  have ha2 : a2.toNat = h2.toNat + a1.toNat / 2 ^ 51 := carry_step_toNat h2 a1 hh2
   have hb1 : b1.toNat = a1.toNat % 2 ^ 51 := toNat_mask51 _
-  have ha3 : a3.toNat = h3.toNat + a2.toNat / 2 ^ 51 := by
-    simp only [a3, UInt64.toNat_add, toNat_shr51]; omega
+  have ha3 : a3.toNat = h3.toNat + a2.toNat / 2 ^ 51 := carry_step_toNat h3 a2 hh3
   have hb2 : b2.toNat = a2.toNat % 2 ^ 51 := toNat_mask51 _
-  have ha4 : a4.toNat = h4.toNat + a3.toNat / 2 ^ 51 := by
-    simp only [a4, UInt64.toNat_add, toNat_shr51]; omega
+  have ha4 : a4.toNat = h4.toNat + a3.toNat / 2 ^ 51 := carry_step_toNat h4 a3 hh4
   have hb3 : b3.toNat = a3.toNat % 2 ^ 51 := toNat_mask51 _
   have he0 : e0.toNat = b0.toNat + a4.toNat / 2 ^ 51 * 19 := by
+    have := UInt64.toNat_lt a4
     simp only [e0, UInt64.toNat_add, UInt64.toNat_mul, toNat_shr51, UInt64.reduceToNat]; omega
   have hb4 : b4.toNat = a4.toNat % 2 ^ 51 := toNat_mask51 _
   have hc1 : c1.toNat = b1.toNat + e0.toNat / 2 ^ 51 := by
+    have := UInt64.toNat_lt e0
     simp only [c1, UInt64.toNat_add, toNat_shr51]; omega
   have hc0 : c0.toNat = e0.toNat % 2 ^ 51 := toNat_mask51 _
+  have := UInt64.toNat_lt h0
+  have := UInt64.toNat_lt a1
+  have := UInt64.toNat_lt a2
+  have := UInt64.toNat_lt a3
+  have := UInt64.toNat_lt a4
+  have := UInt64.toNat_lt e0
   -- the carries keep the number but for the top one, which comes back times 19
   exact ⟨⟨by omega, by omega, by omega, by omega, by omega⟩,
-    mod_eq_of_add (c := a4.toNat / 2 ^ 51) (by simp only [val, prime]; omega)⟩
+    mod_eq_of_add (carry_val_eq _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+      ha1 hb0 ha2 hb1 ha3 hb2 ha4 hb3 he0 hb4 hc1 hc0)⟩
+
+private theorem add_limbs_spec (f0 f1 f2 f3 f4 g0 g1 g2 g3 g4 : Nat)
+    (hf : f0 < 2 ^ 51 ∧ f1 ≤ 2 ^ 51 ∧ f2 < 2 ^ 51 ∧ f3 < 2 ^ 51 ∧ f4 < 2 ^ 51)
+    (hg : g0 < 2 ^ 51 ∧ g1 ≤ 2 ^ 51 ∧ g2 < 2 ^ 51 ∧ g3 < 2 ^ 51 ∧ g4 < 2 ^ 51) :
+    ((f0 + g0) % 2 ^ 64 < 2 ^ 53 ∧ (f1 + g1) % 2 ^ 64 < 2 ^ 53 ∧
+      (f2 + g2) % 2 ^ 64 < 2 ^ 53 ∧ (f3 + g3) % 2 ^ 64 < 2 ^ 53 ∧
+      (f4 + g4) % 2 ^ 64 < 2 ^ 53) ∧
+    val ((f0 + g0) % 2 ^ 64) ((f1 + g1) % 2 ^ 64) ((f2 + g2) % 2 ^ 64)
+        ((f3 + g3) % 2 ^ 64) ((f4 + g4) % 2 ^ 64) =
+      val f0 f1 f2 f3 f4 + val g0 g1 g2 g3 g4 := by
+  rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega),
+    Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
+  simp only [val, Nat.mul_add]; ac_rfl
+
+private theorem sub_add_toNat (f t g : UInt64) (hf : f.toNat < 2 ^ 52) (ht : t.toNat < 2 ^ 52)
+    (hg : g.toNat ≤ t.toNat) :
+    ((f + t) - g).toNat = f.toNat + t.toNat - g.toNat := by
+  have hadd : (f + t).toNat = f.toNat + t.toNat := by simp only [UInt64.toNat_add]; omega
+  rw [UInt64.toNat_sub_of_le _ _ (by simp only [UInt64.le_iff_toNat_le, hadd]; omega), hadd]
+
+private theorem sub_twoPrime0_toNat (f g : UInt64) (hf : f.toNat < 2 ^ 51) (hg : g.toNat < 2 ^ 51) :
+    ((f + twoPrime0) - g).toNat = f.toNat + twoPrime0.toNat - g.toNat :=
+  sub_add_toNat f twoPrime0 g (by omega) (by decide)
+    (by simp only [twoPrime0, UInt64.reduceToNat]; omega)
+
+private theorem sub_twoPrimeN_toNat (f g : UInt64) (hf : f.toNat ≤ 2 ^ 51) (hg : g.toNat ≤ 2 ^ 51) :
+    ((f + twoPrimeN) - g).toNat = f.toNat + twoPrimeN.toNat - g.toNat :=
+  sub_add_toNat f twoPrimeN g (by omega) (by decide)
+    (by simp only [twoPrimeN, UInt64.reduceToNat]; omega)
+
+private theorem sub_limbs_spec (f0 f1 f2 f3 f4 g0 g1 g2 g3 g4 : Nat)
+    (hf : f0 < 2 ^ 51 ∧ f1 ≤ 2 ^ 51 ∧ f2 < 2 ^ 51 ∧ f3 < 2 ^ 51 ∧ f4 < 2 ^ 51)
+    (hg : g0 < 2 ^ 51 ∧ g1 ≤ 2 ^ 51 ∧ g2 < 2 ^ 51 ∧ g3 < 2 ^ 51 ∧ g4 < 2 ^ 51) :
+    (f0 + twoPrime0.toNat - g0 < 2 ^ 53 ∧ f1 + twoPrimeN.toNat - g1 < 2 ^ 53 ∧
+      f2 + twoPrimeN.toNat - g2 < 2 ^ 53 ∧ f3 + twoPrimeN.toNat - g3 < 2 ^ 53 ∧
+      f4 + twoPrimeN.toNat - g4 < 2 ^ 53) ∧
+    val (f0 + twoPrime0.toNat - g0) (f1 + twoPrimeN.toNat - g1) (f2 + twoPrimeN.toNat - g2)
+        (f3 + twoPrimeN.toNat - g3) (f4 + twoPrimeN.toNat - g4) =
+      val f0 f1 f2 f3 f4 + 2 * prime - val g0 g1 g2 g3 g4 := by
+  simp only [val, prime, twoPrime0, twoPrimeN, UInt64.reduceToNat]; omega
 
 -- The sum of `f` and `g`, limb by limb, without a carry.
 set_option mp.autoProve false in
@@ -364,14 +430,12 @@ public mp def feAdd (h : &mut Fe) (f g : &Fe)
   h[4] := f[4] +% g[4]
 
 mp prove feAdd by
-  intro h f g
-  vcgen [feAdd]
-  all_goals try simp only [feAdd.Post, Reduced, Loose, feVal, val, Vector.getElem_set,
-    Nat.reduceEqDiff, ↓reduceIte, UInt64.toNat_add]
-  -- no limb's sum overflows, so the sum of the numbers is the number of the sums
-  all_goals first
-    | (intro hf hg; omega)
-    | (exfalso; simp_all; done)
+  mp_vcgen
+  case post =>
+    intro hf hg
+    simp only [Loose, feVal, Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte, UInt64.toNat_add]
+    exact add_limbs_spec _ _ _ _ _ _ _ _ _ _ hf hg
+  all_goals exfalso; omega
 
 -- The difference of `f` and `g`, limb by limb, with twice the prime added so that no limb goes
 -- below zero when `g` is reduced.
@@ -386,15 +450,16 @@ public mp def feSub (h : &mut Fe) (f g : &Fe)
   h[4] := f[4] +% twoPrimeN -% g[4]
 
 mp prove feSub by
-  intro h f g
-  vcgen [feSub]
-  all_goals try simp only [feSub.Post, Reduced, Loose, feVal, val, prime, Vector.getElem_set,
-    Nat.reduceEqDiff, ↓reduceIte, UInt64.toNat_add, UInt64.toNat_sub, UInt64.reduceToNat]
-  -- each limb of twice the prime is at least the limb of a reduced element, so none goes below
-  -- zero, and the limbs of twice the prime stand for it
-  all_goals first
-    | (intro hf hg; omega)
-    | (exfalso; simp_all; done)
+  mp_vcgen
+  case post =>
+    intro hf hg
+    simp only [Loose, feVal, Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte]
+    rw [sub_twoPrime0_toNat _ _ hf.1 hg.1, sub_twoPrimeN_toNat _ _ hf.2.1 hg.2.1,
+      sub_twoPrimeN_toNat _ _ (Nat.le_of_lt hf.2.2.1) (Nat.le_of_lt hg.2.2.1),
+      sub_twoPrimeN_toNat _ _ (Nat.le_of_lt hf.2.2.2.1) (Nat.le_of_lt hg.2.2.2.1),
+      sub_twoPrimeN_toNat _ _ (Nat.le_of_lt hf.2.2.2.2) (Nat.le_of_lt hg.2.2.2.2)]
+    exact sub_limbs_spec _ _ _ _ _ _ _ _ _ _ hf hg
+  all_goals exfalso; omega
 
 -- The limbs of `h` carried into their widths, the carry out of the top limb back into the bottom
 -- one times 19, and the bottom one carried once more, so that only the second limb may reach
@@ -428,12 +493,12 @@ mp def feCarry (h : &mut Fe)
 mp prove feCarry by
   intro h
   vcgen [feCarry]
-  all_goals try simp only [feCarry.Post, CarryIn, Reduced, feVal, Vector.getElem_set,
-    Nat.reduceEqDiff, ↓reduceIte]
-  -- the limbs written are those of `carry`
-  all_goals first
-    | (intro hc; exact carry _ _ _ _ _ hc)
-    | (exfalso; simp_all)
+  case vc1 =>
+    simp only [feCarry.Post, CarryIn, Reduced, feVal, Vector.getElem_set, Nat.reduceEqDiff,
+      ↓reduceIte]
+    intro hc
+    exact carry _ _ _ _ _ hc
+  all_goals exfalso; rename_i hneg; (try simp only [Scalar.toNat_u64, UInt64.reduceToNat] at hneg); omega
 
 -- The product of `f` and `g`, reduced: the five columns of the schoolbook product, each product
 -- in two words and each past `2^255` times 19, then carried.
@@ -482,16 +547,15 @@ public mp def feMul (h : &mut Fe) (f g : &Fe)
 mp prove feMul by
   intro h f g
   vcgen [feMul]
-  all_goals try simp only [feMul.Post, feCarry.Post, Loose, Reduced, CarryIn, feVal,
-    Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
-  -- the columns are those of `mulCols`, and the carry keeps their number modulo the prime
-  all_goals first
-    | (intro hf hg
-       obtain ⟨hb, hv⟩ := mulCols _ _ _ _ _ _ _ _ _ _ hf hg
-       obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
-       exact ⟨hr, hv'.trans hv⟩)
-    | trivial
-    | (exfalso; simp_all; done)
+  case vc1 => exact True.intro
+  case vc2 =>
+    simp only [feMul.Post, feCarry.Post, Reduced, CarryIn, feVal,
+      Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
+    intro hf hg
+    obtain ⟨hb, hv⟩ := mulCols _ _ _ _ _ _ _ _ _ _ hf hg
+    obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
+    exact ⟨hr, hv'.trans hv⟩
+  all_goals exfalso; rename_i hneg; (try simp only [Scalar.toNat_u64, UInt64.reduceToNat] at hneg); omega
 
 -- The product of `f` and the constant 121665 of the ladder, reduced: each limb's product in two
 -- words, as in `feMul`, with `249169920`, the constant shifted left by 11 bits.
@@ -552,16 +616,15 @@ public theorem mulA24Limbs (f0 f1 f2 f3 f4 : UInt64)
 mp prove feMulA24 by
   intro h f
   vcgen [feMulA24]
-  all_goals try simp only [feMulA24.Post, feCarry.Post, Loose, Reduced, CarryIn, feVal,
-    Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
-  -- the limbs are those of `mulA24Limbs`, and the carry keeps their number modulo the prime
-  all_goals first
-    | (intro hf
-       obtain ⟨hb, hv⟩ := mulA24Limbs _ _ _ _ _ hf
-       obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
-       exact ⟨hr, hv'.trans hv⟩)
-    | trivial
-    | (exfalso; simp_all; done)
+  case vc1 => exact True.intro
+  case vc2 =>
+    simp only [feMulA24.Post, feCarry.Post, Reduced, CarryIn, feVal,
+      Vector.getElem_set, Nat.reduceEqDiff, ↓reduceIte] at *
+    intro hf
+    obtain ⟨hb, hv⟩ := mulA24Limbs _ _ _ _ _ hf
+    obtain ⟨hr, hv'⟩ := ‹_ → _ ∧ _› hb
+    exact ⟨hr, hv'.trans hv⟩
+  all_goals exfalso; rename_i hneg; (try simp only [Scalar.toNat_u64, UInt64.reduceToNat] at hneg); omega
 
 -- `a` and `b` exchanged when `swap` is 1 and left when it is 0, by masks.
 public mp def feCswap (a b : &mut Fe) (swap : Secret UInt64) : Unit := do
@@ -580,6 +643,7 @@ mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100 : Unit := do
 
 -- The inverse of `z`, `z^(p-2)` by the chain of squarings and products that computes the
 -- exponent `2^255 - 21` from `z^11` and `z^(2^5 - 1)`.
+set_option mp.autoProve false in
 public mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
   let mut t0 : Fe := .replicate _ 0
   let mut t1 : Fe := .replicate _ 0
@@ -618,23 +682,60 @@ public mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
   feSqN (&mut t0) 5
   feMul (&mut out) (&t0) (&t1)
 
+mp prove feInvert by
+  mp_vcgen
+  all_goals first
+    | exact True.intro
+    | (simp only [feSqN.Pre]; decide)
+    | (exfalso; (try simp only [Scalar.toNat_usize, Scalar.bound_usize] at *); omega)
+
 -- The little-endian word of the four bytes of `s` from `b`.
+set_option mp.autoProve false in
 mp def load4 (s : &Arr UInt8 32) (b : usize) requires b ≤ 28 : UInt64 :=
   s[b].toUInt64 ||| (s[b + 1].toUInt64 <<< 8) ||| (s[b + 2].toUInt64 <<< 16) |||
     (s[b + 3].toUInt64 <<< 24)
 
+mp prove load4 by
+  mp_vcgen
+  all_goals try simp only [load4.Pre, load4.Post, Scalar.toNat_usize, Scalar.bound_usize,
+    Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *
+  all_goals first
+    | exact True.intro
+    | omega
+    | (exfalso; omega)
+
 -- The little-endian word of the eight bytes of `s` from `b`.
+set_option mp.autoProve false in
 mp def load8 (s : &Arr UInt8 32) (b : usize) requires b ≤ 24 : UInt64 :=
   load4 (&s) b ||| (load4 (&s) (b + 4) <<< 32)
 
+mp prove load8 by
+  mp_vcgen
+  all_goals try simp only [load8.Pre, load8.Post, load4.Pre, Scalar.toNat_usize,
+    Scalar.bound_usize, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *
+  all_goals first
+    | exact True.intro
+    | omega
+    | (exfalso; omega)
+
 -- The field element of the u-coordinate `s`, its top bit masked: each limb cut from the eight
 -- bytes that hold it. Limb `i` starts at bit `51 i`, which is bit `51 i % 8` of byte `51 i / 8`.
+set_option mp.autoProve false in
 public mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32) : Unit := do
   h[0] := load8 (&s) 0 &&& limbMask
   h[1] := (load8 (&s) 6 >>> 3) &&& limbMask
   h[2] := (load8 (&s) 12 >>> 6) &&& limbMask
   h[3] := (load8 (&s) 19 >>> 1) &&& limbMask
   h[4] := (load8 (&s) 24 >>> 12) &&& limbMask
+
+mp prove feDecode by
+  mp_vcgen
+  all_goals try simp only [feDecode.Pre, feDecode.Post, load8.Pre, Scalar.toNat_u64,
+    UInt64.reduceToNat] at *
+  all_goals first
+    | exact True.intro
+    | decide
+    | (exfalso; omega)
 
 -- The 32 bytes of the reduced element `f` modulo the prime. The carries of `f + 19` give `q`,
 -- which is 1 exactly when `f` is at least the prime, and `f + 19 q` carried with its top carry
@@ -673,12 +774,21 @@ public mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
     out[i + 16] := ((w2 >>> sh) &&& 255).toUInt8
     out[i + 24] := ((w3 >>> sh) &&& 255).toUInt8
 
+private theorem u64_and_255_lt (x : UInt64) : (x &&& 255).toNat < 256 := by
+  rw [UInt64.toNat_and]; exact Lib.and_255_lt _
+
 mp prove feEncode by
   mp_vcgen
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   -- each byte cut from a word is below 256, and each shift below 64
-  all_goals simp_all [feEncode.Post, UInt64.toNat_and, Lib.and_255_lt, Range.toList, sizeMax]
-  all_goals omega
+  all_goals first
+    | exact True.intro
+    | (exfalso; simp only [Scalar.toNat_u64, u64_and_255_lt, not_true_eq_false] at *; done)
+    | (exfalso
+       (try simp only [Scalar.toNat_u64, u64_and_255_lt] at *)
+       (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+       (try simp only [Range.toList, Scalar.toNat_usize, Scalar.bound,
+         sizeMax, UInt64.toNat_mul, UInt64.toNat_ofNat', UInt64.reduceToNat] at *)
+       omega)
 
 end Millipede.Examples.X25519
 

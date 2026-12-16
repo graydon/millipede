@@ -26,6 +26,7 @@ open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
   Millipede.Examples.X25519 Millipede.Examples.Ct
 
 -- The four little-endian bytes of the low 32 bits of `v` at `pos` in `msg`.
+set_option mp.autoProve false in
 public mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requires pos + 4 ≤ 256 :
     Unit := do
   msg[pos] := lowByte v
@@ -33,9 +34,17 @@ public mp def putLE4 (msg : &mut Arr UInt8 256) (pos : usize) (v : UInt64) requi
   msg[pos + 2] := lowByte (v >>> 16)
   msg[pos + 3] := lowByte (v >>> 24)
 
+mp prove putLE4 by
+  mp_vcgen
+  all_goals
+    (try simp only [putLE4.Pre, putLE4.Post, lowByte.Pre, UInt64.reduceToNat,
+      Scalar.toNat_u64, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The start of the initiation: its type, the sender's index `sender` and the public key of the
 -- ephemeral private key `eph` in `msg`, and the chaining key `ck` and hash `h` after them, which
 -- are still public.
+set_option mp.autoProve false in
 mp def initHead (peer : &Arr UInt8 32) (eph : &Arr (Secret UInt8) 32) (sender : UInt64)
     (msg : &mut Arr UInt8 256) (ck : &mut Arr UInt8 32) (h : &mut Arr UInt8 32) : Unit := do
   let mut start : Arr UInt8 32 := .replicate _ 0
@@ -52,11 +61,22 @@ mp def initHead (peer : &Arr UInt8 32) (eph : &Arr (Secret UInt8) 32) (sender : 
   kdf1 (&start) (&epub[0...<32]) (&mut ck)
   Blake2s.mixHash (&mut h) (&epub[0...<32])
 
+mp prove initHead by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    (try simp only [initHead.Pre, initHead.Post, chainStart.Pre, publicKey.Pre, putLE4.Pre,
+      kdf1.Pre, Blake2s.mixHash.Pre, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- The sealed parts of the initiation: the initiator's static public key `pub` at bytes 40 to 88
 -- of `msg` under the key from the shared secret of the ephemeral key `eph` and the responder's
 -- key `peer`, and the timestamp `ts` at bytes 88 to 116 under the key from the shared secret of
 -- the two static keys, with the chaining key `ck` and hash `h` after each. False when a shared
 -- secret is zero.
+set_option mp.autoProve false in
 mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (eph : &Arr (Secret UInt8) 32) (ts : &Arr UInt8 12)
     (msg : &mut Arr UInt8 256) (ck : &mut Arr (Secret UInt8) 32) (h : &mut Arr UInt8 32) :
     Bool := do
@@ -73,10 +93,19 @@ mp def initSealed (pub peer : &Arr UInt8 32) (priv : &Arr (Secret UInt8) 32) (ep
   Blake2s.mixHash (&mut h) (&msg[88...<116])
   return true
 
+mp prove initSealed by
+  mp_vcgen
+  all_goals
+    (try simp only [initSealed.Pre, initSealed.Post, mixDh.Pre, sealMsg.Pre, Blake2s.mixHash.Pre,
+      Slice.toList_ofVector, Vector.length_toList, Nat.zero_add, Nat.sub_zero, and_self,
+      ite_true, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Write the initiation of 148 bytes into `msg` with the sender's index `sender`, the ephemeral
 -- private key `eph`, the static private key `priv` and the TAI64N timestamp `ts`, and keep the
 -- chaining key in `ckOut` and the hash in `h` for the response. False when a shared secret is
 -- zero.
+set_option mp.autoProve false in
 public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (sender : UInt64)
     (ts : &Arr UInt8 12) (ckOut : &mut Arr UInt8 32) (h : &mut Arr UInt8 32)
     (msg : &mut Arr UInt8 256) : Bool := do
@@ -95,8 +124,19 @@ public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (
     msg[132 + i] := 0
   return true
 
+mp prove initiation by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    (try simp only [initiation.Pre, initiation.Post, initHead.Pre, initSealed.Pre, storeKey.Pre,
+      mac1.Pre, Nat.zero_add, Nat.sub_zero, Nat.not_le, Scalar.toNat_usize,
+      Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Whether the first MAC of the response `resp` of 92 bytes, under the key of the initiator's
 -- public key `pub`, is the one it carries at bytes 60 to 76.
+set_option mp.autoProve false in
 mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
   if resp.len != responseLen then
     return false
@@ -108,10 +148,22 @@ mp def respMacOk (pub : &Arr UInt8 32) (resp : &[UInt8]) : Bool := do
       same := false
   return same
 
+mp prove respMacOk by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    try have := resp.bounded
+    (try simp only [respMacOk.Pre, respMacOk.Post, mac1.Pre, Slice.toList_toVector,
+      bne_iff_ne, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Open the empty message `tag` of the response under `k` with the additional data that is the
 -- hash `h` with `τ` mixed into it: whether its tag holds. The hash is released, since the
 -- responder computes it from the same values and it is only additional data, and the empty
 -- plaintext is written into a slice of a local array, which only a function that releases may lend.
+set_option mp.autoProve false in
 public mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (Secret UInt8) 32)
     (tag : &[UInt8]) : Bool := do
   let mut mixed : Arr (Secret UInt8) 32 := .replicate _ 0
@@ -124,8 +176,21 @@ public mp def openEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : 
   let mut none : Arr (Secret UInt8) 1 := #v[0]
   openMsg (&k) 0 (&aad[0...<32]) (&tag[0...<0]) tag (&mut none[0...<0])
 
+mp prove openEmpty by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    try have := tag.bounded
+    (try simp only [openEmpty.Pre, openEmpty.Post, Blake2s.mixHash.Pre, openMsg.Pre,
+      Slice.toList_ofVector, Slice.toList_toVector, Vector.length_toList,
+      Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Nat.not_le, Scalar.toNat_usize, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Mix the shared secret of `priv` and `pub` into the chaining key `ck`: false, with `ck` as it
 -- was, when it is zero.
+set_option mp.autoProve false in
 public mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
     (pub : &Arr UInt8 32) : Bool := do
   let mut dh : Arr (Secret UInt8) 32 := .replicate _ 0
@@ -136,10 +201,18 @@ public mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt
   kdf1 (&prev) (&dh[0...<32]) (&mut ck)
   return true
 
+mp prove mixDh1 by
+  mp_vcgen
+  all_goals
+    (try simp only [mixDh1.Pre, mixDh1.Post, x25519.Pre, isZero.Pre, kdf1.Pre,
+      Nat.zero_add, Nat.sub_zero, and_self, ite_true, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Check the response `resp` of 92 bytes to the initiation that left the chaining key `ck0` and the
 -- hash `h0`, made with the static private key `priv` and the ephemeral private key `eph`, with
 -- the pre-shared key `psk`, and keep the keys of the transport in `send` and `recv`: false, with
 -- both as they were, when its MAC, a shared secret or its empty sealed message is wrong.
+set_option mp.autoProve false in
 public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 32) (h0 : &Arr UInt8 32)
     (resp : &[UInt8]) (send recv : &mut Arr UInt8 32) : Bool := do
   if !respMacOk (&keys.pub) resp then
@@ -170,6 +243,18 @@ public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 
   storeKey (&ks) (&mut send)
   storeKey (&kr) (&mut recv)
   return true
+
+mp prove consume by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    try have := resp.bounded
+    (try simp only [consume.Pre, consume.Post, respMacOk.Pre, Blake2s.mixHash.Pre, kdf1.Pre,
+      mixDh1.Pre, kdf3.Pre, openEmpty.Pre, kdf2.Pre, storeKey.Pre,
+      Slice.toList_toVector, bne_iff_ne, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      and_self, ite_true, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
 
 end Millipede.Examples.Wg
 
