@@ -21,7 +21,7 @@ namespace Millipede.Examples.Cursor
 
 open Millipede
 
-mp def sumOfTwo (buf : &(Arr UInt8 16)) : UInt64 := do
+public mp def sumOfTwo (buf : &(Arr UInt8 16)) : UInt64 := do
   let mut c := buf.cursor
   skipSpaces (&mut c)
   let x := number (&mut c)
@@ -29,13 +29,13 @@ mp def sumOfTwo (buf : &(Arr UInt8 16)) : UInt64 := do
   let y := number (&mut c)
   x +% y
 
-mp def twoRecords (buf : &(Arr UInt8 16)) : UInt64 := do
+public mp def twoRecords (buf : &(Arr UInt8 16)) : UInt64 := do
   let mut c := buf.cursor
   let a := record (&mut c)
   let b := record (&mut c)
   a +% b
 
-mp def twoDigits (buf : &(Arr UInt8 16)) ensures result ≤ 110 : UInt64 := do
+public mp def twoDigits (buf : &(Arr UInt8 16)) ensures result ≤ 110 : UInt64 := do
   let mut c := buf.cursor
   let hi := digit (&mut c)
   let lo := digit (&mut c)

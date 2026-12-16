@@ -215,7 +215,7 @@ public theorem toList_eight {α : Type} (v : Vector α 8) :
 
 /-! ## Two bytes -/
 
-mp def inline BE2.get (x : BE2)
+public mp def inline BE2.get (x : BE2)
     ensures result = decodeBE x.bytes.toList ∧ result < 2 ^ 16 : UInt64 :=
   x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64
 
@@ -241,7 +241,7 @@ mp prove LE2.get by
     exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeBE 2 v :
+public mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeBE 2 v :
     BE2 :=
   ⟨#v[(v >>> 8 &&& 255).toUInt8, (v &&& 255).toUInt8]⟩
 
@@ -261,7 +261,7 @@ mp prove LE2.of by
 
 /-! ## Four bytes -/
 
-mp def inline BE4.get (x : BE4)
+public mp def inline BE4.get (x : BE4)
     ensures result = decodeBE x.bytes.toList ∧ result < 2 ^ 32 : UInt64 :=
   ((x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64) <<< 8 ||| x.bytes[2].toUInt64) <<< 8 |||
     x.bytes[3].toUInt64
@@ -275,7 +275,7 @@ mp prove BE4.get by
     exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline LE4.get (x : LE4)
+public mp def inline LE4.get (x : LE4)
     ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 32 : UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
@@ -299,7 +299,7 @@ mp prove BE4.of by
   case post => simp only [BE4.of.Post, encodeBE_four]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
-mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeLE 4 v :
+public mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeLE 4 v :
     LE4 :=
   ⟨#v[(v &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8, (v >>> 16 &&& 255).toUInt8,
     (v >>> 24 &&& 255).toUInt8]⟩
@@ -331,7 +331,7 @@ mp prove LE8.get by
   case post => unfold LE8.get.Post decodeLE; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
   all_goals simp_all [Scalar.toNat]
 
-mp def inline BE8.of (v : UInt64) ensures result.bytes.toList = encodeBE 8 v : BE8 :=
+public mp def inline BE8.of (v : UInt64) ensures result.bytes.toList = encodeBE 8 v : BE8 :=
   ⟨#v[(v >>> 56 &&& 255).toUInt8, (v >>> 48 &&& 255).toUInt8, (v >>> 40 &&& 255).toUInt8,
     (v >>> 32 &&& 255).toUInt8, (v >>> 24 &&& 255).toUInt8, (v >>> 16 &&& 255).toUInt8,
     (v >>> 8 &&& 255).toUInt8, (v &&& 255).toUInt8]⟩
@@ -341,7 +341,7 @@ mp prove BE8.of by
   case post => simp only [BE8.of.Post, encodeBE_eight]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
-mp def inline LE8.of (v : UInt64) ensures result.bytes.toList = encodeLE 8 v : LE8 :=
+public mp def inline LE8.of (v : UInt64) ensures result.bytes.toList = encodeLE 8 v : LE8 :=
   ⟨#v[(v &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8, (v >>> 16 &&& 255).toUInt8,
     (v >>> 24 &&& 255).toUInt8, (v >>> 32 &&& 255).toUInt8, (v >>> 40 &&& 255).toUInt8,
     (v >>> 48 &&& 255).toUInt8, (v >>> 56 &&& 255).toUInt8]⟩

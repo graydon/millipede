@@ -22,7 +22,7 @@ open Millipede Millipede.Lib Millipede.Lib.Sys
 -- Resend the initiation when its response is late, or give the handshake up when it has been
 -- tried for `rekeyAttemptTime` or crossed one of the peer's.
 attribute [local grind =] Peer.Inv in
-mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
@@ -37,7 +37,7 @@ mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut B
 
 -- Start a handshake that is asked for, when none is in progress.
 attribute [local grind =] Peer.Inv in
-mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do
@@ -50,7 +50,7 @@ mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &
 -- Keep the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot`, which no session of
 -- the peer can carry, in `bufs.held` in place of any kept before, to send once a session can, as
 -- the kernel's WireGuard keeps its staged packets.
-mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
+public mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
   bufs.held := bufs.pkt
   bufs.heldLen := len.toUInt64
   bufs.heldFor := slot
@@ -58,7 +58,7 @@ mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
 -- Send the packet kept in `bufs.held` for the peer in slot `slot` once its current session can
 -- carry it.
 attribute [local grind =] Peer.Inv in
-mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
@@ -71,7 +71,7 @@ mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut
 
 -- Send the keepalive owed for a packet received.
 attribute [local grind =] Peer.Inv in
-mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
@@ -81,7 +81,7 @@ mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (buf
   let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
 
 -- Send the persistent keepalive when nothing was sent for its interval.
-mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
     Unit := do
@@ -97,7 +97,7 @@ mp def waitFor (now : UInt64) (due : UInt64) : UInt64 := if due ≤ now then 0 e
 -- most `wait`, where `rekeyTimeout` is the wait for a response, `keepalive` the persistent
 -- keepalive's interval and `current` whether a session is current. It takes neither the interface
 -- nor the peer, whose many `Bool` fields the check of its callers' safety would split on.
-mp def wakeIn (now : UInt64) (rekeyTimeout : UInt64) (hs : &Handshake) (timers : &Timers)
+public mp def wakeIn (now : UInt64) (rekeyTimeout : UInt64) (hs : &Handshake) (timers : &Timers)
     (keepalive : UInt64) (current : Bool) (wait : UInt64) : UInt64 := do
   let mut w := wait
   if hs.active then

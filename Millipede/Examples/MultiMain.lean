@@ -30,11 +30,11 @@ public structure MultiRoot where
   lines : UInt64
   deriving Data
 
-mp def multiInit (r : &mut MultiRoot) : Unit := do
+public mp def multiInit (r : &mut MultiRoot) : Unit := do
   r.acc := 0
   r.lines := 0
 
-mp def multiStep (r : &mut MultiRoot) ensures events.length ≤ 5 : Unit := do
+public mp def multiStep (r : &mut MultiRoot) ensures events.length ≤ 5 : Unit := do
   let c := readByte 0
   if c > 255 then
     let _ := exit (r.lines % 256)

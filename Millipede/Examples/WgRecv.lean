@@ -38,7 +38,7 @@ open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Exam
 -- Read a packet from the device `fd` into `pkt`: its length, or a negated error number, such as
 -- when none is waiting.
 attribute [local grind =] Quiet in
-mp def readDev (fd : UInt64) (pkt : &mut Arr UInt8 2048) ensures Trace.Always Quiet events :
+public mp def readDev (fd : UInt64) (pkt : &mut Arr UInt8 2048) ensures Trace.Always Quiet events :
     Int64 := do
   return fdRead fd (&mut pkt[0...<2048])
 
@@ -107,7 +107,7 @@ mp def install (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (b
 -- Take the datagram of `n` bytes in `rx` as a response: when it answers the initiation in progress
 -- and holds, start its session and send the session's first message, empty.
 attribute [local grind =] Peer.Inv in
-mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
+public mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
     (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
@@ -124,7 +124,7 @@ mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
 /-! ## Initiations -/
 
 -- Whether the two keys `a` and `b` are the same.
-mp def sameKey (a : &Arr UInt8 32) (b : &Arr UInt8 32) : Bool := do
+public mp def sameKey (a : &Arr UInt8 32) (b : &Arr UInt8 32) : Bool := do
   let mut same := true
   for i in 0...<32 do
     if a[i] != b[i] then
@@ -133,12 +133,12 @@ mp def sameKey (a : &Arr UInt8 32) (b : &Arr UInt8 32) : Bool := do
 
 -- Whether the initiation in the first 148 bytes of `d` carries the first MAC of the interface
 -- whose public key is `pub`.
-mp def initMacOk (pub : &Arr UInt8 32) (d : &Arr UInt8 2048) : Bool :=
+public mp def initMacOk (pub : &Arr UInt8 32) (d : &Arr UInt8 2048) : Bool :=
   mac1Ok (&pub) (&d[0...<initiationLen])
 
 -- Check the initiation in the first 148 bytes of `d` to the interface of the keys `priv` and
 -- `pub`, and keep what it carries in `init`: false when it does not hold.
-mp def takeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 2048)
+public mp def takeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (d : &Arr UInt8 2048)
     (init : &mut Init) : Bool :=
   consumeInit (&priv) (&pub) (&d[0...<initiationLen]) (&mut init)
 
@@ -195,7 +195,7 @@ mp def answerInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
 
 -- Answer the initiation of `n` bytes in `rx`, checked and kept in `bufs.init`, when it is from the
 -- peer in slot `slot`.
-mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &mut Bufs)
+public mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bufs : &mut Bufs)
     (n : usize) requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do
@@ -209,7 +209,7 @@ mp def onInit (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx) (bu
 
 -- Take the datagram of `n` bytes in `d` as a cookie reply from the peer of `pc` to the initiation
 -- whose first MAC `marks` keeps, and keep the cookie it carries in `marks` with the time `now`.
-mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d : &Arr UInt8 2048)
+public mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d : &Arr UInt8 2048)
     (n : usize) : Unit := do
   if n != cookieReplyLen then
     return
@@ -366,7 +366,7 @@ mp def roam (rx : &Rx) (endpoint : &mut Arr UInt8 16) : Unit := do
 -- the address it came from as the peer's endpoint when it holds, and deliver the packet it
 -- carries.
 attribute [local grind =] inv_conf in
-mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
+public mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (rx : &Rx)
     (bufs : &mut Bufs) (n : usize) requires n ≤ 2048 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events =
       some peer'.mon.phase : Unit := do

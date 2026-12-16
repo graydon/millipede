@@ -38,8 +38,6 @@ was left unproved and the build failed.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaEffectRelation
 
 open Millipede
@@ -47,7 +45,7 @@ open Millipede
 mp extern c "mp_tick" tick (x : UInt64) stack 32 cost 64 : UInt64
 
 /-- A counter that only rises. This is data. -/
-structure Tally where
+public structure Tally where
   val : UInt64
   deriving Data
 
@@ -59,7 +57,7 @@ mp def Tally.raise (m : &mut Tally) (v : UInt64)
 mp guard Tally ops [Tally.raise] rel fun a b => a.val.toNat ≤ b.val.toNat
 
 /-- A counter and a word. This is data. -/
-structure Counters where
+public structure Counters where
   hits : Tally
   misses : UInt64
   deriving Data
@@ -96,7 +94,7 @@ mp def observeTwice (c : &mut Counters) : Unit := do
 /-! ## Contracts in the relation -/
 
 /-- A position among eight, with a counter that only rises. This is data. -/
-structure Cursor where
+public structure Cursor where
   hits : Tally
   pos : usize
   deriving Data
@@ -146,7 +144,7 @@ mp def advanceLoop (c : &mut Cursor) requires c.pos ≤ 8
 #check (advanceLoop.spec)
 
 /-- A lap counter beside a counter that only rises. This is data. -/
-structure Gauge where
+public structure Gauge where
   hits : Tally
   lap : UInt64
   deriving Data
@@ -175,18 +173,18 @@ mp def twoLaps (g : &mut Gauge) requires g.lap = 0 ensures g'.lap = 1 : Unit := 
 /-! ## A program whose step calls the world -/
 
 /-- The root of a ticker. This is data. -/
-structure Root where
+public structure Root where
   limit : UInt64
   counts : Counters
   deriving Data
 
 mp guard Root frozen [limit]
 
-mp def rootInit (r : &mut Root) : Unit := do
+public mp def rootInit (r : &mut Root) : Unit := do
   r.limit := 10
   let _ := tick 2
 
-mp def rootStep (r : &mut Root) : Unit := do
+public mp def rootStep (r : &mut Root) : Unit := do
   if r.counts.misses < r.limit then
     observe (&mut r.counts)
 
@@ -205,7 +203,7 @@ example (ctx : Core.Ctx) (meets : ctx.env.Meets ctx.width rootStep.specs) (a b :
 /-! ## Failure atomicity of effectful functions -/
 
 /-- A small table. This is data. -/
-structure Cells where
+public structure Cells where
   vals : Arr UInt64 4
   used : Arr Bool 4
   deriving Data
@@ -243,7 +241,7 @@ mp def atomic claimAll (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
 
 /-- error: `MetaEffectRelation.late` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c.vals[0]`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   c.vals[0] := v
   let k := tick v
   if k == 0 then return err ()
@@ -260,7 +258,7 @@ mp def raiseAll (a : &mut (Arr Tally n)) (v : UInt64) : Unit := do
 #check (raiseAll.keeps)
 
 /-- A row of tallies. This is data. -/
-structure Row where
+public structure Row where
   ts : Arr Tally 2
   deriving Data
 
@@ -320,14 +318,14 @@ mp def atomic putMiddle (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit 
 
 #check (putMiddle.atomic)
 
-mp def zeroSlice (s : &mut [UInt64]) : Unit := do
+public mp def zeroSlice (s : &mut [UInt64]) : Unit := do
   for i in 0...<min s.len 8 do
     s[i] := 0
 
 -- a call that lends a slice of an exclusive parameter writes it
 /-- error: `MetaEffectRelation.zeroThenCheck` is marked `atomic`, but `return err ()`, which may give `err`, can follow the call of `MetaEffectRelation.zeroSlice`, which writes `a`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic zeroThenCheck (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit := do
+public mp def atomic zeroThenCheck (a : &mut Arr UInt64 4) (v : UInt64) : Result Unit Unit := do
   zeroSlice (&mut a[0...<2])
   if v == 0 then return err ()
   return ok ()

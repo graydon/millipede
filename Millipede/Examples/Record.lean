@@ -34,7 +34,7 @@ public abbrev tagLen : Nat := 16
 -- Open the record `rec` under `key` and `nonce` and append its plaintext to the `used` bytes that
 -- `buf` holds: give the plaintext's length and count it in `used`, or give `err` and leave both as
 -- they were.
-mp def atomic openRecord (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (rec : &[UInt8])
+public mp def atomic openRecord (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (rec : &[UInt8])
     (buf : &mut [Secret UInt8]) (used : &mut usize) requires used ≤ buf.len
     ensures used' ≤ buf.len : Result Unit usize := do
   if rec.len < headerLen + tagLen then return err ()

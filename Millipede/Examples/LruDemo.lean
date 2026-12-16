@@ -25,7 +25,7 @@ public structure DemoRoot where
 
 mp extern syscall 60 demoExit (status : UInt64) : UInt64
 
-mp def demoInit (r : &mut DemoRoot) ensures r'.cache.Inv : Unit := do
+public mp def demoInit (r : &mut DemoRoot) ensures r'.cache.Inv : Unit := do
   Cache.clear (&mut r.cache)
 
 -- the value cached under `k`, or 0
@@ -56,7 +56,7 @@ mp prove demoRun by
   all_goals simp_all [demoRun.Pre, demoRun.Post, Cache.put.Pre, Cache.put.Post, getOr0.Pre,
     getOr0.Post]
 
-mp def demoStep (r : &mut DemoRoot) requires r.cache.Inv : Unit := do
+public mp def demoStep (r : &mut DemoRoot) requires r.cache.Inv : Unit := do
   let s := demoRun (&mut r.cache)
   let _ := demoExit s
 

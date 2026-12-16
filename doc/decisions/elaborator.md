@@ -255,8 +255,13 @@ describes the proofs of the compiler.
 
 ## Private functions
 
-- `mp def` reads the visibility as Lean's `Visibility.isInferredPublic` does, and names a private
-  function as Lean names a private declaration, `mkPrivateName` of its full name. Every name it
+- `mp def` reads the visibility as Lean's `Visibility.isInferredPublic` does outside a `public
+  section`, so a function without a mark is private, and it refuses one without a mark inside a
+  `public section`, so that a module's interface is the functions it marks `public`, whatever its
+  sections. The accessors that `mp bitfield` and `mp flags` make and the constant of `mp table`
+  are written `public mp def`, as the structure and the model definitions beside them are public.
+  `mp def` names a private function as Lean names a private declaration, `mkPrivateName` of its
+  full name. Every name it
   derives, `f.Pre`, `f.spec` and the rest, is then private too, with no other change to how the
   declarations are made, and Lean keeps all of them from the module's public part. The Core term's
   name strips the prefix first, so a function never gets two.
@@ -279,9 +284,12 @@ describes the proofs of the compiler.
   for them, and names the function. A public `inline` function's body is
   Core data in the interface, which Lean does not check, so `mp def` refuses one that calls a
   private function, rather than leaving the importer's compile to fail.
-- `mp.privateByDefault` is false while the examples, most of which declare their functions outside
-  a `public section`, are moved to declare their exports with `public`. The move sets it, then
-  removes the option.
+- The refusal in `mp def` holds whatever a source file says, and `scripts/lib/lean-code.pl`, which
+  `scripts/test-modularity.sh` and the pre-commit hook run, refuses the `public section` itself in
+  a file that declares an `mp def`, so the examples, the library and the tests mark each
+  declaration that an importer, a program, a C harness or a test names. The elaborator's messages
+  name a private function by its full private name, `_private.M.0.f`, so the tests whose
+  `#guard_msgs` quote a function's name mark that function `public`.
 - Automatic inlining of small private functions lives in `Compile/Inline.lean` through `canInline`
   and `autoInlineLimit`, set to 32 Core nodes measured by `expNodes`, instead of setting
   `Core.Fn.inline` in `mp def`. Leaving `Core.Fn.inline` false keeps `Decl.inlineBody` as `none`

@@ -26,7 +26,7 @@ set_option experimental.vcgen true
 namespace Millipede.TestAtomicSlice
 
 -- set every byte of `s` to `v`, or give `err` when `s` is empty or holds `v` already
-mp def atomic fill (s : &mut [UInt8]) (v : UInt8) : Result Unit Unit := do
+public mp def atomic fill (s : &mut [UInt8]) (v : UInt8) : Result Unit Unit := do
   if s.len == 0 then return err ()
   for i in 0...<min s.len 64 do
     if s[i] == v then return err ()
@@ -64,7 +64,7 @@ mp def plain (a : &mut Arr UInt8 64) (lo hi : usize) (v : UInt8)
 
 /-- error: `Millipede.TestAtomicSlice.twoCuts` is marked `atomic`, but `return fill …`, which may give `err`, can follow the call of `Millipede.TestAtomicSlice.fill`, which writes `a` when it gives `ok`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic twoCuts (a : &mut Arr UInt8 64) (v : UInt8) : Result Unit Unit := do
+public mp def atomic twoCuts (a : &mut Arr UInt8 64) (v : UInt8) : Result Unit Unit := do
   match fill (&mut a[0...<8]) v with
   | err e => return err e
   | ok _ => return fill (&mut a[8...<16]) v

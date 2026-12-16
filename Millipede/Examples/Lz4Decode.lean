@@ -230,7 +230,7 @@ mp prove stepByte by
 -- where the machine fails, and the block may end only after a sequence's literals, where the
 -- offset would come next.
 set_option mp.autoProve false in
-mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt8 m))
+public mp def decodeBlock (src : &(Arr UInt8 n)) (srcLen : usize) (dst : &mut (Arr UInt8 m))
     requires srcLen ≤ n ∧ n ≤ sizeMax ∧ m ≤ sizeMax
     ensures (∀ k, result = ok k → k ≤ m) ∧ ∀ out,
       Spec.decompress (src.toList.take srcLen) m = some out ↔

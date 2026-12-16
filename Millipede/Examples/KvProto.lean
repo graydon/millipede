@@ -248,7 +248,7 @@ theorem decode_map {l : List UInt8} (h : 9 ≤ l.length) : Spec.decode (l.map UI
 -- header do not add up to the body; a body shorter than a header leaves the identifier 0. The
 -- request read, or the refusal, is the one `Spec.decode` reads.
 set_option mp.autoProve false in
-mp def parse (f : &[UInt8]) (q : &mut Request)
+public mp def parse (f : &[UInt8]) (q : &mut Request)
     ensures Spec.decode (f.toList.map UInt8.toNat) =
       if result = 0 then .ok q'.spec else .error ⟨result, q'.id.toNat, []⟩ : UInt8 := do
   let mut c := f.cursor
@@ -406,7 +406,7 @@ public theorem framed_of_written {tx : Arr UInt8 64} {n status id : Nat} {val : 
 -- write the response of status `status` and value the first `vlen` bytes of `val` to the request of
 -- identifier `id` at the start of `tx`, and give its length
 set_option mp.autoProve false in
-mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64) (val : &Arr UInt8 valMax)
+public mp def respond (tx : &mut Arr UInt8 64) (status : UInt8) (id : UInt64) (val : &Arr UInt8 valMax)
     (vlen : usize) requires id < 2 ^ 32 ∧ vlen ≤ valMax
     ensures result = 9 + vlen ∧ written (tx'.toList.map UInt8.toNat) result =
       encodeResp status id ((val.toList.take vlen).map UInt8.toNat) ∧

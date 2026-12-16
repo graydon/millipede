@@ -102,7 +102,7 @@ mp def report (st : &Sums) (out : &mut Output) (buf : &mut Arr UInt8 blockLen) :
   putByte (&mut out) (&mut buf) '\n'
   return flush (&mut out) (&mut buf)
 
-mp def sumsInit (r : &mut SumsRoot) : Unit := do
+public mp def sumsInit (r : &mut SumsRoot) : Unit := do
   let fd := openArg (&mut r.block) 1 0
   if fd < 0 then
     let _ := sysExit 1
@@ -110,7 +110,7 @@ mp def sumsInit (r : &mut SumsRoot) : Unit := do
     sumsStart (&mut r.sums) fd.toUInt64
     Output.start (&mut r.out) 1
 
-mp def sumsStep (r : &mut SumsRoot) : Unit := do
+public mp def sumsStep (r : &mut SumsRoot) : Unit := do
   match absorb (&mut r.sums) (&mut r.block) with
   | ok n =>
     if n == 0 then

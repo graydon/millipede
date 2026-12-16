@@ -27,13 +27,11 @@ batches.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Examples.Lru
 
 /-- A request: 1 puts `val` under `key`, and any other operation gets the value under `key`. This
 is data. -/
-structure Request where
+public structure Request where
   /-- the operation -/
   op : UInt64
   /-- the key -/
@@ -43,7 +41,7 @@ structure Request where
   deriving Data
 
 /-- The root of the server. This is data. -/
-structure LruRoot where
+public structure LruRoot where
   /-- the cache -/
   cache : Cache
   /-- the requests of this step -/
@@ -53,16 +51,16 @@ structure LruRoot where
   deriving Data
 
 /-- The model's request for a request of the server: operation 1 puts, and any other gets. -/
-def Request.toOp (q : Request) : Op :=
+@[expose] public def Request.toOp (q : Request) : Op :=
   if q.op = 1 then .put q.key.toNat q.val.toNat else .get q.key.toNat
 
 /-- The model's requests for a batch of the server's requests. -/
-def opsOf (b : Arr Request 4) : List Op := b.toList.map Request.toOp
+@[expose] public def opsOf (b : Arr Request 4) : List Op := b.toList.map Request.toOp
 
 /-- Root `r'` holds what serving the first `n` requests of `r`'s inbox gives in the model, from
 the view of `r`'s cache: the cache of `r'` stands for the model after them, and the first `n`
 answers of the outbox are theirs, with 0 for a put or an absent key. -/
-def Served (r r' : LruRoot) (n : Nat) : Prop :=
+@[expose] public def Served (r r' : LruRoot) (n : Nat) : Prop :=
   r'.cache.view = (r.cache.view.run ((opsOf r.inbox).take n)).after ∧
     (r'.outbox.toList.take n).map UInt64.toNat =
       (r.cache.view.run ((opsOf r.inbox).take n)).answers.map (·.getD 0)
@@ -114,11 +112,11 @@ theorem Served.lookup {r r' : LruRoot} {c : Cache} {i : Nat} {res : Result Unit 
   hinv.2.2.step hi hinv.2.1
     (by simp [Request.toOp, hop, Model.serve, Cache.lookup_view hinv.1 hpost]) hx
 
-mp def lruInit (r : &mut LruRoot) ensures r'.cache.Inv ∧ ∀ k, r'.cache.get k = none : Unit := do
+public mp def lruInit (r : &mut LruRoot) ensures r'.cache.Inv ∧ ∀ k, r'.cache.get k = none : Unit := do
   Cache.clear (&mut r.cache)
 
 set_option mp.autoProve false in
-mp def lruStep (r : &mut LruRoot) requires r.cache.Inv ensures r'.cache.Inv ∧ Served r r' 4 :
+public mp def lruStep (r : &mut LruRoot) requires r.cache.Inv ensures r'.cache.Inv ∧ Served r r' 4 :
     Unit := do
   -- after the first requests the cache stands for the model after them, and their answers are
   -- written
@@ -155,19 +153,19 @@ mp program lru units [Millipede.Lib.Map, Millipede.Lib.Links, Millipede.Examples
   (root : LruRoot) init lruInit step lruStep invariant fun r => r.cache.Inv
 
 /-- `init` establishes the invariant. -/
-theorem lru_establishes : lru.InitEstablishes := by
+public theorem lru_establishes : lru.InitEstablishes := by
   intro r r' h
   exact (Triple.post_of_eq_some r' (lruInit.spec r) (lruInit.pre_of_isSome r) h).1
 
 /-- Each step keeps the invariant. -/
-theorem lru_preserves : lru.StepPreserves := by
+public theorem lru_preserves : lru.StepPreserves := by
   intro r r' _ h
   exact (Triple.post_of_eq_some r' (lruStep.spec r) (lruStep.pre_of_isSome r) h).1
 
 /-- The answers of the server's run on a list of batches of requests, the outboxes of its steps
 joined in order: before each step the next batch is placed in the inbox, and the run gives `none`
 if a step fails. -/
-noncomputable def serveBatches (r : LruRoot) : List (Arr Request 4) → Option (List UInt64)
+@[expose] public noncomputable def serveBatches (r : LruRoot) : List (Arr Request 4) → Option (List UInt64)
   | [] => some []
   | b :: bs => match lruStep { r with inbox := b } with
     | some (_, r') => (serveBatches r' bs).map (r'.outbox.toList ++ ·)

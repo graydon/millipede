@@ -24,13 +24,11 @@ one word wide and an element may be wider. The operations that move elements, `i
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Lib
 
 /-- At most `n` elements of type `T`, the first `count` of `data`. This is data with one ghost
 field. -/
-structure Vec (T : Type) (n : Nat) where
+public structure Vec (T : Type) (n : Nat) where
   /-- the elements, of which the first `count` are held -/
   data : Arr T n
   /-- the number of elements held -/
@@ -47,17 +45,17 @@ variable {T : Type}
 variable {n : Nat}
 
 /-- The elements a vector holds, in order. -/
-def toList (v : Vec T n) : List T := v.data.toList.take v.count.toNat
+@[expose] public def toList (v : Vec T n) : List T := v.data.toList.take v.count.toNat
 
 /-- A vector holds at most `n` elements. -/
-theorem length_toList_le (v : Vec T n) : v.toList.length ≤ n := by
+public theorem length_toList_le (v : Vec T n) : v.toList.length ≤ n := by
   simp [toList, v.fits.1]
 
 grind_pattern length_toList_le => v.toList
 
 /-- Two lists that each end in one element are equal only when their prefixes and their last
 elements are, which a caller needs to read `pop` after `push`. -/
-@[grind →] theorem append_singleton_inj {α : Type} {l l' : List α} {a b : α}
+@[grind →] public theorem append_singleton_inj {α : Type} {l l' : List α} {a b : α}
     (h : l ++ [a] = l' ++ [b]) : l = l' ∧ a = b := by
   simpa using List.append_inj' h rfl
 
@@ -137,27 +135,27 @@ theorem take_swap (a : Arr T n) (c i : Nat) (d : T) (hc : c ≤ n) (hi : i < c) 
 
 /-! The operations. -/
 
-mp def len (v : &(Vec T n)) ensures result = v.toList.length : usize := v.count.toUsize
+public mp def len (v : &(Vec T n)) ensures result = v.toList.length : usize := v.count.toUsize
 
-mp def get (v : &(Vec T n)) (i : usize) requires i < v.toList.length
+public mp def get (v : &(Vec T n)) (i : usize) requires i < v.toList.length
     ensures v.toList[i]? = some result : T := v.data[i]
 
 mp def set (v : &mut (Vec T n)) (i : usize) (x : &T) requires i < v.toList.length
     ensures v'.toList = v.toList.set i x : Unit := do
   v.data[i] := x
 
-mp def push (v : &mut (Vec T n)) (x : &T) requires v.toList.length < n
+public mp def push (v : &mut (Vec T n)) (x : &T) requires v.toList.length < n
     ensures v'.toList = v.toList ++ [x] : Unit := do
   v.data[v.count.toUsize] := x
   v.count := v.count + 1
 
-mp def pop (v : &mut (Vec T n)) requires 0 < v.toList.length
+public mp def pop (v : &mut (Vec T n)) requires 0 < v.toList.length
     ensures v'.toList ++ [result] = v.toList : T := do
   v.count := v.count - 1
   v.data[v.count.toUsize]
 
 set_option mp.autoProve false in
-mp def clear (v : &mut (Vec T n)) ensures v'.toList = [] : Unit := do
+public mp def clear (v : &mut (Vec T n)) ensures v'.toList = [] : Unit := do
   v.count := 0
 
 mp prove clear by
@@ -192,7 +190,7 @@ mp prove swapRemove by
   all_goals grind [swapRemove.Pre]
 
 set_option mp.autoProve false in
-mp def removeAt (v : &mut (Vec T n)) (i : usize) requires i < v.toList.length
+public mp def removeAt (v : &mut (Vec T n)) (i : usize) requires i < v.toList.length
     ensures v.toList[i]? = some result ∧ v'.toList = v.toList.eraseIdx i : T := do
   let r := v.data[i]
   let c := v.count.toUsize
@@ -223,7 +221,7 @@ mp prove removeAt by
   all_goals grind [Vector.getElem?_set]
 
 set_option mp.autoProve false in
-mp def insertAt (v : &mut (Vec T n)) (i : usize) (x : &T)
+public mp def insertAt (v : &mut (Vec T n)) (i : usize) (x : &T)
     requires i ≤ v.toList.length ∧ v.toList.length < n
     ensures v'.toList = v.toList.insertIdx i x : Unit := do
   let c := v.count.toUsize

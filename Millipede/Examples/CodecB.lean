@@ -69,7 +69,7 @@ public structure CodecRoot where
 
 mp extern syscall 60 codecExit (status : UInt64) : UInt64
 
-mp def codecInit (r : &mut CodecRoot) : Unit := do
+public mp def codecInit (r : &mut CodecRoot) : Unit := do
   for i in 0...<4 do
     r.batch[i] := Sample.mk i.toUInt64 (10 * i.toUInt64 + 1)
   r.tag[0] := 7
@@ -84,7 +84,7 @@ mp def sumBack (back : &(Arr Sample 4)) (tag : &(Arr UInt8 16)) : UInt64 := do
     s := s +% tag[i].toUInt64
   s
 
-mp def codecStep (r : &mut CodecRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
+public mp def codecStep (r : &mut CodecRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
     Unit := do
   packSamples (&mut r.packed) (&r.batch)
   packTag (&mut r.tagOut) (&r.tag)

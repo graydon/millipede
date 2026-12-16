@@ -21,7 +21,7 @@ public abbrev fnvPrime : UInt64 := 0x100000001b3
 public abbrev fnvBasis : UInt64 := 0xcbf29ce484222325
 
 /- The hash after the bytes of `s`, from `h`. -/
-mp def fnvUpdate (h : UInt64) (s : &[UInt8]) : UInt64 := do
+public mp def fnvUpdate (h : UInt64) (s : &[UInt8]) : UInt64 := do
   let mut acc := h
   for x in s do
     acc := (acc ^^^ x.toUInt64) *% fnvPrime

@@ -16,8 +16,6 @@ terms refused such a precondition, `lowThenQuit` had no normal form and its `#gu
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.PlaceUse
 
 open Millipede.Tests.Place
@@ -54,7 +52,7 @@ namespace Millipede.Tests.PlaceUse
 
 -- the index is in range, but the precondition of `low` fails
 #guard_msgs (drop warning) in
-mp def outside (p : &mut Pool) : Unit := do
+public mp def outside (p : &mut Pool) : Unit := do
   low (&mut p) 5 := 0
 
 /-- error: Unknown constant `Millipede.Tests.PlaceUse.outside.spec` -/
@@ -113,7 +111,7 @@ trace: [mp.translate] Millipede.Tests.PlaceUse.lowThenQuit: the normal form fun 
 -/
 #guard_msgs in
 set_option trace.mp.translate true in
-mp def lowThenQuit (p : &mut Pool) : Unit := do
+public mp def lowThenQuit (p : &mut Pool) : Unit := do
   low (&mut p) 1 := 0
   let _ := quit 0
 
@@ -126,4 +124,3 @@ mp def lowThenQuitSlice (p : &mut Pool) (s : &[UInt64]) : Unit := do
 
 end Millipede.Tests.PlaceUse
 
-end

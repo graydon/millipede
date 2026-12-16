@@ -72,7 +72,7 @@ mp def atomic count (c : &mut Cells) (n : &mut UInt64) : Result Unit Unit := do
   n := cleared
   return ok ()
 
-mp def atomic put (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic put (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   if c.set[0] then return err ()
   c.set[0] := true
   c.vals[0] := v
@@ -107,33 +107,33 @@ mp def atomic relay (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
 
 /-- error: `Millipede.TestAtomic.early` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c.vals[0]`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic early (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic early (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   c.vals[0] := v
   if c.set[0] then return err ()
   return ok ()
 
 /-- error: `Millipede.TestAtomic.after` is marked `atomic`, but `return err ()`, which may give `err`, can follow the call of `Millipede.TestAtomic.put`, which writes `c` when it gives `ok`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic after (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic after (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   match put (&mut c) v with
   | err e => return err e
   | ok _ =>
     if v == 7 then return err ()
     return ok ()
 
-mp def clear (c : &mut Cells) : Unit := do
+public mp def clear (c : &mut Cells) : Unit := do
   c.set[0] := false
 
 /-- error: `Millipede.TestAtomic.plain` is marked `atomic`, but `return err ()`, which may give `err`, can follow the call of `Millipede.TestAtomic.clear`, which writes `c`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic plain (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic plain (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   clear (&mut c)
   if v == 0 then return err ()
   return ok ()
 
 /-- error: `Millipede.TestAtomic.late` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c.vals[i]`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
+public mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
   for i in 0...<8 do
     if c.vals[i] == v then return err ()
     c.vals[i] := v
@@ -141,15 +141,15 @@ mp def atomic late (c : &mut Cells) (v : UInt64) : Result Unit Unit := do
 
 /-- error: `Millipede.TestAtomic.word` is marked `atomic`, so it returns a `Result` -/
 #guard_msgs in
-mp def atomic word (c : &mut Cells) : UInt64 := c.vals[0]
+public mp def atomic word (c : &mut Cells) : UInt64 := c.vals[0]
 
 /-- error: `Millipede.TestAtomic.pure` is marked `atomic`, but it has no exclusive parameter to keep -/
 #guard_msgs in
-mp def atomic pure (v : UInt64) : Result Unit UInt64 := if v == 0 then err () else ok v
+public mp def atomic pure (v : UInt64) : Result Unit UInt64 := if v == 0 then err () else ok v
 
 /-- error: `Millipede.TestAtomic.span` is marked `atomic`, so it takes no cursor, whose final window is not of its parameter's type -/
 #guard_msgs in
-mp def atomic span (c : &mut Cursor UInt8) : Result Unit Unit := do
+public mp def atomic span (c : &mut Cursor UInt8) : Result Unit Unit := do
   if c.len == 0 then return err ()
   return ok ()
 

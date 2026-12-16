@@ -114,7 +114,7 @@ mp def countLocal (n : UInt64) : UInt64 := do
 #check (countLocal.safe : countLocal.SafeGoal)
 
 set_option mp.proofHeartbeats 20000 in
-mp def wrongCount (n : UInt64) ensures events.length = 3 : Unit := do
+public mp def wrongCount (n : UInt64) ensures events.length = 3 : Unit := do
   writeNumber n
 
 /-- error: Unknown constant `Millipede.TestEffect.wrongCount.contract` -/

@@ -31,7 +31,7 @@ namespace Millipede.TestBranch
 open Millipede
 
 -- half of an even word, or `err` for an odd one
-mp def half (x : UInt64)
+public mp def half (x : UInt64)
     ensures (∀ h, result = ok h → x = 2 * h.toNat) ∧ (result = err () → x % 2 = 1) :
     Result Unit UInt64 := do
   if x % 2 == 0 then return ok (x / 2)
@@ -126,7 +126,7 @@ mp prove quarter by
 
 -- the arm `ok` answers 1 for a small half, so `post.half_ok.then` is false
 set_option mp.autoProve false in
-mp def wrong (x : UInt64) (big : Bool)
+public mp def wrong (x : UInt64) (big : Bool)
     ensures (x % 2 = 1 → 2 ≤ result) ∧ (x % 2 = 0 → (result = 0 ↔ x < 20)) :
     UInt64 := do
   match half x with
@@ -154,7 +154,7 @@ mp prove wrong by
 
 -- a single call of `half` on the path names no second postcondition
 set_option mp.autoProve false in
-mp def once (x : UInt64) ensures ∀ q, result = ok q → x = 2 * q.toNat : Result Unit UInt64 := do
+public mp def once (x : UInt64) ensures ∀ q, result = ok q → x = 2 * q.toNat : Result Unit UInt64 := do
   match half x with
   | err e => return err e
   | ok h => return ok h
@@ -171,7 +171,7 @@ mp prove once by
 
 -- no path takes the arm `none`, so `mp_case` refuses the name and lists those that the goals have
 set_option mp.autoProve false in
-mp def again (x : UInt64) (big : Bool)
+public mp def again (x : UInt64) (big : Bool)
     ensures (x % 2 = 1 → 2 ≤ result) ∧ (x % 2 = 0 → (result = 0 ↔ x < 20)) :
     UInt64 := do
   match half x with

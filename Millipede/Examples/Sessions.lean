@@ -64,7 +64,7 @@ public structure Table where
 mp def slot (k : UInt64) ensures result = k % 8 : usize := (k % 8).toUsize
 
 -- open a session under the key `k` with the value `v`, which fails when the key's slot is used
-mp def atomic insert (t : &mut Table) (k v : UInt64)
+public mp def atomic insert (t : &mut Table) (k v : UInt64)
     ensures result = ok () → t.Inv → t'.Inv : Result Unit Unit := do
   let i := slot k
   if t.used[i] then return err ()
@@ -74,7 +74,7 @@ mp def atomic insert (t : &mut Table) (k v : UInt64)
   return ok ()
 
 -- give the session of key `k` the value `v`, which fails when it is not open
-mp def atomic update (t : &mut Table) (k v : UInt64)
+public mp def atomic update (t : &mut Table) (k v : UInt64)
     ensures result = ok () → t.Inv → t'.Inv : Result Unit Unit := do
   let i := slot k
   if !t.used[i] || t.keys[i] != k then return err ()
@@ -82,7 +82,7 @@ mp def atomic update (t : &mut Table) (k v : UInt64)
   return ok ()
 
 -- close the session of key `k`, which fails when it is not open
-mp def atomic remove (t : &mut Table) (k : UInt64)
+public mp def atomic remove (t : &mut Table) (k : UInt64)
     ensures result = ok () → t.Inv → t'.Inv : Result Unit Unit := do
   let i := slot k
   if !t.used[i] || t.keys[i] != k then return err ()
@@ -90,13 +90,13 @@ mp def atomic remove (t : &mut Table) (k : UInt64)
   return ok ()
 
 -- close the session of key `k` if it is open
-mp def evict (t : &mut Table) (k : UInt64) ensures t.Inv → t'.Inv : Unit := do
+public mp def evict (t : &mut Table) (k : UInt64) ensures t.Inv → t'.Inv : Unit := do
   let i := slot k
   if t.used[i] && t.keys[i] == k then
     t.used[i] := false
 
 -- the value of the session of key `k`, or `err` when it is not open
-mp def lookup (t : &Table) (k : UInt64) : Result Unit UInt64 := do
+public mp def lookup (t : &Table) (k : UInt64) : Result Unit UInt64 := do
   let i := slot k
   if !t.used[i] || t.keys[i] != k then return err ()
   return ok t.vals[i]

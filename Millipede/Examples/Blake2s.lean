@@ -359,7 +359,7 @@ mp def loadBlock (m : &mut Arr (Labeled ℓ UInt64) 16) (head : &[Labeled ℓ UI
 -- initialisation vector with the parameter word `param` added into its first word. The output is
 -- the state's words, and the caller cuts as many bytes from them as it asks.
 set_option mp.autoProve false in
-mp def hashInto (param : UInt64) (head : &[Labeled ℓ UInt8]) (tail : &[Labeled ℓ UInt8])
+public mp def hashInto (param : UInt64) (head : &[Labeled ℓ UInt8]) (tail : &[Labeled ℓ UInt8])
     (h : &mut Arr (Labeled ℓ UInt64) 8) requires head.len ≤ headCap ∧ tail.len ≤ maxLen : Unit := do
   h[0] := iv0 ^^^ param
   h[1] := iv1
@@ -389,7 +389,7 @@ mp prove hashInto by
 
 -- The 32 bytes of the words of `h`, each little-endian.
 set_option mp.autoProve false in
-mp def putHash (h : &Arr (Labeled ℓ UInt64) 8) (out : &mut Arr (Labeled ℓ UInt8) hashLen) :
+public mp def putHash (h : &Arr (Labeled ℓ UInt64) 8) (out : &mut Arr (Labeled ℓ UInt8) hashLen) :
     Unit := do
   for i in 0...<hashLen invariant _ _ => True do
     out[i] := ((h[i / 4] >>> ((i % 4).toUInt64 * 8)) &&& 255).toUInt8
@@ -404,7 +404,7 @@ mp prove putHash by
 -- BLAKE2s of `data` with the key `key`, which may be empty, into `out`, whose length from 1 to 32
 -- is the length of the hash. A key longer than 32 bytes, an output of another length or more
 -- than `maxLen` bytes of data give `err`.
-mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
+public mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
     (out : &mut [Labeled ℓ UInt8]) : Result Unit Unit := do
   if hashLen < key.len || out.len == 0 || hashLen < out.len || maxLen < data.len then
     return err ()
@@ -423,7 +423,7 @@ mp def blake2s (key : &[Labeled ℓ UInt8]) (data : &[Labeled ℓ UInt8])
   return ok ()
 
 -- The hash of WireGuard: BLAKE2s of `data` without a key, 32 bytes into `out`.
-mp def hash (data : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) hashLen)
+public mp def hash (data : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) hashLen)
     requires data.len ≤ maxLen : Unit := do
   let none : Arr UInt8 1 := #v[0]
   let mut h : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
@@ -431,14 +431,14 @@ mp def hash (data : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt8) ha
   putHash (&h) (&mut out)
 
 -- The step of a transcript hash: `h` becomes the hash of `h` followed by `data`.
-mp def mixHash (h : &mut Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
+public mp def mixHash (h : &mut Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     requires data.len ≤ maxLen : Unit := do
   let mut st : Arr (Labeled ℓ UInt64) 8 := .replicate _ 0
   hashInto hashParam (&h[0...<hashLen]) data (&mut st)
   putHash (&st) (&mut h)
 
 -- The MAC of WireGuard: BLAKE2s of `data` with the key `key` of 32 bytes, 16 bytes into `out`.
-mp def mac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
+public mp def mac (key : &Arr (Labeled ℓ UInt8) hashLen) (data : &[Labeled ℓ UInt8])
     (out : &mut Arr (Labeled ℓ UInt8) macLen) requires data.len ≤ maxLen : Unit := do
   let mut head : Arr (Labeled ℓ UInt8) blockLen := .replicate _ 0
   for i in 0...<hashLen do

@@ -17,7 +17,7 @@ and then names each goal by where it comes from:
   loop with an `invariant` clause, followed by the loop's counter when it has a name, as in
   `loop_step.i`, and for the code after a loop, which the invariant at its exit must establish;
 - `pre` followed by a callee's name, as in `pre.Millipede.Lib.Vec.get`, for a callee's
-  precondition at a call;
+  precondition at a call, a private callee's name without its private prefix;
 - `obligation`, followed by the part of a loop's proof it falls in, for an obligation of a partial
   operation, such as an index in range, which the automation usually discharges;
 - `post` for the postcondition of a function reached outside any loop.
@@ -166,7 +166,7 @@ def nameGoal (goal : MVarId) : MetaM MVarId := goal.withContext do
   let callee? := contractOf? env "Pre" target
   let place := (origins.back?.map (·.tag)).getD .anonymous
   let kind := if failure then `obligation ++ place
-    else if let some c := callee? then `pre ++ c
+    else if let some c := callee? then `pre ++ privateToUserName c
     else if origins.isEmpty then `post else place
   -- the branches taken, in the order the program takes them
   let taken := decls.filterMap takenOf?

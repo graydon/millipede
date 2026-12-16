@@ -78,10 +78,13 @@ cost is rounded up to a power of two, so most edits of a body rebuild only their
 ### Public and private functions
 
 A module exports only its public functions. A function is public or private as Lean decides for
-any declaration of a module: `public mp def f` is public and `private mp def f` is private, and an
-`mp def` written without either is public inside a `public section` and private outside one. Until
-the examples declare their exports with `public`, the last rule holds only under `set_option
-mp.privateByDefault true`, and without it an `mp def` written without either is public.
+any declaration of a module outside a `public section`: `public mp def f` is public, and `private
+mp def f` and `mp def f` are private. A module marks each function of its interface `public` by
+itself, so `mp def` refuses a function written without either mark inside a `public section`,
+which would make every function in it public, and `scripts/lib/lean-code.pl` refuses a `public
+section` in any file that declares an `mp def`. A type, a definition or a theorem that an importer
+names, such as the structure a public function takes or a specification its contract states, is
+marked `public` in the same way, and `@[expose]` when an importer's proofs unfold it.
 
 The declaration of a private function, its contract, its theorems, its cost and every other name
 `mp def` makes for it are private to its module:

@@ -17,16 +17,14 @@ a slice when a call passed an exclusive reference comes between it and the call,
 may write the slice's variable back; each of them is charged the declared cost.
 -/
 
-@[expose] public section
-
 namespace Millipede.Tests.Programs.CostCalls
 open Millipede Millipede.Core
 
 /-- The symbol of the CRC-32 of `Examples/Udp.lean`. -/
-def crcSym : String := "Millipede.Examples.Udp.crc32"
+@[expose] public def crcSym : String := "Millipede.Examples.Udp.crc32"
 
 /-- The declarations `Examples/Udp.lean` publishes. -/
-def udp : List Decl := Millipede.Examples.Udp.interface.exports
+@[expose] public def udp : List Decl := Millipede.Examples.Udp.interface.exports
 
 -- the CRC-32 of a record of 64 bytes, as `Examples/CrcRecords.lean` computes it
 mp def crcOf (buf : &(Arr UInt8 65536)) : UInt64 := do
@@ -52,7 +50,7 @@ example : Driver.sizedCharge udp crcPrefix.core crcSym = none := by decide +kern
 
 /-- A slice of 64 bytes, then a call of `touch` passed a reference of the kind `exclusive`, then
 the CRC-32 of the slice. -/
-def touchThenCrc (exclusive : Bool) : Exp :=
+@[expose] public def touchThenCrc (exclusive : Bool) : Exp :=
   .letIn (.slice false (.scalar .u8))
     (.slice false (Place.var 1).deref (.lit .usize 0) (.lit .usize 64))
     (.seq (.call (.fn "touch") ⟨[.ref exclusive (.scalar .u64)], .unit⟩ [.var 2])
@@ -74,4 +72,3 @@ example : ((Decl.find? Examples.CrcRecords.interface.exports
 
 end Millipede.Tests.Programs.CostCalls
 
-end

@@ -75,7 +75,7 @@ mp def finish (status : UInt64) : Unit := do
 
 /-! ## The compressor -/
 
-mp def compressInit (r : &mut Lz4Root) : Unit := do
+public mp def compressInit (r : &mut Lz4Root) : Unit := do
   r.crc := crcMask
   let k := putHeader (&mut r.packed)
   for i in 0...<min k packedMax do
@@ -83,7 +83,7 @@ mp def compressInit (r : &mut Lz4Root) : Unit := do
 
 -- Each step reads a block, then writes its compressed form and, at the end of the input, the
 -- trailer; every loop is a statement of the body itself, where the automation proves it.
-mp def compressStep (r : &mut Lz4Root) : Unit := do
+public mp def compressStep (r : &mut Lz4Root) : Unit := do
   let mut len : usize := 0
   let mut ended := false
   for i in 0...<blockMax do
@@ -115,7 +115,7 @@ mp program lz4c units [Millipede.Lib.Bytes, Millipede.Lib.Writer,
 
 /-! ## The decompressor -/
 
-mp def decompressInit (r : &mut Lz4Root) : Unit := do
+public mp def decompressInit (r : &mut Lz4Root) : Unit := do
   r.crc := crcMask
   for i in 0...<headerSize do
     let c := getByte stdin
@@ -125,7 +125,7 @@ mp def decompressInit (r : &mut Lz4Root) : Unit := do
 
 -- Each step reads a block's length and then the block, or the trailer after a length of zero,
 -- then decides, then writes what the block decompresses to.
-mp def decompressStep (r : &mut Lz4Root) : Unit := do
+public mp def decompressStep (r : &mut Lz4Root) : Unit := do
   let mut short := false
   for i in 0...<fieldSize do
     let c := getByte stdin

@@ -33,7 +33,7 @@ open Millipede.Lib.Sys
 when the file cannot be opened. -/
 attribute [local grind =] ReadsFile Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-mp def readCmdline (buf : &mut Arr UInt8 4096)
+public mp def readCmdline (buf : &mut Arr UInt8 4096)
     ensures result ≤ 4096 ∧ Trace.Always ReadsFile events : usize := do
   let path : Arr UInt8 18 := "/proc/self/cmdline"
   let r := openAt (&path[0...<18]) 0 0
@@ -54,7 +54,7 @@ mp def readCmdline (buf : &mut Arr UInt8 4096)
 
 /- Where argument `index` of the command line held in the first `len` bytes of `buf` starts: the
 offset after the `index`-th zero byte, or `len` when there are fewer arguments. -/
-mp def argStart (buf : &Arr UInt8 4096) (len : usize) (index : UInt64)
+public mp def argStart (buf : &Arr UInt8 4096) (len : usize) (index : UInt64)
     requires len ≤ 4096 ensures result ≤ len : usize := do
   if index == 0 then
     return 0
@@ -70,7 +70,7 @@ mp def argStart (buf : &Arr UInt8 4096) (len : usize) (index : UInt64)
 
 /- Where the argument that starts at `start` ends: the offset of the first zero byte at or after
 `start` in the first `len` bytes of `buf`, or `len`. -/
-mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
+public mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
     requires start ≤ len ∧ len ≤ 4096 ensures start ≤ result ∧ result ≤ len : usize := do
   let mut stop := len
   for i in 0...<4096 invariant _ _ => start ≤ stop' ∧ stop' ≤ len do
@@ -83,7 +83,7 @@ mp def argEnd (buf : &Arr UInt8 4096) (len : usize) (start : usize)
 the command line: the descriptor or a negated error number, or `absent` when there is no such
 argument. -/
 attribute [local grind =] ReadsFile in
-mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : Int64)
+public mp def openArg (buf : &mut Arr UInt8 4096) (index : UInt64) (absent : Int64)
     ensures Trace.Always ReadsFile events : Int64 := do
   let len := readCmdline (&mut buf)
   let start := argStart (&buf) len index

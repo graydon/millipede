@@ -25,13 +25,11 @@ the slot as a plain sum or difference that `omega` reads.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Lib
 
 /-- A queue of at most `n` elements of type `T`, the `count` elements of `data` from `head` on,
 wrapping around at the end. This is data with one ghost field. -/
-structure Ring (T : Type) (n : Nat) where
+public structure Ring (T : Type) (n : Nat) where
   /-- the elements, of which `count` from `head` on are held -/
   data : Arr T n
   /-- the position of the front element -/
@@ -51,22 +49,22 @@ variable {n : Nat}
 
 /-- The array position `k` places after position `h` in an array of `n` elements, for `h` below
 `n` and `k` at most `n`. -/
-def slot (h k n : Nat) : Nat := if h + k < n then h + k else h + k - n
+@[expose] public def slot (h k n : Nat) : Nat := if h + k < n then h + k else h + k - n
 
 /-- The slot as a sum or a difference, which `omega` reads. -/
 theorem slot_eq (h k n : Nat) : slot h k n = if h + k < n then h + k else h + k - n := rfl
 
 /-- A slot of positions below `n` is a position of the array. -/
-theorem slot_lt {h k n : Nat} (hh : h < n) (hk : k ≤ n) : slot h k n < n := by
+public theorem slot_lt {h k n : Nat} (hh : h < n) (hk : k ≤ n) : slot h k n < n := by
   unfold slot; split <;> omega
 
 /-- The elements a ring holds, from the front to the back. -/
-def toList (r : Ring T n) : List T :=
+@[expose] public def toList (r : Ring T n) : List T :=
   List.ofFn (n := r.count.toNat) fun k =>
     r.data[slot r.head.toNat k n]'(slot_lt r.fits.1 (by have := r.fits; omega))
 
 /-- A ring holds at most `n` elements. -/
-theorem length_toList_le (r : Ring T n) : r.toList.length ≤ n := by
+public theorem length_toList_le (r : Ring T n) : r.toList.length ≤ n := by
   simp [toList, r.fits.2.1]
 
 grind_pattern length_toList_le => r.toList
@@ -128,7 +126,7 @@ grind_pattern fits => self.count
 
 /-! The operations. -/
 
-mp def len (r : &(Ring T n)) ensures result = r.toList.length : usize := r.count.toUsize
+public mp def len (r : &(Ring T n)) ensures result = r.toList.length : usize := r.count.toUsize
 
 -- the position `k` places after the front, which wraps around without a sum above `n`
 mp def index (r : &(Ring T n)) (k : usize) requires k ≤ n
@@ -144,13 +142,13 @@ mp def peekFront (r : &(Ring T n)) requires 0 < r.toList.length
     ensures r.toList.head? = some result : T := r.data[r.head.toUsize]
 
 set_option mp.autoProve false in
-mp def pushBack (r : &mut (Ring T n)) (x : &T) requires r.toList.length < n
+public mp def pushBack (r : &mut (Ring T n)) (x : &T) requires r.toList.length < n
     ensures r'.toList = r.toList ++ [x] : Unit := do
   r.data[index (&r) r.count.toUsize] := x
   r.count := r.count + 1
 
 set_option mp.autoProve false in
-mp def popFront (r : &mut (Ring T n)) requires 0 < r.toList.length
+public mp def popFront (r : &mut (Ring T n)) requires 0 < r.toList.length
     ensures r.toList = result :: r'.toList : T := do
   let x := r.data[r.head.toUsize]
   r.head := (index (&r) 1).toUInt64
@@ -179,7 +177,7 @@ mp prove popFront by
     exact toList_pop _ _ (by grind [popFront.Pre]) rfl (by grind) (by grind)
   all_goals grind [popFront.Pre, index.Pre, index.Post]
 
-mp def clear (r : &mut (Ring T n)) ensures r'.toList = [] : Unit := do
+public mp def clear (r : &mut (Ring T n)) ensures r'.toList = [] : Unit := do
   r.count := 0
 
 end Ring

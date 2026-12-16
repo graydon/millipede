@@ -25,12 +25,10 @@ rounds below the length of the list, which ends the range in a single position, 
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Lib
 
 /-- A value of type `T` with a word key. This is data. -/
-structure Keyed (T : Type) where
+public structure Keyed (T : Type) where
   /-- the key the entries are ordered by -/
   key : UInt64
   /-- the value -/
@@ -43,16 +41,16 @@ namespace Keyed
 variable {T : Type}
 
 /-- Entries in order of their keys, equal keys allowed. -/
-def Sorted (l : List (Keyed T)) : Prop := l.Pairwise (fun a b => a.key ≤ b.key)
+@[expose] public def Sorted (l : List (Keyed T)) : Prop := l.Pairwise (fun a b => a.key ≤ b.key)
 
 /-- Whether a list is sorted is decided by comparing its keys, so a checked constructor can test
 it. -/
-instance (l : List (Keyed T)) : Decidable (Sorted l) :=
+public instance (l : List (Keyed T)) : Decidable (Sorted l) :=
   inferInstanceAs (Decidable (l.Pairwise (fun a b => a.key ≤ b.key)))
 
 /-- The number of entries whose key is at most `k`, which in a sorted list is the position just
 after the last of them. -/
-def rank (l : List (Keyed T)) (k : Nat) : Nat := l.countP (fun e => e.key.toNat ≤ k)
+@[expose] public def rank (l : List (Keyed T)) (k : Nat) : Nat := l.countP (fun e => e.key.toNat ≤ k)
 
 /-- In a sorted list an entry's key is at most the key of every later entry. -/
 theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Keyed T}
@@ -65,17 +63,17 @@ theorem Sorted.key_le {l : List (Keyed T)} (hs : Sorted l) {i j : Nat} {a b : Ke
   · simp_all
 
 /-- The rank is at most the length of the list. -/
-theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
+public theorem rank_le (l : List (Keyed T)) (k : Nat) : rank l k ≤ l.length := List.countP_le_length
 
 grind_pattern rank_le => rank l k
 
 /-- An entry inserted at its rank is in the list, with the entries that were there. -/
-@[grind =] theorem mem_insertIdx_rank {l : List (Keyed T)} {k : Nat} {e x : Keyed T} :
+@[grind =] public theorem mem_insertIdx_rank {l : List (Keyed T)} {k : Nat} {e x : Keyed T} :
     x ∈ l.insertIdx (rank l k) e ↔ x = e ∨ x ∈ l :=
   List.mem_insertIdx (rank_le l k)
 
 /-- The empty list is sorted. -/
-@[simp, grind .] theorem sorted_nil : Sorted ([] : List (Keyed T)) := List.Pairwise.nil
+@[simp, grind .] public theorem sorted_nil : Sorted ([] : List (Keyed T)) := List.Pairwise.nil
 
 /-- A position before which every key is at most `k` and from which every key is above it is the
 rank of `k`. -/
@@ -139,7 +137,7 @@ theorem drop_rank {l : List (Keyed T)} (hs : Sorted l) (k : Nat) :
 /-- What binary search for the rank of `k` knows after `t` rounds, with `lo` and `hi` the range
 left: every entry before `lo` has a key at most `k`, every entry from `hi` on a key above it, and
 the range has halved in each round. -/
-def Bisect (l : List (Keyed T)) (k lo hi t : Nat) : Prop :=
+@[expose] public def Bisect (l : List (Keyed T)) (k lo hi t : Nat) : Prop :=
   lo ≤ hi ∧ hi ≤ l.length ∧ (∀ j e, j < lo → l[j]? = some e → e.key.toNat ≤ k) ∧
     (∀ j e, hi ≤ j → l[j]? = some e → k < e.key.toNat) ∧ (hi - lo) * 2 ^ t ≤ l.length
 
@@ -228,7 +226,7 @@ theorem sorted_eraseIdx {l : List (Keyed T)} (hs : Sorted l) (i : Nat) :
 
 /-- A position before which every key is below `k` and from which every key is at least `k`:
 the first position where an entry with key `k` can be. -/
-def Below (l : List (Keyed T)) (k i : Nat) : Prop :=
+@[expose] public def Below (l : List (Keyed T)) (k i : Nat) : Prop :=
   (∀ e ∈ l.take i, e.key.toNat < k) ∧ ∀ e ∈ l.drop i, k ≤ e.key.toNat
 
 /-- The first position is where a key of zero can be. -/
@@ -264,7 +262,7 @@ end Keyed
 
 /-- At most `n` entries with values of type `T`, in order of their keys. This is data with one
 ghost field. -/
-structure SortedVec (T : Type) (n : Nat) where
+public structure SortedVec (T : Type) (n : Nat) where
   /-- the entries -/
   items : Vec (Keyed T) n
   /-- they are in order of their keys -/
@@ -279,13 +277,13 @@ variable {T : Type}
 variable {n : Nat}
 
 /-- The entries a sorted vector holds, in order of their keys. -/
-def toList (s : SortedVec T n) : List (Keyed T) := s.items.toList
+@[expose] public def toList (s : SortedVec T n) : List (Keyed T) := s.items.toList
 
 /-- A sorted vector holds at most `n` entries. -/
-theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
+public theorem length_toList_le (s : SortedVec T n) : s.toList.length ≤ n := Vec.length_toList_le _
 
 /-- The entries of a sorted vector are sorted. -/
-theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
+public theorem sorted_toList (s : SortedVec T n) : Keyed.Sorted s.toList := s.sorted
 
 grind_pattern length_toList_le => s.toList
 grind_pattern sorted_toList => s.toList
@@ -298,9 +296,9 @@ attribute [local grind =] toList_eq
 
 /-! The operations. -/
 
-mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
+public mp def len (s : &(SortedVec T n)) ensures result = s.toList.length : usize := Vec.len (&s.items)
 
-mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
+public mp def get (s : &(SortedVec T n)) (i : usize) requires i < s.toList.length
     ensures s.toList[i]? = some result : Keyed T := Vec.get (&s.items) i
 
 set_option mp.autoProve false in
@@ -343,7 +341,7 @@ mp prove upperBound by
 
 -- the first entry with the key `k`, found by binary search for the rank of `k - 1`
 set_option mp.autoProve false in
-mp def find (s : &(SortedVec T n)) (k : UInt64)
+public mp def find (s : &(SortedVec T n)) (k : UInt64)
     ensures (∀ i, result = ok i → (s.toList[i]?.map (·.key.toNat)) = some k ∧
         ∀ e ∈ s.toList.take i, e.key.toNat < k) ∧
       (result = err () → ∀ e ∈ s.toList, e.key.toNat ≠ k) : Result Unit usize := do
@@ -391,7 +389,7 @@ theorem eq_cons_eraseIdx_zero {l : List (Keyed T)} {a : Keyed T} (h : l[0]? = so
 attribute [local grind .] Keyed.sorted_insertIdx Keyed.sorted_eraseIdx
 attribute [local grind →] eq_cons_eraseIdx_zero
 
-mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toList.length < n
+public mp def insert (s : &mut (SortedVec T n)) (e : &(Keyed T)) requires s.toList.length < n
     ensures s'.toList = s.toList.insertIdx (Keyed.rank s.toList e.key.toNat) e : Unit := do
   let i := upperBound (&s) e.key
   Vec.insertAt (&mut s.items) i (&e)
@@ -400,11 +398,11 @@ mp def remove (s : &mut (SortedVec T n)) (i : usize) requires i < s.toList.lengt
     ensures s.toList[i]? = some result ∧ s'.toList = s.toList.eraseIdx i : Keyed T :=
   Vec.removeAt (&mut s.items) i
 
-mp def popFirst (s : &mut (SortedVec T n)) requires 0 < s.toList.length
+public mp def popFirst (s : &mut (SortedVec T n)) requires 0 < s.toList.length
     ensures s.toList = result :: s'.toList : Keyed T :=
   Vec.removeAt (&mut s.items) 0
 
-mp def clear (s : &mut (SortedVec T n)) ensures s'.toList = [] : Unit :=
+public mp def clear (s : &mut (SortedVec T n)) ensures s'.toList = [] : Unit :=
   Vec.clear (&mut s.items)
 
 end SortedVec

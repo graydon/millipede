@@ -51,12 +51,12 @@ public structure Root where
   steps : UInt64
   deriving Data
 
-mp def countInit (r : &mut Root) ensures events.length = 1 ∧
+public mp def countInit (r : &mut Root) ensures events.length = 1 ∧
     Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
   r.steps := 0
   let _ := put 0
 
-mp def countStep (r : &mut Root) ensures events.length = 1 ∧
+public mp def countStep (r : &mut Root) ensures events.length = 1 ∧
     Trace.Always (Trace.Calls (.cfn "mp_tc_put")) events : Unit := do
   r.steps := r.steps +% 1
   let _ := put 1
@@ -76,7 +76,7 @@ example (e : Event) : counter.Assumed e ↔ True := Iff.rfl
 mp extern c "mp_tc_in" readIn (fd : UInt64) effects [tc.input] stack 32 cost 64
   ensures result < 10 : UInt64
 
-mp def readInit (r : &mut Root) (io : &Cap "tc") effects [tc] : Unit := do
+public mp def readInit (r : &mut Root) (io : &Cap "tc") effects [tc] : Unit := do
   r.steps := readIn 0
 
 mp program reader (root : Root) init readInit step readInit invariant fun _ => True
@@ -84,7 +84,7 @@ mp program reader (root : Root) init readInit step readInit invariant fun _ => T
 -- a step of class `tc` may call an extern of class `tc.input`, so its contract is assumed
 example (e : Event) : reader.Assumed e ↔ readIn.Assumption e := Iff.rfl
 
-mp def pureInit (r : &mut Root) : Unit := do
+public mp def pureInit (r : &mut Root) : Unit := do
   r.steps := 0
 
 /--

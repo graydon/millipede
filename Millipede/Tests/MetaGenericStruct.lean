@@ -24,8 +24,6 @@ refused, that a generic call at a type that holds a `usize` is refused, and that
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.MetaGenericStruct
 
 /-- At most `n` elements of type `T`, the first `len` of `data`. -/
@@ -43,11 +41,11 @@ variable {T : Type}
 -- the most elements a vector holds
 variable {n m : Nat}
 
-mp def vlen (v : &(Vec T n)) : usize := v.len
+public mp def vlen (v : &(Vec T n)) : usize := v.len
 
-mp def vget (v : &(Vec T n)) (i : usize) requires i < n : T := v.data[i]
+public mp def vget (v : &(Vec T n)) (i : usize) requires i < n : T := v.data[i]
 
-mp def vset (v : &mut (Vec T n)) (i : usize) (x : T) requires i < n : Unit := do
+public mp def vset (v : &mut (Vec T n)) (i : usize) (x : T) requires i < n : Unit := do
   v.data[i] := x
 
 mp def vlen2 (v : &(Vec T n)) : usize := vlen (&v)
@@ -97,7 +95,7 @@ example : Data.ty (Vec UInt64 16) =
 mp def lenOfSizes (v : &(Vec usize 4)) : usize := vlen (&v)
 
 /-- A field whose type names a parameter that is neither a type nor a size. -/
-structure Flagged (wide : Bool) where
+public structure Flagged (wide : Bool) where
   /-- a word or a byte -/
   x : if wide then UInt64 else UInt8
 

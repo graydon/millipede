@@ -161,7 +161,7 @@ mp def openDevice (fd : UInt64) (line : &mut Arr UInt8 4096) ensures Trace.Alway
 attribute [local grind =] Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 attribute [local grind →] quiet_nonblock in
-mp def setup (iface : &mut Iface) (input : &mut Input)
+public mp def setup (iface : &mut Iface) (input : &mut Input)
     ensures Trace.Always Quiet events : Bool := do
   if !readConf (&mut input.line) (&mut input.text) (&mut input.conf) then
     return false

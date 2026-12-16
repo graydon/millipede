@@ -48,7 +48,7 @@ public structure Request where
 
 -- serve one request, giving the session's value on a move and 0 otherwise; a move reads the old
 -- session, opens the new one and only then frees the old key, by `evict`, which cannot fail
-mp def atomic handle (t : &mut Sessions.Table) (req : &Request)
+public mp def atomic handle (t : &mut Sessions.Table) (req : &Request)
     ensures ∀ v, result = ok v → t.Inv → t'.Inv : Result Unit UInt64 := do
   match req.op with
   | .create =>

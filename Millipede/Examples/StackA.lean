@@ -14,8 +14,6 @@ is, and the driver compiles it here, in this module's unit.
 set_option experimental.vcgen true
 set_option mp.targets "x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows"
 
-@[expose] public section
-
 namespace Millipede.Examples.Stack
 
 -- the type of the elements
@@ -26,7 +24,7 @@ variable {n : Nat}
 -- writing an element of an array writes it in the list of the elements
 attribute [local grind =] Vector.toList_set
 
-mp def put (a : &mut (Arr T n)) (i : usize) (x : T) requires i < n
+public mp def put (a : &mut (Arr T n)) (i : usize) (x : T) requires i < n
     ensures a'.toList = a.toList.set i x : Unit := do
   a[i] := x
 

@@ -241,7 +241,7 @@ mp def feed (io : &mut Io) (c : UInt8) requires io.hdr = 2 → 1 ≤ io.left
 /-- A byte that `feed` reads moves the place in the stream as the model's `Input.feed` does: to
 the place after it, or to the end of the frame it completes, whose length and first bytes the
 connection then holds. -/
-public theorem feed_input {io io' : Io} {c : UInt8} {last : Bool} (h : feed.Post io c last io') :
+theorem feed_input {io io' : Io} {c : UInt8} {last : Bool} (h : feed.Post io c last io') :
     Spec.Input.feed c.toNat io.input =
       if last then .frame io'.flen (bytesOf io'.rx io'.got) else .more io'.input := by
   obtain ⟨-, -, -, f1, f2, -, -, h0, h1, h2⟩ := h
@@ -443,7 +443,7 @@ mp def setup (r : &mut Server)
 -- perform four actions, so that a step reads or writes up to four bytes; the loop's clause carries
 -- each action's precondition to the next and both monitors' runs over the events so far
 attribute [local grind =] Server.Wf in
-mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
+public mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc]
     events [stdio ≤ 8, proc ≤ 8] requires r.Wf
     ensures r'.Wf ∧ r'.cfg = r.cfg ∧
       (Trace.Always readByte.Assumption events → protocol.run (phaseOf r) events = some (phaseOf r')) ∧
@@ -459,7 +459,7 @@ mp def kvStep (r : &mut Server) (io : &Cap "stdio") (proc : &Cap "proc") effects
 -- set the server up and write the first byte of the greeting
 attribute [local grind =] phaseOf Io.phase Phase.write Server.Wf Io.Wf Io.Framed connOf Io.input
   Spec.Conn.start Spec.Conn.step Spec.Conn.write in
-mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
+public mp def kvInit (r : &mut Server) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
     ensures r'.Wf ∧ r'.cfg = cfg0 ∧
       (Trace.Always readByte.Assumption events → protocol.run .owed events = some (phaseOf r')) ∧
       (Trace.Always readByte.Assumption events →

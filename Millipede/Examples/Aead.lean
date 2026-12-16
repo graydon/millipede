@@ -46,7 +46,7 @@ public abbrev tagLen : Nat := 16
 
 -- The eight words of a key, each a secret little-endian field of four bytes.
 set_option mp.autoProve false in
-mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
+public mp def keyWords (key : &Arr (Secret LE4) 8) (kw : &mut Arr (Secret UInt64) 8)
     ensures ∀ j (h : j < 8), kw'[j].toNat = decodeLE key[j].bytes.toList : Unit := do
   for i in 0...<8 invariant pref _ =>
       ∀ j (h : j < 8), j < pref.length → kw'[j].toNat = decodeLE key[j].bytes.toList do
@@ -74,7 +74,7 @@ mp prove keyWords by
 
 -- The three words of a nonce, each a little-endian field of four bytes.
 set_option mp.autoProve false in
-mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3)
+public mp def nonceWords (nonce : &Arr LE4 3) (nw : &mut Arr UInt64 3)
     ensures ∀ j (h : j < 3), nw'[j].toNat = decodeLE nonce[j].bytes.toList : Unit := do
   for i in 0...<3 invariant pref _ =>
       ∀ j (h : j < 3), j < pref.length → nw'[j].toNat = decodeLE nonce[j].bytes.toList do
@@ -608,7 +608,7 @@ mp prove storeTag by
 -- Seal `pt` with the additional data `aad` under `key` and `nonce`: write the ciphertext and its
 -- tag into `out` and give their length, or `err` when `out` has no room or an input is too long.
 set_option mp.autoProve false in
-mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
+public mp def aeadSeal (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
     (pt : &[Secret UInt8]) (out : &mut [UInt8])
     ensures ∀ n, result = ok n → n = pt.len + 16 ∧ (out'.toList.map UInt8.toNat).take n =
       Rfc8439.aeadSeal (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)
@@ -677,7 +677,7 @@ mp prove aeadSeal by
 
 -- All ones when the difference `diff` of two tags is zero, and zero otherwise, released, since
 -- whether a tag holds is what opening shows.
-mp def tagHolds (diff : Secret UInt64) ensures result = if diff = 0 then 2 ^ 64 - 1 else 0 :
+public mp def tagHolds (diff : Secret UInt64) ensures result = if diff = 0 then 2 ^ 64 - 1 else 0 :
     UInt64 := declassify (ctIsZero diff)
 
 -- Open the ciphertext `ct` with the additional data `aad` and the 16 bytes of the tag `received`
@@ -685,7 +685,7 @@ mp def tagHolds (diff : Secret UInt64) ensures result = if diff = 0 then 2 ^ 64 
 -- `ct.len` elements of `out` and give its length, and otherwise give `err` and leave `out` as it
 -- was. The tags are compared in constant time, and only whether they are equal is released.
 set_option mp.autoProve false in
-mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
+public mp def atomic aeadOpen (key : &Arr (Secret LE4) 8) (nonce : &Arr LE4 3) (aad : &[UInt8])
     (ct : &[UInt8]) (received : &[UInt8]) (out : &mut [Secret UInt8])
     ensures (∀ n, result = ok n → n = ct.len ∧
         Rfc8439.aeadOpen (Rfc8439.fieldBytes key) (Rfc8439.fieldBytes nonce)

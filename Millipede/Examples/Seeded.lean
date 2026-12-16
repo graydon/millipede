@@ -19,20 +19,20 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples
 
-mp def kindOf (c : UInt64) : UInt64 := do
+public mp def kindOf (c : UInt64) : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 92, 123]
   for i in (0 : UInt64)...<3 do
     if openers[i.toUsize] == c then return i
   return 3
 
-mp def upperOf (c : UInt64) : UInt64 :=
+public mp def upperOf (c : UInt64) : UInt64 :=
   if 97 ≤ c && c ≤ 121 then c - 32 else c
 
 end Millipede.Examples
 
 namespace Millipede.Examples.Deflate
 
-mp def verdict (_want : &(Arr UInt64 2)) (_crc : UInt64) (_size : UInt64) : UInt64 := 0
+public mp def verdict (_want : &(Arr UInt64 2)) (_crc : UInt64) (_size : UInt64) : UInt64 := 0
 
 end Millipede.Examples.Deflate
 

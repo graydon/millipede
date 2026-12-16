@@ -252,12 +252,12 @@ the monitor has seen it start, with a counter the monitor allows. -/
 /-! ## Reading bytes -/
 
 -- The little-endian number of the four bytes at `pos` of `d`.
-mp def le32At (d : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 2048 : UInt64 :=
+public mp def le32At (d : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 2048 : UInt64 :=
   d[pos].toUInt64 ||| (d[pos + 1].toUInt64 <<< 8) ||| (d[pos + 2].toUInt64 <<< 16) |||
     (d[pos + 3].toUInt64 <<< 24)
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
-mp def le64At (d : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 2048 : UInt64 :=
+public mp def le64At (d : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 2048 : UInt64 :=
   le32At (&d) pos ||| (le32At (&d) (pos + 4) <<< 32)
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
@@ -268,7 +268,7 @@ mp def le64At16 (d : &Arr UInt8 16) (pos : usize) requires pos + 8 ≤ 16 : UInt
 
 -- The TAI64N timestamp of the `timespec` `tsp`, its seconds and nanoseconds as little-endian
 -- words: the seconds plus `2^62 + 10` in eight big-endian bytes, then the nanoseconds in four.
-mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
+public mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
   let secs := le64At16 (&tsp) 0
   let nsec := le64At16 (&tsp) 8
   let t := secs +% 0x400000000000000a
@@ -287,14 +287,14 @@ theorem quiet_cfn {e : Event} {name : String} (h : e.call.name = .cfn name)
 -- Read the clock `clock` into the `timespec` `tsp`: false when it cannot be read.
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16)
+public mp def readTimespec (clock : UInt64) (tsp : &mut Arr UInt8 16)
     ensures Trace.Always Quiet events : Bool := do
   tsp := .replicate 16 0
   return clockGet clock (&mut tsp[0...<16]) == 0
 
 -- The time of the monotonic clock in milliseconds: false, with the time as it was, when it cannot
 -- be read.
-mp def readClock (now : &mut UInt64) ensures Trace.Always Quiet events : Bool := do
+public mp def readClock (now : &mut UInt64) ensures Trace.Always Quiet events : Bool := do
   let mut tsp : Arr UInt8 16 := .replicate _ 0
   if !readTimespec 1 (&mut tsp) then
     return false
@@ -304,14 +304,14 @@ mp def readClock (now : &mut UInt64) ensures Trace.Always Quiet events : Bool :=
 -- Read `len` random bytes, at most 64, into the front of `out`: false when they cannot be read.
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires len ≤ 64
+public mp def readRandom (rand : UInt64) (out : &mut Arr UInt8 64) (len : usize) requires len ≤ 64
     ensures Trace.Always Quiet events : Bool := do
   return fdRead rand (&mut out[0...<len]) == len.toInt64
 
 /-! ## Messages -/
 
 -- The decimal digits of `v` at the end of `out`: the position of the first.
-mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20 : usize := do
+public mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20 : usize := do
   let mut rest := v
   let mut first : usize := 19
   for k in 0...<20 invariant _ _ => first' < 20 do
@@ -324,7 +324,7 @@ mp def decimal (v : UInt64) (out : &mut Arr UInt8 20) ensures result < 20 : usiz
 -- Write `lead`, the number `v` and a newline to the descriptor `fd`.
 attribute [local grind =] Quiet Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤ 40 :
+public mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤ 40 :
     Unit := do
   let mut buf : Arr UInt8 64 := .replicate _ 0
   for i in 0...<min lead.len 40 do
@@ -342,7 +342,7 @@ mp def report (fd : UInt64) (lead : &[UInt8]) (v : UInt64) requires lead.len ≤
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
 attribute [local grind =] Quiet startsSession Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
-mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
+public mp def fail (what : &[UInt8]) (status : UInt64) requires what.len ≤ 59
     ensures Trace.Always Quiet events : Unit := do
   let mut buf : Arr UInt8 64 := "wg: " ++ .replicate _ 0
   for i in 0...<min what.len 59 do

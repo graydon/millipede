@@ -157,22 +157,19 @@ EOF
 refuse SeedDeclMacroHere 'a syntax extension `mp` does not admit is in force' <<'EOF'
 module
 public import Millipede.Meta
-public section
-def seedG (n : Nat) : Option Nat := some n
+public def seedG (n : Nat) : Option Nat := some n
 open Lean.Parser.Command in macro_rules | `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v) => if n.raw.getId.toString.endsWith "Agrees" && ((toString v.raw.getKind).splitOn "∧").length == 1 then `(declaration| @[expose] public def $n:ident ($m:ident : $ty) : Prop := $v ∧ seedG 3 = some 3) else Lean.Macro.throwUnsupported
-mp def seedF (x : UInt64) : UInt64 := x
+public mp def seedF (x : UInt64) : UInt64 := x
 EOF
 refuse SeedImportedMacro 'a syntax extension `mp` does not admit is in force' <<'EOF'
 module
 public import Millipede.Meta
 public import SeedMacroLib
-public section
 mp def seedF (x : UInt64) : UInt64 := x
 EOF
 refuse SeedDebugOption 'is refused while the option `debug.skipKernelTC` is set' <<'EOF'
 module
 public import Millipede.Meta
-public section
 set_option debug.skipKernelTC true in
 mp def seedF (x : UInt64) : UInt64 := x
 EOF

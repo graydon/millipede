@@ -125,7 +125,7 @@ mp prove count by
 -- an iteration adds 3 and the invariant says 2, so `loop_step` is false and the proof of `total`
 -- fails
 set_option mp.autoProve false in
-mp def wrong (n : usize) ensures result = 3 * min n 1000 : UInt64 := do
+public mp def wrong (n : usize) ensures result = 3 * min n 1000 : UInt64 := do
   let mut s : UInt64 := 0
   for i in 0...<min n 1000 invariant pref _ => s'.toNat = 2 * min pref.length n do
     s := s + 3
@@ -147,7 +147,7 @@ mp prove wrong by
 
 -- no goal is named `loop_body`, so `mp_case` refuses the name
 set_option mp.autoProve false in
-mp def totalAgain (n : usize) ensures result = 3 * min n 1000 : UInt64 := do
+public mp def totalAgain (n : usize) ensures result = 3 * min n 1000 : UInt64 := do
   let mut s : UInt64 := 0
   for i in 0...<min n 1000 invariant pref _ => s'.toNat = 3 * min pref.length n do
     s := s + 3

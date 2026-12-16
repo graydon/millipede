@@ -69,19 +69,19 @@ mp def fill (c : &mut Cursor UInt8) (b : &mut BitBuf) : Unit := do
 mp def need (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) : Unit := do
   if b.count < n then fill (&mut c) (&mut b)
 
-mp def peek (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
+public mp def peek (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
     ensures result < 2 ^ n : UInt64 := do
   need (&mut c) (&mut b) n
   b.bits &&& ((1 <<< n) -% 1)
 
-mp def skip (b : &mut BitBuf) (n : UInt64) requires n ≤ 32 : Unit := do
+public mp def skip (b : &mut BitBuf) (n : UInt64) requires n ≤ 32 : Unit := do
   if b.count < n then
     b.ok := false
   else
     b.bits := b.bits >>> n
     b.count := b.count - n
 
-mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
+public mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n ≤ 32
     ensures result < 2 ^ n : UInt64 := do
   need (&mut c) (&mut b) n
   if b.count < n then
@@ -92,7 +92,7 @@ mp def take (c : &mut Cursor UInt8) (b : &mut BitBuf) (n : UInt64) requires n �
   b.count := b.count - n
   v
 
-mp def align (b : &mut BitBuf) : Unit := do
+public mp def align (b : &mut BitBuf) : Unit := do
   let n := b.count % 8
   b.bits := b.bits >>> n
   b.count := b.count - n
@@ -171,7 +171,7 @@ set_option mp.autoProve false in
 -- Appends the low `n` bits of `v` to the bits `o` holds and writes out each byte they complete.
 -- The bits held stay below their count, and the bytes written and the bits held after it are the
 -- bits held before it followed by the `n` bits, read as one number.
-mp def put (w : &mut Sticky UInt8) (o : &mut BitOut) (v : UInt64) (n : UInt64) requires n ≤ 32
+public mp def put (w : &mut Sticky UInt8) (o : &mut BitOut) (v : UInt64) (n : UInt64) requires n ≤ 32
     ensures o'.count.toNat = (o.count.toNat + n) % 8 ∧ (o.bits.toNat < 2 ^ o.count.toNat →
         o'.bits.toNat < 2 ^ o'.count.toNat ∧
         (w'.ok → w.ok ∧ ∃ bytes : List UInt8, w'.written = w.written ++ bytes.map UInt8.toNat ∧
@@ -263,7 +263,7 @@ mp prove put by
 
 set_option mp.autoProve false in
 -- Pads the bits `o` holds with zeros to a byte and writes it, when it holds any, and empties `o`.
-mp def flush (w : &mut Sticky UInt8) (o : &mut BitOut)
+public mp def flush (w : &mut Sticky UInt8) (o : &mut BitOut)
     ensures (o.bits.toNat < 2 ^ o.count.toNat →
         (w'.ok → w.ok ∧ ∃ bytes : List UInt8, w'.written = w.written ++ bytes.map UInt8.toNat ∧
           bytes.length = (o.count.toNat + 7) / 8 ∧ leValue bytes = o.bits.toNat)) ∧

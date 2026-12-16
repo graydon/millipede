@@ -24,20 +24,20 @@ namespace Millipede.Examples.Cursor
 
 open Millipede
 
-mp def skipSpaces (c : &mut Cursor UInt8) : Unit := do
+public mp def skipSpaces (c : &mut Cursor UInt8) : Unit := do
   for _ in 0...<16 do
     if c.len == 0 then break
     if c.peek != 32 then break
     c.advance 1
 
-mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
+public mp def digit (c : &mut Cursor UInt8) ensures result ≤ 10 : UInt64 := do
   if c.len == 0 then return 10
   let d := c.peek
   if d < 48 || d > 57 then return 10
   c.advance 1
   (d - 48).toUInt64
 
-mp def number (c : &mut Cursor UInt8) : UInt64 := do
+public mp def number (c : &mut Cursor UInt8) : UInt64 := do
   let mut n : UInt64 := 0
   for _ in 0...<4 do
     let d := digit (&mut c)
@@ -45,7 +45,7 @@ mp def number (c : &mut Cursor UInt8) : UInt64 := do
     n := n *% 10 +% d
   n
 
-mp def record (c : &mut Cursor UInt8) : UInt64 := do
+public mp def record (c : &mut Cursor UInt8) : UInt64 := do
   if c.len == 0 then return 0
   let n := c.peek
   c.advance 1

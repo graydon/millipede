@@ -514,7 +514,7 @@ job_boxa() {
 module
 public import Millipede.Meta
 namespace BoxA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 public structure Box : Prop where
   fact : g 2 = pure 7
 public theorem box : Box := ⟨by with_unfolding_all decide⟩
@@ -547,7 +547,7 @@ set_option experimental.vcgen true
 namespace BoxC
 open BoxA
 #guard_msgs (drop warning) in
-mp def seven ensures result = 7 : UInt64 := g 2
+public mp def seven ensures result = 7 : UInt64 := g 2
 /--
 error: `BoxC.seven.spec` is refused: the proof uses `BoxA.Box`, a statement about `BoxA.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
 -/
@@ -583,13 +583,13 @@ public import Millipede.Meta
 public import Lake.BoxProj
 set_option experimental.vcgen true
 namespace BoxS
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 mp def six ensures result ≥ 1 : UInt64 := g 1
 public structure Box : Prop where
   fact : g 2 = pure 7
 public theorem box : Box := ⟨by with_unfolding_all decide⟩
 #guard_msgs (drop warning) in
-mp def seven ensures result = 7 : UInt64 := g 2
+public mp def seven ensures result = 7 : UInt64 := g 2
 /--
 error: `BoxS.seven.spec` is refused: the proof uses `BoxS.Box`, a statement about `BoxS.g` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract
 -/
@@ -681,7 +681,7 @@ job_val() {
 module
 public import Millipede.Meta
 namespace ValA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 @[expose] public def gFact : {p : Prop // p} := ⟨g 2 = pure 7, by with_unfolding_all decide⟩
 end ValA
 mp unit
@@ -713,7 +713,7 @@ job_exta() {
 module
 public import Millipede.Meta
 namespace ExtA
-mp def g (x : UInt64) : UInt64 := do
+public mp def g (x : UInt64) : UInt64 := do
   let mut s : UInt64 := x
   for i in 0...<64 do
     s := s +% 1
@@ -747,7 +747,7 @@ module
 public import Millipede.Meta
 set_option experimental.vcgen true
 namespace AgA
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 end AgA
 mp unit
 EOF
@@ -806,7 +806,7 @@ public import Millipede.Meta
 set_option experimental.vcgen true
 namespace AgForged
 mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 @[expose] public def e.Agrees : {p : Prop // p} := ⟨h 2 = pure 7, by with_unfolding_all decide⟩
 end AgForged
 mp unit
@@ -841,7 +841,7 @@ public import Millipede.Meta
 set_option experimental.vcgen true
 namespace AgShaped
 mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 @[expose] public def e.Agrees (m : Millipede.Core.FnMeaning) : Prop := h 2 = pure 7 ∧ m = m
 end AgShaped
 mp unit
@@ -926,7 +926,7 @@ public import Millipede.Meta
 set_option experimental.vcgen true
 namespace CsShaped
 mp extern c "ext" e (x : UInt64) : UInt64
-mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def h (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 @[expose] public def e.coreSpec : Millipede.Core.Spec :=
   { sig := ⟨[.u64], .u64⟩
     contract := { «requires» := fun _ _ => h 2 = pure 7, «ensures» := fun _ _ _ _ => True } }
@@ -1162,7 +1162,7 @@ EOF
     fi
     instances=$(for o in "$work"/codec/codec.run.inst*.o; do nm "$o" | sed -n 's/^[0-9a-f]* T //p'; done \
       | sort | tr '\n' ' ')
-    expected_instances='Millipede.Examples.Codec.getAll$S02_ww Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 '
+    expected_instances='Millipede.Examples.Codec.getArr$S02_ww$4 Millipede.Examples.Codec.putAll$b Millipede.Examples.Codec.putAll$S02_ww Millipede.Examples.Codec.putArr$S02_ww$4 _private.Millipede.Examples.CodecA.0.Millipede.Examples.Codec.getAll$S02_ww '
     if [ "$instances" != "$expected_instances" ]; then
       echo "test-multimodule: the codec instances compiled are '$instances', not '$expected_instances'"
       return 1
@@ -1292,7 +1292,7 @@ public structure W where
 mp def spend (t : Tok) : UInt64 := do
   let ⟨serial⟩ := t
   serial
-mp def usePlain (p : Plain) : UInt64 := p.v
+public mp def usePlain (p : Plain) : UInt64 := p.v
 end LinA
 mp unit
 EOF
@@ -1387,7 +1387,7 @@ public inductive Dim where
   | time
   | bytes
 public def ms : Measure Dim := ⟨.time, 1000000⟩
-mp def wait (t : Q ms) : Q ms := t
+public mp def wait (t : Q ms) : Q ms := t
 end UnA
 mp unit
 EOF

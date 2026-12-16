@@ -36,7 +36,7 @@ public structure Bump8 where
 
 namespace Bump8
 
-mp def alloc (b : &mut Bump8) (v : UInt64)
+public mp def alloc (b : &mut Bump8) (v : UInt64)
     ensures (b.used < 8 → result = ok b.used ∧ b'.used = b.used + 1 ∧
         (b'.cells[b.used]?).map (·.toNat) = some v) ∧
       (b.used = 8 → result = err () ∧ b' = b) :
@@ -60,7 +60,7 @@ mp def get (b : &Bump8) (i : usize) requires i < b.used
     ensures (b.cells[i]?).map (·.toNat) = some result : UInt64 :=
   b.cells[i]
 
-mp def getChecked (b : &Bump8) (i : usize)
+public mp def getChecked (b : &Bump8) (i : usize)
     ensures (i < b.used → (b.cells[i]?).map ok = some result) ∧ (b.used ≤ i → result = err ()) :
     Result Unit UInt64 := do
   if i < b.used then
@@ -68,7 +68,7 @@ mp def getChecked (b : &Bump8) (i : usize)
   else
     return err ()
 
-mp def reset (b : &mut Bump8) ensures b'.used = 0 ∧ b'.cells = b.cells : Unit := do
+public mp def reset (b : &mut Bump8) ensures b'.used = 0 ∧ b'.cells = b.cells : Unit := do
   b.used := 0
 
 end Bump8

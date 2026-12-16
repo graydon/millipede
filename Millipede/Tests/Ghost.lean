@@ -21,8 +21,6 @@ so a body that reads one is refused.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 mp def lastOr (b : &Buf) : UInt64 := if 0 < b.len then peek (&b) (b.len - 1) else 0
 
 mp def pushTwo (b : &mut Buf) : Unit := do
@@ -44,11 +42,11 @@ mp def halve (x : UInt64) : UInt64 := divBy x ⟨2⟩
 mp def badIdx : Idx8 := ⟨9⟩
 
 #guard_msgs (drop warning) in
-mp def overfill (b : &mut Buf) : Unit := do
+public mp def overfill (b : &mut Buf) : Unit := do
   b.len := b.cap + 1
 
 #guard_msgs (drop warning) in
-mp def badDivisor (x : UInt64) : UInt64 := divBy x ⟨0⟩
+public mp def badDivisor (x : UInt64) : UInt64 := divBy x ⟨0⟩
 
 /--
 error: Invalid field `spec`: The environment does not contain `Option.spec`, so it is not possible to project the field `spec` from an expression
@@ -72,4 +70,3 @@ error: the field `lenOk` of Millipede.Tests.Ghost.Buf is ghost data, a propositi
 #guard_msgs in
 mp def readGhost (b : &Buf) : Bool := b.lenOk
 
-end

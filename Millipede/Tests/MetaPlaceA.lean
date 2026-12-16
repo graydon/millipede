@@ -23,25 +23,23 @@ run of `bumpAll.core` gives a different array and its `example` fails.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.Place
 
 /-- A record of eight words and a count. -/
-structure Pool where
+public structure Pool where
   /-- the words -/
   cells : Arr UInt64 8
   /-- how many words were bumped -/
   count : UInt64
   deriving Data
 
-mp def inline count (p : &mut Pool) : &mut UInt64 := &mut p.count
+public mp def inline count (p : &mut Pool) : &mut UInt64 := &mut p.count
 
-mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &mut p.cells[k]
+public mp def inline cell (p : &mut Pool) (k : usize) requires k < 8 : &mut UInt64 := &mut p.cells[k]
 
-mp def inline low (p : &mut Pool) (k : usize) requires k < 4 : &mut UInt64 := &mut p.cells[k]
+public mp def inline low (p : &mut Pool) (k : usize) requires k < 4 : &mut UInt64 := &mut p.cells[k]
 
-mp def incr (x : &mut UInt64) : Unit := do
+public mp def incr (x : &mut UInt64) : Unit := do
   x := x +% 1
 
 mp def bump (p : &mut Pool) (k : usize) requires k < 8
@@ -71,7 +69,7 @@ open Millipede.Tests.Place
 #check (bumpAll.denote_eq : bumpAll.DenoteEq)
 
 /-- The words `0, 1, …, 7` as a Core array. -/
-def counting : Core.Val := .agg ((List.range 8).map (.u64 ·))
+@[expose] public def counting : Core.Val := .agg ((List.range 8).map (.u64 ·))
 
 -- the uses are the places they name
 example : runCore bump.core [.agg [counting, .u64 5], .usize 2] =
@@ -84,4 +82,3 @@ example : runCore bumpAll.core [counting] =
 
 mp unit
 
-end

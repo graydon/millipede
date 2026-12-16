@@ -28,14 +28,12 @@ declarations alone.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Examples.Conn
 
 open Millipede
 
 /-- The state of a connection. This is data, an enum without payloads. -/
-inductive ConnState where
+public inductive ConnState where
   /-- a slot that has held no connection -/
   | idle
   /-- a connection whose opening segment is answered, waiting for its acknowledgement -/
@@ -49,7 +47,7 @@ inductive ConnState where
   deriving Data
 
 /-- The moves of a connection's state. -/
-inductive ConnState.Step : ConnState → ConnState → Prop where
+public inductive ConnState.Step : ConnState → ConnState → Prop where
   /-- an idle slot accepts a connection -/
   | accept : Step .idle .synRcvd
   /-- the peer acknowledges the answer -/
@@ -74,12 +72,12 @@ mp extern c "mp_send" send (kind : UInt64) (id : UInt64) stack 32 cost 64 : UInt
 mp extern c "mp_recvseg" recvSeg (fd : UInt64) stack 32 cost 64 : UInt64
 
 /-- A closed connection never moves again. -/
-theorem ConnState.closed_stays {s : ConnState}
+public theorem ConnState.closed_stays {s : ConnState}
     (h : Guard.Reach ConnState.Step .closed s) : s = .closed :=
   Guard.Reach.terminal (fun _ step => nomatch step) h
 
 /-- A connection of the table. This is data. -/
-structure Conn where
+public structure Conn where
   /-- the identifier the server gave the connection when it accepted it -/
   id : UInt64
   /-- where the connection is in its state diagram -/
@@ -124,7 +122,7 @@ mp def finish (c : &mut Conn) : Unit := do
 
 -- spend up to `n` units of the budget, at most 1024, one at a time, as far as it lasts, and give
 -- the number spent
-mp def drain (b : &mut Budget) (n : UInt64) : UInt64 := do
+public mp def drain (b : &mut Budget) (n : UInt64) : UInt64 := do
   let mut got : UInt64 := 0
   for _ in 0...<1024 do
     if got == n then break
@@ -142,7 +140,7 @@ mp def credit (c : &mut Conn) (n : UInt64) : Unit := do
 -- apply a segment of kind `kind` to the connection `c`, of which `got` bytes of data were paid
 -- for, and say whether it accepted a connection with identifier `id`; an opening segment is
 -- answered through the world
-mp def handle (c : &mut Conn) (kind : UInt64) (id : UInt64) (got : UInt64) : Bool := do
+public mp def handle (c : &mut Conn) (kind : UInt64) (id : UInt64) (got : UInt64) : Bool := do
   let mut took := false
   if kind == 1 then
     match accept (&mut c) id with

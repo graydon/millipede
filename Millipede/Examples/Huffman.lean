@@ -62,7 +62,7 @@ mp def search (h : &Huffman) (v : UInt64) (maxLen : usize) : UInt64 := do
 
 -- Makes the code whose symbol `i` has a code of `lens[start + i]` bits, for `i` below `n`, none when it is zero, and gives
 -- false when the lengths ask for more codes than their bits can hold.
-mp def fromLengths (h : &mut Huffman) (lens : &(Arr UInt8 320)) (start : usize) (n : usize)
+public mp def fromLengths (h : &mut Huffman) (lens : &(Arr UInt8 320)) (start : usize) (n : usize)
     requires start + n ≤ 320 ∧ n ≤ 288 : Bool := do
   for i in 0...<16 do
     h.counts[i] := 0
@@ -91,7 +91,7 @@ mp def fromLengths (h : &mut Huffman) (lens : &(Arr UInt8 320)) (start : usize) 
   return true
 
 -- Reads one symbol, or clears the flag and gives 65535 when the bits start no code.
-mp def decode (c : &mut Cursor UInt8) (b : &mut BitBuf) (h : &Huffman) : UInt64 := do
+public mp def decode (c : &mut Cursor UInt8) (b : &mut BitBuf) (h : &Huffman) : UInt64 := do
   let v := BitBuf.peek (&mut c) (&mut b) 15
   let e := h.fast[(v % 512).toUsize]
   let found := if e != 0 then e else search (&h) v 16

@@ -150,14 +150,14 @@ mp def readTrailer (c : &mut Cursor UInt8) (b : &mut BitBuf) (t : &mut Trailer) 
 /-! ## The reader -/
 
 -- Starts a member: its header from the first byte, and a new decoder.
-mp def startMember (g : &mut Gunzip) : Unit := do
+public mp def startMember (g : &mut Gunzip) : Unit := do
   g.phase := phaseHeader
   g.head := ⟨0, 0, 0⟩
   start (&mut g.z)
 
 -- Reads members from `src[g.pos.inPos]` up to `g.pos.inLen` into the window from `g.pos.outPos`
 -- up to `g.pos.limit`, and leaves both positions after what it has done.
-mp def readMember (g : &mut Gunzip) (src : &(Arr UInt8 65536)) (win : &mut (Arr UInt8 98304)) :
+public mp def readMember (g : &mut Gunzip) (src : &(Arr UInt8 65536)) (win : &mut (Arr UInt8 98304)) :
     Unit := do
   let p := g.pos
   if p.inLen > 65536 || p.inPos > p.inLen || p.limit > 98304 || p.outPos > p.limit then
@@ -197,7 +197,7 @@ mp def readMember (g : &mut Gunzip) (src : &(Arr UInt8 65536)) (win : &mut (Arr 
 /-! ## Around the reader -/
 
 -- Moves the unread input to the front of the buffer.
-mp def compact (src : &mut (Arr UInt8 65536)) (p : &mut Positions) : Unit := do
+public mp def compact (src : &mut (Arr UInt8 65536)) (p : &mut Positions) : Unit := do
   if p.inPos > p.inLen || p.inLen > 65536 then return
   let base := p.inPos.toUsize
   let n := p.inLen.toUsize - base
@@ -207,14 +207,14 @@ mp def compact (src : &mut (Arr UInt8 65536)) (p : &mut Positions) : Unit := do
   p.inPos := 0
 
 -- The CRC `crc` after the bytes of the window from `lo` up to `hi`, which are at most 65536.
-mp def crcRange (win : &(Arr UInt8 98304)) (lo : UInt64) (hi : UInt64) (crc : UInt64) :
+public mp def crcRange (win : &(Arr UInt8 98304)) (lo : UInt64) (hi : UInt64) (crc : UInt64) :
     UInt64 := do
   if lo > hi || hi > 98304 || hi - lo > 65536 then return crc
   let tab := crcTab.make ()
   crc32 (&tab) (&win[lo.toUsize...<hi.toUsize]) crc
 
 -- Keeps the last 32768 bytes of the window at its front, and sets the limit of the next call.
-mp def slide (win : &mut (Arr UInt8 98304)) (p : &mut Positions) : Unit := do
+public mp def slide (win : &mut (Arr UInt8 98304)) (p : &mut Positions) : Unit := do
   if p.outPos > 98304 then return
   let out := p.outPos.toUsize
   if out > 32768 then
@@ -226,7 +226,7 @@ mp def slide (win : &mut (Arr UInt8 98304)) (p : &mut Positions) : Unit := do
 
 -- The exit status of a member whose trailer has been read: 0 when its CRC and length are those of
 -- the bytes written, 2 when they are not.
-mp def verdict (want : &Trailer) (crc : UInt64) (size : UInt64) : UInt64 :=
+public mp def verdict (want : &Trailer) (crc : UInt64) (size : UInt64) : UInt64 :=
   if want.crc == (crc ^^^ 4294967295) % 4294967296 && want.size == size % 4294967296 then 0 else 2
 
 end Millipede.Examples.Deflate

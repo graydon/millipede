@@ -33,9 +33,8 @@ example : digitOf.Pre 7 := trivial
 #check (pushDigit.spec : ∀ _ _, _)
 example : digitOf.cost ≤ 4096 := by decide
 example : MultiA.interface.exports.map (·.name) =
-    ["Millipede.Examples.Multi.isDigit", "Millipede.Examples.Multi.digitOf",
-      "Millipede.Examples.Multi.orZero"] := by decide
-example : MultiA.interface.exports.map (·.inlineBody.isSome) = [true, false, false] := by decide
+    ["Millipede.Examples.Multi.isDigit", "Millipede.Examples.Multi.digitOf"] := by decide
+example : MultiA.interface.exports.map (·.inlineBody.isSome) = [true, false] := by decide
 
 /-! ## Hidden: the normal form, the Core term and the proofs -/
 

@@ -16,11 +16,11 @@ namespace Millipede.Examples.MultiIdx
 
 open Millipede
 
-mp def cycle (h : UInt64) : UInt64 := finish (closeDoor (openDoor h))
+public mp def cycle (h : UInt64) : UInt64 := finish (closeDoor (openDoor h))
 
-mp def renew (t : Tok) : Tok := mint (spend t +% 1)
+public mp def renew (t : Tok) : Tok := mint (spend t +% 1)
 
-mp def deadline (now : Q ns) (timeout : Q us) requires timeout.val.toNat ≤ 18446744073709551 :
+public mp def deadline (now : Q ns) (timeout : Q us) requires timeout.val.toNat ≤ 18446744073709551 :
     Q ns := now +% usToNs timeout
 
 /-- error: this expression has type Door DoorState.opened, but Door DoorState.closed is expected -/

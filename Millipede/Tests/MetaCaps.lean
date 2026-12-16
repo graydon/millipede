@@ -36,7 +36,7 @@ mp def say (out : &Cap "stdio.out") (b : UInt64)
 
 mp def stdoutOf (io : &Cap "stdio") : Cap "stdio.out" := Cap.narrow io
 
-mp def greet (io : &Cap "stdio") : Unit := do
+public mp def greet (io : &Cap "stdio") : Unit := do
   let out := stdoutOf (&io)
   say (&out) 104
   say (&out) 105
@@ -55,20 +55,20 @@ example : stdoutOf.sig = { params := [], result := .unit } := rfl
 error: `Millipede.TestCaps.sneaky` calls `Millipede.TestCaps.putByte`, an extern of class `stdio.out`, without a capability of that class; a function holds the capabilities it takes as parameters `Cap c` or `&Cap c`
 -/
 #guard_msgs in
-mp def sneaky (b : UInt64) : Unit := do
+public mp def sneaky (b : UInt64) : Unit := do
   let _ := putByte 1 b
 
 /--
 error: `Millipede.TestCaps.reader` calls `Millipede.TestCaps.getByte`, an extern of class `stdio.in`, without a capability of that class; a function holds the capabilities it takes as parameters `Cap c` or `&Cap c`
 -/
 #guard_msgs in
-mp def reader (out : &Cap "stdio.out") : UInt64 := getByte 0
+public mp def reader (out : &Cap "stdio.out") : UInt64 := getByte 0
 
 /--
 error: `Millipede.TestCaps.quiet` calls `Millipede.TestCaps.greet`, of effect `stdio.out`, which is outside the effect set [net] that `Millipede.TestCaps.quiet` declares
 -/
 #guard_msgs in
-mp def quiet (io : &Cap "stdio") effects [net] : Unit := greet (&io)
+public mp def quiet (io : &Cap "stdio") effects [net] : Unit := greet (&io)
 
 /-- error: a capability is never built; `mp program` grants it and `Cap.narrow` derives it -/
 #guard_msgs in

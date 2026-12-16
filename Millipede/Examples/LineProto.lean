@@ -122,7 +122,7 @@ public theorem protocol_run_writes (phase : Phase) :
 
 /- `writeCount n` writes the count `n` modulo 1000 as three digits and a newline, which is one
 reply of the protocol. -/
-mp def writeCount (n : UInt64) ensures events.length = 4 ∧
+public mp def writeCount (n : UInt64) ensures events.length = 4 ∧
     Trace.Always (Trace.Calls writeName) events : Unit := do
   let _ := writeByte stdoutFd ('0' +% (n / 100) % 10)
   let _ := writeByte stdoutFd ('0' +% (n / 10) % 10)

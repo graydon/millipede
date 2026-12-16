@@ -15,13 +15,11 @@ assigns: a loop that runs to such a variable after it is raised counts the stati
 parameter's size.
 -/
 
-@[expose] public section
-
 namespace Millipede.Tests.Programs.CostSized
 open Millipede Millipede.Core
 
 /-- The declaration of the CRC-32 the unit of `Examples/Udp.lean` publishes. -/
-def crcDecl : Option Decl :=
+@[expose] public def crcDecl : Option Decl :=
   Decl.find? Millipede.Examples.Udp.interface.exports "Millipede.Examples.Udp.crc32"
 
 -- the bound grows with the length of the slice, the second argument, and with nothing else
@@ -44,7 +42,7 @@ mp def sumBytes (s : &[UInt8]) : UInt64 := do
 
 /-- A loop to a copy `m` of the parameter `n`, variable 0, that is raised to the static limit
 first, as `let mut m := n; m := 65536; for i in 0...<m do ()`. -/
-def raised : Exp :=
+@[expose] public def raised : Exp :=
   .letIn (.scalar .usize) (.atom (.var 0))
     (.seq (.assign (.var 0) (.atom (.lit .usize 65536)))
       (.loop .usize (.lit .usize 0) (.var 0) 65536 (.atom .unit)))
@@ -63,4 +61,3 @@ example : sumBytes.core.sized.perArg = [6] := by decide +kernel
 
 end Millipede.Tests.Programs.CostSized
 
-end

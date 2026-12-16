@@ -16,8 +16,6 @@ contract as open and no others.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Tests.Programs.Containers
 
 open Millipede.Lib
@@ -40,7 +38,7 @@ mp def insertFind (s : &mut (SortedVec UInt64 8)) (e : &(Keyed UInt64)) requires
 
 -- a ring gives back the value pushed first, not the one pushed last
 #guard_msgs (drop warning) in
-mp def badFifo (r : &mut (Ring UInt64 4)) (x : &UInt64) (y : &UInt64) requires r.toList = []
+public mp def badFifo (r : &mut (Ring UInt64 4)) (x : &UInt64) (y : &UInt64) requires r.toList = []
     ensures result = y : UInt64 := do
   Ring.pushBack (&mut r) (&x)
   Ring.pushBack (&mut r) (&y)

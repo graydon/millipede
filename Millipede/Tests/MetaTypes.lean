@@ -24,20 +24,18 @@ unknown variable.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaTypes
 
 /-- A word, by another name. -/
-abbrev Word := UInt64
+public abbrev Word := UInt64
 /-- An array of four bytes. -/
-abbrev Buf := Arr UInt8 4
+public abbrev Buf := Arr UInt8 4
 /-- The capability to write to the standard output. -/
-abbrev Out := Cap "stdio.out"
+public abbrev Out := Cap "stdio.out"
 /-- A cursor over bytes. -/
-abbrev Bytes := Cursor UInt8
+public abbrev Bytes := Cursor UInt8
 /-- A size. -/
-abbrev Length := Nat
+public abbrev Length := Nat
 
 mp def bump (x : Word) : Word := x +% 1
 mp def bumpPlain (x : UInt64) : UInt64 := x +% 1
@@ -95,7 +93,7 @@ example : skip.sig = skipPlain.sig ∧ type_of% @skip = type_of% @skipPlain := �
 example : fill.sig = fillPlain.sig ∧ type_of% @fill = type_of% @fillPlain := ⟨rfl, rfl⟩
 
 /-- A word that is not unfolded, because it is a definition and not an `abbrev`. -/
-def Opaque : Type := UInt64
+@[expose] public def Opaque : Type := UInt64
 
 /-- error: `MetaTypes.Opaque` is not a Millipede type -/
 #guard_msgs in

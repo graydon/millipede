@@ -23,7 +23,7 @@ public structure GenRoot where
   bytes : Arr UInt8 16
   deriving Data
 
-mp def genInit (r : &mut GenRoot) : Unit := do
+public mp def genInit (r : &mut GenRoot) : Unit := do
   fill (&mut r.words) 7
 
 end Millipede.Examples.Generic

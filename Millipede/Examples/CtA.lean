@@ -71,7 +71,7 @@ public theorem toNat_select_zero (m a b : UInt64) (hm : m.toNat = 0) :
 -- All ones when `x` is zero, and zero otherwise: `x ||| (0 -% x)` has its top bit set exactly
 -- when `x` is not zero.
 set_option mp.autoProve false in
-mp def ctIsZero (x : Labeled ℓ UInt64) ensures result = if x = 0 then 2 ^ 64 - 1 else 0 :
+public mp def ctIsZero (x : Labeled ℓ UInt64) ensures result = if x = 0 then 2 ^ 64 - 1 else 0 :
     Labeled ℓ UInt64 := ((x ||| (0 -% x)) >>> 63) -% 1
 
 mp prove ctIsZero by
@@ -82,7 +82,7 @@ mp prove ctIsZero by
 
 -- `a` where `mask` is all ones, and `b` where it is zero.
 set_option mp.autoProve false in
-mp def ctSelect (mask a b : Labeled ℓ UInt64)
+public mp def ctSelect (mask a b : Labeled ℓ UInt64)
     ensures (mask = 2 ^ 64 - 1 → result = a) ∧ (mask = 0 → result = b) : Labeled ℓ UInt64 :=
   (a &&& mask) ||| (b &&& ~~~mask)
 
@@ -94,7 +94,7 @@ mp prove ctSelect by
 
 -- All ones when the byte strings `a` and `b` are equal, and zero otherwise. Its time depends on
 -- their lengths alone, and strings longer than 4096 bytes are unequal.
-mp def ctEqBytes (a b : &[Labeled ℓ UInt8]) : Labeled ℓ UInt64 := do
+public mp def ctEqBytes (a b : &[Labeled ℓ UInt8]) : Labeled ℓ UInt64 := do
   if a.len != b.len || 4096 < a.len then
     return 0
   let mut acc := 0
@@ -172,7 +172,7 @@ public theorem rotl_eq (x n : Nat) (hx : x < 2 ^ 32) (hn : n < 32) :
 
 set_option mp.autoProve false in
 -- The 32-bit word `x` rotated left by `n` bits.
-mp def rotl32 (x : Labeled ℓ UInt64) (n : UInt64) requires n < 32
+public mp def rotl32 (x : Labeled ℓ UInt64) (n : UInt64) requires n < 32
     ensures result < 2 ^ 32 ∧ (x < 2 ^ 32 → result = rotl x n) : Labeled ℓ UInt64 :=
   ((x <<< n) ||| (x >>> (32 - n))) &&& 0xffffffff
 
@@ -259,7 +259,7 @@ mp prove quarterRound by
 set_option mp.autoProve false in
 -- The ChaCha20 state of RFC 8439 for a key of eight words, a block counter and a nonce of three
 -- words.
-mp def chachaState (key : &Arr (Secret UInt64) 8) (counter : UInt64) (nonce : &Arr UInt64 3)
+public mp def chachaState (key : &Arr (Secret UInt64) 8) (counter : UInt64) (nonce : &Arr UInt64 3)
     (s : &mut Arr (Secret UInt64) 16) ensures nats s' = stateOf (nats key) counter (nats nonce) :
     Unit := do
   s[0] := 0x61707865
@@ -359,7 +359,7 @@ public structure State where
 set_option mp.autoProve false in
 -- A double round of ChaCha20 on the state `s`: four quarter rounds on the columns, then four on
 -- the diagonals, each reading the words that the column rounds gave.
-mp def doubleRoundStep (s : &mut Secret State)
+public mp def doubleRoundStep (s : &mut Secret State)
     ensures Words s.words → Words s'.words ∧ s'.words = doubleRound s.words : Unit := do
   let c0 := quarterRound s.x0 s.x4 s.x8 s.x12
   let c1 := quarterRound s.x1 s.x5 s.x9 s.x13
@@ -414,7 +414,7 @@ mp prove doubleRoundStep by
 
 set_option mp.autoProve false in
 -- Ten double rounds of ChaCha20 on `s`, held in a `State` meanwhile.
-mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
+public mp def doubleRounds (s : &mut Arr (Secret UInt64) 16)
     ensures Words (nats s) → Words (nats s') ∧ nats s' = Nat.repeat doubleRound 10 (nats s) :
     Unit := do
   let mut st : State := ⟨s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], s[10], s[11],
@@ -491,7 +491,7 @@ mp prove addWords by
 
 set_option mp.autoProve false in
 -- The ChaCha20 block function: twenty rounds of `input` into `out`, added to `input`.
-mp def chachaBlock (input : &Arr (Secret UInt64) 16) (out : &mut Arr (Secret UInt64) 16)
+public mp def chachaBlock (input : &Arr (Secret UInt64) 16) (out : &mut Arr (Secret UInt64) 16)
     ensures Words (nats input) → nats out' = blockOf (nats input) : Unit := do
   out := input
   doubleRounds (&mut out)

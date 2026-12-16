@@ -69,7 +69,7 @@ public theorem ctxOf_recvs (iface : Iface) (rx : Rx) :
     (ctxOf iface rx).recvs = iface.recvs.toNat := rfl
 
 -- Whether the session `s` is valid.
-mp def isValid (s : &Session) : Bool := do
+public mp def isValid (s : &Session) : Bool := do
   return s.valid
 
 -- Whether the session `s` is valid and has this peer's index `idx`.
@@ -111,7 +111,7 @@ mp def takeFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize
 -- rest of the initiation in `bufs.init`. The peer is found here, not by a function that returns
 -- its slot, because the check of a call that passes the table asks that each of its 160 `Bool`s
 -- be 0 or 1, which `grind` does not finish.
-mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
+public mp def takeDatagram (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     (n : usize) requires n ≤ 2048 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
@@ -157,7 +157,7 @@ mp def sendOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer) (bu
 -- Send the first `len` bytes of `bufs.pkt` to the peer in slot `k` of the table.
 attribute [local grind =] AllInv slot_toNat in
 attribute [local grind →] view_lift allInv_set in
-mp def sendFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
+public mp def sendFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
     (bufs : &mut Bufs) (len : usize) requires k < 16 ∧ len ≤ 2000 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
@@ -180,7 +180,7 @@ mp def peerTimers (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
 -- Run the timers of the peer in slot `k` of the table.
 attribute [local grind =] AllInv slot_toNat in
 attribute [local grind →] view_lift allInv_set in
-mp def timersFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
+public mp def timersFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do
@@ -200,7 +200,7 @@ mp def initiateOn (iface : &Iface) (rx : &Rx) (slot : UInt64) (peer : &mut Peer)
 -- Send the first initiation to the peer in slot `k` of the table, when it has an endpoint.
 attribute [local grind =] AllInv slot_toNat in
 attribute [local grind →] view_lift allInv_set in
-mp def initiateFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
+public mp def initiateFor (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (k : usize)
     (bufs : &mut Bufs) requires k < 16 ∧ AllInv peers
     ensures AllInv peers' ∧
       protocol.run (view iface rx peers) events = some (view iface rx peers') : Unit := do

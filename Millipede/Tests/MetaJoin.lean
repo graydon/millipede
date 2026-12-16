@@ -139,7 +139,7 @@ trace: [mp.translate] Millipede.TestJoin.step: the normal form fun k x =>
 -/
 #guard_msgs in
 set_option trace.mp.translate true in
-mp def step (k : Kind) (x : UInt64) ensures result ≠ err () → k ≠ .other :
+public mp def step (k : Kind) (x : UInt64) ensures result ≠ err () → k ≠ .other :
     Result Unit UInt64 := do
   let mut y := x
   match k with

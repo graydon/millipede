@@ -129,7 +129,7 @@ added back in. -/
 public theorem and_65535 (n : Nat) : n &&& 65535 = n % 65536 := Nat.and_two_pow_sub_one_eq_mod n 16
 
 set_option mp.autoProve false in
-mp def add16 (a : UInt64) (b : UInt64) requires a < 65536 ∧ b < 65536
+public mp def add16 (a : UInt64) (b : UInt64) requires a < 65536 ∧ b < 65536
     ensures result = onesAdd a b ∧ result < 65536 : UInt64 := do
   let s := a + b
   (s &&& wordMask) + (s >>> wordBits)

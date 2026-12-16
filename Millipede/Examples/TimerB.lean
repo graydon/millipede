@@ -22,14 +22,12 @@ the scheduler's validity, and its proof is the same in each round, as it is for 
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace Millipede.Examples.Timer
 
 open Millipede.Lib
 
 /-- The root of the reactor. This is data. -/
-structure Reactor where
+public structure Reactor where
   /-- the scheduler -/
   sched : Sched
   /-- the clock, in ticks -/
@@ -62,7 +60,7 @@ mp def advance (now : UInt64) : UInt64 := if now < 1000000 then now + 10 else no
 
 -- advance the clock and run the work that is due
 set_option mp.autoProve false in
-mp def tick (r : &mut Reactor) ensures (r.sched.Valid → r'.sched.Valid) : Unit := do
+public mp def tick (r : &mut Reactor) ensures (r.sched.Valid → r'.sched.Valid) : Unit := do
   r.now := advance r.now
   expire (&mut r.sched) r.now
   for _ in 0...<16 do
@@ -90,7 +88,7 @@ mp prove tick by
 
 -- set the clock to zero and arm four timers
 set_option mp.autoProve false in
-mp def timerInit (r : &mut Reactor) ensures r'.sched.Valid : Unit := do
+public mp def timerInit (r : &mut Reactor) ensures r'.sched.Valid : Unit := do
   clear (&mut r.sched)
   r.now := 0
   r.sum := 0
@@ -131,7 +129,7 @@ theorem timer_preserves : timer.StepPreserves := fun r r' inv h =>
 mp extern syscall 60 timerExit (status : UInt64) : UInt64
 
 -- run a step, and exit with the checksum once the clock reaches 100
-mp def timerRunStep (r : &mut Reactor) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
+public mp def timerRunStep (r : &mut Reactor) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
     Unit := do
   tick (&mut r)
   if 100 ≤ r.now then

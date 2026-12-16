@@ -68,10 +68,10 @@ mp def flush (log : &Cap "log.out") (r : &MeterRoot) : Unit := do
   for i in 0...<kinds do
     logRecord (&log) countTag r.counts[i]
 
-mp def meterInit (r : &mut MeterRoot) : Unit := do
+public mp def meterInit (r : &mut MeterRoot) : Unit := do
   r.seen := 0
 
-mp def meterStep (r : &mut MeterRoot) (input : &Cap "stdio.in") (log : &Cap "log.out")
+public mp def meterStep (r : &mut MeterRoot) (input : &Cap "stdio.in") (log : &Cap "log.out")
     (proc : &Cap "proc") effects [stdio.in, log.out, proc] events [log.out ≤ 16] : Unit := do
   let c := meterRead stdinFd
   if c ≥ endOfInput then

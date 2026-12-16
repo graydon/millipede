@@ -24,8 +24,6 @@ without room leaves the specification unproved.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaWriter
 
 mp def putTwo (w : &mut Writer UInt8) (a b : UInt8) requires w.pos + 2 ≤ w.end
@@ -93,7 +91,7 @@ mp def stickyFinish (out : &mut [UInt8]) ensures result ≤ out.len : usize := d
 
 -- a write needs room
 #guard_msgs (drop warning) in
-mp def overrun (w : &mut Writer UInt8) : Unit := do
+public mp def overrun (w : &mut Writer UInt8) : Unit := do
   w.put 1
 
 /-- error: Unknown constant `MetaWriter.overrun.spec` -/

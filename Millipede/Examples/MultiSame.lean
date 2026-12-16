@@ -26,7 +26,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.MultiSame
 
-mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
+public mp def g (x : UInt64) requires x < 100 ensures result ≥ x : UInt64 := x +% 5
 
 -- a function whose specification follows from `g`'s contract, which `mp def` proves
 #guard_msgs (drop warning) in
@@ -68,7 +68,7 @@ theorem g_two : g 2 = pure 7 := by with_unfolding_all decide
 
 -- a function whose specification does not follow from `g`'s contract, which `mp def` leaves
 #guard_msgs (drop warning) in
-mp def exactlySeven ensures result = 7 : UInt64 := g 2
+public mp def exactlySeven ensures result = 7 : UInt64 := g 2
 
 /--
 error: `Millipede.Examples.MultiSame.exactlySeven.spec` is refused: the proof unfolds the body of another function of this module, which a proof sees only through its declaration and contract
@@ -93,13 +93,13 @@ mp prove exactlySeven by
 
 -- a function whose specification `mp def` cannot prove, so that it does not make `h.spec`
 #guard_msgs (drop warning) in
-mp def h (x : UInt64) ensures result = 0 : UInt64 := x +% 5
+public mp def h (x : UInt64) ensures result = 0 : UInt64 := x +% 5
 
 /-- A theorem under the name of `h`'s specification, proved from `h`'s body. -/
 public theorem h.spec : h 2 = pure 7 := by with_unfolding_all decide
 
 #guard_msgs (drop warning) in
-mp def sevenOfH ensures result = 7 : UInt64 := h 2
+public mp def sevenOfH ensures result = 7 : UInt64 := h 2
 
 /--
 error: `Millipede.Examples.MultiSame.sevenOfH.spec` is refused: the proof uses `Millipede.Examples.MultiSame.h.spec`, a statement about `Millipede.Examples.MultiSame.h` that is not one of its contract theorems as `mp def` and `mp prove` made them, which a proof sees only through its declaration and contract

@@ -101,7 +101,7 @@ mp def initOpen (priv : &Arr (Secret UInt8) 32) (msg : &[UInt8]) (epub : &Arr UI
 -- Open the initiation `msg` of 148 bytes, whose MACs are already checked, to the responder whose
 -- private and public keys are `priv` and `pub`, and keep what the response needs in `init`: false
 -- when its length is wrong, a shared secret is zero or a tag does not hold.
-mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
+public mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
     (init : &mut Init) : Bool := do
   if msg.len != initiationLen then
     return false
@@ -120,7 +120,7 @@ mp def consumeInit (priv : &Arr UInt8 32) (pub : &Arr UInt8 32) (msg : &[UInt8])
 
 -- Whether the timestamp `a` is later than `b`: the first byte in which they differ is larger in
 -- `a`, both being big-endian.
-mp def stampAfter (a b : &Arr UInt8 12) : Bool := do
+public mp def stampAfter (a b : &Arr UInt8 12) : Bool := do
   let mut decided := false
   let mut later := false
   for i in 0...<12 do
@@ -186,7 +186,7 @@ mp def respMix (eph psk : &Arr (Secret UInt8) 32) (init : &Init) (h : &Arr UInt8
 -- ephemeral private key `eph` and the pre-shared key `psk`, and derive the keys of the transport,
 -- `send` and `recv`, which are the initiator's receiving and sending keys: false when a shared
 -- secret is zero. The response's second MAC is zero.
-mp def respond (psk eph : &Arr UInt8 32) (init : &Init) (index : UInt64)
+public mp def respond (psk eph : &Arr UInt8 32) (init : &Init) (index : UInt64)
     (msg : &mut Arr UInt8 256) (send recv : &mut Arr UInt8 32) : Bool := do
   let mut h : Arr UInt8 32 := .replicate _ 0
   let mut ck : Arr (Secret UInt8) 32 := .replicate _ 0

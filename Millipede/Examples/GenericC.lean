@@ -20,7 +20,7 @@ namespace Millipede.Examples.Generic
 
 mp extern syscall 60 genExit (status : UInt64) : UInt64
 
-mp def genStep (r : &mut GenRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
+public mp def genStep (r : &mut GenRoot) ensures Trace.Always (Trace.Calls (.syscall 60)) events :
     Unit := do
   fill (&mut r.bytes) 3
   fill (&mut r.words) 7

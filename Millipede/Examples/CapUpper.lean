@@ -33,13 +33,13 @@ mp extern syscall 60 capExit (status : UInt64) effects [proc] : UInt64
 mp def capUpperOf (c : UInt64) : UInt64 :=
   if 'a' ≤ c && c ≤ 'z' then c - caseGap else c
 
-mp def capInit (r : &mut CapRoot) : Unit := do
+public mp def capInit (r : &mut CapRoot) : Unit := do
   r.lines := 0
 
 mp def put (out : &Cap "stdio.out") (b : UInt64) effects [stdio.out] : Unit := do
   let _ := capWrite stdoutFd b
 
-mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
+public mp def capStep (r : &mut CapRoot) (io : &Cap "stdio") (proc : &Cap "proc") effects [stdio, proc] :
     Unit := do
   let c := capRead stdinFd
   if c ≥ endOfInput then

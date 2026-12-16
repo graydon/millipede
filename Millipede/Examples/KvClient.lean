@@ -293,7 +293,7 @@ mp def setup (c : &mut Conn) ensures c'.Wf ∧ c'.sending = false ∧ c'.phase =
 
 -- set the client up and read the first byte of the greeting
 attribute [local grind =] phaseOf Phase.write Client.Wf Conn.Wf in
-mp def clientInit (r : &mut Client) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
+public mp def clientInit (r : &mut Client) (io : &Cap "stdio") effects [stdio] events [stdio ≤ 1]
     ensures r'.Wf ∧ (Trace.Always readByte.Assumption events →
       clientProtocol.run .owed events = some (phaseOf r')) : Unit := do
   r.closed := false
@@ -306,7 +306,7 @@ mp def clientInit (r : &mut Client) (io : &Cap "stdio") effects [stdio] events [
   receive (&mut r.conn) c.toUInt8
 
 -- perform one action
-mp def clientStep (r : &mut Client) (io : &Cap "stdio") (proc : &Cap "proc")
+public mp def clientStep (r : &mut Client) (io : &Cap "stdio") (proc : &Cap "proc")
     effects [stdio, proc] events [stdio ≤ 2, proc ≤ 2] requires r.Wf
     ensures r'.Wf ∧ (Trace.Always readByte.Assumption events →
       clientProtocol.run (phaseOf r) events = some (phaseOf r')) : Unit := do

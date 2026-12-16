@@ -27,21 +27,19 @@ refused types with indices, the trace gave the refusal and its `#guard_msgs` fai
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaIndices
 
 /-- The meaning of a Core function on arguments in an environment without callees. -/
-def runCoreFn (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
+@[expose] public def runCoreFn (f : Core.Fn) (args : List Core.Val) : Option Core.CallResult :=
   Core.Fn.meaning ⟨.w64, fun _ _ _ => none, fun _ _ => default⟩ f args []
 
 /-! ## Typestate -/
 
-inductive DoorState where
+public inductive DoorState where
   | opened
   | closed
 
-structure Door (state : DoorState) where
+public structure Door (state : DoorState) where
   handle : UInt64
   deriving Linear, Data
 
@@ -97,7 +95,7 @@ mp def oneBranch (c : Bool) (d : Door .closed) : UInt64 := do
 
 /-- error: `Linear` is derived before `Data`, as in `deriving Linear, Data`, so that the Core type of `MetaIndices.Late` is linear -/
 #guard_msgs in
-structure Late where
+public structure Late where
   x : UInt64
   deriving Data, Linear
 
@@ -106,11 +104,11 @@ structure Late where
 `closeFile` calls the world, so it has no normal form, and its safety rests on the interval
 analysis; the type of its argument still says the file is open. -/
 
-inductive FileState where
+public inductive FileState where
   | opened
   | closed
 
-structure File (state : FileState) where
+public structure File (state : FileState) where
   fd : UInt64
   deriving Linear, Data
 
@@ -127,11 +125,11 @@ mp def closeTwice (f : File .closed) : UInt64 := closeFile f
 
 /-! ## Taking a linear value out of a part -/
 
-structure Token where
+public structure Token where
   serial : UInt64
   deriving Linear, Data
 
-structure Holder where
+public structure Holder where
   tok : Token
   count : UInt64
   deriving Data
@@ -151,7 +149,7 @@ trace: [mp.translate] MetaIndices.swapToken: the normal form fun h =>
 -/
 #guard_msgs in
 set_option trace.mp.translate true in
-mp def swapToken (h : &mut Holder) : UInt64 := do
+public mp def swapToken (h : &mut Holder) : UInt64 := do
   let old := replace h.tok ⟨h.count⟩
   spend old
 
@@ -169,16 +167,16 @@ mp def overwrite (h : &mut Holder) : Unit := do
 
 /-! ## Units of measure -/
 
-inductive Dim where
+public inductive Dim where
   | time
   | bytes
 
-abbrev ns : Measure Dim := ⟨.time, 1⟩
-abbrev us : Measure Dim := ⟨.time, 1000⟩
-abbrev ms : Measure Dim := ⟨.time, 1000000⟩
-abbrev B : Measure Dim := ⟨.bytes, 1⟩
-abbrev KiB : Measure Dim := ⟨.bytes, 1024⟩
-abbrev kB : Measure Dim := ⟨.bytes, 1000⟩
+public abbrev ns : Measure Dim := ⟨.time, 1⟩
+public abbrev us : Measure Dim := ⟨.time, 1000⟩
+public abbrev ms : Measure Dim := ⟨.time, 1000000⟩
+public abbrev B : Measure Dim := ⟨.bytes, 1⟩
+public abbrev KiB : Measure Dim := ⟨.bytes, 1024⟩
+public abbrev kB : Measure Dim := ⟨.bytes, 1000⟩
 
 mp def usToNs (t : Q us) requires t.val.toNat ≤ 18446744073709551 : Q ns := Q.conv t
 
@@ -242,7 +240,7 @@ mp def inexact (n : Q KiB) : Q kB := Q.conv n
 A span of times in one unit is ordered, and a ticket is linear and below 100. The proposition
 of each is an obligation where the value is built and a fact where it is read, at every index. -/
 
-structure Span (u : Measure Dim) where
+public structure Span (u : Measure Dim) where
   lo : UInt64
   hi : UInt64
   ordered : lo ≤ hi
@@ -252,13 +250,13 @@ structure Span (u : Measure Dim) where
 /-- trace: [mp.translate] MetaIndices.doubleTime: the normal form fun t => pure { val := t.val + t.val } -/
 #guard_msgs in
 set_option trace.mp.translate true in
-mp def doubleTime (t : Q ns) : Q ns := t +% t
+public mp def doubleTime (t : Q ns) : Q ns := t +% t
 
 mp def spanOf (a : UInt64) : Span us := ⟨a, a +% 0⟩
 
 mp def width (s : &(Span us)) : UInt64 := s.hi - s.lo
 
-structure Ticket where
+public structure Ticket where
   n : UInt64
   small : n < 100
   deriving Linear, Data
@@ -278,12 +276,12 @@ mp def lose (t : Ticket) : UInt64 := 0
 
 /-! ## Parents and constructors of several fields -/
 
-structure Point where
+public structure Point where
   x : UInt64
   y : UInt64
   deriving Data
 
-structure Pixel extends Point where
+public structure Pixel extends Point where
   color : UInt8
   deriving Data
 
@@ -292,7 +290,7 @@ mp def pixelSum (p : &Pixel) : UInt64 := p.x +% p.y +% p.color.toUInt64
 mp def nudge (p : &mut Pixel) : Unit := do
   p.x := p.x +% 1
 
-inductive Shape where
+public inductive Shape where
   | dot
   | rect (w h : UInt64)
   deriving Data

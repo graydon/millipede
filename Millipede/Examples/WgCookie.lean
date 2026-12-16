@@ -39,7 +39,7 @@ open Millipede Millipede.Lib Millipede.Examples.Aead Millipede.Examples.Blake2s
 /-! ## XChaCha20-Poly1305 -/
 
 -- The subkey of HChaCha20 of the key `key` and the first 16 bytes of `nonce` into `out`.
-mp def hchacha20 (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
+public mp def hchacha20 (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
     (out : &mut Arr (Secret UInt8) 32) : Unit := do
   let mut kf : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
@@ -71,7 +71,7 @@ mp def xParams (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24)
 -- Seal `pt` with the additional data `aad` under `key` and the nonce of 24 bytes `nonce` into the
 -- front of `out`, the ciphertext and its tag of 16 bytes: false when `out` has no room or an input
 -- is too long.
-mp def xaeadSeal (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &[UInt8])
+public mp def xaeadSeal (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &[UInt8])
     (pt : &[Secret UInt8]) (out : &mut [UInt8]) : Bool := do
   let mut kf : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
@@ -84,7 +84,7 @@ mp def xaeadSeal (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &
 -- Open `ct` with the tag `tag` and the additional data `aad` under `key` and the nonce of 24 bytes
 -- `nonce` into the front of `out`: false, with `out` as it was, when the tag does not hold or a
 -- length is wrong.
-mp def xaeadOpen (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &[UInt8])
+public mp def xaeadOpen (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &[UInt8])
     (ct : &[UInt8]) (tag : &[UInt8]) (out : &mut [Secret UInt8]) : Bool := do
   let mut kf : Arr (Secret LE4) 8 := #v[⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩,
     ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩, ⟨#v[0, 0, 0, 0]⟩]
@@ -98,7 +98,7 @@ mp def xaeadOpen (key : &Arr (Secret UInt8) 32) (nonce : &Arr UInt8 24) (aad : &
 
 -- The key that seals the cookies of the peer whose public key is `pub`: the hash of the label
 -- `cookie--` and the key.
-mp def cookieKey (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
+public mp def cookieKey (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
   let mut buf : Arr UInt8 40 := "cookie--" ++ .replicate _ 0
   for i in 0...<32 do
     buf[8 + i] := pub[i]
@@ -106,14 +106,14 @@ mp def cookieKey (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) : Unit := do
 
 -- The cookie of the sender whose `sockaddr_in` is `addr` under the responder's changing secret
 -- `secret`: the MAC of its IPv4 address followed by its port.
-mp def makeCookie (secret : &Arr UInt8 32) (addr : &Arr UInt8 16) (out : &mut Arr UInt8 16) :
+public mp def makeCookie (secret : &Arr UInt8 32) (addr : &Arr UInt8 16) (out : &mut Arr UInt8 16) :
     Unit := do
   let msg : Arr UInt8 6 := #v[addr[4], addr[5], addr[6], addr[7], addr[2], addr[3]]
   Blake2s.mac (&secret) (&msg[0...<6]) (&mut out)
 
 -- Seal the cookie `cookie` under the cookie key `key` and the nonce `nonce`, with the first MAC
 -- `mac1` of the message it answers as additional data, into `out`: false when it cannot be sealed.
-mp def sealCookie (key : &Arr UInt8 32) (nonce : &Arr UInt8 24) (cookie : &Arr UInt8 16)
+public mp def sealCookie (key : &Arr UInt8 32) (nonce : &Arr UInt8 24) (cookie : &Arr UInt8 16)
     (mac1 : &Arr UInt8 16) (out : &mut Arr UInt8 32) : Bool := do
   return xaeadSeal (&key) (&nonce) (&mac1[0...<16]) (&cookie[0...<16]) (&mut out[0...<32])
 
@@ -122,7 +122,7 @@ mp def sealCookie (key : &Arr UInt8 32) (nonce : &Arr UInt8 24) (cookie : &Arr U
 -- when its length is wrong or its tag does not hold. The cookie is released, since the peer keeps
 -- it between steps to send its MAC back, and the cookie is opened into a local array, which only a
 -- function that releases may lend.
-mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16)
+public mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16)
     (cookie : &mut Arr UInt8 16) : Bool := do
   if reply.len != cookieReplyLen then
     return false
@@ -141,7 +141,7 @@ mp def openCookie (key : &Arr UInt8 32) (reply : &[UInt8]) (mac1 : &Arr UInt8 16
 
 -- The second MAC of the message `msg` under the cookie `cookie`: BLAKE2s of `msg` with the cookie
 -- of 16 bytes as its key and 16 bytes of output, or zeros when `msg` is too long.
-mp def mac2Of (cookie : &Arr UInt8 16) (msg : &[UInt8]) (out : &mut Arr UInt8 16) : Unit := do
+public mp def mac2Of (cookie : &Arr UInt8 16) (msg : &[UInt8]) (out : &mut Arr UInt8 16) : Unit := do
   out := .replicate 16 0
   match Blake2s.blake2s (&cookie[0...<16]) msg (&mut out[0...<16]) with
   | err _ => return
@@ -158,7 +158,7 @@ mp def sameAt (m : &Arr UInt8 16) (msg : &[UInt8]) (pos : usize) requires pos + 
 
 -- Whether the first MAC of the handshake message `msg`, the 16 bytes before its last 16, is the
 -- one under the key of the public key `pub` of the peer it is sent to.
-mp def mac1Ok (pub : &Arr UInt8 32) (msg : &[UInt8]) : Bool := do
+public mp def mac1Ok (pub : &Arr UInt8 32) (msg : &[UInt8]) : Bool := do
   if msg.len < 32 || msg.len > 256 then
     return false
   let mut m : Arr UInt8 16 := .replicate _ 0
@@ -167,7 +167,7 @@ mp def mac1Ok (pub : &Arr UInt8 32) (msg : &[UInt8]) : Bool := do
 
 -- Whether the second MAC of the handshake message `msg`, its last 16 bytes, is the one under the
 -- cookie `cookie`.
-mp def mac2Ok (cookie : &Arr UInt8 16) (msg : &[UInt8]) : Bool := do
+public mp def mac2Ok (cookie : &Arr UInt8 16) (msg : &[UInt8]) : Bool := do
   if msg.len < 32 || msg.len > 256 then
     return false
   let mut m : Arr UInt8 16 := .replicate _ 0

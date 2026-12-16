@@ -82,7 +82,7 @@ public structure Poly where
 -- The number a secret little-endian field of four bytes holds. `LE4.get` of the library takes a
 -- public field, and a function cannot be generic over a label, so this is its secret copy.
 set_option mp.autoProve false in
-mp def inline le32 (x : Secret LE4)
+public mp def inline le32 (x : Secret LE4)
     ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 32 : Secret UInt64 :=
   ((x.bytes[3].toUInt64 <<< 8 ||| x.bytes[2].toUInt64) <<< 8 ||| x.bytes[1].toUInt64) <<< 8 |||
     x.bytes[0].toUInt64
@@ -347,7 +347,7 @@ public theorem keyLimbs (t0 t1 t2 t3 : UInt64) (h0 : t0.toNat < 2^32) (h1 : t1.t
 -- The state for the one-time key whose eight words are the first eight of `otk`: `r` from the
 -- first four, clamped and cut into limbs, and `s` from the next four.
 set_option mp.autoProve false in
-mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
+public mp def polyInit (otk : &Arr (Secret UInt64) 16) (st : &mut Poly)
     ensures Words (nats otk) → RBound st'.r ∧ AccBound st'.acc ∧ limbs st'.acc = 0 ∧
       limbs st'.r = clamp (wordsNum ((nats otk).take 4)) ∧
       nats st'.pad = ((nats otk).drop 4).take 4 : Unit := do
@@ -523,7 +523,7 @@ mp prove wordPad by
 -- The little-endian word of the four bytes of `data` from `i`, read at once when they are all in
 -- `data` and by `wordPad` otherwise.
 set_option mp.autoProve false in
-mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
+public mp def wordAt (data : &[UInt8]) (i : usize) requires i ≤ 65536
     ensures result = padWord (data.toList.map UInt8.toNat) i : UInt64 :=
   if i + 4 ≤ data.len then LE4.get ⟨#v[data[i], data[i + 1], data[i + 2], data[i + 3]]⟩
   else wordPad data i
@@ -542,7 +542,7 @@ mp prove wordAt by
 
 -- The blocks of `data`, the last one padded with zero bytes.
 set_option mp.autoProve false in
-mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536
+public mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len ≤ 65536
     ensures AccBound st.acc → RBound st.r → AccBound st'.acc ∧ st'.r = st.r ∧ st'.pad = st.pad ∧
       limbs st'.acc % prime = macBlocks (limbs st.r) ((data.len + 15) / 16)
         (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat)) (limbs st.acc % prime) :
@@ -876,7 +876,7 @@ public theorem finishSpec (st : Poly) (tag : Vector UInt64 4) (k s0 s1 s2 s3 s4 
 -- The tag of the state as four words of 32 bits: the accumulator carried fully, reduced modulo
 -- the prime by a selection without a branch, and added to `s` modulo `2^128`.
 set_option mp.autoProve false in
-mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4)
+public mp def polyFinish (st : &Poly) (tag : &mut Arr (Secret UInt64) 4)
     ensures AccBound st.acc → Words (nats st.pad) → Words (nats tag') ∧
       wordsNum (nats tag') = (limbs st.acc % prime + wordsNum (nats st.pad)) % 2 ^ 128 :
     Unit := do

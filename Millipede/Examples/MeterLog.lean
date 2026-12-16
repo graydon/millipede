@@ -32,7 +32,7 @@ mp def logHex (out : &Cap "log.out") (b : UInt64) events [log.out ≤ 2] : Unit 
   let _ := logPut stderrFd (hexDigit (b % 16))
 
 -- Write one record: the tag, the low byte of `value` in hexadecimal, and a newline.
-mp def logRecord (out : &Cap "log.out") (tag : UInt64) (value : UInt64) events [log.out ≤ 4] :
+public mp def logRecord (out : &Cap "log.out") (tag : UInt64) (value : UInt64) events [log.out ≤ 4] :
     Unit := do
   let _ := logPut stderrFd tag
   logHex (&out) value

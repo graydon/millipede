@@ -360,7 +360,7 @@ public theorem Store.put_view {s : Store} {c' : Cache} {h : UInt64} {klen vlen i
 
 -- empty the store, which the server's `init` calls
 set_option mp.autoProve false in
-mp def Store.clear (s : &mut Store) ensures s'.cache.Inv ∧ s'.view = [] : Unit := do
+public mp def Store.clear (s : &mut Store) ensures s'.cache.Inv ∧ s'.view = [] : Unit := do
   Cache.clear (&mut s.cache)
 
 mp prove Store.clear by
@@ -589,7 +589,7 @@ request with and no value otherwise. -/
 -- allow with `err` and its status before writing anything. Under the configuration of the model,
 -- the store's view and the response are the model's.
 set_option mp.autoProve false in
-mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : UInt64)
+public mp def atomic handle (s : &mut Store) (q : &Request) (cfg : &Config) (served : UInt64)
     (rep : &mut Reply) requires s.cache.Inv ∧ cfg.maxKey.toNat ≤ 16 ∧ cfg.maxVal.toNat ≤ 32
     ensures (∀ u, result = ok u → s'.cache.Inv) ∧
       (cfg.maxKey.toNat = 16 → cfg.maxVal.toNat = 32 →

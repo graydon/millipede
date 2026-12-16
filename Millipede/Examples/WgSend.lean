@@ -83,7 +83,7 @@ theorem getD_take_lt {l : List UInt8} {n k : Nat} (h : k < n) :
 -- Write `session PP R N` to standard output, where `PP` is the slot `slot` in two digits, `R` the
 -- role `role` and `N` the count `count`: the event at which the monitor starts a session.
 attribute [local grind =] startsSession peerOfLine roleOf byteAt getD_take_lt in
-mp def logSession (slot : UInt64) (role : UInt8) (count : UInt64) requires slot < 100
+public mp def logSession (slot : UInt64) (role : UInt8) (count : UInt64) requires slot < 100
     ensures ∃ e, events = [e] ∧ e.call.name = .syscall 1 ∧ startsSession e = true ∧
       peerOfLine e = slot ∧ roleOf e = role : Unit := do
   let mut buf : Arr UInt8 40 := #b"session \x00\x00 \x00 " ++ .replicate _ 0
@@ -140,7 +140,7 @@ mp def sendCounted (fd : UInt64) (out : &Arr UInt8 2048) (n : usize) (addr : &Ar
 
 -- Whether the session `s` may still send: it holds keys that have sent fewer than
 -- `rejectAfterMessages` messages and are younger than 180 seconds.
-mp def canSend (iface : &Iface) (s : &Session)
+public mp def canSend (iface : &Iface) (s : &Session)
     ensures result = true → s.valid = true ∧ s.sendNext.toNat < rejectAfterMessages : Bool := do
   return s.valid && s.sendNext < 0xFFFFFFFFFFFFDFFF && iface.now -% s.born < 180000
 
@@ -157,7 +157,7 @@ mp def noteSent (iface : &Iface) (s : &Session) (timers : &mut Timers) : Unit :=
 -- the peer in slot `slot`: false, after asking for a new handshake, when there is no session, or
 -- its keys are too old or have sent too many messages.
 attribute [local grind =] Peer.Inv in
-mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs) (len : usize)
+public mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs) (len : usize)
     requires len ≤ 2000 ∧ slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events =
       some peer'.mon.phase : Bool := do
@@ -175,7 +175,7 @@ mp def sendData (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut
 /-! ## Initiations -/
 
 -- Take the first 32 bytes of `rnd` as the ephemeral key `eph`.
-mp def takeEph (eph : &mut Arr UInt8 32) (rnd : &Arr UInt8 64) : Unit := do
+public mp def takeEph (eph : &mut Arr UInt8 32) (rnd : &Arr UInt8 64) : Unit := do
   for i in 0...<32 do
     eph[i] := rnd[i]
 
@@ -211,7 +211,7 @@ mp def prepare (iface : &Iface) (pc : &PeerConf) (hs : &mut Handshake) (rnd : &m
 -- for the peer in slot `slot`, its type, which the message's maker wrote first, stated again for
 -- the monitor.
 attribute [local grind =] kindOf in
-mp def sendKind (fd : UInt64) (msg : &mut Arr UInt8 256) (len : usize) (addr : &Arr UInt8 16)
+public mp def sendKind (fd : UInt64) (msg : &mut Arr UInt8 256) (len : usize) (addr : &Arr UInt8 16)
     (slot : UInt64) (kind : UInt8) requires 16 ≤ len ∧ len ≤ 256 ∧ slot < 16
     ensures ∃ e, events = [e] ∧ e.call.name = sendName ∧ kindOf e = kind ∧ tagOf e = slot :
     Unit := do
@@ -257,7 +257,7 @@ mp def sendInitiation (iface : &Iface) (slot : UInt64) (pc : &PeerConf) (hs : &m
 
 -- Send a new initiation to the peer in slot `slot`, when it has an endpoint to send it to.
 attribute [local grind =] Peer.Inv Session.Covers in
-mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
+public mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
       (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase : Unit := do

@@ -25,8 +25,6 @@ checker's refusal of `writeWhileLent` is checked by the `example` after it.
 
 set_option experimental.vcgen true
 
-@[expose] public section
-
 namespace MetaSlice
 
 mp def first (s : &[UInt64]) requires 0 < s.len : UInt64 := s[0]
@@ -97,7 +95,7 @@ mp def clearAll (s : &mut [UInt64]) requires 0 < s.len : Unit := do
 
 #check (clearAll.denote_eq : clearAll.DenoteEq)
 
-mp def word (c : &mut Cursor UInt8) requires 3 ≤ c.hi - c.lo : UInt64 := do
+public mp def word (c : &mut Cursor UInt8) requires 3 ≤ c.hi - c.lo : UInt64 := do
   let w := c.take 2
   c.dropBack 0
   let r := c.rest
@@ -115,7 +113,7 @@ mp def skipOne (c : &mut Cursor UInt8) requires 1 ≤ c.hi - c.lo
 
 -- an index past the end of a slice of an array is an obligation that fails
 #guard_msgs (drop warning) in
-mp def pastEnd (a : Arr UInt64 4) : UInt64 := do
+public mp def pastEnd (a : Arr UInt64 4) : UInt64 := do
   let s := &a[1...<3]
   s[2]
 
@@ -125,7 +123,7 @@ mp def pastEnd (a : Arr UInt64 4) : UInt64 := do
 
 -- a cursor narrows only by as much as it holds
 #guard_msgs (drop warning) in
-mp def overrun (c : &mut Cursor UInt8) : Unit := do
+public mp def overrun (c : &mut Cursor UInt8) : Unit := do
   c.advance 1
 
 /-- error: Unknown constant `MetaSlice.overrun.spec` -/

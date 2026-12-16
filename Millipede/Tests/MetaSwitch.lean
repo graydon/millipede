@@ -109,7 +109,7 @@ example : ofCall 2 = some 3 := by with_unfolding_all decide
 example : ofCall 9 = some 2 := by with_unfolding_all decide
 
 #guard_msgs (drop warning) in
-mp def wrong (c : UInt64) ensures c = 98 → result = 2 : UInt64 := do
+public mp def wrong (c : UInt64) ensures c = 98 → result = 2 : UInt64 := do
   match c with
   | 'a' | 'b' => return 1
   | 200 => return 2

@@ -239,7 +239,7 @@ mp def serve (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
 -- Wait for the socket, the device or the next timer, read the clock, take what is waiting and run
 -- the timers.
 attribute [local grind =] phaseOf view ctxOf protocol_run_quiet in
-mp def wgStep (r : &mut WgRoot) requires AllInv r.peers
+public mp def wgStep (r : &mut WgRoot) requires AllInv r.peers
     ensures AllInv r'.peers ∧ protocol.run (phaseOf r) events = some (phaseOf r') : Unit := do
   wake (&mut r.iface) (&r.peers) (&mut r.bufs.fds)
   serve (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.bufs)
@@ -288,7 +288,7 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
 
 -- Set the peers up and send the first initiations.
 attribute [local grind =] phaseOf in
-mp def wgInit (r : &mut WgRoot)
+public mp def wgInit (r : &mut WgRoot)
     ensures AllInv r'.peers ∧ protocol.run protocol.start events = some (phaseOf r') :
     Unit := do
   start (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.bufs) (&mut r.input)

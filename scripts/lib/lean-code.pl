@@ -13,6 +13,9 @@
 # - A file outside `Millipede/Meta/`, the elaborator: meta code, macros, syntax and syntax
 #   quotations, which can write the elaborator's registries or rewrite what `mp` generates, and
 #   loading modules at run time, which `scripts/lib/Statements.lean`, the audit's reader, may do.
+# - A file that declares an `mp def`: a `public section`, which would make the module's declarations
+#   public wholesale, where a module exports only what it marks `public` one by one. `mp def`
+#   itself refuses a function written without `public` or `private` inside such a section.
 # scripts/test-modularity.sh and scripts/precommit-modularity.sh run it, so both scans apply the
 # same patterns. The exit code is 1 when anything was printed.
 use strict;
@@ -47,9 +50,12 @@ for my $file (@ARGV) {
       unless defined $first && $first =~ /^\s*module\s*$/;
   }
   my $meta_exempt = $file =~ m{^Millipede/Meta/};
+  my $declares_fns = !$meta_exempt && $code =~ /(?:^|\bin)\s*(?:(?:public|private)\s+)?mp\s+def\b/m;
   for my $n (1 .. @lines) {
     my $line = $lines[$n - 1];
     report($file, $n, "the option debug.skipKernelTC: $raw[$n - 1]") if $raw[$n - 1] =~ /skipKernel/;
+    report($file, $n, "a public section in a module of Millipede functions: $line")
+      if $declares_fns && $line =~ /^\s*(?:@\[[^\]]*\]\s*)?public\s+(?:\w+\s+)*section\b/;
     next if $meta_exempt;
     report($file, $n, "meta code, a macro or syntax outside Millipede/Meta/: $line") if $line =~ $meta;
     # erasing an instance, by which a module would change a type another module defines
