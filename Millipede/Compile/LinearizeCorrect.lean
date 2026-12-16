@@ -50,25 +50,30 @@ theorem mem_labelsOf {L : Type} {code : List (Instr L)} {pc l : Nat}
     (h : code[pc]? = some (.label l)) : l ∈ labelsOf code :=
   List.mem_filterMap.mpr ⟨.label l, List.mem_of_getElem? h, rfl⟩
 
+private theorem findLabel_cons_ne {L : Type} {instr : Instr L} {code : List (Instr L)} {l : Nat}
+    (ne : labelOf? instr ≠ some l) :
+    findLabel (instr :: code) l = (findLabel code l).map (· + 1) := by
+  cases instr with
+  | label l' => simp only [labelOf?, ne_eq, Option.some.injEq] at ne; simp [findLabel, ne]
+  | _ => rfl
+
 /-- In code whose labels are distinct, `findLabel` finds a label at the index where it is
 placed. -/
 theorem findLabel_of_getElem? {L : Type} {code : List (Instr L)} {pc l : Nat}
     (distinct : (labelsOf code).Nodup) (h : code[pc]? = some (.label l)) :
     findLabel code l = some pc := by
-  induction code generalizing pc with
-  | nil => simp at h
-  | cons instr code ih =>
+  match code, pc, distinct, h with
+  | [], _, _, h => simp at h
+  | instr :: _, 0, _, h => cases h; simp [findLabel]
+  | instr :: code, pc + 1, distinct, h =>
     rw [labelsOf_cons, List.nodup_append] at distinct
-    cases pc with
-    | zero => simp_all [findLabel]
-    | succ pc =>
-      simp only [List.getElem?_cons_succ] at h
-      have found := ih distinct.2.1 h
-      cases instr
-      case label l' =>
-        have differ : l' ≠ l := distinct.2.2 l' (by simp [labelOf?]) l (mem_labelsOf h)
-        simp [findLabel, differ, found]
-      all_goals simp [findLabel, found]
+    have ne : labelOf? instr ≠ some l := fun eq =>
+      distinct.2.2 l (by simp [eq]) l (mem_labelsOf h) rfl
+    rw [findLabel_cons_ne ne, findLabel_of_getElem? distinct.2.1 h]; rfl
+
+private theorem nodup_append_of {a b : List Nat} (ha : a.Nodup) (hb : b.Nodup)
+    (disj : ∀ x ∈ a, ∀ y ∈ b, x ≠ y) : (a ++ b).Nodup :=
+  List.nodup_append.mpr ⟨ha, hb, disj⟩
 
 /-- The code of a statement uses label numbers from `next` on, places each of its labels once,
 and places only labels below the next unused number. -/
@@ -78,24 +83,44 @@ theorem stmt_labels (s : Stmt) (targets : List Nat) (next : Nat) :
   induction s generalizing targets next with
   | br depth => simp only [stmt]; split <;> simp [labelOf?]
   | seq first second ihFirst ihSecond =>
-    have := ihFirst targets next
-    have := ihSecond targets (stmt first targets next).next
-    simp only [stmt]
-    generalize stmt first targets next = firstOut at *
-    generalize stmt second targets firstOut.next = secondOut at *
-    simp only [labelsOf_append, List.nodup_append]; grind
+    obtain ⟨le1, nd1, bnd1⟩ := ihFirst targets next
+    obtain ⟨le2, nd2, bnd2⟩ := ihSecond targets (stmt first targets next).next
+    simp only [stmt, labelsOf_append]
+    exact ⟨by omega, nodup_append_of nd1 nd2 fun x hx y hy => by
+      have := bnd1 x hx; have := bnd2 y hy; omega, by
+      rintro l hl; rcases List.mem_append.mp hl with hl | hl <;>
+        first | (have := bnd1 l hl; omega) | (have := bnd2 l hl; omega)⟩
   | ite cond thenBranch elseBranch ihThen ihElse =>
-    have := ihElse targets (next + 2)
-    have := ihThen targets (stmt elseBranch targets (next + 2)).next
-    simp only [stmt]
-    generalize stmt elseBranch targets (next + 2) = elseOut at *
-    generalize stmt thenBranch targets elseOut.next = thenOut at *
-    simp [labelOf?, List.nodup_append]; grind
-  | block body ih | loop body ih =>
-    have := ih (next :: targets) (next + 1); simp only [stmt]
-    generalize stmt body (next :: targets) (next + 1) = bodyOut at *
-    simp [labelOf?, List.nodup_append]; grind
-  | _ => simp [stmt, labelOf?]
+    obtain ⟨leE, ndE, bndE⟩ := ihElse targets (next + 2)
+    obtain ⟨leT, ndT, bndT⟩ := ihThen targets (stmt elseBranch targets (next + 2)).next
+    simp only [stmt, labelsOf_cons, labelsOf_append, labelsOf_nil, labelOf?, Option.toList_none,
+      Option.toList_some, List.nil_append, List.singleton_append, List.append_nil]
+    generalize (stmt elseBranch targets (next + 2)) = eOut at *
+    generalize (stmt thenBranch targets eOut.next) = tOut at *
+    refine ⟨by omega, nodup_append_of ndE (List.nodup_cons.mpr ⟨fun h => ?_,
+      nodup_append_of ndT (by simp) fun x hx y hy => by have := bndT x hx; simp at hy; omega⟩)
+      fun x hx y hy => ?_, fun l hl => ?_⟩
+    · rcases List.mem_append.mp h with h | h <;> first | exact absurd (bndT next h) (by omega) | simp at h
+    · have := bndE x hx
+      rcases List.mem_cons.mp hy with rfl | hy
+      · omega
+      · rcases List.mem_append.mp hy with hy | hy <;>
+          first | (have := bndT y hy; omega) | (simp at hy; omega)
+    · simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hl
+      rcases hl with hl | rfl | hl | rfl <;> first | omega | (have := bndE l hl; omega) |
+        (have := bndT l hl; omega)
+  | block body ih =>
+    obtain ⟨le, nd, bnd⟩ := ih (next :: targets) (next + 1)
+    simp only [stmt, labelsOf_append, labelsOf_cons, labelsOf_nil, labelOf?, Option.toList_some, List.append_nil]
+    exact ⟨by omega, nodup_append_of nd (by simp) fun x hx y hy => by
+      have := bnd x hx; simp at hy; omega, fun l hl => by
+      rcases List.mem_append.mp hl with hl | hl <;> first | (have := bnd l hl; omega) | (simp at hl; omega)⟩
+  | loop body ih =>
+    obtain ⟨le, nd, bnd⟩ := ih (next :: targets) (next + 1)
+    simp only [stmt, labelsOf_cons, labelOf?, Option.toList_some, List.singleton_append]
+    exact ⟨by omega, List.nodup_cons.mpr ⟨fun h => by have := bnd next h; omega, nd⟩, fun l hl => by
+      rcases List.mem_cons.mp hl with rfl | hl <;> first | omega | (have := bnd l hl; omega)⟩
+  | _ => exact ⟨Nat.le_refl _, by simp [stmt, labelOf?], by simp [stmt, labelOf?]⟩
 
 /-! ## Code in place -/
 
@@ -200,13 +225,19 @@ Flat's `Frame.setAll` does. -/
 theorem setVals_eq_setAll (frame : Flat.Frame width) (dsts : List Nat)
     (results : List (Word width)) (same : results.length = dsts.length) :
     Lin.setVals frame.slots dsts results = some (frame.setAll dsts results).slots := by
-  induction dsts generalizing frame results <;> cases results <;>
-    simp_all [Lin.setVals, Flat.Frame.setAll]
+  match dsts, results, same with
+  | .cons _ _, .nil, same | .nil, .cons _ _, same => simp at same
+  | .nil, .nil, _ => rfl
+  | .cons d dsts, .cons r results, same =>
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at same
+    simp only [Lin.setVals, Flat.Frame.setAll, setVal_slots]
+    exact setVals_eq_setAll (frame.set d r) dsts results same
 
 @[simp] theorem setAll_dataAddr (frame : Flat.Frame width) (dsts : List Nat)
     (results : List (Word width)) : (frame.setAll dsts results).dataAddr = frame.dataAddr := by
-  induction dsts generalizing frame results <;> cases results <;>
-    simp [Flat.Frame.setAll, Flat.Frame.set, *]
+  induction dsts generalizing frame results with
+  | nil => cases results <;> rfl
+  | cons d dsts ih => cases results with | nil => rfl | cons r results => simp [Flat.Frame.setAll, ih, Flat.Frame.set]
 
 /-- The Lin code of a call or system call does what Flat's `finishCall` says. -/
 theorem matches_finishCall {lin : LinCode width} {targets : List Nat} {st : Flat.State width}
@@ -293,59 +324,49 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
       simp only [stmt, Flat.exec] at hat ⊢
       generalize hElse : stmt elseBranch targets (next + 2) = elseOut at hat
       generalize hThen : stmt thenBranch targets elseOut.next = thenOut at hat
-      -- where each piece of the code lies
       have rest := hat.tail.right
-      have atJmp := rest.head
-      have atThen := rest.tail.head
+      have atJmp := rest.head; have atThen := rest.tail.head
       have atEnd := rest.tail.tail.right.head
-      have findThen := findLabel_of_getElem? distinct atThen
-      have findEnd := findLabel_of_getElem? distinct atEnd
       apply Matches.congr_pc (pcEnd := pc + 1 + elseOut.code.length + 1 + 1 +
         thenOut.code.length + 1) (by simp; omega)
       split
       · next isZero =>
-        -- the `jnz` falls through into the else-branch, which jumps over the then-branch
         have elseSim := ih elseBranch targets (next + 2) st (pc + 1) calls
           (hElse ▸ hat.tail.left) addr
         rw [hElse] at elseSim
-        refine Matches.pre (Reaches.single ?_) (Matches.post elseSim fun st' calls' =>
-          (Reaches.single (by simp [Lin.step, toLin, atJmp, Lin.State.jump, findEnd])).trans
-            (reaches_label st' calls' atEnd))
-        simp [Lin.step, toLin, hat.head, isZero, Lin.State.next]
+        exact Matches.pre (Reaches.single (by simp [Lin.step, toLin, hat.head, isZero, Lin.State.next]))
+          (Matches.post elseSim fun st' calls' =>
+            (Reaches.single (by simp [Lin.step, toLin, atJmp, Lin.State.jump,
+              findLabel_of_getElem? distinct atEnd])).trans (reaches_label st' calls' atEnd))
       · next nonZero =>
-        -- the `jnz` jumps to the label of the then-branch
         have thenSim := ih thenBranch targets elseOut.next st
           (pc + 1 + elseOut.code.length + 1 + 1) calls (hThen ▸ rest.tail.tail.left) addr
         rw [hThen] at thenSim
-        refine Matches.pre ((Reaches.single ?_).trans (reaches_label st calls atThen))
+        exact Matches.pre ((Reaches.single (by
+          simp [Lin.step, toLin, hat.head, Lin.State.jump, findLabel_of_getElem? distinct atThen]
+          exact fun h => absurd h nonZero)).trans (reaches_label st calls atThen))
           (Matches.post thenSim fun st' calls' => reaches_label st' calls' atEnd)
-        simp [Lin.step, toLin, hat.head, Lin.State.jump, findThen]
-        exact fun isZero => absurd isZero nonZero
     | block body =>
       simp only [stmt, Flat.exec] at hat ⊢
       have bodySim := ih body (next :: targets) (next + 1) st pc calls hat.left addr
       have atEnd := hat.right.head
-      have findEnd := findLabel_of_getElem? distinct atEnd
       apply Matches.congr_pc (pcEnd := pc + (stmt body (next :: targets) (next + 1)).code.length
         + 1) (by simp <;> omega)
       generalize Flat.exec ctx fuel body st = outcome at bodySim ⊢
       cases outcome with
-      | normal st' => exact Matches.post bodySim fun st' calls' => reaches_label st' calls' atEnd
+      | normal _ => exact Matches.post bodySim fun st' calls' => reaches_label st' calls' atEnd
       | branch depth st' =>
         obtain ⟨addr', reach⟩ := bodySim
         cases depth with
         | zero =>
-          -- a branch to the block's own label falls through after the label
-          exact ⟨addr', (reach next _ rfl findEnd).imp fun calls' reach =>
-            reach.trans (reaches_label st' calls' atEnd)⟩
-        | succ depth =>
-          exact ⟨addr', fun label target hl hp => reach label target (by simpa using hl) hp⟩
+          exact ⟨addr', (reach next _ rfl (findLabel_of_getElem? distinct atEnd)).imp fun _ r =>
+            r.trans (reaches_label st' _ atEnd)⟩
+        | succ _ => exact ⟨addr', fun label target hl hp => reach label target (by simpa using hl) hp⟩
       | _ => exact bodySim
     | loop body =>
       have hatLoop := hat
       simp only [stmt, Flat.exec] at hat ⊢
       have atHead := hat.head
-      have findHead := findLabel_of_getElem? distinct atHead
       have enter := reaches_label (lin := ⟨setting ctx dataAddr, code⟩) st calls atHead
       have bodySim := ih body (next :: targets) (next + 1) st (pc + 1) calls hat.tail addr
       apply Matches.congr_pc
@@ -356,11 +377,10 @@ theorem exec_sim (ctx : Flat.Ctx width) (dataAddr : Nat) (code : List (Instr Nat
         obtain ⟨addr', reach⟩ := bodySim
         cases depth with
         | zero =>
-          -- a branch to the loop's own label runs the whole loop again
-          obtain ⟨calls', reach⟩ := reach next pc rfl findHead
-          have again := ih (.loop body) targets next st' pc calls' hatLoop addr'
-          exact Matches.pre (enter.trans reach) (Matches.congr_pc (by simp [stmt]; omega) again)
-        | succ depth =>
+          obtain ⟨calls', reach⟩ := reach next pc rfl (findLabel_of_getElem? distinct atHead)
+          exact Matches.pre (enter.trans reach) (Matches.congr_pc (by simp [stmt]; omega)
+            (ih (.loop body) targets next st' pc calls' hatLoop addr'))
+        | succ _ =>
           exact ⟨addr', fun label target hl hp =>
             (reach label target (by simpa using hl) hp).imp fun _ => enter.trans⟩
       | _ => exact Matches.pre enter bodySim
@@ -386,15 +406,17 @@ theorem setVals_range' (vals : Nat → Word width) (start : Nat) (args : List (W
       some fun i => if start ≤ i ∧ i < start + args.length then args.getD (i - start) 0
         else vals i := by
   induction args generalizing start vals with
-  | nil => simp only [List.length_nil, List.range'_zero, Lin.setVals, Option.some.injEq]; grind
+  | nil =>
+    simp only [List.length_nil, List.range'_zero, Lin.setVals, Option.some.injEq]
+    funext i; split <;> first | omega | rfl
   | cons arg args ih =>
     simp only [List.length_cons, List.range'_succ, Lin.setVals, ih, Option.some.injEq]
-    funext i
-    simp only [Lin.setVal]
-    by_cases below : i ≤ start
-    · grind
-    · have : i - start = (i - (start + 1)) + 1 := by omega
-      simp [this]; grind
+    funext i; simp only [Lin.setVal]
+    by_cases eq : i = start
+    · subst eq; simp [show ¬(i + 1 ≤ i ∧ i < i + 1 + args.length) by omega,
+        show i ≤ i ∧ i < i + (args.length + 1) by omega]
+    · split <;> split <;> first | omega | (simp; done) |
+        (rw [show i - start = (i - (start + 1)) + 1 by omega]; simp)
 
 /-- One call of a Flat function as linearize's theorem sees it: the context of the run, the
 address of the function's data block, and what the caller gives. This is data. -/
@@ -427,7 +449,6 @@ theorem correct : Correctness := by
   rename_i arity
   split at ran; · contradiction
   rename_i entryMem entered
-  -- the entry state of the Lin function is the Lin state of Flat's entry state
   have entry : (fn flatFn).entry (setting ctx dataAddr) args mem world = some (toLin
       { frame := Flat.Frame.entry args dataAddr, mem := entryMem, world, cost := 0 } 0 0) := by
     have ranged := setVals_range' (fun _ => 0) 0 args
@@ -436,7 +457,7 @@ theorem correct : Correctness := by
       show flatFn.params = args.length by simp at arity; omega, ranged, Option.map_some, toLin,
       Flat.Frame.entry, Option.some.injEq, Lin.State.mk.injEq, and_true, true_and]
     funext i
-    split <;> grind
+    split <;> simp [List.getD_eq_getElem?_getD, *]
   have distinct : (labelsOf (fn flatFn).code).Nodup := by
     simpa [fn, labelOf?] using (stmt_labels flatFn.body [] 0).2.1
   have sim := exec_sim ctx dataAddr (fn flatFn).code distinct fuel flatFn.body [] 0
@@ -446,8 +467,7 @@ theorem correct : Correctness := by
     rw [outcome] at sim
   · obtain ⟨steps, reach⟩ := sim
     exact ⟨⟨steps, by rw [Lin.Fn.run, entry, Option.bind_some, reach]; rfl⟩, by simp [fn, *]⟩
-  · -- the body falls through to the final `ret []`
-    obtain ⟨_, calls, reach⟩ := sim
+  · obtain ⟨_, calls, reach⟩ := sim
     obtain ⟨steps, reach⟩ := reach.trans (Reaches.single (finish := .returned
       { outcome := { results := [], mem := st'.mem, world := st'.world }, cost := st'.cost })
       (by simp [Lin.step, toLin, fn, Lin.Operand.evalList]))
