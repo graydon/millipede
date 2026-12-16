@@ -878,7 +878,7 @@ only when its checker accepts it, when it keeps every nonzero `tick` in order an
 longer than the old code, and otherwise keeps the function as it was, so a refusal costs speed and
 never fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever
 the function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
-changes. The passes compute on the 64-bit words of every target.
+changes. The backend takes the width of the target's words, and the passes compute at it.
 
 The first pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
 when a later store of the same width through the same address operand and offset writes the same
@@ -889,11 +889,9 @@ it drops. A `tick 0` selects to no instruction, so the code keeps its indices an
 simulation in which the memories differ only in bytes that a store still ahead overwrites.
 
 The second pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
-walks the code with the slots known to hold a constant and folds only what has one value at every
-width of a word, so its code is the same at every width. It turns a `bin` of known operands into a
-`mov` when the operation is an addition, a product, a bitwise operation or a subtraction that does
-not wrap, puts small constants in place of the slots operands read, and turns a jump on a known
-zero or on a comparison of equal constants into `jmp` or `tick 0`. At a label it
+walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
+`mov` of the word `BinOp.eval` gives at the backend's width, puts small constants in place of the
+slots operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
 keeps the facts that hold on every jump to it and on the instruction falling into it, when every
 such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the pass uses them.
 `ConstFold.foldFn_keeps` proves that the folded function returns whatever the old one returns,

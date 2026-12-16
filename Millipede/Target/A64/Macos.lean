@@ -37,7 +37,7 @@ def macosToolchain : Toolchain where
   syscalls := SyscallSpec.linux
   syscallAgrees := SyscallSpec.linuxAgrees .w64
   Reg := Reg
-  allocate mod := do Backend.run regConv (← Backend.callServices Os.macos mod)
+  allocate mod := do Backend.run regConv 64 (← Backend.callServices Os.macos mod)
   emit := link.toolchain.emit
   frameBytes fn := (Frame.ofFn fn).stackBytes
   objectFormat := .macho
