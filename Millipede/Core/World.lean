@@ -1,7 +1,5 @@
 module
 
-public import Std.Tactic.Do
-
 /-!
 # The world
 

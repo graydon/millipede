@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Core.Contract
-public import Millipede.Core.Cost
 public import Millipede.Core.CostSized
 
 /-!

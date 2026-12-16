@@ -310,7 +310,7 @@ theorem Scalar.signed_cases {s : Scalar} (h : s.signed = true) : s = .i64 ∨ s 
 /-- Every scalar's size divides `2^64`. -/
 theorem Scalar.size_dvd (width : Width) (s : Scalar) : s.size width ∣ 2 ^ 64 := by
   cases s <;> simp only [Scalar.size]
-  case usize => rcases width.valid with h | h <;> simp [h] <;> decide
+  case usize => rcases width.valid with h | h <;> simp [h]
   all_goals decide
 
 /-- The word of every scalar but an `Int32` is its number. -/
@@ -322,11 +322,15 @@ theorem Scalar.word_emod (width : Width) (s : Scalar) (x : Nat) :
     (s.word x : Int) % 18446744073709551616 = s.toInt width x % 18446744073709551616 := by
   cases s <;> simp only [Scalar.word, Scalar.toInt, Scalar.signed, Scalar.size, Bool.false_and,
     Bool.true_and, Bool.false_eq_true, ↓reduceIte, Nat.reducePow]
-  case i64 => by_cases h : 18446744073709551616 ≤ 2 * x <;> simp only [h, decide_true,
-    decide_false, ↓reduceIte, Bool.false_eq_true] <;> omega
-  case i32 => by_cases h : x < 2147483648 <;> simp only [h, ↓reduceIte,
-    show (4294967296 ≤ 2 * x) ↔ ¬ x < 2147483648 by omega, decide_not, decide_true, decide_false,
-    Bool.not_true, Bool.not_false, Bool.false_eq_true] <;> omega
+  case i64 =>
+    by_cases h : 18446744073709551616 ≤ 2 * x <;> simp only [h, decide_true,
+      decide_false, ↓reduceIte, Bool.false_eq_true]
+    omega
+  case i32 =>
+    by_cases h : x < 2147483648 <;> simp only [h, ↓reduceIte,
+      show (4294967296 ≤ 2 * x) ↔ ¬ x < 2147483648 by omega, decide_not, decide_true, decide_false,
+      Bool.not_true, Bool.not_false, Bool.false_eq_true]
+    omega
 
 /-- The word of a number below its type's size is below `2^64`. -/
 theorem Scalar.word_lt {width : Width} {s : Scalar} {x : Nat} (hx : x < s.size width) :
@@ -850,5 +854,15 @@ def Fn.meaning (ctx : Ctx) (f : Fn) : FnMeaning := fun args world =>
       | _, _ => none
     | none => none
   | none => none
+
+/-- Resolving a variable in bounds yields the path to its cell. -/
+theorem Place.resolve_var (width : Width) (st : State) (idx : Nat) (h : idx < st.cells.length) :
+    Place.resolve width st (.var idx) = some ⟨st.cells.length - 1 - idx, []⟩ := by
+  simp [Place.resolve, h]
+
+/-- Evaluating `break` advances the step count and yields a `break` signal. -/
+theorem Exp.eval_brk (ctx : Ctx) (st : State) :
+    Exp.eval ctx .brk st = some ⟨.brk, st.tick⟩ := by
+  simp [Exp.eval]
 
 end Millipede.Core

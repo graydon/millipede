@@ -194,12 +194,14 @@ theorem exec_fuel_succ {width : Nat} (ctx : Ctx width) (fuel : Nat) (s : Stmt) (
   | zero => simp [exec] at h
   | succ n ih =>
     cases s with
-    | ite c t e => simp only [exec] at h ⊢; split <;> simp_all
-    | seq first body | block body | loop body =>
+    | ite c t e =>
       simp only [exec] at h ⊢
-      rw [ih _ st fun hc => by simp [hc] at h]
-      all_goals split <;>
-        first | rfl | (refine ih body _ ?_; simp_all) | (refine ih (.loop body) _ ?_; simp_all)
+      split at h <;> split <;> first | contradiction | exact ih _ st h
+    | block body => simp only [exec] at h ⊢; rw [ih body st fun hc => by simp [hc] at h]
+    | seq first _ | loop first =>
+      simp only [exec] at h ⊢
+      rw [ih first st fun hc => by simp [hc] at h]
+      split <;> first | rfl | exact ih _ _ (by simp [‹_›] at h; exact h)
     | _ => rfl
 
 /-- Running a statement with any more fuel gives the same outcome, unless the fuel ran out. -/

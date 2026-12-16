@@ -595,9 +595,11 @@ theorem Exp.eval_steps_sized (ctx : Ctx) (sizes : List Nat) :
   | .brk, _, st, out, _, h | .cont, _, st, out, _, h | .ret _, _, st, out, _, h => by
     simp only [Exp.sized, SizeLin.eval_ofNat]
     simp only [Exp.eval] at h
-    all_goals (repeat' split at h) <;> simp_all [Option.map_eq_some_iff]
-    all_goals (try (obtain ⟨_, _, rfl⟩ := h; simp))
-    all_goals (try (obtain ⟨_, rfl⟩ := h; simp))
+    repeat' split at h
+    all_goals first
+      | (obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; simp)
+      | (cases h; simp)
+      | cases h
 /-- The steps of a run of an arm stay within the largest bound of the arms. -/
 theorem ExpList.evalArm_steps_sized (ctx : Ctx) (sizes : List Nat) :
     ∀ (arms : ExpList) (facts : Facts) (k : Nat) (st : State) (out : Outcome),
@@ -641,13 +643,10 @@ theorem entryCells_params : ∀ (tys : List Ty) (vals : List Val) (next : Nat) (
       | succ k => exact sizes k p' v' (by simpa using atP) (by simpa using atV)
     simp only [entryCells] at h
     split at h
-    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact step _ _ rest found (by simp [Val.size]) rfl
-    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact step _ _ rest found (by simp [Val.size]) rfl
+    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h; exact step _ _ rest found (by simp [Val.size]) rfl
+    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h; exact step _ _ rest found (by simp [Val.size]) rfl
     · cases h
-    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact step _ _ rest found (Nat.le_refl _) rfl
+    · obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp h; exact step _ _ rest found (Nat.le_refl _) rfl
 
 /-- A call's entry cells exist only for as many arguments as parameters. -/
 theorem entryCells_length : ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),

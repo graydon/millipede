@@ -101,7 +101,7 @@ theorem Exp.eval_addSteps (ctx : Ctx) (d : Nat) :
   | .len _, st => by
     simp only [Exp.eval, Place.resolve_addSteps, State.addSteps_get, State.addSteps_cells,
       State.addSteps_tick]
-    (repeat' split) <;> first | rfl | (simp only [Option.map_map]; rfl) | simp_all
+    (repeat' split) <;> first | rfl | (simp only [Option.map_map]; rfl)
   | .call callee sig args, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_passArgs, State.addSteps_world]
     (repeat' split) <;> try rfl
@@ -196,7 +196,8 @@ theorem Exp.eval_same {ctx : Ctx} {e : Exp} {a b : State} {out : Outcome} (same 
 /-- Writing a place keeps the number of cells. -/
 theorem State.set_length {st st' : State} {path : Path} {v : Val}
     (h : st.set path v = some st') : st'.cells.length = st.cells.length := by
-  unfold State.set at h; (repeat' split at h) <;> cases h <;> simp
+  unfold State.set at h; (repeat' split at h) <;> cases h
+  simp
 
 /-- Writing back a call's final values keeps the number of cells. -/
 theorem State.writeBack_length :
