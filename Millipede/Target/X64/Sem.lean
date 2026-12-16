@@ -310,6 +310,20 @@ def execPlain (state : MachState) (next : BitVec 64) : Instr → Option MachStat
   | .shiftI op dst amount => do
     let shifted := op.eval (← state.regs dst) (amount % 64) state.flags
     return { (state.setReg dst shifted.value) with flags := shifted.flags, rip := next }
+  | .rotl32CL dst => do
+    let v ← state.regs dst
+    let k := (← state.regs .rcx).toNat % 256 % 32
+    let res := if k = 0 then v else
+      let x := v.toNat % 2 ^ 32
+      BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
+    return { (state.setReg dst res) with flags := Flags.undefined, rip := next }
+  | .rotl32I dst amount => do
+    let v ← state.regs dst
+    let k := amount % 32
+    let res := if k = 0 then v else
+      let x := v.toNat % 2 ^ 32
+      BitVec.ofNat 64 (((x <<< k) % 2 ^ 32) ||| (x >>> (32 - k)))
+    return { (state.setReg dst res) with flags := Flags.undefined, rip := next }
   | .notR dst => do return { (state.setReg dst (~~~(← state.regs dst))) with rip := next }
   | .setcc c dst => do
     let holds ← c.eval state.flags

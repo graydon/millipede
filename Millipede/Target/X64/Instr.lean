@@ -108,6 +108,10 @@ inductive Instr where
   | shiftCL (op : ShiftOp) (dst : Reg)
   /-- `op dst, imm8` -/
   | shiftI (op : ShiftOp) (dst : Reg) (amount : Nat)
+  /-- `rol dst32, cl` -/
+  | rotl32CL (dst : Reg)
+  /-- `rol dst32, imm8` (`0 < amount < 32`) -/
+  | rotl32I (dst : Reg) (amount : Nat)
   /-- `not dst` -/
   | notR (dst : Reg)
   /-- `setcc dst8; movzx dst, dst8`: dst := 1 when the condition holds, else 0 -/

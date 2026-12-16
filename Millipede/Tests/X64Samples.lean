@@ -54,6 +54,7 @@ def samples : List MachInstr :=
       [.div r, .idiv r, .mulR r, .notR r, .push r, .pop r] ++ sampleNats.map (.movRI r) ++
       (aluOps.flatMap fun op => sampleInts.map (.aluRI op r)) ++
       (shifts.flatMap fun op => [.shiftCL op r, .shiftI op r 1, .shiftI op r 0, .shiftI op r 63]) ++
+      [.rotl32CL r, .rotl32I r 1, .rotl32I r 7, .rotl32I r 31] ++
       conds.map fun c => .setcc c r) ++
     (memOps.flatMap fun op => [Reg.rax, .rsi, .rdi, .r9, .r12, .r15].flatMap fun r =>
       mems.map (op r)) ++
@@ -137,6 +138,9 @@ def Instr.intel : Instr → List String
   | .shiftCL op dst => [s!"{op.mnemonic} {Reg.name 64 dst},cl"]
   | .shiftI op dst amount =>
     [s!"{op.mnemonic} {Reg.name 64 dst}," ++ (if amount = 1 then "1" else intelHex amount)]
+  | .rotl32CL dst => [s!"rol {Reg.name 32 dst},cl"]
+  | .rotl32I dst amount =>
+    [s!"rol {Reg.name 32 dst}," ++ (if amount = 1 then "1" else intelHex amount)]
   | .notR dst => [s!"not {Reg.name 64 dst}"]
   | .setcc c dst =>
     [s!"set{c.suffix} {Reg.name 8 dst}", s!"movzx {Reg.name 32 dst},{Reg.name 8 dst}"]

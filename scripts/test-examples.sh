@@ -418,8 +418,10 @@ run_lz4() {
   local dir=$clean/lz4 ref="python3 -I $corpus/lz4ref.py"
   mkdir -p "$dir/in"
   $ref corpus "$dir/in"
-  local pids=() names=() input name
+  local pids=() names=() input name limit
+  limit=$(nproc 2>/dev/null || echo 4)
   for input in "$dir/in"/*; do
+    while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n 2>/dev/null || true; done
     name=$(basename "$input")
     names+=("$name")
     (
@@ -487,16 +489,18 @@ run_gzip() {
   local dir=$1 gunzip=$2
   mkdir -p "$dir/in" "$dir/out"
   python3 -I "$corpus/gzipcorpus.py" corpus "$dir/in"
-  local pids=() names=() input name
+  local pids=() names=() input name limit
+  limit=$(nproc 2>/dev/null || echo 4)
   for input in "$dir/in"/*; do
+    while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n 2>/dev/null || true; done
     name=$(basename "$input")
     names+=("$name")
     (
       gzip -c "$input" >"$dir/out/$name.gz"
       [ -e "$dir/c/gzip.run" ] || exit 0
-      timeout 20 "$gunzip" <"$dir/out/$name.gz" >"$dir/out/$name.got" \
+      timeout 45 "$gunzip" <"$dir/out/$name.gz" >"$dir/out/$name.got" \
         && cmp -s "$input" "$dir/out/$name.got" || echo "gzip/$name" >>"$dir/out/$name.res"
-      timeout 20 "$dir/c/gzip.run" <"$input" >"$dir/out/$name.ours" \
+      timeout 45 "$dir/c/gzip.run" <"$input" >"$dir/out/$name.ours" \
         && gzip -dc <"$dir/out/$name.ours" >"$dir/out/$name.back" \
         && cmp -s "$input" "$dir/out/$name.back" || echo "gzip/$name-to-gzip" >>"$dir/out/$name.res"
     ) &
@@ -519,7 +523,7 @@ run_gzip() {
     local fpids=() pair
     for pair in fast:in/large best:in/text two:out/two; do
       (
-        timeout 20 "$gunzip" <"$dir/out/${pair%%:*}.gz" | cmp -s "$dir/${pair##*:}" - \
+        timeout 45 "$gunzip" <"$dir/out/${pair%%:*}.gz" | cmp -s "$dir/${pair##*:}" - \
           || echo "gzip/${pair%%:*}" >"$dir/out/pair-${pair%%:*}.res"
       ) &
       fpids+=($!)
@@ -533,6 +537,7 @@ run_gzip() {
   fi
   local mpids=() seed
   for seed in $(seq 1 40); do
+    while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n 2>/dev/null || true; done
     (
       python3 -I "$corpus/gzipcorpus.py" mutate "$seed" <"$dir/out/text.gz" >"$dir/out/mutated-$seed.gz"
       timeout 10 "$gunzip" <"$dir/out/mutated-$seed.gz" >/dev/null

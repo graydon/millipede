@@ -157,6 +157,20 @@ def selectShift (keepRcx : Bool) (op : ShiftOp) (dst : Spot) (lhs rhs : Src) : L
       moveTo (.reg .rcx) rhs ++ [.shiftCL op .r11] ++
       (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
 
+/-- `dst := rotl32 lhs rhs`. An immediate nonzero count modulo 32 compiles to one 32-bit `rol`
+instruction, which zero-extends; a zero or variable count clears the upper 32 bits explicitly. -/
+def selectRotl32 (keepRcx : Bool) (dst : Spot) (lhs rhs : Src) : List Instr :=
+  match rhs with
+  | .imm count =>
+    let res := resultReg dst
+    let k := count % 32
+    moveTo (.reg res) lhs ++ [if k = 0 then .movRR32 res res else .rotl32I res k] ++
+      moveTo dst (.loc (.reg res))
+  | _ =>
+    moveTo (.reg .r11) lhs ++ (if keepRcx then [.movRR .r10 .rcx] else []) ++
+      moveTo (.reg .rcx) rhs ++ [.rotl32CL .r11, .movRR32 .r11 .r11] ++
+      (if keepRcx then [.movRR .rcx .r10] else []) ++ finish dst
+
 /-- The offset of the save slot of a register of `saveOrder`. -/
 def saveOffset (ctx : SelCtx) (r : Reg) : Nat := ctx.frame.saveOffset (saveOrder.idxOf r)
 
@@ -229,6 +243,7 @@ def selectBin (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs : Src
   | .shl => selectShift (ctx.keeps pc dst .rcx) .shl dst lhs rhs
   | .shr => selectShift (ctx.keeps pc dst .rcx) .shr dst lhs rhs
   | .sar => selectShift (ctx.keeps pc dst .rcx) .sar dst lhs rhs
+  | .rol32 => selectRotl32 (ctx.keeps pc dst .rcx) dst lhs rhs
   | .eq | .ne | .ult | .ule | .slt | .sle => selectSetcc ((condOfBinOp op).getD .e) dst lhs rhs
 
 /-! ## Shorter patterns -/

@@ -36,11 +36,13 @@ def Width.bytes : Width → Nat
 `lower` emits a division only where Core proved the divisor nonzero. `mulhu` gives the high word
 of the unsigned product. The `s` forms read the words as two's-complement integers: `sdiv` and
 `srem` truncate toward zero, `sar` shifts right arithmetically, and `slt` and `sle` compare.
-Comparisons give 0 or 1. -/
+Comparisons give 0 or 1, and `rol32` rotates the low 32 bits left by the right operand modulo 32,
+zero-extended. -/
 inductive BinOp where
   | add | sub | mul | mulhu | udiv | urem | band | bor | bxor | shl | shr
   | eq | ne | ult | ule
   | sdiv | srem | sar | slt | sle
+  | rol32
   deriving DecidableEq, Repr, Inhabited
 
 /-- A Flat statement. -/

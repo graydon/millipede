@@ -126,8 +126,8 @@ it, `t5` and `t6`. A division multiplies the machine's quotient by whether the d
 which `sltu t6, zero, divisor` gives, signed or not; an equality asks whether the exclusive or is below 1. -/
 theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y : BitVec 64}
     (hx : state.get lhs = some x) (hy : state.get rhs = some y) (notZero : dst ≠ .zero)
-    (notSp : dst ≠ .sp) (rhsNotT5 : rhs ≠ .t5) :
-    ∃ next, Runs (binOpCode op dst lhs rhs) [.t5, .t6, dst] [] state next ∧
+    (notSp : dst ≠ .sp) (rhsNotT5 : rhs ≠ .t5) (lhsNotT4 : lhs ≠ .t4) (rhsNotT4 : rhs ≠ .t4) :
+    ∃ next, Runs (binOpCode op dst lhs rhs) [.t4, .t5, .t6, dst] [] state next ∧
       next.get dst = some (op.eval x y) := by
   unfold binOpCode; cases hop : regOpOf op with
   | some regOp =>
@@ -162,6 +162,91 @@ theorem binOpCode_runs {state : MachState} {op : BinOp} {dst lhs rhs : Reg} {x y
         (by simp) (by simp), ?_⟩
       simp [notZero, RegOp.eval, ImmOp.eval, Flat.BinOp.eval, BitVec.slt, BitVec.sle]
       split <;> simp <;> omega
+    case rol32 =>
+      let m32 : BitVec 64 := BitVec.ofNat 64 (2 ^ 32 - 1)
+      let x32 : BitVec 64 := x &&& m32
+      let k : BitVec 64 := y &&& BitVec.ofNat 64 31
+      let nk : BitVec 64 := BitVec.ofNat 64 32 - k
+      have hk : k.toNat = y.toNat % 32 := by
+        simp only [k, BitVec.toNat_and, BitVec.toNat_ofNat]
+        rw [Nat.mod_eq_of_lt (by decide), show (31 : Nat) = 2 ^ 5 - 1 from rfl,
+          Nat.and_two_pow_sub_one_eq_mod]
+      have hnk : nk.toNat = 32 - y.toNat % 32 := by
+        have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
+        simp only [nk, BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+      have hval : (((x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) &&& m32) =
+          Flat.BinOp.eval .rol32 x y := by
+        have hkl : k.toNat < 32 := by rw [hk]; exact Nat.mod_lt _ (by decide)
+        have hk64 : k.toNat % 64 = y.toNat % 32 := by omega
+        have hnk64 : nk.toNat % 64 = 32 - y.toNat % 32 := by omega
+        apply BitVec.eq_of_getLsbD_eq
+        intro i hi
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_ushiftRight, BitVec.getLsbD_ofNat, hk64, hnk64, x32, m32,
+          Flat.BinOp.eval, Nat.testBit_or, Nat.testBit_mod_two_pow, Nat.testBit_shiftLeft,
+          Nat.testBit_shiftRight, hi, Nat.testBit_two_pow_sub_one]
+        dsimp only [BitVec.getLsbD]
+        by_cases hi32 : i < 32
+        · by_cases hik : y.toNat % 32 ≤ i
+          · simp [hi32, hik, show ¬ (i < y.toNat % 32) by omega,
+              show ¬ (32 - y.toNat % 32 + i < 32) by omega,
+              show i - y.toNat % 32 < 32 by omega, show i - y.toNat % 32 < 64 by omega]
+          · simp [hi32, hik, show i < y.toNat % 32 by omega,
+              show i + (32 - y.toNat % 32) < 32 by omega,
+              show i + (32 - y.toNat % 32) < 64 by omega,
+              Nat.add_comm (32 - y.toNat % 32) i]
+        · simp [hi32, show ¬ (32 - y.toNat % 32 + i < 32) by omega]
+      have setReg_t4 : ∀ (st : MachState) v1 v2,
+          (st.setReg .t4 v1).setReg .t4 v2 = st.setReg .t4 v2 := by
+        intro st v1 v2
+        cases st
+        simp only [MachState.setReg, show (Reg.t4 = .zero) = False by decide, ↓reduceIte,
+          MachState.mk.injEq, and_true]
+        funext x; by_cases hx : x = .t4 <;> simp [hx]
+      have hm32 : ∀ st : MachState,
+          Runs [.imm .addi .t4 .zero 1, .slli .t4 .t4 32, .imm .addi .t4 .t4 (-1)] [.t4] [] st
+            (st.setReg .t4 m32) := fun st => by
+        have h2 : ((1 : BitVec 64) <<< 32) = ((ImmOp.addi.eval 0 1) <<< 32) := by decide
+        have h3 : ImmOp.addi.eval ((1 : BitVec 64) <<< 32) (-1) = m32 := by decide
+        have a1 := Runs.imm (op := .addi) (dst := .t4) (src := .zero) (x := 0) st.get_zero
+          (by decide) (imm := 1)
+        have a2 := a1.append (Runs.setReg (instr := .slli .t4 .t4 32) (dst := .t4)
+          (value := (ImmOp.addi.eval 0 1 <<< 32)) rfl (by simp [execBasic]; rfl) (by decide))
+        have a3 := a2.append (Runs.imm (op := .addi) (dst := .t4) (src := .t4) (imm := -1)
+          (x := ImmOp.addi.eval 0 1 <<< 32) (by simp) (by decide))
+        rw [setReg_t4, setReg_t4, ← h2, h3] at a3
+        exact a3.mono (by simp) (by simp)
+      have r1 := hm32 state
+      have r2 := r1.append (Runs.reg (op := .and) (dst := .t4) (lhs := lhs) (rhs := .t4)
+        (x := x) (y := m32) ((r1.get (by simp [lhsNotT4])).trans hx) (by simp) (by decide))
+      have r3 := r2.append (Runs.imm (op := .addi) (dst := .t5) (src := .zero) (x := 0)
+        (MachState.get_zero _) (by decide) (imm := 31))
+      have r4 := r3.append (Runs.reg (op := .and) (dst := .t5) (lhs := rhs) (rhs := .t5)
+        (x := y) (y := ImmOp.addi.eval 0 31)
+        ((r3.get (by simp [rhsNotT4, rhsNotT5])).trans hy)
+        (by simp) (by decide))
+      have r5 := r4.append (Runs.imm (op := .addi) (dst := .t6) (src := .zero) (x := 0)
+        (MachState.get_zero _) (by decide) (imm := 32))
+      have r6 := r5.append (Runs.reg (op := .sub) (dst := .t6) (lhs := .t6) (rhs := .t5)
+        (x := ImmOp.addi.eval 0 32) (y := k) (by simp)
+        (by simp [k, RegOp.eval, ImmOp.eval]) (by decide))
+      have r7 := r6.append (Runs.reg (op := .sll) (dst := .t5) (lhs := .t4) (rhs := .t5)
+        (x := x32) (y := k)
+        (by simp [x32, RegOp.eval])
+        (by simp [k, RegOp.eval, ImmOp.eval]) (by decide))
+      have r8 := r7.append (Runs.reg (op := .srl) (dst := .t6) (lhs := .t4) (rhs := .t6)
+        (x := x32) (y := nk)
+        (by simp [x32, RegOp.eval])
+        (by simp [nk, k, RegOp.eval, ImmOp.eval]) (by decide))
+      have r9 := r8.append (Runs.reg (op := .or) (dst := .t5) (lhs := .t5) (rhs := .t6)
+        (x := x32 <<< (k.toNat % 64)) (y := x32 >>> (nk.toNat % 64))
+        (by simp [RegOp.eval]) (by simp [RegOp.eval]) (by decide))
+      have r10 := r9.append (hm32 _)
+      have r11 := r10.append (Runs.reg (op := .and) (dst := dst) (lhs := .t5) (rhs := .t4)
+        (x := (x32 <<< (k.toNat % 64)) ||| (x32 >>> (nk.toNat % 64))) (y := m32)
+        (by simp [RegOp.eval]) (by simp) notSp)
+      refine ⟨_, (r11.mono (by simp) (by simp)), ?_⟩
+      simp [notZero, RegOp.eval, hval]
 
 /-- An addition or subtraction of a small constant by `addi` computes the operation. -/
 theorem addImmOf_eval {state : MachState} {op : BinOp} {rhs : Src} {imm : Int} {y : BitVec 64}
@@ -201,9 +286,10 @@ theorem bin_runs : ∀ (ctx : SelCtx) pc base state dst op lhs rhs x y,
     | none =>
       obtain ⟨both, runBoth, holdsLhs, holdsRhs⟩ := toReg_two (.inl ⟨rfl, rfl⟩)
         (operandOk_reg lhsOk) (operandOk_reg rhsOk) ⟨hx, hy⟩
-      obtain ⟨computed, compute, value⟩ := binOpCode_runs (op := op) holdsLhs holdsRhs notZero
-        notSp (List.ne_of_not_mem_cons (toReg_not_mem (operandOk_reg rhsOk) (regs := [.t5])
-          (by decide)))
+      obtain ⟨computed, compute, value⟩ := binOpCode_runs (op := op) holdsLhs holdsRhs notZero notSp
+        (List.ne_of_not_mem_cons (toReg_not_mem (operandOk_reg rhsOk) (regs := [.t5]) (by decide)))
+        (List.ne_of_not_mem_cons (toReg_not_mem (operandOk_reg lhsOk) (regs := [.t4]) (by decide)))
+        (List.ne_of_not_mem_cons (toReg_not_mem (operandOk_reg rhsOk) (regs := [.t4]) (by decide)))
       exact finish_runs pc body dstOk ((runBoth.append compute).mono (by simp) (by simp)) value
   have steps := run.codeSteps (code := selectBin (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs))
     (start := 0) (fun _ h => by simp [List.getElem?_eq_getElem h])

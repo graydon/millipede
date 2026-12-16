@@ -98,6 +98,7 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   case shl => exact bin_shift (sop := .shl) body ok operands kept (.inl ⟨rfl, rfl⟩)
   case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr (.inl ⟨rfl, rfl⟩))
   case sar => exact bin_shift (sop := .sar) body ok operands kept (.inr (.inr ⟨rfl, rfl⟩))
+  case rol32 => exact bin_rol32 body ok operands kept
   case eq | ne | ult | ule | slt | sle => exact bin_setcc body ok operands rfl
 
 /-- An immediate that `isLow32Mask` accepts holds the word `2^32 - 1`. -/
@@ -216,7 +217,7 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
       l = ctx.freshBase + pc := by
   have key : (selectBin ctx pc dst op lhs rhs).all
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
-    cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
+    cases op <;> simp only [selectBin, selectShift, selectRotl32] <;> (repeat' split) <;>
       simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
         wideRestore, Sel.finish, List.all_append, List.all_cons, List.all_nil, List.all_map,
         Function.comp_def, all_notLabel _ (moveTo_notLabel _ _),

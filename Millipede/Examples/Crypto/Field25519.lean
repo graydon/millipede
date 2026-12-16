@@ -3,6 +3,7 @@ module
 public import Millipede.Meta
 public import Millipede.Examples.Crypto.CtA
 public import Millipede.Examples.Crypto.Rfc7748
+import Millipede.Examples.Crypto.AeadFacts
 
 /-!
 # The field of Curve25519
@@ -22,8 +23,7 @@ A field element is reduced when its limbs are within 51 bits, except the second,
 `2^51` itself, and loose when every limb is below `2^53`. A product of two loose elements is
 reduced, and a sum or difference of two reduced elements is loose, which is all the ladder needs.
 `feMul`, `feMulA24`, `feAdd`, `feSub` and `feCarry` ensure these bounds and the number of their
-result modulo the prime. The inversion and the conversions from and to bytes are tested, against
-OpenSSL and on RFC 7748's vectors, rather than proved.
+result modulo the prime; `feCswap`, `feInvert`, `feDecode` and `feEncode` match `Rfc7748`.
 -/
 
 set_option experimental.vcgen true
@@ -626,25 +626,224 @@ mp prove feMulA24 by
     exact ⟨hr, hv'.trans hv⟩
   all_goals exfalso; rename_i hneg; (try simp only [Scalar.toNat_u64, UInt64.reduceToNat] at hneg); omega
 
+/-- Masking with `0 - 1` keeps every bit of a word. -/
+private theorem u64_neg_one_and (x : UInt64) : ((0 - 1 : UInt64) &&& x) = x := by
+  apply UInt64.toBitVec_inj.mp; simp
+
+/-- XORing twice on the left cancels `x`. -/
+private theorem u64_xor_cancel_left (x y : UInt64) : x ^^^ (x ^^^ y) = y := by
+  apply UInt64.toBitVec_inj.mp; simp [← BitVec.xor_assoc]
+
+/-- XORing with `x ^^^ y` on `y` gives `x`. -/
+private theorem u64_xor_cancel_right (x y : UInt64) : y ^^^ (x ^^^ y) = x := by
+  apply UInt64.toBitVec_inj.mp
+  rw [UInt64.toBitVec_xor, UInt64.toBitVec_xor, BitVec.xor_comm x.toBitVec y.toBitVec,
+    ← BitVec.xor_assoc, BitVec.xor_self, BitVec.zero_xor]
+
 -- `a` and `b` exchanged when `swap` is 1 and left when it is 0, by masks.
-public mp def feCswap (a b : &mut Fe) (swap : Secret UInt64) : Unit := do
+set_option mp.autoProve false in
+public mp def feCswap (a b : &mut Fe) (swap : Secret UInt64)
+    ensures (swap = 0 ∨ swap = 1) →
+      a' = (if swap = 1 then b else a) ∧ b' = (if swap = 1 then a else b) : Unit := do
   let mask := 0 -% swap
-  for i in 0...<5 do
+  for i in 0...<5 invariant pref _ =>
+      (swap.toNat = 0 ∨ swap.toNat = 1) →
+      (∀ j, j < 5 → j < pref.length →
+        a'[j]! = (if swap.toNat = 1 then b[j]! else a[j]!) ∧
+        b'[j]! = (if swap.toNat = 1 then a[j]! else b[j]!)) ∧
+      (∀ j, j < 5 → pref.length ≤ j → a'[j]! = a[j]! ∧ b'[j]! = b[j]!) do
     let t := mask &&& (a[i] ^^^ b[i])
     a[i] := a[i] ^^^ t
     b[i] := b[i] ^^^ t
 
+mp prove feCswap by
+  mp_vcgen
+  all_goals try (
+    try have := Range.split_usize (n := 5) ‹_ = _ ++ _ :: _›
+    simp_all <;> omega)
+  mp_case loop_step.i =>
+    obtain ⟨rfl, hsp⟩ := Range.split_usize (n := 5) hsplit
+    intro hs
+    obtain ⟨hdone, hrem⟩ := hinv hs
+    simp only [List.length_append, List.length_singleton]
+    refine ⟨fun j hj hl => ?_, fun j hj hl => ?_⟩
+    · by_cases hjp : j < pref.length
+      · have hne : pref.length ≠ j := by omega
+        constructor
+        · rw [getElem!_pos (Vector.set _ _ _) j (by omega), Vector.getElem_set]
+          simp only [hne, ↓reduceIte, ← getElem!_pos a' j (by omega)]
+          exact (hdone j hj hjp).1
+        · rw [getElem!_pos (Vector.set _ _ _) j (by omega), Vector.getElem_set]
+          simp only [hne, ↓reduceIte, ← getElem!_pos b' j (by omega)]
+          exact (hdone j hj hjp).2
+      · have hjeq : j = pref.length := by omega
+        subst hjeq
+        obtain ⟨ha, hb⟩ := hrem pref.length (by omega) (by omega)
+        rcases hs with hs0 | hs1
+        · have : swap = 0 := UInt64.toNat_inj.mp hs0
+          subst this
+          constructor
+          · rw [getElem!_pos (Vector.set _ _ _) pref.length (by omega), Vector.getElem_set]
+            simp only [↓reduceIte, show (0 : UInt64) - 0 = 0 from rfl, UInt64.zero_and,
+              UInt64.xor_zero, UInt64.reduceToNat, Nat.zero_ne_add_one,
+              ← getElem!_pos a' pref.length (by omega), ha, getElem!_pos a pref.length (by omega)]
+          · rw [getElem!_pos (Vector.set _ _ _) pref.length (by omega), Vector.getElem_set]
+            simp only [↓reduceIte, show (0 : UInt64) - 0 = 0 from rfl, UInt64.zero_and,
+              UInt64.xor_zero, UInt64.reduceToNat, Nat.zero_ne_add_one,
+              ← getElem!_pos b' pref.length (by omega), hb, getElem!_pos b pref.length (by omega)]
+        · have : swap = 1 := UInt64.toNat_inj.mp hs1
+          subst this
+          constructor
+          · rw [getElem!_pos (Vector.set _ _ _) pref.length (by omega), Vector.getElem_set]
+            simp only [↓reduceIte, UInt64.reduceToNat,
+              ← getElem!_pos a' pref.length (by omega), ← getElem!_pos b' pref.length (by omega),
+              ha, hb, getElem!_pos a pref.length (by omega), getElem!_pos b pref.length (by omega)]
+            rw [u64_neg_one_and, u64_xor_cancel_left]
+          · rw [getElem!_pos (Vector.set _ _ _) pref.length (by omega), Vector.getElem_set]
+            simp only [↓reduceIte, UInt64.reduceToNat,
+              ← getElem!_pos a' pref.length (by omega), ← getElem!_pos b' pref.length (by omega),
+              ha, hb, getElem!_pos a pref.length (by omega), getElem!_pos b pref.length (by omega)]
+            rw [u64_neg_one_and, u64_xor_cancel_right]
+    · have hne : pref.length ≠ j := by omega
+      constructor
+      · rw [getElem!_pos (Vector.set _ _ _) j (by omega), Vector.getElem_set]
+        simp only [hne, ↓reduceIte, ← getElem!_pos a' j (by omega)]
+        exact (hrem j hj (by omega)).1
+      · rw [getElem!_pos (Vector.set _ _ _) j (by omega), Vector.getElem_set]
+        simp only [hne, ↓reduceIte, ← getElem!_pos b' j (by omega)]
+        exact (hrem j hj (by omega)).2
+  mp_case loop_exit.i =>
+    intro hs
+    obtain ⟨hdone, _⟩ := hinv hs
+    simp only [Range.toList, List.length_map, List.length_range', Scalar.toNat_usize] at hdone
+    constructor <;> apply Vector.ext <;> intro j hj
+    · obtain ⟨ha, _⟩ := hdone j hj (by omega)
+      rw [← getElem!_pos _ j hj, ha]
+      split
+      · exact getElem!_pos b j hj
+      · exact getElem!_pos a j hj
+    · obtain ⟨_, hb⟩ := hdone j hj (by omega)
+      rw [← getElem!_pos _ j hj, hb]
+      split
+      · exact getElem!_pos a j hj
+      · exact getElem!_pos b j hj
+
 -- `h` squared `n` times.
-mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100 : Unit := do
+set_option mp.autoProve false in
+mp def feSqN (h : &mut Fe) (n : usize) requires n ≤ 100
+    ensures Reduced h → Reduced h' ∧ feVal h' % prime = (feVal h ^ 2 ^ n) % prime : Unit := do
   let mut t : Fe := .replicate _ 0
-  for _ in 0...<min n 100 do
+  for _ in 0...<min n 100 invariant pref _ =>
+      Reduced h → Reduced h' ∧ feVal h' % prime = (feVal h ^ 2 ^ min pref.length n) % prime do
     feMul (&mut t) (&h) (&h)
     h := t
+
+mp prove feSqN by
+  mp_vcgen
+  all_goals try exact True.intro
+  all_goals try (simp only [feSqN.Pre] at *; omega)
+  mp_case loop_entry =>
+    exact ⟨‹Reduced h›, by simp⟩
+  mp_case loop_step.then =>
+    obtain ⟨rfl, _⟩ := Range.split_usize (n := 100) hsplit
+    simp only [feSqN.Pre, decide_eq_true_eq, Range.toList, List.length_map, List.length_range',
+      Scalar.toNat_usize] at *
+    rw [Nat.min_eq_right h_then, Nat.min_eq_right (by omega : n ≤ 100 - 0)] at *
+    exact hinv
+  mp_case loop_step.else =>
+    obtain ⟨rfl, _⟩ := Range.split_usize (n := 100) hsplit
+    simp only [feMul.Post, decide_eq_true_eq, List.length_append, List.length_singleton] at *
+    intro hr
+    obtain ⟨hr', hv'⟩ := hinv hr
+    obtain ⟨hrt, hvt⟩ := h_feMul hr'.loose hr'.loose
+    refine ⟨hrt, ?_⟩
+    rw [Nat.min_eq_left (by omega : pref.length + 1 ≤ n)]
+    rw [Nat.min_eq_left (by omega : pref.length ≤ n)] at hv'
+    rw [hvt, Nat.mul_mod, hv', ← Nat.mul_mod, ← Nat.pow_add,
+      show 2 ^ pref.length + 2 ^ pref.length = 2 ^ (pref.length + 1) by simp [Nat.pow_succ, Nat.mul_two]]
+  mp_case loop_exit =>
+    simp only [feSqN.Pre, feSqN.Post, Range.toList, List.length_map, List.length_range',
+      Scalar.toNat_usize] at *
+    rw [Nat.min_eq_right (by omega : n ≤ 100 - 0)] at hinv
+    exact hinv
+
+/-- `powBits` computes `acc ^ 2^n * b ^ (e % 2^n) % prime` when `acc < prime`. -/
+private theorem powBits_eq (b e n acc : Nat) (ha : acc < prime) :
+    Rfc7748.powBits b e n acc = (acc ^ 2 ^ n * b ^ (e % 2 ^ n)) % prime := by
+  have hp : 0 < prime := by unfold prime; omega
+  have hmul (x y : Nat) : (x % prime) * y % prime = x * y % prime := by
+    rw [Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
+  have hpow (x k : Nat) : (x % prime) ^ k % prime = x ^ k % prime := (Nat.pow_mod x k prime).symm
+  induction n generalizing acc with
+  | zero => simp [Rfc7748.powBits, Nat.mod_one, Nat.mod_eq_of_lt ha]
+  | succ n ih =>
+    simp only [Rfc7748.powBits]
+    have hacc1 : Rfc7748.fmul acc acc < prime := Nat.mod_lt _ hp
+    rw [Nat.pow_succ 2 n, Nat.mod_mul]
+    split
+    · rename_i hb
+      have hacc2 : Rfc7748.fmul (Rfc7748.fmul acc acc) b < prime := Nat.mod_lt _ hp
+      rw [ih _ hacc2]
+      simp only [Rfc7748.fmul, hb, Nat.mul_one]
+      calc (((acc * acc % prime) * b % prime) ^ 2 ^ n * b ^ (e % 2 ^ n)) % prime
+        _ = (((acc * acc % prime) * b) ^ 2 ^ n * b ^ (e % 2 ^ n)) % prime := by
+              rw [Nat.mul_mod, hpow _ (2 ^ n), ← Nat.mul_mod]
+        _ = ((acc * acc % prime) ^ 2 ^ n * (b ^ 2 ^ n * b ^ (e % 2 ^ n))) % prime := by
+              rw [Nat.mul_pow, Nat.mul_assoc]
+        _ = ((acc * acc) ^ 2 ^ n * (b ^ 2 ^ n * b ^ (e % 2 ^ n))) % prime := by
+              rw [Nat.mul_mod ((acc * acc % prime) ^ 2 ^ n), hpow _ (2 ^ n), ← Nat.mul_mod]
+        _ = (acc ^ (2 ^ n * 2) * b ^ (e % 2 ^ n + 2 ^ n)) % prime := by
+              rw [← Nat.pow_two, ← Nat.pow_mul, show 2 * 2 ^ n = 2 ^ n * 2 by omega,
+                ← Nat.pow_add, Nat.add_comm (2 ^ n)]
+    · rename_i hb
+      have hb0 : e / 2 ^ n % 2 = 0 := by omega
+      rw [ih _ hacc1, hb0, Nat.mul_zero, Nat.add_zero]
+      simp only [Rfc7748.fmul]
+      calc ((acc * acc % prime) ^ 2 ^ n * b ^ (e % 2 ^ n)) % prime
+        _ = ((acc * acc) ^ 2 ^ n * b ^ (e % 2 ^ n)) % prime := by
+              rw [Nat.mul_mod, hpow _ (2 ^ n), ← Nat.mul_mod]
+        _ = (acc ^ (2 ^ n * 2) * b ^ (e % 2 ^ n)) % prime := by
+              rw [← Nat.pow_two, ← Nat.pow_mul, show 2 * 2 ^ n = 2 ^ n * 2 by omega]
+
+/-- `powBits` starting from 1 computes `b ^ (e % 2^n) % prime`. -/
+private theorem powBits_one (b e n : Nat) :
+    Rfc7748.powBits b e n 1 = b ^ (e % 2 ^ n) % prime := by
+  rw [powBits_eq _ _ _ _ (by unfold prime; omega), Nat.one_pow, Nat.one_mul]
+
+/-- `Rfc7748.inv z` is `z ^ (prime - 2) % prime`. -/
+private theorem inv_eq (z : Nat) : Rfc7748.inv z = z ^ (prime - 2) % prime := by
+  have hlt : prime - 2 < 2 ^ 255 := by unfold prime; omega
+  rw [Rfc7748.inv, powBits_one, Nat.mod_eq_of_lt hlt, ← Nat.pow_mod]
+
+/-- Modular product of powers adds exponents. -/
+private theorem mod_pow_mul {x e1 e2 a b : Nat}
+    (ha : a % prime = (x ^ e1) % prime) (hb : b % prime = (x ^ e2) % prime) :
+    (a * b) % prime = (x ^ (e1 + e2)) % prime := by
+  rw [Nat.mul_mod, ha, hb, ← Nat.mul_mod, ← Nat.pow_add]
+
+/-- Modular power by `2^k` multiplies the exponent by `2^k`. -/
+private theorem mod_pow_pow {x e k a : Nat} (ha : a % prime = (x ^ e) % prime) :
+    (a ^ 2 ^ k) % prime = (x ^ (e * 2 ^ k)) % prime := by
+  rw [Nat.pow_mod, ha, ← Nat.pow_mod, ← Nat.pow_mul]
+
+/-- The exponent computed by `feInvert`'s addition chain equals `prime - 2`. -/
+private theorem feInvert_exp_eq :
+    let e31 := 31
+    let e2 := e31 * 2 ^ 5 + e31
+    let e3 := e2 * 2 ^ 10 + e2
+    let e4 := e3 * 2 ^ 20 + e3
+    let e3' := e4 * 2 ^ 10 + e2
+    let e4' := e3' * 2 ^ 50 + e3'
+    let e2' := e4' * 2 ^ 100 + e4'
+    let e4'' := e2' * 2 ^ 50 + e3'
+    e4'' * 2 ^ 5 + 11 = prime - 2 := by
+  unfold prime; omega
 
 -- The inverse of `z`, `z^(p-2)` by the chain of squarings and products that computes the
 -- exponent `2^255 - 21` from `z^11` and `z^(2^5 - 1)`.
 set_option mp.autoProve false in
-public mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
+public mp def feInvert (out : &mut Fe) (z : &Fe)
+    ensures Reduced z → Reduced out' ∧ feVal out' % prime = Rfc7748.inv (feVal z) : Unit := do
   let mut t0 : Fe := .replicate _ 0
   let mut t1 : Fe := .replicate _ 0
   let mut t2 : Fe := .replicate _ 0
@@ -684,20 +883,186 @@ public mp def feInvert (out : &mut Fe) (z : &Fe) : Unit := do
 
 mp prove feInvert by
   mp_vcgen
+  case post =>
+    simp only [feInvert.Post, feMul.Post, feSqN.Post] at *
+    intro hz
+    have hvz : feVal z % prime = (feVal z ^ 1) % prime := by rw [Nat.pow_one]
+    obtain ⟨r2, v2⟩ := h_feMul hz.loose hz.loose
+    have v2' : _ = (feVal z ^ 2) % prime := v2.trans (mod_pow_mul hvz hvz)
+    obtain ⟨r4, v4⟩ := h_feMul_2 r2.loose r2.loose
+    have v4' : _ = (feVal z ^ 4) % prime := v4.trans (mod_pow_mul v2' v2')
+    obtain ⟨r8, v8⟩ := h_feSqN r4
+    have v8' : _ = (feVal z ^ 8) % prime := v8.trans (mod_pow_pow v4')
+    obtain ⟨r9, v9⟩ := h_feMul_3 hz.loose r8.loose
+    have v9' : _ = (feVal z ^ 9) % prime := v9.trans (mod_pow_mul hvz v8')
+    obtain ⟨r11, v11⟩ := h_feMul_4 r2.loose r9.loose
+    have v11' : _ = (feVal z ^ 11) % prime := v11.trans (mod_pow_mul v2' v9')
+    obtain ⟨r22, v22⟩ := h_feMul_5 r11.loose r11.loose
+    have v22' : _ = (feVal z ^ 22) % prime := v22.trans (mod_pow_mul v11' v11')
+    obtain ⟨r31, v31⟩ := h_feMul_6 r9.loose r22.loose
+    have v31' : _ = (feVal z ^ 31) % prime := v31.trans (mod_pow_mul v9' v22')
+    obtain ⟨rs5, vs5⟩ := h_feSqN_2 r31
+    have vs5' := vs5.trans (mod_pow_pow v31')
+    obtain ⟨re2, ve2⟩ := h_feMul_7 rs5.loose r31.loose
+    have ve2' := ve2.trans (mod_pow_mul vs5' v31')
+    obtain ⟨rs10, vs10⟩ := h_feSqN_3 re2
+    have vs10' := vs10.trans (mod_pow_pow ve2')
+    obtain ⟨re3, ve3⟩ := h_feMul_8 rs10.loose re2.loose
+    have ve3' := ve3.trans (mod_pow_mul vs10' ve2')
+    obtain ⟨rs20, vs20⟩ := h_feSqN_4 re3
+    have vs20' := vs20.trans (mod_pow_pow ve3')
+    obtain ⟨re4, ve4⟩ := h_feMul_9 rs20.loose re3.loose
+    have ve4' := ve4.trans (mod_pow_mul vs20' ve3')
+    obtain ⟨rs10b, vs10b⟩ := h_feSqN_5 re4
+    have vs10b' := vs10b.trans (mod_pow_pow ve4')
+    obtain ⟨re3', ve3'⟩ := h_feMul_10 rs10b.loose re2.loose
+    have ve3'' := ve3'.trans (mod_pow_mul vs10b' ve2')
+    obtain ⟨rs50, vs50⟩ := h_feSqN_6 re3'
+    have vs50' := vs50.trans (mod_pow_pow ve3'')
+    obtain ⟨re4', ve4'⟩ := h_feMul_11 rs50.loose re3'.loose
+    have ve4'' := ve4'.trans (mod_pow_mul vs50' ve3'')
+    obtain ⟨rs100, vs100⟩ := h_feSqN_7 re4'
+    have vs100' := vs100.trans (mod_pow_pow ve4'')
+    obtain ⟨re2', ve2''⟩ := h_feMul_12 rs100.loose re4'.loose
+    have ve2''' := ve2''.trans (mod_pow_mul vs100' ve4'')
+    obtain ⟨rs50b, vs50b⟩ := h_feSqN_8 re2'
+    have vs50b' := vs50b.trans (mod_pow_pow ve2''')
+    obtain ⟨re4'', ve4''⟩ := h_feMul_13 rs50b.loose re3'.loose
+    have ve4''' := ve4''.trans (mod_pow_mul vs50b' ve3'')
+    obtain ⟨rs5b, vs5b⟩ := h_feSqN_9 re4''
+    have vs5b' := vs5b.trans (mod_pow_pow ve4''')
+    obtain ⟨rout, vout⟩ := h_feMul_14 rs5b.loose r11.loose
+    refine ⟨rout, ?_⟩
+    rw [vout.trans (mod_pow_mul vs5b' v11'), feInvert_exp_eq, ← inv_eq]
   all_goals first
     | exact True.intro
     | (simp only [feSqN.Pre]; decide)
     | (exfalso; (try simp only [Scalar.toNat_usize, Scalar.bound_usize] at *); omega)
 
+/-- Any list of bytes as a little-endian number is below `256 ^ l.length`. -/
+private theorem leNum_lt {l : List Nat} (hl : ∀ x ∈ l, x < 256) :
+    Rfc8439.leNum l < 256 ^ l.length := by
+  induction l with
+  | nil => simp [Rfc8439.leNum]
+  | cons a t ih =>
+    have ha := hl a (by simp)
+    have ht := ih (fun x hx => hl x (by simp [hx]))
+    simp only [Rfc8439.leNum, List.foldr_cons, List.length_cons, Nat.pow_succ'] at *
+    omega
+
+/-- The prefix and suffix bytes of a list read their quotient and remainder by `2 ^ (8 * k)`. -/
+public theorem leNum_take_drop_eq (l : List Nat) (hl : ∀ x ∈ l, x < 256) (k : Nat) :
+    Rfc8439.leNum (l.take k) = Rfc8439.leNum l % 2 ^ (8 * k) ∧
+    Rfc8439.leNum (l.drop k) = Rfc8439.leNum l / 2 ^ (8 * k) := by
+  have heq : l.take k ++ l.drop k = l := List.take_append_drop k l
+  have hlt : Rfc8439.leNum (l.take k) < 256 ^ (l.take k).length :=
+    leNum_lt (fun x hx => hl x (List.mem_of_mem_take hx))
+  have hpowk : 256 ^ k = 2 ^ (8 * k) := by rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul]
+  have hcat := congrArg Rfc8439.leNum heq
+  rw [Rfc8439.leNum_append] at hcat
+  by_cases hk : k ≤ l.length
+  · have hl_eq : (l.take k).length = k := List.length_take_of_le hk
+    rw [hl_eq, hpowk] at hlt hcat
+    rw [← hcat, Nat.add_mul_mod_self_left, Nat.add_mul_div_left _ _ (Nat.two_pow_pos _),
+      Nat.mod_eq_of_lt hlt, Nat.div_eq_of_lt hlt, Nat.zero_add]
+    exact ⟨rfl, rfl⟩
+  · have ht : l.take k = l := List.take_of_length_le (by omega)
+    have hd : l.drop k = [] := List.drop_of_length_le (by omega)
+    have hltl : Rfc8439.leNum l < 2 ^ (8 * k) := by
+      have := leNum_lt hl
+      have : 256 ^ l.length < 256 ^ k := Nat.pow_lt_pow_right (by decide) (by omega)
+      omega
+    rw [ht, hd, Rfc8439.leNum]
+    exact ⟨(Nat.mod_eq_of_lt hltl).symm, (Nat.div_eq_of_lt hltl).symm⟩
+
+/-- Four consecutive bytes from `s` form the 32-bit chunk at byte offset `b`. -/
+private theorem take4_leNum (s : Vector UInt8 32) (b : Nat) (hb : b ≤ 28) :
+    s[b]!.toNat + 2 ^ 8 * s[b + 1]!.toNat + 2 ^ 16 * s[b + 2]!.toNat +
+      2 ^ 24 * s[b + 3]!.toNat =
+      (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * b)) % 2 ^ 32 := by
+  let l := s.toList.map UInt8.toNat
+  have hl : ∀ x ∈ l, x < 256 := by
+    intro x hx
+    simp only [l, List.mem_map] at hx
+    obtain ⟨u, _, rfl⟩ := hx
+    exact u.toNat_lt
+  have hdrop := (leNum_take_drop_eq l hl b).2
+  have hdrop_mem : ∀ x ∈ l.drop b, x < 256 := fun x hx => hl x (List.mem_of_mem_drop hx)
+  have htake := (leNum_take_drop_eq (l.drop b) hdrop_mem 4).1
+  rw [hdrop, show (8 * 4 : Nat) = 32 by decide] at htake
+  have htake_list : (l.drop b).take 4 =
+      [s[b]!.toNat, s[b + 1]!.toNat, s[b + 2]!.toNat, s[b + 3]!.toNat] := by
+    apply List.ext_getElem
+    · simp only [l, List.length_take, List.length_drop, List.length_map, Vector.length_toList,
+        List.length_cons, List.length_nil]
+      omega
+    · intro j hj1 _
+      simp only [List.length_take, List.length_drop, l, List.length_map, Vector.length_toList] at hj1
+      rw [List.getElem_take, List.getElem_drop, List.getElem_map, Vector.getElem_toList]
+      match j, hj1 with
+      | 0, _ => rw [getElem!_pos s b (by omega)]; rfl
+      | 1, _ => rw [getElem!_pos s (b + 1) (by omega)]; rfl
+      | 2, _ => rw [getElem!_pos s (b + 2) (by omega)]; rfl
+      | 3, _ => rw [getElem!_pos s (b + 3) (by omega)]; rfl
+  rw [htake_list] at htake
+  have h4 : Rfc8439.leNum [s[b]!.toNat, s[b + 1]!.toNat, s[b + 2]!.toNat, s[b + 3]!.toNat] =
+      s[b]!.toNat + 2 ^ 8 * s[b + 1]!.toNat + 2 ^ 16 * s[b + 2]!.toNat +
+        2 ^ 24 * s[b + 3]!.toNat := by
+    simp only [Rfc8439.leNum, List.foldr_cons, List.foldr_nil]
+    have hb0 : s[b]!.toNat < 256 := by rw [getElem!_pos s b (by omega)]; exact (s[b]).toNat_lt
+    have hb1 : s[b + 1]!.toNat < 256 := by rw [getElem!_pos s (b + 1) (by omega)]; exact (s[b + 1]).toNat_lt
+    have hb2 : s[b + 2]!.toNat < 256 := by rw [getElem!_pos s (b + 2) (by omega)]; exact (s[b + 2]).toNat_lt
+    have hb3 : s[b + 3]!.toNat < 256 := by rw [getElem!_pos s (b + 3) (by omega)]; exact (s[b + 3]).toNat_lt
+    omega
+  rw [← h4, ← htake]
+
+/-- Joining a low word with a high word shifted left by `k` when `x < 2^k`. -/
+private theorem toNat_or_shl_mask (x y : UInt64) (k : UInt64) (hk : k.toNat < 64)
+    (hx : x.toNat < 2 ^ k.toNat) :
+    (x ||| (y <<< k)).toNat = x.toNat + (y.toNat % 2 ^ (64 - k.toNat)) * 2 ^ k.toNat := by
+  have hpow : 2 ^ 64 = 2 ^ (64 - k.toNat) * 2 ^ k.toNat := by rw [← Nat.pow_add]; congr 1; omega
+  have hmod : (y.toNat * 2 ^ k.toNat) % 2 ^ 64 = (y.toNat % 2 ^ (64 - k.toNat)) * 2 ^ k.toNat := by
+    rw [hpow, Nat.mul_mod_mul_right]
+  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, Nat.mod_eq_of_lt hk, Nat.shiftLeft_eq, hmod,
+    Nat.mul_comm _ (2 ^ k.toNat), Nat.or_comm, ← Nat.two_pow_add_eq_or_of_lt hx, Nat.add_comm]
+
 -- The little-endian word of the four bytes of `s` from `b`.
 set_option mp.autoProve false in
-mp def load4 (s : &Arr UInt8 32) (b : usize) requires b ≤ 28 : UInt64 :=
+mp def load4 (s : &Arr UInt8 32) (b : usize) requires b ≤ 28
+    ensures result = (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * b)) % 2 ^ 32 :
+    UInt64 :=
   s[b].toUInt64 ||| (s[b + 1].toUInt64 <<< 8) ||| (s[b + 2].toUInt64 <<< 16) |||
     (s[b + 3].toUInt64 <<< 24)
 
 mp prove load4 by
   mp_vcgen
-  all_goals try simp only [load4.Pre, load4.Post, Scalar.toNat_usize, Scalar.bound_usize,
+  case post =>
+    simp only [load4.Pre, load4.Post, Scalar.toNat_usize] at *
+    have h0 : s[b].toNat < 256 := (s[b]).toNat_lt
+    have h1 : s[b + 1].toNat < 256 := (s[b + 1]).toNat_lt
+    have h2 : s[b + 2].toNat < 256 := (s[b + 2]).toNat_lt
+    have h3 : s[b + 3].toNat < 256 := (s[b + 3]).toNat_lt
+    have t1 : (s[b].toUInt64 ||| (s[b + 1].toUInt64 <<< 8)).toNat =
+        s[b].toNat + 2 ^ 8 * s[b + 1].toNat := by
+      rw [toNat_or_shl_mask _ _ 8 (by decide) (by rw [UInt8.toNat_toUInt64]; exact h0)]
+      simp only [UInt8.toNat_toUInt64, UInt64.reduceToNat,
+        Nat.mod_eq_of_lt (by omega : s[b + 1].toNat < 2 ^ (64 - 8))]
+      omega
+    have t2 : ((s[b].toUInt64 ||| (s[b + 1].toUInt64 <<< 8)) |||
+        (s[b + 2].toUInt64 <<< 16)).toNat =
+        s[b].toNat + 2 ^ 8 * s[b + 1].toNat + 2 ^ 16 * s[b + 2].toNat := by
+      rw [toNat_or_shl_mask _ _ 16 (by decide) (by rw [t1]; simp only [UInt64.reduceToNat]; omega), t1]
+      simp only [UInt8.toNat_toUInt64, UInt64.reduceToNat,
+        Nat.mod_eq_of_lt (by omega : s[b + 2].toNat < 2 ^ (64 - 16))]
+      omega
+    rw [toNat_or_shl_mask _ _ 24 (by decide) (by rw [t2]; simp only [UInt64.reduceToNat]; omega), t2]
+    simp only [UInt8.toNat_toUInt64, UInt64.reduceToNat,
+      Nat.mod_eq_of_lt (by omega : s[b + 3].toNat < 2 ^ (64 - 24))]
+    rw [← getElem!_pos s b (by omega), ← getElem!_pos s (b + 1) (by omega),
+      ← getElem!_pos s (b + 2) (by omega), ← getElem!_pos s (b + 3) (by omega),
+      ← take4_leNum s b (by omega)]
+    omega
+  all_goals try simp only [load4.Pre, Scalar.toNat_usize, Scalar.bound_usize,
     Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *
   all_goals first
     | exact True.intro
@@ -706,22 +1071,42 @@ mp prove load4 by
 
 -- The little-endian word of the eight bytes of `s` from `b`.
 set_option mp.autoProve false in
-mp def load8 (s : &Arr UInt8 32) (b : usize) requires b ≤ 24 : UInt64 :=
+mp def load8 (s : &Arr UInt8 32) (b : usize) requires b ≤ 24
+    ensures result = (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * b)) % 2 ^ 64 :
+    UInt64 :=
   load4 (&s) b ||| (load4 (&s) (b + 4) <<< 32)
 
 mp prove load8 by
   mp_vcgen
-  all_goals try simp only [load8.Pre, load8.Post, load4.Pre, Scalar.toNat_usize,
+  case post =>
+    simp only [load8.Pre, load8.Post, load4.Post, Scalar.toNat_usize] at *
+    rw [toNat_or_shl_mask _ _ 32 (by decide)
+      (by rw [h_load4]; simp only [UInt64.reduceToNat]; exact Nat.mod_lt _ (by decide))]
+    rw [h_load4, h_load4_2]
+    simp only [UInt64.reduceToNat]
+    rw [Nat.mod_eq_of_lt (Nat.mod_lt _ (by decide) : _ % 2 ^ 32 < 2 ^ (64 - 32))]
+    rw [show 8 * (b + 4) = 8 * b + 32 by omega, Nat.pow_add, ← Nat.div_div_eq_div_mul,
+      show (2 : Nat) ^ 64 = 2 ^ 32 * 2 ^ 32 by decide, Nat.mod_mul]
+    omega
+  all_goals try simp only [load8.Pre, load4.Pre, Scalar.toNat_usize,
     Scalar.bound_usize, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *
   all_goals first
     | exact True.intro
     | omega
     | (exfalso; omega)
 
+/-- Extracting 51 bits starting at shift `r` from a 64-bit chunk of `N` shifted by `k`. -/
+private theorem div_pow_mod_div_mod (N k r : Nat) (hr : r + 51 ≤ 64) :
+    ((N / 2 ^ k) % 2 ^ 64 / 2 ^ r) % 2 ^ 51 = (N / 2 ^ (k + r)) % 2 ^ 51 := by
+  have hpow : 2 ^ 64 = (2 ^ 51 * 2 ^ (64 - r - 51)) * 2 ^ r := by
+    rw [← Nat.pow_add, ← Nat.pow_add]; congr 1; omega
+  rw [hpow, Nat.mod_mul_left_div_self, Nat.div_div_eq_div_mul, ← Nat.pow_add, Nat.mod_mul_right_mod]
+
 -- The field element of the u-coordinate `s`, its top bit masked: each limb cut from the eight
 -- bytes that hold it. Limb `i` starts at bit `51 i`, which is bit `51 i % 8` of byte `51 i / 8`.
 set_option mp.autoProve false in
-public mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32) : Unit := do
+public mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32)
+    ensures Reduced h' ∧ feVal h' = Rfc7748.decodeU (s.toList.map UInt8.toNat) : Unit := do
   h[0] := load8 (&s) 0 &&& limbMask
   h[1] := (load8 (&s) 6 >>> 3) &&& limbMask
   h[2] := (load8 (&s) 12 >>> 6) &&& limbMask
@@ -730,18 +1115,185 @@ public mp def feDecode (h : &mut Fe) (s : &Arr UInt8 32) : Unit := do
 
 mp prove feDecode by
   mp_vcgen
-  all_goals try simp only [feDecode.Pre, feDecode.Post, load8.Pre, Scalar.toNat_u64,
-    UInt64.reduceToNat] at *
+  case post =>
+    simp only [feDecode.Post, Reduced, feVal, Vector.getElem_set,
+      Nat.reduceEqDiff, ↓reduceIte, Rfc7748.decodeU]
+    have shr (x k : UInt64) (hk : k.toNat < 64) : (x >>> k).toNat = x.toNat / 2 ^ k.toNat := by
+      simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, Nat.mod_eq_of_lt hk]
+    have hm (x : UInt64) : (x &&& 2251799813685247).toNat = x.toNat % 2 ^ 51 := toNat_mask51 x
+    rw [hm, hm, hm, hm, hm,
+      shr _ 3 (by decide), shr _ 6 (by decide), shr _ 1 (by decide), shr _ 12 (by decide),
+      h_load8, h_load8_2, h_load8_3, h_load8_4, h_load8_5]
+    simp only [UInt64.reduceToNat]
+    have d0 : ((Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * 0)) % 2 ^ 64) % 2 ^ 51 =
+        Rfc8439.leNum (s.toList.map UInt8.toNat) % 2 ^ 51 := by
+      simpa using div_pow_mod_div_mod (Rfc8439.leNum (s.toList.map UInt8.toNat)) 0 0 (by decide)
+    have d1 : ((Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * 6)) % 2 ^ 64 / 2 ^ 3) % 2 ^ 51 =
+        (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ 51) % 2 ^ 51 :=
+      div_pow_mod_div_mod _ (8 * 6) 3 (by decide)
+    have d2 : ((Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * 12)) % 2 ^ 64 / 2 ^ 6) % 2 ^ 51 =
+        (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ 102) % 2 ^ 51 :=
+      div_pow_mod_div_mod _ (8 * 12) 6 (by decide)
+    have d3 : ((Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * 19)) % 2 ^ 64 / 2 ^ 1) % 2 ^ 51 =
+        (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ 153) % 2 ^ 51 :=
+      div_pow_mod_div_mod _ (8 * 19) 1 (by decide)
+    have d4 : ((Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ (8 * 24)) % 2 ^ 64 / 2 ^ 12) % 2 ^ 51 =
+        (Rfc8439.leNum (s.toList.map UInt8.toNat) / 2 ^ 204) % 2 ^ 51 :=
+      div_pow_mod_div_mod _ (8 * 24) 12 (by decide)
+    rw [d0, d1, d2, d3, d4]
+    refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
+    simp only [val]; omega
+  all_goals try simp only [feDecode.Pre, load8.Pre, Scalar.toNat_u64, UInt64.reduceToNat] at *
   all_goals first
     | exact True.intro
     | decide
     | (exfalso; omega)
 
+/-- The canonical carry subtraction in `feEncode` gives limbs `< 2^51` and number `feVal f % prime`. -/
+private theorem feEncode_limbs_spec (f0 f1 f2 f3 f4 : Nat)
+    (hf : f0 < 2 ^ 51 ∧ f1 ≤ 2 ^ 51 ∧ f2 < 2 ^ 51 ∧ f3 < 2 ^ 51 ∧ f4 < 2 ^ 51) :
+    let q0 := (f0 + 19) / 2 ^ 51
+    let q1 := (f1 + q0) / 2 ^ 51
+    let q2 := (f2 + q1) / 2 ^ 51
+    let q3 := (f3 + q2) / 2 ^ 51
+    let q4 := (f4 + q3) / 2 ^ 51
+    let a0 := f0 + 19 * q4
+    let a1 := f1 + a0 / 2 ^ 51
+    let a2 := f2 + a1 / 2 ^ 51
+    let a3 := f3 + a2 / 2 ^ 51
+    let a4 := f4 + a3 / 2 ^ 51
+    let h0 := a0 % 2 ^ 51
+    let h1 := a1 % 2 ^ 51
+    let h2 := a2 % 2 ^ 51
+    let h3 := a3 % 2 ^ 51
+    let h4 := a4 % 2 ^ 51
+    (h0 < 2 ^ 51 ∧ h1 < 2 ^ 51 ∧ h2 < 2 ^ 51 ∧ h3 < 2 ^ 51 ∧ h4 < 2 ^ 51) ∧
+    val h0 h1 h2 h3 h4 = val f0 f1 f2 f3 f4 % prime := by
+  dsimp only
+  refine ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
+  let q0 := (f0 + 19) / 2 ^ 51
+  let q1 := (f1 + q0) / 2 ^ 51
+  let q2 := (f2 + q1) / 2 ^ 51
+  let q3 := (f3 + q2) / 2 ^ 51
+  let q4 := (f4 + q3) / 2 ^ 51
+  have hq4_cases : q4 = 0 ∨ q4 = 1 := by omega
+  rcases hq4_cases with hq4 | hq4
+  · have hq4' : (f4 + (f3 + (f2 + (f1 + (f0 + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 = 0 := hq4
+    rw [hq4']
+    have hc0 : (f0 + 19 * 0) / 2 ^ 51 = 0 := by omega
+    have hc1 : (f1 + 0) / 2 ^ 51 ≤ q1 := by omega
+    have hc2 : (f2 + (f1 + 0) / 2 ^ 51) / 2 ^ 51 ≤ q2 := by omega
+    have hc3 : (f3 + (f2 + (f1 + 0) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 ≤ q3 := by omega
+    have hc4 : (f4 + (f3 + (f2 + (f1 + 0) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 = 0 := by omega
+    have hlt_p : val f0 f1 f2 f3 f4 < prime := by simp only [val, prime] at *; omega
+    rw [Nat.mod_eq_of_lt hlt_p]
+    simp only [val] at *; omega
+  · have hq4' : (f4 + (f3 + (f2 + (f1 + (f0 + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 = 1 := hq4
+    rw [hq4']
+    have hge_p : prime ≤ val f0 f1 f2 f3 f4 ∧ val f0 f1 f2 f3 f4 < 2 * prime := by
+      simp only [val, prime] at *; omega
+    have hmod_p : val f0 f1 f2 f3 f4 % prime = val f0 f1 f2 f3 f4 - prime := by
+      rw [Nat.mod_eq_sub_mod hge_p.1, Nat.mod_eq_of_lt (by omega)]
+    rw [hmod_p]
+    simp only [val, prime] at *; omega
+
+/-- Packing five 51-bit limbs into four 64-bit words preserves `val`. -/
+private theorem feEncode_pack_spec (h0 h1 h2 h3 h4 : UInt64)
+    (hh : h0.toNat < 2 ^ 51 ∧ h1.toNat < 2 ^ 51 ∧ h2.toNat < 2 ^ 51 ∧
+      h3.toNat < 2 ^ 51 ∧ h4.toNat < 2 ^ 51) :
+    let w0 := h0 ||| (h1 <<< 51)
+    let w1 := (h1 >>> 13) ||| (h2 <<< 38)
+    let w2 := (h2 >>> 26) ||| (h3 <<< 25)
+    let w3 := (h3 >>> 39) ||| (h4 <<< 12)
+    w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat =
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat := by
+  have shr13 : (h1 >>> 13).toNat = h1.toNat / 2 ^ 13 := by
+    simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  have shr26 : (h2 >>> 26).toNat = h2.toNat / 2 ^ 26 := by
+    simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  have shr39 : (h3 >>> 39).toNat = h3.toNat / 2 ^ 39 := by
+    simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  dsimp only
+  rw [toNat_or_shl_mask h0 h1 51 (by decide) (by simp only [UInt64.reduceToNat]; omega)]
+  rw [toNat_or_shl_mask (h1 >>> 13) h2 38 (by decide) (by simp only [shr13, UInt64.reduceToNat]; omega)]
+  rw [toNat_or_shl_mask (h2 >>> 26) h3 25 (by decide) (by simp only [shr26, UInt64.reduceToNat]; omega)]
+  rw [toNat_or_shl_mask (h3 >>> 39) h4 12 (by decide) (by simp only [shr39, UInt64.reduceToNat]; omega)]
+  rw [shr13, shr26, shr39]
+  simp only [UInt64.reduceToNat, val]; omega
+
+/-- Byte `r` of a 64-bit word cut by `((w >>> (r * 8)) &&& 255).toUInt8`. -/
+private theorem byte_of_word (w : UInt64) (r : Nat) (hr : r < 8) :
+    ((w >>> (r.toUInt64 * 8)) &&& 255).toUInt8.toNat = (w.toNat / 2 ^ (8 * r)) % 256 := by
+  have hsh : (r.toUInt64 * 8).toNat = 8 * r := by
+    simp only [UInt64.toNat_mul, UInt64.toNat_ofNat', UInt64.reduceToNat]
+    omega
+  rw [UInt64.toNat_toUInt8, Nat.mod_eq_of_lt (by rw [UInt64.toNat_and]; exact Lib.and_255_lt _),
+    UInt64.toNat_and, UInt64.toNat_shiftRight, show (255 : UInt64).toNat = 2 ^ 8 - 1 from rfl,
+    Nat.and_two_pow_sub_one_eq_mod, hsh, Nat.mod_eq_of_lt (by omega : 8 * r < 64),
+    Nat.shiftRight_eq_div_pow]
+
+/-- Byte `r` (`r < 8`) of `w + 2^64 * hi` matches byte `r` of `w`. -/
+private theorem word_byte_eq (w hi r : Nat) (hr : r < 8) :
+    ((w + 2 ^ 64 * hi) / 2 ^ (8 * r)) % 256 = (w / 2 ^ (8 * r)) % 256 := by
+  have hpow : 2 ^ 64 = 2 ^ (8 * r) * (256 * 2 ^ (56 - 8 * r)) := by
+    rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_add, ← Nat.pow_add]; congr 1; omega
+  rw [hpow, Nat.mul_assoc (2 ^ (8 * r)), Nat.add_mul_div_left _ _ (Nat.two_pow_pos _),
+    Nat.mul_assoc 256, Nat.add_mul_mod_self_left]
+
+/-- Extracting byte `j < 32` from four packed 64-bit words. -/
+private theorem four_words_byte (w0 w1 w2 w3 : UInt64) (j : Nat) (hj : j < 32) :
+    (w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat) / 2 ^ (8 * j) % 256 =
+      if j < 8 then w0.toNat / 2 ^ (8 * j) % 256
+      else if j < 16 then w1.toNat / 2 ^ (8 * (j - 8)) % 256
+      else if j < 24 then w2.toNat / 2 ^ (8 * (j - 16)) % 256
+      else w3.toNat / 2 ^ (8 * (j - 24)) % 256 := by
+  have hw0 := w0.toNat_lt
+  have hw1 := w1.toNat_lt
+  have hw2 := w2.toNat_lt
+  have hw3 := w3.toNat_lt
+  by_cases h8 : j < 8
+  · simp only [h8, ↓reduceIte]
+    rw [show w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat =
+      w0.toNat + 2 ^ 64 * (w1.toNat + 2 ^ 64 * w2.toNat + 2 ^ 128 * w3.toNat) by omega,
+      word_byte_eq _ _ j h8]
+  · simp only [h8, ↓reduceIte]
+    by_cases h16 : j < 16
+    · simp only [h16, ↓reduceIte]
+      rw [show 8 * j = 64 + 8 * (j - 8) by omega, Nat.pow_add, ← Nat.div_div_eq_div_mul]
+      have hd : (w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat) / 2 ^ 64 =
+          w1.toNat + 2 ^ 64 * (w2.toNat + 2 ^ 64 * w3.toNat) := by
+        rw [show w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat =
+          w0.toNat + 2 ^ 64 * (w1.toNat + 2 ^ 64 * (w2.toNat + 2 ^ 64 * w3.toNat)) by omega,
+          Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hw0, Nat.zero_add]
+      rw [hd, word_byte_eq _ _ (j - 8) (by omega)]
+    · simp only [h16, ↓reduceIte]
+      by_cases h24 : j < 24
+      · simp only [h24, ↓reduceIte]
+        rw [show 8 * j = 128 + 8 * (j - 16) by omega, Nat.pow_add, ← Nat.div_div_eq_div_mul]
+        have hd : (w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat) / 2 ^ 128 =
+            w2.toNat + 2 ^ 64 * w3.toNat := by
+          have hb01 : w0.toNat + 2 ^ 64 * w1.toNat < 2 ^ 128 := by omega
+          rw [show w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat =
+            (w0.toNat + 2 ^ 64 * w1.toNat) + 2 ^ 128 * (w2.toNat + 2 ^ 64 * w3.toNat) by omega,
+            Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hb01, Nat.zero_add]
+        rw [hd, word_byte_eq _ _ (j - 16) (by omega)]
+      · simp only [h24, ↓reduceIte]
+        rw [show 8 * j = 192 + 8 * (j - 24) by omega, Nat.pow_add, ← Nat.div_div_eq_div_mul]
+        have hd : (w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat) / 2 ^ 192 =
+            w3.toNat := by
+          have hb012 : w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat < 2 ^ 192 := by omega
+          rw [show w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat + 2 ^ 192 * w3.toNat =
+            (w0.toNat + 2 ^ 64 * w1.toNat + 2 ^ 128 * w2.toNat) + 2 ^ 192 * w3.toNat by omega,
+            Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hb012, Nat.zero_add]
+        rw [hd]
+
 -- The 32 bytes of the reduced element `f` modulo the prime. The carries of `f + 19` give `q`,
 -- which is 1 exactly when `f` is at least the prime, and `f + 19 q` carried with its top carry
 -- dropped is `f - q p`. The limbs are then packed into four words.
 set_option mp.autoProve false in
-public mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
+public mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe)
+    ensures Reduced f →
+      out'.toList.map UInt8.toNat = Rfc8439.leBytes 32 (feVal f % prime) : Unit := do
   let mut h0 := f[0]
   let mut h1 := f[1]
   let mut h2 := f[2]
@@ -767,7 +1319,12 @@ public mp def feEncode (out : &mut Arr (Secret UInt8) 32) (f : &Fe) : Unit := do
   let w1 := (h1 >>> 13) ||| (h2 <<< 38)
   let w2 := (h2 >>> 26) ||| (h3 <<< 25)
   let w3 := (h3 >>> 39) ||| (h4 <<< 12)
-  for i in 0...<8 invariant _ _ => True do
+  for i in 0...<8 invariant pref _ =>
+      ∀ j, j < pref.length →
+        out'[j]!.toNat = w0.toNat / 2 ^ (8 * j) % 256 ∧
+        out'[j + 8]!.toNat = w1.toNat / 2 ^ (8 * j) % 256 ∧
+        out'[j + 16]!.toNat = w2.toNat / 2 ^ (8 * j) % 256 ∧
+        out'[j + 24]!.toNat = w3.toNat / 2 ^ (8 * j) % 256 do
     let sh := i.toUInt64 * 8
     out[i] := ((w0 >>> sh) &&& 255).toUInt8
     out[i + 8] := ((w1 >>> sh) &&& 255).toUInt8
@@ -779,9 +1336,7 @@ private theorem u64_and_255_lt (x : UInt64) : (x &&& 255).toNat < 256 := by
 
 mp prove feEncode by
   mp_vcgen
-  -- each byte cut from a word is below 256, and each shift below 64
-  all_goals first
-    | exact True.intro
+  all_goals try first
     | (exfalso; simp only [Scalar.toNat_u64, u64_and_255_lt, not_true_eq_false] at *; done)
     | (exfalso
        (try simp only [Scalar.toNat_u64, u64_and_255_lt] at *)
@@ -789,6 +1344,130 @@ mp prove feEncode by
        (try simp only [Range.toList, Scalar.toNat_usize, Scalar.bound,
          sizeMax, UInt64.toNat_mul, UInt64.toNat_ofNat', UInt64.reduceToNat] at *)
        omega)
+  mp_case loop_entry.i =>
+    exact absurd ‹_ < [].length› (by simp only [List.length_nil]; exact Nat.not_lt_zero _)
+  mp_case loop_step.i =>
+    obtain ⟨rfl, hsp⟩ := Range.split_usize (n := 8) hsplit
+    intro j hj
+    simp only [List.length_append, List.length_singleton] at hj
+    by_cases hjp : j < pref.length
+    · obtain ⟨h0, h1, h2, h3⟩ := hinv j hjp
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · rw [getElem!_pos _ j (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), ← getElem!_pos _ j (by omega)]; exact h0
+      · rw [getElem!_pos _ (j + 8) (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), ← getElem!_pos _ (j + 8) (by omega)]; exact h1
+      · rw [getElem!_pos _ (j + 16) (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), ← getElem!_pos _ (j + 16) (by omega)]; exact h2
+      · rw [getElem!_pos _ (j + 24) (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), ← getElem!_pos _ (j + 24) (by omega)]; exact h3
+    · have hjeq : j = pref.length := by omega
+      subst hjeq
+      refine ⟨?_, ?_, ?_, ?_⟩
+      · rw [getElem!_pos _ pref.length (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_pos rfl]
+        exact byte_of_word _ pref.length (by omega)
+      · rw [getElem!_pos _ (pref.length + 8) (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_neg (by omega), Vector.getElem_set, if_pos rfl]
+        exact byte_of_word _ pref.length (by omega)
+      · rw [getElem!_pos _ (pref.length + 16) (by omega), Vector.getElem_set, if_neg (by omega),
+          Vector.getElem_set, if_pos rfl]
+        exact byte_of_word _ pref.length (by omega)
+      · rw [getElem!_pos _ (pref.length + 24) (by omega), Vector.getElem_set, if_pos rfl]
+        exact byte_of_word _ pref.length (by omega)
+  mp_case loop_exit.i =>
+    simp only [feEncode.Post, Range.toList, List.length_map, List.length_range',
+      Scalar.toNat_usize] at *
+    intro hf
+    obtain ⟨hf0, hf1, hf2, hf3, hf4⟩ := hf
+    let q0u : UInt64 := (f[0] + 19) >>> 51
+    let q1u : UInt64 := (f[1] + q0u) >>> 51
+    let q2u : UInt64 := (f[2] + q1u) >>> 51
+    let q3u : UInt64 := (f[3] + q2u) >>> 51
+    let q4u : UInt64 := (f[4] + q3u) >>> 51
+    have hq0 : q0u.toNat = (f[0].toNat + 19) / 2 ^ 51 := by
+      simp only [q0u, toNat_shr51, UInt64.toNat_add, UInt64.reduceToNat]
+      rw [Nat.mod_eq_of_lt (by omega)]
+    have hq1 : q1u.toNat = (f[1].toNat + (f[0].toNat + 19) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [q1u, toNat_shr51, UInt64.toNat_add, hq0]; rw [Nat.mod_eq_of_lt (by omega)]
+    have hq2 : q2u.toNat =
+        (f[2].toNat + (f[1].toNat + (f[0].toNat + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [q2u, toNat_shr51, UInt64.toNat_add, hq1]; rw [Nat.mod_eq_of_lt (by omega)]
+    have hq3 : q3u.toNat =
+        (f[3].toNat + (f[2].toNat + (f[1].toNat + (f[0].toNat + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [q3u, toNat_shr51, UInt64.toNat_add, hq2]; rw [Nat.mod_eq_of_lt (by omega)]
+    have hq4 : q4u.toNat =
+        (f[4].toNat + (f[3].toNat + (f[2].toNat + (f[1].toNat + (f[0].toNat + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [q4u, toNat_shr51, UInt64.toNat_add, hq3]; rw [Nat.mod_eq_of_lt (by omega)]
+    have hq4_le : q4u.toNat ≤ 1 := by rw [hq4]; omega
+    let a0u : UInt64 := f[0] + 19 * q4u
+    let a1u : UInt64 := f[1] + a0u >>> 51
+    let a2u : UInt64 := f[2] + a1u >>> 51
+    let a3u : UInt64 := f[3] + a2u >>> 51
+    let a4u : UInt64 := f[4] + a3u >>> 51
+    have ha0 : a0u.toNat = f[0].toNat + 19 * q4u.toNat := by
+      simp only [a0u, UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat]
+      rw [Nat.mod_eq_of_lt (by omega : 19 * q4u.toNat < 2 ^ 64), Nat.mod_eq_of_lt (by omega)]
+    have ha1 : a1u.toNat = f[1].toNat + (f[0].toNat + 19 * q4u.toNat) / 2 ^ 51 := by
+      simp only [a1u, UInt64.toNat_add, toNat_shr51, ha0]; rw [Nat.mod_eq_of_lt (by omega)]
+    have ha2 : a2u.toNat =
+        f[2].toNat + (f[1].toNat + (f[0].toNat + 19 * q4u.toNat) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [a2u, UInt64.toNat_add, toNat_shr51, ha1]; rw [Nat.mod_eq_of_lt (by omega)]
+    have ha3 : a3u.toNat =
+        f[3].toNat + (f[2].toNat + (f[1].toNat + (f[0].toNat + 19 * q4u.toNat) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [a3u, UInt64.toNat_add, toNat_shr51, ha2]; rw [Nat.mod_eq_of_lt (by omega)]
+    have ha4 : a4u.toNat =
+        f[4].toNat + (f[3].toNat + (f[2].toNat + (f[1].toNat + (f[0].toNat + 19 * q4u.toNat) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51 := by
+      simp only [a4u, UInt64.toNat_add, toNat_shr51, ha3]; rw [Nat.mod_eq_of_lt (by omega)]
+    obtain ⟨hh_b, hval⟩ := feEncode_limbs_spec f[0].toNat f[1].toNat f[2].toNat f[3].toNat f[4].toNat
+      ⟨hf0, hf1, hf2, hf3, hf4⟩
+    have hm (x : UInt64) : (x &&& 2251799813685247).toNat = x.toNat % 2 ^ 51 := toNat_mask51 x
+    have hh_u :
+        (a0u &&& 2251799813685247).toNat < 2 ^ 51 ∧
+        (a1u &&& 2251799813685247).toNat < 2 ^ 51 ∧
+        (a2u &&& 2251799813685247).toNat < 2 ^ 51 ∧
+        (a3u &&& 2251799813685247).toNat < 2 ^ 51 ∧
+        (a4u &&& 2251799813685247).toNat < 2 ^ 51 := by
+      rw [hm, hm, hm, hm, hm, ha0, ha1, ha2, ha3, ha4, hq4]
+      exact hh_b
+    have hpack := feEncode_pack_spec (a0u &&& 2251799813685247) (a1u &&& 2251799813685247)
+      (a2u &&& 2251799813685247) (a3u &&& 2251799813685247) (a4u &&& 2251799813685247) hh_u
+    rw [hm, hm, hm, hm, hm, ha0, ha1, ha2, ha3, ha4, hq4, hval] at hpack
+    clear ha0 ha1 ha2 ha3 ha4 hq0 hq1 hq2 hq3 hq4 hq4_le hh_b hval hh_u
+    apply List.ext_getElem (by simp [Rfc8439.length_leBytes])
+    intro j hj1 _
+    simp only [List.length_map, Vector.length_toList] at hj1
+    rw [List.getElem_map, Vector.getElem_toList, ← getElem!_pos _ j hj1]
+    have hget := Rfc8439.getD_leBytes 32 (feVal f % prime) j
+    rw [List.getD_eq_getElem?_getD, getElem?_pos _ j (by simp [Rfc8439.length_leBytes]; omega),
+      Option.getD_some] at hget
+    simp only [hj1, ↓reduceIte] at hget
+    rw [hget, feVal, ← hpack,
+      show (256 : Nat) ^ j = 2 ^ (8 * j) by rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul],
+      four_words_byte _ _ _ _ j hj1]
+    by_cases h8 : j < 8
+    · simp only [h8, ↓reduceIte]; exact (hinv j h8).1
+    · simp only [h8, ↓reduceIte]
+      by_cases h16 : j < 16
+      · simp only [h16, ↓reduceIte]
+        have he := (hinv (j - 8) (by omega)).2.1
+        rw [Nat.sub_add_cancel (by omega : 8 ≤ j)] at he
+        exact he
+      · simp only [h16, ↓reduceIte]
+        by_cases h24 : j < 24
+        · simp only [h24, ↓reduceIte]
+          have he := (hinv (j - 16) (by omega)).2.2.1
+          rw [Nat.sub_add_cancel (by omega : 16 ≤ j)] at he
+          exact he
+        · simp only [h24, ↓reduceIte]
+          have he := (hinv (j - 24) (by omega)).2.2.2
+          rw [Nat.sub_add_cancel (by omega : 24 ≤ j)] at he
+          exact he
 
 end Millipede.Examples.X25519
 

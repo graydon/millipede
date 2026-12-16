@@ -18,7 +18,7 @@ cd "$(dirname "$0")/.."
 lake build Millipede.Object Millipede.Target.X64.Windows Millipede.Tests.PeSamples millipede-e2e millipede-link >/dev/null
 linker=.lake/build/bin/millipede-link
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'WINEPREFIX="$work/wine" wineserver -k >/dev/null 2>&1 || true; rm -rf "$work" 2>/dev/null || true' EXIT
 failures=0
 
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
