@@ -92,16 +92,6 @@ theorem Sources.appendsMeeting {width : Core.Width} {contracts : String → Core
   | empty => intro _ _ _ _ called; cases called
   | add module _ _ _ ih => exact extendEnv_appendsMeeting meets module.fns _ ih
 
-/-- The events up to the first that ends the process are a prefix of the events. -/
-theorem Reactor.cutAtExit_prefix (exits : ExternCall → Bool) :
-    ∀ events, (Reactor.cutAtExit exits events).1 <+: events
-  | [] => List.prefix_refl _
-  | e :: rest => by
-    simp only [Reactor.cutAtExit]
-    split
-    · exact ⟨rest, rfl⟩
-    · exact (List.prefix_cons_inj e).mpr (Reactor.cutAtExit_prefix exits rest)
-
 /-- Events of which none ends the process are cut nowhere. -/
 theorem Reactor.cutAtExit_of_continues {exits : ExternCall → Bool} :
     ∀ {events}, (Reactor.cutAtExit exits events).2 = false →

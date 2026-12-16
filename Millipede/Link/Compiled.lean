@@ -28,7 +28,7 @@ theorem callSites_callees (e : Exp) : (Lower.callSites e).map Prod.fst = e.calle
   induction e using Exp.rec (motive_1 := fun _ => True)
     (motive_3 := fun arms => (Lower.callSites.armSites arms).map Prod.fst = arms.callees) with
   | call callee _ _ => cases callee <;> simp [Lower.callSites, Exp.callees]
-  | _ => simp_all [Lower.callSites, Lower.callSites.armSites, Exp.callees, ExpList.callees]
+  | _ => simp [Lower.callSites, Lower.callSites.armSites, Exp.callees, ExpList.callees, *]
 
 /-- A symbol a term calls at some signature is one of its callees. -/
 theorem mem_callees_of_callSites {e : Exp} {sym : String} {sig : Sig}
@@ -168,15 +168,22 @@ theorem checkCallSigs_mem {scope : CallScope} {fn : Fn} :
           ∃ decl, Decl.find? scope.imports sym = some decl ∧ decl.sig = sig ∧ decl.generic = none
   | [], _, _, _, member => by cases member
   | (sym', sig') :: rest, checked, sym, sig, member => by
-    simp only [checkCallSigs] at checked
-    rcases List.mem_cons.mp member with same | inRest
-    · cases same
-      repeat' split at checked
-      all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
-    · have restOk : checkCallSigs scope fn rest = .ok () := by
-        repeat' split at checked
-        all_goals simp_all [bind, Except.bind, throw, throwThe, MonadExceptOf.throw]
-      exact checkCallSigs_mem restOk sym sig inRest
+    simp only [checkCallSigs, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at checked
+    have ⟨here, restOk⟩ : (((scope.earlier.map fun f => (f.name, f.sig)) ++ scope.instances).lookup sym' =
+          some sig' ∨ ∃ decl, Decl.find? scope.imports sym' = some decl ∧ decl.sig = sig' ∧
+          decl.generic = none) ∧ checkCallSigs scope fn rest = .ok () := by
+      split at checked
+      · split at checked; · cases checked
+        simp only [Decidable.not_not] at *; subst ‹_›; exact ⟨Or.inl ‹_›, checked⟩
+      · split at checked; · cases checked
+        split at checked; · cases checked
+        split at checked; · cases checked
+        simp only [Decidable.not_not] at *; subst ‹_›
+        refine ⟨Or.inr ⟨‹_›, ‹_›, rfl, ?_⟩, checked⟩
+        cases h : (‹Decl›).generic <;> simp_all
+    rcases List.mem_cons.mp member with ⟨rfl, rfl⟩ | inRest
+    · exact here
+    · exact checkCallSigs_mem restOk sym sig inRest
 
 /-- A function whose calls pass `checkFnCalls` calls only functions before it, instances in its
 scope and declarations that are not generic. -/
@@ -266,7 +273,7 @@ structure PartsFacts (toolchain : Toolchain) (imports : List Decl) (module : Mod
 theorem stage_ok {α : Type} {name : String} {result : Except String α} {value : α}
     (ok : stage name result = .ok value) : result = .ok value := by
   unfold stage at ok
-  split at ok <;> simp_all
+  split at ok <;> cases ok; rfl
 
 /-- The compile of a Flat module allocates its linearized form and emits the allocated module. -/
 theorem compileFlatParts_allocate {toolchain : Toolchain} {flatModule : Flat.Module}
@@ -410,12 +417,13 @@ structure CompiledFnFacts (toolchain : Toolchain) (parts : UnitParts toolchain) 
 theorem compiledFn_facts {toolchain : Toolchain} {parts : UnitParts toolchain} {published : Fn}
     {fn : CompiledFn toolchain} (compiled : compiledFn toolchain parts published = .ok fn) :
     CompiledFnFacts toolchain parts published fn := by
-  unfold compiledFn at compiled
-  simp only [bind, Except.bind] at compiled
-  repeat' split at compiled
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw, pure, Except.pure]
-  subst compiled
-  exact ⟨rfl, ‹_›, ‹_›, rfl, stage_ok ‹_›, stage_ok ‹_›⟩
+  simp only [compiledFn, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at compiled
+  split at compiled; rotate_left 1; · cases compiled
+  split at compiled; rotate_left 1; · cases compiled
+  split at compiled; · cases compiled
+  split at compiled; · cases compiled
+  cases compiled; exact ⟨rfl, ‹_›, ‹_›, rfl, stage_ok ‹_›, stage_ok ‹_›⟩
 
 /-- The compiled form of a function is of that function, and its Core term is one of the module
 after the Core passes, of the function's name. -/

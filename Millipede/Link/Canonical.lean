@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.CoreChain
-public import Millipede.Core.LayoutProofs
+import Millipede.Core.LayoutProofs
 
 /-!
 # The canonical call environment
@@ -133,8 +133,7 @@ theorem writeFinals_regions {width : Core.Width} :
     ∀ {mem written : Memory} {tys : List Core.Ty} {spans : List Span} {finals : List Core.Val},
       writeFinals width mem tys spans finals = some written → written.regions = mem.regions
   | mem, written, [], spans, finals, h => by
-    simp only [writeFinals, Option.some.injEq] at h
-    rw [h]
+    cases h; rfl
   | mem, written, ty :: tys, spans, finals, h => by
     unfold writeFinals at h
     split at h <;> first

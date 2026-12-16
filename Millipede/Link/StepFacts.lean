@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.Program
 public import Millipede.Link.Compiled
-public import Millipede.Compile.InstanceProofs
+import Millipede.Compile.InstanceProofs
 
 /-!
 # What a compile of a program gives
@@ -34,10 +34,30 @@ open Bytes (bind_eq_ok throw_eq_ok)
 theorem declareGeneric_ok {toolchain : Toolchain} {known : List Decl} {requests : List Instance}
     {fn : Fn} {decl : Decl} (declared : declareGeneric toolchain known requests fn = .ok decl) :
     decl.name = fn.name ∧ decl.inlineBody = none ∧ decl.generic.isSome = true := by
-  simp only [declareGeneric, bind, Except.bind, pure, Except.pure] at declared
-  repeat' split at declared
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
-  all_goals subst declared; simp
+  simp only [declareGeneric, bind, Except.bind, pure, Except.pure, throw, throwThe,
+    MonadExceptOf.throw] at declared
+  split at declared
+  · cases declared
+  · split at declared
+    · split at declared
+      · cases declared
+      · cases declared; simp
+    · cases declared
+
+private theorem declareFns_cons_concrete {toolchain : Toolchain} {scope : DeclScope toolchain}
+    {known : KnownDecls} {published : Fn} {rest : List Fn} {decls : List Decl}
+    (concrete : published.params.isEmpty = true)
+    (declared : declareFns toolchain scope known (published :: rest) = .ok decls) :
+    ∃ fn decl later, compiledFn toolchain scope.parts published = .ok fn ∧
+      declare toolchain (known.exports ++ scope.imports ++ known.instances) fn = .ok decl ∧
+      declareFns toolchain scope { known with exports := known.exports ++ [decl] } rest = .ok later ∧
+      decls = decl :: later := by
+  simp only [declareFns, concrete, ↓reduceIte, bind, Except.bind] at declared
+  split at declared; · cases declared
+  split at declared; · cases declared
+  split at declared; · cases declared
+  simp only [pure, Except.pure, Except.ok.injEq] at declared
+  exact ⟨_, _, _, ‹_›, stage_ok ‹_›, ‹_›, declared.symm⟩
 
 /-- What `declareFns` gives a list of functions, generic or not: a declaration of each function's
 name, in order, a body published only of a function of the list, and a declaration that is not
@@ -56,16 +76,8 @@ theorem declareFns_decls {toolchain : Toolchain} {scope : DeclScope toolchain} :
     simp
   | known, published :: rest, decls, declared => by
     by_cases concrete : published.params.isEmpty = true
-    · simp only [declareFns, concrete, ↓reduceIte, bind, Except.bind] at declared
-      split at declared; · cases declared
-      rename_i fn fnOk
-      split at declared; · cases declared
-      rename_i decl declOk
-      split at declared; · cases declared
-      rename_i later laterOk
-      simp only [pure, Except.pure, Except.ok.injEq] at declared
-      subst declared
-      obtain ⟨named, -, body⟩ := declare_name (stage_ok declOk)
+    · obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ := declareFns_cons_concrete concrete declared
+      obtain ⟨named, -, body⟩ := declare_name declOk
       obtain ⟨samePublished, coreName, -⟩ := compiledFn_core fnOk
       obtain ⟨laterNamed, laterBodies, laterGeneric⟩ := declareFns_decls laterOk
       refine ⟨by simp [named, coreName, laterNamed], fun other member published' found => ?_,
@@ -117,21 +129,13 @@ theorem declareFns_at {toolchain : Toolchain} {scope : DeclScope toolchain} :
             fn = .ok decl
   | _, [], _, _, _, _, _, found => by cases found
   | known, published :: rest, decls, concrete, declared, index, src, found => by
-    simp only [declareFns, concrete published List.mem_cons_self, ↓reduceIte, bind,
-      Except.bind] at declared
-    split at declared; · cases declared
-    rename_i fn fnOk
-    split at declared; · cases declared
-    rename_i decl declOk
-    split at declared; · cases declared
-    rename_i later laterOk
-    simp only [pure, Except.pure, Except.ok.injEq] at declared
-    subst declared
+    obtain ⟨fn, decl, later, fnOk, declOk, laterOk, rfl⟩ :=
+      declareFns_cons_concrete (concrete published List.mem_cons_self) declared
     cases index with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at found
       subst found
-      exact ⟨fn, decl, fnOk, rfl, by simpa using stage_ok declOk⟩
+      exact ⟨fn, decl, fnOk, rfl, by simpa using declOk⟩
     | succ index =>
       obtain ⟨fn', decl', fnOk', found', declOk'⟩ :=
         declareFns_at (fun g member => concrete g (List.mem_cons_of_mem _ member)) laterOk index
@@ -221,6 +225,24 @@ structure StepFacts (toolchain : Toolchain) (step : CompileStep) (parts : UnitPa
       declare toolchain (step.unit.interface.exports.take index ++ step.known) fn = .ok own ∧
       DeclCovers own decl
 
+/-- A separable module with a function that is not generic has none that is generic. -/
+theorem CompileStep.separable_concrete {module : Core.Module}
+    (separable : CompileStep.separable module = true) {fn : Core.Fn}
+    (member : fn ∈ module.fns) (plain : fn.params.isEmpty = true) :
+    ∀ g ∈ module.fns, g.params.isEmpty = true := by
+  simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
+    Bool.not_eq_true'] at separable
+  rcases separable with ⟨allConcrete, -⟩ | allGeneric
+  · exact allConcrete
+  · have := allGeneric fn member; simp [plain] at this
+
+/-- A compile with a function that is not generic has none that is generic. -/
+theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
+    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts) {fn : Core.Fn}
+    (member : fn ∈ step.module.fns) (plain : fn.params.isEmpty = true) :
+    ∀ g ∈ step.module.fns, g.params.isEmpty = true :=
+  CompileStep.separable_concrete facts.separable member plain
+
 /-- The module of one function after the Core passes is the inliner's output from it. -/
 theorem instanceModule_rewritten {toolchain : Toolchain} {known : List Decl} {fn : Fn}
     {parts : UnitParts toolchain} (concrete : fn.params.isEmpty = true)
@@ -246,14 +268,7 @@ theorem CompileStep.Compiles.facts {toolchain : Toolchain} {units : List Compile
     obtain ⟨names, published, generic⟩ := Driver.declareFns_decls declared
     refine ⟨parts, partsOk, facts, instancesOk, separable, object, cImports, defines, names,
       published, generic, fun index src found concrete => ?_⟩
-    -- a module with a function that is not generic has none that is generic
-    have allConcrete : ∀ fn ∈ step.module.fns, fn.params.isEmpty = true := by
-      simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
-        Bool.not_eq_true'] at separable
-      rcases separable with ⟨allConcrete, -⟩ | allGeneric
-      · exact allConcrete
-      · have := allGeneric src (List.mem_of_getElem? found)
-        simp_all
+    have allConcrete := CompileStep.separable_concrete separable (List.mem_of_getElem? found) concrete
     obtain ⟨fn, decl, fnOk, exported, declOk⟩ :=
       Driver.declareFns_at allConcrete declared index src found
     simp only [List.nil_append, List.append_assoc] at declOk

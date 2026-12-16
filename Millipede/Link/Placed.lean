@@ -3,8 +3,8 @@ module
 public import Millipede.Link.UnitBuilt
 public import Millipede.Link.ReactorCode
 public import Millipede.Backend.EmitProofs
-public import Millipede.Object.ElfLoadProofs
-public import Millipede.Object.ElfReadProofs
+import Millipede.Object.ElfLoadProofs
+import Millipede.Object.ElfReadProofs
 
 /-!
 # Where the link and the loader place code
@@ -343,28 +343,27 @@ theorem fn_placed {layout : Backend.TextLayout} {position : Nat} {obj : Obj.Obje
     have := (relocsOk r rMem).2
     rw [kind] at widthIs
     omega
+  have fromOther : ∀ fix ∈ fixesBefore ++ fixesAfter,
+      ∃ reloc ∈ before ++ after,
+        relocFix (PatchContext.sectionPatch ⟨l.opts, l.objects, l.resolution⟩ sec) reloc = .ok fix := by
+    intro fix member
+    rcases List.mem_append.mp member with inBefore | inAfter
+    · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
+      exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
+    · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
+      exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
   have othersOutside : ∀ fix ∈ fixesBefore ++ fixesAfter,
       fix.offset + fix.field.length ≤ fn.offset ∨
         fn.offset + fn.asm.bytes.length ≤ fix.offset := by
     intro fix member
-    obtain ⟨reloc, relocMem, fixed⟩ : ∃ reloc ∈ before ++ after, relocFix _ reloc = .ok fix := by
-      rcases List.mem_append.mp member with inBefore | inAfter
-      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
-        exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
-      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
-        exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
+    obtain ⟨reloc, relocMem, fixed⟩ := fromOther fix member
     obtain ⟨offsetIs, widthIs⟩ := fixAt reloc fix fixed
     rw [offsetIs, widthIs]
     exact outside reloc relocMem
   -- the function's part of the patched section is its bytes patched by its own fixes
   have width : ∀ fix ∈ fixesBefore ++ fixesAfter, 0 < fix.field.length := by
     intro fix member
-    obtain ⟨reloc, -, fixed⟩ : ∃ reloc ∈ before ++ after, relocFix _ reloc = .ok fix := by
-      rcases List.mem_append.mp member with inBefore | inAfter
-      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result beforeOk fix inBefore
-        exact ⟨reloc, List.mem_append_left _ relocMem, fixed⟩
-      · obtain ⟨reloc, relocMem, fixed⟩ := mapM_ok_result afterOk fix inAfter
-        exact ⟨reloc, List.mem_append_right _ relocMem, fixed⟩
+    obtain ⟨reloc, -, fixed⟩ := fromOther fix member
     rw [(fixAt reloc fix fixed).2]
     cases reloc.kind <;> decide
   have outsideNone : ∀ fix ∈ fixesBefore ++ fixesAfter,

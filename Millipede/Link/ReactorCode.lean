@@ -1,8 +1,6 @@
 module
 
-public import Millipede.Link.Headline
 public import Millipede.Link.CoreChain
-public import Millipede.Link.Target
 public import Millipede.Link.Machine
 public import Millipede.Link.CTable
 import Millipede.Object.ElfReadProofs

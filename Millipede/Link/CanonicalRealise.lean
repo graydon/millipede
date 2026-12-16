@@ -61,20 +61,14 @@ theorem paramClasses_word_sizes {width : Core.Width} :
       exact ParamClass.ofTy_word clsOk
     · exact paramClasses_word_sizes restOk bytes ty' later
 
-/-- Machine words read back as numbers and made words again are the words. -/
-theorem map_ofNat_toNat (args : List (BitVec 64)) :
-    (args.map BitVec.toNat).map (BitVec.ofNat 64) = args := by
-  simp only [List.map_map]
-  conv => rhs; rw [← List.map_id args]
-  exact List.map_congr_left fun arg _ => by simp
-
 /-- Numbers below a machine word made words and read back are the numbers. -/
-theorem map_toNat_ofNat {words : List Nat} (small : ∀ word ∈ words, word < 2 ^ 64) :
-    (words.map (BitVec.ofNat 64)).map BitVec.toNat = words := by
-  simp only [List.map_map]
-  conv => rhs; rw [← List.map_id words]
-  exact List.map_congr_left fun word member => by
-    simp [Nat.mod_eq_of_lt (small word member)]
+theorem map_toNat_ofNat : ∀ {words : List Nat}, (∀ word ∈ words, word < 2 ^ 64) →
+    (words.map (BitVec.ofNat 64)).map BitVec.toNat = words
+  | [], _ => rfl
+  | word :: _, small => by
+    simp only [List.map_cons, List.cons.injEq, BitVec.toNat_ofNat]
+    exact ⟨Nat.mod_eq_of_lt (small word List.mem_cons_self),
+      map_toNat_ofNat fun w m => small w (List.mem_cons_of_mem _ m)⟩
 
 /-- A call of the canonical environment that gives an outcome: the symbol's signature and its
 convention, the Core arguments its words represent, and the Core result whose canonical outcome
@@ -108,10 +102,8 @@ theorem canonicalCalls_call {core : Core.Env} {sigs : String → Option Core.Sig
     split at rest
     · cases rest
     · rename_i extending
-      refine ⟨sig, conv, vals, sigOk, ⟨convIs, fun word member => ?_, by simpa using represents⟩,
+      refine ⟨sig, conv, vals, sigOk, ⟨convIs, map_toNat_lt args, by simpa using represents⟩,
         r, called, by simpa [List.isPrefixOf_iff_prefix] using extending, rest⟩
-      obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
-      exact arg.isLt
 
 /-- **The canonical environment realises the Core meanings.** For a symbol whose signature is
 `sig` and whose Core meaning gives representable results and only appends events, the meaning

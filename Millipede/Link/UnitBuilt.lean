@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Link.Realise
-public import Millipede.Link.StepFacts
 import Millipede.Object.LinkProofs
 
 /-!
@@ -118,37 +117,11 @@ theorem exists_list {α β : Type} :
       fun index item found => each (index + 1) item (by simpa using found)
     refine ⟨head :: tail, by simp [tailLength], fun index item found => ?_⟩
     cases index with
-    | zero => simp_all
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+      cases found
+      exact ⟨head, rfl, headRel⟩
     | succ index => simpa using tailRel index item (by simpa using found)
-
-/-! ## The passes keep names -/
-
-/-- `lower` keeps a function's name. -/
-theorem lowerFn_name {width : Width} {f : Fn} {flatFn : Flat.Fn}
-    (lowered : Lower.lowerFn width f = .ok flatFn) : flatFn.name = f.name := by
-  simp only [Lower.lowerFn, bind, Except.bind, pure, Except.pure] at lowered
-  repeat' split at lowered
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
-  cases lowered
-  rfl
-
-/-- The backend keeps a function's name and the size of its data block. -/
-theorem runFn_keeps {R : Type} [DecidableEq R] [Repr R] [Inhabited R] {conv : Backend.RegConv R}
-    {fn : Lin.Fn Nat} {allocated : Lin.Fn (Lin.Loc R)}
-    (ok : Backend.runFn conv 64 fn = .ok allocated) :
-    allocated.name = fn.name ∧ allocated.dataBytes = fn.dataBytes := by
-  simp only [Backend.runFn, bind, Except.bind, pure, Except.pure] at ok
-  split at ok; · cases ok
-  split at ok; · cases ok
-  rename_i allocatedOk
-  split at ok; · cases ok
-  cases ok
-  simp only [Backend.checkAlloc, bind, Except.bind, pure, Except.pure] at allocatedOk
-  repeat' split at allocatedOk
-  all_goals simp_all [throw, throwThe, MonadExceptOf.throw]
-  cases allocatedOk
-  exact ⟨congrArg Lin.Fn.name (Backend.Opt.optimise_header _ _),
-    congrArg Lin.Fn.dataBytes (Backend.Opt.optimise_header _ _)⟩
 
 /-! ## The checks of the module -/
 
@@ -209,7 +182,7 @@ theorem lookup_fns {sym : String} {sig : Sig} :
     split at found
     · rename_i same
       cases found
-      exact ⟨first, List.mem_cons_self, by simp_all, rfl⟩
+      exact ⟨first, List.mem_cons_self, by simp only [beq_iff_eq] at same; exact same.symm, rfl⟩
     · obtain ⟨f, member, named, signed⟩ := lookup_fns found
       exact ⟨f, List.mem_cons_of_mem _ member, named, signed⟩
 
@@ -292,10 +265,15 @@ theorem stackNeed_callSyms (L : LinkTarget) (placement : Backend.Placement)
     L.stackNeed placement fn = (L.frameOf fn).stackBytes +
       ((Backend.callSyms fn.code).map placement.symbolStack).foldr max 0 := by
   simp only [Backend.SelTarget.stackNeed, Nat.add_left_cancel_iff]
-  generalize fn.code = code
-  induction code with
+  induction fn.code with
   | nil => rfl
-  | cons instr rest ih => cases instr <;> simp_all [Backend.callSyms]
+  | cons instr rest ih =>
+    cases instr with
+    | call sym _ _ _ =>
+      show max (placement.symbolStack sym) _ =
+        ((sym :: Backend.callSyms rest).map placement.symbolStack).foldr max 0
+      exact congrArg (max _) ih
+    | _ => exact (Nat.zero_max _).trans ih
 
 /-- The data block of selected code, entered below a caller whose stack pointer is a multiple of
 16, starts at a multiple of any alignment that divides 16. -/

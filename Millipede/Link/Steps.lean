@@ -1,9 +1,8 @@
 module
 
 public import Millipede.Link.Program
-public import Millipede.Link.Compiled
 public import Millipede.Link.StepFacts
-public import Millipede.Core.SemProofs
+import Millipede.Core.SemProofs
 
 /-!
 # The modules of a program and the link's checks
@@ -147,19 +146,6 @@ theorem StepFacts.callees {toolchain : Toolchain} {step : CompileStep}
   · have := List.all_eq_true.mp allGeneric fn (List.mem_of_getElem? found)
     simp [concrete fn (List.mem_of_getElem? found)] at this
 
-/-- A compile with a function that is not generic has none that is generic. -/
-theorem StepFacts.concrete {toolchain : Toolchain} {step : CompileStep}
-    {parts : Driver.UnitParts toolchain} (facts : StepFacts toolchain step parts) {fn : Core.Fn}
-    (member : fn ∈ step.module.fns) (plain : fn.params.isEmpty = true) :
-    ∀ g ∈ step.module.fns, g.params.isEmpty = true := by
-  have separable := facts.separable
-  simp only [CompileStep.separable, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
-    Bool.not_eq_true'] at separable
-  rcases separable with ⟨allConcrete, -⟩ | allGeneric
-  · exact allConcrete
-  · have := allGeneric fn member
-    simp_all
-
 /-- The declared symbols of units compiled from the steps' modules are the modules'
 functions'. -/
 theorem declaredSymbols_steps {toolchain : Toolchain} :
@@ -207,7 +193,12 @@ theorem Separate.steps {toolchain : Toolchain} {meaning : Oracle → Core.Env}
         exact compile index s found
       · obtain ⟨atEnd, rfl⟩ : index = steps.length ∧ s = step := by
           rw [List.getElem?_append_right ge] at found
-          cases h : index - steps.length <;> simp_all <;> omega
+          have zero : index - steps.length = 0 := by
+            rcases h : index - steps.length with _ | _
+            · rfl
+            · simp [h] at found
+          simp only [zero, List.getElem?_cons_zero, Option.some.injEq] at found
+          exact ⟨by omega, found.symm⟩
         rw [atEnd, List.take_append_length, ← unitsAre]
         exact after
     · -- the new module's names are distinct and none is an earlier one

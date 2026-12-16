@@ -1,16 +1,13 @@
 module
 
-public import Millipede.Link.CanonicalRealise
 public import Millipede.Link.Fits
 import Millipede.Compile.TypeSoundRefFree
 import Millipede.Link.Modules
 public import Millipede.Link.Steps
 import Millipede.Target.Target
-import Millipede.Compile.BorrowSoundCall
 import Millipede.Compile.InlineCall
-import Millipede.Compile.CCallProof
+import Millipede.Core.SemProofs
 public import Millipede.Link.CostSteps
-import Millipede.Compile.LowerSim
 
 /-!
 # Composing the functions of a program, one module at a time
@@ -111,6 +108,26 @@ theorem RealisesWithin.realises {L : LinkTarget} {site : CodeSite L} {cost : Opt
     L.Realises site.env site.code site.addr site.need site.hiddenResult meaning :=
   Backend.SelTarget.RealisesWithin.realises _ within
 
+/-- Code that realises a Core meaning within a cost realises a meaning that gives fewer results,
+from arguments without references, within a cost no smaller at each of them. -/
+theorem RealisesCoreAt.narrow {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
+    {addr need : Nat} {cost cost' : List Core.Val → Option Nat} {sig : Core.Sig}
+    {meaning meaning' : Core.FnMeaning}
+    (narrower : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+      meaning' vals world = some r →
+        meaning vals world = some r ∧ ∀ b', cost' vals = some b' → ∃ b, cost vals = some b ∧ b ≤ b')
+    (realises : RealisesCoreAt L env code addr need cost sig meaning) :
+    RealisesCoreAt L env code addr need cost' sig meaning' := by
+  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    represents called
+  obtain ⟨larger, cheaper⟩ := narrower _ _ _ (Lower.callView_refFree represents) called
+  obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
+    realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+      represents larger
+  refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
+  obtain ⟨b, isB, le⟩ := cheaper b' isSome
+  exact Nat.le_trans (bounded b isB) le
+
 /-- Code that realises a Core meaning realises any meaning that gives fewer results from
 arguments without references, which are all a represented call passes. -/
 theorem RealisesCore.mono {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece} {addr need : Nat}
@@ -119,10 +136,7 @@ theorem RealisesCore.mono {L : LinkTarget} {env : L.Env} {code : List Backend.Co
       smaller vals world = some r → larger vals world = some r)
     (realises : RealisesCore L env code addr need cost sig larger) :
     RealisesCore L env code addr need cost sig smaller :=
-  fun entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents called =>
-  realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents (sub _ _ _ (Lower.callView_refFree represents) called)
+  realises.narrow fun _ _ _ free called => ⟨sub _ _ _ free called, fun _ h => ⟨_, h, Nat.le_refl _⟩⟩
 
 /-- **Code that realises a symbol's canonical meaning realises its Core meaning.** The converse of
 `realisesCore_canonical`: a Core call of represented arguments is a canonical call, by
@@ -139,9 +153,8 @@ theorem canonical_realisesCore {L : LinkTarget} {site : CodeSite L} {cost : Opti
     represents called
   obtain ⟨outcome, canonical, outRepresents⟩ :=
     canonical_realises sigOf representable appends (callStack L sp site.need) conv convOk vals
-      (L.world entry) result (args.map BitVec.toNat) linMem (fun word member => by
-        obtain ⟨arg, -, rfl⟩ := List.mem_map.mp member
-        exact arg.isLt) represents (fun a free => by
+      (L.world entry) result (args.map BitVec.toNat) linMem (map_toNat_lt args) represents
+      (fun a free => by
           -- the call's stack is hidden from the caller's memory, which has no region there
           cases covered : linMem.regions.any fun region => region.contains a
           · rfl
@@ -176,26 +189,6 @@ theorem canonicalCalls_mono {core core' : Core.Env} {sigs : String → Option Co
     · contradiction
     · rw [Option.bind_eq_some_iff]
       exact ⟨r, sub _ _ _ called, rest⟩
-
-/-- Code that realises a Core meaning within a cost realises a meaning that gives fewer results,
-from arguments without references, within a cost no smaller at each of them. -/
-theorem RealisesCoreAt.narrow {L : LinkTarget} {env : L.Env} {code : List Backend.CodePiece}
-    {addr need : Nat} {cost cost' : List Core.Val → Option Nat} {sig : Core.Sig}
-    {meaning meaning' : Core.FnMeaning}
-    (narrower : ∀ vals world r, (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-      meaning' vals world = some r →
-        meaning vals world = some r ∧ ∀ b', cost' vals = some b' → ∃ b, cost vals = some b ∧ b ≤ b')
-    (realises : RealisesCoreAt L env code addr need cost sig meaning) :
-    RealisesCoreAt L env code addr need cost' sig meaning' := by
-  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents called
-  obtain ⟨larger, cheaper⟩ := narrower _ _ _ (Lower.callView_refFree represents) called
-  obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
-    realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-      represents larger
-  refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
-  obtain ⟨b, isB, le⟩ := cheaper b' isSome
-  exact Nat.le_trans (bounded b isB) le
 
 /-- A value without references or slices is no reference. -/
 theorem isRef_of_refFree {v : Core.Val} (free : Borrow.NoAlias.refFree v = true) :
@@ -734,15 +727,8 @@ theorem RealisesCoreAt.mono_cost {env : L.Env} {code : List Backend.CodePiece} {
     {cost cost' : List Core.Val → Option Nat} {sig : Core.Sig} {meaning : Core.FnMeaning}
     (cheaper : ∀ vals b', cost' vals = some b' → ∃ b, cost vals = some b ∧ b ≤ b')
     (realises : RealisesCoreAt L env code addr need cost sig meaning) :
-    RealisesCoreAt L env code addr need cost' sig meaning := by
-  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents called
-  obtain ⟨outcome, steps, final, rep, ran, exit, inside, bounded⟩ :=
-    realises entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-      represents called
-  refine ⟨outcome, steps, final, rep, ran, exit, inside, fun b' isSome => ?_⟩
-  obtain ⟨b, isB, le⟩ := cheaper vals b' isSome
-  exact Nat.le_trans (bounded b isB) le
+    RealisesCoreAt L env code addr need cost' sig meaning :=
+  realises.narrow fun vals _ _ _ called => ⟨called, cheaper vals⟩
 
 /-- The callees a function charges in the sizes its calls pass, `Driver.sizedCharge`, each
 narrowed to the static bounds of its calls. -/
