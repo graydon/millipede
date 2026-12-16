@@ -56,3 +56,4 @@ public import Millipede.Examples.Sums
 public import Millipede.Examples.GzipTool
 public import Millipede.Examples.GzipSpec
 public import Millipede.Examples.DeflateEncodeProof
+public import Millipede.Examples.InflateFacts
