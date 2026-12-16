@@ -50,6 +50,8 @@ structure VarInfo where
   alias? : Option Pl := none
   /-- whether the alias was bound by `let x := &p`, and not by a loop over an array -/
   letAlias : Bool := false
+  /-- for a local writer over a subplace such as a struct field, the target place it writes -/
+  target? : Option Pl := none
 
 /-- What a statement is checked against: the variables in scope, innermost first, the function's
 result type, and whether the statement is inside a loop. -/
@@ -655,7 +657,9 @@ partial def sugarLiteral (ctx : CheckCtx) (stx : Syntax) (pieces : List Piece)
 /-- The part of the checker that the checks of slices and cursors call back. -/
 partial def sliceChecker (ctx : CheckCtx) : SliceChecker :=
   { expr := checkExpr ctx, place := checkPlace ctx,
-    var? := fun n => (ctx.find? n).map fun v => { id := v.id, ty := v.ty, mutable := v.mutable } }
+    var? := fun n => (ctx.find? n).map fun v =>
+      { id := v.id, ty := v.ty, mutable := v.mutable, target? := v.target? },
+    refuse := refuseReadOnly ctx }
 
 /-- Check an expression that is not a numeral. -/
 partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) : CheckM Ex := do
@@ -1055,9 +1059,10 @@ def placeIndicesAtomic : Pl → Bool
   | .index base i _ => placeIndicesAtomic base && (i matches .var .. || i matches .lit ..)
 
 /-- `ctx` with the variables that the `let`s among `sts` bind. -/
-def bindLets (ctx : CheckCtx) (sts : List St) : CheckCtx :=
+def bindLets (ctx : CheckCtx) (sts : List St) (targets : List (Nat × Pl) := []) : CheckCtx :=
   sts.foldl (init := ctx) fun ctx st => match st with
-    | .letDecl id name ty mutable _ => ctx.push { id, name, ty, mutable }
+    | .letDecl id name ty mutable _ =>
+      ctx.push { id, name, ty, mutable, target? := targets.lookup id }
     | _ => ctx
 
 mutual
@@ -1080,11 +1085,17 @@ partial def checkBlock (ctx : CheckCtx) (elems : List Syntax) (valueTy : MTy) :
         if last && valueTy != .unit then
           throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
         return reqs ++ (← checkBlock ctx' rest valueTy)
-    let (sliced?, reqs) ← withRequires (sliceStmts? (sliceChecker ctx) stx)
+    let savedTargets := writerTargetExt.getState (← getEnv)
+    modifyEnv (writerTargetExt.setState · [])
+    let ((sliced?, reqs), newTargets) ← try
+      let res ← withRequires (sliceStmts? (sliceChecker ctx) stx)
+      pure (res, writerTargetExt.getState (← getEnv))
+    finally
+      modifyEnv (writerTargetExt.setState · savedTargets)
     if let some sts := sliced? then
       if last && valueTy != .unit then
         throwErrorAt stx "the block ends here without a value of type {valueTy.display}"
-      return reqs ++ sts ++ (← checkBlock (bindLets ctx sts) rest valueTy)
+      return reqs ++ sts ++ (← checkBlock (bindLets ctx sts newTargets) rest valueTy)
     -- an assignment to a guarded place is refused or tests its transition relation
     let (guarded?, reqs) ← withRequires (guardedAssign? (sliceChecker ctx) (refuseReadOnly ctx) stx)
     if let some sts := guarded? then

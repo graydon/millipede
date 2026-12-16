@@ -496,10 +496,12 @@ def preOfSomeStatement (info : FnDecl) : TermElabM Expr := withParamsOf info do
 result and the final values of its exclusive parameters: `∀ e, result = err e → p' = p ∧ …`. -/
 def atomicClause (info : FnDecl) : TermElabM Expr := do
   -- an exclusive slice's final value is an array of its length, which holds its elements unchanged
-  -- when it is the array `toVector` gives
+  -- when it is the array `toVector` gives; a cursor's final window starts at its parameter's bounds
   let eqs ← info.finals.mapM fun (x, ty) =>
     if ty matches .final _ (.slice ..) then
       `($(mkIdent (x.appendAfter "'")) = Millipede.Slice.toVector $(mkIdent x))
+    else if ty matches .final _ (.ref _ (.window _)) then
+      `($(mkIdent (x.appendAfter "'")) = Millipede.Window.start $(mkIdent x))
     else `($(mkIdent (x.appendAfter "'")) = $(mkIdent x))
   let rhs ← eqs.tail.foldlM (init := eqs.head!) fun acc t => `($acc ∧ $t)
   let stx ← `(∀ e, $(mkIdent `result) = Millipede.Result.err e → $rhs)

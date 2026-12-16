@@ -12,8 +12,8 @@ Every module that defines a Millipede function ends with `mp unit`, which compil
 against the interfaces of the modules it imports, so a program of several modules is linked from
 units compiled one at a time. The specifications and many of the proofs are modules of plain Lean.
 `Millipede/Examples.lean` imports the programs, so `lake build Millipede.Examples` builds and checks
-all but fourteen modules, which the tests that use them build: `Seeded`, `CrcRecords`, and the
-`Generic`, `Stack`, `MultiCite` and `MultiIdx` modules of the library `MillipedeMulti` in
+all but thirteen modules, which the tests that use them build: `Seeded`, `CrcRecords`, and the
+`Generic`, `Stack`, `MultiCiteA`, `MultiCiteH` and `MultiIdx` modules of the library `MillipedeMulti` in
 `lakefile.toml`.
 
 The files form eleven groups. Each section says what the group does, gives the role of each module
@@ -35,7 +35,6 @@ These modules are each a small program or a check of one feature in one module.
 | `Small/CapUpper.lean` | `capUpper`, the same through capability tokens |
 | `Small/Http.lean` | `http`, a minimal HTTP responder |
 | `Small/Cat.lean` | `cat`, which copies a block of 4096 bytes at a time |
-| `Small/Bounds.lean` | a call of a C function that returns a structure through a hidden pointer, on three targets |
 | `Small/Tokens.lean` | a linear token in a reactor's root |
 | `Small/Seeded.lean` | `kindOf`, `upperOf` and `verdict` with a bug each, under the right functions' names |
 
@@ -55,8 +54,7 @@ its callees only through their declarations. The table groups them by name.
 |---|---|
 | `Features/MultiA.lean`, `Features/MultiB.lean`, `Features/MultiMain.lean` | `multi`, a program of three modules, with an `inline` helper and one seen by its declaration |
 | `Features/MultiImporter.lean` | what an importer sees of an imported function: its declaration, and no body |
-| `Features/MultiSame.lean` | what a function sees of another function of its own module |
-| `Features/MultiCiteA.lean`, `Features/MultiCiteH.lean`, `Features/MultiCiteB.lean` | a proof may cite another module's function only through its contract theorems |
+| `Features/MultiCiteA.lean`, `Features/MultiCiteH.lean`, `Features/MultiCiteB.lean` | intra-module sealing and citing another module's function only through its contract theorems |
 | `Features/MultiIdxA.lean`, `Features/MultiIdxB.lean`, `Features/MultiIdxC.lean` | type indices, units and linear tokens across modules |
 | `Features/GenericA.lean`, `Features/GenericB.lean`, `Features/GenericC.lean` | `generic`, whose generic functions are compiled once per instance in their own unit |
 | `Features/StackA.lean`, `Features/StackB.lean`, `Features/StackC.lean` | `stack`, a generic stack whose instances call further instances |
@@ -64,7 +62,7 @@ its callees only through their declarations. The table groups them by name.
 | `Features/CursorA.lean`, `Features/CursorB.lean` | parsers over a cursor whose window only narrows |
 | `Features/WireA.lean`, `Features/WireB.lean` | serialisers of DNS-style responses through writers, and `be16`, which the key-value server's protocol uses |
 
-The functions' contracts are proved, and `Features/MultiSame.lean`, `Features/MultiImporter.lean`, `Features/MultiCiteB.lean`,
+The functions' contracts are proved, and `Features/MultiImporter.lean`, `Features/MultiCiteB.lean`,
 `Features/MultiIdxB.lean` and `Features/MultiIdxC.lean` check with `#guard_msgs` that the elaborator refuses what a
 module may not do or see. `Millipede/Tests/Programs/GenericHeadline.lean` decides the
 premises of the headline theorem for `generic`, `stack` and `codec`.
@@ -251,15 +249,12 @@ exit with 1 or 2. A seeded `verdict` of `Small/Seeded.lean` that accepts every t
 ## Checksums
 
 `sums` reads a file a block at a time and writes its CRC-32, Adler-32, 64-bit FNV-1a hash and
-length in hexadecimal. It is linked from ten modules, four of them from `Millipede/Lib`, `Net/Ipv4.lean`,
-`Net/Udp.lean`, and these four.
+length in hexadecimal. It is linked from seven modules, four of them from `Millipede/Lib`, `Net/Ipv4.lean`,
+`Net/Udp.lean`, and `Sums/Sums.lean`.
 
 | file | role |
 |---|---|
-| `Sums/SumAdler.lean` | Adler-32 over a slice |
-| `Sums/SumFnv.lean` | FNV-1a over a slice |
-| `Sums/SumHex.lean` | a word written in hexadecimal to a buffered output |
-| `Sums/Sums.lean` | the reactor `sums` |
+| `Sums/Sums.lean` | Adler-32, FNV-1a, hex formatting and the reactor `sums` |
 
 Their functions have no `ensures` clause, so what is proved of them is their safety.
 `scripts/test-examples.sh` runs `sums` on the inputs of `scripts/examples/sums` and on a file of
@@ -274,27 +269,18 @@ which sees the library through its declarations, in the other.
 |---|---|
 | `Servers/LineProto.lean` | the protocol of a line server as a monitor, and the externs it reaches the world through |
 | `Servers/LineServer.lean` | `lineServer`, which answers each line with its length |
-| `Servers/Sessions.lean` | a table of eight sessions with atomic `insert`, `update` and `remove` |
-| `Servers/SessionServer.lean` | a request handler over the table, itself atomic |
 | `Servers/ConnA.lean` | one connection of a server, whose state is a guarded field shaped like TCP's |
 | `Servers/ConnB.lean` | a server that keeps a table of eight connections |
 | `Servers/TimerA.lean` | a scheduler of a ready `Ring` and a `SortedVec` of timers |
 | `Servers/TimerB.lean` | the reactors `timer` and `timerRun` over the scheduler |
-| `Servers/MeterLog.lean` | a log writer whose `logRecord` declares a budget of four events |
-| `Servers/Meter.lean` | `meter`, which counts bytes by kind and logs them within a budget per step |
 
 `lineServer_conforms` in `Servers/LineServer.lean` says that the protocol accepts every prefix of the
 compiled program's trace, and `protocol_run_writes` of `Servers/LineProto.lean` lets a caller read the
 monitor's run from the contract of `writeCount` alone.
 
-The other pairs prove invariants of a table or a root. `handle_keeps` in `Servers/SessionServer.lean` says
-that every request keeps the table's invariant, and `timer_preserves` in `Servers/TimerB.lean` that every
-piece of work names a valid connection. `closed_stays`, `id_fresh` and `config_frozen` in
-`Servers/ConnB.lean` read three facts from the step's relation across any number of steps.
-
-`meterStep` declares at most 16 log events a step, which `Link.Headline.events_within` carries to
-the machine, and `Servers/Meter.lean` checks that a loop over `logRecord` that exceeds its budget is
-refused.
+`timer_preserves` in `Servers/TimerB.lean` proves that every piece of work names a valid connection.
+`closed_stays`, `id_fresh` and `config_frozen` in `Servers/ConnB.lean` read three facts from the
+step's relation across any number of steps.
 
 `scripts/test-examples.sh` runs `lineServer` on the inputs of `scripts/examples/lineServer`, and
 `scripts/test-multimodule.sh` builds the timer modules and runs `timerRun`. The others are tested by
@@ -353,178 +339,3 @@ transcript that `kvGlobal` accepts, by `kv_coupled`, `kvGlobal_oneSpeaker` and `
 `scripts/test-examples.sh` runs `kv` on the inputs of `scripts/examples/kv` against
 `reference.py`, and runs `kvClient` against `kv` through `scripts/examples/kvpair.py`.
 `Millipede/Tests/Programs/Kv.lean` and `KvSession.lean` test the monitors.
-
-## A layout by project
-
-The modules could move into a directory per project, as the table below gives them. Each file keeps
-its name, so the module `Millipede.Examples.M` of a directory `D` becomes `Millipede.Examples.D.M`,
-and every namespace stays as it is, so no declaration, symbol or test of a program's output changes.
-A name such as `Lz4/Lz4Decode.lean` repeats its directory, which keeps every file name unique and the
-rewrite of references unambiguous.
-
-| current file | new path | new module |
-|---|---|---|
-| `Wg.lean` | `Wg/Wg.lean` | `Millipede.Examples.Wg.Wg` |
-| `WgConfig.lean` | `Wg/WgConfig.lean` | `Millipede.Examples.Wg.WgConfig` |
-| `WgCookie.lean` | `Wg/WgCookie.lean` | `Millipede.Examples.Wg.WgCookie` |
-| `WgHandshake.lean` | `Wg/WgHandshake.lean` | `Millipede.Examples.Wg.WgHandshake` |
-| `WgIo.lean` | `Wg/WgIo.lean` | `Millipede.Examples.Wg.WgIo` |
-| `WgNoise.lean` | `Wg/WgNoise.lean` | `Millipede.Examples.Wg.WgNoise` |
-| `WgProto.lean` | `Wg/WgProto.lean` | `Millipede.Examples.Wg.WgProto` |
-| `WgRecv.lean` | `Wg/WgRecv.lean` | `Millipede.Examples.Wg.WgRecv` |
-| `WgReplay.lean` | `Wg/WgReplay.lean` | `Millipede.Examples.Wg.WgReplay` |
-| `WgResponder.lean` | `Wg/WgResponder.lean` | `Millipede.Examples.Wg.WgResponder` |
-| `WgRoute.lean` | `Wg/WgRoute.lean` | `Millipede.Examples.Wg.WgRoute` |
-| `WgSend.lean` | `Wg/WgSend.lean` | `Millipede.Examples.Wg.WgSend` |
-| `WgSetup.lean` | `Wg/WgSetup.lean` | `Millipede.Examples.Wg.WgSetup` |
-| `WgTable.lean` | `Wg/WgTable.lean` | `Millipede.Examples.Wg.WgTable` |
-| `WgText.lean` | `Wg/WgText.lean` | `Millipede.Examples.Wg.WgText` |
-| `WgTimers.lean` | `Wg/WgTimers.lean` | `Millipede.Examples.Wg.WgTimers` |
-| `WgTransport.lean` | `Wg/WgTransport.lean` | `Millipede.Examples.Wg.WgTransport` |
-| `Rfc8439.lean` | `Crypto/Rfc8439.lean` | `Millipede.Examples.Crypto.Rfc8439` |
-| `CtA.lean` | `Crypto/CtA.lean` | `Millipede.Examples.Crypto.CtA` |
-| `CtB.lean` | `Crypto/CtB.lean` | `Millipede.Examples.Crypto.CtB` |
-| `AeadFacts.lean` | `Crypto/AeadFacts.lean` | `Millipede.Examples.Crypto.AeadFacts` |
-| `Poly1305.lean` | `Crypto/Poly1305.lean` | `Millipede.Examples.Crypto.Poly1305` |
-| `Aead.lean` | `Crypto/Aead.lean` | `Millipede.Examples.Crypto.Aead` |
-| `AeadProof.lean` | `Crypto/AeadProof.lean` | `Millipede.Examples.Crypto.AeadProof` |
-| `Record.lean` | `Crypto/Record.lean` | `Millipede.Examples.Crypto.Record` |
-| `Rfc7693.lean` | `Crypto/Rfc7693.lean` | `Millipede.Examples.Crypto.Rfc7693` |
-| `Blake2s.lean` | `Crypto/Blake2s.lean` | `Millipede.Examples.Crypto.Blake2s` |
-| `Hkdf.lean` | `Crypto/Hkdf.lean` | `Millipede.Examples.Crypto.Hkdf` |
-| `Rfc7748.lean` | `Crypto/Rfc7748.lean` | `Millipede.Examples.Crypto.Rfc7748` |
-| `Field25519.lean` | `Crypto/Field25519.lean` | `Millipede.Examples.Crypto.Field25519` |
-| `X25519.lean` | `Crypto/X25519.lean` | `Millipede.Examples.Crypto.X25519` |
-| `Lz4Spec.lean` | `Lz4/Lz4Spec.lean` | `Millipede.Examples.Lz4.Lz4Spec` |
-| `Lz4SpecFacts.lean` | `Lz4/Lz4SpecFacts.lean` | `Millipede.Examples.Lz4.Lz4SpecFacts` |
-| `Lz4DecodeProof.lean` | `Lz4/Lz4DecodeProof.lean` | `Millipede.Examples.Lz4.Lz4DecodeProof` |
-| `Lz4Decode.lean` | `Lz4/Lz4Decode.lean` | `Millipede.Examples.Lz4.Lz4Decode` |
-| `Lz4EncodeProof.lean` | `Lz4/Lz4EncodeProof.lean` | `Millipede.Examples.Lz4.Lz4EncodeProof` |
-| `Lz4Encode.lean` | `Lz4/Lz4Encode.lean` | `Millipede.Examples.Lz4.Lz4Encode` |
-| `Lz4RoundTrip.lean` | `Lz4/Lz4RoundTrip.lean` | `Millipede.Examples.Lz4.Lz4RoundTrip` |
-| `Lz4Frame.lean` | `Lz4/Lz4Frame.lean` | `Millipede.Examples.Lz4.Lz4Frame` |
-| `Lz4.lean` | `Lz4/Lz4.lean` | `Millipede.Examples.Lz4.Lz4` |
-| `Huffman.lean` | `Gzip/Huffman.lean` | `Millipede.Examples.Gzip.Huffman` |
-| `Inflate.lean` | `Gzip/Inflate.lean` | `Millipede.Examples.Gzip.Inflate` |
-| `Deflate.lean` | `Gzip/Deflate.lean` | `Millipede.Examples.Gzip.Deflate` |
-| `Gzip.lean` | `Gzip/Gzip.lean` | `Millipede.Examples.Gzip.Gzip` |
-| `GzipTool.lean` | `Gzip/GzipTool.lean` | `Millipede.Examples.Gzip.GzipTool` |
-| `DeflateSpec.lean` | `Gzip/DeflateSpec.lean` | `Millipede.Examples.Gzip.DeflateSpec` |
-| `GzipSpec.lean` | `Gzip/GzipSpec.lean` | `Millipede.Examples.Gzip.GzipSpec` |
-| `DeflateEncodeProof.lean` | `Gzip/DeflateEncodeProof.lean` | `Millipede.Examples.Gzip.DeflateEncodeProof` |
-| `DeflateWriteProof.lean` | `Gzip/DeflateWriteProof.lean` | `Millipede.Examples.Gzip.DeflateWriteProof` |
-| `GzipEncodeProof.lean` | `Gzip/GzipEncodeProof.lean` | `Millipede.Examples.Gzip.GzipEncodeProof` |
-| `KvModel.lean` | `Kv/KvModel.lean` | `Millipede.Examples.Kv.KvModel` |
-| `KvProto.lean` | `Kv/KvProto.lean` | `Millipede.Examples.Kv.KvProto` |
-| `KvStore.lean` | `Kv/KvStore.lean` | `Millipede.Examples.Kv.KvStore` |
-| `KvWire.lean` | `Kv/KvWire.lean` | `Millipede.Examples.Kv.KvWire` |
-| `KvServer.lean` | `Kv/KvServer.lean` | `Millipede.Examples.Kv.KvServer` |
-| `KvServes.lean` | `Kv/KvServes.lean` | `Millipede.Examples.Kv.KvServes` |
-| `KvClient.lean` | `Kv/KvClient.lean` | `Millipede.Examples.Kv.KvClient` |
-| `KvSession.lean` | `Kv/KvSession.lean` | `Millipede.Examples.Kv.KvSession` |
-| `LruModel.lean` | `Lru/LruModel.lean` | `Millipede.Examples.Lru.LruModel` |
-| `LruCache.lean` | `Lru/LruCache.lean` | `Millipede.Examples.Lru.LruCache` |
-| `LruRefine.lean` | `Lru/LruRefine.lean` | `Millipede.Examples.Lru.LruRefine` |
-| `LruServer.lean` | `Lru/LruServer.lean` | `Millipede.Examples.Lru.LruServer` |
-| `LruDemo.lean` | `Lru/LruDemo.lean` | `Millipede.Examples.Lru.LruDemo` |
-| `Ipv4.lean` | `Net/Ipv4.lean` | `Millipede.Examples.Net.Ipv4` |
-| `Udp.lean` | `Net/Udp.lean` | `Millipede.Examples.Net.Udp` |
-| `UdpEcho.lean` | `Net/UdpEcho.lean` | `Millipede.Examples.Net.UdpEcho` |
-| `CrcRecords.lean` | `Net/CrcRecords.lean` | `Millipede.Examples.Net.CrcRecords` |
-| `Sums.lean` | `Sums/Sums.lean` | `Millipede.Examples.Sums.Sums` |
-| `SumAdler.lean` | `Sums/SumAdler.lean` | `Millipede.Examples.Sums.SumAdler` |
-| `SumFnv.lean` | `Sums/SumFnv.lean` | `Millipede.Examples.Sums.SumFnv` |
-| `SumHex.lean` | `Sums/SumHex.lean` | `Millipede.Examples.Sums.SumHex` |
-| `LineProto.lean` | `Servers/LineProto.lean` | `Millipede.Examples.Servers.LineProto` |
-| `LineServer.lean` | `Servers/LineServer.lean` | `Millipede.Examples.Servers.LineServer` |
-| `Sessions.lean` | `Servers/Sessions.lean` | `Millipede.Examples.Servers.Sessions` |
-| `SessionServer.lean` | `Servers/SessionServer.lean` | `Millipede.Examples.Servers.SessionServer` |
-| `ConnA.lean` | `Servers/ConnA.lean` | `Millipede.Examples.Servers.ConnA` |
-| `ConnB.lean` | `Servers/ConnB.lean` | `Millipede.Examples.Servers.ConnB` |
-| `TimerA.lean` | `Servers/TimerA.lean` | `Millipede.Examples.Servers.TimerA` |
-| `TimerB.lean` | `Servers/TimerB.lean` | `Millipede.Examples.Servers.TimerB` |
-| `Meter.lean` | `Servers/Meter.lean` | `Millipede.Examples.Servers.Meter` |
-| `MeterLog.lean` | `Servers/MeterLog.lean` | `Millipede.Examples.Servers.MeterLog` |
-| `Basic.lean` | `Small/Basic.lean` | `Millipede.Examples.Small.Basic` |
-| `Bounds.lean` | `Small/Bounds.lean` | `Millipede.Examples.Small.Bounds` |
-| `Tokens.lean` | `Small/Tokens.lean` | `Millipede.Examples.Small.Tokens` |
-| `Seeded.lean` | `Small/Seeded.lean` | `Millipede.Examples.Small.Seeded` |
-| `Cat.lean` | `Small/Cat.lean` | `Millipede.Examples.Small.Cat` |
-| `Upper.lean` | `Small/Upper.lean` | `Millipede.Examples.Small.Upper` |
-| `CapUpper.lean` | `Small/CapUpper.lean` | `Millipede.Examples.Small.CapUpper` |
-| `Http.lean` | `Small/Http.lean` | `Millipede.Examples.Small.Http` |
-| `MultiA.lean` | `Features/MultiA.lean` | `Millipede.Examples.Features.MultiA` |
-| `MultiB.lean` | `Features/MultiB.lean` | `Millipede.Examples.Features.MultiB` |
-| `MultiMain.lean` | `Features/MultiMain.lean` | `Millipede.Examples.Features.MultiMain` |
-| `MultiImporter.lean` | `Features/MultiImporter.lean` | `Millipede.Examples.Features.MultiImporter` |
-| `MultiSame.lean` | `Features/MultiSame.lean` | `Millipede.Examples.Features.MultiSame` |
-| `MultiCiteA.lean` | `Features/MultiCiteA.lean` | `Millipede.Examples.Features.MultiCiteA` |
-| `MultiCiteB.lean` | `Features/MultiCiteB.lean` | `Millipede.Examples.Features.MultiCiteB` |
-| `MultiCiteH.lean` | `Features/MultiCiteH.lean` | `Millipede.Examples.Features.MultiCiteH` |
-| `MultiIdxA.lean` | `Features/MultiIdxA.lean` | `Millipede.Examples.Features.MultiIdxA` |
-| `MultiIdxB.lean` | `Features/MultiIdxB.lean` | `Millipede.Examples.Features.MultiIdxB` |
-| `MultiIdxC.lean` | `Features/MultiIdxC.lean` | `Millipede.Examples.Features.MultiIdxC` |
-| `GenericA.lean` | `Features/GenericA.lean` | `Millipede.Examples.Features.GenericA` |
-| `GenericB.lean` | `Features/GenericB.lean` | `Millipede.Examples.Features.GenericB` |
-| `GenericC.lean` | `Features/GenericC.lean` | `Millipede.Examples.Features.GenericC` |
-| `StackA.lean` | `Features/StackA.lean` | `Millipede.Examples.Features.StackA` |
-| `StackB.lean` | `Features/StackB.lean` | `Millipede.Examples.Features.StackB` |
-| `StackC.lean` | `Features/StackC.lean` | `Millipede.Examples.Features.StackC` |
-| `CodecA.lean` | `Features/CodecA.lean` | `Millipede.Examples.Features.CodecA` |
-| `CodecB.lean` | `Features/CodecB.lean` | `Millipede.Examples.Features.CodecB` |
-| `CursorA.lean` | `Features/CursorA.lean` | `Millipede.Examples.Features.CursorA` |
-| `CursorB.lean` | `Features/CursorB.lean` | `Millipede.Examples.Features.CursorB` |
-| `WireA.lean` | `Features/WireA.lean` | `Millipede.Examples.Features.WireA` |
-| `WireB.lean` | `Features/WireB.lean` | `Millipede.Examples.Features.WireB` |
-
-### References to a module
-
-A module is named by its path or its module name in more places than its importers, so `git mv` and
-a rewrite of the `import` lines are not enough. The references fall into these kinds.
-
-- The imports, `public import` and `import all` included, in the examples, in
-  `Millipede/Examples.lean`, in the tests of `Millipede/Tests` and in Lean text that the scripts
-  write with `printf` or a here-document.
-- The roots of the library `MillipedeMulti` in `lakefile.toml`, which name sixteen modules.
-- The `units [...]` list of each `mp program`, which names the modules a program links, in 18
-  examples and in `doc/REFERENCE.md`.
-- `mp emit` and `lake build` in `scripts/test-examples.sh`, `scripts/test-multimodule.sh`,
-  `scripts/test-link.sh`, `scripts/bench.sh` and `scripts/test-elab-time.sh`, and the `.interface`
-  constant that `mp unit` names after its module, which `MultiImporter.lean`,
-  `Millipede/Tests/Programs/CostCalls.lean` and `CostSized.lean` read.
-- In `scripts/test-multimodule.sh`, the loops that build `Millipede.Examples.$module` from a list of
-  bare names, the variable `olean` that holds the directory of the `Multi` and `Generic` oleans, the
-  regular expressions that read Lake's `Built` lines, and the name literals passed to `findUnit?`.
-- The shell glob `Millipede/Examples/*.lean` in `scripts/test-examples.sh`, which checks every
-  example's `.ir` file and would match nothing after the move.
-- Paths of the form `Millipede/Examples/M.lean` and `Examples/M.lean` in module docs, comments of
-  the C and Python files in `scripts/examples`, and the documents of `doc`.
-- `scripts/meta/generated.txt`, whose private names `_private.Millipede.Examples.M.0...` and hashes
-  hold the module's name, so it is stored again with `scripts/test-generated.sh --update` rather
-  than rewritten.
-
-The namespaces need no change. A program's name, such as `Millipede.Examples.Lz4.lz4c`, and the C
-symbols that `harness.c` and `objcopy` name are declarations, and an `open` names a namespace, so the
-rewrite leaves them alone. The difficulty is that `Millipede.Examples.Lz4`, `.Wg`, `.Udp`, `.Cat`
-and others are both a module and a namespace, so a blind substitution of module names breaks every
-`open` and every program name, and the rewrite has to tell the two apart by context.
-
-### The move script
-
-`scripts/examples/move-by-project.sh` performs the move of the table. It moves each file with
-`git mv`, then rewrites module names in the contexts listed above and wherever they stand in
-backticks or double quotes, and paths wherever they start with `Examples/`. A word of its table
-that ends in `*`, such as `Wg*`, takes every module with that prefix, so modules added to a project
-later move with it. It leaves the top-level `README.md` and `NEWS.md`, this file and
-`scripts/meta/generated.txt` alone.
-
-`scripts/test-multimodule.sh` and `scripts/lib/scan-seeds.sh` are guard files, which
-`scripts/lib/commit-guard.sh` lets only the Edit and Write tools change. The script rewrites copies
-of them and prints the patch of their changes, which a person or an agent then makes with those
-tools.
-
-In a clone of the repository at the commit that added this file, the script moved 107 modules,
-rewrote 167 files and wrote the patch of two guard files. No reference to an old module name then
-remained outside a namespace, an `open` or a declaration, and `lake build` of `Millipede.Examples`,
-`MillipedeMulti`, `Seeded` and `CrcRecords` passed. The tests in `Millipede/Tests/Programs` and the
-scripts were not run on the moved tree.

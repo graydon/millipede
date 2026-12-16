@@ -5,7 +5,7 @@ public import Millipede.Examples.Small.Upper
 public import Millipede.Examples.Small.Http
 public import Millipede.Examples.Features.MultiMain
 public import Millipede.Examples.Features.MultiImporter
-public import Millipede.Examples.Features.MultiSame
+public import Millipede.Examples.Features.MultiCiteB
 public import Millipede.Examples.Small.Tokens
 public import Millipede.Examples.Small.CapUpper
 public import Millipede.Examples.Features.CursorB
@@ -23,11 +23,8 @@ public import Millipede.Examples.Crypto.Hkdf
 public import Millipede.Examples.Crypto.Rfc7748
 public import Millipede.Examples.Crypto.Field25519
 public import Millipede.Examples.Crypto.X25519
-public import Millipede.Examples.Servers.SessionServer
 public import Millipede.Examples.Servers.LineProto
 public import Millipede.Examples.Servers.LineServer
-public import Millipede.Examples.Servers.Meter
-public import Millipede.Examples.Small.Bounds
 public import Millipede.Examples.Servers.ConnB
 public import Millipede.Examples.Lz4.Lz4
 public import Millipede.Examples.Lz4.Lz4RoundTrip
@@ -49,9 +46,6 @@ public import Millipede.Examples.Features.CodecB
 public import Millipede.Examples.Small.Cat
 public import Millipede.Examples.Net.UdpEcho
 public import Millipede.Examples.Wg.Wg
-public import Millipede.Examples.Sums.SumAdler
-public import Millipede.Examples.Sums.SumFnv
-public import Millipede.Examples.Sums.SumHex
 public import Millipede.Examples.Sums.Sums
 public import Millipede.Examples.Gzip.GzipTool
 public import Millipede.Examples.Gzip.GzipSpec
