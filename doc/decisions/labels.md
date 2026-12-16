@@ -26,6 +26,19 @@ constant time".
   Noninterference takes its standard form, in which two runs whose arguments fit the parameter
   types, agree on their public parts and pass equal lengths for their slice parameters give the same
   public events, result and final values.
+- Three designs exist for slice lengths under information flow. Giving a slice's length the same
+  label as its elements catches secret-length leaks directly, which forces protocol and
+  cryptographic code to call `declassify` on lengths and drops those functions out of Core's
+  checked proof. Carrying two separate labels on every slice distinguishes secret-length views from
+  public-length ones, which doubles label polymorphism and multiplies Core's `2 ^ n` instantiation
+  checks. Keeping every slice's length public while requiring public cut bounds fits a language
+  without a heap where constant-time loops and I/O require public sizes, while still catching
+  secret-length leaks at the cut site. Code that tracks a secret length without releasing it
+  carries a fixed-capacity array together with a secret `usize` count rather than a slice.
+- Existing label-checked languages divide along the same line. Constant-time systems languages such
+  as FaCT, Jasmin, HACL* and CT-Wasm keep buffer lengths public and require public bounds for
+  loops and memory access, whereas general-purpose information-flow languages such as Jif,
+  FlowCaml and LIO carry separate labels for container length and elements.
 - Untyped Core cannot keep array lengths on its own because a whole assignment or an exclusive
   write-back may replace an array with one of another length while a slice views it.
   `LabelSound.Statement` therefore assumes `Check.fn` and `Borrow.fn` of the function with 64-bit

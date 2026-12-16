@@ -1561,7 +1561,9 @@ mp def clipped (a : &[Secret UInt8]) (n : Secret usize) : Secret UInt64 := do
 
 Core's label check sees every slice's length as public because the type check keeps every array at
 its declared length, so a slice of a slice parameter, a local array or an array behind a reference
-passes freely to a slice parameter when cut at public bounds.
+passes freely to a slice parameter when cut at public bounds. Code that tracks a secret length
+without releasing it carries a fixed-capacity array together with a secret `usize` count rather
+than a slice.
 
 ### What is proved
 
