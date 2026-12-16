@@ -153,7 +153,7 @@ def guardedAssign? (k : SliceChecker) (refuse : Term → SliceM Unit) (stx : Syn
       whole; its guarded parts change only by their guards' means"
   | .transitions step =>
     refuse p
-    unless (k.var? (Pl.rootName place)).any (·.mutable) do return none
+    unless (k.var? place.root.1).any (·.mutable) do return none
     let new ← k.expr e (some place.ty)
     let (oldId, newId) := (← modifyGet fun n => (n, n + 1), ← modifyGet fun n => (n, n + 1))
     let old := Name.mkSimple s!"__mp_old{oldId}"
@@ -162,11 +162,6 @@ def guardedAssign? (k : SliceChecker) (refuse : Term → SliceM Unit) (stx : Syn
       .letDecl newId next place.ty false new,
       .require step [.var oldId old place.ty, .var newId next place.ty],
       .assign place (.var newId next place.ty)]
-where
-  /-- The name of a place's root variable. -/
-  Pl.rootName : Pl → Name
-    | .var _ name _ => name
-    | .field base .. | .index base .. | .deref base _ => Pl.rootName base
 
 /-! ## The typed body -/
 
@@ -241,8 +236,6 @@ partial def scanBlock (b : List St) : StateT GuardScan MetaM Unit := do
       for arm in arms do
         let .mk _ _ _ _ body := arm
         scanBlock body
-    | .switch scrut cases dflt =>
-      scanExpr scrut; cases.forM (scanBlock ·.2); scanBlock dflt
     | .require _ args => args.forM scanExpr
     | .brk | .cont => pure ()
     prev := some st
@@ -266,12 +259,6 @@ def guardedFinals (params : List (Name × MTy)) : MetaM (List (Nat × Name)) := 
     match ← guardKind ty with
     | .free | .holds => return none
     | _ => return some (k, x)
-
-/-- The Lean type of a Millipede type, as the normal form names it. -/
-def leanTypeOf (ty : MTy) : TermElabM Expr := do
-  let e ← elabType (← ty.lean)
-  synthesizeSyntheticMVarsNoPostponing
-  instantiateMVars e
 
 /-- Whether a function publishes `keeps`: it writes no frozen field, has a normal form, and is lent
 a guarded place. An effectful function has one when it is not generic and states its trace
@@ -305,7 +292,7 @@ def keepsStatement (decl : FnDecl) (fn : Name := decl.name)
   let tail := finals.length + if decl.effectful then 1 else 0
   let conclusion (lead xs : Array Expr) : TermElabM Expr := do
     -- the types name the parameters of a generic function, which are in scope only here
-    let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM leanTypeOf
+    let tys ← (#[decl.result] ++ (finals.map (·.2)).toArray).mapM MTy.leanExpr
     let tys := if decl.effectful then tys.push (mkConst ``Millipede.World) else tys
     let resTy ← tys.pop.foldrM (init := tys.back!) fun t acc => mkAppM ``Prod #[t, acc]
     withLocalDeclD `r resTy fun r => do
@@ -321,7 +308,7 @@ def keepsStatement (decl : FnDecl) (fn : Name := decl.name)
   let rec overParams (k : Array Expr → TermElabM Expr) : List (Name × MTy) → Array Expr → TermElabM Expr
     | [], xs => k xs
     | (x, ty) :: rest, xs => do
-      withLocalDeclD x (← leanTypeOf ty) fun v => overParams k rest (xs.push v)
+      withLocalDeclD x (← MTy.leanExpr ty) fun v => overParams k rest (xs.push v)
   -- a generic function's holds for every value of its parameters
   unless decl.effectful do
     return ← overGeneric fun gs =>

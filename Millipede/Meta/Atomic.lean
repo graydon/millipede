@@ -323,10 +323,6 @@ partial def stmt (c : Ctx) (d : Dirt) (tail : Bool) : St → M Flow
         | none => d
       block { c with scope := id :: c.scope } d tail body
     return flows.foldl Flow.merge { next? := none }
-  | .switch scrut cases dflt => do
-    let d ← expr c d scrut
-    let flows ← (cases.map (·.2) ++ [dflt]).mapM (block c d tail)
-    return flows.foldl Flow.merge { next? := none }
   | .require _ args => do return { next? := some (← args.foldlM (expr c) d) }
 end
 

@@ -1,12 +1,8 @@
 module
 
-public import Millipede.Meta.Generic
 public import Millipede.Meta.Ghost
-public import Millipede.Meta.Units
 public import Millipede.Meta.Cap
-public meta import Millipede.Meta.Generic
 public meta import Millipede.Meta.Ghost
-public meta import Millipede.Meta.Units
 
 /-!
 # User types with indices and parameters

@@ -55,12 +55,6 @@ def genericVars (signature : Array Syntax) : CommandElabM (List (Name × Generic
     if ty.isConstOf ``Nat then return some (decl.userName, .size name)
     return none
 
-/-- Run `x` with the Lean names of the parameters `params` in scope, and without any after. -/
-def withGenericScope {α : Type} (params : List (Name × GenericParam)) (x : CommandElabM α) :
-    CommandElabM α := do
-  modifyEnv (genericScopeExt.setState · (params.map (·.1)).toArray)
-  try x finally modifyEnv (genericScopeExt.setState · #[])
-
 /-- The instances that the body being checked calls, which `mp def` records. -/
 initialize instanceScratchExt : EnvExtension (List InstanceCall) ← registerEnvExtension (pure [])
 

@@ -307,16 +307,10 @@ def coreNameIn (m : Name) (name : Name) : Name :=
 /-- The name of the Core term `f.core` of the current module's function `f`. -/
 def coreName (env : Environment) (name : Name) : Name := coreNameIn env.mainModule name
 
-/-- The Core term `f.core` of the function `f` as an identifier. -/
-def coreIdent (env : Environment) (name : Name) : Ident := mkCIdent (coreName env name)
-
 /-- The hygienic part of the name of the private definition that holds the body of `name` in the
 module `m`, which no source text can write. -/
 def hiddenShortIn (m : Name) (name : Name) : Name :=
   addMacroScope m (.mkSimple s!"{name.getString!}_body") 1
-
-/-- The same in the current module. -/
-def hiddenShort (env : Environment) (name : Name) : Name := hiddenShortIn env.mainModule name
 
 /-- The name of the private definition that holds the body of `name` in the module `m`, the normal
 form `f` or the Core term `f.core`, of which `name` is an alias. -/

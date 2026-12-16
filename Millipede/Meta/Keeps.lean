@@ -191,9 +191,6 @@ partial def clauseWorlds (b : List St) : MetaM (List Bool) :=
         else pure inner
       | .matchEnum _ arms => arms.foldlM (init := []) fun acc (.mk _ _ _ _ body) => do
         return acc ++ (← clauseWorlds body)
-      | .switch _ cases dflt => do
-        let inner ← cases.foldlM (init := []) fun acc c => do return acc ++ (← clauseWorlds c.2)
-        return inner ++ (← clauseWorlds dflt)
       | _ => pure []
     return acc ++ loops
 

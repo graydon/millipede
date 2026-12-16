@@ -459,7 +459,7 @@ theorem pre_of_isSome_guard {α : Type} {P : Prop} {_ : Decidable P} {a : Option
     (h : (if P then a else (throw () : Option α)).isSome = true) : P := by
   by_cases hp : P
   · exact hp
-  · simp [hp, isSome_throw] at h
+  · simp [hp] at h
 
 /-- A word's number is below `2^64`, written as the numeral that `simp` leaves. -/
 theorem toNat_lt_u64 (x : UInt64) : x.toNat < 18446744073709551616 := x.toNat_lt_size

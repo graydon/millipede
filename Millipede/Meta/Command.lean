@@ -4,10 +4,14 @@ public import Millipede.Meta.Keeps
 public import Millipede.Meta.Atomic
 public import Millipede.Meta.Events
 public import Millipede.Meta.VcNames
+public import Millipede.Meta.Linear
+public import Millipede.Meta.Foreign
 public meta import Millipede.Meta.Keeps
 public meta import Millipede.Meta.Atomic
 public meta import Millipede.Meta.Events
 public meta import Millipede.Meta.VcNames
+public meta import Millipede.Meta.Linear
+public meta import Millipede.Meta.Foreign
 public meta import Millipede.Compile.InlineShape
 -- The theorems that the proofs `Meta.Translate` writes cite, imported here rather than there so
 -- that they build beside the elaborator.

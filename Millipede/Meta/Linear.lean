@@ -223,11 +223,6 @@ partial def linStmt (c : LinCtx) (s : LinState) : St → MetaM (Option LinState)
         linLeave s [(id, name, ty)]
         pure (s.forget [id])
       if acc.isNone && here.isNone then pure none else linJoin c acc here
-  | .switch scrut cases dflt => do
-    let s ← linEx c s scrut
-    let mut acc ← linBlock c s dflt
-    for (_, body) in cases do acc ← linJoin c acc (← linBlock c s body)
-    return acc
 
 /-- The state after the indices of a place are read. -/
 partial def linPlaceIndices (c : LinCtx) (s : LinState) : Pl → MetaM LinState

@@ -135,8 +135,7 @@ A value fits field by field, each field read as a whole by `Data.admits_of_fits`
 field whose type has no such instance gets none: its values are then not read back from an
 effectful call, or its admission is proved field by field at each call. -/
 def factInstances (decl : Name) : CommandElabM Unit := do
-  let lemmas (names : List Name) := names.toArray.mapM fun n =>
-    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let lemmas (names : List Name) := liftTermElabM (simpArgs names.toArray)
   let enc ← encodingLemmas decl
   let injLemmas ← lemmas (enc ++ [``Millipede.Core.Val.agg.injEq, ``Millipede.Core.Val.enum.injEq,
     ``List.cons.injEq, ``and_true, ``Millipede.Data.toVal_inj])
