@@ -131,9 +131,12 @@ one operation. Every size is at most `sizeMax`, which is `2^32 - 1` on every tar
 `usize` is another name for `Nat`, so a goal shows `Nat` where the source says `usize`. The type
 `Unit` has the single value `()`.
 
-A Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` without parameters may be used as its
-value, so a program and its specification can share one definition. A `Nat` constant is a size
-unless its context expects another scalar.
+A Lean constant of `Bool`, `Nat` or any signed or unsigned scalar type without parameters may be used
+as its value, so a program and its specification can share one definition. A `Nat` constant is a
+size unless its context expects another scalar, and scalar conversions such as `.toUInt64`,
+`.toUInt32`, `.toUInt8`, `.toInt64`, `.toInt32` and `.toUsize` apply to `Nat` constants as well as
+scalar expressions. Arithmetic, checked arithmetic, comparisons, boolean operations and conversions
+whose operands are concrete constants fold to literals before Core when their obligations hold.
 
 ### Arithmetic
 
@@ -162,7 +165,8 @@ carry the obligation that the count is below 32.
 The wrapping operators `+%`, `-%` and `*%` compute modulo the width of the type and are defined
 everywhere. The checked operators `+?`, `-?` and `*?` test at run time whether the result fits and
 give a `Result Unit α`, which is `ok r` or `err ()`, so `match a +? b with | ok s => … | err _ => …`
-handles the overflow.
+handles the overflow. They apply to `UInt64`, `UInt8` and `usize` on variables and constants, and on
+`usize` addition and multiplication carry the obligation that the result is at most `sizeMax`.
 
 `mulHi a b` gives the high word of the unsigned product of two words, the product divided by
 `2^64`, and is defined everywhere. With `a *% b`, the low word, it gives the whole product of 128
@@ -216,7 +220,9 @@ used exactly once, so an error cannot be ignored.
 A numeral is written in decimal, in hex after `0x`, in binary after `0b` or in octal after `0o`,
 and `_` may separate its digits, as in `0xffff_ffff` or `1_000_000`. A numeral takes the type its
 context expects, or `UInt64` when the context expects none, and it must fit its type. A character
-literal such as `'a'` or `'\n'` is a numeral whose value is the character's code, so `'a'` is 97. A
+literal such as `'a'` or `'\n'` is a numeral whose value is the character's code, so `'a'` is 97.
+Character literals also coerce to numeric types outside function bodies, so an abbreviation such as
+`abbrev tag : UInt64 := '#'` defines a named constant. A
 negative numeral such as `-1` is an `Int64`, and is refused where another type is expected.
 
 A string literal is an array of bytes, `Arr UInt8 n` where `n` is the number of its bytes, because
@@ -278,7 +284,9 @@ inductive Shape where
 ```
 
 A structure is built with `⟨x, y⟩` where its type is known from the context, and an enum value
-with a constructor such as `.rect n n`. A field is read with `p.f`. A structure that extends
+with a constructor such as `.rect n n`. A shared borrow `&⟨x, y⟩` binds the constructed structure
+to a temporary before the statement when its type is known from context, while `&mut ⟨x, y⟩` is
+refused because a temporary is not a mutable place. A field is read with `p.f`. A structure that extends
 another with `extends` holds its parent as its first field, and a field of the parent is read by
 its own name, so `q.x` reads `q.toPoint.x`. Equality `==` does not apply to structures or enums,
 which a body tells apart with `match`.
@@ -521,9 +529,9 @@ while an exclusive slice is only passed to a call, and `let` of one is refused. 
 `&"…"` for a shared slice of bytes, which binds the string literal to a temporary before the
 statement, so `f (&"abc")` passes a slice of three bytes. A slice is never
 assigned, stored or returned, and while a slice of an array is live the borrow checker refuses a
-write of the array. A slice of an array field, such as `&mut p.data[0...<2]`, is refused with "a
-typed term slices only an array variable or a reference's array", so a function that needs one
-takes the array as a parameter of its own.
+write of the array. Static array fields of variables and references, such as `&p.data[0...<2]`,
+`&mut p.data[0...<2]` and nested array fields `&mut p.inner.arr[lo...<hi]`, are sliced as array
+variables are, and `&p.data` or `&mut p.data` lends the whole field as a slice.
 
 In the normal form a slice is a `Slice T`, the list `s.toList` of at most `sizeMax` elements. An
 exclusive slice parameter `s` is an `Arr T s.len` in the body, so its final value has the length

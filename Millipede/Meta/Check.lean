@@ -264,9 +264,12 @@ def expectTy (stx : Syntax) (expected : MTy) (e : Ex) : CheckM Ex := do
   if e.ty == expected then return e
   throwErrorAt stx "this expression has type {e.ty.display}, but {expected.display} is expected"
 
-/-- The value of a Lean constant of type `UInt64`, `UInt8`, `Bool` or `Nat` that takes no
-parameters, as a literal of its scalar type. -/
-def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) := do
+/-- The scalar literal of a Lean constant that `stx` names when it is a scalar or `Nat` or
+`Char` constant, or none when it is not. When `forConv` holds, a `Nat` or `Char` constant
+defaults to `usize` (`u64` for `Char`) without failing `scalarBound` yet so a trailing scalar
+conversion such as `.toUInt64` can widen it before bounds are checked. -/
+def constLiteral? (stx : Syntax) (expected : Option MTy) (forConv : Bool := false) :
+    CheckM (Option Ex) := do
   let some n ← (try pure (some (← realizeGlobalConstNoOverload stx)) catch _ => pure none)
     | return none
   let info ← getConstInfo n
@@ -286,11 +289,23 @@ def constLiteral? (stx : Syntax) (expected : Option MTy) : CheckM (Option Ex) :=
   if ty.isConstOf ``Bool then
     let v ← withRef stx do evalStaticNat (← `(Bool.toNat $(mkCIdent n)))
     return some (.lit .bool v)
+  if ty.isConstOf ``Char then
+    let s := match expected with
+      | some (.scalar s) => s
+      | _ => .u64
+    let v ← withRef stx do evalStaticNat (← `(Char.toNat $(mkCIdent n)))
+    if !forConv then
+      unless v < scalarBound s do
+        throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
+    return some (.lit s v)
   if ty.isConstOf ``Nat then
     let s := match expected with
       | some (.scalar s) => s
       | _ => .usize
     let v ← withRef stx do evalStaticNat (← `($(mkCIdent n)))
+    if !forConv then
+      unless v < scalarBound s do
+        throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar s).display}"
     return some (.lit s v)
   return none
 
@@ -446,6 +461,69 @@ def enumCtors? : MTy → Option (List (Name × MTy))
   | .result errTy okTy => some [(``Millipede.Result.ok, okTy), (``Millipede.Result.err, errTy)]
   | _ => none
 
+/-- The scalar type and number of a literal that is not a generic size placeholder. -/
+def concreteLit? : Ex → Option (Core.Scalar × Nat)
+  | .lit s v => if s == .usize && Core.Generic.holeBase ≤ v then none else some (s, v)
+  | _ => none
+
+/-- Fold a binary operation on two constant literals when Core defines the operation independently
+of target word width, leaving operations whose obligation fails unfolded. -/
+def foldBin? (op : BinOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
+  let (sa, va) ← concreteLit? a
+  let (sb, vb) ← concreteLit? b
+  guard (sa == s && sb == s)
+  guard (!(s == .usize && (scalarBound .usize ≤ va || scalarBound .usize ≤ vb)))
+  match Core.BinOp.apply .w32 op s va vb with
+  | some (.scalar .bool bv) => some (.lit .bool bv)
+  | some (.scalar rs rv) => some (.lit rs rv)
+  | _ => none
+
+/-- Fold a checked operation on two constant literals when the result does not depend on target
+word width (`usize` addition and multiplication are left unfolded when they would overflow `usize`
+on 32 bits). -/
+def foldChecked? (op : CheckedOp) (s : Core.Scalar) (a b : Ex) : Option Ex := do
+  let (sa, va) ← concreteLit? a
+  let (sb, vb) ← concreteLit? b
+  guard (sa == s && sb == s)
+  guard (!(s == .usize && (scalarBound .usize ≤ va || scalarBound .usize ≤ vb)))
+  match Core.CheckedOp.apply .w32 op s va vb with
+  | some (.ok (.scalar _ v)) =>
+    some (.ctor (.result .unit (.scalar s)) 0 ``Millipede.Result.ok (.lit s v))
+  | some (.err .unit) =>
+    if s == .usize && op != .sub then none
+    else some (.ctor (.result .unit (.scalar s)) 1 ``Millipede.Result.err .unit)
+  | _ => none
+
+/-- Build a scalar conversion unary expression, folding concrete constant operands when Core defines
+the conversion and its result fits the target scalar type. -/
+def mkUnConv (op : UnOp) (s t : Core.Scalar) (e : Ex) : Ex :=
+  match concreteLit? e with
+  | some (se, v) =>
+    if se == s && !(op == .toU64 && scalarBound .u64 ≤ v) then
+      match Core.UnOp.apply .w32 op s v with
+      | some (.scalar rt rv) =>
+        if rt == t then .lit t rv else .un op s t e
+      | _ => .un op s t e
+    else .un op s t e
+  | none => .un op s t e
+
+/-- True when `stx` is an anonymous constructor `⟨…⟩`, optionally parenthesised or given a type
+ascription. -/
+partial def anonCtor? : Term → Bool
+  | `(($t)) => anonCtor? t
+  | `(($t : $_)) => anonCtor? t
+  | `(⟨$_args,*⟩) => true
+  | _ => false
+
+/-- True when checking `stx` waits for an expected type because its own type comes from the
+context. -/
+partial def needsExpected (stx : Term) : Bool :=
+  stx.raw.isNatLit?.isSome || stx.raw.isCharLit?.isSome || match stx with
+  | `(($t)) => needsExpected t
+  | `(⟨$_args,*⟩) => true
+  | `(&$p) => needsExpected p && anonCtor? p
+  | _ => false
+
 mutual
 
 /-- Check the application of a constructor: a structure's `mk`, or a constructor of an enum or
@@ -587,15 +665,30 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
   | `($a > $b) => compare ctx .lt a b true
   | `($a ≥ $b) => compare ctx .le a b true
   | `($a && $b) =>
-    return .and (← checkExpr ctx a (some .bool)) (← checkExpr ctx b (some .bool))
+    let a ← checkExpr ctx a (some .bool)
+    let b ← checkExpr ctx b (some .bool)
+    match concreteLit? a, concreteLit? b with
+    | some (.bool, va), some (.bool, vb) =>
+      return .lit .bool (if va == 1 && vb == 1 then 1 else 0)
+    | _, _ => return .and a b
   | `($a || $b) =>
-    return .or (← checkExpr ctx a (some .bool)) (← checkExpr ctx b (some .bool))
+    let a ← checkExpr ctx a (some .bool)
+    let b ← checkExpr ctx b (some .bool)
+    match concreteLit? a, concreteLit? b with
+    | some (.bool, va), some (.bool, vb) =>
+      return .lit .bool (if va == 1 || vb == 1 then 1 else 0)
+    | _, _ => return .or a b
   | `(!$a) =>
-    return .un .not .bool .bool (← checkExpr ctx a (some .bool))
+    let a ← checkExpr ctx a (some .bool)
+    if let some (.bool, v) := concreteLit? a then return .lit .bool (1 - v)
+    return .un .not .bool .bool a
   | `(~~~$a) =>
     let a ← checkExpr ctx a expected
     let s ← expectScalar stx a.ty "the operand of ~~~"
     if s == .bool || s == .usize then throwErrorAt stx "~~~ applies to words and bytes"
+    if let some (_, v) := concreteLit? a then
+      if let some (.scalar _ rv) := Core.UnOp.apply .w32 .not s v then
+        return .lit s rv
     return .un .not s s a
   | `(if $c then $a else $b) =>
     let c ← checkExpr ctx c (some .bool)
@@ -613,9 +706,18 @@ partial def checkExprCore (ctx : CheckCtx) (stx : Term) (expected : Option MTy) 
     return .mk (.arr first.ty xs.size) (first :: rest.toList)
   | `(&mut $p) => do refuseReadOnly ctx p; return .borrow true (← checkPlace ctx p)
   | `(&$p) =>
-    -- a borrowed string literal is bound to a temporary before the statement
-    if let some pieces ← pieces? p then
-      let e ← sugarLiteral ctx p pieces none
+    -- a borrowed string literal or anonymous constructor is bound to a temporary before the
+    -- statement
+    let temp? ←
+      if let some pieces ← pieces? p then
+        some <$> sugarLiteral ctx p pieces none
+      else if anonCtor? p then
+        let target? := match expected with
+          | some (.ref _ target) => some target
+          | _ => none
+        some <$> checkExpr ctx p target?
+      else pure none
+    if let some e := temp? then
       let id ← freshId
       modifyEnv (requireExt.modifyState · (.letDecl id `literal e.ty false e :: ·))
       return .borrow false (.var id `literal e.ty)
@@ -673,7 +775,7 @@ partial def arith (ctx : CheckCtx) (op : BinOp) (a b : Term) (expected : Option 
     throwErrorAt a "a byte is not shifted; widen it with `toUInt64` first"
   if s != .u64 && op == .mulHi then
     throwErrorAt a "`mulHi` applies to words; widen the operands with `toUInt64` first"
-  return .bin op s a' b'
+  return (foldBin? op s a' b').getD (.bin op s a' b')
 
 /-- Check a checked arithmetic operation `+?`, `-?` or `*?`, whose value is a `Result`. -/
 partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
@@ -686,7 +788,9 @@ partial def checkedArith (ctx : CheckCtx) (op : CheckedOp) (a b : Term)
   if s == .bool then throwErrorAt a "arithmetic does not apply to Bool"
   if s.signed then throwErrorAt a "checked arithmetic applies to unsigned types; a signed \
     type's arithmetic has the obligation that its result fits"
-  return .checked op s a' b'
+  unless s.hasChecked do
+    throwErrorAt a "checked arithmetic applies to `UInt64`, `UInt8` and `usize`"
+  return (foldChecked? op s a' b').getD (.checked op s a' b')
 
 /-- Check a comparison, whose operands have one scalar type. With `swap` the operands are
 exchanged, so that `a > b` is `b < a`. -/
@@ -696,7 +800,8 @@ partial def compare (ctx : CheckCtx) (op : BinOp) (a b : Term) (swap : Bool) : C
     return if swap then (match e with | .bin op s x y => .bin op s y x | e => e) else e
   let s ← expectScalar a a'.ty "an operand of a comparison"
   if s == .bool && (op == .lt || op == .le) then throwErrorAt a "Bool values are not ordered"
-  return if swap then .bin op s b' a' else .bin op s a' b'
+  let (lhs, rhs) := if swap then (b', a') else (a', b')
+  return (foldBin? op s lhs rhs).getD (.bin op s lhs rhs)
 
 /-- Check the two operands of a binary operation, which have one type. The operand that is not a
 numeral is checked first, and its type is expected of the other; a numeral beside a quantity is a
@@ -720,7 +825,7 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
   let name := id.getId
   if let some v := ctx.find? name then
     return varEx v
-  -- a variable followed by fields or conversions
+  -- a variable or constant followed by fields or conversions
   let comps := name.components
   for k in [1:comps.length] do
     let base := (comps.take (comps.length - k)).foldl Name.append .anonymous
@@ -728,6 +833,14 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
       let mut e : Ex := varEx v
       for c in comps.drop (comps.length - k) do
         e ← applyMember id e c
+      return e
+    if let some baseEx ← constLiteral? (mkIdentFrom id base) none (forConv := true) then
+      let mut e : Ex := baseEx
+      for c in comps.drop (comps.length - k) do
+        e ← applyMember id e c
+      if let .lit .usize v := e then
+        unless v < scalarBound .usize || (← sizeParamName? v).isSome do
+          throwErrorAt id "the numeral {v} does not fit in {(MTy.scalar .usize).display}"
       return e
   if let some e ← constLiteral? id expected then
     return e
@@ -739,6 +852,19 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
 
 /-- Check `e.f` for an expression `e`. -/
 partial def checkMember (ctx : CheckCtx) (stx : Term) (e : Term) (f : Name) : CheckM Ex := do
+  let rec unwrapParens (t : Term) : Term :=
+    match t with
+    | `(($inner)) => unwrapParens inner
+    | _ => t
+  let inner := unwrapParens e
+  if let `($id:ident) := inner then
+    if ctx.find? id.getId |>.isNone then
+      if let some baseEx ← constLiteral? id none (forConv := true) then
+        let res ← applyMember stx baseEx f
+        if let .lit .usize v := res then
+          unless v < scalarBound .usize || (← sizeParamName? v).isSome do
+            throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar .usize).display}"
+        return res
   let e ← checkExpr ctx e none
   applyMember stx e f
 
@@ -748,36 +874,37 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
     | .ref _ t => t
     | t => t
   match f, ty with
-  | `toUsize, .scalar .u64 => return .un .toUsize .u64 .usize e
-  | `toUsize, .scalar .u8 => return .un .toUsize .u8 .usize e
-  | `toUInt64, .scalar .usize => return .un .toU64 .usize .u64 e
-  | `toUInt64, .scalar .u8 => return .un .toU64 .u8 .u64 e
-  | `toUInt8, .scalar .usize => return .un .toU8 .usize .u8 e
-  | `toUInt8, .scalar .u64 => return .un .toU8 .u64 .u8 e
-  | `toInt64, .scalar .u64 => return .un (.conv .i64) .u64 .i64 e
-  | `toInt64, .scalar .usize => return .un (.conv .i64) .usize .i64 e
-  | `toUInt64, .scalar .i64 => return .un (.conv .u64) .i64 .u64 e
-  | `toUInt64, .scalar .u32 => return .un (.conv .u64) .u32 .u64 e
-  | `toUsize, .scalar .i64 => return .un (.conv .usize) .i64 .usize e
-  | `toUInt32, .scalar .u64 => return .un (.conv .u32) .u64 .u32 e
-  | `toInt64, .scalar .i32 => return .un (.conv .i64) .i32 .i64 e
-  | `toInt32, .scalar .i64 => return .un (.conv .i32) .i64 .i32 e
-  | `toUInt32, .scalar .u8 => return .un (.conv .u32) .u8 .u32 e
-  | `toUInt32, .scalar .usize => return .un (.conv .u32) .usize .u32 e
-  | `toUInt32, .scalar .i64 => return .un (.conv .u32) .i64 .u32 e
-  | `toUInt32, .scalar .i32 => return .un (.conv .u32) .i32 .u32 e
-  | `toInt32, .scalar .u8 => return .un (.conv .i32) .u8 .i32 e
-  | `toInt32, .scalar .u32 => return .un (.conv .i32) .u32 .i32 e
-  | `toInt32, .scalar .u64 => return .un (.conv .i32) .u64 .i32 e
-  | `toInt32, .scalar .usize => return .un (.conv .i32) .usize .i32 e
-  | `toInt64, .scalar .u8 => return .un (.conv .i64) .u8 .i64 e
-  | `toInt64, .scalar .u32 => return .un (.conv .i64) .u32 .i64 e
-  | `toUInt64, .scalar .i32 => return .un (.conv .u64) .i32 .u64 e
-  | `toUsize, .scalar .u32 => return .un (.conv .usize) .u32 .usize e
-  | `toUsize, .scalar .i32 => return .un (.conv .usize) .i32 .usize e
-  | `toUInt8, .scalar .u32 => return .un (.conv .u8) .u32 .u8 e
-  | `toUInt8, .scalar .i32 => return .un (.conv .u8) .i32 .u8 e
-  | `toUInt8, .scalar .i64 => return .un (.conv .u8) .i64 .u8 e
+  | `toUsize, .scalar .usize => return e
+  | `toUsize, .scalar .u64 => return mkUnConv .toUsize .u64 .usize e
+  | `toUsize, .scalar .u8 => return mkUnConv .toUsize .u8 .usize e
+  | `toUInt64, .scalar .usize => return mkUnConv .toU64 .usize .u64 e
+  | `toUInt64, .scalar .u8 => return mkUnConv .toU64 .u8 .u64 e
+  | `toUInt8, .scalar .usize => return mkUnConv .toU8 .usize .u8 e
+  | `toUInt8, .scalar .u64 => return mkUnConv .toU8 .u64 .u8 e
+  | `toInt64, .scalar .u64 => return mkUnConv (.conv .i64) .u64 .i64 e
+  | `toInt64, .scalar .usize => return mkUnConv (.conv .i64) .usize .i64 e
+  | `toUInt64, .scalar .i64 => return mkUnConv (.conv .u64) .i64 .u64 e
+  | `toUInt64, .scalar .u32 => return mkUnConv (.conv .u64) .u32 .u64 e
+  | `toUsize, .scalar .i64 => return mkUnConv (.conv .usize) .i64 .usize e
+  | `toUInt32, .scalar .u64 => return mkUnConv (.conv .u32) .u64 .u32 e
+  | `toInt64, .scalar .i32 => return mkUnConv (.conv .i64) .i32 .i64 e
+  | `toInt32, .scalar .i64 => return mkUnConv (.conv .i32) .i64 .i32 e
+  | `toUInt32, .scalar .u8 => return mkUnConv (.conv .u32) .u8 .u32 e
+  | `toUInt32, .scalar .usize => return mkUnConv (.conv .u32) .usize .u32 e
+  | `toUInt32, .scalar .i64 => return mkUnConv (.conv .u32) .i64 .u32 e
+  | `toUInt32, .scalar .i32 => return mkUnConv (.conv .u32) .i32 .u32 e
+  | `toInt32, .scalar .u8 => return mkUnConv (.conv .i32) .u8 .i32 e
+  | `toInt32, .scalar .u32 => return mkUnConv (.conv .i32) .u32 .i32 e
+  | `toInt32, .scalar .u64 => return mkUnConv (.conv .i32) .u64 .i32 e
+  | `toInt32, .scalar .usize => return mkUnConv (.conv .i32) .usize .i32 e
+  | `toInt64, .scalar .u8 => return mkUnConv (.conv .i64) .u8 .i64 e
+  | `toInt64, .scalar .u32 => return mkUnConv (.conv .i64) .u32 .i64 e
+  | `toUInt64, .scalar .i32 => return mkUnConv (.conv .u64) .i32 .u64 e
+  | `toUsize, .scalar .u32 => return mkUnConv (.conv .usize) .u32 .usize e
+  | `toUsize, .scalar .i32 => return mkUnConv (.conv .usize) .i32 .usize e
+  | `toUInt8, .scalar .u32 => return mkUnConv (.conv .u8) .u32 .u8 e
+  | `toUInt8, .scalar .i32 => return mkUnConv (.conv .u8) .i32 .u8 e
+  | `toUInt8, .scalar .i64 => return mkUnConv (.conv .u8) .i64 .u8 e
   | `len, .slice .. => return .len (← exToPlace stx e)
   | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
@@ -883,7 +1010,7 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
   if args.size != params.length then
     throwErrorAt stx "`{fnName}` takes {params.length} arguments, but {args.size} are given"
   if !info.generic.isEmpty then
-    return ← genericCall stx info args fun a ty => checkExpr ctx a ty
+    return ← genericCall stx info args needsExpected fun a ty => checkExpr ctx a ty
   let args ← (args.toList.zip params).mapM fun (a, (_, ty)) => checkExpr ctx a (some ty)
   return .call info.name info.callee info.sig args info.surfaceResult
 

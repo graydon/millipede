@@ -473,6 +473,14 @@ theorem toNat_le_255_u8 (x : UInt8) : x.toNat ≤ 255 := Nat.lt_succ_iff.mp x.to
 /-- A word's number is at most `2^64 - 1`, the form `simp` leaves of `x.toNat < 2^64`. -/
 theorem toNat_le_u64 (x : UInt64) : x.toNat ≤ 18446744073709551615 := Nat.lt_succ_iff.mp x.toNat_lt
 
+/-- Character literals convert to scalar constants outside `mp def` bodies. -/
+instance : Coe Char UInt64 := ⟨fun c => UInt64.ofNat c.toNat⟩
+instance : Coe Char UInt8 := ⟨fun c => UInt8.ofNat c.toNat⟩
+instance : Coe Char UInt32 := ⟨fun c => UInt32.ofNat c.toNat⟩
+instance : Coe Char Int64 := ⟨fun c => Int64.ofNat c.toNat⟩
+instance : Coe Char Int32 := ⟨fun c => Int32.ofNat c.toNat⟩
+instance : Coe Char Nat := ⟨Char.toNat⟩
+
 end Millipede
 
 namespace Millipede.Syntax
