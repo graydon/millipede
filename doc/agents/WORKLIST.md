@@ -8,7 +8,7 @@ owner", and the briefs the agents were given are in `briefs/`.
 
 ## State of main
 
-The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV (private and public `mp def`, behind `mp.privateByDefault`, off), SL (slices cut at public bounds; slices of parameters and local arrays have public lengths), OF (optimiser framework over Lin, dead-store pass, width-aware constant folding), SL2 (public lengths for every slice via the type-check invariant; Hkdf/Blake2s/Wg* on slices), CP (copy propagation over Lin and register allocator move hints), BX (indexed loads/stores, `fuseIndexPass` gated by `RegConv.indexed`, x86-64 SIB operands), BX2 (AArch64 register-offset addressing and X64 one-instruction indexed stores), SR (RISC-V loop strength reduction), AutoInline (automatic inlining of small private functions), and RV64 C-ABI (32-bit sign extension on RISC-V C calls; library 86,250 lines), each merged with a green gate.
+The quota ran out at about 09:40 UTC on 2026-12-15, and every agent stopped. Main holds INT2, PV, PM (private by default everywhere, two-layer lint, `mp.privateByDefault` deleted), SL, SL2 (public lengths for every slice; Hkdf/Blake2s/Wg* on slices), OF, CP, BX, BX2, SR, AutoInline, LICM, Unroll, RV64 C-ABI, Language Gaps Group A (constants, checked ops, `&⟨…⟩`, field array slices), and parallelized `gate.sh` (~6m; library 90,330 lines), each merged with a green gate.
 The owner's TUN test of `wg` passes every case.
 
 ## Stopped work, by branch
@@ -18,18 +18,13 @@ Resume each from its branch with its brief, then gate and merge.
 
 | id | work | state at its last commit |
 |---|---|---|
-| aa93c1c729f031a62 | PM: private by default everywhere, the lint, delete `mp.privateByDefault` | in progress, ungated |
+| (all stopped work merged) | — | — |
 
 ## Queued, in order
 
 1. Finish and merge the stopped work above, one gate per merge.
-2. The optimiser's later passes, one agent each, with `briefs/opt-common.md`, once OF is on main:
-   - code motion of loop-invariant computations, if time allows;
-   - unrolling of small loops with constant bounds, keeping every tick, if time allows.
-3. Private by default, step 2, as a quiet merge with no other agent running: remove the blanket
-   `@[expose] public section` from every example, mark each module's real exports `public`, and
-   add a lint to the gate that refuses a blanket `public section` in a file that declares
-   `mp def`s. PV's report says where the lint lives.
+2. The optimiser's later passes: done (LICM and constant-bound loop unrolling merged).
+3. Private by default, step 2: done (`PM` merged).
 4. Private by default, step 3: done (automatic inlining of small private functions merged).
 5. Moving `Millipede/Examples/` into directories by project with
    `scripts/examples/move-by-project.sh`, as the last merge of a quiet period. The script built in
