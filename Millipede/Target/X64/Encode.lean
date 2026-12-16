@@ -61,6 +61,8 @@ structure Prefix where
   w : Nat := 0
   /-- REX.R, the high bit of the ModRM reg field -/
   r : Nat := 0
+  /-- REX.X, the high bit of the SIB index -/
+  x : Nat := 0
   /-- REX.B, the high bit of the ModRM rm field, the SIB base or the opcode register -/
   b : Nat := 0
   /-- whether a REX prefix is emitted even when its bits are clear -/
@@ -69,8 +71,8 @@ structure Prefix where
 /-- The bytes of a prefix. -/
 def Prefix.bytes (pre : Prefix) : List UInt8 :=
   (if pre.opsize then [0x66] else []) ++
-    (if pre.force || pre.w + pre.r + pre.b != 0 then
-      [UInt8.ofNat (0x40 + 8 * pre.w + 4 * pre.r + pre.b)] else [])
+    (if pre.force || pre.w + pre.r + pre.x + pre.b != 0 then
+      [UInt8.ofNat (0x40 + 8 * pre.w + 4 * pre.r + 2 * pre.x + pre.b)] else [])
 
 /-- A ModRM byte from its three fields. -/
 def modrm (mode reg rm : Nat) : UInt8 := UInt8.ofNat (64 * mode + 8 * reg + rm)
@@ -78,16 +80,42 @@ def modrm (mode reg rm : Nat) : UInt8 := UInt8.ofNat (64 * mode + 8 * reg + rm)
 /-- The SIB byte that a base of `rsp` or `r12` needs, which names the base with no index. -/
 def sibBytes (base : Reg) : List UInt8 := if base.lo = 4 then [0x24] else []
 
-/-- The bytes from the ModRM byte on that name the memory operand `[base + disp]` with `reg` in the
-reg field, using the shortest displacement. A base of `rsp` or `r12` needs a SIB byte, and a base of
-`rbp` or `r13` always takes a displacement, because the shorter forms mean something else. -/
+/-- The ModRM rm field of a memory operand: 4, which announces a SIB byte, for an indexed operand,
+and the base's low bits otherwise. -/
+def Mem.rm (mem : Mem) : Nat := if mem.index.isSome then 4 else mem.base.lo
+
+/-- The SIB byte of a memory operand, if it has one: the scale, the index's low bits and the
+base's low bits for an indexed operand, and `sibBytes` otherwise. -/
+def Mem.sib (mem : Mem) : List UInt8 :=
+  match mem.index with
+  | none => sibBytes mem.base
+  | some (index, scale) => [UInt8.ofNat (64 * scale + 8 * index.lo + mem.base.lo)]
+
+/-- The high bit of a memory operand's index, which REX.X carries, or 0 without an index. -/
+def Mem.indexHi (mem : Mem) : Nat :=
+  match mem.index with
+  | none => 0
+  | some (index, _) => index.hi
+
+/-- Whether a memory operand's index can be encoded: it is not `rsp`, whose SIB field means no
+index, and its scale is 1, 2, 4 or 8. -/
+def Mem.indexOk (mem : Mem) : Bool :=
+  match mem.index with
+  | none => true
+  | some (index, scale) => index != .rsp && scale < 4
+
+/-- The bytes from the ModRM byte on that name the memory operand with `reg` in the reg field,
+using the shortest displacement. An index, or a base of `rsp` or `r12`, needs a SIB byte, and a
+base of `rbp` or `r13` always takes a displacement, because the shorter forms mean something
+else. -/
 def memBytes (reg : Nat) (mem : Mem) : Option (List UInt8) :=
-  if mem.disp = 0 && mem.base.lo != 5 then
-    some (modrm 0 reg mem.base.lo :: sibBytes mem.base)
+  if !mem.indexOk then none
+  else if mem.disp = 0 && mem.base.lo != 5 then
+    some (modrm 0 reg mem.rm :: mem.sib)
   else if fitsSigned 8 mem.disp then
-    some (modrm 1 reg mem.base.lo :: sibBytes mem.base ++ leSigned 1 mem.disp)
+    some (modrm 1 reg mem.rm :: mem.sib ++ leSigned 1 mem.disp)
   else if fitsSigned 32 mem.disp then
-    some (modrm 2 reg mem.base.lo :: sibBytes mem.base ++ leSigned 4 mem.disp)
+    some (modrm 2 reg mem.rm :: mem.sib ++ leSigned 4 mem.disp)
   else none
 
 /-- An instruction with a register operand in the rm field: prefix, opcode, then a ModRM byte in
@@ -100,7 +128,7 @@ def regForm (pre : Prefix) (opcode : List UInt8) (reg : Nat) (rm : Reg) : List U
 def memForm (pre : Prefix) (opcode : List UInt8) (reg : Reg) (mem : Mem) :
     Option (List UInt8) :=
   (memBytes reg.lo mem).map fun tail =>
-    Prefix.bytes { pre with r := reg.hi, b := mem.base.hi } ++ opcode ++ tail
+    Prefix.bytes { pre with r := reg.hi, x := mem.indexHi, b := mem.base.hi } ++ opcode ++ tail
 
 /-- The opcode of `op r/m64, r64`. -/
 def AluOp.opcodeRM : AluOp → UInt8

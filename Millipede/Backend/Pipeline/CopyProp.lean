@@ -48,7 +48,11 @@ def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
   | .mov dst src => .mov dst (copies.operand src)
   | .bin dst op lhs rhs => .bin dst op (copies.operand lhs) (copies.operand rhs)
   | .load dst w addr offset => .load dst w (copies.operand addr) offset
+  | .loadIdx dst w base index scale offset =>
+    .loadIdx dst w (copies.operand base) (copies.operand index) scale offset
   | .store w addr offset src => .store w (copies.operand addr) offset (copies.operand src)
+  | .storeIdx w base index scale offset src =>
+    .storeIdx w (copies.operand base) (copies.operand index) scale offset (copies.operand src)
   | .call sym args dsts => .call sym (args.map copies.operand) dsts
   | .syscall args dst => .syscall (args.map copies.operand) dst
   | .jnz cond l => .jnz (copies.operand cond) l
@@ -244,8 +248,18 @@ theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat wi
     obtain ⟨value, -, eq⟩ := Option.map_eq_some_iff.mp h
     cases eq
     exact set dst _ rfl
+  | loadIdx dst w base index scale offset =>
+    rw [step_loadIdx setting hi] at h
+    obtain ⟨value, -, eq⟩ := Option.map_eq_some_iff.mp h
+    cases eq
+    exact set dst _ rfl
   | store w addr offset src =>
     rw [step_store setting hi] at h
+    obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
+    cases eq
+    exact keep rfl _
+  | storeIdx w base index scale offset src =>
+    rw [step_storeIdx setting hi] at h
     obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
     cases eq
     exact keep rfl _

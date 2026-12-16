@@ -96,7 +96,8 @@ def locRegs {R : Type} : Loc R → List R
 
 /-- The registers one Lin instruction writes. -/
 def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
-  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .syscall _ dst =>
+  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _
+  | .syscall _ dst =>
     locRegs dst
   | .call _ _ dsts => dsts.flatMap locRegs
   | _ => []

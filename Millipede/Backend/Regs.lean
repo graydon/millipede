@@ -36,6 +36,8 @@ structure RegConv (R : Type) where
   scratch : List R
   /-- the stack pointer and the frame pointer, which no value is assigned to -/
   reserved : List R
+  /-- whether the selector takes Lin's indexed loads and stores, so the backend makes them -/
+  indexed : Bool := false
 
 variable {R : Type} [DecidableEq R]
 

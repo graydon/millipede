@@ -1,7 +1,11 @@
 module
 
 public import Millipede.Tests.Backend
+public import Millipede.Target.A64.Frame
+public import Millipede.Target.RV64.Frame
 meta import Millipede.Tests.Backend
+meta import Millipede.Target.A64.Frame
+meta import Millipede.Target.RV64.Frame
 
 /-!
 # Tests of the optimiser's passes
@@ -102,5 +106,34 @@ def unwrapped (code : List (Instr Nat)) : List (Instr Nat) :=
 
 #guard runSrc { minusOneFn with code := folded minusOneFn } [] == runSrc minusOneFn []
 #guard runSrc { minusOneFn with code := unwrapped minusOneFn.code } [] != runSrc minusOneFn []
+
+/-! ## Target-gated indexed addressing -/
+
+/-- A function that computes `base + index * 8` and loads through it. -/
+def idxLoadFn : Fn Nat := mkFn "idxLoad" [0, 1] 1
+  [.bin 2 .mul (s 1) (im 8), .bin 3 .add (s 0) (s 2), .load 4 .w8 (s 3) 0, .ret [s 4]]
+
+-- `Backend.passes` runs `fuseIndexPass` on x86-64, drops the dead address computation in
+-- allocation, and skips `fuseIndexPass` on AArch64 and RISC-V.
+#guard ((Opt.optimise (passes X64.regConv 64) idxLoadFn).code.any fun
+  | .loadIdx .. => true | _ => false)
+#guard !((Opt.optimise (passes A64.regConv 64) idxLoadFn).code.any fun
+  | .loadIdx .. => true | _ => false)
+#guard !((Opt.optimise (passes RV64.regConv 64) idxLoadFn).code.any fun
+  | .loadIdx .. => true | _ => false)
+#guard (backend idxLoadFn).code.any fun | .loadIdx .. => true | _ => false
+#guard !(backend idxLoadFn).code.any fun | .bin .. => true | _ => false
+#guard (optReport X64.regConv 64 idxLoadFn).length == 4
+#guard (optReport RV64.regConv 64 idxLoadFn).length == 3
+
+/-- Constant folding forgets a slot overwritten by `loadIdx` and substitutes small constants in
+its operands. -/
+def foldIdxFn : Fn Nat := mkFn "foldIdx" [0, 1] 1
+  [.mov 2 (im 3), .mov 4 (im 5), .loadIdx 2 .w8 (s 0) (s 4) 3 0, .bin 3 .add (s 2) (im 1),
+   .ret [s 3]]
+
+#guard folded foldIdxFn ==
+  [.mov 2 (im 3), .mov 4 (im 5), .loadIdx 2 .w8 (s 0) (im 5) 3 0, .bin 3 .add (s 2) (im 1),
+   .ret [s 3]]
 
 end Millipede.Tests.Opt

@@ -25,12 +25,14 @@ def Reg.num : Reg → Nat
   | .rdi => 7 | .r8 => 8 | .r9 => 9 | .r10 => 10 | .r11 => 11 | .r12 => 12 | .r13 => 13
   | .r14 => 14 | .r15 => 15
 
-/-- A memory operand `[base + disp]`. -/
+/-- A memory operand `[base + index * 2^scale + disp]`, with no index unless one is given. -/
 structure Mem where
   /-- the base register -/
   base : Reg
   /-- the signed displacement -/
   disp : Int
+  /-- the index register and the log2 of its scale, 0 to 3 -/
+  index : Option (Reg × Nat) := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- A condition code, as `jcc` and `setcc` test it. -/

@@ -4,6 +4,7 @@ public import Millipede.Backend.BranchCheck
 public import Millipede.Backend.Pipeline.ConstFold
 public import Millipede.Backend.Pipeline.CopyProp
 public import Millipede.Backend.Pipeline.DeadStore
+public import Millipede.Backend.Pipeline.IndexAddr
 public import Millipede.Backend.Pipeline.Opt
 public import Millipede.Backend.RegAlloc
 
@@ -41,29 +42,33 @@ def checkAssignable (conv : RegConv R) (fn : Fn (Loc R)) :
   | some loc => .error s!"{fn.name} uses the location {repr loc}, which may not be assigned"
   | none => .ok ()
 
-/-- The optimiser's passes over Lin, in the order they run, on words of `width` bits. Each is
-proved or validated, and `Opt.optimise_keeps` covers the list. -/
-def passes (width : Nat) : List (Opt.Pass width) :=
+omit [DecidableEq R] [Repr R] [Inhabited R] in
+/-- The optimiser's passes over Lin, in the order they run, on words of `width` bits, for a
+target whose register convention `conv` enables its target-specific passes. Each is proved or
+validated, and `Opt.optimise_keeps` covers the list. -/
+def passes (conv : RegConv R) (width : Nat) : List (Opt.Pass width) :=
   [ConstFold.pass width,
    { name := "copies", run := fun fn => propagateCopies fn.code,
      trust := .proved fun fn => propagateCopies_keeps fn },
    { name := "dead stores", run := fun fn => dropDeadStores fn.code,
-     trust := .proved fun fn => dropDeadStoresFn_runs fn }]
+     trust := .proved fun fn => dropDeadStoresFn_runs fn }] ++
+  if conv.indexed then [fuseIndexPass width] else []
 
 /-- The backend's passes over one Lin function: branches, the optimiser at words of `width` bits,
 allocation for `conv`, and checks. -/
 def runFn (conv : RegConv R) (width : Nat) (fn : Fn Nat) : Except String (Fn (Loc R)) := do
   let branched : Fn Nat := branchFn fn
   checkBranch fn branched
-  let optimised : Fn Nat := Opt.optimise (passes width) branched
+  let optimised : Fn Nat := Opt.optimise (passes conv width) branched
   let allocated ← checkAlloc conv.callClobbers optimised (allocate conv optimised)
   checkAssignable conv allocated
   return allocated
 
+omit [DecidableEq R] [Repr R] [Inhabited R] in
 /-- What each of the optimiser's passes did to a function after the branch pass, one line per
 pass. -/
-def optReport (width : Nat) (fn : Fn Nat) : List String :=
-  Opt.report (passes width) (branchFn fn)
+def optReport (conv : RegConv R) (width : Nat) (fn : Fn Nat) : List String :=
+  Opt.report (passes conv width) (branchFn fn)
 
 /-- The backend's passes over Lin on a list of functions, naming the first one refused. -/
 def runFns (conv : RegConv R) (width : Nat) :
@@ -132,9 +137,9 @@ theorem runFn_sound {conv : RegConv R} {width : Nat} (pos : 0 < width)
   dsimp only at runs ⊢
   simp only [runFn, bind, Except.bind, pure, Except.pure] at ok
   -- the optimiser's result is opaque here, so that no unification runs the passes
-  have keeps : Opt.Keeps width (branchFn fn) (Opt.optimise (passes width) (branchFn fn)) :=
-    Opt.optimise_keeps (passes width) (branchFn fn)
-  generalize Opt.optimise (passes width) (branchFn fn) = optimised at ok keeps
+  have keeps : Opt.Keeps width (branchFn fn) (Opt.optimise (passes conv width) (branchFn fn)) :=
+    Opt.optimise_keeps (passes conv width) (branchFn fn)
+  generalize Opt.optimise (passes conv width) (branchFn fn) = optimised at ok keeps
   split at ok <;> try split at ok <;> try split at ok
   all_goals simp only [Except.ok.injEq, reduceCtorEq] at ok
   subst ok

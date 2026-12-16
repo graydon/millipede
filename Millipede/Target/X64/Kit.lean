@@ -307,6 +307,30 @@ def selectStore (ctx : SelCtx) (width : Width) (addr : Src) (offset : Nat) (src 
   let srcIn := toReg .r10 src
   return addrIn.code ++ srcIn.code ++ [storeInstr width { base := addrIn.reg, disp } srcIn.reg]
 
+/-- The memory operand `[base + index * 2^scale + disp]` of an indexed access, with the base in
+`r11` or its register and the index in `r10` or its register. -/
+def idxMem (base index : Src) (scale : Nat) (disp : Int) : Mem :=
+  { base := (toReg .r11 base).reg, disp, index := some ((toReg .r10 index).reg, scale) }
+
+/-- The pattern of a load of `width` bytes from `base + index * 2^scale + offset`, one
+instruction when both are in registers. -/
+def selectLoadIdx (ctx : SelCtx) (dst : Spot) (width : Width) (base index : Src)
+    (scale offset : Nat) : Except String (List Instr) := do
+  let disp ← disp ctx offset
+  return (toReg .r11 base).code ++ (toReg .r10 index).code ++
+    [loadInstr width (resultReg dst) (idxMem base index scale disp)] ++
+    moveTo dst (.loc (.reg (resultReg dst)))
+
+/-- The pattern of a store of the low `width` bytes of `src` to `base + index * 2^scale + offset`.
+The address goes to `r11` with `lea`, which frees `r10` for the word, and the store is then
+`selectStore`'s. -/
+def selectStoreIdx (ctx : SelCtx) (width : Width) (base index : Src) (scale offset : Nat)
+    (src : Src) : Except String (List Instr) := do
+  let disp ← disp ctx offset
+  return (toReg .r11 base).code ++ (toReg .r10 index).code ++
+    [.lea .r11 (idxMem base index scale 0)] ++ (toReg .r10 src).code ++
+    [storeInstr width { base := .r11, disp } (toReg .r10 src).reg]
+
 /-- The copy of a system call's fourth argument from `rcx`, where the parallel move of
 `syscallSetup` puts it, into `r10`, when the call has one. -/
 def r10Copy (args : List Src) : List Instr :=
@@ -357,6 +381,8 @@ def kit : SelKit Reg Instr where
   frameAddr := selectFrameAddr
   load := selectLoad
   store := selectStore
+  loadIdx := selectLoadIdx
+  storeIdx := selectStoreIdx
   jnz src l := let condIn := toReg .r11 src; condIn.code ++ [.testRR condIn.reg condIn.reg, .jcc .ne l]
   jcmp cmp lhs rhs l :=
     let lhsIn := toReg .r11 lhs

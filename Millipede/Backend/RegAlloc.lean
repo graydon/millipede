@@ -196,9 +196,24 @@ def stackSlotsOf (locs : List (Loc R)) : Nat :=
     | .stack n => max acc (n + 1)
     | .reg _ => acc) 0
 
-/-- The allocation the allocator proposes for one function. -/
+/-- Whether an instruction only defines a slot that `out` does not hold. -/
+def deadDef (instr : Instr Nat) (out : List Nat) : Bool :=
+  match instr with
+  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ =>
+    !out.contains dst
+  | _ => false
+
+/-- The code with every dead definition under `live` replaced by `tick 0`, so that a liveness of
+it finds dead what only those definitions read, such as the product of an address whose sum is
+dead. -/
+def withoutDead (code : List (Instr Nat)) (live : List (List Nat)) : List (Instr Nat) :=
+  code.zipIdx.map fun (instr, pc) =>
+    if deadDef instr (liveAfter code live pc instr) then .tick 0 else instr
+
+/-- The allocation the allocator proposes for one function. Its liveness is that of the code
+without the dead definitions, which the checker lets read slots that are not live. -/
 def allocate (conv : RegConv R) (fn : Fn Nat) [Inhabited R] : Allocation (Loc R) :=
-  let live : List (List Nat) := liveness fn.code
+  let live : List (List Nat) := liveness (withoutDead fn.code (liveness fn.code))
   let locs : List (Loc R) := chooseLocs conv fn live
   let loc : Nat → Loc R := fun slot => locs.getD slot default
   let code : List (Option (Instr (Loc R))) := fn.code.zipIdx.map fun (instr, pc) =>

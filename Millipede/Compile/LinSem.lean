@@ -115,6 +115,10 @@ def findLabel : List (Instr L) → Nat → Option Nat
   | .label l' :: code, l => if l' = l then some 0 else (findLabel code l).map (· + 1)
   | _ :: code, l => (findLabel code l).map (· + 1)
 
+/-- The address `base + index * 2^scale + offset` of an indexed access, wrapping as `bin` does. -/
+def indexedAddr (base index : Word width) (scale offset : Nat) : Nat :=
+  effectiveAddr (base + index * BitVec.ofNat width (2 ^ scale)) offset
+
 /-- The state that continues at the next instruction with valuation `vals`. -/
 def State.next (state : State L width) (vals : L → Word width) : Config L width :=
   .running { state with pc := state.pc + 1, vals }
@@ -143,6 +147,12 @@ def step (setting : Setting L width) (code : List (Instr L)) (state : State L wi
     | .store width' addr offset src =>
       (storeWord state.mem width'.bytes (effectiveAddr (eval addr) offset) (eval src)).map
         fun mem => .running { state with pc := state.pc + 1, mem }
+    | .loadIdx dst width' base index scale offset =>
+      (loadWord width state.mem width'.bytes (indexedAddr (eval base) (eval index) scale offset)).map
+        fun value => state.next (setVal state.vals dst value)
+    | .storeIdx width' base index scale offset src =>
+      (storeWord state.mem width'.bytes (indexedAddr (eval base) (eval index) scale offset)
+        (eval src)).map fun mem => .running { state with pc := state.pc + 1, mem }
     | .call sym args dsts =>
       match setting.calls sym state.world (Operand.evalList state.vals args) state.mem with
       | none => none

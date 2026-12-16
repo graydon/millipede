@@ -138,6 +138,24 @@ theorem step_store {w : Flat.Width} {addr src : Operand L} {offset : Nat}
         fun mem => .running { state with pc := state.pc + 1, mem } := by
   simp [step, h]
 
+/-- A `loadIdx` sets its destination to the word it reads, and is stuck when it cannot read. -/
+theorem step_loadIdx {dst : L} {w : Flat.Width} {base index : Operand L} {scale offset : Nat}
+    (h : code[state.pc]? = some (.loadIdx dst w base index scale offset)) :
+    step setting code state =
+      (loadWord width state.mem w.bytes (indexedAddr (Operand.eval state.vals base)
+        (Operand.eval state.vals index) scale offset)).map
+        fun value => state.next (setVal state.vals dst value) := by
+  simp [step, h]
+
+/-- A `storeIdx` writes memory, and is stuck when it cannot write. -/
+theorem step_storeIdx {w : Flat.Width} {base index src : Operand L} {scale offset : Nat}
+    (h : code[state.pc]? = some (.storeIdx w base index scale offset src)) :
+    step setting code state =
+      (storeWord state.mem w.bytes (indexedAddr (Operand.eval state.vals base)
+        (Operand.eval state.vals index) scale offset) (Operand.eval state.vals src)).map
+        fun mem => .running { state with pc := state.pc + 1, mem } := by
+  simp [step, h]
+
 /-- A `call` runs the callee, destroys the clobbered locations and sets the results. -/
 theorem step_call {sym : String} {args : List (Operand L)} {dsts : List L}
     (h : code[state.pc]? = some (.call sym args dsts)) :

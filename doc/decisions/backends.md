@@ -1,8 +1,9 @@
 # Backends, object formats and systems
 
-These notes cover the shared backend layer, each target's choices, object formats, operating
-systems, and how a result passed through a hidden pointer is called. The standing rules on targets
-and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust".
+These notes cover the shared backend layer, optimiser passes over Lin, each target's choices,
+object formats, operating systems, and how a result passed through a hidden pointer is called. The
+standing rules on targets and on the trusted models are in `doc/decisions.md`, under "Targets" and
+"Trust".
 
 ## The shared layer
 
@@ -48,7 +49,8 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 ## The optimiser
 
 - The optimiser's passes run over Lin between the branch pass and allocation, one function at a
-  time, as `Backend.passes` lists them. A pass is an `Opt.Pass`: its rewriting of the code and its
+  time, as `Backend.passes` lists them for the target's `RegConv`, and `Toolchain.optReport`
+  reports what each target's passes do. A pass is an `Opt.Pass`: its rewriting of the code and its
   trust, a theorem or a checker with a theorem, so adding a pass is one entry of the list, and
   `Opt.optimise_keeps` covers the list. A pass whose output its checker refuses, or that drops a
   tick or grows the code without leave, is skipped for that function and never fails the compile.
@@ -58,7 +60,7 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
   width, of the code the backend gives at that width.
 - Constant folding is proved rather than validated: its rewriting is a function of facts
   computed from the old code, its proof is a step-by-step simulation, and the facts it assumes at
-  labels are checked by `ConstFold.hintsOk`. The module is 710 lines with its proofs. It keeps facts across a label only when every
+  labels are checked by `ConstFold.hintsOk`. The module is 731 lines with its proofs. It keeps facts across a label only when every
   jump to the label comes before it, which covers the join of an `if`; at a loop's head it keeps
   none.
 - A slot is replaced by its constant only below `ConstFold.substLimit`, 2048, which AArch64 and
@@ -192,3 +194,34 @@ and on the trusted models are in `doc/decisions.md`, under "Targets" and "Trust"
 - `scripts/test-abi.sh` runs calls in both directions on AArch64 and RISC-V, with the seed
   `hidden-pointer`. Its `abi_enter` keeps the caller's registers in static memory so that a
   Millipede function called from C finds its stack arguments where C put them.
+
+## Addressing by base, index and scale
+
+- `Backend.fuseIndex`, in `Backend/Pipeline/IndexAddr.lean`, turns a load or store through `t`
+  into Lin's `loadIdx` or `storeIdx` of a base, an index and a scale when the instructions
+  immediately before it are `u := index * 2^scale; t := base + u`, with a scale of 0 to 3, or
+  `t := base + u`. Keeping those two instructions preserves instruction indices and labels. The
+  pass is proved by `fuseIndexFn_runs`, because no label falls between the address computation and
+  the access, so execution reaches the access only through them, and the invariant `Inv` tracks
+  the words they wrote.
+- The pass runs in `Backend.passes` as `fuseIndexPass` after dead-store elimination for any target
+  whose `RegConv` sets `indexed`. Only
+  x86-64 sets it, where selection reads `[base + index * 2^scale + disp]` in one instruction and
+  stores through `lea` and one store. AArch64 and RISC-V refuse the indexed forms in selection, so
+  their laws hold vacuously and the pass leaves them unchanged; AArch64's `[base, index, lsl #k]`
+  requires the scale to match the access width and is left for later.
+- Lowering is unchanged because a pass after it keeps lowering's proofs as they are, whereas
+  emitting the form in lowering would change `Lower.Sim.found_index` and every target's selection
+  at once.
+- A dead sum `t` alone would leave its product `u` behind if every dropped instruction's reads had
+  to be live. `AllocCheck` exempts a dead definition that allocation drops, which keeps
+  `AllocCheck.sound` without a new argument, and the allocator computes liveness after removing
+  dead definitions, adding one liveness pass per function.
+- Measured on x86-64 with `scripts/bench.sh`, `crc32` drops from 1.28 times `gcc -O1` to 1.05,
+  while the other benchmarks stay within noise. The double round of ChaCha20 stays at 407
+  instructions, since it indexes no array. `Examples.Basic` drops from 220 instructions to 198,
+  and `checksum`'s load of `a[i]` drops from four instructions to one. The objects of BLAKE2s, the
+  AEAD, LZ4 and Poly1305 hold 59, 33, 8 and 6 indexed accesses.
+- Shorter selected code lowers declared costs, which `Driver` takes from the length of the
+  selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
+  smaller cost.

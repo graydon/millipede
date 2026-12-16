@@ -898,6 +898,32 @@ structure Patterns : Prop where
     ∃ next, t.Straight code state next ∧ t.mem next = mem ∧
       (∀ a, t.undef next a = false) ∧
       ∃ regs, t.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch
+  /-- an indexed load puts the word it reads in the destination -/
+  loadIdx_runs : ∀ (ctx : SelCtx t.Reg) pc base state dst width b i scale offset code x y value,
+    t.kit.loadIdx ctx (ctx.spot dst) width (ctx.src b) (ctx.src i) scale offset = .ok code →
+    t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame dst →
+    t.OperandOk ctx.frame b → t.OperandOk ctx.frame i →
+    t.srcValue state (ctx.src b) = some x → t.srcValue state (ctx.src i) = some y →
+    loadWord 64 (t.mem state) width.bytes (Lin.indexedAddr x y scale offset) = some value →
+    ∃ next, t.Straight code state next ∧ t.spotValue next (ctx.spot dst) = some value ∧
+      t.PatDone ctx pc base (ctx.spot dst) state next
+  /-- an indexed store writes the memory as Lin's does, and changes only scratch registers -/
+  storeIdx_runs : ∀ (ctx : SelCtx t.Reg) base state width b i scale offset src code x y value mem,
+    t.kit.storeIdx ctx width (ctx.src b) (ctx.src i) scale offset (ctx.src src) = .ok code →
+    t.InBody base ctx.frame.stackBytes state →
+    t.OperandOk ctx.frame b → t.OperandOk ctx.frame i → t.OperandOk ctx.frame src →
+    t.srcValue state (ctx.src b) = some x → t.srcValue state (ctx.src i) = some y →
+    t.srcValue state (ctx.src src) = some value →
+    storeWord (t.mem state) width.bytes (Lin.indexedAddr x y scale offset) value = some mem →
+    ∃ next, t.Straight code state next ∧ t.mem next = mem ∧
+      (∀ a, t.undef next a = false) ∧
+      ∃ regs, t.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch
+  /-- the indexed accesses define no label -/
+  idx_noLabels : ∀ (ctx : SelCtx t.Reg),
+    (∀ dst width b i scale offset code, t.kit.loadIdx ctx dst width b i scale offset = .ok code →
+      t.NoLabels code) ∧
+    (∀ width b i scale offset src code, t.kit.storeIdx ctx width b i scale offset src = .ok code →
+      t.NoLabels code)
   /-- a conditional jump on a register or frame word ends in a branch taken when it is nonzero -/
   jnz_runs : ∀ (ctx : SelCtx t.Reg) base state loc l value,
     t.InBody base ctx.frame.stackBytes state → t.LocOk ctx.frame loc →

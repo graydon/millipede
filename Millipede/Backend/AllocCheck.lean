@@ -39,6 +39,11 @@ def renameInstr (loc : Nat → M) : Instr Nat → Instr M
   | .frameAddr dst offset => .frameAddr (loc dst) offset
   | .load dst w addr offset => .load (loc dst) w (renameOperand loc addr) offset
   | .store w addr offset src => .store w (renameOperand loc addr) offset (renameOperand loc src)
+  | .loadIdx dst w base index scale offset =>
+    .loadIdx (loc dst) w (renameOperand loc base) (renameOperand loc index) scale offset
+  | .storeIdx w base index scale offset src =>
+    .storeIdx w (renameOperand loc base) (renameOperand loc index) scale offset
+      (renameOperand loc src)
   | .call sym args dsts => .call sym (args.map (renameOperand loc)) (dsts.map loc)
   | .syscall args dst => .syscall (args.map (renameOperand loc)) (loc dst)
   | .label l => .label l
@@ -100,7 +105,7 @@ share the location of its source. -/
 def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst src => out.all fun x => x == dst || src == .loc x || loc x != loc dst
-  | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .syscall _ dst =>
+  | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ | .syscall _ dst =>
     out.all fun x => x == dst || loc x != loc dst
   | .call _ _ dsts =>
     decide (dsts.map loc).Nodup &&
@@ -111,7 +116,8 @@ def keptOk (loc : Nat → M) (clobbers : M → Bool) (instr : Instr Nat) (out : 
 def droppable (loc : Nat → M) (instr : Instr Nat) (out : List Nat) : Bool :=
   match instr with
   | .mov dst (.loc src) => loc dst == loc src || !out.contains dst
-  | .mov dst (.imm _) | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _ => !out.contains dst
+  | .mov dst (.imm _) | .bin dst _ _ _ | .frameAddr dst _ | .load dst _ _ _
+  | .loadIdx dst _ _ _ _ _ => !out.contains dst
   | _ => false
 
 /-- What the checker holds fixed while it checks the entries of one function. This is data, built
@@ -147,7 +153,7 @@ def checkAt (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (entry : Option (I
     Except String Unit :=
   let inn : List Nat := liveAt ctx.live pc
   let out : List Nat := ctx.liveAfter pc instr
-  if !(usesOf instr).all inn.contains then
+  if !(usesOf instr).all inn.contains && !(entry.isNone && (defsOf instr).all (!out.contains ·)) then
     .error s!"instruction {pc} reads a slot that is not live before it"
   else if !out.all (fun x => (defsOf instr).contains x || inn.contains x) then
     .error s!"the slots live after instruction {pc} are not live before it"
@@ -183,7 +189,8 @@ def checkAlloc (clobbers : M → Bool) (fn : Fn Nat) (alloc : Allocation M) : Ex
 structure CheckedAt (ctx : CheckCtx M) (pc : Nat) (instr : Instr Nat) (entry : Option (Instr M)) :
     Prop where
   /-- the slots the instruction reads are live before it -/
-  uses : ∀ x ∈ usesOf instr, x ∈ liveAt ctx.live pc
+  uses : (∀ x ∈ usesOf instr, x ∈ liveAt ctx.live pc) ∨
+    (entry = none ∧ ∀ d ∈ defsOf instr, d ∉ ctx.liveAfter pc instr)
   /-- a slot live after the instruction is written by it or live before it -/
   closed : ∀ x ∈ ctx.liveAfter pc instr, x ∈ defsOf instr ∨ x ∈ liveAt ctx.live pc
   /-- a kept instruction is renamed and keeps the live slots; a dropped one may be dropped -/
@@ -199,7 +206,12 @@ theorem checkAt_ok {ctx : CheckCtx M} {pc : Nat} {instr : Instr Nat} {entry : Op
   simp only [checkAt] at ok
   split at ok; · simp at ok
   split at ok; · simp at ok
-  refine ⟨by simp_all, by simp_all; grind, ?_⟩
+  refine ⟨?_, by simp_all; grind, ?_⟩
+  · rename_i notUses
+    simp only [Bool.not_eq_true', Bool.not_eq_false] at notUses
+    by_cases all : (usesOf instr).all (liveAt ctx.live pc).contains = true
+    · exact .inl (by simpa using all)
+    · cases entry <;> simp_all
   cases entry <;> simp only [checkEntry] at ok ⊢ <;> split at ok <;> (try split at ok) <;> simp_all
 
 omit [Inhabited M] in
@@ -521,7 +533,8 @@ theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : 
         refine stay _ fun x hout => ?_
         by_cases hxd : x = d
         · subst hxd
-          rw [same, m.vals y (chk.uses y (by simp [usesOf, operandLocs]))]
+          have used := chk.uses.resolve_right fun ⟨_, dead⟩ => dead x (by simp [defsOf]) hout
+          rw [same, m.vals y (used y (by simp [usesOf, operandLocs]))]
           simp [setVal, Operand.eval]
         · simp [setVal, hxd, m.vals x (by simpa [defsOf, hxd] using chk.closed x hout)]
       · exact dead d _ rfl (by simpa using notLive)
@@ -536,6 +549,10 @@ theorem alloc_step_drop (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     exact dead d _ rfl (by simpa [droppable] using drop)
   | load d =>
     rw [step_load src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, -, rfl⟩ := h
+    exact dead d _ rfl (by simpa [droppable] using drop)
+  | loadIdx d =>
+    rw [step_loadIdx src hi, Option.map_eq_some_iff] at h
     obtain ⟨value, -, rfl⟩ := h
     exact dead d _ rfl (by simpa [droppable] using drop)
   | _ => simp [droppable] at drop
@@ -558,7 +575,7 @@ theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     rw [m.pc]; exact keptBefore_get he
   -- the slots the instruction reads have their words at their locations
   have uses : ∀ x ∈ usesOf instr, tstate.vals (alloc.loc x) = state.vals x :=
-    fun x hx => m.vals x (chk.uses x hx)
+    fun x hx => m.vals x (chk.uses.resolve_right (fun ⟨e, _⟩ => by cases e) x hx)
   -- an instruction that writes nothing keeps every slot live after it
   have keepAll : defsOf instr = [] →
       ∀ x ∈ liveAfter fn.code alloc.live state.pc instr, tstate.vals (alloc.loc x) = state.vals x :=
@@ -622,6 +639,20 @@ theorem alloc_step_kept (sim : CheckedSim M width) {instr : Instr Nat} {state : 
     rw [step_store src hi, Option.map_eq_some_iff] at h
     obtain ⟨mem', hstore, rfl⟩ := h
     rw [step_store dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hstore]
+    exact toNext ⟨rfl, rfl, rfl, m.world, m.cost, m.calls,
+      fun x hx => keepAll rfl x (next (by simp [successors]) x hx)⟩
+  | loadIdx d w base index scale offset =>
+    rw [step_loadIdx src hi, Option.map_eq_some_iff] at h
+    obtain ⟨value, hload, rfl⟩ := h
+    rw [step_loadIdx dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hload]
+    exact define d _ rfl (by simp [successors]) fun _ h => by cases h
+  | storeIdx w base index scale offset source =>
+    rw [step_storeIdx src hi, Option.map_eq_some_iff] at h
+    obtain ⟨mem', hstore, rfl⟩ := h
+    rw [step_storeIdx dst hat, eval_rename fun y hy => uses y (by simp [usesOf, hy]),
+      eval_rename fun y hy => uses y (by simp [usesOf, hy]),
       eval_rename fun y hy => uses y (by simp [usesOf, hy]), m.mem, hstore]
     exact toNext ⟨rfl, rfl, rfl, m.world, m.cost, m.calls,
       fun x hx => keepAll rfl x (next (by simp [successors]) x hx)⟩

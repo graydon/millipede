@@ -111,7 +111,7 @@ def transfer (facts : Facts) : Instr Nat → Facts
     | some a, some b => ((dst, foldBin width op a b) :: facts.erase dst).take factLimit
     | _, _ => facts.erase dst
   | .frameAddr dst _ => facts.erase dst
-  | .load dst _ _ _ => facts.erase dst
+  | .load dst _ _ _ | .loadIdx dst _ _ _ _ _ => facts.erase dst
   | .call _ _ _ => []
   | .syscall _ _ => []
   | _ => facts
@@ -125,6 +125,10 @@ def rewrite (facts : Facts) : Instr Nat → Instr Nat
     | _, _ => .bin dst op (subst facts lhs) (subst facts rhs)
   | .load dst w addr offset => .load dst w (subst facts addr) offset
   | .store w addr offset src => .store w (subst facts addr) offset (subst facts src)
+  | .loadIdx dst w base index scale offset =>
+    .loadIdx dst w (subst facts base) (subst facts index) scale offset
+  | .storeIdx w base index scale offset src =>
+    .storeIdx w (subst facts base) (subst facts index) scale offset (subst facts src)
   | .call sym args dsts => .call sym (args.map (subst facts)) dsts
   | .syscall args dst => .syscall (args.map (subst facts)) dst
   | .jnz cond l =>
@@ -499,6 +503,16 @@ theorem holds_step (setting : Setting Nat width) (code : List (Instr Nat))
     obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
     cases eq
     exact factsAt_succ ok hi rfl holds
+  case loadIdx dst w base index scale offset =>
+    rw [step_loadIdx setting hi] at h
+    obtain ⟨value, -, eq⟩ := Option.map_eq_some_iff.mp h
+    cases eq
+    exact factsAt_succ ok hi rfl (holds_erase holds dst _)
+  case storeIdx w base index scale offset src =>
+    rw [step_storeIdx setting hi] at h
+    obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
+    cases eq
+    exact factsAt_succ ok hi rfl holds
   case call =>
     rw [step_call setting hi] at h
     obtain ⟨outcome, -, h⟩ := Option.bind_eq_some_iff.mp h
@@ -587,6 +601,13 @@ theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)) {state
   case store w addr offset src =>
     simp only [rewrite] at get
     rw [step_store setting get, step_store setting hi, subst_eval holds, subst_eval holds]
+  case loadIdx dst w base index scale offset =>
+    simp only [rewrite] at get
+    rw [step_loadIdx setting get, step_loadIdx setting hi, subst_eval holds, subst_eval holds]
+  case storeIdx w base index scale offset src =>
+    simp only [rewrite] at get
+    rw [step_storeIdx setting get, step_storeIdx setting hi, subst_eval holds, subst_eval holds,
+      subst_eval holds]
   case call sym args dsts =>
     simp only [rewrite] at get
     rw [step_call setting get, step_call setting hi, subst_evalList holds]

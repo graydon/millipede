@@ -872,9 +872,11 @@ jump is reached only from the comparison before it.
 
 The register allocator proposes a location for each frame slot, and `checkAlloc` of
 `Backend/AllocCheck.lean` validates it one instruction at a time. It asks that the slots an
-instruction reads are live before it, that liveness is closed under the flow of the code, that a
-written slot shares its location with no other live slot, and that a slot live across a call sits
-where calls keep it. `AllocCheck.sound` proves that the new function returns whatever the old one
+instruction reads are live before it, unless the instruction is a dead definition it drops, that
+liveness is closed under the flow of the code, that a written slot shares its location with no
+other live slot, and that a slot live across a call sits where calls keep it. The allocator takes
+its liveness from the code without its dead definitions, so that it also drops what only they read.
+`AllocCheck.sound` proves that the new function returns whatever the old one
 returns, by a simulation, `AllocCheck.run_sim`, in which each location holds the word of every live
 slot assigned to it.
 
@@ -886,17 +888,10 @@ only when its checker accepts it, when it keeps every nonzero `tick` in order an
 longer than the old code, and otherwise keeps the function as it was, so a refusal costs speed and
 never fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever
 the function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
-changes. The backend takes the width of the target's words, and the passes compute at it.
+changes. The backend takes the target's `RegConv` and the width of its words, and the passes
+compute at that width for the flags `conv` sets.
 
-The first pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
-when a later store of the same width through the same address operand and offset writes the same
-bytes, with only stores, ticks and instructions that set other locations between them. An inline
-callee that returns a structure zeroes its slot before storing every field, and these are the stores
-it drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
-`dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
-simulation in which the memories differ only in bytes that a store still ahead overwrites.
-
-The second pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
+The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
 walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
 `mov` of the word `BinOp.eval` gives at the backend's width, puts small constants in place of the
 slots operands read, and turns a conditional jump on known operands into `jmp` or `tick 0`. At a label it
@@ -906,7 +901,7 @@ such jump comes earlier, and `ConstFold.hintsOk` checks those facts before the p
 because where the facts hold each rewritten instruction steps as the old one, `step_fold`, and
 each step keeps the facts, `holds_step`. Allocation drops the `mov`s whose slots are no longer read.
 
-The third pass, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, propagates copies. After
+The second pass, `propagateCopies` of `Backend/Pipeline/CopyProp.lean`, propagates copies. After
 `mov d s`, until either slot is written or a call runs, an instruction that reads `d` reads `s`
 instead. An unproved forward pass, `analyseCopies`, finds the copies that hold before each
 instruction, meeting at a label those of its predecessors when they all come earlier, and
@@ -916,6 +911,23 @@ the new function returns whatever the old one returns, because from a state wher
 the new code steps exactly as the old one, `step_copies`, and each step keeps the copies of the
 instruction it reaches, `hold_next`. The pass changes only operands, so the code keeps its length,
 labels and ticks, and allocation drops the moves it leaves dead.
+
+The third pass, `dropDeadStores` of `Backend/Pipeline/DeadStore.lean`, replaces a store by `tick 0`
+when a later store of the same width through the same address operand and offset writes the same
+bytes, with only stores, ticks and instructions that set other locations between them. An inline
+callee that returns a structure zeroes its slot before storing every field, and these are the stores
+it drops. A `tick 0` selects to no instruction, so the code keeps its indices and labels, and
+`dropDeadStoresFn_runs` proves that the new function returns whatever the old one returns, by a
+simulation in which the memories differ only in bytes that a store still ahead overwrites.
+
+For a target whose `RegConv` has `indexed`, which is x86-64 alone, `fuseIndexPass` of
+`Backend/Pipeline/IndexAddr.lean` runs next. Its `fuseIndex` replaces a load or store through a
+location `t` by `loadIdx` or `storeIdx` of a base, an index and a scale, when the instructions just
+before it compute `u := index * 2^scale; t := base + u` or `t := base + index`. It keeps those
+instructions, so the code keeps its indices and labels, and the allocator drops them when `t` and
+`u` are dead. `fuseIndexFn_runs` proves that the function runs exactly as before, by an invariant,
+`Inv`: at an index with no label the word the instruction before wrote is still there, and so is a
+product two instructions back, because a run reaches such an index only from the one before it.
 
 The allocator itself is unproved, since `checkAlloc` validates its output. It prefers the location
 of a move's other side, the register a call or a return passes a slot in, and the location of an
@@ -1439,9 +1451,11 @@ under `Millipede/` that holds each.
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
 | `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
-| `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.propagateCopies_keeps` | `Backend/Pipeline/CopyProp.lean` | copy propagation keeps returns |
+| `Backend.dropDeadStoresFn_runs` | `Backend/Pipeline/DeadStore.lean` | dropping dead stores keeps returns |
+| `Backend.fuseIndexFn_runs` | `Backend/Pipeline/IndexAddr.lean` | indexing element accesses keeps runs |
+| `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
 | `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
 | `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
