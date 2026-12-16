@@ -240,7 +240,7 @@ mp prove encryptInto by
   mp_case loop_step =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
-      encryptInto.Pre, Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      encryptInto.Pre, Slice.len, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
       and_self,
       ite_true, Slice.toList_toVector, Slice.toList_ofVector, cipherBlock.Post, keyBlock.Post] at *
     first
@@ -263,7 +263,7 @@ mp prove encryptInto by
   -- the last block of the key stream, when it is not full, then the whole of `src`
   mp_case loop_exit =>
     simp only [decide_eq_true_eq, length_range_usize, encryptInto.Pre, encryptInto.Post,
-      Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Slice.len, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
       Slice.toList_toVector, Slice.toList_ofVector, cipherTail.Post, keyBlock.Post] at *
     first
       | rename_i hx hs ha
@@ -408,7 +408,7 @@ mp prove decryptInto by
   mp_case loop_step =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [decide_eq_true_eq, length_range_usize, List.length_append, List.length_singleton,
-      decryptInto.Pre, Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
+      decryptInto.Pre, Slice.len, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero,
       and_self,
       ite_true, Slice.toList_toVector, Slice.toList_ofVector, plainBlock.Post, keyBlock.Post] at *
     first
@@ -431,7 +431,7 @@ mp prove decryptInto by
   -- the last block of the key stream, when it is not full, then the whole of `src`
   mp_case loop_exit =>
     simp only [decide_eq_true_eq, length_range_usize, decryptInto.Pre, decryptInto.Post,
-      Slice.len, maxLen, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
+      Slice.len, sizeMax, Nat.add_zero, Nat.zero_add, Nat.sub_zero, and_self, ite_true,
       Slice.toList_toVector, Slice.toList_ofVector, plainTail.Post, keyBlock.Post] at *
     first
       | rename_i hx hs ha
@@ -487,7 +487,7 @@ mp prove macTag by
   mp_vcgen
   mp_case post =>
     first
-      | (constructor <;> simp_all [sizeMax, macTag.Pre, maxLen, Slice.len]) <;> omega
+      | (constructor <;> simp_all [sizeMax, macTag.Pre, Slice.len]) <;> omega
       | rename_i otk _ st1 xa ea _ st2 xc ec _ st3 _ ra _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ el _
           st4 _ tg
         simp only [macTag.Post, keyBlock.Post, polyInit.Post, polyPadded.Post, polyFinish.Post,
@@ -505,7 +505,7 @@ mp prove macTag by
         obtain ⟨htw, htv⟩ := h_polyFinish hA3 hpw
         -- the block of the lengths is their little-endian bytes
         obtain ⟨hla, hlc⟩ := h_pre
-        simp only [Slice.len, maxLen] at hla hlc
+        simp only [Slice.len] at hla hlc
         have hl : x.toList.map UInt8.toNat = (ra.bytes.toList ++ r.bytes.toList).map UInt8.toNat := by
           rw [el, toList_eight ra.bytes, toList_eight r.bytes]; rfl
         rw [h_of, h_of_2, List.map_append, Rfc8439.map_encodeLE, Rfc8439.map_encodeLE,
@@ -527,7 +527,7 @@ mp prove macTag by
           show (2 : Nat) ^ 128 = 256 ^ 16 from rfl, Rfc8439.leBytes_mod, hp3', hp2', hp1', hpad, hm3]
         simp [Rfc8439.pad16]
   all_goals simp_all [keyBlock.Pre, polyInit.Pre, polyPadded.Pre, polyFinish.Pre, LE8.of.Pre,
-    macTag.Pre, Slice.len, maxLen, sizeMax]
+    macTag.Pre, Slice.len, sizeMax]
   all_goals omega
 
 -- The low 32 bits of `x` as four little-endian bytes into `w`.
@@ -799,7 +799,7 @@ mp prove aeadOpen by
   all_goals first
     | (exfalso; contradiction)
     | (simp only [Nat.zero_add, Nat.le_refl, true_and]; exact Slice.bounded _)
-    | (refine ⟨⟨fun n hn => (nomatch hn), fun _ => ?_⟩, fun _ _ => rfl⟩; simp_all [maxLen, Slice.len])
+    | (refine ⟨⟨fun n hn => (nomatch hn), fun _ => ?_⟩, fun _ _ => rfl⟩; simp_all [Slice.len])
     | (simp; done)
     | grind [keyWords.Pre, nonceWords.Pre, macTag.Pre, wordAt.Pre, tagHolds.Pre, decryptInto.Pre]
 

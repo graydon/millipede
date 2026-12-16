@@ -40,6 +40,7 @@ mp def polyHash (r : Secret UInt64) (msg : &[UInt8]) : Secret UInt64 := do
   h
 
 -- The eight bytes of `h`, the least significant first.
+set_option mp.autoProve false in
 mp def wordBytes (h : Secret UInt64) (out : &mut Arr (Secret UInt8) 8) : Unit := do
   for i in 0...<8 do
     out[i] := ((h >>> (i.toUInt64 * 8)) &&& 255).toUInt8
