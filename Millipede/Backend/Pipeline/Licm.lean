@@ -201,35 +201,6 @@ def applyStep (code : List (Instr Nat)) (plan : LoopPlan) : List (Instr Nat) :=
   | .ok code' => code'
   | .error _ => code
 
-private theorem applyStep_keeps (width : Nat) (fn : Fn Nat) (plan : LoopPlan) :
-    Opt.Keeps width fn (Opt.withCode fn (applyStep fn.code plan)) := by
-  unfold applyStep
-  split
-  · exact checkStep_keeps fn plan _ ‹_›
-  · exact Opt.Keeps.refl width fn
-
-private theorem applyStep_ranked {code : List (Instr Nat)} {plan : LoopPlan}
-    {rank : Nat → Nat} {span : Nat} (ranked : Ranked code rank span) :
-    ∃ rank' span', Ranked (applyStep code plan) rank' span' := by
-  unfold applyStep
-  split
-  · exact checkStep_ranked ‹_› ranked
-  · exact ⟨rank, span, ranked⟩
-
-private theorem applyStep_ticks (code : List (Instr Nat)) (plan : LoopPlan) :
-    Opt.ticksOf (applyStep code plan) = Opt.ticksOf code := by
-  unfold applyStep
-  split
-  · exact checkStep_ticks ‹_›
-  · rfl
-
-private theorem applyStep_length (code : List (Instr Nat)) (plan : LoopPlan) :
-    (applyStep code plan).length = code.length := by
-  unfold applyStep
-  split
-  · exact checkStep_length ‹_›
-  · rfl
-
 /-- Apply `planLoop` + `applyStep` to each loop interval in turn, recomputing `liveness` only when
 a hoisting step modifies the code and further loops remain. -/
 def licmSteps (code : List (Instr Nat)) (live : List (List Nat)) :
@@ -246,65 +217,6 @@ def licmSteps (code : List (Instr Nat)) (live : List (List Nat)) :
         let live' := if rest.isEmpty then [] else liveness code'
         licmSteps code' live' rest
 
-private theorem licmSteps_keeps (width : Nat) :
-    ∀ (loops : List (Nat × Nat)) (fn : Fn Nat) (live : List (List Nat)),
-      Opt.Keeps width fn (Opt.withCode fn (licmSteps fn.code live loops))
-  | [], fn, _ => Opt.Keeps.refl width fn
-  | (headerPc, backPc) :: rest, fn, live => by
-    simp only [licmSteps]
-    cases planLoop live fn.code headerPc backPc with
-    | none => exact licmSteps_keeps width rest fn live
-    | some plan =>
-      dsimp only
-      split
-      · exact licmSteps_keeps width rest fn live
-      · exact (applyStep_keeps width fn plan).trans
-          (licmSteps_keeps width rest (Opt.withCode fn (applyStep fn.code plan)) _)
-
-private theorem licmSteps_ranked :
-    ∀ (loops : List (Nat × Nat)) (code : List (Instr Nat)) (live : List (List Nat))
-      {rank : Nat → Nat} {span : Nat},
-      Ranked code rank span → ∃ rank' span', Ranked (licmSteps code live loops) rank' span'
-  | [], _, _, rank, span, h => ⟨rank, span, h⟩
-  | (headerPc, backPc) :: rest, code, live, rank, span, h => by
-    simp only [licmSteps]
-    cases planLoop live code headerPc backPc with
-    | none => exact licmSteps_ranked rest code live h
-    | some plan =>
-      dsimp only
-      split
-      · exact licmSteps_ranked rest code live h
-      · obtain ⟨rank', span', h'⟩ := applyStep_ranked h
-        exact licmSteps_ranked rest (applyStep code plan) _ h'
-
-private theorem licmSteps_ticks :
-    ∀ (loops : List (Nat × Nat)) (code : List (Instr Nat)) (live : List (List Nat)),
-      Opt.ticksOf (licmSteps code live loops) = Opt.ticksOf code
-  | [], _, _ => rfl
-  | (headerPc, backPc) :: rest, code, live => by
-    simp only [licmSteps]
-    cases planLoop live code headerPc backPc with
-    | none => exact licmSteps_ticks rest code live
-    | some plan =>
-      dsimp only
-      split
-      · exact licmSteps_ticks rest code live
-      · rw [licmSteps_ticks rest (applyStep code plan) _, applyStep_ticks]
-
-private theorem licmSteps_length :
-    ∀ (loops : List (Nat × Nat)) (code : List (Instr Nat)) (live : List (List Nat)),
-      (licmSteps code live loops).length = code.length
-  | [], _, _ => rfl
-  | (headerPc, backPc) :: rest, code, live => by
-    simp only [licmSteps]
-    cases planLoop live code headerPc backPc with
-    | none => exact licmSteps_length rest code live
-    | some plan =>
-      dsimp only
-      split
-      · exact licmSteps_length rest code live
-      · rw [licmSteps_length rest (applyStep code plan) _, applyStep_length]
-
 /-- Hoist loop-invariant pure instructions out of all qualifying loops in `code`. -/
 def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
   match findLoops code with
@@ -313,45 +225,70 @@ def licmCode (code : List (Instr Nat)) : List (Instr Nat) :=
     if !(loops.any fun (h, b) => hasPureCandidate code h b) then code
     else licmSteps code (liveness code) loops
 
+private theorem applyStep_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
+    (hrefl : ∀ c, R c c) (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c')
+    (code : List (Instr Nat)) (plan : LoopPlan) : R code (applyStep code plan) := by
+  unfold applyStep
+  cases ok : checkStep code plan with
+  | ok code' => exact hstep code plan code' ok
+  | error _ => exact hrefl code
+
+private theorem licmSteps_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
+    (hrefl : ∀ c, R c c) (htrans : ∀ {a b c}, R a b → R b c → R a c)
+    (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c') :
+    ∀ loops code live, R code (licmSteps code live loops)
+  | [], code, _ => hrefl code
+  | (headerPc, backPc) :: rest, code, live => by
+    simp only [licmSteps]
+    cases planLoop live code headerPc backPc with
+    | none => exact licmSteps_rel hrefl htrans hstep rest code live
+    | some plan =>
+      dsimp only
+      split
+      · exact licmSteps_rel hrefl htrans hstep rest code live
+      · exact htrans (applyStep_rel hrefl hstep code plan)
+          (licmSteps_rel hrefl htrans hstep rest _ _)
+
+private theorem licmCode_rel {R : List (Instr Nat) → List (Instr Nat) → Prop}
+    (hrefl : ∀ c, R c c) (htrans : ∀ {a b c}, R a b → R b c → R a c)
+    (hstep : ∀ c plan c', checkStep c plan = .ok c' → R c c')
+    (code : List (Instr Nat)) : R code (licmCode code) := by
+  unfold licmCode
+  cases findLoops code with
+  | nil => exact hrefl code
+  | cons _ _ =>
+    dsimp only
+    split
+    · exact hrefl code
+    · exact licmSteps_rel hrefl htrans hstep _ code (liveness code)
+
 /-- **Loop-invariant code motion keeps every outcome a function returns.** -/
 theorem licmFn_keeps (width : Nat) (fn : Fn Nat) :
-    Opt.Keeps width fn (Opt.withCode fn (licmCode fn.code)) := by
-  unfold licmCode
-  split
-  · exact Opt.Keeps.refl width fn
-  · split
-    · exact Opt.Keeps.refl width fn
-    · exact licmSteps_keeps width _ fn (liveness fn.code)
+    Opt.Keeps width fn (Opt.withCode fn (licmCode fn.code)) :=
+  licmCode_rel (R := fun c c' => Opt.Keeps width (Opt.withCode fn c) (Opt.withCode fn c'))
+    (fun c => Opt.Keeps.refl width (Opt.withCode fn c))
+    (fun h1 h2 => Opt.Keeps.trans h1 h2)
+    (fun c plan c' ok => checkStep_keeps (Opt.withCode fn c) plan c' ok) fn.code
 
 /-- **Loop-invariant code motion preserves `Lin.Ranked`.** -/
 theorem licmFn_ranked {code : List (Instr Nat)} {rank : Nat → Nat} {span : Nat}
     (h : Ranked code rank span) :
-    ∃ rank' span', Ranked (licmCode code) rank' span' := by
-  unfold licmCode
-  split
-  · exact ⟨rank, span, h⟩
-  · split
-    · exact ⟨rank, span, h⟩
-    · exact licmSteps_ranked _ code (liveness code) h
+    ∃ rank' span', Ranked (licmCode code) rank' span' :=
+  licmCode_rel (R := fun c c' => ∀ r s, Ranked c r s → ∃ r' s', Ranked c' r' s')
+    (fun _ r s h => ⟨r, s, h⟩)
+    (fun h1 h2 r s h => let ⟨r', s', h'⟩ := h1 r s h; h2 r' s' h')
+    (fun _ _ _ ok _ _ h => checkStep_ranked ok h) code rank span h
 
 /-- Loop-invariant code motion preserves every nonzero `tick` in order. -/
 theorem licmFn_ticks (code : List (Instr Nat)) :
-    Opt.ticksOf (licmCode code) = Opt.ticksOf code := by
-  unfold licmCode
-  split
-  · rfl
-  · split
-    · rfl
-    · exact licmSteps_ticks _ code (liveness code)
+    Opt.ticksOf (licmCode code) = Opt.ticksOf code :=
+  licmCode_rel (R := fun c c' => Opt.ticksOf c' = Opt.ticksOf c)
+    (fun _ => rfl) (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_ticks) code
 
 /-- Loop-invariant code motion preserves code length. -/
-theorem licmFn_length (code : List (Instr Nat)) : (licmCode code).length = code.length := by
-  unfold licmCode
-  split
-  · rfl
-  · split
-    · rfl
-    · exact licmSteps_length _ code (liveness code)
+theorem licmFn_length (code : List (Instr Nat)) : (licmCode code).length = code.length :=
+  licmCode_rel (R := fun c c' => c'.length = c.length)
+    (fun _ => rfl) (fun h1 h2 => h2.trans h1) (fun _ _ _ => checkStep_length) code
 
 /-- The optimiser pass for loop-invariant code motion over Lin. -/
 def pass (width : Nat) : Opt.Pass width :=

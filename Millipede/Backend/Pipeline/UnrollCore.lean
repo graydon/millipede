@@ -143,20 +143,21 @@ theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr 
   | nil => simp [splitLoopEnd] at h
   | cons i rest ih =>
     unfold splitLoopEnd at h
+    have hfb : Option.map (fun (b, p) => (i :: b, p))
+        (splitLoopEnd counter lHead lExit rest) = some (body, post) →
+        i :: rest = body ++ [.bin counter .add (.loc counter) (.imm 1), .jmp lHead] ++ post ∧
+        ∃ tail, post = .label lExit :: tail := fun hm => by
+      obtain ⟨⟨b, p⟩, hp, hEq⟩ := Option.map_eq_some_iff.mp hm
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
+      exact ⟨by simp [(ih hp).1], (ih hp).2⟩
     split at h
     · split at h
       · rename_i hcond
         simp only [Bool.and_eq_true, beq_iff_eq] at hcond
         rcases hcond with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩
         cases h; exact ⟨rfl, _, rfl⟩
-      · obtain ⟨⟨b, p⟩, hp, hEq⟩ := Option.map_eq_some_iff.mp h
-        dsimp only at hEq
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
-        exact ⟨by simp [(ih hp).1], (ih hp).2⟩
-    · obtain ⟨⟨b, p⟩, hp, hEq⟩ := Option.map_eq_some_iff.mp h
-      dsimp only at hEq
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj hEq
-      exact ⟨by simp [(ih hp).1], (ih hp).2⟩
+      · exact hfb h
+    · exact hfb h
 
 theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
     {boundOp : Operand Nat} {rest : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
@@ -170,12 +171,12 @@ theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
   split at h <;> (try simp at h)
   · obtain ⟨⟨⟨⟨rfl, hb⟩, rfl⟩, rfl⟩, b, hp, rfl⟩ := h
     obtain ⟨rfl, t, rfl⟩ := splitLoopEnd_eq hp
-    refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl, ⟨t, rfl⟩⟩
-    simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc]
+    exact ⟨by simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc],
+      rfl, rfl, rfl, rfl, rfl, rfl, t, rfl⟩
   · obtain ⟨⟨⟨rfl, hb⟩, rfl⟩, b, hp, rfl⟩ := h
     obtain ⟨rfl, t, rfl⟩ := splitLoopEnd_eq hp
-    refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl, ⟨t, rfl⟩⟩
-    simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc]
+    exact ⟨by simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hb, hbop, List.append_assoc],
+      rfl, rfl, rfl, rfl, rfl, rfl, t, rfl⟩
 
 theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) :
@@ -184,12 +185,10 @@ theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr N
   split at h <;> (try simp at h)
   · obtain ⟨⟨rfl, rfl⟩, hp⟩ := h
     obtain ⟨hcode, h1, h2, _, h4, h5, _, ht⟩ := parseAfterInit_eq rfl hp
-    refine ⟨?_, ht⟩
-    simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode
+    exact ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
   · obtain ⟨rfl, hp⟩ := h
     obtain ⟨hcode, h1, h2, _, h4, h5, _, ht⟩ := parseAfterInit_eq rfl hp
-    refine ⟨?_, ht⟩
-    simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode
+    exact ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
 
 theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h : parseLoop code = some (lp, post)) : post.length < code.length := by
@@ -260,7 +259,9 @@ theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
   obtain ⟨⟨⟨⟨⟨hlo, hhi⟩, hct⟩, hb⟩, hbody⟩, houter⟩ := h
   refine ⟨hlo, hhi, hct, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro b hbeq; rw [hbeq] at hb; simpa using hb
-  · intro i hi; have := (hbody i hi).1.1.1; cases i <;> simp_all
+  · intro i hi
+    have hnc := (hbody i hi).1.1.1
+    cases i <;> first | exact trivial | exact absurd hnc Bool.false_ne_true
   · intro i hi r hr; exact (hbody i hi).1.1.2 r hr
   · intro i hi r hr; exact (hbody i hi).1.2 r hr
   · intro i hi t ht; exact (hbody i hi).2 t ht
@@ -367,27 +368,18 @@ theorem checkUnrollTail_sound {lp : Loop} {k count : Nat} {xs : List (Instr Nat)
   unfold checkUnrollTail at h; dsimp only at h
   split at h
   · rename_i hk
-    split at h <;> try contradiction
-    rename_i heq; rw [beq_iff_eq.mp heq]; exact UnrollTail.done k count hk
+    split at h <;> (try contradiction)
+    rename_i heq; rw [beq_iff_eq.mp heq]; exact .done k count hk
   · rename_i hk
     have hlt : k < count := Nat.lt_of_not_ge hk
-    split at h <;> try contradiction
-    rename_i c v tail
-    split at h <;> try contradiction
-    rename_i hcv
-    split at h <;> try contradiction
-    rename_i hb
-    split at h <;> try contradiction
-    rename_i hnodup
+    iterate 4 (split at h <;> try contradiction)
+    rename_i c v tail hcv hb hnodup
     obtain ⟨rfl, rfl, _⟩ := hcv
     have heq : Instr.mov lp.counter (.imm (lp.lo + k)) :: tail =
         (.mov lp.counter (.imm (lp.lo + k)) :: tail.take lp.body.length) ++
           tail.drop lp.body.length := by simp [List.cons_append]
     rw [heq]
-    refine UnrollTail.more hlt
-      ⟨congrArg (Instr.mov lp.counter (.imm (lp.lo + k)) :: ·) hb, ?_, hnodup⟩
-      (checkUnrollTail_sound h)
-    intro l hl; simp [hl]
+    exact .more hlt ⟨congrArg _ hb, fun l hl => by simp [hl], hnodup⟩ (checkUnrollTail_sound h)
 termination_by count - k
 
 /-- Check that `unrolled` is a valid unrolling of `lp` surrounded by `done` and `post`. -/

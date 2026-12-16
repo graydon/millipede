@@ -268,8 +268,8 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   and slots live at the header stay inside to preserve zero-iteration runs.
 - `LicmSound.checkStep_keeps` and `LicmSound.checkStep_ranked` in `Backend/Pipeline/LicmSound.lean`
   prove that every accepted hoist preserves function returns, `Lin.Ranked`, code length and nonzero
-  ticks. `Licm.lean`, `LicmCheck.lean` and `LicmSound.lean` hold 2,115 source lines and elaborate in
-  3.91 s, 18.77 s and 1.01 s.
+  ticks. `LicmCheck.lean`, `LicmSound.lean` and `Licm.lean` hold 1,716 source lines under `Backend`
+  in `scripts/loc.sh` and elaborate in 2.38 s, 5.31 s and 0.90 s.
 - With LICM enabled, `kindOf` hoists its array `frameAddr`, while ChaCha20's double round stays at
   407 instructions against 305 from `gcc -O1`.
 
@@ -294,8 +294,8 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   `keepsTicks : Bool := true` and `maxGrowth : Option Nat := none`, so unrolling sets
   `keepsTicks := false` to permit duplicating or dropping syntactic `tick` instructions and enforces
   `maxGrowth := some 1024` in `Pass.result`.
-- `UnrollCore.lean` is 438 lines and elaborates in 4.89 s, `UnrollStep.lean` is 708 lines and
-  1.94 s, and `Unroll.lean` is 632 lines and 1.73 s.
+- `UnrollCore.lean` is 430 lines and elaborates in 3.84 s, `UnrollStep.lean` is 594 lines and
+  1.80 s, and `Unroll.lean` is 508 lines and 1.72 s.
 - On x86-64 in `scripts/bench.sh`, `kindOf` takes 5.31 ns against 2.16 ns for `gcc -O1`, `capped`
   5.90 ns against 5.20 ns, `checksum` 307.16 ns against 84.43 ns, `isqrt` 221.79 ns against
   168.35 ns, `countAbove` 186.94 ns against 56.64 ns, `crc32` 207.17 us against 192.40 us,
