@@ -31,10 +31,31 @@ def zeroedRegs : List Reg :=
   [.x0, .x1, .x2, .x3, .x4, .x5, .x6, .x7, .x8, .x9, .x10, .x11, .x12, .x13, .x14, .x15, .x16,
    .x17, .x18, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28, .x29, .x30]
 
-/-- The stores of a zero `x0` that clear the `rootBytes` bytes at `sp`: words, then single bytes. -/
+/-- The number of eight-byte words cleared by one chunk of `zeroRoot`, so every word's offset fits
+the 12-bit scaled offset field of `str`. -/
+def zeroChunkWords : Nat := 4096
+
+/-- The stores of a zero `x0` that clear `count` values of `width` bytes starting at `x16`. -/
+def zeroChunk (width : Flat.Width) (count : Nat) : List Instr :=
+  (List.range count).map fun i => .str width .x0 .x16 (width.bytes * i)
+
+/-- Step the zeroing base register `x16` forward by `bytes` through `x17`, when `bytes` fits in
+the 16-bit immediate of `movz`. -/
+def stepBase (bytes : Nat) : List Instr :=
+  [.movz .x17 bytes 0, .reg .add .x16 .x16 .x17]
+
+/-- The instructions that clear the `rootBytes` bytes at `sp`: copy `sp` into `x16`, clear full
+chunks of 4096 eight-byte words while advancing `x16` by 32768 bytes through `x17`, clear the
+remaining eight-byte words, and, when trailing bytes remain, advance `x16` past those words and
+clear them. -/
 def zeroRoot (rootBytes : Nat) : List Instr :=
-  (List.range (rootBytes / 8)).map (fun i => .str .w8 .x0 .sp (8 * i)) ++
-    (List.range (rootBytes % 8)).map fun i => .str .w1 .x0 .sp (8 * (rootBytes / 8) + i)
+  let words := rootBytes / 8
+  [.addImm .x16 .sp 0] ++
+    (List.range (words / zeroChunkWords)).flatMap
+      (fun _ => zeroChunk .w8 zeroChunkWords ++ stepBase (8 * zeroChunkWords)) ++
+    zeroChunk .w8 (words % zeroChunkWords) ++
+    if rootBytes % 8 = 0 then []
+    else stepBase (8 * (words % zeroChunkWords)) ++ zeroChunk .w1 (rootBytes % 8)
 
 /-- The instructions of the reactor, `_start`: zero every register, push a frame record with a
 null link, reserve and zero the root, call `init` on it, then call `step` on it forever. -/
@@ -49,8 +70,10 @@ def reactorStack (rootBytes : Nat) : Nat := 16 + roundUp16 rootBytes
 
 /-- The instructions the reactor runs up to its call of `init`, and on each round of its loop. -/
 def reactorSteps (rootBytes : Nat) : Nat × Nat :=
-  (zeroedRegs.length + 4 + (moveSp true (roundUp16 rootBytes)).length + rootBytes / 8 +
-    rootBytes % 8 + 2, 3)
+  let words := rootBytes / 8
+  let zeroLen := 1 + words / zeroChunkWords * (zeroChunkWords + 2) + words % zeroChunkWords +
+    if rootBytes % 8 = 0 then 0 else 2 + rootBytes % 8
+  (zeroedRegs.length + 4 + (moveSp true (roundUp16 rootBytes)).length + zeroLen + 2, 3)
 
 /-- The number of instructions selection gives for an allocated function, labels included. -/
 def codeLength (fn : Lin.Fn (Lin.Loc Reg)) : Except String Nat := do
@@ -68,15 +91,14 @@ def startState (loaded : Loader.Loaded) : MachState :=
     pc := BitVec.ofNat 64 loaded.entry, flags := Flags.undefined, mem := loaded.memory,
     world := [] }
 
-/-- AArch64 Linux: AArch64 under AAPCS64 with the data the link adds. The reactor's frame holds
-its root when the root's words are in reach of a store's offset from `sp`. -/
+/-- AArch64 Linux: AArch64 under AAPCS64 with the data the link adds. -/
 abbrev link : Link.LinkTarget where
   toSelTarget := target
   inhabited := (inferInstance : Inhabited Reg)
   name := "aarch64-linux"
   textLayout := textLayout
   reactorInstrs := reactorInstrs
-  rootFits stub := decide (roundUp16 stub.rootBytes ≤ frameReach)
+  rootFits _ := true
   stubStack := reactorStack
   stubSteps := reactorSteps
   codeLength := codeLength

@@ -87,10 +87,7 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
     · refine ⟨fun a notHidden => ?_, fun a h => view.readable a (by
         simpa [Memory.readable, Memory.writeBytes] using h), fun a h => view.writable a (by
         simpa [Memory.writable, Memory.writeBytes] using h)⟩
-      simp only [Memory.writeBytes]
-      split
-      · rfl
-      · exact view.agree a notHidden
+      simp only [Memory.writeBytes]; split; rfl; exact view.agree a notHidden
   · split
     · rfl
     · rename_i buf hbuf
@@ -99,9 +96,7 @@ theorem perform_view {spec : SyscallSpec} {oracle : Oracle} {world : World}
         exact access.2 buf (by simp [SyscallBuffers.writes, hbuf])
       simp only [Memory.writeBytes, List.length_take]
       split
-      · rename_i inside
-        rw [MemView.visibleOfWritable view writable inside.1 (by omega)] at hidden'
-        cases hidden'
+      · rename_i inside; rw [MemView.visibleOfWritable view writable inside.1 (by omega)] at hidden'; cases hidden'
       · rfl
 
 /-! ## The pattern -/
@@ -240,13 +235,11 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         fun r' e => by cases e; exact (laws.allocatable_ok r (keptAlloc r hr)).2, fun o e => by cases e⟩)
       (by
         rw [List.Nodup, List.pairwise_map]
-        refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem
-          fun {a b} ha hb ne e => ne ?_
+        refine (laws.saveOrder_nodup.sublist List.filter_sublist).imp_of_mem fun {a b} ha hb ne e => ne ?_
         have idx : t.kit.saveOrder.idxOf a = t.kit.saveOrder.idxOf b := by
           simp only [SelKit.saveOffset, Frame.saveOffset] at e; omega
         have := idxAt a ha; rw [idx, idxAt b hb] at this; exact (Option.some.inj this).symm)
-  have savedSlots : ∀ r ∈ kept, t.spotValue saved (.slot (t.kit.saveOffset ctx r)) = t.regs mach r :=
-    savedSlots
+  have savedSlots : ∀ r ∈ kept, t.spotValue saved (.slot (t.kit.saveOffset ctx r)) = t.regs mach r := savedSlots
   -- the setup, from the operands, which the saves kept
   have bodySaved := agrees.inBody.of_writes savesWrites runSaves.sp
   obtain ⟨set, runSetup, ready, setupRegs, setupWrites, setupWhich⟩ := patterns.setup_runs ctx
@@ -260,9 +253,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
         have locOk := h.locOk (.inl (used _ ha l rfl))
         exact h.spotKept laws savesWrites runSaves.sp locOk (fun r e => savesWrites.regs r fun hr =>
             ((locOk_spot laws locOk).2.1 r e).1 (savesScratch r hr))
-          fun n _ w hw => by
-            obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hw
-            have := (saveAt r hr n).2; omega)
+          fun n _ w hw => let ⟨r, hr, e⟩ := List.mem_map.mp hw; by
+            have := (saveAt r hr n).2; rw [← e]; omega)
   have preWrites := savesWrites.trans setupWrites
   have notCallee : ∀ r ∈ savesRegs ++ setupRegs, r ∉ t.kit.conv.calleeSaved := fun r hr =>
     not_callee laws ((List.mem_append.mp hr).elim (fun h => .inr (savesScratch r h))
@@ -271,8 +263,8 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   refine around_done laws at_ ⟨by simpa using hat, by simpa using hnext⟩
     ⟨runSaves.append runSetup, _, _, preWrites, (runSaves.append runSetup).sp, notCallee,
       fun w hw => by
-        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp (by simpa using hw)
-        have := (saveAt r hr 0).2; omega⟩
+        simp only [List.append_nil, List.mem_map] at hw
+        obtain ⟨r, hr, rfl⟩ := hw; have := (saveAt r hr 0).2; omega⟩
     fun instr codeIn pre => ?_
   -- the trap, which makes on the machine the call Lin makes on its view
   have agreesTrap := agrees_at_call agrees pre
@@ -294,82 +286,61 @@ theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
       ⟨number.toNat, by simp [worldNext, svWorld, worldEq, name], ends⟩⟩⟩
   obtain ⟨running, pcNext, final, runPost, resultHeld, regsKept, defRegs, memFinal, undefFinal,
     worldFinal, exitFinal⟩ := notExits (by simpa using ends)
-  -- the trap keeps the frame
   have trapKept : t.FrameKept frameAt (t.frameOf image.fn) _ final outcome.mem :=
-    ⟨runPost.sp.trans spNext, fun r callee => regsKept r
-      (fun h => not_callee laws (.inl (laws.saveOrder_ok r h).2) callee)
-      (fun h => not_callee laws (.inr h) callee), fun r _ h => defRegs r h,
-      by rw [memFinal]; exact svView, fun a h _ => by rw [memFinal]; exact svHidden a h,
-      by rw [memFinal]; exact svRegions, undefFinal, exitFinal⟩
+    ⟨runPost.sp.trans spNext, fun r callee => regsKept r (fun h => not_callee laws (.inl (laws.saveOrder_ok r h).2) callee)
+      (fun h => not_callee laws (.inr h) callee), fun r _ h => defRegs r h, memFinal ▸ svView,
+      fun a h _ => memFinal ▸ svHidden a h, memFinal ▸ svRegions, undefFinal, exitFinal⟩
   have agreesSys := agreesTrap.past trapKept (worldFinal.trans svWorld) keepsRegions
-  have trapSlot : ∀ r ∈ kept, t.spotValue final (.slot (t.kit.saveOffset ctx r)) = t.regs mach r :=
-    fun r hr => by
-      rw [trapKept.slot agreesTrap (by have := (saveAt r hr 0).2; omega),
-        ← savedSlots r hr, ← setupWrites.slot_apart (runSetup.sp.trans bodySaved.sp) bodySaved.sp
-          bodySaved.defined (by simp)]
-      simp [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc, laws.undef_withPc]
-  -- the kept registers back from their save slots
+  have trapSlot : ∀ r ∈ kept, t.spotValue final (.slot (t.kit.saveOffset ctx r)) = t.regs mach r := fun r hr => by
+    rw [trapKept.slot agreesTrap (by have := (saveAt r hr 0).2; omega), ← savedSlots r hr,
+      ← setupWrites.slot_apart (runSetup.sp.trans bodySaved.sp) bodySaved.sp bodySaved.defined (by simp)]
+    simp [spotValue, wordAt, load8, anyUndef, laws.regs_withPc, laws.mem_withPc, laws.undef_withPc]
   obtain ⟨restored, runRestores, restoredRegs, writtenR, writesR, whichR⟩ := restores_run laws
     patterns (t.kit.saveOffset ctx) kept final agreesSys.inBody keptAlloc fun r hr => by
       rw [trapSlot r hr]; exact h.keptHeld laws rfl r (List.mem_filter.mp hr).2
-  -- the result to the destination
   have resultKept : t.regs restored t.kit.resultScratch = some result := by
-    rw [writesR.regs _ fun hr => ?_, resultHeld, svResults, hresult]; rfl
-    rcases whichR _ hr with h | h
-    · exact (laws.allocatable_ok _ (keptAlloc _ h)).2 laws.resultScratch_scratch
-    · exact laws.resultScratch_kept.elim h.2.1 h.2.2
+    rw [writesR.regs _ fun hr => (whichR _ hr).elim (fun h => (laws.allocatable_ok _ (keptAlloc _ h)).2 laws.resultScratch_scratch)
+      fun h => laws.resultScratch_kept.elim h.2.1 h.2.2, resultHeld, svResults, hresult]; rfl
   obtain ⟨after, runResult, holds, writtenF, writesF, whichF⟩ := patterns.moveTo_runs frameAt.sp
     (t.frameOf image.fn).stackBytes restored (ctx.spot dst) (.loc (.reg t.kit.resultScratch)) result
     (agreesSys.inBody.of_writes writesR runRestores.sp) (locOk_spot laws dstOk).1
     (fun _ e _ => by cases e; exact laws.resultScratch_kept) resultKept
-  have postF : ∀ r ∈ writtenF, Loc.reg r = dst ∨ r ∈ t.kit.conv.scratch := fun r h => by
-    rcases whichF r h with h | ⟨rfl, -⟩ | h
-    · exact .inl (mem_spotRegs_spot h)
-    · exact .inr laws.moveScratch_scratch
-    · exact .inr h.1
+  have postF : ∀ r ∈ writtenF, Loc.reg r = dst ∨ r ∈ t.kit.conv.scratch := fun r h =>
+    (whichF r h).elim (fun h => .inl (mem_spotRegs_spot h))
+      fun h => h.elim (fun ⟨e, _⟩ => .inr (e ▸ laws.moveScratch_scratch)) fun h => .inr h.1
   refine ⟨1, next, fun _ _ => by omega, congrArg (Option.bind · (t.stepN image.env 0)) hstepT, within, .inl ⟨pcNext, after,
     by simpa using runPost.append (runRestores.append runResult), ?_⟩⟩
-  -- the state after the pattern agrees with Lin's after the call
   have around : t.Around image.fn frameAt lin [dst] mach _ final after outcome.mem :=
     ⟨agrees, pre, trapKept, ⟨_, by simpa [spotWords] using writesR.trans writesF,
-      fun r hr callee => by
-        rcases List.mem_append.mp hr with h | h
-        · exact absurd callee (not_callee laws ((whichR r h).imp
-            (fun h => (laws.saveOrder_ok r (inOrder r h)).2) (·.1)))
-        · exact (postF r h).elim (by simp [·]) fun h => absurd callee (not_callee laws (.inr h))⟩,
+      fun r hr callee => (List.mem_append.mp hr).elim
+        (fun h => absurd callee (not_callee laws ((whichR r h).imp (fun h => (laws.saveOrder_ok r (inOrder r h)).2) (·.1))))
+        fun h => (postF r h).elim (by simp [·]) fun h => absurd callee (not_callee laws (.inr h))⟩,
       (runRestores.append runResult).sp, by simpa using dstOk,
       fun r hr callee => defs_saved laws hget (by simpa [defsOf] using hr) callee⟩
-  have succ : lin.pc + 1 ∈ successors ctx.live.code lin.pc
-      (instrIndex t.kit.locIndex (.syscall args dst)) := by
+  have succ : lin.pc + 1 ∈ successors ctx.live.code lin.pc (instrIndex t.kit.locIndex (.syscall args dst)) := by
     simp [StepAt.successors_next _ _ _ (Lin.Instr.syscall args dst) trivial]
   refine around.agrees_after laws (worldFinal.trans svWorld) rfl keepsRegions fun loc live => ?_
-  -- the destination holds the result, and every other live location kept its word
   by_cases isDst : loc = dst
   · subst isDst; simpa [Lin.setVal] using holds
   have before := ((liveAt laws ok hget).after _ succ loc live).resolve_left (by simp [defsOf, isDst])
   have locOk := live_locOk laws ok before
   show t.spotValue after (ctx.spot loc) = some (Lin.setVal lin.vals dst result loc)
-  rw [show Lin.setVal lin.vals dst result loc = lin.vals loc by simp [Lin.setVal, isDst],
-    ← agrees.live loc before]
+  rw [show Lin.setVal lin.vals dst result loc = lin.vals loc by simp [Lin.setVal, isDst], ← agrees.live loc before]
   cases loc with
   | reg r =>
-    obtain ⟨notScratch, notReserved⟩ := (locOk_spot laws locOk).2.1 r rfl
+    obtain ⟨notScratch, _⟩ := (locOk_spot laws locOk).2.1 r rfl
     show t.regs after r = t.regs mach r
     rw [writesF.regs r fun h => (postF r h).elim (fun e => isDst e) notScratch]
     by_cases inK : r ∈ kept
     · rw [restoredRegs r inK, trapSlot r inK]
-    -- a register not kept is not in the save order, so neither the code nor the trap writes it
     have notSave : r ∉ t.kit.saveOrder := fun hs => inK (List.mem_filter.mpr ⟨hs, by
       simp only [SelCtx.keeps, Bool.and_eq_true, Bool.not_eq_true']
-      refine ⟨liveAfterAt_of_succ hget succ live, ?_⟩
-      cases dst with
-      | reg d =>
-        simp only [SelCtx.spot, Spot.isReg, beq_eq_false_iff_ne]; exact fun e => isDst (by rw [e])
-      | stack _ => rfl⟩)
-    rw [writesR.regs r fun h => (whichR r h).elim inK fun h => notScratch h.1,
-      regsKept r notSave notScratch, laws.regs_withPc, preWrites.regs r fun h =>
-        (List.mem_append.mp h).elim (fun h => notScratch (savesScratch r h))
-          fun h => (setupWhich r h).elim notSave notScratch]
+      exact ⟨liveAfterAt_of_succ hget succ live, match dst with
+        | .reg _ => by simp only [SelCtx.spot, Spot.isReg, beq_eq_false_iff_ne]; exact fun e => isDst (by rw [e])
+        | .stack _ => rfl⟩⟩)
+    rw [writesR.regs r fun h => (whichR r h).elim inK fun h => notScratch h.1, regsKept r notSave notScratch,
+      laws.regs_withPc, preWrites.regs r fun h => (List.mem_append.mp h).elim (fun h => notScratch (savesScratch r h))
+        fun h => (setupWhich r h).elim notSave notScratch]
   | stack n => exact around.slot (by simpa using isDst) ((locOk_spot laws locOk).2.2 n rfl).1
 
 end SelTarget

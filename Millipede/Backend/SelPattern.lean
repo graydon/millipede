@@ -53,12 +53,12 @@ theorem select_ok {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.Ins
     (h : t.kit.select fn = .ok instrs) : t.SelectOk fn instrs := by
   unfold SelKit.select at h
   simp only [bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  repeat (split at h <;> try (cases h; done))
+  iterate 7 (split at h; · cases h)
   cases h
   rename_i _ noBad fewResults _ _ fits _ noFault _ pro hpro _ body hbody
-  refine ⟨fun loc mem => ?_, by simpa using fewResults, Nat.not_le.mp fits,
-    Option.eq_none_iff_forall_ne_some.mpr noFault, pro, body, hpro, hbody, rfl⟩
-  simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem
+  refine ⟨fun loc mem => by simpa using List.find?_eq_none.mp (Option.eq_none_iff_forall_ne_some.mpr noBad) loc mem,
+    Nat.not_lt.mp fewResults, Nat.not_le.mp fits, Option.eq_none_iff_forall_ne_some.mpr noFault,
+    pro, body, hpro, hbody, rfl⟩
 
 /-- The code selected for two pieces of Lin code one after the other is the code of the first
 and then the code of the second. -/
@@ -75,8 +75,7 @@ theorem selectCode_append_ok {t : SelTarget} (ctx : SelCtx t.Reg) :
     rename_i instrCode hinstr; split at h; · cases h
     rename_i restCode hrest; cases h
     obtain ⟨c1, c2, h1, h2, rfl⟩ := selectCode_append_ok ctx _ _ (pc + 1) restCode hrest
-    refine ⟨instrCode ++ c1, c2,
-      by simp [SelKit.selectCode, hinstr, h1, bind, Except.bind, pure, Except.pure],
+    exact ⟨instrCode ++ c1, c2, by simp [SelKit.selectCode, hinstr, h1, bind, Except.bind, pure, Except.pure],
       by rw [← h2]; congr 1; simp; omega, by simp⟩
 
 /-- The selected code splits at the pattern of the instruction at `pc`: the prologue, the code of
@@ -96,8 +95,7 @@ theorem code_split {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
     selectCode_append_ok _ (fn.code.take (pc + 1)) (fn.code.drop (pc + 1)) 0 body
       (by rw [List.take_append_drop]; exact hbody)
   have hsplit : fn.code.take (pc + 1) = fn.code.take pc ++ [instr] := by
-    rw [List.take_add_one, List.getElem?_eq_getElem hpc] at *
-    simp_all
+    rw [List.take_add_one, hget, Option.toList_some]
   obtain ⟨upTo, pat, hupTo, hpat, rfl⟩ := selectCode_append_ok _ _ _ 0 upTo' (hsplit ▸ hupTo')
   simp only [SelKit.selectCode, bind, Except.bind, pure, Except.pure, List.length_take,
     Nat.min_eq_left (Nat.le_of_lt hpc), Nat.zero_add] at hpat
@@ -117,13 +115,11 @@ theorem pattern_at {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {instrs : List t.In
       PieceAt instrs pat (t.patternStart fn pc) ∧
       t.patternStart fn (pc + 1) = t.patternStart fn pc + pat.length := by
   obtain ⟨pro, upTo, pat, after, hpro, hupTo, hpat, hnext, rfl⟩ := code_split h hget
-  have start : t.patternStart fn pc = (pro ++ upTo).length := by
-    simp [patternStart, hpro, hupTo, Except.toOption]
-  refine ⟨pat, hpat, ⟨pro ++ upTo, after, rfl, start.symm⟩, fun i hi => ?_, ?_⟩
-  · rw [start, List.append_assoc (pro ++ upTo), List.getElem?_append_right (by simp),
-      List.getElem?_append_left (by simpa using hi)]
-    simp
-  · rw [start]; simp [patternStart, hpro, hnext, Except.toOption]; omega
+  have start : t.patternStart fn pc = (pro ++ upTo).length := by simp [patternStart, hpro, hupTo, Except.toOption]
+  exact ⟨pat, hpat, ⟨pro ++ upTo, after, rfl, start.symm⟩,
+    fun i hi => by rw [start, List.append_assoc (pro ++ upTo), List.getElem?_append_right (by simp),
+      List.getElem?_append_left (by simpa using hi)]; simp,
+    by rw [start]; simp [patternStart, hpro, hnext, Except.toOption]; omega⟩
 /-! ## Liveness holds only locations the code reads -/
 
 theorem mem_insertSorted {x n : Nat} {l : List Nat} : x ∈ insertSorted n l ↔ x = n ∨ x ∈ l := by
@@ -250,11 +246,10 @@ theorem live_locOk {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {in
     cases h : (liveness (fn.code.map (instrIndex t.kit.locIndex)))[pc]? <;> simp only [h] at live
     · simp at live
     · exact ⟨_, List.mem_of_getElem? h, live⟩
-  obtain ⟨numbered, hnum, huse⟩ := liveness_used _ slots hslots _ hx
+  obtain ⟨_, hnum, huse⟩ := liveness_used _ slots hslots _ hx
   obtain ⟨instr, hinstr, rfl⟩ := List.mem_map.mp hnum; rw [usesOf_instrIndex] at huse
   obtain ⟨loc', hloc', e⟩ := List.mem_map.mp huse; rw [← locIndex_inj laws e]
-  exact ok.locs _ (List.mem_append_right _ (List.mem_flatMap.mpr
-    ⟨instr, hinstr, List.mem_append_left _ hloc'⟩))
+  exact ok.locs _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨instr, hinstr, List.mem_append_left _ hloc'⟩))
 
 /-- The liveness facts at one instruction of a selected function: what it reads is live before
 it, and what is live after it is written by it or live before it. This is proof-only evidence. -/
@@ -282,21 +277,16 @@ theorem liveAt {t : SelTarget} (laws : t.Laws) {fn : Lin.Fn (Loc t.Reg)} {instrs
   have none := faultAt_of_check ok.live (pc := pc) (instr := instrIndex t.kit.locIndex instr)
     (by simp [ctxOf_live_code, at_])
   simp only [LiveInfo.faultAt] at none
-  split at none
-  · cases none
-  rename_i noRead
-  split at none
-  · cases none
+  split at none; · cases none
+  rename_i noRead; split at none; · cases none
   rename_i closed
   simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_false,
     Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at noRead closed
   refine ⟨fun loc h => noRead _ (by rw [usesOf_instrIndex]; exact List.mem_map_of_mem h),
-    fun q hq loc live => ?_⟩
-  refine (Classical.em _).elim .inr fun before => .inl (Classical.byContradiction fun notDef => ?_)
-  have := closed (t.kit.locIndex loc) (List.mem_flatMap.mpr ⟨q, hq, List.contains_iff_mem.mp live⟩)
-  rw [defsOf_instrIndex] at this
-  have := mt (contains_map_locIndex laws).mp notDef
-  simp_all
+    fun q hq loc live => (Classical.em _).elim .inr fun before => .inl (Classical.byContradiction fun notDef => ?_)⟩
+  have hnot := closed (t.kit.locIndex loc) (List.mem_flatMap.mpr ⟨q, hq, List.contains_iff_mem.mp live⟩)
+    (by rw [defsOf_instrIndex]; exact Bool.eq_false_iff.mpr fun h => notDef ((contains_map_locIndex laws).mp h))
+  exact absurd hnot before
 
 /-- A location live before a successor of an instruction is live after it. -/
 theorem liveAfterAt_of_succ {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc q : Nat}
@@ -340,8 +330,8 @@ theorem parallelMove_noLabels {t : SelTarget} (patterns : t.Patterns)
     {moves : List (Move (Spot t.Reg))} {code : List t.Instr}
     (h : t.kit.parallelMove t.kit.temp moves = .ok code) : t.NoLabels code := by
   simp only [MoveKit.parallelMove, Functor.map, Except.map] at h
-  repeat (split at h <;> try (cases h; done))
-  cases h
+  iterate 3 (split at h; · cases h)
+  cases hmap : parallelMoveGo (Spot.reg t.kit.temp) _ _ <;> rw [hmap] at h <;> cases h
   exact NoLabels.flatMap fun move _ => patterns.moveTo_noLabels _ _
 
 /-- The pattern of a call is an ordinary call's, or the pattern of a call of a C function whose
@@ -358,7 +348,7 @@ theorem selectCallAt_cases {t : SelTarget} {ctx : SelCtx t.Reg} {pc : Nat} {sym 
   · split at h
     · exact .inr ⟨_, ‹_›, ‹_›, h⟩
     · exact .inl ⟨fun _ => Bool.eq_false_iff.mpr ‹_›, h⟩
-  · exact .inl ⟨fun hs => by simp_all, h⟩
+  · exact .inl ⟨fun hs => by rename_i hnone; simp [hnone] at hs, h⟩
 
 /-- The only label in the pattern of an instruction at `pc` is the instruction's own, when it is
 a label, or the pattern's fresh label `freshBase + pc`. -/
@@ -403,38 +393,41 @@ theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
     · cases h; exact pieces.2.2.2.1 _ _
   case call =>
     refine .inr (.inr ?_)
-    rcases selectCallAt_cases h with ⟨-, h⟩ | ⟨_, -, -, h⟩ <;>
-      simp only [SelKit.selectCall, SelKit.selectCallHidden, bind, Except.bind, pure, Except.pure,
-        SelCtx.refuse] at h <;>
-      (repeat (split at h <;> try (cases h; done))) <;> cases h <;>
-      (repeat' apply NoLabels.append) <;> first
-        | exact NoLabels.flatMap fun _ _ => moveNo _ _
-        | exact parallelMove_noLabels patterns ‹_›
-        | exact stop _ (laws.ctl_call _)
-  case syscall | ret =>
+    have stackNo : ∀ regs args, t.NoLabels (t.kit.stackArgCode regs args) := fun _ _ =>
+      NoLabels.flatMap fun _ _ => moveNo _ _
+    rcases selectCallAt_cases h with ⟨-, h⟩ | ⟨_, -, -, h⟩
+    · simp only [SelKit.selectCall, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+      iterate 4 (split at h; · cases h)
+      cases h
+      exact (((stackNo _ _).append (parallelMove_noLabels patterns ‹_›)).append
+        (stop _ (laws.ctl_call _))).append (parallelMove_noLabels patterns ‹_›)
+    · simp only [SelKit.selectCallHidden, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+      iterate 2 (split at h; · cases h)
+      cases h
+      exact ((stackNo _ _).append (parallelMove_noLabels patterns ‹_›)).append (stop _ (laws.ctl_call _))
+  case syscall =>
     refine .inr (.inr ?_)
-    simp only [SelKit.selectInstr, SelKit.selectSyscall, SelKit.selectRet, bind, Except.bind, pure,
-      Except.pure, SelCtx.refuse] at h
-    repeat (split at h <;> try (cases h; done))
+    simp only [SelKit.selectInstr, SelKit.selectSyscall, bind, Except.bind, pure, Except.pure] at h
+    split at h; · cases h
     cases h
-    all_goals (repeat' apply NoLabels.append) <;> first
-      | exact NoLabels.flatMap fun _ _ => moveNo _ _
-      | exact parallelMove_noLabels patterns ‹_›
-      | exact stop _ laws.ctl_trap
-      | exact stop _ laws.ctl_ret
-      | exact pieces.2.2.2.2.2.1 _ _ ‹_›
-      | exact pieces.2.2.2.2.2.2.1
-      | exact pieces.2.2.2.2.2.2.2.2 _
-      | exact moveNo _ _
+    exact (((((NoLabels.flatMap fun _ _ => moveNo _ _).append (pieces.2.2.2.2.2.1 _ _ ‹_›)).append
+      (stop _ laws.ctl_trap)).append pieces.2.2.2.2.2.2.1).append
+      (NoLabels.flatMap fun _ _ => moveNo _ _)).append (moveNo _ _)
+  case ret =>
+    refine .inr (.inr ?_)
+    simp only [SelKit.selectInstr, SelKit.selectRet, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
+    iterate 2 (split at h; · cases h)
+    cases h
+    exact ((parallelMove_noLabels patterns ‹_›).append (pieces.2.2.2.2.2.2.2.2 _)).append (stop _ laws.ctl_ret)
 
 /-- The prologue defines no label. -/
 theorem prologue_noLabels {t : SelTarget} (patterns : t.Patterns) {ctx : SelCtx t.Reg}
     {params : List (Spot t.Reg)} {code : List t.Instr} (h : t.kit.prologue ctx params = .ok code) :
     t.NoLabels code := by
   simp only [SelKit.prologue, bind, Except.bind, pure, Except.pure, SelCtx.refuse] at h
-  repeat (split at h <;> try (cases h; done))
-  all_goals simp only [Except.ok.injEq] at h; subst h; exact
-    ((patterns.pieces_noLabels ctx).2.2.2.2.2.2.2.1 _).append (parallelMove_noLabels patterns ‹_›)
+  iterate 2 (split at h; · cases h)
+  cases h
+  exact ((patterns.pieces_noLabels ctx).2.2.2.2.2.2.2.1 _).append (parallelMove_noLabels patterns ‹_›)
 
 /-- A label in the code selected for a list of instructions comes from one of them: it is that
 instruction's own label or its pattern's fresh label. -/
@@ -447,7 +440,7 @@ theorem selectCode_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     simp only [SelKit.selectCode, Except.ok.injEq] at h; subst h; simp at mem
   | instr :: rest, start, out, h, mem => by
     simp only [SelKit.selectCode, bind, Except.bind, pure, Except.pure] at h
-    repeat (split at h <;> try (cases h; done))
+    iterate 2 (split at h; · cases h)
     rename_i pat hpat _ restCode hrest; cases h
     rcases List.mem_append.mp mem with mem | mem
     · exact ⟨0, instr, rfl, by simpa using selectInstr_label laws patterns hpat mem isLabel⟩
@@ -477,7 +470,12 @@ theorem findLabel_spec {L : Type} [DecidableEq L] {l : Nat} :
 
 /-- A member of a list is at most its maximum. -/
 theorem le_foldr_max {x : Nat} {l : List Nat} (h : x ∈ l) : x ≤ l.foldr max 0 := by
-  induction l <;> grind
+  induction l with
+  | nil => cases h
+  | cons y ys ih =>
+    rcases List.mem_cons.mp h with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih h) (Nat.le_max_right _ _)
 
 /-- Every label the Lin code names is below the first fresh label. -/
 theorem label_lt_freshBase {t : SelTarget} {fn : Lin.Fn (Loc t.Reg)} {pc : Nat}
@@ -519,9 +517,7 @@ theorem labelIndex_at {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   · obtain ⟨j, found, hj, which⟩ := selectCode_label laws patterns isLabel _ 0 upTo hupTo hi
     have lt : j < pc := by have := (List.getElem?_eq_some_iff.mp hj).1; simp at this; omega
     simp only [List.getElem?_take, lt, ↓reduceIte] at hj
-    rcases which with rfl | e
-    · exact noLin j lt hj
-    · exact noFresh j lt (by simpa using e)
+    exact which.elim (fun e => noLin j lt (e ▸ hj)) fun e => noFresh j lt (by simpa using e)
 
 /-- **A jump to a Lin label lands at the pattern of the label.** -/
 theorem labelIndex_lin {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
@@ -544,7 +540,6 @@ theorem pattern_labels {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
     (hpat : t.kit.selectInstr (t.kit.ctxOf fn) pc instr = .ok pat) :
     ∀ l k, t.labelIndex pat l = some k → t.labelIndex instrs l = some (t.patternStart fn pc + k) := by
   intro l k first
-  -- the label is the pattern's fresh one, which no Lin label and no earlier pattern uses
   obtain ⟨i, mem, isLabel⟩ : ∃ i ∈ pat, t.ctl i = .label l := by
     unfold labelIndex at first
     obtain ⟨hk, holds, -⟩ := List.findIdx?_eq_some_iff_getElem.mp first
@@ -555,7 +550,7 @@ theorem pattern_labels {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns)
   have fresh := (selectInstr_label laws patterns hpat mem isLabel).resolve_left (notLabel l)
   refine labelIndex_at laws patterns h at_ (fun pat' hpat' => by rw [hpat] at hpat'; cases hpat'; exact first)
     (fun p _ e => by have := label_lt_freshBase e (l := l) (by simp [SelKit.instrLabels]); omega)
-    (fun p lt e => by omega)
+    fun _ _ e => by omega
 
 end SelTarget
 

@@ -155,8 +155,7 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
         have := firstLe callCost le
         have := restLe callCost potential perTick perStep le bounded
         have := falls callCost potential perTick perStep bounded
-        rw [Nat.succ_mul, Nat.mul_succ]
-        omega⟩
+        rw [Nat.succ_mul, Nat.mul_succ]; omega⟩
   · -- Lin goes on after the exit, and only adds events
     have world := run_world placed.callees.appends count _ _ hrun
     simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
@@ -166,8 +165,7 @@ theorem run_composes {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (im
         have := firstLe callCost le
         have := falls callCost potential perTick perStep bounded
         have := Nat.mul_le_mul_left perTick restCost.2
-        rw [Nat.succ_mul, Nat.mul_succ]
-        omega⟩
+        rw [Nat.succ_mul, Nat.mul_succ]; omega⟩
 
 end SelTarget
 
@@ -211,16 +209,13 @@ theorem select_correct_within (t : SelTarget) (laws : t.Laws) (patterns : t.Patt
     hend, withinFirst.append hfirst withinRest,
     fun callCost potential perTick perStep le bounded => by
       have rest := restLe callCost potential perTick perStep le bounded
-      have : image.instrs.length = instrs.length := rfl
-      have : linSteps * (2 * image.instrs.length) = linSteps * (2 * instrs.length) := rfl
-      -- the run starts at the first instruction and returns the cost it charged
+      dsimp only [image] at rest prologueLe
       have pcIs : lin.pc = 0 := (SelTarget.fn_entry_some hlin).2.1
       simp only [Lin.Config.leave, Lin.Config.returned.injEq] at hleave
       have : perTick * last.cost ≤ perTick * ticks :=
         Nat.mul_le_mul_left _ (by rw [← hleave] at ticksLe; exact ticksLe)
       rw [pcIs] at rest
-      rw [Nat.succ_mul]
-      omega⟩
+      rw [Nat.succ_mul]; omega⟩
 
 /-- **Selection is correct for every target that proves its laws and patterns.** When the selector
 accepts a Lin function and the assembler assembles its instructions, the patched bytes placed in
