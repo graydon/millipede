@@ -249,4 +249,98 @@ theorem entry_parts {base extra : Nat} (hb : base < 65536) (he : extra < 32) :
   simp only [UInt64.toNat_mod, UInt64.toNat_div, hx, UInt64.reduceToNat]
   constructor <;> omega
 
+/-- An empty write leaves the bit state as it was. -/
+theorem BitAppends.refl {s : BitState} {wend : Nat} (hc : s.count < 8) :
+    BitAppends s wend [] s := by
+  refine ⟨fun hs => ⟨hs, fun hok => ⟨hok, [], by simp, by simp⟩⟩, by simp; omega,
+    fun hok _ => ⟨hok, by simp; omega⟩⟩
+
+/-- The contract of `BitOut.flush`, read as appending zeros to the next byte boundary. -/
+theorem BitAppends.ofFlush {x : Millipede.Slice UInt8} {w : Millipede.Window 0 x.toList.length}
+    {ok : Bool} {o : BitOut} {u : Unit} {d' : Vector UInt8 x.toList.length}
+    {w' : Millipede.Window w.lo w.hi} {ok' : Bool} {o' : BitOut}
+    (h : BitOut.flush.Post x w ok o u d' w' ok' o') :
+    BitAppends ⟨ok, Millipede.written (x.toList.map UInt8.toNat) w.lo, w.lo, o.bits.toNat,
+      o.count.toNat⟩ w.hi (List.replicate ((8 - o.count.toNat) % 8) false)
+      ⟨ok', Millipede.written (d'.toList.map UInt8.toNat) w'.lo, w'.lo, o'.bits.toNat,
+        o'.count.toNat⟩ := by
+  obtain ⟨hval, hbits, hcount, hroom, -⟩ := h
+  exact BitAppends.flush o.small hval hbits hcount hroom
+
+/-- Writing whole bytes when no partial byte is held appends their bits. -/
+theorem BitAppends.ofBytes {s s' : BitState} {wend : Nat} {bytes : List UInt8}
+    (hb : s.bits = 0) (hc : s.count = 0) (hb' : s'.bits = 0) (hc' : s'.count = 0)
+    (hout : s'.ok → s.ok ∧ s'.out = s.out ++ bytes.map UInt8.toNat)
+    (hroom : s.ok → s.pos + bytes.length ≤ wend → s'.ok ∧ s'.pos = s.pos + bytes.length) :
+    BitAppends s wend (bitsOf bytes) s' := by
+  refine ⟨fun _ => ⟨by simp [hb', hc'], fun hok => ?_⟩, ?_, ?_⟩
+  · obtain ⟨hok0, hw⟩ := hout hok
+    refine ⟨hok0, bytes.map UInt8.toNat, hw, ?_⟩
+    simp only [BitState.stream, hw, bitsOfNats_append, bitsOfNats_map, hb, hc, hb', hc', numBits,
+      List.append_nil]
+  · simp [hc, hc', length_bitsOf]
+  · simpa [hc, length_bitsOf] using hroom
+
+/-- A successful `BitAppends` from an empty byte list writes the bytes' bits after the held bits. -/
+theorem BitAppends.stream_eq {o o' : BitOut} {wend pos : Nat} {bits : List Bool}
+    {bytes : List UInt8}
+    (h : BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ wend bits
+      ⟨true, bytes.map UInt8.toNat, pos, o'.bits.toNat, o'.count.toNat⟩)
+    (hb : o.bits.toNat < 2 ^ o.count.toNat) :
+    o'.bits.toNat < 2 ^ o'.count.toNat ∧
+      bitsOf bytes ++ numBits o'.bits.toNat o'.count.toNat =
+        numBits o.bits.toNat o.count.toNat ++ bits := by
+  obtain ⟨hval, -, -⟩ := h
+  obtain ⟨hb', a⟩ := hval hb
+  obtain ⟨-, -, -, hst⟩ := a rfl
+  refine ⟨hb', ?_⟩
+  simp only [BitState.stream] at hst
+  rwa [bitsOfNats_map] at hst
+
+/-- Complementing a 16-bit number with `65535` gives `65535 - n`. -/
+theorem xor_65535 {n : Nat} (h : n < 65536) : n ^^^ 65535 = 65535 - n := by
+  have h1 := congrArg BitVec.toNat (BitVec.xor_allOnes (x := BitVec.ofNat 16 n))
+  simp [Nat.mod_eq_of_lt h] at h1
+  exact h1
+
+/-- Two little-endian bytes of a 16-bit number hold its 16 bits. -/
+theorem bitsOf_u16 {n : Nat} (h : n < 65536) :
+    bitsOf [(n % 256).toUInt8, (n / 256).toUInt8] = numBits n 16 := by
+  have h0 : ((n % 256).toUInt8).toNat = n % 256 := by simp [Nat.toUInt8]
+  have h1 : ((n / 256).toUInt8).toNat = n / 256 := by simp [Nat.toUInt8]; omega
+  have heq : n % 256 + 2 ^ 8 * (n / 256) = n := by omega
+  simp only [bitsOf, List.flatMap_cons, List.flatMap_nil, List.append_nil, byteBits_eq, h0, h1]
+  rw [← numBits_add_mul 8 (by omega), heq]
+
+/-- Two little-endian bytes of a 16-bit number, masked mod 256, hold its 16 bits. -/
+theorem bitsOf_u16_mod {n : Nat} (h : n < 65536) :
+    bitsOf [(n % 256).toUInt8, (n / 256 % 256).toUInt8] = numBits n 16 := by
+  rw [show n / 256 % 256 = n / 256 by omega]
+  exact bitsOf_u16 h
+
+/-- Four little-endian bytes of a word hold its low 32 bits. -/
+theorem bitsOf_u32 (n : Nat) :
+    bitsOf [(n % 256).toUInt8, (n / 256 % 256).toUInt8, (n / 65536 % 256).toUInt8,
+      (n / 16777216 % 256).toUInt8] = numBits (n % 2 ^ 32) 32 := by
+  have h0 : ((n % 256).toUInt8).toNat = n % 256 := by simp [Nat.toUInt8]
+  have h1 : ((n / 256 % 256).toUInt8).toNat = n / 256 % 256 := by simp [Nat.toUInt8]
+  have h2 : ((n / 65536 % 256).toUInt8).toNat = n / 65536 % 256 := by simp [Nat.toUInt8]
+  have h3 : ((n / 16777216 % 256).toUInt8).toNat = n / 16777216 % 256 := by simp [Nat.toUInt8]
+  simp only [bitsOf, List.flatMap_cons, List.flatMap_nil, List.append_nil, byteBits_eq,
+    h0, h1, h2, h3]
+  rw [← numBits_add_mul 8 (by omega), ← numBits_add_mul 16 (by omega),
+    ← numBits_add_mul 24 (by omega)]
+  congr 1
+  omega
+
+theorem numBits_if_last_3 (last : Bool) :
+    numBits (if last then 1 else 0) 3 = [last, false, false] := by
+  cases last <;> rfl
+
+theorem numBits_2_3 : numBits 2 3 = [false, true, false] := rfl
+
+theorem numBits_3_3 : numBits 3 3 = [true, true, false] := rfl
+
+theorem numBits_0_7 : numBits 0 7 = symbolBits fixedLit 256 := by decide +kernel
+
 end Millipede.Examples.Deflate

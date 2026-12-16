@@ -1250,9 +1250,26 @@ bytes they append, as a number read least significant byte first, and `Deflate.B
 written and the bits held make. The contract of `Deflate.putSymbol` states with it that the symbol
 written through the fixed table is the specification's code for it, and that of `Deflate.putCopy`
 that, with the tables that `tables` fills, `TablesOk`, a copy is written as the specification's
-`tokenBits` of it: its length symbol and extra bits, then its distance symbol and extra bits. The
-contracts of the blocks, of `packBlock` and of the decoder `inflate` against the specification remain open, as does the
-equality of `Huffman.decode` with canonical decoding.
+`tokenBits` of it: its length symbol and extra bits, then its distance symbol and extra bits.
+
+`Deflate.fixedBlock` drives the hash-table search `fixedSearch` and tail loop `fixedTail` to append a
+valid fixed-Huffman block expanding to the input slice. `Deflate.storedBlock` appends an uncompressed
+stored block expanding to the same bytes, and `Deflate.packBlock` joins both paths into a single
+specification contract. `Deflate.finishStream` closes the stream with an empty final fixed block,
+byte-alignment padding, and the eight-byte trailer of CRC-32 and byte count.
+
+`Examples/GzipEncodeProof.lean` proves `Deflate.crc32_of_crcFold` from the linearity of one CRC
+bit step over XOR, equating the table-driven CRC-32 of `Examples/Udp.lean` to `Deflate.Spec.crc32`.
+From `Deflate.Spec.inflate_stream`, `Deflate.member_of_gzipStream` shows that the ten-byte header, a
+`BodyOk` sequence of blocks, and `finishStream`'s trailer satisfy `Deflate.Spec.MemberWellFormed`
+and decode by `Deflate.Spec.gunzip` to the input bytes.
+
+In `Examples/GzipTool.lean`, `Deflate.gzip_traceObligations` and `Deflate.gzip_encodes` prove the
+prefix-closed trace property `GzipTraceOk`. Every running prefix extends to a gzip stream decoding
+past standard input read so far, and every trace reaching exit decodes by `Deflate.Spec.gunzip` to
+standard input. The contracts of `inflate` and `readMember` against `Deflate.Spec` in
+`Examples/DeflateSpec.lean` and `Examples/GzipSpec.lean` remain open, as does the equality of
+`Huffman.decode` with canonical decoding.
 
 `Examples.Wg.wg_conforms` of `Examples/Wg.lean` proves that every prefix of the trace of the
 compiled WireGuard endpoint `wg` is accepted by the monitor `protocol` of `Examples/WgProto.lean`,
@@ -1484,6 +1501,7 @@ under `Millipede/` that holds each.
 | `Examples.Kv.kv_serves` | `Examples/KvServes.lean` | the key-value server answers as its model |
 | `Trace.Monitor.project_coupled` | `Meta/TwoParty.lean` | two conforming parties agree on the bytes |
 | `Examples.Aead.aeadSeal_opens` | `Examples/AeadProof.lean` | the AEAD meets RFC 8439 and round-trips |
+| `Examples.Deflate.gzip_encodes`, `gzip_traceObligations` | `Examples/GzipTool.lean` | every emitted stream of the gzip reactor decodes under RFC 1952 |
 | `Examples.Lz4.encode_decode` | `Examples/Lz4RoundTrip.lean` | the LZ4 block codec round-trips |
 | `Examples.Wg.wg_conforms`, `wg_traceObligations` | `Examples/Wg.lean` | the WireGuard endpoint conforms to its monitor |
 | `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/WgRoute.lean` | routing by the longest prefix |

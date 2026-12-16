@@ -56,8 +56,8 @@ unproved theorem unless told otherwise, and run them. The programs are the follo
 - `lz4c` and `lz4d`, an LZ4 codec in a frame with a CRC-32, whose decoder is proved safe on every
   input and whose block decoder computes a specification of the format, so that decoding what the
   encoder writes gives back its input;
-- `gzip` and `gunzip`, a DEFLATE compressor with fixed codes and a decompressor of every block type,
-  proved safe on every input;
+- `gzip` and `gunzip`, a DEFLATE compressor proved end to end against RFC 1951 and RFC 1952 and a
+  decompressor of every block type proved safe on every input;
 - the ChaCha20-Poly1305 AEAD of `Examples/Aead.lean`, written in constant-time mode, whose four
   functions pass the label check over Core with two one-line release helpers trusted, called from a
   C harness, and whose `aeadSeal` and `aeadOpen` are proved equal to RFC 8439's;
@@ -152,8 +152,8 @@ loop only the relation and the loop's `invariant` clause, so a precondition insi
 clause must follow from the relation. An atomic function takes no
 cursor, and a caller cannot cut a structure's field to lend it.
 
-Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE is proved
-safe but not against a specification, the loops over blocks of BLAKE2s, HKDF and the X25519
+Of the examples, the LZ4 frame and its CRC-32 are tested rather than proved, DEFLATE decompression
+and gzip reading are proved safe while their specification proofs remain open, the loops over blocks of BLAKE2s, HKDF and the X25519
 ladder are tested rather than proved, and the LRU theorem is about the step's normal form, since
 that server makes no extern call. The key-value server reads and writes one byte per extern call,
 and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the ends of the streams.

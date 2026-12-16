@@ -677,4 +677,235 @@ theorem inflate_stream (body : List Written) (last : Written) (rest : List Bool)
   have := length_le_streamBits body last
   simp only [List.length_append]; omega
 
+/-! ## Tokens and blocks written by a compressor -/
+
+theorem copy_add (dist : Nat) (out : List UInt8) (a b : Nat) :
+    copy dist out (a + b) = copy dist (copy dist out a) b := by
+  induction a generalizing out with
+  | zero => simp [copy]
+  | succ a ih =>
+    rw [Nat.add_right_comm, copy]
+    simpa [copy] using ih _
+
+theorem copy_one (dist : Nat) (out : List UInt8) :
+    copy dist out 1 = out ++ [out.getD (out.length - dist) 0] := rfl
+
+@[simp] theorem length_copy (dist : Nat) (out : List UInt8) (count : Nat) :
+    (copy dist out count).length = out.length + count := by
+  induction count generalizing out with
+  | zero => rfl
+  | succ count ih => simp [copy, ih]; omega
+
+/-- A copy whose distance stays inside `out` produces the same suffix after `before ++ out`. -/
+theorem copy_prepend (before out : List UInt8) (dist : Nat) (count : Nat)
+    (h2 : dist ≤ out.length) :
+    copy dist (before ++ out) count = before ++ copy dist out count := by
+  induction count generalizing out with
+  | zero => rfl
+  | succ count ih =>
+    simp only [copy, List.length_append]
+    have hidx : before.length + out.length - dist = before.length + (out.length - dist) := by omega
+    have hget : (before ++ out).getD (before.length + (out.length - dist)) 0 =
+        out.getD (out.length - dist) 0 := by
+      simp [List.getD_eq_getElem?_getD, List.getElem?_append_right (Nat.le_add_right _ _)]
+    rw [hidx, hget, List.append_assoc]
+    exact ih (out ++ [out.getD (out.length - dist) 0]) (by simp; omega)
+
+/-- A copy inside `src`, from `cand` to `pos`, whose bytes agree with those at `pos`, extends
+`src.take pos` to `src.take (pos + count)`. -/
+theorem copy_take {src : List UInt8} {cand pos count : Nat} (hcand : cand < pos)
+    (hcount : pos + count ≤ src.length)
+    (agree : ∀ j, j < count → src[cand + j]? = src[pos + j]?) :
+    copy (pos - cand) (src.take pos) count = src.take (pos + count) := by
+  induction count with
+  | zero => simp [copy]
+  | succ count ih =>
+    rw [copy_add, ih (by omega) (fun j hj => agree j (by omega)), copy_one,
+      ← Nat.add_assoc, List.take_add_one]
+    have h1 : (src.take (pos + count)).length = pos + count := by simp; omega
+    have h2 : src[cand + count]'(by omega) = src[pos + count]'(by omega) := by
+      have := agree count (by omega)
+      rwa [List.getElem?_eq_getElem (by omega), List.getElem?_eq_getElem (by omega),
+        Option.some.injEq] at this
+    simp only [h1, show pos + count - (pos - cand) = cand + count by omega,
+      List.getD_eq_getElem?_getD, List.getElem?_take, show cand + count < pos + count by omega,
+      ↓reduceIte, List.getElem?_eq_getElem (by omega : cand + count < src.length),
+      List.getElem?_eq_getElem (by omega : pos + count < src.length), Option.getD_some,
+      Option.toList_some, h2]
+
+theorem expand_append (out : List UInt8) (a b : List Token) :
+    expand out (a ++ b) = expand (expand out a) b := by
+  induction a generalizing out with
+  | nil => rfl
+  | cons t ts ih => cases t <;> simp [expand, ih]
+
+/-- Expanding valid tokens after `before ++ out` prepends `before` to their expansion after `out`. -/
+theorem expand_prepend (before out : List UInt8) (tokens : List Token) (hv : Valid out tokens) :
+    expand (before ++ out) tokens = before ++ expand out tokens := by
+  induction tokens generalizing out with
+  | nil => rfl
+  | cons t ts ih =>
+    cases t with
+    | literal b =>
+      simpa [expand, List.append_assoc] using ih (out ++ [b]) hv
+    | copy length dist =>
+      obtain ⟨_, _, _, _, h2, hv'⟩ := hv
+      simpa [expand, copy_prepend before out dist length h2] using ih (copy dist out length) hv'
+
+/-- Valid tokens after `out` remain valid after `before ++ out`. -/
+theorem Valid.prepend (before out : List UInt8) (tokens : List Token) (hv : Valid out tokens) :
+    Valid (before ++ out) tokens := by
+  induction tokens generalizing out with
+  | nil => trivial
+  | cons t ts ih =>
+    cases t with
+    | literal b => simpa [Valid, List.append_assoc] using ih (out ++ [b]) hv
+    | copy length dist =>
+      obtain ⟨h3, h258, h1, h32k, hout, hv'⟩ := hv
+      refine ⟨h3, h258, h1, h32k, by simp; omega, ?_⟩
+      rw [copy_prepend before out dist length hout]
+      exact ih (copy dist out length) hv'
+
+/-- Two runs of tokens that are each valid after the output before them compose into one valid run. -/
+theorem valid_append (out : List UInt8) (a b : List Token)
+    (ha : Valid out a) (hb : Valid (expand out a) b) : Valid out (a ++ b) := by
+  induction a generalizing out with
+  | nil => simpa [expand] using hb
+  | cons t ts ih =>
+    cases t with
+    | literal c => exact ih (out ++ [c]) ha hb
+    | copy length dist =>
+      exact ⟨ha.1, ha.2.1, ha.2.2.1, ha.2.2.2.1, ha.2.2.2.2.1, ih _ ha.2.2.2.2.2 hb⟩
+
+/-- A run of literal bytes as tokens. -/
+def literalTokens (bytes : List UInt8) : List Token := bytes.map Token.literal
+
+theorem valid_literalTokens (out bytes : List UInt8) : Valid out (literalTokens bytes) := by
+  induction bytes generalizing out with
+  | nil => trivial
+  | cons b rest ih => simpa [literalTokens, Valid] using ih (out ++ [b])
+
+theorem expand_literalTokens (out bytes : List UInt8) :
+    expand out (literalTokens bytes) = out ++ bytes := by
+  induction bytes generalizing out with
+  | nil => simp [literalTokens, expand]
+  | cons b rest ih => simpa [literalTokens, expand, List.append_assoc] using ih (out ++ [b])
+
+theorem tokenBits_literalTokens (bytes : List UInt8) :
+    (literalTokens bytes).flatMap (tokenBits fixedLit fixedDist) =
+      bytes.flatMap (fun b => symbolBits fixedLit b.toNat) := by
+  simp [literalTokens, List.flatMap_map, tokenBits]
+
+/-- A single block that expands to `src` and ends with `oCountAfter` buffered bits meets the
+compressor's rules: either fixed codes of valid tokens expanding to `src`, or a stored block of
+`src` that ends on a byte boundary. This is proof-only evidence. -/
+def BlockValid (src : List UInt8) (oCountAfter : Nat) : Written → Prop
+  | .fixed tokens => Valid [] tokens ∧ expand [] tokens = src
+  | .stored pad data => data = src ∧ pad < 8 ∧ data.length < 65536 ∧ oCountAfter = 0
+
+/-- A run of blocks that starts at bit offset `count` modulo 8, expands to `out`, and keeps every
+block valid with every stored block ending on a byte boundary. This is proof-only evidence. -/
+def BodyOk (count : Nat) : List Written → List UInt8 → Prop
+  | [], out => out = []
+  | b :: rest, out =>
+    ∃ chunk tail, out = chunk ++ tail ∧
+      match b with
+      | .fixed tokens => Valid [] tokens ∧ expand [] tokens = chunk ∧
+          BodyOk ((count + (b.bits false).length) % 8) rest tail
+      | .stored pad data => data = chunk ∧ pad < 8 ∧ data.length < 65536 ∧
+          (count + (b.bits false).length) % 8 = 0 ∧ BodyOk 0 rest tail
+
+/-- Appending one valid block extends `BodyOk` by the bytes it expands to. -/
+theorem BodyOk.append {count : Nat} {body : List Written} {out : List UInt8}
+    {b : Written} {chunk : List UInt8} {count' : Nat}
+    (hb : BodyOk count body out)
+    (hc : count' = (count + (body.flatMap (Written.bits false)).length + (b.bits false).length) % 8)
+    (hvalid : BlockValid chunk count' b) :
+    BodyOk count (body ++ [b]) (out ++ chunk) := by
+  induction body generalizing count out with
+  | nil =>
+    cases hb
+    simp only [List.nil_append, List.flatMap_nil, List.length_nil, Nat.add_zero] at hc ⊢
+    refine ⟨chunk, [], by simp, ?_⟩
+    cases b with
+    | fixed tokens => exact ⟨hvalid.1, hvalid.2, rfl⟩
+    | stored pad data => exact ⟨hvalid.1, hvalid.2.1, hvalid.2.2.1, hc ▸ hvalid.2.2.2, rfl⟩
+  | cons b₀ rest ih =>
+    obtain ⟨chunk₀, tail₀, rfl, h₀⟩ := hb
+    rw [List.cons_append, List.append_assoc]
+    refine ⟨chunk₀, tail₀ ++ chunk, rfl, ?_⟩
+    cases b₀ with
+    | fixed tokens =>
+      obtain ⟨hv, hexp, hrest⟩ := h₀
+      refine ⟨hv, hexp, ih hrest ?_⟩
+      simp only [List.flatMap_cons, List.length_append] at hc
+      omega
+    | stored pad data =>
+      obtain ⟨hd, hpad, hlen, hmod, hrest⟩ := h₀
+      refine ⟨hd, hpad, hlen, hmod, ih hrest ?_⟩
+      simp only [List.flatMap_cons, List.length_append] at hc
+      omega
+
+/-- A `BodyOk` run completed to a byte boundary by an empty final fixed block satisfies
+`StreamOk`. -/
+theorem BodyOk.toStreamOk (rest : List Bool) :
+    ∀ (out tail : List UInt8) (count : Nat) (body : List Written),
+      BodyOk count body tail →
+      (count + (streamBits body (.fixed []) ++ rest).length) % 8 = 0 →
+      StreamOk out rest body (.fixed []) := by
+  intro out tail count body
+  induction body generalizing out tail count with
+  | nil =>
+    intro _ _
+    simp [StreamOk, Written.Ok, Valid]
+  | cons b body ih =>
+    intro hb halign
+    obtain ⟨chunk, tail', -, h₀⟩ := hb
+    simp only [streamBits, List.flatMap_cons, List.append_assoc, List.length_append] at halign
+    cases b with
+    | fixed tokens =>
+      obtain ⟨hv, -, hrest⟩ := h₀
+      refine ⟨?_, ih (Written.expand out (.fixed tokens)) tail' _ hrest ?_⟩
+      · simpa [Written.Ok] using Valid.prepend out [] tokens hv
+      · simp only [streamBits, List.length_append]
+        omega
+    | stored pad data =>
+      obtain ⟨-, hpad, hlen, hmod, hrest⟩ := h₀
+      refine ⟨⟨hpad, hlen, ?_⟩, ih (Written.expand out (.stored pad data)) tail' 0 hrest ?_⟩
+      · simp only [streamBits, List.length_append] at halign ⊢
+        omega
+      · simp only [streamBits, List.length_append] at halign ⊢
+        omega
+
+/-- Folding `Written.expand` over a `BodyOk` run appends its expanded bytes. -/
+theorem foldl_expand_of_BodyOk (init : List UInt8) :
+    ∀ (count : Nat) (body : List Written) (out : List UInt8),
+      BodyOk count body out → body.foldl Written.expand init = init ++ out := by
+  intro count body
+  induction body generalizing init count with
+  | nil =>
+    intro out hb
+    cases hb
+    simp
+  | cons b rest ih =>
+    intro out hb
+    obtain ⟨chunk, tail, rfl, h₀⟩ := hb
+    cases b with
+    | fixed tokens =>
+      obtain ⟨hv, hexp, hrest⟩ := h₀
+      have hexp' : Written.expand init (.fixed tokens) = init ++ chunk := by
+        simpa [Written.expand, hexp] using expand_prepend init [] tokens hv
+      rw [List.foldl_cons, hexp', ih (init ++ chunk) _ tail hrest, List.append_assoc]
+    | stored pad data =>
+      obtain ⟨hd, -, -, -, hrest⟩ := h₀
+      have hexp' : Written.expand init (.stored pad data) = init ++ chunk := by
+        simp [Written.expand, hd]
+      rw [List.foldl_cons, hexp', ih (init ++ chunk) 0 tail hrest, List.append_assoc]
+
+/-- `streamExpand` over a `BodyOk` run ended by an empty fixed block gives the expanded bytes. -/
+theorem streamExpand_of_BodyOk {count : Nat} {body : List Written} {out : List UInt8}
+    (hb : BodyOk count body out) :
+    streamExpand [] body (.fixed []) = out := by
+  simp [streamExpand, Written.expand, expand, foldl_expand_of_BodyOk [] count body out hb]
+
 end Millipede.Examples.Deflate.Spec
