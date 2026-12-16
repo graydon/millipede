@@ -15,3 +15,4 @@ public import Millipede.Lib.Io
 public import Millipede.Lib.BufIo
 public import Millipede.Lib.Args
 public import Millipede.Lib.BitCursor
+public import Millipede.Lib.Crypto.Sha3

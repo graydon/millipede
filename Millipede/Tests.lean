@@ -46,3 +46,5 @@ public import Millipede.Tests.MetaRelation
 public import Millipede.Tests.MetaGapsAConsts
 public import Millipede.Tests.MetaGapsA
 public import Millipede.Tests.MetaErgonomics
+public import Millipede.Tests.CryptoSha3
+public import Millipede.Tests.Dwarf
