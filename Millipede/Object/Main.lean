@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Object.Emit
+import Millipede.Object.Emit
 
 /-!
 # The `millipede-link` command
@@ -9,8 +9,6 @@ public import Millipede.Object.Emit
 the machine of the first and writes the executable `OUT`, entered at `_start` unless `-e` names
 another, and position independent unless `--fixed` is given. It writes no ledger.
 -/
-
-@[expose] public section
 
 namespace Millipede.LinkMain
 

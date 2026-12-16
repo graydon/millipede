@@ -154,11 +154,11 @@ theorem relocatable_parts (obj : Object) : FileParts obj := by
 theorem relocatable_length (obj : Object) :
     (relocatableBytes obj).length = (layout obj).strStart + (paddedTable (symbolNames obj)).length := by
   have := le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8
-  have cmds := objectCommands_length obj
-  rw [List.length_flatten] at cmds
-  simp [relocatableBytes, objectData, headerBytes, length_le, cmds, zeros,
-    length_flatten_records _ (relocBytes_length obj), symbolTable_length] at this ⊢
-  simp only [layout, headerSize, relocSize, nlistSize] at this ⊢
+  rw [relocatableBytes, List.length_append, List.length_append, headerBytes_length,
+    objectCommands_length, objectData]
+  simp only [List.length_append, zeros, List.length_replicate,
+    length_flatten_records _ (relocBytes_length obj), symbolTable_length, layout, headerSize,
+    relocSize, nlistSize] at this ⊢
   omega
 
 /-- The relocations of the sections before the `k`-th, then its own, then the others'. -/
@@ -182,10 +182,9 @@ structure Bounded (obj : Object) : Prop where
 
 /-- A well-formed object's file lies within `2^32` bytes, its parts in order. -/
 theorem bounded {obj : Object} (wellFormed : WellFormed obj) : Bounded obj := by
-  have length := relocatable_length obj
-  have file := wellFormed.file
-  have aligned := le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8
-  exact ⟨aligned, rfl, ⟨by simp [layout], by omega⟩⟩
+  have := relocatable_length obj; have := wellFormed.file
+  exact ⟨le_alignUp ((layout obj).dataStart + (layout obj).bodies.length) 8,
+    rfl, ⟨by simp [layout], by omega⟩⟩
 
 /-- Each section header of a well-formed object's file fits its fields. -/
 theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
@@ -205,23 +204,12 @@ theorem objectSectionHeader_fits {obj : Object} (wellFormed : WellFormed obj) {k
   simp only [relocSize] at relocs
   refine ⟨⟨field16_length _, field16_length _⟩, ⟨?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   all_goals simp only [objectSectionHeader, sec, relocSize]
-  · omega
-  · omega
-  · split <;> omega
-  · omega
-  · omega
-  · omega
-  · cases obj.sections[k].kind <;> decide
-  · decide
-  · decide
+  all_goals first | omega | decide | (split <;> omega) | cases obj.sections[k].kind <;> decide
 
 /-- The segment command of a well-formed object's file fits its fields. -/
 theorem objectSegment_fits {obj : Object} (wellFormed : WellFormed obj) :
     (objectSegment obj).Fits := by
-  have bound := bounded wellFormed
-  have := bound.file
-  have := bound.data
-  have := bound.relocs
+  have ⟨_, _, _⟩ := bounded wellFormed
   refine ⟨?_, by simp [objectSegment], ?_, ?_⟩
   · simp only [objectSegment]; omega
   · simp only [objectSegment, List.length_map, List.length_range]; have := wellFormed.count; omega
@@ -299,7 +287,7 @@ theorem section_read {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
 theorem readSymbol_drop (file strings : List UInt8) (headers : List SectionHeader)
     (offset : Nat) :
     readSymbol file strings headers offset = readSymbol (file.drop offset) strings headers 0 := by
-  simp [readSymbol, readLe_drop]
+  simp only [readSymbol, readLe_drop, Nat.add_zero]
 
 /-- One symbol's record as the writer writes it and the reader reads it: the sections' addresses
 the writer gives and the section headers the reader reads, the string table, the offset of the
@@ -344,19 +332,30 @@ theorem readSymbol_bytes {record : SymbolRecord} (fits : record.Fits) (rest : Li
   simp only [Nat.reducePow] at nameFits
   cases def? with
   | none =>
-    simp [readSymbol, symbolBytes, readLe_eq, drop_le_append, take_le_append, leValue_le, le_one,
-      Core.Layout.bytesToNat, Nat.mod_eq_of_lt nameFits, readName_of_drop named noZero,
-      machoGlobal, pure, Except.pure, bind, Except.bind]
+    simp only [readSymbol, symbolBytes, List.append_assoc, Nat.zero_add, readLe_skip_le,
+      Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self,
+      readLe_here_le (by omega : nameOffset < 256 ^ 4), readLe_here_le (by decide : 1 < 256 ^ 1),
+      readLe_here_le (by decide : 0 < 256 ^ 1), readLe_here_le (by decide : 0 < 256 ^ 8),
+      readName_of_drop named noZero, machoGlobal, pure, Except.pure, bind, Except.bind]
+    simp
   | some place =>
     obtain ⟨inRange, small, addr, fits⟩ := defined place rfl
     simp only [Nat.reducePow] at fits
     have header : headers[place.1]? = some headers[place.1] := List.getElem?_eq_getElem inRange
-    have sect : (place.1 + 1) % 256 = place.1 + 1 := Nat.mod_eq_of_lt (by omega)
+    have ty : (if global then 0x0f else 0x0e) < 256 ^ 1 ∧
+        (if global then 0x0f else 0x0e) / 32 = 0 ∧ (if global then 0x0f else 0x0e) % 16 / 2 = 7 ∧
+        decide ((if global then 0x0f else 0x0e) % 2 = 1) = global := by cases global <;> decide
     simp only [List.getD_eq_getElem?_getD, header, Option.getD_some] at addr fits
-    cases global <;>
-      simp [readSymbol, symbolBytes, readLe_eq, drop_le_append, take_le_append, leValue_le, le_one,
-        Core.Layout.bytesToNat, Nat.mod_eq_of_lt nameFits, readName_of_drop named noZero, header,
-        sect, addr, Nat.mod_eq_of_lt fits, machoGlobal, pure, Except.pure, bind, Except.bind]
+    have valLt : (placed.getD place.1 default).addr + place.2 < 256 ^ 8 := by
+      rw [List.getD_eq_getElem?_getD]; omega
+    simp only [readSymbol, symbolBytes, List.append_assoc, Nat.zero_add, readLe_skip_le,
+      Nat.reduceLeDiff, Nat.reduceSub, Nat.le_refl, Nat.sub_self,
+      readLe_here_le (by omega : nameOffset < 256 ^ 4), readLe_here_le ty.1,
+      readLe_here_le (by omega : place.1 + 1 < 256 ^ 1), readLe_here_le valLt,
+      readName_of_drop named noZero, ty.2.1, ty.2.2.1, ty.2.2.2, Nat.add_sub_cancel,
+      Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false, header, pure, Except.pure, bind, Except.bind,
+      machoGlobal]
+    simp [List.getD_eq_getElem?_getD, addr]
 
 /-- The string table the reader takes is the writer's. -/
 theorem strings_read (obj : Object) :
@@ -429,10 +428,7 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
         obtain ⟨before, tail, split, addr⟩ := bodies_section own
         have bodies := congrArg List.length split
         simp only [List.length_append] at bodies
-        have := bound.data
-        have := bound.relocs
-        have := bound.file
-        have := wellFormed.count
+        have ⟨_, _, _⟩ := bound; have := wellFormed.count
         refine ⟨by simpa using own, by omega, ?_, by omega⟩
         simp [List.getD_eq_getElem?_getD, own, objectSectionHeader] }
   rw [readSymbol_bytes fits]
@@ -474,38 +470,30 @@ theorem readReloc_bytes {obj : Object} {sections : List Section} {reloc : Reloc}
   simp only [Nat.reducePow] at offset count
   have top : relocTop reloc.kind ≤ relocBranch26Top := by
     cases reloc.kind <;> decide
-  have info : ((symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24) % 2 ^ 32 =
-      (symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24 := by
+  have info : (symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24 < 256 ^ 4 := by
     simp only [relocBranch26Top] at top; omega
   have fields : readLe (relocBytes obj reloc ++ rest) 0 4 = reloc.offset ∧
       readLe (relocBytes obj reloc ++ rest) 4 4 =
         (symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24 := by
-    simp only [Nat.reducePow] at info
-    simp [readLe_eq, relocBytes, drop_le_append, take_le_append, leValue_le, Nat.mod_eq_of_lt offset,
-      info]
+    simp only [relocBytes, List.append_assoc, readLe_skip_le, Nat.le_refl, Nat.sub_self,
+      readLe_here_le (by omega : reloc.offset < 256 ^ 4),
+      readLe_here_le info, and_self]
   have symbolField : ((symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24) % 2 ^ 24 =
       (symbolOrder obj).idxOf reloc.symbol := by omega
   have topField : ((symbolOrder obj).idxOf reloc.symbol + relocTop reloc.kind * 2 ^ 24) / 2 ^ 24 =
       relocTop reloc.kind := by omega
-  rcases kind with ⟨call, zero⟩ | ⟨abs, low, high, addend⟩
-  · simp only [call] at fields symbolField topField
-    obtain ⟨sectionIdx, offset, sym, kind, addend⟩ := reloc
-    simp only at call zero fields symbolField topField ⊢
-    subst call zero
-    simp only [Nat.reducePow, relocTop, relocBranch26Top] at symbolField topField fields
+  rcases reloc with ⟨sectionIdx, offset, sym, rkind, value⟩
+  simp only at fields symbolField topField kind ⊢
+  rcases kind with ⟨rfl, rfl⟩ | ⟨rfl, low, high, addend⟩
+  · simp only [Nat.reducePow, relocTop, relocBranch26Top] at symbolField topField fields
     simp [readReloc, fields, symbolField, topField, Nat.not_le.mpr symbol, relocBranch26Top, pure,
       Except.pure]
-  · have back : signed64 (reloc.addend % 2 ^ 64).toNat = reloc.addend := by
-      simp only [signed64]; split <;> omega
-    simp only [abs] at fields symbolField topField
-    obtain ⟨sectionIdx, offset, sym, kind, value⟩ := reloc
-    simp only at abs addend back fields symbolField topField ⊢
-    subst abs
+  · have back : signed64 (value % 2 ^ 64).toNat = value := by simp only [signed64]; split <;> omega
     simp only [Nat.reducePow, relocTop, relocUnsignedTop] at symbolField topField fields
     simp only [List.getD_eq_getElem?_getD] at addend
     simp [readReloc, fields, symbolField, topField, Nat.not_le.mpr symbol,
-      relocBranch26Top, relocUnsignedTop, pure, Except.pure]
-    rw [addend, back]
+      relocBranch26Top, relocUnsignedTop, pure, Except.pure, addend]
+    exact back
 
 /-- A section as the writer stores it: named for its kind, with its alignment a power of two. -/
 def normalSection (sec : Section) : Section :=
@@ -537,19 +525,12 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
           readReloc (relocatableBytes obj) (obj.sections.map normalSection) obj.symbols.length k
             (header.reloff + relocSize * j)) =
       .ok ((List.range obj.sections.length).map fun k => (sectionRelocs obj k).map (renumber obj)) := by
-  apply mapM_ok_of_mem
-  simp only [List.mem_range]
-  intro k own
-  have header : ((List.range obj.sections.length).map (objectSectionHeader obj)).getD k default =
-      objectSectionHeader obj k := by
-    simp [List.getD_eq_getElem?_getD, own]
-  simp only [header]
+  apply mapM_ok_of_mem; simp only [List.mem_range]; intro k own
+  simp only [show ((List.range obj.sections.length).map (objectSectionHeader obj)).getD k default =
+    objectSectionHeader obj k by simp [List.getD_eq_getElem?_getD, own]]
   obtain ⟨rest, grouped⟩ := groupedRelocs_split own
   conv => rhs; rw [← map_range_getD (sectionRelocs obj k), List.map_map]
-  apply mapM_ok_of_mem
-  simp only [List.mem_range, objectSectionHeader]
-  intro j inside
-  -- the `j`-th relocation of section `k` follows those of the sections before it
+  apply mapM_ok_of_mem; simp only [List.mem_range, objectSectionHeader]; intro j inside
   have table : (relocatableBytes obj).drop ((layout obj).relStart +
       relocSize * ((List.range k).flatMap (sectionRelocs obj)).length) =
       ((sectionRelocs obj k).map (relocBytes obj)).flatten ++
@@ -559,14 +540,11 @@ theorem relocs_read {obj : Object} (wellFormed : WellFormed obj) :
     exact List.drop_left' (by rw [length_flatten_records _ (relocBytes_length obj), Nat.mul_comm])
   rw [readReloc_drop, ← List.drop_drop, table, Nat.mul_comm,
     drop_flatten_records _ (relocBytes_length obj) _ _ inside]
-  -- the relocation is one of the object's and patches section `k`
-  have chosen := List.getElem_mem inside
-  obtain ⟨member, same⟩ := List.mem_filter.mp chosen
+  obtain ⟨member, same⟩ := List.mem_filter.mp (List.getElem_mem inside)
   simp only [decide_eq_true_eq] at same
   obtain ⟨-, symbol, offset, kind⟩ := wellFormed.relocs _ member
   have position : (symbolOrder obj).idxOf (sectionRelocs obj k)[j].symbol < obj.symbols.length := by
-    have := List.idxOf_lt_length_of_mem (mem_symbolOrder symbol)
-    simpa [symbolOrder] using this
+    simpa [symbolOrder] using List.idxOf_lt_length_of_mem (mem_symbolOrder symbol)
   rw [readReloc_bytes ⟨same, ⟨position, wellFormed.count.2⟩, offset, ?_⟩]
   · simp [renumber, List.getD_eq_getElem?_getD, inside]
   · rcases kind with call | ⟨abs, low, high, addend⟩
@@ -584,25 +562,22 @@ theorem symtabCommand_reads {symoff nsyms stroff strsize : Nat}
     readLe cmd 8 4 = symoff ∧ readLe cmd 12 4 = nsyms ∧ readLe cmd 16 4 = stroff ∧
       readLe cmd 20 4 = strsize := by
   obtain ⟨symoff, nsyms, stroff, strsize⟩ := fits
-  simp only [Nat.reducePow] at symoff nsyms stroff strsize
-  simp [symtabCommand, command, readLe_eq, drop_le_append, take_le_append, leValue_le,
-    Nat.mod_eq_of_lt, symoff, nsyms, stroff, strsize]
+  simp only [symtabCommand, command, List.append_assoc, readLe_skip_le, Nat.reduceLeDiff,
+    Nat.reduceSub, Nat.le_refl, Nat.sub_self]
+  exact ⟨readLe_here_le (by omega), readLe_here_le (by omega), readLe_here_le (by omega),
+    readLe_here_le (by omega)⟩
 
 /-- Reading the Mach-O relocatable file the writer gives for a well-formed object gives the
 object in the form the writer stores it. The proof rewrites each step of the reader in turn. -/
 theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed obj) :
     readRelocatable (relocatableBytes obj) = .ok (normalize obj) := by
-  have bound := bounded wellFormed
-  have length := relocatable_length obj
-  have file := wellFormed.file
+  have ⟨_, _, _⟩ := bounded wellFormed
+  have := relocatable_length obj; have := wellFormed.file
   have header := headerBytes_readsBack (fileType := mhObject) (ncmds := 4)
     (sizeofcmds := commandsSize obj) (flags := 0) ⟨by decide, by decide, by decide⟩
     ((objectCommands obj).flatten ++ objectData obj)
-  -- the four commands: the segment, the build version, the symbol table and its index
   have segment : ∀ rest, (objectSegment obj).ReadsBack ((objectSegment obj).bytes ++ rest) :=
     SegmentCommand.readsBack (objectSegment_fits wellFormed)
-  have isSegment := fun rest => (segment rest).isSegment
-  have headers := fun rest => (segment rest).sections
   have build : ∀ rest, readLe (buildVersionCommand ++ rest) 0 4 = lcBuildVersion :=
     fun rest => read_command _ _ _ (by decide)
   have symtab : ∀ rest, readLe (symtabCommand (layout obj).symStart obj.symbols.length
@@ -610,23 +585,19 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     fun rest => read_command _ _ _ (by decide)
   have fields := fun rest => symtabCommand_reads (symoff := (layout obj).symStart)
     (nsyms := obj.symbols.length) (stroff := (layout obj).strStart)
-    (strsize := (paddedTable (symbolNames obj)).length)
-    ⟨by have := bound.file; omega, by have := wellFormed.count.2; omega,
-     by have := bound.file; omega, by omega⟩ rest
+    (strsize := (paddedTable (symbolNames obj)).length) ⟨by omega, by have := wellFormed.count.2; omega,
+      by omega, by omega⟩ rest
   simp only [readRelocatable, relocatableBytes] at header ⊢
   simp only [header.magic, header.cpu, header.fileType, header.ncmds, ne_eq, not_true_eq_false,
     ite_false]
   rw [← relocatableBytes, object_commands wellFormed]
-  simp [objectCommands, suffixes, isSegment, build, symtab, lcSegment64, lcBuildVersion, lcSymtab,
-    headers, fields]
-  -- the sections, the symbols and the relocations read back
+  simp [objectCommands, suffixes, fun r => (segment r).isSegment, build, symtab, lcSegment64,
+    lcBuildVersion, lcSymtab, fun r => (segment r).sections, fields]
   have relocs := relocs_read wellFormed
   simp only [List.getD_eq_getElem?_getD] at relocs
   simp only [objectSegment, sections_read wellFormed, strings_read, List.length_map,
     List.length_range, symbols_read wellFormed, relocs, bind, Except.bind, Functor.map,
-    Except.map]
-  -- what was read is the object in the writer's form
-  simp only [normalize, groupedRelocs, List.flatMap_def, Except.ok.injEq, Object.mk.injEq,
+    Except.map, normalize, groupedRelocs, List.flatMap_def, Except.ok.injEq, Object.mk.injEq,
     wellFormed.machine]
   simp [normalSection, Function.comp_def]
   rfl
