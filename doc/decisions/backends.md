@@ -205,11 +205,13 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   the access, so execution reaches the access only through them, and the invariant `Inv` tracks
   the words they wrote.
 - The pass runs in `Backend.passes` as `fuseIndexPass` after dead-store elimination for any target
-  whose `RegConv` sets `indexed`. Only
-  x86-64 sets it, where selection reads `[base + index * 2^scale + disp]` in one instruction and
-  stores through `lea` and one store. AArch64 and RISC-V refuse the indexed forms in selection, so
-  their laws hold vacuously and the pass leaves them unchanged; AArch64's `[base, index, lsl #k]`
-  requires the scale to match the access width and is left for later.
+  whose `RegConv` sets `indexed`. x86-64 and AArch64 both set it. On x86-64, selection reads
+  `[base + index * 2^scale + disp]` in one instruction, stores a word in a register there in one
+  instruction, and uses `lea` and a store when the word is an immediate or in a spill slot. On
+  AArch64, selection reads or writes `[base, index, lsl #k]` in one instruction `ldrIdx` or
+  `strIdx` when `offset` is zero, the scale is zero or matches the width, and a store's word is in
+  a register, and computes the address into `x16` with `addrIdx` otherwise. RISC-V refuses the
+  indexed forms in selection, so its laws hold vacuously and the pass does not run on it.
 - Lowering is unchanged because a pass after it keeps lowering's proofs as they are, whereas
   emitting the form in lowering would change `Lower.Sim.found_index` and every target's selection
   at once.
@@ -217,11 +219,17 @@ standing rules on targets and on the trusted models are in `doc/decisions.md`, u
   to be live. `AllocCheck` exempts a dead definition that allocation drops, which keeps
   `AllocCheck.sound` without a new argument, and the allocator computes liveness after removing
   dead definitions, adding one liveness pass per function.
-- Measured on x86-64 with `scripts/bench.sh`, `crc32` drops from 1.28 times `gcc -O1` to 1.05,
-  while the other benchmarks stay within noise. The double round of ChaCha20 stays at 407
-  instructions, since it indexes no array. `Examples.Basic` drops from 220 instructions to 198,
-  and `checksum`'s load of `a[i]` drops from four instructions to one. The objects of BLAKE2s, the
-  AEAD, LZ4 and Poly1305 hold 59, 33, 8 and 6 indexed accesses.
+- Measured on x86-64 with `scripts/bench.sh`, `crc32` runs at 1.11 times `gcc -O1`, `fnvUpdate` at
+  0.94, `isqrt` at 1.35 and `doubleRound` at 1.52, and the double round stays at 407 instructions
+  against 305 from `gcc -O1`. One-instruction register stores leave zero `lea` instructions over
+  SIB operands in `Blake2s`, `Aead` and `Poly1305` and one in `Lz4Encode`, alongside 11, 16, 1 and 6
+  SIB stores and 46, 17, 5 and 8 SIB loads; `Examples.Basic` has 211 instructions and `Udp` 864.
+  On AArch64, enabling `indexed` drops `Basic` from 208 to 199 instructions, `Udp` from 1117 to
+  1113, `Blake2s` from 2026 to 1910, `Aead` from 1866 to 1810, `Lz4Encode` from 834 to 816 and
+  `Poly1305` from 731 to 723, emitting 46, 17, 8 and 5 `ldrIdx` and 11, 16, 6 and 1 `strIdx`
+  instructions in the last four. `mp emit` takes 1.37 s on `Basic`, 1.49 s on `Wg`, 1.56 s on
+  `Blake2s` and 1.57 s on `Aead`, and `SelPatternsIdx.lean` and `SelOkIdx.lean` elaborate in 1.0 s
+  and 5.7 s.
 - Shorter selected code lowers declared costs, which `Driver` takes from the length of the
   selected code, so `Udp.crc32` declares `2^30` and `Tests/Programs/CostCalls.lean` reflects the
   smaller cost.

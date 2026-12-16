@@ -1676,8 +1676,9 @@ target. The targets differ in what is proved and tested:
   wine. On macOS and Windows a system call that the system's table of functions lacks is refused.
 
 The code differs too. On x86-64 an element of an array or slice at a variable index, of 1, 2, 4
-or 8 bytes, is read or written in one instruction that adds the index times the size to the base,
-and AArch64 and RISC-V compute the element's address first.
+or 8 bytes, is read in one instruction or written in one instruction when its word sits in a
+register, on AArch64 one instruction reads or writes it when there is no extra offset and the scale
+matches the element size or is zero, and RISC-V computes the element's address first.
 
 The headline theorem covers a program only when each of its modules defines either generic
 functions alone or no generic function. A trace names a system call by its x86-64 Linux number on

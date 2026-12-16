@@ -123,7 +123,7 @@ theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (wid
     have rHeld : m1.regs r = some value := by
       have := (srcValue_kept writes1 body.defined (fun r' e => by
         rw [srcIs] at e; cases e; simp [ne.2.1, ne.2.2]) (by decide)).trans srcHeld
-      simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue] using this
+      simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue, target] using this
     have stores : m1.store width.bytes (idxMem (ctx.src b) (ctx.src i) scale offset) value =
         some (m1.stored width.bytes (Lin.indexedAddr x y scale offset) value) := by
       simp only [MachState.store, idxMem, idx_addr held1 held2, Option.bind_eq_bind,

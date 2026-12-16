@@ -73,4 +73,13 @@ def refusedWith (result : Except String (List Instr)) (text : String) : Bool :=
   | .error message => (message.splitOn "neither defined nor").length > 1
   | .ok _ => false
 
+-- An indexed store of a register word takes one store instruction; an immediate takes `lea` first.
+#guard (Sel.selectStoreIdx (Sel.kit.ctxOf add3) .w8 (.loc (.reg .rdi)) (.loc (.reg .rsi)) 3 8
+    (.loc (.reg .rax))).toOption ==
+  some [.store64 { base := .rdi, disp := 8, index := some (.rsi, 3) } .rax]
+#guard (Sel.selectStoreIdx (Sel.kit.ctxOf add3) .w8 (.loc (.reg .rdi)) (.loc (.reg .rsi)) 3 8
+    (.imm 7)).toOption ==
+  some [.lea .r11 { base := .rdi, disp := 0, index := some (.rsi, 3) },
+        .movRI .r10 7, .store64 { base := .r11, disp := 8 } .r10]
+
 end Millipede.X64.Tests.Select
