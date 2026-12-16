@@ -134,28 +134,20 @@ refused pass leaves the function as it was. -/
 theorem Pass.apply_keeps {width : Nat} (pass : Pass width) (fn : Fn Nat) :
     Keeps width fn (pass.apply fn) := by
   -- the result is the pass's code only when the checker accepted it
-  unfold Pass.apply Pass.result Pass.check
-  obtain ⟨name, run, trust, grows, keepsTicks, maxGrowth⟩ := pass
-  cases trust with
-  | proved sound =>
-    dsimp only
-    split
-    · rename_i ok
-      simp only [bind, Except.bind, pure, Except.pure] at ok
-      split at ok <;> simp only [reduceCtorEq, Except.ok.injEq] at ok
-      subst ok
-      exact sound fn
-    · exact Keeps.refl _ _
-  | validated check sound =>
-    dsimp only
-    split
-    · rename_i ok
-      simp only [bind, Except.bind, pure, Except.pure] at ok
-      split at ok <;> try split at ok
-      all_goals simp only [reduceCtorEq, Except.ok.injEq] at ok
-      subst ok
-      exact sound fn _ ‹_›
-    · exact Keeps.refl _ _
+  unfold Pass.apply
+  cases h : pass.result fn with
+  | error => exact Keeps.refl _ _
+  | ok code =>
+    simp only [Pass.result, bind, Except.bind, pure, Except.pure] at h
+    cases hc : pass.check fn (pass.run fn) with
+    | error => rw [hc] at h; cases h
+    | ok =>
+      simp only [hc] at h
+      split at h <;> simp only [reduceCtorEq, Except.ok.injEq] at h
+      subst h
+      cases ht : pass.trust with
+      | proved sound => exact sound fn
+      | validated _ sound => simp only [Pass.check, ht] at hc; exact sound fn _ hc
 
 /-- **The optimiser keeps what a function returns**, pass by pass. -/
 theorem optimise_keeps {width : Nat} (passes : List (Pass width)) (fn : Fn Nat) :

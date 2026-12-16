@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
-public import Millipede.Compile.LinTicks
+import Millipede.Compile.LinTicks
 
 /-!
 # Copy propagation
@@ -58,7 +58,7 @@ def Copies.instr (copies : Copies) : Instr Nat → Instr Nat
   | .jnz cond l => .jnz (copies.operand cond) l
   | .jcmp cmp lhs rhs l => .jcmp cmp (copies.operand lhs) (copies.operand rhs) l
   | .ret vals => .ret (vals.map copies.operand)
-  | instr => instr
+  | instr@(.frameAddr ..) | instr@(.label _) | instr@(.jmp _) | instr@(.tick _) => instr
 
 /-- The copies that neither name a slot of `dsts`. -/
 def Copies.kill (copies : Copies) (dsts : List Nat) : Copies :=
@@ -159,7 +159,7 @@ theorem Copies.evalList_operand {vals : Nat → Word width} {copies : Copies}
   simp [Operand.evalList, Function.comp_def, copies.eval_operand hold]
 
 /-- Replacing slots by their sources keeps the labels. -/
-@[simp] theorem Copies.labelOf_instr (copies : Copies) (instr : Instr Nat) :
+theorem Copies.labelOf_instr (copies : Copies) (instr : Instr Nat) :
     labelOf (copies.instr instr) = labelOf instr := by
   cases instr <;> rfl
 
@@ -174,7 +174,8 @@ theorem rewriteCopies_labels (facts : List Copies) (code : List (Instr Nat)) (l 
   refine (findLabel_congr ?_ l).symm
   apply List.ext_getElem?
   intro i
-  simp [List.getElem?_map, rewriteCopies_get, Option.map_map, Function.comp_def]
+  simp only [List.getElem?_map, rewriteCopies_get, Option.map_map, Function.comp_def,
+    Copies.labelOf_instr]
 
 -- the setting a run is judged against
 variable (setting : Setting Nat width)
@@ -190,9 +191,11 @@ theorem step_copies {facts : List Copies} {code : List (Instr Nat)} {state : Sta
   cases code[state.pc]? with
   | none => rfl
   | some instr =>
-    cases instr <;>
-      simp only [Option.map_some, Copies.instr, Copies.eval_operand hold,
-        Copies.evalList_operand hold, State.jump, labels]
+    rw [Option.map_some]
+    cases instr with
+    | frameAddr | label | tick => rfl
+    | _ => simp only [Copies.instr, Copies.eval_operand hold, Copies.evalList_operand hold,
+        State.jump, labels]
 
 /-- A step that keeps running goes to a successor of its instruction. -/
 theorem step_successor {code : List (Instr Nat)} {state state' : State Nat width}
@@ -221,16 +224,25 @@ theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat wi
   have set : ∀ dst (value : Word width), state'.vals = setVal state.vals dst value →
       (copies.kill [dst]).Hold state'.vals := fun dst value eq =>
     copies.hold_kill hold fun l nl => by
-      rw [eq]; simp only [setVal]; split <;> simp_all
+      have ne : l ≠ dst := fun e => nl (e ▸ List.mem_singleton.mpr rfl)
+      rw [eq]; simp only [setVal, ne, ↓reduceIte]
   -- an instruction that sets no location
   have keep : state'.vals = state.vals → ∀ dsts, (copies.kill dsts).Hold state'.vals :=
     fun eq _ => copies.hold_kill hold fun l _ => by rw [eq]
+  -- a conditional jump leaves all slots unchanged
+  have jumpOrFall : ∀ {cond : Prop} [Decidable cond] {l : Nat},
+      (if cond then state.jump code l else some (state.next state.vals)) = some (.running state') →
+      ∀ dsts, (copies.kill dsts).Hold state'.vals := by
+    intro cond _ l hb dsts
+    split at hb
+    · obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp hb
+      cases eq; exact keep rfl dsts
+    · cases hb; exact keep rfl dsts
   cases instr with
   | mov dst src =>
-    rw [step_mov setting hi] at h
-    cases h
+    rw [step_mov setting hi] at h; cases h
     cases src with
-    | imm value => exact set dst _ rfl
+    | imm _ => exact set dst _ rfl
     | loc src =>
       simp only [Copies.after]
       split
@@ -238,60 +250,31 @@ theorem Copies.hold_after {code : List (Instr Nat)} {state state' : State Nat wi
       · rename_i ne
         intro d s mem
         rcases List.mem_cons.mp (List.mem_of_mem_take mem) with eq | mem
-        · cases eq
-          simp [setVal, Operand.eval, Ne.symm ne]
+        · cases eq; simp only [setVal, ↓reduceIte, Operand.eval, Ne.symm ne]
         · exact set dst _ rfl d s mem
-  | bin dst op lhs rhs => rw [step_bin setting hi] at h; cases h; exact set dst _ rfl
-  | frameAddr dst offset => rw [step_frameAddr setting hi] at h; cases h; exact set dst _ rfl
-  | load dst w addr offset =>
-    rw [step_load setting hi] at h
-    obtain ⟨value, -, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    exact set dst _ rfl
-  | loadIdx dst w base index scale offset =>
-    rw [step_loadIdx setting hi] at h
-    obtain ⟨value, -, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    exact set dst _ rfl
-  | store w addr offset src =>
-    rw [step_store setting hi] at h
-    obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    exact keep rfl _
-  | storeIdx w base index scale offset src =>
-    rw [step_storeIdx setting hi] at h
-    obtain ⟨mem, -, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    exact keep rfl _
-  | call sym args dsts => intro d s mem; cases mem
-  | syscall args dst =>
+  | bin dst _ _ _ => rw [step_bin setting hi] at h; cases h; exact set dst _ rfl
+  | frameAddr dst _ => rw [step_frameAddr setting hi] at h; cases h; exact set dst _ rfl
+  | load dst _ _ _ =>
+    rw [step_load setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact set dst _ rfl
+  | loadIdx dst _ _ _ _ _ =>
+    rw [step_loadIdx setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact set dst _ rfl
+  | store _ _ _ _ =>
+    rw [step_store setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact keep rfl _
+  | storeIdx _ _ _ _ _ _ =>
+    rw [step_storeIdx setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact keep rfl _
+  | call _ _ _ _ => intro _ _ mem; cases mem
+  | syscall _ dst =>
     rw [step_syscall setting hi] at h
-    obtain ⟨outcome, -, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨vals, set', eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
+    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨_, set', eq⟩ := Option.map_eq_some_iff.mp h; cases eq
     exact copies.hold_kill hold fun l nl => setVals_other set' (by simpa [defsOf] using nl)
-  | label l => rw [step_label setting hi] at h; cases h; exact keep rfl _
-  | tick n => rw [step_tick setting hi] at h; cases h; exact keep rfl _
-  | jmp l =>
-    rw [step_jmp setting hi] at h
-    obtain ⟨pc, -, eq⟩ := Option.map_eq_some_iff.mp h
-    cases eq
-    exact keep rfl _
-  | jnz cond l =>
-    rw [step_jnz setting hi] at h
-    split at h
-    · obtain ⟨pc, -, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact keep rfl _
-    · cases h; exact keep rfl _
-  | jcmp cmp lhs rhs l =>
-    rw [step_jcmp setting hi] at h
-    split at h
-    · obtain ⟨pc, -, eq⟩ := Option.map_eq_some_iff.mp h
-      cases eq
-      exact keep rfl _
-    · cases h; exact keep rfl _
-  | ret vals => rw [step_ret setting hi] at h; cases h
+  | label _ => rw [step_label setting hi] at h; cases h; exact keep rfl _
+  | tick _ => rw [step_tick setting hi] at h; cases h; exact keep rfl _
+  | jmp _ =>
+    rw [step_jmp setting hi] at h; obtain ⟨_, -, eq⟩ := Option.map_eq_some_iff.mp h; cases eq; exact keep rfl _
+  | jnz _ _ => rw [step_jnz setting hi] at h; exact jumpOrFall h _
+  | jcmp _ _ _ _ => rw [step_jcmp setting hi] at h; exact jumpOrFall h _
+  | ret _ => rw [step_ret setting hi] at h; cases h
 
 /-- When the check accepts, the copies before each instruction a step reaches hold after it. -/
 theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
@@ -307,12 +290,10 @@ theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
     rw [rewriteCopies_get, hi]; rfl
   have after := (copiesAt facts state.pc).hold_after setting hold hi' h'
   simp only [checkCopies, Bool.and_eq_true, List.all_eq_true] at ok
-  have lt : state.pc < code.length := (List.getElem?_eq_some_iff.mp hi).1
+  intro d s mem
   have := ok.2 (instr, state.pc) (by
     simp only [List.mem_iff_getElem?, List.getElem?_zipIdx, Option.map_eq_some_iff, Prod.mk.injEq]
-    exact ⟨state.pc, instr, hi, rfl, by simp⟩)
-  intro d s mem
-  have := this state'.pc succ (d, s) mem
+    exact ⟨state.pc, instr, hi, rfl, by simp⟩) state'.pc succ (d, s) mem
   simp only [List.contains_iff_mem] at this
   exact after d s this
 

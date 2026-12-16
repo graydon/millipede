@@ -1,6 +1,7 @@
 module
 
-public import Millipede.Backend.LinStep
+public import Millipede.Compile.LinSem
+import Millipede.Backend.LinStep
 
 /-!
 # Dropping dead stores
@@ -23,6 +24,12 @@ namespace Millipede.Backend
 
 open Millipede.Lin
 open Millipede.Flat (Width)
+
+/-- The code from an index whose instruction is `instr` is `instr` and the code after it. -/
+theorem drop_of_get {L : Type} {code : List (Instr L)} {pc : Nat} {instr : Instr L}
+    (h : code[pc]? = some instr) : code.drop pc = instr :: code.drop (pc + 1) := by
+  obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
+  rw [List.drop_eq_getElem_cons lt, eq]
 
 variable {L : Type} [DecidableEq L]
 
@@ -70,20 +77,15 @@ theorem dropDeadStores_labels (code : List (Instr L)) (l : Nat) :
   | nil => rfl
   | cons instr rest ih =>
     simp only [dropDeadStores, List.map_cons, ih, List.cons.injEq, and_true]
-    cases instr <;> simp only [dropStore] <;> (try split) <;> rfl
+    cases instr with
+    | store => simp only [dropStore]; split <;> rfl
+    | _ => rfl
 
 /-! ## The simulation -/
 
 section Simulation
 
 variable {width : Nat}
-
-omit [DecidableEq L] in
-/-- The code from an index whose instruction is `instr` is `instr` and the code after it. -/
-theorem drop_of_get {code : List (Instr L)} {pc : Nat} {instr : Instr L}
-    (h : code[pc]? = some instr) : code.drop pc = instr :: code.drop (pc + 1) := by
-  obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
-  rw [List.drop_eq_getElem_cons lt, eq]
 
 /-- The byte at `a` lies under a store still ahead of the index `pc`, under the valuation `vals`,
 which writes it before anything reads it. -/
@@ -120,11 +122,13 @@ theorem Agree.eq {code : List (Instr L)} {old new : State L width} (agree : Agre
     (none : ∀ a, ¬ Pending code old.pc old.vals a) : new = old := by
   have bytes : new.mem.bytes = old.mem.bytes :=
     funext fun a => Classical.byContradiction fun h => none a (agree.bytes a h)
-  obtain ⟨pc, vals, ⟨b, r⟩, world, cost, calls⟩ := old
-  obtain ⟨pc', vals', ⟨b', r'⟩, world', cost', calls'⟩ := new
-  have := agree.pc; have := agree.vals; have := agree.world; have := agree.cost
-  have := agree.calls; have := agree.regions
-  simp_all
+  cases old with | mk pc vals mem world cost calls =>
+  cases new with | mk pc' vals' mem' world' cost' calls' =>
+  cases mem; cases mem'
+  obtain ⟨hpc, hvals, hworld, hcost, hcalls, hreg, -⟩ := agree
+  dsimp only at hpc hvals hworld hcost hcalls hreg bytes
+  subst hpc hvals hworld hcost hcalls hreg bytes
+  rfl
 
 /-- Bytes outside a write keep their value. -/
 theorem writeNat_outside (mem : Memory) {addr count value a : Nat}
@@ -195,7 +199,11 @@ theorem keeps_setVal {code : List (Instr L)} {pc : Nat} {instr : Instr L} {dst :
   rw [drop_of_get hi, shape] at over
   simp only [Bool.and_eq_true, decide_eq_true_eq] at over
   refine ⟨over.2, ?_⟩
-  cases addr <;> simp_all [Operand.eval, setVal]
+  cases addr with
+  | imm => rfl
+  | loc l =>
+    simp only [Operand.eval, setVal, ite_eq_right_iff]
+    exact fun e => absurd (congrArg Operand.loc e) over.1
 
 /-- **One step of the new code follows one step of the old code** from agreeing states. -/
 theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new : State L width}
@@ -217,7 +225,22 @@ theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new 
     refine ⟨config, ?_, ?_⟩
     · rw [← h]
       exact step_congr setting (by rw [hj, hi, keep]) (dropDeadStores_labels code)
-    · cases config <;> simp [ConfigAgree, Agree.refl]
+    · cases config with
+      | running => exact Agree.refl _ _
+      | returned => rfl
+  -- an instruction that sets a single destination and leaves memory unchanged
+  have stepSet : ∀ {dst} {val : Word width},
+      step setting code old = some (old.next (setVal old.vals dst val)) →
+      step setting (dropDeadStores code) new = some (new.next (setVal new.vals dst val)) →
+      (∀ w addr offset rest, overwritten w addr offset (instr :: rest) =
+        (decide (addr ≠ .loc dst) && overwritten w addr offset rest)) →
+      ∃ config', step setting (dropDeadStores code) new = some config' ∧
+        ConfigAgree code config config' := by
+    intro dst val hold hnew shape
+    rw [hold] at h; cases h
+    refine ⟨_, hnew, ?_⟩
+    simp only [State.next, ConfigAgree, agree.vals]
+    exact agree.next (keeps_setVal hi old.vals _ shape)
   cases instr
   case store w addr offset src =>
     rw [step_store setting hi] at h
@@ -250,40 +273,31 @@ theorem step_agree (setting : Setting L width) (code : List (Instr L)) {old new 
       · -- the store is dead: the new code ticks, and the bytes it skips are pending
         rename_i dead
         refine ⟨_, step_tick setting hj, ?_⟩
-        exact ⟨by simp [agree.pc], agree.vals, agree.world, by simp [agree.cost], agree.calls,
-          by simp [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+        exact ⟨by simp only [agree.pc], agree.vals, agree.world,
+          by simp only [agree.cost, Nat.add_zero], agree.calls,
+          by simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
             differs new.mem a (fun _ _ => rfl) (fun a range _ => ⟨w, addr, offset, dead, range⟩) ne⟩
       · -- the store is live: both codes write the same bytes
         rw [step_store setting hj, storeWord, agree.vals, writable_regions agree.regions]
         simp only [writable, ↓reduceIte, Option.map_some]
-        refine ⟨_, rfl, by simp [agree.pc], rfl, agree.world, agree.cost, agree.calls,
-          by simp [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
+        refine ⟨_, rfl, by simp only [agree.pc], rfl, agree.world, agree.cost, agree.calls,
+          by simp only [agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
             differs _ a (fun a range => writeNat_outside _ range)
               (fun a range ne' => absurd (writeNat_inside _ _ range) ne') ne⟩
     · cases h
   case mov dst src =>
-    rw [step_mov setting hi] at h
-    cases h
-    refine ⟨_, step_mov setting hj, ?_⟩
-    simp only [State.next, ConfigAgree, agree.vals]
-    exact agree.next (keeps_setVal hi old.vals _ fun _ _ _ _ => rfl)
+    exact stepSet (step_mov setting hi) (by rw [← agree.vals]; exact step_mov setting hj)
+      fun _ _ _ _ => rfl
   case bin dst op lhs rhs =>
-    rw [step_bin setting hi] at h
-    cases h
-    refine ⟨_, step_bin setting hj, ?_⟩
-    simp only [State.next, ConfigAgree, agree.vals]
-    exact agree.next (keeps_setVal hi old.vals _ fun _ _ _ _ => rfl)
+    exact stepSet (step_bin setting hi) (by rw [← agree.vals]; exact step_bin setting hj)
+      fun _ _ _ _ => rfl
   case frameAddr dst offset =>
-    rw [step_frameAddr setting hi] at h
-    cases h
-    refine ⟨_, step_frameAddr setting hj, ?_⟩
-    simp only [State.next, ConfigAgree, agree.vals]
-    exact agree.next (keeps_setVal hi old.vals _ fun _ _ _ _ => rfl)
+    exact stepSet (step_frameAddr setting hi) (step_frameAddr setting hj) fun _ _ _ _ => rfl
   case tick n =>
     rw [step_tick setting hi] at h
     cases h
     refine ⟨_, step_tick setting hj, ?_⟩
-    exact ⟨by simp [agree.pc], agree.vals, agree.world, by simp [agree.cost], agree.calls,
+    exact ⟨by simp only [agree.pc], agree.vals, agree.world, by simp only [agree.cost], agree.calls,
       agree.regions, fun a ne => pending_next (fun w addr offset over => by
         rw [drop_of_get hi] at over; exact ⟨over, rfl⟩) (agree.bytes a ne)⟩
   all_goals exact alike (fun _ _ _ _ => rfl) (fun _ => rfl)
@@ -304,18 +318,10 @@ theorem runSteps_agree (setting : Setting L width) (code : List (Instr L)) (out 
     · rename_i config stepped
       obtain ⟨config', stepped', agrees⟩ := step_agree setting code agree stepped
       rw [stepped']
-      cases config with
-      | running old' =>
-        cases config' with
-        | running new' => exact ih old' new' agrees h
-        | returned _ => cases agrees
-      | returned out' =>
-        cases config' with
-        | running _ => cases agrees
-        | returned out'' =>
-          simp only [ConfigAgree] at agrees
-          subst agrees
-          simpa using h
+      cases config <;> cases config' <;> first
+        | (cases agrees; done)
+        | exact ih _ _ agrees h
+        | (cases agrees; simp only [runSteps_returned] at h ⊢; exact h)
 
 /-- **What a function returns, it returns with its dead stores dropped.** -/
 theorem dropDeadStoresFn_runs (fn : Fn L) (setting : Setting L width) (call : CallInputs width)

@@ -27,7 +27,11 @@ namespace Millipede.Backend
 open Millipede.Lin
 open Millipede.Flat (BinOp)
 
-variable {L : Type} [DecidableEq L]
+variable {L : Type}
+
+section
+
+variable [DecidableEq L]
 
 /-- The base, index and scale of the address that `prev1`, after `prev2`, computes into `t`: from
 `u := index * 2^scale; t := base + u` with a scale below 4, or from `t := base + u` with the
@@ -81,17 +85,23 @@ theorem fuseIndex_get (code : List (Instr L)) (p : Nat) :
       (fuseFrom a b code)[p]? = code[p]?.map (fuseInstr
         (if 2 ≤ p then code[p - 2]? else if p = 1 then b else a)
         (if 1 ≤ p then code[p - 1]? else b)) by
-    rw [fuseIndex, this]; rcases p with _ | _ | p <;> simp [instrBefore]
+    rw [fuseIndex, this]
+    rcases p with _ | _ | p
+    · rfl
+    · rfl
+    · simp only [instrBefore, Nat.le_add_left, ↓reduceIte]
   intro code
   induction code with
-  | nil => simp [fuseFrom]
+  | nil => intro _ _ _; rfl
   | cons instr rest ih =>
     intro a b p
     rcases p with _ | _ | p
-    · simp [fuseFrom]
-    · simp [fuseFrom, ih]
+    · rfl
+    · exact ih b (some instr) 0
     · simp only [fuseFrom, List.getElem?_cons_succ, ih]
-      rcases p with _ | p <;> simp
+      rcases p with _ | p
+      · rfl
+      · simp only [Nat.le_add_left, ↓reduceIte, Nat.add_sub_cancel]; rfl
 
 /-- Fusing keeps every label where it was. -/
 theorem fuseIndex_labels (code : List (Instr L)) :
@@ -103,8 +113,12 @@ theorem fuseIndex_labels (code : List (Instr L)) :
   | none => rfl
   | some instr =>
     simp only [Option.map_some, Function.comp_apply, Option.some.injEq]
-    unfold fuseInstr
-    split <;> (try split) <;> rfl
+    cases instr with
+    | load _ _ addr _ => cases addr with | imm => rfl | loc _ => simp only [fuseInstr]; split <;> rfl
+    | store _ addr _ _ => cases addr with | imm => rfl | loc _ => simp only [fuseInstr]; split <;> rfl
+    | _ => rfl
+
+end
 
 /-! ## The simulation -/
 
@@ -136,11 +150,12 @@ structure Inv (code : List (Instr L)) (state : State L width) : Prop where
   /-- the product two instructions before is still there -/
   two : ∀ q, state.pc = q + 2 → NoLabelAt code (q + 2) → Holds2 state.vals code[q]? code[q + 1]?
 
-omit [DecidableEq L] in
 /-- A state at the entry has nothing before it. -/
 theorem inv_entry (code : List (Instr L)) (state : State L width) (pc : state.pc = 0) :
     Inv code state :=
   ⟨fun _ _ h => by omega, fun _ h => by omega⟩
+
+variable [DecidableEq L]
 
 /-- A step to an index with no label there comes from the index before. -/
 theorem step_from {setting : Setting L width} {code : List (Instr L)} {state state' : State L width}
@@ -170,12 +185,12 @@ theorem addrParts_holds {code : List (Instr L)} {state : State L width} (inv : I
       have prev1' : code[q]? = some (.bin t' .add base' (.loc u)) := by
         simpa [instrBefore, pc] using prev1
       have added := inv.one q _ pc (pc ▸ noLabel) prev1' _ _ _ _ rfl baseNe (by simpa using uNe)
-      simp only [BinOp.eval] at added
-      rw [show (Operand.loc u).eval state.vals = state.vals u from rfl] at added
+      change state.vals t' = base'.eval state.vals + state.vals u at added
       have plain : (some (base', Operand.loc u, 0) : Option (Operand L × Operand L × Nat)) =
           some (base, index, scale) → state.vals t' =
             base.eval state.vals + index.eval state.vals * BitVec.ofNat width (2 ^ scale) := by
-        intro h; cases h; rw [added]; congr 1; simp [Operand.eval]
+        intro h; cases h; rw [added]; congr 1
+        simp only [Operand.eval, Nat.pow_zero, BitVec.mul_one]
       split at parts
       · rename_i u' index' m prev2
         split at parts
@@ -250,18 +265,17 @@ theorem inv_step (setting : Setting L width) {code : List (Instr L)} {state stat
       rw [show state.pc = q by omega]; exact hq
     rw [step_bin setting at_] at step
     cases step
-    simp [setVal, eval_setVal lhsNe, eval_setVal rhsNe]
+    simp only [setVal, ↓reduceIte, eval_setVal lhsNe, eval_setVal rhsNe]
   · intro q pc noLabel u index m t lhs rhs h2 h1 tu indexU indexT
     have from_ := step_from step (pc ▸ noLabel)
     have at_ : code[state.pc]? = some (.bin t .add lhs rhs) := by
       rw [show state.pc = q + 1 by omega]; exact h1
     have product := inv.one q _ (by omega) (fun l h => by rw [h1] at h; cases h) h2 _ _ _ _ rfl
-      indexU (by simp)
-    simp only [BinOp.eval] at product
+      indexU (fun h => by cases h)
+    dsimp only [BinOp.eval] at product
     rw [step_bin setting at_] at step
     cases step
-    simp only [eval_setVal indexT]
-    simp only [setVal, ite_eq_right (Ne.symm tu)]
+    simp only [eval_setVal indexT, setVal, Ne.symm tu, ↓reduceIte]
     exact product
 
 /-- From a state where `Inv` holds, the fused code runs every number of steps as the old code. -/
@@ -298,8 +312,7 @@ theorem fuseIndexFn_runs (setting : Setting L width) (fn : Fn L) (call : CallInp
         obtain ⟨_, _, _, _, rfl⟩ := h; rfl
       simp only [Option.bind_some, fuseIndexFn]
       rw [runSteps_fuse setting fn.code steps state (inv_entry _ _ pc)]
-  unfold Fn.Runs
-  rw [show (fuseIndexFn fn).results = fn.results from rfl]
+  rw [Fn.Runs, Fn.Runs, show (fuseIndexFn fn).results = fn.results from rfl]
   simp only [run]
 
 /-- Indexing element accesses as a pass of the optimiser, on words of `width` bits. -/
