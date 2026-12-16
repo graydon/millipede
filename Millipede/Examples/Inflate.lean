@@ -236,7 +236,7 @@ public inductive StateInv :
       StateInv b blk k win out .error
 
 /-- A `Phase` whose history exists (every non-error phase). -/
-public def Phase.hist : Phase → List UInt8
+@[expose] public def Phase.hist : Phase → List UInt8
   | .header h => h
   | .stored _ _ h => h
   | .codes _ _ _ h => h
@@ -245,7 +245,7 @@ public def Phase.hist : Phase → List UInt8
 
 /-- Stepping from `p` at `out` to `p'` at `out'` either enters `error` without emitting bytes or
 extends `hist` by `out' - out`. -/
-public def Phase.StepOut (p p' : Phase) (out out' : Nat) : Prop :=
+@[expose] public def Phase.StepOut (p p' : Phase) (out out' : Nat) : Prop :=
   match p' with
   | .error => out' = out
   | _ => ∃ added, p'.hist = p.hist ++ added ∧ out' = out + added.length
@@ -1972,7 +1972,8 @@ mp prove dynamicCodes by
     decide_eq_true_eq, ne_false_iff, not_eq_true_iff, beq_iff_eq, and_self, ↓reduceIte,
     Scalar.toNat_usize, Scalar.bound_usize, Scalar.toNat_u64, Scalar.bound_u64,
     UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.reduceToNat, sizeMax] at *
-  all_goals try trivial
+  all_goals try exact True.intro
+  all_goals try exact absurd True.intro ‹¬True›
   all_goals try exact window_pack_bounds _ ‹_›
   all_goals try exact window_slice_inside _ ‹_›
   all_goals try exact window_repack_bounds ‹_›
@@ -1982,6 +1983,8 @@ mp prove dynamicCodes by
   all_goals try rw [u64_add_4 h_take_3.1] at *
   all_goals try omega
   all_goals try (have hci := c.inside; simp only [sizeMax] at hci; omega)
+  all_goals try mp_case obligation => trivial
+  all_goals try mp_case pre => trivial
   case post.then.then =>
     exact dynamicCodes_fail_bounds
       (tookAt_of h_take.2 ‹_› ‹_› ‹_›) h_take.1
@@ -2028,6 +2031,7 @@ mp prove dynamicCodes by
       (lengthCodeAt_of h_lengthCode ‹_› ‹_› ‹_›) (by assumption)
       (readLengthsAt_of h_readLengths ‹_› ‹_› ‹_›) (by assumption)
       ‹_› h_fromLengths (by assumption) h_fromLengths_2
+  all_goals try trivial
 
 private theorem Phase.eval_header_dynamic_of (hist : List UInt8) (bits : List Bool)
     (bfinal : Spec.Taken Nat) (hbf : Spec.readBits 1 bits = some bfinal)
@@ -2989,7 +2993,8 @@ mp prove code by
     UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.toNat_ofNat, UInt64.toNat_ofNat',
     sizeMax] at *
   all_goals try dsimp only at *
-  all_goals try trivial
+  all_goals try exact True.intro
+  all_goals try exact absurd True.intro ‹¬True›
   all_goals try exact window_pack_bounds _ ‹_›
   all_goals try exact window_slice_inside _ ‹_›
   all_goals try exact window_repack_bounds ‹_›
@@ -3000,6 +3005,8 @@ mp prove code by
   all_goals try mp_case obligation => (try rw [u64_sub_257 (by omega)] at *); omega
   all_goals try mp_case pre => omega
   all_goals try (have hci := c.inside; simp only [sizeMax] at hci; omega)
+  all_goals try mp_case obligation => trivial
+  all_goals try mp_case pre => trivial
   case post.then =>
     exact code_lit (fun l hm => decodedAt_of (h_decode l hm) ‹_› ‹_› ‹_›) ‹_› h_pre.1
   case post.else.then =>
@@ -3069,6 +3076,7 @@ mp prove code by
       (fun hk => (distTab_parts hk (by omega)).2)
       (tookAt_of h_take_2.2 ‹_› ‹_› ‹_›) h_take_2.1
       ‹_› (by omega) (by omega) (by omega) h_pre.1 h_copyBytes
+  all_goals try trivial
 
 private theorem window_rest_length (d : Slice UInt8) {lo hi : Nat} (c : Window lo hi)
     (hci : c.hi ≤ d.toList.length) :
@@ -3304,7 +3312,7 @@ mp prove stored by
   all_goals try erw [decide_eq_true_any] at h_else_5
   all_goals try erw [decide_eq_true_any] at h_then
   all_goals try rw [mod_pow64_lt (by omega : _ < 2 ^ 64)] at *
-  all_goals try trivial
+  all_goals try first | exact True.intro | rfl
   all_goals try exact window_pack_bounds _ ‹_›
   all_goals try exact window_slice_inside _ ‹_›
   all_goals try exact window_repack_bounds ‹_›
