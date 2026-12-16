@@ -67,6 +67,7 @@ public import Millipede.Tests.LabelCheck
 public import Millipede.Tests.SliceLen
 public import Millipede.Tests.MetaAtomic
 public import Millipede.Tests.MetaAtomicSlice
+public import Millipede.Tests.MetaEnumRecord
 public import Millipede.Tests.MetaTraceContract
 public import Millipede.Tests.MetaEvents
 public import Millipede.Tests.MetaRelation

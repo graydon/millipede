@@ -195,16 +195,76 @@ theorem factOf_passOk {ctx : Ctx} {sizes : List Nat} {facts : Facts} {bound : Ex
     (known : factOf facts bound = some k) (ran : bound.eval ctx st = some ⟨.normal v, st'⟩) :
     PassOk sizes k v := by
   refine ⟨?_, factOf_sound holds.sizeOk known ran⟩
-  unfold factOf at known
-  split at known <;> try cases known
-  · simp only [Exp.eval, Option.map_eq_some_iff] at ran
+  cases bound with
+  | atom a =>
+    simp only [factOf] at known
+    simp only [Exp.eval, Option.map_eq_some_iff] at ran
     obtain ⟨w, found, same⟩ := ran
     cases same
     exact (atomFact_passOk holds known found).1
-  · simp only [Exp.eval] at ran
+  | len p =>
+    cases p with
+    | var j =>
+      simp only [Exp.eval] at ran
+      (repeat' split at ran) <;> (try cases ran) <;> rfl
+    | _ => simp [factOf] at known
+  | slice _ _ _ _ =>
+    simp only [Exp.eval] at ran
     (repeat' split at ran) <;> (try cases ran) <;> rfl
-  · simp only [Exp.eval] at ran
-    (repeat' split at ran) <;> (try cases ran) <;> rfl
+  | mk ty args =>
+    cases ty with
+    | arr _ _ =>
+      simp only [Exp.eval, Option.map_eq_some_iff] at ran
+      obtain ⟨_, _, same⟩ := ran
+      cases same; rfl
+    | _ => simp [factOf] at known
+  | letIn _ b inner =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    cases hb : b.eval ctx st.tick with
+    | none => simp [hb] at ran
+    | some o1 =>
+      obtain ⟨sig, st1⟩ := o1
+      cases sig <;> simp only [hb, Option.map_eq_some_iff, Option.some.injEq, Outcome.mk.injEq,
+        false_and, reduceCtorEq] at ran
+      obtain ⟨o2, ranInner, popEq⟩ := ran
+      obtain ⟨sig2, st2⟩ := o2
+      simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+      cases popEq.1
+      have after : FactsHold (PassOk sizes) (Facts.after facts b) st1.cells := by
+        unfold Facts.after; split
+        · exact Exp.eval_keeps_facts ctx passOk_set b facts st.tick _ ‹_› holds hb
+        · exact FactsHold.nil _ _
+      have holds' : FactsHold (PassOk sizes)
+          ((if inner.keeps [factOf facts b] then factOf facts b else none) ::
+            Facts.after facts b) (st1.push _).cells :=
+        after.push fun b' hbFact => by
+          split at hbFact <;> try cases hbFact
+          exact factOf_passOk (st := st.tick) holds ‹_› hb
+      exact (factOf_passOk holds' known ranInner).1
+  | seq first second =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    cases hf : first.eval ctx st.tick with
+    | none => simp [hf] at ran
+    | some o1 =>
+      obtain ⟨sig, st1⟩ := o1
+      cases sig <;> simp only [hf, Option.some.injEq, Outcome.mk.injEq, false_and,
+        reduceCtorEq] at ran
+      have after : FactsHold (PassOk sizes) (Facts.after facts first) st1.cells := by
+        unfold Facts.after; split
+        · exact Exp.eval_keeps_facts ctx passOk_set first facts st.tick _ ‹_› holds hf
+        · exact FactsHold.nil _ _
+      exact (factOf_passOk after known ran).1
+  | ite c th el =>
+    simp only [factOf] at known
+    cases hth : factOf facts th <;> cases hel : factOf facts el <;>
+      simp only [hth, hel, reduceCtorEq] at known
+    simp only [Exp.eval] at ran
+    split at ran <;> try cases ran
+    · exact (factOf_passOk (st := st.tick) holds hth ran).1
+    · exact (factOf_passOk (st := st.tick) holds hel ran).1
+  | _ => simp [factOf] at known
 
 /-- The value a call passes for an argument that is no reference, of a parameter that is not a
 reference, is no larger than the argument. -/

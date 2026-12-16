@@ -197,6 +197,14 @@ instance : Data.Fits Unit := ⟨fun _ _ => rfl⟩
 instance {α : Type} {n : Nat} [Data α] [Data.Fits α] : Data.Fits (Arr α n) :=
   ⟨fun w a => by simp [Data.ty, Core.Ty.admits, Data.Fits.fits]⟩
 
+instance {ε α : Type} [Data ε] [Data α] [Data.Fits ε] [Data.Fits α] : Data.Fits (Result ε α) :=
+  ⟨fun w r => by
+    cases r <;> simp [Data.ty, Core.Ty.admits, Data.admitsAt_zero, Data.admitsAt_succ, Data.Fits.fits]⟩
+
+instance {α β : Type} [Data α] [Data β] [Data.Fits α] [Data.Fits β] : Data.Fits (α × β) :=
+  ⟨fun w p => by
+    simp [Data.ty, Core.Ty.admits, Data.admitsAll_cons, Data.admitsAll_nil, Data.Fits.fits]⟩
+
 /-- The cost model of declared bounds: a generous number of instructions for every node of a
 Core term and for a function's entry and exit, so that the bound covers what the backend
 emits for any node. The build checks the compiled code against the declared number. -/

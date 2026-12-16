@@ -184,13 +184,18 @@ def atomFact (facts : Facts) : Atom → Option SizeLin
   | .lit _ n => some (.ofNat n)
   | .unit => none
 
-/-- The fact a variable bound to a term starts with: what is known of an atom, of `x` for the
-length of `x`, and of the upper end of a slice for the slice, and nothing otherwise. -/
-def factOf (facts : Facts) : Exp → Option SizeLin
-  | .atom a => atomFact facts a
-  | .len (.var j) => facts.getD j none
-  | .slice _ _ _ hi => atomFact facts hi
+/-- The fact on the length of the place `p` held in `facts`, when `p` is a variable. -/
+def placeFact (facts : Facts) : Place → Option SizeLin
+  | .var j => facts.getD j none
   | _ => none
+
+/-- The fact on a slice taken from `p` up to `hi`: the upper bound's atom fact when constant
+or when `p` has no constant fact, and otherwise `p`'s constant or fallback fact. -/
+def sliceFact (facts : Facts) (p : Place) (hi : Atom) : Option SizeLin :=
+  match atomFact facts hi, placeFact facts p with
+  | some a, some b => some (if !a.isConst && b.isConst then b else a)
+  | some a, none => some a
+  | none, b => b
 
 /-- Whether an assignment of a place may leave the size of every known cell as it was: the place
 is not a known variable and not behind a reference, so it is either an unknown variable or a part
@@ -223,6 +228,26 @@ end
 /-- The facts that hold after a term that may not keep them: all of them when it keeps them, and
 none otherwise. -/
 def Facts.after (facts : Facts) (e : Exp) : Facts := if e.keeps facts then facts else []
+
+/-- The fact a variable bound to a term starts with: what is known of an atom, of `x` for the
+length of `x`, of a slice from its upper end or base place, of an array's constructor, through
+nested `let` or sequential blocks, or of the join of both branches of a conditional. -/
+def factOf (facts : Facts) : Exp → Option SizeLin
+  | .atom a => atomFact facts a
+  | .len (.var j) => facts.getD j none
+  | .slice _ p _ hi => sliceFact facts p hi
+  | .mk (.arr _ _) args => some (.ofNat args.length)
+  | .letIn _ bound body =>
+    let bFact := factOf facts bound
+    let kept := if body.keeps [bFact] then bFact else none
+    factOf (kept :: Facts.after facts bound) body
+  | .seq first second =>
+    factOf (Facts.after facts first) second
+  | .ite _ th el =>
+    match factOf facts th, factOf facts el with
+    | some a, some b => some (SizeLin.join a b)
+    | _, _ => none
+  | _ => none
 
 /-- The guard that starts the body of a loop `for i in lo...<min e n`: leave the loop when the
 snapshot of `e`, variable `snapshot` outside the loop, is at most the counter. -/
