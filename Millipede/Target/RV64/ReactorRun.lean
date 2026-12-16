@@ -341,7 +341,7 @@ theorem reactor_placed (code : ReactorCode link run) {mem : Memory}
 /-- The stack the loader gives and the reactor's frame lie as `StackFits` says. -/
 theorem reactor_stackFits (assumptions : run.Assumptions link.target) (code : ReactorCode link run) :
     StackFits link run :=
-  code.stackFits (fun _ => by simp only [link_stubStack, reactorStack, roundUp16]; omega) assumptions
+  code.stackFits (fun _ => by simp only [reactorStack, roundUp16]; omega) assumptions
 
 /-- The root's address is a multiple of 16, since the top of the stack and the reactor's frame
 are. -/
@@ -358,9 +358,13 @@ theorem reactor_addr_loop (code : ReactorCode link run) :
       codeAddr code.placement code.asm (loopIndex run.rootBytes + 1) := by
   have label : (reactorInstrs run.stub)[loopIndex run.rootBytes]? = some (.label 0) :=
     reactorInstrs_tail run.stub 2
-  have := Backend.FixedAsm.codeAddr_succ (asm := fixedAsm (asmLong (reactorInstrs run.stub)))
-    code.assembled label code.placement
-  rw [this]
+  have link_assemble : link.assemble = target.assemble := rfl
+  have target_assemble : target.assemble = assemble := rfl
+  have assembled : assemble (reactorInstrs run.stub) = .ok code.asm := by
+    simpa only [link_assemble, target_assemble, link_reactorInstrs] using code.assembled
+  have rwAsm : ∀ l, assemble l = (fixedAsm (asmLong l)).assemble l := fun _ => rfl
+  rw [rwAsm] at assembled
+  rw [Backend.FixedAsm.codeAddr_succ assembled label code.placement]
   simp [fixedAsm]
 
 end Placed

@@ -75,24 +75,33 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
   case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
   -- a multiplication, division or remainder by a power of two runs as a shift or a mask
-  case mul | udiv | urem =>
+  case mul =>
     simp only [selectBin]
     cases hk : powerOfTwo (ctx.src rhs) with
-    | none =>
-      first
-        | exact bin_mul body ok operands
-        | exact bin_div false false body ok operands ⟨kept, saves rfl⟩
-        | exact bin_div false true body ok operands ⟨kept, saves rfl⟩
+    | none => exact bin_mul body ok operands
     | some k =>
       obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
-      obtain ⟨mul, udiv, urem⟩ := eval_powerOfTwo (x := x) hy hk64
-      first
-        | rw [mul]; exact bin_shift (sop := .shl) (rhs := .imm k) body ok
-            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inl ⟨rfl, rfl⟩)
-        | rw [udiv]; exact bin_shift (sop := .shr) (rhs := .imm k) body ok
-            ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept (.inr (.inl ⟨rfl, rfl⟩))
-        | rw [urem]; exact bin_alu (op := .band) (rhs := .imm (2 ^ k - 1)) body ok
-            ⟨lhsOk, trivial, lhsHeld, rfl⟩ rfl
+      rw [(eval_powerOfTwo (x := x) hy hk64).1]
+      exact bin_shift (sop := .shl) (rhs := .imm k) body ok ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept
+        (.inl ⟨rfl, rfl⟩)
+  case udiv =>
+    simp only [selectBin]
+    cases hk : powerOfTwo (ctx.src rhs) with
+    | none => exact bin_div false false body ok operands ⟨kept, saves rfl⟩
+    | some k =>
+      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      rw [(eval_powerOfTwo (x := x) hy hk64).2.1]
+      exact bin_shift (sop := .shr) (rhs := .imm k) body ok ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept
+        (.inr (.inl ⟨rfl, rfl⟩))
+  case urem =>
+    simp only [selectBin]
+    cases hk : powerOfTwo (ctx.src rhs) with
+    | none => exact bin_div false true body ok operands ⟨kept, saves rfl⟩
+    | some k =>
+      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      rw [(eval_powerOfTwo (x := x) hy hk64).2.2]
+      exact bin_alu (op := .band) (rhs := .imm (2 ^ k - 1)) body ok
+        ⟨lhsOk, trivial, lhsHeld, rfl⟩ rfl
   case shl => exact bin_shift (sop := .shl) body ok operands kept (.inl ⟨rfl, rfl⟩)
   case shr => exact bin_shift (sop := .shr) body ok operands kept (.inr (.inl ⟨rfl, rfl⟩))
   case sar => exact bin_shift (sop := .sar) body ok operands kept (.inr (.inr ⟨rfl, rfl⟩))
@@ -186,7 +195,8 @@ theorem binQuick_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Mach
 /-! ## Labels -/
 
 /-- Whether an instruction is not a label. -/
-def notLabel : Instr → Bool
+def notLabel (instr : Instr) : Bool :=
+  match ctlOf instr with
   | .label _ => false
   | _ => true
 
@@ -194,12 +204,12 @@ def notLabel : Instr → Bool
 theorem noLabels_of {code : List Instr} (h : code.all notLabel = true) : target.NoLabels code := by
   intro instr hi l e
   have := List.all_eq_true.mp h instr hi
-  cases instr <;> first | (simp [notLabel] at this; done) | cases e
+  cases instr <;> first | (simp [notLabel, ctlOf] at this; done) | cases e
 
 /-- A move is no label. -/
 theorem moveTo_notLabel (dst : Spot) (src : Src) : (moveTo dst src).all notLabel = true := by
   cases dst <;> rcases src with (s | o) | imm <;> simp only [moveTo] <;> (try split) <;>
-    simp [notLabel]
+    simp [notLabel, ctlOf]
 
 /-- Bringing a source into a register is no label. -/
 theorem toReg_notLabel (scratch : Reg) (src : Src) : (toReg scratch src).code.all notLabel = true := by
@@ -209,7 +219,7 @@ theorem toReg_notLabel (scratch : Reg) (src : Src) : (toReg scratch src).code.al
 theorem toAluSrc_notLabel (scratch : Reg) (src : Src) :
     (toAluSrc scratch src).code.all notLabel = true := by
   rcases src with (s | o) | imm <;> simp only [toAluSrc] <;> (try split) <;>
-    simp [toReg_notLabel, notLabel]
+    simp [toReg_notLabel, notLabel, ctlOf]
 
 /-- An ALU instruction is no label. -/
 theorem aluInstr_notLabel (op : AluOp) (dst : Reg) (operand : AluSrc) :
@@ -241,10 +251,10 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
         List.all_cons, List.all_nil, List.all_map, Function.comp_def,
         all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
         all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>
-      simp [notLabel, List.all_eq_true]
+      simp [notLabel, ctlOf, List.all_eq_true]
   intro instr hi l e
   rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp key instr hi) with h | h
-  · cases instr <;> first | (simp [notLabel] at h; done) | cases e
+  · cases instr <;> first | (simp [notLabel, ctlOf] at h; done) | cases e
   · rw [beq_iff_eq.mp h] at e; cases e; rfl
 
 /-- A pattern of `selectQuick` defines no label. -/
@@ -259,7 +269,7 @@ theorem quick_notLabel {dst : Spot} {op : BinOp} {lhs rhs : Src} {code : List In
     | simp only [reduceCtorEq, Option.some.injEq] at quick
   all_goals subst quick
   all_goals simp [selectLow32, selectShift, selectAlu, moveTo_notLabel, toReg_notLabel,
-    toAluSrc_notLabel, ↓aluInstr_notLabel, notLabel]
+    toAluSrc_notLabel, ↓aluInstr_notLabel, notLabel, ctlOf]
 
 /-- **Only a division's pattern defines a label, its own**, whether `selectQuick` gives the pattern
 or `selectBin`. -/
@@ -271,7 +281,7 @@ theorem binQuick_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs
   | some code =>
     intro instr hi l e
     have := List.all_eq_true.mp (quick_notLabel quick) instr hi
-    cases instr <;> first | (simp [notLabel] at this; done) | cases e
+    cases instr <;> first | (simp [notLabel, ctlOf] at this; done) | cases e
   | none => exact bin_labels ctx pc dst op lhs rhs
 
 /-- The pieces other than binary operations and labels define no label. -/
@@ -296,7 +306,7 @@ theorem pieces_noLabels (ctx : SelCtx) :
   all_goals try (simp only [selectFrameAddr, selectLoad, selectStore, bind, Except.bind, pure,
     Except.pure] at h; split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h; subst h)
   all_goals (try cases width) <;> simp [kit, enter, leave, moveTo_notLabel, toReg_notLabel,
-    toAluSrc_notLabel, ↓aluInstr_notLabel, loadInstr, storeInstr, notLabel]
+    toAluSrc_notLabel, ↓aluInstr_notLabel, loadInstr, storeInstr, notLabel, ctlOf]
 
 /-- The indexed accesses define no label. -/
 theorem idx_noLabels (ctx : SelCtx) :
@@ -311,7 +321,8 @@ theorem idx_noLabels (ctx : SelCtx) :
     repeat' split at h
     all_goals simp only [Except.ok.injEq, reduceCtorEq] at h
     all_goals subst h
-  all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel]
+  all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel,
+    ctlOf]
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 theorem patterns : target.Patterns where

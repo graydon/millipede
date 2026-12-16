@@ -19,43 +19,6 @@ when Linux's `exit` or `exit_group` does.
 
 namespace Millipede.X64
 
-/-- A push keeps the world. -/
-theorem MachState.pushOpt_world {state next : MachState} {value : Option (BitVec 64)}
-    (hpush : state.pushOpt value = some next) : next.world = state.world := by
-  simp only [MachState.pushOpt, bind, Option.bind_eq_some_iff] at hpush
-  obtain ⟨_, -, hstored⟩ := hpush
-  unfold MachState.storeAt at hstored
-  split at hstored
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstored
-    obtain ⟨_, _, rfl⟩ := hstored
-    rfl
-  · split at hstored
-    · cases hstored; rfl
-    · cases hstored
-
-/-- A store keeps the world. -/
-theorem MachState.storeAt_world {state next : MachState} {count addr : Nat}
-    {value : Option (BitVec 64)} (hstore : state.storeAt count addr value = some next) :
-    next.world = state.world := by
-  unfold MachState.storeAt at hstore
-  split at hstore
-  · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at hstore
-    obtain ⟨_, _, rfl⟩ := hstore
-    rfl
-  · split at hstore
-    · cases hstore; rfl
-    · cases hstore
-
-/-- A plain instruction keeps the world. -/
-theorem execPlain_world {state next : MachState} {nextRip : BitVec 64} {instr : Instr}
-    (hexec : execPlain state nextRip instr = some next) : next.world = state.world := by
-  cases instr <;> simp only [execPlain, MachState.store, MachState.pop, MachState.setReg,
-    MachState.setRegOpt, bind, pure, Option.bind_eq_some_iff, Option.some.injEq] at hexec
-  case div =>
-    split at hexec <;> simp only [Option.bind_eq_some_iff] at hexec <;>
-      obtain ⟨_, _, _, _, hif⟩ := hexec <;> split at hif <;> cases hif <;> rfl
-  all_goals grind [MachState.storeAt_world, MachState.pushOpt_world]
-
 /-- Writing the answer's bytes over a call's buffers keeps the exit status and the world. -/
 theorem MachState.writeBuffers_kept (args : List Nat) :
     ∀ (bufs : List Buffer) (out : List UInt8) (state : MachState),
@@ -136,8 +99,8 @@ theorem step_events {env : MachEnv} {state next : MachState}
           execPlain state (state.rip + BitVec.ofNat 64 decoded.length) instr := by
         cases instr <;> first | rfl | exact absurd rfl isSyscall
       rw [plain] at executed
-      refine ⟨[], by rw [execPlain_world executed, List.append_nil], stepEvents_nil ?_⟩
-      rw [execPlain_exitStatus executed, running]
+      refine ⟨[], by rw [(MemKept.of_execPlain executed).2.2, List.append_nil], stepEvents_nil ?_⟩
+      rw [(MemKept.of_execPlain executed).2.1, running]
   | jmpRel offset =>
     simp only [exec, pure, Option.some.injEq] at executed
     subst executed
@@ -155,7 +118,7 @@ theorem step_events {env : MachEnv} {state next : MachState}
       simp [Link.StepEvents, Link.Reactor.cutAtExit, notExit, exit, running]
     · simp only [bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at executed
       obtain ⟨pushed, hpush, rfl⟩ := executed
-      exact ⟨[], by simp [MachState.pushOpt_world hpush],
+      exact ⟨[], by simp [(MemKept.of_pushOpt hpush).2.2],
         stepEvents_nil (by rw [MachState.pushOpt_exitStatus hpush, running])⟩
   | leaRel dst offset =>
     simp only [exec, pure, Option.some.injEq] at executed
@@ -195,10 +158,11 @@ theorem patchedBytes_eq {instrs : List Instr} {asm : AsmOut} (placement : Backen
     patchedBytes placement asm = Backend.patchedBytes placement asm := by
   refine foldlM_congr _ _ fun reloc member bytes => ?_
   obtain ⟨pc32, -⟩ := assemble_relocs assembled reloc member
-  cases placement.symbolAddr reloc.symbol with
-  | none => rfl
+  cases h : placement.symbolAddr reloc.symbol with
+  | none => simp [patchStep, h]
   | some target =>
-    simp only [bind, Option.bind, pc32, Linker.relocField, fitsSigned, Int.natCast_add]
+    simp only [patchStep, h, bind, Option.bind, pc32, Linker.relocField, fitsSigned,
+      Int.natCast_add]
     by_cases inRange : -2 ^ 31 ≤ (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) ∧
         (target : Int) + reloc.addend - (placement.codeBase + reloc.offset) < 2 ^ 31
     · have inRange' := inRange

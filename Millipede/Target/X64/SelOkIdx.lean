@@ -22,14 +22,6 @@ open Millipede.Backend.SelTarget (Writes)
 open Millipede.Lin (Loc)
 open Millipede.Flat (Width)
 
-/-- The register `toReg .r10` brings an accepted operand into is neither `rsp` nor `r11`. -/
-theorem toReg10_ne {ctx : SelCtx} {op : Lin.Operand (Loc Reg)}
-    (ok : target.OperandOk ctx.frame op) :
-    (toReg .r10 (ctx.src op)).reg ≠ .rsp ∧ (toReg .r10 (ctx.src op)).reg ≠ .r11 := by
-  rcases h : ctx.src op with (r | n) | imm
-  · exact ⟨(src_reg_ok ok r h).1, (src_reg_ok ok r h).2.2⟩
-  all_goals simp [toReg]
-
 /-- The machine's address of an indexed operand is Lin's. -/
 theorem idx_addr {state : MachState} {b i : Reg} {x y : BitVec 64} {scale offset : Nat}
     (hb : state.regs b = some x) (hi : state.regs i = some y) :

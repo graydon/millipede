@@ -32,17 +32,21 @@ def stepN (env : MachEnv) : Nat → MachState → Option MachState
 
 /-! ## Placing code -/
 
+/-- One patch of `patchedBytes`. -/
+def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
+    Option (List UInt8) := do
+  let target ← placement.symbolAddr reloc.symbol
+  let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
+  if fitsSigned 32 field then
+    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
+      bytes.drop (reloc.offset + 4))
+  else none
+
 /-- The bytes of an assembled function with each call's field patched to reach its symbol: the
 symbol's address plus the addend, less the address of the field, as a signed 32-bit number, or
 `none` when a symbol has no address or the field does not fit, as a linker refuses it. -/
 def patchedBytes (placement : Placement) (asm : AsmOut) : Option (List UInt8) :=
-  asm.relocs.foldlM (init := asm.bytes) fun bytes reloc => do
-    let target ← placement.symbolAddr reloc.symbol
-    let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
-    if fitsSigned 32 field then
-      some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
-        bytes.drop (reloc.offset + 4))
-    else none
+  asm.relocs.foldlM (patchStep placement) asm.bytes
 
 /-- The patched bytes of a function lie in executable memory at its address. -/
 structure CodePlaced (env : MachEnv) (mem : Memory) (placement : Placement) (bytes : List UInt8) :

@@ -17,16 +17,6 @@ namespace Millipede.X64
 
 open Millipede.Backend
 
-/-- One patch of `patchedBytes`. -/
-def patchStep (placement : Placement) (bytes : List UInt8) (reloc : AsmReloc) :
-    Option (List UInt8) := do
-  let target ← placement.symbolAddr reloc.symbol
-  let field : Int := target + reloc.addend - (placement.codeBase + reloc.offset)
-  if fitsSigned 32 field then
-    some (bytes.take reloc.offset ++ Memory.natBytes (field % 2 ^ 32).toNat 4 ++
-      bytes.drop (reloc.offset + 4))
-  else none
-
 /-- A patch keeps the length and every byte outside its field. -/
 theorem patchStep_keeps (placement : Placement) :
     ∀ bytes reloc out, patchStep placement bytes reloc = some out →

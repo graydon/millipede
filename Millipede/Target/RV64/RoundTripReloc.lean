@@ -59,6 +59,9 @@ theorem jal_field {callee site : Nat} {field : List UInt8}
     generalize 2 * n / 2 ^ 11 % 2 = b at *
     generalize 2 * n / 2 % 2 ^ 10 = c at *
     generalize 2 * n / 2 ^ 20 % 2 = d at *
+    have bounds : a < 2 ^ 8 ∧ b < 2 ∧ c < 2 ^ 10 ∧ d < 2 := by
+      subst a b c d; omega
+    repeat rw [Nat.mod_eq_of_lt (by omega)]
     omega
   · cases h
 
