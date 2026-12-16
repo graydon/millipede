@@ -90,7 +90,10 @@ theorem Src.reads_iff (spot : S) (src : Src S) : src.reads spot = true ↔ src =
 theorem Src.eval_set (store : S → BitVec 64) (spot : S) (value : BitVec 64) (src : Src S)
     (h : src.reads spot = false) :
     src.eval (fun s => if s = spot then value else store s) = src.eval store := by
-  cases src <;> simp_all [Src.eval, Src.reads]
+  cases src with
+  | loc s => simp only [Src.eval]
+             exact ite_eq_right_iff.mpr fun he => absurd (he ▸ h) (by simp [Src.reads])
+  | imm _ => rfl
 
 /-- What a sequence of moves achieves for a set of moves: every destination holds its source's word
 in the store before, and every other spot but `temp` keeps its word. This is proof-only evidence. -/
@@ -107,8 +110,11 @@ theorem nodup_map_inj {α β : Type} {f : α → β} :
   | [], _, _, _, ha, _, _ => by simp at ha
   | x :: rest, distinct, a, b, ha, hb, same => by
     simp only [List.map_cons, List.nodup_cons, List.mem_map, List.mem_cons] at distinct ha hb
-    have := @nodup_map_inj _ _ f rest distinct.2 a b
-    grind
+    rcases ha with rfl | ha <;> rcases hb with rfl | hb
+    · rfl
+    · exact False.elim (distinct.1 ⟨b, hb, same.symm⟩)
+    · exact False.elim (distinct.1 ⟨a, ha, same⟩)
+    · exact nodup_map_inj distinct.2 ha hb same
 
 /-- `allDistinct` decides that a list has no repeated element. -/
 theorem allDistinct_nodup {α : Type} [BEq α] [LawfulBEq α] :
@@ -135,12 +141,22 @@ theorem parallelMoveGo_succ {temp : S} {fuel : Nat} {first : Move S} {others seq
   simp only [parallelMoveGo] at ran
   split at ran
   · rename_i picked hpick
-    cases hgo : parallelMoveGo temp fuel picked.rest <;>
-      simp_all [Functor.map, Except.map]
+    cases hgo : parallelMoveGo temp fuel picked.rest with
+    | error _ => simp [Functor.map, Except.map, hgo] at ran
+    | ok tail =>
+      simp only [Functor.map, Except.map, hgo, Except.ok.injEq] at ran
+      exact .inl ⟨picked, tail, hpick, hgo, ran.symm⟩
   · split at ran
-    · simp at ran
-    · cases hgo : parallelMoveGo temp fuel ((first :: others).map (Move.redirect first.dst temp)) <;>
-        simp_all [Functor.map, Except.map]
+    · cases ran
+    · rename_i noTemp
+      simp only [Functor.map, Except.map] at ran
+      cases hgo : parallelMoveGo temp fuel
+          ((first :: others).map (Move.redirect first.dst temp)) with
+      | error _ => rw [hgo] at ran; cases ran
+      | ok tail =>
+        rw [hgo] at ran; cases ran
+        simp only [Bool.not_eq_true, List.any_eq_false] at noTemp
+        exact .inr ⟨‹_›, noTemp, tail, rfl, rfl⟩
 
 theorem pickFree_spec {moves : List (Move S)} {picked : Picked S} (h : pickFree moves = some picked) :
     picked.move ∈ moves ∧ (∀ other ∈ moves, other.src.reads picked.move.dst = false) ∧
@@ -157,39 +173,31 @@ theorem parallelMoveGo_correct (temp : S) :
     ∀ (fuel : Nat) (moves seq : List (Move S)) (store : S → BitVec 64),
       (moves.map (·.dst)).Nodup → (∀ move ∈ moves, move.dst ≠ temp) →
       parallelMoveGo temp fuel moves = .ok seq →
-      MovesDone temp store moves (execMoves store seq) := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro moves seq store _ _ ran
-    cases moves <;> simp [parallelMoveGo] at ran
-    subst ran; exact ⟨by simp, fun _ _ _ => rfl⟩
-  | succ fuel ih =>
-    intro moves seq store distinct noTemp ran
-    cases moves with
-    | nil => simp [parallelMoveGo] at ran; subst ran; exact ⟨by simp, fun _ _ _ => rfl⟩
-    | cons first others =>
+      MovesDone temp store moves (execMoves store seq)
+  | 0, [], _, _, _, _, ran | _ + 1, [], _, _, _, _, ran => by
+    simp [parallelMoveGo] at ran; subst ran; exact ⟨by simp, fun _ _ _ => rfl⟩
+  | 0, _ :: _, _, _, _, _, ran => by cases ran
+  | fuel + 1, first :: others, seq, store, distinct, noTemp, ran => by
     rcases parallelMoveGo_succ ran with ⟨picked, tail, hpick, hgo, rfl⟩ | ⟨-, readsTemp, tail, hgo, rfl⟩
-    · -- a free move goes first; the rest see the same sources
-      obtain ⟨mem, free, rest⟩ := pickFree_spec hpick
-      have restSub : (picked.rest.map (·.dst)).Sublist ((first :: others).map (·.dst)) := by
-        rw [rest]; exact (List.filter_sublist).map _
-      have done := ih picked.rest tail (picked.move.exec store) (distinct.sublist restSub)
+    · obtain ⟨mem, free, rest⟩ := pickFree_spec hpick
+      have restSub : (picked.rest.map (·.dst)).Sublist ((first :: others).map (·.dst)) :=
+        rest ▸ List.filter_sublist.map _
+      have done := parallelMoveGo_correct temp fuel picked.rest tail (picked.move.exec store)
+        (distinct.sublist restSub)
         (fun m hm => noTemp m (by rw [rest] at hm; exact (List.mem_filter.mp hm).1)) hgo
       have notInRest : picked.move.dst ∉ picked.rest.map (·.dst) := by rw [rest]; simp
       simp only [execMoves, List.foldl_cons] at done ⊢
       refine ⟨fun m hm => ?_, fun spot notDst notTemp => ?_⟩
       · by_cases same : m.dst = picked.move.dst
         · obtain rfl : m = picked.move := nodup_map_inj distinct hm mem same
-          rw [done.others _ notInRest (noTemp _ mem)]
-          simp [Move.exec]
+          rw [done.others _ notInRest (noTemp _ mem)]; simp [Move.exec]
         · rw [done.dsts m (by rw [rest]; simp [hm, same])]
           exact Src.eval_set store _ _ _ (free m hm)
       · rw [done.others spot (fun h => notDst (restSub.subset h)) notTemp]
         have : spot ≠ picked.move.dst := fun e => notDst (e ▸ List.mem_map_of_mem mem)
         simp [Move.exec, this]
-    · -- every destination is read: copy one to the temporary and read it from there
-      have done := ih _ tail (Move.exec store { dst := temp, src := .loc first.dst })
+    · have done := parallelMoveGo_correct temp fuel _ tail
+        (Move.exec store { dst := temp, src := .loc first.dst })
         (by simpa [Function.comp_def] using distinct)
         (fun m hm => by simp only [List.mem_map] at hm; obtain ⟨o, ho, rfl⟩ := hm; simpa using noTemp o ho)
         hgo
@@ -217,29 +225,21 @@ theorem parallelMoveGo_reads (temp : S) :
       parallelMoveGo temp fuel moves = .ok seq →
       (∀ m ∈ moves, ∀ s, m.src = .loc s → s ∈ known) →
       SpotsKnown known seq ∧ (∀ m ∈ seq, m.dst ∈ moves.map (·.dst) ∨ m.dst = temp) ∧
-        (∀ m ∈ moves, m.dst ∈ seq.map (·.dst)) := by
-  intro fuel
-  induction fuel with
-  | zero =>
-    intro moves seq known ran _
-    cases moves <;> simp [parallelMoveGo] at ran
-    subst ran; simp [SpotsKnown]
-  | succ fuel ih =>
-    intro moves seq known ran srcsKnown
-    cases moves with
-    | nil => simp [parallelMoveGo] at ran; subst ran; simp [SpotsKnown]
-    | cons first others =>
+        (∀ m ∈ moves, m.dst ∈ seq.map (·.dst))
+  | 0, [], _, _, ran, _ | _ + 1, [], _, _, ran, _ => by
+    simp [parallelMoveGo] at ran; subst ran; simp [SpotsKnown]
+  | 0, _ :: _, _, _, ran, _ => by cases ran
+  | fuel + 1, first :: others, seq, known, ran, srcsKnown => by
     rcases parallelMoveGo_succ ran with ⟨picked, tail, hpick, hgo, rfl⟩ |
       ⟨hnone, -, tail, hgo, rfl⟩
-    · -- a free move goes first
-      obtain ⟨mem, -, rest⟩ := pickFree_spec hpick
-      have restIn : ∀ m ∈ picked.rest, m ∈ first :: others := by
-        intro m hm; rw [rest] at hm; exact (List.mem_filter.mp hm).1
-      obtain ⟨knownTail, dstsTail, writtenTail⟩ := ih picked.rest tail (picked.move.dst :: known)
-        hgo (fun m hm s hs => List.mem_cons_of_mem _ (srcsKnown m (restIn m hm) s hs))
+    · obtain ⟨mem, -, rest⟩ := pickFree_spec hpick
+      have restIn : ∀ m ∈ picked.rest, m ∈ first :: others := fun m hm => by
+        rw [rest] at hm; exact (List.mem_filter.mp hm).1
+      obtain ⟨knownTail, dstsTail, writtenTail⟩ := parallelMoveGo_reads temp fuel picked.rest tail
+        (picked.move.dst :: known) hgo
+        (fun m hm s hs => List.mem_cons_of_mem _ (srcsKnown m (restIn m hm) s hs))
       refine ⟨⟨srcsKnown _ mem, knownTail⟩, fun m hm => ?_, fun m hm => ?_⟩
-      · simp only [List.mem_cons] at hm
-        rcases hm with rfl | hm
+      · rcases List.mem_cons.mp hm with rfl | hm
         · exact .inl (List.mem_map_of_mem mem)
         · rcases dstsTail m hm with h | h
           · obtain ⟨m', hm', e⟩ := List.mem_map.mp h
@@ -248,29 +248,24 @@ theorem parallelMoveGo_reads (temp : S) :
       · by_cases same : m.dst = picked.move.dst
         · simp [same]
         · exact List.mem_cons_of_mem _ (writtenTail m (by rw [rest]; simp [hm, same]))
-    · -- a cycle: copy one destination to the temporary, which is then known; the first
-      -- destination is read by some move, so it is known
-      have firstKnown : first.dst ∈ known := by
+    · have firstKnown : first.dst ∈ known := by
         simp only [pickFree, Option.map_eq_none_iff, List.find?_eq_none, List.all_eq_true,
           Bool.not_eq_eq_eq_not, Bool.not_true, Classical.not_forall] at hnone
         obtain ⟨other, hother, reads⟩ := hnone first (by simp)
         exact srcsKnown other hother _ ((Src.reads_iff _ _).mp (by simpa using reads))
-      obtain ⟨knownTail, dstsTail, writtenTail⟩ := ih _ tail (temp :: known) hgo
-        (fun m hm s hs => by
-          simp only [List.mem_map] at hm
-          obtain ⟨orig, horig, rfl⟩ := hm
+      obtain ⟨knownTail, dstsTail, writtenTail⟩ := parallelMoveGo_reads temp fuel _ tail
+        (temp :: known) hgo fun m hm s hs => by
+          obtain ⟨orig, horig, rfl⟩ := List.mem_map.mp hm
           simp only [Move.redirect] at hs
           split at hs
           · cases hs; simp
-          · exact List.mem_cons_of_mem _ (srcsKnown orig horig s hs))
+          · exact List.mem_cons_of_mem _ (srcsKnown orig horig s hs)
       refine ⟨⟨fun s hs => by cases hs; exact firstKnown, knownTail⟩, fun m hm => ?_,
         fun m hm => ?_⟩
-      · simp only [List.mem_cons] at hm
-        rcases hm with rfl | hm
+      · rcases List.mem_cons.mp hm with rfl | hm
         · exact .inr rfl
         · simpa [Function.comp_def] using dstsTail m hm
       · have := writtenTail _ (List.mem_map_of_mem (f := Move.redirect first.dst temp) hm)
-        simp only [List.map_cons, List.mem_cons]
-        exact .inr (by simpa using this)
+        simp only [List.map_cons, List.mem_cons]; exact .inr (by simpa using this)
 
 end Millipede.Backend

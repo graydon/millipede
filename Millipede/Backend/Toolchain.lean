@@ -1,10 +1,8 @@
 module
 
-public import Millipede.Core.Value
 public import Millipede.Core.Cost
 public import Millipede.Compile.LinSyntax
 public import Millipede.Compile.Syscall
-public import Millipede.Compile.Abi
 public import Millipede.Object.ElfLoad
 public import Millipede.Link.Simulation
 public import Millipede.Backend.Machine

@@ -35,9 +35,8 @@ theorem writeNat_bytes (mem : Memory) (addr count value a : Nat) :
 
 /-- A write of a number leaves every byte outside its range as it was. -/
 theorem writeNat_bytes_apart (mem : Memory) {addr count : Nat} (value : Nat) {a : Nat}
-    (apart : a < addr ∨ addr + count ≤ a) :
-    (mem.writeNat addr count value).bytes a = mem.bytes a := by
-  rw [writeNat_bytes, ite_eq_right_iff.mpr (by omega)]
+    (apart : a < addr ∨ addr + count ≤ a) : (mem.writeNat addr count value).bytes a = mem.bytes a :=
+  (writeNat_bytes mem addr count value a).trans (ite_eq_right_iff.mpr (by omega))
 
 /-- Reading `count + 1` bytes reads the byte at `addr` as the low byte and the rest after it. -/
 theorem readNat_succ (mem : Memory) (addr count : Nat) :
@@ -52,7 +51,7 @@ theorem readNat_congr {mem mem' : Memory} {addr count : Nat}
     mem'.readNat addr count = mem.readNat addr count := by
   induction count generalizing addr with
   | zero => rfl
-  | succ count ih =>
+  | succ _ ih =>
     rw [readNat_succ, readNat_succ, ih (fun i lt => by
       have := same (i + 1) (by omega); rwa [Nat.add_assoc, Nat.add_comm 1 i]),
       show mem'.bytes addr = mem.bytes addr from same 0 (by omega)]
@@ -85,7 +84,10 @@ theorem writable_sub {mem : Memory} {addr count at_ size : Nat}
 theorem storeWord_some {mem mem' : Memory} {count addr : Nat} {value : BitVec 64} :
     storeWord mem count addr value = some mem' ↔
       mem.writable addr count = true ∧ mem' = mem.writeNat addr count value.toNat := by
-  unfold storeWord; split <;> simp_all; exact eq_comm
+  unfold storeWord
+  split
+  · exact ⟨fun e => ⟨‹_›, (Option.some.inj e).symm⟩, fun h => by simp [h.2]⟩
+  · exact ⟨fun e => (by cases e), fun h => absurd h.1 ‹_›⟩
 
 /-! ## Reading the machine's words -/
 
@@ -95,10 +97,9 @@ theorem load8_congr {t : SelTarget} {state state' : t.State} {addr : Nat}
     (bytes : ∀ i, i < 8 → (t.mem state').bytes (addr + i) = (t.mem state).bytes (addr + i))
     (marks : ∀ i, i < 8 → t.undef state' (addr + i) = t.undef state (addr + i)) :
     t.load8 state' addr = t.load8 state addr := by
-  have undef : t.anyUndef state' addr 8 = t.anyUndef state addr 8 := by
-    refine Bool.eq_iff_iff.mpr ?_
+  have undef : t.anyUndef state' addr 8 = t.anyUndef state addr 8 := Bool.eq_iff_iff.mpr (by
     simp only [anyUndef, List.any_eq_true, List.mem_range]
-    exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt]
+    exact exists_congr fun i => and_congr_right fun lt => by rw [marks i lt])
   simp [load8, loadWord, (access_of_regions regions _ _).1, readNat_congr bytes, undef]
 
 /-- The address of a frame word, when it does not wrap. -/
@@ -113,8 +114,7 @@ theorem MemView.loadWord_eq {linMem machMem : Memory} {hidden : Nat → Bool}
     loadWord 64 machMem count addr = some value := by
   simp only [loadWord] at load ⊢
   split at load
-  · rename_i readable
-    have each := fun i (lt : i < count) => view.readable _ (readable_iff.mp readable i lt)
+  · have each := fun i (lt : i < count) => view.readable _ (readable_iff.mp ‹_› i lt)
     have machReadable : machMem.readable addr count = true :=
       readable_iff.mpr fun i lt => (each i lt).1
     rw [← load, readNat_congr (mem := linMem) (fun i lt => view.agree _ (each i lt).2)]

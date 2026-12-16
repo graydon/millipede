@@ -46,20 +46,10 @@ def usesOf : Instr L → List L
 
 /-- The locations an instruction writes. -/
 def defsOf : Instr L → List L
-  | .mov dst _ => [dst]
-  | .bin dst _ _ _ => [dst]
-  | .frameAddr dst _ => [dst]
-  | .load dst _ _ _ => [dst]
-  | .store _ _ _ _ => []
-  | .loadIdx dst _ _ _ _ _ => [dst]
-  | .storeIdx _ _ _ _ _ _ => []
-  | .call _ _ dsts _ => dsts
+  | .mov dst _ | .bin dst .. | .frameAddr dst _ | .load dst .. | .loadIdx dst ..
   | .syscall _ dst => [dst]
-  | .label _ => []
-  | .jmp _ => []
-  | .jnz _ _ => []
-  | .jcmp _ _ _ _ => []
-  | .ret _ => []
+  | .call _ _ dsts _ => dsts
+  | .store .. | .storeIdx .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _
   | .tick _ => []
 
 /-- The indices of the instructions that may run after the instruction `instr` at index `pc` of
@@ -69,7 +59,8 @@ def successors [DecidableEq L] (code : List (Instr L)) (pc : Nat) : Instr L → 
   | .jnz _ l => (pc + 1) :: (findLabel code l).toList
   | .jcmp _ _ _ l => (pc + 1) :: (findLabel code l).toList
   | .ret _ => []
-  | _ => [pc + 1]
+  | .mov .. | .bin .. | .frameAddr .. | .load .. | .store .. | .loadIdx .. | .storeIdx ..
+  | .call .. | .syscall .. | .label _ | .tick _ => [pc + 1]
 
 /-- Insert a number into a list kept sorted and free of duplicates. -/
 def insertSorted (n : Nat) : List Nat → List Nat

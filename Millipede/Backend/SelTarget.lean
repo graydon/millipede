@@ -440,20 +440,14 @@ theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr nee
     (more : need ≤ need') (realises : t.RealisesWithin env code addr need hiddenResult cost meaning) :
     t.RealisesWithin env code addr need' hiddenResult cost meaning := by
   intro entry sp retAddr args linMem hidden outcome codeIn entryOk view defined holds
-  -- the bytes the larger call hides, its stack among them
   let hidden' : Nat → Bool := fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a
   have inside : ∀ a, inRange (sp.toNat + t.retBytes - need) need a = true →
-      inRange (sp.toNat + t.retBytes - need') need' a = true := by
+      inRange (sp.toNat + t.retBytes - need') need' a = true := fun a w => by
     have := entryOk.stackRoom.1
-    intro a within
-    simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at within ⊢
-    omega
+    simp only [inRange, Bool.and_eq_true, decide_eq_true_eq] at w ⊢; omega
   have sameView : (fun a => hidden' a || inRange (sp.toNat + t.retBytes - need) need a) =
       fun a => hidden a || inRange (sp.toNat + t.retBytes - need') need' a := by
-    funext a
-    cases small : inRange (sp.toNat + t.retBytes - need) need a
-    · simp [hidden']
-    · simp [hidden', inside a small]
+    funext a; cases small : inRange (sp.toNat + t.retBytes - need) need a <;> simp [hidden', *]
   have entryOk' : t.EntryOk addr hiddenResult args retAddr need entry sp :=
     { entryOk with
       stackRoom := ⟨Nat.le_trans more entryOk.stackRoom.1, by
@@ -469,12 +463,9 @@ theorem RealisesWithin.mono_need {env : t.Env} {code : List CodePiece} {addr nee
   refine ⟨steps, final, ran, ?_, fun k state le ran' => ?_, bounded⟩
   · rcases exit with exit | early
     · refine Or.inl { exit with mem := fun a outside => ?_, readable := fun a readable => ?_ }
-      · have small : inRange (sp.toNat + t.retBytes - need) need a = false := by
-          cases small : inRange (sp.toNat + t.retBytes - need) need a
-          · rfl
-          · rw [inside a small] at outside; cases outside
-        rw [exit.mem a small]
-        simp [hidden', outside]
+      · have small : inRange (sp.toNat + t.retBytes - need) need a = false :=
+          Bool.eq_false_iff.mpr fun h => by rw [inside a h] at outside; cases outside
+        rw [exit.mem a small]; simp [hidden', outside]
       · obtain ⟨readable, notHidden⟩ := exit.readable a readable
         exact ⟨readable, by simp only [hidden', Bool.or_eq_false_iff] at notHidden; exact notHidden.1⟩
     · exact Or.inr early

@@ -33,9 +33,9 @@ theorem RunsToIn.runsTo {t : SelTarget} {env : t.Env} {state final : t.State} {b
 /-- One machine step is a run of at most one step. -/
 theorem runs_one_le {t : SelTarget} {env : t.Env} {state next : t.State}
     (h : t.step env state = some next) : t.RunsToIn env state next 1 :=
-  ⟨1, Nat.le_refl _, by simp [stepN, h], fun k inner hk hrun => by
+  ⟨1, Nat.le_refl _, by simp [stepN, h], fun k _ hk hrun => by
     obtain rfl : k = 0 := by omega
-    cases hrun; rfl⟩
+    simp only [stepN, Option.some.injEq] at hrun; rw [hrun]⟩
 
 /-- A counted run whose first and last states have the stack pointer in bounds keeps it there,
 since the stack pointer of every state before the last is the first's. -/
@@ -73,9 +73,8 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
         some (t.withPc final (codeAddr placement asm (start + piece.length))) ∧
       t.SpWithin env (t.withPc state (codeAddr placement asm start)) steps low high := by
   induction run with
-  | nil state bound =>
-    intro start _ _ _
-    exact ⟨0, Nat.le_refl _, rfl, SpWithin.zero (bound.of_sp (by rw [laws.regs_withPc]))⟩
+  | nil _ bound => exact fun _ _ _ =>
+    ⟨0, Nat.le_refl _, rfl, SpWithin.zero (bound.of_sp (by rw [laws.regs_withPc]))⟩
   | cons instr rest state middle final bound plain ran _ ih =>
     intro start at_ placed running
     have split := PieceAt.append (first := [instr]) at_
@@ -91,10 +90,9 @@ theorem RunsIn.machine_le {t : SelTarget} (laws : t.Laws) (one : t.OneStep) {env
       (by simpa using split.2) (placed.of_kept hkept)
       ((laws.exec_exitStatus _ _ _ ran).trans running)
     refine ⟨first + count, by simp; omega, by
-      rw [stepN_add, hfirst, Option.bind_some, List.length_cons, show start + (rest.length + 1) =
-        start + 1 + rest.length by omega]
-      exact hrest, ?_⟩
-    refine SpWithin.append (fun k inner hk hreach => ?_) hfirst hwithin
+      rw [stepN_add, hfirst, Option.bind_some, List.length_cons,
+        show start + (rest.length + 1) = start + 1 + rest.length by omega]; exact hrest,
+      SpWithin.append (fun k inner hk hreach => ?_) hfirst hwithin⟩
     rcases Nat.lt_or_eq_of_le hk with hlt | rfl
     · exact bound.of_sp ((hinner k inner hlt hreach).trans (by rw [laws.regs_withPc]))
     · rw [hfirst, Option.some.injEq] at hreach

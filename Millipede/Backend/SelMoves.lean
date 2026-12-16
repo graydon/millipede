@@ -104,25 +104,21 @@ theorem moveTo_kept {t : SelTarget} (moveLaws : t.MoveLaws) {place : t.MoveSpots
       (∀ s ∈ place.spots, s ≠ move.dst → t.spotValue next s = t.spotValue state s) ∧
       t.MovesWrite place.base [move.dst] state next := by
   have srcValue : t.srcValue state move.src = some (move.src.eval store) := by
-    rcases h : move.src with s | value
-    · exact start.holds s (srcKnown s h)
-    · rfl
+    cases h : move.src with | loc s => exact start.holds s (srcKnown s h) | imm _ => rfl
   obtain ⟨next, straight, value, regs, writes, which⟩ := moveLaws.moveTo_runs place.base place.size
     state move.dst move.src _ start.body (start.dstOk move hmove)
-    (fun r e hs => .inl ((start.apart.regs r (start.knownIn _ (srcKnown _ e))).resolve_left
-      (fun h => h hs))) srcValue
+    (fun r e hs => .inl ((start.apart.regs r (start.knownIn _ (srcKnown _ e))).resolve_left (· hs)))
+    srcValue
   have sp := straight.sp
   refine ⟨next, straight, value, fun s hs ne => ?_, regs, by simpa using writes, fun r hr => ?_⟩
   · cases s with
     | reg r =>
       refine writes.regs r fun hr => ?_
       rcases which r hr with h | ⟨rfl, -⟩ | ⟨scratch, notTemp, -⟩
-      · cases hd : move.dst with
-        | reg d => simp only [hd, spotRegs, List.mem_singleton] at h; exact ne (by rw [hd, h])
-        | slot _ => simp [hd, spotRegs] at h
-      · rcases start.apart.regs _ hs with h | h
-        · exact h moveLaws.moveScratch_scratch
-        · exact moveLaws.temp_ne_moveScratch h.symm
+      · cases hd : move.dst <;> simp only [hd, spotRegs, List.mem_singleton, List.not_mem_nil] at h
+        exact ne (hd ▸ h ▸ rfl)
+      · exact (start.apart.regs _ hs).elim (· moveLaws.moveScratch_scratch)
+          (fun e => moveLaws.temp_ne_moveScratch e.symm)
       · exact (start.apart.regs _ hs).elim (· scratch) notTemp
     | slot o =>
       refine writes.slot_apart (sp.trans start.body.sp) start.body.sp start.body.defined
@@ -147,7 +143,7 @@ theorem MovesWrite.trans {t : SelTarget} {base : BitVec 64} {first second : List
   obtain ⟨regs', writes', which'⟩ := two
   refine ⟨regs ++ regs', (writes.trans writes').mono (fun r h => h) (by simp), fun r hr => ?_⟩
   simp only [List.flatMap_append, List.mem_append] at hr ⊢
-  grind
+  exact hr.elim (fun h => (which r h).imp_left .inl) (fun h => (which' r h).imp_left .inr)
 
 /-- **A sequence of moves runs as `execMoves` says**, each reading a spot that holds its word or
 that an earlier move wrote, and writes nothing but the destinations and scratch registers. -/
@@ -186,7 +182,11 @@ theorem movesCode_runs {t : SelTarget} (moveLaws : t.MoveLaws) :
         restKnown
     refine ⟨final, ?_, fun s hs => holdsRest s ?_, ?_⟩
     · simpa [MoveKit.movesCode, List.flatMap_cons] using runFirst.append runRest
-    · simp only [List.mem_append, List.mem_cons, List.map_cons] at hs ⊢; grind
+    · simp only [List.mem_append, List.mem_cons, List.map_cons] at hs ⊢
+      rcases hs with hs | rfl | hs
+      · exact .inl (.inr hs)
+      · exact .inl (.inl rfl)
+      · exact .inr hs
     · simpa using writesFirst.trans writesRest
 
 /-- The code `parallelMove` gives is that of the moves `parallelMoveGo` orders from the moves
@@ -197,9 +197,14 @@ theorem parallelMove_seq {t : SelTarget} {moves : List (Move (Spot t.Reg))} {cod
         (2 * (moves.filter fun move => !move.src.reads move.dst).length + 1)
         (moves.filter fun move => !move.src.reads move.dst) = .ok seq ∧
       code = t.kit.movesCode seq := by
-  simp only [MoveKit.parallelMove, Functor.map, Except.map] at ran
-  repeat (split at ran <;> try (simp at ran; done))
-  simp_all
+  unfold MoveKit.parallelMove at ran; dsimp only at ran
+  split at ran; · cases ran
+  split at ran; · cases ran
+  split at ran; · cases ran
+  simp only [Functor.map, Except.map] at ran
+  cases h : parallelMoveGo (.reg t.kit.temp : Spot t.Reg) _ _ <;> rw [h] at ran
+  · cases ran
+  · cases ran; exact ⟨_, rfl, rfl⟩
 
 /-- A set of moves that `parallelMove` makes at once. This is proof-only evidence. -/
 structure ParallelOk (t : SelTarget) (place : t.MoveSpots) (moves : List (Move (Spot t.Reg))) :
@@ -282,6 +287,62 @@ theorem parallelMove_runs {t : SelTarget} (moveLaws : t.MoveLaws)
         · rw [e] at h; simp only [spotRegs, List.mem_singleton] at h
           exact .inr (h ▸ moveLaws.temp_scratch)
       · exact .inr h
+
+/-- The first components of a zip with a list without repeats have no repeats. -/
+theorem nodup_zip_fst {α β : Type} : ∀ {l₁ : List α}, l₁.Nodup → ∀ (l₂ : List β),
+    ((l₁.zip l₂).map Prod.fst).Nodup
+  | [], _, _ | _ :: _, _, [] => by simp
+  | _ :: _, h, _ :: l₂ => by
+    simp only [List.zip_cons_cons, List.map_cons, List.nodup_cons]
+    exact ⟨fun hm => (List.nodup_cons.mp h).1 (by
+      obtain ⟨p, hp, e⟩ := List.mem_map.mp hm; exact e ▸ (List.of_mem_zip hp).1),
+      nodup_zip_fst (List.nodup_cons.mp h).2 l₂⟩
+
+/-- A move of sources to registers moves the source of an index to the register of that index. -/
+theorem mem_regMoves {R : Type} {regs : List R} {srcs : List (Src (Spot R))}
+    {m : Move (Spot R)} : m ∈ regMoves regs srcs ↔
+      ∃ i, ∃ (h : i < regs.length) (h' : i < srcs.length),
+        m = { dst := .reg regs[i], src := srcs[i] } := by
+  refine ⟨fun hm => ?_, fun ⟨i, h, h', e⟩ => e ▸ List.mem_map.mpr
+    ⟨(regs[i], srcs[i]), List.mem_iff_getElem.mpr ⟨i, by simp; omega, by simp⟩, rfl⟩⟩
+  obtain ⟨_, hp, rfl⟩ := List.mem_map.mp hm
+  obtain ⟨i, hi, e⟩ := List.getElem_of_mem hp
+  simp only [List.getElem_zip] at e; simp only [List.length_zip, Nat.lt_min] at hi
+  exact ⟨i, hi.1, hi.2, by rw [← e]⟩
+
+/-- The destinations of moves to distinct registers are distinct. -/
+theorem regMoves_nodup {R : Type} {regs : List R} (nodup : regs.Nodup)
+    (srcs : List (Src (Spot R))) : ((regMoves regs srcs).map (·.dst)).Nodup := by
+  rw [show (regMoves regs srcs).map (·.dst) = ((regs.zip srcs).map Prod.fst).map Spot.reg by
+    simp [regMoves]]
+  exact List.Pairwise.map Spot.reg (fun _ _ h e => h (Spot.reg.inj e)) (nodup_zip_fst nodup srcs)
+
+/-- The move of the source of an index to the register of that index is among the moves. -/
+theorem regMoves_mem {R : Type} (regs : List R) (srcs : List (Src (Spot R))) (i : Nat)
+    (h : i < regs.length) (h' : i < srcs.length) :
+    { dst := .reg regs[i], src := srcs[i] } ∈ regMoves regs srcs :=
+  mem_regMoves.mpr ⟨i, h, h', rfl⟩
+
+/-- A register written by moves to `regs` is one of `regs`. -/
+theorem mem_regMoves_spotRegs {t : SelTarget} {regs : List t.Reg} {srcs : List (Src (Spot t.Reg))}
+    {r : t.Reg} (hr : r ∈ ((regMoves regs srcs).map (·.dst)).flatMap t.spotRegs) :
+    r ∈ regs := by
+  obtain ⟨_, hd, hrm⟩ := List.mem_flatMap.mp hr; obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hd
+  obtain ⟨i, hi, _, rfl⟩ := mem_regMoves.mp hm
+  simp only [spotRegs, List.mem_singleton] at hrm; exact hrm ▸ List.getElem_mem hi
+
+/-- A source that holds a word evaluates to it in the store of the state's words. -/
+theorem eval_store {t : SelTarget} {state : t.State} {src : Src (Spot t.Reg)} {value : BitVec 64}
+    (h : t.srcValue state src = some value) :
+    src.eval (fun s => (t.spotValue state s).getD 0) = value := by
+  cases src <;> first | exact congrArg (·.getD 0) h | exact Option.some.inj h
+
+/-- A register in the spots of a location's spot is that location itself. -/
+theorem mem_spotRegs_spot {t : SelTarget} {ctx : SelCtx t.Reg} {dst : Lin.Loc t.Reg} {r : t.Reg}
+    (hr : r ∈ t.spotRegs (ctx.spot dst)) : Lin.Loc.reg r = dst := by
+  cases dst with
+  | reg _ => simp only [SelCtx.spot, spotRegs, List.mem_singleton] at hr; exact congrArg _ hr
+  | stack _ => simp [SelCtx.spot, spotRegs] at hr
 
 end SelTarget
 

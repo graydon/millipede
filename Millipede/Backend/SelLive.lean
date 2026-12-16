@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Backend.Liveness
-public import Millipede.Backend.Regs
 
 /-!
 # Liveness for selection

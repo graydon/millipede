@@ -100,7 +100,7 @@ def instrWrittenRegs {R : Type} : Lin.Instr (Loc R) → List R
   | .syscall _ dst =>
     locRegs dst
   | .call _ _ dsts _ => dsts.flatMap locRegs
-  | _ => []
+  | .store .. | .storeIdx .. | .label _ | .jmp _ | .jnz .. | .jcmp .. | .ret _ | .tick _ => []
 
 /-- The registers of `calleeSaved`, in order, that a Lin function writes, parameters included. -/
 def savedRegsOf {R : Type} [BEq R] (calleeSaved : List R) (fn : Lin.Fn (Loc R)) : List R :=

@@ -1,6 +1,5 @@
 module
 
-public import Std.Tactic.Do
 
 /-!
 # Fixed-width instruction encodings
@@ -45,9 +44,8 @@ def immField (bits value : Nat) : Option (BitVec bits) :=
 /-- An unsigned immediate reads back. -/
 theorem immField_toNat {bits value : Nat} {field : BitVec bits}
     (h : immField bits value = some field) : field.toNat = value := by
-  simp only [immField] at h
-  split at h
-  · cases h; rename_i fits; simp [Nat.mod_eq_of_lt fits]
+  simp only [immField] at h; split at h
+  · cases h; simp [Nat.mod_eq_of_lt ‹_›]
   · cases h
 
 /-- A signed immediate that fits `bits + 1` bits in two's complement, as a field. -/
@@ -58,11 +56,8 @@ def simmField (bits : Nat) (value : Int) : Option (BitVec (bits + 1)) :=
 /-- A signed immediate reads back. -/
 theorem simmField_toInt {bits : Nat} {value : Int} {field : BitVec (bits + 1)}
     (h : simmField bits value = some field) : field.toInt = value := by
-  simp only [simmField] at h
-  split at h
-  · rename_i fits
-    cases h
-    rw [BitVec.toInt_ofInt]
+  simp only [simmField] at h; split at h
+  · cases h; rw [BitVec.toInt_ofInt]
     have pow : (2 : Int) ^ (bits + 1) = 2 * 2 ^ bits := by rw [Int.pow_succ]; omega
     have powNat : ((2 ^ (bits + 1) : Nat) : Int) = (2 : Int) ^ (bits + 1) := by simp
     rw [Int.bmod_eq_of_le_mul_two (by rw [powNat]; omega) (by rw [powNat]; omega)]
@@ -75,8 +70,7 @@ def scaledField (scale : Int) (bits : Nat) (offset : Int) : Option (BitVec (bits
 /-- A scaled offset reads back. -/
 theorem scaledField_toInt {scale : Int} {bits : Nat} {offset : Int} {field : BitVec (bits + 1)}
     (h : scaledField scale bits offset = some field) : scale * field.toInt = offset := by
-  simp only [scaledField] at h
-  split at h
+  simp only [scaledField] at h; split at h
   · rw [simmField_toInt h]; exact Int.mul_ediv_cancel' (Int.dvd_of_emod_eq_zero ‹_›)
   · cases h
 
@@ -134,8 +128,7 @@ theorem find?_of_holds (table : FormTable Form) {word : BitVec 32} {form : Form}
         · rfl
         · simp only [FormTable.fits, beq_iff_eq] at h
           have zero := bits_apart word (table.mask first) (table.mask form)
-          rw [h, holds] at zero
-          exact absurd zero (apart.1 form inRest)
+          rw [h, holds] at zero; exact absurd zero (apart.1 form inRest)
       rw [List.find?_cons_of_neg (by simp [notFirst])]
       exact find?_of_holds table holds apart.2 inRest
 

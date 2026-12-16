@@ -59,11 +59,8 @@ theorem run_world {L : Type} [DecidableEq L] {width : Nat} {setting : Lin.Settin
   | 0, config, _, hrun | _ + 1, config@(.returned _), _, hrun => by
     simp only [Lin.runSteps, Option.some.injEq] at hrun; exact hrun ▸ List.prefix_refl _
   | steps + 1, .running state, last, hrun => by
-    simp only [Lin.runSteps] at hrun
-    split at hrun
-    · cases hrun
-    · rename_i config hstep
-      exact (step_world appends hstep).trans (run_world appends steps config last hrun)
+    simp only [Lin.runSteps] at hrun; split at hrun; · cases hrun
+    exact (step_world appends ‹_›).trans (run_world appends steps _ last hrun)
 
 /-- A step of Lin that goes on runs an instruction that neither calls nor returns, a call or a
 system call. -/
@@ -73,12 +70,9 @@ theorem step_running_kind {L : Type} [DecidableEq L] {setting : Lin.Setting L 64
     (code[state.pc]?).any instrStraight = true ∨
       (∃ sym args dsts cCall, code[state.pc]? = some (.call sym args dsts cCall)) ∨
       ∃ args dst, code[state.pc]? = some (.syscall args dst) := by
-  unfold Lin.step at hstep
-  split at hstep
-  · cases hstep
-  · rename_i instr hget
-    rw [hget]
-    cases instr <;> simp [instrStraight] at hstep ⊢
+  unfold Lin.step at hstep; split at hstep; · cases hstep
+  rw [‹code[state.pc]? = some _›]
+  cases ‹Lin.Instr L› <;> simp [instrStraight] at hstep ⊢
 
 /-! ## The run -/
 
