@@ -13,7 +13,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lake build Millipede.Object Millipede.Tests.MachOSamples millipede-e2e >/dev/null
+lake build Millipede.Object Millipede.Tests.MachOSamples millipede-e2e millipede-link >/dev/null
+linker=.lake/build/bin/millipede-link
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -100,6 +101,22 @@ check() {
   else
     echo "  no executable answer"; n=$((n + 2))
   fi
+  if "$linker" -o "$dir/link-answer" "$dir/exit_answer.o" "$dir/start.o"; then
+    executable "$dir/link-answer" || n=$((n + $?))
+    calls "$dir/link-answer" "symbol stub for: _exit" || n=$((n + 1))
+  else
+    echo "  millipede-link failed on auto-detected Mach-O"; n=$((n + 2))
+  fi
+  if "$linker" --format macho -o "$dir/link-answer-fmt" "$dir/exit_answer.o" "$dir/start.o"; then
+    executable "$dir/link-answer-fmt" || n=$((n + $?))
+    calls "$dir/link-answer-fmt" "symbol stub for: _exit" || n=$((n + 1))
+  else
+    echo "  millipede-link failed with --format macho"; n=$((n + 2))
+  fi
+  # An import must resolve to an export of an earlier object.
+  if "$linker" -o "$dir/link-bad" "$dir/start.o" "$dir/exit_answer.o" 2>/dev/null; then
+    echo "  millipede-link accepted objects in the wrong order"; n=$((n + 1))
+  fi
   return "$n"
 }
 
@@ -114,8 +131,11 @@ for exe in countdown hello bumper multi; do
   for obj in "${objects[@]}"; do readable "$obj" || fail "$obj"; done
   lld -e _start -o "$work/e2e/lld-$exe" "${objects[@]}" || fail "ld64.lld rejects $exe"
   executable "$work/e2e/$exe" || fail "$exe"
+  "$linker" -o "$work/e2e/link-$exe" "${objects[@]}" || fail "millipede-link rejects $exe"
+  executable "$work/e2e/link-$exe" || fail "link-$exe"
 done
 calls "$work/e2e/hello" "symbol stub for: _write" "symbol stub for: __exit" || fail "hello"
+calls "$work/e2e/link-hello" "symbol stub for: _write" "symbol stub for: __exit" || fail "link-hello"
 
 seeded=0
 check "$work/seeded" seed >/dev/null 2>&1 || seeded=$?
