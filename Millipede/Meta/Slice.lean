@@ -40,6 +40,11 @@ open Lean Elab Term Meta
 term elaborator. -/
 abbrev SliceM := StateRefT Nat TermElabM
 
+/-- Scratch extension carrying the target place of each local writer whose source is a field
+chain rather than a variable, drained per statement in `Check`. -/
+initialize writerTargetExt : EnvExtension (List (Nat × Pl)) ←
+  registerEnvExtension (pure [])
+
 /-- A variable in scope, as the checks of slices and cursors see it. This is data. -/
 structure SliceVar where
   /-- the variable's unique id -/
@@ -48,9 +53,11 @@ structure SliceVar where
   ty : MTy
   /-- whether it may be assigned -/
   mutable : Bool
+  /-- the target place written by this variable when it is a local writer over a subplace -/
+  target? : Option Pl := none
 
 /-- The part of the checker of a body that the checks of slices and cursors call back. This is
-data, three functions. -/
+data, four functions. -/
 structure SliceChecker where
   /-- check an expression against an optional expected type -/
   expr : Term → Option MTy → SliceM Ex
@@ -58,6 +65,17 @@ structure SliceChecker where
   place : Term → SliceM Pl
   /-- the variable in scope with this name -/
   var? : Name → Option SliceVar
+  /-- refuse a read-only reference alias when a mutable place is required -/
+  refuse : Term → SliceM Unit := fun _ => pure ()
+
+/-- The term for a static place `p` (a variable or struct field chain without indexing), or `none`
+when `p` passes through an array element or indirect field. -/
+partial def placeTerm? : Pl → SliceM (Option Term)
+  | .var _ n _ | .deref (.var _ n _) _ => return some (mkIdent n)
+  | .field base _ f _ => do
+    let some b ← placeTerm? base | return none
+    return some (← `(($b).$(mkIdent f):ident))
+  | _ => return none
 
 instance : Nonempty SliceChecker :=
   ⟨{ expr := fun _ _ => throwError "", place := fun _ => throwError "", var? := fun _ => none }⟩
@@ -246,8 +264,9 @@ def cursorOf? (k : SliceChecker) (c : Name) : Option CursorPlaces := do
     | .window d => some (Pl.var v.id c v.ty, d)
     | .ref _ w@(.window d) => some (Pl.deref (.var v.id c v.ty) w, d)
     | _ => none
-  let d ← k.var? data
-  let data := varPlace data d
+  let data ← match v.target? with
+    | some p => some p
+    | none => varPlace data <$> k.var? data
   let ok? := if data.ty matches .slice false _ then none else
     (k.var? (cursorOk c)).filter (·.ty matches .scalar .bool | .ref true (.scalar .bool)) |>.map
       (varPlace (cursorOk c))
@@ -403,12 +422,18 @@ where
       return some [.letDecl id x (.slice false cur.data.ty.elemTy) mutable
         (.slice false cur.data lo next), narrow cur.window next hi]
     | _ =>
-      let made? : Option (Term × Name) := match e with
-        | `($s:ident) => match s.getId with
+      let made? : Option (Term × Name) ← match e with
+        | `($s:ident) => pure <| match s.getId with
           | .str base f => some (mkIdent base, .mkSimple f)
           | _ => none
-        | `($s.$f:ident) => some (s, f.getId)
-        | _ => none
+        | `($s.$f:ident) => match f.getId with
+          | .str .anonymous kind => pure (some (s, .mkSimple kind))
+          | .str pre kind => do
+            let s' ← pre.components.foldlM (init := s) fun acc c =>
+              `((($acc)).$(mkIdent c):ident)
+            pure (some (s', .mkSimple kind))
+          | _ => pure none
+        | _ => pure none
       let some (source, kind) := made? | return none
       match kind with
       | `cursor => some <$> cursorMade x e mutable source
@@ -433,16 +458,26 @@ where
   writerMade (x : Name) (e : Term) (mutable : Bool) (source : Term) (sticky : Bool) :
       SliceM (List St) := do
     unless mutable do throwErrorAt e "a writer advances, so it is bound by `let mut`"
+    k.refuse source
     let base ← k.place source
-    let (root, hi) ← match base with
-      | .var _ n (.slice true _) => pure (n, Ex.len base)
-      | .var _ n (.arr _ len) | .deref (.var _ n _) (.arr _ len) => pure (n, sizeLit len)
-      | _ => throwErrorAt source "a writer writes an exclusive slice parameter or an array variable, \
-          but this is not one"
+    let (root, hi, target?) ← match base with
+      | .var _ n (.slice true _) => pure (n, Ex.len base, none)
+      | .var _ n (.arr _ len) | .deref (.var _ n _) (.arr _ len) =>
+        pure (n, sizeLit len, none)
+      | _ =>
+        match base.ty with
+        | .arr _ len =>
+          if (← placeTerm? base).isSome then pure (base.root.1, sizeLit len, some base)
+          else throwErrorAt source "a writer writes an exclusive slice parameter or an array \
+              variable, but this is not one"
+        | _ => throwErrorAt source "a writer writes an exclusive slice parameter or an array \
+            variable, but this is not one"
     unless (k.var? root).any (·.mutable) do
       throwErrorAt source "`{root}` is not mutable; declare it with `let mut`"
     let window : MTy := .window root
     let cid ← modifyGet fun n => (n, n + 1)
+    if let some target := target? then
+      modifyEnv fun env => writerTargetExt.setState env ((cid, target) :: writerTargetExt.getState env)
     let flag ← if sticky then do
         let fid ← modifyGet fun n => (n, n + 1)
         pure [St.letDecl fid (cursorOk x) .bool true (.lit .bool 1)]
@@ -450,12 +485,13 @@ where
     return flag ++ [.letDecl cid x window true (.mk window [sizeLit 0, hi])]
 
 /-- The term that lends the slice or array a cursor reads or writes, or a sticky writer's flag, as
-an argument: a slice variable as it is, and anything else as `&mut x`. -/
+an argument: a slice variable as it is, and anything else as `&mut p`. -/
 def lendTerm (p : Pl) : SliceM Term :=
   match p with
   | .var _ n (.slice ..) => pure (mkIdent n)
-  | .var _ n _ | .deref (.var _ n _) _ => `(&mut $(mkIdent n))
-  | _ => throwError "a cursor of no variable"
+  | _ => do
+    let some t ← placeTerm? p | throwError "a cursor of no variable"
+    `(&mut $t)
 
 /-- The arguments of a call as the callee's parameters take them: an argument `&mut c` for a
 cursor parameter stands for the cursor's slice and then its window, and for a sticky writer

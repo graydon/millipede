@@ -147,10 +147,14 @@ public mp def atomic word (c : &mut Cells) : UInt64 := c.vals[0]
 #guard_msgs in
 public mp def atomic pure (v : UInt64) : Result Unit UInt64 := if v == 0 then err () else ok v
 
-/-- error: `Millipede.TestAtomic.span` is marked `atomic`, so it takes no cursor, whose final window is not of its parameter's type -/
+/--
+error: `Millipede.TestAtomic.span` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `c`; validate before the first write, and call an atomic function last or `match` on its result
+-/
 #guard_msgs in
 public mp def atomic span (c : &mut Cursor UInt8) : Result Unit Unit := do
-  if c.len == 0 then return err ()
+  if 0 < c.len then
+    c.advance 1
+    return err ()
   return ok ()
 
 /-- An inner pair of words. This is data. -/
