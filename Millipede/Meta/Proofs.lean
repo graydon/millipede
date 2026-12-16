@@ -142,24 +142,49 @@ def externBinders (g : FnDecl) : TermElabM (Array (TSyntax ``Lean.Parser.Term.fu
   (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
     `(Lean.Parser.Term.funBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
 
+/-- Shared tail of `externTriple`: wraps `resultPost` with any `Assumption`/`Post` contract,
+quantifies over `ctx`, parameters `ys` and world `__mp_w`, and proves the weakened triple from
+`generic`. -/
+def finishExternTriple (c : Name) (g : FnDecl) (ys : Array Ident)
+    (vals : Array Term) (calleeTerm name : Term) (ctx v e : Ident)
+    (enc generic resultPost resExpr : Term) (preTac : TSyntax `tactic)
+    (mkEvent : Term → TermElabM (TSyntax `tactic)) (finEnc? : Option Term) :
+    TermElabM (Option (Term × Term) × Term) := do
+  let contract := (← getEnv).contains (c ++ `Assumption)
+  let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
+    $resultPost)
+  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
+    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* $resExpr)
+  let binders ← externBinders g
+  let forallBinders ← (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
+    `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
+  let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
+    Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $(mkCIdent (c ++ `sig)) [$vals,*]
+      __mp_w $enc) True (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
+  let event ← `(by $(← mkEvent post):tactic)
+  let proved ← match contract, finEnc? with
+    | true, some fin =>
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called_finals
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) (fin := $fin) __mp_hv $e __mp_he
+        __mp_ha $ys* rfl⟩)
+    | true, none =>
+      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
+        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
+    | false, _ => pure event
+  let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
+    Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $preTac:tactic)
+      (fun $v:ident __mp_hv => $proved))
+  return (some (stmt, proof), generic)
+
 /-- The triple of a call of the extern `c`, whose declaration `g` passes byte slices, as
 `externTriple` gives it: one event of the extern's name, the result read from the answer's word,
 the bytes the call reads, which are those of the shared slices for a system call and of every
 slice for a C function, and the final bytes of each exclusive slice, which `Core.layBytes` gives
 from the answer's bytes after those of the exclusive slices before it. The call is evaluated at
 each width by the lemmas of `Core/ExternBytes.lean`. -/
-def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
+def bulkTriple (c : Name) (g : FnDecl) (ys : Array Ident) (vals : Array Term)
+    (calleeTerm name : Term) (readsAll : Bool) (b ctx v e : Ident) (sig : Ident) :
     TermElabM (Option (Option (Term × Term) × Term)) := do
-  let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
-  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
-  let (calleeTerm, name, readsAll) ← match callee with
-    | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
-        ← `(Millipede.ExternName.cfn $(quote sym)), true)
-    | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
-        ← `(Millipede.ExternName.syscall $(quote n)), false)
-    | .fn _ => return none
-  let (b, ctx, v, e) := (mkIdent `__mp_b, mkIdent `__mp_ctx, mkIdent `__mp_v, mkIdent `__mp_e)
-  let sig := mkCIdent (c ++ `sig)
   let paramYs := g.params.toArray.zip ys
   -- the exclusive slices, whose final values the call gives back after its result
   let finals := paramYs.filterMap fun ((_, ty), y) => if ty matches .slice true _ then some y else none
@@ -195,12 +220,6 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
     facts := facts.push (← `(($(vOuts[k + 1]!)).toList = Millipede.Core.layBytes ($y).toList $out))
     out ← `(List.drop ($y).toList.length $out)
   let conj ← facts.foldrM (init := result) fun f acc => `($f ∧ $acc)
-  let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
-    $conj)
-  -- an extern with a contract gives back a result that meets it where its event meets it
-  let contract := (← getEnv).contains (c ++ `Assumption)
-  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
-    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* $res)
   -- `externFinals` is read by the lemmas of byte slices rather than unfolded
   let evalExtern ← simpArgs ((effectLemmas.filter (· != ``Millipede.Core.externFinals)).push
     (c ++ `sig) ++ #[``Millipede.toNat_lt_u8, ``Millipede.toNat_le_255_u8,
@@ -212,36 +231,19 @@ def bulkTriple (c : Name) (g : FnDecl) (callee : Callee) :
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let pre ← `(tactic| ($split <;> subst __mp_h <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at *))
-  let binders ← externBinders g
-  let forallBinders ← (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
-    `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
-  let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
-    Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
-      (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
-  -- the call's result is evaluated, substituted, and read back through the encoding
-  let event ← `(by
+  let mkEvent (post : Term) : TermElabM (TSyntax `tactic) := `(tactic| (
     obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
     show $post
     revert __mp_hr __mp_he __mp_hw
     $split:tactic <;> subst __mp_h <;> intro __mp_hr __mp_he __mp_hw <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at __mp_hr <;> subst __mp_hr <;>
     simp [Millipede.Data.toVal_slice, Millipede.Effect.map_toVal_u8] at __mp_he <;>
-    exact ⟨_, __mp_hw, rfl, by simp_all⟩)
+    exact ⟨_, __mp_hw, rfl, by simp_all⟩))
   let finParts ← (← tupleParts (mkIdent `__mp_x) (finals.size - 1)).mapM fun t =>
     `(Millipede.Data.toVal $t)
-  let fin ← `(fun __mp_x => [$finParts,*])
-  let proved ← if contract && finals.isEmpty then
-      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
-        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
-    else if contract then
-      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called_finals
-        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) (fin := $fin) __mp_hv $e __mp_he
-        __mp_ha $ys* rfl⟩)
-    else pure event
-  let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
-    Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $pre:tactic)
-      (fun $v:ident __mp_hv => $proved))
-  return some (some (stmt, proof), generic)
+  let finEnc? ← if finals.isEmpty then pure none else some <$> `(fun __mp_x => [$finParts,*])
+  some <$> finishExternTriple c g ys vals calleeTerm name ctx v e enc generic conj res pre
+    mkEvent finEnc?
 
 /-- The triple of a call of the extern `c`, whose declaration is `g`, at the run's context
 `__mp_ctx`, the arguments `__mp_y0 …` and the world `__mp_w`: the statement and proof that a call
@@ -251,17 +253,18 @@ call is evaluated at each width in turn, so that the goals of a caller's proof h
 event. -/
 def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Term) × Term)) := do
   let some callee := g.extern? | return none
-  if g.params.any (·.2 matches .slice ..) then return ← bulkTriple c g callee
   let ys := (Array.range g.params.length).map fun k => mkIdent (.mkSimple s!"__mp_y{k}")
   let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
-  let (calleeTerm, name) ← match callee with
+  let (calleeTerm, name, readsAll) ← match callee with
     | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)),
-        ← `(Millipede.ExternName.cfn $(quote sym)))
+        ← `(Millipede.ExternName.cfn $(quote sym)), true)
     | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)),
-        ← `(Millipede.ExternName.syscall $(quote n)))
+        ← `(Millipede.ExternName.syscall $(quote n)), false)
     | .fn _ => return none
   let (b, ctx, v, e) := (mkIdent `__mp_b, mkIdent `__mp_ctx, mkIdent `__mp_v, mkIdent `__mp_e)
   let sig := mkCIdent (c ++ `sig)
+  if g.params.any (·.2 matches .slice ..) then
+    return ← bulkTriple c g ys vals calleeTerm name readsAll b ctx v e sig
   let enc ← `(fun ($b : $(← g.result.lean)) => (Millipede.Data.toVal $b, []))
   let generic ← `(@Millipede.Effect.extern_triple _ $ctx $calleeTerm $sig [$vals,*] __mp_w $enc
     $name (fun _ _ => rfl))
@@ -277,37 +280,20 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
       let words ← ys.mapM fun y => `(UInt8.toNat $y:ident)
       `($result ∧ ($e).call.args = [$words,*])
     else pure result
-  let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧
-    $result)
-  -- an extern with a contract gives back a result that meets it where its event meets it
-  let contract := (← getEnv).contains (c ++ `Assumption)
-  let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
-    $(mkCIdent (c ++ `Assumption)) $e → $(mkCIdent (c ++ `Post)) $ys* ($v).1)
   -- a byte parameter fits its encoding, and its word is its number
   let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig) ++ #[``Millipede.toNat_lt_u8,
     ``Millipede.toNat_le_255_u8, ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one])
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let atWidths ← `(tactic| ($split <;> subst __mp_h <;>
     simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
-  let binders ← externBinders g
-  let forallBinders ← (g.params.toArray.zipIdx).mapM fun ((_, ty), k) => do
-    `(bracketedBinder| ($(mkIdent (.mkSimple s!"__mp_y{k}")) : $(← ty.lean)))
-  let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $forallBinders* (__mp_w : Millipede.World),
-    Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $sig [$vals,*] __mp_w $enc) True
-      (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
-  let event ← `(by
+  let mkEvent (post : Term) : TermElabM (TSyntax `tactic) := `(tactic| (
     obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
     show $post
     revert __mp_hr __mp_he __mp_hw
-    $atWidths:tactic)
-  let proved ← if contract then
-      `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called
-        (enc := fun __mp_x => Millipede.Data.toVal __mp_x) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
-    else pure event
-  let proof ← `(fun ($ctx : Millipede.Core.Ctx) $binders* (__mp_w : Millipede.World) =>
-    Millipede.Effect.triple_weaken (pre' := True) $generic (fun _ => by $atWidths:tactic)
-      (fun $v:ident __mp_hv => $proved))
-  return some (some (stmt, proof), generic)
+    $atWidths:tactic))
+  let resExpr ← `(($v).1)
+  some <$> finishExternTriple c g ys vals calleeTerm name ctx v e enc generic result resExpr
+    atWidths mkEvent none
 
 /-- The `simp` arguments that show the arguments of the calls of effectful functions among
 `callees` admitted, as the arguments of `info` are, with the discharger
@@ -1102,80 +1088,63 @@ def bridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)
     tacs := tacs.push (← `(tactic| simp))
   `(tactic| ($tacs;*))
 
-/-- The tactic that proves `f.contract` of an effectful function from `f.spec` and `f.denote_eq`.
-The postcondition of `Effect.spec` is about every tuple of Lean arguments whose encodings are the
-arguments; for each, `f.spec` gives the normal form's result, which meets the postcondition with
-the events it appends, and `f.denote_eq`, applied to the agreements of the callees that call no
-extern, says that the Core meaning gives back its encoding. -/
-def effectContractTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)) :
-    CommandElabM (TSyntax `tactic) := do
+/-- The tactic that proves `f.safe` or `f.contract` of an effectful function from `f.spec` and
+`f.denote_eq`. -/
+def effectBridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall))
+    (contract : Bool) : CommandElabM (TSyntax `tactic) := do
   let xs := info.paramIdents
   let hyps := (Array.range callees.length).map fun k => mkIdent (.mkSimple s!"__mp_callee{k}")
-  let stmt := mkCIdent (info.name ++ `Contract)
+  let stmt := mkCIdent (info.name ++ if contract then `Contract else `SafeGoal)
   let coreSpec := mkCIdent (info.name ++ `coreSpec)
   let spec := mkCIdent (info.name ++ `spec)
   let denote := mkCIdent (info.name ++ `denote_eq)
-  let mut tacs : Array (TSyntax `tactic) := #[
-    ← `(tactic| unfold $stmt:ident),
-    ← `(tactic| intro width setting res hres),
-    -- the tuple of arguments, taken apart into the parameters
-    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall]),
-    ← if xs.isEmpty then `(tactic| intro _ hargs hpre) else `(tactic| intro $xs* hargs hpre)]
+  let mut tacs : Array (TSyntax `tactic) := #[← `(tactic| unfold $stmt:ident)]
+  if contract then
+    tacs := tacs ++ #[
+      ← `(tactic| intro width setting res hres),
+      -- the tuple of arguments, taken apart into the parameters
+      ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.forall]),
+      ← if xs.isEmpty then `(tactic| intro _ hargs hpre) else `(tactic| intro $xs* hargs hpre)]
+  else
+    tacs := tacs ++ #[
+      ← `(tactic| intro width setting),
+      ← `(tactic| have hreq := setting.«requires»),
+      ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq)]
+    -- the arguments, one existential at a time
+    for x in (if xs.isEmpty then #[mkIdent `__mp_unit] else xs) do
+      tacs := tacs.push (← `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq))
+    tacs := tacs.push (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
   for ((callee, call?), hyp) in callees.zip hyps.toList do
     tacs := tacs.push (← calleeAgreement info callee call? hyp)
-  let k := info.finals.length
   let r := mkIdent `__mp_nf
-  let parts ← liftTermElabM (tupleParts r (k + 1))
-  let outs := parts.pop
-  let b ← if k == 0 then pure outs[0]! else `(($(outs[0]!), $(outs[1:].toArray),*))
   tacs := tacs ++ #[
     ← `(tactic| have hadm := setting.admits),
     ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm),
-    ← `(tactic| obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
-      ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre),
-    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost),
+    ← if contract then
+        `(tactic| obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
+          ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre)
+      else
+        `(tactic| obtain ⟨$r:ident, hr, -⟩ := Millipede.Triple.option_some
+          ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre),
+    ← if contract then `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr hpost)
+      else `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr),
     ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
       (by simp only [hr, Option.isSome_some])),
-    ← `(tactic| rw [hr, Option.map_some] at hm),
-    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres),
-    ← `(tactic| subst hres),
-    ← `(tactic| exact ⟨$b, events, rfl, hev, hpost⟩)]
-  `(tactic| ($tacs;*))
-
-/-- The tactic that proves `f.safe` of an effectful function from `f.spec` and `f.denote_eq`: the
-precondition of `Effect.spec` gives Lean arguments that meet `f.Pre`, `f.spec` says that the normal
-form gives a result on them, and `f.denote_eq` that the Core meaning gives its encoding. -/
-def effectSafeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)) :
-    CommandElabM (TSyntax `tactic) := do
-  let xs := info.paramIdents
-  let hyps := (Array.range callees.length).map fun k => mkIdent (.mkSimple s!"__mp_callee{k}")
-  let coreSpec := mkCIdent (info.name ++ `coreSpec)
-  let spec := mkCIdent (info.name ++ `spec)
-  let denote := mkCIdent (info.name ++ `denote_eq)
-  let r := mkIdent `__mp_nf
-  let mut tacs : Array (TSyntax `tactic) := #[
-    ← `(tactic| unfold $(mkCIdent (info.name ++ `SafeGoal)):ident),
-    ← `(tactic| intro width setting),
-    ← `(tactic| have hreq := setting.«requires»),
-    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, Prod.exists] at hreq)]
-  -- the arguments, one existential at a time
-  for x in (if xs.isEmpty then #[mkIdent `__mp_unit] else xs) do
-    tacs := tacs.push (← `(tactic| obtain ⟨$x:ident, hreq⟩ := hreq))
-  tacs := tacs.push (← `(tactic| obtain ⟨hargs, hpre⟩ := hreq))
-  for ((callee, call?), hyp) in callees.zip hyps.toList do
-    tacs := tacs.push (← calleeAgreement info callee call? hyp)
-  tacs := tacs ++ #[
-    ← `(tactic| have hadm := setting.admits),
-    ← `(tactic| simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm),
-    ← `(tactic| obtain ⟨$r:ident, hr, -⟩ := Millipede.Triple.option_some
-      ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre),
-    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx] at hr),
-    ← `(tactic| have hm := @$denote width setting.env setting.oracle $hyps* $xs* setting.world
-      (by simp only [hr, Option.isSome_some])),
-    ← `(tactic| rw [hr, Option.map_some] at hm),
-    ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs]),
-    ← `(tactic| rw [hm]),
-    ← `(tactic| simp)]
+    ← `(tactic| rw [hr, Option.map_some] at hm)]
+  if contract then
+    let k := info.finals.length
+    let parts ← liftTermElabM (tupleParts r (k + 1))
+    let outs := parts.pop
+    let b ← if k == 0 then pure outs[0]! else `(($(outs[0]!), $(outs[1:].toArray),*))
+    tacs := tacs ++ #[
+      ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs, hm, Option.some.injEq] at hres),
+      ← `(tactic| subst hres),
+      ← `(tactic| exact ⟨$b, events, rfl, hev, hpost⟩)]
+  else
+    tacs := tacs ++ #[
+      ← `(tactic| simp only [Millipede.Core.Fn.Setting.ctx, hargs]),
+      ← `(tactic| rw [hm]),
+      ← `(tactic| simp)]
   `(tactic| ($tacs;*))
 
 /-- Prove `f.pre_of_isSome` of a function with a normal form: by the test the normal form starts
@@ -1230,7 +1199,7 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
     let safeGoal := pure (Lean.mkConst (info.name ++ `SafeGoal))
     let mut tacs := #[]
     if denoteProved && specProved then
-      tacs := tacs.push (← if info.effectful then effectSafeTactic info.toFnDecl calleeDecls
+      tacs := tacs.push (← if info.effectful then effectBridgeTactic info.toFnDecl calleeDecls false
         else bridgeTactic info.toFnDecl calleeDecls .safeBySpec)
     -- without an `ensures` clause the triple is `f.spec` itself, whose proof has just failed
     if let (true, some triple) := (denoteProved && !info.effectful && info.hasEnsures, triple?) then
@@ -1250,7 +1219,7 @@ def proveCore (info : LocalFn) (callees : List Name) (triple? : Option (TSyntax 
   if !(← hasTheorem contractName) then
     if info.effectful && info.hasNormalForm && denoteProved && specProved then
       if let some msg ← tryProve contractName contractGoal
-          (← effectContractTactic info.toFnDecl calleeDecls) then
+          (← effectBridgeTactic info.toFnDecl calleeDecls true) then
         left := left ++ [msg]
     else if info.effectful && !info.hasNormalForm && !info.hasEnsures then
       -- the postcondition of a function that promises nothing is `True`

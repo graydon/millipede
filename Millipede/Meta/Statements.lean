@@ -3,10 +3,6 @@ module
 public import Millipede.Core.SemProofs
 public import Millipede.Meta.Data
 public meta import Millipede.Meta.Data
-public import Millipede.Meta.Linear
-public meta import Millipede.Meta.Linear
-public import Millipede.Meta.Foreign
-public meta import Millipede.Meta.Foreign
 public import Millipede.Meta.Translate
 public meta import Millipede.Meta.Translate
 
@@ -245,13 +241,6 @@ def premisesOf (env : Environment) (info : LocalFn) : List Translate.Premise :=
     | none => [{ fn := c }]
 
 /-! ## The statements as terms -/
-
-/-- The Lean type that stands for the Millipede type `ty`, elaborated where the names it mentions,
-the parameters of a generic function and the slice of a final value, are local variables. -/
-def MTy.leanExpr (ty : MTy) : TermElabM Expr := do
-  let e ← elabType (← ty.lean)
-  synthesizeSyntheticMVarsNoPostponing
-  instantiateMVars e
 
 /-- A binder name that no name of the user's can capture, `base✝`, which prints as the binder of
 a hole or an anonymous instance does. -/

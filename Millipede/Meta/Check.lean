@@ -524,6 +524,29 @@ partial def needsExpected (stx : Term) : Bool :=
   | `(&$p) => needsExpected p && anonCtor? p
   | _ => false
 
+/-- The scalar conversion for member `f` on scalar `s`: `some none` when `toUsize` is a no-op on
+`usize`, `some (some (op, target))` for a supported conversion, or `none` otherwise. -/
+def scalarConv? (f : Name) (s : Core.Scalar) :
+    Option (Option (UnOp × Core.Scalar)) :=
+  if s == .bool then none
+  else if f == `toUsize && s == .usize then some none
+  else
+    let target? : Option (Core.Scalar × Option UnOp) := match f with
+      | `toUsize => some (.usize, some .toUsize)
+      | `toUInt64 => some (.u64, some .toU64)
+      | `toUInt8 => some (.u8, some .toU8)
+      | `toInt64 => some (.i64, none)
+      | `toUInt32 => some (.u32, none)
+      | `toInt32 => some (.i32, none)
+      | _ => none
+    target?.bind fun (target, narrowOp?) =>
+      if s == target then none
+      else
+        let op := match narrowOp?, s with
+          | some op, .usize | some op, .u64 | some op, .u8 => op
+          | _, _ => .conv target
+        some (some (op, target))
+
 mutual
 
 /-- Check the application of a constructor: a structure's `mk`, or a constructor of an enum or
@@ -835,13 +858,7 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
         e ← applyMember id e c
       return e
     if let some baseEx ← constLiteral? (mkIdentFrom id base) none (forConv := true) then
-      let mut e : Ex := baseEx
-      for c in comps.drop (comps.length - k) do
-        e ← applyMember id e c
-      if let .lit .usize v := e then
-        unless v < scalarBound .usize || (← sizeParamName? v).isSome do
-          throwErrorAt id "the numeral {v} does not fit in {(MTy.scalar .usize).display}"
-      return e
+      return ← applyConstConv id baseEx (comps.drop (comps.length - k))
   if let some e ← constLiteral? id expected then
     return e
   if let some e ← ctorApp? ctx id #[] expected then
@@ -849,6 +866,14 @@ partial def checkIdent (ctx : CheckCtx) (id : Ident) (expected : Option MTy) : C
   if let some n ← (try sizeHole? (← elabTerm id none) catch _ => pure none) then
     return ← scalarLit id .usize n
   throwErrorAt id "unknown variable `{name}`"
+
+/-- Apply member conversions to a constant literal, then enforce `usize` bounds. -/
+partial def applyConstConv (ref : Syntax) (base : Ex) (members : List Name) : CheckM Ex := do
+  let e ← members.foldlM (applyMember ref) base
+  if let .lit .usize v := e then
+    unless v < scalarBound .usize || (← sizeParamName? v).isSome do
+      throwErrorAt ref "the numeral {v} does not fit in {(MTy.scalar .usize).display}"
+  return e
 
 /-- Check `e.f` for an expression `e`. -/
 partial def checkMember (ctx : CheckCtx) (stx : Term) (e : Term) (f : Name) : CheckM Ex := do
@@ -860,11 +885,7 @@ partial def checkMember (ctx : CheckCtx) (stx : Term) (e : Term) (f : Name) : Ch
   if let `($id:ident) := inner then
     if ctx.find? id.getId |>.isNone then
       if let some baseEx ← constLiteral? id none (forConv := true) then
-        let res ← applyMember stx baseEx f
-        if let .lit .usize v := res then
-          unless v < scalarBound .usize || (← sizeParamName? v).isSome do
-            throwErrorAt stx "the numeral {v} does not fit in {(MTy.scalar .usize).display}"
-        return res
+        return ← applyConstConv stx baseEx [f]
   let e ← checkExpr ctx e none
   applyMember stx e f
 
@@ -874,37 +895,12 @@ partial def applyMember (stx : Syntax) (e : Ex) (f : Name) : CheckM Ex := do
     | .ref _ t => t
     | t => t
   match f, ty with
-  | `toUsize, .scalar .usize => return e
-  | `toUsize, .scalar .u64 => return mkUnConv .toUsize .u64 .usize e
-  | `toUsize, .scalar .u8 => return mkUnConv .toUsize .u8 .usize e
-  | `toUInt64, .scalar .usize => return mkUnConv .toU64 .usize .u64 e
-  | `toUInt64, .scalar .u8 => return mkUnConv .toU64 .u8 .u64 e
-  | `toUInt8, .scalar .usize => return mkUnConv .toU8 .usize .u8 e
-  | `toUInt8, .scalar .u64 => return mkUnConv .toU8 .u64 .u8 e
-  | `toInt64, .scalar .u64 => return mkUnConv (.conv .i64) .u64 .i64 e
-  | `toInt64, .scalar .usize => return mkUnConv (.conv .i64) .usize .i64 e
-  | `toUInt64, .scalar .i64 => return mkUnConv (.conv .u64) .i64 .u64 e
-  | `toUInt64, .scalar .u32 => return mkUnConv (.conv .u64) .u32 .u64 e
-  | `toUsize, .scalar .i64 => return mkUnConv (.conv .usize) .i64 .usize e
-  | `toUInt32, .scalar .u64 => return mkUnConv (.conv .u32) .u64 .u32 e
-  | `toInt64, .scalar .i32 => return mkUnConv (.conv .i64) .i32 .i64 e
-  | `toInt32, .scalar .i64 => return mkUnConv (.conv .i32) .i64 .i32 e
-  | `toUInt32, .scalar .u8 => return mkUnConv (.conv .u32) .u8 .u32 e
-  | `toUInt32, .scalar .usize => return mkUnConv (.conv .u32) .usize .u32 e
-  | `toUInt32, .scalar .i64 => return mkUnConv (.conv .u32) .i64 .u32 e
-  | `toUInt32, .scalar .i32 => return mkUnConv (.conv .u32) .i32 .u32 e
-  | `toInt32, .scalar .u8 => return mkUnConv (.conv .i32) .u8 .i32 e
-  | `toInt32, .scalar .u32 => return mkUnConv (.conv .i32) .u32 .i32 e
-  | `toInt32, .scalar .u64 => return mkUnConv (.conv .i32) .u64 .i32 e
-  | `toInt32, .scalar .usize => return mkUnConv (.conv .i32) .usize .i32 e
-  | `toInt64, .scalar .u8 => return mkUnConv (.conv .i64) .u8 .i64 e
-  | `toInt64, .scalar .u32 => return mkUnConv (.conv .i64) .u32 .i64 e
-  | `toUInt64, .scalar .i32 => return mkUnConv (.conv .u64) .i32 .u64 e
-  | `toUsize, .scalar .u32 => return mkUnConv (.conv .usize) .u32 .usize e
-  | `toUsize, .scalar .i32 => return mkUnConv (.conv .usize) .i32 .usize e
-  | `toUInt8, .scalar .u32 => return mkUnConv (.conv .u8) .u32 .u8 e
-  | `toUInt8, .scalar .i32 => return mkUnConv (.conv .u8) .i32 .u8 e
-  | `toUInt8, .scalar .i64 => return mkUnConv (.conv .u8) .i64 .u8 e
+  | _, .scalar s =>
+    if let some conv := scalarConv? f s then
+      return match conv with
+        | some (op, target) => mkUnConv op s target e
+        | none => e
+    throwErrorAt stx "`{f}` does not apply to a value of type {ty.display}"
   | `len, .slice .. => return .len (← exToPlace stx e)
   | _, .struct head _ =>
     -- a field of the structure, or of a parent that `extends` embeds
@@ -979,14 +975,11 @@ partial def checkApp (ctx : CheckCtx) (stx : Term) (f : Ident) (args : Array Ter
     return .minLit a s n
   if callee? == some ``Millipede.mulHi && args.size == 2 then
     return ← arith ctx .mulHi args[0]! args[1]! expected
-  if callee? == some ``Millipede.bitsToInt64 && args.size == 1 then
-    return .un (.convW .i64) .u64 .i64 (← checkExpr ctx args[0]! (some (.scalar .u64)))
-  if callee? == some ``Millipede.bitsToUInt64 && args.size == 1 then
-    return .un (.convW .u64) .i64 .u64 (← checkExpr ctx args[0]! (some (.scalar .i64)))
-  if callee? == some ``Millipede.bitsToInt32 && args.size == 1 then
-    return .un (.convW .i32) .u32 .i32 (← checkExpr ctx args[0]! (some (.scalar .u32)))
-  if callee? == some ``Millipede.bitsToUInt32 && args.size == 1 then
-    return .un (.convW .u32) .i32 .u32 (← checkExpr ctx args[0]! (some (.scalar .i32)))
+  for (fn, src, dst) in [(``Millipede.bitsToInt64, .u64, .i64),
+      (``Millipede.bitsToUInt64, .i64, .u64), (``Millipede.bitsToInt32, .u32, .i32),
+      (``Millipede.bitsToUInt32, .i32, .u32)] do
+    if callee? == some fn && args.size == 1 then
+      return .un (.convW dst) src dst (← checkExpr ctx args[0]! (some (.scalar src)))
   if callee? == some ``Millipede.replace then
     throwErrorAt stx "`replace p e` is the right side of a `let`, which binds the old value"
   if callee? == some ``Millipede.Q.conv && args.size == 1 then
@@ -1066,13 +1059,6 @@ def bindLets (ctx : CheckCtx) (sts : List St) : CheckCtx :=
   sts.foldl (init := ctx) fun ctx st => match st with
     | .letDecl id name ty mutable _ => ctx.push { id, name, ty, mutable }
     | _ => ctx
-
-/-- The root variable of a place. -/
-def Pl.root : Pl → Name × Nat
-  | .var id name _ => (name, id)
-  | .field base .. => base.root
-  | .index base .. => base.root
-  | .deref base _ => base.root
 
 mutual
 
@@ -1482,7 +1468,6 @@ partial def hasReturn (b : List St) : Bool :=
     | .ite _ t e => hasReturn t || hasReturn e
     | .loop _ _ _ _ _ _ body => hasReturn body
     | .matchEnum _ arms => arms.any fun | .mk _ _ _ _ body => hasReturn body
-    | .switch _ cases dflt => cases.any (hasReturn ·.2) || hasReturn dflt
     | _ => false
 
 end
@@ -1521,8 +1506,6 @@ partial def blockCallees (b : List St) : List Name :=
     | .ite c t e => c.callees ++ blockCallees t ++ blockCallees e
     | .loop _ _ _ lo hi _ body => lo.callees ++ hi.callees ++ blockCallees body
     | .matchEnum scrut arms => scrut.callees ++ arms.flatMap fun | .mk _ _ _ _ b => blockCallees b
-    | .switch scrut cases dflt =>
-      scrut.callees ++ cases.flatMap (blockCallees ·.2) ++ blockCallees dflt
     | _ => []
 
 end Millipede.Meta

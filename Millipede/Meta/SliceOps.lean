@@ -114,6 +114,7 @@ reads it by `Window.mk?_spec` rather than by its definition. -/
 def Window.mk? {lo₀ hi₀ : Nat} (lo hi : usize) : Option (Window lo₀ hi₀) :=
   Op.ghost _ fun h => pure ⟨lo, hi, h⟩
 
+set_option experimental.vcgen true in
 open Std.WP in
 /-- A window built from its bounds has those bounds. `vcgen` reads a window built by this triple,
 so the window is a variable with these equations: unfolded, the window would be a structure that
@@ -295,6 +296,7 @@ def spanWrite {α : Type} {n : Nat} (a : Arr α n) (sp : Span) (new : Slice α) 
     Option (Arr α n) :=
   splice a sp.start (sp.start + sp.len) new.toVector
 
+set_option experimental.vcgen true in
 open Std.WP in
 /-- The array a call gives back for an exclusive slice is the array it lent with the slice's
 elements replaced, and the slice's elements alone when the span is the whole array, as it is for a
@@ -309,6 +311,7 @@ one slice would double the terms of the proof with each call. -/
   vcgen [spanWrite, splice]
   all_goals grind [Slice.toList_toVector]
 
+set_option experimental.vcgen true in
 open Std.WP in
 /-- The elements a call passes for a slice are those of its span, and all the array's when the span
 is the whole array. The case of the whole array keeps `take` and `drop` out of the proofs of

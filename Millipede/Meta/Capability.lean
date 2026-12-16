@@ -204,9 +204,6 @@ partial def eraseSt : St → EraseM (List St)
   | .matchEnum scrut arms => do
     let arms ← arms.mapM fun | .mk c id x ty body => return .mk c id x ty (← eraseBlock body)
     return [.matchEnum (← eraseEx scrut) arms]
-  | .switch scrut cases dflt => do
-    let cases ← cases.mapM fun (v, body) => return (v, ← eraseBlock body)
-    return [.switch (← eraseEx scrut) cases (← eraseBlock dflt)]
   | st => pure [st]
 
 /-- A block with its tokens erased. -/

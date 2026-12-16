@@ -1,10 +1,12 @@
 module
 
 public import Millipede.Meta.Indices
+public import Millipede.Meta.Generic
 public import Millipede.Meta.Capability
 public import Millipede.Meta.Slice
 public import Millipede.Meta.Labeled
 public meta import Millipede.Meta.Indices
+public meta import Millipede.Meta.Generic
 public meta import Millipede.Meta.Capability
 public meta import Millipede.Meta.Slice
 public meta import Millipede.Meta.Labeled
@@ -385,11 +387,6 @@ def leave (cx : LabelCx) : LabelM Unit := do
 
 end LabelCx
 
-/-- The root variable of a place, with its name. -/
-def plRoot : Pl → Name × Nat
-  | .var id name _ => (name, id)
-  | .field base .. | .index base .. | .deref base _ => plRoot base
-
 /-- How an operation is written, for a message. -/
 def opShown : BinOp → String
   | .div => "/"
@@ -434,7 +431,7 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
   | .proj e .. => exLabel cx e
   | .replace p e => do
     let old ← placeLabel cx p
-    writePlace cx p (← exLabel cx e) m!"the value `replace` writes into `{(plRoot p).1}`"
+    writePlace cx p (← exLabel cx e) m!"the value `replace` writes into `{p.root.1}`"
     pure old
   | .slice _ p lo hi => do
     let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
@@ -463,7 +460,7 @@ partial def indexLabel (cx : LabelCx) : Pl → LabelM Lbl
 
 /-- The label of the value of a place: its root's and its indices'. -/
 partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
-  cx.join (← cx.varLabel (plRoot p).2) (← indexLabel cx p)
+  cx.join (← cx.varLabel p.root.2) (← indexLabel cx p)
 
 /-- The label of the length of the slice place `p`. A flow sees the least label for a slice
 variable, and constant-time mode sees the least label for a parameter, whose length its caller
@@ -491,7 +488,7 @@ partial def argLenLabel (cx : LabelCx) (e : Ex) : LabelM Lab := do
 /-- Write a value of label `l` into the place `p`, at the program counter now. -/
 partial def writePlace (cx : LabelCx) (p : Pl) (l : Lbl) (what : MessageData) : LabelM Unit := do
   let l ← cx.join l (← cx.join (← cx.pcNow) (← indexLabel cx p))
-  cx.raise (plRoot p).2 l what
+  cx.raise p.root.2 l what
 
 /-- The label of a call's result, with the checks of its arguments against the callee's
 declaration. Each label variable of the callee takes the join of the labels of the arguments at
@@ -515,7 +512,7 @@ partial def callLabel (cx : LabelCx) (fn : Name) (args : List Ex) : LabelM Lbl :
     let target ← at_ sig.params[k]?.join (sig.paramVars[k]?.getD [])
     match arg with
     | .borrow true p | .slice true p .. =>
-      let root := (plRoot p).1
+      let root := p.root.1
       cx.flows m!"`{root}`, lent to `{fn}`," l target
       -- what an extern writes comes from its answer, which may depend on all it is given
       let written ← if decl.extern?.isSome then cx.join target result else pure target
@@ -566,7 +563,7 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
       let bounds ← cx.join (← exLabel cx lo) (← exLabel cx hi)
       modify fun s => { s with lens := s.lens.insert id bounds }
   | .assign p rhs => do
-    writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{(plRoot p).1}`"
+    writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{p.root.1}`"
   | .ite c t e => do
     let lc ← exLabel cx c
     cx.constant m!"the condition of an `if`" lc
@@ -597,12 +594,6 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
       let .mk _ id _ _ body := arm
       cx'.raise id (← cx'.pcNow) m!"the payload of a `match`"
       blockLabels cx' value body
-  | .switch scrut cases dflt => do
-    let ls ← exLabel cx scrut
-    cx.constant m!"the value a `match` takes apart" ls
-    let cx' ← cx.under ls
-    for (_, body) in cases do blockLabels cx' value body
-    blockLabels cx' value dflt
   | .require .. => pure ()
 
 /-- Walk a block. With `value`, its last statement gives the result. -/
@@ -671,8 +662,6 @@ partial def stripSt : St → St
   | .expr e => .expr (stripEx e)
   | .matchEnum scrut arms =>
     .matchEnum (stripEx scrut) (arms.map fun | .mk c id x ty body => .mk c id x ty (body.map stripSt))
-  | .switch scrut cases dflt =>
-    .switch (stripEx scrut) (cases.map fun (v, b) => (v, b.map stripSt)) (dflt.map stripSt)
   | .require pre args => .require pre (args.map stripEx)
   | st => st
 end
@@ -691,7 +680,6 @@ partial def claimLets (sts : List St) : StateM (List (Name × List Expr)) (List 
     | .ite _ t e => return (← claimLets t) ++ (← claimLets e)
     | .loop _ _ _ _ _ _ body => claimLets body
     | .matchEnum _ arms => arms.flatMapM fun | .mk _ _ _ _ body => claimLets body
-    | .switch _ cases dflt => return (← cases.flatMapM (claimLets ·.2)) ++ (← claimLets dflt)
     | _ => return []
 
 /-- What `checkLabels` reads of an `mp def`. This is data. -/

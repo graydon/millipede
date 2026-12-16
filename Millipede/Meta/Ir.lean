@@ -302,9 +302,6 @@ inductive St where
   /-- `match` on a value of an enum type; each arm is a constructor, the unique id and name of
   its payload variable, and its block, in the order of the constructors -/
   | matchEnum (scrut : Ex) (arms : List MatchArm)
-  /-- a `switch` on a scalar against numerals, with a last arm `_`, which `Check` does not build: a
-  `match` on a scalar is a chain of `if`s, which the typed terms of `Translate` cover -/
-  | switch (scrut : Ex) (cases : List (Nat × List St)) (dflt : List St)
   /-- the obligation that the Lean predicate `pre` holds of the values of `args`, which runs no
   code; an accessor's precondition at a use of the accessor -/
   | require (pre : Name) (args : List Ex)
@@ -352,6 +349,11 @@ partial def Pl.ty : Pl → MTy
   | .index _ _ ty => ty
   | .deref _ ty => ty
 end
+
+/-- The root variable of a place, with its name and unique id. -/
+def Pl.root : Pl → Name × Nat
+  | .var id name _ => (name, id)
+  | .field base .. | .index base .. | .deref base _ => base.root
 
 /-! ## Building the Core term -/
 
@@ -507,10 +509,6 @@ partial def genStmt (g : GenEnv) : St → Exp
       (let g := g.push
        .matchEnum (.var (g.depth - 1)) (ExpList.ofList (arms.map fun
          | .mk _ id _ _ body => genBlock (g.bind id) body)))
-  | .switch scrut cases dflt =>
-    genAtom g scrut fun g a =>
-      .switch a (cases.map (·.1)) (ExpList.ofList (cases.map fun c => genBlock g c.2))
-        (genBlock g dflt)
 end
 
 /-- Turn a level into an index at depth `depth`. -/

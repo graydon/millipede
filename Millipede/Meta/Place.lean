@@ -102,7 +102,6 @@ partial def allStmts (b : List St) : List St :=
     | .ite _ t e => allStmts t ++ allStmts e
     | .loop _ _ _ _ _ _ body => allStmts body
     | .matchEnum _ arms => arms.flatMap fun (.mk _ _ _ _ body) => allStmts body
-    | .switch _ cases dflt => cases.flatMap (allStmts ·.2) ++ allStmts dflt
     | _ => []
 
 /-- The names a block binds, in it and in the blocks inside it. -/

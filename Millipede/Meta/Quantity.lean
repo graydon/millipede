@@ -1,7 +1,8 @@
 module
 
-public import Millipede.Meta.Indices
-public meta import Millipede.Meta.Indices
+public import Millipede.Meta.Ir
+public import Millipede.Meta.Units
+public meta import Millipede.Meta.Ir
 
 /-!
 # Arithmetic on quantities

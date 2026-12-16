@@ -135,6 +135,9 @@ def elabTypeAt (stx : Term) : TermElabM Expr := withRef stx <| withoutErrToSorry
   synthesizeSyntheticMVarsNoPostponing
   instantiateMVars e
 
+/-- The Lean type of a Millipede type, elaborated in the current local context. -/
+def MTy.leanExpr (ty : MTy) : TermElabM Expr := do elabTypeAt (← ty.lean)
+
 /-- The name of the flag of the sticky writer `w`, `w_ok`. -/
 def cursorOk (c : Name) : Name := .mkSimple s!"{c}_ok"
 
@@ -317,14 +320,10 @@ where
     if exclusive then
       if base.ty matches .slice false _ then
         throwErrorAt a "an exclusive slice is cut only from an array or an exclusive slice"
-      let root := placeRoot base
+      let root := base.root.1
       unless (k.var? root).any (·.mutable) do
         throwErrorAt a "`{root}` is not mutable; declare it with `let mut`"
     return .slice exclusive base (← k.expr lo (some .usize)) (← k.expr hi (some .usize))
-  /-- The name of the root variable of a place. -/
-  placeRoot : Pl → Name
-    | .var _ name _ => name
-    | .field base .. | .index base .. | .deref base _ => placeRoot base
 
 /-- The window `lo...<hi` assigned to the cursor whose window is `window`. -/
 def narrow (window : Pl) (lo hi : Ex) : St :=

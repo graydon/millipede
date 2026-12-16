@@ -755,7 +755,6 @@ partial def assignedIn (b : List St) : List (Nat × String) :=
     | .letDecl _ _ _ _ rhs | .expr rhs | .ret rhs => lentIn rhs
     | .matchEnum scrut arms =>
       lentIn scrut ++ arms.flatMap fun | .mk _ _ _ _ body => assignedIn body
-    | .switch scrut cases dflt => lentIn scrut ++ cases.flatMap (assignedIn ·.2) ++ assignedIn dflt
     | .require _ args => args.flatMap lentIn
     | .brk | .cont => []
 
@@ -1313,7 +1312,6 @@ partial def trStmt (g : Env) (tail : Bool) : St → TM TExp
         (← trLoop g' loop { lo, hi := litAtom s n, stop? := some (·.varAtom g.depth) })
   | loop@(.loop _ _ _ lo hi _ _) =>
     trAtom g lo fun g lo => trAtom g hi fun g hi => trLoop g loop { lo, hi }
-  | _ => throwError "a typed term does not cover this statement"
 
 /-- The typed term of a loop with the bounds `bounds`. -/
 partial def trLoop (g : Env) (loop : St) (bounds : LoopBounds) : TM TExp := do
