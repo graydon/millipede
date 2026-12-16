@@ -64,28 +64,26 @@ theorem loadIdx_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachS
   simp only [selectLoadIdx, bind, Except.bind, pure, Except.pure] at selected
   split at selected <;> simp only [Except.ok.injEq, reduceCtorEq] at selected
   obtain rfl := disp_ok ‹_›; subst selected
-  have dstOk := dstOk_spot ok
-  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok dstOk
+  obtain ⟨resNotRsp, resOk⟩ := resultReg_ok (dstOk_spot ok)
   obtain ⟨mid, ran, held1, held2, writes⟩ := run_baseIndex body.defined bOk iOk bHeld iHeld
-  have machLoad : mid.load width.bytes (idxMem (ctx.src b) (ctx.src i) scale offset) =
-      some value := by
-    have defined : ∀ a, mid.undef a = false := writes.defined body.defined
-    simp [MachState.load, MachState.loadAt, idxMem, idx_addr held1 held2, writes_mem writes,
-      load, MachState.anyUndef, defined]
-  refine finish_runs body dstOk ⟨?_, ⟨{ mid.setReg (resultReg (ctx.spot dst)) value with
-    rip := mid.rip }, ?_, patDone_of (writes_trans writes
-    (writes_rip (writes_setReg mid (resultReg (ctx.spot dst)) value) _)) (fun r hr => ?_)
-      (dstOk_ne_rsp dstOk _ · rfl), by simp [MachState.setReg]⟩, resOk⟩
-  · have := toReg_keepsRsp (ctx.src b) (by decide : Reg.r11 ≠ .rsp)
-    have := toReg_keepsRsp (ctx.src i) (by decide : Reg.r10 ≠ .rsp)
-    cases width <;> simp_all [loadInstr, keepsRsp]
-  · rw [run_append, ran, Option.bind_some]
-    cases width <;> simp_all [loadInstr, execPlain, Width.bytes]
-  · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl
-    · exact .inr (.inl rfl)
-    · exact .inl rfl
-    · exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr)
+  have k1 : KRun ((toReg .r11 (ctx.src b)).code ++ (toReg .r10 (ctx.src i)).code) [.r11, .r10] []
+      state mid := ⟨by simp [toReg_keepsRsp], ran, writes⟩
+  have defined : ∀ a, mid.undef a = false := k1.writes.defined body.defined
+  have mem1 : mid.mem = state.mem := k1.writes.mem_eq
+  have machLoad : mid.load width.bytes (idxMem (ctx.src b) (ctx.src i) scale offset) = some value := by
+    simp [MachState.load, MachState.loadAt, idxMem, idx_addr held1 held2, mem1, load,
+      MachState.anyUndef, defined]
+  have k := k1.append (KRun.setReg (loadInstr width (resultReg (ctx.spot dst))
+      (idxMem (ctx.src b) (ctx.src i) scale offset)) mid (resultReg (ctx.spot dst)) value mid.flags
+    (by cases width <;> simp [loadInstr, keepsRsp, resNotRsp])
+    (by cases width <;> (simp [Width.bytes] at machLoad; simp [loadInstr, execPlain, machLoad]; rfl)))
+  simpa [List.append_assoc] using finish_runs body (dstOk_spot ok) ⟨k.keeps, ⟨_, k.ran,
+    patDone_of k.writes (fun r hr => by
+      simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
+      rcases hr with (rfl | rfl) | rfl <;> first | exact .inr (.inl rfl) | exact .inl rfl |
+        exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr))
+      (fun e => dstOk_ne_rsp (dstOk_spot ok) _ e rfl),
+    by simp [MachState.setReg]⟩, resOk⟩
 
 /-- **An indexed store writes the memory as Lin's does**, and changes only scratch registers. -/
 theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (width : Width)
@@ -106,79 +104,54 @@ theorem storeIdx_runs (ctx : SelCtx) (base : BitVec 64) (state : MachState) (wid
   split at selected; · simp only [reduceCtorEq] at selected
   obtain rfl := disp_ok ‹_›
   obtain ⟨m1, ran1, held1, held2, writes1⟩ := run_baseIndex body.defined bOk iOk bHeld iHeld
+  have k1 : KRun ((toReg .r11 (ctx.src b)).code ++ (toReg .r10 (ctx.src i)).code) [.r11, .r10] []
+      state m1 := ⟨by simp [toReg_keepsRsp], ran1, writes1⟩
   obtain ⟨writable, rfl⟩ := SelTarget.storeWord_some.mp store
+  have finishStore : ∀ {pre : List Instr} {regs : List Reg} {m : MachState} {addrMem : Mem}
+      {r : Reg}, KRun pre regs [] state m → (∀ r' ∈ regs, r' ∈ scratchRegs) →
+      m.regs r = some value →
+      m.addr addrMem = some (Lin.indexedAddr x y scale offset) →
+      ∃ next, target.Straight (pre ++ [storeInstr width addrMem r]) state next ∧
+        next.mem = state.mem.writeNat (Lin.indexedAddr x y scale offset) width.bytes value.toNat ∧
+        (∀ a, next.undef a = false) ∧
+        ∃ regs : List Reg, target.RegWrites regs state next ∧ ∀ r' ∈ regs, r' ∈ scratchRegs := by
+    intro pre regs m addrMem r kp regSub rHeld mAddr
+    have memM : m.mem = state.mem := kp.writes.mem_eq
+    have stores : m.store width.bytes addrMem value =
+        some (stored m width.bytes (Lin.indexedAddr x y scale offset) value) := by
+      simp only [MachState.store, mAddr, Option.bind_eq_bind, Option.bind_some]
+      exact storeAt_some value (memM ▸ writable)
+    have all := kp.append (KRun.store (count := width.bytes) (storeInstr width addrMem r) m
+      (by cases width <;> decide) (Lin.indexedAddr x y scale offset) value
+      (by cases width <;> simp [storeInstr, keepsRsp])
+      (by cases width <;> (simp [Width.bytes] at stores
+                           simp [storeInstr, execPlain, rHeld, stores, Width.bytes])))
+    exact ⟨_, all.straight, by simp [memM], all.writes.defined body.defined, regs,
+      ⟨kp.writes.regs, kp.writes.defRegs, kp.writes.world, kp.writes.exitStatus⟩, regSub⟩
   split at selected
-  · -- the word in a register: one store through `[base + index * 2^scale + disp]`
-    rename_i r srcIs
+  · rename_i r srcIs
     simp only [Except.ok.injEq] at selected; subst selected
     have ne := src_reg_ok srcOk r srcIs
     have rHeld : m1.regs r = some value := by
-      have := (srcValue_kept writes1 body.defined (fun r' e => by
+      have := (srcValue_kept k1.writes body.defined (fun r' e => by
         rw [srcIs] at e; cases e; simp [ne.2.1, ne.2.2]) (by decide)).trans srcHeld
       simpa [srcIs, SelTarget.srcValue, SelTarget.spotValue, target] using this
-    have stores : m1.store width.bytes (idxMem (ctx.src b) (ctx.src i) scale offset) value =
-        some (m1.stored width.bytes (Lin.indexedAddr x y scale offset) value) := by
-      simp only [MachState.store, idxMem, idx_addr held1 held2, Option.bind_eq_bind,
-        Option.bind_some]
-      exact storeAt_some value (by rw [writes_mem writes1]; exact writable)
-    refine ⟨{ stored m1 width.bytes (Lin.indexedAddr x y scale offset) value with rip := m1.rip },
-      straight_of_run ?_ ?_, by simp [stored, writes_mem writes1], fun a' => ?_, [.r11, .r10],
-      ⟨writes1.regs, writes1.defRegs, writes1.world, writes1.exitStatus⟩, by simp [scratchRegs]⟩
-    · have := toReg_keepsRsp (ctx.src b) (by decide : Reg.r11 ≠ .rsp)
-      have := toReg_keepsRsp (ctx.src i) (by decide : Reg.r10 ≠ .rsp)
-      cases width <;> simp_all [storeInstr, keepsRsp]
-    · rw [run_append, ran1, Option.bind_some]
-      cases width <;> simp only [Width.bytes] at stores <;>
-        simp [storeInstr, execPlain, Width.bytes, rHeld, stores]
-    · simp only [stored, MachState.markBytes]
-      split
-      · rfl
-      · exact writes1.defined body.defined a'
+    simpa [List.append_assoc] using finishStore k1 (by simp [scratchRegs]) rHeld
+      (by simpa [idxMem] using idx_addr held1 held2)
   simp only [Except.ok.injEq] at selected; subst selected
-  -- `lea` puts the address in `r11`
   let addr : Nat := Lin.indexedAddr x y scale 0
-  have leaAddr : m1.addr (idxMem (ctx.src b) (ctx.src i) scale 0) = some addr := by
-    simpa [idxMem] using idx_addr (offset := 0) held1 held2
-  let m2 : MachState := { m1.setReg .r11 (BitVec.ofNat 64 addr) with rip := m1.rip }
-  have writes2 : target.Writes ([.r11] : List Reg) [] m1 m2 :=
-    writes_rip (writes_setReg m1 .r11 _) _
-  -- the word into `r10` or its register
-  have srcKept : target.srcValue m2 (ctx.src src) = some value := by
-    refine (srcValue_kept (writes_trans writes1 writes2) body.defined (fun r e => ?_)
-      (by decide)).trans srcHeld
-    have := src_reg_ok srcOk r e
-    simp [this.2.1, this.2.2]
-  obtain ⟨m3, ran3, held3, writes3⟩ := run_toReg .r10 (ctx.src src) srcKept
-  have writes := writes_trans (writes_trans writes1 writes2) writes3
+  have k2 := KRun.setReg (.lea .r11 (idxMem (ctx.src b) (ctx.src i) scale 0)) m1 .r11
+    (BitVec.ofNat 64 addr) m1.flags (by simp [keepsRsp])
+    (by simp [execPlain, show m1.addr (idxMem (ctx.src b) (ctx.src i) scale 0) = some addr from
+      by simpa [idxMem] using idx_addr (offset := 0) held1 held2]; rfl)
+  have k12 := k1.append k2
+  obtain ⟨m3, k3, held3⟩ := KRun.ofToReg .r10 (by decide) (ctx.src src)
+    ((srcValue_kept k12.writes body.defined (fun r e => by
+      have := src_reg_ok srcOk r e; simp [this.2.1, this.2.2]) (by decide)).trans srcHeld)
   have r11Held : m3.regs .r11 = some (BitVec.ofNat 64 addr) := by
-    rw [writes_kept writes3 (by simp)]; simp [m2, MachState.setReg]
-  have address : (BitVec.ofNat 64 addr + BitVec.ofInt 64 (offset : Int)).toNat =
-      Lin.indexedAddr x y scale offset := by
-    simp [addr, Lin.indexedAddr, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod]
-  refine ⟨{ stored m3 width.bytes (Lin.indexedAddr x y scale offset) value with rip := m3.rip },
-    straight_of_run ?_ ?_, by simp [stored, writes_mem writes], fun a' => ?_, [.r11, .r10, .r11, .r10],
-    ⟨writes.regs, writes.defRegs, writes.world, writes.exitStatus⟩, by simp [scratchRegs]⟩
-  · have := toReg_keepsRsp (ctx.src b) (by decide : Reg.r11 ≠ .rsp)
-    have := toReg_keepsRsp (ctx.src i) (by decide : Reg.r10 ≠ .rsp)
-    have := toReg_keepsRsp (ctx.src src) (by decide : Reg.r10 ≠ .rsp)
-    cases width <;> simp_all [storeInstr, keepsRsp]
-  · rw [List.append_assoc, List.append_assoc, run_append, ran1, Option.bind_some,
-      List.singleton_append, run_cons]
-    simp only [execPlain, leaAddr, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
-    rw [show { m1.setReg .r11 (BitVec.ofNat 64 addr) with rip := m1.rip } = m2 from rfl, run_append,
-      ran3, Option.bind_some]
-    have wr : m3.mem.writable (BitVec.ofNat 64 addr + BitVec.ofInt 64 (offset : Int)).toNat
-        width.bytes = true := by rw [writes_mem writes, address]; exact writable
-    have stores : m3.store width.bytes { base := .r11, disp := (offset : Int) } value =
-        some (m3.stored width.bytes (Lin.indexedAddr x y scale offset) value) := by
-      simp only [MachState.store, MachState.addr, r11Held, Option.bind_eq_bind, Option.bind_some,
-        Option.pure_def, address]
-      exact storeAt_some value (address ▸ wr)
-    cases width <;> simp only [Width.bytes] at stores <;>
-      simp [storeInstr, execPlain, Width.bytes, held3, stores]
-  · simp only [stored, MachState.markBytes]
-    split
-    · rfl
-    · exact writes.defined body.defined a'
+    rw [writes_kept k3.writes (by simp)]; simp [MachState.setReg]
+  simpa [List.append_assoc] using finishStore (k12.append k3) (by simp [scratchRegs]) held3
+    (by simp [MachState.addr, r11Held, addr, Lin.indexedAddr, effectiveAddr, BitVec.toNat_add,
+      Nat.add_mod_mod])
 
 end Millipede.X64.Sel

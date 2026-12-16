@@ -31,12 +31,9 @@ theorem powerOfTwo_held {state : MachState} {src : Src} {k : Nat} {y : BitVec 64
   cases src with
   | loc _ => simp [powerOfTwo] at h
   | imm value =>
-    simp only [powerOfTwo] at h
-    split at h
+    simp only [powerOfTwo] at h; split at h
     · next hw =>
-      cases h
-      simp only [SelTarget.srcValue, Option.some.injEq] at held
-      subst held
+      cases h; simp only [SelTarget.srcValue, Option.some.injEq] at held; subst held
       have pos : wordOf value ≠ 0 := by rw [hw]; exact Nat.pos_iff_ne_zero.mp (Nat.two_pow_pos _)
       exact ⟨by rw [BitVec.toNat_ofNat]; exact hw,
         (Nat.log2_lt pos).mpr (Nat.mod_lt _ (Nat.two_pow_pos _))⟩
@@ -74,31 +71,27 @@ theorem bin_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachState
   case mulhu => exact bin_mulhu body ok operands ⟨kept, saves rfl⟩
   case sdiv => exact bin_div true false body ok operands ⟨kept, saves rfl⟩
   case srem => exact bin_div true true body ok operands ⟨kept, saves rfl⟩
-  -- a multiplication, division or remainder by a power of two runs as a shift or a mask
   case mul =>
-    simp only [selectBin]
-    cases hk : powerOfTwo (ctx.src rhs) with
+    simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
     | none => exact bin_mul body ok operands
     | some k =>
-      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).1]
       exact bin_shift (sop := .shl) (rhs := .imm k) body ok ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept
         (.inl ⟨rfl, rfl⟩)
   case udiv =>
-    simp only [selectBin]
-    cases hk : powerOfTwo (ctx.src rhs) with
+    simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
     | none => exact bin_div false false body ok operands ⟨kept, saves rfl⟩
     | some k =>
-      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.1]
       exact bin_shift (sop := .shr) (rhs := .imm k) body ok ⟨lhsOk, trivial, lhsHeld, rfl⟩ kept
         (.inr (.inl ⟨rfl, rfl⟩))
   case urem =>
-    simp only [selectBin]
-    cases hk : powerOfTwo (ctx.src rhs) with
+    simp only [selectBin]; cases hk : powerOfTwo (ctx.src rhs) with
     | none => exact bin_div false true body ok operands ⟨kept, saves rfl⟩
     | some k =>
-      obtain ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
+      let ⟨hy, hk64⟩ := powerOfTwo_held hk rhsHeld
       rw [(eval_powerOfTwo (x := x) hy hk64).2.2]
       exact bin_alu (op := .band) (rhs := .imm (2 ^ k - 1)) body ok
         ⟨lhsOk, trivial, lhsHeld, rfl⟩ rfl
@@ -114,20 +107,14 @@ theorem low32Mask_held {state : MachState} {src : Src} {y : BitVec 64}
   cases src with
   | loc _ => simp [isLow32Mask] at h
   | imm value =>
-    simp only [isLow32Mask, beq_iff_eq] at h
-    simp only [SelTarget.srcValue, Option.some.injEq] at held
-    subst held
-    apply BitVec.eq_of_toNat_eq
-    simpa [Backend.wordOf] using h
+    simp only [isLow32Mask, beq_iff_eq] at h; cases held
+    exact BitVec.eq_of_toNat_eq (by simpa [Backend.wordOf] using h)
 
 /-- A commutative ALU operation gives the same word on swapped operands. -/
 theorem commutesAlu_eval {op : BinOp} (comm : commutesAlu op = true) (a b : BitVec 64) :
     op.eval a b = op.eval b a := by
-  cases op <;> simp only [commutesAlu, reduceCtorEq] at comm <;> simp only [BinOp.eval]
-  · exact BitVec.add_comm _ _
-  · exact BitVec.and_comm _ _
-  · exact BitVec.or_comm _ _
-  · exact BitVec.xor_comm _ _
+  cases op <;> simp_all [commutesAlu, BinOp.eval, BitVec.add_comm, BitVec.and_comm, BitVec.or_comm,
+    BitVec.xor_comm]
 
 /-- **A pattern of `selectQuick` puts Lin's value in its destination.** Each is a pattern of
 `selectBin`'s on other operands: a mask of the low half is `bin_low32`, a multiplication by `2^k`
@@ -142,34 +129,24 @@ theorem quick_runs {ctx : SelCtx} {pc : Nat} {base : BitVec 64} {state : MachSta
     ⟨operands.rhsOk, operands.lhsOk, operands.rhsHeld, operands.lhsHeld⟩
   simp only [selectQuick] at quick
   split at quick
-  · -- a mask of the low half on the right
-    obtain ⟨rfl, mask⟩ := ‹_ ∧ _›
-    cases quick
-    rw [low32Mask_held mask operands.rhsHeld]
-    exact bin_low32 body ok operands.lhsHeld
+  · obtain ⟨rfl, mask⟩ := ‹_ ∧ _›; cases quick
+    rw [low32Mask_held mask operands.rhsHeld]; exact bin_low32 body ok operands.lhsHeld
   split at quick
-  · -- a mask of the low half on the left
-    obtain ⟨rfl, mask⟩ := ‹_ ∧ _›
-    cases quick
-    rw [low32Mask_held mask operands.lhsHeld, show BinOp.eval .band _ y = BinOp.eval .band y _ from
-      BitVec.and_comm _ _]
+  · obtain ⟨rfl, mask⟩ := ‹_ ∧ _›; cases quick
+    rw [low32Mask_held mask operands.lhsHeld,
+      show BinOp.eval .band _ y = BinOp.eval .band y _ from BitVec.and_comm _ _]
     exact bin_low32 body ok operands.rhsHeld
   split at quick
-  · -- a multiplication by `2^k` on the left, as a shift of the right operand
-    subst ‹op = .mul›
+  · subst ‹op = .mul›
     cases hk : powerOfTwo (ctx.src lhs) <;> simp only [hk, Option.map_none, Option.map_some,
       reduceCtorEq, Option.some.injEq] at quick
-    subst quick
-    obtain ⟨hx, hk64⟩ := powerOfTwo_held hk operands.lhsHeld
+    subst quick; obtain ⟨hx, hk64⟩ := powerOfTwo_held hk operands.lhsHeld
     rw [show BinOp.eval .mul x y = BinOp.eval .mul y x from BitVec.mul_comm _ _,
       (eval_powerOfTwo (x := y) hx hk64).1]
-    exact bin_shift (sop := .shl) (rhs := .imm _) body ok ⟨operands.rhsOk, trivial,
-      operands.rhsHeld, rfl⟩ kept (.inl ⟨rfl, rfl⟩)
+    exact bin_shift (sop := .shl) (rhs := .imm _) body ok
+      ⟨operands.rhsOk, trivial, operands.rhsHeld, rfl⟩ kept (.inl ⟨rfl, rfl⟩)
   split at quick
-  · -- a commutative operation with its operands swapped
-    obtain ⟨comm, -⟩ := ‹_ ∧ _›
-    cases quick
-    rw [commutesAlu_eval comm]
+  · obtain ⟨comm, -⟩ := ‹_ ∧ _›; cases quick; rw [commutesAlu_eval comm]
     cases op <;> simp [commutesAlu] at comm <;> exact bin_alu body ok swapped rfl
   · cases quick
 
@@ -188,9 +165,7 @@ theorem binQuick_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : Mach
   unfold selectBinQuick
   cases quick : selectQuick (ctx.spot dst) op (ctx.src lhs) (ctx.src rhs) with
   | some code => exact quick_runs body ok ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩ kept quick
-  | none =>
-    exact bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept
-      saves
+  | none => exact bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept saves
 
 /-! ## Labels -/
 
@@ -208,8 +183,7 @@ theorem noLabels_of {code : List Instr} (h : code.all notLabel = true) : target.
 
 /-- A move is no label. -/
 theorem moveTo_notLabel (dst : Spot) (src : Src) : (moveTo dst src).all notLabel = true := by
-  cases dst <;> rcases src with (s | o) | imm <;> simp only [moveTo] <;> (try split) <;>
-    simp [notLabel, ctlOf]
+  cases dst <;> rcases src with (s | o) | imm <;> simp only [moveTo] <;> (try split) <;> simp [notLabel, ctlOf]
 
 /-- Bringing a source into a register is no label. -/
 theorem toReg_notLabel (scratch : Reg) (src : Src) : (toReg scratch src).code.all notLabel = true := by
@@ -218,21 +192,18 @@ theorem toReg_notLabel (scratch : Reg) (src : Src) : (toReg scratch src).code.al
 /-- Preparing an ALU operand is no label. -/
 theorem toAluSrc_notLabel (scratch : Reg) (src : Src) :
     (toAluSrc scratch src).code.all notLabel = true := by
-  rcases src with (s | o) | imm <;> simp only [toAluSrc] <;> (try split) <;>
-    simp [toReg_notLabel, notLabel, ctlOf]
+  rcases src with (s | o) | imm <;> simp only [toAluSrc] <;> (try split) <;> simp [toReg_notLabel, notLabel, ctlOf]
 
 /-- An ALU instruction is no label. -/
 theorem aluInstr_notLabel (op : AluOp) (dst : Reg) (operand : AluSrc) :
-    notLabel (aluInstr op dst operand) = true := by
-  cases operand <;> rfl
+    notLabel (aluInstr op dst operand) = true := by cases operand <;> rfl
 
 /-- A parallel move is a sequence of moves. -/
 theorem parallelMove_code {temp : Reg} {ms : List (Backend.Move Spot)} {code : List Instr}
     (h : moves.parallelMove temp ms = .ok code) : code.all notLabel = true := by
   simp only [MoveKit.parallelMove, Functor.map, Except.map] at h
   repeat (split at h <;> try (cases h; done))
-  cases h
-  simp [MoveKit.movesCode, moves, moveTo_notLabel]
+  cases h; simp [MoveKit.movesCode, moves, moveTo_notLabel]
 
 /-- Code that is no label is a label only where it is `label l`. -/
 theorem all_notLabel {code : List Instr} (q : Instr → Bool) (h : code.all notLabel = true) :
@@ -247,10 +218,10 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
       (fun i => notLabel i || i == .label (ctx.freshBase + pc)) = true := by
     cases op <;> simp only [selectBin, selectShift] <;> (try split) <;>
       simp only [selectAlu, selectMul, selectSetcc, selectDiv, signFix, selectMulHi, wideStart,
-        wideRestore, Sel.finish, List.all_append,
-        List.all_cons, List.all_nil, List.all_map, Function.comp_def,
-        all_notLabel _ (moveTo_notLabel _ _), all_notLabel _ (toReg_notLabel _ _),
-        all_notLabel _ (toAluSrc_notLabel _ _), aluInstr_notLabel] <;>
+        wideRestore, Sel.finish, List.all_append, List.all_cons, List.all_nil, List.all_map,
+        Function.comp_def, all_notLabel _ (moveTo_notLabel _ _),
+        all_notLabel _ (toReg_notLabel _ _), all_notLabel _ (toAluSrc_notLabel _ _),
+        aluInstr_notLabel] <;>
       simp [notLabel, ctlOf, List.all_eq_true]
   intro instr hi l e
   rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp key instr hi) with h | h
@@ -260,12 +231,11 @@ theorem bin_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs rhs 
 /-- A pattern of `selectQuick` defines no label. -/
 theorem quick_notLabel {dst : Spot} {op : BinOp} {lhs rhs : Src} {code : List Instr}
     (quick : selectQuick dst op lhs rhs = some code) : code.all notLabel = true := by
-  -- each branch gives one pattern, the multiplication's when `powerOfTwo` finds an exponent
   simp only [selectQuick] at quick
   repeat' split at quick
   all_goals first
-    | (cases hk : powerOfTwo lhs <;> simp only [hk, Option.map_none, Option.map_some,
-        reduceCtorEq, Option.some.injEq] at quick)
+    | (cases hk : powerOfTwo lhs <;> simp only [hk, Option.map_none, Option.map_some, reduceCtorEq,
+        Option.some.injEq] at quick)
     | simp only [reduceCtorEq, Option.some.injEq] at quick
   all_goals subst quick
   all_goals simp [selectLow32, selectShift, selectAlu, moveTo_notLabel, toReg_notLabel,
@@ -278,10 +248,7 @@ theorem binQuick_labels (ctx : SelCtx) (pc : Nat) (dst : Spot) (op : BinOp) (lhs
       l = ctx.freshBase + pc := by
   unfold selectBinQuick
   cases quick : selectQuick dst op lhs rhs with
-  | some code =>
-    intro instr hi l e
-    have := List.all_eq_true.mp (quick_notLabel quick) instr hi
-    cases instr <;> first | (simp [notLabel, ctlOf] at this; done) | cases e
+  | some => exact fun i hi l e => (noLabels_of (quick_notLabel quick) i hi l e).elim
   | none => exact bin_labels ctx pc dst op lhs rhs
 
 /-- The pieces other than binary operations and labels define no label. -/
@@ -321,13 +288,11 @@ theorem idx_noLabels (ctx : SelCtx) :
     repeat' split at h
     all_goals simp only [Except.ok.injEq, reduceCtorEq] at h
     all_goals subst h
-  all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel,
-    ctlOf]
+  all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel, ctlOf]
 
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 theorem patterns : target.Patterns where
-  moveTo_runs base size state dst src value body ok _ held :=
-    moveTo_runs base size state dst src value body ok held
+  moveTo_runs _ _ _ _ _ _ body ok _ held := moveTo_runs _ _ _ _ _ _ body ok held
   moveTo_noLabels dst src := noLabels_of (moveTo_notLabel dst src)
   bin_runs := binQuick_runs
   bin_labels := binQuick_labels

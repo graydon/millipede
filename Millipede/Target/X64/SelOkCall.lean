@@ -34,8 +34,7 @@ theorem ret_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (
   simp [MachState.load, MachState.addr, Sel.slotMem, hsp] at hret
   cases hload : state.loadAt 8 sp.toNat <;> simp only [hload, Option.bind_none, Option.bind_some,
     reduceCtorEq] at hret
-  simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, hrun]
-  grind
+  simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, hrun]; grind
 
 /-- A `call` of a symbol placed at `addr`, at the state's `rip`. This is proof-only evidence. -/
 structure CallAt (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
@@ -88,15 +87,15 @@ theorem call_step (env : MachEnv) (placement : Placement) (instrs : List Instr) 
   rw [show cEntryAt env addr = none by simpa [target] using hc, push_eq _ hsp writable] at stepped
   obtain ⟨-, -, -, undef, regs, held, bytes⟩ :=
     calleeEntry_facts state sp (codeAddr placement asm (i + 1)) addr
-  refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_, fun b r hr => regs r ?_,
-    fun a ha => bytes a ?_, rfl, undef defined, rfl, hrun⟩
-  · rw [Sel.slotMem, load_at_rsp held (by omega), calleeEntry_loadAt]
-    simp only [Nat.add_zero]
-    rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) _ writable]; rfl
-  · exact (by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r
-      (List.mem_append.mpr (by cases b <;> exact hr))
-  · simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
-    rw [toNat_sub_eight room]; omega
+  refine ⟨calleeEntry state sp _ addr, stepped, rfl, held, ?_,
+    fun b r hr => regs r ((by decide : ∀ r ∈ argRegs ++ Reg.rbp :: calleeSaved, r ≠ .rsp) r
+      (List.mem_append.mpr (by cases b <;> exact hr))),
+    fun a ha => bytes a (by
+      simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
+      rw [toNat_sub_eight room]; omega), rfl, undef defined, rfl, hrun⟩
+  rw [Sel.slotMem, load_at_rsp held (by omega), calleeEntry_loadAt]
+  simp only [Nat.add_zero]
+  rw [loadAt_stored_same8 (state.setReg .rsp (sp - 8)) _ writable]; rfl
 
 /-! ## A call of C -/
 
@@ -111,9 +110,8 @@ theorem writeBuffers_eq (args : List Nat) :
     obtain ⟨undef, eq, defined⟩ := writeBuffers_eq args bufs
       { state.markBytes (buf.addr args) buf.len false with
         mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) } (out.drop buf.len)
-    refine ⟨undef, by simp only [MachState.writeBuffers]; rw [eq]; rfl,
-      fun h => defined fun a => ?_⟩
-    simp only [MachState.markBytes]; split <;> simp [h]
+    exact ⟨undef, by simp only [MachState.writeBuffers]; rw [eq]; rfl,
+      fun h => defined fun a => by simp only [MachState.markBytes]; split <;> simp [h]⟩
 
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
@@ -127,17 +125,16 @@ theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)
   have stackArgs : ∀ i (h : i < args.length), argRegs.length ≤ i →
       target.load8 state (sp + BitVec.ofNat 64 (8 * (i - argRegs.length))).toNat = some args[i] :=
     argsAt.stackArgs
-  refine ⟨mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs, Nat.min_comm], fun i h h' => ?_⟩,
-    mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs], fun i h h' => ?_⟩⟩
-  · simp only [List.getElem_take]
-    exact regArgs i (by simp [cArgRegs] at h; simp [argRegs]; omega) (by simp at h'; omega)
-  · simp only [List.getElem_range, List.getElem_drop]
+  refine ⟨mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs, Nat.min_comm], fun i h h' => by
+    simp only [List.getElem_take]
+    exact regArgs i (by simp [cArgRegs] at h; simp [argRegs]; omega) (by simp at h'; omega)⟩,
+    mapM_some_iff.mpr ⟨by simp [cArgRegs, argRegs], fun i h h' => by
+    simp only [List.getElem_range, List.getElem_drop]
     have load := stackArgs (argRegs.length + i) (by simp at h'; omega) (by omega)
     rw [show argRegs.length + i - argRegs.length = i by omega] at load
     rw [← load]
     simp only [MachState.loadAt, SelTarget.load8, Option.bind_eq_bind, Option.pure_def,
-      Option.bind_assoc, Option.bind_some]
-    rfl
+      Option.bind_assoc, Option.bind_some]; rfl⟩⟩
 
 /-- **A call of C makes the call in one step, returning as its meaning says.** -/
 theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr) (asm : AsmOut)
@@ -163,17 +160,14 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
   split at hmeaning <;> simp only [Option.some.injEq, reduceCtorEq] at hmeaning
   rename_i ok; obtain ⟨count, access⟩ := ok; subst hmeaning
   obtain ⟨regs, stack⟩ := callC_args argsAt
-  have hsub := toNat_sub_eight room
-  rw [← hsub] at writable
+  have hsub := toNat_sub_eight room; rw [← hsub] at writable
   simp only [callC, hsp, ← count, regs, stack, push_eq _ hsp writable, Option.bind_eq_bind,
     Option.bind_some, List.take_append_drop]
-  -- the machine's checks pass, and it reads the bytes Lin reads
   obtain ⟨machAccess, inputs⟩ := SelTarget.view_buffers view access
   simp only [show (sp.toNat % 16 != 0) = false by simp [aligned], machAccess, inputs,
     show ∀ words, (entry.buffers words).definedIn words state = true by
       simp [SyscallBuffers.definedIn, MachState.anyUndef, defined],
     Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false]
-  -- name the words, the buffers, the extern call's outcome and the state after the push
   generalize args.map (·.toNat) = words at *
   generalize entry.buffers words = buffers at *
   generalize World.callExtern env.oracle state.world _ = extern
@@ -183,12 +177,11 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
     writeBuffers_eq words buffers.writes pushed extern.answer.bytesOut
   rw [written]
   let answered : Memory := pushed.mem.writeBuffers words buffers.writes extern.answer.bytesOut
-  have linRegions := (writeBuffers_bytes words 0 buffers.writes linMem linMem
-    extern.answer.bytesOut).1
+  have linRegions :=
+    (writeBuffers_bytes words 0 buffers.writes linMem linMem extern.answer.bytesOut).1
   have regions : answered.regions = state.mem.regions :=
     (writeBuffers_bytes words 0 buffers.writes pushed.mem linMem extern.answer.bytesOut).1
   have regsEq : ∀ s : MachState, target.regs s = s.regs := fun _ => rfl
-  -- the three ways the result returns, each a state as `ExitOk` asks
   by_cases hres : entry.hiddenResult = true <;> by_cases two : entry.resultWords = 2 <;>
     simp only [hres, two, ite_true, ite_false, Bool.false_eq_true] <;> refine ⟨_, rfl, ?_⟩
   all_goals
@@ -199,21 +192,17 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
              readable := fun a h => ?_, writable := fun a h => ?_ }
     · simp [regsEq, show target.sp = .rsp from rfl, show target.retBytes = 8 from rfl,
         MachState.setReg, BitVec.sub_add_cancel]
-    · -- `rbp` and the callee-saved registers are neither caller-saved nor results
-      have := (by decide : ∀ r ∈ Reg.rbp :: calleeSaved,
+    · have := (by decide : ∀ r ∈ Reg.rbp :: calleeSaved,
         r ∉ callerSavedRegs ∧ r ≠ .rsp ∧ r ≠ .rax ∧ r ≠ .rdx) r hr
-      simp [regsEq, pushed, stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs,
-        this]
-    · -- the result words are in `rax` and `rdx`
-      rcases j with _ | _ | j
+      simp [regsEq, pushed, stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs, this]
+    · rcases j with _ | _ | j
       · rw [regsEq, show target.kit.conv.results[0]'h' = Reg.rax from rfl]
         simp_all [cResults, MachState.setReg]
       · rw [regsEq, show target.kit.conv.results[1]'h' = Reg.rdx from rfl]
         simp only [cResults] at h ⊢
         split at h <;> (try split at h) <;> simp_all [MachState.setReg] <;> omega
       · exact absurd h' (Nat.not_lt.mpr (Nat.le_add_left 2 j))
-    · -- a byte outside the return address is the outcome's, or as at entry when hidden
-      change inRange ((sp - 8).toNat + 8 - 8) 8 a = false at outside
+    · change inRange ((sp - 8).toNat + 8 - 8) 8 a = false at outside
       simp only [hsub, inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at outside
       have kept : pushed.mem.bytes a = state.mem.bytes a :=
         SelTarget.writeNat_bytes_apart _ _ (by simp; omega)
@@ -222,8 +211,8 @@ theorem ccall_step (env : MachEnv) (placement : Placement) (instrs : List Instr)
       · exact (writeBuffers_bytes words a buffers.writes _ linMem _).2.2
           (kept.trans (view.agree a (by simp [hh, inRange]; omega)))
       · exact ((writeBuffers_bytes words a buffers.writes _ linMem _).2.1 fun buf hbuf inside => by
-          have := SelTarget.MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hbuf)
-            inside.1 inside.2
+          have := SelTarget.MemView.visibleOfWritable view
+            (SyscallBuffers.writes_writable access buf hbuf) inside.1 inside.2
           simp [hh] at this).trans kept
     · rw [Memory.readable, linRegions] at h
       obtain ⟨readable, visible⟩ := view.readable a h
