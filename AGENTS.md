@@ -17,6 +17,14 @@ Read the following documents before writing anything.
 | `doc/agents/STYLE.md` | how prose and Lean are written, with rewritten examples |
 | `doc/agents/WORKING.md` | the hard rules, the gate, how work is planned and handed to agents |
 | `doc/agents/style/` | the style references for prose and for Lean |
+| `doc/agents/OWNER_NOTES.md` | the owner's standing instructions on priorities, commits, merges, documents and explanations |
+| `doc/agents/WORKLIST.md` | the current plan: the state of main, the stopped and running work by branch, and the queue |
+
+Work in progress is resumed from `WORKLIST.md`. Each unfinished piece is a branch named
+`worktree-agent-<id>` with the brief it was given in `doc/agents/briefs/`, and the plans it
+belongs to are `doc/agents/OPT_PLAN.md` for the optimiser and `doc/agents/EXTENSIONS_PLAN.md`,
+whose "Results for the owner" holds the verdict of each finished piece. A fresh clone must run
+`git config core.hooksPath scripts/githooks` so that the pre-commit checks run.
 
 `DESIGN.md` and `DECISIONS.md` are normative, and `STYLE.md` and `WORKING.md` bind every change
 from the first commit. The skeleton of the compiler and the statement of its headline theorem come
