@@ -308,7 +308,9 @@ theorem load_runs (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (state : MachStat
   obtain ⟨resNotRsp, resOk⟩ := resultReg_ok dstOk
   -- the address into a register, then the load into the result register
   obtain ⟨loaded, runAddr, held, writesAddr⟩ := run_toReg .r11 (ctx.src addr) addrHeld
-  have machLoad : loaded.load width.bytes ⟨(toReg .r11 (ctx.src addr)).reg, offset⟩ = some value := by
+  have machLoad :
+      loaded.load width.bytes { base := (toReg .r11 (ctx.src addr)).reg, disp := offset } =
+        some value := by
     have defined : ∀ a, loaded.undef a = false := writesAddr.defined body.defined
     simp only [effectiveAddr, BitVec.toNat_add, BitVec.toNat_ofNat, Nat.add_mod_mod] at load
     simp [MachState.load, MachState.loadAt, MachState.addr, held, writes_mem writesAddr, load,

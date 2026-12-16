@@ -129,9 +129,12 @@ def expected : Option (List Event) :=
 
 #guard (run 0).map (·.exitStatus) = some (some 42)
 #guard (run 0).map (·.events) = expected
+-- With the entries one byte off, the call runs the object's own `lea rax, [rdi + rdi]`, which
+-- the model decodes since it reads indexed operands: the status is the same, but no extern call
+-- is made, so the events differ.
 #guard (run 1).isSome
 #guard (run 1).map (·.events) ≠ expected
-#guard (run 1).map (·.exitStatus) ≠ some (some 42)
+#guard (run 1).map (·.exitStatus) = some (some 42)
 
 -- The table has one entry, for `c_twice`, of one argument word.
 #guard match (Link.linkUnits X64.linuxToolchain (units.toOption.getD []) entry).toOption with

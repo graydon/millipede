@@ -11,14 +11,14 @@ reaches Core's check, and each is checked at labels under which it leaks and at 
 it does not. The leaks are a secret returned as public, a write to a public place under a secret
 branch, a return under a secret branch from a function with a public result, a secret written
 through a reference into a public cell, a secret passed to a public parameter of an extern, an
-extern called under a secret branch, a label variable returned at a public result, the length of a
-slice cut at a secret bound returned as public or passed to a slice parameter, and a slice
-parameter's array assigned whole. Deleting the check in `Millipede/Compile/LabelCheck.lean` that
-refuses each makes its `#guard` fail. The accepted cases show that a `let` takes a secret label
-when a secret is assigned to it, directly or through a reference, that a generic identity is
-accepted at its variable, and that a slice's length is public whatever its elements' label: a
-slice parameter's, a slice's of it at public bounds, and the offset in an extern's answer that a
-secret slice's length sets.
+extern called under a secret branch, a label variable returned at a public result, labels that
+do not say which parameters are slices, and a slice cut at a secret bound. Deleting the check in
+`Millipede/Compile/LabelCheck.lean` that refuses each makes its `#guard` fail. The accepted cases
+show that a `let` takes a secret label when a secret is assigned to it, directly or through a
+reference, that a generic identity is accepted at its variable, and that every slice's length is
+public whatever its elements' label: a slice parameter's, a slice's of it, of an array bound by
+`let` (even one assigned whole) or of an array behind a reference at public bounds, and the offset
+in an extern's answer that a secret slice's length sets.
 -/
 
 namespace LabelCheckTests
@@ -155,14 +155,16 @@ def cutLen (lo hi : Atom) : Fn :=
   { name := "cutLen", sig := { params := [.usize, .slice false (.scalar .u8)], result := .usize },
     body := .letIn (.slice false (.scalar .u8)) (.slice false (.var 0) lo hi) (.len (.var 0)) }
 
--- at public bounds the cut is fixed and its length public; at a secret count it is secret
+-- at public bounds the cut is fixed and its length public; a slice is not cut at a secret count,
+-- even when its length is not shown
 #guard accepts (cutLen (.lit .usize 0) (.lit .usize 1)) countAndSlice
 #guard !accepts (cutLen (.lit .usize 0) (.var 1)) countAndSlice
 #guard !accepts (cutLen (.var 1) (.lit .usize 1)) countAndSlice
-#guard accepts (cutLen (.lit .usize 0) (.var 1)) { countAndSlice with result := secret }
--- a public array is not cut at a secret count
+#guard !accepts (cutLen (.lit .usize 0) (.var 1)) { countAndSlice with result := secret }
 #guard !accepts (cutLen (.lit .usize 0) (.var 1))
   { countAndSlice with params := [secret, «public»] }
+-- at a public count it is cut, and its length is public
+#guard accepts (cutLen (.lit .usize 0) (.var 1)) { countAndSlice with params := [«public», secret] }
 
 /-- `let s := &mut buf[0...<hi]; zero s`, with `k : usize` and then `buf : &mut [UInt8]`. -/
 def cutZero (hi : Atom) : Fn :=
@@ -175,15 +177,40 @@ def cutZero (hi : Atom) : Fn :=
 #guard accepts (cutZero (.lit .usize 1)) { countAndSlice with finals := [secret] }
 #guard !accepts (cutZero (.var 1)) { countAndSlice with finals := [secret] }
 
-/-- `buf's array := [0]`, with `buf : &mut [UInt8]`, which names the array the slice parameter
-views and could shorten it. -/
-def shortens : Fn :=
-  { name := "shortens", sig := { params := [.slice true (.scalar .u8)], result := .unit },
-    body := .assign (.var 1) (.mk (.arr (.scalar .u8) 1) [.lit .u8 0]) }
+/-- `let r := &k; let s := &(*r)[0...<2]; zero s; s.len`, with `k : &Arr UInt8 2`: a slice
+of a secret array behind a reference, cut at public bounds. -/
+def refZero : Fn :=
+  { name := "refZero", sig := { params := [.ref false (.arr (.scalar .u8) 2)], result := .usize },
+    body := .letIn (.slice false (.scalar .u8)) (.slice false (.deref (.var 0)) (.lit .usize 0) (.lit .usize 2))
+      (.seq (.call (.externC "zero") { params := [.slice false (.scalar .u8)], result := .unit }
+        [.var 0]) (.len (.var 0))) }
 
-#guard !accepts shortens
-  { params := [secret], finals := [secret], result := «public», effectful := false,
-    slices := [true] }
+#guard accepts refZero
+  { params := [secret], result := «public», effectful := false, slices := [false] }
+
+/-- `let buf := [k, 0]; let s := &mut buf[0...<hi]; zero s; tail`, with `k : UInt8`: a slice of
+an array bound by `let`, which `tail` may assign whole. -/
+def localZero (hi : Atom) (tail : Exp) : Fn :=
+  { name := "localZero", sig := { params := [.scalar .u8], result := .unit },
+    body := .letIn (.arr (.scalar .u8) 2) (.mk (.arr (.scalar .u8) 2) [.var 0, .lit .u8 0])
+      (.letIn (.slice true (.scalar .u8)) (.slice true (.var 0) (.lit .usize 0) hi)
+        (.seq (.call (.externC "zero") { params := [.slice true (.scalar .u8)], result := .unit }
+          [.var 0]) tail)) }
+
+/-- The labels of `localZero`, of a secret byte. -/
+def localLabels : FnLabels := pure [secret] «public»
+
+-- every slice of a secret array bound by `let` at public bounds passes to `zero` and has public
+-- length, whether read, element-written, or assigned whole at the array's type
+#guard accepts (localZero (.lit .usize 2) (.atom .unit)) localLabels
+#guard accepts (localZero (.lit .usize 2) (.seq (.read (.index (.var 1) (.lit .usize 0))) (.atom .unit)))
+  localLabels
+#guard accepts (localZero (.lit .usize 2) (.assign (.index (.var 1) (.lit .usize 0)) (.atom (.var 2))))
+  localLabels
+#guard accepts (localZero (.lit .usize 2) (.assign (.var 1) (.mk (.arr (.scalar .u8) 2) [.var 2, .lit .u8 0])))
+  localLabels
+-- a slice is not cut at a secret bound
+#guard !accepts (localZero (.var 1) (.atom .unit)) { localLabels with params := [secret] }
 
 /-! ## The table of callees' labels -/
 

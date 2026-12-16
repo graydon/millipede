@@ -161,6 +161,13 @@ structure SelKit (R I : Type) extends MoveKit R I where
   load : SelCtx R → Spot R → Width → Src (Spot R) → Nat → Except String (List I)
   /-- the pattern of a store of a width to an address and offset -/
   store : SelCtx R → Width → Src (Spot R) → Nat → Src (Spot R) → Except String (List I)
+  /-- the pattern of a load of a width from `base + index * 2^scale + offset`, which a target
+  without such addressing refuses -/
+  loadIdx : SelCtx R → Spot R → Width → Src (Spot R) → Src (Spot R) → Nat → Nat →
+    Except String (List I) := fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed load"
+  /-- the pattern of a store of a width to `base + index * 2^scale + offset` -/
+  storeIdx : SelCtx R → Width → Src (Spot R) → Src (Spot R) → Nat → Nat → Src (Spot R) →
+    Except String (List I) := fun ctx _ _ _ _ _ _ => .error s!"select: function {ctx.name}: an indexed store"
   /-- the pattern of a jump to a label when a source that is not an immediate is nonzero -/
   jnz : Src (Spot R) → Nat → List I
   /-- the pattern of a jump to a label when a comparison holds -/
@@ -267,6 +274,10 @@ def selectInstr (ctx : SelCtx R) (pc : Nat) : Lin.Instr (Loc R) → Except Strin
   | .frameAddr dst offset => kit.frameAddr ctx (ctx.spot dst) (ctx.frame.dataOffset + offset)
   | .load dst width addr offset => kit.load ctx (ctx.spot dst) width (ctx.src addr) offset
   | .store width addr offset src => kit.store ctx width (ctx.src addr) offset (ctx.src src)
+  | .loadIdx dst width base index scale offset =>
+    kit.loadIdx ctx (ctx.spot dst) width (ctx.src base) (ctx.src index) scale offset
+  | .storeIdx width base index scale offset src =>
+    kit.storeIdx ctx width (ctx.src base) (ctx.src index) scale offset (ctx.src src)
   | .call sym args dsts => kit.selectCallAt ctx pc sym (args.map ctx.src) dsts
   | .syscall args dst => kit.selectSyscall ctx pc (args.map ctx.src) (ctx.spot dst)
   | .label l => .ok [kit.label l]

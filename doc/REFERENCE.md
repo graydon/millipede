@@ -1548,12 +1548,23 @@ refusal names the place, as in "`MetaLabels.ctIndex` is checked in constant-time
 index has the label `Secrecy.secret`, so its time would depend on a secret". The mode is recorded in
 each declaration, so a constant-time function calls those of other modules.
 
-A slice parameter's length is public whatever its elements' label, and so is the length of a slice
-cut from one at public bounds, so `ctEqBytes` branches on `a.len`. A slice cut at a secret count has
-a secret length, and passing it to a slice parameter is refused. The check over the core term does
-not see types, so there a slice of a secret local array or of one behind a reference has a secret
-length, and a function that lends one releases, as `checkTag` does, or takes the buffer as a slice
-parameter instead.
+A slice's length is public whatever its elements' label, as a packet's length is on the wire, so
+`ctEqBytes` branches on `a.len`. A slice is cut only at public bounds, so a length computed from a
+secret is released first, in a small function of its own as every release is:
+
+```lean
+mp def publicCount (n : Secret usize) : usize := declassify n
+
+mp def clipped (a : &[Secret UInt8]) (n : Secret usize) : Secret UInt64 := do
+  let m := publicCount n
+  if m ≤ a.len then
+    return sumAll (&a[0...<m])
+  0
+```
+
+Core's label check sees every slice's length as public because the type check keeps every array at
+its declared length, so a slice of a slice parameter, a local array or an array behind a reference
+passes freely to a slice parameter when cut at public bounds.
 
 ### What is proved
 
@@ -1635,6 +1646,13 @@ A module whose theorems are not all proved compiles with a warning that names th
 and `mp build` refuses its unit unless given `unproved`, as in `mp build p "path" unproved`, which
 builds an executable that no theorem covers.
 
+The backend folds constants within each function, so an index such as `k[keyLen - 1]` of a
+named constant `keyLen` equal to 32 is computed as 31 when the module compiles. It also reads a
+copied value from its source, so a `let` that only renames a value costs no move.
+`set_option mp.optReport true` before `mp unit` makes it report, for each of the module's functions
+on the first target, how many Lin instructions each pass of the backend's optimiser leaves, how
+many register allocation leaves, and how many machine instructions selection gives.
+
 The ledger has one entry per line, so two ledgers compare with `diff`. It lists the C functions the
 program can call with their declared cost and stack, the stack bound, the bound on the instructions
 of one step, the trusted models with the tests that back them, the assumptions about the loader,
@@ -1659,6 +1677,10 @@ target. The targets differ in what is proved and tested:
   LLVM tools, since no macOS machine runs the tests.
 - x86-64 Windows makes its system calls through kernel32, and its PE executables are run under
   wine. On macOS and Windows a system call that the system's table of functions lacks is refused.
+
+The code differs too. On x86-64 an element of an array or slice at a variable index, of 1, 2, 4
+or 8 bytes, is read or written in one instruction that adds the index times the size to the base,
+and AArch64 and RISC-V compute the element's address first.
 
 The headline theorem covers a program only when each of its modules defines either generic
 functions alone or no generic function. A trace names a system call by its x86-64 Linux number on

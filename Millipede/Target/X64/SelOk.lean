@@ -4,6 +4,7 @@ public import Millipede.Target.X64.SelOkDiv
 public import Millipede.Target.X64.SelOkFrame
 public import Millipede.Target.X64.SelOkCall
 public import Millipede.Target.X64.SelOkSyscall
+public import Millipede.Target.X64.SelOkIdx
 
 /-!
 # x86-64 meets what generic selection asks of a target
@@ -297,6 +298,20 @@ theorem pieces_noLabels (ctx : SelCtx) :
   all_goals (try cases width) <;> simp [kit, enter, leave, moveTo_notLabel, toReg_notLabel,
     toAluSrc_notLabel, ↓aluInstr_notLabel, loadInstr, storeInstr, notLabel]
 
+/-- The indexed accesses define no label. -/
+theorem idx_noLabels (ctx : SelCtx) :
+    (∀ dst width b i scale offset code, selectLoadIdx ctx dst width b i scale offset = .ok code →
+      target.NoLabels code) ∧
+    (∀ width b i scale offset src code, selectStoreIdx ctx width b i scale offset src = .ok code →
+      target.NoLabels code) := by
+  refine ⟨fun dst width b i scale offset code h => noLabels_of ?_,
+    fun width b i scale offset src code h => noLabels_of ?_⟩
+  all_goals
+    simp only [selectLoadIdx, selectStoreIdx, bind, Except.bind, pure, Except.pure] at h
+    split at h <;> simp only [Except.ok.injEq, reduceCtorEq] at h
+    subst h
+  all_goals cases width <;> simp [moveTo_notLabel, toReg_notLabel, loadInstr, storeInstr, notLabel]
+
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 theorem patterns : target.Patterns where
   moveTo_runs base size state dst src value body ok _ held :=
@@ -307,6 +322,9 @@ theorem patterns : target.Patterns where
   frameAddr_runs := frameAddr_runs
   load_runs := load_runs
   store_runs := store_runs
+  loadIdx_runs := loadIdx_runs
+  storeIdx_runs := storeIdx_runs
+  idx_noLabels := idx_noLabels
   jnz_runs := jnz_runs
   jcmp_runs := jcmp_runs
   pieces_noLabels := pieces_noLabels

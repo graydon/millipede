@@ -75,7 +75,7 @@ mp def initStart (pub : &Arr UInt8 32) (msg : &[UInt8]) (epub : &mut Arr UInt8 3
   chainStart (&pub) (&mut start) (&mut h)
   for i in 0...<32 do
     epub[i] := msg[8 + i]
-  kdf1 (&start) (&epub) 32 (&mut ck)
+  kdf1 (&start) (&epub[0...<32]) (&mut ck)
   Blake2s.mixHash (&mut h) (&epub[0...<32])
 
 -- Open the static key and the timestamp of the initiation `msg` with the responder's private key
@@ -165,7 +165,7 @@ mp def respHead (eph : &Arr (Secret UInt8) 32) (init : &Init) (index : UInt64)
   h := init.h
   Blake2s.mixHash (&mut h) (&epub[0...<32])
   let start : Arr (Secret UInt8) 32 := init.ck
-  kdf1 (&start) (&epub) 32 (&mut ck)
+  kdf1 (&start) (&epub[0...<32]) (&mut ck)
 
 -- Mix the two shared secrets of `eph` with the initiator's ephemeral and static keys, and the
 -- pre-shared key `psk`, into the chaining key `ck`, and seal the empty message into bytes 44 to 60
@@ -179,7 +179,7 @@ mp def respMix (eph psk : &Arr (Secret UInt8) 32) (init : &Init) (h : &Arr UInt8
   let mut tau : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut k : Arr (Secret UInt8) 32 := .replicate _ 0
   let last : Arr (Secret UInt8) 32 := ck
-  kdf3 (&last) (&psk) 32 (&mut ck) (&mut tau) (&mut k)
+  kdf3 (&last) (&psk[0...<32]) (&mut ck) (&mut tau) (&mut k)
   return sealEmpty (&h) (&tau) (&k) (&mut msg[44...<60])
 
 -- Write the response to `init` of 92 bytes into `msg`, with the responder's index `index`, its
@@ -198,10 +198,10 @@ public mp def respond (psk eph : &Arr UInt8 32) (init : &Init) (index : UInt64)
   for i in 0...<16 do
     msg[60 + i] := m[i]
     msg[76 + i] := 0
-  let none : Arr UInt8 32 := .replicate _ 0
+  let none : Arr UInt8 1 := #v[0]
   let mut t1 : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut t2 : Arr (Secret UInt8) 32 := .replicate _ 0
-  kdf2 (&ck) (&none) 0 (&mut t1) (&mut t2)
+  kdf2 (&ck) (&none[0...<0]) (&mut t1) (&mut t2)
   storeKey (&t1) (&mut recv)
   storeKey (&t2) (&mut send)
   return true

@@ -412,7 +412,7 @@ def stagesAccept (module : Core.Module) : Bool :=
     match Lower.lower .w64 module with
     | .error _ => false
     | .ok flat => flat.fns.all fun flatFn =>
-      match Backend.runFn X64.regConv (Linearize.fn flatFn) with
+      match Backend.runFn X64.regConv 64 (Linearize.fn flatFn) with
       | .error _ => false
       | .ok allocated =>
         match X64.select allocated with

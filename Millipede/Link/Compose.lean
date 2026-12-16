@@ -100,7 +100,7 @@ address. This is proof-only evidence, the facts the build and the loader establi
 structure FlatCompiled {L : LinkTarget} (flatFn : Flat.Fn) (allocated : Lin.Fn (Lin.Loc L.Reg))
     (env : L.Env) (placement : Backend.Placement) : Prop where
   /-- the branch pass, register allocation and their checkers accept the linearized function -/
-  backend : Backend.runFn L.kit.conv (Linearize.fn flatFn) = .ok allocated
+  backend : Backend.runFn L.kit.conv 64 (Linearize.fn flatFn) = .ok allocated
   /-- selection and the assembler accept the allocated function, and its calls are patched -/
   emitted : ∃ (instrs : List L.Instr) (asm : Backend.AsmOut) (bytes : List UInt8),
     L.kit.select allocated = .ok instrs ∧ L.assemble instrs = .ok asm ∧

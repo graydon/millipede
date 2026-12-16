@@ -49,7 +49,7 @@ mp def initHead (peer : &Arr UInt8 32) (eph : &Arr (Secret UInt8) 32) (sender : 
   putLE4 (&mut msg) 4 sender
   for i in 0...<32 do
     msg[8 + i] := epub[i]
-  kdf1 (&start) (&epub) 32 (&mut ck)
+  kdf1 (&start) (&epub[0...<32]) (&mut ck)
   Blake2s.mixHash (&mut h) (&epub[0...<32])
 
 -- The sealed parts of the initiation: the initiator's static public key `pub` at bytes 40 to 88
@@ -133,7 +133,7 @@ mp def mixDh1 (ck : &mut Arr (Secret UInt8) 32) (priv : &Arr (Secret UInt8) 32)
   if isZero (&dh) then
     return false
   let prev : Arr (Secret UInt8) 32 := ck
-  kdf1 (&prev) (&dh) 32 (&mut ck)
+  kdf1 (&prev) (&dh[0...<32]) (&mut ck)
   return true
 
 -- Check the response `resp` of 92 bytes to the initiation that left the chaining key `ck0` and the
@@ -152,7 +152,7 @@ public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 
   let mut h : Arr UInt8 32 := h0
   Blake2s.mixHash (&mut h) (&epr[0...<32])
   let mut ck : Arr (Secret UInt8) 32 := ck0
-  kdf1 (&ck0) (&epr) 32 (&mut ck)
+  kdf1 (&ck0) (&epr[0...<32]) (&mut ck)
   if !mixDh1 (&mut ck) (&eph) (&epr) then
     return false
   if !mixDh1 (&mut ck) (&priv) (&epr) then
@@ -160,13 +160,13 @@ public mp def consume (keys : &Statics) (priv psk eph ck0 : &Arr (Secret UInt8) 
   let mut tau : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut k : Arr (Secret UInt8) 32 := .replicate _ 0
   let last : Arr (Secret UInt8) 32 := ck
-  kdf3 (&last) (&psk) 32 (&mut ck) (&mut tau) (&mut k)
+  kdf3 (&last) (&psk[0...<32]) (&mut ck) (&mut tau) (&mut k)
   if !openEmpty (&h) (&tau) (&k) (&resp[44...<60]) then
     return false
-  let none : Arr UInt8 32 := .replicate _ 0
+  let none : Arr UInt8 1 := #v[0]
   let mut ks : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut kr : Arr (Secret UInt8) 32 := .replicate _ 0
-  kdf2 (&ck) (&none) 0 (&mut ks) (&mut kr)
+  kdf2 (&ck) (&none[0...<0]) (&mut ks) (&mut kr)
   storeKey (&ks) (&mut send)
   storeKey (&kr) (&mut recv)
   return true

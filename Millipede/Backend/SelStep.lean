@@ -411,27 +411,42 @@ theorem step_load (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {wid
     a.1 a.2 (MemView.loadWord_eq h.agrees.mem load)
   exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone held
 
-/-- **The pattern of a store simulates Lin's step.** -/
-theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
-    {addr : Lin.Operand (Loc t.Reg)} {offset : Nat} {src : Lin.Operand (Loc t.Reg)}
-    (h : t.StepAt fn instrs frameAt lin mach (.store width addr offset src) pat) {linMem : Memory}
-    (store : storeWord lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset)
-      (src.eval lin.vals) = some linMem) :
+/-- **The pattern of an indexed load simulates Lin's step.** -/
+theorem step_loadIdx (laws : t.Laws) (patterns : t.Patterns) {dst : Loc t.Reg} {width : Width}
+    {b i : Lin.Operand (Loc t.Reg)} {scale offset : Nat}
+    (h : t.StepAt fn instrs frameAt lin mach (.loadIdx dst width b i scale offset) pat)
+    {value : BitVec 64}
+    (load : loadWord 64 lin.mem width.bytes (Lin.indexedAddr (b.eval lin.vals) (i.eval lin.vals)
+      scale offset) = some value) :
+    t.Reaches fn instrs frameAt lin (setNext lin dst value) mach := by
+  have x := h.operand laws b (by simp [usesOf])
+  have y := h.operand laws i (by simp [usesOf])
+  obtain ⟨next, run, held, done⟩ := patterns.loadIdx_runs (t.kit.ctxOf fn) lin.pc frameAt.sp mach
+    dst width b i scale offset pat _ _ value h.selected h.agrees.inBody
+    (h.dstOk (.inr (by simp [defsOf]))) x.1 y.1 x.2 y.2 (MemView.loadWord_eq h.agrees.mem load)
+  exact h.reachesDef laws (by simp [defsOf]) (Nat.le_refl _) (h.straightRun run) done.stepDone held
+
+/-- A pattern that writes memory as a Lin instruction that falls through, defines nothing and
+stores `value` at `addr` does, and changes only scratch registers, simulates its step. -/
+theorem step_storeAt (laws : t.Laws) (h : t.StepAt fn instrs frameAt lin mach instr pat)
+    (defs : defsOf instr = [])
+    (falls : ∀ (index : Loc t.Reg → Nat) code pc, successors code pc (instrIndex index instr) = [pc + 1])
+    {width : Width} {addr : Nat} {value : BitVec 64} {linMem : Memory}
+    (store : storeWord lin.mem width.bytes addr value = some linMem)
+    (runs : ∀ machMem, storeWord (t.mem mach) width.bytes addr value = some machMem →
+      ∃ next, t.Straight pat mach next ∧ t.mem next = machMem ∧ (∀ a, t.undef next a = false) ∧
+        ∃ regs, t.RegWrites regs mach next ∧ ∀ r ∈ regs, r ∈ t.kit.conv.scratch) :
     t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
-  have a := h.operand laws addr (by simp [usesOf])
-  have v := h.operand laws src (by simp [usesOf])
   obtain ⟨machMem, machStore, hiddenKept, cont⟩ :=
     h.agrees.of_linStore (lin' := { lin with pc := lin.pc + 1, mem := linMem }) store
-  obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := patterns.store_runs (t.kit.ctxOf fn)
-    frameAt.sp mach width addr offset src pat _ _ machMem h.selected h.agrees.inBody a.1 v.1 a.2 v.2
-    machStore
+  obtain ⟨next, run, mem, defined, regs, writes, scratch⟩ := runs machMem machStore
   refine ⟨next, pat.length, h.at_.length_le, h.straightRun run, cont next regs mem writes run.sp
     (fun r hr callee => (laws.allocatable_ok r (laws.calleeSaved_ok r callee)).2 (scratch r hr))
     defined rfl fun loc live => ?_⟩
   -- a live location was live before, and neither the pattern nor the store wrote its spot
   have before := ((liveAt laws (select_ok h.sel) h.get).after _
-    (by simp [successors_next _ _ _ (Lin.Instr.store width addr offset src) trivial]) loc live).resolve_left
-    (by simp [defsOf])
+    (by simp [falls]) loc live).resolve_left
+    (by simp [defs])
   have ok := live_locOk laws (select_ok h.sel) before
   rw [← h.agrees.live loc before]
   cases loc with
@@ -451,6 +466,34 @@ theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
         rw [mem]; exact hiddenKept _ (FrameAt.private_byte priv (by omega) (by omega) frameTop
           h.agrees.stackWritable.1).2.1)
       (fun i _ => by simp [defined, h.agrees.defined])
+
+/-- **The pattern of a store simulates Lin's step.** -/
+theorem step_store (laws : t.Laws) (patterns : t.Patterns) {width : Width}
+    {addr : Lin.Operand (Loc t.Reg)} {offset : Nat} {src : Lin.Operand (Loc t.Reg)}
+    (h : t.StepAt fn instrs frameAt lin mach (.store width addr offset src) pat) {linMem : Memory}
+    (store : storeWord lin.mem width.bytes (effectiveAddr (addr.eval lin.vals) offset)
+      (src.eval lin.vals) = some linMem) :
+    t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
+  have a := h.operand laws addr (by simp [usesOf])
+  have v := h.operand laws src (by simp [usesOf])
+  exact h.step_storeAt laws rfl (fun _ _ _ => successors_next _ _ _ _ trivial) store fun machMem machStore =>
+    patterns.store_runs (t.kit.ctxOf fn) frameAt.sp mach width addr offset src pat _ _ machMem
+      h.selected h.agrees.inBody a.1 v.1 a.2 v.2 machStore
+
+/-- **The pattern of an indexed store simulates Lin's step.** -/
+theorem step_storeIdx (laws : t.Laws) (patterns : t.Patterns) {width : Width}
+    {b i : Lin.Operand (Loc t.Reg)} {scale offset : Nat} {src : Lin.Operand (Loc t.Reg)}
+    (h : t.StepAt fn instrs frameAt lin mach (.storeIdx width b i scale offset src) pat)
+    {linMem : Memory}
+    (store : storeWord lin.mem width.bytes (Lin.indexedAddr (b.eval lin.vals) (i.eval lin.vals)
+      scale offset) (src.eval lin.vals) = some linMem) :
+    t.Reaches fn instrs frameAt lin { lin with pc := lin.pc + 1, mem := linMem } mach := by
+  have x := h.operand laws b (by simp [usesOf])
+  have y := h.operand laws i (by simp [usesOf])
+  have v := h.operand laws src (by simp [usesOf])
+  exact h.step_storeAt laws rfl (fun _ _ _ => successors_next _ _ _ _ trivial) store fun machMem machStore =>
+    patterns.storeIdx_runs (t.kit.ctxOf fn) frameAt.sp mach width b i scale offset src pat _ _ _
+      machMem h.selected h.agrees.inBody x.1 y.1 v.1 x.2 y.2 v.2 machStore
 
 /-- **The pattern of a label simulates Lin's step.** -/
 theorem step_label (laws : t.Laws) {l : Nat} (h : t.StepAt fn instrs frameAt lin mach (.label l) pat) :
@@ -612,6 +655,12 @@ theorem selectStep {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns) (imag
     obtain ⟨_, found, rfl⟩ := step
     first | exact h.step_load laws patterns found | exact h.step_store laws patterns found |
       exact h.step_jmp laws patterns found
+  case loadIdx =>
+    obtain ⟨_, found, rfl⟩ := step
+    exact h.step_loadIdx laws patterns found
+  case storeIdx =>
+    obtain ⟨_, found, rfl⟩ := step
+    exact h.step_storeIdx laws patterns found
   case jnz | jcmp =>
     split at step <;> simp only [Option.map_eq_some_iff, Option.some.injEq,
       Lin.Config.running.injEq] at step

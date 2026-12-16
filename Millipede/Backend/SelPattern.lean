@@ -402,6 +402,8 @@ theorem selectInstr_label {t : SelTarget} (laws : t.Laws) (patterns : t.Patterns
     | exact pieces.1 _ _ _ ‹_›
     | exact pieces.2.1 _ _ _ _ _ ‹_›
     | exact pieces.2.2.1 _ _ _ _ _ ‹_›
+    | exact (patterns.idx_noLabels ctx).1 _ _ _ _ _ _ _ ‹_›
+    | exact (patterns.idx_noLabels ctx).2 _ _ _ _ _ _ _ ‹_›
     | exact pieces.2.2.2.2.1 _ _ _ _
     | exact fun _ h => absurd h List.not_mem_nil
     | exact NoLabels.single fun l e => by rw [laws.ctl_jmp] at e; cases e

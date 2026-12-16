@@ -8,9 +8,9 @@ public import Millipede.Examples.CrcRecords
 A caller charges a callee that declares a cost in the sizes of its arguments,
 `Core.Decl.sizeCost`, that cost at the static bounds of what its calls pass, `Core.Fn.allowed`,
 when it is less than the callee's declared cost, as `Driver.sizedCharge` finds. The CRC-32 of
-`Examples/Udp.lean` declares 2^31 instructions for a slice of up to 65536 bytes, and 32768 more
-than 32768 for each byte of its slice; a call on a slice that ends at the literal 64 is charged
-32768 · 65.
+`Examples/Udp.lean` declares 2^30 instructions for a slice of up to 65536 bytes, and 32768 more
+than 16384 for each byte of its slice; a call on a slice that ends at the literal 64 is charged
+16384 · 66.
 
 A slice that ends at a variable the caller does not bound passes no static bound, and neither does
 a slice when a call passed an exclusive reference comes between it and the call, since that call
@@ -41,8 +41,8 @@ mp def crcPrefix (buf : &(Arr UInt8 65536)) (n : usize) requires n ≤ 64 : UInt
 example : crcOf.core.allowed crcSym = [[none, some 64, some 0xFFFFFFFF]] := by decide +kernel
 
 -- it is charged the CRC-32's cost at 64 bytes, far below its declared cost
-example : Driver.sizedCharge udp crcOf.core crcSym = some (32768 * 65) := by decide +kernel
-example : (Decl.find? udp crcSym).map (·.cost.const) = some (2 ^ 31) := by decide +kernel
+example : Driver.sizedCharge udp crcOf.core crcSym = some (16384 * 66) := by decide +kernel
+example : (Decl.find? udp crcSym).map (·.cost.const) = some (2 ^ 30) := by decide +kernel
 
 -- a slice to a parameter passes no static bound, and is charged the declared cost
 example : crcPrefix.core.allowed crcSym = [[none, none, some 0xFFFFFFFF]] := by decide +kernel
@@ -64,9 +64,10 @@ example : ((touchThenCrc false).sites [none, none]).getLast? =
 example : ((touchThenCrc true).sites [none, none]).getLast? =
     some (crcSym, [none, none, some 0]) := by decide +kernel
 
--- the reactor's CRC of a record declares less than the CRC-32's declared cost alone
+-- the reactor's CRC of a record declares no more than the CRC-32's declared cost alone, to
+-- which its own cost rounds up
 example : ((Decl.find? Examples.CrcRecords.interface.exports
-    "Millipede.Examples.CrcRecords.recordCrc").map fun d => decide (d.cost.const < 2 ^ 31)) =
+    "Millipede.Examples.CrcRecords.recordCrc").map fun d => decide (d.cost.const ≤ 2 ^ 30)) =
     some true := by decide +kernel
 
 end Millipede.Tests.Programs.CostCalls
