@@ -218,6 +218,10 @@ declaration. Every phase keeps this, and multi-module programs stay in the gate.
 - Modularity is closed: an independent closure audit found no whole-program route within this threat
   model, and each finding of the audits before it is fixed with a test that goes red without the
   fix.
+- `scripts/test-multimodule.sh` runs its source-editing and Lake-building checks first in sequence,
+  then runs its read-only checks in two parallel waves over isolated directories. Keeping only the
+  read-only checks concurrent shortens the script without racing module edits or builds and
+  preserves every seeded check.
 
 ### Residual risks
 

@@ -160,8 +160,14 @@ and the coupling of `kv` and `kvClient` covers the bytes exchanged but not the e
 
 ## Checks
 
-`scripts/gate.sh` builds the library, the examples and the tests, runs every `scripts/test-*.sh`,
-runs the audit and records the line counts of `scripts/loc.sh`. `scripts/audit.sh` fails on
+`scripts/gate.sh` builds the library, its executables, the examples and the tests, runs every
+`scripts/test-*.sh`, runs the audit and records the line counts of `scripts/loc.sh`. It runs
+`test-elab-time` alone, runs the remaining read-only test scripts and `scripts/audit.sh` in
+parallel, and runs `test-multimodule` alone afterward because that script edits and rebuilds
+example modules. On a warm cache on the development machine's 72 cores, the gate completes in about
+five minutes, and `scripts/test-examples.sh` runs in about two and a half minutes.
+
+`scripts/audit.sh` fails on
 `sorry`, `admit`, `axiom`, `native_decide` and on `bv_decide` outside a target's encoding lemmas,
 on a claim missing from `doc/claims`, and on a change of the axioms that
 `Millipede/Tests/Axioms.lean` records for the theorems the headline rests on.

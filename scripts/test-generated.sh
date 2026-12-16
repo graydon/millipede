@@ -16,9 +16,14 @@ trap 'rm -rf "$work"' EXIT
 modules=$(git grep -l -E '^ *mp (def|prove) ' -- 'Millipede/Lib/*.lean' 'Millipede/Examples/*.lean' \
   'Millipede/Tests/*.lean' | sed 's/\.lean$//; s#/#.#g' | sort)
 lake build $modules >"$work/build.log" 2>&1 || { grep -E 'error' "$work/build.log" | head; exit 1; }
-# one process per module, eight at a time, each writing its own file
-printf '%s\n' $modules | xargs -P 8 -I{} sh -c \
-  'lake env lean --run scripts/lib/Statements.lean --generated {} >"$0/{}.txt" 2>&1 || echo "## {} failed" >>"$0/{}.txt"' \
+# Run `lake env` once around xargs, scaling workers by available memory (~5 GB RSS per worker).
+avail_gb=$(awk '/MemAvailable:/ { printf "%d", $2 / 1048576 }' /proc/meminfo 2>/dev/null || echo 48)
+jobs=$((avail_gb / 6))
+[ "$jobs" -lt 4 ] && jobs=4
+max_jobs=${MILLIPEDE_GENERATED_JOBS:-16}
+[ "$jobs" -gt "$max_jobs" ] && jobs=$max_jobs
+printf '%s\n' $modules | lake env xargs -P "$jobs" -I{} sh -c \
+  'lean --run scripts/lib/Statements.lean --generated {} >"$0/{}.txt" 2>&1 || echo "## {} failed" >>"$0/{}.txt"' \
   "$work"
 for module in $modules; do cat "$work/$module.txt"; done >"$work/generated.txt"
 if [ "${1:-}" = "--update" ]; then

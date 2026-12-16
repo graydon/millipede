@@ -10,25 +10,109 @@ failed=()
 log=build/gate.log
 : >"$log"
 
+gate_work=$(mktemp -d)
+cleanup() { rm -rf "$gate_work"; }
+trap cleanup EXIT
+
 run() {
   local name="$1"; shift
-  local start=$SECONDS
+  local start
+  start=$(date +%s)
   if "$@" >>"$log" 2>&1; then
-    printf 'pass  %-28s %4ds\n' "$name" $((SECONDS - start))
+    printf 'pass  %-28s %4ds\n' "$name" $(($(date +%s) - start))
   else
-    printf 'FAIL  %-28s %4ds\n' "$name" $((SECONDS - start))
+    printf 'FAIL  %-28s %4ds\n' "$name" $(($(date +%s) - start))
     failed+=("$name")
   fi
 }
 
-run "build library" lake build Millipede Millipede.Lib Millipede.Examples
-run "build tests" lake build Millipede.Tests
+run_logged() {
+  local name="$1"; shift
+  local start rc=0
+  start=$(date +%s)
+  if "$@" >"$gate_work/$name.log" 2>&1; then
+    rc=0
+  else
+    rc=$?
+  fi
+  printf '%s %s\n' "$rc" $(($(date +%s) - start)) >"$gate_work/$name.meta"
+}
+
+report_logged() {
+  local name="$1" rc=1 elapsed=0
+  if [ -f "$gate_work/$name.meta" ]; then
+    read -r rc elapsed <"$gate_work/$name.meta"
+  fi
+  if [ -f "$gate_work/$name.log" ]; then
+    cat "$gate_work/$name.log" >>"$log"
+  fi
+  if [ "$rc" = 0 ]; then
+    printf 'pass  %-28s %4ds\n' "$name" "$elapsed"
+  else
+    printf 'FAIL  %-28s %4ds\n' "$name" "$elapsed"
+    failed+=("$name")
+  fi
+}
+
+run "build library" lake build Millipede Millipede.Lib Millipede.Examples \
+  Millipede.Examples.Seeded MillipedeMulti millipede-e2e millipede-link
+run "build tests" lake build Millipede.Tests Millipede.Tests.AbiCases \
+  Millipede.Tests.A64Samples Millipede.Tests.RV64Samples Millipede.Tests.ObjectSamples \
+  Millipede.Tests.MachOSamples Millipede.Tests.PeSamples Millipede.Tests.SelectSamples \
+  Millipede.Tests.X64Samples Millipede.Tests.Axioms
 run "build program tests" lake build Millipede.Tests.Programs
+
+# Run test-elab-time alone so parallel gate work does not perturb its timing bound.
+if [ -e scripts/test-elab-time.sh ]; then
+  run "test-elab-time" bash scripts/test-elab-time.sh
+fi
+
+# Run independent read-only test scripts and the audit in parallel; test-multimodule temporarily
+# edits module sources and rebuilds, so it runs isolated afterwards.
+fast_tests=()
+parallel_names=()
 for test in scripts/test-*.sh; do
   [ -e "$test" ] || continue
-  run "$(basename "$test" .sh)" bash "$test"
+  name=$(basename "$test" .sh)
+  case "$name" in
+    test-elab-time|test-multimodule) continue ;;
+    test-examples|test-meta-audit)
+      parallel_names+=("$name")
+      run_logged "$name" bash "$test" &
+      ;;
+    test-generated)
+      parallel_names+=("$name")
+      run_logged "$name" env MILLIPEDE_GENERATED_JOBS="${MILLIPEDE_GENERATED_JOBS:-10}" bash "$test" &
+      ;;
+    *)
+      parallel_names+=("$name")
+      fast_tests+=("$test")
+      ;;
+  esac
 done
-run "audit" bash scripts/audit.sh
+
+run_logged "audit" bash scripts/audit.sh &
+
+(
+  fast_jobs=6
+  for test in "${fast_tests[@]}"; do
+    while [ "$(jobs -pr | wc -l)" -ge "$fast_jobs" ]; do
+      wait -n 2>/dev/null || true
+    done
+    run_logged "$(basename "$test" .sh)" bash "$test" &
+  done
+  wait
+) &
+wait
+
+for name in "${parallel_names[@]}"; do
+  report_logged "$name"
+done
+
+if [ -e scripts/test-multimodule.sh ]; then
+  run "test-multimodule" bash scripts/test-multimodule.sh
+fi
+report_logged "audit"
 scripts/loc.sh | tee build/loc.txt
 
 if [ ${#failed[@]} -eq 0 ]; then
