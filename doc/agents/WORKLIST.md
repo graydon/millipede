@@ -72,6 +72,16 @@ Goal #2 and Goal #1 run in parallel immediately after Phase 1:
 - **Deferred:** 32-bit targets (`x86`, `arm32`, `riscv32`) are deferred due to ~15–25 kLOC cost
   against the 100,000-line library ceiling.
 
+## Resource and memory cap
+
+Keep total container RAM strictly below `150 GiB` (leaving headroom for VS Code and the OS):
+
+- Pin every subagent's `lake build` to a disjoint 4–6 core `taskset -c` slice, pass `-M 4096` to
+  standalone `lake env lean` calls, and stop `leanq_host.py` / `lean --worker` daemons after checks.
+- Cap concurrent Lean-building subagents at 8–10, run merge gates under
+  `taskset -c 48-63 env MILLIPEDE_GENERATED_JOBS=8`, and check `free -h` (`< 110 GiB` used) before
+  launching another heavy build.
+
 ## How a merge is done
 
 From a clean merge worktree, `git merge --no-ff --no-edit --no-gpg-sign <branches>`, verify
