@@ -19,12 +19,12 @@ set_option experimental.vcgen true
 namespace Millipede.Tests.MetaEnumRecord
 
 /-- A six-arm enumeration with `Data.Fits`. -/
-inductive Part where
+public inductive Part where
   | a | b | c | d | e | f
   deriving Data
 
 /-- A record holding an enum field and a byte. -/
-structure R where
+public structure R where
   /-- the enum state -/
   p : Part
   /-- a byte -/
@@ -32,7 +32,7 @@ structure R where
   deriving Data
 
 /-- A record holding another record with an enum field. -/
-structure Big where
+public structure Big where
   /-- nested record -/
   r : R
   /-- a word -/
@@ -40,7 +40,7 @@ structure Big where
   deriving Data
 
 /-- A record holding an array of enums. -/
-structure ArrWrap where
+public structure ArrWrap where
   /-- the array of enums -/
   xs : Arr Part 4
   /-- a byte -/
@@ -48,7 +48,7 @@ structure ArrWrap where
   deriving Data
 
 /-- A record whose ghost field precedes an enum field. -/
-structure GhostLast where
+public structure GhostLast where
   /-- the bounded byte -/
   n : UInt8
   /-- the ghost bound -/
@@ -58,13 +58,13 @@ structure GhostLast where
   deriving Data
 
 /-- An enum carrying a `usize` payload, so it has no `Data.Fits` instance. -/
-inductive BigE where
+public inductive BigE where
   | zero
   | size (n : usize)
   deriving Data
 
 /-- A record carrying an enum without `Data.Fits`. -/
-structure BigEWrap where
+public structure BigEWrap where
   /-- the un-fitted enum -/
   e : BigE
   /-- a boolean flag -/
@@ -72,14 +72,14 @@ structure BigEWrap where
   deriving Data
 
 /-- A sum whose payload holds a record holding an enum. -/
-inductive OuterE where
+public inductive OuterE where
   | empty
   | wrap (r : R)
   | pair (p : Part) (u : UInt64)
   deriving Data
 
 /-- A record combining nested enum payloads, an array of records and a `Result`. -/
-structure OuterWrap where
+public structure OuterWrap where
   /-- nested enum -/
   oe : OuterE
   /-- array of records -/
@@ -89,7 +89,7 @@ structure OuterWrap where
   deriving Data
 
 /-- A state record mixing a six-constructor enum with `usize` fields, like a decoder state. -/
-structure Vars where
+public structure Vars where
   /-- decoder phase -/
   state : Part
   /-- current offset -/

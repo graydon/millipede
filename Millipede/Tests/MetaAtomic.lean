@@ -169,7 +169,7 @@ public structure Outer where
   c : UInt64
   deriving Data
 
-mp def atomic setField (x : &mut UInt64) (v : UInt64) : Result Unit Unit := do
+public mp def atomic setField (x : &mut UInt64) (v : UInt64) : Result Unit Unit := do
   if v == 0 then return err ()
   x := v
   return ok ()
@@ -198,25 +198,25 @@ mp def atomic matchField (o : &mut Outer) (v : UInt64) : Result Unit UInt64 := d
 #check matchField.atomic
 #check matchField.spec
 
-mp def bumpField (x : &mut UInt64) (v : UInt64) : Result Unit Unit := do
+public mp def bumpField (x : &mut UInt64) (v : UInt64) : Result Unit Unit := do
   x := v
   if v == 0 then return err ()
   return ok ()
 
 /-- error: `Millipede.TestAtomic.badFieldWrite` is marked `atomic`, but `return err ()`, which may give `err`, can follow the assignment to `o.c`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic badFieldWrite (o : &mut Outer) (v : UInt64) : Result Unit Unit := do
+public mp def atomic badFieldWrite (o : &mut Outer) (v : UInt64) : Result Unit Unit := do
   o.c := v
   return err ()
 
 /-- error: `Millipede.TestAtomic.badFieldCallee` is marked `atomic`, but the result `bumpField …`, which may give `err`, can follow the call of `Millipede.TestAtomic.bumpField`, which writes `o`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic badFieldCallee (o : &mut Outer) (v : UInt64) : Result Unit Unit :=
+public mp def atomic badFieldCallee (o : &mut Outer) (v : UInt64) : Result Unit Unit :=
   bumpField (&mut o.c) v
 
 /-- error: `Millipede.TestAtomic.badSeqField` is marked `atomic`, but `return setField …`, which may give `err`, can follow the call of `Millipede.TestAtomic.setField`, which writes `o` when it gives `ok`; validate before the first write, and call an atomic function last or `match` on its result -/
 #guard_msgs in
-mp def atomic badSeqField (o : &mut Outer) (v : UInt64) : Result Unit Unit := do
+public mp def atomic badSeqField (o : &mut Outer) (v : UInt64) : Result Unit Unit := do
   match setField (&mut o.c) v with
   | ok _ => return setField (&mut o.inner.b) v
   | err _ => return err ()
