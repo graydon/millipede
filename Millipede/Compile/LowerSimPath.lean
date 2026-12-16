@@ -62,14 +62,12 @@ theorem encodeFieldsIn_at :
   | .nil, _, _, _, _, k, _, _, hk, _ => by simp [TyList.get?] at hk
   | .cons t ts, [], _, _, h, _, _, _, _, _ => by simp [TyList.encodeFieldsIn] at h
   | .cons t ts, v :: rest, offset, bytes, h, k, fty, off, hk, hoff => by
-    simp only [TyList.encodeFieldsIn] at h
-    split at h <;> cases h
+    simp only [TyList.encodeFieldsIn] at h; split at h <;> cases h
     next here later hhere hlater =>
     have hstart := Layout.roundUp_ge offset (t.align width) (Ty.align_pos width t)
     simp only [TyList.shapes, Layout.fieldOffsets] at hoff
     rcases k with _ | k
-    · cases hk
-      obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
+    · cases hk; obtain rfl : Layout.roundUp offset (t.align width) = off := by simpa using hoff
       exact ⟨v, here, Layout.zeros (Layout.roundUp offset (t.align width) - offset), later, rfl,
         hhere, by simp, by simp; omega, fun _ _ h' => by simp [TyList.encodeFieldsIn, h', hlater]⟩
     · obtain ⟨e, eb, pre, post, he, heb, split, plen, replace⟩ :=
@@ -124,8 +122,7 @@ theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : 
           Ty.encodeIn width homeOf ty new = some (pre ++ bytes' ++ post)
   | [], ty, v, bytes, addr, found, enc, h => by
     cases h
-    exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl,
-      fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
+    exact ⟨v, bytes, [], [], rfl, enc, by simp, rfl, fun v' bytes' h' => ⟨v', rfl, by simpa using h'⟩⟩
   | k :: rest, ty, v, bytes, addr, found, enc, h => by
     -- the first number picks a field or an element, at an offset, from which `rest` goes on
     rw [selAddr_cons] at h
@@ -139,7 +136,6 @@ theorem Ty.encodeIn_set : (sel : List Nat) → ∀ (ty : Ty) (v : Val) (bytes : 
     exact ⟨.agg (elems.set k new), by simp [Val.set, he, nset], by simpa using replace new _ nenc⟩
 
 end
-
 
 /-- Memory that holds a run of bytes holds each part of it at the part's offset. -/
 theorem readBytes_part {mem : Memory} {addr : Nat} {pre part post : List UInt8}
@@ -161,8 +157,7 @@ theorem cellAt_index {cells : List Cell} {level : Nat} {cell : Cell}
 
 /-- The value of the cell at a level of a state is the value at the matching index. -/
 theorem State.cellAt_index {st : State} {level : Nat} (lt : level < st.cells.length) :
-    st.cellAt level = st.cells[st.cells.length - 1 - level]? := by
-  simp [State.cellAt, lt]
+    st.cellAt level = st.cells[st.cells.length - 1 - level]? := by simp [State.cellAt, lt]
 
 /-- A path whose home `homeIn` finds starts in a cell in memory, from which `selAddr` finds the
 home. -/
@@ -170,10 +165,8 @@ theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {path : Pa
     {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ ty₀ base, cellAt (cellsOf run scope) path.root = some ⟨ty₀, .mem base, home.writable⟩ ∧
       selAddr width ty₀ base path.sel = some (home.addr, home.ty) := by
-  unfold homeIn pathHome at h
-  split at h
-  · obtain ⟨found, hsel, rfl⟩ := Option.map_eq_some_iff.1 h
-    exact ⟨_, _, ‹_›, hsel⟩
+  unfold homeIn pathHome at h; split at h
+  · obtain ⟨_, hsel, rfl⟩ := Option.map_eq_some_iff.1 h; exact ⟨_, _, ‹_›, hsel⟩
   · simp at h
 
 /-- A path whose home `homeIn` finds has a value in a state that `Inv` relates, of the home's

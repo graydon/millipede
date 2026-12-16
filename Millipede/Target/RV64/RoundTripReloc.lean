@@ -2,7 +2,6 @@ module
 
 public import Millipede.Target.RV64.RoundTrip
 public import Millipede.Backend.FixedAsmRuns
-meta import Std.Tactic.BVDecide.Reflect
 
 /-!
 # The field of a patched call
@@ -18,8 +17,8 @@ namespace Millipede.RV64
 open Millipede.Backend
 
 /-- The field the linker writes for a `jal` relocation is the encoding of `jal ra` to the symbol's
-offset from the field. `bv_decide` shows that the word of shape J is the opcode plus its four groups
-of offset bits, each in its place, and `omega` matches them with the linker's groups. -/
+offset from the field. Bitwise disjointness turns the bitwise union of shape J into a sum of the
+opcode and its four groups of offset bits, and `omega` matches them with the linker's groups. -/
 theorem jal_field {callee site : Nat} {field : List UInt8}
     (h : Linker.relocField { kind := .jal, target := callee, place := site, addend := 0 } true =
       .ok field) :
@@ -32,10 +31,22 @@ theorem jal_field {callee site : Nat} {field : List UInt8}
         ((callee : Int) - site) / 2 < 2 ^ 19 := by omega
     have hpat : Form.jal.pattern = 0x6F#32 := rfl
     have hra : Reg.ra.bits = 1#5 := rfl
+    -- turn the disjoint bitwise unions of shape J into a sum
     have hpack : ∀ imm : BitVec 20, packJ 0x6F#32 1#5 imm =
         0xEF#32 + place (imm.extractLsb' 11 8) 12 + place (imm.extractLsb' 10 1) 20 +
           place (imm.extractLsb' 0 10) 21 + place (imm.extractLsb' 19 1) 31 := by
-      intro imm; simp only [packJ, RV64.place]; bv_decide
+      intro imm
+      have add_or : ∀ x y : BitVec 32, x &&& y = 0 → x ||| y = x + y :=
+        fun x y hzero => (BitVec.add_eq_or_of_and_eq_zero x y hzero).symm
+      have hbase : (0x6F#32 ||| place 1#5 7) = (0xEF#12).setWidth 32 := by decide
+      have heq : (0xEF#32 : BitVec 32) = (0xEF#12).setWidth 32 := by decide
+      simp only [packJ, hbase, heq]
+      repeat rw [add_or]
+      all_goals
+        apply BitVec.eq_of_getLsbD_eq; intro i hi
+        simp only [BitVec.getLsbD_and, BitVec.getLsbD_or, place, BitVec.getLsbD_shiftLeft,
+          BitVec.getLsbD_setWidth, BitVec.getLsbD_extractLsb', hi, decide_true, Bool.true_and]
+        grind
     simp only [encodeBytes, encode, scaledField, simmField,
       show ((callee : Int) - site) % 2 = 0 by omega, hdiv, and_self, ite_true, Option.map_some,
       hpat, hra, hpack, Backend.wordBytes_eq_le, Option.some.injEq]

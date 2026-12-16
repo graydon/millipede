@@ -131,9 +131,8 @@ theorem armAt_some : ∀ {arms : ExpList} {k : Nat} {arm : Exp}, armAt arms k = 
   | .cons _ _, 0, _, h => by
     simp only [armAt, Option.some.injEq] at h; subst h
     exact ⟨fun _ _ => rfl, fun _ _ => by simp [Borrow.NoAlias.visitArm], fun _ h => h.1,
-      fun _ m => by simp only [callSites.armSites, List.mem_append]; exact .inl m,
-      fun _ m => by simp only [externSites.armSites, List.mem_append]; exact .inl m,
-      fun _ m => by simp only [syscallSites.armSites, List.mem_append]; exact .inl m⟩
+      fun _ m => List.mem_append_left _ m, fun _ m => List.mem_append_left _ m,
+      fun _ m => List.mem_append_left _ m⟩
   | .cons _ rest, k + 1, _, h => by
     have ih := armAt_some (arms := rest) h
     exact ⟨ih.eval, fun _ _ => by simp [Borrow.NoAlias.visitArm, ih.visit], fun w h => ih.sim w h.2,
@@ -182,13 +181,12 @@ theorem typed_switch {ctx : Check.Ctx} {scrut : Atom} {cases : List Nat} {arms :
       Check.join armsTy dfltTy "the arms of a `match`" = .ok ty := by
   obtain ⟨t, typed, rest⟩ := by simpa only [Check.typeOf, except_bind_ok] using h
   cases t <;> simp only [throw, throwThe, MonadExceptOf.throw, reduceCtorEq] at rest
-  rename_i s
   split at rest
   · next hcond =>
     simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, List.all_eq_true, decide_eq_true_eq] at hcond
     obtain ⟨armsTy, hArms, dfltTy, hDflt, hJoin⟩ := by simpa only [except_bind_ok] using rest
-    exact ⟨s, armsTy, dfltTy, typed, hcond.1, hcond.2, hArms, hDflt, hJoin⟩
-  · simp only [bind, Except.bind, reduceCtorEq] at rest
+    exact ⟨_, armsTy, dfltTy, typed, hcond.1, hcond.2, hArms, hDflt, hJoin⟩
+  · cases rest
 
 /-- A `match` on numerals simulates when its arms and its default do. The scrutinee's code
 leaves its word, `cases_ends` follows the chain of tests to the arm Core runs or to the default,
@@ -217,12 +215,9 @@ theorem switch_sim (width : Width) {scrut : Atom} {cases : List Nat} {arms : Exp
   | some n =>
   simp only [hn] at eval soundAll
   obtain ⟨s', vScrut⟩ : ∃ s, scrut.eval width st.cells = some (.scalar s n) := by
-    unfold Atom.evalNat at hn
-    cases hn' : Atom.eval width st.cells scrut with
-    | none => rw [hn'] at hn; cases hn
-    | some v =>
-      cases v <;> rw [hn'] at hn <;> cases hn
-      exact ⟨_, rfl⟩
+    cases hn' : Atom.eval width st.cells scrut <;> simp only [Atom.evalNat, hn'] at hn
+    · cases hn
+    · cases ‹Val› <;> cases hn; exact ⟨_, rfl⟩
   have inv₀ := before.inv.tick
   obtain ⟨fuel₁, fst₁, exec₁, fresh₁, word⟩ := atomOperand_word inv₀ h₁ vScrut
   -- the scrutinee is of its type, which is not `Int32`, so its word is its number

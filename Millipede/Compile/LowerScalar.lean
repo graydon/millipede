@@ -220,56 +220,37 @@ theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val)
   case sub =>
     simp only [BinOp.applySigned, Scalar.result] at h
     split at h
-    · obtain rfl := Option.some.inj h
+    · obtain rfl := Option.some.inj h; rename_i hc
       simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval]
-      rename_i hc
       rw [ofNat_word, ofNat_word, ofNat_word, Scalar.toInt_ofInt hc,
         Int.sub_eq_add_neg, BitVec.ofInt_add, BitVec.ofInt_neg, BitVec.sub_eq_add_neg]
     · cases h
   case add | mul =>
     simp only [BinOp.applySigned, Scalar.result] at h
     split at h
-    · obtain rfl := Option.some.inj h
+    · obtain rfl := Option.some.inj h; rename_i hc
       simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval]
-      rename_i hc
       rw [ofNat_word, ofNat_word, ofNat_word, Scalar.toInt_ofInt hc]
       simp only [BitVec.ofInt_add, BitVec.ofInt_mul]
     · cases h
   -- the division, remainder and right shift are made canonical from their low 32 bits
-  case div =>
+  case div | mod | shr =>
     simp only [BinOp.applySigned, Scalar.result] at h
-    split at h
-    · obtain rfl := Option.some.inj h
-      rename_i hc; simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
-      simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
-        Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide, Scalar.ofInt,
-        Scalar.size, Nat.reducePow]
-      congr 2; simp only [b0 (y0 hc.1), ↓reduceIte]
-      rw [toNat_mod32, BitVec.toInt_sdiv, xa, xb, Int.bmod_def]; split <;> omega
-    · cases h
-  case mod =>
-    simp only [BinOp.applySigned, Scalar.result] at h
-    split at h
-    · obtain rfl := Option.some.inj h
-      rename_i hc; simp only [bne_iff_ne, ne_eq] at hc
-      simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
-        Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide, Scalar.ofInt,
-        Scalar.size, Nat.reducePow]
-      congr 2; simp only [b0 (y0 hc), ↓reduceIte]
-      rw [toNat_mod32, BitVec.toInt_srem, xa, xb]; rfl
-    · cases h
-  case shr =>
-    simp only [BinOp.applySigned, Scalar.result] at h
-    split at h
-    · obtain rfl := Option.some.inj h
-      rename_i hc
-      simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
-        Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide, Scalar.ofInt,
-        Scalar.size, Nat.reducePow]
-      congr 2
-      rw [word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true hc),
-        toNat_mod32, BitVec.toInt_sshiftRight, xa]; rfl
-    · cases h
+    split at h; rotate_left; · cases h
+    obtain rfl := Option.some.inj h; rename_i hc
+    simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
+      Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide, Scalar.ofInt,
+      Scalar.size, Nat.reducePow]
+    congr 2
+    first
+      | (simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
+         simp only [b0 (y0 hc.1), ↓reduceIte]
+         rw [toNat_mod32, BitVec.toInt_sdiv, xa, xb, Int.bmod_def]; split <;> omega)
+      | (simp only [bne_iff_ne, ne_eq] at hc
+         simp only [b0 (y0 hc), ↓reduceIte]
+         rw [toNat_mod32, BitVec.toInt_srem, xa, xb]; rfl)
+      | (rw [word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true hc),
+           toNat_mod32, BitVec.toInt_sshiftRight, xa]; rfl)
   -- the comparisons read the words as the integers they stand for
   case lt | le =>
     simp only [BinOp.applySigned, Option.some.injEq] at h; subst h
@@ -291,17 +272,15 @@ theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val)
       Option.some.injEq, Bool.true_and] at h
   case mulHi => simp at h
   case shl =>
-    split at h
-    · obtain ⟨n, hn, rfl⟩ : ∃ n, _ = n ∧ Val.scalar .i32 n = v := ⟨_, rfl, Option.some.inj h⟩
-      rename_i hc
-      have wb' := word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true hc)
-      simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
-        Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide]
-      refine congrArg (fun n => BitVec.ofNat 64 (Scalar.word .i32 n)) ?_
-      rw [← hn, size, wb', BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.mod_eq_of_lt la,
-        Nat.shiftLeft_eq, Nat.shiftLeft_eq, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa,
-        Nat.mul_mod_mod]
-    · cases h
+    split at h; rotate_left; · cases h
+    rename_i hc
+    obtain ⟨n, hn, rfl⟩ : ∃ n, _ = n ∧ Val.scalar .i32 n = v := ⟨_, rfl, Option.some.inj h⟩
+    simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
+      Scalar.bytes, ↓reduceIte, canonWord_i32, show (4 : Nat) < 8 from by decide]
+    refine congrArg (fun n => BitVec.ofNat 64 (Scalar.word .i32 n)) ?_
+    rw [← hn, size, word_i32_mod64 (by simpa [Scalar.shiftBits] using of_decide_eq_true hc),
+      BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.mod_eq_of_lt la, Nat.shiftLeft_eq,
+      Nat.shiftLeft_eq, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa, Nat.mul_mod_mod]
   all_goals
     obtain ⟨n, hn, rfl⟩ : ∃ n, _ = n ∧ Val.scalar .i32 n = v := ⟨_, rfl, h⟩
     simp only [binWord, binOpOf, binResult, valNumber, Flat.BinOp.eval, Scalar.signed,
@@ -319,10 +298,9 @@ theorem binWord_i32 (op : Core.BinOp) (a b : Nat) (v : Val)
       Nat.mod_eq_of_lt lb, Nat.mod_mod_of_dvd _ (by decide), Nat.mul_mod, wa, wb]
   all_goals
     rw [show (4294967296 : Nat) = 2 ^ 32 from rfl]
-    first
-      | rw [BitVec.toNat_and, Nat.and_mod_two_pow]
-      | rw [BitVec.toNat_or, Nat.or_mod_two_pow]
-      | rw [BitVec.toNat_xor, Nat.xor_mod_two_pow]
+    first | rw [BitVec.toNat_and, Nat.and_mod_two_pow]
+          | rw [BitVec.toNat_or, Nat.or_mod_two_pow]
+          | rw [BitVec.toNat_xor, Nat.xor_mod_two_pow]
     rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt la, Nat.mod_eq_of_lt lb,
       ← show (4294967296 : Nat) = 2 ^ 32 from rfl, wa, wb]
 
@@ -372,18 +350,13 @@ theorem binWord_signed (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val)
     simp only [BitVec.slt_iff_toInt_lt, BitVec.sle_iff_toInt_le, toInt_ofNat_i64 a ha,
       toInt_ofNat_i64 b hb]
     split <;> rename_i hc <;> simp [hc]
-  -- a division by a nonzero divisor gives the quotient's integer modulo the word
-  case div.isTrue hc =>
-    have hb0' : ¬BitVec.ofNat 64 b = 0 := hb0 fun hz => by subst hz; simp [Scalar.toInt] at hc
-    simp only [hb0', ↓reduceIte]
-    apply BitVec.eq_of_toInt_eq
-    simp [BitVec.toInt_sdiv, BitVec.toInt_ofInt, toInt_ofNat_i64 a ha, toInt_ofNat_i64 b hb]
-  -- the remainder and the shift give the integers the words stand for
-  case mod.isTrue hc =>
-    have hb0' : ¬BitVec.ofNat 64 b = 0 := hb0 fun hz => by subst hz; simp [Scalar.toInt] at hc
-    simp only [hb0', ↓reduceIte]
-    rw [← toInt_ofNat_i64 a ha, ← toInt_ofNat_i64 b hb, ← BitVec.toInt_srem,
-      BitVec.ofInt_toInt]
+  -- a division or remainder by a nonzero divisor gives the integer's quotient or remainder
+  case div.isTrue hc | mod.isTrue hc =>
+    simp only [hb0 fun hz => by subst hz; simp [Scalar.toInt] at hc, ↓reduceIte]
+    first
+      | (apply BitVec.eq_of_toInt_eq
+         simp [BitVec.toInt_sdiv, BitVec.toInt_ofInt, toInt_ofNat_i64 a ha, toInt_ofNat_i64 b hb]; done)
+      | rw [← toInt_ofNat_i64 a ha, ← toInt_ofNat_i64 b hb, ← BitVec.toInt_srem, BitVec.ofInt_toInt]
   case shr.isTrue hc =>
     have hc : b < 64 := of_decide_eq_true hc
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb, Nat.mod_eq_of_lt hc, ← toInt_ofNat_i64 a ha,
@@ -437,35 +410,24 @@ theorem binWord_number (op : Core.BinOp) (ty : Scalar) (a b : Nat) (v : Val) (ht
     cases ty <;> simp only [Scalar.hasWrap, reduceCtorEq] at hc <;>
       simp only [Scalar.bytes, Scalar.size, Nat.mul_one, ↓reduceIte, Nat.lt_irrefl,
         show (1 : Nat) < 8 from by decide, show (4 : Nat) < 8 from by decide] at ha hb ⊢ <;>
-      first
-        | (rw [BitVec.ofNat_add_ofNat, ofNat_mod]; done)
-        | (rw [BitVec.ofNat_mul_ofNat, ofNat_mod]; done)
-        | (rw [ofNat_sub a b ha' hb', ofNat_mod]; done)
-        | (rw [BitVec.ofNat_add_ofNat, mask_ofNat _ 8 (by omega)]; done)
-        | (rw [BitVec.ofNat_mul_ofNat, mask_ofNat _ 8 (by omega)]; done)
-        | (rw [ofNat_sub a b ha' hb', mask_ofNat _ 8 (by omega)]; congr 1; omega)
-        | (rw [BitVec.ofNat_add_ofNat, mask_ofNat _ 32 (by omega)]; done)
-        | (rw [BitVec.ofNat_mul_ofNat, mask_ofNat _ 32 (by omega)]; done)
-        | (rw [ofNat_sub a b ha' hb', mask_ofNat _ 32 (by omega)]; congr 1; omega)
+      (first | rw [BitVec.ofNat_add_ofNat] | rw [BitVec.ofNat_mul_ofNat] | rw [ofNat_sub a b ha' hb']) <;>
+      first | rw [ofNat_mod]
+            | (rw [mask_ofNat _ 8 (by omega)]; try (congr 1; omega))
+            | (rw [mask_ofNat _ 32 (by omega)]; try (congr 1; omega))
   case mulHi.isTrue hc =>
     cases ty <;> simp only [reduceCtorEq, beq_iff_eq] at hc
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb', Scalar.size]
-  case shl.isTrue hc =>
+  case shl.isTrue hc | shr.isTrue hc =>
     cases ty <;> simp only [Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
       Bool.true_and] at hc
     all_goals
       have hbw := of_decide_eq_true hc
       simp only [Scalar.bytes, Scalar.size, Nat.mul_one, ↓reduceIte, Nat.lt_irrefl,
         show (1 : Nat) < 8 from by decide, show (4 : Nat) < 8 from by decide, BitVec.toNat_ofNat,
-        Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt (show b < 64 by omega), ofNat_shiftLeft]
-      first | rw [ofNat_mod] | rw [mask_ofNat _ 8 (by omega)] | rw [mask_ofNat _ 32 (by omega)]
-  case shr.isTrue hc =>
-    cases ty <;> simp only [Scalar.hasWrap, Scalar.shiftBits, Bool.false_and, reduceCtorEq,
-      Bool.true_and] at hc
-    all_goals
-      have hb64 : b < 64 := by have := of_decide_eq_true hc; omega
-      simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt hb64]
-      rw [ofNat_shiftRight a b ha']
+        Nat.mod_eq_of_lt hb', Nat.mod_eq_of_lt (show b < 64 by omega)]
+      first
+        | (rw [ofNat_shiftLeft]; first | rw [ofNat_mod] | rw [mask_ofNat _ 8 (by omega)] | rw [mask_ofNat _ 32 (by omega)])
+        | rw [ofNat_shiftRight a b ha']
   case eq | ne => by_cases hab : a = b <;> simp [hab, ofNat_eq_iff a b ha' hb']
   case lt | le =>
     simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha', Nat.mod_eq_of_lt hb']
@@ -575,23 +537,15 @@ theorem exec_canonOf_word {width : Width} (ctx : Flat.Ctx width.bits) (fuel : Na
   · -- a scalar that fills the word: the slot holds its number, which is its word modulo the word
     rename_i full
     have lt := (st.frame.slots r).isLt
-    have pow : 2 ^ width.bits ≤ 2 ^ (8 * s.bytes width) :=
-      Nat.pow_le_pow_right (by omega) (by omega)
+    have pow : 2 ^ width.bits ≤ 2 ^ (8 * s.bytes width) := Nat.pow_le_pow_right (by omega) (by omega)
     rw [Nat.mod_eq_of_lt (by omega)] at low
+    have wide : (s.signed && decide (s.bytes width < width.bytes)) = false := by
+      simp [show ¬(s.bytes width < width.bytes) by omega]
     have word : BitVec.ofNat width.bits (s.word n) = st.frame.slots r := by
-      apply BitVec.eq_of_toNat_eq
-      rw [BitVec.toNat_ofNat, low]
-      by_cases hs : s = .i32
-      · subst hs
-        have h32 : width.bits = 32 := by
-          rcases width.valid with h | h
-          · exact h
-          · simp only [Scalar.bytes, Width.bytes, h] at full; omega
-        have : n < 4294967296 := by
-          have : (2 : Nat) ^ width.bits = 4294967296 := by rw [h32]
-          omega
-        rw [h32]; simp only [Scalar.word]; split <;> omega
-      · rw [Scalar.word_of_ne hs, Nat.mod_eq_of_lt (by omega)]
+      have sz : 2 ^ (8 * s.bytes width) ≤ s.size width := by
+        cases s <;> rcases width.valid with h | h <;> simp [Scalar.size, Scalar.bytes, Width.bytes, h] at full ⊢ <;> omega
+      rw [ofNat_word_of_wide (Nat.lt_of_lt_of_le (low ▸ lt) (Nat.le_trans pow sz)) wide]
+      apply BitVec.eq_of_toNat_eq; simp [← low]
     simp [Flat.exec, Flat.execSimple, word, Frame.set_same]
 
 /-- Running `binCode` sets its destination slot to `binWord` of the operands' words. -/

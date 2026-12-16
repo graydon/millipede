@@ -152,9 +152,7 @@ theorem selAddr_within (width : Width) : ∀ (sel : List Nat) (ty : Ty) (addr a 
   | k :: rest, ty, addr, a, t, h => by
     rw [selAddr_cons] at h
     obtain ⟨⟨off, pt⟩, hp, hr⟩ := Option.bind_eq_some_iff.1 h
-    have := partAt_within hp
-    have := selAddr_within width rest pt _ a t hr
-    omega
+    have := partAt_within hp; have := selAddr_within width rest pt _ a t hr; omega
 
 /-! ## The bytes a reference or a slice passes -/
 
@@ -218,9 +216,7 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
     {la na lb nb : Nat} (ha : SpanAt width ty₀ base a la na) (hb : SpanAt width ty₀ base b lb nb)
     (pre : a.path.sel <+: b.path.sel) (meet : a.meetBelow b = false) :
     na = 0 ∨ nb = 0 ∨ la + na ≤ lb ∨ lb + nb ≤ la := by
-  obtain ⟨d, hd⟩ := pre
-  obtain ⟨A, ta, sa, ra⟩ := ha.place
-  obtain ⟨B, tb, sb, rb⟩ := hb.place
+  obtain ⟨d, hd⟩ := pre; obtain ⟨A, ta, sa, ra⟩ := ha.place; obtain ⟨B, tb, sb, rb⟩ := hb.place
   rw [← hd, selAddr_append, sa, Option.bind_some] at sb
   rw [Borrow.NoAlias.Span.meetBelow, ← hd, List.drop_left] at meet
   cases d with
@@ -234,26 +230,21 @@ theorem SpanAt.apart_below {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borr
     · obtain ⟨elem, _, rfl, -, rfl, rfl⟩ := runIn_some ra
       obtain ⟨_, _, h, -, rfl, rfl⟩ := runIn_some rb; cases h
       simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_lt] at meet
-      rcases meet with le | le <;>
-        have := Nat.mul_le_mul_right (Ty.size width elem) le <;> rw [Nat.add_mul] at this <;> omega
+      rcases meet with le | le <;> have := Nat.mul_le_mul_right (Ty.size width elem) le <;>
+        rw [Nat.add_mul] at this <;> omega
   | cons idx r =>
     rcases Bool.and_eq_false_iff.1 meet with out | empty
     · unfold Borrow.NoAlias.Span.hasElem at out
-      cases hx : a.run <;> simp only [hx] at ra out
-      · cases out
+      cases hx : a.run <;> simp only [hx] at ra out; · cases out
       obtain ⟨elem, _, rfl, -, rfl, rfl⟩ := runIn_some ra
       obtain ⟨⟨off, pt⟩, hp, hr⟩ := Option.bind_eq_some_iff.1 (by rwa [selAddr_cons] at sb)
       simp only [partAt] at hp; split at hp <;> cases hp
       have := selAddr_within width r elem _ B tb hr; have := runIn_within rb
       simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at out
-      rcases out with lt | le
-      · have := Nat.mul_le_mul_right (elem.size width) lt
-        rw [Nat.succ_mul] at this; omega
-      · have := Nat.mul_le_mul_right (elem.size width) le
-        rw [Nat.add_mul] at this; omega
+      rcases out with lt | le <;> have := Nat.mul_le_mul_right (elem.size width) ‹_› <;>
+        simp only [Nat.succ_mul, Nat.add_mul] at this <;> omega
     · simp only [Borrow.NoAlias.Span.nonempty] at empty
-      cases hy : b.run <;> simp only [hy] at rb empty
-      · cases empty
+      cases hy : b.run <;> simp only [hy] at rb empty; · cases empty
       obtain ⟨_, _, -, -, -, rfl⟩ := runIn_some rb; simp at empty; simp [empty]
 
 /-- Two spans in one cell that do not overlap share no byte. -/
@@ -262,26 +253,20 @@ theorem SpanAt.apart {width : Width} {ty₀ : Ty} {base : Nat} {a b : Borrow.NoA
     (no : (a.path.sel.isPrefixOf b.path.sel && a.meetBelow b ||
       b.path.sel.isPrefixOf a.path.sel && b.meetBelow a) = false) :
     na = 0 ∨ nb = 0 ∨ la + na ≤ lb ∨ lb + nb ≤ la := by
-  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff] at no
-  obtain ⟨no₁, no₂⟩ := no
+  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff] at no; obtain ⟨no₁, no₂⟩ := no
   by_cases p₁ : a.path.sel <+: b.path.sel
   · exact ha.apart_below hb p₁ (no₁.resolve_left (by simpa using p₁))
   by_cases p₂ : b.path.sel <+: a.path.sel
   · have := hb.apart_below ha p₂ (no₂.resolve_left (by simpa using p₂)); omega
   -- the paths part ways, at two different parts of one value
   obtain ⟨c, k₁, r₁, k₂, r₂, ne, e₁, e₂⟩ := parting _ _ p₁ p₂
-  obtain ⟨A, ta, sa, ra⟩ := ha.place
-  obtain ⟨B, tb, sb, rb⟩ := hb.place
+  obtain ⟨A, ta, sa, ra⟩ := ha.place; obtain ⟨B, tb, sb, rb⟩ := hb.place
   simp only [e₁, e₂, selAddr_append, selAddr_cons, Option.bind_eq_some_iff] at sa sb
   obtain ⟨⟨C, tc⟩, hc, ⟨o₁, t₁⟩, p₁, sa⟩ := sa
   obtain ⟨⟨C', tc'⟩, hc', ⟨o₂, t₂⟩, p₂, sb⟩ := sb
-  rw [hc] at hc'; cases hc'
-  dsimp only at sa sb
+  rw [hc] at hc'; cases hc'; dsimp only at sa sb
   have := partAt_apart ne p₁ p₂
-  have := selAddr_within width _ _ _ _ _ sa
-  have := selAddr_within width _ _ _ _ _ sb
-  have := runIn_within ra
-  have := runIn_within rb
-  omega
+  have := selAddr_within width _ _ _ _ _ sa; have := selAddr_within width _ _ _ _ _ sb
+  have := runIn_within ra; have := runIn_within rb; omega
 
 end Millipede.Lower.Sim

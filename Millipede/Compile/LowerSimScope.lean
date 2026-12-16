@@ -191,8 +191,7 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
       slots := (List.nodup_append.1 (by simpa [cellsOf_push] using inv.slots)).2.1
       allocated :=
         { inv.allocated with
-          slots := fun n h => inv.allocated.slots n
-            (by simp [cellsOf_push, h])
+          slots := fun n h => inv.allocated.slots n (by simp [cellsOf_push, h])
           data := fun v h => inv.allocated.data v (List.mem_cons_of_mem _ h) }
       apart := fun i j ne s t hs ht => inv.apart (i + 1) (j + 1) (by omega) s t
         (by simpa [cellsOf_push] using hs) (by simpa [cellsOf_push] using ht)
@@ -208,7 +207,7 @@ theorem Inv.pop {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc
             down (i + 1) v (by simpa [hcs] using hv) }
   simp only [State.pop, List.getElem?_tail] at hv
   have lt := (List.getElem?_eq_some_iff.1 hc).1
-  exact (inv.cells.2 (i + 1) cell v (by rw [cellsOf_push]; exact hc) hv).congrHome
+  exact (inv.cells.2 (i + 1) cell v (cellsOf_push .. ▸ hc) hv).congrHome
     (fun _ lt => (homeIn_push lt).symm) (pointsBelow_mono (by omega) v (down (i + 1) v hv))
 
 /-! ## Entering a scope -/
@@ -286,8 +285,8 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
       cells := ⟨by simp [State.push, cellsOf_push, len], fun i cell w hc hw => ?_⟩
       slots := by
         rw [cellsOf_push, List.flatMap_cons, List.nodup_append]
-        refine ⟨?_, inv.slots, fun a ha b hb eq => (oldSlots a ha).1 (eq ▸ hb)⟩
-        unfold Cell.slots; split <;> simp
+        exact ⟨by unfold Cell.slots; split <;> simp, inv.slots,
+          fun a ha b hb eq => (oldSlots a ha).1 (eq ▸ hb)⟩
       allocated :=
         { slots := fun n h => by
             rw [cellsOf_push, List.flatMap_cons, List.mem_append] at h
@@ -295,10 +294,9 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
               ⟨Nat.lt_of_lt_of_le (inv.allocated.slots n h).1 home.grows.slots,
                 (inv.allocated.slots n h).2⟩
           hidden := fun n h => Nat.lt_of_lt_of_le (inv.allocated.hidden n h) home.grows.slots
-          data := fun w h off hw => by
-            rcases List.mem_cons.1 h with rfl | h
-            · exact (home.bytes off hw).2
-            · exact Nat.le_trans (inv.allocated.data w h off hw) home.grows.top
+          data := fun w h off hw => (List.mem_cons.1 h).elim
+            (fun eq => by subst eq; exact (home.bytes off hw).2)
+            fun h => Nat.le_trans (inv.allocated.data w h off hw) home.grows.top
           top := home.grows.fit inv.allocated.top }
       apart := fun i j ne s t hs ht _ => by
         rw [cellsOf_push] at hs ht
@@ -309,17 +307,15 @@ theorem Inv.push {width : Width} {run : Run width} {scope : Scope} {alloc alloc'
         · obtain ⟨c, hc, span⟩ := Option.bind_eq_some_iff.1 hs
           rw [Span.disjoint_comm]; exact (home.span inv ht).1 c (List.mem_of_getElem? hc) s span
         · exact inv.apart i j (by omega) s t hs ht ‹_›
-      spans := fun c h s hs => by
-        rcases List.mem_cons.1 (cellsOf_push .. ▸ h) with rfl | h
-        · obtain ⟨-, -, end_, readable, writable, free⟩ := home.span inv hs
-          exact ⟨end_, readable, fun _ => ⟨writable, fun a h => .inl (free a h)⟩⟩
-        · exact inv.spans c h s hs
-      hiddenBuf := fun bytes h => by
-        obtain ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
-        refine ⟨a, b, c, fun cell hc s hs => ?_⟩
-        rcases List.mem_cons.1 (cellsOf_push .. ▸ hc) with rfl | hc
-        · exact (home.span inv hs).2.1 bytes h
-        · exact d cell hc s hs
+      spans := fun c h s hs => (List.mem_cons.1 (cellsOf_push .. ▸ h)).elim
+        (fun eq => by
+          subst eq; obtain ⟨-, -, end_, readable, writable, free⟩ := home.span inv hs
+          exact ⟨end_, readable, fun _ => ⟨writable, fun a h => .inl (free a h)⟩⟩)
+        fun h => inv.spans c h s hs
+      hiddenBuf := fun bytes h =>
+        let ⟨a, b, c, d⟩ := inv.hiddenBuf bytes h
+        ⟨a, b, c, fun cell hc s hs => (List.mem_cons.1 (cellsOf_push .. ▸ hc)).elim
+          (fun eq => by subst eq; exact (home.span inv hs).2.1 bytes h) fun hc => d cell hc s hs⟩
       refsDown := down }
   -- each cell holds its value, whose references name cells below it
   rw [cellsOf_push] at hc
@@ -368,16 +364,13 @@ theorem Inv.writeApart {width : Width} {run : Run width} {scope : Scope} {alloc 
       s.disjoint ⟨addr, data.length, true⟩ = true)
     (may : ∀ a, addr ≤ a → a < addr + data.length → run.mayWrite a) :
     Inv run scope alloc st { fst with mem := fst.mem.writeBytes addr data } := by
-  refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := ?_ }
+  refine { inv with cells := ⟨inv.cells.1, fun i cell v hc hv => ?_⟩, untouched := fun a notFree notSpans => ?_ }
   · refine (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha => ?_
     have hdisj := apart cell (List.mem_of_getElem? hc) s hs
     simp only [Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hdisj
     simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq] at ha
-    simp only [Memory.writeBytes]; split
-    · exfalso; omega
-    · rfl
-  · intro a notFree notSpans
-    simp only [Memory.writeBytes]; split
+    simp only [Memory.writeBytes]; split <;> first | (exfalso; omega) | rfl
+  · simp only [Memory.writeBytes]; split
     · rcases may a (by omega) (by omega) with free | ⟨span, mem, exclusive, contains⟩
       · rw [free] at notFree; cases notFree
       · rw [notSpans span mem exclusive] at contains; cases contains
@@ -538,11 +531,10 @@ theorem sext32_reaches {width : Width} (bits : width.bits = 64) {ctx : Flat.Ctx 
   refine ⟨{ fst₁ with frame := fst₁.frame.set t _ },
     (Reaches.bin fst t .shl op (.imm 32)).seq (Reaches.bin fst₁ t .sar (.slot t) (.imm 32)),
     (OnlyFresh.set ht _).trans (OnlyFresh.set ht _), ?_⟩
-  have h1 : Flat.Operand.eval (fst.frame.set t shl) (.slot t) = shl := by
-    simp [Flat.Operand.eval, Frame.set_slots]
-  have h2 : Flat.Operand.eval (fst.frame.set t shl) (.imm 32) =
-      BitVec.ofNat Width.w64.bits 32 := rfl
-  simp only [fst₁, Frame.set_slots, ↓reduceIte, h1, h2, shl, sext64, BitVec.toNat_ofNat]
+  simp only [fst₁, Frame.set_slots, ↓reduceIte,
+    show Flat.Operand.eval (fst.frame.set t shl) (.slot t) = shl by simp [Flat.Operand.eval, Frame.set_slots],
+    show Flat.Operand.eval (fst.frame.set t shl) (.imm 32) = BitVec.ofNat Width.w64.bits 32 from rfl,
+    shl, sext64, BitVec.toNat_ofNat]
   have := Nat.mod_lt (op.eval fst.frame).toNat (by decide : 0 < 4294967296)
   simp only [Scalar.word, show Width.w64.bits = 64 from rfl]; split <;> omega
 

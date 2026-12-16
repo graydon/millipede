@@ -77,10 +77,12 @@
 #
 # The program `generic` of Millipede/Examples/Features/GenericC.lean calls no C function. Its three modules
 # list every target in `set_option mp.targets`, so `mp unit` compiles each once per target, and
-# `mp build ... target "T"` links the units of T. The executables for aarch64-linux and
-# riscv64-linux run under qemu-aarch64 and qemu-riscv64 and must give the output and exit status of
-# the x86-64 run. The files for arm64-macos and x86_64-windows must be recognised as a Mach-O
-# arm64 and a PE32+ x86-64 executable. A build for a target that a module's unit lacks must be
+# `mp build ... target "T"` links the units of T. The script also links each target's objects with
+# `millipede-link` and checks that it refuses objects out of order. The executables for
+# aarch64-linux and riscv64-linux run under qemu-aarch64 and qemu-riscv64, and the executables for
+# x86_64-windows run under wine when 64-bit wine runs here; each must give the output and exit
+# status of the x86-64 run. `file` checks every executable across all five targets, and every
+# ledger must name a non-empty entry code. A build for a target that a module's unit lacks must be
 # refused, the check that a unit is never linked with another target's.
 #
 # The test then shows that it catches seeded bugs. The module Millipede/Examples/Small/Seeded.lean
@@ -110,9 +112,10 @@ mkdir -p "$jobs" "$lean_dir" "$clean/examples" "$clean/upper" "$clean/http" "$cl
   "$clean/targets" "$clean/line" "$clean/lz4" "$clean/kv" "$clean/kvclient" "$clean/crc" \
   "$clean/gzip/c" "$clean/cat" "$clean/sums" "$clean/echo" "$clean/wg"
 
-# Build the Lean modules, C support objects, and the Rust wg harness concurrently.
-lake build Millipede.Examples Millipede.Lib Millipede.Examples.Small.Seeded MillipedeMulti \
-  Millipede.Examples.Wg.WgCookie Millipede.Examples.Wg.WgResponder >"$work/build.log" 2>&1 &
+# Build the Lean modules, linker, C support objects, and the Rust wg harness concurrently.
+lake build Millipede.Examples Millipede.Lib Millipede.Examples.Net.CrcRecords \
+  Millipede.Examples.Small.Seeded MillipedeMulti Millipede.Examples.Wg.WgCookie \
+  Millipede.Examples.Wg.WgResponder millipede-link >"$work/build.log" 2>&1 &
 build_pid=$!
 gcc -O1 -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none \
   -c -o "$work/sys.o" "$corpus/sys.c" &
@@ -313,11 +316,33 @@ mp build Millipede.Examples.Deflate.gzip "$clean/gzip/c/gzip.run" c ["$work/bufi
 EOF
 cat >"$lean_dir/targets.lean" <<EOF
 import Millipede.Examples.Features.GenericC
+mp emit Millipede.Examples.Features.GenericA "$clean/targets/a.o"
+mp emit Millipede.Examples.Features.GenericB "$clean/targets/b.o"
+mp emit Millipede.Examples.Features.GenericC "$clean/targets/c.o"
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-linux" unproved
 mp build Millipede.Examples.Generic.generic "$clean/targets/aarch64-linux" unproved target "aarch64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/riscv64-linux" unproved target "riscv64-linux"
 mp build Millipede.Examples.Generic.generic "$clean/targets/arm64-macos" unproved target "arm64-macos"
 mp build Millipede.Examples.Generic.generic "$clean/targets/x86_64-windows.exe" unproved target "x86_64-windows"
+open Lean Elab Command Millipede Millipede.Meta in
+run_cmd do
+  let progName : Name := "Millipede.Examples.Generic.generic".toName
+  let some declared := (programExt.getState (← getEnv)).find? progName
+    | throwError "generic not found"
+  for targetName in ["x86_64-linux", "aarch64-linux", "riscv64-linux", "arm64-macos", "x86_64-windows"] do
+    let some toolchain := toolchainNamed? targetName | throwError "no toolchain {targetName}"
+    let linked ← declared.units.mapM (linkedUnit .missing toolchain)
+    let units ← match Driver.withInstances toolchain (linked.map (·.1)) with
+      | .ok units => pure units
+      | .error msg => throwError "{targetName}: {msg}"
+    let rootBytes := declared.entry.root.size toolchain.width
+    let stub ← match toolchain.entryStub { init := declared.entry.init, step := declared.entry.step, rootBytes } with
+      | .ok s => pure s
+      | .error msg => throwError "{targetName}: {msg}"
+    let objects := units.map (·.object) ++ [stub]
+    IO.FS.createDirAll s!"$clean/targets/objs/{targetName}"
+    for (obj, idx) in objects.zipIdx do
+      Emit.writeObjectFile s!"$clean/targets/objs/{targetName}/{idx}.o" obj toolchain.objectFormat
 EOF
 printf 'import Millipede.Examples.Small.Seeded\nmp emit Millipede.Examples.Small.Seeded "%s"\n' \
   "$work/seeded.o" >"$lean_dir/seeded.lean"
@@ -675,36 +700,131 @@ else emit_ok=1; fi
 
 if wait "$p_targets_emit"; then
   (
+    linker=.lake/build/bin/millipede-link
+    qemu_a64=$(command -v qemu-aarch64 || echo /usr/bin/qemu-aarch64)
+    qemu_rv64=$(command -v qemu-riscv64 || echo /usr/bin/qemu-riscv64)
+    if ! "$linker" -o "$clean/targets/x86_64-linux.emit.link" "$clean/targets/a.o" \
+        "$clean/targets"/x86_64-linux.inst*.o "$clean/targets/b.o" "$clean/targets/c.o" \
+        "$clean/targets/x86_64-linux.entry.o"; then
+      echo "test-examples: millipede-link failed on x86_64-linux emit objects" >>"$jobs/tgt-link.msg"
+    fi
+    for tgt in x86_64-linux aarch64-linux riscv64-linux arm64-macos x86_64-windows; do
+      ext=""
+      [ "$tgt" = x86_64-windows ] && ext=".exe"
+      objs=$(ls "$clean/targets/objs/$tgt"/*.o | sort -V)
+      if ! "$linker" -o "$clean/targets/$tgt.link$ext" $objs; then
+        echo "test-examples: millipede-link failed on $tgt" >>"$jobs/tgt-link.msg"
+      fi
+      if "$linker" -o "$clean/targets/$tgt.bad" "$clean/targets/objs/$tgt/6.o" \
+          "$clean/targets/objs/$tgt/0.o" 2>/dev/null; then
+        echo "test-examples: millipede-link accepted misordered objects for $tgt" >>"$jobs/tgt-link.msg"
+      fi
+    done
     (
       expect=$(run_target x86_64-linux "")
       if [ "$expect" != "exit 31" ]; then
         echo "test-examples: generic for x86_64-linux gave: $expect" >"$jobs/tgt-x64.msg"
       fi
       printf '%s' "$expect" >"$work/targets.expect"
+      for exe in x86_64-linux.link x86_64-linux.emit.link; do
+        [ -e "$clean/targets/$exe" ] || continue
+        got=$(run_target "$exe" "")
+        if [ "$got" != "$expect" ]; then
+          echo "test-examples: generic $exe gave: $got" >>"$jobs/tgt-link.msg"
+        fi
+      done
     ) &
     p_x64=$!
     (
-      got=$(run_target aarch64-linux "/usr/bin/qemu-aarch64")
+      got=$(run_target aarch64-linux "$qemu_a64")
       printf '%s' "$got" >"$work/targets.a64"
+      if [ -e "$clean/targets/aarch64-linux.link" ]; then
+        run_target aarch64-linux.link "$qemu_a64" >"$work/targets.a64_link"
+      fi
     ) &
     p_a64=$!
     (
-      got=$(run_target riscv64-linux "/usr/bin/qemu-riscv64")
+      got=$(run_target riscv64-linux "$qemu_rv64")
       printf '%s' "$got" >"$work/targets.rv64"
+      if [ -e "$clean/targets/riscv64-linux.link" ]; then
+        run_target riscv64-linux.link "$qemu_rv64" >"$work/targets.rv64_link"
+      fi
     ) &
     p_rv64=$!
-    wait "$p_x64" "$p_a64" "$p_rv64"
+    (
+      if command -v wine >/dev/null; then
+        mkdir -p "$work/xdg" && chmod 700 "$work/xdg"
+        export WINEPREFIX="$work/wine" XDG_RUNTIME_DIR="$work/xdg" WINEDEBUG=-all \
+          WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d"
+        unset DISPLAY WAYLAND_DISPLAY
+        probe=0
+        timeout 30 wine cmd /c exit 42 >/dev/null 2>&1 || probe=$?
+        if [ "$probe" -eq 42 ]; then
+          echo yes >"$work/targets.wine_ok"
+          { timeout 20 wine "$clean/targets/x86_64-windows.exe" 2>/dev/null; echo "exit $?"; } >"$work/targets.win"
+          if [ -e "$clean/targets/x86_64-windows.link.exe" ]; then
+            { timeout 20 wine "$clean/targets/x86_64-windows.link.exe" 2>/dev/null; echo "exit $?"; } >"$work/targets.win_link"
+          fi
+        else
+          echo no >"$work/targets.wine_ok"
+          echo "test-examples: wine does not run 64-bit PE here; checking Windows files only" >&2
+        fi
+      else
+        echo no >"$work/targets.wine_ok"
+      fi
+    ) &
+    p_win=$!
+    wait "$p_x64" "$p_a64" "$p_rv64" "$p_win"
     expect=$(cat "$work/targets.expect")
     for arch in aarch64-linux:a64 riscv64-linux:rv64; do
       got=$(cat "$work/targets.${arch##*:}")
       if [ "$got" != "$expect" ]; then
         echo "test-examples: generic for ${arch%%:*} differs from x86_64-linux: $got" >>"$jobs/tgt-emu.msg"
       fi
+      if [ -f "$work/targets.${arch##*:}_link" ]; then
+        got=$(cat "$work/targets.${arch##*:}_link")
+        if [ "$got" != "$expect" ]; then
+          echo "test-examples: millipede-link generic for ${arch%%:*} differs from x86_64-linux: $got" >>"$jobs/tgt-link.msg"
+        fi
+      fi
     done
-    file "$clean/targets/aarch64-linux" | grep -q 'ARM aarch64' || echo "test-examples: aarch64 file" >>"$jobs/tgt-file.msg"
-    file "$clean/targets/riscv64-linux" | grep -q 'RISC-V' || echo "test-examples: riscv64 file" >>"$jobs/tgt-file.msg"
-    file "$clean/targets/arm64-macos" | grep -q 'Mach-O.*arm64' || echo "test-examples: macos file" >>"$jobs/tgt-file.msg"
-    file "$clean/targets/x86_64-windows.exe" | grep -q 'PE32+.*x86-64' || echo "test-examples: windows file" >>"$jobs/tgt-file.msg"
+    if [ "$(cat "$work/targets.wine_ok")" = yes ]; then
+      got=$(cat "$work/targets.win")
+      if [ "$got" != "$expect" ]; then
+        echo "test-examples: generic for x86_64-windows differs from x86_64-linux: $got" >>"$jobs/tgt-emu.msg"
+      fi
+      if [ -f "$work/targets.win_link" ]; then
+        got=$(cat "$work/targets.win_link")
+        if [ "$got" != "$expect" ]; then
+          echo "test-examples: millipede-link generic for x86_64-windows differs from x86_64-linux: $got" >>"$jobs/tgt-link.msg"
+        fi
+      fi
+    fi
+    for exe in x86_64-linux x86_64-linux.link x86_64-linux.emit.link; do
+      file "$clean/targets/$exe" | grep -q 'ELF 64-bit.*x86-64' || echo "test-examples: $exe file" >>"$jobs/tgt-file.msg"
+    done
+    for exe in aarch64-linux aarch64-linux.link; do
+      file "$clean/targets/$exe" | grep -q 'ARM aarch64' || echo "test-examples: $exe file" >>"$jobs/tgt-file.msg"
+    done
+    for exe in riscv64-linux riscv64-linux.link; do
+      file "$clean/targets/$exe" | grep -q 'RISC-V' || echo "test-examples: $exe file" >>"$jobs/tgt-file.msg"
+    done
+    for exe in arm64-macos arm64-macos.link; do
+      file "$clean/targets/$exe" | grep -q 'Mach-O.*arm64' || echo "test-examples: $exe file" >>"$jobs/tgt-file.msg"
+    done
+    for exe in x86_64-windows.exe x86_64-windows.link.exe; do
+      file "$clean/targets/$exe" | grep -q 'PE32+.*x86-64' || echo "test-examples: $exe file" >>"$jobs/tgt-file.msg"
+    done
+    grep -q '^entry code: X64\.reactorInstrs, run by ' "$clean/targets/x86_64-linux.ledger" \
+      || echo "test-examples: x86_64-linux ledger missing entry code" >>"$jobs/tgt-ledger.msg"
+    grep -q '^entry code: A64\.reactorInstrs, run by ' "$clean/targets/aarch64-linux.ledger" \
+      || echo "test-examples: aarch64-linux ledger missing entry code" >>"$jobs/tgt-ledger.msg"
+    grep -q '^entry code: RV64\.reactorInstrs, run by ' "$clean/targets/riscv64-linux.ledger" \
+      || echo "test-examples: riscv64-linux ledger missing entry code" >>"$jobs/tgt-ledger.msg"
+    grep -qE '^entry code: .+' "$clean/targets/arm64-macos.ledger" \
+      || echo "test-examples: arm64-macos ledger missing entry code" >>"$jobs/tgt-ledger.msg"
+    grep -qE '^entry code: .+' "$clean/targets/x86_64-windows.exe.ledger" \
+      || echo "test-examples: x86_64-windows ledger missing entry code" >>"$jobs/tgt-ledger.msg"
   ) &
   run_pids+=($!)
 else emit_ok=1; fi
@@ -838,7 +958,7 @@ for name in $(for f in "$jobs/examples.names" "$jobs/upper.names" "$jobs/http.na
   status=1
 done
 for msg in sticky.msg kvpair0.msg kvpair1.msg line.msg crc.msg tgt-x64.msg tgt-emu.msg \
-    tgt-file.msg refused.msg seeded-gzip-link.msg; do
+    tgt-file.msg tgt-link.msg tgt-ledger.msg refused.msg seeded-gzip-link.msg; do
   if [ -s "$jobs/$msg" ]; then
     cat "$jobs/$msg"
     status=1

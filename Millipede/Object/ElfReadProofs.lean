@@ -372,9 +372,9 @@ theorem fileHeaders_fit {obj : Object} (wellFormed : WellFormed obj) {k : Nat}
       simp only [notOwn, notRela, ↓reduceIte] at inFile
       have small : k - obj.sections.length - (withRelocs obj).length < 4 := by omega
       generalize k - obj.sections.length - (withRelocs obj).length = t at small inFile ⊢
-      rcases t with _ | _ | _ | _ | t
-      all_goals simp_all [tailSections, shtProgbits, shtSymtab, shtStrtab, localCount,
-        symbolTable_length, entrySize] <;> omega
+      rcases t with _ | _ | _ | _ | t <;>
+        simp_all [tailSections, shtProgbits, shtSymtab, shtStrtab, localCount,
+          symbolTable_length, entrySize] <;> omega
 
 /-! ## The sections read back -/
 
@@ -409,7 +409,7 @@ theorem contents_tail (obj : Object) {t : Nat} (small : t < 4) :
 /-- Only the object's own sections are loaded. -/
 theorem isLoaded_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile obj).length) :
     isLoaded ((fileHeaders obj).getD k default) = decide (k < obj.sections.length) := by
-  have total := placedFile_length obj
+  have := placedFile_length obj
   simp only [fileHeader_eq inRange, isLoaded, fileSections_getD]
   split
   · simp only [objectSection]; split <;> cases (obj.sections.getD k default).kind <;>
@@ -418,8 +418,7 @@ theorem isLoaded_fileHeaders {obj : Object} {k : Nat} (inRange : k < (placedFile
     · simp_all [relaEntry, shtRela, shtProgbits, shtNobits]
     · have small : k - obj.sections.length - (withRelocs obj).length < 4 := by omega
       generalize k - obj.sections.length - (withRelocs obj).length = t at small ⊢
-      rcases t with _ | _ | _ | _ | t
-      all_goals simp_all [tailSections]; try omega
+      rcases t with _ | _ | _ | _ | t <;> simp_all [tailSections] <;> omega
 
 /-- The sections the reader loads are the object's own, one after the null section each. -/
 theorem loaded_relocatableBytes (obj : Object) :
@@ -747,22 +746,9 @@ theorem symbols_read {obj : Object} (wellFormed : WellFormed obj) :
     have := wellFormed.file
     simp only [symbolNames] at inFile ⊢
     omega
-  -- the symbol's entry, whose name is the `j`-th of the names' table
-  let entry : SymbolEntry :=
-    { obj := obj
-      sym := (orderedSymbols obj)[j]
-      names := (symbolNames obj).bytes
-      nameOffset := (symbolNames obj).offset j }
-  -- `omega` and `simpa` do not see through `entry`, so each fact is stated in plain terms
-  have entryFits : entry.Fits :=
-    { nameFits := nameFits
-      named := ⟨tail, show (symbolNames obj).bytes.drop ((symbolNames obj).offset j) =
-        cString (orderedSymbols obj)[j].name ++ tail by simpa [symbolNames] using named⟩
-      symbolFits := wellFormed.symbols _ member
-      count := show obj.sections.length < 2 ^ 15 by omega }
-  have readBack := readSymbol_bytes entry entryFits
-  simp only [entry] at readBack
-  rw [readBack]
+  rw [readSymbol_bytes ⟨obj, (orderedSymbols obj)[j], (symbolNames obj).bytes, (symbolNames obj).offset j⟩
+    ⟨nameFits, ⟨tail, by simpa [symbolNames] using named⟩, wellFormed.symbols _ member,
+      show obj.sections.length < 2 ^ 15 by omega⟩]
   simp [List.getD_eq_getElem?_getD, ordered, pure, Except.pure, bind, Except.bind]
 
 /-- The relocations of an object that patch section `sectionIdx`, as the reader gives them back,
@@ -867,31 +853,27 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
     have := congrArg List.length (relocatableBytes_drop_headers obj)
     have : 0 < (headerTable obj).length := by simp [headerTable, zeros, sectionHeaderSize]
     rw [List.length_drop] at *; omega
-  have magic : (relocatableBytes obj).take 8 = ident.take 8 := by
-    rw [relocatableBytes, FileHeader.read_magic]
-  have fileType : readLe (relocatableBytes obj) 16 2 = 1 := by
-    rw [relocatableBytes, FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl
-  have machine : Machine.ofNumber (readLe (relocatableBytes obj) 18 2) = some obj.machine := by
-    rw [relocatableBytes, FileHeader.read_machine]; exact Machine.ofNumber_number _
-  have shoff : readLe (relocatableBytes obj) 40 8 = headersOffset obj := by
-    rw [relocatableBytes, FileHeader.read_shoff _ _ (by
-      simp only [relocatableHeader]; have := wellFormed.file; omega)]; rfl
-  have shnum : readLe (relocatableBytes obj) 60 2 = (placedFile obj).length + 1 := by
-    rw [relocatableBytes, FileHeader.read_shnum _ _ (by simp only [relocatableHeader]; omega)]
-    rfl
-  have shstrndx : readLe (relocatableBytes obj) 62 2 = (placedFile obj).length := by
-    rw [relocatableBytes,
-      FileHeader.read_shstrndx _ _ (by simp only [relocatableHeader]; omega)]; rfl
-  have headers : (List.range ((placedFile obj).length + 1)).map (fun i =>
-        readSectionHeader (relocatableBytes obj) (headersOffset obj + i * sectionHeaderSize)) =
-      default :: fileHeaders obj :=
-    sectionHeaders_relocatableBytes (fun k inRange => fileHeaders_fit wellFormed inRange)
   have names : contents (relocatableBytes obj)
       ((default :: fileHeaders obj).getD (placedFile obj).length default) =
         (sectionNames obj).bytes := by
     rw [total, List.getD_cons_succ, contents_tail obj (t := 3) (by decide)]; rfl
-  simp only [readRelocatable, magic, fileType, machine, shoff, shnum, shstrndx, headers, names,
-    loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
+  have headers : (List.range ((placedFile obj).length + 1)).map (fun i =>
+        readSectionHeader (relocatableBytes obj) (headersOffset obj + i * sectionHeaderSize)) =
+      default :: fileHeaders obj :=
+    sectionHeaders_relocatableBytes (fun k inRange => fileHeaders_fit wellFormed inRange)
+  simp only [readRelocatable,
+    show (relocatableBytes obj).take 8 = ident.take 8 by rw [relocatableBytes, FileHeader.read_magic],
+    show readLe (relocatableBytes obj) 16 2 = 1 by
+      rw [relocatableBytes, FileHeader.read_fileType _ _ (by simp [relocatableHeader])]; rfl,
+    show Machine.ofNumber (readLe (relocatableBytes obj) 18 2) = some obj.machine by
+      rw [relocatableBytes, FileHeader.read_machine]; exact Machine.ofNumber_number _,
+    show readLe (relocatableBytes obj) 40 8 = headersOffset obj by
+      rw [relocatableBytes, FileHeader.read_shoff _ _ (by simp only [relocatableHeader]; have := wellFormed.file; omega)]; rfl,
+    show readLe (relocatableBytes obj) 60 2 = (placedFile obj).length + 1 by
+      rw [relocatableBytes, FileHeader.read_shnum _ _ (by simp only [relocatableHeader]; omega)]; rfl,
+    show readLe (relocatableBytes obj) 62 2 = (placedFile obj).length by
+      rw [relocatableBytes, FileHeader.read_shstrndx _ _ (by simp only [relocatableHeader]; omega)]; rfl,
+    headers, names, loaded_relocatableBytes, ne_eq, not_true_eq_false, ite_false]
   -- the object's own sections read back
   rw [mapM_ok_of_mem (g := fun i => { obj.sections.getD (i - 1) default with
       align := max (obj.sections.getD (i - 1) default).align 1 }) (by
@@ -908,9 +890,8 @@ theorem readRelocatable_relocatableBytes {obj : Object} (wellFormed : WellFormed
   rw [relocsRead]
   -- what was read is the object in the writer's form
   simp only [relocsOf_withRelocs, pure, Except.pure, Except.ok.injEq, normalize,
-    Nat.add_sub_cancel]
-  rw [Object.mk.injEq]
-  refine ⟨?_, ?_, rfl, rfl⟩
+    Nat.add_sub_cancel, Object.mk.injEq]
+  refine ⟨?_, ?_, rfl, trivial⟩
   · conv => rhs; rw [← map_range_getD obj.sections]
     simp only [List.map_map]; rfl
   · have ordered : (orderedSymbols obj).length = obj.symbols.length := by
@@ -936,16 +917,15 @@ theorem ObjectFormat.elf_verified (machine : Obj.Machine) : (ObjectFormat.elf ma
     -- the link gives an image for the machine that fits the fields of its executable
     simp only [ObjectFormat.elf, Bytes.bind_eq_ok] at links
     obtain ⟨linked, linkedOk, links⟩ := links
-    by_cases fits : Elf.imageFits linked = true
-    rotate_left
+    cases fits : Elf.imageFits linked
     · simp [fits, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at links
-    simp only [fits, Bool.not_true, Bool.false_eq_true, ite_false, pure, Except.pure, bind,
-      Except.bind, Except.ok.injEq] at links
-    subst links
-    have machine := Linker.link_machine linkedOk
-    simp only [ObjectFormat.elf] at machine loads
-    exact Elf.load_executableBytes (Elf.imageFits_fits (by simpa using fits)) loaded
-      (machine ▸ loads)
+    · simp only [fits, Bool.not_true, Bool.false_eq_true, ite_false, pure, Except.pure, bind,
+        Except.bind, Except.ok.injEq] at links
+      subst links
+      have machine := Linker.link_machine linkedOk
+      simp only [ObjectFormat.elf] at machine loads
+      exact Elf.load_executableBytes (Elf.imageFits_fits (by simpa using fits)) loaded
+        (machine ▸ loads)
   loadStack _ _ _ loads := by
     simp only [ObjectFormat.elf] at loads
     exact Elf.load_stackPlaced loads
