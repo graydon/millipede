@@ -399,7 +399,7 @@ theorem shl4_or_len (sym len : Nat) (hlen : len < 16) : (sym * 16) ||| len = sym
 set_option mp.autoProve false in
 -- The symbol whose code the bits of `v` start with, lowest bit first, among the codes shorter
 -- than `maxLen`, with its length in the low four bits, or zero.
-mp def search (h : &Huffman) (v : UInt64) (maxLen : usize)
+public mp def search (h : &Huffman) (v : UInt64) (maxLen : usize)
     ensures ∀ lens : List Nat, ModelsCore h lens →
       result = searchSpec lens v maxLen : UInt64 := do
   let mut rest := v
