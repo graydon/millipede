@@ -1545,12 +1545,26 @@ refusal names the place, as in "`MetaLabels.ctIndex` is checked in constant-time
 index has the label `Secrecy.secret`, so its time would depend on a secret". The mode is recorded in
 each declaration, so a constant-time function calls those of other modules.
 
-A slice parameter's length is public whatever its elements' label, and so is the length of a slice
-cut from one at public bounds, so `ctEqBytes` branches on `a.len`. A slice cut at a secret count has
-a secret length, and passing it to a slice parameter is refused. The check over the core term does
-not see types, so there a slice of a secret local array or of one behind a reference has a secret
-length, and a function that lends one releases, as `checkTag` does, or takes the buffer as a slice
-parameter instead.
+A slice's length is public whatever its elements' label, as a packet's length is on the wire, so
+`ctEqBytes` branches on `a.len`. A slice is cut only at public bounds, so a length computed from a
+secret is released first, in a small function of its own as every release is:
+
+```lean
+mp def publicCount (n : Secret usize) : usize := declassify n
+
+mp def clipped (a : &[Secret UInt8]) (n : Secret usize) : Secret UInt64 := do
+  let m := publicCount n
+  if m ≤ a.len then
+    return sumAll (&a[0...<m])
+  0
+```
+
+The check over the core term does not see types, so it sees a slice's length as public when the
+slice views an array that keeps its length: a slice parameter's, or an array bound by `let` that
+the function indexes, cuts and measures but never assigns, copies or lends whole. A slice of an
+array behind a reference, or of a local array the function also lends as `&mut buf`, has its
+elements' label as its length's there, and passing it to a slice parameter is refused. A function
+that needs one passes the buffer on as a slice parameter instead.
 
 ### What is proved
 

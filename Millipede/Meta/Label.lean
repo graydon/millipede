@@ -31,10 +31,11 @@ A label variable is a section variable that the signature names and whose type h
 function is checked once and is not generic in Core. A label of the walk is a constant label
 joined with a set of variables, and it flows to another when its constant flows and its variables
 are among the other's. A caller takes each variable of its callee as the join of the arguments at
-the parameters that name it. The length of a slice is public whatever its elements' label when
-the slice is fixed, as Core's check gives it: a slice parameter is fixed, and so is a slice of a
-fixed slice at public bounds. Any other slice's length has the slice's label, and a slice
-parameter, whose length the callee sees as public, is passed a slice whose length is public.
+the parameters that name it. A slice is cut only at public bounds, and its length is public
+whatever its elements' label when the slice is fixed, as Core's check gives it: a slice parameter
+is fixed, and so is a slice of a fixed slice or of an array bound by `let`. A slice of an array
+behind a reference has the slice's label as its length's, and a slice parameter, whose length the
+callee sees as public, is passed a slice whose length is public.
 Constant-time mode, whose bodies may take time that depends on lengths, sees a parameter's
 length as public, and a slice's bound by `let` as its bounds'.
 
@@ -444,6 +445,8 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
   | .slice _ p lo hi => do
     let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
     cx.constant m!"a bound of a slice" l
+    -- a slice's length is public, so it is cut only at public bounds
+    cx.flows m!"a bound of a slice, whose length is public," l cx.bot
     cx.join (← placeLabel cx p) l
   | .len p => lenLabel cx p
   | .elem e i _ => do
@@ -475,12 +478,16 @@ partial def fixedSlice (cx : LabelCx) : Pl → LabelM Bool
   | _ => pure false
 
 /-- Whether a slice of the place `p` at bounds of label `bounds` is fixed: the bounds are public
-and `p` is a fixed slice, or an array in a function that releases. Core's check, which does not
-see types, sees an array's length as its elements' label, but it does not check a function that
-releases, so this check reads the length from the array's type there. -/
+and `p` is a fixed slice, an array bound by `let`, or an array in a function that releases. Core's
+check, which does not see types, sees the length of a slice of an array behind a reference as the
+elements' label, and so of an array bound by `let` that the body writes or lends whole, but it does
+not check a function that releases, so this check reads the length from the array's type there. -/
 partial def cutFixed (cx : LabelCx) (p : Pl) (bounds : Lbl) : LabelM Bool := do
   unless ← cx.lat.labLe bounds.flow cx.bot.flow do return false
-  return (cx.releases && p.ty matches .arr ..) || (← fixedSlice cx p)
+  let local_ := match p with
+    | .var id _ (.arr ..) => !cx.params.contains id
+    | _ => false
+  return local_ || (cx.releases && p.ty matches .arr ..) || (← fixedSlice cx p)
 
 /-- The label of the length of the slice place `p`. A flow sees the least label for a fixed slice
 and the slice's own label for any other, as Core's check does. Constant-time mode sees the least
