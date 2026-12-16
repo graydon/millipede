@@ -12,7 +12,7 @@
 set -u
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'WINEPREFIX="$work/wine" wineserver -k >/dev/null 2>&1 || true; rm -rf "$work" 2>/dev/null || true' EXIT
 lake build millipede-e2e millipede-link >/dev/null 2>&1 \
   || { lake build millipede-e2e millipede-link 2>&1 | grep -E 'error' | head; exit 1; }
 e2e=.lake/build/bin/millipede-e2e
