@@ -19,9 +19,54 @@ namespace Millipede.Examples.Wg
 
 open Millipede Millipede.Lib Millipede.Lib.Sys
 
+section
+open scoped Std.WP
+
+private theorem initiate_triple {ctx : Core.Ctx}
+    (holds : (initiate.coreSpec).Holds ctx.width (ctx.env "Millipede.Examples.Wg.initiate")) :
+    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (bufs : Bufs) (w : World),
+      Std.WP.Triple (Millipede.Effect.call ctx (.fn "Millipede.Examples.Wg.initiate") initiate.sig
+        [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
+          Millipede.Data.toVal bufs]
+        w (fun b : Unit × Peer × Bufs =>
+          (Millipede.Data.toVal b.1, [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2])))
+        (initiate.Pre iface slot peer bufs ∧ initiate.sig.admitsArgs ctx.width
+          [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
+            Millipede.Data.toVal bufs] = true)
+        (fun v => ∃ e, v.2 = w ++ e ∧
+          initiate.Post iface slot peer bufs v.1.1 v.1.2.1 v.1.2.2 w e ctx.width)
+        Lean.Order.bot := fun iface slot peer bufs w =>
+  Millipede.Effect.call_triple holds
+    (by intro _ _ h
+        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+        simp [Prod.ext_iff, h])
+    (iface, slot, peer, bufs) w
+
+private theorem sendData_triple {ctx : Core.Ctx}
+    (holds : (sendData.coreSpec).Holds ctx.width (ctx.env "Millipede.Examples.Wg.sendData")) :
+    ∀ (iface : Iface) (slot : UInt64) (peer : Peer) (bufs : Bufs) (len : usize) (w : World),
+      Std.WP.Triple (Millipede.Effect.call ctx (.fn "Millipede.Examples.Wg.sendData") sendData.sig
+        [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
+          Millipede.Data.toVal bufs, Millipede.Data.toVal len]
+        w (fun b : Bool × Peer × Bufs =>
+          (Millipede.Data.toVal b.1, [Millipede.Data.toVal b.2.1, Millipede.Data.toVal b.2.2])))
+        (sendData.Pre iface slot peer bufs len ∧ sendData.sig.admitsArgs ctx.width
+          [Millipede.Data.toVal iface, Millipede.Data.toVal slot, Millipede.Data.toVal peer,
+            Millipede.Data.toVal bufs, Millipede.Data.toVal len] = true)
+        (fun v => ∃ e, v.2 = w ++ e ∧
+          sendData.Post iface slot peer bufs len v.1.1 v.1.2.1 v.1.2.2 w e ctx.width)
+        Lean.Order.bot := fun iface slot peer bufs len w =>
+  Millipede.Effect.call_triple holds
+    (by intro _ _ h
+        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+        simp [Prod.ext_iff, h])
+    (iface, slot, peer, bufs, len) w
+
+end
+
 -- Resend the initiation when its response is late, or give the handshake up when it has been
 -- tried for `rekeyAttemptTime` or crossed one of the peer's.
-attribute [local grind =] Peer.Inv in
+set_option mp.autoProve false in
 public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
@@ -35,8 +80,26 @@ public mp def resend (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs :
     return
   initiate (&iface) slot (&mut peer) (&mut bufs)
 
+mp prove resend by
+  intro ctx meets world
+  have h_init := initiate_triple
+    (meets "Millipede.Examples.Wg.initiate" initiate.coreSpec (by simp [resend.specs]))
+  mp_vcgen [h_init]
+  all_goals try clear h_init meets
+  all_goals
+    mp_admitted_args
+    mp_split_hyps
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Bool.and_eq_true, resend.sig, initiate.sig] at *)
+    (try simp only [resend.Pre, resend.Post, initiate.Pre, initiate.Post, Peer.Inv] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
+      grind [Peer.Inv]
+
 -- Start a handshake that is asked for, when none is in progress.
-attribute [local grind =] Peer.Inv in
+set_option mp.autoProve false in
 public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, c.recvs = iface.recvs.toNat →
@@ -47,17 +110,42 @@ public mp def startWanted (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (b
   peer.hs.startedAt := iface.now
   initiate (&iface) slot (&mut peer) (&mut bufs)
 
+mp prove startWanted by
+  intro ctx meets world
+  have h_init := initiate_triple
+    (meets "Millipede.Examples.Wg.initiate" initiate.coreSpec (by simp [startWanted.specs]))
+  mp_vcgen [h_init]
+  all_goals try clear h_init meets
+  all_goals
+    mp_admitted_args
+    mp_split_hyps
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Bool.and_eq_true, startWanted.sig, initiate.sig] at *)
+    (try simp only [startWanted.Pre, startWanted.Post, initiate.Pre, initiate.Post, Peer.Inv] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
+      grind [Peer.Inv]
+
 -- Keep the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot`, which no session of
 -- the peer can carry, in `bufs.held` in place of any kept before, to send once a session can, as
 -- the kernel's WireGuard keeps its staged packets.
+set_option mp.autoProve false in
 public mp def holdPacket (bufs : &mut Bufs) (slot : UInt64) (len : usize) : Unit := do
   bufs.held := bufs.pkt
   bufs.heldLen := len.toUInt64
   bufs.heldFor := slot
 
+mp prove holdPacket by
+  mp_vcgen
+  all_goals
+    (try simp only [holdPacket.Pre, holdPacket.Post, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- Send the packet kept in `bufs.held` for the peer in slot `slot` once its current session can
 -- carry it.
-attribute [local grind =] Peer.Inv in
+set_option mp.autoProve false in
 public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
@@ -69,8 +157,29 @@ public mp def sendHeld (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs
   bufs.pkt := bufs.held
   let _ := sendData (&iface) slot (&mut peer) (&mut bufs) len.toUsize
 
+mp prove sendHeld by
+  intro ctx meets world
+  have h_send := sendData_triple
+    (meets "Millipede.Examples.Wg.sendData" sendData.coreSpec (by simp [sendHeld.specs]))
+  mp_vcgen [h_send]
+  all_goals try clear h_send meets
+  all_goals
+    mp_admitted_args
+    mp_split_hyps
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, sendHeld.sig, sendData.sig] at *)
+    (try simp only [sendHeld.Pre, sendHeld.Post, sendData.Pre, sendData.Post, canSend.Pre,
+      Peer.Inv] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
+      grind [Peer.Inv]
+
 -- Send the keepalive owed for a packet received.
-attribute [local grind =] Peer.Inv in
+set_option mp.autoProve false in
 public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
@@ -80,7 +189,29 @@ public mp def passiveKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Pee
   peer.timers.keepaliveDue := false
   let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
 
+mp prove passiveKeepalive by
+  intro ctx meets world
+  have h_send := sendData_triple
+    (meets "Millipede.Examples.Wg.sendData" sendData.coreSpec (by simp [passiveKeepalive.specs]))
+  mp_vcgen [h_send]
+  all_goals try clear h_send meets
+  all_goals
+    mp_admitted_args
+    mp_split_hyps
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, passiveKeepalive.sig, sendData.sig] at *)
+    (try simp only [passiveKeepalive.Pre, passiveKeepalive.Post, sendData.Pre, sendData.Post,
+      Peer.Inv] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
+      grind [Peer.Inv]
+
 -- Send the persistent keepalive when nothing was sent for its interval.
+set_option mp.autoProve false in
 public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut Peer) (bufs : &mut Bufs)
     requires slot < 16 ∧ peer.Inv
     ensures peer'.Inv ∧ ∀ c, (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase :
@@ -90,13 +221,42 @@ public mp def persistentKeepalive (iface : &Iface) (slot : UInt64) (peer : &mut 
     return
   let _ := sendData (&iface) slot (&mut peer) (&mut bufs) 0
 
+mp prove persistentKeepalive by
+  intro ctx meets world
+  have h_send := sendData_triple
+    (meets "Millipede.Examples.Wg.sendData" sendData.coreSpec (by simp [persistentKeepalive.specs]))
+  mp_vcgen [h_send]
+  all_goals try clear h_send meets
+  all_goals
+    mp_admitted_args
+    mp_split_hyps
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+      Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+      Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+      Millipede.Data.toVal_usize, persistentKeepalive.sig, sendData.sig] at *)
+    (try simp only [persistentKeepalive.Pre, persistentKeepalive.Post, sendData.Pre, sendData.Post,
+      Peer.Inv] at *)
+    (try mp_split_hyps)
+    first | done | exact True.intro | omega |
+      (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all) |
+      grind [Peer.Inv]
+
 -- The milliseconds from `now` until `due`, or 0 when it has passed.
+set_option mp.autoProve false in
 mp def waitFor (now : UInt64) (due : UInt64) : UInt64 := if due ≤ now then 0 else due - now
+
+mp prove waitFor by
+  mp_vcgen
+  all_goals
+    (try simp only [waitFor.Pre, waitFor.Post, UInt64.le_iff_toNat_le, Scalar.toNat_u64] at *)
+    first | done | exact True.intro | omega | grind
 
 -- The milliseconds from `now` until the next timer of the handshake `hs` or of `timers` is due, at
 -- most `wait`, where `rekeyTimeout` is the wait for a response, `keepalive` the persistent
 -- keepalive's interval and `current` whether a session is current. It takes neither the interface
 -- nor the peer, whose many `Bool` fields the check of its callers' safety would split on.
+set_option mp.autoProve false in
 public mp def wakeIn (now : UInt64) (rekeyTimeout : UInt64) (hs : &Handshake) (timers : &Timers)
     (keepalive : UInt64) (current : Bool) (wait : UInt64) : UInt64 := do
   let mut w := wait
@@ -115,6 +275,12 @@ public mp def wakeIn (now : UInt64) (rekeyTimeout : UInt64) (hs : &Handshake) (t
   if timers.wantHandshake then
     w := 0
   return w
+
+mp prove wakeIn by
+  mp_vcgen
+  all_goals
+    (try simp only [wakeIn.Pre, wakeIn.Post, waitFor.Pre] at *)
+    first | done | exact True.intro | omega
 
 end Millipede.Examples.Wg
 

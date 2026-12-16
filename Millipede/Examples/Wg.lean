@@ -90,12 +90,27 @@ theorem headD_layBytes {l out : List UInt8} (zero : l.headD 0 = 0) (full : l ≠
 -- Receive a datagram on `fd` into `d` and its sender's address into `src`: its length, or a
 -- negated error number, such as when none is waiting. The first byte of `d` is the
 -- datagram's, or 0 when it is empty.
-attribute [local grind =] getElem_zero_eq_2048 headD_layBytes in
+set_option mp.autoProve false in
 mp def receive (fd : UInt64) (d : &mut Arr UInt8 2048) (src : &mut Arr UInt8 16)
     ensures ∃ e, events = [e] ∧ e.call.name = recvName ∧
       d'[0] = e.answer.bytesOut.headD 0 : Int64 := do
   d[0] := 0
   return socketRecvFrom fd (&mut d[0...<2048]) (&mut src[0...<16])
+
+mp prove receive by
+  intro ctx meets world
+  have h_recv := socketRecvFrom.triple ctx
+  mp_vcgen [h_recv]
+  all_goals try clear h_recv meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try simp only [receive.Post, sizeMax] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         grind [getElem_zero_eq_2048, headD_layBytes])
 
 /-- The protocol counts a datagram received and keeps its first byte. -/
 theorem protocol_run_recv {g : Phase} {e : Event} (name : e.call.name = recvName) :
@@ -114,9 +129,7 @@ theorem quiet_poll {e : Event} (h : e.call.name = .cfn "mp_poll") : Quiet e :=
 
 -- Wait until the socket or the device is readable, or `wait` milliseconds pass, with the records
 -- of `poll` in `fds`.
-attribute [local grind =] Trace.always_cons in
-attribute [local grind .] Trace.always_nil in
-attribute [local grind →] quiet_poll in
+set_option mp.autoProve false in
 mp def pollBoth (iface : &Iface) (fds : &mut Arr UInt8 16) (wait : UInt64)
     ensures Trace.Always Quiet events : Unit := do
   fds := #v[lowByte iface.udp, lowByte (iface.udp >>> 8), lowByte (iface.udp >>> 16),
@@ -124,9 +137,24 @@ mp def pollBoth (iface : &Iface) (fds : &mut Arr UInt8 16) (wait : UInt64)
     lowByte (iface.dev >>> 16), lowByte (iface.dev >>> 24), 1, 0, 0, 0]
   let _ := fdPoll (&mut fds[0...<16]) wait
 
+mp prove pollBoth by
+  intro ctx meets world
+  have h_poll := fdPoll.triple ctx
+  mp_vcgen [h_poll]
+  all_goals try clear h_poll meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try simp only [pollBoth.Pre, pollBoth.Post, sizeMax] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         grind [Trace.always_cons, Trace.always_nil, quiet_poll])
+
 -- Receive the next datagram into `rx` and count it: its length, or a negative number when none
 -- was waiting or every count is used.
-attribute [local grind =] protocol_run_recv toNat_succ view ctxOf lastOf in
+set_option mp.autoProve false in
 mp def receiveNext (iface : &mut Iface) (rx : &mut Rx)
     ensures ∀ peers, protocol.run (view iface rx peers) events = some (view iface' rx' peers) :
     Int64 := do
@@ -136,7 +164,41 @@ mp def receiveNext (iface : &mut Iface) (rx : &mut Rx)
   iface.recvs := iface.recvs + 1
   return n
 
+mp prove receiveNext by
+  intro ctx meets world
+  have h_recv := fun fd d src w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.receive" receive.coreSpec
+        (by simp [receiveNext.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (fd, d, src) w
+  dsimp only at h_recv
+  mp_vcgen [h_recv]
+  all_goals try clear h_recv meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (refine ⟨[], (List.append_nil world).symm, fun _ => rfl⟩)
+    | (mp_admitted_args
+       (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+         Bool.and_eq_true, receiveNext.sig, receive.sig] at *)
+       (try simp only [receiveNext.Pre, receiveNext.Post, receive.Pre, receive.Post] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         grind [protocol_run_recv, toNat_succ, view, ctxOf, lastOf])
+
+private theorem protocol_run_append {s₁ s₂ s₃ : Phase} {e₁ e₂ : List Event}
+    (h₁ : protocol.run s₁ e₁ = some s₂) (h₂ : protocol.run s₂ e₂ = some s₃) :
+    protocol.run s₁ (e₁ ++ e₂) = some s₃ := by
+  simp [Trace.Monitor.run_append, h₁, h₂]
+
 -- Receive one datagram and take it: false when none was waiting.
+set_option mp.autoProve false in
 mp def netOnce (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -147,9 +209,49 @@ mp def netOnce (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (b
   takeDatagram (&iface) (&rx) (&mut peers) (&mut bufs) n.toUsize
   return true
 
+mp prove netOnce by
+  intro ctx meets world
+  have h_rn := fun iface rx w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.receiveNext"
+        receiveNext.coreSpec (by simp [netOnce.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx) w
+  have h_td := fun iface rx peers bufs n w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.takeDatagram" takeDatagram.coreSpec (by simp [netOnce.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs, n) w
+  dsimp only at h_rn h_td
+  mp_vcgen [h_rn, h_td]
+  all_goals try clear h_rn h_td meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [netOnce.Pre, netOnce.Post, receiveNext.Pre, receiveNext.Post,
+         takeDatagram.Pre, takeDatagram.Post, sizeMax] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          have := Millipede.Effect.pow_bits_ge ctx.width
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
+            Bool.and_eq_true, Millipede.Data.toVal_usize, netOnce.sig, receiveNext.sig,
+            takeDatagram.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Read one packet from the device and send it to the peer the routing table gives its destination
 -- to, or ask that peer for a handshake when no session can carry it: false when none was waiting.
-attribute [local grind =] protocol_run_quiet in
+set_option mp.autoProve false in
 mp def devOnce (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -169,7 +271,47 @@ mp def devOnce (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &m
   sendFor (&iface) (&rx) (&mut peers) slot.toUsize (&mut bufs) n
   return true
 
+mp prove devOnce by
+  intro ctx meets world
+  have h_rd := fun fd pkt w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.readDev" readDev.coreSpec (by simp [devOnce.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (fd, pkt) w
+  have h_sf := fun iface rx peers k bufs len w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.sendFor" sendFor.coreSpec (by simp [devOnce.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, k, bufs, len) w
+  dsimp only at h_rd h_sf
+  mp_vcgen [h_rd, h_sf]
+  all_goals try clear h_rd h_sf meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [devOnce.Pre, devOnce.Post, readDev.Pre, readDev.Post, dstKey.Pre,
+         sendFor.Pre, sendFor.Post, sizeMax] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          have := Millipede.Effect.pow_bits_ge ctx.width
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
+            Bool.and_eq_true, Millipede.Data.toVal_usize, devOnce.sig, readDev.sig,
+            sendFor.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [protocol_run_quiet, protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Take up to 32 datagrams from the socket when `poll` found it readable.
+set_option mp.autoProve false in
 mp def drainNet (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -180,7 +322,42 @@ mp def drainNet (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (
     if more then
       more := netOnce (&mut iface) (&mut rx) (&mut peers) (&mut bufs)
 
+mp prove drainNet by
+  intro ctx meets world
+  have h_net := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.netOnce" netOnce.coreSpec
+        (by simp [drainNet.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  dsimp only at h_net
+  mp_vcgen [h_net]
+  all_goals try clear h_net meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [drainNet.Pre, drainNet.Post, netOnce.Pre, netOnce.Post] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
+         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
+          rw [List.append_nil]
+          exact ‹protocol.run _ _ = some _›) |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, drainNet.sig, netOnce.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Take up to 32 packets from the device when `poll` found it readable.
+set_option mp.autoProve false in
 mp def drainDev (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -191,7 +368,42 @@ mp def drainDev (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &
     if more then
       more := devOnce (&iface) (&rx) (&mut peers) (&mut bufs)
 
+mp prove drainDev by
+  intro ctx meets world
+  have h_dev := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.devOnce" devOnce.coreSpec
+        (by simp [drainDev.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  dsimp only at h_dev
+  mp_vcgen [h_dev]
+  all_goals try clear h_dev meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [drainDev.Pre, drainDev.Post, devOnce.Pre, devOnce.Post] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
+         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
+          rw [List.append_nil]
+          exact ‹protocol.run _ _ = some _›) |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, drainDev.sig, devOnce.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Run the timers of the peers of the configuration.
+set_option mp.autoProve false in
 mp def runTimers (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -201,17 +413,81 @@ mp def runTimers (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : 
     if k.toUInt64 < iface.peers then
       timersFor (&iface) (&rx) (&mut peers) k (&mut bufs)
 
+mp prove runTimers by
+  intro ctx meets world
+  have h_tf := fun iface rx peers k bufs w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.timersFor" timersFor.coreSpec (by simp [runTimers.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, k, bufs) w
+  dsimp only at h_tf
+  mp_vcgen [h_tf]
+  all_goals try clear h_tf meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
+       (try mp_split_hyps)
+       (try simp only [runTimers.Pre, runTimers.Post, timersFor.Pre, timersFor.Post,
+         Scalar.toNat_usize] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
+         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
+          rw [List.append_nil]
+          exact ‹protocol.run _ _ = some _›) |
+         (mp_admitted_args
+          have := Millipede.Effect.pow_bits_ge ctx.width
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
+            Bool.and_eq_true, Millipede.Data.toVal_usize, runTimers.sig, timersFor.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Exit with 0 when `poll` reports in its record of the device that the device is closed.
-attribute [local grind =] Trace.always_append in
+set_option mp.autoProve false in
 mp def exitIfClosed (fds : &Arr UInt8 16) ensures Trace.Always Quiet events : Unit := do
   if (fds[14] &&& 0x38) != 0 then
     let what : Arr UInt8 15 := "device closed  "
     fail (&what[0...<13]) 0
 
+mp prove exitIfClosed by
+  intro ctx meets world
+  have h_fail := fun what status w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.fail" fail.coreSpec (by simp [exitIfClosed.specs]))
+      (by intro a b _; exact Subsingleton.elim a b) (what, status) w
+  dsimp only at h_fail
+  mp_vcgen [h_fail]
+  all_goals try clear h_fail meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try simp only [exitIfClosed.Pre, exitIfClosed.Post, fail.Pre, fail.Post, Slice.len,
+         sizeMax] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩) |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            ↓ Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+            Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
+            fail.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.always_append, Trace.always_nil]))
+
 -- Wait for the socket, the device or the next timer of a peer of the configuration, at most 10
 -- seconds, exit when the device is closed, and read the clock. The timers are read here, not by a
 -- function given the table, for the reason `takeDatagram` gives.
-attribute [local grind =] Trace.always_append in
+set_option mp.autoProve false in
 mp def wake (iface : &mut Iface) (peers : &Arr Peer 16) (fds : &mut Arr UInt8 16)
     ensures iface'.recvs = iface.recvs ∧ Trace.Always Quiet events : Unit := do
   let mut wait : UInt64 := 10000
@@ -227,7 +503,54 @@ mp def wake (iface : &mut Iface) (peers : &Arr Peer 16) (fds : &mut Arr UInt8 16
   exitIfClosed (&fds)
   let _ := readClock (&mut iface.now)
 
+mp prove wake by
+  intro ctx meets world
+  have h_poll := fun iface fds wait w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.pollBoth" pollBoth.coreSpec
+        (by simp [wake.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, fds, wait) w
+  have h_exit := fun fds w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.exitIfClosed"
+        exitIfClosed.coreSpec (by simp [wake.specs]))
+      (by intro a b _; exact Subsingleton.elim a b) fds w
+  have h_clk := fun now w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.readClock" readClock.coreSpec (by simp [wake.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      now w
+  dsimp only at h_poll h_clk
+  mp_vcgen [h_poll, h_exit, h_clk]
+  all_goals try clear h_poll h_exit h_clk meets
+  all_goals try exact fun _ _ _ => True
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
+       (try mp_split_hyps)
+       (try simp only [wake.Pre, wake.Post, pollBoth.Pre, pollBoth.Post,
+         exitIfClosed.Pre, exitIfClosed.Post, readClock.Pre, readClock.Post,
+         Scalar.toNat_usize] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wake.sig, pollBoth.sig,
+            exitIfClosed.sig, readClock.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.always_append, List.append_assoc]))
+
 -- Take what is waiting and run the timers.
+set_option mp.autoProve false in
 mp def serve (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -236,15 +559,101 @@ mp def serve (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
   drainDev (&iface) (&rx) (&mut peers) (&mut bufs)
   runTimers (&iface) (&rx) (&mut peers) (&mut bufs)
 
+mp prove serve by
+  intro ctx meets world
+  have h_dn := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.drainNet" drainNet.coreSpec
+        (by simp [serve.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  have h_dd := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.drainDev" drainDev.coreSpec
+        (by simp [serve.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  have h_rt := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.runTimers" runTimers.coreSpec
+        (by simp [serve.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  dsimp only at h_dn h_dd h_rt
+  mp_vcgen [h_dn, h_dd, h_rt]
+  all_goals try clear h_dn h_dd h_rt meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [serve.Pre, serve.Post, drainNet.Pre, drainNet.Post, drainDev.Pre,
+         drainDev.Post, runTimers.Pre, runTimers.Post] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, serve.sig, drainNet.sig,
+            drainDev.sig, runTimers.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [protocol_run_append, List.append_assoc]))
+
 -- Wait for the socket, the device or the next timer, read the clock, take what is waiting and run
 -- the timers.
-attribute [local grind =] phaseOf view ctxOf protocol_run_quiet in
+set_option mp.autoProve false in
 public mp def wgStep (r : &mut WgRoot) requires AllInv r.peers
     ensures AllInv r'.peers ∧ protocol.run (phaseOf r) events = some (phaseOf r') : Unit := do
   wake (&mut r.iface) (&r.peers) (&mut r.bufs.fds)
   serve (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.bufs)
 
+mp prove wgStep by
+  intro ctx meets world
+  have h_wake := fun iface peers fds w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.wake" wake.coreSpec
+        (by simp [wgStep.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, peers, fds) w
+  have h_serve := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.serve" serve.coreSpec
+        (by simp [wgStep.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  dsimp only at h_wake h_serve
+  mp_vcgen [h_wake, h_serve]
+  all_goals try clear h_wake h_serve meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try mp_split_hyps)
+       (try simp only [wgStep.Pre, wgStep.Post, wake.Pre, wake.Post, serve.Pre, serve.Post] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wgStep.sig, wake.sig,
+            serve.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [phaseOf, view, ctxOf, protocol_run_quiet, protocol_run_append]))
+
 -- Send the first initiation to every peer of the configuration with an endpoint.
+set_option mp.autoProve false in
 mp def initiateAll (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     requires AllInv peers
     ensures AllInv peers' ∧
@@ -254,12 +663,47 @@ mp def initiateAll (iface : &Iface) (rx : &Rx) (peers : &mut Arr Peer 16) (bufs 
     if k.toUInt64 < iface.peers then
       initiateFor (&iface) (&rx) (&mut peers) k (&mut bufs)
 
+mp prove initiateAll by
+  intro ctx meets world
+  have h_if := fun iface rx peers k bufs w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.initiateFor" initiateFor.coreSpec (by simp [initiateAll.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, k, bufs) w
+  dsimp only at h_if
+  mp_vcgen [h_if]
+  all_goals try clear h_if meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
+       (try mp_split_hyps)
+       (try simp only [initiateAll.Pre, initiateAll.Post, initiateFor.Pre, initiateFor.Post,
+         Scalar.toNat_usize] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (refine ⟨by assumption, [], (List.append_nil world).symm, rfl⟩) |
+         (refine ⟨[], (List.append_nil world).symm, by assumption, rfl⟩) |
+         (refine ⟨_, ‹_ = world ++ _›, ‹AllInv _›, ?_⟩
+          rw [List.append_nil]
+          exact ‹protocol.run _ _ = some _›) |
+         (mp_admitted_args
+          have := Millipede.Effect.pow_bits_ge ctx.width
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
+            Bool.and_eq_true, Millipede.Data.toVal_usize, initiateAll.sig, initiateFor.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [Trace.Monitor.run_nil, protocol_run_append, List.append_nil, List.append_assoc]))
+
 -- Set the interface and the peers up, with nothing received, and send the first initiation to
 -- each peer with an endpoint. Each peer is set up here, not by a function given the table, for the
 -- reason `takeDatagram` gives.
-attribute [local grind =] protocol_run_quiet view_start Peer.Inv Session.Covers Mon.phase
-  PeerPhase.idle Vector.getElem_set length_range_usize AllInv in
-attribute [local grind →] Range.split_usize in
+set_option mp.autoProve false in
 mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (bufs : &mut Bufs)
     (input : &mut Input)
     ensures AllInv peers' ∧
@@ -286,12 +730,80 @@ mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16) (buf
     return
   initiateAll (&iface) (&rx) (&mut peers) (&mut bufs)
 
+mp prove start by
+  intro ctx meets world
+  have h_setup := fun iface input w =>
+    Millipede.Effect.call_triple
+      (meets "Millipede.Examples.Wg.setup" setup.coreSpec (by simp [start.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, input) w
+  have h_ia := fun iface rx peers bufs w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.initiateAll"
+        initiateAll.coreSpec (by simp [start.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs) w
+  dsimp only at h_setup h_ia
+  mp_vcgen [h_setup, h_ia]
+  all_goals try clear h_setup h_ia meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | ((try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
+       (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
+       (try mp_split_hyps)
+       (try simp only [start.Pre, start.Post, setup.Pre, setup.Post, initiateAll.Pre,
+         initiateAll.Post, Scalar.toNat_usize] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega |
+         (mp_admitted_args
+          (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, start.sig, setup.sig,
+            initiateAll.sig] at *)
+          first | done | exact True.intro | omega |
+            grind [protocol_run_quiet, protocol_run_append, view_start, Peer.Inv, Session.Covers,
+              Mon.phase, PeerPhase.idle, Vector.getElem_set, length_range_usize, AllInv,
+              List.append_nil]))
+
 -- Set the peers up and send the first initiations.
-attribute [local grind =] phaseOf in
+set_option mp.autoProve false in
 public mp def wgInit (r : &mut WgRoot)
     ensures AllInv r'.peers ∧ protocol.run protocol.start events = some (phaseOf r') :
     Unit := do
   start (&mut r.iface) (&mut r.rx) (&mut r.peers) (&mut r.bufs) (&mut r.input)
+
+mp prove wgInit by
+  intro ctx meets world
+  have h_start := fun iface rx peers bufs input w =>
+    Millipede.Effect.call_triple
+      (meets "_private.Millipede.Examples.Wg.0.Millipede.Examples.Wg.start" start.coreSpec
+        (by simp [wgInit.specs]))
+      (by intro _ _ h
+          simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
+          simp [Prod.ext_iff, h])
+      (iface, rx, peers, bufs, input) w
+  dsimp only at h_start
+  mp_vcgen [h_start]
+  all_goals try clear h_start meets
+  all_goals
+    first
+    | done
+    | exact True.intro
+    | omega
+    | (mp_admitted_args
+       (try simp (disch := mp_admits_disch) only [↓ Millipede.Data.admits_of_fits,
+         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
+         Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wgInit.sig, start.sig] at *)
+       (try simp only [wgInit.Pre, wgInit.Post, start.Pre, start.Post, phaseOf] at *)
+       (try mp_split_hyps)
+       first | done | exact True.intro | omega | grind)
 
 mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Bytes,
   Millipede.Examples.CtA, Millipede.Examples.Poly1305,

@@ -123,11 +123,20 @@ public theorem Longest.unique {routes : List Route} {k : Key} {i j : Nat}
   · have := firsti j h mj; omega
 
 -- The mask of a prefix of `bits` bits, at most 64, in a word whose top bit is the prefix's first.
+set_option mp.autoProve false in
 mp def prefixMask (bits : UInt64) requires bits ≤ 64 : UInt64 :=
   if bits == 0 then 0 else 0xFFFFFFFFFFFFFFFF <<< (64 - bits)
 
+mp prove prefixMask by
+  mp_vcgen
+  all_goals
+    (try simp only [prefixMask.Pre, prefixMask.Post, UInt64.toNat_sub,
+      UInt64.reduceToNat, Scalar.toNat_u64, beq_iff_eq] at *)
+    first | done | exact True.intro | omega | grind
+
 -- Add the network of the first `bits` bits of the address `hi`, `lo` for the peer in slot `peer`:
 -- false when the table is full or the prefix is longer than the address.
+set_option mp.autoProve false in
 public mp def addRoute (t : &mut Routes) (v6 : Bool) (hi : UInt64) (lo : UInt64) (bits : UInt64)
     (peer : UInt64) : Bool := do
   if t.count ≥ 64 then
@@ -154,6 +163,14 @@ public mp def addRoute (t : &mut Routes) (v6 : Bool) (hi : UInt64) (lo : UInt64)
   t.v6[k] := v6
   t.count := t.count + 1
   return true
+
+mp prove addRoute by
+  mp_vcgen
+  all_goals
+    (try simp only [addRoute.Pre, addRoute.Post, prefixMask.Pre, Bool.false_eq_true,
+      Bool.not_eq_true', UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt, UInt64.toNat_sub,
+      UInt64.reduceToNat, Scalar.toNat_u64, Scalar.bound_u64, sizeMax] at *)
+    first | done | exact True.intro | omega | grind
 
 /-! ## Looking an address up -/
 
@@ -311,15 +328,32 @@ mp prove lookup by
 /-! ## The addresses of a packet -/
 
 -- The big-endian number of the four bytes at `pos` of `pkt`.
+set_option mp.autoProve false in
 mp def be32At (pkt : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 2048 : UInt64 :=
   (pkt[pos].toUInt64 <<< 24) ||| (pkt[pos + 1].toUInt64 <<< 16) |||
     (pkt[pos + 2].toUInt64 <<< 8) ||| pkt[pos + 3].toUInt64
 
+mp prove be32At by
+  mp_vcgen
+  all_goals
+    (try simp only [be32At.Pre, be32At.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The big-endian number of the eight bytes at `pos` of `pkt`.
+set_option mp.autoProve false in
 mp def be64At (pkt : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 2048 : UInt64 :=
   (be32At (&pkt) pos <<< 32) ||| be32At (&pkt) (pos + 4)
 
+mp prove be64At by
+  mp_vcgen
+  all_goals
+    (try simp only [be64At.Pre, be64At.Post, be32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- The address at `pos` of `pkt` into `k`: sixteen bytes when `v6` holds and four otherwise.
+set_option mp.autoProve false in
 mp def addrAt (pkt : &Arr UInt8 2048) (pos : usize) (v6 : Bool) (k : &mut Key)
     requires pos + 16 ≤ 2048 : Unit := do
   k.v6 := v6
@@ -330,18 +364,40 @@ mp def addrAt (pkt : &Arr UInt8 2048) (pos : usize) (v6 : Bool) (k : &mut Key)
     k.hi := 0
     k.lo := be32At (&pkt) pos
 
+mp prove addrAt by
+  mp_vcgen
+  all_goals
+    (try simp only [addrAt.Pre, addrAt.Post, be64At.Pre, be32At.Pre, Scalar.toNat_usize,
+      Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
 -- Whether the packet of `len` bytes in `pkt` is an IPv4 packet: its version is 4 and it holds a
 -- header of 20 bytes.
+set_option mp.autoProve false in
 mp def isV4 (pkt : &Arr UInt8 2048) (len : usize) : Bool :=
   len ≥ 20 && pkt[0] ≥ 64 && pkt[0] < 80
 
+mp prove isV4 by
+  mp_vcgen
+  all_goals
+    (try simp only [isV4.Pre, isV4.Post] at *)
+    first | done | exact True.intro | omega
+
 -- Whether the packet of `len` bytes in `pkt` is an IPv6 packet: its version is 6 and it holds a
 -- header of 40 bytes.
+set_option mp.autoProve false in
 mp def isV6 (pkt : &Arr UInt8 2048) (len : usize) : Bool :=
   len ≥ 40 && pkt[0] ≥ 96 && pkt[0] < 112
 
+mp prove isV6 by
+  mp_vcgen
+  all_goals
+    (try simp only [isV6.Pre, isV6.Post] at *)
+    first | done | exact True.intro | omega
+
 -- The destination address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it
 -- was, when the packet is neither an IPv4 nor an IPv6 packet.
+set_option mp.autoProve false in
 public mp def dstKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
   if isV4 (&pkt) len then
     addrAt (&pkt) 16 false (&mut k)
@@ -351,8 +407,15 @@ public mp def dstKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool
     return true
   return false
 
+mp prove dstKey by
+  mp_vcgen
+  all_goals
+    (try simp only [dstKey.Pre, dstKey.Post, isV4.Pre, isV6.Pre, addrAt.Pre] at *)
+    first | done | exact True.intro | omega
+
 -- The source address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it was,
 -- when the packet is neither an IPv4 nor an IPv6 packet.
+set_option mp.autoProve false in
 public mp def srcKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool := do
   if isV4 (&pkt) len then
     addrAt (&pkt) 12 false (&mut k)
@@ -361,6 +424,12 @@ public mp def srcKey (pkt : &Arr UInt8 2048) (len : usize) (k : &mut Key) : Bool
     addrAt (&pkt) 8 true (&mut k)
     return true
   return false
+
+mp prove srcKey by
+  mp_vcgen
+  all_goals
+    (try simp only [srcKey.Pre, srcKey.Post, isV4.Pre, isV6.Pre, addrAt.Pre] at *)
+    first | done | exact True.intro | omega
 
 end Millipede.Examples.Wg
 
