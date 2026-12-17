@@ -28,8 +28,8 @@ the system call leaves it, and either exits or returns with the result and prese
 This is proof-only evidence. -/
 public structure RuntimeCall.Realised (call : RuntimeCall) (steps : Nat)
     (final : MachState) (outcome : CallOutcome 64) (event : Event) : Prop where
-  /-- the run finishes within 25 steps -/
-  stepsBound : steps ≤ 25
+  /-- the run finishes within 30 steps -/
+  stepsBound : steps ≤ 30
   /-- every intermediate stack pointer stays within `[rsp₀ - 128, rsp₀ + 8]` -/
   spWithin : ∀ k mid, k ≤ steps → windowsRun call.env call.loaded k call.state = some mid →
     ∃ spMid, mid.regs .rsp = some spMid ∧
@@ -59,6 +59,8 @@ public structure RuntimeCall.Realised (call : RuntimeCall) (steps : Nat)
       if call.number = 0 ∧ ((call.state.regs .rsi).getD 0).toNat ≤ addr ∧
           addr < ((call.state.regs .rsi).getD 0).toNat + ((call.state.regs .rdx).getD 0).toNat
       then false else call.state.undef addr
+  /-- for read and write, every byte is defined at return if every byte was defined at entry -/
+  undefAll : call.number ≠ 60 → (∀ a, call.state.undef a = false) → ∀ a, final.undef a = false
   /-- exit terminates; read or write returns with result and callee-saved registers -/
   finish : if call.number = 60 then final.exitStatus.isSome = true
     else final.exitStatus = none ∧
@@ -310,7 +312,8 @@ private theorem Trace.pushSub (tr : Trace ctx rsp0 pc steps s) {src : Reg} {v : 
     ∃ t, Trace ctx rsp0 (pc + 1) (steps + 1) t ∧
       t.regs .rsp = some (rsp0 - BitVec.ofNat 64 (off + 8)) ∧ (∀ r, r ≠ .rsp →
       t.regs r = s.regs r) ∧ Kept s t (rsp0.toNat - 128) (rsp0.toNat - off) ∧ t.loadAt 8
-      (rsp0.toNat - (off + 8)) = some (some v) ∧ t.world = s.world := by
+      (rsp0.toNat - (off + 8)) = some (some v) ∧ t.world = s.world ∧
+      (∀ a, s.undef a = false → t.undef a = false) := by
   obtain ⟨hsub, hnat, hw'⟩ := sub8_facts hm ho hw
   have tr' := tr.plain hg rfl
     (by dsimp [execPlain]; rw [hs, show s.pushOpt (some v) = s.push v from rfl,
@@ -318,7 +321,8 @@ private theorem Trace.pushSub (tr : Trace ctx rsp0 pc steps s) {src : Reg} {v : 
   exact ⟨_, tr', by simp [setReg]; exact hsub,
     fun _ h => by simp [MachState.stored, markBytes, setReg, h],
     Kept.of_stored rfl rfl (by rw [hnat]; omega) (by rw [hnat]; omega),
-    by rw [← hnat]; exact loadAt_eq_of rfl rfl (MachState.loadAt_stored_same8 _ v hw'), rfl⟩
+    by rw [← hnat]; exact loadAt_eq_of rfl rfl (MachState.loadAt_stored_same8 _ v hw'), rfl,
+    fun a ha => by simp [MachState.stored, markBytes, setReg, ha]⟩
 private theorem Trace.pop (tr : Trace ctx rsp0 pc steps s) {d : Reg} {v : BitVec 64} (k : Nat)
     (hg : ctx.instrs[pc]? = some (.pop d)) (hr : s.regs .rsp = some (rsp0 - BitVec.ofNat 64 k))
     (hm : 128 ≤ rsp0.toNat) (hk : 8 ≤ k) (hkl : k ≤ 128)
@@ -354,7 +358,8 @@ private theorem Trace.callThunkSub (tr : Trace ctx rsp0 pc steps s) {sym : Strin
       (∀ r, r ≠ .rsp → entry.regs r = s.regs r) ∧ entry.world = s.world ∧
       entry.exitStatus = s.exitStatus ∧ entry.pop = some ⟨some (ctx.pcAddr (pc + 1)),
         entry.setReg .rsp (rsp0 - BitVec.ofNat 64 off)⟩ ∧
-      Kept s entry (rsp0.toNat - 128) (rsp0.toNat - off) := by
+      Kept s entry (rsp0.toNat - 128) (rsp0.toNat - off) ∧
+      (∀ a, s.undef a = false → entry.undef a = false) := by
   let r := rsp0 - BitVec.ofNat 64 off - 8; obtain ⟨hsub, hnat, hw'⟩ := sub8_facts hm ho hw
   obtain ⟨addr, haddr⟩ := Sel.call_symbol ctx.placement ctx.instrs ctx.asm ctx.bytes pc sym
     ctx.assembled ctx.patched hg
@@ -373,7 +378,8 @@ private theorem Trace.callThunkSub (tr : Trace ctx rsp0 pc steps s) {sym : Strin
         loadAt_eq_of rfl rfl (MachState.loadAt_stored_same8 _ _ hw')
       dsimp [MachState.pop]; rw [hrspE, Option.bind_some, hlE]; dsimp [r]
       rw [BitVec.sub_add_cancel]),
-    Kept.of_stored rfl rfl (by rw [hnat]; omega) (by rw [hnat]; omega)⟩
+    Kept.of_stored rfl rfl (by rw [hnat]; omega) (by rw [hnat]; omega),
+    fun a ha => by simp [entry, calleeEntry, MachState.stored, markBytes, setReg, ha]⟩
 end TraceOps
 
 /-! ## Kernel32 thunks and Linux system calls -/
@@ -534,7 +540,7 @@ private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : c
     (patchedBytes_eq call.placement hasm).trans hp, hwr, hno, hnoC, hsy⟩
   have h40 : (rsp - 40).toNat = rsp.toNat - 40 := sub_toNat rsp 40 (by omega)
   have h48 : (rsp - 48).toNat = rsp.toNat - 48 := sub_toNat rsp 48 (by omega)
-  obtain ⟨s1, tr1, hr1, hrg1, hk01_, _, hw1⟩ := (Trace.mk0 (ctx := ctx) hrun0 hbs hex hro hrip
+  obtain ⟨s1, tr1, hr1, hrg1, hk01_, _, hw1, _⟩ := (Trace.mk0 (ctx := ctx) hrun0 hbs hex hro hrip
     hr hmin hmax).pushSub (off := 0) rfl (by simpa using hr) hrbp0 hmin (by decide)
     (writable_sub hw (by omega) (by omega))
   have hk01 : Kept call.state s1 (rsp.toNat - 128) rsp.toNat := by simpa using hk01_
@@ -542,7 +548,7 @@ private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : c
     (by simp [setReg]; exact hr1) (congrArg some (bv_sub_sub rsp 8 32 (by omega) (by omega)))
     (by rw [h40]; exact ⟨by omega, by omega⟩)).movRR rfl (by
       simp [setReg]; rw [hrg1 .rdi (by decide)]; exact hrdi) (by decide)
-  obtain ⟨s5, hwc, hwk, _, hrs5_, hrg5, hw5, _, hpop5, hk45⟩ := tr4.callThunkSub (off := 40) rfl
+  obtain ⟨s5, hwc, hwk, _, hrs5_, hrg5, hw5, _, hpop5, hk45, _⟩ := tr4.callThunkSub (off := 40) rfl
     (by simp [setReg]) hmin (by decide) (hk01.writable (writable_sub hw (by omega) (by omega)))
     (fun a ha => he.thunks "ExitProcess" a ha)
   have hrs5 : s5.regs .rsp = some (rsp - 48) := by simpa using hrs5_
@@ -579,6 +585,7 @@ private theorem exit_realises (call : RuntimeCall) (he : call.Entered) (hnum : c
     ⟨rfl, rfl, hnum ▸ rfl⟩, hk05.regions,
     (fun a ha => by rw [hrG] at ha; exact hk05.bytes a ha),
     (fun a ha => by rw [hrG] at ha; simp only [hnum]; exact hk05.undef a ha),
+    (fun hne => absurd hnum hne),
     by simp [hnum, final]⟩
 
 private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf : String)
@@ -612,17 +619,17 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     rw [hhN]; exact List.getElem?_eq_getElem (by rw [hlen3]; exact hfdLt)
   have h80 : (rsp - 80).toNat = rsp.toNat - 80 := sub_toNat rsp 80 (by omega)
   have h32 : (rsp - 32).toNat = rsp.toNat - 32 := sub_toNat rsp 32 (by omega)
-  obtain ⟨s1, tr1, hr1', hrg1, hk01_, hl8, hw1⟩ := (Trace.mk0 (ctx := ctx) hrun0 hbs hex hro
+  obtain ⟨s1, tr1, hr1', hrg1, hk01_, hl8, hw1, hu1⟩ := (Trace.mk0 (ctx := ctx) hrun0 hbs hex hro
     hrip hr hmin hmax).pushSub (off := 0) rfl (by simpa using hr) hrbp0 hmin (by decide)
     (writable_sub hw (by omega) (by omega))
   have hk01 : Kept call.state s1 (rsp.toNat - 128) rsp.toNat := by simpa using hk01_
-  obtain ⟨s3, tr3, hr3, hrg3, hk23, hl16, hw3⟩ := (tr1.movRR rfl hr1' (by decide)).pushSub
+  obtain ⟨s3, tr3, hr3, hrg3, hk23, hl16, hw3, hu3⟩ := (tr1.movRR rfl hr1' (by decide)).pushSub
     (off := 8) rfl (by simp [setReg]; exact hr1') (by
       simp [setReg]; rw [hrg1 .rbx (by decide)]; exact hrbx0) hmin (by decide)
     (hk01.writable (writable_sub hw (by omega) (by omega)))
   have hk03 := hk01.trans (Kept.widen ⟨hk23.regions, hk23.bytes, hk23.undef⟩ (Nat.le_refl _)
     (by omega))
-  obtain ⟨s4, tr4, hr4, hrg4, hk34, hl24, hw4⟩ := tr3.pushSub (off := 16) rfl hr3 (by
+  obtain ⟨s4, tr4, hr4, hrg4, hk34, hl24, hw4, hu4⟩ := tr3.pushSub (off := 16) rfl hr3 (by
       rw [hrg3 .r12 (by decide)]; simp [setReg]; rw [hrg1 .r12 (by decide)]; exact hr120) hmin
     (by decide) (hk03.writable (writable_sub hw (by omega) (by omega)))
   have hs4 {r} (hsp : r ≠ .rsp) (hbp : r ≠ .rbp) : s4.regs r = call.state.regs r := by
@@ -636,24 +643,24 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     (by simp [setReg]; exact (hs4 (by decide) (by decide)).trans hfd)
     (rfl : (AluOp.sub.eval (BitVec.ofNat 64 (2 ^ 64 - 10)) fd).value =
       some (BitVec.ofNat 64 (2 ^ 64 - 10) - fd)) (by decide))
-  obtain ⟨m9, tr9, hw9, hs9, hb9, hl9, hc9, hk09, hl8_9, hl16_9, hl24_9, hoth9⟩ : ∃ m,
+  obtain ⟨m9, tr9, hw9, hs9, hb9, hl9, hc9, hk09, hl8_9, hl16_9, hl24_9, hoth9, hm9u⟩ : ∃ m,
       Trace ctx rsp 9 9 m ∧ m.world = call.state.world ∧ m.regs .rsp = some (rsp - 72) ∧
       m.regs .rbx = some buf ∧ m.regs .r12 = some len ∧ m.regs .rcx = some (BitVec.ofNat 64
         (2 ^ 64 - 10) - fd) ∧ Kept call.state m (rsp.toNat - 128) rsp.toNat ∧
       m.loadAt 8 (rsp.toNat - 8) = some (some rbp0) ∧
       m.loadAt 8 (rsp.toNat - 16) = some (some rbx0) ∧
       m.loadAt 8 (rsp.toNat - 24) = some (some r120) ∧
-      ∀ r, r ≠ .rcx → r ≠ .r12 → r ≠ .rbx → r ≠ .rsp → r ≠ .rbp →
-        m.regs r = call.state.regs r :=
+      (∀ r, r ≠ .rcx → r ≠ .r12 → r ≠ .rbx → r ≠ .rsp → r ≠ .rbp →
+        m.regs r = call.state.regs r) ∧ (∀ x, s4.undef x = false → m.undef x = false) :=
     ⟨_, tr9_, hw4.trans (hw3.trans hw1), by simp [setReg], by simp [setReg], by simp [setReg],
       by simp [setReg], (let hk04 := hk03.trans (hk34.widen (Nat.le_refl _) (by omega));
         ⟨hk04.regions, hk04.bytes, hk04.undef⟩), loadAt_eq_of rfl rfl ((hk34.loadAt_apart
         (Or.inr (by omega))).trans ((Kept.loadAt_apart ⟨hk23.regions, hk23.bytes, hk23.undef⟩
         (Or.inr (by omega))).trans hl8)), loadAt_eq_of rfl rfl ((hk34.loadAt_apart
         (Or.inr (by omega))).trans hl16), loadAt_eq_of rfl rfl hl24,
-      fun _ h1 h2 h3 h4 h5 => by
-        simp only [setReg, h1, h2, h3, h4, ↓reduceIte]; exact hs4 h4 h5⟩
-  obtain ⟨s10, hwc1, hwk1, hpl10, hs10_, hrg10, hw10, he10, hpop10, hk90⟩ := tr9.callThunkSub
+      (fun _ h1 h2 h3 h4 h5 => by
+        simp only [setReg, h1, h2, h3, h4, ↓reduceIte]; exact hs4 h4 h5), fun _ hx => hx⟩
+  obtain ⟨s10, hwc1, hwk1, hpl10, hs10_, hrg10, hw10, he10, hpop10, hk90, hu10⟩ := tr9.callThunkSub
     (off := 72) rfl hs9 hmin (by decide) (hk09.writable (writable_sub hw (by omega) (by omega)))
     (fun a ha' => he.thunks "GetStdHandle" a ha')
   have hrs10 : s10.regs .rsp = some (rsp - 80) := by simpa using hs10_
@@ -684,14 +691,15 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
     (by simp [setReg]; exact hs11) (by omega) (by decide) rfl hw40
   have hk96 := hk91.trans (Kept.of_stored (b := s11) (c := 8) (a := rsp.toNat - 40) (v := 0#64)
     rfl rfl (by omega) (by omega))
-  obtain ⟨mid16, tr17, hk16K, hld16, hrg16, hoth16, hw16⟩ : ∃ m, Trace ctx rsp 16 17 m ∧
+  obtain ⟨mid16, tr17, hk16K, hld16, hrg16, hoth16, hw16, hu16⟩ : ∃ m, Trace ctx rsp 16 17 m ∧
       Kept call.state m (rsp.toNat - 128) rsp.toNat ∧ (m.loadAt 8 (rsp.toNat - 8) = some (some
       rbp0) ∧ m.loadAt 8 (rsp.toNat - 16) = some (some rbx0) ∧ m.loadAt 8 (rsp.toNat - 24) =
       some (some r120) ∧ m.loadAt 8 (rsp.toNat - 40) = some (some 0)) ∧ (m.regs .rsp = some
       (rsp - 72) ∧ m.regs .rcx = some h ∧ m.regs .rdx = some buf ∧ m.regs .r8 = some len ∧
       m.regs .r9 = some (BitVec.ofNat 64 (rsp.toNat - 32))) ∧ (∀ r, r ∉ win64Volatile →
       r ≠ .rax → r ≠ .rsp → r ≠ .r12 → r ≠ .rbx → r ≠ .rbp →
-      m.regs r = call.state.regs r) ∧ m.world = call.state.world := by
+      m.regs r = call.state.regs r) ∧ m.world = call.state.world ∧
+      (∀ x, s11.undef x = false → m.undef x = false) := by
     refine ⟨_, tr17_, hk09.trans (Kept.widen ⟨hk96.regions, hk96.bytes, hk96.undef⟩
       (Nat.le_refl _) (by omega)),
       ⟨loadAt_eq_of rfl rfl ((hk96.loadAt_apart (Or.inr (by omega))).trans hl8_9),
@@ -700,12 +708,14 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
        loadAt_eq_of rfl rfl (MachState.loadAt_stored_same8 s11 0#64 hw40)⟩,
       (by simp only [MachState.stored, markBytes, setReg, hs11]
           exact ⟨rfl, rfl, rfl, rfl, rfl⟩),
-      fun r hnvol hnax hnsp hr12n hbxn hbpn => ?_, hw10.trans hw9⟩
+      fun r hnvol hnax hnsp hr12n hbxn hbpn => ?_, hw10.trans hw9, fun x hx => by
+        simp only [MachState.stored, markBytes, setReg]
+        split <;> first | rfl | exact hx⟩
     have hnv : r ≠ .rcx ∧ r ≠ .rdx ∧ r ≠ .r8 ∧ r ≠ .r9 := by
       revert hnvol; cases r <;> decide
     simp only [MachState.stored, markBytes, setReg, hnax, hnv.1, hnv.2.1, hnv.2.2.1, hnv.2.2.2,
       ↓reduceIte]; exact (hcs r hnvol hnax hnsp).trans (hoth9 r hnv.1 hr12n hbxn hnsp hbpn)
-  obtain ⟨s17, hwc2, hwk2, hpl17, hrs17_, hrg17, hw17, _, hpop17, hk67⟩ := tr17.callThunkSub
+  obtain ⟨s17, hwc2, hwk2, hpl17, hrs17_, hrg17, hw17, _, hpop17, hk67, hu17⟩ := tr17.callThunkSub
     (off := 72) rfl hrg16.1 hmin (by decide)
     (hk16K.writable (writable_sub hw (by omega) (by omega))) (fun a h => he.thunks tf a h)
   have hrs17 : s17.regs .rsp = some (rsp - 80) := by simpa using hrs17_
@@ -764,40 +774,110 @@ private theorem transfer_realises (call : RuntimeCall) (he : call.Entered) (tf :
   have hk16 := hk67.widen (Nat.le_refl _) (by omega : rsp.toNat - 72 ≤ rsp.toNat - 24)
   have h24 : (rsp - 24).toNat = rsp.toNat - 24 := sub_toNat rsp 24 (by omega)
   have hretR : rsp - BitVec.ofNat 64 (8 - 8) = rsp := BitVec.sub_zero rsp
-  have tr24 := ((((tr19.load32_rsp_sub 72 40 rfl hrsp18 (by omega) (by decide) hlc (by decide)
-    ).aluRI_rsp (nextR := rsp - 24) rfl (by simp [setReg]; exact hrsp18) (congrArg some
-    (bv_sub_add rsp 72 48 (by omega) (by omega))) (by rw [h24]; exact ⟨by omega, by omega⟩)
-    ).pop 24 rfl (by simp [setReg]) hmin (by decide) (by decide)
-    (loadAt_eq_of rfl rfl ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.2.1))
-    (by decide)).pop 16 rfl (by simp [setRegOpt, setReg]) hmin (by decide) (by decide)
-    (loadAt_eq_of rfl rfl ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.1))
-    (by decide)).pop 8 rfl (by simp [setRegOpt, setReg]) hmin (by decide) (by decide)
-    (loadAt_eq_of rfl rfl ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.1))
+  have hwScrub : ∀ off, off ≤ 24 →
+      s18.mem.writable (rsp.toNat - (72 - off)) 8 = true := fun off hoff =>
+    (access_of_regions (hmk18.regions.trans hk17.regions) _ _).2 ▸
+      writable_sub hw (by omega) (by omega)
+  have tr25 := (((((tr19.load32_rsp_sub 72 40 rfl hrsp18 (by omega) (by decide) hlc (by decide)
+    ).reg rfl rfl rfl (by decide)
+    ).store64_rsp_sub (v := 0#64) 72 0 rfl (by simp [setReg]; exact hrsp18) (by omega) (by decide)
+      (by simp [setReg]) (hwScrub 0 (by omega))
+    ).store64_rsp_sub (v := 0#64) 72 8 rfl
+      (by simp [MachState.stored, markBytes, setReg]; exact hrsp18) (by omega) (by decide)
+      (by simp [MachState.stored, markBytes, setReg])
+      (by simp only [nx, MachState.stored, Memory.writable, Memory.writeNat]; exact hwScrub 8 (by omega))
+    ).store64_rsp_sub (v := 0#64) 72 16 rfl
+      (by simp [MachState.stored, markBytes, setReg]; exact hrsp18) (by omega) (by decide)
+      (by simp [MachState.stored, markBytes, setReg])
+      (by simp only [nx, MachState.stored, Memory.writable, Memory.writeNat]; exact hwScrub 16 (by omega))
+    ).store64_rsp_sub (v := 0#64) 72 24 rfl
+      (by simp [MachState.stored, markBytes, setReg]; exact hrsp18) (by omega) (by decide)
+      (by simp [MachState.stored, markBytes, setReg])
+      (by simp only [nx, MachState.stored, Memory.writable, Memory.writeNat]; exact hwScrub 24 (by omega))
+  have hkSt {b : MachState} {pc1 off : Nat} (hoff : off ≤ 24) :
+      Kept b (nx ctx pc1 (b.stored 8 (rsp.toNat - (72 - off)) 0#64))
+        (rsp.toNat - 128) (rsp.toNat - 40) :=
+    Kept.of_stored rfl rfl (by omega) (by omega)
+  have hk25 :=
+    (⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩ :
+        Kept s18 ((nx ctx 18 (nx ctx 17 (s18.setReg .rax (BitVec.ofNat 64 (ev.answer.result % 2 ^ 32))))).setReg .rcx 0#64)
+          (rsp.toNat - 128) (rsp.toNat - 40)).trans
+      ((hkSt (pc1 := 19) (off := 0) (by omega)).trans
+        ((hkSt (pc1 := 20) (off := 8) (by omega)).trans
+          ((hkSt (pc1 := 21) (off := 16) (by omega)).trans (hkSt (pc1 := 22) (off := 24) (by omega)))))
+  have tr29 := (((tr25.aluRI_rsp (nextR := rsp - 24) rfl
+    (by simp [MachState.stored, markBytes, setReg]; exact hrsp18)
+    (congrArg some (bv_sub_add rsp 72 48 (by omega) (by omega)))
+    (by rw [h24]; exact ⟨by omega, by omega⟩)
+    ).pop 24 rfl (by simp [MachState.stored, markBytes, setReg]) hmin (by decide) (by decide)
+    (loadAt_eq_of rfl rfl ((hk25.loadAt_apart (Or.inr (by omega))).trans
+      ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.2.1)))
+    (by decide)).pop 16 rfl (by simp [nx, setRegOpt, setReg]) hmin (by decide) (by decide)
+    (loadAt_eq_of rfl rfl ((hk25.loadAt_apart (Or.inr (by omega))).trans
+      ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.2.1)))
+    (by decide)).pop 8 rfl (by simp [nx, setRegOpt, setReg]) hmin (by decide) (by decide)
+    (loadAt_eq_of rfl rfl ((hk25.loadAt_apart (Or.inr (by omega))).trans
+      ((hlTop (by omega) (by omega) (by omega) hk16).trans hld16.1)))
     (by decide)
-  obtain ⟨hrunT, hspT⟩ := tr24.ret (r := rsp) rfl (by simp [setRegOpt, setReg, hretR])
-    (loadAt_eq_of rfl rfl ((hlTop (by omega) (Nat.le_refl _) (by omega) hk17).trans hlRet)) (by
+  obtain ⟨hrunT, hspT⟩ := tr29.ret (r := rsp) rfl (by simp [nx, setRegOpt, setReg, hretR])
+    (loadAt_eq_of rfl rfl ((hk25.loadAt_apart (Or.inr (by omega))).trans
+      ((hlTop (by omega) (Nat.le_refl _) (by omega) hk17).trans hlRet))) (by
       rw [BitVec.toNat_add, show (8 : BitVec 64).toNat = 8 from rfl, Nat.mod_eq_of_lt hmax]
       exact ⟨by omega, by omega⟩)
   have hrG : ((call.state.regs .rsp).getD 0).toNat = rsp.toNat := by simp [hr]
-  have hfk18 := hkC0.trans ((hkC.trans hk24).widen (Nat.le_refl _) (by omega))
-  refine ⟨25, _, out, ev, hrunT, Nat.le_refl _,
+  have hfk18 := hkC0.trans ((hkC.trans (hk24.trans (hk25.widen (Nat.le_refl _)
+    (by omega)))).widen (Nat.le_refl _) (by omega))
+  refine ⟨30, _, out, ev, hrunT, Nat.le_refl _,
     (fun k m hk hr' => by rw [hrG]; exact hspT k m hk hr'),
     (by simpa [hne60, hfd, hbuf, hlen] using hp0), ⟨hwo, hwc, hn⟩,
     hmk18.regions.trans hk17.regions,
     (fun a ha' => by rw [hrG] at ha'; exact hfk18.bytes a ha'),
     (fun a ha' => by
-      rw [hrG] at ha'; exact (hfk18.undef a ha').trans (by simp [tTgt, hbuf, hlen])), ?_⟩
+      rw [hrG] at ha'; exact (hfk18.undef a ha').trans (by simp [tTgt, hbuf, hlen])),
+    (fun _ hdef a => by
+      have hm9def : ∀ x, m9.undef x = false := fun x => hm9u x (hu4 x (hu3 x (hu1 x (hdef x))))
+      have hs10def : ∀ x, s10.undef x = false := fun x => hu10 x (hm9def x)
+      have hs11def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s11.undef x = false := by
+        intro x hx; simp only [s11, callS, markBytes]
+        split <;> first | omega | exact hs10def x
+      have hm16def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → mid16.undef x = false :=
+        fun x hx => hu16 x (hs11def x hx)
+      have hs17def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s17.undef x = false :=
+        fun x hx => hu17 x (hm16def x hx)
+      have hcalledDef : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x →
+          called.undef x = false := by
+        intro x hx
+        by_cases hb : buf.toNat ≤ x ∧ x < buf.toNat + len.toNat
+        · have hxOut : x < rsp.toNat - 128 ∨ rsp.toNat ≤ x := by
+            rcases hap with hz | hlo | hhi <;> omega
+          rw [hkC0.undef x hxOut]
+          simp only [tTgt]
+          split
+          · simp
+          · exact hdef x
+        · exact (hcout x hb).2.trans (hs17def x hx)
+      have hcountedDef : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x →
+          counted.undef x = false := by
+        intro x hx; simp only [counted, MachState.stored, markBytes]
+        split <;> first | rfl | exact hcalledDef x hx
+      have hs18def : ∀ x, x < rsp.toNat - 72 ∨ rsp.toNat - 40 ≤ x → s18.undef x = false := by
+        intro x hx; simp only [s18, callS, markBytes]
+        split <;> first | omega | exact hcountedDef x hx
+      simp only [setRegOpt, setReg, MachState.stored, markBytes]
+      repeat' (split; · rfl)
+      exact hs18def a (by omega)), ?_⟩
   simp only [hne60, ↓reduceIte]
   refine ⟨hcexit, (by rw [hrG]; exact hlRet), (by simp [hr, setRegOpt, setReg, hretR]),
-    (fun hsmall => by simp [setRegOpt, setReg, Nat.mod_eq_of_lt hsmall]), fun reg hreg => ?_⟩
+    (fun hsmall => by simp [MachState.stored, markBytes, setRegOpt, setReg, Nat.mod_eq_of_lt hsmall]),
+    fun reg hreg => ?_⟩
   rcases (by revert reg hreg; decide : reg = .rbp ∨ reg = .rbx ∨ reg = .r12 ∨ reg = .r13 ∨
     reg = .r14 ∨ reg = .r15) with rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp only [setRegOpt, setReg] <;>
+    simp only [MachState.stored, markBytes, setRegOpt, setReg] <;>
     first | exact hrbp0.symm | exact hrbx0.symm | exact hr120.symm |
       (rw [hregs18 _ (by decide) (by decide) (by decide), hrg17 _ (by decide)]
        exact hoth16 _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
 
-/-- Every runtime call realises its system call within 25 steps, keeping `rsp` within the frame
+/-- Every runtime call realises its system call within 30 steps, keeping `rsp` within the frame
 and preserving memory outside `[rsp₀ - 128, rsp₀)`. -/
 public theorem runtimeCall_realises (call : RuntimeCall) (entered : call.Entered) :
     ∃ steps final outcome event,
