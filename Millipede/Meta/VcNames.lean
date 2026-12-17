@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Meta.LoopInvariant
+public import Millipede.Meta.Proofs
 public import Millipede.Meta.Registry
+public meta import Millipede.Meta.Proofs
 public meta import Millipede.Meta.Registry
 public meta import Lean
 
@@ -353,5 +355,104 @@ syntax (name := mpCase) "mp_case " (ppSpace ident)+ " => " tacticSeq : tactic
     let tags ← kept.mapM (·.getTag)
     throwError "no goal is named {names.toList}; the goals are named {tags.toList.eraseDups}"
   setGoals kept.toList
+
+/-- The lemmas that `mp_norm` simplifies verification conditions of `Cursor`, `Writer`, `Slice`
+and `Range` with. -/
+def normSimpLemmas : Array Name := #[
+  ``Millipede.Slice.len, ``Millipede.Slice.toVector, ``Millipede.Slice.toList_ofVector,
+  ``Vector.length_toList, ``Vector.getElem_mk, ``List.getElem_toArray,
+  ``Millipede.Window.pos, ``Millipede.Window.end,
+  ``Millipede.Window.start_lo, ``Millipede.Window.start_hi,
+  ``Millipede.Scalar.bound, ``Millipede.sizeMax_eq, ``Millipede.Scalar.toNat,
+  ``id_eq, ``Nat.zero_add, ``decide_eq_true_eq, ``decide_eq_false_iff_not,
+  ``Bool.not_eq_true', ``Bool.not_eq_false,
+  ``UInt8.lt_iff_toNat_lt, ``UInt32.lt_iff_toNat_lt, ``UInt64.lt_iff_toNat_lt,
+  ``Nat.not_lt
+]
+
+/-- Assert `proof` in `goal` under a fresh name based on `base` when no proposition in `goal`'s
+context already has a definitionally equal type. -/
+def assertIfAbsent (goal : MVarId) (base : Name) (proof : Expr) : MetaM MVarId :=
+  goal.withContext do
+    let ty ← inferType proof
+    let mut seen := false
+    for d in ← getLCtx do
+      if d.isImplementationDetail then continue
+      if (← isProp d.type) && (← isDefEq d.type ty) then
+        seen := true
+        break
+    if seen then return goal
+    let name ← mkFreshUserName base
+    let goal ← goal.assert name ty proof
+    let (_, goal) ← goal.intro1P
+    return goal
+
+/-- Inject `w.inside` (and `w.start.inside` when `w.start` appears in the goal) for each
+`Window` hypothesis, `s.bounded` for each `Slice` hypothesis, and `Range.split_usize` for each
+`Range.toList = ...` hypothesis, without duplicating facts already in the context. -/
+def injectVcFacts (goal : MVarId) : MetaM MVarId := do
+  let mut goal := goal
+  let decls ← goal.withContext do
+    pure ((← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail))
+  for d in decls do
+    let (ty, target, propTypes) ← goal.withContext do
+      let ty ← whnfR (← instantiateMVars d.type)
+      let target ← instantiateMVars (← goal.getType)
+      let mut pts := #[]
+      for h in ← getLCtx do
+        if !h.isImplementationDetail && (← isProp h.type) then
+          pts := pts.push (← instantiateMVars h.type)
+      pure (ty, target, pts)
+    if ty.isAppOfArity ``Millipede.Window 2 then
+      try
+        let p ← goal.withContext <| mkAppM ``Millipede.Window.inside #[d.toExpr]
+        goal ← assertIfAbsent goal (d.userName.appendAfter "_inside") p
+      catch _ => pure ()
+      let hasStart ← goal.withContext do
+        try
+          let st ← mkAppM ``Millipede.Window.start #[d.toExpr]
+          let occurs := fun (e : Expr) => (e.find? (· == st)).isSome
+          return occurs target || propTypes.any occurs
+        catch _ => return false
+      if hasStart then
+        try
+          let p ← goal.withContext do
+            let st ← mkAppM ``Millipede.Window.start #[d.toExpr]
+            mkAppM ``Millipede.Window.inside #[st]
+          goal ← assertIfAbsent goal (d.userName.appendAfter "_start_inside") p
+        catch _ => pure ()
+    else if ty.isAppOfArity ``Millipede.Slice 1 then
+      try
+        let p ← goal.withContext <| mkAppM ``Millipede.Slice.bounded #[d.toExpr]
+        goal ← assertIfAbsent goal (d.userName.appendAfter "_bounded") p
+      catch _ => pure ()
+    else if let some (_, lhs, _) := (← goal.withContext <| instantiateMVars d.type).eq? then
+      if lhs.isAppOf ``Millipede.Range.toList then
+        try
+          let p ← goal.withContext <| mkAppM ``Millipede.Range.split_usize #[d.toExpr]
+          goal ← assertIfAbsent goal `hsplit_usize p
+        catch _ => pure ()
+  return goal
+
+/-- `mp_norm [lemmas]` normalises a verification condition over `Cursor`, `Writer`, `Slice` and
+`Range`: it injects `w.inside` / `w.start.inside` for `Window` hypotheses, `s.bounded` for
+`Slice` hypotheses and `Range.split_usize` for `Range.toList = ...` hypotheses without duplicating
+existing facts, simplifies with the standard view and scalar lemmas plus any extra `lemmas`,
+rewrites negated `<` comparisons to `≤`, and splits conjunctions and existentials with
+`mp_split_hyps`. -/
+syntax (name := mpNorm) "mp_norm" (" [" term,* "]")? : tactic
+
+@[tactic mpNorm] def evalMpNorm : Tactic := fun stx => do
+  let extra : Array Term := match stx[1].getOptional? with
+    | some s => s[1].getSepArgs.map (⟨·⟩)
+    | none => #[]
+  liftMetaTactic fun g => do return [← injectVcFacts g]
+  let base ← normSimpLemmas.mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let extraArgs ← extra.mapM fun t => `(Lean.Parser.Tactic.simpLemma| $t:term)
+  let args := base ++ extraArgs
+  evalTactic (← `(tactic| try simp only [$args,*] at *))
+  if (← getUnsolvedGoals).isEmpty then return
+  Millipede.Meta.splitHyps
 
 end Millipede.Meta.VcNames
