@@ -69,7 +69,8 @@ Goal #2 and Goal #1 run in parallel immediately after Phase 1:
 - **Minimal DWARF:** Emit line tables and struct/field/array type entries (`DECISIONS.md` #38).
 - **Fixed-size SIMD:** Implement `SIMD_PLAN.md` for ChaCha20/Poly1305/ML-KEM NTT.
 - **Deferred:** 32-bit targets (`x86`, `arm32`, `riscv32`) are deferred due to ~15–25 kLOC cost
-  against the 100,000-line library ceiling.
+  against the 100,000-line compiler ceiling (`scripts/loc.sh` tracks `compiler <= 100,000` separately
+  from `stdlib` in `Millipede/Lib/`).
 
 ## Resource and memory cap
 

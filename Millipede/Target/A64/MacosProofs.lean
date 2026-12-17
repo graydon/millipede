@@ -1583,10 +1583,11 @@ theorem macos_prologue_runs {env : macosTarget.Env} {placement : Backend.Placeme
     have : top - A64.reactorStack stub.rootBytes = 16 * (q1 - (1 + q2)) := by simp only [A64.reactorStack, hq2]; omega
     rw [hRootNat]; dsimp only [rootAddr]; rw [this]; omega
   have hRegMem2' : s2.mem.regions = s1.mem.regions := hRegMem2
-  obtain ⟨mem3, hZeroStores3, hRegMem3, hZeroBytes3, -⟩ := A64.zeroStores_runs (low := rootAddr) (high := top) hRootAddrAlign ⟨by omega, by omega⟩ (A64.zeroStores stub.rootBytes) s2 hSp2' hX0_2 fun store hs => by
-    have hle := A64.zeroStores_le hs; have hr := frameHoldsRoot_le stub.rootBytes; rw [hRootNat]
-    exact ⟨by omega, by rw [(SelTarget.access_of_regions hRegMem2' _ _).2]; exact SelTarget.writable_sub hwrit (by omega) (by omega)⟩
-  let s3 : MachState := { s2 with mem := mem3 }; have hSp3 : s3.regs .sp = some (BitVec.ofNat 64 rootAddr) := hSp2'
+  obtain ⟨s3, hZeroRoot3, hZeroRegs3, hRegMem3, hZeroBytes3, hWorld3, hExit3⟩ :=
+    A64.zeroRoot_runs rootAddr stub.rootBytes s2 hSp2' hX0_2
+      (by have := frameHoldsRoot_le stub.rootBytes; omega)
+      (by rw [(SelTarget.access_of_regions hRegMem2' _ _).2]; exact SelTarget.writable_sub hwrit (by omega) (by have := frameHoldsRoot_le stub.rootBytes; omega))
+  have hSp3 : s3.regs .sp = some (BitVec.ofNat 64 rootAddr) := hZeroRoot3.sp.trans hSp2'
   let final : MachState := s3.setReg .x0 (BitVec.ofNat 64 rootAddr); have hSp4 : final.regs .sp = some (BitVec.ofNat 64 rootAddr) := by simp [final, MachState.setReg, hSp3]
   have hExec4 := macosTarget_exec_addImm_x0_sp_zero s3 rootAddr hSp3
   have hPrologueRuns : macosTarget.RunsIn rootAddr top (A64.prologue stub.rootBytes) start final := by
@@ -1595,7 +1596,7 @@ theorem macos_prologue_runs {env : macosTarget.Env} {placement : Backend.Placeme
       have h := SelTarget.RunsIn.append (SelTarget.Straight.runsIn (t := macosTarget) (lift_straight hZeroRegs) hSpInStart) hEnter2'
       change macosTarget.RunsIn rootAddr top (List.map (fun r => Instr.movz r 0 0) A64.zeroedRegs ++ (A64.pushRecord ++ A64.moveSp true (Backend.roundUp16 stub.rootBytes))) start s2 at h
       rw [← List.append_assoc] at h; exact h
-    exact SelTarget.RunsIn.append (SelTarget.RunsIn.append h12 (by rw [A64.zeroRoot_eq]; exact lift_runsIn hZeroStores3))
+    exact SelTarget.RunsIn.append (SelTarget.RunsIn.append h12 (lift_runsIn (hZeroRoot3.runsIn (t := A64.target) ⟨_, hSp2', by rw [hRootNat]; omega, by rw [hRootNat]; omega⟩)))
       (SelTarget.RunsIn.cons (t := macosTarget) _ [] s3 final final ⟨_, hSp3, by rw [hRootNat]; omega⟩ rfl hExec4 (SelTarget.RunsIn.nil (t := macosTarget) final ⟨_, hSp4, by rw [hRootNat]; omega⟩))
   have hPrologueAt : ∀ i (hi : i < (A64.prologue stub.rootBytes).length), (A64.reactorInstrs stub)[0 + i]? = some (A64.prologue stub.rootBytes)[i] :=
     fun i hi => by rw [Nat.zero_add, A64.reactorInstrs_eq, List.getElem?_append_left hi, List.getElem?_eq_getElem hi]
@@ -1603,13 +1604,15 @@ theorem macos_prologue_runs {env : macosTarget.Env} {placement : Backend.Placeme
   have hWithPc : macosTarget.withPc start (SelTarget.codeAddr placement asm 0) = start := by rw [← hpc]; exact macos_laws.withPc_pc start
   rw [hWithPc, Nat.zero_add] at hStepN; rw [hWithPc] at hWithin
   refine ⟨steps, { final with pc := SelTarget.codeAddr placement asm (A64.prologue stub.rootBytes).length }, hStepsLe, hStepN, rfl,
-    (macos_laws.exec_exitStatus s3 _ final hExec4).trans (hExit2.trans hrun), hSp4, by simp [final, MachState.setReg, rootAddr],
-    fun r hr => ?_, hWorld2, hRegMem3.trans hRegMem2', ?_, hWithin⟩
+    (macos_laws.exec_exitStatus s3 _ final hExec4).trans (hExit3.trans (hExit2.trans hrun)), hSp4, by simp [final, MachState.setReg, rootAddr],
+    fun r hr => ?_, hWorld3.trans hWorld2, hRegMem3.trans hRegMem2', ?_, hWithin⟩
   · let r' : Reg := r; have hr' : r' ∈ ([.x29, .x19, .x20, .x21, .x22, .x23, .x24, .x25, .x26, .x27, .x28] : List Reg) := by change r' ∈ macosTarget.keptRegs at hr; rwa [macosTarget_keptRegs_eq] at hr
-    change (final.regs r').isSome = true; simp only [final, MachState.setReg, (mem_keptRegs_ne r' hr').2, ↓reduceIte]; exact hSome2 r (hKept1 r hr)
+    change (final.regs r').isSome = true; simp only [final, MachState.setReg, (mem_keptRegs_ne r' hr').2, ↓reduceIte]
+    rw [hZeroRegs3 r' (by intro h; subst h; simp at hr') (by intro h; subst h; simp at hr')]
+    exact hSome2 r (hKept1 r hr)
   · have hRe : final.mem.readBytes rootAddr (List.replicate stub.rootBytes (0 : UInt8)).length = List.replicate stub.rootBytes (0 : UInt8) := by
       refine Link.Memory.readBytes_eq_iff.mpr fun i hi => ?_; simp only [List.length_replicate, List.getElem_replicate] at hi ⊢
-      obtain ⟨store, hStoreMem, hLo, hHi⟩ := A64.zeroStores_cover hi; exact hZeroBytes3 (rootAddr + i) ⟨store, hStoreMem, by rw [hRootNat]; omega⟩
+      exact (hZeroBytes3 (rootAddr + i)).trans (by simp [Nat.le_add_right, show rootAddr + i < rootAddr + stub.rootBytes by omega])
     rwa [List.length_replicate] at hRe
 
 private theorem macos_placed {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run) {mem : Memory} (hIn : macosLink.CodeIn (run.env macosLink) mem code.placement.code) :
@@ -1694,7 +1697,7 @@ theorem macos_initEnters {run : Link.HeadlineRun} (assumptions : Link.HeadlineRu
   have hLt : run.rootAddr macosLink < 2 ^ 64 := by have := hSp.2.2.1.2; rw [Link.HeadlineRun.rootAddr]; omega
   refine ⟨steps1 + 1, entry, Nat.succ_pos _, by
       have hBnd := Nat.add_le_add_right hLe1 1; change steps1 + 1 ≤ (A64.reactorSteps run.rootBytes).1
-      simp only [A64.prologue, A64.pushRecord, A64.zeroRoot_eq, A64.zeroStores, A64.reactorSteps, List.length_append, List.length_map, List.length_range, List.length_cons, List.length_nil] at hBnd ⊢; omega,
+      simp only [A64.prologue, A64.pushRecord, A64.zeroRoot_length, A64.reactorSteps, List.length_append, List.length_map, List.length_cons, List.length_nil] at hBnd ⊢; omega,
     hStepN2, hEntered, hWorldCall.trans hWorld1, (Link.Memory.readBytes_congr fun i _ => hBytesKept _ (Nat.le_add_right _ _)).trans (by rw [← macosLink_stubStack_eq] at hBytes1; exact hBytes1),
     SelTarget.SpWithin.append (hWithin1.widen (by rw [Link.HeadlineRun.rootAddr, macosLink_stubStack_eq]; exact Nat.sub_le _ _) (Nat.le_refl _)) hStepN1
       (SelTarget.SpWithin.one ⟨BitVec.ofNat 64 (run.rootAddr macosLink), hSp1, by rw [show macosLink.retBytes = 0 from rfl, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hLt]; exact ⟨Nat.sub_le _ _, by rw [Link.HeadlineRun.rootAddr]; omega⟩⟩
