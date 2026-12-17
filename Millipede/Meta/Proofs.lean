@@ -43,6 +43,18 @@ partial def loopWorlds (effectful : Bool) (b : List St) : MetaM (List Bool) :=
 def simpArgs (names : Array Name) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :=
   names.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
 
+def grindParams (ids : Array Ident) : MetaM (Array (TSyntax ``Lean.Parser.Tactic.grindParam)) :=
+  ids.mapM fun i => `(Lean.Parser.Tactic.grindParam| $i:ident)
+
+def toValTerms (ys : Array Ident) : TermElabM (Array Term) :=
+  ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+
+def mkTuple (xs : Array Term) : TermElabM Term :=
+  if xs.isEmpty then `(()) else if xs.size == 1 then pure xs[0]! else `(($(xs[0]!), $(xs[1:].toArray),*))
+
+def foldTuple (xs : Array Term) (init : Term) : TermElabM Term :=
+  xs.foldrM (fun w acc => `(⟨$w, $acc⟩)) init
+
 /-- Take apart every hypothesis that is a conjunction or an existential. -/
 partial def splitHyps : Tactic.TacticM Unit := do
   let goal ← Tactic.getMainGoal
@@ -181,7 +193,7 @@ def externSetup? (c : Name) (g : FnDecl) (ys : Array Ident) (ctx : Ident) :
     | .externC sym => pure (← `(Millipede.Core.Callee.externC $(quote sym)), ← `(Millipede.ExternName.cfn $(quote sym)), true)
     | .syscall n => pure (← `(Millipede.Core.Callee.syscall $(quote n)), ← `(Millipede.ExternName.syscall $(quote n)), false)
     | .fn _ => return none
-  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let vals ← toValTerms ys
   let finals := if g.params.any (·.2 matches .slice ..) then
       (g.params.toArray.zip ys).filterMap fun ((_, ty), y) => if ty matches .slice true _ then some y else none
     else #[]
@@ -217,10 +229,7 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let split ← `(tactic| rcases $ctx:ident with ⟨⟨_, __mp_h | __mp_h⟩, _, _⟩)
   let baseExtra := #[``Millipede.toNat_lt_u8, ``Millipede.toNat_le_255_u8,
     ``Millipede.Core.Layout.bytesToNat_natBytes, ``Nat.pow_one]
-  let mkEvBase (evalTac : TSyntax `tactic) (post : Term) : TermElabM (TSyntax `tactic) := `(tactic| (
-    obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
-    show $post; revert __mp_hr __mp_he __mp_hw; $evalTac:tactic))
-  let (resultPost, preTac, mkEvent, finEnc?) ← if hasSlices then
+  let (resultPost, preTac, evalTac, finEnc?) ← if hasSlices then
       let readBytes ← ((g.params.toArray.zip ys).filterMap fun ((_, ty), y) =>
         if ty matches .slice false _ || (readsAll && ty matches .slice true _) then some y else none).mapM
           fun y => `(($y).toList)
@@ -243,14 +252,14 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
         simp [Millipede.Data.toVal_slice, Millipede.Effect.map_toVal_u8] at __mp_he <;> exact ⟨_, __mp_hw, rfl, by simp_all⟩))
       let finParts ← (← tupleParts (mkIdent `__mp_x) (finals.size - 1)).mapM fun t => `(Millipede.Data.toVal $t)
       let finEnc? ← if finals.isEmpty then pure none else some <$> `(fun __mp_x => [$finParts,*])
-      pure (← foldAnd facts (some result), pre, mkEvBase sliceBody, finEnc?)
+      pure (← foldAnd facts (some result), pre, sliceBody, finEnc?)
     else
       let result ← if g.params.all (·.2 matches .scalar .u8) then
           `($result ∧ ($e).call.args = [$(← ys.mapM fun y => `(UInt8.toNat $y:ident)),*])
         else pure result
       let evalExtern ← simpArgs (effectLemmas.push (c ++ `sig) ++ baseExtra)
       let atWidths ← `(tactic| ($split <;> subst __mp_h <;> simp (disch := first | omega | decide) [$evalExtern,*] at * <;> grind))
-      pure (result, atWidths, mkEvBase atWidths, none)
+      pure (result, atWidths, atWidths, none)
   let contract := (← getEnv).contains (c ++ `Assumption)
   let post ← `(∃ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] ∧ ($e).call.name = $name ∧ $resultPost)
   let contracted ← `($post ∧ ∀ $e:ident : Millipede.Event, ($v).2 = __mp_w ++ [$e] →
@@ -258,7 +267,9 @@ def externTriple (c : Name) (g : FnDecl) : TermElabM (Option (Option (Term × Te
   let stmt ← `(∀ ($ctx : Millipede.Core.Ctx) $(← paramBinders g ys)* (__mp_w : Millipede.World),
     Std.WP.Triple (Millipede.Effect.call $ctx $calleeTerm $(mkCIdent (c ++ `sig)) [$vals,*] __mp_w $enc)
       True (fun $v:ident => $(if contract then contracted else post)) Lean.Order.bot)
-  let event ← `(by $(← mkEvent post):tactic)
+  let event ← `(by
+    obtain ⟨__mp_r, __mp_hr, __mp_he, __mp_hw⟩ := __mp_hv
+    show $post; revert __mp_hr __mp_he __mp_hw; $evalTac:tactic)
   let proved ← if !contract then pure event else match finEnc? with
     | some fin => `(⟨$event, fun $e:ident __mp_he __mp_ha => Millipede.Effect.answers_of_called_finals
         (enc := fun __mp_x => Millipede.Data.toVal __mp_x) (fin := $fin) __mp_hv $e __mp_he __mp_ha $ys* rfl⟩)
@@ -392,11 +403,7 @@ def effectHyps (info : FnDecl) (callees : List Name) :
         Millipede.Data.toVal_u8, Millipede.Data.toVal_bool, Millipede.Data.toVal_usize] at __h
        grind [UInt64.toNat_inj, UInt8.toNat_inj])
     | (simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at __h; simp_all [Prod.ext_iff])))
-  let mut admitArgs : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[]
-  let mut setup := #[]
-  let mut hyps := #[]
-  let mut externs := #[]
-  let mut facts := #[]
+  let mut (admitArgs, setup, hyps, externs, facts) := (#[], #[], #[], #[], #[])
   for c in callees.eraseDups do
     let some g := findFn? env c | continue
     let ys := numberedIdents "__mp_y" g.params.length
@@ -412,57 +419,53 @@ def effectHyps (info : FnDecl) (callees : List Name) :
           | some s => `(fun $(← externBinders g ys)* (__mp_w : Millipede.World) => $(s.generic))
           | none => continue
       setup := setup.push (← `(tactic| have $hyp:ident := $triple))
-      hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
-      externs := externs.push hyp
       facts := facts.push (← fact hyp)
-      continue
-    unless g.effectful && g.generic.isEmpty && g.hasEnsures do continue
-    let binders ← paramBinders g ys
-    let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
-    let (preId, finals) := (mkCIdent (c ++ `Pre), (finalsOf g.params).map (·.2))
-    let (outTy, enc) ← callEncoding (← g.result.lean) (← finals.toArray.mapM (·.lean)) b
-    let vOuts ← tupleParts (← `(($v).1)) finals.length
-    let tuple ← if ys.isEmpty then `(()) else if ys.size == 1 then pure ys[0]!
-      else `(($(ys[0]!), $(ys[1:].toArray),*))
-    let pre : Term ← if ys.isEmpty then pure preId else `($preId $ys*)
-    let admitted ← ((g.result :: finals).toArray.zip vOuts).filterM fun (ty, _) => do
-      if ty matches .final .. | .unit then return false
-      return (← try some <$> synthInstance (← mkAppM ``Millipede.Data.Fits #[← elabType (← ty.lean)])
-        catch _ => pure none).isNone
-    let admittedProps ← admitted.mapM fun (_, t) => `(Millipede.Data.Admitted ($ctx).width $t)
-    let post ← `(∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
-        $(mkCIdent (c ++ `Post)) $ys* $vOuts* __mp_w __mp_ev ($ctx).width)
-    let post ← if admittedProps.isEmpty then pure post else `($post ∧ $(← foldAnd admittedProps))
-    let sigId := mkCIdent (c ++ `sig)
-    let call ← `(Millipede.Effect.call $ctx (Millipede.Core.Callee.fn $(quote g.sym)) $sigId [$vals,*] __mp_w $enc)
-    let stmt ← `(∀ $binders* (__mp_w : Millipede.World), Std.WP.Triple $call
-      ($pre ∧ Millipede.Core.Sig.admitsArgs $sigId ($ctx).width [$vals,*] = true)
-      (fun $v => $post) Lean.Order.bot)
-    let holds ← `($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
-    let tripleFn := mkCIdent (if admitted.isEmpty then ``Millipede.Effect.call_triple else ``Millipede.Effect.call_triple_admits)
-    let base ← `($tripleFn (vals := fun _ => _) $holds (by skip; $exactTac:tactic) $tuple __mp_w)
-    let proof ← if admitted.isEmpty then pure base else
-      let sigLemmas ← simpArgs (admittedLemmas.push (c ++ `sig))
-      let closeTac ← closeAdmittedTac
-      `(Millipede.Effect.triple_weaken $base id (fun _ __mp_hv => by
-        refine ⟨__mp_hv.1, ?_⟩; have __mp_fits := __mp_hv.2
-        simp only [$sigLemmas,*] at __mp_fits; $closeTac:tactic))
-    let condTy ← foldAnd (← (ys.zip g.params.toArray).filterMapM fun (y, (_, ty)) => argCondition ctx y ty)
-    let factStmt ← `(∀ $binders* (__mp_w : Millipede.World) ($v : $outTy × Millipede.World),
-      $call = some $v → $pre → $condTy → $post)
-    if admitArgs.isEmpty then admitArgs ← admitLemmas info callees
-    let (old, param) ← fact hyp
-    let new ← `(tactic| have $(mkIdent (hyp.getId.appendAfter "_post")) : $factStmt := by
-      intro $ys* __mp_w $v __mp_hx __mp_hp __mp_ha
-      refine Millipede.Triple.post_of_eq_some $v ($hyp $ys* __mp_w) (fun _ => ⟨__mp_hp, ?_⟩) __mp_hx
-      mp_split_hyps; try simp (disch := mp_admits_disch) only [$admitArgs,*]
-      repeat' apply And.intro
-      all_goals first | trivial | (with_reducible assumption) |
-        (apply Millipede.Effect.lt_pow_bits; assumption))
-    setup := setup.push (← `(tactic| have $hyp:ident : $stmt := fun $ys* __mp_w => $proof))
+    else
+      unless g.effectful && g.generic.isEmpty && g.hasEnsures do continue
+      let (binders, vals) := (← paramBinders g ys, ← toValTerms ys)
+      let finals := (finalsOf g.params).map (·.2)
+      let (outTy, enc) ← callEncoding (← g.result.lean) (← finals.toArray.mapM (·.lean)) b
+      let vOuts ← tupleParts (← `(($v).1)) finals.length
+      let tuple ← mkTuple (ys.map (⟨·.raw⟩))
+      let pre ← appIdents (mkCIdent (c ++ `Pre)) ys
+      let admitted ← ((g.result :: finals).toArray.zip vOuts).filterM fun (ty, _) => do
+        if ty matches .final .. | .unit then return false
+        return (← try some <$> synthInstance (← mkAppM ``Millipede.Data.Fits #[← elabType (← ty.lean)])
+          catch _ => pure none).isNone
+      let admittedProps ← admitted.mapM fun (_, t) => `(Millipede.Data.Admitted ($ctx).width $t)
+      let post ← `(∃ __mp_ev, ($v).2 = __mp_w ++ __mp_ev ∧
+          $(mkCIdent (c ++ `Post)) $ys* $vOuts* __mp_w __mp_ev ($ctx).width)
+      let post ← if admittedProps.isEmpty then pure post else `($post ∧ $(← foldAnd admittedProps))
+      let sigId := mkCIdent (c ++ `sig)
+      let call ← `(Millipede.Effect.call $ctx (Millipede.Core.Callee.fn $(quote g.sym)) $sigId [$vals,*] __mp_w $enc)
+      let stmt ← `(∀ $binders* (__mp_w : Millipede.World), Std.WP.Triple $call
+        ($pre ∧ Millipede.Core.Sig.admitsArgs $sigId ($ctx).width [$vals,*] = true)
+        (fun $v => $post) Lean.Order.bot)
+      let holds ← `($meets $(quote g.sym) $(mkCIdent (c ++ `coreSpec)) (by simp [$specs:ident]))
+      let tripleFn := mkCIdent (if admitted.isEmpty then ``Millipede.Effect.call_triple else ``Millipede.Effect.call_triple_admits)
+      let base ← `($tripleFn (vals := fun _ => _) $holds (by skip; $exactTac:tactic) $tuple __mp_w)
+      let proof ← if admitted.isEmpty then pure base else
+        let sigLemmas ← simpArgs (admittedLemmas.push (c ++ `sig))
+        let closeTac ← closeAdmittedTac
+        `(Millipede.Effect.triple_weaken $base id (fun _ __mp_hv => by
+          refine ⟨__mp_hv.1, ?_⟩; have __mp_fits := __mp_hv.2
+          simp only [$sigLemmas,*] at __mp_fits; $closeTac:tactic))
+      let condTy ← foldAnd (← (ys.zip g.params.toArray).filterMapM fun (y, (_, ty)) => argCondition ctx y ty)
+      let factStmt ← `(∀ $binders* (__mp_w : Millipede.World) ($v : $outTy × Millipede.World),
+        $call = some $v → $pre → $condTy → $post)
+      if admitArgs.isEmpty then admitArgs ← admitLemmas info callees
+      let (old, param) ← fact hyp
+      let new ← `(tactic| have $(mkIdent (hyp.getId.appendAfter "_post")) : $factStmt := by
+        intro $ys* __mp_w $v __mp_hx __mp_hp __mp_ha
+        refine Millipede.Triple.post_of_eq_some $v ($hyp $ys* __mp_w) (fun _ => ⟨__mp_hp, ?_⟩) __mp_hx
+        mp_split_hyps; try simp (disch := mp_admits_disch) only [$admitArgs,*]
+        repeat' apply And.intro
+        all_goals first | trivial | (with_reducible assumption) |
+          (apply Millipede.Effect.lt_pow_bits; assumption))
+      setup := setup.push (← `(tactic| have $hyp:ident : $stmt := fun $ys* __mp_w => $proof))
+      facts := facts.push (← `(tactic| first | $new:tactic | $old:tactic), param)
     hyps := hyps.push (← `(Lean.Parser.Tactic.simpLemma| $hyp:ident))
     externs := externs.push hyp
-    facts := facts.push (← `(tactic| first | $new:tactic | $old:tactic), param)
   return (setup ++ facts.map (·.1), hyps, externs, facts.map (·.2))
 
 /-- What `grind` needs to read the hypothesis `x = some r` that `Spec.bind_ite` gives about the
@@ -476,19 +479,17 @@ def joinFacts (info : FnDecl) (callees : List Name) :
   -- `grind` unfolds a reducible operation by itself and refuses it as a parameter
   let ops ← (used.getD #[]).filterM fun n =>
     return (`Millipede.Op).isPrefixOf n && (← getReducibilityStatus n) != .reducible
-  let mut params ← (ops.push ``Option.bind_eq_some_iff).mapM fun n =>
-    `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+  let mut params ← grindParams ((ops.push ``Option.bind_eq_some_iff).map mkCIdent)
   let mut haves := #[]
   for c in callees.eraseDups do
     unless env.contains (c ++ `spec) && env.contains (c ++ `pre_of_isSome) &&
       (findFn? env c).any (·.generic.isEmpty) do continue
     let xs := ((findFn? env c).map (·.params.toArray)).getD #[] |>.mapIdx fun i _ =>
       mkIdent (.mkSimple s!"__mp_x{i}")
-    let app (n : Name) : TermElabM Term :=
-      if xs.isEmpty then pure (mkCIdent (c ++ n)) else `($(mkCIdent (c ++ n)) $xs*)
     let h := mkIdent (.mkSimple s!"__mp_post{haves.size}")
     haves := haves.push (← `(tactic| have $h := fun $xs* __mp_a =>
-      Millipede.Triple.post_of_eq_some __mp_a $(← app `spec) $(← app `pre_of_isSome)))
+      Millipede.Triple.post_of_eq_some __mp_a $(← appIdents (mkCIdent (c ++ `spec)) xs)
+        $(← appIdents (mkCIdent (c ++ `pre_of_isSome)) xs)))
     params := params.push (← `(Lean.Parser.Tactic.grindParam| → ($h)))
   return (haves, params)
 
@@ -605,7 +606,7 @@ def atomicStructParams (env : Environment) (params : List (Name × MTy)) :
   let names := params.foldl (init := #[]) fun acc (_, ty) => match ty with
     | .ref true _ => collectStructDecls env ty acc
     | _ => acc
-  names.mapM fun n => `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+  grindParams (names.map mkCIdent)
 
 /-- The tactic that `mp def` tries on a specification, stated of the definition that holds the
 body: `decide` for a function without parameters, else `vcgen` with the invariant `True` for each
@@ -620,11 +621,10 @@ def autoTactic (info : FnDecl) (loops : List Bool) (callees : List Name)
   let env ← getEnv
   let (f, pre, post) := (mkCIdent (hiddenName env info.name), mkCIdent (info.name ++ `Pre), mkCIdent (info.name ++ `Post))
   let contracts := callees.eraseDups.flatMap fun c => ([c ++ `Pre, c ++ `Post].filter env.contains).map mkCIdent
-  let lemmas : Array (TSyntax ``Lean.Parser.Tactic.grindParam) ← (#[pre, post] ++ contracts.toArray ++
+  let lemmas ← grindParams (#[pre, post] ++ contracts.toArray ++
       #[``Millipede.Range.bounds_of_split, ``Millipede.length_range_usize,
         ``Millipede.sizeMax, ``Millipede.Effect.pow_bits_ge, ``Millipede.toNat_le_u64,
-        ``List.append_assoc, ``List.append_nil].map mkCIdent).mapM fun i =>
-    `(Lean.Parser.Tactic.grindParam| $i:ident)
+        ``List.append_assoc, ``List.append_nil].map mkCIdent)
   -- a loop that carries the world keeps it an extension of the world before the call, and the
   -- values it carries admitted
   let width ← `($(mkIdent `__mp_ctx).width)
@@ -794,13 +794,15 @@ def admitsTactic (callee : FnDecl) (_ys : Array Ident)
     ``Millipede.Core.TyList.ofList, ``Millipede.Core.Scalar.size, ``List.length_map,
     ``Vector.length_toList, ``List.all_map, ``List.all_eq_true, ``Millipede.toNat_lt_u64,
     ``Millipede.toNat_lt_u8, ``Millipede.Data.ty])) ++ inst
-  let fin ← `(tactic| all_goals grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])
-  unless tys.any hasEnumOrResult do return ← `(tactic| (simp [$base,*] <;> $fin:tactic))
-  let down ← liftTermElabM downAdmitsLemmas
-  let extra ← liftTermElabM <| simpArgs #[``Bool.and_eq_true, ``Bool.and_true, ``Bool.true_and,
-    ``decide_eq_true_eq, ``Millipede.toNat_le_u64]
-  let simpStep ← `(tactic| simp (disch := mp_admits_disch) [$down,*, $base,*, $extra,*])
-  `(tactic| ((try $simpStep:tactic); mp_split_admits (try $simpStep:tactic); $fin:tactic))
+  let (out, fin) ← liftTermElabM do
+    let down ← downAdmitsLemmas
+    let extra ← simpArgs #[``Bool.and_eq_true, ``Bool.and_true, ``Bool.true_and,
+      ``decide_eq_true_eq, ``Millipede.toNat_le_u64]
+    let simpStep ← `(tactic| simp (disch := mp_admits_disch) [$down,*, $base,*, $extra,*])
+    let fin ← `(tactic| all_goals grind [Millipede.Effect.lt_pow_bits, Millipede.Core.Ty.isByRef, $calleePre:ident])
+    return (← `(tactic| ((try $simpStep:tactic); mp_split_admits (try $simpStep:tactic); $fin:tactic)), fin)
+  if tys.any hasEnumOrResult then return out
+  `(tactic| (simp [$base,*] <;> $fin:tactic))
 
 /-- The private theorem of the current module that arguments of the function `callee` that meet
 its precondition fit its signature, `∀ width ys, g.Pre ys → g.sig.admitsArgs width (vals ys)`,
@@ -835,14 +837,13 @@ the agreement and the spec are `g`'s at the instance's arguments, under the inst
 def calleeAgreement (info callee : FnDecl) (call? : Option InstanceCall) (hyp : Ident) :
     CommandElabM (TSyntax `tactic) := do
   let ys := numberedIdents "__mp_y" callee.params.length
-  let vals ← ys.mapM fun y => `(Millipede.Data.toVal $y:ident)
+  let vals ← liftTermElabM <| toValTerms ys
   let named ← liftTermElabM <| call?.elim (pure #[]) (instanceNamedArgs callee ·)
   let sym := call?.elim callee.sym (·.request.symbol)
   let (agrees, coreSpecId) := (appNamed (mkCIdent (callee.name ++ `Agrees)) named, mkCIdent (callee.name ++ `coreSpec))
   let (coreSpec, specs) := (appNamed coreSpecId named, mkCIdent (info.name ++ `specs))
   let preOfSome ← appIdents (mkCIdent (callee.name ++ `pre_of_isSome)) ys
-  let held ← (ys.map (fun y => (⟨y.raw⟩ : Term))).foldrM (fun y acc => `(⟨$y, $acc⟩))
-    (← `(⟨rfl, $preOfSome __mp_some⟩))
+  let held ← liftTermElabM <| foldTuple (ys.map (⟨·.raw⟩)) (← `(⟨rfl, $preOfSome __mp_some⟩))
   -- the fit of the arguments, from the module's theorem of the callee when it has one
   let admits ← match ← (if call?.isSome then pure none else calleeAdmits? callee) with
     | some lemma => `(tactic| exact $(mkCIdent lemma) _ $ys* this)
@@ -908,9 +909,8 @@ def bridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)
     let r := mkIdent `__mp_nf
     let adm ← `(tactic| (have hadm := setting.admits; simp only [$coreSpec:ident, Millipede.Effect.spec, hargs] at hadm))
     if contract then
-      let k := info.finals.length
-      let outs := (← liftTermElabM (tupleParts r (k + 1))).pop
-      let b ← if k == 0 then pure outs[0]! else `(($(outs[0]!), $(outs[1:].toArray),*))
+      let outs := (← liftTermElabM (tupleParts r (info.finals.length + 1))).pop
+      let b ← liftTermElabM <| mkTuple outs
       tacs := tacs ++ #[adm, ← `(tactic| (
         obtain ⟨$r:ident, hr, events, hev, hpost⟩ := Millipede.Triple.option_some
           ($spec setting.ctx setting.meets setting.world $xs* hadm) hpre
@@ -931,8 +931,7 @@ def bridgeTactic (info : FnDecl) (callees : List (FnDecl × Option InstanceCall)
         $(← simpHres ys (← `(hres')) (← `(hy))):tactic; exact hres.symm))
       if info.hasEnsures then
         let sp ← appIdents spec xs
-        let witnesses ← (xs.map (fun x => (⟨x.raw⟩ : Term)) ++ #[← `(hargs)]).foldrM
-          (fun w acc => `(⟨$w, $acc⟩)) (← `(⟨r, hres.symm, hpost⟩))
+        let witnesses ← liftTermElabM <| foldTuple (xs.map (⟨·.raw⟩) ++ #[← `(hargs)]) (← `(⟨r, hres.symm, hpost⟩))
         let meetsPost ← `(tactic| (
           obtain ⟨r, hr, hpost⟩ := Millipede.Triple.option_some $sp hpre
           $(← simpHres xs (← `(hr)) (← `(hargs))):tactic; exact $witnesses))

@@ -77,12 +77,10 @@ def labelCall? (stx : Syntax) (callee? : Option Name) (args : Array Term) (expec
     | [t, v] => pure (some t, v)
     | _ => throwErrorAt stx "`{fn}` takes a value, after a capability when its lattice names a class"
   -- the capability is borrowed, as `Cap.narrow` borrows it, so the release does not use it up
-  let tok ← tok?.mapM fun t => do
-    match ← check t none with
-    | e@(.borrow ..) => pure e
-    | .read p => pure (.borrow false p)
-    | .var id name ty => pure (.borrow false (.var id name ty))
-    | e => pure e
+  let tok ← tok?.mapM fun t => return match ← check t none with
+    | .read p => .borrow false p
+    | .var id name ty => .borrow false (.var id name ty)
+    | e => e
   if let some t := tok then
     unless t.ty.holdsCap do throwErrorAt stx "the first of two arguments of `{fn}` is a capability"
   let v ← check val expected
@@ -398,6 +396,9 @@ def opShown : BinOp → String
   | .shr => ">>>"
   | _ => "this operation"
 
+def checkConst (cx : LabelCx) (what : MessageData) (l : Lbl) : LabelM Lbl := do
+  cx.constant what l; pure l
+
 mutual
 /-- The label of an expression's value, with the checks of everything it evaluates. -/
 partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
@@ -411,19 +412,16 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
   | .checked _ _ a b => do cx.join (← exLabel cx a) (← exLabel cx b)
   | .un _ _ _ a => exLabel cx a
   | .and a b | .or a b => do
-    let la ← exLabel cx a
-    cx.constant m!"the left operand of `&&` or `||`, which decides whether the right one runs," la
+    let la ← checkConst cx m!"the left operand of `&&` or `||`, which decides whether the right one runs,"
+      (← exLabel cx a)
     cx.join la (← exLabel (← cx.under la) b)
   | .minLit a _ _ => do
-    let l ← exLabel cx a
-    cx.constant m!"the operand of `min`, which is compared and branched on," l
-    pure l
+    checkConst cx m!"the operand of `min`, which is compared and branched on," (← exLabel cx a)
   | .read p => placeLabel cx p
   | .mk _ args => joinEx cx args
   | .call fn _ _ args _ => callLabel cx fn args
   | .ite c a b _ => do
-    let lc ← exLabel cx c
-    cx.constant m!"the condition of an `if`" lc
+    let lc ← checkConst cx m!"the condition of an `if`" (← exLabel cx c)
     let cx' ← cx.under lc
     cx.join lc (← cx.join (← exLabel cx' a) (← exLabel cx' b))
   | .ctor _ _ _ payload => exLabel cx payload
@@ -434,16 +432,13 @@ partial def exLabel (cx : LabelCx) : Ex → LabelM Lbl
     writePlace cx p (← exLabel cx e) m!"the value `replace` writes into `{p.root.1}`"
     pure old
   | .slice _ p lo hi => do
-    let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
-    cx.constant m!"a bound of a slice" l
+    let l ← checkConst cx m!"a bound of a slice" (← cx.join (← exLabel cx lo) (← exLabel cx hi))
     -- a slice's length is public, so it is cut only at public bounds
     cx.flows m!"a bound of a slice, whose length is public," l cx.bot
     cx.join (← placeLabel cx p) l
   | .len p => lenLabel cx p
   | .elem e i _ => do
-    let li ← exLabel cx i
-    cx.constant m!"an index" li
-    cx.join (← exLabel cx e) li
+    cx.join (← exLabel cx e) (← checkConst cx m!"an index" (← exLabel cx i))
 
 /-- The join of the labels of `es`. -/
 partial def joinEx (cx : LabelCx) (es : List Ex) : LabelM Lbl :=
@@ -454,9 +449,7 @@ partial def indexLabel (cx : LabelCx) : Pl → LabelM Lbl
   | .var .. => pure cx.bot
   | .field base .. | .deref base _ => indexLabel cx base
   | .index base i _ => do
-    let li ← exLabel cx i
-    cx.constant m!"an array index" li
-    cx.join (← indexLabel cx base) li
+    cx.join (← indexLabel cx base) (← checkConst cx m!"an array index" (← exLabel cx i))
 
 /-- The label of the value of a place: its root's and its indices'. -/
 partial def placeLabel (cx : LabelCx) (p : Pl) : LabelM Lbl := do
@@ -565,15 +558,11 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
   | .assign p rhs => do
     writePlace cx p (← exLabel cx rhs) m!"the value assigned to `{p.root.1}`"
   | .ite c t e => do
-    let lc ← exLabel cx c
-    cx.constant m!"the condition of an `if`" lc
-    let cx' ← cx.under lc
+    let cx' ← cx.under (← checkConst cx m!"the condition of an `if`" (← exLabel cx c))
     blockLabels cx' value t
     blockLabels cx' value e
   | .loop id _ _ lo hi _ body => do
-    let l ← cx.join (← exLabel cx lo) (← exLabel cx hi)
-    cx.constant m!"a bound of a loop" l
-    let cx' ← cx.under l
+    let cx' ← cx.under (← checkConst cx m!"a bound of a loop" (← cx.join (← exLabel cx lo) (← exLabel cx hi)))
     cx.raise id (← cx'.pcNow) m!"the counter of a loop"
     loopLabels cx' body 0
   | .brk | .cont => cx.leave
@@ -587,9 +576,7 @@ partial def stLabels (cx : LabelCx) (value : Bool) : St → LabelM Unit
       if let some target := cx.target? then
         cx.flows m!"the value of the body" (← cx.join l (← cx.pcNow)) target
   | .matchEnum scrut arms => do
-    let ls ← exLabel cx scrut
-    cx.constant m!"the value a `match` takes apart" ls
-    let cx' ← cx.under ls
+    let cx' ← cx.under (← checkConst cx m!"the value a `match` takes apart" (← exLabel cx scrut))
     for arm in arms do
       let .mk _ id _ _ body := arm
       cx'.raise id (← cx'.pcNow) m!"the payload of a `match`"
@@ -732,11 +719,10 @@ def checkLabels (input : LabelInput) : SliceM Labelled := do
   let vars := (params.flatten ++ result).filter (·.isFVar) |>.eraseDups
   let paramLabels ← params.mapM fun ls => lat.labOf vars ls
   let resultLabel ← lat.labOf vars result
-  let mut fixed : Std.HashMap Nat Lbl := {}
-  for (id, l) in input.paramIds.zip paramLabels do
-    fixed := fixed.insert id (.of l)
-  for (id, labels) in Id.run ((claimLets input.body).run' anns) do
-    fixed := fixed.insert id (.of (← lat.labOf vars labels))
+  let letAnns ← (Id.run ((claimLets input.body).run' anns)).mapM fun (id, ls) =>
+    return (id, ← lat.labOf vars ls)
+  let fixed := (input.paramIds.zip paramLabels ++ letAnns).foldl (init := {}) fun m (id, l) =>
+    m.insert id (.of l)
   let names ← vars.mapM fun v => return (← v.fvarId!.getDecl).userName
   let target? := if input.result == .unit then none else some (.of resultLabel)
   let cx : LabelCx := { lat, fn := input.name, names, fixed, params := input.paramIds, target?,
