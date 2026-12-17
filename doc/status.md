@@ -3,13 +3,14 @@
 The headline theorem, `Millipede.Link.Headline.Statement`, says that the executable a target
 builds from a program behaves as the program does: the machine never gets stuck, its traces of
 extern calls are the source's, and it keeps the declared bounds on stack and instructions. It is
-proved for x86-64, AArch64 and RISC-V 64 Linux by `Millipede.Link.Compose.x64_headline`,
-`a64_headline` and `rv64_headline`, and its form for programs that call C,
-`Millipede.Link.Headline.CStatement`, by `x64_cheadline`, `a64_cheadline` and `rv64_cheadline`.
-None of them rests on an open claim, and the x86-64 theorems rest on Lean's three standard axioms
-alone, while the AArch64 and RISC-V 64 theorems also rest on the axioms `bv_decide` adds for their
-encoding lemmas. The one open claim of the library, `Millipede.X64.RuntimeCall.Statement`, is
-about the runtime of Windows executables. `doc/PROOFS.md` describes the proofs, and `doc/claims/`
+proved for x86-64, AArch64 and RISC-V 64 Linux, arm64 macOS and x86-64 Windows by
+`Millipede.Link.Compose.x64_headline`, `a64_headline`, `rv64_headline`, `a64_macos_headline` and
+`x64_windows_headline`, and its form for programs that call C, `Millipede.Link.Headline.CStatement`,
+by `x64_cheadline`, `a64_cheadline`, `rv64_cheadline` and `a64_macos_cheadline`. None of them rests
+on an open claim, and the x86-64 theorems rest on Lean's three standard axioms alone, while the
+AArch64 and RISC-V 64 theorems also rest on the axioms `bv_decide` adds for their encoding lemmas.
+The library has no open claims; `Millipede.X64.runtimeCall_holds` proves
+`Millipede.X64.RuntimeCall.Statement`. `doc/PROOFS.md` describes the proofs, and `doc/claims/`
 lists the claims.
 
 ## What works end to end
