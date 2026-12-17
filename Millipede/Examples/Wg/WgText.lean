@@ -6,23 +6,24 @@ public import Millipede.Examples.Wg.WgRoute
 /-!
 # Spans and values of the WireGuard peer's configuration
 
-The parser of `Examples/Wg/WgConfig.lean` reads its file as a buffer of `textSize` bytes and works on
-slices of it and on cursors over them. This module holds the functions that narrow a cursor, past
-blanks or up to a byte, and compare a slice with a name, and those that read a value from a slice:
-a key of 44 characters of base64, a decimal number, an IPv4 address, an IPv6 address, and an
-endpoint, an IPv4 address and a port.
+The parser of `Examples/Wg/WgConfig.lean` reads its file as a buffer of `textSize` bytes and
+works on slices of it. This module holds the helpers that locate a byte in a slice, find
+non-blank bounds of a slice, and compare a slice with a name, and those that read a value from a
+slice: a key of 44 characters of base64, a decimal number, an IPv4 address, an IPv6 address, and
+an endpoint, an IPv4 address and a port.
 
 The functions that `WgConfig` calls are public, and the helpers that only this module's functions
-call are private, so their declarations and contracts are no part of this module's interface, and an
-edit of one rebuilds no importer.
+call are private, so their declarations and contracts are no part of this module's interface, and
+an edit of one rebuilds no importer.
 
-Every function is safe on every input, because a slice and a cursor carry their own bounds. A
-function that reads a value gives `err ()` when the slice is not one, and one that writes the value
-into its caller's place is atomic, so it leaves that place as it was when it fails.
+Every function is safe on every input, because slices carry their own bounds. A function that
+reads a value gives `err ()` when the slice is not one, and one that writes the value into its
+caller's place is atomic, so it leaves that place as it was when it fails.
 -/
 
 set_option experimental.vcgen true
 set_option mp.constantTime true
+set_option mp.autoProve false
 
 namespace Millipede.Examples.Wg
 
@@ -61,8 +62,8 @@ public abbrev b64Plus : UInt64 := 62
 /-- The value of the base64 digit `/`. -/
 public abbrev b64Slash : UInt64 := 63
 
-/-- The bits of the last three digits of a key that are padding below its last byte, which must be
-zero. -/
+/-- The bits of the last three digits of a key that are padding below its last byte, which must
+be zero. -/
 public abbrev keyPadBits : UInt64 := 2
 
 /-- The base of a decimal number. -/
@@ -106,42 +107,65 @@ public abbrev afInet : UInt8 := 2
 
 /-! ## Spans of text -/
 
--- Whether `c` is a space, a tab or a carriage return. It compares with `||` rather than a `match`
--- on the byte, because the typed term that gives a function its normal form does not cover a
--- `match` on a scalar, so `mp def` refuses one.
-private mp def isBlank (c : UInt8) : Bool := c == ' ' || c == '\t' || c == '\r'
+-- Whether `c` is a space, a tab or a carriage return.
+set_option mp.autoProve true in
+private mp def isBlank (c : UInt8) : Bool :=
+  c == ' ' || c == '\t' || c == '\r'
 
--- Consume the blanks at the front of `c`.
-public mp def skipBlank (c : &mut Cursor UInt8) : Unit := do
-  for _ in 0...<min c.len textSize do
-    if c.len != 0 && isBlank c.peek then
-      c.advance 1
-    else
-      break
+-- The index of the first `ch` in `s`, or `s.len` when absent.
+public mp def findByte (s : &[UInt8]) (ch : UInt8) ensures result ≤ s.len : usize := do
+  let mut res := s.len
+  for i in 0...<min s.len textSize invariant pref _ => res' ≤ s.len do
+    if res == s.len then
+      if s[i] == ch then
+        res := i
+  return res
 
--- Drop the blanks at the back of `c`.
-public mp def trimBack (c : &mut Cursor UInt8) : Unit := do
-  for _ in 0...<min c.len textSize do
-    if c.len != 0 && isBlank c[c.len - 1] then
-      c.dropBack 1
-    else
-      break
+mp prove findByte by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [findByte.Pre, findByte.Post, Slice.len,
+      decide_eq_true_eq, beq_iff_eq, Nat.not_le, sizeMax] at *)
+    first | done | exact True.intro | omega
 
--- Consume the blanks at both ends of `c`.
-public mp def trim (c : &mut Cursor UInt8) : Unit := do
-  skipBlank (&mut c)
-  trimBack (&mut c)
+/-- A half-open slice range `[lo, hi)`. This is data. -/
+public structure Span where
+  /-- inclusive start offset -/
+  lo : usize
+  /-- exclusive end offset -/
+  hi : usize
+  deriving Data
 
--- Consume the bytes of `c` before the first `ch`, which is left at its front, or all of them.
-public mp def skipTo (c : &mut Cursor UInt8) (ch : UInt8) : Unit := do
-  for _ in 0...<min c.len textSize do
-    if c.len != 0 && c.peek != ch then
-      c.advance 1
-    else
-      break
+-- The trimmed range `[lo, hi)` of `s` after dropping leading and trailing blanks.
+public mp def trimSpan (s : &[UInt8])
+    ensures result.lo ≤ result.hi ∧ result.hi ≤ s.len : Span := do
+  let n := s.len
+  let mut a : usize := 0
+  let mut lead := true
+  for i in 0...<min n textSize invariant pref _ => a' ≤ n do
+    if lead then
+      if isBlank s[i] then
+        a := i + 1
+      else
+        lead := false
+  let mut b : usize := a
+  for i in 0...<min n textSize invariant pref _ => a ≤ b' ∧ b' ≤ n do
+    if i ≥ a then
+      if !isBlank s[i] then
+        b := i + 1
+  return ⟨a, b⟩
 
--- The ASCII letter `c` in lower case, and any other byte as it is.
-private mp def lower (c : UInt8) : UInt8 := if 'A' ≤ c && c ≤ 'Z' then c - 'A' + 'a' else c
+mp prove trimSpan by
+  mp_vcgen
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [trimSpan.Pre, trimSpan.Post, isBlank.Pre,
+      Slice.len, decide_eq_true_eq, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize,
+      sizeMax] at *)
+    first | done | exact True.intro | contradiction | omega
 
 -- Whether `s` is `name`, which is in lower case, in any case.
 public mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
@@ -149,88 +173,158 @@ public mp def spanIs (s : &[UInt8]) (name : &[UInt8]) : Bool := do
     return false
   let mut same := true
   for i in 0...<min name.len textSize do
-    if i < s.len && lower s[i] != name[i] then
-      same := false
+    if i < s.len then
+      let c := s[i]
+      let mut lc := c
+      if 'A' ≤ c then
+        if c ≤ 'Z' then
+          lc := c - 'A' + 'a'
+      if lc != name[i] then
+        same := false
   return same
+
+mp prove spanIs by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals try have := name.bounded
+  all_goals
+    (try simp only [spanIs.Pre, spanIs.Post, decide_eq_true_eq,
+      UInt8.toNat_sub, UInt8.le_iff_toNat_le,
+      Nat.not_le, Scalar.toNat_usize, Scalar.toNat_u8, Scalar.bound_u8, UInt8.reduceToNat,
+      sizeMax] at *)
+    first | done | exact True.intro | omega
 
 /-! ## Keys and numbers -/
 
--- The value of the base64 digit `c`.
+-- The value of one base64 digit `c`.
 private mp def b64Val (c : UInt8) : Result Unit UInt64 := do
-  if 'A' ≤ c && c ≤ 'Z' then return ok (c - 'A').toUInt64
-  if 'a' ≤ c && c ≤ 'z' then return ok ((c - 'a').toUInt64 + b64Lower)
-  if '0' ≤ c && c ≤ '9' then return ok ((c - '0').toUInt64 + b64Decimal)
-  if c == '+' then return ok b64Plus
-  if c == '/' then return ok b64Slash
+  if 'A' ≤ c then
+    if c ≤ 'Z' then
+      return ok (c - 'A').toUInt64
+  if 'a' ≤ c then
+    if c ≤ 'z' then
+      return ok ((c - 'a').toUInt64 + b64Lower)
+  if '0' ≤ c then
+    if c ≤ '9' then
+      return ok ((c - '0').toUInt64 + b64Decimal)
+  if c == '+' then
+    return ok b64Plus
+  if c == '/' then
+    return ok b64Slash
   return err ()
 
--- The bits of the next `n` base64 digits of `c`, at most a group's, which it consumes.
-private mp def b64Bits (c : &mut Cursor UInt8) (n : usize) : Result Unit UInt64 := do
+mp prove b64Val by
+  mp_vcgen
+  all_goals
+    (try simp only [b64Val.Pre, b64Val.Post, decide_eq_true_eq,
+      UInt8.toNat_sub, UInt8.le_iff_toNat_le, UInt8.toNat_toUInt64,
+      Scalar.toNat_u8, UInt8.reduceToNat,
+      Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat] at *)
+    first | done | exact True.intro | omega
+
+-- The value of `n` base64 digits of `s` starting at `off`.
+private mp def b64Group (s : &[UInt8]) (off n : usize)
+    requires off + n ≤ s.len ∧ n ≤ groupDigits64 : Result Unit UInt64 := do
   let mut w : UInt64 := 0
-  for _ in 0...<min n groupDigits64 do
-    if c.len == 0 then
-      return err ()
-    match b64Val c.peek with
-    | ok v => w := (w <<< digitBits) ||| v
-    | err _ => return err ()
-    c.advance 1
+  for j in 0...<groupDigits64 do
+    if j < n then
+      match b64Val s[off + j] with
+      | ok v => w := (w <<< digitBits) ||| v
+      | err _ => return err ()
   return ok w
 
--- The last two bytes of a key, from its last three base64 digits, and the `=` after them, the
--- rest of `c`.
-private mp def b64Tail (c : &mut Cursor UInt8) : Result Unit UInt64 := do
-  match b64Bits (&mut c) keyTailDigits with
-  | ok w =>
-    if w % (1 <<< keyPadBits) != 0 || c.len != 1 || c.peek != '=' then
-      return err ()
-    return ok (w >>> keyPadBits)
-  | err _ => return err ()
+mp prove b64Group by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [b64Group.Pre, b64Group.Post, b64Val.Pre, Slice.len, sizeMax,
+      decide_eq_true_eq, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize,
+      Scalar.toNat_u64, UInt64.reduceToNat] at *)
+    first | done | exact True.intro | omega
 
--- Decode the key of 44 base64 characters, the last `=`, in `s` into `key`.
-private mp def decodeKey (s : &[UInt8]) (key : &mut Arr UInt8 32) : Result Unit Unit := do
-  let mut c := s.cursor
+-- A 32-byte key from 44 characters of base64 in `s`.
+public mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) :
+    Result Unit Unit := do
+  if s.len != 44 then
+    return err ()
+  if s[43] != '=' then
+    return err ()
+  let mut key : Arr UInt8 32 := .replicate _ 0
   for g in 0...<keyGroups do
-    match b64Bits (&mut c) groupDigits64 with
+    match b64Group s (groupDigits64 * g) groupDigits64 with
     | ok w =>
       key[groupBytes * g] := lowByte (w >>> (2 * byteBits))
       key[groupBytes * g + 1] := lowByte (w >>> byteBits)
       key[groupBytes * g + 2] := lowByte w
     | err _ => return err ()
-  match b64Tail (&mut c) with
+  match b64Group s 40 keyTailDigits with
   | ok w =>
-    key[groupBytes * keyGroups] := lowByte (w >>> byteBits)
-    key[groupBytes * keyGroups + 1] := lowByte w
-    return ok ()
-  | err _ => return err ()
-
--- Decode the key of 44 base64 characters, the last `=`, in `s` into `out`.
-public mp def atomic parseKey (s : &[UInt8]) (out : &mut Arr UInt8 32) : Result Unit Unit := do
-  let mut key : Arr UInt8 32 := .replicate _ 0
-  match decodeKey s (&mut key) with
-  | ok _ =>
+    if w % (1 <<< keyPadBits) != 0 then
+      return err ()
+    let t := w >>> keyPadBits
+    key[groupBytes * keyGroups] := lowByte (t >>> byteBits)
+    key[groupBytes * keyGroups + 1] := lowByte t
     out := key
     return ok ()
   | err _ => return err ()
 
--- The decimal number in `s` when it is at most `max`, which is at most `numberMax`. This loop and
--- those of `parseIp` and `readGroups` index the slice up to `textSize` rather than run over its
--- elements, because a loop over a slice's elements is costed at `sizeMax` iterations, which made
--- the cost bound of `parseConf` 2^26 times larger.
+mp prove parseKey by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [parseKey.Pre, b64Group.Pre, lowByte.Pre,
+      Slice.len, Slice.toList_toVector, ite_true, and_self,
+      bne_iff_ne, ne_eq, Decidable.not_not, Scalar.toNat_u64, UInt64.reduceToNat,
+      Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
+    first | done | exact True.intro | omega |
+      (simp_all only [true_and]; first | done | omega)
+
+-- A decimal number at most `max` in `s`.
 public mp def parseNum (s : &[UInt8]) (max : UInt64) requires max < 2 ^ 60
     ensures ∀ v, result = ok v → v.toNat ≤ max : Result Unit UInt64 := do
-  if s.len == 0 || s.len > textSize then
+  if s.len == 0 then
+    return err ()
+  if s.len > textSize then
     return err ()
   let mut v : UInt64 := 0
   let mut digits := true
   for i in 0...<min s.len textSize do
     let x := s[i]
-    if x < '0' || x > '9' || v > max then
+    if x < '0' then
+      digits := false
+    else if x > '9' then
+      digits := false
+    else if v > max then
       digits := false
     else
       v := v * decimalBase + (x - '0').toUInt64
-  if !digits || v > max then
+  if !digits then
+    return err ()
+  if v > max then
     return err ()
   return ok v
+
+mp prove parseNum by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try dsimp at *)
+    (try simp only [parseNum.Pre, parseNum.Post, Result.ok.injEq, reduceCtorEq,
+      forall_eq', decide_eq_true_eq,
+      UInt8.lt_iff_toNat_lt, UInt8.toNat_sub, UInt8.toNat_toUInt64,
+      UInt64.lt_iff_toNat_lt, UInt64.toNat_mul, Nat.not_le,
+      Scalar.toNat_usize, Scalar.toNat_u8, UInt8.reduceToNat,
+      Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat, sizeMax] at *)
+    first | done | exact True.intro | omega |
+      grind only [UInt64.toNat_mul, Scalar.toNat_u64, Scalar.bound_u64]
 
 /-! ## Addresses -/
 
@@ -250,40 +344,72 @@ public mp def parseIp (s : &[UInt8]) : Result Unit UInt64 := do
       octet := 0
       digits := 0
       dots := dots +% 1
-    else if '0' ≤ x && x ≤ '9' && digits < octetDigits then
-      octet := octet *% decimalBase +% (x - '0').toUInt64
-      digits := digits + 1
+    else if '0' ≤ x then
+      if x ≤ '9' then
+        if digits < octetDigits then
+          octet := octet *% decimalBase +% (x - '0').toUInt64
+          digits := digits + 1
+        else
+          good := false
+      else
+        good := false
     else
       good := false
   if !good || digits == 0 || dots != ip4Dots || octet > octetMax then
     return err ()
   return ok ((v <<< byteBits) +% octet)
 
+mp prove parseIp by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [parseIp.Pre, parseIp.Post,
+      decide_eq_true_eq, UInt8.le_iff_toNat_le,
+      UInt64.lt_iff_toNat_lt, Nat.not_le, Scalar.toNat_usize, Scalar.toNat_u8, UInt8.reduceToNat,
+      Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat] at *)
+    first | done | exact True.intro | omega
+
 -- The value of the hexadecimal digit `c`, in either case.
 private mp def hexVal (c : UInt8) : Result Unit UInt64 := do
-  if '0' ≤ c && c ≤ '9' then return ok (c - '0').toUInt64
-  if 'a' ≤ c && c ≤ 'f' then return ok ((c - 'a').toUInt64 + hexLetter)
-  if 'A' ≤ c && c ≤ 'F' then return ok ((c - 'A').toUInt64 + hexLetter)
+  if '0' ≤ c then
+    if c ≤ '9' then
+      return ok (c - '0').toUInt64
+  if 'a' ≤ c then
+    if c ≤ 'f' then
+      return ok ((c - 'a').toUInt64 + hexLetter)
+  if 'A' ≤ c then
+    if c ≤ 'F' then
+      return ok ((c - 'A').toUInt64 + hexLetter)
   return err ()
+
+mp prove hexVal by
+  mp_vcgen
+  all_goals
+    (try simp only [hexVal.Pre, hexVal.Post, decide_eq_true_eq,
+      UInt8.toNat_sub, UInt8.le_iff_toNat_le, UInt8.toNat_toUInt64,
+      Scalar.toNat_u8, UInt8.reduceToNat,
+      Scalar.toNat_u64, Scalar.bound_u64, UInt64.reduceToNat] at *)
+    first | done | exact True.intro | omega
 
 /-- The state of reading the groups of an IPv6 address, one character at a time. This is data. -/
 public structure GroupRead where
-  /-- the number of groups read -/
+  /-- the groups written into the array so far -/
   n : UInt64
-  /-- the value of the group being read -/
+  /-- the group being accumulated -/
   cur : UInt64
-  /-- the number of its digits -/
+  /-- the hexadecimal digits read into `cur` -/
   count : UInt64
-  /-- the number of colons just read -/
+  /-- consecutive colons seen right before the current position -/
   run : UInt64
-  /-- the number of groups before the `::` that stands for zero groups, or `ip6Groups` when there
-  is none -/
+  /-- the index at which `::` was seen, or `ip6Groups` when none was seen yet -/
   gap : UInt64
-  /-- whether the characters read so far may begin an address -/
+  /-- whether the syntax so far is valid -/
   ok : Bool
   deriving Data
 
--- Close the group being read into `groups`, or note that there is no room for it.
+-- Record the current group in `groups`, or fail if more than `ip6Groups` are present.
 private mp def closeGroup (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
   if s.n < ip6Groups then
     groups[s.n.toUsize] := s.cur
@@ -291,116 +417,169 @@ private mp def closeGroup (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Un
   else
     s.ok := false
 
--- Read a colon: it closes the group before it, or makes the `::` with the colon before it, and a
--- third colon in a row or a second `::` is not an address.
-private mp def takeColon (s : &mut GroupRead) (groups : &mut Arr UInt64 8) : Unit := do
-  if s.run == 0 then
-    closeGroup (&mut s) (&mut groups)
-  else if s.run == 1 && s.gap == ip6Groups && s.n < ip6Groups then
-    s.gap := s.n
-  else
-    s.ok := false
-  s.cur := 0
-  s.count := 0
-  s.run := s.run +% 1
+mp prove closeGroup by
+  mp_vcgen
+  all_goals
+    (try simp only [closeGroup.Pre, closeGroup.Post, decide_eq_true_eq,
+      UInt64.lt_iff_toNat_lt, UInt64.reduceToNat, Scalar.toNat_u64,
+      Scalar.bound_u64, sizeMax] at *)
+    first | done | exact True.intro | omega
 
--- Read the character `c`, not a colon: a hexadecimal digit adds to the group, of at most four
--- digits.
-private mp def takeDigit (s : &mut GroupRead) (c : UInt8) : Unit := do
-  match hexVal c with
-  | ok v =>
-    if s.count ≥ groupDigits then
-      s.ok := false
-    s.cur := (s.cur *% hexBase) +% v
-  | err _ => s.ok := false
-  s.count := s.count +% 1
-  s.run := 0
-
--- Read the groups of the IPv6 address in `t`, up to eight groups of one to four hexadecimal digits
--- joined by colons, into `groups`, and the count of groups and the place of the `::` into `s`,
--- whose `ok` says whether `t` is such a list. A leading `::` is taken before the loop, so inside it
--- a colon always follows a group or another colon.
-private mp def readGroups (t : &[UInt8]) (groups : &mut Arr UInt64 8) (s : &mut GroupRead) : Unit := do
-  s := ⟨0, 0, 0, 0, ip6Groups, true⟩
-  let mut c := t.cursor
-  if c.len < 2 then
-    s.ok := false
-    return
-  if c.peek == ':' then
-    if c[1] != ':' then
-      s.ok := false
-      return
-    c.advance 2
-    s.run := 2
-    s.gap := 0
-  for i in 0...<min c.len textSize do
-    let x := c[i]
-    if x == ':' then
-      takeColon (&mut s) (&mut groups)
+-- Consume one character of an IPv6 address into `s` and `groups`.
+private mp def readGroupByte (x : UInt8) (s : &mut GroupRead) (groups : &mut Arr UInt64 8) :
+    Unit := do
+  if x == ':' then
+    if s.run == 0 then
+      closeGroup (&mut s) (&mut groups)
+    else if s.run == 1 then
+      if s.gap == ip6Groups then
+        if s.n < ip6Groups then
+          s.gap := s.n
+        else
+          s.ok := false
+      else
+        s.ok := false
     else
-      takeDigit (&mut s) x
+      s.ok := false
+    s.cur := 0
+    s.count := 0
+    s.run := s.run +% 1
+  else
+    match hexVal x with
+    | ok v =>
+      if s.count ≥ groupDigits then
+        s.ok := false
+      s.cur := (s.cur *% hexBase) +% v
+    | err _ => s.ok := false
+    s.count := s.count +% 1
+    s.run := 0
+
+mp prove readGroupByte by
+  mp_vcgen
+  all_goals
+    (try simp only [readGroupByte.Pre, readGroupByte.Post, closeGroup.Pre, hexVal.Pre] at *)
+    first | done | exact True.intro | omega
+
+-- Read all groups of an IPv6 address from `t` starting at `start`.
+private mp def readGroups (t : &[UInt8]) (start : usize) (s : &mut GroupRead)
+    (groups : &mut Arr UInt64 8) : Unit := do
+  for i in 0...<min t.len textSize do
+    if i ≥ start then
+      readGroupByte t[i] (&mut s) (&mut groups)
   if s.count != 0 then
     closeGroup (&mut s) (&mut groups)
   if s.run == 1 then
     s.ok := false
 
--- Read the IPv6 address in `t` into `k`, its first 64 bits in `hi` and the rest in `lo`.
-public mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
-  let mut groups : Arr UInt64 8 := .replicate _ 0
-  let mut s : GroupRead := ⟨0, 0, 0, 0, ip6Groups, false⟩
-  readGroups t (&mut groups) (&mut s)
-  if !s.ok || s.n > ip6Groups || s.gap > ip6Groups then
-    return err ()
-  let n := s.n.toUsize
-  let gap := s.gap.toUsize
-  if gap == ip6Groups && n != ip6Groups || gap != ip6Groups && (n ≥ ip6Groups || gap > n) then
-    return err ()
+mp prove readGroups by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have := t.bounded
+  all_goals
+    (try simp only [readGroups.Pre, readGroups.Post, readGroupByte.Pre, closeGroup.Pre,
+      decide_eq_true_eq, Scalar.toNat_usize, sizeMax] at *)
+    first | done | exact True.intro | omega
+
+-- Pack `ng` groups with an optional `::` gap at `gpos` into a 128-bit `Key`.
+private mp def packIp6 (groups : &Arr UInt64 8) (ng gpos : usize)
+    requires ng ≤ ip6Groups ∧ gpos ≤ ng ∧ (gpos < ip6Groups → ng < ip6Groups) : Key := do
   let mut hi : UInt64 := 0
   let mut lo : UInt64 := 0
   for j in 0...<ip6Groups do
     let mut v : UInt64 := 0
-    if j < gap then
+    if j < gpos then
       v := groups[j]
-    else if j + n ≥ ip6Groups + gap then
-      v := groups[j + n - ip6Groups]
+    else if j + ng ≥ ip6Groups + gpos then
+      v := groups[j + ng - ip6Groups]
     if j < wordGroups then
       hi := (hi <<< groupBits) ||| v
     else
       lo := (lo <<< groupBits) ||| v
-  k := ⟨true, hi, lo⟩
+  return ⟨true, hi, lo⟩
+
+mp prove packIp6 by
+  mp_vcgen
+  all_goals try exact fun _ _ _ => True
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals
+    (try simp only [packIp6.Pre, packIp6.Post, decide_eq_true_eq,
+      sizeMax, Nat.not_le, Scalar.toNat_usize, Scalar.bound_usize,
+      Scalar.toNat_u64, UInt64.reduceToNat] at *)
+    first | done | exact True.intro | omega
+
+-- The IPv6 address written in `t`.
+public mp def atomic parseIp6 (t : &[UInt8]) (k : &mut Key) : Result Unit Unit := do
+  if t.len < 2 then
+    return err ()
+  let mut s : GroupRead := ⟨0, 0, 0, 0, ip6Groups, true⟩
+  let mut start : usize := 0
+  if t[0] == ':' then
+    if t[1] != ':' then
+      return err ()
+    s.run := 2
+    s.gap := 0
+    start := 2
+  let mut groups : Arr UInt64 8 := .replicate _ 0
+  readGroups t start (&mut s) (&mut groups)
+  if !s.ok then
+    return err ()
+  if s.n > ip6Groups then
+    return err ()
+  if s.gap > ip6Groups then
+    return err ()
+  let n := s.n.toUsize
+  let gap := s.gap.toUsize
+  if gap == ip6Groups then
+    if n != ip6Groups then
+      return err ()
+  else
+    if n ≥ ip6Groups then
+      return err ()
+    if gap > n then
+      return err ()
+  k := packIp6 (&groups) n gap
   return ok ()
 
--- The UDP port in `s`, a decimal number from 1 to `portMax`.
-private mp def parsePort (s : &[UInt8]) : Result Unit UInt64 := do
-  match parseNum s portMax with
-  | ok p =>
-    if p == 0 then
-      return err ()
-    return ok p
-  | err _ => return err ()
+mp prove parseIp6 by
+  mp_vcgen
+  all_goals try have := t.bounded
+  all_goals
+    (try simp only [parseIp6.Pre, readGroups.Pre, packIp6.Pre,
+      bne_iff_ne, beq_iff_eq, decide_eq_true_eq,
+      Nat.not_le, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat, sizeMax] at *)
+    first | done | exact True.intro | omega
 
--- The `sockaddr_in` of the IPv4 address `ip` and the port `port` into `out`.
-private mp def sockaddrIn (ip : UInt64) (port : UInt64) (out : &mut Arr UInt8 16) : Unit := do
-  out := #v[afInet, 0, lowByte (port >>> byteBits), lowByte port, lowByte (ip >>> (3 * byteBits)),
-    lowByte (ip >>> (2 * byteBits)), lowByte (ip >>> byteBits), lowByte ip, 0, 0, 0, 0, 0, 0, 0, 0]
-
--- The `sockaddr_in` of the address and port `a.b.c.d:port` in `s` into `out`.
-public mp def atomic parseEndpoint (s : &[UInt8]) (out : &mut Arr UInt8 16) : Result Unit Unit := do
-  let mut port := s.cursor
-  skipTo (&mut port) ':'
-  if port.len == 0 then
+-- An IPv4 endpoint `ip:port`, written as a `sockaddr_in` into `out`.
+public mp def atomic parseEndpoint (s : &[UInt8]) (out : &mut Arr UInt8 16) :
+    Result Unit Unit := do
+  let colon := findByte s ':'
+  if colon == s.len then
     return err ()
-  let mut addr := s.cursor
-  addr.dropBack port.len
-  port.advance 1
-  match parseIp addr.rest with
+  match parseIp (&s[0...<colon]) with
   | ok ip =>
-    match parsePort port.rest with
+    match parseNum (&s[colon + 1...<s.len]) portMax with
     | ok p =>
-      sockaddrIn ip p (&mut out)
+      if p == 0 then
+        return err ()
+      out := #v[afInet, 0, lowByte (p >>> byteBits), lowByte p,
+        lowByte (ip >>> (3 * byteBits)), lowByte (ip >>> (2 * byteBits)),
+        lowByte (ip >>> byteBits), lowByte ip, 0, 0, 0, 0, 0, 0, 0, 0]
       return ok ()
     | err _ => return err ()
   | err _ => return err ()
+
+mp prove parseEndpoint by
+  mp_vcgen
+  all_goals try have := s.bounded
+  all_goals
+    (try simp only [parseEndpoint.Pre, findByte.Pre, findByte.Post,
+      parseIp.Pre, parseNum.Pre, lowByte.Pre,
+      Slice.toList_toVector, Slice.len, beq_iff_eq, ite_true, true_and, and_self,
+      Nat.zero_le, Scalar.toNat_usize, Scalar.bound_usize,
+      Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *)
+    first | done | exact True.intro | omega |
+      (simp_all only []; first | done | omega)
 
 end Millipede.Examples.Wg
 
