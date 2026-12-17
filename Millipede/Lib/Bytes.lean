@@ -13,7 +13,8 @@ its bytes, and a field of one order passed where the other is expected, or where
 expected, is a type error.
 
 `BE2.get x` reads the number a field holds and ensures `result = decodeBE x.bytes.toList`, with
-the bound `result < 2^16` that a caller adding fields needs, and `BE2.of v` makes the field that holds `v`, with the obligation that `v` fits in two bytes, and
+the bound `result < 2^16` that a caller adding fields needs, and `BE2.of v` makes the field that
+holds `v`, with the obligation that `v` fits in two bytes, and
 ensures that its bytes are `encodeBE 2 v`. A contract therefore speaks of the number and of the
 list of bytes, never of a shift or a mask, and the round trip `decodeBE (encodeBE w v) = v % 256^w`
 is proved once for every width. Each function reads or writes the bytes one at a time, because
@@ -228,7 +229,7 @@ mp prove BE2.get by
     exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline LE2.get (x : LE2)
+public mp def inline LE2.get (x : LE2)
     ensures result = decodeLE x.bytes.toList ∧ result < 2 ^ 16 : UInt64 :=
   x.bytes[1].toUInt64 <<< 8 ||| x.bytes[0].toUInt64
 
@@ -241,8 +242,8 @@ mp prove LE2.get by
     exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-public mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeBE 2 v :
-    BE2 :=
+public mp def inline BE2.of (v : UInt64) requires v < 2 ^ 16
+    ensures result.bytes.toList = encodeBE 2 v : BE2 :=
   ⟨#v[(v >>> 8 &&& 255).toUInt8, (v &&& 255).toUInt8]⟩
 
 mp prove BE2.of by
@@ -250,8 +251,8 @@ mp prove BE2.of by
   case post => simp only [BE2.of.Post, encodeBE_two]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
-mp def inline LE2.of (v : UInt64) requires v < 2 ^ 16 ensures result.bytes.toList = encodeLE 2 v :
-    LE2 :=
+public mp def inline LE2.of (v : UInt64) requires v < 2 ^ 16
+    ensures result.bytes.toList = encodeLE 2 v : LE2 :=
   ⟨#v[(v &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8]⟩
 
 mp prove LE2.of by
@@ -289,8 +290,8 @@ mp prove LE4.get by
     exact ⟨rfl, Nat.lt_of_lt_of_le hlt (by simp)⟩
   all_goals simp_all [Scalar.toNat]
 
-mp def inline BE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeBE 4 v :
-    BE4 :=
+public mp def inline BE4.of (v : UInt64) requires v < 2 ^ 32
+    ensures result.bytes.toList = encodeBE 4 v : BE4 :=
   ⟨#v[(v >>> 24 &&& 255).toUInt8, (v >>> 16 &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8,
     (v &&& 255).toUInt8]⟩
 
@@ -299,8 +300,8 @@ mp prove BE4.of by
   case post => simp only [BE4.of.Post, encodeBE_four]; rfl
   all_goals simp_all [Scalar.toNat, and_255_lt]
 
-public mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32 ensures result.bytes.toList = encodeLE 4 v :
-    LE4 :=
+public mp def inline LE4.of (v : UInt64) requires v < 2 ^ 32
+    ensures result.bytes.toList = encodeLE 4 v : LE4 :=
   ⟨#v[(v &&& 255).toUInt8, (v >>> 8 &&& 255).toUInt8, (v >>> 16 &&& 255).toUInt8,
     (v >>> 24 &&& 255).toUInt8]⟩
 
@@ -311,7 +312,7 @@ mp prove LE4.of by
 
 /-! ## Eight bytes -/
 
-mp def inline BE8.get (x : BE8) ensures result = decodeBE x.bytes.toList : UInt64 :=
+public mp def inline BE8.get (x : BE8) ensures result = decodeBE x.bytes.toList : UInt64 :=
   ((((((x.bytes[0].toUInt64 <<< 8 ||| x.bytes[1].toUInt64) <<< 8 ||| x.bytes[2].toUInt64) <<< 8 |||
     x.bytes[3].toUInt64) <<< 8 ||| x.bytes[4].toUInt64) <<< 8 ||| x.bytes[5].toUInt64) <<< 8 |||
     x.bytes[6].toUInt64) <<< 8 ||| x.bytes[7].toUInt64
@@ -321,7 +322,7 @@ mp prove BE8.get by
   case post => unfold BE8.get.Post; rw [toList_eight, ← toNat_wordBE _ (by simp)]; rfl
   all_goals simp_all [Scalar.toNat]
 
-mp def inline LE8.get (x : LE8) ensures result = decodeLE x.bytes.toList : UInt64 :=
+public mp def inline LE8.get (x : LE8) ensures result = decodeLE x.bytes.toList : UInt64 :=
   ((((((x.bytes[7].toUInt64 <<< 8 ||| x.bytes[6].toUInt64) <<< 8 ||| x.bytes[5].toUInt64) <<< 8 |||
     x.bytes[4].toUInt64) <<< 8 ||| x.bytes[3].toUInt64) <<< 8 ||| x.bytes[2].toUInt64) <<< 8 |||
     x.bytes[1].toUInt64) <<< 8 ||| x.bytes[0].toUInt64
