@@ -154,8 +154,7 @@ theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr 
     · split at h
       · rename_i hcond
         simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-        rcases hcond with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩
-        cases h; exact ⟨rfl, _, rfl⟩
+        rcases hcond with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩; cases h; exact ⟨rfl, _, rfl⟩
       · exact hfb h
     · exact hfb h
 
@@ -183,10 +182,10 @@ theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (Instr N
     code = lp.toInstrs ++ post ∧ ∃ tail, post = .label lp.lExit :: tail := by
   unfold parseLoop at h
   split at h <;> (try simp at h)
-  · obtain ⟨⟨rfl, rfl⟩, hp⟩ := h
-    obtain ⟨hcode, h1, h2, _, h4, h5, _, ht⟩ := parseAfterInit_eq rfl hp
-    exact ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
-  · obtain ⟨rfl, hp⟩ := h
+  all_goals
+    first
+    | (obtain ⟨⟨rfl, rfl⟩, hp⟩ := h)
+    | (obtain ⟨rfl, hp⟩ := h)
     obtain ⟨hcode, h1, h2, _, h4, h5, _, ht⟩ := parseAfterInit_eq rfl hp
     exact ⟨by simpa [Loop.toInstrs, Loop.initInstrs, h1, h2, h4, h5, List.append_assoc] using hcode, ht⟩
 
@@ -257,16 +256,12 @@ theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loop}
     LoopSafe width pre lp post := by
   simp only [loopSafeOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   obtain ⟨⟨⟨⟨⟨hlo, hhi⟩, hct⟩, hb⟩, hbody⟩, houter⟩ := h
-  refine ⟨hlo, hhi, hct, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro b hbeq; rw [hbeq] at hb; simpa using hb
-  · intro i hi
-    have hnc := (hbody i hi).1.1.1
-    cases i <;> first | exact trivial | exact absurd hnc Bool.false_ne_true
-  · intro i hi r hr; exact (hbody i hi).1.1.2 r hr
-  · intro i hi r hr; exact (hbody i hi).1.2 r hr
-  · intro i hi t ht; exact (hbody i hi).2 t ht
-  · intro i hi r hr; exact (houter i hi).1 r hr
-  · intro i hi t ht; exact (houter i hi).2 t ht
+  refine ⟨hlo, hhi, hct, fun b hbeq => by rw [hbeq] at hb; simpa using hb, fun i hi => ?_,
+    fun i hi r hr => (hbody i hi).1.1.2 r hr, fun i hi r hr => (hbody i hi).1.2 r hr,
+    fun i hi t ht => (hbody i hi).2 t ht, fun i hi r hr => (houter i hi).1 r hr,
+    fun i hi t ht => (houter i hi).2 t ht⟩
+  have hnc := (hbody i hi).1.1.1
+  cases i <;> first | exact trivial | exact absurd hnc Bool.false_ne_true
 
 /-- Map labels in `internal` to `base + idx`, keeping external labels unchanged. -/
 def renameForBase (internal : List Nat) (base l : Nat) : Nat :=
