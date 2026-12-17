@@ -6,71 +6,38 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-Items 1–9 from the previous worklist are complete on `main`. At `a7b8c809`, Batch 1a of the
-comparative 5-target backend parity campaign has also landed (`Linker.linkImports_ok`, `MachO` and
-`Pe` loader proofs, `Backend/OsProofs.lean`, multi-format `millipede-link`, `test-a64-exec.sh`,
-`test-rv64-exec.sh`, 3-arch `test-select.sh`, 78-case 3-arch `test-abi.sh`, and X64 proof
-compression), with `library 91,725 LOC` and `gate: green`.
+At `dae69735` (`merge-batch-2m`, `gate: green` 27/27), `compiler` is `90,425` LOC (`<= 100,000`),
+`stdlib` is `21,968` LOC, `examples` is `37,245` LOC, and `tests` is `13,835` LOC:
 
-## Phase 1: Comparative 5-target backend parity (in progress)
+- **Phase 1 (almost complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
+  `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
+  `a64_macos_cheadline`), `W2.3` (`A64.zeroRoot_runs`), `W2.5a`–`W2.5g`, and `W1.3`
+  (`X64.runtimeCall_holds`, zero open claims in `doc/claims/object.md`). Only `W2.2`
+  (`x64_windows_headline` under Option C shadow-space scrub) and final `Tests/Axioms.lean` /
+  `doc/claims/*` closure remain.
+- **Phase 2 (landed):** `P2.1` (`SourceObligations` bridge), `P2.3` (`Wg` -50.4% elaboration
+  speedup), `P2.4` (`Examples/Crypto/*` zero warnings), `P2.5` (`KvServer` 2.6x speedup + EOF
+  coupling + `Lz4` frame/CRC-32 round-trip), `P2.6`–`P2.10` (`doc/agents/` & `Tests/` pruning,
+  `BufIo`/`Sys`/`Io`, `Writer`/`Sticky`/`atomic`), `P2.11` (`Net`/`Lru` proof depth & E2E),
+  `Ring`/`SortedVec` invariants, `doc/claims/*` and `doc/*.md` conciseness cleanups, and
+  compiler LOC/speedup refactors.
+- **Phase 3 (landed):** `Lib/Crypto/` (`Sha3`, `Sha256`, `Sha512`, `MlKem`, `Field25519`,
+  `Ed25519`, `Aes`, `MlDsa`), `Lib/Wire.lean` (`Writer`/`Cursor` `BE`/`LE` codecs), and
+  `Examples/Ssh/` (`Sftp.lean`, `Transport.lean`, formatted with `lean-fmt` v4.35.0).
+- **Phase 4 (landed):** `FrameMem` + `Rotate.pass`, verified `Peephole.pass` (`doubleRound` 1.14x
+  `gcc -O1`), DWARF v4 + `.debug_line` decoder/multi-function tests, `doc/plans/32bit.md`, and
+  `doc/plans/simd.md`.
 
-- **Ready to merge:** `W1.9` (`310d46d4`, `-1,003` LOC in `LowerSim` and object reader proofs),
-  `W2.5a` (`f3f4e377`, A64 zero `bv_decide` axioms), `W2.5b` (`d9ca1746`, RV64 zero `bv_decide`
-  axioms).
-- **Running:** `W1.3` (`X64.RuntimeCall.Statement` after tightening `RuntimeCall.Entered`), `W2.1`
-  (`a64_macos_headline` and `a64_macos_cheadline`), `W2.3` (A64 large-root parity), `W2.4`
-  (cross-target E2E and `--seed-bug` parity), `W2.5c`–`W2.5g` (LOC/speed janitors and `gate.sh`
-  cycle-time optimizer).
-- **Next:** `W2.2` (`x64_windows_headline` immediately after `W1.3` merges), `Tests/Axioms.lean`
-  3-axiom parity across all 5 targets, `doc/claims/*` and `doc/status.md` updates, final modularity
-  and prose audits, and full `gate.sh` / `audit.sh`.
+## In flight & next
 
-## Phase 2: Proof-shaped ergonomics & reductive cleanup (queued)
-
-Goal #2 and Goal #1 run in parallel immediately after Phase 1:
-
-### 2A. Frontend-to-headline bridge, proof-shaped types and elaboration speed
-- **End-to-end `mp program` bridge:** Emit a kernel-checked `Link.SourceObligations` proof from
-  `mp program` instantiating the headline theorem for real binaries (`kv`, `wg`, `gzip`) instead of
-  leaving `SourceObligations` as an open hypothesis or proving only normal-form properties.
-- **Elaboration speedups:** Profile and drive down the slowest proof modules (`Gzip/Deflate` 174s,
-  `Wg/WgConfig` 145s, `Gzip/Inflate` 127s, `Wg/WgHandshake` 97s, `Wg/WgText` 96s, `Kv/KvServer`
-  71s -> `< 30s` target).
-- **Proof-shaped types & example proof depth:** Close remaining gaps in existing examples
-  (`gunzip` full RFC 1952 spec, X25519 ladder, BLAKE2s/HKDF full loops, `kv` EOF coupling, LZ4
-  frame spec) and fix ergonomic rough edges (`keeps` loop invariants, `Writer` over struct fields,
-  `atomic` + cursors, slicing struct fields, mixed generic+concrete modules, unifying `mp def`
-  `cost` with `Core.Decl.sizeCost`).
-
-### 2B. Reductive pruning and consolidation
-- **Prune `doc/agents/` (~70% reduction):** Archive or remove finished briefs and completed
-  trackers while preserving normative docs (`DESIGN.md`, `DECISIONS.md`, `STYLE.md`,
-  `WORKING.md`, `OWNER_NOTES.md`, and live `WORKLIST.md`).
-- **Prune overlapping examples and consolidate tests:** Remove redundant toy examples (`Sums/`,
-  overlapping `Small/` and `Features/` files) and consolidate the 101 `Millipede/Tests/` files
-  into clean domain suites (target ~450–500 total tracked files, library ~80–85 kLOC).
-- **Promote reusable primitives to `Millipede/Lib/`:** Move battle-tested crypto (`Crypto/*`),
-  buffered I/O, framing, and expanded `Sys` wrappers out of `Examples/` into `Millipede/Lib/`.
-
-## Phase 3: Reusable stdlib, SSH/SFTP and post-quantum crypto (queued)
-
-- **Reusable `Lib/Crypto/`:** Add `SHA-256`/`SHA-512`, `SHA-3`/`SHAKE256`, `Ed25519`,
-  `ML-KEM-768` (`mlkem768x25519-sha256` hybrid KEX), and `ML-DSA`, proved in constant-time mode
-  against FIPS 203/204 and RFC specs.
-- **Reusable `Lib/Io/` & `Lib/Sys/`:** Buffered framing and POSIX surface (`socket`, `poll`,
-  PTY/`termios`/`ioctl`, filesystem syscalls for SFTP).
-- **Verified `Examples/Ssh/`:** SSH client/server with transport/KEX/userauth/channel state-machine
-  conformance, SFTP v3 subsystem, and TTY handling, tested end-to-end against real OpenSSH.
-
-## Phase 4: Targeted toolchain improvements (queued)
-
-- **Scalar codegen:** Close the gap on `aeadSeal` (currently 43 MB/s vs 380 MB/s scalar OpenSSL)
-  and `Small/Basic` microbenchmarks (`<= 2x gcc -O1`).
-- **Minimal DWARF:** Emit line tables and struct/field/array type entries (`DECISIONS.md` #38).
-- **Fixed-size SIMD:** Implement `SIMD_PLAN.md` for ChaCha20/Poly1305/ML-KEM NTT.
-- **Deferred:** 32-bit targets (`x86`, `arm32`, `riscv32`) are deferred due to ~15–25 kLOC cost
-  against the 100,000-line compiler ceiling (`scripts/loc.sh` tracks `compiler <= 100,000` separately
-  from `stdlib` in `Millipede/Lib/`).
+- **In flight (draining):** `W2.2` (`x64_windows_headline`), `P3.8` (`Ssh/KexAuth.lean`), `P3.10`
+  (`Ssh/Keys.lean`), and `P2.2` (`Gzip` speedup & `gunzip` RFC proof).
+- **Next architectural cleanups:**
+  1. Add `Millipede/Lib/Scan.lean` (`Cursor` prefix/byte/takeWhile combinators) and `putString`/`getString`
+     + `ctEq` in `Lib/Wire.lean`, and rewrite `Examples/Ssh/*` to eliminate raw index arithmetic.
+  2. Add built-in `Window.inside`/`Slice.bounded`/`Scalar` normalization in `mp_vcgen`.
+  3. Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
+     100k compiler line count before running it over `Millipede/{Backend,Compile,Core,Link,Meta,Object,Target,Translate}`.
 
 ## Resource and memory cap
 
