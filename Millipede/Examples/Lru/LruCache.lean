@@ -12,11 +12,11 @@ from each cached key to its slot, and a `Links 16` that orders the used slots fr
 recently used to the most. Each slot holds its key and its value in two arrays, and the slots in use
 are the first `used`.
 
-The number of slots used is at most 16 by the ghost field `fits`. The invariant `Cache.Inv` is stated on the abstract models of the two containers alone, `Map.get`
-and `Links.toList`, and never on probes or codes: the slots in the order are the used ones, the map
-sends a key to a used slot holding that key, it sends the key of each used slot to that slot, and
-its size is the number of slots used. What the cache holds is read through `Cache.get`, the value
-cached under a key.
+The number of slots used is at most 16 by the ghost field `fits`. The invariant `Cache.Inv` is
+stated on the abstract models of the two containers alone, `Map.get` and `Links.toList`, and never
+on probes or codes: the slots in the order are the used ones, the map sends a key to a used slot
+holding that key, it sends the key of each used slot to that slot, and its size is the number of
+slots used. What the cache holds is read through `Cache.get`, the value cached under a key.
 
 `Cache.lookup` reads a key's value and moves its slot to the back of the order. `Cache.put`
 updates a cached key, or fills the next unused slot, or, when every slot is used, pops the least
@@ -75,7 +75,10 @@ public structure Cache.Inv (c : Cache) : Prop where
 /-- A key's slot holds that key, so two keys with slots have the same slot only if they are one. -/
 theorem Cache.Inv.slot_inj {c : Cache} {x y : Nat} {s : UInt64} (hinv : c.Inv)
     (hx : c.index.get x = some s) (hy : c.index.get y = some s) : x = y := by
-  have := (hinv.key x s hx).2; have := (hinv.key y s hy).2; grind
+  have hx2 := (hinv.key x s hx).2
+  have hy2 := (hinv.key y s hy).2
+  rw [hx2, Option.some.injEq] at hy2
+  exact hy2
 
 /-- The key and the value of slot `s`, as numbers. -/
 @[expose] public def Cache.entry (c : Cache) (s : Nat) : Nat × Nat :=
@@ -212,13 +215,14 @@ theorem Cache.Inv.evict {c : Cache} {ord0 ord : Links 16} {idx1 idx2 : Map UInt6
     · rw [hidx1] at hs
       split at hs
       · cases hs
-      · have := hinv.key x s hs
+      · rename_i hne'
+        have hkey := hinv.key x s hs
         have hne : s.toNat ≠ j := fun e => by
-          subst e; simp only [Option.map_eq_some_iff] at this
-          obtain ⟨-, y, hy, rfl⟩ := this
-          simp_all
+          have h2 := hkey.2
+          rw [e, Vector.getElem?_eq_getElem hj] at h2
+          exact hne' (Option.some.inj h2).symm
         simp only [c', Vector.getElem?_set, Ne.symm hne, ↓reduceIte]
-        exact this
+        exact hkey
   · simp only [c', hidx2]
     by_cases hsj : s = j
     · subst hsj; simp
@@ -308,10 +312,25 @@ mp prove Cache.lookup by
   case pre.Millipede.Lib.Map.find => simp [Map.find.Pre]
   all_goals simp only [Cache.lookup.Pre, Cache.lookup.Post, Cache.touch.Pre, Map.find.Post] at *
   -- a hit moves the key's slot, which the map gives and which is used, to the back of the order
-  mp_case find_ok => have hslot := h_pre.key _ _ (h_find.1 _ h_find_ok)
-  mp_case post.find_ok => have := h_pre.placed_touch (h_find.1 _ h_find_ok) (by assumption) h_touch
-  all_goals try simp only [Cache.touch.Post, sizeMax] at *
-  all_goals grind [Cache.get, Cache.fits]
+  case post.find_err =>
+    simp [Cache.get, h_find.2 h_find_err, h_pre]
+  case post.find_ok =>
+    have hfk := h_find.1 _ h_find_ok
+    have hs16 : _ < 16 := Nat.lt_of_lt_of_le (h_pre.key _ _ hfk).1 c.fits
+    have hpl := h_pre.placed_touch hfk hs16 h_touch
+    simp only [Cache.touch.Post] at h_touch
+    obtain ⟨htinv, hidx, hvals, _hkeys, _hord⟩ := h_touch
+    rw [hvals] at hpl
+    simp [Cache.get, hfk, hvals, hidx, htinv, Vector.getElem?_eq_getElem hs16, hpl]
+  all_goals
+    have hslot := h_pre.key _ _ (h_find.1 _ h_find_ok)
+    have := c.fits
+    try rw [sizeMax_eq] at *
+    first
+    | omega
+    | ( exfalso
+        omega)
+    | exact ⟨h_pre, hslot.1, by omega⟩
 
 -- cache `v` under `k` as the most recently used; a new key in a full cache evicts the least
 -- recently used entry
@@ -345,10 +364,10 @@ public mp def Cache.put (c : &mut Cache) (k v : UInt64) requires c.Inv
 mp prove Cache.put by
   mp_vcgen
   case pre.Millipede.Lib.Map.find => simp [Map.find.Pre]
-  all_goals simp only [Cache.put.Pre, Cache.put.Post, Map.find.Post, Cache.touch.Pre, Cache.touch.Post,
-    Map.insert.Pre, Map.insert.Post, Map.remove.Pre, Map.remove.Post, Links.pushBack.Pre,
-    Links.pushBack.Post, Links.popFront.Pre, Links.popFront.Post, Scalar.toNat_usize,
-    Scalar.bound_usize] at *
+  all_goals simp only [Cache.put.Pre, Cache.put.Post, Map.find.Post, Cache.touch.Pre,
+    Cache.touch.Post, Map.insert.Pre, Map.insert.Post, Map.remove.Pre, Map.remove.Post,
+    Links.pushBack.Pre, Links.pushBack.Post, Links.popFront.Pre, Links.popFront.Post,
+    Scalar.toNat_usize, Scalar.bound_usize] at *
   all_goals subst_vars
   all_goals simp only [reduceCtorEq, false_implies, implies_true, and_true, true_and,
     forall_const, Result.ok.injEq, forall_eq', decide_eq_true_eq] at *
@@ -373,14 +392,18 @@ mp prove Cache.put by
     rw [h_popFront.2, List.nodup_cons] at hnd
     exact ⟨h_popFront.1, by assumption, hnd.1, by omega⟩
   case post.find_err.else.popFront_ok.remove_ok.insert_ok =>
-    exact h_pre.evict h_else h_find h_popFront.2 h_remove.1 h_remove.2 h_insert.1 h_insert.2 h_pushBack
+    exact h_pre.evict h_else h_find h_popFront.2 h_remove.1 h_remove.2
+      h_insert.1 h_insert.2 h_pushBack
   -- the failures cannot happen: the map has room after a removal, the slot's key is in the map
   -- and a full cache's list is not empty
   case post.find_err.then.insert_err =>
-    have := h_insert.1.2; have := h_pre.size
+    have := h_insert.1.2
+    have := h_pre.size
     omega
   case post.find_err.else.popFront_ok.remove_ok.insert_err =>
-    have := h_insert.1.2; have := h_remove.2; have := h_pre.size
+    have := h_insert.1.2
+    have := h_remove.2
+    have := h_pre.size
     omega
   case post.find_err.else.popFront_ok.remove_err =>
     have hj : _ < c.used := (h_pre.slots _).mp (h_popFront.2 ▸ List.mem_cons_self)
