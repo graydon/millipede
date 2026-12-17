@@ -1,7 +1,6 @@
 module
 
-public import Millipede.Lib.Bytes
-public import Millipede.Lib.Writer
+public import Millipede.Lib.Scan
 
 /-!
 # SSH transport and binary packet protocol (RFC 4253)
@@ -108,7 +107,8 @@ public structure PacketSpec where
   padding : List UInt8
   deriving @[expose]DecidableEq, Repr
 
-/-- Validated offsets of a parsed SSH-2.0 banner body after `"SSH-2.0-"`. This is data with one ghost invariant. -/
+/-- Validated offsets of a parsed SSH-2.0 banner body after `"SSH-2.0-"`.
+Data with one ghost invariant. -/
 public structure BannerSpan where
   softLen : usize
   bodyLen : usize
@@ -117,7 +117,8 @@ public structure BannerSpan where
     1 ≤ softLen ∧
       softLen ≤ bodyLen ∧
       bodyLen ≤ bannerLineBodyMax ∧
-      (hasComments = false → bodyLen = softLen) ∧ (hasComments = true → softLen + 1 ≤ bodyLen)
+      (hasComments = false → bodyLen = softLen) ∧
+        (hasComments = true → softLen + 1 ≤ bodyLen)
   deriving Data
 
 /-- Mutable SSH transport session state with packet sequence counters. This is data. -/
@@ -148,7 +149,8 @@ public def encodeString (s : List UInt8) : List UInt8 :=
 @[expose]
 public def decodeString (bs : List UInt8) : Option (List UInt8 × List UInt8) :=
   (decodeU32 bs).bind fun (len, rest) =>
-    if len ≤ maxPacketLen ∧ len ≤ rest.length then some (rest.take len, rest.drop len) else none
+    if len ≤ maxPacketLen ∧ len ≤ rest.length then some (rest.take len, rest.drop len)
+    else none
 
 /-- Decoding a `uint32` prefixed to `more` recovers the original value and `more`. -/
 public theorem decodeU32_encodeU32 {v : Nat} (hv : v < 2 ^ 32) (more : List UInt8) :
@@ -312,7 +314,8 @@ public theorem bannerSpec_encodeBannerSpec {b : BannerSpec} (hw : b.Wf) :
     show encodeBannerSpec b = (ssh20Prefix ++ bannerBodyBytes b) ++ [0x0d, 0x0a] by
       simp [encodeBannerSpec],
     stripBannerEnd_crlf, Option.bind_some,
-    ite_eq_left ⟨by simp [ssh20Prefix, bannerPrefixLen], List.take_left' h8⟩, List.drop_left' h8,
+    ite_eq_left ⟨by simp [ssh20Prefix, bannerPrefixLen], List.take_left' h8⟩,
+    List.drop_left' h8,
     bannerBodySpec, ite_eq_left hlenb]
   dsimp only;
   rcases b with ⟨soft, (_ | cs)⟩ <;>
@@ -327,7 +330,8 @@ public theorem bannerSpec_encodeBannerSpec {b : BannerSpec} (hw : b.Wf) :
 public def minPadFor (payloadLen : Nat) : Nat :=
   11 - payloadLen % 8
 
-/-- Well-formedness of an SSH binary packet (`4..255` padding, 8-byte aligned, `minPacketLen..maxPacketLen`). -/
+/-- Well-formedness of an SSH binary packet
+(`4..255` padding, 8-byte aligned, `minPacketLen..maxPacketLen`). -/
 @[expose]
 public def PacketSpec.Wf (p : PacketSpec) : Prop :=
   minPaddingLen ≤ p.padding.length ∧
@@ -336,7 +340,8 @@ public def PacketSpec.Wf (p : PacketSpec) : Prop :=
     5 + p.payload.length + p.padding.length ≤ maxPacketLen ∧
     (5 + p.payload.length + p.padding.length) % packetBlockSize = 0
 
-/-- Encode an SSH binary packet on the wire (`uint32 packet_length || padding_length || payload || padding`). -/
+/-- Encode an SSH binary packet on the wire
+(`uint32 packet_length || padding_length || payload || padding`). -/
 @[expose]
 public def encodePacketSpec (p : PacketSpec) : List UInt8 :=
   encodeU32 (1 + p.payload.length + p.padding.length) ++ [UInt8.ofNat p.padding.length] ++
@@ -532,7 +537,8 @@ public theorem transportMonitor_run_mono {s s' : TransportState} {trace : List T
       simp only [transportMonitor, hs, Option.bind_some] at h;
       exact Nat.le_trans (transportStepSpec_mono hs).1 (ih h)
 
-/-- Reaching `.connected` proves every intermediate rank `k ≤ 6` was visited along a prefix of `trace`. -/
+/-- Reaching `.connected` proves every intermediate rank `k ≤ 6`
+was visited along a prefix of `trace`. -/
 public theorem transportMonitor_connected_visited_all :
     ∀ {s s' : TransportState} {trace : List TransportEvent} {k : Nat},
       transportMonitor.run s trace = some s' →
@@ -549,7 +555,8 @@ public theorem transportMonitor_connected_visited_all :
       | none => simp [transportMonitor, hs] at h
       | some mid =>
         simp only [transportMonitor, hs, Option.bind_some] at h; have := transportStepSpec_mono hs;
-        obtain ⟨pref, fin, hp, hr, hk⟩ := transportMonitor_connected_visited_all h (by omega) hhi;
+        obtain ⟨pref, fin, hp, hr, hk⟩ :=
+          transportMonitor_connected_visited_all h (by omega) hhi;
         exact
           ⟨ev :: pref, fin, List.cons_prefix_cons.mpr ⟨rfl, hp⟩, by
             rw [Trace.Monitor.run_cons]; simp [transportMonitor, hs];
@@ -563,278 +570,38 @@ section ConstantTime
 
 variable {ℓ : Secrecy}
 
-private theorem toNat_isZero (x : UInt64) :
-    (((x ||| (0 - x)) >>> 63) - 1).toNat = if x.toNat = 0 then 2 ^ 64 - 1 else 0 := by
-  by_cases hx : x.toNat = 0
-  · have : x = 0 := UInt64.toNat_inj.mp hx; subst this; decide
-  · simp only [hx, ↓reduceIte]; have hlt := x.toNat_lt;
-    have hneg : (0 - x).toNat = 2 ^ 64 - x.toNat := by
-      rw [UInt64.toNat_sub]; simp; omega
-    have hor : (x ||| (0 - x)).toNat / 2 ^ 63 = 1 := by
-      rw [UInt64.toNat_or, hneg]; have := Nat.left_le_or (n := x.toNat) (m := 2 ^ 64 - x.toNat);
-      have := Nat.right_le_or (n := x.toNat) (m := 2 ^ 64 - x.toNat);
-      have := Nat.or_lt_two_pow hlt (by omega : 2 ^ 64 - x.toNat < 2 ^ 64); omega
-    rw [show ((x ||| (0 - x)) >>> 63) = 1 from
-        UInt64.toNat_inj.mp
-          (by
-            rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]; exact hor)];
-    decide
-
-private theorem or_xor_byte_eq_zero (acc : UInt64) (a b : UInt8) :
-    (acc ||| (a ^^^ b).toUInt64) = 0 ↔ acc = 0 ∧ a = b := by
-  have hx : ∀ x y : Nat, x ^^^ y = 0 ↔ x = y := fun x y =>
-    ⟨fun h => by
-      have := congrArg (· ^^^ y) h; simpa [Nat.xor_assoc] using this, fun h => h ▸ Nat.xor_self x⟩
-  rw [show ((acc ||| (a ^^^ b).toUInt64) = 0) ↔ (acc.toNat ||| (a.toNat ^^^ b.toNat)) = 0 by
-      simp only [← UInt64.toNat_inj, UInt64.toNat_or, UInt8.toNat_toUInt64, UInt8.toNat_xor,
-        UInt64.toNat_zero],
-    Nat.or_eq_zero_iff, hx, UInt8.toNat_inj, ← UInt64.toNat_inj, UInt64.toNat_zero]
-
--- Compare two secret or public byte slices up to `maxTagLen`, returning all-ones iff equal.
-set_option mp.autoProve false in
-public mp def ctEqMask (a b : &[Labeled ℓ UInt8]) requires
-  a.len ≤ maxTagLen ∧ b.len ≤ maxTagLen ensures
-  result = if a.toList = b.toList then 2 ^ 64 - 1 else 0 : Labeled ℓ UInt64 := do
-  if a.len != b.len then
-    return 0
-  let mut acc : Labeled ℓ UInt64 := 0
-  for i in 0...<min a.len maxTagLen
-      invariant pref _ =>
-      (acc' = 0 ↔ ∀ j, j < min pref.length a.len → a.toList[j]? = b.toList[j]?) do
-    acc := acc ||| (a[i] ^^^ b[i]).toUInt64
-  ((acc ||| (0 -% acc)) >>> 63) -% 1
-
-mp prove ctEqMask by
-  mp_vcgen
-  mp_case loop_entry => simp
-  mp_case
-    loop_step =>
-    all_goals
-      ((try obtain ⟨rfl, -⟩ := Range.split_usize hsplit); (try dsimp only at *);
-       (try
-           simp only [ctEqMask.Pre, length_range_usize, Slice.len, List.length_append,
-             List.length_singleton] at *))
-    all_goals
-      first
-      | (exfalso; (try simp_all) <;> omega)
-      | (simp_all [Nat.min_eq_right]; done)
-      |
-        (have ha : pref.length < a.toList.length := (by omega);
-         have hb : pref.length < b.toList.length := (by omega);
-         simp only [Slice.toVector, Nat.zero_add];
-         rw [or_xor_byte_eq_zero, hinv, Nat.min_eq_left (by omega), Nat.min_eq_left (by omega)];
-         exact
-           ⟨fun ⟨hall, heq⟩ j hj => by
-             rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl; exact hall j hj;
-             simpa [List.getElem?_eq_getElem ha, List.getElem?_eq_getElem hb] using heq, fun hall =>
-             ⟨fun j hj => hall j (by omega), by
-               simpa [List.getElem?_eq_getElem ha, List.getElem?_eq_getElem hb] using
-                 hall _ (Nat.lt_succ_self _)⟩⟩)
-  mp_case
-    loop_exit =>
-    simp only [ctEqMask.Pre, ctEqMask.Post, length_range_usize, Slice.len] at *;
-    have hlen : a.toList.length = b.toList.length := by simp_all
-    have hacc : acc' = 0 ↔ a.toList = b.toList := by
-      rw [hinv, Nat.min_eq_right (by omega)];
-      exact
-        ⟨fun hall =>
-          List.ext_getElem hlen fun j hj _ => by
-            simpa [List.getElem?_eq_getElem hj, List.getElem?_eq_getElem (hlen ▸ hj)] using
-              hall j hj,
-          fun h _ _ => by rw [h]⟩
-    rw [toNat_isZero]; by_cases he : a.toList = b.toList
-    · have hz : acc'.toNat = 0 := by
-        rw [hacc.mpr he]; rfl
-      simp [he, hz]
-    · have hnz : acc'.toNat ≠ 0 := fun hz => he (hacc.mp (UInt64.toNat_inj.mp hz)); simp [he, hnz]
-  mp_case
-    post =>
-    have hne : a.toList ≠ b.toList := fun he => by
-      have := congrArg List.length he; simp_all
-    simp_all [ctEqMask.Post]
-  all_goals exfalso; (try simp_all) <;> omega
-
 -- Constant-time equality check over `Secret` MAC or AEAD tags, releasing only the final bit.
 set_option mp.autoProve false in
 public mp def ctEq (expected received : &[Secret UInt8]) requires
   expected.len ≤ maxTagLen ∧ received.len ≤ maxTagLen ensures
   (result = true ↔ expected.toList = received.toList) : Bool :=
-  declassify (ctEqMask expected received) != 0
+    Millipede.Lib.ctEq expected received
 
 mp prove ctEq by
-  vcgen [ctEq]
-  all_goals
-    ((try have := expected.bounded); (try have := received.bounded);
-     (try simp_all [ctEq.Pre, ctEq.Post, ctEqMask.Pre, ctEqMask.Post, Slice.len, sizeMax]))
-  all_goals
-    first
-    | omega
-    | (split at * <;> simp_all [← UInt64.toNat_inj])
+  mp_vcgen
+  all_goals mp_norm
+  all_goals simp_all [ctEq.Pre, ctEq.Post, Millipede.Lib.ctEq.Pre, Millipede.Lib.ctEq.Post]
 
 end ConstantTime
 
 set_option mp.constantTime false
 
-/-! ## Wire codec and shared copy helpers -/
-
-private theorem toList_take_set_copy {dst orig src : List UInt8} {off i : Nat}
-    (hlt : off + i < dst.length) (hi : i < src.length)
-    (hpre : dst.take (off + i) = (orig.take off) ++ src.take i) :
-    (dst.set (off + i) src[i]).take (off + (i + 1)) = orig.take off ++ src.take (i + 1) := by
-  rw [← Nat.add_assoc, List.take_add_one, List.getElem?_set_self hlt, List.take_set,
-    List.set_eq_of_length_le
-      (by
-        simp; omega),
-    hpre, List.take_add_one, List.getElem?_eq_getElem hi, Option.toList_some, List.append_assoc]
-
-private theorem take_set_succ {l : List UInt8} {off : Nat} (b : UInt8) (h : off < l.length) :
-    (l.set off b).take (off + 1) = l.take off ++ [b] := by
-  simpa using
-    toList_take_set_copy (dst := l) (orig := l) (src := [b]) (off := off) (i := 0) h (by simp)
-      (by simp)
-
-private theorem take4_eq_list (d : List UInt8) (lo hi : Nat) (h : lo + 4 ≤ hi)
-    (hle : hi ≤ d.length) :
-    ((d.drop lo).take (hi - lo)).take 4 = [d[lo], d[lo + 1], d[lo + 2], d[lo + 3]] := by
-  apply
-    List.ext_getElem
-      (by
-        simp; omega);
-  intro j hj _; simp only [List.length_take, List.length_drop] at hj;
-  rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3) with rfl | rfl | rfl | rfl <;>
-    simp [List.getElem_take, List.getElem_drop]
-
-private theorem decodeU32_window {d : List UInt8} {lo hi v : Nat} (h : lo + 4 ≤ hi)
-    (hle : hi ≤ d.length) (hv : decodeBE [d[lo], d[lo + 1], d[lo + 2], d[lo + 3]] = v) :
-    decodeU32 ((d.drop lo).take (hi - lo)) = some (v, (d.drop (lo + 4)).take (hi - (lo + 4))) := by
-  simp only [decodeU32, List.length_take, List.length_drop,
-    show ¬min (hi - lo) (d.length - lo) < 4 by omega, ↓reduceIte, take4_eq_list d lo hi h hle, hv,
-    List.drop_take, List.drop_drop, Nat.sub_sub]
-
-set_option mp.autoProve false in
-mp def copyBytes (dst : &mut [UInt8]) (off : usize) (src : &[UInt8]) requires
-  off + src.len ≤ dst.len ∧ src.len ≤ maxPacketLen ensures
-  dst'.toList.take (off + src.len) = dst.toList.take off ++ src.toList : Unit := do
-  for i in 0...<min src.len maxPacketLen
-      invariant pref _ =>
-      dst'.toList.take (off + min pref.length src.len) =
-        dst.toList.take off ++ src.toList.take (min pref.length src.len) do
-    dst[off + i] := src[i]
-
-mp prove copyBytes by
-  mp_vcgen
-  all_goals
-    ((try have hdb := dst.bounded); (try obtain ⟨rfl, -⟩ := Range.split_usize hsplit);
-     (try
-         simp only [copyBytes.Pre, copyBytes.Post, Slice.len, Slice.toVector, length_range_usize,
-           Scalar.bound, sizeMax, Scalar.toNat, id_eq, Nat.zero_add] at *);
-     (try dsimp only at *))
-  mp_case obligation =>
-    exfalso; (try simp_all) <;> omega
-  all_goals
-    first
-    | (exfalso; omega)
-    | (simp [List.take_zero]; done)
-    | (simp_all [Nat.min_eq_right, List.take_of_length_le]; done)
-    |
-      (simp only [List.length_append, List.length_singleton, Vector.toList_set];
-       rw [Nat.min_eq_left (by omega)] at hinv ⊢;
-       have hdl : dst'.toList.length = dst.toList.length := @Vector.length_toList _ _ dst';
-       refine toList_take_set_copy ?_ ?_ hinv <;> omega)
-
--- Write a `uint32` in network byte order to `w`.
-set_option mp.autoProve false in
-public mp def putU32 (w : &mut Writer UInt8) (v : UInt64) requires
-  v < 2 ^ 32 ∧ w.pos + 4 ≤ w.end ensures
-  w'.written = w.written ++ (encodeU32 v).map UInt8.toNat ∧ w'.pos = w.pos + 4 : Unit := do
-  w.put (v >>> 24 &&& 255).toUInt8;
-  w.put (v >>> 16 &&& 255).toUInt8;
-  w.put (v >>> 8 &&& 255).toUInt8;
-  w.put (v &&& 255).toUInt8
-
-mp prove putU32 by
-  mp_vcgen;
-  all_goals
-    (have hwi := w.inside;
-     (try
-         simp only [putU32.Pre, putU32.Post, encodeU32, Window.start_lo, Window.start_hi,
-           Window.pos, Window.end, Scalar.bound, sizeMax, Scalar.toNat, id_eq, Nat.zero_add] at *);
-     (try dsimp only at *))
-  mp_case obligation =>
-    exfalso; (try simp_all [and_255_lt]) <;> omega
-  all_goals
-    first
-    | ((repeat' (apply And.intro)) <;> omega)
-    |
-      (refine ⟨⟨?_, by omega⟩, by omega⟩; rw [encodeBE_four];
-       simp_all [written_put, Slice.toList_toVector, List.append_assoc])
-
-set_option mp.autoProve false in
-private mp def putBytes (w : &mut Writer UInt8) (s : &[UInt8]) requires
-  s.len ≤ maxPacketLen ∧ w.pos + s.len ≤ w.end ensures
-  w'.written = w.written ++ s.toList.map UInt8.toNat ∧ w'.pos = w.pos + s.len : Unit := do
-  for b in s
-      invariant pref _ =>
-      w'.lo = w.lo + pref.length ∧
-        w'.hi = w.hi ∧ w'.written = w.written ++ (s.toList.take pref.length).map UInt8.toNat do
-    w.put b
-
-mp prove putBytes by
-  mp_vcgen
-  all_goals
-    ((try have hwi := w.inside);
-     (try
-         (have hspl := congrArg List.length hsplit;
-          simp only [length_range_usize, List.length_append, List.length_cons] at hspl));
-     (try obtain ⟨rfl, -⟩ := Range.split_usize hsplit);
-     (try
-         simp only [putBytes.Pre, putBytes.Post, Window.start_lo, Window.start_hi, Window.pos,
-           Window.end, Slice.len, Slice.toVector, Scalar.bound, sizeMax, Scalar.toNat, id_eq,
-           Nat.zero_add, length_range_usize] at *);
-     (try dsimp only at *))
-  mp_case obligation =>
-    exfalso; (try simp_all) <;> omega
-  mp_case loop_limit => omega
-  mp_case loop_entry => simp [List.take_zero]
-  mp_case loop_exit =>
-    rw [hinv.1] at *; simp_all [List.take_of_length_le]; try omega
-  mp_case loop_step =>
-    first
-    | ((repeat' (apply And.intro)) <;> omega)
-    |
-      (refine
-         ⟨by
-           simp; omega, by omega, ?_⟩;
-       have hxlo : x.lo = w'.lo + 1 := ‹x.lo = w'.lo + 1 ∧ x.hi = w'.hi›.1;
-       rw [hxlo, written_put, hinv.2.2]; simp only [List.length_append, List.length_singleton];
-       rw [List.take_add_one, List.getElem?_eq_getElem (by omega), Option.toList_some,
-         List.map_append, List.map_singleton, List.append_assoc];
-       rfl)
+/-! ## Wire codec implementations -/
 
 -- Write an SSH wire `string` (`uint32` length followed by bytes) to `w`.
 set_option mp.autoProve false in
 public mp def putString (w : &mut Writer UInt8) (s : &[UInt8]) requires
   s.len ≤ maxPacketLen ∧ w.pos + 4 + s.len ≤ w.end ensures
   w'.written = w.written ++ (encodeString s.toList).map UInt8.toNat ∧ w'.pos = w.pos + 4 + s.len :
-  Unit := do
-  putU32 (&mut w) s.len.toUInt64;
-  putBytes (&mut w) s
+  Unit := putLengthPrefixed (&mut w) s
 
 mp prove putString by
   mp_vcgen
+  all_goals mp_norm
   all_goals
-    ((try have := w_data.bounded); (try have := s.bounded);
-     (try have := (‹Window 0 w_data.len›).inside); (try have hwi := w.inside);
-     (try
-         simp_all [putString.Pre, putString.Post, putU32.Pre, putU32.Post, putBytes.Pre,
-           putBytes.Post, Slice.len, encodeString, Window.pos, Window.end, UInt64.toNat_ofNat',
-           List.map_append, Vector.length_toList, sizeMax]))
-  all_goals
-    ((try rw [Nat.mod_eq_of_lt (by omega)] at *);
-     (try
-         (rcases h_putU32 with ⟨⟨h1, h2⟩, _⟩; rcases h_putBytes with ⟨⟨h3, h4⟩, _⟩; rw [h2] at h1;
-          rw [h4] at h3; rw [h3, h1, List.append_assoc]));
-     (try omega))
+    simp_all [putString.Pre, putString.Post, putLengthPrefixed.Pre, putLengthPrefixed.Post,
+      Slice.len, Window.pos, Window.end, encodeString, encodeU32, List.map_append, Nat.sub_zero]
+  all_goals try omega
 
 -- Read a `uint32` from `cr`, advancing the cursor on success and leaving it untouched on `err`.
 set_option mp.autoProve false in
@@ -850,51 +617,32 @@ public mp def getU32 (cr : &mut Cursor UInt8) ensures
   Result Unit UInt64 := do
   if cr.len < 4 then
     return err ()
-  let f : BE4 := ⟨#v[cr[0], cr[1], cr[2], cr[3]]⟩;
-  cr.advance 4;
+  let f : BE4 := ⟨#v[cr[0], cr[1], cr[2], cr[3]]⟩
+  cr.advance 4
   return ok (BE4.get f)
 
 mp prove getU32 by
   mp_vcgen
   all_goals
-    ((try have hci := cr.inside); (try have := cr.start.inside); (try have _hcb := cr_data.bounded);
-     (try (have hxl : x.toList = cr_data.toList := ‹_›; simp only [hxl] at *));
-     (try have := ‹Window cr.lo cr.hi›.inside);
-     (try
-         simp only [getU32.Post, BE4.get.Post, Window.rest, Slice.len, Window.start_lo,
-           Window.start_hi, UInt64.lt_iff_toNat_lt, Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq,
-           Nat.zero_add, Slice.toVector, Vector.getElem_mk, List.getElem_toArray] at *);
-     (try dsimp at *); (try mp_split_hyps))
-  mp_case obligation =>
-    first
-    | (exfalso; omega)
-    |
-      (exfalso;
-       have _hge : 4 ≤ cr.hi - cr.lo :=
-         Nat.le_of_not_lt fun hlt => ‹¬decide (cr.hi - cr.lo < 4) = true› (decide_eq_true hlt);
-       omega)
-  mp_case pre => exact trivial
-  mp_case post.then =>
-    have hlt : cr.hi - cr.lo < 4 := of_decide_eq_true ‹decide (cr.hi - cr.lo < 4) = true›;
-    refine ⟨fun v hv => (by cases hv), fun _ => ⟨?_, trivial, trivial⟩⟩;
-    simp only [decodeU32, List.length_take, List.length_drop]; rw [ite_eq_left (by omega)]
-  mp_case post.else =>
-    first
-    | ((repeat' apply And.intro) <;> omega)
-    |
-      (have _hge : 4 ≤ cr.hi - cr.lo :=
-         Nat.le_of_not_lt fun hlt => ‹¬decide (cr.hi - cr.lo < 4) = true› (decide_eq_true hlt);
-       exact
-         ⟨fun v hv =>
-           (by
-             cases hv;
-             exact
-               ⟨by
-                 rw [show (2 ^ 32 : UInt64).toNat = 4294967296 from rfl]; omega, _,
-                 decodeU32_window (lo := cr.lo) (hi := cr.hi) (by omega) (by omega)
-                   (by simpa [Vector.toList_mk] using ‹r.toNat = _›.symm),
-                 by simp_all⟩),
-           fun h => (by cases h)⟩)
+    simp_all [getU32.Post, BE4.get.Post, Window.rest, decodeU32, Slice.len, Slice.toVector,
+      Vector.getElem_mk, List.getElem_toArray, Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq,
+      Nat.zero_add, Window.start_lo, Window.start_hi]
+  all_goals try exact trivial
+  all_goals
+    try (
+        have := cr.inside; have := cr.start.inside; have := cr_data.bounded; have := sizeMax_eq
+        try have := of_decide_eq_true h_then
+        try have := nat_le_of_decide_lt_false h_else
+        omega)
+  have := cr.inside; have := cr_data.bounded
+  have h4 := nat_le_of_decide_lt_false h_else
+  refine
+    ⟨UInt64.lt_iff_toNat_lt.mpr
+        (by
+          rw [show (2 ^ 32 : UInt64).toNat = 4294967296 from rfl]; exact h_get.2),
+      by omega, ?_, ?_⟩
+  · rw [list_take_take_4 cr_data.toList cr.lo cr.hi (by omega) h4, ← h_get.1]
+  · simp [List.drop_take, List.drop_drop, Nat.sub_sub]
 
 -- Read an SSH wire `string` into `out` bounded by `maxPacketLen`.
 set_option mp.autoProve false in
@@ -909,78 +657,79 @@ public mp def getString (cr : &mut Cursor UInt8) (out : &mut [UInt8]) ensures
   Result Unit usize := do
   if cr.len < 4 then
     return err ()
-  let f : BE4 := ⟨#v[cr[0], cr[1], cr[2], cr[3]]⟩;
-  let len := (BE4.get f).toUsize
+  let len := (BE4.get ⟨#v[cr[0], cr[1], cr[2], cr[3]]⟩).toUsize
   if len > maxPacketLen then
     return err ()
-  if len > out.len then
-    return err ()
-  if cr.len - 4 < len then
-    return err ()
-  cr.advance 4;
-  let s := cr.take len;
-  copyBytes (&mut out) 0 s;
-  return ok len
+  takeLengthPrefixed (&mut cr) (&mut out)
 
 mp prove getString by
   mp_vcgen
+  all_goals mp_norm
   all_goals
-    ((try have hci := cr.inside); (try have := cr.start.inside); (try have _ := cr_data.bounded);
-     (try have := out.bounded);
-     (try (have _hxl : x.toList = cr_data.toList := ‹_›; simp only [_hxl] at *));
-     (try have := ‹Window cr.lo cr.hi›.inside);
-     (try
-         simp only [getString.Post, copyBytes.Pre, copyBytes.Post, BE4.get.Post,
-           Slice.toList_ofVector, Vector.length_toList, Window.start_lo, Window.start_hi, Slice.len,
-           Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq, Nat.zero_add, List.take_zero,
-           List.nil_append, decide_eq_true_eq, eq_self, true_and, Slice.toVector, Vector.getElem_mk,
-           List.getElem_toArray] at *);
-     (try dsimp at *); (try mp_split_hyps))
-  all_goals
-    ((try
-         have _hge : 4 ≤ cr.hi - cr.lo :=
-           Nat.le_of_not_lt fun hlt => ‹¬decide (cr.hi - cr.lo < 4) = true› (decide_eq_true hlt));
-     (try
-         have _hle : r.toNat ≤ cr.hi - cr.lo - 4 :=
-           Nat.le_of_not_lt fun hlt =>
-             ‹¬decide (cr.hi - cr.lo - 4 < r.toNat) = true› (decide_eq_true hlt)))
-  mp_case obligation =>
+    try
+      simp only [getString.Post, BE4.get.Post, takeLengthPrefixed.Pre, takeLengthPrefixed.Post,
+        Window.rest, Window.len, Slice.len, Vector.toList_mk, Vector.length_toList, Window.start_lo,
+        Window.start_hi, Nat.sub_zero, true_and, ↓reduceIte] at *
+  all_goals try trivial
+  all_goals try have := cr.inside
+  all_goals try have := cr.start.inside
+  all_goals try have := cr_data.bounded
+  all_goals try have := out.bounded
+  all_goals try have := sizeMax_eq
+  all_goals try simp only [‹_ = cr_data.toList›] at *
+  all_goals try simp only [‹_ = out.toList›] at *
+  all_goals try omega
+  mp_case obligation.else =>
+    have : ¬(cr.hi - cr.lo < 4) := fun h => h_else (decide_eq_true h)
     exfalso; omega
-  mp_case pre =>
+  mp_case post.then post.else.then =>
     first
-    | exact trivial
+    | omega
+    |
+      (constructor <;>
+          (first
+            | trivial
+            | (intro _ h; try cases h) <;> exact ⟨rfl, rfl, rfl⟩))
+  mp_case post.else.else =>
+    first
     | (simp_all <;> omega)
-  mp_case post.then post.else.then post.else.else.then post.else.else.else.then =>
-    exact ⟨fun _ h => (by cases h), fun _ => rfl⟩
-  mp_case post.else.else.else.else =>
-    first
-    |
-      ((repeat' apply And.intro) <;>
-          first
+    | ( have hwlo := ‹_ = cr.lo›
+        have hwhi := ‹_ = cr.hi›
+        have ha := ‹a.toList = _›
+        refine
+          ⟨fun n hn => ?_, fun h => by
+            simpa [ha, hwlo, hwhi, ‹w.lo = _›, ‹w.hi = _›] using h_takeLengthPrefixed.2 h⟩
+        obtain ⟨hn_out, _h4n, hdec, hout, hlo, hhi, hrest⟩ := h_takeLengthPrefixed.1 n hn
+        have h4 : 4 ≤ cr.hi - cr.lo := by omega
+        have hlen : cr.hi ≤ cr_data.toList.length := by omega
+        have htake4 :
+          ((cr_data.toList.drop cr.lo).take (cr.hi - cr.lo)).take 4 =
+            [cr_data.toList[cr.lo]'(by omega), cr_data.toList[cr.lo + 1]'(by omega),
+              cr_data.toList[cr.lo + 2]'(by omega), cr_data.toList[cr.lo + 3]'(by omega)] :=
+          list_take_take_4 cr_data.toList cr.lo cr.hi hlen h4
+        have hn_eq : n = r.toNat := by
+          rw [hdec, hwlo, hwhi, htake4]; simpa using h_get.1.symm
+        have hn_max : n ≤ maxPacketLen := by
+          rw [hn_eq]; simp only [maxPacketLen]; omega
+        refine
+          ⟨hn_out, ((cr_data.toList.drop cr.lo).take (cr.hi - cr.lo)).drop 4 |>.take n,
+            (cr_data.toList.drop (cr.lo + 4 + n)).take (cr.hi - (cr.lo + 4 + n)), ?_, ?_, ?_, ?_⟩
+        · simp only [decodeString, decodeU32, List.length_take, List.length_drop,
+            show ¬min (cr.hi - cr.lo) (cr_data.toList.length - cr.lo) < 4 by omega, ↓reduceIte,
+            Option.bind_some]
+          rw [← hwlo, ← hwhi, ← hdec]
+          rw [if_pos
+              ⟨hn_max, by
+                first
+                | omega
+                | (simp only [List.length_take, List.length_drop]; omega)⟩]
+          rw [hlo, hhi] at hrest
+          rw [List.drop_drop, ← hrest]
+        · first
           | omega
-          | (simp_all <;> omega))
-    |
-      (refine ⟨fun n hn => ?_, fun he => (by cases he)⟩; cases hn;
-       have hu :=
-         decodeU32_window (lo := cr.lo) (hi := cr.hi) (by omega) (by omega)
-           (by simpa [Vector.toList_mk] using ‹r.toNat = _›.symm);
-       have hdec :
-         decodeString (Window.rest cr_data cr) =
-           some
-             ((cr_data.toList.drop (cr.lo + 4)).take r.toNat,
-               (cr_data.toList.drop (cr.lo + 4 + r.toNat)).take (cr.hi - (cr.lo + 4 + r.toNat))) :=
-         (by
-           simp only [decodeString, Window.rest, hu, Option.bind_some];
-           rw [ite_eq_left
-               ⟨by
-                 unfold maxPacketLen; omega, by
-                 simp; omega⟩];
-           simp only [List.take_take, Nat.min_eq_left (by omega : r.toNat ≤ cr.hi - (cr.lo + 4)),
-             List.drop_take, List.drop_drop, Nat.sub_sub]);
-       have _hmin : min r.toNat (cr_data.toList.length - (cr.lo + 4)) = r.toNat :=
-         Nat.min_eq_left (by omega);
-       refine ⟨by omega, _, _, hdec, (by simp [List.length_take, List.length_drop] <;> omega), ?_⟩;
-       simp_all [Nat.add_eq_zero_iff, Window.rest, List.length_take, List.length_drop])
+          | (simp only [List.length_take, List.length_drop]; omega)
+        · simpa [ha, hwlo, hwhi] using hout
+        · simpa [hlo, hhi, hwlo, hwhi, ‹w.lo = _›, ‹w.hi = _›] using hrest)
 
 /-! ## Version banner formatting and parsing -/
 
@@ -1002,7 +751,8 @@ private theorem bannerBodySpec_of_parts {body : List UInt8} {sl : Nat} {hc : Boo
     (htrue : hc = true → sl + 1 ≤ body.length ∧ body[sl]? = some 0x20)
     (hsoft : (body.take sl).all isSoftwareByte = true)
     (hcomm : (if hc then (body.drop (sl + 1)).all isCommentByte else true) = true) :
-    bannerBodySpec body = some ⟨body.take sl, if hc then some (body.drop (sl + 1)) else none⟩ := by
+    bannerBodySpec body =
+      some ⟨body.take sl, if hc then some (body.drop (sl + 1)) else none⟩ := by
   have hne : body.take sl ≠ [] := fun h => by
     have hl := congrArg List.length h; simp only [List.length_take, List.length_nil] at hl; omega
   have hsplit := splitSpace_of_no_space (all_no_space_of_software hsoft) (tail := body.drop sl);
@@ -1065,7 +815,8 @@ private theorem bannerBodySpec_none_of_bad_comm {body : List UInt8} {sl i : Nat}
 
 private theorem bannerSpec_none_bad_hdr {wire : List UInt8}
     (hbad :
-      wire.length > bannerMaxLen ∨ wire.length < 10 ∨ wire.take bannerPrefixLen ≠ ssh20Prefix) :
+      wire.length > bannerMaxLen ∨ wire.length < 10 ∨
+        wire.take bannerPrefixLen ≠ ssh20Prefix) :
     bannerSpec wire = none := by
   unfold bannerSpec; split <;> try rfl
   rcases hbad with hgt | hlt | hpfx
@@ -1120,133 +871,233 @@ private theorem bannerSpec_of_line {wire : List UInt8} {endPos : Nat}
   simp only [bannerSpec, ite_eq_left hle, hst, Option.bind_some, ite_eq_left (And.intro hp ht8),
     List.drop_take]
 
-private theorem vec_toArray_toList {α : Type _} {l : List α} {h : l.toArray.size = l.length} :
-    (Vector.mk l.toArray h).toList = l := by simp
+private theorem all_ne_of_takeWhile_length {l : List UInt8} {b : UInt8} {k : Nat}
+    (hk : k = (l.takeWhile (fun x => x.toNat != b.toNat)).length) :
+    (l.take k).all (· != b) = true := by
+  subst hk
+  induction l with
+  | nil => simp
+  | cons a l ih =>
+    simp only [List.takeWhile_cons]
+    split
+    · simp_all [bne_iff_ne, UInt8.toNat_inj]
+    · simp
 
-private theorem take_add_one_drop_all {l : List UInt8} {sl i : Nat} {b : UInt8} {p : UInt8 → Bool}
-    (hsl : sl < i) (hi : i < l.length) (hb : l[i] = b)
-    (hall : ((l.take i).drop (sl + 1)).all p = true) (hp : p b = true) :
-    ((l.take (i + 1)).drop (sl + 1)).all p = true := by
-  rw [List.take_add_one, List.getElem?_eq_getElem hi, hb, Option.toList_some,
-    List.drop_append_of_le_length
-      (by
-        simp; omega),
-    List.all_append];
-  simp [hall, hp]
+private theorem getElem_of_takeWhile_length_lt {l : List UInt8} {b : UInt8} {k : Nat}
+    (hk : k = (l.takeWhile (fun x => x.toNat != b.toNat)).length) (hlt : k < l.length) :
+    l[k] = b := by
+  subst hk
+  induction l with
+  | nil => simp at hlt
+  | cons a l ih =>
+    simp only [List.takeWhile_cons] at hlt ⊢
+    split
+    · simp_all
+    · rename_i hne
+      simpa [bne_iff_ne, UInt8.toNat_inj] using hne
 
-set_option mp.autoProve false in
-private mp def findBannerEnd (wire : &[UInt8]) requires bannerPrefixLen + 2 ≤ wire.len ensures
-  result + 1 ≤ wire.len ∧
-    (result = 0 ↔ stripBannerEnd wire.toList = none) ∧
-    (0 < result → stripBannerEnd wire.toList = some (wire.toList.take result)) :
-  usize := do
-  let last := wire.len - 1
-  if wire[last] != '\n' then
-    return 0
-  if wire[last - 1] == '\r' then
-    return last - 1
-  return last
-
-mp prove findBannerEnd by
-  mp_vcgen;
-  all_goals
-    (have := wire.bounded;
-     simp_all [findBannerEnd.Pre, findBannerEnd.Post, Slice.len, Slice.toVector, sizeMax_eq,
-       stripBannerEnd, Nat.sub_sub])
-  all_goals try omega
-  all_goals (split <;> simp_all <;> try omega)
-  all_goals (split <;> simp_all [List.take_take] <;> try omega)
-
-set_option mp.autoProve false in
-private mp def isSsh20Prefix (wire : &[UInt8]) requires bannerPrefixLen ≤ wire.len ensures
-  (result = true → wire.toList.take bannerPrefixLen = ssh20Prefix) ∧
-    (result = false → wire.toList.take bannerPrefixLen ≠ ssh20Prefix) :
-  Bool := do
-  if wire[0] != 'S' then
-    return false
-  if wire[1] != 'S' then
-    return false
-  if wire[2] != 'H' then
-    return false
-  if wire[3] != '-' then
-    return false
-  if wire[4] != '2' then
-    return false
-  if wire[5] != '.' then
-    return false
-  if wire[6] != '0' then
-    return false
-  if wire[7] != '-' then
-    return false
-  return true
-
-mp prove isSsh20Prefix by
-  mp_vcgen;
-  all_goals
-    ((try have := wire.bounded);
-     simp_all [isSsh20Prefix.Pre, isSsh20Prefix.Post, Slice.len, Slice.toVector, ssh20Prefix,
-       sizeMax_eq];
-     (try omega))
-  all_goals
-    first
-    |
-      (intro h;
-       have hj :
-         ∀ j, j < 8 → wire.toList[j]? = [0x53, 0x53, 0x48, 0x2d, 0x32, 0x2e, 0x30, 0x2d][j]? :=
-         (fun j hj => by
-           have := congrArg (fun l : List UInt8 => l[j]?) h;
-           simpa [List.getElem?_take, hj] using this);
-       first
-       | (have := hj 0 (by omega); simp_all; done)
-       | (have := hj 1 (by omega); simp_all; done)
-       | (have := hj 2 (by omega); simp_all; done)
-       | (have := hj 3 (by omega); simp_all; done)
-       | (have := hj 4 (by omega); simp_all; done)
-       | (have := hj 5 (by omega); simp_all; done)
-       | (have := hj 6 (by omega); simp_all; done)
-       | (have := hj 7 (by omega); simp_all; done))
-    |
-      (apply
-         List.ext_getElem
-           (by
-             simp; omega);
-       intro j hj _; simp only [List.length_take] at hj;
-       rcases (by omega : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7) with rfl |
-           rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-         simp_all [List.getElem_take])
-
-set_option mp.autoProve false in
-private mp def isSoftByte (b : UInt8) ensures result = isSoftwareByte b.toUInt8 : Bool := do
-  if b < 0x21 then
-    return false
-  if b > 0x7e then
-    return false
-  if b == '-' then
-    return false
-  return true
-
-mp prove isSoftByte by
-  mp_vcgen;
-  all_goals
-    (simp_all [isSoftByte.Pre, isSoftByte.Post, isSoftwareByte, beq_iff_eq, ← UInt8.toNat_inj,
-       UInt8.lt_iff_toNat_lt];
-     (try intro _); (try intro _); try omega)
-
-set_option mp.autoProve false in
-private mp def isCommByte (b : UInt8) ensures result = isCommentByte b.toUInt8 : Bool := do
-  if b < 0x20 then
-    return false
-  if b > 0x7e then
-    return false
-  return true
-
-mp prove isCommByte by
-  mp_vcgen;
-  all_goals
-    (simp_all [isCommByte.Pre, isCommByte.Post, isCommentByte, UInt8.lt_iff_toNat_lt];
-     (try intro _); try omega)
+private theorem stripBannerEnd_of_pos {l : List UInt8} {r : Nat} (hlt : r < l.length)
+    (h1 :
+      l.length > 0 ∧ l[l.length - 1]?.map UInt8.toNat = some 10 →
+        (l.length > 1 ∧ l[l.length - 2]?.map UInt8.toNat = some 13 → r = l.length - 2) ∧
+          (¬(l.length > 1 ∧ l[l.length - 2]?.map UInt8.toNat = some 13) → r = l.length - 1))
+    (h2 : ¬(l.length > 0 ∧ l[l.length - 1]?.map UInt8.toNat = some 10) → r = l.length) :
+    stripBannerEnd l = some (l.take r) := by
+  have h10 : l.length > 0 ∧ l[l.length - 1]?.map UInt8.toNat = some 10 :=
+    Classical.byContradiction fun hnot => by
+      have := h2 hnot; omega
+  simp only [stripBannerEnd]
+  split
+  · split
+    · rename_i h13; rw [(h1 h10).1 ⟨by omega, by simp [h13]⟩]
+    · rename_i h13
+      rw [(h1 h10).2
+          (fun ⟨_, h⟩ =>
+            h13
+              (by
+                obtain ⟨a, ha, ha13⟩ := Option.map_eq_some_iff.mp h
+                have : a = 13 := UInt8.toNat_inj.mp ha13
+                subst this; exact ha))]
+  · cases h : l[l.length - 1]? with
+    | none => simp [h] at h10
+    | some b =>
+      have hb : b = 10 := UInt8.toNat_inj.mp (by simpa [h] using h10.2)
+      subst hb
+      have hlen1 : l.length = 1 :=
+        Classical.byContradiction fun hne => by
+          have : 2 ≤ l.length := by omega
+          simp_all
+      have hr0 : r = 0 := by
+        have := (h1 h10).2 (fun ⟨hgt, _⟩ => by omega)
+        omega
+      have hl0 : l[0] = 10 := by
+        simpa [hlen1, List.getElem?_eq_getElem (by omega : 0 < l.length)] using h
+      simp [hlen1, hr0, hl0, List.take_zero]
 
 -- Validate and split an RFC 4253 identification line into software version and optional comments.
+private theorem splitSpace_of_takeWhile {l : List UInt8} {n : Nat}
+    (hn : n = (l.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length) :
+    splitSpace l =
+      match l.drop n with
+      | [] => (l.take n, none)
+      | 0x20 :: cs => (l.take n, some cs)
+      | b :: cs => (l.take n ++ (splitSpace (b :: cs)).1, (splitSpace (b :: cs)).2) := by
+  have hno := all_ne_of_takeWhile_length hn
+  have hs := splitSpace_of_no_space hno (tail := l.drop n)
+  simpa [List.take_append_drop] using hs
+
+private theorem take_ssh20_of_prefix {wire : List UInt8} {n : Nat}
+    (_hst : stripBannerEnd wire = some (wire.take n)) (hn : bannerPrefixLen < n)
+    (hpref : ssh20Prefix <+: wire.take n) : wire.take 8 = ssh20Prefix := by
+  obtain ⟨t, ht⟩ := hpref
+  have h8 := congrArg (List.take 8) ht
+  simp only [ssh20Prefix, List.take_left', List.length_cons, List.length_nil, List.take_take] at h8
+  simp only [bannerPrefixLen] at hn
+  rw [Nat.min_eq_left (by omega)] at h8
+  exact h8.symm
+
+private theorem take_ssh20_of_slice {wire line pfx : List UInt8} {n : Nat}
+    (_hst : stripBannerEnd wire = some (wire.take n)) (hn : bannerPrefixLen < n)
+    (hne : n ≠ wire.length) (hpfx : pfx = [83, 83, 72, 45, 50, 46, 48, 45])
+    (hline : if n = wire.length then line = wire else line = (wire.drop 0).take n)
+    (hpref : pfx.isPrefixOf line = true) : wire.take 8 = ssh20Prefix := by
+  simp only [hne, ↓reduceIte, List.drop_zero] at hline
+  subst hpfx hline
+  exact take_ssh20_of_prefix _hst hn (by simpa [ssh20Prefix] using hpref)
+
+private theorem bannerSpec_of_findByte {wire : List UInt8} {endPos sp : Nat} {body : List UInt8}
+    (hle : wire.length ≤ bannerMaxLen) (hend : bannerPrefixLen < endPos)
+    (hst : stripBannerEnd wire = some (wire.take endPos))
+    (hpfx : wire.take bannerPrefixLen = ssh20Prefix)
+    (hbody : body = (wire.drop 8).take (endPos - 8))
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length) :
+    bannerSpec wire = bannerBodySpec body := by
+  subst hbody
+  exact bannerSpec_of_line hle hend hst hpfx
+
+private theorem splitSpace_eq_of_takeWhile {l : List UInt8} {n : Nat}
+    (hn : n = (l.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length) (hle : n ≤ l.length) :
+    splitSpace l =
+      if n < l.length then (l.take n, some (l.drop (n + 1))) else (l.take n, none) := by
+  have hs := splitSpace_of_takeWhile hn
+  by_cases hlt : n < l.length
+  · have heq := getElem_of_takeWhile_length_lt hn hlt
+    rw [List.drop_eq_getElem_cons hlt, heq] at hs
+    simpa [hlt] using hs
+  · have hnil : l.drop n = [] := List.drop_eq_nil_of_le (by omega)
+    rw [hnil] at hs
+    simpa [hlt] using hs
+
+private theorem body_len_le_max {wire body : List UInt8} {m sp : Nat}
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m) (hm : m ≤ bannerLineBodyMax) :
+    body.length ≤ bannerLineBodyMax := by
+  subst hbody; simp only [List.length_take]; omega
+
+private theorem bannerBodySpec_none_of_zero {wire body : List UInt8} {m sp : Nat}
+    (hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m) (hm : 0 < m) (hm2 : m ≤ wire.length - 8) (h0 : sp = 0) :
+    bannerBodySpec body = none := by
+  subst h0
+  have hlt : 0 < body.length := by
+    subst hbody; simp only [List.length_take, List.length_drop, Nat.min_eq_left hm2]; omega
+  have hsp0 := getElem_of_takeWhile_length_lt hfb hlt
+  exact
+    bannerBodySpec_none_of_bad (i := 0) (by omega) (by simp) (by simp [hsp0, isSoftwareByte])
+      (fun _ => rfl)
+
+private theorem bannerBodySpec_none_of_bad_soft {l : List UInt8} {sp : Nat}
+    (hn : sp = (l.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length) (hle : sp ≤ l.length)
+    (hbad : (l.take sp).all isSoftwareByte = false) : bannerBodySpec l = none := by
+  unfold bannerBodySpec
+  rw [splitSpace_eq_of_takeWhile hn hle]
+  by_cases hle2 : l.length ≤ bannerLineBodyMax
+  · by_cases hlt : sp < l.length <;> simp [hle2, hlt, hbad]
+  · simp [hle2]
+
+private theorem len_le_of_findByte {wire : List UInt8} {m sp : Nat} {body : List UInt8}
+    (h1 : sp ≤ body.length)
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m) : sp ≤ m := by
+  subst hbody; simp only [List.length_take] at h1; omega
+
+private theorem sp_lt_body_of_lt {wire body : List UInt8} {m sp : Nat}
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m) (hm : m ≤ wire.length - 8) (hlt : sp < m) :
+    sp < body.length := by
+  subst hbody; simp only [List.length_take, List.length_drop, Nat.min_eq_left hm]; exact hlt
+
+private theorem sp_eq_body_of_ge {wire body : List UInt8} {m sp : Nat}
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m) (hm : m ≤ wire.length - 8) (hle : sp ≤ body.length)
+    (hge : ¬sp < m) : sp = body.length := by
+  subst hbody; simp only [List.length_take, List.length_drop, Nat.min_eq_left hm] at *; omega
+
+private theorem bannerSpec_mk_eq_true {wire body : List UInt8} {m sp : Nat} (hlt : sp < body.length)
+    (hbody : body = (wire.drop 8).take m) (hm : m ≤ wire.length - 8) :
+    ({ software := body.take sp, comments := some (body.drop (sp + 1)) } : BannerSpec) =
+      { software := List.take sp (List.drop 8 wire),
+        comments :=
+          if sp < m then some (List.drop (sp + 1) (List.take m (List.drop 8 wire)))
+          else none } := by
+  subst hbody
+  simp only [List.length_take, List.length_drop, Nat.min_eq_left hm] at hlt
+  simp only [hlt, ↓reduceIte, List.take_take, Nat.min_eq_left (Nat.le_of_lt hlt)]
+
+private theorem bannerSpec_mk_eq_false {wire body : List UInt8} {m sp : Nat}
+    (heq : sp = body.length) (hbody : body = (wire.drop 8).take m) (hm : m ≤ wire.length - 8) :
+    ({ software := body.take sp, comments := none } : BannerSpec) =
+      { software := List.take sp (List.drop 8 wire),
+        comments :=
+          if sp < m then some (List.drop (sp + 1) (List.take m (List.drop 8 wire)))
+          else none } := by
+  subst hbody
+  simp only [List.length_take, List.length_drop, Nat.min_eq_left hm] at heq
+  simp only [heq, Nat.lt_irrefl, ↓reduceIte, List.take_take, Nat.min_self]
+
+private theorem bool_true_of_not_bang {b : Bool} (h : ¬(!b) = true) : b = true := by
+  cases b <;> simp_all
+
+private theorem all_software_of_range {wire body soft1 soft2 : List UInt8} {m sp : Nat}
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m)
+    (hnodash : sp = (soft2.takeWhile (fun x => x.toNat != UInt8.toNat 45)).length)
+    (hrange : ∀ b ∈ soft1, 33 ≤ b.toNat ∧ b.toNat ≤ 126)
+    (hsoft1 : soft1 = (wire.drop 8).take sp)
+    (hsoft2 : soft2 = (wire.drop 8).take sp) (hle : sp ≤ m) :
+    (body.take sp).all isSoftwareByte = true := by
+  subst hbody hsoft1 hsoft2
+  rw [List.take_take, Nat.min_eq_left hle, List.all_eq_true]
+  intro b hb
+  have hb1 := hrange b hb
+  have hb2 : b ≠ 45 := by
+    intro heq; subst heq
+    have htw := all_ne_of_takeWhile_length hnodash
+    rw [List.take_of_length_le (by simp [List.length_take, Nat.min_le_left]),
+      List.all_eq_true] at htw
+    exact absurd (htw 45 hb) (by decide)
+  simp [isSoftwareByte, hb1.1, hb1.2]
+  exact fun h => hb2 (UInt8.toNat_inj.mp h)
+
+private theorem all_comment_of_range {wire body comm : List UInt8} {m sp : Nat}
+    (_hfb : sp = (body.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length)
+    (hbody : body = (wire.drop 8).take m)
+    (hrange : ∀ b ∈ comm, 32 ≤ b.toNat ∧ b.toNat ≤ 126)
+    (hcomm : comm = (wire.drop (8 + (sp + 1))).take (m - (sp + 1))) :
+    (body.drop (sp + 1)).all isCommentByte = true := by
+  subst hbody hcomm
+  rw [List.drop_take, List.all_eq_true]
+  intro b hb
+  have hb1 := hrange b (by simpa [Nat.add_assoc] using hb)
+  simp [isCommentByte, hb1.1, hb1.2]
+
+private theorem bannerBodySpec_none_of_bad_comm' {l : List UInt8} {sp : Nat}
+    (hn : sp = (l.takeWhile (fun x => x.toNat != UInt8.toNat 0x20)).length) (hlt : sp < l.length)
+    (hbad : (l.drop (sp + 1)).all isCommentByte = false) : bannerBodySpec l = none := by
+  unfold bannerBodySpec
+  rw [splitSpace_eq_of_takeWhile hn (Nat.le_of_lt hlt)]
+  by_cases hle2 : l.length ≤ bannerLineBodyMax <;> simp [hle2, hlt, hbad]
+
 set_option mp.autoProve false in
 public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensures
   (result = ok () → ∃ b, bannerSpec wire.toList = some b ∧ b = out'.spec wire.toList) ∧
@@ -1256,287 +1107,227 @@ public mp def atomic parseBanner (wire : &[UInt8]) (out : &mut BannerSpan) ensur
     return err ()
   if wire.len > bannerMaxLen then
     return err ()
-  let okPfx := isSsh20Prefix wire
-  if !okPfx then
+  let endPos := stripLineEnd wire
+  if endPos == wire.len then
     return err ()
-  let endPos := findBannerEnd wire
   if endPos ≤ bannerPrefixLen then
     return err ()
-  let bodyLen := endPos - bannerPrefixLen
-  let mut softLen := bodyLen;
-  let mut hasComments := false;
-  let mut okBanner := true
-  for i in 0...<min bodyLen bannerLineBodyMax
-      invariant pref _ =>
-      (okBanner' = false → bannerSpec wire.toList = none) ∧
-        (okBanner' = true →
-          (hasComments' = false →
-              softLen' = bodyLen ∧
-                (((wire.toList.drop bannerPrefixLen).take bodyLen).take
-                        (min pref.length bodyLen)).all
-                    isSoftwareByte =
-                  true) ∧
-            (hasComments' = true →
-              1 ≤ softLen' ∧
-                softLen' < min pref.length bodyLen ∧
-                ((wire.toList.drop bannerPrefixLen).take bodyLen)[softLen']? = some 0x20 ∧
-                (((wire.toList.drop bannerPrefixLen).take bodyLen).take softLen').all
-                    isSoftwareByte =
-                  true ∧
-                ((((wire.toList.drop bannerPrefixLen).take bodyLen).take
-                            (min pref.length bodyLen)).drop
-                        (softLen' + 1)).all
-                    isCommentByte =
-                  true)) do
-    if okBanner then
-      let b := wire[bannerPrefixLen + i]
-      if !hasComments then
-        if b == ' ' then
-          if i == 0 then
-            okBanner := false
-          else
-            hasComments := true
-            softLen := i
-        else if !isSoftByte b then
-          okBanner := false
-      else if !isCommByte b then
-        okBanner := false
-  if !okBanner then
+  let line := &wire[0...<endPos]
+  let isSsh := sliceStartsWith line (&"SSH-2.0-")
+  if !isSsh then
     return err ()
-  out := ⟨softLen, bodyLen, hasComments⟩;
+  let body := &wire[bannerPrefixLen...<endPos]
+  let sp := findByte body ' '
+  if sp == 0 then
+    return err ()
+  let soft := &body[0...<sp]
+  if !allBytesInRange soft 0x21 0x7e then
+    return err ()
+  let dash := findByte soft '-'
+  if dash != soft.len then
+    return err ()
+  let hasComments := sp < body.len
+  if hasComments then
+    let comm := &body[sp + 1...<body.len]
+    if !allBytesInRange comm 0x20 0x7e then
+      return err ()
+  out := ⟨sp, body.len, hasComments⟩
   return ok ()
 
 mp prove parseBanner by
   mp_vcgen
   all_goals
-    ((try have := wire.bounded); (try obtain ⟨rfl, -⟩ := Range.split_usize hsplit);
-     (try
-         simp only [parseBanner.Post, isSsh20Prefix.Pre, isSsh20Prefix.Post, findBannerEnd.Pre,
-           findBannerEnd.Post, isSoftByte.Pre, isSoftByte.Post, isCommByte.Pre, isCommByte.Post,
-           BannerSpan.spec, Slice.len, Slice.toVector, vec_toArray_toList, length_range_usize,
-           List.length_append, List.length_singleton, Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq,
-           Nat.zero_add, bannerPrefixLen, decide_eq_true_eq, Bool.not_eq_true', Bool.not_eq_true,
-           Bool.not_eq_false, eq_self, true_and, ↓reduceIte, UInt8.ofNat_toNat] at *);
-     (try simp only [Vector.getElem_mk, List.getElem_toArray] at *); (try dsimp only at *))
-  mp_case obligation =>
-    exfalso; (try cases hasComments') <;> simp_all <;> try omega
-  mp_case pre =>
-    first
-    | exact trivial
-    | (simp_all; try omega)
-  mp_case loop_entry =>
-    simp [List.length_nil, List.take_zero]; (all_goals (intro h; cases h))
-  mp_case post =>
-    (repeat' apply And.intro);
-    all_goals
+    try
+      simp only [stripLineEnd.Pre, stripLineEnd.Post, sliceStartsWith.Pre, sliceStartsWith.Post,
+        findByte.Pre, findByte.Post, allBytesInRange.Pre, allBytesInRange.Post, BannerSpan.spec,
+        ssh20Prefix, bannerPrefixLen, bannerMaxLen, bannerLineBodyMax, Slice.len, Slice.toVector,
+        Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq, Nat.zero_add, Nat.sub_zero, Nat.reduceEqDiff,
+        false_and, decide_eq_true_eq, beq_iff_eq, eq_self, true_and, ↓reduceIte] at *
+  all_goals try exact trivial
+  all_goals try have := wire.bounded
+  all_goals try have := sizeMax_eq
+  all_goals
+    try simp only [Vector.toList_mk, Vector.length_toList, List.length_cons, List.length_nil] at *
+  all_goals try simp only [‹_ = wire.toList›] at *
+  all_goals try omega
+  all_goals
+    try
+      exfalso
+      try simp only [decide_eq_false_iff_not, decide_eq_true_eq] at *
       first
-      | trivial
       | omega
-      | (intro _; trivial)
-      | (intro h; cases h; done)
-      | (intro _ h; cases h; done)
-      | (intro _; apply bannerSpec_none_bad_hdr; left; omega)
-      | (intro _; apply bannerSpec_none_bad_hdr; right; left; omega)
-      |
-        (intro _; have _hp := h_isSsh20Prefix.2 (by assumption); apply bannerSpec_none_bad_hdr;
-         right; right; simp_all)
-      |
-        (intro _; apply bannerSpec_none_bad_end;
-         have _hxw : x.toList = wire.toList := (by assumption); rw [_hxw] at h_findBannerEnd;
-         by_cases hz : r = 0; exact Or.inl (h_findBannerEnd.2.1.mp hz);
-         exact
-           Or.inr
-             ⟨wire.toList.take r, h_findBannerEnd.2.2 (by omega), by
-               simp [bannerPrefixLen] <;> omega⟩)
-  mp_case loop_exit =>
-    (repeat' apply And.intro);
-    all_goals
-      first
-      | trivial
-      | (intro h; cases h; done)
-      | (intro _ h; cases h; done)
-      | (simp_all; try omega; done)
-      | skip
-  mp_case
-    loop_exit.i.else.else.else.else.else.left.left =>
-    have hpfx : wire.toList.take 8 = ssh20Prefix :=
-      (by
+      | (have := len_le_of_findByte h_findByte.1 h_findByte.2.1 (by assumption); omega)
+  all_goals
+    try
+      (constructor; rotate_left 1;
+       (intro _ h;
         first
-        | exact h_isSsh20Prefix
-        | (have _ := h_isSsh20Prefix.1 (by simp_all); simp_all))
-    have hst : stripBannerEnd wire.toList = some (wire.toList.take r) :=
-      (by
-        have _ := h_findBannerEnd.2.2 (by omega); simp_all)
-    have _hr : r + 1 ≤ wire.toList.length := h_findBannerEnd.1;
-    have ⟨_hs1, _hs2, _hs3, _hs4⟩ :
-      1 ≤ softLen' ∧ softLen' ≤ r - 8 ∧ r ≤ 254 ∧ (hasComments' = true → softLen' + 1 ≤ r - 8) :=
-      (by assumption)
-    have _hlen : (List.take (r - 8) (List.drop 8 wire.toList)).length = r - 8 :=
-      List.length_take_of_le
-        (by
-          simp only [List.length_drop]; omega)
-    rw [show
-        List.take softLen' (List.drop 8 wire.toList) =
-          List.take softLen' (List.take (r - 8) (List.drop 8 wire.toList))
-        by rw [List.take_take, Nat.min_eq_left (by omega)],
-      bannerSpec_of_line
-        (by
-          simp [bannerMaxLen]; omega)
-        (by
-          simp [bannerPrefixLen]; omega)
-        hst hpfx]
-    apply
-      bannerBodySpec_of_parts
-        (by
-          rw [_hlen, bannerLineBodyMax]; omega)
-        (by omega)
-        (by
-          rw [_hlen]; omega)
-        (fun h => by
-          rw [_hlen]; have := hinv.1 h; simp_all)
-        (fun h =>
-          ⟨by
-            rw [_hlen]; exact _hs4 h, by
-            have _ := hinv.2 h; simp_all⟩)
-        (by cases hasComments' <;> simp_all [List.take_take])
-        (by cases hasComments' <;> simp_all [List.take_take])
-  mp_case loop_step.i.else.else.else.else.else.else =>
-    exact ⟨fun _ => hinv.1 ‹okBanner' = false›, fun h => absurd h (by simp [‹okBanner' = false›])⟩
-  mp_case loop_step.i.else.else.else.else.then =>
-    have _h_r_le : r ≤ 254 :=
-      (by
-        simp_all; omega);
-    rw [Nat.min_eq_right (by omega : r - 8 ≤ 246),
-      Nat.min_eq_right (by omega : r - 8 ≤ pref.length)] at *;
-    exact hinv
-  mp_case
-    loop_step.i.else.else.else.else.else.then =>
-    first
-    | (rename_i endPos _ _ _ _ _ _; have _ : endPos + 1 ≤ x.toList.length := h_findBannerEnd.1)
-    | (obtain ⟨endPos, heq⟩ : ∃ n, r = n := ⟨r, rfl⟩; subst r)
-    have _h_r_le : endPos ≤ 254 :=
-      (by
-        simp_all; omega);
-    have hpfx : wire.toList.take 8 = ssh20Prefix :=
-      (by
-        have _ := h_isSsh20Prefix.1 (by simp_all); simp_all)
-    have hst : stripBannerEnd wire.toList = some (wire.toList.take endPos) :=
-      (by
-        have _ := h_findBannerEnd.2.2 (by omega); simp_all)
-    have hsp : bannerSpec wire.toList = bannerBodySpec ((wire.toList.drop 8).take (endPos - 8)) :=
-      bannerSpec_of_line
-        (by
-          simp [bannerMaxLen]; omega)
-        (by
-          simp [bannerPrefixLen]; omega)
-        hst hpfx
-    have hgi :
-      ((wire.toList.drop 8).take (endPos - 8))[pref.length]? = some wire.toList[8 + pref.length] :=
-      (by
-        rw [List.getElem?_take, if_pos (by omega), List.getElem?_drop,
-          List.getElem?_eq_getElem (by omega)])
-    have hge :
-      ((wire.toList.drop 8).take (endPos - 8))[pref.length]'(by
-            simp; omega) =
-        wire.toList[8 + pref.length] :=
-      (by simp [List.getElem_take, List.getElem_drop])
-    rw [Nat.min_eq_left (by omega : pref.length ≤ endPos - 8)] at hinv;
-    rw [Nat.min_eq_left (by omega : pref.length + 1 ≤ endPos - 8)]; constructor
-  mp_case loop_step.i.else.else.else.else.else.then.then.then.then.left
-    loop_step.i.else.else.else.else.else.then.then.else.then.left =>
-    intro _; rw [hsp]; have ⟨_, hs2⟩ := (hinv.2 ‹okBanner' = true›).1 ‹hasComments' = false›;
-    apply
-      bannerBodySpec_none_of_bad (i := pref.length)
-        (by
-          simp; try omega)
-        hs2
-        (by
-          rw [hge]; simp_all [isSoftwareByte, beq_iff_eq])
-        (by
-          rw [hge]; intro h0; (try rw [h0] at hge); simp_all [beq_iff_eq])
-  mp_case loop_step.i.else.else.else.else.else.then.then.then.else.left
-    loop_step.i.else.else.else.else.else.then.then.else.else.left
-    loop_step.i.else.else.else.else.else.then.else.else.left =>
-    intro _; exact hinv.1 ‹okBanner' = false›
-  mp_case loop_step.i.else.else.else.else.else.then.else.then.left =>
-    intro _; rw [hsp];
-    have ⟨_, _, hc3, hc4, _⟩ := (hinv.2 ‹okBanner' = true›).2 ‹hasComments' = true›;
-    apply
-      bannerBodySpec_none_of_bad_comm (sl := softLen') (i := pref.length) (by omega)
-        (by
-          simp; try omega)
-        hc3 hc4;
-    rw [hge]; simp_all
-  mp_case loop_step.i.else.else.else.else.else.then.then.then.then.right
-    loop_step.i.else.else.else.else.else.then.then.else.then.right
-    loop_step.i.else.else.else.else.else.then.else.then.right =>
-    intro h; cases h
-  mp_case loop_step.i.else.else.else.else.else.then.then.then.else.right =>
-    intro _; refine ⟨fun h => absurd h (by decide), fun _ => ?_⟩;
-    have ⟨_, hs2⟩ := (hinv.2 ‹okBanner' = true›).1 ‹hasComments' = false›;
-    have hne0 : 1 ≤ pref.length :=
-      (by
-        cases pref with
-        | nil => simp at *
-        | cons => simp);
-    exact
-      ⟨hne0, by omega, by rw [hgi, show wire.toList[8 + pref.length] = 32 by simp_all [beq_iff_eq]],
-        hs2, by
-        rw [List.drop_of_length_le
-              (by
-                simp [List.length_take]; try omega)] <;>
-          try rfl⟩
-  mp_case loop_step.i.else.else.else.else.else.then.then.else.else.right =>
-    intro _; have ⟨hs1, hs2⟩ := (hinv.2 ‹okBanner' = true›).1 ‹hasComments' = false›;
-    refine
-      ⟨fun _ => ⟨hs1, ?_⟩, fun h =>
-        (by
-          rw [‹hasComments' = false›] at h; cases h)⟩;
-    rw [List.take_add_one, hgi, Option.toList_some, List.all_append];
-    refine Bool.and_eq_true_iff.mpr ⟨hs2, ?_⟩; simp_all
-  mp_case loop_step.i.else.else.else.else.else.then.else.else.right =>
-    intro _; have ⟨hc1, _, hc3, hc4, hc5⟩ := (hinv.2 ‹okBanner' = true›).2 ‹hasComments' = true›;
-    exact
-      ⟨fun h =>
-        (by
-          rw [‹hasComments' = true›] at h; cases h),
-        fun _ =>
-        ⟨hc1, by omega, hc3, hc4,
-          take_add_one_drop_all (by omega) (by simp <;> omega) rfl hc5 (by simp_all)⟩⟩
+        | exact trivial
+        | rfl
+        | cases h))
+  first
+  | done
+  | ( mp_case post.then =>
+        constructor
+        · intro h; cases h
+        · intro _; exact bannerSpec_none_bad_hdr (Or.inr (Or.inl (by omega)))
+      mp_case post.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _; exact bannerSpec_none_bad_hdr (Or.inl (by omega))
+      mp_case post.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          apply bannerSpec_none_bad_end
+          by_cases h10 :
+            wire.toList.length > 0 ∧
+              wire.toList[wire.toList.length - 1]?.map UInt8.toNat = some 10
+          · by_cases h13 :
+              wire.toList.length > 1 ∧
+                wire.toList[wire.toList.length - 2]?.map UInt8.toNat = some 13
+            · have := (h_stripLineEnd.2.1 h10).1 h13; omega
+            · have := (h_stripLineEnd.2.1 h10).2 h13; omega
+          · left
+            simp only [stripBannerEnd]
+            split
+            · exfalso; apply h10; exact ⟨by omega, by simp_all⟩
+            · split
+              · exfalso; apply h10; exact ⟨by omega, by simp_all⟩
+              · rfl
+      mp_case post.else.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          apply bannerSpec_none_bad_end
+          exact
+            Or.inr
+              ⟨wire.toList.take r,
+                stripBannerEnd_of_pos (by omega) h_stripLineEnd.2.1 h_stripLineEnd.2.2, by
+                simp [bannerPrefixLen]; omega⟩
+      mp_case post.else.else.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          apply bannerSpec_none_bad_hdr
+          right; right
+          intro htake
+          have htrue : r = true := by
+            rw [h_sliceStartsWith, isPrefixOf_iff_take]
+            simp_all [beq_iff_eq, List.drop_zero, List.take_take]
+            constructor
+            · omega
+            · rw [Nat.min_eq_left (by omega)]
+              simpa [bannerPrefixLen, ssh20Prefix] using htake
+          simp [htrue] at h_then
+      all_goals
+        have hst := stripBannerEnd_of_pos (by omega) h_stripLineEnd.2.1 h_stripLineEnd.2.2
+        have hpfx :=
+          take_ssh20_of_slice hst
+            (by
+              simp [bannerPrefixLen]; omega)
+            (by omega) (by assumption) (by assumption)
+            (h_sliceStartsWith.mp (bool_true_of_not_bang h_else_5))
+        have hspec :=
+          bannerSpec_of_findByte
+            (by
+              simp [bannerMaxLen]; omega)
+            (by
+              simp [bannerPrefixLen]; omega)
+            hst hpfx (by assumption) h_findByte.2.1
+      mp_case post.else.else.else.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          rw [hspec]
+          exact
+            bannerBodySpec_none_of_zero h_findByte.2.1 (by assumption) (by omega) (by omega)
+              (by assumption)
+      all_goals have hsplit := splitSpace_eq_of_takeWhile h_findByte.2.1 h_findByte.1
+      mp_case post.else.else.else.else.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          rw [hspec]
+          apply bannerBodySpec_none_of_bad_soft h_findByte.2.1 h_findByte.1
+          simp_all [List.all_eq_true, isSoftwareByte, List.take_take]
+          obtain ⟨x, hx, hbad⟩ := h_allBytesInRange
+          exact ⟨x, hx, fun h1 h2 => absurd (hbad h1) (by omega)⟩
+      mp_case post.else.else.else.else.else.else.else.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          rw [hspec]
+          have hdash := h_findByte_2.2.2 (by try simp_all [bne_iff_ne]; omega)
+          obtain ⟨d, hd, hdeq⟩ := Option.map_eq_some_iff.mp hdash
+          have hd45 : d = 45 := UInt8.toNat_inj.mp hdeq
+          subst hd45
+          have hmem : (45 : UInt8) ∈ _ := List.mem_of_getElem? hd
+          apply bannerBodySpec_none_of_bad_soft h_findByte.2.1 h_findByte.1
+          simp_all [List.all_eq_true, isSoftwareByte, List.take_take]
+          exact ⟨45, hmem, by decide⟩
+      mp_case post.else.else.else.else.else.else.else.else.then.then =>
+        constructor
+        · intro h; cases h
+        · intro _
+          rw [hspec]
+          apply
+            bannerBodySpec_none_of_bad_comm' h_findByte.2.1
+              (by try simp_all [List.length_take]; omega)
+          simp_all [List.all_eq_true, isCommentByte, List.drop_take]
+      all_goals
+        have hmax :=
+          body_len_le_max h_findByte.2.1 (by assumption)
+            (by
+              simp [bannerLineBodyMax]; omega)
+        have hsoft_all :=
+          all_software_of_range h_findByte.2.1 (by assumption)
+            (by
+              rw [← h_findByte_2.2.1]; try simp only [bne_iff_ne] at *; omega)
+            (h_allBytesInRange.mp (bool_true_of_not_bang (by assumption))) (by assumption)
+            (by assumption) (len_le_of_findByte h_findByte.1 h_findByte.2.1 (by assumption))
+      mp_case post.else.else.else.else.else.else.else.else.then.else =>
+        constructor
+        · intro _
+          rw [hspec]
+          have hcomm := sp_lt_body_of_lt h_findByte.2.1 (by assumption) (by omega) (by omega)
+          have hsp_eq := getElem_of_takeWhile_length_lt h_findByte.2.1 hcomm
+          have hcomm_all :=
+            all_comment_of_range h_findByte.2.1 (by assumption)
+              (h_allBytesInRange_2.mp (bool_true_of_not_bang (by assumption))) (by assumption)
+          refine
+            ⟨_,
+              bannerBodySpec_of_parts (hc := true) hmax (by omega) h_findByte.1
+                (fun h => by cases h)
+                (fun _ => ⟨hcomm, by rw [List.getElem?_eq_getElem hcomm, hsp_eq]⟩) hsoft_all
+                hcomm_all,
+              ?_⟩
+          simp only [↓reduceIte]
+          exact bannerSpec_mk_eq_true hcomm (by assumption) (by omega)
+        · intro h; cases h
+      mp_case post.else.else.else.else.else.else.else.else.else =>
+        constructor
+        · intro _
+          rw [hspec]
+          have hr1_eq :=
+            sp_eq_body_of_ge h_findByte.2.1 (by assumption) (by omega) h_findByte.1 (by omega)
+          refine
+            ⟨_,
+              bannerBodySpec_of_parts (hc := false) hmax (by omega) h_findByte.1 (fun _ => hr1_eq)
+                (fun h => by cases h) hsoft_all rfl,
+              ?_⟩
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          exact bannerSpec_mk_eq_false hr1_eq (by assumption) (by omega)
+        · intro h; cases h)
 
-private theorem take8_sets (l : List UInt8) (h : 8 ≤ l.length) (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) :
-    ((((((((l.set 0 b0).set 1 b1).set 2 b2).set 3 b3).set 4 b4).set 5 b5).set 6 b6).set 7 b7).take
-        8 =
-      [b0, b1, b2, b3, b4, b5, b6, b7] := by
-  rcases l with _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩⟩⟩⟩⟩⟩ <;>
-    first
-    | (exfalso; simp at h; done)
-    | rfl
+-- Format `body` into `out` as `SSH-2.0-<body>\r\n`,
+-- returning the written length or `err` if `out` is too small.
+private theorem copySlice_take_zero (before after rhs : List UInt8)
+    (hlen : after.length = before.length) (hle : rhs.length ≤ before.length)
+    (h1 : ∀ j < 0, after[j]? = before[j]?) (h2 : ∀ j < rhs.length, after[j]? = rhs[j]?) :
+    after.take rhs.length = rhs := by
+  simpa using copySlice_take before after rhs 0 hlen (by simpa using hle) h1 (by simpa using h2)
 
-set_option mp.autoProve false in
-private mp def writeBannerPrefix (out : &mut [UInt8]) requires bannerPrefixLen ≤ out.len ensures
-  out'.toList.take bannerPrefixLen = ssh20Prefix : Unit := do
-  out[0] := 'S';
-  out[1] := 'S';
-  out[2] := 'H';
-  out[3] := '-';
-  out[4] := '2';
-  out[5] := '.';
-  out[6] := '0';
-  out[7] := '-'
-
-mp prove writeBannerPrefix by
-  mp_vcgen;
-  all_goals
-    (have := out.bounded; have := out.toVector.size_toArray;
-     simp_all [writeBannerPrefix.Pre, writeBannerPrefix.Post, Slice.len, Slice.toVector,
-       ssh20Prefix, sizeMax])
-  all_goals
-    first
-    | omega
-    | (apply take8_sets; omega)
-
--- Format `body` into `out` as `SSH-2.0-<body>\r\n`, returning the written length or `err` if `out` is too small.
 set_option mp.autoProve false in
 public mp def atomic formatBanner (body : &[UInt8]) (out : &mut [UInt8]) requires
   ∃ b : BannerSpec, b.Wf ∧ body.toList = bannerBodyBytes b ensures
@@ -1544,64 +1335,103 @@ public mp def atomic formatBanner (body : &[UInt8]) (out : &mut [UInt8]) require
       result = ok n →
         n ≤ bannerMaxLen ∧
           ∃ b : BannerSpec,
-            b.Wf ∧ body.toList = bannerBodyBytes b ∧ out'.toList.take n = encodeBannerSpec b) ∧
+            b.Wf ∧ body.toList = bannerBodyBytes b ∧
+              out'.toList.take n = encodeBannerSpec b) ∧
     (result = err () → out.len < 10 + body.len) :
   Result Unit usize := do
-  let total := 10 + body.len;
+  let total := 10 + body.len
   if out.len < total then
     return err ()
-  writeBannerPrefix (&mut out);
-  copyBytes (&mut out) 8 body;
-  out[8 + body.len] := '\r';
-  out[9 + body.len] := '\n';
+  copySlice (&mut out) 0 (&"SSH-2.0-")
+  copySlice (&mut out) 8 body
+  out[8 + body.len] := '\r'
+  out[9 + body.len] := '\n'
   return ok total
 
 mp prove formatBanner by
   mp_vcgen
   all_goals
-    ((try have := body.bounded); (try have := out.bounded);
-     (try rcases ‹formatBanner.Pre _ _› with ⟨b, hwf, hbody⟩);
-     (try have := encodeBannerSpec_bounds hwf); (try simp only [Slice.toList_ofVector] at *);
-     (try
-         simp only [formatBanner.Post, writeBannerPrefix.Pre, writeBannerPrefix.Post, copyBytes.Pre,
-           copyBytes.Post, Slice.len, Slice.toVector, Vector.toList_set, Vector.length_toList,
-           encodeBannerSpec, List.length_append, List.length_cons, List.length_nil, Scalar.bound,
-           sizeMax, Scalar.toNat, id_eq, bannerPrefixLen, bannerMaxLen, Nat.zero_add, Nat.sub_zero,
-           decide_eq_true_eq, Result.ok.injEq, eq_self, true_and, ↓reduceIte] at *);
-     (try dsimp only at *))
-  mp_case obligation =>
-    exfalso; simp_all; try omega
-  all_goals repeat' apply And.intro
+    try
+      simp only [formatBanner.Pre, formatBanner.Post, copySlice.Pre, copySlice.Post, ssh20Prefix,
+        encodeBannerSpec, bannerPrefixLen, bannerMaxLen, Slice.len, Slice.toVector,
+        Slice.toList_ofVector, Vector.toList_set, Vector.toList_mk, Vector.length_toList,
+        Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq, Nat.zero_add, Nat.sub_zero,
+        decide_eq_true_eq, decide_eq_false_iff_not, Nat.not_lt, eq_self, true_and, and_true,
+        ↓reduceIte] at *
+  all_goals try exact trivial
+  all_goals try have := body.bounded
+  all_goals try have := out.bounded
+  all_goals try have := sizeMax_eq
   all_goals
-    first
-    | trivial
-    | (intro _; trivial)
-    | (intro h; cases h; done)
-    | (intro _ h; cases h; done)
-    | (intro _; simp_all; try omega; done)
-    | (simp_all; try omega; done)
-  mp_case post.else.left.left =>
-    intro hn; subst hn;
-    refine
-      ⟨by
-        simp_all [ssh20Prefix]; try omega, b, hwf, by simp_all, ?_⟩;
-    have _hl : (bannerBodyBytes b).length + 10 ≤ out.toList.length :=
-      (by
-        simp_all [ssh20Prefix]; try omega);
-    have hbl : ∀ {n} {v : Vector UInt8 n}, v.toList.length = n := (fun {n} {v} => by simp);
-    rw [show 10 + (bannerBodyBytes b).length = (9 + (bannerBodyBytes b).length) + 1 by omega,
-      take_set_succ _
-        (by
-          rw [List.length_set, hbl]; simp_all; try omega),
-      show 9 + (bannerBodyBytes b).length = (8 + (bannerBodyBytes b).length) + 1 by omega,
-      take_set_succ _
-        (by
-          rw [hbl]; simp_all; try omega)];
-    simp_all [ssh20Prefix, List.append_assoc]
+    try (
+        obtain ⟨b, hwf, hbody⟩ := h_pre
+        have hblen := congrArg List.length hbody
+        have hb := encodeBannerSpec_bounds hwf
+        simp only [encodeBannerSpec, ssh20Prefix, bannerMaxLen, List.length_append,
+          List.length_cons, List.length_nil] at hb)
+  all_goals try dsimp only at *
+  all_goals try simp only [‹_ = ([83, 83, 72, 45, 50, 46, 48, 45] : List UInt8)›] at *
+  all_goals try simp only [List.length_cons, List.length_nil] at *
+  all_goals try simp only [‹_ = out.toList›]
+  all_goals try simp only [‹_ = body.toList›]
+  all_goals try simp only [‹_ = a.toList›]
+  all_goals try simp only [Vector.length_toList, and_true] at *
+  all_goals try omega
+  all_goals
+    try
+      exfalso
+      try simp only [decide_eq_false_iff_not, decide_eq_true_eq] at *
+      first
+      | omega
+      | (have := len_le_of_findByte h_findByte.1 h_findByte.2.1 (by assumption); omega)
+  all_goals
+    try
+      (constructor; rotate_left 1;
+       (intro _ h;
+        first
+        | exact trivial
+        | rfl
+        | cases h))
+  first
+  | done
+  | ( mp_case post.then =>
+        constructor
+        · intro _ h; cases h
+        · intro _; omega
+      constructor
+      · intro n hn
+        cases hn
+        refine ⟨by omega, b, hwf, hbody, ?_⟩
+        have hpfx :=
+          (fun hlen h0 h1 =>
+              copySlice_take_zero out.toList _ [0x53, 0x53, 0x48, 0x2d, 0x32, 0x2e, 0x30, 0x2d] hlen
+                h0 h1 h_copySlice.2)
+            (by simp_all [Vector.length_toList])
+            (by
+              simp [List.length_cons, List.length_nil]; omega)
+            (fun _ hj => by omega)
+        have hbody' :=
+          (fun hlen h0 => copySlice_take _ _ _ 8 hlen h0 h_copySlice_2.1 h_copySlice_2.2)
+            (by simp_all [Vector.length_toList])
+            (by
+              simp_all [bannerPrefixLen]; omega)
+        have h8 :
+          a.toList.take (8 + body.toList.length) =
+            [83, 83, 72, 45, 50, 46, 48, 45] ++ body.toList := by
+          simp_all [List.nil_append]
+        rw [show 10 + body.toList.length = (9 + body.toList.length) + 1 by omega, List.take_add_one,
+          List.getElem?_set_self (by simp_all [Vector.length_toList] <;> omega), List.take_set,
+          List.set_eq_of_length_le (by simp_all <;> omega),
+          show 9 + body.toList.length = (8 + body.toList.length) + 1 by omega, List.take_add_one,
+          List.getElem?_set_self (by simp_all [Vector.length_toList] <;> omega), List.take_set,
+          List.set_eq_of_length_le (by simp_all <;> omega), h8, hbody, List.append_assoc]
+        try rfl
+      · intro h; cases h)
 
 /-! ## Binary packet codec implementations -/
 
--- Compute the minimum RFC 4253 padding length (at least 4) for `payloadLen` bytes so the packet aligns to 8 bytes.
+-- Compute the minimum RFC 4253 padding length (at least 4)
+-- for `payloadLen` bytes so the packet aligns to 8 bytes.
 set_option mp.autoProve false in
 public mp def minPadForLen (payloadLen : usize) requires payloadLen ≤ maxPayloadLen ensures
   result = minPadFor payloadLen : usize := 11 - payloadLen % 8
@@ -1635,7 +1465,8 @@ public mp def atomic encodePacket (payload : &[UInt8]) (padding : &[UInt8])
           PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∧
           out'.toList.take n = encodePacketSpec ⟨payload.toList, padding.toList⟩) ∧
     (result = err () →
-      ¬PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∨ out.len < 5 + payload.len + padding.len) :
+      ¬PacketSpec.Wf ⟨payload.toList, padding.toList⟩ ∨
+        out.len < 5 + payload.len + padding.len) :
   Result Unit usize := do
   if padding.len < minPaddingLen then
     return err ()
@@ -1659,80 +1490,114 @@ public mp def atomic encodePacket (payload : &[UInt8]) (padding : &[UInt8])
   out[2] := (v >>> 8 &&& 255).toUInt8;
   out[3] := (v &&& 255).toUInt8;
   out[4] := padding.len.toUInt8
-  copyBytes (&mut out) 5 payload;
-  copyBytes (&mut out) (5 + payload.len) padding;
+  copySlice (&mut out) 5 payload
+  copySlice (&mut out) (5 + payload.len) padding
   return ok totalLen
 
 mp prove encodePacket by
   mp_vcgen
+  all_goals mp_norm
   all_goals
-    ((try have := payload.bounded); (try have := padding.bounded); (try have := out.bounded);
-     (try
-         simp only [encodePacket.Post, copyBytes.Pre, copyBytes.Post, encodePacketSpec,
-           Slice.toList_ofVector, Vector.length_toList, Slice.len, Slice.toVector, Scalar.bound,
-           sizeMax_eq, Scalar.toNat, id_eq, PacketSpec.Wf, Vector.toList_set, Nat.sub_zero,
-           decide_eq_true_eq, bne_iff_ne, eq_self, true_and, ↓reduceIte] at *);
-     (try dsimp only at *))
-  mp_case pre => simp_all <;> try omega
-  mp_case obligation =>
-    exfalso; (try simp_all [and_255_lt]) <;> omega
-  all_goals repeat' apply And.intro
+    try
+      simp only [encodePacket.Post, copySlice.Pre, copySlice.Post, encodePacketSpec, PacketSpec.Wf,
+        Slice.len, Vector.toList_set, Vector.toList_mk, Vector.length_toList, bne_iff_ne, eq_self,
+        Nat.sub_zero, true_and, ↓reduceIte, UInt64.toNat_ofNat', UInt64.toNat_and, minPaddingLen,
+        maxPaddingLen, minPacketLen, maxPacketLen, packetBlockSize] at *
+  all_goals try trivial
+  all_goals try have := payload.bounded
+  all_goals try have := padding.bounded
+  all_goals try have := out.bounded
+  all_goals try have := sizeMax_eq
+  all_goals try simp only [‹_ = payload.toList›] at *
+  all_goals try simp only [‹_ = padding.toList›] at *
+  all_goals try simp only [‹_ = out.toList›] at *
+  all_goals
+    try
+      have hlen :=
+        congrArg List.length
+          ‹_ = List.set (List.set (List.set (List.set
+            (List.set out.toList _ _) _ _) _ _) _ _) _ _›
+      simp only [List.length_set] at hlen
+  all_goals
+    try
+      have hlen_vec :
+          ∀ {n} {v : Vector UInt8 n} {l : List UInt8}, l = v.toList → l.length = n := by
+        intro _ _ _ h; subst h; simp [Vector.length_toList]
+      have := hlen_vec ‹_ = Vector.toList _›
+  all_goals try simp only [Vector.length_toList] at *
+  all_goals try omega
+  all_goals
+    try
+      exact absurd ‹256 ≤ _›
+        (Nat.not_le_of_lt (Nat.lt_of_le_of_lt Nat.and_le_right (by decide)))
+  mp_case post.else.else.else.else.else.else.else =>
+    constructor
+    · constructor
+      · intro n hn; cases hn
+        let v : UInt64 := UInt64.ofNat (1 + payload.toList.length + padding.toList.length)
+        have hv : v.toNat = 1 + payload.toList.length + padding.toList.length := by
+          simp [v, UInt64.toNat_ofNat',
+            Nat.mod_eq_of_lt
+                (by omega : 1 + payload.toList.length + padding.toList.length < 2 ^ 64)]
+        have h5 :
+          (((((out.toList.set 0
+                                  (UInt64.ofNat
+                                          (1 + payload.toList.length + padding.toList.length) >>>
+                                        24 &&&
+                                      255).toUInt8).set
+                              1
+                              (UInt64.ofNat (1 + payload.toList.length + padding.toList.length) >>>
+                                    16 &&&
+                                  255).toUInt8).set
+                          2
+                          (UInt64.ofNat (1 + payload.toList.length + padding.toList.length) >>>
+                                8 &&&
+                              255).toUInt8).set
+                      3
+                      (UInt64.ofNat (1 + payload.toList.length + padding.toList.length) &&&
+                          255).toUInt8).set
+                  4 (UInt8.ofNat padding.toList.length)).take
+              5 =
+            encodeU32 (1 + payload.toList.length + padding.toList.length) ++
+              [UInt8.ofNat padding.toList.length] := by
+          rw [take5_sets _ (by omega), encodeU32, ← hv, encodeBE_four]
+          simp [UInt64.ofNat_toNat]
+        have hpay :=
+          copySlice_take _ _ payload.toList 5 (by try simp only [Vector.length_toList]) (by omega)
+            h_copySlice.1 h_copySlice.2
+        have hpad :=
+          copySlice_take _ _ padding.toList (5 + payload.toList.length)
+            (by try simp only [Vector.length_toList]) (by omega) h_copySlice_2.1 h_copySlice_2.2
+        refine
+          ⟨by omega, by omega, by omega, by omega,
+            ⟨by omega, by omega, by omega, by omega, by omega⟩, ?_⟩
+        try rw [‹a.toList = _›]
+        rw [show
+            4 + (1 + payload.toList.length + padding.toList.length) =
+              5 + payload.toList.length + padding.toList.length
+            from by omega]
+        clear h_copySlice h_copySlice_2 h_pre
+        simp only [List.append_assoc] at h5 hpay hpad ⊢
+        grind
+      · intro h; cases h
+    · intro _ h; cases h
   all_goals
     first
-    | trivial
-    | (intro _; trivial)
-    | (intro h; cases h; done)
-    | (intro _ h; cases h; done)
+    | omega
+    | decide
     |
-      (intro _; left;
-       simp only [minPaddingLen, maxPaddingLen, minPacketLen, maxPacketLen, packetBlockSize] at *;
-       omega)
-    | (intro _; right; omega)
-    | (simp_all; try omega; done)
-    | skip
-  mp_case
-    post.else.else.else.else.else.else.else.left.left =>
-    let v : UInt64 := 1 + UInt64.ofNat payload.toList.length + UInt64.ofNat padding.toList.length
-    have hv : v.toNat = 1 + payload.toList.length + padding.toList.length := by
-      simp [v, UInt64.toNat_add, UInt64.toNat_ofNat',
-        Nat.mod_eq_of_lt (by omega : 1 + payload.toList.length < 2 ^ 64),
-        Nat.mod_eq_of_lt (by omega : payload.toList.length < 2 ^ 64),
-        Nat.mod_eq_of_lt (by omega : padding.toList.length < 2 ^ 64),
-        Nat.mod_eq_of_lt (by omega : 1 + payload.toList.length + padding.toList.length < 2 ^ 64)]
-    have hb3 :
-      (1 + UInt8.ofNat payload.toList.length + UInt8.ofNat padding.toList.length &&& 255) =
-        (v &&& 255).toUInt8 := by
-      apply UInt8.toNat_inj.mp; simp [v, UInt8.toNat_and, UInt8.toNat_add, UInt8.toNat_ofNat']
-    have h5 :
-      (((((out.toList.set 0 ((v >>> 24).toUInt8 &&& 255)).set 1 ((v >>> 16).toUInt8 &&& 255)).set 2
-                      ((v >>> 8).toUInt8 &&& 255)).set
-                  3
-                  (1 + UInt8.ofNat payload.toList.length + UInt8.ofNat padding.toList.length &&&
-                    255)).set
-              4 (UInt8.ofNat padding.toList.length)).take
-          5 =
-        encodeU32 (1 + payload.toList.length + padding.toList.length) ++
-          [UInt8.ofNat padding.toList.length] := by
-      rw [take5_sets _ (by omega), encodeU32, ← hv, encodeBE_four];
-      simp only [toUInt8_and_255, hb3]; rfl
-    refine
-      ⟨by omega, by
-        simp only [minPacketLen, maxPacketLen, packetBlockSize]; omega, ?_⟩;
-    rw [show
-        4 + (1 + payload.toList.length + padding.toList.length) =
-          5 + payload.toList.length + padding.toList.length
-        by omega,
-      h_copyBytes_2,
-      show
-        List.take 5 (((((out.toList.set 0 _).set 1 _).set 2 _).set 3 _).set 4 _) =
-          encodeU32 (1 + payload.toList.length + padding.toList.length) ++
-            [UInt8.ofNat padding.toList.length]
-        from (by simpa [v] using h5),
-      List.append_assoc, List.singleton_append]
+      (constructor;
+       (constructor; (intro _ h; cases h);
+        (intro _;
+         first
+         | (left; omega)
+         | (right; omega)));
+       (intro _ _; trivial))
 
 private theorem packetWireSpec_of_hdr {wire : List UInt8} {pktLen : Nat}
     (hb :
-      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧ wire.length % packetBlockSize = 0)
+      minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧
+        wire.length % packetBlockSize = 0)
     (hdec : decodeBE (wire.take 4) = pktLen) :
     packetWireSpec wire =
       if
@@ -1745,10 +1610,6 @@ private theorem packetWireSpec_of_hdr {wire : List UInt8} {pktLen : Nat}
       else none := by
   simp [packetWireSpec, ite_eq_left hb, hdec]
 
-private theorem take4_list (l : List UInt8) (hlen : 4 ≤ l.length) :
-    l.take 4 = [l[0], l[1], l[2], l[3]] := by
-  simpa using take4_eq_list l 0 l.length hlen (Nat.le_refl _)
-
 -- Validate and decode an RFC 4253 binary packet from `wire` into `payloadOut`.
 set_option mp.autoProve false in
 public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) ensures
@@ -1756,7 +1617,8 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
       result = ok n →
         ∃ p,
           packetWireSpec wire.toList = some p ∧
-            n = p.payload.length ∧ n ≤ payloadOut.len ∧ payloadOut'.toList.take n = p.payload) ∧
+            n = p.payload.length ∧ n ≤ payloadOut.len ∧
+              payloadOut'.toList.take n = p.payload) ∧
     (result = err () →
       packetWireSpec wire.toList = none ∨
         ∃ p, packetWireSpec wire.toList = some p ∧ payloadOut.len < p.payload.length) :
@@ -1781,79 +1643,139 @@ public mp def atomic decodePacket (wire : &[UInt8]) (payloadOut : &mut [UInt8]) 
   let payloadLen := packetLen - 1 - padLen
   if payloadOut.len < payloadLen then
     return err ()
-  copyBytes (&mut payloadOut) 0 (&wire[5...<5 + payloadLen]);
+  copySlice (&mut payloadOut) 0 (&wire[5...<5 + payloadLen])
   return ok payloadLen
 
 mp prove decodePacket by
   mp_vcgen
+  all_goals mp_norm
   all_goals
-    ((try have := wire.bounded); (try have := payloadOut.bounded);
-     (try
-         simp only [BE4.get.Post, copyBytes.Pre, copyBytes.Post, Slice.toList_ofVector,
-           Vector.length_toList, Slice.len, Scalar.bound, sizeMax_eq, Scalar.toNat, id_eq,
-           Nat.zero_add, List.take_zero, List.nil_append, Nat.sub_zero, decide_eq_true_eq,
-           bne_iff_ne, eq_self, true_and, ↓reduceIte, Slice.toVector, Vector.getElem_mk,
-           List.getElem_toArray] at *);
-     (try dsimp at *))
-  mp_case pre => simp_all <;> try omega
-  mp_case obligation =>
-    (try have := UInt8.toNat_lt (wire.toList[4]'(by omega))); exfalso; (try simp_all) <;> omega
-  all_goals repeat' apply And.intro
+    try
+      simp only [BE4.get.Post, copySlice.Pre, copySlice.Post, Slice.len, Vector.toList_mk,
+        Vector.length_toList, Nat.zero_add, Nat.sub_zero, Nat.reduceEqDiff, false_and, bne_iff_ne,
+        eq_self, true_and, ↓reduceIte, minPacketLen, maxPacketLen, packetBlockSize,
+        minPacketBodyLen, minPaddingLen] at *
+  all_goals try trivial
+  all_goals try have := wire.bounded
+  all_goals try have := payloadOut.bounded
+  all_goals try simp only [‹_ = payloadOut.toList›] at *
   all_goals
-    first
-    | trivial
-    | (intro _; trivial)
-    | (intro h; cases h; done)
-    | (intro _ h; cases h; done)
-    |
-      ((try intro _); left; simp only [packetWireSpec, minPacketLen, maxPacketLen, packetBlockSize];
-       rw [ite_eq_right (by omega)])
-    | ((try have := UInt8.toNat_lt (wire.toList[4]'(by omega))); omega)
-    | (simp_all; try omega; done)
-    | skip
+    try
+      (have hlen := congrArg List.length ‹x.toList = _›;
+       simp only [List.length_take, List.length_drop] at hlen)
   all_goals
-    have hdec : decodeBE (wire.toList.take 4) = r.toNat := by
-      rw [take4_list wire.toList (by omega)];
+    try
+      (have hlen2 := congrArg List.length ‹a.toList = _›
+       simp only [Vector.length_toList] at hlen2)
+  all_goals try omega
+  all_goals try (have := UInt8.toNat_lt (wire.toList[4]'(by omega)); omega)
+  all_goals try omega
+  all_goals try trivial
+  all_goals try exact ‹payloadOut.toList.length = _›.symm
+  all_goals
+    constructor
+    · intro n hn
       first
-      | exact h_get.1.symm
-      | (simp only [← h_else_5, h_get.1])
-    have h4 : (wire.toList.getD 4 0).toNat = wire.toList[4].toNat := by
-      simp [List.getD_eq_getElem?_getD,
-        List.getElem?_eq_getElem (by omega : 4 < wire.toList.length)]
-    (try intro _);
-    rw [packetWireSpec_of_hdr
-        (by
-          simp only [minPacketLen, maxPacketLen, packetBlockSize];
-          exact ⟨by omega, by omega, by omega⟩)
-        hdec,
-      h4]
-    by_cases hwf :
-      minPacketBodyLen ≤ r.toNat ∧
-        4 + r.toNat = wire.toList.length ∧
-        minPaddingLen ≤ wire.toList[4].toNat ∧ 1 + wire.toList[4].toNat ≤ r.toNat
-    · rw [if_pos hwf];
+      | (cases hn; done)
+      | ( have hdec : decodeBE (wire.toList.take 4) = r.toNat := by
+            have h4 := list_take_take_4 wire.toList 0 wire.toList.length (Nat.le_refl _) (by omega)
+            simp only [List.drop_zero, Nat.sub_zero, List.take_length] at h4
+            simpa [h4] using h_get.1.symm
+          have h4 : (wire.toList.getD 4 0).toNat = wire.toList[4].toNat := by
+            simp [List.getD_eq_getElem?_getD,
+              List.getElem?_eq_getElem (by omega : 4 < wire.toList.length)]
+          have hb :
+            minPacketLen ≤ wire.toList.length ∧
+              wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
+            simp only [minPacketLen, maxPacketLen, packetBlockSize]; omega
+          have hspec :
+            packetWireSpec wire.toList =
+              if
+                  minPacketBodyLen ≤ r.toNat ∧
+                    4 + r.toNat = wire.toList.length ∧
+                    minPaddingLen ≤ wire.toList[4].toNat ∧
+                      1 + wire.toList[4].toNat ≤ r.toNat then
+                some
+                  ⟨(wire.toList.drop 5).take (r.toNat - 1 - wire.toList[4].toNat),
+                    (wire.toList.drop 5).drop (r.toNat - 1 - wire.toList[4].toNat)⟩
+              else none := by
+            rw [packetWireSpec_of_hdr hb hdec, h4]
+          cases hn
+          have htake :
+            x.toList = (wire.toList.drop 5).take (r.toNat - 1 - wire.toList[4].toNat) := by
+            have h := ‹x.toList = List.take _ (List.drop 5 wire.toList)›
+            rwa [Nat.add_sub_cancel_left] at h
+          have h_cs1 : ∀ j < 0, a.toList[j]? = payloadOut.toList[j]? := by
+            simpa only [‹a.toList = _›] using h_copySlice.1
+          have h_cs2 : ∀ j < x.toList.length, a.toList[0 + j]? = x.toList[j]? := by
+            simpa only [Nat.zero_add, ‹a.toList = _›] using h_copySlice.2
+          have hout :=
+            copySlice_take payloadOut.toList a.toList x.toList 0
+              (by simp only [Vector.length_toList])
+              (by
+                rw [htake, List.length_take, List.length_drop]; omega)
+              h_cs1 h_cs2
+          rw [List.take_zero, List.nil_append, htake] at hout
+          have hlen_sub :
+            min (r.toNat - 1 - wire.toList[4].toNat) (wire.toList.length - 5) =
+              r.toNat - 1 - wire.toList[4].toNat := by
+            omega
+          simp only [List.length_take, List.length_drop, hlen_sub] at hout
+          rw [if_pos
+              ⟨by
+                simp only [minPacketBodyLen]; omega, by omega, by
+                simp only [minPaddingLen]; omega, by omega⟩] at hspec
+          refine ⟨_, hspec, ?_, by omega, ?_⟩
+          · simp only [List.length_take, List.length_drop]; omega
+          · simpa only [Nat.zero_add] using hout)
+    · intro he
       first
+      | (cases he; done)
+      | ( have _ := h_get
+          have hdec : decodeBE (wire.toList.take 4) = r.toNat := by
+            have h4 := list_take_take_4 wire.toList 0 wire.toList.length (Nat.le_refl _) (by omega)
+            simp only [List.drop_zero, Nat.sub_zero, List.take_length] at h4
+            simpa [h4] using h_get.1.symm
+          have h4 : (wire.toList.getD 4 0).toNat = wire.toList[4].toNat := by
+            simp [List.getD_eq_getElem?_getD,
+              List.getElem?_eq_getElem (by omega : 4 < wire.toList.length)]
+          have hb :
+            minPacketLen ≤ wire.toList.length ∧
+              wire.toList.length ≤ maxPacketLen ∧ wire.toList.length % packetBlockSize = 0 := by
+            simp only [minPacketLen, maxPacketLen, packetBlockSize]; omega
+          have hspec :
+            packetWireSpec wire.toList =
+              if
+                  minPacketBodyLen ≤ r.toNat ∧
+                    4 + r.toNat = wire.toList.length ∧
+                    minPaddingLen ≤ wire.toList[4].toNat ∧
+                      1 + wire.toList[4].toNat ≤ r.toNat then
+                some
+                  ⟨(wire.toList.drop 5).take (r.toNat - 1 - wire.toList[4].toNat),
+                    (wire.toList.drop 5).drop (r.toNat - 1 - wire.toList[4].toNat)⟩
+              else none := by
+            rw [packetWireSpec_of_hdr hb hdec, h4]
+          by_cases hwf :
+            minPacketBodyLen ≤ r.toNat ∧
+              4 + r.toNat = wire.toList.length ∧
+              minPaddingLen ≤ wire.toList[4].toNat ∧ 1 + wire.toList[4].toNat ≤ r.toNat
+          · rw [if_pos hwf] at hspec
+            first
+            | (exfalso; simp only [minPacketBodyLen, minPaddingLen] at hwf; omega)
+            | (right; refine ⟨_, hspec, ?_⟩
+               simp only [List.length_take, List.length_drop]; omega)
+          · rw [if_neg hwf] at hspec; exact Or.inl hspec)
       |
-        (exfalso; simp only [minPacketBodyLen, minPaddingLen] at hwf; rcases hwf with ⟨_, _, _, _⟩;
-         (try have := h_get.1); omega)
-      |
-        (right;
-         exact ⟨_, rfl, by simp only [List.length_take, List.length_drop, h_get.1] <;> omega⟩)
-      |
-        (rw [h_get.1];
-         exact
-           ⟨_, rfl, by simp only [List.length_take, List.length_drop] <;> omega, by
-             simpa [Nat.min_eq_left
-                   (by omega :
-                     wire.toList.length - 4 - 1 - wire.toList[4].toNat ≤
-                       wire.toList.length - 5)] using
-               h_copyBytes⟩)
-    · rw [if_neg hwf];
-      first
-      | (left; rfl)
-      |
-        (exfalso; apply hwf; simp only [minPacketBodyLen, minPaddingLen] at *;
-         (try have := h_get.1); exact ⟨by omega, by omega, by omega, by omega⟩)
+        (exact
+            Or.inl
+              (by
+                simp only [packetWireSpec, minPacketLen, maxPacketLen, packetBlockSize]
+                rw [if_neg (by omega)]))
+  all_goals
+    try
+      have h := congrArg List.length ‹a.toList = _›
+      simp only [Vector.length_toList] at h
+      exact h.symm
 
 /-- Decoding the slice produced by `encodePacket` recovers `payload` and its byte length. -/
 public theorem encodePacket_decodePacket {payload padding out wire payloadOut : Slice UInt8}
@@ -1862,7 +1784,8 @@ public theorem encodePacket_decodePacket {payload padding out wire payloadOut : 
     (hwire : wire.toList = out'.toList.take n)
     (hdec : decodePacket.Post wire payloadOut (ok m) payloadOut') :
     m = payload.toList.length ∧ payloadOut'.toList.take m = payload.toList := by
-  obtain ⟨_, _, _, _, hwf, htake⟩ := henc.1.1 n rfl; obtain ⟨p, hp, rfl, _, hout⟩ := hdec.1.1 m rfl
+  obtain ⟨_, _, _, _, hwf, htake⟩ := henc.1.1 n rfl
+  obtain ⟨p, hp, rfl, _, hout⟩ := hdec.1.1 m rfl
   rw [show packetWireSpec wire.toList = some ⟨payload.toList, padding.toList⟩ from
       (by
         rw [hwire, htake]; exact packetWireSpec_encodePacketSpec hwf),
@@ -1980,7 +1903,8 @@ mp prove stepTransport by
     | (split at * <;> simp_all <;> try omega)
     | omega
 
--- Advance `sess` atomically, updating `state` and incrementing `seqIn` modulo `2^32` on accepted packets.
+-- Advance `sess` atomically, updating `state` and incrementing `seqIn`
+-- modulo `2^32` on accepted packets.
 set_option mp.autoProve false in
 public mp def atomic stepSession (sess : &mut TransportSession) (isBanner : Bool)
   (msgType : UInt8) ensures
