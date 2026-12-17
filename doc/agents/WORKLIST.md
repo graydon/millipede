@@ -6,8 +6,10 @@ are in `EXTENSIONS_PLAN.md` under "Results for the owner".
 
 ## State of main
 
-At `a6d8739a` (`merge-batch-2q`, `gate: green` 27/27), `compiler` is `95,346` LOC (`<= 100,000`),
-`stdlib` is `23,004` LOC, `examples` is `38,384` LOC, and `tests` is `14,246` LOC:
+At `044c6e10` (`main`, `gate: green` 27/27), `compiler` is `95,346` LOC (`<= 100,000`),
+`stdlib` is `23,004` LOC, `examples` is `38,384` LOC, and `tests` is `14,246` LOC.
+`scripts/test-generated.sh` is now scoped to `Millipede/Tests/*.lean` (`541` functions,
+`11,631` lines in `scripts/meta/generated.txt`).
 
 - **Phase 1 (complete):** 5-target backend parity (`x86_64-linux`, `aarch64-linux`,
   `riscv64-linux`, `arm64-macos`, `x86_64-windows`) has landed `W2.1` (`a64_macos_headline` +
@@ -31,10 +33,14 @@ At `a6d8739a` (`merge-batch-2q`, `gate: green` 27/27), `compiler` is `95,346` LO
 
 ## In flight & next
 
-- **In flight (draining — wind-down mode):**
+- **Active plan (`doc/plans/codec.md`):**
+  - **Stage 1 (active):** `Cursor` → `Reader` rename, `r.bytes`/`w.bytes` views, `let mut sub := r.frame n`,
+    and `mp_norm` list lemmas.
+  - **Stages 2–4 (queued):** `Lib/Parser.lean`, unified `{ℓ : Secrecy}` `Lib/Codec.lean`, `Examples/Ssh/`
+    migration + clean `Base64`/`Channel`/`Keys` (replacing `archive/p3-10-keys-v1`, where `3563907e`
+    is preserved), and repo-wide retirement of `Lib/Wire.lean` and `Lib/Scan.lean`.
+- **In flight (draining):**
   - `P2.2` (`2c6afee7`): `Gzip` elaboration speedup & `gunzip` RFC proof.
-  - `P3.10` (`17d4a573`): `Examples/Ssh/{Base64,Channel,Keys}.lean` split & refactor onto
-    `Lib.Wire`, `Lib.Scan`, and `mp_norm` (initial `3563907e` 11,814-line `Keys.lean` held back).
 - **Deferred owner decision:**
   - Decide whether `lean-fmt` layout (at `~/.local/bin/lean-fmt`, `line-width = 100`) supersedes the
     100k compiler line count before merging the 6 compiler formatting branches.
