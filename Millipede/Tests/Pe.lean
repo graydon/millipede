@@ -278,7 +278,7 @@ def exitCall : Option X64.RuntimeCall := do
 
 -- The call of `__mp_write` returns to 0x9000 after the event of `write`, with its count in `rax`,
 -- `rsp` 8 higher and the callee-saved registers as they were.
-#guard (writeCall.bind fun call => (X64.windowsRun call.env call.loaded 25 call.state).map
+#guard (writeCall.bind fun call => (X64.windowsRun call.env call.loaded 30 call.state).map
     fun final => (final.world.map (·.call), final.rip, final.regs .rsp, final.regs .rax,
       (X64.Reg.rbp :: X64.calleeSaved).all fun reg => final.regs reg == call.state.regs reg)) =
   some ([{ name := .syscall 1, args := [1, 3], bytesIn := [104, 105, 10] }], 0x9000, some 0x8000,
@@ -286,7 +286,7 @@ def exitCall : Option X64.RuntimeCall := do
 
 -- The call of `__mp_read` returns to 0x9000 after the event of `read`, writing `abc` into the
 -- buffer, with its count in `rax`, `rsp` 8 higher and the callee-saved registers as they were.
-#guard (readCall.bind fun call => (X64.windowsRun call.env call.loaded 25 call.state).map
+#guard (readCall.bind fun call => (X64.windowsRun call.env call.loaded 30 call.state).map
     fun final => (final.world.map (·.call), final.mem.readBytes 0x5000 3, final.rip,
       final.regs .rsp, final.regs .rax,
       (X64.Reg.rbp :: X64.calleeSaved).all fun reg => final.regs reg == call.state.regs reg)) ==

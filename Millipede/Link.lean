@@ -30,4 +30,5 @@ public import Millipede.Target.A64.CHeadline
 public import Millipede.Target.RV64.CHeadline
 public import Millipede.Target.A64.MacosProofs
 public import Millipede.Target.X64.WindowsProofs
+public import Millipede.Target.X64.WindowsHeadline
 public import Millipede.Link.Events

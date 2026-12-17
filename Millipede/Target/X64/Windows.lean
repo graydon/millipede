@@ -47,7 +47,13 @@ def transferInstrs (transfer : String) : List Instr :=
    .call "GetStdHandle",
    .movRR .rcx .rax, .movRR .rdx .rbx, .movRR .r8 .r12, .lea .r9 { base := .rsp, disp := 40 },
    .movRI .rax 0, .store64 { base := .rsp, disp := 32 } .rax, .call transfer,
-   .load32 .rax { base := .rsp, disp := 40 }, .aluRI .add .rsp 48, .pop .r12, .pop .rbx,
+   .load32 .rax { base := .rsp, disp := 40 },
+   .movRI .rcx 0,
+   .store64 { base := .rsp, disp := 0 } .rcx,
+   .store64 { base := .rsp, disp := 8 } .rcx,
+   .store64 { base := .rsp, disp := 16 } .rcx,
+   .store64 { base := .rsp, disp := 24 } .rcx,
+   .aluRI .add .rsp 48, .pop .r12, .pop .rbx,
    .pop .rbp, .ret]
 
 /-- The instructions of `__mp_exit`, which calls `ExitProcess` with the status in `rdi`, above 32
@@ -102,7 +108,7 @@ def windowsToolchain : Toolchain where
   costModel := Backend.costModel
   codeLength := codeLength
   exits := Backend.linuxExits
-  entryCode := "X64.reactorInstrs after sub rsp, 8, run by no theorem yet"
+  entryCode := "X64.windowsReactorObject, run on the Windows model by Millipede.X64.windowsReactorRun"
 
 /-! ## The machine -/
 
